@@ -4503,6 +4503,8 @@ namespace gnubase::engine
 			{"plugin.remove", "Remove plugin"},
 			{"plugin.move", "Move plugin"},
 			{"plugin.set", "Change plugin"},
+			{"plugin.compare", "Switch plugin A/B settings"},
+			{"plugin.finishCompare", "Switch plugin A/B settings"},
 			{"plugin.finishPresetLoad", "Load plugin preset"},
 			{"media.add", "Add media file"},
 			{"media.convert", "Convert media file"},

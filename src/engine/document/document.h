@@ -488,6 +488,19 @@ namespace gnubase::engine
 		bool instrumentActive = true;
 	};
 
+	// A reported plugin parameter's value and whether the plugin itself or the host set it, as an inactive A/B bank
+	// keeps them.
+	struct SlotParameterValue
+	{
+		double value = 0.0;
+		bool fromPlugin = true;
+	};
+
+	inline bool operator==(const SlotParameterValue& a, const SlotParameterValue& b)
+	{
+		return std::tie(a.value, a.fromPlugin) == std::tie(b.value, b.fromPlugin);
+	}
+
 	// A plugin in one of a channel's slots (#282). The plugin itself lives in the engine, a built-in one in the
 	// engine's process and any other in a plugin host process; the document keeps what makes it again.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
@@ -515,6 +528,16 @@ namespace gnubase::engine
 		// The sources of its side-chain inputs (#74), each a send from a channel, summed in this order.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::vector<SideChainSource> sideChain = {};
+		// A/B settings (reference manual pp. 565-566): while settingsB, state and parameters are the B settings
+		// and otherState and otherParameters the A ones, else the other way round; none until the first switch,
+		// which starts B as a copy of A.
+		bool settingsB = false;
+		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
+		std::shared_ptr<const std::vector<uint8_t>> otherState = {};
+		std::optional<std::map<uint32_t, double>> otherParameters = std::nullopt;
+		// The inactive bank's reported parameter values, kept so that a switch shows them before the plugin reports
+		// again (not part of the project's meaning, but saved so that a loaded project switches alike).
+		std::map<uint32_t, SlotParameterValue> otherValues;
 	};
 
 	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it (docs/plugin-api.md,
@@ -2488,11 +2511,13 @@ namespace gnubase::engine
 	inline bool operator==(const Slot& a, const Slot& b)
 	{
 		const bool sameState = a.state == b.state || (a.state && b.state && *a.state == *b.state);
-		return sameState &&
+		const bool sameOtherState =
+			a.otherState == b.otherState || (a.otherState && b.otherState && *a.otherState == *b.otherState);
+		return sameState && sameOtherState &&
 			std::tie(a.id, a.channel, a.plugin, a.name, a.bypass, a.active, a.parameters, a.splitLeft, a.splitRight,
-				a.sideChain) ==
+				a.sideChain, a.settingsB, a.otherParameters, a.otherValues) ==
 			std::tie(b.id, b.channel, b.plugin, b.name, b.bypass, b.active, b.parameters, b.splitLeft, b.splitRight,
-				b.sideChain);
+				b.sideChain, b.settingsB, b.otherParameters, b.otherValues);
 	}
 
 	inline bool operator==(const MediaFile& a, const MediaFile& b)
