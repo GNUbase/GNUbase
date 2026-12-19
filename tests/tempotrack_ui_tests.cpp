@@ -281,7 +281,8 @@ TEST_CASE("the tempo track's lane snaps new and moved tempo events to the projec
 	REQUIRE(fixture.waitUntil(
 		[&fixture]
 		{
-			return std::abs(fixture.tempoTrack()[1].at("position").get<int64_t>() - (4.4 * g_quarter)) < g_quarter / 10;
+			return std::abs(fixture.tempoTrack()[1].at("position").get<int64_t>() - (4.4 * g_quarter)) <
+				g_quarter / 10.0;
 		}));
 }
 
@@ -327,7 +328,7 @@ TEST_CASE("the tempo track editor snaps new and moved tempo events to the projec
 	document.QuerySelectorAll(points, ".tempo-point");
 	REQUIRE(points.size() == 2);
 	const ui::Target from = centre(*points[1]);
-	const ui::Point at{from.point->x, from.point->y};
+	const ui::Point at = from.point.value();
 	// Dragged from 101 s to 105.4 s, the event snaps to the bar at 106 s, 212 quarters.
 	app.ui().drag(window, from, ui::Target{"", 0, ui::Point{xOf(105.4), at.y}});
 	app.shell().step(milliseconds(0));
@@ -349,7 +350,7 @@ TEST_CASE("the tempo track editor snaps new and moved tempo events to the projec
 	document.QuerySelectorAll(points, ".tempo-point");
 	REQUIRE(points.size() == 2);
 	const ui::Target moved = centre(*points[1]);
-	const int y = moved.point->y;
+	const int y = moved.point.value().y;
 	app.ui().drag(window, moved, ui::Target{"", 0, ui::Point{xOf(111.0), y}});
 	app.shell().step(milliseconds(0));
 	REQUIRE(app.waitUntil(
