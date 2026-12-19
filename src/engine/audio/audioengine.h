@@ -204,6 +204,8 @@ namespace gnubase::engine
 		plugins::ParameterText slotParameterValueToText(ObjectId slot, uint32_t parameter, double value) const;
 		plugins::ParameterNumber slotParameterTextToValue(
 			ObjectId slot, uint32_t parameter, const std::string& text) const;
+		// Command thread: the slot plugin's remote control pages, empty for no plugin or without the extension.
+		std::vector<plugin::RemoteControlsPage> slotRemoteControls(ObjectId slot) const;
 		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
 		// starts a background job.
 		struct PluginPresetList

@@ -132,6 +132,9 @@ namespace gnubase::engine::plugins
 		// [main] The value the plugin's own text names, or nullopt if it has no text conversion or doesn't parse it
 		// (Params::paramTextToValue). A failed plugin is not asked.
 		ParameterNumber paramTextToValue(uint32_t param, std::string_view text) const;
+		// [main] The plugin's remote control pages (RemoteControls::remoteControlsPages), or none without the
+		// extension. A failed plugin is not asked.
+		std::vector<plugin::RemoteControlsPage> remoteControlsPages() const;
 
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
 		// already. Returns whether it is active.

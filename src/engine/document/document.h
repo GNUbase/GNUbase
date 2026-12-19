@@ -32,6 +32,8 @@
 // through the commands in projectmodel.cpp; the audio thread gets a compiled RenderSnapshot instead.
 namespace gnubase::engine
 {
+	class ProjectModel;
+
 	// Identifies an object in a project. Ids are never reused within a project; 0 means none.
 	using ObjectId = uint64_t;
 
@@ -2358,11 +2360,12 @@ namespace gnubase::engine
 
 	// Gives a track the default quick controls of the instrument it plays in place of its assignments (reference manual
 	// pp. 1007-1010, processors::defaultQuickControls): an instrument track's or rack return's own instrument's
-	// parameters, a MIDI track's those of the instrument track it plays, with that track; a hosted instrument's are
-	// none yet (#73). A track that plays no instrument gets its channel's first hosted effect insert's first 8
-	// automatable, non-hidden, writable parameters. False, and nothing changed, for a track that has neither. Defined
-	// with the quickControl.* commands.
-	bool assignDefaultQuickControls(const Project& project, Track& track);
+	// parameters, a MIDI track's those of the instrument track it plays, with that track; a built-in instrument gives
+	// its defaults, a hosted one the remote controls page model gives it, or its first 8 automatable parameters. A
+	// track that plays no instrument gets its channel's first hosted effect insert's first 8 automatable, non-hidden,
+	// writable parameters. False, and nothing changed, for a track that has neither. Defined with the quickControl.*
+	// commands.
+	bool assignDefaultQuickControls(const ProjectModel& model, const Project& project, Track& track);
 
 	// The VCA faders that control a channel, nearest first: the one of its link group, the one of that VCA fader's
 	// group, and so on (nested VCA faders, reference manual p. 518). Stops before a VCA fader it has met, so a loop
