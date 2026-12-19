@@ -50,7 +50,9 @@ expect "a head that was reviewed already needs no review" skip "$(sha main)" "$r
 
 commit pr.txt "two"
 expect "a commit of its own since the review is reviewed" review "$(sha main)" "$(sha HEAD)" "$reviewed"
+second=$(sha HEAD)
 git reset -q --hard "$reviewed"
+expect "a handled commit that the head no longer contains (a force-push) is reviewed" review "$(sha main)" "$(sha HEAD)" "$second"
 
 # New commits on main, brought into the branch by merges.
 git switch -q main
@@ -87,6 +89,13 @@ printf 'resolved\n' > pr.txt
 git add pr.txt
 git commit -q -m "Merge main, resolve pr.txt"
 expect "a merge that resolves a conflict is reviewed" review "$(sha main)" "$(sha HEAD)" "$merged"
+git reset -q --hard "$merged"
+
+# A merge committed with the tree that git merge-tree writes for a conflict, markers and all.
+conflicted=$(git merge-tree --write-tree --no-messages pr main | head -n 1)
+git commit-tree "$conflicted" -p pr -p main -m "Merge main, markers left in" > "$tmp/marker-merge"
+git reset -q --hard "$(cat "$tmp/marker-merge")"
+expect "a merge whose tree is merge-tree's conflicted tree is reviewed" review "$(sha main)" "$(sha HEAD)" "$merged"
 git reset -q --hard "$merged"
 
 # A merge that keeps the branch's own tree.

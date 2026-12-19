@@ -32,8 +32,10 @@ covered()
 	tree=$(git rev-parse "$commit^{tree}") || return 1
 	[ "$tree" != "$(git rev-parse "$first^{tree}")" ] || return 0
 	git merge-base --is-ancestor "$second" "$base" || { echo "$commit merges $second, which $base can't reach"; return 1; }
-	merged=$(git merge-tree --write-tree "$first" "$second" 2> /dev/null | head -n 1) # fails on a conflict
-	[ -n "$merged" ] && [ "$merged" = "$tree" ] || { echo "$commit changes more than a clean merge does"; return 1; }
+	# On a conflict merge-tree exits with status 1 and still prints a tree, one with conflict markers: that is no clean
+	# merge, even when the commit's tree is exactly it.
+	merged=$(git merge-tree --write-tree "$first" "$second" 2> /dev/null) || { echo "$commit merges with a conflict"; return 1; }
+	[ "$merged" = "$tree" ] || { echo "$commit changes more than a clean merge does"; return 1; }
 }
 
 for handled in "$@"; do
