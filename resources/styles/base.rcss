@@ -113,9 +113,38 @@ fadedisplay curve, fadedisplay waveform
 }
 
 /* The waveform as it is, in a lighter shade behind the waveform as the fade plays it (reference manual p. 386). */
-fadedisplay waveform.unfaded
+fadedisplay waveform.unfaded, crossfadedisplay waveform.unfaded
 {
 	opacity: 0.4;
+}
+
+/* The crossfade display (ui/widgets.h): both events of a crossfade in one display, the area where they overlap
+   shaded behind their waveforms and the fades' curves, with the splice points' handles, over them. The waveforms and
+   curves leave the mouse to it. */
+crossfadedisplay
+{
+	display: block;
+	position: relative;
+	overflow: hidden;
+	drag: drag;
+}
+
+crossfadedisplay curve, crossfadedisplay waveform
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+crossfadedisplay .area
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
 }
 
 /* Buttons, also with an icon, and the small toggle buttons of tracks and channels (mute, solo, record, monitor). */

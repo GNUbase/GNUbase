@@ -289,6 +289,19 @@ stretch, as `media.peaks` gives columns) is drawn by two `<waveform>` elements: 
 style sheet makes lighter, and `faded`, as the fade plays it (p. 386). The fade dialog and the crossfade editor use it
 ([fades.md](fades.md)).
 
+`<crossfadedisplay>` shows both events of a crossfade in one display (reference manual pp. 389-393): behind everything
+a `<div class="area">` shades the crossfade area, then for each event (`out` and `in`) a `unfaded` and a `faded`
+`<waveform>` as in the fade display (classes `unfaded out`, `faded in` and so on, so that a theme can draw the fade in
+event in a color of its own), and over them for each fade a `<curve class="line out">` or `line in`, its dashed
+`<curve class="splice out">` with a `<curve class="handles out">` at its top. Everything is a fraction across the
+display, left to right, so that the document zooms it by choosing what the display covers: `area`, `out-span` and
+`in-span` (the parts of the events shown) and `out-fade` and `in-fade` (the stretches the fades play over), each
+`from:to`, which may reach beyond 0 and 1; `out-splice` and `in-splice`, the splice points through their stretches;
+`out-peaks` and `in-peaks`, the waveforms of the spans; and `out-shape`, `out-interpolation`, `out-points` and the
+same for `in-` as a fade display has them. A press within 6 dp of a splice point's line grabs it (the nearer one), a
+drag moves it within its stretch and sends `change` with the `side` (`in` or `out`) and the splice point as `value`,
+after setting its attribute.
+
 ## Checks
 
 `tests/widgets_tests.cpp` drives each widget in the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)) through
