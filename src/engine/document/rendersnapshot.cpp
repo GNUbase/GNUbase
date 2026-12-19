@@ -580,14 +580,22 @@ namespace gnubase::engine
 			snapshot.media.push_back(std::move(media));
 		}
 
-		// What still plays on a frozen track: the fader, pan and mute, and the strip's sections after the plugin slots,
-		// and with a file without them the pre section and the slots too; its freeze file has the rest.
-		bool afterFreeze(const AutomationTarget& target, const Freeze& frozen)
+		// What still plays on a frozen track: the fader, pan and mute, the strip's sections after the plugin slots, the
+		// post-fader slots, and with a file without them the pre section and the pre-fader slots too; its freeze file
+		// has the rest.
+		bool afterFreeze(const AutomationTarget& target, const Freeze& frozen, const Channel& channel)
 		{
 			switch (target.type)
 			{
 			case AutomationTargetType::Plugin:
-				return !frozen.inserts;
+				if (!frozen.inserts)
+					return true;
+				// The freeze file holds the pre-fader slots; a post-fader slot plays on after the fader.
+				{
+					const auto slot = std::find(channel.slots.begin(), channel.slots.end(), target.slot);
+					return slot != channel.slots.end() &&
+						static_cast<size_t>(std::distance(channel.slots.begin(), slot)) >= channel.preFaderSlots;
+				}
 			case AutomationTargetType::Strip:
 				return !frozen.inserts || !isPreSection(target.parameter);
 			case AutomationTargetType::Volume:
@@ -605,9 +613,9 @@ namespace gnubase::engine
 		}
 
 		// A frozen track's channel plays its freeze file from the project's start, as an audio track's event, without
-		// the pre section and plugin slots that it was rendered through (RenderPoint::Inserts), or through them if it
-		// was rendered before them (RenderPoint::Source, Freeze::inserts). The media file and the event take the ids of
-		// the channel and the track, which nothing else has.
+		// the pre section and pre-fader slots that it was rendered through (RenderPoint::Inserts), or through them if
+		// it was rendered before them (RenderPoint::Source, Freeze::inserts); its post-fader slots still play after the
+		// fader. The media file and the event take the ids of the channel and the track, which nothing else has.
 		void freeze(const Track& track, const Freeze& frozen, RenderSnapshot& snapshot, RenderChannel& channel)
 		{
 			channel.type = TrackType::Audio;
@@ -1537,7 +1545,7 @@ namespace gnubase::engine
 			for (size_t slotIndex = 0; slotIndex < channel.slots.size(); ++slotIndex)
 			{
 				const Slot& slot = project.slots.at(channel.slots[slotIndex]);
-				if (track.frozen && track.frozen->inserts)
+				if (track.frozen && track.frozen->inserts && slotIndex < channel.preFaderSlots)
 					continue;
 				RenderSlot renderSlot;
 				renderSlot.id = slot.id;
@@ -1947,7 +1955,7 @@ namespace gnubase::engine
 																	   : trackChannel.end();
 			}
 			if (!readsAutomation(lane) || lane.points.empty() || (channel == trackChannel.end() && !vca) ||
-				(track.frozen && !afterFreeze(lane.target, *track.frozen)))
+				(track.frozen && !afterFreeze(lane.target, *track.frozen, project.channels.at(track.channel))))
 				continue;
 			// Gaps (reference manual p. 881) are steps to the static value; a mute lane's is the mute button. A VCA
 			// fader's curve is multiplied into other channels' curves here, so its gaps get its static volume now.
