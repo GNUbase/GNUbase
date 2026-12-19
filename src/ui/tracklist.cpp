@@ -2014,11 +2014,36 @@ namespace gnubase::ui
 		const auto name = slider.GetAttribute<Rml::String>("control", "");
 		const bool midi = row.type == "midi";
 		const bool isVolume = name == "volume";
-		const std::string param = isVolume ? (midi ? "midiVolume" : "volume") : (midi ? "midiPan" : "pan");
-		const std::string low = midi ? "0" : isVolume ? "-60" : "-1";
-		const std::string high = midi ? "127" : isVolume ? widgets::format(project.value("maxVolume", 6.0F)) : "1";
-		const std::string fallback = midi ? (isVolume ? "127" : "64") : "0";
-		const std::string step = midi ? "1" : isVolume ? "0.1" : "0.01";
+		std::string param;
+		if (midi)
+			param = isVolume ? "midiVolume" : "midiPan";
+		else
+			param = isVolume ? "volume" : "pan";
+		std::string low;
+		std::string high;
+		std::string fallback;
+		std::string step;
+		if (midi)
+		{
+			low = "0";
+			high = "127";
+			fallback = isVolume ? "127" : "64";
+			step = "1";
+		}
+		else if (isVolume)
+		{
+			low = "-60";
+			high = widgets::format(project.value("maxVolume", 6.0F));
+			fallback = "0";
+			step = "0.1";
+		}
+		else
+		{
+			low = "-1";
+			high = "1";
+			fallback = "0";
+			step = "0.01";
+		}
 		const auto set = [&slider](const char* key, const std::string& value)
 		{
 			if (slider.GetAttribute<Rml::String>(key, "") != value)
@@ -2039,7 +2064,11 @@ namespace gnubase::ui
 		if (channel == nullptr)
 			return;
 		const Json given = channel->value(param, Json());
-		const double number = given.is_number() ? given.get<double>() : (midi ? (isVolume ? 127.0 : 64.0) : 0.0);
+		double number = 0.0;
+		if (given.is_number())
+			number = given.get<double>();
+		else if (midi)
+			number = isVolume ? 127.0 : 64.0;
 		const std::string value = widgets::format(static_cast<float>(number));
 		if (slider.GetAttribute<Rml::String>("value", "") != value &&
 			!(slider.HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, row.channel, param))))
@@ -3189,7 +3218,11 @@ namespace gnubase::ui
 		if (channel == nullptr)
 			return;
 		const bool midi = row->type == "midi";
-		const std::string param = name == "volume" ? (midi ? "midiVolume" : "volume") : (midi ? "midiPan" : "pan");
+		std::string param;
+		if (midi)
+			param = name == "volume" ? "midiVolume" : "midiPan";
+		else
+			param = name == "volume" ? "volume" : "pan";
 		const double raw = event.GetParameter<float>("value", 0.0F);
 		const Json value = midi ? Json(std::lround(raw)) : Json(raw);
 		Json parameters = {{"channel", row->channel}, {param, value}};
