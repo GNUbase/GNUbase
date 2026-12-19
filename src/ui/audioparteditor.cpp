@@ -918,7 +918,8 @@ namespace gnubase::ui
 					setClass(events->GetChild(i), "muted", found->mute);
 					setClass(events->GetChild(i), "outside", found->outside);
 					setClass(events->GetChild(i), "locked", found->locked);
-					setClass(events->GetChild(i), "other-part", found->part != m_view.value("activePart", uint64_t{0}));
+					const bool otherPart = found->part != m_view.value("activePart", uint64_t{0});
+					setClass(events->GetChild(i), "other-part", otherPart);
 					setClass(events->GetChild(i), "clipped-start", found->shownStart > found->start);
 					setClass(events->GetChild(i), "clipped-end", found->shownEnd < found->end);
 					Rml::Element* element = events->GetChild(i);
@@ -929,7 +930,7 @@ namespace gnubase::ui
 					// Event colors are user data. Selection and dimmed states keep the theme's look, as in the
 					// other editors; the attribute still reports the effective color in those states.
 					if (!found->color.empty() && !selected(*found) && !found->mute && found->editable &&
-						!found->outside && !(m_partBorders && found->part != m_view.value("activePart", uint64_t{0})))
+						!found->outside && (!m_partBorders || !otherPart))
 						element->SetProperty("background-color", found->color);
 					else
 						element->RemoveProperty("background-color");
@@ -1841,7 +1842,9 @@ namespace gnubase::ui
 			Rml::Element* border = root->QuerySelector(std::string(".ape-part-border[edge=") + edge + "]");
 			if (border == nullptr)
 				continue;
-			const double at = part == m_parts.end() ? 0.0 : (edge[0] == 's' ? part->second.start : part->second.end);
+			double at = 0.0;
+			if (part != m_parts.end())
+				at = edge[0] == 's' ? part->second.start : part->second.end;
 			setClass(border, "hidden", part == m_parts.end() || at < m_zoom.from() || at > m_zoom.to());
 			border->SetInnerRML(Rml::StringUtilities::EncodeRml(name));
 			border->SetProperty(Rml::PropertyId::Left, percent((at - m_zoom.from()) / m_zoom.length() * 100.0));
