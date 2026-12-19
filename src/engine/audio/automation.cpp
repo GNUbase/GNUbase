@@ -891,7 +891,7 @@ namespace gnubase::engine
 	}
 
 	void ChannelFader::process(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted,
-		PreFaderTap* unpanned, PreFaderTap* panned) noexcept
+		PreFaderTap* unpanned, PreFaderTap* panned, PreFaderTap* positions) noexcept
 	{
 		uint32_t position = 0;
 		for (const graph::ProcessEvent& event : context.eventsIn)
@@ -899,7 +899,7 @@ namespace gnubase::engine
 			const uint32_t offset = std::min(event.offset, context.frames);
 			if (offset > position)
 			{
-				render(context, panning, muted, unpanned, panned, position, offset);
+				render(context, panning, muted, unpanned, panned, positions, position, offset);
 				position = offset;
 			}
 			if (event.type != graph::ProcessEvent::Type::Parameter)
@@ -916,11 +916,11 @@ namespace gnubase::engine
 					event.ramp);
 		}
 		if (position < context.frames)
-			render(context, panning, muted, unpanned, panned, position, context.frames);
+			render(context, panning, muted, unpanned, panned, positions, position, context.frames);
 	}
 
 	void ChannelFader::render(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted,
-		PreFaderTap* unpanned, PreFaderTap* panned, uint32_t begin, uint32_t end) noexcept
+		PreFaderTap* unpanned, PreFaderTap* panned, PreFaderTap* positions, uint32_t begin, uint32_t end) noexcept
 	{
 		const float step = context.frames == 0 ? 0.0f : (muted.to - muted.from) / static_cast<float>(context.frames);
 		std::array<float*, g_maxMeterChannels> pannedAudio{};
@@ -938,6 +938,12 @@ namespace gnubase::engine
 			const double pan = gliding ? m_pan.next() : m_pan.value;
 			const double panLeft = gliding ? m_panLeft.next() : m_panLeft.value;
 			const double panRight = gliding ? m_panRight.next() : m_panRight.value;
+			if (positions != nullptr)
+			{
+				const std::array<double, 3> values{pan, panLeft, panRight};
+				for (size_t c = 0; c < values.size(); ++c)
+					std::fill_n(positions->channel(static_cast<int>(c)) + i, until - i, static_cast<float>(values[c]));
+			}
 			if (pannedChannels > 0)
 			{
 				for (int c = 0; c < std::min(context.channels, pannedChannels); ++c)
@@ -1076,6 +1082,8 @@ namespace gnubase::engine
 			m_tap->prepare(maxFrames);
 		if (m_unpanned)
 			m_unpanned->prepare(maxFrames);
+		if (m_positions)
+			m_positions->prepare(maxFrames);
 		if (m_sentAgain.capacity() > 0) // a MIDI track's (playsMidiTrack)
 			m_midiLevel.assign(maxFrames, 0.0f);
 		if (m_render)
@@ -1097,6 +1105,11 @@ namespace gnubase::engine
 	{
 	}
 
+	void SendStrip::prepare(double sampleRate, uint32_t /*maxFrames*/)
+	{
+		m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
+	}
+
 	void SendStrip::process(const graph::ProcessContext& context) noexcept
 	{
 		if (m_tap)
@@ -1105,6 +1118,34 @@ namespace gnubase::engine
 		if (context.frames == 0)
 			return;
 		std::atomic<float>& stored = m_state->sends[m_number][m_slot].gain;
+		auto& ramps = m_state->sendPanners[m_number][m_slot].ramps;
+		const std::array<double, 3> targets{m_settings.pan, m_settings.panLeft, m_settings.panRight};
+		for (size_t c = 0; c < ramps.size(); ++c)
+			if (stored.load(std::memory_order_relaxed) < 0.0f || ramps[c].target != targets[c])
+				ramps[c].set(targets[c], stored.load(std::memory_order_relaxed) < 0.0f ? 0 : m_smoothing);
+		const graph::ProcessContext raw{context.audio, m_tap ? m_tap->channels() : context.channels, context.frames,
+			context.eventsIn, context.eventsOut, context.transport};
+		for (uint32_t frame = 0; frame < context.frames;)
+		{
+			uint32_t until = frame + 1;
+			if (m_positions)
+			{
+				for (size_t c = 0; c < ramps.size(); ++c)
+					ramps[c].set(m_positions->channel(static_cast<int>(c))[frame], 0);
+				// Constant linked positions need the panning gains only once per run, not once per sample.
+				while (until < context.frames && m_positions->channel(0)[until] == ramps[0].value &&
+					m_positions->channel(1)[until] == ramps[1].value &&
+					m_positions->channel(2)[until] == ramps[2].value)
+					++until;
+			}
+			else if (std::none_of(
+						 ramps.begin(), ramps.end(), [](const ParameterRamp& ramp) { return ramp.length != 0; }))
+			{
+				until = context.frames;
+			}
+			applyGains(raw, m_panning, frame, until, 1.0, ramps[0].next(), ramps[1].next(), ramps[2].next());
+			frame = until;
+		}
 		const bool fadeIn =
 			m_fromSilence || (!m_state->sends[m_number][m_slot].on && stored.load(std::memory_order_relaxed) >= 0.0f);
 		m_state->sends[m_number][m_slot].on = m_on;
@@ -1787,7 +1828,7 @@ namespace gnubase::engine
 			m_state->preSendsMuted = m_tap ? follows : -1.0f;
 		m_state->fader->process(
 			{context.audio, context.channels, context.frames, events, m_faderOut, context.transport}, m_panning, muted,
-			m_unpanned.get(), m_renderPoint == RenderPoint::Panner ? m_render.get() : nullptr);
+			m_unpanned.get(), m_renderPoint == RenderPoint::Panner ? m_render.get() : nullptr, m_positions.get());
 		// A mono channel's panner makes its output stereo, as graph::describe gives its node.
 		const ChannelFormat wider = pannerOutput(m_panning.panner);
 		const int outputs = wider == ChannelFormat::None ? context.channels : channelCount(wider);
@@ -1802,7 +1843,7 @@ namespace gnubase::engine
 		}
 		if (m_meterPosition == MeterPosition::PostPanner)
 			m_state->meter.process(context.audio, outputs, context.frames, m_sampleRate);
-		else if (measured > 0)
+		else if (m_meterPosition == MeterPosition::PostFader && measured > 0)
 			m_state->meter.process(unpanned.data(), measured, context.frames, m_sampleRate);
 	}
 
