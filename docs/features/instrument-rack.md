@@ -295,6 +295,17 @@ The native project entry preserves the return type, instrument, static parameter
 DAWproject XML describes an instrument channel with note content for interoperability; the distinct return type and
 built-in instrument remain native data, as built-in instruments already do.
 
+## Hosted instrument parameters and state
+
+A hosted instrument's parameters are listed by `parameter.list` under `instrument` targets and changed by
+`parameter.set` in the channel's `instrumentParameters`, in one undo step; `plugin.parameters` reports them with the
+channel's id as the instrument slot's id. The channel's `instrumentState` is the plugin's own state blob, loaded into
+the plugin before the values set. The native project entry saves it as base64, and a DAWproject file writes it as the
+instrument device's state file under `plugins/`; a file without GNUbase's entry reads the id and state from the device.
+Automation lanes can target the reported parameters as `instrument` targets and play into the plugin. Loading another
+instrument clears its state and values, and the hosted instrument's parameter changes survive undo, redo and a project
+round trip ([plugin-slots.md](plugin-slots.md#instrument-slots-73)).
+
 ## Remaining work
 
 The engine now records parameter edits for existing write-enabled lanes. Enabling instrument Write without an existing
@@ -303,11 +314,11 @@ controls, which currently set static values. The automation engine, its write mo
 this slice; #122, #123 and #195 remain open with partial work merged.
 
 Third-party instruments are offered in the instrument selector and the add track and Add Rack Instrument dialogs, and
-the engine hosts plugin instruments in `channel.set`, `track.add` and `instrument.createRack` (#73). Native editors,
-generic control panels and presets for third-party instruments are still to come, as are the conditional Activate
-Outputs and Side-Chaining controls (reference manual pp. 987–988) for instruments with extra outputs or side-chain
-inputs; built-in instruments expose one output and no side-chain input, while a hosted instrument's side-chain sources
-are set with `instrument.setSideChain` through the engine API
+the engine hosts plugin instruments in `channel.set`, `track.add` and `instrument.createRack` (#73), with their
+parameters, state and automation wired. Native editors, generic control panels and presets for third-party instruments
+are still to come, as are the conditional Activate Outputs and Side-Chaining controls (reference manual pp. 987–988)
+for instruments with extra outputs or side-chain inputs; built-in instruments expose one output and no side-chain input,
+while a hosted instrument's side-chain sources are set with `instrument.setSideChain` through the engine API
 ([plugin-slots.md](plugin-slots.md#side-chain-sources-74)). Global quick controls are the instrument's own and shown on
 each loaded instrument; MIDI Channel follows track selection (p. 986) is not in the rack because it has no MIDI channel
 selector yet. Preset attributes are the instrument presets' own; track presets don't have them yet, and nothing searches
@@ -423,4 +434,8 @@ The third-party instrument tests in `tests/instrumentrack_ui_tests.cpp` scan the
 selector lists the scanned instrument while leaving the scanned effect out, searches it by name, loads it through
 `channel.set`, follows hiding and the active collection, and checks that Add Rack Instrument lists it and creates a
 return with it. `tests/instrumenthosting_tests.cpp` checks that `instrument.createRack` accepts an offered plugin
-instrument and refuses an effect, an unknown plugin and a hidden one.
+instrument and refuses an effect, an unknown plugin and a hidden one, that a hosted instrument's parameters and state
+survive a project save and load and render the same in process and every hosting mode, and that its state is saved as
+the instrument device's state file in the container; `tests/pluginparameters_tests.cpp` checks that a hosted
+instrument's reported parameters are listed, set, undone and redone, survive a project round trip, and take the
+plugin's fresh values on a rescan.

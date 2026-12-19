@@ -450,6 +450,20 @@ namespace gnubase::ui
 		return buttonRml(control);
 	}
 
+	namespace
+	{
+		// The index of the group of ui.trackControlGroups that has control, or npos.
+		size_t groupOf(const Json& groups, const std::string& control)
+		{
+			if (groups.is_array())
+				for (size_t index = 0; index < groups.size(); ++index)
+					if (groups[index].is_array() &&
+						std::find(groups[index].begin(), groups[index].end(), control) != groups[index].end())
+						return index;
+			return std::string::npos;
+		}
+	}
+
 	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root)
 		: m_display(display), m_binding(binding), m_strings(strings), m_userFrames(binding,
 																		  [this](int)
@@ -832,6 +846,11 @@ namespace gnubase::ui
 		m_versionsMenu = m_document->GetElementById("track-versions-menu");
 		if (m_versionsMenu != nullptr)
 			m_versionsMenu->AddEventListener(Rml::EventId::Click, this);
+		// Switch Presets and the chosen preset's name in the list's lower corners (reference manual p. 191).
+		m_presetsMenu = m_document->GetElementById("track-presets-menu");
+		if (m_presetsMenu != nullptr)
+			m_presetsMenu->AddEventListener(Rml::EventId::Click, this);
+		m_presetName = m_document->GetElementById("track-preset-name");
 
 		const auto renderState = [this](const Json& tracks, bool rendering, uint64_t job)
 		{
@@ -899,6 +918,10 @@ namespace gnubase::ui
 				}
 				if (const auto widths = values.find("ui.trackWidths"); widths != values.end())
 					loadWidths(*widths);
+				if (const auto groups = values.find("ui.trackControlGroups"); groups != values.end())
+					loadGroups(*groups);
+				if (const auto presets = values.find("ui.trackControlPresets"); presets != values.end())
+					loadPresets(*presets);
 				if (const auto type = values.find("editing.tempoType"); type != values.end() && type->is_string())
 				{
 					m_tempoType = type->get<std::string>();
@@ -1011,6 +1034,18 @@ namespace gnubase::ui
 				if (!alive.expired() && result.ok())
 					loadControls(result.value.at("value"));
 			});
+		m_binding.send("settings.get", {{"key", "ui.trackControlGroups"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					loadGroups(result.value.at("value"));
+			});
+		m_binding.send("settings.get", {{"key", "ui.trackControlPresets"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					loadPresets(result.value.at("value"));
+			});
 		m_binding.send("settings.list", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -1122,6 +1157,8 @@ namespace gnubase::ui
 			m_versionMenu->RemoveEventListener(Rml::EventId::Click, this);
 		if (m_versionsMenu != nullptr)
 			m_versionsMenu->RemoveEventListener(Rml::EventId::Click, this);
+		if (m_presetsMenu != nullptr)
+			m_presetsMenu->RemoveEventListener(Rml::EventId::Click, this);
 		for (const Rml::EventId id : g_rootEvents)
 			m_root->RemoveEventListener(id, this);
 		m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
@@ -1275,14 +1312,119 @@ namespace gnubase::ui
 	{
 		m_controls = value.is_object() ? value : Json::object();
 		if (alive())
+		{
 			showState();
+			showPresets();
+		}
 	}
 
 	void TrackList::loadWidths(const Json& value)
 	{
 		m_widths = value.is_object() ? value : Json::object();
 		if (alive())
+		{
 			showState();
+			showPresets();
+		}
+	}
+
+	void TrackList::loadGroups(const Json& value)
+	{
+		m_groups = value.is_object() ? value : Json::object();
+		if (alive())
+		{
+			showState();
+			showPresets();
+		}
+	}
+
+	void TrackList::loadPresets(const Json& value)
+	{
+		m_presets = value.is_object() ? value : Json::object();
+		if (alive())
+			showPresets();
+	}
+
+	// What a track controls preset sets: the three settings with the preset's values for the types it has (reference
+	// manual p. 191), a width it doesn't have at the default.
+	std::map<std::string, Json> TrackList::presetSettings(const Json& preset) const
+	{
+		Json controls = m_controls;
+		Json groups = m_groups;
+		Json widths = m_widths;
+		if (!widths.contains("controls") || !widths.at("controls").is_object())
+			widths["controls"] = Json::object();
+		const Json& presetControls = preset.value("controls", Json::object());
+		const Json& presetGroups = preset.value("groups", Json::object());
+		const Json presetWidths = preset.value("widths", Json::object());
+		const Json defaultAreas = m_defaultWidths.value("controls", Json::object());
+		for (auto type = presetControls.begin(); type != presetControls.end(); ++type)
+		{
+			controls[type.key()] = type.value();
+			if (const auto group = presetGroups.find(type.key()); group != presetGroups.end() && !group->empty())
+				groups[type.key()] = *group;
+			else
+				groups.erase(type.key());
+			const Json areas = presetWidths.value("controls", Json::object());
+			if (const auto width = areas.find(type.key()); width != areas.end())
+				widths["controls"][type.key()] = *width;
+			else if (const auto fallback = defaultAreas.find(type.key()); fallback != defaultAreas.end())
+				widths["controls"][type.key()] = *fallback;
+		}
+		for (const char* key : {"name", "output"})
+			if (const auto width = presetWidths.find(key); width != presetWidths.end())
+				widths[key] = *width;
+			else if (m_defaultWidths.contains(key))
+				widths[key] = m_defaultWidths.at(key);
+		return {{"ui.trackControls", controls}, {"ui.trackControlGroups", groups}, {"ui.trackWidths", widths}};
+	}
+
+	// The presets in the Switch Presets menu, and the name of the one the settings are those of in the list's left
+	// corner (reference manual p. 191).
+	void TrackList::showPresets()
+	{
+		if (!alive())
+			return;
+		std::string chosen;
+		std::string items;
+		for (auto preset = m_presets.begin(); preset != m_presets.end(); ++preset)
+		{
+			if (!preset.value().is_object())
+				continue;
+			const std::map<std::string, Json> settings = presetSettings(preset.value());
+			const bool current = settings.at("ui.trackControls") == m_controls &&
+				settings.at("ui.trackControlGroups") == m_groups && settings.at("ui.trackWidths") == m_widths;
+			if (current && chosen.empty())
+				chosen = preset.key();
+			const std::string name = Rml::StringUtilities::EncodeRml(preset.key());
+			items += R"(<menuitem preset=")" + name + R"(")";
+			items += current && chosen == preset.key() ? " checked>" : ">";
+			items += name + "</menuitem>";
+		}
+		if (items.empty())
+			items = R"(<menuitem disabled="">No Presets</menuitem>)";
+		if (m_presetsMenu != nullptr && m_presetsMenu->GetInnerRML() != items)
+			m_presetsMenu->SetInnerRML(items);
+		if (m_presetName != nullptr)
+		{
+			const std::string text = Rml::StringUtilities::EncodeRml(chosen);
+			if (m_presetName->GetInnerRML() != text)
+				m_presetName->SetInnerRML(text);
+		}
+	}
+
+	void TrackList::presetsMenuEvent(Rml::Event& event)
+	{
+		const Rml::Element* item = event.GetTargetElement();
+		while (item != nullptr && item != m_presetsMenu && !item->HasAttribute("preset"))
+			item = item->GetParentNode();
+		if (item == nullptr || item == m_presetsMenu || item->HasAttribute("disabled"))
+			return;
+		const auto preset = m_presets.find(item->GetAttribute<Rml::String>("preset", ""));
+		if (preset == m_presets.end() || !preset->is_object())
+			return;
+		for (const auto& [key, value] : presetSettings(*preset))
+			m_binding.send("settings.set", {{"key", key}, {"value", value}});
 	}
 
 	void TrackList::layout()
@@ -1420,6 +1562,9 @@ namespace gnubase::ui
 		std::optional<double> nameWidth = widthOf(m_widths, "name");
 		if (!nameWidth)
 			nameWidth = widthOf(m_defaultWidths, "name");
+		std::optional<double> outputWidth = widthOf(m_widths, "output");
+		if (!outputWidth)
+			outputWidth = widthOf(m_defaultWidths, "output");
 		const Json controlsWidths = m_widths.value("controls", Json::object());
 		const Json defaultControls = m_defaultWidths.value("controls", Json::object());
 		m_tempoFields.clear(); // the rows' fields as they are now, for showTempo's frames (#1406)
@@ -1514,9 +1659,46 @@ namespace gnubase::ui
 				if (width)
 					setWidth(controls, *width);
 			}
+			// A group's controls (ui.trackControlGroups) go in one unit, so that they wrap onto the next line together.
 			std::string rml;
-			for (const std::string& control : shown)
-				rml += buttonRml(control);
+			const Json groups = m_groups.value(row.type, Json::array());
+			// The output and channel controls side by side are a unit, which has the setting's width.
+			const auto pairAt = [&shown](size_t index)
+			{
+				return index + 1 < shown.size() &&
+					((shown[index] == "output" && shown[index + 1] == "midiChannel") ||
+						(shown[index] == "midiChannel" && shown[index + 1] == "output"));
+			};
+			const auto pairRml = [&shown](size_t index)
+			{
+				return R"(<span class="output-group">)" + buttonRml(shown[index]) + buttonRml(shown[index + 1]) +
+					"</span>";
+			};
+			for (size_t next = 0; next < shown.size();)
+			{
+				const size_t group = groupOf(groups, shown[next]);
+				size_t end = next + 1;
+				while (group != std::string::npos && end < shown.size() && groupOf(groups, shown[end]) == group)
+					++end;
+				if (end == next + 1 && pairAt(next) && group == std::string::npos &&
+					groupOf(groups, shown[next + 1]) == std::string::npos)
+				{
+					rml += pairRml(next);
+					next += 2;
+					continue;
+				}
+				const bool together = end - next > 1;
+				if (together)
+					rml += R"(<span class="control-group">)";
+				while (next < end)
+				{
+					const bool pair = next + 1 < end && pairAt(next);
+					rml += pair ? pairRml(next) : buttonRml(shown[next]);
+					next += pair ? 2 : 1;
+				}
+				if (together)
+					rml += "</span>";
+			}
 			if (controls->GetAttribute<Rml::String>("controls", "") != rml)
 			{
 				controls->SetAttribute("controls", rml);
@@ -1532,10 +1714,19 @@ namespace gnubase::ui
 			}
 			const std::vector<bool>& lanes = reading[row.id];
 			const bool locked = lockedByFreeze(project, row.id);
-			for (int c = 0; c < controls->GetNumChildren(); ++c)
+			// A group's controls are in a span of their own.
+			Rml::ElementList buttons;
+			controls->QuerySelectorAll(buttons, "[control]");
+			for (Rml::Element* button : buttons)
 			{
-				Rml::Element* button = controls->GetChild(c);
 				const auto name = button->GetAttribute<Rml::String>("control", "");
+				// The output control alone has the width; beside the channel control, their unit has it, and the style
+				// sheets give the output control what the channel control leaves.
+				if (name == "output" && outputWidth)
+				{
+					Rml::Element* parent = button->GetParentNode();
+					setWidth(parent != nullptr && parent->IsClassSet("output-group") ? parent : button, *outputWidth);
+				}
 				if (name == "currentTempo" || name == "tempoType")
 				{
 					m_tempoFields.emplace_back(button->GetObserverPtr()); // fields, which showTempo fills
@@ -2330,6 +2521,11 @@ namespace gnubase::ui
 		if (m_versionsMenu != nullptr && event.GetCurrentElement() == m_versionsMenu)
 		{
 			versionsMenuEvent(event);
+			return;
+		}
+		if (m_presetsMenu != nullptr && event.GetCurrentElement() == m_presetsMenu)
+		{
+			presetsMenuEvent(event);
 			return;
 		}
 		Rml::Element* target = event.GetTargetElement();

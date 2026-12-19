@@ -19,6 +19,14 @@
 	min-height: 32dp;
 }
 
+/* The toolbar's buttons take the width of their labels, so that the Snap Type and Grid Type menus, which show the
+   chosen type's name, fit beside the tools at the lower zone's width without a second row. */
+.audio-part-editor-toolbar button
+{
+	min-width: 0;
+	padding: 4dp 6dp;
+}
+
 .ape-info
 {
 	flex-shrink: 0;

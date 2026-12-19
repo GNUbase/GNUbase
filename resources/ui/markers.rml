@@ -103,16 +103,16 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="markers.title">
 	<div id="toolbar" class="toolbar">
-		<select id="marker-track" title="Set Focus to Marker Track"/>
-		<button id="add-position-marker" title="Add Position Marker">Add Marker</button>
-		<button id="add-cycle-marker" title="Add Cycle Marker">Add Cycle Marker</button>
-		<button id="remove-marker" title="Remove Marker">Remove</button>
-		<button id="marker-functions" menu="marker-functions-menu" title="Functions">Functions</button>
-		<button id="marker-columns" menu="marker-columns-menu" title="Show or Hide Columns">Columns</button>
-		<button id="marker-auto-scroll" type="toggle" title="Auto-Scroll with Project Cursor">Auto-Scroll</button>
-		<button id="marker-settings" menu="marker-settings-menu" title="Marker Settings">Settings</button>
+		<select id="marker-track" data-i18n-title="markers.focusTip"/>
+		<button id="add-position-marker" data-i18n-title="markers.addPositionTip" data-i18n="markers.addPosition">Add Marker</button>
+		<button id="add-cycle-marker" data-i18n-title="markers.addCycle" data-i18n="markers.addCycle">Add Cycle Marker</button>
+		<button id="remove-marker" data-i18n-title="markers.removeTip" data-i18n="markers.remove">Remove</button>
+		<button id="marker-functions" menu="marker-functions-menu" data-i18n-title="markers.functions" data-i18n="markers.functions">Functions</button>
+		<button id="marker-columns" menu="marker-columns-menu" data-i18n-title="markers.columnsTip" data-i18n="markers.columns">Columns</button>
+		<button id="marker-auto-scroll" type="toggle" data-i18n-title="markers.autoScrollTip" data-i18n="markers.autoScroll">Auto-Scroll</button>
+		<button id="marker-settings" menu="marker-settings-menu" data-i18n-title="markers.settingsTip" data-i18n="markers.settings">Settings</button>
 	</div>
 	<listview id="marker-list" multiple="multiple">
 		<table>
@@ -124,21 +124,21 @@
 	</listview>
 
 	<menu id="marker-functions-menu">
-		<menuitem id="move-to-cursor">Move Markers to Cursor</menuitem>
-		<menuitem id="reassign-position-ids">Reassign Position Marker IDs</menuitem>
-		<menuitem id="reassign-cycle-ids">Reassign Cycle Marker IDs</menuitem>
+		<menuitem id="move-to-cursor" data-i18n="markers.moveToCursor">Move Markers to Cursor</menuitem>
+		<menuitem id="reassign-position-ids" data-i18n="markers.reassignPositionIds">Reassign Position Marker IDs</menuitem>
+		<menuitem id="reassign-cycle-ids" data-i18n="markers.reassignCycleIds">Reassign Cycle Marker IDs</menuitem>
 	</menu>
 	<menu id="marker-columns-menu">
-		<menuitem id="column-number" type="toggle" checked="checked">ID</menuitem>
-		<menuitem id="column-type" type="toggle" checked="checked">Type</menuitem>
-		<menuitem id="column-end" type="toggle" checked="checked">End</menuitem>
-		<menuitem id="column-length" type="toggle" checked="checked">Length</menuitem>
-		<menuitem id="column-description" type="toggle" checked="checked">Description</menuitem>
+		<menuitem id="column-number" type="toggle" checked="checked" data-i18n="markers.columnId">ID</menuitem>
+		<menuitem id="column-type" type="toggle" checked="checked" data-i18n="markers.columnType">Type</menuitem>
+		<menuitem id="column-end" type="toggle" checked="checked" data-i18n="markers.columnEnd">End</menuitem>
+		<menuitem id="column-length" type="toggle" checked="checked" data-i18n="markers.columnLength">Length</menuitem>
+		<menuitem id="column-description" type="toggle" checked="checked" data-i18n="markers.columnDescription">Description</menuitem>
 	</menu>
 	<menu id="marker-settings-menu">
-		<menuitem id="show-marker-ids" type="toggle">Show Marker IDs on Marker Track</menuitem>
-		<menuitem id="cycle-follows" type="toggle">Cycle Follows When Locating to Markers</menuitem>
-		<menuitem id="sync-selection" type="toggle">Sync Selection</menuitem>
+		<menuitem id="show-marker-ids" type="toggle" data-i18n="markers.showIds">Show Marker IDs on Marker Track</menuitem>
+		<menuitem id="cycle-follows" type="toggle" data-i18n="markers.cycleFollows">Cycle Follows When Locating to Markers</menuitem>
+		<menuitem id="sync-selection" type="toggle" data-i18n="markers.syncSelection">Sync Selection</menuitem>
 	</menu>
 </body>
 </rml>

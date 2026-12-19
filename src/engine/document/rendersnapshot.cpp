@@ -595,6 +595,8 @@ namespace gnubase::engine
 			case AutomationTargetType::PanLeft:
 			case AutomationTargetType::PanRight:
 			case AutomationTargetType::Mute:
+			case AutomationTargetType::SendOn:
+			case AutomationTargetType::SendPreFader:
 			case AutomationTargetType::SendLevel:
 				return true;
 			default:
@@ -1194,7 +1196,8 @@ namespace gnubase::engine
 			}
 			if (!crossings.empty())
 			{
-				breaks.insert(breaks.end(), crossings.begin(), crossings.end());
+				for (const int64_t crossing : crossings)
+					breaks.push_back(crossing);
 				std::sort(breaks.begin(), breaks.end());
 				breaks.erase(std::unique(breaks.begin(), breaks.end()), breaks.end());
 			}
@@ -1506,6 +1509,14 @@ namespace gnubase::engine
 				RenderSlot slot;
 				slot.id = channel.id;
 				slot.plugin = render.instrument;
+				slot.parameters = channel.instrumentParameters;
+				slot.state = channel.instrumentState;
+				if (const auto reported = project.pluginParameters.find(channel.id);
+					reported != project.pluginParameters.end())
+					for (const PluginParameter& parameter : reported->second)
+						if (parameter.automatable && !parameter.hidden && !parameter.readOnly)
+							slot.parameterInfos.push_back({parameter.id, parameter.minimum, parameter.maximum,
+								parameter.defaultValue, parameter.value, parameter.stepped, parameter.fromPlugin});
 				render.instrumentSlot = std::move(slot);
 			}
 			const auto path = [&project](ObjectId id)

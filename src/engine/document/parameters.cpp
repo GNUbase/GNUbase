@@ -90,7 +90,25 @@ namespace gnubase::engine
 			processors::ParameterInfo info; // its range, default, unit and options
 			std::string module;             // the plugin parameter's group path, as the plugin reported it
 			bool pluginText = false;        // use the slot plugin's own value and text conversion
+			ObjectId pluginSlot = 0;        // the slot whose plugin converts the text, or 0 for target.slot
 		};
+
+		// A channel that hosts a plugin instrument (#73), whose slot id is the channel's.
+		bool isHostedInstrument(const Channel& channel)
+		{
+			return !channel.instrument.empty() && processors::findBuiltin(channel.instrument) == nullptr &&
+				isPluginId(channel.instrument);
+		}
+
+		// The channel whose hosted instrument is the slot with this id, or nullptr.
+		const Channel* hostedInstrumentChannel(const Project& project, ObjectId slot)
+		{
+			const auto found = project.channels.find(slot);
+			if (found == project.channels.end() || !isHostedInstrument(found->second))
+				return nullptr;
+			const auto track = project.trackById.find(found->second.track);
+			return track != project.trackById.end() && hostsInstrument(track->second.type) ? &found->second : nullptr;
+		}
 
 		// A command's value and text conversions through the plugins of its slots. A plugin that got no answer to one
 		// query isn't asked again for the rest of the command, so a hung host stalls the command once, not per
@@ -102,33 +120,40 @@ namespace gnubase::engine
 
 			std::optional<std::string> toText(const ChannelParameter& parameter, double value)
 			{
-				if (!parameter.pluginText || m_unanswered.count(parameter.target.slot) != 0)
+				const ObjectId slot = textSlot(parameter);
+				if (!parameter.pluginText || m_unanswered.count(slot) != 0)
 					return std::nullopt;
 				const ProjectModel::SlotParameterText& text = m_model.slotParameterText();
 				if (text.valueToText == nullptr)
 					return std::nullopt;
 				const ProjectModel::SlotParameterText::ValueText converted =
-					text.valueToText(parameter.target.slot, parameter.target.parameter, value);
+					text.valueToText(slot, parameter.target.parameter, value);
 				if (converted.unanswered)
-					m_unanswered.insert(parameter.target.slot);
+					m_unanswered.insert(slot);
 				return converted.text;
 			}
 
 			std::optional<double> toValue(const ChannelParameter& parameter, const std::string& text)
 			{
-				if (!parameter.pluginText || m_unanswered.count(parameter.target.slot) != 0)
+				const ObjectId slot = textSlot(parameter);
+				if (!parameter.pluginText || m_unanswered.count(slot) != 0)
 					return std::nullopt;
 				const ProjectModel::SlotParameterText& converter = m_model.slotParameterText();
 				if (converter.textToValue == nullptr)
 					return std::nullopt;
 				const ProjectModel::SlotParameterText::TextValue converted =
-					converter.textToValue(parameter.target.slot, parameter.target.parameter, text);
+					converter.textToValue(slot, parameter.target.parameter, text);
 				if (converted.unanswered)
-					m_unanswered.insert(parameter.target.slot);
+					m_unanswered.insert(slot);
 				return converted.value;
 			}
 
 		private:
+			static ObjectId textSlot(const ChannelParameter& parameter)
+			{
+				return parameter.pluginSlot != 0 ? parameter.pluginSlot : parameter.target.slot;
+			}
+
 			const ProjectModel& m_model;
 			std::set<ObjectId> m_unanswered;
 		};
@@ -162,14 +187,42 @@ namespace gnubase::engine
 			if (const processors::BuiltinInfo* instrument = processors::findBuiltin(channel.instrument))
 				for (const processors::ParameterInfo& parameter : instrument->parameters)
 					parameters.push_back({{AutomationTargetType::Instrument, parameter.id, 0, 0, 0}, parameter});
+			if (isHostedInstrument(channel))
+				if (const auto reported = project.pluginParameters.find(channel.id);
+					reported != project.pluginParameters.end())
+					for (const PluginParameter& parameter : reported->second)
+					{
+						if (!parameter.automatable || parameter.hidden || parameter.readOnly)
+							continue;
+						ChannelParameter each;
+						each.target = {AutomationTargetType::Instrument, parameter.id, 0, 0, 0};
+						each.info.id = parameter.id;
+						each.info.name = parameter.name;
+						each.info.minimum = parameter.minimum;
+						each.info.maximum = parameter.maximum;
+						each.info.defaultValue = parameter.defaultValue;
+						each.info.stepped = parameter.stepped;
+						each.info.stepCount = parameter.stepCount;
+						each.module = parameter.module;
+						each.pluginText = true;
+						each.pluginSlot = channel.id;
+						parameters.push_back(std::move(each));
+					}
 			if (channel.format != ChannelFormat::None)
 			{
 				for (const processors::ParameterInfo& parameter : stripParameters())
 					parameters.push_back({{AutomationTargetType::Strip, parameter.id, 0, 0, 0}, parameter});
 				for (uint8_t number = 1; number <= g_maxSends; ++number)
+				{
 					parameters.push_back({{AutomationTargetType::SendLevel, 0, number, 0, 0},
 						{0, "Send " + std::to_string(number) + " level", g_minChannelVolume, project.maxVolume, 0.0,
 							"dB", false, 0, {}}});
+					parameters.push_back({{AutomationTargetType::SendOn, 0, number, 0, 0},
+						{0, "Send " + std::to_string(number) + " on", 0.0, 1.0, 0.0, "", true, 1, {"Off", "On"}}});
+					parameters.push_back({{AutomationTargetType::SendPreFader, 0, number, 0, 0},
+						{0, "Send " + std::to_string(number) + " pre/post", 0.0, 1.0, 0.0, "", true, 1,
+							{"Post", "Pre"}}});
+				}
 			}
 			// The MIDI effects in its MIDI insert and send slots.
 			for (uint8_t number = 0; number < 2 * midi::g_effectSlots; ++number)
@@ -214,6 +267,20 @@ namespace gnubase::engine
 			return parameters;
 		}
 
+		void setInstrumentValue(Project& project, Channel& channel, uint32_t id, double value)
+		{
+			channel.instrumentParameters[id] = value;
+			if (!isHostedInstrument(channel))
+				return;
+			// The value came from the host, so the automation sends it; the plugin's own reported value stays for
+			// when the value set is undone.
+			if (const auto reported = project.pluginParameters.find(channel.id);
+				reported != project.pluginParameters.end())
+				for (PluginParameter& each : reported->second)
+					if (each.id == id)
+						each.fromPlugin = false;
+		}
+
 		// A hosted effect's default quick controls: the first 8 automatable, non-hidden, writable parameters, in the
 		// order the plug-in reported them (plugin.parameters), of the first hosted (non-built-in) insert in a channel's
 		// slot order that has any, as plugin targets of that insert's slot. Built-in plugins are left out, their
@@ -254,12 +321,12 @@ namespace gnubase::engine
 					*type != AutomationTargetType::PanLeft && *type != AutomationTargetType::PanRight &&
 					*type != AutomationTargetType::Mute && *type != AutomationTargetType::Instrument &&
 					*type != AutomationTargetType::Plugin && *type != AutomationTargetType::Strip &&
-					*type != AutomationTargetType::MidiEffect && *type != AutomationTargetType::SendLevel))
+					*type != AutomationTargetType::MidiEffect && !isSendAutomation(*type)))
 				throw CommandError("target.type must be volume, pan, panLeft, panRight, mute, instrument, plugin, "
-								   "strip, midiEffect or sendLevel");
+								   "strip, midiEffect, sendLevel, sendOn or sendPreFader");
 			const bool plugin = *type == AutomationTargetType::Plugin;
 			const bool effect = *type == AutomationTargetType::MidiEffect;
-			const bool send = *type == AutomationTargetType::SendLevel;
+			const bool send = isSendAutomation(*type);
 			const bool parameter =
 				*type == AutomationTargetType::Instrument || *type == AutomationTargetType::Strip || plugin || effect;
 			for (const auto& item : json.items())
@@ -308,7 +375,32 @@ namespace gnubase::engine
 			if (target.type == AutomationTargetType::Plugin)
 			{
 				const auto slot = project.slots.find(target.slot);
-				require(slot != project.slots.end() && slot->second.channel == channel.id,
+				if (slot == project.slots.end())
+				{
+					// A hosted instrument's slot has the channel's id (#73).
+					if (const Channel* hosted = hostedInstrumentChannel(project, target.slot);
+						hosted != nullptr && hosted->id == channel.id)
+					{
+						const std::vector<ChannelParameter>& listed = parameters;
+						const auto instrument = std::find_if(listed.begin(), listed.end(),
+							[&target](const ChannelParameter& parameter)
+							{
+								return parameter.target.type == AutomationTargetType::Instrument &&
+									parameter.target.parameter == target.parameter;
+							});
+						if (instrument != listed.end())
+						{
+							ChannelParameter alias = *instrument;
+							alias.target = target;
+							alias.pluginSlot = channel.id;
+							return alias;
+						}
+						throw CommandError(
+							channel.instrument + " has no parameter " + std::to_string(target.parameter));
+					}
+					throw CommandError("channel " + idText(channel.id) + " has no slot " + idText(target.slot));
+				}
+				require(slot->second.channel == channel.id,
 					"channel " + idText(channel.id) + " has no slot " + idText(target.slot));
 				throw CommandError(slot->second.plugin + " has no parameter " + std::to_string(target.parameter));
 			}
@@ -339,7 +431,32 @@ namespace gnubase::engine
 		{
 			if (parameter.target.type == AutomationTargetType::Plugin)
 			{
-				const Slot& slot = project.slots.at(parameter.target.slot);
+				const auto slotIt = project.slots.find(parameter.target.slot);
+				if (slotIt == project.slots.end())
+				{
+					if (const Channel* hosted = hostedInstrumentChannel(project, parameter.target.slot);
+						hosted != nullptr && hosted->id == channel.id)
+					{
+						if (const auto reported = project.pluginParameters.find(channel.id);
+							reported != project.pluginParameters.end())
+							for (const PluginParameter& each : reported->second)
+								if (each.id == parameter.target.parameter)
+								{
+									if (each.fromPlugin)
+										return each.value;
+									if (const auto set = channel.instrumentParameters.find(parameter.target.parameter);
+										set != channel.instrumentParameters.end())
+										return set->second;
+									return each.value;
+								}
+						if (const auto set = channel.instrumentParameters.find(parameter.target.parameter);
+							set != channel.instrumentParameters.end())
+							return set->second;
+						return parameter.info.defaultValue;
+					}
+					return parameter.info.defaultValue;
+				}
+				const Slot& slot = slotIt->second;
 				const processors::BuiltinInfo* builtin = processors::findBuiltinPlugin(slot.plugin);
 				// A parameter of the built-in plugin itself: its state and the values set on top of it.
 				if (builtin != nullptr && processors::findParameter(*builtin, parameter.target.parameter) != nullptr)
@@ -366,6 +483,10 @@ namespace gnubase::engine
 			}
 			switch (parameter.target.type)
 			{
+			case AutomationTargetType::SendOn:
+				return channel.sends[parameter.target.number - 1].on ? 1.0 : 0.0;
+			case AutomationTargetType::SendPreFader:
+				return channel.sends[parameter.target.number - 1].preFader ? 1.0 : 0.0;
 			case AutomationTargetType::SendLevel:
 				return channel.sends[parameter.target.number - 1].level;
 			case AutomationTargetType::Volume:
@@ -388,6 +509,21 @@ namespace gnubase::engine
 			}
 			default:
 			{
+				if (isHostedInstrument(channel))
+				{
+					if (const auto reported = project.pluginParameters.find(channel.id);
+						reported != project.pluginParameters.end())
+						for (const PluginParameter& each : reported->second)
+							if (each.id == parameter.target.parameter)
+							{
+								if (each.fromPlugin)
+									return each.value;
+								if (const auto set = channel.instrumentParameters.find(parameter.target.parameter);
+									set != channel.instrumentParameters.end())
+									return set->second;
+								return each.value;
+							}
+				}
 				const auto set = channel.instrumentParameters.find(parameter.target.parameter);
 				return set != channel.instrumentParameters.end() ? set->second : parameter.info.defaultValue;
 			}
@@ -398,21 +534,39 @@ namespace gnubase::engine
 		{
 			if (parameter.target.type == AutomationTargetType::Plugin)
 			{
-				Slot& slot = project.slots.at(parameter.target.slot);
-				slot.parameters[parameter.target.parameter] = value;
-				// The document's value follows what the plugin has, and it came from the host: the automation sends it.
-				if (const auto reported = project.pluginParameters.find(slot.id);
-					reported != project.pluginParameters.end())
-					for (PluginParameter& each : reported->second)
-						if (each.id == parameter.target.parameter)
-						{
-							each.value = value;
-							each.fromPlugin = false;
-						}
+				const auto slotIt = project.slots.find(parameter.target.slot);
+				if (slotIt != project.slots.end())
+				{
+					Slot& slot = slotIt->second;
+					slot.parameters[parameter.target.parameter] = value;
+					// The document's value follows what the plugin has, and it came from the host: the automation
+					// sends it.
+					if (const auto reported = project.pluginParameters.find(slot.id);
+						reported != project.pluginParameters.end())
+						for (PluginParameter& each : reported->second)
+							if (each.id == parameter.target.parameter)
+							{
+								each.value = value;
+								each.fromPlugin = false;
+							}
+					return;
+				}
+				if (const Channel* hosted = hostedInstrumentChannel(project, parameter.target.slot);
+					hosted != nullptr && hosted->id == channel.id)
+				{
+					setInstrumentValue(project, channel, parameter.target.parameter, value);
+					return;
+				}
 				return;
 			}
 			switch (parameter.target.type)
 			{
+			case AutomationTargetType::SendOn:
+				channel.sends[parameter.target.number - 1].on = value != 0.0;
+				break;
+			case AutomationTargetType::SendPreFader:
+				channel.sends[parameter.target.number - 1].preFader = value != 0.0;
+				break;
 			case AutomationTargetType::SendLevel:
 				channel.sends[parameter.target.number - 1].level = value;
 				break;
@@ -444,7 +598,7 @@ namespace gnubase::engine
 				break;
 			}
 			default:
-				channel.instrumentParameters[parameter.target.parameter] = value;
+				setInstrumentValue(project, channel, parameter.target.parameter, value);
 				break;
 			}
 		}
@@ -492,6 +646,8 @@ namespace gnubase::engine
 				return "pan";
 			case AutomationTargetType::Mute:
 				return "mute";
+			case AutomationTargetType::SendOn:
+			case AutomationTargetType::SendPreFader:
 			case AutomationTargetType::SendLevel:
 				return "sends";
 			case AutomationTargetType::Strip:
@@ -585,6 +741,14 @@ namespace gnubase::engine
 				case AutomationTargetType::Mute:
 					to.mute = newValue != 0.0;
 					break;
+				case AutomationTargetType::SendOn:
+					if (to.format != ChannelFormat::None)
+						to.sends[parameter.target.number - 1].on = newValue != 0.0;
+					break;
+				case AutomationTargetType::SendPreFader:
+					if (to.format != ChannelFormat::None)
+						to.sends[parameter.target.number - 1].preFader = newValue != 0.0;
+					break;
 				case AutomationTargetType::SendLevel: // only a channel with audio has sends
 					if (to.format != ChannelFormat::None)
 					{
@@ -652,11 +816,14 @@ namespace gnubase::engine
 			for (const ChannelParameter& parameter : channelParameters(project, channel))
 			{
 				std::string group = "Channel";
-				if (parameter.target.type == AutomationTargetType::SendLevel)
+				if (isSendAutomation(parameter.target.type))
 					group = "Sends";
 				if (parameter.target.type == AutomationTargetType::Instrument)
 				{
-					group = processors::findBuiltin(channel.instrument)->name;
+					if (const processors::BuiltinInfo* info = processors::findBuiltin(channel.instrument))
+						group = info->name;
+					else
+						group = parameter.module.empty() ? channel.instrument : parameter.module;
 				}
 				else if (parameter.target.type == AutomationTargetType::Plugin)
 				{
@@ -685,8 +852,15 @@ namespace gnubase::engine
 				if (const Channel* played = instrumentChannelOf(project, track->second))
 					for (const ChannelParameter& parameter : channelParameters(project, *played))
 						if (parameter.target.type == AutomationTargetType::Instrument)
-							add(parameter.target, describe(project, *played, parameter, texts),
-								processors::findBuiltin(played->instrument)->name);
+						{
+							const processors::BuiltinInfo* info = processors::findBuiltin(played->instrument);
+							std::string groupName = played->instrument;
+							if (info != nullptr)
+								groupName = info->name;
+							else if (!parameter.module.empty())
+								groupName = parameter.module;
+							add(parameter.target, describe(project, *played, parameter, texts), groupName);
+						}
 			if (track->second.type != TrackType::Midi && track->second.type != TrackType::Instrument)
 				return {{"targets", std::move(targets)}};
 			const auto midi = [&](AutomationTargetType type, uint8_t number, const std::string& name, double value)
@@ -746,7 +920,8 @@ namespace gnubase::engine
 			}
 			const double before = value(project, channel, parameter);
 			setValue(project, channel, parameter, newValue);
-			if (parameter.target.type == AutomationTargetType::Plugin)
+			if (parameter.target.type == AutomationTargetType::Plugin &&
+				project.slots.count(parameter.target.slot) != 0)
 				context.emit("plugin.changed", {{"slot", model.describeSlot(project, parameter.target.slot)}});
 			else
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
@@ -1184,8 +1359,7 @@ namespace gnubase::engine
 		ObjectId owner = 0;
 		if (played != nullptr && !played->instrument.empty())
 		{
-			// The instrument the track plays decides. A hosted one has no defaults until its parameters are wired
-			// (#73).
+			// The instrument the track plays decides. A hosted one has no defaults yet.
 			if (processors::findBuiltin(played->instrument) != nullptr)
 				for (const uint32_t id : processors::defaultQuickControls(played->instrument))
 					targets.push_back({AutomationTargetType::Instrument, id, 0, 0, 0});
@@ -1218,7 +1392,7 @@ namespace gnubase::engine
 				 {{"type", "string"},
 					 {"enum",
 						 {"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip", "midiEffect",
-							 "sendLevel"}}}},
+							 "sendLevel", "sendOn", "sendPreFader"}}}},
 				{"parameter", {{"type", "integer"}, {"minimum", 0}, {"maximum", UINT32_MAX}}},
 				{"slot", {{"type", "integer"}, {"minimum", 0}}}, {"number", {{"type", "integer"}, {"minimum", 0}}}},
 			{"type"});
@@ -1229,7 +1403,8 @@ namespace gnubase::engine
 			{"parameter.list", 1,
 				"The automatable parameters of a channel: on channels with audio the fader's volume (in dB, up to the "
 				"project's maxVolume), pan, panLeft and panRight (-1 to 1, see channel.set) and mute (0 off, 1 on, the "
-				"channel's mute button), audio send levels (sendLevel, number 1-8, in dB), and on instrument tracks "
+				"channel's mute button), audio send controls (sendLevel in dB, sendOn and sendPreFader as stepped "
+				"0/1 values, number 1-8), and on instrument tracks "
 				"the parameters of their built-in instrument (see "
 				"processor.list), then on channels with audio the channel strip's sections (targets of type strip: the "
 				"pre section's gain, phase and low and high cut, the equalizer's bypass and bands and the gate, "
@@ -1601,7 +1776,7 @@ namespace gnubase::engine
 				 {{"type", "string"},
 					 {"enum",
 						 {"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip", "midiEffect",
-							 "sendLevel"}}}},
+							 "sendLevel", "sendOn", "sendPreFader"}}}},
 				{"parameter", {{"type", "integer"}, {"minimum", 0}, {"maximum", UINT32_MAX}}},
 				{"slot", {{"type", "integer"}, {"minimum", 0}}}, {"number", {{"type", "integer"}, {"minimum", 0}}}},
 			{"type"});
@@ -1664,7 +1839,7 @@ namespace gnubase::engine
 				"Default QCs from Plug-in, reference manual p. 1010), as a new track gets them (p. 1007): a built-in "
 				"instrument's main parameters (the sampler's sound parameters, the drum machine's global ones, another "
 				"instrument's first 8), a MIDI track's those of the instrument track it plays, with that track in the "
-				"targets; a hosted instrument gives none until its parameters are wired (#73). A track that plays no "
+				"targets; a hosted instrument gives none yet. A track that plays no "
 				"instrument gets the defaults of its channel's first hosted (non-built-in) effect insert that has "
 				"parameters (GNUbase's choice): that plug-in's first 8 automatable, non-hidden, writable parameters in "
 				"the "

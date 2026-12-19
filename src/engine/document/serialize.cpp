@@ -135,6 +135,8 @@ namespace gnubase::engine
 			{AutomationTargetType::MidiEffect, "midiEffect"},
 			{AutomationTargetType::PolyPressure, "polyPressure"},
 			{AutomationTargetType::SendLevel, "sendLevel"},
+			{AutomationTargetType::SendOn, "sendOn"},
+			{AutomationTargetType::SendPreFader, "sendPreFader"},
 		};
 
 		constexpr struct
@@ -1058,6 +1060,8 @@ namespace gnubase::engine
 					{"preFader", source.preFader}});
 			json["instrumentSideChain"] = std::move(sideChain);
 		}
+		if (channel.instrumentState)
+			json["instrumentState"] = toBase64(*channel.instrumentState);
 		return json;
 	}
 
@@ -1588,6 +1592,8 @@ namespace gnubase::engine
 			json["number"] = target.number;
 			json["parameter"] = target.parameter;
 			break;
+		case AutomationTargetType::SendOn:
+		case AutomationTargetType::SendPreFader:
 		case AutomationTargetType::SendLevel:
 			json["number"] = target.number;
 			break;
@@ -1970,7 +1976,8 @@ namespace gnubase::engine
 
 		// The values of a channel's instrument parameters from a file. Like parameter.set, values beyond a parameter's
 		// range stop at its ends and stepped ones round, since a newer build may have widened the range; values of
-		// parameters the instrument doesn't have, e.g. from a newer build, are left out.
+		// parameters the instrument doesn't have, e.g. from a newer build, are left out. A hosted plugin instrument's
+		// values are kept as they are, as a plugin slot's are, since this build may not know the plugin.
 		std::map<uint32_t, double> instrumentParametersFromJson(
 			const Json& json, const std::string& instrument, const std::string& name)
 		{
@@ -1978,6 +1985,7 @@ namespace gnubase::engine
 				throw std::invalid_argument(name + " instrumentParameters must be a list");
 			std::map<uint32_t, double> values;
 			const processors::BuiltinInfo* info = processors::findBuiltin(instrument);
+			const bool plugin = info == nullptr && isPluginId(instrument);
 			for (const Json& item : json)
 			{
 				if (!item.is_object() || !item.contains("parameter") || !isParameterId(item.at("parameter")) ||
@@ -1986,19 +1994,39 @@ namespace gnubase::engine
 				const auto id = item.at("parameter").get<uint32_t>();
 				const processors::ParameterInfo* parameter =
 					info != nullptr ? processors::findParameter(*info, id) : nullptr;
-				if (parameter == nullptr)
+				if (parameter == nullptr && !plugin)
 					continue;
 				const std::string valueName = name + " parameter " + std::to_string(id);
 				double value = item.at("value").get<double>();
 				if (!std::isfinite(value))
 					throw std::invalid_argument(valueName + " must be a finite number");
-				value = std::clamp(value, parameter->minimum, parameter->maximum);
-				if (parameter->stepped)
-					value = std::round(value);
+				if (parameter != nullptr)
+				{
+					value = std::clamp(value, parameter->minimum, parameter->maximum);
+					if (parameter->stepped)
+						value = std::round(value);
+				}
 				if (!values.emplace(id, value).second)
 					throw std::invalid_argument(valueName + " is there twice");
 			}
 			return values;
+		}
+
+		// A hosted plugin instrument's state from a file (#73), base64 like a slot's; a built-in instrument has none.
+		std::shared_ptr<const std::vector<uint8_t>> instrumentStateFromJson(
+			const Json& json, const std::string& instrument, const std::string& name)
+		{
+			if (!isPluginId(instrument) || processors::findBuiltin(instrument) != nullptr)
+				return nullptr;
+			const auto stored = json.find("instrumentState");
+			if (stored == json.end() || stored->is_null())
+				return nullptr;
+			if (!stored->is_string())
+				throw std::invalid_argument(name + " instrumentState must be base64 text");
+			std::optional<std::vector<uint8_t>> state = fromBase64(stored->get<std::string>());
+			if (!state.has_value())
+				throw std::invalid_argument(name + " instrumentState isn't base64");
+			return std::make_shared<const std::vector<uint8_t>>(std::move(*state));
 		}
 
 		// The values of a slot's parameters from a file. A built-in plugin's are checked like instrument parameters;
@@ -2182,6 +2210,11 @@ namespace gnubase::engine
 			double maximum = 1.0;
 			switch (lane.target.type)
 			{
+			case AutomationTargetType::SendOn:
+			case AutomationTargetType::SendPreFader:
+				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
+					lane.target.number <= g_maxSends;
+				break;
 			case AutomationTargetType::SendLevel:
 				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
 					lane.target.number <= g_maxSends;
@@ -3276,6 +3309,7 @@ namespace gnubase::engine
 			if (item.contains("instrumentSideChain"))
 				channel.instrumentSideChain =
 					sideChainFromJson(item.at("instrumentSideChain"), name, "instrumentSideChain");
+			channel.instrumentState = instrumentStateFromJson(item, channel.instrument, name);
 			// Only the sampler plays a sample; files from before sampler tracks have none. Checked once the clips are
 			// read.
 			channel.sample = channel.instrument == "sampler" ? item.value("sample", ObjectId{0}) : 0;

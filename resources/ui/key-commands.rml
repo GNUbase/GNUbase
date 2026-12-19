@@ -167,6 +167,25 @@
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
 
+		local function userSpan(text)
+			return '<span data-i18n-user="">' .. escape(text) .. "</span>"
+		end
+
+		-- Translates a message with user data in arguments: each control-character marker becomes a user data span.
+		local function withUsers(text, users)
+			text = escape(text)
+			for key, value in pairs(users) do
+				local marker = "\x1f" .. key .. "\x1f"
+				local replacement = userSpan(value)
+				local at = text:find(marker, 1, true)
+				while at do
+					text = text:sub(1, at - 1) .. replacement .. text:sub(at + #marker)
+					at = text:find(marker, 1, true)
+				end
+			end
+			return text
+		end
+
 		-- Whether two values from the engine are the same, also objects and lists.
 		local function same(a, b)
 			if type(a) ~= "table" or type(b) ~= "table" then
@@ -212,7 +231,11 @@
 		end
 
 		local function report(document, text)
-			document:GetElementById("keycommands-message").inner_rml = escape(text or "")
+			if type(text) == "table" then
+				document:GetElementById("keycommands-message").inner_rml = text.rml
+			else
+				document:GetElementById("keycommands-message").inner_rml = escape(text or "")
+			end
 		end
 
 		local function macroId(name)
@@ -258,7 +281,8 @@
 			end
 			for _, macro in ipairs(kc.macros) do
 				kc.entries[#kc.entries + 1] = {command = macroId(macro.name), parameters = {},
-					description = "Runs the macro " .. macro.name .. ".", zone = "", defaults = {}, macro = macro}
+					description = gnubase.ui.translate{id="keyCommands.macroDescription",
+						arguments={name=macro.name}}, zone = "", defaults = {}, macro = macro}
 			end
 			-- The user's keys, and those of commands this dialog doesn't list, which stay as they are. A macro's keys
 			-- go with the macro: a new macro of a deleted one's name doesn't get them back.
@@ -339,7 +363,8 @@
 						names[#names + 1] = escape(keyName(keys))
 					end
 					areas[area][#areas[area] + 1] = '<listitem class="command" id="kc-' .. index .. '" value="c' ..
-						index .. '" level="1" kc-command="' .. escape(entry.command) .. '"><span class="name">' ..
+						index .. '" level="1" data-i18n-user="" kc-command="' .. escape(entry.command) ..
+						'"><span class="name">' ..
 						escape(entry.command .. parametersText(entry.parameters)) .. '</span><span class="keys">' ..
 						table.concat(names, ", ") .. "</span></listitem>"
 				end
@@ -348,8 +373,8 @@
 			local rows = {}
 			for _, area in ipairs(order) do
 				rows[#rows + 1] = '<listitem id="kc-area-' .. escape(area) .. '" value="a-' .. escape(area) ..
-					'" level="0"' .. ((filtered or kc.expanded) and " expanded" or "") .. ">" .. escape(area) ..
-					"</listitem>"
+					'" level="0" data-i18n-user=""' .. ((filtered or kc.expanded) and " expanded" or "") ..
+					">" .. escape(area) .. "</listitem>"
 				rows[#rows + 1] = table.concat(areas[area])
 			end
 			local list = document:GetElementById("keycommands-list")
@@ -366,11 +391,20 @@
 			local entry = selectedEntry()
 			local items = {}
 			for index, keys in ipairs(entry and keysOf(entry) or {}) do
-				items[#items + 1] = '<listitem value="k' .. index .. '" keys="' .. escape(keys) .. '">' ..
-					escape(keyName(keys)) .. "</listitem>"
+				items[#items + 1] = '<listitem value="k' .. index .. '" keys="' .. escape(keys) ..
+					'" data-i18n-user="">' .. escape(keyName(keys)) .. "</listitem>"
 			end
 			document:GetElementById("keycommands-keys").inner_rml = table.concat(items)
-			document:GetElementById("keycommands-description").inner_rml = entry and escape(entry.description) or ""
+			local description = ""
+			if entry then
+				if entry.macro then
+					description = withUsers(gnubase.ui.translate{id="keyCommands.macroDescription",
+						arguments={name="\x1fname\x1f"}}, {name = entry.macro.name})
+				else
+					description = userSpan(entry.description)
+				end
+			end
+			document:GetElementById("keycommands-description").inner_rml = description
 		end
 
 		local function refresh(document)
@@ -382,14 +416,15 @@
 			local items = {}
 			for index, macro in ipairs(kc.macros) do
 				items[#items + 1] = '<listitem value="m' .. index ..
-					'" ondblclick="KeyCommands.editMacroName(document)">' .. escape(macro.name) .. "</listitem>"
+					'" data-i18n-user="" ondblclick="KeyCommands.editMacroName(document)">' ..
+					escape(macro.name) .. "</listitem>"
 			end
 			local list = document:GetElementById("keycommands-macros")
 			list.inner_rml = table.concat(items)
 			list:SetAttribute("value", kc.macro and "m" .. kc.macro or "")
 			local commands = {}
 			for index, command in ipairs(kc.macro and kc.macros[kc.macro].commands or {}) do
-				commands[#commands + 1] = '<listitem value="s' .. index .. '">' ..
+				commands[#commands + 1] = '<listitem value="s' .. index .. '" data-i18n-user="">' ..
 					escape(command.command .. parametersText(command.parameters or {})) .. "</listitem>"
 			end
 			local steps = document:GetElementById("keycommands-macro-commands")
@@ -421,10 +456,11 @@
 				names[#names + 1] = name
 			end
 			table.sort(names)
-			local options = {'<option value=""' .. (chosen == "" and " selected" or "") .. ">No Preset</option>"}
+			local options = {'<option value=""' .. (chosen == "" and " selected" or "") .. ">" ..
+				escape(gnubase.ui.translate{id="keyCommands.noPreset"}) .. "</option>"}
 			for _, name in ipairs(names) do
 				options[#options + 1] = '<option value="' .. escape(name) .. '"' ..
-					(name == chosen and " selected" or "") .. ">" .. escape(name) .. "</option>"
+					(name == chosen and " selected" or "") .. ' data-i18n-user="">' .. escape(name) .. "</option>"
 			end
 			kc.updating = true
 			document:GetElementById("keycommands-presets").inner_rml =
@@ -480,7 +516,8 @@
 			local on = document:GetElementById("keycommands-press-key"):HasAttribute("checked")
 			document:GetElementById("key-commands"):SetClass("press-key", on)
 			kc.keyFilter = nil
-			document:GetElementById("keycommands-key-search").inner_rml = "Press a key"
+			document:GetElementById("keycommands-key-search").inner_rml =
+				escape(gnubase.ui.translate{id="keyCommands.pressAKey"})
 			showList(document)
 		end
 
@@ -517,7 +554,7 @@
 			local keys = kept(event)
 			if keys then
 				kc.keyFilter = keys
-				document:GetElementById("keycommands-key-search").inner_rml = escape(keyName(keys))
+				document:GetElementById("keycommands-key-search").inner_rml = userSpan(keyName(keys))
 				showList(document)
 			end
 		end
@@ -564,8 +601,13 @@
 				own[#own + 1] = keys
 			end
 			entry.keys = own
-			report(document, #moved > 0 and keyName(keys) .. " was assigned to " .. table.concat(moved, ", ") ..
-				"; it runs " .. entry.command .. " now" or "")
+			if #moved > 0 then
+				report(document, {rml = withUsers(gnubase.ui.translate{id="keyCommands.keyAssigned",
+					arguments={key="\x1fkey\x1f", commands="\x1fcommands\x1f", command="\x1fcommand\x1f"}},
+					{key = keyName(keys), commands = table.concat(moved, ", "), command = entry.command})})
+			else
+				report(document, "")
+			end
 			refresh(document)
 		end
 
@@ -573,11 +615,13 @@
 			local entry = selectedEntry()
 			local index = tonumber(value(document:GetElementById("keycommands-keys")):match("^k(%d+)$"))
 			if not entry or not index then
-				report(document, "Select the key to remove")
+				report(document, gnubase.ui.translate{id="keyCommands.selectKeyToRemove"})
 				return
 			end
 			-- The reference asks before it removes (p. 1558); Cancel undoes it, as it drops the dialog's changes.
-			ConfirmDialog = {title = "Remove Key Command", message = "Remove this key command?", ok = "Remove",
+			ConfirmDialog = {title = gnubase.ui.translate{id="keyCommands.removeKeyCommand"},
+				message = gnubase.ui.translate{id="keyCommands.removeKeyQuestion"},
+				ok = gnubase.ui.translate{id="common.remove"},
 				onOk = function()
 					local keys = copy(keysOf(entry))
 					table.remove(keys, index)
@@ -607,8 +651,9 @@
 		-- Defaults: every command's default keys; Clear All: no command has keys.
 		function kc.defaults(document)
 			-- The reference asks before it resets (p. 1560); Cancel undoes it, as it drops the dialog's changes.
-			ConfirmDialog = {title = "Reset Key Commands",
-				message = "Reset all key commands to their default settings?", ok = "Reset All",
+			ConfirmDialog = {title = gnubase.ui.translate{id="keyCommands.resetAllTitle"},
+				message = gnubase.ui.translate{id="keyCommands.resetAllQuestion"},
+				ok = gnubase.ui.translate{id="keyCommands.resetAll"},
 				onOk = function()
 					for _, entry in ipairs(kc.entries) do
 						entry.keys = nil
@@ -716,7 +761,7 @@
 		function kc.savePreset(document)
 			local name = value(document:GetElementById("keycommands-preset-name"))
 			if name == "" then
-				report(document, "Enter the preset's name")
+				report(document, gnubase.ui.translate{id="keyCommands.enterPresetName"})
 				return
 			end
 			local problem = apply(document)
@@ -786,7 +831,8 @@
 		end
 
 		function kc.newMacro(document, from)
-			local macro = {name = uniqueName("Macro"), commands = {}}
+			local macro = {name = uniqueName(gnubase.ui.translate{id="keyCommands.defaultMacroName"}),
+				commands = {}}
 			for _, command in ipairs(from and from.commands or {}) do
 				macro.commands[#macro.commands + 1] = {command = command.command, parameters = command.parameters}
 			end
@@ -822,7 +868,8 @@
 			end
 			for index, macro in ipairs(kc.macros) do
 				if macro.name == name and index ~= kc.macro then
-					return "There is a macro " .. name .. " already"
+					return {rml = withUsers(gnubase.ui.translate{id="keyCommands.macroExists",
+						arguments={name="\x1fname\x1f"}}, {name = name})}
 				end
 			end
 			local old = macroId(kc.macros[kc.macro].name)
@@ -838,7 +885,7 @@
 
 		function kc.renameMacro(document)
 			if not kc.macro or value(document:GetElementById("keycommands-macro-name")) == "" then
-				report(document, "Select a macro and enter its name")
+				report(document, gnubase.ui.translate{id="keyCommands.selectMacroAndName"})
 				return
 			end
 			report(document, renameSelected(document) or "")
@@ -866,7 +913,7 @@
 		function kc.addCommand(document)
 			local entry = selectedEntry()
 			if not kc.macro or not entry or entry.macro then
-				report(document, "Select a macro and a command that isn't a macro")
+				report(document, gnubase.ui.translate{id="keyCommands.selectMacroAndCommand"})
 				return
 			end
 			local commands = kc.macros[kc.macro].commands
@@ -911,75 +958,76 @@
 		end
 	</script>
 </head>
-<body onload="KeyCommands.open(document)" onunload="KeyCommands.closed()">
+<body onload="KeyCommands.open(document)" onunload="KeyCommands.closed()"
+	data-i18n-document-title="keyCommands.title">
 	<dialog id="key-commands">
-		<div class="dialog-titlebar">Key Commands</div>
+		<div class="dialog-titlebar" data-i18n="keyCommands.title"/>
 		<div id="keycommands-body">
 			<div class="row">
-				<button id="keycommands-expand" onclick="KeyCommands.expand(document, true)">Expand All</button>
-				<button id="keycommands-collapse" onclick="KeyCommands.expand(document, false)">Collapse All</button>
+				<button id="keycommands-expand" onclick="KeyCommands.expand(document, true)" data-i18n="keyCommands.expandAll"/>
+				<button id="keycommands-collapse" onclick="KeyCommands.expand(document, false)" data-i18n="keyCommands.collapseAll"/>
 				<input type="checkbox" id="keycommands-press-key" onchange="KeyCommands.pressKey(document)"/>
-				<span>Press Key</span>
+				<span data-i18n="keyCommands.pressKey"/>
 				<input type="text" id="keycommands-search" value="" onchange="KeyCommands.searchChanged(document)"/>
-				<div id="keycommands-key-search" class="field" onkeydown="KeyCommands.searchKey(document, event)">Press a key</div>
-				<button id="keycommands-reset-search" onclick="KeyCommands.resetSearch(document)">Reset Search</button>
+				<div id="keycommands-key-search" class="field" onkeydown="KeyCommands.searchKey(document, event)" data-i18n="keyCommands.pressAKey"/>
+				<button id="keycommands-reset-search" onclick="KeyCommands.resetSearch(document)" data-i18n="keyCommands.resetSearch"/>
 				<select id="keycommands-filter" onchange="KeyCommands.filterChanged(document)">
-					<option value="all" selected>All</option>
-					<option value="assigned">Assigned</option>
-					<option value="customized">Customized</option>
-					<option value="unassigned">Unassigned</option>
+					<option value="all" selected data-i18n="keyCommands.filterAll"/>
+					<option value="assigned" data-i18n="keyCommands.filterAssigned"/>
+					<option value="customized" data-i18n="keyCommands.filterCustomized"/>
+					<option value="unassigned" data-i18n="keyCommands.filterUnassigned"/>
 				</select>
 			</div>
 			<div class="row">
-				<span>Presets</span>
+				<span data-i18n="keyCommands.presets"/>
 				<span id="keycommands-presets"/>
 				<input type="text" id="keycommands-preset-name" value=""/>
-				<button id="keycommands-save-preset" onclick="KeyCommands.savePreset(document)">Save</button>
-				<button id="keycommands-delete-preset" onclick="KeyCommands.deletePreset(document)">Delete</button>
-				<button id="keycommands-import" onclick="KeyCommands.importFile(document)">Import...</button>
-				<button id="keycommands-export" onclick="KeyCommands.exportFile(document)">Export...</button>
+				<button id="keycommands-save-preset" onclick="KeyCommands.savePreset(document)" data-i18n="common.save"/>
+				<button id="keycommands-delete-preset" onclick="KeyCommands.deletePreset(document)" data-i18n="common.delete"/>
+				<button id="keycommands-import" onclick="KeyCommands.importFile(document)" data-i18n="keyCommands.import"/>
+				<button id="keycommands-export" onclick="KeyCommands.exportFile(document)" data-i18n="keyCommands.export"/>
 			</div>
 			<div class="content">
 				<listview id="keycommands-list" onchange="KeyCommands.choose(document)"/>
 				<div class="side">
-					<span>Keys</span>
+					<span data-i18n="keyCommands.keys"/>
 					<listview id="keycommands-keys"/>
-					<div id="keycommands-assign" class="field" onkeydown="KeyCommands.assignKey(document, event)">Click here and press a key to assign it</div>
-					<button id="keycommands-remove" onclick="KeyCommands.removeKey(document)">Remove Key Command</button>
-					<button id="keycommands-reset" onclick="KeyCommands.resetKey(document)">Reset Key Command</button>
+					<div id="keycommands-assign" class="field" onkeydown="KeyCommands.assignKey(document, event)" data-i18n="keyCommands.assignPrompt"/>
+					<button id="keycommands-remove" onclick="KeyCommands.removeKey(document)" data-i18n="keyCommands.removeKeyCommand"/>
+					<button id="keycommands-reset" onclick="KeyCommands.resetKey(document)" data-i18n="keyCommands.resetKeyCommand"/>
 					<div id="keycommands-description"/>
 				</div>
 			</div>
 			<div class="row">
 				<input type="checkbox" id="keycommands-show-macros" onchange="KeyCommands.showMacros(document)"/>
-				<span>Macros</span>
-				<button id="keycommands-defaults" onclick="KeyCommands.defaults(document)">Defaults</button>
-				<button id="keycommands-clear-all" onclick="KeyCommands.clearAll(document)">Clear All</button>
+				<span data-i18n="keyCommands.macros"/>
+				<button id="keycommands-defaults" onclick="KeyCommands.defaults(document)" data-i18n="keyCommands.defaults"/>
+				<button id="keycommands-clear-all" onclick="KeyCommands.clearAll(document)" data-i18n="keyCommands.clearAll"/>
 			</div>
 			<div id="keycommands-macros-section">
 				<listview id="keycommands-macros" onchange="KeyCommands.chooseMacro(document)"/>
 				<div class="buttons">
 					<input type="text" id="keycommands-macro-name" value=""/>
-					<button id="keycommands-rename-macro" onclick="KeyCommands.renameMacro(document)">Rename Macro</button>
-					<button id="keycommands-new-macro" onclick="KeyCommands.newMacro(document)">New Macro</button>
-					<button id="keycommands-duplicate-macro" onclick="KeyCommands.duplicateMacro(document)">Duplicate Macro</button>
-					<button id="keycommands-delete-macro" onclick="KeyCommands.deleteMacro(document)">Delete Macro</button>
+					<button id="keycommands-rename-macro" onclick="KeyCommands.renameMacro(document)" data-i18n="keyCommands.renameMacro"/>
+					<button id="keycommands-new-macro" onclick="KeyCommands.newMacro(document)" data-i18n="keyCommands.newMacro"/>
+					<button id="keycommands-duplicate-macro" onclick="KeyCommands.duplicateMacro(document)" data-i18n="keyCommands.duplicateMacro"/>
+					<button id="keycommands-delete-macro" onclick="KeyCommands.deleteMacro(document)" data-i18n="keyCommands.deleteMacro"/>
 				</div>
 				<listview id="keycommands-macro-commands" onchange="KeyCommands.chooseStep(document)"/>
 				<div class="buttons">
-					<button id="keycommands-add-command" onclick="KeyCommands.addCommand(document)">Add Command</button>
-					<button id="keycommands-remove-command" onclick="KeyCommands.removeCommand(document)">Remove Command</button>
-					<button id="keycommands-command-up" onclick="KeyCommands.moveCommand(document, -1)">Move Up</button>
-					<button id="keycommands-command-down" onclick="KeyCommands.moveCommand(document, 1)">Move Down</button>
-					<button id="keycommands-run-macro" onclick="KeyCommands.runMacro(document)">Run Macro</button>
+					<button id="keycommands-add-command" onclick="KeyCommands.addCommand(document)" data-i18n="keyCommands.addCommand"/>
+					<button id="keycommands-remove-command" onclick="KeyCommands.removeCommand(document)" data-i18n="keyCommands.removeCommand"/>
+					<button id="keycommands-command-up" onclick="KeyCommands.moveCommand(document, -1)" data-i18n="keyCommands.moveUp"/>
+					<button id="keycommands-command-down" onclick="KeyCommands.moveCommand(document, 1)" data-i18n="keyCommands.moveDown"/>
+					<button id="keycommands-run-macro" onclick="KeyCommands.runMacro(document)" data-i18n="keyCommands.runMacro"/>
 				</div>
 			</div>
 		</div>
 		<div class="row footer">
 			<div id="keycommands-message"/>
-			<button id="keycommands-apply" onclick="KeyCommands.apply(document)">Apply</button>
-			<button id="keycommands-cancel" result="cancel">Cancel</button>
-			<button id="keycommands-ok" class="primary" onclick="KeyCommands.ok(document)">OK</button>
+			<button id="keycommands-apply" onclick="KeyCommands.apply(document)" data-i18n="keyCommands.apply"/>
+			<button id="keycommands-cancel" result="cancel" data-i18n="common.cancel"/>
+			<button id="keycommands-ok" class="primary" onclick="KeyCommands.ok(document)" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>
