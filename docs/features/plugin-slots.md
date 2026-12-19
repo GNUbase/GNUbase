@@ -185,10 +185,11 @@ plugin failed, its editor isn't open, the plugin has no editor, the editor canno
 size. The job's result and a `plugin.editorResized` event carry the slot and the resulting `width` and `height`.
 A plugin can ask its host for the same through `HostGui`: `guiRequestResize` updates an open editor's tracked `width`
 and `height` and announces `plugin.editorResized` when they change, `guiRequestShow` and `guiRequestHide` change
-`shown` and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the editor and
-announces `plugin.editorClosed`, destroying an editor the plugin didn't destroy itself. Requests for a slot without an
-open editor are ignored. Real OS windows, editor frames and embedding are not in this slice; the test format's fake
-editor records the `Gui` calls and its size so tests run without a window.
+`shown` and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor
+and announces `plugin.editorClosed`; it always destroys the GUI and hides it only when the plugin didn't report
+destroying it itself. Requests for a slot without an open editor are ignored. Real OS windows, editor frames and
+embedding are not in this slice; the test format's fake editor records the `Gui` calls and its size so tests run
+without a window.
 
 ## Status and events
 
@@ -386,8 +387,10 @@ the divider is after every slot.
 - `tests/pluginhost_tests.cpp` (`a plugin's editor requests resize, show, hide and close its editor`): the test
   format's editor plugin asks its host through `HostGui` to resize, show, hide and close its editor in every hosting
   mode; the engine tracks the resized size and shown state, announces `plugin.editorResized`, `plugin.editorHidden`,
-  `plugin.editorShown` and `plugin.editorClosed`, ignores requests for a closed editor, destroys an editor the plugin
-  closed itself, and lets it open again afterwards.
+  `plugin.editorShown` and `plugin.editorClosed`, ignores requests for a closed editor, destroys the GUI whether or
+  not the plugin reported destroying it itself, and lets it open again afterwards.
+- `tests/pluginslots_tests.cpp` (`a plugin reporting its editor destroyed still gets the GUI destroyed without a
+  hide`): `guiClosed(true)` reaches the plugin as a destroy without a hide, and reopening the editor works.
 - `tests/pluginhost_tests.cpp` (`a checked plugin checks the gui extension`): `CheckedPlugin` allows `Gui` calls on the
   main thread after `init` and refuses and reports every call on the audio thread.
 

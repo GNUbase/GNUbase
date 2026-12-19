@@ -272,9 +272,10 @@ closing a closed one is a no-op without an event; resizing an open editor update
 closed one fails before calling the plugin, and when the slot's plugin is removed, replaced, fails or reloads, the
 editor closes once. A plugin's `HostGui` requests update that state too: `guiRequestResize` updates the tracked size
 and announces `plugin.editorResized` when it changes, `guiRequestShow` and `guiRequestHide` change `shown` and announce
-`plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the editor and announces
-`plugin.editorClosed`, destroying an editor the plugin didn't destroy itself. The proxy forwards the `Gui` calls over
-the control connection to the plugin's adapter in its host process, and `CheckedPlugin` checks them on the main thread
+`plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor and announces
+`plugin.editorClosed`; it always destroys the GUI and hides it only when the plugin didn't report destroying it itself
+(CLAP asks the host to destroy a GUI the plugin reports destroyed). The proxy forwards the `Gui` calls over the
+control connection to the plugin's adapter in its host process, and `CheckedPlugin` checks them on the main thread
 after `init`. The test format's fake editor exercises these calls and the commands without an OS window.
 
 - `Gui` is CLAP's editor interface: supported window APIs (Win32, Cocoa, X11, Wayland), embedded or floating, create and destroy, scale, size and resizing, parent, transient owner, show and hide. VST3, AU, LV2 and FST editors are embedded views; CLAP editors can be either.

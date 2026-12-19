@@ -366,11 +366,12 @@ namespace gnubase::engine::plugins
 				processor = instance->processor;
 				m_shared->recordEditorEvent({EditorEvent::Kind::Closed, instance->slot});
 			}
-			if (!destroyed && processor && !processor->failed())
+			if (processor && !processor->failed())
 			{
 				if (auto* gui = plugin::extension<plugin::Gui>(processor->plugin()))
 				{
-					static_cast<void>(gui->guiHide());
+					if (!destroyed)
+						static_cast<void>(gui->guiHide());
 					gui->guiDestroy();
 				}
 			}

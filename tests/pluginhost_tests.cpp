@@ -1705,7 +1705,8 @@ TEST_CASE("a plugin's editor requests resize, show, hide and close its editor", 
 		REQUIRE(shownDone.at("state") == "done");
 		CHECK(shownDone.at("result").at("shown") == true);
 
-		// The plugin closes its editor itself; the engine destroys the still-open GUI, so opening it again works.
+		// The plugin closes its editor itself without destroying it; the engine hides and destroys the GUI, so opening
+		// it again works.
 		setParameter(g_editorDestroyed, 0.0);
 		setParameter(g_editorRequest, 4.0);
 		render();
@@ -1724,6 +1725,25 @@ TEST_CASE("a plugin's editor requests resize, show, hide and close its editor", 
 		REQUIRE(reopenDone.at("state") == "done");
 		CHECK(reopenDone.at("result").at("width") == 640);
 		CHECK(reopenDone.at("result").at("height") == 480);
+
+		// The plugin reports that it destroyed its editor itself; the engine still destroys the GUI, so opening it
+		// again works.
+		setParameter(g_editorDestroyed, 1.0);
+		setParameter(g_editorRequest, 4.0);
+		render();
+		const Json destroyedClosed = waitEditorEvent("plugin.editorClosed");
+		CHECK(destroyedClosed.at("slot") == slot);
+		const Json reopenedAfterDestroyed =
+			run("plugin.openEditor", {{"slot", slot}, {"floating", true}, {"scale", 1.0}});
+		const Json reopenedAfterDestroyedEvent = waitEditorEvent("plugin.editorOpened");
+		CHECK(reopenedAfterDestroyedEvent.at("floating") == true);
+		CHECK(reopenedAfterDestroyedEvent.at("width") == 640);
+		CHECK(reopenedAfterDestroyedEvent.at("height") == 480);
+		const Json reopenedAfterDestroyedDone =
+			test::waitForJob(client, reopenedAfterDestroyed.at("job").at("id").get<uint64_t>());
+		REQUIRE(reopenedAfterDestroyedDone.at("state") == "done");
+		CHECK(reopenedAfterDestroyedDone.at("result").at("width") == 640);
+		CHECK(reopenedAfterDestroyedDone.at("result").at("height") == 480);
 
 		const Json closedByCommand = run("plugin.closeEditor", {{"slot", slot}});
 		waitEditorEvent("plugin.editorClosed");
