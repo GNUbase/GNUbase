@@ -5217,8 +5217,10 @@ TEST_CASE("send pan controls unlink without moving the dry pan and reset to cent
 	app.call("channel.set",
 		{{"channel", source.channel},
 			{"sends", {{{"send", 1}, {"panner", "combined"}, {"panLeft", -0.4}, {"panRight", 0.4}}}}});
-	for (const auto& [field, expected] : {std::pair{"panLeft", -1.0}, std::pair{"panRight", 1.0}})
+	for (const auto& reset : {std::pair{"panLeft", -1.0}, std::pair{"panRight", 1.0}})
 	{
+		const char* const field = reset.first;
+		const double expected = reset.second;
 		const std::string knob = section + " [param=\"sends.1." + field + "\"]";
 		const double before = expected * 0.4;
 		REQUIRE(app.waitUntil([&] { return valueOf(app, window, knob) == before; }));
