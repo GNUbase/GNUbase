@@ -1332,8 +1332,7 @@ namespace gnubase::engine
 		ObjectId owner = 0;
 		if (played != nullptr && !played->instrument.empty())
 		{
-			// The instrument the track plays decides. A hosted one has no defaults until its parameters are wired
-			// (#73).
+			// The instrument the track plays decides. A hosted one has no defaults yet.
 			if (processors::findBuiltin(played->instrument) != nullptr)
 				for (const uint32_t id : processors::defaultQuickControls(played->instrument))
 					targets.push_back({AutomationTargetType::Instrument, id, 0, 0, 0});
@@ -1812,7 +1811,7 @@ namespace gnubase::engine
 				"Default QCs from Plug-in, reference manual p. 1010), as a new track gets them (p. 1007): a built-in "
 				"instrument's main parameters (the sampler's sound parameters, the drum machine's global ones, another "
 				"instrument's first 8), a MIDI track's those of the instrument track it plays, with that track in the "
-				"targets; a hosted instrument gives none until its parameters are wired (#73). A track that plays no "
+				"targets; a hosted instrument gives none yet. A track that plays no "
 				"instrument gets the defaults of its channel's first hosted (non-built-in) effect insert that has "
 				"parameters (GNUbase's choice): that plug-in's first 8 automatable, non-hidden, writable parameters in "
 				"the "
