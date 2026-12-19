@@ -49,6 +49,7 @@ namespace gnubase::ui
 		double volume = 0.0;                   // a bus's fader, in dB
 		bool frozen = false;                   // the track's, while it plays its freeze file
 		bool writeAutomation = false;          // the track's W (track.set's writeAutomation)
+		bool trimAutomation = false;           // the track's trim mode (track.set's trimAutomation)
 		const engine::Json* bus = nullptr;     // the bus's JSON in the project, null for track channels
 	};
 
@@ -275,9 +276,9 @@ namespace gnubase::ui
 		void requestHardwarePorts();
 		void showHardwareRouting(Rml::Element& strip, const engine::Json& bus);
 		void changeHardwareRoute(Rml::Element& control, const Rml::Event& event);
-		// The strip's Read and Write Automation buttons (reference manual pp. 870-871): R from its lanes' read flags,
-		// W from the track's writeAutomation and whether a pass runs on one of its lanes, only on plugin parameters
-		// when all of those are.
+		// The strip's Read, Write and Trim Automation buttons (reference manual pp. 870-871, 888): R from its lanes'
+		// read flags, W from the track's writeAutomation and whether a pass runs on one of its lanes, only on plugin
+		// parameters when all of those are, and T from trimAutomation.
 		void showAutomation(Rml::Element& strip, const MixerChannel& channel);
 		void showWriting(const engine::Json& writingLanes);
 		// The strip's tint: its track's color, the name's attribute color, as background-color at the color strength,
@@ -514,8 +515,9 @@ namespace gnubase::ui
 		bool m_quickControlsVisible = false;
 		QuickControlsView m_quickControlsView = QuickControlsView::Separate;
 		SoloHold m_soloHold;
-		double m_defaultSendLevel = 0.0; // the user setting audio.defaultSendLevel
-		bool m_selectOnSolo = false;     // ui.selectOnSolo: a click on Solo selects the channel
+		double m_defaultSendLevel = 0.0;   // the user setting audio.defaultSendLevel
+		bool m_selectOnSolo = false;       // ui.selectOnSolo: a click on Solo selects the channel
+		bool m_showTrimAutomation = false; // mixer.showTrimAutomation: show the strips' Trim Automation button
 		// Colorize Mixer Channels (reference manual pp. 1621-1622): ui.colorizeMixerChannels, ui.colorStrength,
 		// ui.showSelectedChannelColor and ui.selectionBrightness, which tintStrip applies.
 		bool m_colorize = false;

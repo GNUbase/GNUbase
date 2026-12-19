@@ -388,6 +388,7 @@ namespace gnubase::ui
 				{"monitor", {"Monitor", R"(<svg class="icon" src="../icons/track-monitor.svg"/>)"}},
 				{"read", {"Read Automation", R"(<svg class="icon" src="../icons/track-read-automation.svg"/>)"}},
 				{"write", {"Write Automation", R"(<svg class="icon" src="../icons/track-write-automation.svg"/>)"}},
+				{"trim", {"Trim Automation", R"(<svg class="icon" src="../icons/track-trim-automation.svg"/>)"}},
 				{"timeBase", {"Switch Time Base", "L"}}, {"tempoTrack", {"Activate Tempo Track", "T"}},
 				{"timeOffsetOn", {"Time Offset On/Off", "O"}}, {"transposeMute", {"Mute Transpose Events", "M"}},
 				{"keepInOctave", {"Keep Transpose in Octave Range", "O"}}, {"transposeLock", {"Lock", "L"}},
@@ -1703,6 +1704,8 @@ namespace gnubase::ui
 					on = !lanes.empty() && std::all_of(lanes.begin(), lanes.end(), [](bool read) { return read; });
 				else if (name == "write")
 					on = track.value("writeAutomation", false);
+				else if (name == "trim")
+					on = track.value("trimAutomation", false);
 				else if (name == "editInPlace")
 					on = m_display.inPlaceTracks().count(row.id) != 0;
 				else
@@ -2655,6 +2658,13 @@ namespace gnubase::ui
 			}
 			m_binding.send(
 				"track.set", {{"track", row.id}, {"writeAutomation", !on}}, showClick(button, row.id, name, !on));
+			return;
+		}
+		if (name == "trim")
+		{
+			// The track's own trim mode (reference manual p. 888); only tracks with a channel show it.
+			m_binding.send(
+				"track.set", {{"track", row.id}, {"trimAutomation", !on}}, showClick(button, row.id, name, !on));
 			return;
 		}
 		if (name == "tempoTrack")

@@ -1166,6 +1166,12 @@ namespace gnubase::engine::settings
 				{"meter.truePeakTolerance",
 					"True Peak threshold's tolerance (reference manual p. 539), 0 to 10, in dB.",
 					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 10}}, 0.0},
+				{"mixer.showTrimAutomation",
+					"Whether the mixer's channel strips show the Trim Automation button beside Read and Write "
+					"Automation "
+					"(docs/features/automation.md): off by default, so the strips keep their Read and Write buttons "
+					"alone until Set up Window Layout shows it. The button switches track.set's trimAutomation.",
+					Json{{"type", "boolean"}}, false},
 				{"mixer.snapshotRecall",
 					"The mixer snapshots' recall settings (the Mixer Snapshot Recall Settings dialog, reference manual "
 					"pp. 453-454), which every mixer of the app shares and which last across projects and restarts: "
@@ -1761,7 +1767,7 @@ namespace gnubase::engine::settings
 					"folder, marker, ruler, tempo, signature, transpose, chord, arranger), in order: mute, solo, "
 					"record, monitor "
 					"(audio, instrument "
-					"and MIDI tracks), read and write (automation), timeBase, midiChannel (MIDI tracks: their "
+					"and MIDI tracks), read, write and trim (automation), timeBase, midiChannel (MIDI tracks: their "
 					"channel.set "
 					"midiChannel, Any or "
 					"1 to 16), output (MIDI tracks: Output Routing to an instrument, output port or installed device), "
@@ -1793,7 +1799,7 @@ namespace gnubase::engine::settings
 								{"items",
 									{{"type", "string"},
 										{"enum",
-											{"mute", "solo", "record", "monitor", "read", "write", "timeBase",
+											{"mute", "solo", "record", "monitor", "read", "write", "trim", "timeBase",
 												"midiChannel", "output", "tempoTrack", "currentTempo", "tempoType",
 												"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset",
 												"transposeMute", "keepInOctave", "transposeLock", "chordRecord",

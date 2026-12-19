@@ -705,7 +705,60 @@ TEST_CASE("mixer strips switch and show their track's automation read and write,
 	REQUIRE(app.waitUntil([&] { return shows(read, "checked"); }));
 }
 
-TEST_CASE("the mixer's Read and Write Automation buttons have translated tooltips in pseudo mode", "[ui]")
+// #122: the mixer's Trim Automation button follows track.set's trimAutomation. Off by default, the strip keeps
+// its Read and Write Automation buttons, and the view setting mixer.showTrimAutomation shows it beside them.
+TEST_CASE("the mixer's Trim Automation button switches a track's trim mode", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added audio = addTrack(app, "audio", "Guitar");
+	const Added midi = addTrack(app, "midi", "Keys");
+	const uint64_t input = bus(app, "input");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window) == std::vector<uint64_t>{input, audio.channel, midi.channel, output}; }));
+	const std::string trim = strip(audio.channel) + " button[control=trim]";
+	const auto hidden = [&](const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && has(found.at(0), "hidden");
+	};
+	const auto shows = [&](const std::string& selector, const char* state)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && has(found.at(0), state);
+	};
+	CHECK(app.call("settings.get", {{"key", "mixer.showTrimAutomation"}}).at("value") == false);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, trim).size() == 1; }));
+	CHECK(hidden(trim));
+	CHECK(elements(app, window, strip(input) + " button[control=trim]").empty());
+	CHECK(elements(app, window, strip(output) + " button[control=trim]").empty());
+
+	// Set up Window Layout shows the button, as the view setting does.
+	click(app, window, "#mixer-layout");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-layout-pane [trim-toggle]").size() == 1; }));
+	click(app, window, "#mixer-layout-pane [trim-toggle]");
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("settings.get", {{"key", "mixer.showTrimAutomation"}}).at("value") == true; }));
+	REQUIRE(app.waitUntil([&] { return !hidden(trim) && !hidden(strip(midi.channel) + " button[control=trim]"); }));
+	app.ui().key(window, "Escape");
+
+	// A click switches track.set's trimAutomation, and the button follows the engine's state.
+	CHECK(!shows(trim, "checked"));
+	click(app, window, trim);
+	REQUIRE(app.waitUntil([&] { return projectTrack(app, audio.track).at("trimAutomation") == true; }));
+	REQUIRE(app.waitUntil([&] { return shows(trim, "checked"); }));
+	click(app, window, trim);
+	REQUIRE(app.waitUntil([&] { return projectTrack(app, audio.track).at("trimAutomation") == false; }));
+	REQUIRE(app.waitUntil([&] { return !shows(trim, "checked"); }));
+	app.call("track.set", {{"track", audio.track}, {"trimAutomation", true}});
+	REQUIRE(app.waitUntil([&] { return shows(trim, "checked"); }));
+	app.call("settings.set", {{"key", "mixer.showTrimAutomation"}, {"value", false}});
+	REQUIRE(app.waitUntil([&] { return hidden(trim); }));
+}
+
+TEST_CASE("the mixer's automation buttons have translated tooltips in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
@@ -713,8 +766,16 @@ TEST_CASE("the mixer's Read and Write Automation buttons have translated tooltip
 	const Window window = openMixer(app, 1);
 	const std::string read = strip(audio.channel) + " button[control=read]";
 	const std::string write = strip(audio.channel) + " button[control=write]";
+	const std::string trim = strip(audio.channel) + " button[control=trim]";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, read).size() == 1; }));
-	for (const std::string& selector : {read, write})
+	app.call("settings.set", {{"key", "mixer.showTrimAutomation"}, {"value", true}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, trim);
+			return found.size() == 1 && !has(found.at(0), "hidden");
+		}));
+	for (const std::string& selector : {read, write, trim})
 	{
 		INFO(selector);
 		const Json found = elements(app, window, selector);
