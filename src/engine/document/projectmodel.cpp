@@ -5824,11 +5824,13 @@ namespace gnubase::engine
 		if (!m_soloNotesSource)
 			return;
 		auto soloNotes = m_soloNotesSource();
-		if (soloNotes == m_project.soloNotes)
+		auto soloParts = m_soloPartsSource ? m_soloPartsSource() : std::nullopt;
+		if (soloNotes == m_project.soloNotes && soloParts == m_project.soloParts)
 			return;
 		const bool saved = m_savedRevision == m_revision;
 		const bool autoSaved = m_autoSavedRevision == m_revision;
 		m_project.soloNotes = std::move(soloNotes);
+		m_project.soloParts = std::move(soloParts);
 		compileAndPublish();
 		if (saved)
 			m_savedRevision = m_revision;
@@ -5840,6 +5842,8 @@ namespace gnubase::engine
 	{
 		if (m_soloNotesSource)
 			m_project.soloNotes = m_soloNotesSource();
+		if (m_soloPartsSource)
+			m_project.soloParts = m_soloPartsSource();
 		compileAndPublish();
 	}
 

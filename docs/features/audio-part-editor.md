@@ -122,7 +122,7 @@ it, which may be older than it, leaves that selection as it is.
 | Mute | A click mutes or unmutes the event on release; a rectangle mutes the editable events it touches in one undo step, leaving their selection and already muted events as they are | pp. 695, 699, 277 |
 | Play | Auditions the event's track (or the active part's) from the mouse until the release, up to the end of the event's part (or the active part) (`audition.start` with `end`, [audition.md](audition.md)) | pp. 695, 700 |
 | Scrub | A drag scrubs the track (`audition.scrub`) | p. 701 |
-| Zoom | A click zooms the display in by 2 around it, with Alt (Opt) out, within the parts' range; it shows at least a sixteenth note and keeps the stretch as the parts change | pp. 101, 699 |
+| Zoom | A click zooms the display in by 2 around it, with Alt (Opt) out, within the parts' range, a drag zooms to its rectangle's time; it shows at least a sixteenth note and keeps the stretch as the parts change | pp. 101, 699 |
 
 - **Parts** (pp. 701-702): the Activate Part for Editing menu lists the shown parts under their tracks' names and
   activates one; its search field narrows them to those whose names contain the text in any case, hiding track
@@ -154,7 +154,21 @@ it, which may be older than it, leaves that selection as it is.
   It shows at least a sixteenth note at the project tempo and at most the range of the parts and the events outside
   them, and stays within it as they change. A zoom or scroll step only moves the parts, lanes and events and the
   waveforms, and sets the ruler; the elements stay. The zoom and scroll are each editor's own: no engine state, and the
-  MCP UI tools reach them with the mouse.
+  MCP UI tools reach them with the mouse. A rectangle dragged with the Zoom tool zooms to its time as Zoom Tool
+  Standard Mode: Horizontal Zooming Only does (the click's zoom comes at the release; Escape drops the rectangle).
+- **Solo Editor** (p. 693): the toolbar's Solo Editor button and Solo Editor Mode menu are the view's `soloEditor`
+  and `soloEditorMode` (`editor.set`, `editor.get`, `editor.changed`): Solo All Parts (`allParts`) or Solo follows
+  'Part Editing Mode' (`editingMode`). While an audio part editor is open with it on, of the audio tracks only the
+  events of its parts (all it shows, or the editable ones) play, in the project's playback and in the renders that
+  take what plays (`mixdown.export`): the render snapshot's playlists leave out the others (`Project::soloParts`, as
+  Solo Instrument does for notes, [drum-editor.md](drum-editor.md)), also those of the same track that aren't in the
+  editor. Freezes and renders in place (`track.freeze`, `track.renderInPlace`) don't follow it, as they don't follow
+  channel solo: they compile the project without it ([render-in-place.md](render-in-place.md)). Several editors solo
+  their parts together. It changes what plays, not the project: no undo step, and the project stays as saved.
+  MIDI tracks and instruments play as before.
+- **Audition Volume** (p. 694): the slider next to the Audition button, -40 to 0 dB, is the `level` that the Audition
+  button's and the play tool's `audition.start` pass (none at 0 dB) from the next audition on, not one that plays: the
+  engine can't change the level of a playing audition.
 - **Nudge** (pp. 695-696): Nudge Settings opens the project's nudge grid menu: Link to Grid (the default), Link to
   Primary Time Format, or a time format and step of its own. Choosing a time format disables both links. Choosing a step
   with Link to Grid changes the snap grid; otherwise it changes that format's nudge step (`nudge.set`,
@@ -226,25 +240,30 @@ it, which may be older than it, leaves that selection as it is.
 
 ## Not yet
 
-The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
-editors have so far ([docking.md](docking.md)); Solo Editor (it changes which events play, in the audio engine's
-playlists), Audition Loop and Audition Volume, auto-scroll and Link Project and Lower Zone Editor Cursors; the Combine
+The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
+change a playing audition's level). The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
+editors have so far ([docking.md](docking.md)); Solo Editor following the editor's focus (p. 1222; it soloes while it is
+on), Audition Loop (the engine's audition has no loop), auto-scroll and Link Project and Lower Zone Editor Cursors; the Combine
 Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools; Show Part Borders; the snap and grid type
 menus; quantizing and the independent track loop; the toolbar's context menu and the part display's context menu (the
-manual describes neither); the zoom tool's rectangle (p. 101: it zooms vertically too, which needs a vertical zoom and
-the Zoom Tool Standard Mode preference; the editor has neither), zoom history, zoom key commands and zoom presets;
+manual describes neither); the zoom tool's rectangle zooming vertically too (p. 101: with Zoom Tool Standard Mode
+off; the editor has no vertical zoom), zoom history, zoom key commands and zoom presets;
 shared copies of audio parts (audio parts have none yet). The waveforms follow a change of the window's size, not yet
 one of the lower zone's.
 
 ## Checks
 
-- `tests/audioparteditor_tests.cpp`: audio parts opening in the audio part editor in the track list's order, parts
+- `tests/audioparteditor_tests.cpp`: Solo Editor playing only the events of the editor's parts (all of them, or those
+  of the editing mode), several editors together, a removed part and its undo, a closed editor, off, the project
+  staying as saved; audio parts opening in the audio part editor in the track list's order, parts
   and contents of the other kind refused, MIDI parts going back to the key editor, the Visibility tab's audio tracks,
   removed parts leaving and coming back with undo; the selected audio events of the editable parts, refused outside
   them, leaving with the part editing mode and with removed events, no undo step, cleared by closing; notes and
   controller events of audio parts refused, and `showTracks` showing the parts of a `content` given with it; Events
   to Part and Dissolve Part keeping the events' lanes.
-- `tests/audioparteditor_ui_tests.cpp` drives the app with `ui::Automation`: Open Audio Part Editor with an audio part
+- `tests/audioparteditor_ui_tests.cpp` drives the app with `ui::Automation`: the Solo Editor button and its mode menu
+  following the engine, the Audition Volume slider's `level` on the Audition button and the play tool, the zoom tool's
+  rectangle and Escape dropping it; Open Audio Part Editor with an audio part
   selected, the events at their time and lane, the extra lane, a waveform each, the part row and the Visibility tab's
   audio track; opening it again and the lower zone showing the editor; following the project window's selection,
   and not with Keep Editor Contents; the object selection tool selecting (the info line's start, end and length),

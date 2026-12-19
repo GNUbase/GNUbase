@@ -1856,6 +1856,10 @@ namespace gnubase::engine
 				if (warped(clip) || !pitch.empty())
 					warpEvent(project, event, std::move(map), std::move(pitch), *snapshot, render);
 			}
+			// Solo Editor (p. 693): only the events of the audio parts that an editor soloes play.
+			if (project.soloParts &&
+				!std::binary_search(project.soloParts->begin(), project.soloParts->end(), event.part))
+				continue;
 			if (const auto part = project.audioParts.find(event.part); part != project.audioParts.end() &&
 				!inPart(project, part->second, project.sampleRate / project.media.at(clip.media).sampleRate, render))
 				continue;

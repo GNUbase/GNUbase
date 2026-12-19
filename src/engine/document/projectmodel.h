@@ -272,15 +272,20 @@ namespace gnubase::engine
 		{
 			m_soloNotesSource = std::move(source);
 		}
+		// The same for Project::soloParts, Solo Editor of the audio part editors.
+		void setSoloPartsSource(std::function<std::optional<std::vector<ObjectId>>()> source)
+		{
+			m_soloPartsSource = std::move(source);
+		}
 		// Runs after every change of the project: an edit, an undo or redo, another project opened. For view state kept
 		// outside the project, such as the editor views (editors.cpp), to announce what the change did to it.
 		void setChangeFollower(std::function<void(CommandContext& context)> follower)
 		{
 			m_changeFollower = std::move(follower);
 		}
-		// Sets Project::soloNotes from the source, for the editor views when they change: Solo Instrument changes
-		// what plays, not the project, so it publishes a render snapshot but leaves the project as saved and auto
-		// saved as it was. Only on the command thread.
+		// Sets Project::soloNotes and Project::soloParts from their sources, for the editor views when they change:
+		// Solo Instrument and Solo Editor change what plays, not the project, so it publishes a render snapshot but
+		// leaves the project as saved and auto saved as it was. Only on the command thread.
 		void updateSoloNotes();
 		// Sets Project::workspaces, for the workspace commands (#163), which aren't edits either: the project file
 		// saves the project workspaces and the active one, so a change advances the revision as setQuantizePreset's
@@ -509,9 +514,10 @@ namespace gnubase::engine
 		// command announced, which describe the step's change, so that clients that follow them needn't read the
 		// project.
 		void announceHistory(CommandContext& context, bool step = false) const;
-		// Publishes a render snapshot of the project, with Project::soloNotes from the source first.
+		// Publishes a render snapshot of the project, with Project::soloNotes and Project::soloParts from their
+		// sources first.
 		void publish();
-		// The same with Project::soloNotes as it is.
+		// The same with them as they are.
 		void compileAndPublish();
 
 		struct TrackRender;
@@ -702,6 +708,7 @@ namespace gnubase::engine
 		// what automation.copy copied, for automation.paste
 		std::optional<AutomationClipboard> m_automationClipboard;
 		std::function<std::vector<std::pair<ObjectId, ObjectId>>()> m_soloNotesSource;
+		std::function<std::optional<std::vector<ObjectId>>()> m_soloPartsSource;
 		std::function<void(CommandContext& context)> m_changeFollower;
 		rt::SnapshotPublisher<RenderSnapshot> m_snapshots;
 	};

@@ -2235,6 +2235,10 @@ namespace gnubase::engine
 		// tracks with a drum map that these notes are on, only the notes with their pitches play. Set from the editor
 		// views (editors.cpp); not part of undo or the file.
 		std::vector<std::pair<ObjectId, ObjectId>> soloNotes; // each a part and a note of it
+		// Solo Editor (reference manual p. 693): the audio parts of the audio part editors that have it on. Of the
+		// audio tracks, only the events of these parts play; none until an editor soloes. Set from the editor views
+		// (editors.cpp); not part of undo or the file.
+		std::optional<std::vector<ObjectId>> soloParts;
 		// What each mixer hides (#106), by mixer: lower, window1 to window4. Settings, not part of undo.
 		std::map<std::string, MixerView> mixers;
 		// Undo and Redo Visibility Change (reference manual p. 457), by mixer: the views before its last visibility

@@ -2,11 +2,14 @@
 // The audio part editor's side of the editor views (#146, docs/features/audio-part-editor.md): editor.open with audio
 // parts, the Visibility tab's audio tracks and the selected audio events. tests/audioparteditor_ui_tests.cpp drives
 // the editor in the app.
+#include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
+#include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -273,4 +276,86 @@ TEST_CASE("editor.set refuses notes of audio parts and shows the tracks of a con
 	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"content", "key"}, {"showTracks", {keys}}}),
 		ContainsSubstring("audio parts show in the audio part editor"));
 	CHECK(ids(f.view().at("parts")) == std::vector<uint64_t>{drumPart});
+}
+
+TEST_CASE("Solo Editor plays only the audio events of the editor's parts", "[unit]")
+{
+	Fixture f;
+	const uint64_t vocals = f.track("audio");
+	const uint64_t drums = f.track("audio");
+	const uint64_t bass = f.track("audio");
+	const auto [first, firstEvent] = f.part(vocals, 0);
+	const auto [later, laterEvent] = f.part(vocals, 4 * g_second);
+	const auto [drumPart, drumEvent] = f.part(drums, 0);
+	const auto [bassPart, bassEvent] = f.part(bass, 0);
+	const auto sorted = [](std::vector<uint64_t> events)
+	{
+		std::sort(events.begin(), events.end());
+		return events;
+	};
+	const auto played = [&f, &sorted]
+	{
+		std::vector<uint64_t> events;
+		for (const engine::RenderChannel& channel : f.engine.renderSnapshots().acquire().channels)
+			for (const engine::RenderAudioEvent& event : channel.audioEvents)
+				events.push_back(event.id);
+		return sorted(events);
+	};
+	const std::vector<uint64_t> everything = sorted({firstEvent, laterEvent, drumEvent, bassEvent});
+	f.call("editor.open", {{"editor", "window"}, {"parts", {first, drumPart}}});
+	CHECK(f.view().at("soloEditor") == false);
+	CHECK(f.view().at("soloEditorMode") == "allParts");
+	CHECK(played() == everything);
+
+	// Saved first, so that the project stays as saved while Solo Editor changes what plays.
+	const test::TempDir dir;
+	f.call("project.save", {{"path", (dir.path() / "solo.dawproject").u8string()}});
+	REQUIRE(f.call("project.revision").at("modified") == false);
+	CHECK(f.call("editor.set", {{"editor", "window"}, {"soloEditor", true}}).at("soloEditor") == true);
+	// Solo All Parts: every part in the editor, and nothing else, not even another part on the same track.
+	CHECK(played() == sorted({firstEvent, drumEvent}));
+	CHECK(f.call("project.revision").at("modified") == false);
+
+	// Solo follows the Part Editing Mode.
+	f.call("editor.set",
+		{{"editor", "window"}, {"soloEditorMode", "editingMode"}, {"editingMode", "activePart"},
+			{"activePart", first}});
+	CHECK(played() == std::vector<uint64_t>{firstEvent});
+	f.call("editor.set", {{"editor", "window"}, {"editingMode", "allParts"}});
+	CHECK(played() == sorted({firstEvent, drumEvent}));
+	f.call("editor.set", {{"editor", "window"}, {"soloEditorMode", "allParts"}, {"editingMode", "activePart"}});
+	CHECK(played() == sorted({firstEvent, drumEvent}));
+
+	// A part that is removed stops being soloed, and comes back with its undo.
+	f.call("event.remove", {{"events", {drumPart}}});
+	CHECK(played() == std::vector<uint64_t>{firstEvent});
+	f.call("history.undo");
+	CHECK(played() == sorted({firstEvent, drumEvent}));
+
+	SECTION("a closed editor solos nothing")
+	{
+		f.call("editor.close", {{"editor", "window"}});
+		CHECK(played() == everything);
+	}
+	SECTION("turned off")
+	{
+		f.call("editor.set", {{"editor", "window"}, {"soloEditor", false}});
+		CHECK(played() == everything);
+	}
+	SECTION("another editor's solo adds its parts")
+	{
+		f.call("editor.open", {{"editor", "lower"}, {"parts", {bassPart}}});
+		f.call("editor.set", {{"editor", "lower"}, {"soloEditor", true}});
+		CHECK(played() == sorted({firstEvent, drumEvent, bassEvent}));
+	}
+	SECTION("the key editor's parts are not audio parts")
+	{
+		const uint64_t keys = f.track("midi");
+		const auto midiPart = f.call("midiPart.add", {{"track", keys}, {"position", 0}, {"length", 1920}})
+								  .at("part")
+								  .at("id")
+								  .get<uint64_t>();
+		f.call("editor.open", {{"editor", "window"}, {"parts", {midiPart}}});
+		CHECK(played() == everything);
+	}
 }
