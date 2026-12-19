@@ -2693,6 +2693,13 @@ namespace gnubase::engine
 										  : std::clamp(send.level + moved, g_minChannelVolume, project.maxVolume);
 				}
 				send.preFader = item.value("preFader", send.preFader);
+				// The send panner goes on as given (pp. 556-557): pan, panner, panLeft, panRight and linkPan; a send
+				// that follows its channel's pan takes no pan edit, as it takes none from the user.
+				Json settings = toJson(send);
+				for (const char* key : {"pan", "panner", "panLeft", "panRight", "linkPan"})
+					if (item.contains(key) && (std::string(key) == "linkPan" || !send.linkPan))
+						settings[key] = item.at(key);
+				readSendPanning(send, settings);
 			}
 		}
 
@@ -2830,6 +2837,28 @@ namespace gnubase::engine
 					to = trial;
 				}
 			}
+			// The direct routing (pp. 458, 492-494) goes on as given, to each audio channel that can take it: Summing
+			// Mode, destinations and activations; a channel without a slot's destination can't switch to it and a
+			// destination that would loop or repeat another slot's keeps the channel's own.
+			if (parameters.contains("directRouting"))
+				for (const ObjectId other : targets("routing"))
+				{
+					Channel& to = follower(other);
+					if (to.format == ChannelFormat::None)
+						continue; // a MIDI or VCA channel has no direct routing
+					Channel trial = to;
+					try
+					{
+						setDirectRouting(project, trial, parameters.at("directRouting"));
+						if (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(trial))
+							throw CommandError(directRoutingRepeatText(other, *repeat));
+					}
+					catch (const std::exception&)
+					{
+						continue;
+					}
+					to = trial;
+				}
 			const std::pair<const char*, bool Channel::*> buttons[] = {{"mute", &Channel::mute},
 				{"solo", &Channel::solo}, {"soloDefeat", &Channel::soloDefeat}, {"listen", &Channel::listen},
 				{"monitor", &Channel::monitor}, {"recordEnable", &Channel::recordEnable}};
@@ -7122,7 +7151,10 @@ namespace gnubase::engine
 				"p. 461): channel ids that take the change too, with the channels linked to them, as if a group linked "
 				"them "
 				"all, also while linked is false; they also take the pre section, panLeft, panRight, panBypass and "
-				"midiPan, which no group links. With released (default false) the command also says that the control "
+				"midiPan, which no group links. A group that links the routing, and quickLink, pass directRouting "
+				"on as given, to each audio channel that can take it (Summing Mode, destinations and activations; "
+				"a channel that can't, such as one without a destination in the slot to activate, keeps its own). With "
+				"released (default false) the command also says that the control "
 				"of the parameters it "
 				"sets was released (the mouse button up): a lane that a locate or a cycle jump punched out while its "
 				"control was held writes again from the next touch, and in touch mode the release is the punch out of "

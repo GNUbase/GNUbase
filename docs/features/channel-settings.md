@@ -73,6 +73,9 @@ and the notepad too with Set up Window Layout, which keeps the window's own layo
   and the mixer strips use, shown by default: the effect selector, control panels, bypass, deactivate, split row, slot
   context menu and pre-/post-fader divider send the same commands, and the window's own menus are `#mixer-effect-menu`
   and `#mixer-insert-menu`.
+- **Direct Routing** (pp. 492-494). Audio channels' Direct Routing section (`.mixer-direct-routing`, [routing.md](routing.md))
+  is in the window too, hidden until Set up Window Layout shows it, its slot buttons and destination lists sending
+  `channel.set` `directRouting` as in the mixer.
 - **Add Effect Track to Send** (p. 554). The destination list of every send, in the mixers and in the window, ends with
   Add Effect Track to Send: it opens the add track dialog on the effect page in that window, with the track and the
   send (the document's `tracks`, `send` and `below` attributes), and the dialog's Add Track passes them to
@@ -90,7 +93,7 @@ cancels a stale menu's actions. See [routing.md](routing.md).
 ## Not yet
 
 The channel settings window's left and right zones and their layout as in the reference; the strip's pre- or post-insert
-position (#113), the cue sends and direct routing sections and the output chain; Go to Last and Next Edited Channel,
+position (#113), the cue sends section and the output chain; Go to Last and Next Edited Channel,
 Search Channels, Go to Input, Edit Instrument, track presets and the window's other functions; the equalizer's curve
 display, its settings panel and channel comparison (pp. 509-511); the details views of the strip's modules (pp.
 505-508); the places of the channel settings windows after the first in workspaces; the track list's own Edit Channel

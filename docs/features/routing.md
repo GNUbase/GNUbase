@@ -20,7 +20,9 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   panRight (-1 to 1, initially -1 and 1) and linkPan (initially false). channel.set sends changes these fields. A linked
   send follows the channel pan values and stereo panner mode, including its pan automation and bypass; its own settings
   are retained for unlinking. Setting pan, panLeft, panRight or panner while the send remains linked fails with a clear
-  error: unlink first. Send pan edits never change the dry channel. Native projects, frozen channel state and mixer
+  error: unlink first. A link group that links the sends passes a send's pan, panner, panLeft, panRight and linkPan on
+  as given (a send that follows its channel's pan takes no pan edit and keeps its settings); the send's level, On and
+  position keep going on as before ([link-groups.md](link-groups.md)). Send pan edits never change the dry channel. Native projects, frozen channel state and mixer
   snapshots preserve the settings; standard XML exports normalized send Pan with the effective channel pan when linked,
   centered when that panner is bypassed. XML imports send Pan unlinked, or centered if absent; link state and combined
   left/right settings stay in the native entry. The Audio preferences page exposes Activate Link Panners for New Tracks
@@ -44,7 +46,11 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   goes is cleared from the routes of the channels that played or sent to it; duplicating a track copies the routes to
   the copies of their destinations. Standard DAWproject XML carries the main output; GNUbase's entry keeps the routes
   exactly. A project read from a file keeps the first slot that uses a destination and drops the later ones with a
-  warning.
+  warning. **Several channels at once** (pp. 492-493): `channel.set` `directRouting` goes on to the channels of
+  `quickLink` and, unless `linked` is false, to the channels of a link group that links the routing (p. 458), exactly as
+  it is given: Summing Mode, destinations, activations. Each channel takes it as `channel.set` would, in the same undo
+  step; one that can't, such as a MIDI channel, one without a destination in the slot to activate, or one where the
+  destination would loop or repeat another slot's, keeps its own routing.
 - **Output-bus direct routing** (pp. 492–494). An output bus ends project routing: its slots select hardware port
   mappings, never other project busses or channels. Slot 1 mirrors its existing `ports` and format and defines its
   channel width. Slots 2–8 carry that signal after the bus's processing and fader, converted to each slot's hardware
@@ -219,12 +225,18 @@ pre- or post-fader (p. 556) or opens Add Effect Track to Send for the selected t
 list also offers that action. MIDI and VCA tracks have no audio Sends section.
 
 The mixer strips have a Direct Routing section (`.mixer-direct-routing`, docking set `channel`, hidden by default and
-shown with Set up Window Layout), with eight rows: a slot button that activates the slot and a destination list with the
+shown with Set up Window Layout, also in the Channel Settings window), with eight rows: a slot button that activates the slot and a destination list with the
 channel's output choices, without the channels whose audio comes back (`ui::routesTo`) and without the destinations
 another slot of the same channel already uses, slot 1 mirroring the channel's `output`. The section's context menu has
 Summing Mode, which lets several slots play together. Each control sends `channel.set` `directRouting` and follows the
 engine's values after undo steps and other clients' changes; slot 1's destination is also the Routing section's output.
-The Channel Settings window doesn't show this section yet ([channel-settings.md](channel-settings.md)).
+With several channels selected, a slot's destination list or activation button changed with Shift+Alt held (also
+picking the destination the list already shows) and Summing Mode in the section's menu go on to the other selected
+channels (`quickLink`, one undo step), and to a link group's channels that link the routing, which is how Summing Mode
+is set for all channels at once (p. 494); Alt or Sus change one channel alone. The mixer's Functions menu has Direct
+Routing: Summing Mode, a toggle that sets it for every selected audio channel and output bus with direct routing in one
+undo step; it is enabled while one is selected and checked while all of them sum. The Channel Settings window has the
+section for its channel too ([channel-settings.md](channel-settings.md)).
 
 Output-bus strips show the same Direct Routing section and Summing Mode context menu. Their rows choose hardware formats
 and individual device ports, using Show As names and retaining hidden or missing assignments. Slot 1 follows the bus's
@@ -302,10 +314,8 @@ instrument keeps its program and MIDI controllers.
 
 ## Not yet
 
-Automating destination switches on channels and output busses (p. 493), setting or activating direct routing for several
-selected channels at once and the Functions menu's Summing Mode item (pp. 492, 494), direct routing in the Channel
-Settings window and link groups passing direct routes on; send panners passing through channel link groups, live
-automated send-control readback and control-release punch-out. External devices (#1867) and Control Room (#191) are
+Automating destination switches on channels and output busses (p. 493), bulk direct routing of output busses (their
+destinations are hardware ports), live automated send-control readback and control-release punch-out. External devices (#1867) and Control Room (#191) are
 outside the first release and belong to milestone M19.
 
 ## Checks
@@ -426,3 +436,13 @@ outside the first release and belong to milestone M19.
   again when cleared, slot 1's destination changes the output, and another client's change shows.
 - `tests/addtrack_tests.cpp`: Group and Effect Track to Selected Tracks through the dialog, Group Track to Selected
   Tracks with a Count of 2 and Keep Dialog Open, and Effect Track to Selected Tracks with a Count of 2.
+- `tests/routing_tests.cpp` also checks `directRouting` going on to `quickLink` channels and to a link group's channels
+  that link the routing: destination and activation, Summing Mode, a MIDI channel, a channel with the destination in
+  another slot and a channel without a destination in the slot kept as they are, one undo step, and `linked` false and
+  the group's routing off passing nothing. `tests/mixerwindow_tests.cpp`: Shift+Alt on a direct routing slot's list
+  and activation button for two selected channels, a plain click changing one, and Summing Mode from the section's menu
+  reaching a linked channel. `tests/mixerfunctions_ui_tests.cpp`: the Functions menu's Summing Mode, disabled without a
+  selection, for one and two selected channels, in one undo step. `tests/channelsettings_tests.cpp`: the section in the
+  Channel Settings window switching a slot.
+- `tests/linkgroups_tests.cpp`: send panner settings going on to a linked channel as given, a linked send panner
+  keeping its settings, one undo step and `linked` false.

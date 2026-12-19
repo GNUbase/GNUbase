@@ -28,15 +28,15 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   channels' faders by as much as one moved, stopping at their ends; `pan` likewise (both through `followLinkedMove` in
   `src/engine/document/document.cpp`, so the rules can't drift apart); `mute` passes mute, solo, solo defeat and listen
   on as they are, `record` record enable and monitor. `eq`, `dynamics` (the strip) and `sends` pass the changes of those
-  sections on by as much as they moved, stopping at the parameters' ends, a switch as it is now (p. 460, without Abs):
+  sections on by as much as they moved (a send's panner settings as given), stopping at the parameters' ends, a switch as it is now (p. 460, without Abs):
   `channel.set`'s `eq`, `strip` and `sends` and `parameter.set`'s section parameters and send levels alike
   ([channel-settings.md](channel-settings.md), [parameters.md](parameters.md)); the pre section isn't linked, nor an
   instrument's or a MIDI effect's. `inserts` passes a slot's settings on to the same slot of the other channels,
   whatever plugin is in it; the other slots are unaffected (p. 460): `plugin.set` passes only the switches the command
   was given, and a plugin's parameter through `parameter.set` goes on by as much as it moved, stopping at its ends, a
   stepped parameter as it is now. `automation` passes an automation lane's read/write state on to the linked channels'
-  lanes for the same target (`automationLane.set` and `automationLane.add`). `routing` passes the input and output on as
-  they are given, to each channel that can take them: the input takes every source an audio track can record, an input
+  lanes for the same target (`automationLane.set` and `automationLane.add`). `routing` passes the input, the output and the direct routing (Summing Mode,
+  destinations and activations, [routing.md](routing.md)) on as they are given, to each channel that can take them: the input takes every source an audio track can record, an input
   bus, an output bus, a group or an effect channel ([routing.md](routing.md), reference manual pp. 472-473); a MIDI
   channel keeps its own when its output must be an instrument's, and an input or output that would close a loop is left
   out, as a send to itself is. `selection` is the flag the views read when a channel gets selected (p. 460).

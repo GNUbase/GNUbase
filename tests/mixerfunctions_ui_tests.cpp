@@ -247,6 +247,43 @@ TEST_CASE("the Functions menu's Reset Mixer Channels resets the selected channel
 	CHECK(channelJson(app, mixer.guitar).at("pan") == 0.0);
 }
 
+TEST_CASE("the Functions menu's Direct Routing: Summing Mode switches the selected channels in one undo step", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	const Mixer mixer = openMixer(app);
+	const std::string item = "#mixer-functions-menu menuitem[function=summing]";
+	const auto summing = [&](uint64_t channel) { return channelJson(app, channel).at("directRouting").at("summing"); };
+
+	// Disabled while nothing is selected.
+	openFunctions(app, mixer.window);
+	CHECK(element(app, mixer.window, item).at("attributes").contains("disabled"));
+	app.ui().key(mixer.window, "Escape");
+
+	click(app, mixer.window, strip(mixer.guitar) + " .mixer-channel-name");
+	REQUIRE(app.waitUntil([&] { return selected(app, mixer.window) == std::vector<uint64_t>{mixer.guitar}; }));
+	openFunctions(app, mixer.window);
+	CHECK(!element(app, mixer.window, item).at("attributes").contains("disabled"));
+	CHECK(!has(element(app, mixer.window, item), "checked"));
+	const int64_t before = app.call("history.get").at("position").get<int64_t>();
+	click(app, mixer.window, item);
+	REQUIRE(app.waitUntil([&] { return summing(mixer.guitar) == true; }));
+	CHECK(summing(mixer.bass) == false);
+
+	// With both selected, one choice sums both (p. 494); the item is checked only while all selected channels sum.
+	app.ui().click(mixer.window, {strip(mixer.bass) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left,
+		1, {"ctrl"});
+	REQUIRE(app.waitUntil([&] { return selected(app, mixer.window).size() == 2; }));
+	openFunctions(app, mixer.window);
+	CHECK(!has(element(app, mixer.window, item), "checked"));
+	click(app, mixer.window, item);
+	REQUIRE(app.waitUntil([&] { return summing(mixer.bass) == true; }));
+	CHECK(summing(mixer.guitar) == true);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 2);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return summing(mixer.bass) == false; }));
+	CHECK(summing(mixer.guitar) == true);
+}
+
 TEST_CASE("the Functions menu's Save and Load Selected Channels keep the selected channels' settings in a file", "[ui]")
 {
 	test::UiApp app({1200, 700});
