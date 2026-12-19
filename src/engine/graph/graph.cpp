@@ -60,8 +60,13 @@ namespace gnubase::engine::graph
 	{
 		GraphDesc graph;
 		for (const RenderBus& bus : snapshot.busses)
+		{
 			graph.nodes.push_back({bus.direction == BusDirection::Input ? NodeKind::InputBus : NodeKind::OutputBus,
 				bus.id, bus.format, nullptr});
+			// Only the output busses that nothing takes in play on the device, as in the engine's hardware routing.
+			graph.nodes.back().toDevice =
+				bus.direction == BusDirection::Output && bus.parent < 0 && bus.parentChannel == 0;
+		}
 		const int firstChannel = static_cast<int>(snapshot.busses.size());
 		for (const RenderChannel& channel : snapshot.channels)
 			graph.nodes.push_back(
@@ -564,6 +569,7 @@ namespace gnubase::engine::graph
 			node.kind = desc.kind;
 			node.object = desc.object;
 			node.identity = desc.identity;
+			node.toDevice = desc.toDevice;
 			node.channels = channelCount(desc.format);
 			node.outputChannels = desc.output == ChannelFormat::None ? node.channels : channelCount(desc.output);
 			node.processor = desc.processor.get();
@@ -679,14 +685,14 @@ namespace gnubase::engine::graph
 		}
 		assignIdentities();
 
-		// Every output bus is late by the longest of them, so the device's outputs stay aligned with each other: the
-		// first pass finds each node's own path latency, the second raises the output busses to the longest one, and
-		// what follows them with it (#71). An output bus's inputs are at least as late as its output is, less what its
-		// own processor delays.
+		// Every output bus that plays on the device is late by the longest of them, so the device's outputs stay
+		// aligned with each other: the first pass finds each node's own path latency, the second raises those busses
+		// to the longest one, and what follows them with it (#71). Child busses feed their parent and are not raised.
+		// A bus's inputs are at least as late as its output is, less what its own processor delays.
 		const auto inputFloor = [](const Node& node, uint32_t outputFloor) noexcept
 		{
 			const uint32_t own = node.processor != nullptr ? node.processor->latency() : 0;
-			return node.kind == NodeKind::OutputBus && outputFloor > own ? outputFloor - own : 0;
+			return node.toDevice && outputFloor > own ? outputFloor - own : 0;
 		};
 		const auto computeLatencies = [this, &inputFloor](uint32_t outputFloor)
 		{
@@ -708,7 +714,7 @@ namespace gnubase::engine::graph
 		};
 		computeLatencies(0);
 		for (const Node& node : m_nodes)
-			if (node.kind == NodeKind::OutputBus)
+			if (node.toDevice)
 				m_outputLatency = std::max(m_outputLatency, node.pathLatency);
 		if (m_outputLatency > 0)
 			computeLatencies(m_outputLatency);
