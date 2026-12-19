@@ -315,35 +315,6 @@ namespace gnubase::engine
 			events.insert(events.end(), generated.begin(), generated.end());
 		}
 
-		// Replaces each registered or assignable controller event with the four MIDI 1.0 control changes it plays as
-		// (#177), after expandRamps has added the values of its ramp.
-		void flattenParameters(std::vector<RenderController>& events, size_t begin)
-		{
-			std::vector<RenderController> flattened;
-			flattened.reserve(events.size() - begin);
-			for (size_t i = begin; i < events.size(); ++i)
-			{
-				const RenderController& event = events[i];
-				if (event.type != ControllerType::Registered && event.type != ControllerType::Assignable)
-				{
-					flattened.push_back(event);
-					continue;
-				}
-				for (const auto& [control, byte] :
-					midi::parameterControls(event.type == ControllerType::Registered, event.number, event.value))
-				{
-					RenderController point = event;
-					point.type = ControllerType::Control;
-					point.number = control;
-					point.value = midi::controllerFromMidi1(byte);
-					point.ramp = false;
-					flattened.push_back(std::move(point));
-				}
-			}
-			events.erase(events.begin() + static_cast<std::ptrdiff_t>(begin), events.end());
-			events.insert(events.end(), flattened.begin(), flattened.end());
-		}
-
 		// Adds a part's notes and controllers, cut at the part's end, the notes as the chord track maps them if the
 		// track follows it (#173), then as the channel's MIDI modifiers, the part's velocity and the transposition it
 		// plays its notes with (#168, #896) at their start play them. follower is the part's track's.
@@ -492,7 +463,6 @@ namespace gnubase::engine
 					controller.curve == ControllerCurve::Ramp && canCurve(controller.type), controller.bend});
 			}
 			expandRamps(channel.controllers, firstController, channel.notes, firstNote);
-			flattenParameters(channel.controllers, firstController);
 		}
 
 		// MPE's initial values: a note on a MIDI channel gets the initial value of each of tuning, pressure and
