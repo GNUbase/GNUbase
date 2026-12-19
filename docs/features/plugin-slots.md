@@ -67,10 +67,11 @@ restore them; the render snapshot carries them in the instrument slot's `paramet
 state blob from a file: the render snapshot passes it as the slot's state, so `SlotInstances` loads it into a new plugin
 before the set values and makes a new instance when it changes. GNUbase's entry saves the blob as base64 and, for the
 formats DAWproject names, the channel's instrument is a device with `deviceRole="instrument"` in its `Devices`, its
-`State` the file under `plugins/` named after the channel's id (its slot id); a file without GNUbase's entry reads the
-instrument id and state back from there, and other applications can still open the file. Automation lanes may target the
-instrument's reported parameters as `instrument` targets, and they play into the plugin. Loading another instrument
-clears its state and values.
+`State` the file under `plugins/` named after the channel's id (its slot id); a file without GNUbase's entry reads an
+instrument track's instrument id and state back from there, and other applications can still open the file, while an
+instrument-role device on a track that doesn't play instruments is ignored. Automation lanes may target the instrument's
+reported parameters as `instrument` targets, and they play into the plugin. Loading another instrument clears its state
+and values.
 
 ## Stereo outputs as two mono ones (#638)
 
@@ -230,11 +231,12 @@ the divider is after every slot.
 
 ## Checks
 
-- `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from
-  `project.xml` alone, with their states as `State` files that come back byte for byte after a save and load, also
-  from a file without GNUbase's entry; the state of the state blob test plugin saved in this process and through a
-  host process in every hosting mode, and a plugin this build doesn't have keeping its slot and state; an external
-  state file is read only from inside the project's folder, not by an absolute path or through `..`.
+- `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from `project.xml`
+  alone, with their states as `State` files that come back byte for byte after a save and load, also from a file without
+  GNUbase's entry; the state of the state blob test plugin saved in this process and through a host process in every
+  hosting mode, and a plugin this build doesn't have keeping its slot and state; an external state file is read only
+  from inside the project's folder, not by an absolute path or through `..`; an instrument-role device on an audio,
+  group or effect track is ignored, while an instrument track takes it.
 - `tests/plugincommands_tests.cpp`: `plugin.set` `split` sets, announces (`plugin.changed` as `plugin.get` describes
   the slot), undoes and redoes it, and turns off with null; both sides to one channel; refused destinations (unknown,
   stereo, MIDI, the slot's own channel, a loop through the destination's audio or another slot's split, whichever end

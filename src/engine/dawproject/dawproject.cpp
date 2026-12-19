@@ -1711,7 +1711,7 @@ namespace gnubase::engine
 					channel.solo = channelNode.attribute("solo").as_bool(false);
 					channel.notes = channelNode.attribute("comment").as_string();
 					if (audio)
-						readDevices(channelNode.child("Devices"), channel);
+						readDevices(channelNode.child("Devices"), channel, type);
 					track.channel = channel.id;
 					m_project.channels[channel.id] = channel;
 					m_channels[channelNode.attribute("id").as_string()] = channel.id;
@@ -1774,7 +1774,7 @@ namespace gnubase::engine
 			// parameters as far as the plugin has them and within their ranges, and plugins of other formats with
 			// their state. A plugin this build doesn't have stays too, so that saving the project again keeps its
 			// state (#72).
-			void readDevices(pugi::xml_node devices, Channel& channel)
+			void readDevices(pugi::xml_node devices, Channel& channel, TrackType type)
 			{
 				for (const pugi::xml_node device : devices.children())
 				{
@@ -1788,13 +1788,17 @@ namespace gnubase::engine
 					if (role == "instrument")
 					{
 						// A hosted plugin instrument (#73): its id and state file, which other applications keep in
-						// the channel's Devices with the instrument role.
-						const char* prefix = element == "BuiltinDevice" ? nullptr : pluginPrefix(element);
-						if (prefix != nullptr && channel.instrument.empty())
+						// the channel's Devices with the instrument role. Only a track that plays instruments takes
+						// it; elsewhere it is ignored, like any instrument of another format.
+						if (hostsInstrument(type))
 						{
-							channel.instrument = std::string(prefix) + deviceId;
-							if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
-								channel.instrumentState = state;
+							const char* prefix = element == "BuiltinDevice" ? nullptr : pluginPrefix(element);
+							if (prefix != nullptr && channel.instrument.empty())
+							{
+								channel.instrument = std::string(prefix) + deviceId;
+								if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
+									channel.instrumentState = state;
+							}
 						}
 						continue;
 					}
