@@ -1636,7 +1636,7 @@ TEST_CASE("Create Drum Map from Instrument in the Map menu makes the drum track'
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-map").at(0).value("text", "") == "Kit Box"; }));
 	const Json maps = f.app.call("project.get").at("drumMaps");
 	REQUIRE(maps.size() == 3);
-	const Json created = maps.at(2);
+	const Json& created = maps.at(2);
 	CHECK(created.at("name") == "Kit Box");
 	CHECK(created.at("order").at(0) == 36); // the pads' sounds at the top
 	// The list shows the pads' names, the pitches without a pad as Sound N.

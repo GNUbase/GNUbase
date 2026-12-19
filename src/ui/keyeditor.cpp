@@ -3203,7 +3203,7 @@ namespace gnubase::ui
 
 	int KeyEditor::soundRowAt(float y, bool highlight)
 	{
-		Rml::Element* keys = m_root.get()->QuerySelector(".key-editor-keys");
+		Rml::Element* const keys = m_root.get()->QuerySelector(".key-editor-keys");
 		int found = 0;
 		for (int row = 0; keys != nullptr && row < keys->GetNumChildren(); ++row)
 		{
