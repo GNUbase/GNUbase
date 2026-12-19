@@ -162,19 +162,19 @@
 		}
 	</style>
 </head>
-<body class="onscreen-keyboard">
+<body class="onscreen-keyboard" data-i18n-document-title="onscreenKeyboard.title">
 	<div id="keyboard-controls" class="toolbar">
-		<span class="text-label">Octave</span>
+		<span class="text-label" data-i18n="onscreenKeyboard.octave">Octave</span>
 		<slider id="octave" min="0" max="6" step="1" default="3" value="3"></slider>
 		<span id="octave-value" class="keyboard-value"></span>
-		<span class="text-label">Velocity</span>
+		<span class="text-label" data-i18n="onscreenKeyboard.velocity">Velocity</span>
 		<slider id="velocity" min="1" max="127" step="1" default="100" value="100"></slider>
 		<span id="velocity-value" class="keyboard-value"></span>
-		<button id="keyboard-type" type="toggle" title="Change On-Screen Keyboard Type">Computer Keyboard</button>
+		<button id="keyboard-type" type="toggle" title="Change On-Screen Keyboard Type" data-i18n-title="onscreenKeyboard.changeType" data-i18n="onscreenKeyboard.computerKeyboard">Computer Keyboard</button>
 	</div>
 	<div id="keyboard-wheels">
-		<div id="pitch-bend" class="keyboard-wheel" title="Pitchbend"><div class="keyboard-wheel-value"></div></div>
-		<div id="modulation" class="keyboard-wheel" title="Modulation"><div class="keyboard-wheel-value"></div></div>
+		<div id="pitch-bend" class="keyboard-wheel" title="Pitchbend" data-i18n-title="onscreenKeyboard.pitchbend"><div class="keyboard-wheel-value"></div></div>
+		<div id="modulation" class="keyboard-wheel" title="Modulation" data-i18n-title="onscreenKeyboard.modulation"><div class="keyboard-wheel-value"></div></div>
 	</div>
 	<div id="keys"></div>
 </body>

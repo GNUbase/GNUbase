@@ -160,6 +160,18 @@ MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI 
   window, the transport panel and the time display give their documents a translated title
   (`data-i18n-document-title`), so the rows show them translated; `tests/localizeddialogs_ui_tests.cpp` checks the
   rows of the project window and the script console and the titles of the transport panel and the time display.
+- **Editor windows and dialogs.** The tempo track editor, the Tempo Detection and Grid Settings dialogs, the Fade
+  editor, Detect Silence and the sample editor's Shared Copies dialog take their labels, tooltips, options and messages
+  from the table (`tempoEditor.*`, `tempoDetection.*`, `gridSettings.*`, `fadeEditor.*`, `detectSilence.*`, `analysis.*`
+  and `sampleEditor.*`); the on-screen keyboard and the sample editor give their documents translated titles, and the
+  on-screen keyboard marks the computer key labels as `data-i18n-user`. The editor window's reduced File, Edit and
+  Window menus take their labels from `menu.*`, `menu.edit.selectAll`, `menu.edit.selectNone` and `windowMenu.windows`.
+  The analysis job translates its progress and cancelled messages before the job starts, since a call into the engine
+  from a progress handler can take the job's end event, which its outer update would then overwrite. The key, drum, list
+  and audio part editors' C++-built toolbar and menu text, the editor windows' native titles, undo step names and engine
+  errors still use English; `tests/localizeddialogs_ui_tests.cpp` audits the migrated editor windows and dialogs in
+  pseudo mode, including a selected tempo event, a signature event, a user preset, the length error message and a Detect
+  Silence analysis.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
