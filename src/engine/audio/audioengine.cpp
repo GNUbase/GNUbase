@@ -1491,12 +1491,9 @@ namespace gnubase::engine
 		return m_slots ? m_slots->slotGeneration(slot) : 0;
 	}
 
-	std::vector<ObjectId> AudioEngine::takeClosedSlotEditors()
+	std::vector<plugins::SlotInstances::EditorEvent> AudioEngine::takeSlotEditorEvents()
 	{
-		if (!m_slots)
-			return {};
-		const std::vector<uint64_t> closed = m_slots->takeClosedEditors();
-		return {closed.begin(), closed.end()};
+		return m_slots ? m_slots->takeEditorEvents() : std::vector<plugins::SlotInstances::EditorEvent>{};
 	}
 
 	void AudioEngine::adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
@@ -2215,34 +2212,25 @@ namespace gnubase::engine
 			std::shared_ptr<PreFaderTap> post;
 			std::shared_ptr<PreFaderTap> positions;
 			std::shared_ptr<PreFaderTap> levels;
-			const auto automatedSend = [&channel](size_t number)
-			{
-				return std::any_of(channel.automation.begin(), channel.automation.end(),
-					[number](const RenderAutomationLane& lane)
-					{
-						return lane.target.type == AutomationTargetType::SendLevel && lane.target.number == number + 1;
-					});
-			};
-			if (std::any_of(channel.sends.begin(), channel.sends.end(), [&automatedSend](const RenderSend& send)
-					{ return automatedSend(static_cast<size_t>(send.number)); }))
-			{
-				levels = std::make_shared<PreFaderTap>(static_cast<int>(g_maxSends));
-				sourceStrip->tapSendLevels(levels);
-			}
 			const auto addSend = [&](size_t number, size_t slot, float gain, bool preFader, bool fromSilence,
 									 bool on = false, const RenderSend* settings = nullptr)
 			{
-				if (preFader && !tap)
+				if (!tap)
 				{
 					tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
 					fader->tapPreFader(tap, m_mutePreSends);
 				}
-				if (!preFader && !post)
+				if (!post)
 					post = fader->tapPostFader(channelCount(channel.format));
 				if (!positions)
 				{
 					positions = std::make_shared<PreFaderTap>(3);
 					fader->tapSendPans(positions);
+				}
+				if (!levels)
+				{
+					levels = std::make_shared<PreFaderTap>(static_cast<int>(g_sendControls));
+					sourceStrip->tapSendLevels(levels);
 				}
 				RenderSend& saved = state->sendPanners[number][slot].settings;
 				if (settings != nullptr)
@@ -2250,7 +2238,8 @@ namespace gnubase::engine
 				while (desc.nodes[sendNode].kind != graph::NodeKind::Send)
 					++sendNode;
 				auto strip = std::make_shared<SendStrip>(state, static_cast<int>(number), static_cast<int>(slot), gain,
-					preFader ? tap : post, fromSilence, on && automatedSend(number) ? levels : nullptr, on);
+					preFader ? tap : post, fromSilence, nullptr, on);
+				strip->controls(tap, post, levels, !channel.quiet, settings == nullptr);
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
 						saved.linkPan && channel.panBypass, snapshot.panLaw},
@@ -2283,7 +2272,7 @@ namespace gnubase::engine
 					}
 				// Mute Pre-Send when Mute (reference manual p. 1623) mutes pre-fader sends through the tap, which the
 				// fader's mute scales, from the mute button as from mute automation.
-				addSend(number, slot, send.gain, send.preFader, fromSilence, send.on && !channel.quiet, &send);
+				addSend(number, slot, send.gain, send.preFader, fromSilence, send.on, &send);
 				next[number][slot] = {destination, send.preFader};
 			}
 			for (const GoingSend& send : going)
@@ -2526,6 +2515,23 @@ namespace gnubase::engine
 				channel.output.kind == RenderTarget::Kind::Bus && mainOnly &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
+		}
+
+		// A plugin's reported parameters as plugin.parameters takes them.
+		Json reportedParametersJson(const std::vector<plugins::PluginParameter>& parameters)
+		{
+			Json list = Json::array();
+			for (const plugins::PluginParameter& parameter : parameters)
+				list.push_back(
+					{{"id", parameter.info.id}, {"name", parameter.info.name}, {"module", parameter.info.module},
+						{"minimum", parameter.info.minimum}, {"maximum", parameter.info.maximum},
+						{"default", parameter.info.defaultValue}, {"stepCount", parameter.info.stepCount},
+						{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
+						{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
+						{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
+						{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
+						{"value", parameter.value}});
+			return list;
 		}
 	}
 
@@ -4346,22 +4352,26 @@ namespace gnubase::engine
 						const bool rescanned = rescans.count(slot.id) != 0;
 						if (parameters.empty() && !rescanned)
 							continue;
-						Json list = Json::array();
-						for (const plugins::PluginParameter& parameter : parameters)
-							list.push_back({{"id", parameter.info.id}, {"name", parameter.info.name},
-								{"module", parameter.info.module}, {"minimum", parameter.info.minimum},
-								{"maximum", parameter.info.maximum}, {"default", parameter.info.defaultValue},
-								{"stepCount", parameter.info.stepCount},
-								{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
-								{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
-								{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
-								{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
-								{"value", parameter.value}});
-						Json entry = {{"slot", slot.id}, {"parameters", std::move(list)}};
+						Json entry = {{"slot", slot.id}, {"parameters", reportedParametersJson(parameters)}};
 						if (rescanned)
 							entry["rescan"] = true;
 						slots.push_back(std::move(entry));
 					}
+				// The instrument slot of each channel has the channel's id (#73).
+				for (const RenderChannel& channel : snapshot.channels)
+				{
+					if (!channel.instrumentSlot)
+						continue;
+					const uint64_t slot = channel.instrumentSlot->id;
+					const std::vector<plugins::PluginParameter> parameters = m_slots->pluginParameters(slot);
+					const bool rescanned = rescans.count(slot) != 0;
+					if (parameters.empty() && !rescanned)
+						continue;
+					Json entry = {{"slot", slot}, {"parameters", reportedParametersJson(parameters)}};
+					if (rescanned)
+						entry["rescan"] = true;
+					slots.push_back(std::move(entry));
+				}
 				m_engine->post("plugin.parameters", {{"slots", std::move(slots)}});
 				context.leaveOutOfLog();
 				return Json::object();

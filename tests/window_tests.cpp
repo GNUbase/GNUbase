@@ -14,6 +14,7 @@
 #include "ui/rmlui.h"
 #include "ui/sdlwindowsystem.h"
 #include "ui/shell.h"
+#include "ui/stringtable.h"
 #include "ui/themes.h"
 #include "ui/widgets.h"
 #include "uiapp.h"
@@ -375,7 +376,8 @@ TEST_CASE(
 {
 	Gpu gpu;
 	loadFonts();
-	ui::registerWidgets(*gpu.rmlui); // the knob, fader, slider, value field and list view
+	const ui::StringTable strings(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
+	ui::registerWidgets(*gpu.rmlui, strings); // the knob, fader, slider, value field and list view
 	const ui::Themes themes(std::filesystem::path(GNUBASE_RESOURCES_DIR));
 	const ui::Window& window = gpu.open("focusable.rml", 1024, 640);
 	gpu.shell->setUiScale(gpu.shell->uiScale() / window.dpRatio()); // one pixel per dp
