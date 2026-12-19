@@ -1138,8 +1138,8 @@ namespace gnubase::engine
 		const bool automatedOn = m_controls && m_state->automation.readsSend(g_maxSends + m_number);
 		const bool automated = m_controls && !m_fading &&
 			(automatedOn || m_state->automation.readsSend(m_number) ||
-				m_state->automation.readsSend(2 * g_maxSends + m_number));
-		const bool automatedPre = m_controls && m_state->automation.readsSend(2 * g_maxSends + m_number);
+				m_state->automation.readsSend((2 * g_maxSends) + m_number));
+		const bool automatedPre = m_controls && m_state->automation.readsSend((2 * g_maxSends) + m_number);
 		if (m_tap)
 			for (int c = 0; c < std::min(context.channels, m_tap->channels()); ++c)
 			{
@@ -1151,8 +1151,8 @@ namespace gnubase::engine
 				for (uint32_t frame = 0; frame < context.frames; ++frame)
 				{
 					const PreFaderTap& tap =
-						m_controls->channel(static_cast<int>(2 * g_maxSends + m_number))[frame] >= 0.5f ? *m_pre
-																										: *m_post;
+						m_controls->channel(static_cast<int>((2 * g_maxSends) + m_number))[frame] >= 0.5f ? *m_pre
+																										  : *m_post;
 					context.audio[c][frame] = tap.channel(c)[frame];
 				}
 			}

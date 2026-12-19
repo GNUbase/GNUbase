@@ -465,7 +465,7 @@ TEST_CASE("send switch automation plays without rebuilding its taps", "[integrat
 			if (frame >= 300 && frame < 700)
 				on = std::min(1.0, static_cast<double>(frame - 300) / 240.0);
 			if (frame >= 700)
-				on = std::max(0.0, 1.0 - static_cast<double>(frame - 700) / 240.0);
+				on = std::max(0.0, 1.0 - (static_cast<double>(frame - 700) / 240.0));
 			return fader * (1.0 + on);
 		});
 }
