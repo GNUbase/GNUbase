@@ -80,11 +80,12 @@ namespace gnubase::pluginhost
 			// What the plugins asked of the engine.
 			for (auto& [instance, stub] : m_stubs)
 			{
-				for (const auto& [notification, detail] : stub->idle())
+				for (const PluginNotification& notification : stub->idle())
 				{
 					Writer body;
-					body.u32(static_cast<uint32_t>(notification));
-					body.u32(detail);
+					body.u32(static_cast<uint32_t>(notification.notification));
+					body.u32(notification.detail);
+					body.u32(notification.extra);
 					send(Message::Notify, ControlHeader{0, instance}, body.data());
 				}
 			}

@@ -273,6 +273,9 @@ namespace gnubase::ui
 		void showStates();
 		void buildStrips(const std::vector<const MixerChannel*>& strips);
 		void updateStrip(Rml::Element& strip, const MixerChannel& channel);
+		void requestHardwarePorts();
+		void showHardwareRouting(Rml::Element& strip, const engine::Json& bus);
+		void changeHardwareRoute(Rml::Element& control, const Rml::Event& event);
 		// The strip's Read, Write and Trim Automation buttons (reference manual pp. 870-871, 888): R from its lanes'
 		// read flags, W from the track's writeAutomation and whether a pass runs on one of its lanes, only on plugin
 		// parameters when all of those are, and T from trimAutomation.
@@ -434,6 +437,7 @@ namespace gnubase::ui
 		bool m_syncs = false;  // its channel visibility follows the track visibility (#166)
 
 		engine::Json m_project = engine::Json::object();
+		engine::Json m_hardwarePorts = engine::Json::object();
 		ChannelSteps m_channelSteps; // channel.changed until their step's history.changed (#1881)
 		uint64_t m_projectRead = 0;  // EngineBinding::handed when m_project last took a read or a channel's change
 		// What the Mute and Solo buttons show while their channel.set is out (#1880), by channel and control: a project

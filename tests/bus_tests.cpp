@@ -158,6 +158,176 @@ namespace
 	}
 }
 
+TEST_CASE("output bus direct routes switch hardware mappings and preserve the main mapping", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId out = mainMix(client);
+	const Json alternate = {{"slot", 2}, {"format", "stereo"}, {"ports", names({"Output 3", "Output 4"})}};
+	const auto change = [&](Json routing)
+	{ return run(client, "bus.set", {{"bus", out}, {"directRouting", std::move(routing)}}).at("bus"); };
+	Json configured = change({{"routes", {alternate}}});
+	CHECK(configured.at("directRouting").at("routes").size() == 8);
+	CHECK(configured.at("directRouting").at("routes")[0].at("active") == true);
+	configured = change({{"routes", {{{"slot", 2}, {"active", true}}}}});
+	CHECK(configured.at("directRouting").at("routes")[0].at("active") == false);
+	CHECK(configured.at("directRouting").at("routes")[1].at("active") == true);
+	CHECK(configured.at("ports") == Json::array());
+	configured = change({{"summing", true}, {"routes", {{{"slot", 1}, {"active", true}}}}});
+	CHECK(configured.at("directRouting").at("routes")[1].at("active") == true);
+	configured = change({{"routes", {{{"slot", 1}, {"ports", names({"Output 5", "Output 6"})}}}}});
+	CHECK(configured.at("ports") == names({"Output 5", "Output 6"}));
+	run(client, "bus.set", {{"bus", out}, {"ports", names({"Output 1", "Output 2"})}});
+	CHECK(bus(client, out).at("directRouting").at("routes")[0].at("ports") == names({"Output 1", "Output 2"}));
+	const Json before = bus(client, out);
+	CHECK_THAT(
+		reject(client, "bus.set", {{"bus", out}, {"directRouting", {{"routes", {{{"slot", 3}, {"active", true}}}}}}}),
+		ContainsSubstring("mapping"));
+	CHECK(bus(client, out) == before);
+	CHECK_THAT(reject(client, "bus.set", {{"bus", busIds(client, "input")[0]}, {"directRouting", {{"summing", true}}}}),
+		ContainsSubstring("top-level output"));
+	CHECK_THAT(reject(client, "bus.set",
+				   {{"bus", out}, {"directRouting", {{"routes", {{{"slot", 2}, {"ports", names({"A"})}}}}}}}),
+		ContainsSubstring("ports"));
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "routes.dawproject").string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(bus(client, out) == before);
+	change({{"summing", false}});
+	run(client, "history.undo");
+	CHECK(bus(client, out) == before);
+	change({{"summing", false}});
+	CHECK(bus(client, out).at("directRouting").at("routes")[0].at("active") == true);
+	CHECK(bus(client, out).at("directRouting").at("routes")[1].at("active") == false);
+	change({{"routes", {{{"slot", 2}, {"active", true}}}}});
+	change({{"routes", {{{"slot", 2}, {"ports", Json::array()}}}}});
+	CHECK(bus(client, out).at("directRouting").at("routes")[0].at("active") == true);
+	const ObjectId surround = addBus(client, {{"direction", "output"}, {"format", "5.1"}});
+	const ObjectId child = addBus(client, {{"parent", surround}, {"format", "stereo"}});
+	CHECK_THAT(reject(client, "bus.set", {{"bus", child}, {"directRouting", {{"summing", true}}}}),
+		ContainsSubstring("top-level output"));
+}
+
+TEST_CASE("output bus direct routes survive presets and remap missing ports in every slot", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	openDevice(client, 2, 6);
+	const ObjectId out = mainMix(client);
+	run(client, "bus.set",
+		{{"bus", out},
+			{"directRouting",
+				{{"routes", {{{"slot", 8}, {"ports", names({"Missing", "Output 6"})}, {"active", true}}}}}}});
+	const Json expected = bus(client, out).at("directRouting");
+	run(client, "bus.savePreset", {{"direction", "output"}, {"name", "Hardware routes"}});
+	run(client, "bus.applyPreset", {{"direction", "output"}, {"name", "Hardware routes"}});
+	const ObjectId applied = mainMix(client);
+	CHECK(bus(client, applied).at("directRouting") == expected);
+	CHECK(run(client, "audio.ports").at("missing")[0].at("name") == "Missing");
+	CHECK(run(client, "audio.ports").at("outputs")[5].at("busses") == Json::array({applied}));
+	run(client, "bus.remapPorts", {{"direction", "output"}, {"ports", {{"Missing", "Output 5"}}}});
+	CHECK(run(client, "audio.ports").at("missing").empty());
+	CHECK(bus(client, applied).at("directRouting").at("routes")[7].at("ports") == names({"Output 5", "Output 6"}));
+	run(client, "history.undo");
+	CHECK(bus(client, applied).at("directRouting") == expected);
+	run(client, "project.new");
+	CHECK(bus(client, mainMix(client)).at("directRouting") == expected);
+}
+
+TEST_CASE("output bus direct routes play post fader to switched or summed hardware outputs", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	openDevice(client, 2, 6);
+	const ObjectId out = mainMix(client);
+	addTrack(client, out);
+	run(client, "bus.set",
+		{{"bus", out}, {"volume", -6.020599913279624},
+			{"directRouting",
+				{{"routes", {{{"slot", 2}, {"format", "mono"}, {"ports", names({"Output 3"})}, {"active", true}}}}}}});
+	std::vector<float> peaks = outputPeaks(client, 6);
+	CHECK(peaks[0] == 0.0f);
+	CHECK(peaks[1] == 0.0f);
+	CHECK(sounds(peaks[2], static_cast<float>(std::sqrt(0.5))));
+	run(client, "bus.set",
+		{{"bus", out}, {"directRouting", {{"summing", true}, {"routes", {{{"slot", 1}, {"active", true}}}}}}});
+	peaks = outputPeaks(client, 6);
+	CHECK(sounds(peaks[0], 0.5f));
+	CHECK(sounds(peaks[1], 0.5f));
+	CHECK(sounds(peaks[2], static_cast<float>(std::sqrt(0.5))));
+	run(client, "bus.set", {{"bus", out}, {"directRouting", {{"routes", {{{"slot", 2}, {"ports", Json::array()}}}}}}});
+	CHECK(outputPeaks(client, 6)[2] == 0.0f);
+}
+
+TEST_CASE("the main mix's hardware routes carry Listen audition and the test signal with metering", "[integration]")
+{
+	const std::string source = GENERATE("listen", "audition", "test signal", "mix");
+	const std::string format = GENERATE("mono", "stereo", "5.1");
+	const bool summing = GENERATE(false, true);
+	CAPTURE(source, format, summing);
+	Engine engine;
+	Client client(engine);
+	openDevice(client, 2, 8);
+	const ObjectId out = mainMix(client);
+	int width = 2;
+	if (format == "mono")
+		width = 1;
+	else if (format == "5.1")
+		width = 6;
+	Json ports = Json::array();
+	for (int c = 0; c < width; ++c)
+		ports.push_back("Output " + std::to_string(c + 3));
+	run(client, "bus.set",
+		{{"bus", out},
+			{"directRouting", {{"routes", {{{"slot", 2}, {"format", format}, {"ports", ports}, {"active", true}}}}}}});
+	if (summing)
+		run(client, "bus.set",
+			{{"bus", out}, {"directRouting", {{"summing", true}, {"routes", {{{"slot", 1}, {"active", true}}}}}}});
+	const test::TempDir dir;
+	if (source == "listen")
+	{
+		// Only Listen reaches the main mix: the track's ordinary output is disconnected.
+		const ObjectId channel = addTrack(client, 0);
+		run(client, "channel.set", {{"channel", channel}, {"listen", true}});
+	}
+	else if (source == "audition")
+	{
+		test::Audio audio;
+		audio.channels = 2;
+		audio.samples.assign(19200, g_sinePeak);
+		const std::string file = (dir.path() / "audition.wav").u8string();
+		test::writeWav(file, audio);
+		const Json media = run(client, "media.add", {{"path", file}}).at("media").at("id");
+		run(client, "audition.start", {{"media", media}, {"position", 0}});
+	}
+	else if (source == "test signal")
+	{
+		run(client, "audio.testSignal", {{"enabled", true}});
+	}
+	else
+	{
+		addTrack(client, out);
+	}
+	run(client, "audio.render", {{"frames", 256}}); // finish the Listen and monitoring glides
+	run(client, "meter.reset");
+	const std::vector<float> peaks = outputPeaks(client, 8, 4800); // fill the meter's measurement window
+	CHECK(sounds(peaks[0], summing ? 1.0f : 0.0f));
+	CHECK(sounds(peaks[1], summing ? 1.0f : 0.0f));
+	CHECK(sounds(peaks[2], format == "mono" ? static_cast<float>(std::sqrt(2.0)) : 1.0f));
+	CHECK(sounds(peaks[3], format == "mono" ? 0.0f : 1.0f));
+	for (size_t c = 4; c < peaks.size(); ++c)
+		CHECK(peaks[c] == 0.0f);
+	const Json main = run(client, "meter.get").at("main");
+	REQUIRE(!main.at("peak").empty());
+	REQUIRE(main.at("peak")[0].is_number());
+	CHECK(main.at("peak")[0].get<double>() > -21.0);
+	CHECK(main.at("peak")[0].get<double>() < -16.0);
+	REQUIRE(main.at("truePeak")[0].is_number());
+	CHECK(main.at("truePeak")[0].get<double>() > -21.0);
+}
+
 TEST_CASE("busses use device ports by name, one per channel", "[unit]")
 {
 	Engine engine;

@@ -59,7 +59,7 @@ namespace gnubase::plugin::remote
 
 		// What a plugin instance asks of the engine. Called on the plugin control thread; must be quick, must not block
 		// and must not send requests, whose replies that thread reads.
-		using Listener = std::function<void(Notification notification, uint32_t detail)>;
+		using Listener = std::function<void(Notification notification, uint32_t detail, uint32_t extra)>;
 
 		// Starts a host process and shakes hands with it. Throws LaunchError. On Linux a host ends when the thread that
 		// started it ends (platform::endWithParent), so call it from a thread that lives as long as the host, such as

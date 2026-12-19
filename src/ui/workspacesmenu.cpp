@@ -20,8 +20,8 @@ namespace gnubase::ui
 		}
 	}
 
-	WorkspacesMenu::WorkspacesMenu(EngineBinding& binding, Rml::Element& menu)
-		: m_binding(binding), m_menu(menu.GetObserverPtr()), m_fixed(menu.GetNumChildren())
+	WorkspacesMenu::WorkspacesMenu(EngineBinding& binding, const StringTable& strings, Rml::Element& menu)
+		: m_binding(binding), m_strings(strings), m_menu(menu.GetObserverPtr()), m_fixed(menu.GetNumChildren())
 	{
 		menu.AddEventListener(Rml::EventId::Click, this);
 		m_subscriptions.push_back(m_binding.on("workspace.changed",
@@ -79,14 +79,16 @@ namespace gnubase::ui
 			return R"(<menuitem type="toggle" workspace-type=")" + type + R"(" workspace=")" + encode(name) + '"' +
 				(checked ? R"( checked="")" : "") + ">" + text + "</menuitem>";
 		};
-		std::string rml = "<menuseparator/>" + item("", "", "No Workspace");
+		std::string rml = "<menuseparator/>" + item("", "", encode(m_strings.text("workspaces.none")));
 		for (const char* type : {"global", "project"})
 			for (const Json& workspace : m_workspaces.value(type, Json::array()))
 			{
 				const auto name = workspace.value("name", std::string());
+				// Only the name is user data: the type badge comes from the table.
 				rml += item(type, name,
-					std::string(R"(<span class="workspace-type">)") + (type[0] == 'g' ? "G" : "P") + "</span> " +
-						encode(name));
+					R"(<span class="workspace-type">)" +
+						encode(m_strings.text(type[0] == 'g' ? "workspaces.globalBadge" : "workspaces.projectBadge")) +
+						R"(</span> <span data-i18n-user="">)" + encode(name) + "</span>");
 			}
 		while (menu->GetNumChildren() > m_fixed)
 			menu->RemoveChild(menu->GetLastChild());
