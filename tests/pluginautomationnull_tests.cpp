@@ -223,8 +223,9 @@ TEST_CASE("a hosted plugin instrument's parameters carry interpolation into auto
 	REQUIRE(snapshot->channels.size() == 1);
 	const RenderChannel& rendered = snapshot->channels.at(0);
 	REQUIRE(rendered.instrumentSlot.has_value());
-	REQUIRE(rendered.instrumentSlot->parameterInfos.size() == 1);
-	CHECK(rendered.instrumentSlot->parameterInfos.front().interpolates);
+	const RenderSlot& instrumentSlot = rendered.instrumentSlot.value();
+	REQUIRE(instrumentSlot.parameterInfos.size() == 1);
+	CHECK(instrumentSlot.parameterInfos.front().interpolates);
 
 	const std::unique_ptr<ChannelAutomation> automation = channelAutomation(rendered, 6.0);
 	const auto found = std::find_if(automation->lanes.begin(), automation->lanes.end(), [](const PlayedLane& lane)
