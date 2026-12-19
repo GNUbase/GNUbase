@@ -315,8 +315,13 @@ namespace gnubase::testplugins
 					return false;
 				const bool side = isInput && (instrument || index == 1);
 				const uint32_t channels = isInput ? self->m_inputChannels : self->m_outputChannels;
+				const char* name = "Main Out";
+				if (side)
+					name = "Side-chain In";
+				else if (isInput)
+					name = "Main In";
 				info->id = index;
-				copyName(info->name, sizeof(info->name), side ? "Side-chain In" : (isInput ? "Main In" : "Main Out"));
+				copyName(info->name, sizeof(info->name), name);
 				info->flags = side ? 0 : CLAP_AUDIO_PORT_IS_MAIN;
 				info->channel_count = channels;
 				info->port_type = channels == 1 ? CLAP_PORT_MONO : CLAP_PORT_STEREO;

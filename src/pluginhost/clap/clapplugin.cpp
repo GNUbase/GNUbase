@@ -1046,7 +1046,7 @@ namespace gnubase::pluginhost::clap
 				return false;
 			}
 		}
-		const uint32_t count = static_cast<uint32_t>(clapRequests.size());
+		const auto count = static_cast<uint32_t>(clapRequests.size());
 		const clap_audio_port_configuration_request_t* list = clapRequests.empty() ? nullptr : clapRequests.data();
 		if (m_configurablePorts->can_apply_configuration != nullptr &&
 			!m_configurablePorts->can_apply_configuration(m_plugin, list, count))
