@@ -3762,7 +3762,7 @@ namespace gnubase::app
 		m_editor.window = window.id();
 		const std::filesystem::path file = m_resources / "ui" / "editor.rml";
 		Rml::ElementDocument* document = window.context().LoadDocument(file.generic_u8string());
-		Rml::Element* root = document != nullptr ? document->GetElementById("midi-editor") : nullptr;
+		const Rml::Element* root = document != nullptr ? document->GetElementById("midi-editor") : nullptr;
 		if (root == nullptr)
 		{
 			m_shell.close(m_editor.window);
@@ -3914,7 +3914,7 @@ namespace gnubase::app
 		shown.window = window.id();
 		const std::filesystem::path file = m_resources / "ui" / "mixer.rml";
 		Rml::ElementDocument* document = window.context().LoadDocument(file.generic_u8string());
-		Rml::Element* root = document != nullptr ? document->GetElementById("mixer") : nullptr;
+		const Rml::Element* root = document != nullptr ? document->GetElementById("mixer") : nullptr;
 		if (root == nullptr)
 		{
 			m_shell.close(shown.window);
