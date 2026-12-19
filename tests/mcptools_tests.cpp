@@ -628,6 +628,160 @@ TEST_CASE("MCP clients scan a hosted test plugin, use its presets and editor, an
 	mcp.call("history_redo");
 	CHECK(mcp.call("plugin_list", {{"channel", channel}}).at("slots").empty());
 }
+
+TEST_CASE(
+	"MCP clients handle a hosted plugin that crashes or hangs, reload it and follow the blocklist", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	gnubase::engine::plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	// A short offline deadline so a hanging block fails after a fraction of the default ten seconds; a test plugin
+	// still answers a block far sooner.
+	options.deadlines.offline = std::chrono::seconds(2);
+	options.deadlines.realtimeMinimum = options.deadlines.offline;
+	options.deadlines.realtimeMaximum = options.deadlines.offline;
+	engine.pluginHosts().setExecutable(options.executable);
+	engine.pluginHosts().setDeadlines(options.deadlines);
+	McpClient mcp(engine);
+
+	// One host process per plugin instance, so a plugin that crashes or hangs leaves the others alone.
+	CHECK(mcp.call("pluginhost_setMode", {{"mode", "perInstance"}}).at("mode") == "perInstance");
+
+	// The crash and hang test plugins are files whose scan crashes or hangs, so a host process creates each once to
+	// make it known, as a plugin a host process created joins the known plugins.
+	for (const char* id : {"test:crash", "test:hang"})
+		engine.pluginHosts().load({id, "", "GNUbase"}).wait();
+	const Json plugins = mcp.call("plugins_get").at("plugins");
+	for (const char* id : {"test:crash", "test:hang"})
+	{
+		const auto found =
+			std::find_if(plugins.begin(), plugins.end(), [id](const Json& each) { return each.at("id") == id; });
+		REQUIRE(found != plugins.end());
+	}
+
+	mcp.call(
+		"audio_setDevice", {{"blockSize", 64}, {"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	const Json track = mcp.call("track_add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const int64_t channel = idOf(track.at("channel"));
+	mcp.call("channel_set", {{"channel", channel}, {"monitor", true}});
+
+	const auto insert = [&mcp, channel](const char* plugin)
+	{
+		const Json slot = mcp.call("plugin_insert", {{"channel", channel}, {"plugin", plugin}}).at("slot");
+		const int64_t slotId = idOf(slot);
+		CHECK(slot.at("plugin") == plugin);
+		for (int i = 0; i < 30000; ++i)
+		{
+			if (mcp.call("plugin_get", {{"slot", slotId}}).at("slot").at("status") == "active")
+				break;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		REQUIRE(mcp.call("plugin_get", {{"slot", slotId}}).at("slot").at("status") == "active");
+		mcp.call("audio_updatePlugins");
+		return slotId;
+	};
+
+	const auto findParameter = [&mcp, channel](int64_t slotId, const std::string& name)
+	{
+		Json target;
+		for (int i = 0; i < 30000 && target.is_null(); ++i)
+		{
+			const Json parameters = mcp.call("parameter_list", {{"channel", channel}}).at("parameters");
+			for (const Json& parameter : parameters)
+			{
+				const Json& each = parameter.at("target");
+				if (each.at("type") == "plugin" && each.at("slot") == slotId && parameter.at("name") == name)
+				{
+					target = each;
+					break;
+				}
+			}
+			if (target.is_null())
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		REQUIRE(!target.is_null());
+		return target;
+	};
+
+	const auto instanceFailed = [&mcp](uint64_t instance)
+	{
+		const Json hosts = mcp.call("pluginhost_get").at("hosts");
+		for (const Json& host : hosts)
+			for (const Json& entry : host.at("instances"))
+				if (entry.at("instance").get<uint64_t>() == instance)
+					return entry.at("failed").get<bool>();
+		FAIL("instance " << instance << " is not in a host process");
+		return false;
+	};
+
+	// The crash plugin: its state is saved with Crash off before it crashes, so reloading brings it back with the
+	// saved state and it processes again.
+	const int64_t crashSlot = insert("test:crash");
+	const Json crashParameter = findParameter(crashSlot, "Crash");
+	const Json copying = mcp.call("plugin_copySettings", {{"slot", crashSlot}});
+	REQUIRE(mcp.waitJob(copying.at("job").at("id").get<uint64_t>()).at("state") == "done");
+
+	mcp.call("parameter_set", {{"channel", channel}, {"target", crashParameter}, {"value", 1.0}});
+	mcp.call("audio_render", {{"frames", 4800}});
+	const Json crashed =
+		mcp.waitEvent("plugin.failed", [](const Json& data) { return data.at("plugin") == "test:crash"; }).at("data");
+	const uint64_t crashInstance = crashed.at("instance").get<uint64_t>();
+	CHECK(crashed.at("reason") == "crashed");
+	CHECK(crashed.at("repeat") == 1);
+	CHECK(crashed.at("blocklisted") == false);
+	CHECK(instanceFailed(crashInstance));
+	// GNUbase keeps running while the plugin's host process is gone. Setting Crash back to off keeps the project's
+	// static parameter from crashing the reloaded plugin again.
+	CHECK(!mcp.call("engine_version").at("version").get<std::string>().empty());
+	mcp.call("parameter_set", {{"channel", channel}, {"target", crashParameter}, {"value", 0.0}});
+
+	REQUIRE(mcp.call("pluginhost_reload", {{"instance", crashInstance}}).at("instance") == crashInstance);
+	const Json crashRecovered = mcp.waitEvent("plugin.recovered", [crashInstance](const Json& data)
+									   { return data.at("instance") == crashInstance; })
+									.at("data");
+	CHECK(crashRecovered.at("plugin") == "test:crash");
+	CHECK(!instanceFailed(crashInstance));
+	// Crash is off again in the saved state it came back with, so the plugin processes instead of crashing.
+	mcp.call("audio_render", {{"frames", 4800}});
+	CHECK(!instanceFailed(crashInstance));
+	CHECK(mcp.events({{"names", Json::array({"plugin.failed"})}}).empty());
+
+	// The hang plugin: no state is saved for it, so a reload gives it the parameter values the engine last knew,
+	// Hang on, and its first block hangs it again; the second failure puts it on the blocklist.
+	const int64_t hangSlot = insert("test:hang");
+	const Json hangParameter = findParameter(hangSlot, "Hang");
+	mcp.call("parameter_set", {{"channel", channel}, {"target", hangParameter}, {"value", 1.0}});
+	mcp.call("audio_render", {{"frames", 4800}});
+	const Json hung =
+		mcp.waitEvent("plugin.failed", [](const Json& data) { return data.at("plugin") == "test:hang"; }).at("data");
+	const uint64_t hangInstance = hung.at("instance").get<uint64_t>();
+	CHECK(hung.at("reason") == "hung");
+	CHECK(hung.at("repeat") == 1);
+	CHECK(hung.at("blocklisted") == false);
+	CHECK(!mcp.call("engine_version").at("version").get<std::string>().empty());
+
+	REQUIRE(mcp.call("pluginhost_reload", {{"instance", hangInstance}}).at("instance") == hangInstance);
+	const Json hangRecovered = mcp.waitEvent("plugin.recovered",
+									  [hangInstance](const Json& data) { return data.at("instance") == hangInstance; })
+								   .at("data");
+	CHECK(hangRecovered.at("plugin") == "test:hang");
+	mcp.call("audio_render", {{"frames", 4800}});
+	const Json hungAgain =
+		mcp.waitEvent("plugin.failed", [hangInstance](const Json& data) { return data.at("instance") == hangInstance; })
+			.at("data");
+	CHECK(hungAgain.at("reason") == "hung");
+	CHECK(hungAgain.at("repeat") == 2);
+	CHECK(hungAgain.at("blocklisted") == true);
+	const Json state = mcp.call("plugins_get");
+	const auto blocked = std::find_if(state.at("blocklist").begin(), state.at("blocklist").end(),
+		[](const Json& entry) { return entry.at("id") == "test:hang"; });
+	REQUIRE(blocked != state.at("blocklist").end());
+	CHECK(blocked->at("reason") == "hung");
+	CHECK(std::none_of(state.at("blocklist").begin(), state.at("blocklist").end(),
+		[](const Json& entry) { return entry.at("id") == "test:crash"; }));
+	CHECK(!mcp.call("engine_version").at("version").get<std::string>().empty());
+}
 #endif
 
 TEST_CASE("MCP clients play, stop, locate and cycle the transport", "[integration]")
