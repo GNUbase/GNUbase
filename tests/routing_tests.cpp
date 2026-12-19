@@ -1718,6 +1718,22 @@ TEST_CASE("direct routing goes on to the selected channels and to the channels o
 	run(client, "history.undo");
 	run(client, "history.undo");
 
+	// Activating a slot alone (as the Shift+Alt slot button sends it) leaves a channel with no destination in that
+	// slot as it is, and a destination that would make a loop for a channel in quickLink, such as the destination
+	// group itself, stays out of that channel.
+	REQUIRE(set(a, {{"routes", {{{"slot", 2}, {"destination", effect}}}}}, {{"quickLink", {b}}}).ok());
+	REQUIRE(set(a, {{"routes", {{{"slot", 2}, {"active", true}}}}}, {{"quickLink", {b, c}}}).ok());
+	CHECK(routes(a).at("routes")[1] == Json({{"destination", effect}, {"active", true}}));
+	CHECK(routes(b).at("routes")[1] == Json({{"destination", effect}, {"active", true}}));
+	CHECK(routes(c).at("routes")[1] == Json({{"destination", 0}, {"active", false}}));
+	REQUIRE(set(a, {{"routes", {{{"slot", 3}, {"destination", other}}}}}, {{"quickLink", {b, other}}}).ok());
+	CHECK(routes(a).at("routes")[2].at("destination") == other);
+	CHECK(routes(b).at("routes")[2].at("destination") == other);
+	CHECK(routes(other).at("routes")[2].at("destination") == 0);
+	for (int i = 0; i < 3; ++i)
+		run(client, "history.undo");
+	CHECK(routes(a).at("routes")[1] == Json({{"destination", 0}, {"active", false}}));
+
 	// A link group that links the routing passes the direct routing on (p. 458), unless linked is false.
 	const ObjectId linkGroup =
 		run(client, "linkGroup.add", {{"channels", {a, b}}}).at("group").at("id").get<ObjectId>();

@@ -282,6 +282,35 @@ TEST_CASE("the Functions menu's Direct Routing: Summing Mode switches the select
 	app.call("history.undo");
 	REQUIRE(app.waitUntil([&] { return summing(mixer.bass) == false; }));
 	CHECK(summing(mixer.guitar) == true);
+
+	// A selected output bus sums with them (bus.set), in the same undo step.
+	uint64_t main = 0;
+	const Json busses = app.call("project.get").at("busses");
+	for (const Json& bus : busses)
+		if (bus.at("mainMix") == true)
+			main = bus.at("id").get<uint64_t>();
+	REQUIRE(main != 0);
+	const auto busSumming = [&]
+	{
+		const Json now = app.call("project.get").at("busses");
+		for (const Json& bus : now)
+			if (bus.at("id") == main)
+				return bus.at("directRouting").at("summing").get<bool>();
+		return false;
+	};
+	app.ui().click(
+		mixer.window, {strip(main) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(app.waitUntil([&] { return selected(app, mixer.window).size() == 3; }));
+	openFunctions(app, mixer.window);
+	CHECK(!has(element(app, mixer.window, item), "checked"));
+	click(app, mixer.window, item);
+	REQUIRE(app.waitUntil([&] { return busSumming(); }));
+	CHECK(summing(mixer.guitar) == true);
+	CHECK(summing(mixer.bass) == true);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return !busSumming(); }));
+	CHECK(summing(mixer.bass) == false);
+	CHECK(summing(mixer.guitar) == true);
 }
 
 TEST_CASE("the Functions menu's Save and Load Selected Channels keep the selected channels' settings in a file", "[ui]")

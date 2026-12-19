@@ -2693,12 +2693,24 @@ namespace gnubase::engine
 										  : std::clamp(send.level + moved, g_minChannelVolume, project.maxVolume);
 				}
 				send.preFader = item.value("preFader", send.preFader);
-				// The send panner goes on as given (pp. 556-557): pan, panner, panLeft, panRight and linkPan; a send
-				// that follows its channel's pan takes no pan edit, as it takes none from the user.
+				// The send panner (pp. 556-557): pan, panLeft and panRight by as much as they moved on the channel's
+				// send, stopping at -1 and 1, or with absolute as they are now (p. 460); panner and linkPan as given. A
+				// send that follows its channel's pan (as the command leaves it) takes no pan edit, as it takes none
+				// from the user.
+				const auto index = static_cast<size_t>(number - 1);
+				const bool followsPan = item.value("linkPan", send.linkPan);
 				Json settings = toJson(send);
-				for (const char* key : {"pan", "panner", "panLeft", "panRight", "linkPan"})
-					if (item.contains(key) && (std::string(key) == "linkPan" || !send.linkPan))
-						settings[key] = item.at(key);
+				for (const auto& [key, member] : {std::pair{"pan", &Send::pan}, std::pair{"panLeft", &Send::panLeft},
+						 std::pair{"panRight", &Send::panRight}})
+					if (item.contains(key) && !followsPan)
+						settings[key] = absolute
+							? after.sends[index].*member
+							: std::clamp(
+								  send.*member + after.sends[index].*member - before.sends[index].*member, -1.0, 1.0);
+				if (item.contains("panner") && !followsPan)
+					settings["panner"] = item.at("panner");
+				if (item.contains("linkPan"))
+					settings["linkPan"] = item.at("linkPan");
 				readSendPanning(send, settings);
 			}
 		}

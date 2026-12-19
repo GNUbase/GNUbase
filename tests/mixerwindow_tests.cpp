@@ -5181,8 +5181,9 @@ TEST_CASE("Shift-Alt direct routing sets and activates a slot on the selected ch
 	const Added a = addTrack(app, "audio", "A");
 	const Added b = addTrack(app, "audio", "B");
 	const Added reverb = addTrack(app, "effect", "Reverb");
+	const Added delay = addTrack(app, "effect", "Delay");
 	const Window window = openMixer(app, 1);
-	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
 	click(app, window, "#mixer-layout");
 	click(app, window, "#mixer-layout-pane [setup-section=directRouting]");
 	REQUIRE(app.waitUntil(
@@ -5216,6 +5217,21 @@ TEST_CASE("Shift-Alt direct routing sets and activates a slot on the selected ch
 	REQUIRE(app.waitUntil([&] { return route(b.channel, 1).at("active") == true; }));
 	CHECK(route(a.channel, 2).at("active") == true);
 	CHECK(route(b.channel, 2).at("active") == false);
+
+	// Picking the destination a slot's list already shows goes on to the other selected channel too.
+	app.call("channel.set",
+		{{"channel", a.channel}, {"directRouting", {{"routes", {{{"slot", 3}, {"destination", delay.channel}}}}}}});
+	const std::string list = strip(a.channel) + " select[param=\"directRouting.routes.3.destination\"]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, list));
+			return select != nullptr && select->GetValue() == std::to_string(delay.channel);
+		}));
+	CHECK(route(b.channel, 3).at("destination") == 0);
+	pickRoute(app, window, a.channel, "directRouting.routes.3.destination", delay.channel, {"shift", "alt"}, true);
+	REQUIRE(app.waitUntil([&] { return route(b.channel, 3).at("destination") == delay.channel; }));
+	CHECK(route(a.channel, 3).at("destination") == delay.channel);
 
 	// Summing Mode in the section's menu goes on to the channels of a link group with Routing (p. 494).
 	app.call("linkGroup.add", {{"channels", {a.channel, b.channel}}});
