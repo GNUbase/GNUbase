@@ -27,6 +27,7 @@ saved before #129 get it when they load.
 | Command | What it does | Reference |
 |---|---|---|
 | `drumMap.add` | New Map (Empty Map, the sounds Sound 1 to Sound 128) or New Copy of a map (`copy`), with the settings given; `track` then uses it, in the same undo step | p. 1236 |
+| `drumMap.fromInstrument` | Create Drum Map from Instrument: a map of the sounds of the drum machine a track plays; with `use` the track then uses it, in the same undo step | p. 1238 |
 | `drumMap.set` | Changes a map's name, sounds (by pitch) and order; the change goes to every track using it | p. 1237 |
 | `drumMap.remove` | Removes a map; the tracks that used it have none | p. 1236 |
 | `drumMap.export` | Saves a map as a drum map file (`.drm`) | p. 1236 |
@@ -37,6 +38,12 @@ saved before #129 get it when they load.
 
 They emit `drumMap.added`, `drumMap.changed` and `drumMap.removed` with the map (its id for removed).
 
+- **Create Drum Map from Instrument** (p. 1238, `drumMap.fromInstrument`): for the built-in drum machine that a drum
+  track plays, or that a MIDI track plays to (`playedDrums`), the map is named after the drum track and has a sound for
+  each pad that plays something, named as the pad (`drumPadName`) and on its own note as I-note and O-note, in pitch
+  order at the top of the list, then the other pitches as Empty Map has them (Sound 1 to Sound 128). An instrument that
+  can't tell its sounds, and a drum machine whose pads are all off, are refused. Plugin instruments need a wrapper
+  extension, a feature of its own.
 - **Playback** (`src/engine/document/rendersnapshot.cpp`): the render snapshot plays each note of a track with a map
   as its sound: the O-note on the sound's channel, or the note's own with Any; a muted sound's notes don't play. The
   notes keep their pitch, so switching maps switches the instrument's sounds.
@@ -129,7 +136,7 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
     .key-editor-grid                a .key-editor-row per sound; the notes .key-note.drum-note, diamonds at their
                                     start on their sound's row, or with Show Note Length .key-note boxes
 #drum-map-menu                      menuitem[drum-map] for No Drum Map (0) and each map, [checked] for the track's;
-                                    menuitem[drum-map-action=new|copy|remove|setup]
+                                    menuitem[drum-map-action=new|copy|remove|instrument|setup]
 ```
 
 - **Drum sound list** (pp. 1233-1234). The rows follow the map's order; without a map they go up from pitch 0 and name
@@ -144,7 +151,10 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   Show Drum Sounds in Use by Instrument those of `soundsInUse`, an option the menu disables while the instrument can't
   tell. The notes of sounds the list hides aren't shown, neither in the note display nor in the controller lanes, leave
   the selection, and the editor's edits leave them out. The first scroll goes to the middle of the rows of the notes the
-  list shows.
+  list shows. With a map and Pitch Visibility off, which shows every sound, a drag on a sound's pitch up or down (4 dp
+  or more, which ends its audition) moves the sound to the row under the mouse, lit as the drop target
+  (`.drop-target`), in one undo step (`drumMap.set order`): "you can manually edit the order" (p. 1233). It moves the
+  list's rows only, not the sounds' pitches or the notes.
 - **Names** (p. 1239): the Names menu chooses the active track's name list, No Names, GM Default, Pad Names or Device
   Names (`track.set nameList`). Without a map the name list names the list's sounds; with Device Names that of a MIDI
   track's MIDI device, its patches by program, follows the device's patches as they change. The key editor's keys show
@@ -170,7 +180,9 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   the press) and Show Note Length it changes the note's length.
 - **Map menu** (pp. 1234, 1236, 1239). Choosing a map, or No Drum Map, sends `track.set` for the active track. New Map
   and New Copy add a map that becomes the track's, in one undo step (`drumMap.add track`); Remove removes the track's
-  map; Drum Map Setup... opens the setup.
+  map; Create Drum Map from Instrument adds the map of the sounds of the instrument the track plays and gives the
+  track it (`drumMap.fromInstrument use`), disabled while the instrument can't tell (`soundsInUse` is null); Drum Map
+  Setup... opens the setup.
 - **Grid Type** (p. 1227): Use Quantize snaps to the quantize grid; Adapt to Zoom to the finest note value, from a half
   note down to a 64th, that is at least 12 dp wide in the grid, so zooming in makes it finer, while Insert Length's
   link stays the quantize grid's value; the split tool and the step input cursor snap to that note value too. Use Snap
@@ -207,8 +219,8 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
 ## Not yet
 
 Show Drum Sounds in Use by Instrument for plugin instruments, which needs a wrapper extension for the pads they play;
-Create Drum Map from Instrument (p. 1238); reordering the list by dragging; the score settings (Display Note, Noteheads,
-Voice, Instrument Type, Technique); importing the reference's own drum map files.
+the score settings (Display Note, Noteheads, Voice,
+Instrument Type, Technique); importing the reference's own drum map files.
 
 ## Checks
 
@@ -232,6 +244,8 @@ Voice, Instrument Type, Technique); importing the reference's own drum map files
   its MIDI device, General MIDI's with GM Default, the map's with one, the pads' names of a drum track and of the MIDI
   track playing to it, and a MIDI device's patch names of its track's device, by program, from the bank Bank
   Assignment gives its MIDI channel and else from all banks, empty strings for the other pitches.
+- `tests/drummaps_tests.cpp` also: Create Drum Map from Instrument for a drum track and for a MIDI track playing to
+  it, with the pads' names and notes at the top of the order, `use` in one undo step, and its refusals.
 - `tests/articulationmaps_tests.cpp`: the notes of a drum sound that Solo Instrument silences sending no output events
   of their sound slot, as a muted sound's.
 - `tests/midioutput_tests.cpp`: independent sound outputs for equal played notes and channels, notes moved after the map
@@ -276,5 +290,8 @@ Voice, Instrument Type, Technique); importing the reference's own drum map files
   the note display and the velocity lane and the transposition palette leaving them as they were; Adapt to Zoom
   snapping the drumstick to the note value that the grid's width chooses, its notes as long as the quantize grid's
   value; named keys, and the drum editor's sound list, lining up the notes with their velocity bars and parts.
+- `tests/drumeditor_ui_tests.cpp`: the Map menu's Create Drum Map from Instrument, disabled without a drum machine,
+  making the drum track's map and using it; a drag on a sound's pitch moving the sound in the list's order, a click
+  that stays not, Pitch Visibility on not, and undo.
 - `tests/drumeditor_ui_tests.cpp`: the toolbox on a right click in the note display, by the setting and modifiers, with
   the drum editor's tools and the Drumstick.

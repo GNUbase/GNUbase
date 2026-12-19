@@ -1607,3 +1607,80 @@ TEST_CASE("a right click in the drum editor's note display opens the toolbox, by
 	CHECK(!toolbox());
 	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", false}});
 }
+
+TEST_CASE("Create Drum Map from Instrument in the Map menu makes the drum track's map and uses it", "[ui]")
+{
+	// p. 1238: only for an instrument that can tell, here the drum machine's pads that play something.
+	Fixture f;
+	f.click(of("#drum-map"));
+	CHECK(
+		f.elements("#drum-map-menu menuitem[drum-map-action=instrument]").at(0).at("attributes").contains("disabled"));
+	f.click(of("#drum-map"));
+
+	const Json drums = f.app.call("drum.create", {{"name", "Kit Box"}});
+	const auto drumTrack = drums.at("track").at("id").get<uint64_t>();
+	const auto part =
+		f.app.call("midiPart.add", {{"track", drumTrack}, {"position", 0}, {"length", g_bar}}).at("part").at("id");
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-map").at(0).value("text", "") == "No Drum Map"; }));
+	f.click(of("#drum-map"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return !f.elements("#drum-map-menu menuitem[drum-map-action=instrument]")
+						.at(0)
+						.at("attributes")
+						.contains("disabled");
+		}));
+	f.click(of("#drum-map-menu menuitem[drum-map-action=instrument]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-map").at(0).value("text", "") == "Kit Box"; }));
+	const Json maps = f.app.call("project.get").at("drumMaps");
+	REQUIRE(maps.size() == 3);
+	const Json created = maps.at(2);
+	CHECK(created.at("name") == "Kit Box");
+	CHECK(created.at("order").at(0) == 36); // the pads' sounds at the top
+	// The list shows the pads' names, the pitches without a pad as Sound N.
+	REQUIRE(f.app.waitUntil([&]
+		{ return f.elements(sound(36) + " .drum-sound-name").at(0).at("attributes").at("value") == "Bass Drum 1"; }));
+	CHECK(f.elements(sound(37) + " .drum-sound-name").at(0).at("attributes").at("value") == "Sound 38");
+}
+
+TEST_CASE("a drag on a drum sound's pitch moves the sound in the list's order, with all sounds shown", "[ui]")
+{
+	Fixture f;
+	const auto order = [&] { return f.drumMap().at("order").get<std::vector<int>>(); };
+	const auto expected = [](std::vector<int> moved)
+	{
+		std::vector<int> all = std::move(moved);
+		for (int pitch = static_cast<int>(all.size()); pitch < 128; ++pitch)
+			all.push_back(pitch);
+		return all;
+	};
+	REQUIRE(order() == expected({}));
+
+	// A click that stays only auditions the sound.
+	f.click(of(sound(3) + " .drum-sound-pitch"));
+	CHECK(order() == expected({}));
+
+	// Sound 3 dropped on the row of sound 1: the sounds in between move down by one, and the list follows.
+	f.app.ui().drag(f.window, of(sound(3) + " .drum-sound-pitch"), of(sound(1) + " .drum-sound-pitch"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return order() == expected({0, 3, 1, 2}); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".drum-sound").at(1).at("attributes").at("pitch") == "3"; }));
+	CHECK(f.elements(".drum-sound.drop-target").empty());
+
+	// And back down, below sound 4.
+	f.app.ui().drag(f.window, of(sound(3) + " .drum-sound-pitch"), of(sound(4) + " .drum-sound-pitch"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return order() == expected({0, 1, 2, 4, 3}); }));
+
+	// Undo takes the move back as one step.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return order() == expected({0, 3, 1, 2}); }));
+
+	// With Pitch Visibility on, the list isn't edited by hand (p. 1233).
+	f.click(of(".key-input[setting=pitchVisibility]"));
+	f.app.ui().drag(f.window, of(sound(2) + " .drum-sound-pitch"), of(sound(0) + " .drum-sound-pitch"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(order() == expected({0, 3, 1, 2}));
+}
