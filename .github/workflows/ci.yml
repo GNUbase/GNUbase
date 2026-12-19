@@ -28,7 +28,7 @@ env:
   # Compiler caches: only pushes to main save them, and pull requests restore main's latest. A pull request's own would
   # only push main's out of the repository's 10 GB of Actions cache, as no other pull request can restore them. Each job
   # caps its cache (CCACHE_MAXSIZE, SCCACHE_CACHE_SIZE) at what one of its builds fills, or a little more, so that one
-  # push's caches take about 6 of the 10 GB, and about 7 with ui-macos.yml's 1 GB. Each push to main saves them under
+  # push's caches take about 7 of the 10 GB, and about 8 with ui-macos.yml's 1 GB. Each push to main saves them under
   # new keys, and GitHub evicts the least recently used once the 10 GB are full, so main's latest caches stay. The jobs
   # zero their cache statistics after restoring the cache and print them after building, so they show this build's hits
   # and misses to check the caps against. In Nov 2026 the linux-x64-gcc and windows-x64 caches held a whole build, and
@@ -579,6 +579,53 @@ jobs:
             .ccache
             .tidy-cache
           key: ccache-clang-tidy-${{ github.sha }}-${{ github.run_attempt }}
+
+  # Builds and links gnubase-tests without the test plugins, as ui-macos.yml does, but on pull requests. A test that uses
+  # them outside an #ifndef GNUBASE_NO_TEST_PLUGINS guard (an undefined testformat::createTestPlugin at link time) or a
+  # helper only such tests use (-Wunused-function) passes every other job and used to break main's macOS run, which
+  # reports after more than two hours (#2506, #2583, #2635, #2636). Clang as on macOS, Debug because it compiles faster
+  # than Release, and no tests run: the build is the check, the tests run in the other jobs and in ui-macos.yml.
+  no-test-plugins:
+    timeout-minutes: 120
+    runs-on: ubuntu-24.04
+    env:
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Fetch the VST3 SDK
+        run: |
+          git submodule update --init --checkout ext/vst3sdk
+          git -C ext/vst3sdk submodule update --init base cmake pluginterfaces public.sdk
+
+      - name: Install packages
+        timeout-minutes: 15
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-no-test-plugins-${{ github.sha }}
+          restore-keys: ccache-no-test-plugins-
+
+      - name: Configure
+        run: cmake --preset linux-clang -DGNUBASE_TEST_PLUGINS=OFF $CCACHE_LAUNCHER
+
+      - name: Build tests
+        run: |
+          ccache --zero-stats
+          cmake --build --preset linux-clang --config Debug --target gnubase-tests
+          ccache --show-stats
+
+      - name: Save the compiler cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-no-test-plugins-${{ github.sha }}
 
   format:
     runs-on: ubuntu-24.04
