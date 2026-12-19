@@ -222,8 +222,12 @@ TEST_CASE("a hosted plugin instrument's parameters carry interpolation into auto
 	REQUIRE(snapshot != nullptr);
 	REQUIRE(snapshot->channels.size() == 1);
 	const RenderChannel& rendered = snapshot->channels.at(0);
-	REQUIRE(rendered.instrumentSlot.has_value());
-	const RenderSlot& instrumentSlot = rendered.instrumentSlot.value();
+	if (!rendered.instrumentSlot.has_value())
+	{
+		FAIL("the rendered instrument slot is missing");
+		return;
+	}
+	const RenderSlot& instrumentSlot = *rendered.instrumentSlot;
 	REQUIRE(instrumentSlot.parameterInfos.size() == 1);
 	CHECK(instrumentSlot.parameterInfos.front().interpolates);
 
