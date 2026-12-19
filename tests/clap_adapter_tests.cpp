@@ -562,6 +562,12 @@ namespace
 			bool acceptConfig = true;
 			int applyCalls = 0;
 			bool activatableWhileProcessing = true;
+			struct ActivationCheck
+			{
+				bool main = false;
+				bool audio = false;
+			};
+			std::vector<ActivationCheck> activationChecks;
 			struct ActivationCall
 			{
 				bool input = false;
@@ -820,6 +826,7 @@ namespace
 		bool canActivateWhileProcessing(const clap_plugin_t* /*plugin*/)
 		{
 			const std::scoped_lock lock(g_record.mutex);
+			g_record.activationChecks.push_back({isMain(), isAudio()});
 			return g_record.activatableWhileProcessing;
 		}
 
@@ -2085,6 +2092,7 @@ namespace
 		recorder::g_record.acceptConfig = true;
 		recorder::g_record.applyCalls = 0;
 		recorder::g_record.activatableWhileProcessing = true;
+		recorder::g_record.activationChecks.clear();
 		recorder::g_record.activationCalls.clear();
 		recorder::g_record.sideSurround = false;
 		recorder::g_record.sideAmbisonic = false;
@@ -2178,21 +2186,51 @@ TEST_CASE("a CLAP plugin's audio ports take layouts and switch ports through the
 	CHECK(recorder::g_record.activationCalls[0].sampleSize == 32);
 	CHECK(recorder::g_record.activationCalls[0].main);
 
+	// The answer to can_activate_while_processing is asked on the main thread in activate(), and the audio-thread
+	// switch uses the stored answer without calling the plugin again.
+	recorder::g_record.activatableWhileProcessing = false;
 	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
 	CHECK(!configurable.applyAudioPortRequests({{true, 0, 1, plugin::ChannelLayout::Mono, 0}}));
 	CHECK(!activation.setAudioPortActive(true, 0, false));
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		REQUIRE(!recorder::g_record.activationChecks.empty());
+		CHECK(recorder::g_record.activationChecks.back().main);
+		CHECK(!recorder::g_record.activationChecks.back().audio);
+	}
+	CHECK(!activation.setAudioPortActiveWhileProcessing(true, 1, false));
+	CHECK(recorder::g_record.activationCalls.size() == 1);
+	plugin->deactivate();
 
-	REQUIRE(activation.setAudioPortActiveWhileProcessing(true, 1, false));
+	recorder::g_record.activatableWhileProcessing = true;
+	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
+	size_t activationChecks = 0;
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		activationChecks = recorder::g_record.activationChecks.size();
+		CHECK(recorder::g_record.activationChecks.back().main);
+		CHECK(!recorder::g_record.activationChecks.back().audio);
+	}
+	bool switched = false;
+	std::thread audio([&] { switched = activation.setAudioPortActiveWhileProcessing(true, 1, false); });
+	audio.join();
+	REQUIRE(switched);
 	REQUIRE(recorder::g_record.activationCalls.size() == 2);
 	CHECK(recorder::g_record.activationCalls[1].input);
 	CHECK(recorder::g_record.activationCalls[1].index == 1);
 	CHECK(!recorder::g_record.activationCalls[1].active);
 	CHECK(recorder::g_record.activationCalls[1].sampleSize == 32);
 	CHECK(recorder::g_record.activationCalls[1].audio);
-	recorder::g_record.activatableWhileProcessing = false;
-	CHECK(!activation.setAudioPortActiveWhileProcessing(true, 0, true));
-	CHECK(recorder::g_record.activationCalls.size() == 2);
-	recorder::g_record.activatableWhileProcessing = true;
+	CHECK(!recorder::g_record.activationCalls[1].main);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.activationChecks.size() == activationChecks);
+		for (const auto& check : recorder::g_record.activationChecks)
+		{
+			CHECK(check.main);
+			CHECK(!check.audio);
+		}
+	}
 
 	plugin->deactivate();
 
@@ -2216,6 +2254,30 @@ TEST_CASE("a CLAP plugin's audio ports take layouts and switch ports through the
 	recorder::g_record.sideAmbisonicOrdering = CLAP_AMBISONIC_ORDERING_FUMA;
 	REQUIRE(ext<plugin::AudioPorts>(*plugin).audioPortInfo(true, 1, info));
 	CHECK(info.layout == plugin::ChannelLayout::Other);
+}
+
+TEST_CASE("a CLAP surround port is reported only when its channel map is in WAVE order", "[integration]")
+{
+	const ResetRecorderPorts reset;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	recorder::g_record.sideSurround = true;
+	recorder::g_record.sideChannels = 6;
+	// FL, FC, FR, LFE, BL, BR: not ascending, so the wrapper's speaker mask can't express the channel order.
+	recorder::g_record.sideChannelMap = {
+		CLAP_SURROUND_FL, CLAP_SURROUND_FC, CLAP_SURROUND_FR, CLAP_SURROUND_LFE, CLAP_SURROUND_BL, CLAP_SURROUND_BR};
+	plugin::AudioPortInfo info;
+	REQUIRE(ext<plugin::AudioPorts>(*plugin).audioPortInfo(true, 1, info));
+	CHECK(info.channelCount == 6);
+	CHECK(info.layout == plugin::ChannelLayout::Other);
+	CHECK(info.speakers == 0);
+	recorder::g_record.sideChannelMap = {
+		CLAP_SURROUND_FL, CLAP_SURROUND_FR, CLAP_SURROUND_FC, CLAP_SURROUND_LFE, CLAP_SURROUND_BL, CLAP_SURROUND_BR};
+	REQUIRE(ext<plugin::AudioPorts>(*plugin).audioPortInfo(true, 1, info));
+	CHECK(info.layout == plugin::ChannelLayout::Surround);
+	CHECK(info.speakers == g_surround51);
 }
 
 TEST_CASE("the CLAP test plugins' side-chain ports and layouts match the test format", "[integration]")

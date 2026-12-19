@@ -24,8 +24,9 @@ namespace gnubase::pluginhost::clap
 		constexpr size_t g_maxInputEvents = plugin::remote::g_maxEvents + plugin::remote::g_maxTransportSegments;
 		constexpr size_t g_textSize = 256;
 		constexpr uint32_t g_expressionCount = 7; // CLAP's note expressions: the common set, see plugin::NoteExpression
-		// CLAP's surround identifiers 0 to 17 match WAVE_FORMAT_EXTENSIBLE's speaker bits, ascending, which is also
-		// the order of a port's channels.
+		// CLAP's surround identifiers 0 to 17 match WAVE_FORMAT_EXTENSIBLE's speaker bits. The wrapper's speaker masks
+		// assume WAVE order, where channel i is speaker bit i: a CLAP channel map is in that order only when its ids
+		// are strictly ascending.
 		constexpr uint64_t g_waveSpeakers = 0x3ffff;
 		constexpr uint32_t g_waveSpeakerCount = 18;
 		static_assert(CLAP_SURROUND_FL == 0 && CLAP_SURROUND_TBR == 17);
@@ -51,14 +52,11 @@ namespace gnubase::pluginhost::clap
 			uint64_t mask = 0;
 			for (uint32_t i = 0; i < count; ++i)
 			{
-				if (map[i] >= g_waveSpeakerCount)
+				if (map[i] >= g_waveSpeakerCount || (i > 0 && map[i] <= map[i - 1]))
 					return 0;
 				mask |= uint64_t{1} << map[i];
 			}
-			uint32_t bits = 0;
-			for (uint64_t each = mask; each != 0; each &= each - 1)
-				++bits;
-			return bits == count ? mask : 0;
+			return mask;
 		}
 
 		// The instance whose [audio] call runs on this thread, for CLAP's thread check.
@@ -557,6 +555,11 @@ namespace gnubase::pluginhost::clap
 		if (!m_plugin->activate(m_plugin, sampleRate, minFrames, maxFrames))
 			return false;
 		m_active = true;
+		// [main-thread] in CLAP, so asked once here and cached for setAudioPortActiveWhileProcessing().
+		m_activatableWhileProcessing.store(m_portActivation != nullptr &&
+				m_portActivation->can_activate_while_processing != nullptr &&
+				m_portActivation->can_activate_while_processing(m_plugin),
+			std::memory_order_relaxed);
 		// The tail is in samples, so the host reads it again for each activation's sample rate.
 		if (tail() != 0 && m_hostTail != nullptr)
 			m_hostTail->tailChanged();
@@ -1074,7 +1077,7 @@ namespace gnubase::pluginhost::clap
 	bool ClapPlugin::setAudioPortActiveWhileProcessing(bool input, uint32_t index, bool active) noexcept
 	{
 		if (!m_active || m_portActivation == nullptr || m_portActivation->set_active == nullptr ||
-			!audioPortsActivatableWhileProcessing())
+			!m_activatableWhileProcessing.load(std::memory_order_relaxed))
 			return false;
 		const AudioScope scope(*this);
 		return m_portActivation->set_active(m_plugin, input, index, active, 32);
