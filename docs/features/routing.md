@@ -304,8 +304,8 @@ instrument keeps its program and MIDI controllers.
 Automating destination switches on channels and output busses (p. 493), setting or activating direct routing for several
 selected channels at once and the Functions menu's Summing Mode item (pp. 492, 494), direct routing in the Channel
 Settings window and link groups passing direct routes on; send panners passing through channel link groups, live
-automated level readback in the send controls and control-release punch-out. External devices (#1867) and Control Room
-(#191) are outside the first release and belong to milestone M19.
+automated send-control readback and control-release punch-out. External devices (#1867) and Control Room (#191) are
+outside the first release and belong to milestone M19.
 
 ## Checks
 
@@ -313,6 +313,8 @@ automated level readback in the send controls and control-release punch-out. Ext
   Auto-Latch and Cross-Over recording via parameter and channel edits, and sample-accurate playback at block sizes 64
   and 127. `tests/automation_tests.cpp` extends tap handover and instrument MIDI-preservation checks to both switches.
   `tests/dawproject_tests.cpp` checks send Enable automation through standard XML alone.
+  `tests/automationtracks_tests.cpp` picks level, On and pre/post in the parameter selector at 1024x600 and 1024x684,
+  in Debug and Release.
 
 - `tests/graph_tests.cpp` installs real fader tap writers and send processors when checking send delay-line identity
   across a rebuild. It checks the audible send before the swap, both stereo channels, pre/post sends and blocks of 4,

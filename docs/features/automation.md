@@ -17,30 +17,30 @@ insert or send slots of MIDI and instrument tracks (`number`, 0 to 3 the inserts
 [midi-effects.md](midi-effects.md)), or a MIDI `controller` (number and channel), `pitchBend`, `channelPressure` or
 `polyPressure` (number: the pitch, and channel; #637, which the reference lacks) on MIDI and instrument tracks. A point
 has a position in its track's time base, a value in the target's unit (dB for volume, -1 to 1 for the pans, 0 or 1 for
-mute, the parameter's range, 0 to 1 for MIDI) and the shape of the segment that starts at it: `step` holds the value,
-`linear` ramps to the next point, `curve` bends the ramp by `curve` (-1 to 1). As the reference manual describes (p.
-870: ramp curves for continuous parameters, step curves for on/off ones), mute and the stepped parameters of
-instruments, plugins, MIDI effects and the channel strip (its switches, cut slopes and EQ band types; `parameter.list`,
-where mute is a parameter too) have step curves: their points are always steps, with whole values or the values of the
-parameter's step count. A mute lane that plays overrides the mute button, which mutes again when the lane stops reading
-or has no points; solo works as before. A file's points of mute and stepped-parameter lanes (from builds before #621,
-other applications or changed by hand) load as steps with those values. A built-in plugin's lanes have the values set
-for its parameters as static values, and for parameters not set those of the plugin's state, so its state keeps the
-values it holds (the reference manual, p. 872: a parameter without automation keeps its value). A plugin's lanes go with
-it when it is removed or moves to another channel, and stay when it moves to another slot of its channel (the reference
-manual, p. 872), in the same undo step; a duplicated track's lanes automate the copies of its plugins. A plugin that
-isn't built in is automated once the engine has made it and it reported its parameters (plugin.parameters, #70), which
-`parameter.list` and the lanes then know; `plugin.insert` takes scanned effects of other formats too, and their plugins
-run in host processes, unlike built-in effects. Like the track's events, points are in ticks on musical tracks, so
-automation follows the tempo map, and in samples on linear ones, so it keeps its time when the tempo changes; switching
-the time base or the sample rate keeps their time. Points at one position play in the order they were added: the last
-one is the value from there on, which makes jumps. Before the first point a lane has the first point's value and after
-the last point the last one's, unless the project uses virgin territory; a terminator point ends the curve up to the
-next point ([virgin-territory.md](virgin-territory.md), #124). With `automation.set` `followsEvents` (a setting, off by
-default, not part of the project or undo) moving an audio event or a MIDI part moves the points in its range with it and
-replaces the points where it lands, in the same undo step; the toolbar's Automation Follows Events toggle sets it, as
-the Global Automation Mode menu sets `writeMode` ([automation- panel.md](automation-panel.md)). Besides `read`, a lane
-has `write`, `suspendRead` and `suspendWrite` (below, #122).
+mute and the send switches, the parameter's range, 0 to 1 for MIDI) and the shape of the segment that starts at it:
+`step` holds the value, `linear` ramps to the next point, `curve` bends the ramp by `curve` (-1 to 1). As the reference
+manual describes (p. 870: ramp curves for continuous parameters, step curves for on/off ones), mute, sendOn,
+sendPreFader and the stepped parameters of instruments, plugins, MIDI effects and the channel strip (its switches, cut
+slopes and EQ band types; `parameter.list`, where mute is a parameter too) have step curves: their points are always
+steps, with whole values or the values of the parameter's step count. A mute lane that plays overrides the mute button,
+which mutes again when the lane stops reading or has no points; solo works as before. A file's points of mute and
+stepped-parameter lanes (from builds before #621, other applications or changed by hand) load as steps with those
+values. A built-in plugin's lanes have the values set for its parameters as static values, and for parameters not set
+those of the plugin's state, so its state keeps the values it holds (the reference manual, p. 872: a parameter without
+automation keeps its value). A plugin's lanes go with it when it is removed or moves to another channel, and stay when
+it moves to another slot of its channel (the reference manual, p. 872), in the same undo step; a duplicated track's
+lanes automate the copies of its plugins. A plugin that isn't built in is automated once the engine has made it and it
+reported its parameters (plugin.parameters, #70), which `parameter.list` and the lanes then know; `plugin.insert` takes
+scanned effects of other formats too, and their plugins run in host processes, unlike built-in effects. Like the track's
+events, points are in ticks on musical tracks, so automation follows the tempo map, and in samples on linear ones, so it
+keeps its time when the tempo changes; switching the time base or the sample rate keeps their time. Points at one
+position play in the order they were added: the last one is the value from there on, which makes jumps. Before the first
+point a lane has the first point's value and after the last point the last one's, unless the project uses virgin
+territory; a terminator point ends the curve up to the next point ([virgin-territory.md](virgin-territory.md), #124).
+With `automation.set` `followsEvents` (a setting, off by default, not part of the project or undo) moving an audio event
+or a MIDI part moves the points in its range with it and replaces the points where it lands, in the same undo step; the
+toolbar's Automation Follows Events toggle sets it, as the Global Automation Mode menu sets `writeMode` ([automation-
+panel.md](automation-panel.md)). Besides `read`, a lane has `write`, `suspendRead` and `suspendWrite` (below, #122).
 
 - **Plugin parameter rescans** (#70). When a plugin reports its parameters again through `HostParams::rescanParams`
   (values after a preset, texts, names, modules or flags, or a new list while inactive), the engine re-reads them on the

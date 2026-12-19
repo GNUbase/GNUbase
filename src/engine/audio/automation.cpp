@@ -1269,17 +1269,31 @@ namespace gnubase::engine
 		if (m_sendLevels)
 		{
 			// The source runs before every send node, including when inserts separate it from the fader.
-			const auto* event = m_faderEvents.begin();
-			for (uint32_t frame = 0; frame < context.frames; ++frame)
+			uint32_t frame = 0;
+			const auto fill = [&](uint32_t until) noexcept
 			{
-				for (; event != m_faderEvents.end() && event->offset <= frame; ++event)
-					if (event->type == graph::ProcessEvent::Type::Parameter && event->parameter >= g_sendEvents &&
-						event->parameter < g_sendEvents + g_sendControls)
-						m_state->sendLevels[event->parameter - g_sendEvents].set(event->parameterValue, event->ramp);
+				until = std::min(until, context.frames);
+				if (until <= frame)
+					return;
 				for (size_t number = 0; number < static_cast<size_t>(m_sendLevels->channels()); ++number)
-					m_sendLevels->channel(static_cast<int>(number))[frame] =
-						static_cast<float>(m_state->sendLevels[number].next());
-			}
+				{
+					ParameterRamp& ramp = m_state->sendLevels[number];
+					float* values = m_sendLevels->channel(static_cast<int>(number));
+					uint32_t at = frame;
+					while (at < until && ramp.length != 0)
+						values[at++] = static_cast<float>(ramp.next());
+					std::fill(values + at, values + until, static_cast<float>(ramp.value));
+				}
+				frame = until;
+			};
+			for (const graph::ProcessEvent& event : m_faderEvents)
+				if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter >= g_sendEvents &&
+					event.parameter < g_sendEvents + g_sendControls && event.offset < context.frames)
+				{
+					fill(event.offset);
+					m_state->sendLevels[event.parameter - g_sendEvents].set(event.parameterValue, event.ramp);
+				}
+			fill(context.frames);
 		}
 
 		if (m_monitoring && context.frames > 0)
