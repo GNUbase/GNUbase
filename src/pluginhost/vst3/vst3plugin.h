@@ -317,6 +317,8 @@ namespace gnubase::pluginhost::vst3
 		vst::IPtr<vst::Vst::ChannelContext::IInfoListener> m_infoListener;
 		bool m_separateController = false;
 		bool m_initialized = false;
+		bool m_hasContextRequirements = false;
+		uint32_t m_contextRequirements = 0; // IProcessContextRequirements::Flags, when the component implements it
 		plugin::ProcessMode m_mode = plugin::ProcessMode::Realtime;
 
 		std::vector<Bus> m_audioInputs;
