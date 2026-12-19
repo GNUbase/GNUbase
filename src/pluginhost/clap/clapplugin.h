@@ -55,6 +55,8 @@ namespace gnubase::pluginhost::clap
 	//   makes on another thread than CLAP allows is deferred to the main thread, through Host::requestCallback.
 	class ClapPlugin final : public plugin::Plugin,
 							 public plugin::AudioPorts,
+							 public plugin::ConfigurableAudioPorts,
+							 public plugin::AudioPortsActivation,
 							 public plugin::NotePorts,
 							 public plugin::Params,
 							 public plugin::State,
@@ -96,6 +98,12 @@ namespace gnubase::pluginhost::clap
 		// AudioPorts
 		uint32_t audioPortCount(bool input) const override;
 		bool audioPortInfo(bool input, uint32_t index, plugin::AudioPortInfo& info) const override;
+		// ConfigurableAudioPorts
+		bool applyAudioPortRequests(const std::vector<plugin::AudioPortRequest>& requests) override;
+		// AudioPortsActivation
+		bool audioPortsActivatableWhileProcessing() const override;
+		bool setAudioPortActive(bool input, uint32_t index, bool active) override;
+		bool setAudioPortActiveWhileProcessing(bool input, uint32_t index, bool active) noexcept override;
 		// NotePorts
 		uint32_t notePortCount(bool input) const override;
 		bool notePortInfo(bool input, uint32_t index, plugin::NotePortInfo& info) const override;
@@ -222,6 +230,10 @@ namespace gnubase::pluginhost::clap
 		const clap_plugin_t* m_plugin = nullptr;
 		bool m_initialized = false;
 		const clap_plugin_audio_ports_t* m_audioPorts = nullptr;
+		const clap_plugin_configurable_audio_ports_t* m_configurablePorts = nullptr;
+		const clap_plugin_audio_ports_activation_t* m_portActivation = nullptr;
+		const clap_plugin_surround_t* m_surround = nullptr;
+		const clap_plugin_ambisonic_t* m_ambisonic = nullptr;
 		const clap_plugin_note_ports_t* m_notePorts = nullptr;
 		const clap_plugin_params_t* m_params = nullptr;
 		const clap_plugin_state_t* m_state = nullptr;

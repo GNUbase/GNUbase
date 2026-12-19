@@ -93,7 +93,7 @@ namespace gnubase::testplugins
 		float* const* outputs = nullptr;
 		uint32_t inputChannels = 0;
 		uint32_t outputChannels = 0;
-		// The side-chain input bus, for the test format's side-chain plugin: nullptr if the host connected none.
+		// The side-chain input bus, for the side-chain test plugins: nullptr if the host connected none.
 		const float* const* sidechain = nullptr;
 		uint32_t sidechainChannels = 0;
 		uint32_t frames = 0;
@@ -108,6 +108,7 @@ namespace gnubase::testplugins
 		const char* description = "";
 		bool instrument = false; // an instrument has a note input and no audio input
 		bool analyzer = false;   // an analyzer has the analyzer feature alone, without audio-effect
+		bool sidechain = false;  // has a side-chain input port
 	};
 
 	constexpr uint32_t g_channels = 2; // every test plugin has stereo ports
