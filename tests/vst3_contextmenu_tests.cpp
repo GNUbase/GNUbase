@@ -178,7 +178,7 @@ namespace
 
 	void triggerMenu(plugin::Plugin& plugin)
 	{
-		plugin::Params* params = plugin::extension<plugin::Params>(plugin);
+		auto* params = plugin::extension<plugin::Params>(plugin);
 		REQUIRE(params != nullptr);
 		plugin::EventList in(4);
 		plugin::EventList out(16);
@@ -193,7 +193,7 @@ namespace
 
 	std::string menuResult(plugin::Plugin& plugin)
 	{
-		plugin::Params* params = plugin::extension<plugin::Params>(plugin);
+		auto* params = plugin::extension<plugin::Params>(plugin);
 		REQUIRE(params != nullptr);
 		std::string text;
 		REQUIRE(params->paramValueToText(MenuResult, 0.0, text));

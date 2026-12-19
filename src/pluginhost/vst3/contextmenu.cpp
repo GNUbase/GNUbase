@@ -37,14 +37,17 @@ namespace gnubase::pluginhost::vst3
 		{
 			for (size_t i = 0; i < 128; ++i)
 				out[i] = 0;
+			bool converted = false;
 			try
 			{
-				if (vst::Vst::StringConvert::convert(text, out))
-					return;
+				converted = vst::Vst::StringConvert::convert(text, out);
 			}
 			catch (const std::exception&)
 			{
+				converted = false;
 			}
+			if (converted)
+				return;
 			for (size_t i = 0; i < 127 && i < text.size(); ++i)
 				out[i] = static_cast<vst::Vst::TChar>(static_cast<unsigned char>(text[i]));
 			out[std::min<size_t>(text.size(), 127)] = 0;
