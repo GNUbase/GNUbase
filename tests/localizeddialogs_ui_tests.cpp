@@ -1370,8 +1370,9 @@ TEST_CASE("the arranger editor has no untranslated text in pseudo mode", "[ui]")
 	app.call("arranger.setChain", {{"steps", Json::array({{{"event", second}}, {{"event", first}}})}});
 	run(app, "window.arranger");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "arranger-editor"); }));
-	const auto [window, title] = shownDocument(app, "arranger-editor");
-	CHECK(test::translated(title));
+	const auto editorWindow = shownDocument(app, "arranger-editor");
+	const ui::WindowId window = editorWindow.first;
+	CHECK(test::translated(editorWindow.second));
 	waitForElement(app, window, "#step-0");
 	waitForElement(app, window, "#arranger-events .arranger-row");
 	const auto auditPart = [&app, window](const std::string& selector)
