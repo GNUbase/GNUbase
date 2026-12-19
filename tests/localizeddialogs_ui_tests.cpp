@@ -1023,6 +1023,190 @@ TEST_CASE("the transport controls and the time display have no untranslated text
 	CHECK(test::translatedTree(menu[0]));
 }
 
+TEST_CASE("the preferences dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 700}, true);
+	app.appUi().showProject();
+	app.call("preferences.savePreset", {{"name", "Mine"}, {"values", {{"project.autoSave", false}}}});
+	run(app, "window.preferences");
+	const ui::WindowId window = audit(app, "preferences", "#preferences");
+
+	// Every page, including the ones Lua builds: their headings, labels, choices and sections.
+	const Json pages = app.ui().dom(window, "#preferences-pages listitem", 0).at("elements");
+	REQUIRE(pages.size() >= 20);
+	for (const Json& item : pages)
+	{
+		const std::string id = item.at("attributes").at("value").get<std::string>();
+		INFO(id);
+		click(app, window, "#pages-" + id);
+		REQUIRE(app.waitUntil(
+			[&] { return app.ui().dom(window, "#page-" + id, 0).at("elements").at(0).at("visible") == true; }));
+		audit(app, "preferences", "#preferences");
+	}
+
+	// The tool modifiers question: its title, message and Replace button.
+	click(app, window, "#pages-editing-tool-modifiers");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.ui().dom(window, "#page-editing-tool-modifiers", 0).at("elements").at(0).at("visible") == true;
+		}));
+	app.ui().click(
+		window, {"#pref-tool-assign-dragDrop-sharedCopy", 0, std::nullopt}, ui::MouseButton::Left, 1, {"alt"});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&app] { return shown(app, "confirm"); }));
+	{
+		const ui::WindowId confirm = audit(app, "confirm", "#confirm-dialog");
+		click(app, confirm, "#confirm-cancel");
+	}
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "confirm"); }));
+
+	// A validation message and the preset name message the dialog writes from the table.
+	click(app, window, "#pages-general");
+	REQUIRE(app.waitUntil(
+		[&] { return app.ui().dom(window, "#page-general", 0).at("elements").at(0).at("visible") == true; }));
+	typeText(app, window, "#pref-project-autoSaveFiles", "many");
+	click(app, window, "#preferences-apply");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json message = app.ui().dom(window, "#preferences-message", 0).at("elements");
+			return !message.empty() && !message[0].value("text", std::string()).empty();
+		}));
+	audit(app, "preferences", "#preferences");
+	typeText(app, window, "#pref-project-autoSaveFiles", "5");
+	click(app, window, "#preferences-apply");
+	click(app, window, "#preferences-save-preset");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json message = app.ui().dom(window, "#preferences-message", 0).at("elements");
+			return !message.empty() &&
+				message[0].value("text", std::string()) == ui::pseudoLocalize("Enter the preset's name");
+		}));
+	audit(app, "preferences", "#preferences");
+	click(app, window, "#preferences-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "preferences"); }));
+}
+
+TEST_CASE("the key commands dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 700}, true);
+	app.appUi().showProject();
+	app.call("keyCommands.savePreset", {{"name", "Mine"}});
+	run(app, "window.keyCommands");
+	const ui::WindowId window = audit(app, "key-commands", "#key-commands");
+
+	// A command selected shows its keys and description; the command rows, keys and descriptions are user data.
+	typeText(app, window, "#keycommands-search", "transport.stop");
+	waitForElement(app, window, "#keycommands-list listitem[kc-command=\"transport.stop\"]");
+	click(app, window, "#keycommands-list listitem[kc-command=\"transport.stop\"]");
+	REQUIRE(
+		app.waitUntil([&] { return !app.ui().dom(window, "#keycommands-keys listitem", 0).at("elements").empty(); }));
+	audit(app, "key-commands", "#key-commands");
+
+	// A key that another command has is taken from it, with the message naming the key and commands as user data.
+	typeText(app, window, "#keycommands-search", "history.redo");
+	waitForElement(app, window, "#keycommands-list listitem[kc-command=\"history.redo\"]");
+	click(app, window, "#keycommands-list listitem[kc-command=\"history.redo\"]");
+	click(app, window, "#keycommands-assign");
+	app.ui().key(std::nullopt, "Mod+Z");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json message = app.ui().dom(window, "#keycommands-message", 0).at("elements");
+			return !message.empty() && !message[0].value("text", std::string()).empty();
+		}));
+	audit(app, "key-commands", "#key-commands");
+
+	// Press Key shows the key field with its translated prompt, and a pressed key as user data.
+	click(app, window, "#keycommands-press-key");
+	audit(app, "key-commands", "#key-commands");
+	click(app, window, "#keycommands-key-search");
+	app.ui().key(std::nullopt, "Mod+Z");
+	app.shell().step(std::chrono::milliseconds(0));
+	audit(app, "key-commands", "#key-commands");
+	click(app, window, "#keycommands-press-key");
+
+	// Remove and Defaults ask first.
+	click(app, window, "#keycommands-keys listitem");
+	click(app, window, "#keycommands-remove");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "confirm"); }));
+	{
+		const ui::WindowId confirm = audit(app, "confirm", "#confirm-dialog");
+		click(app, confirm, "#confirm-cancel");
+	}
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "confirm"); }));
+	click(app, window, "#keycommands-defaults");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "confirm"); }));
+	{
+		const ui::WindowId confirm = audit(app, "confirm", "#confirm-dialog");
+		click(app, confirm, "#confirm-cancel");
+	}
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "confirm"); }));
+
+	// Macros: their section's labels, the new macro's entry, its description and the messages.
+	click(app, window, "#keycommands-show-macros");
+	click(app, window, "#keycommands-rename-macro"); // no macro yet
+	audit(app, "key-commands", "#key-commands");
+	click(app, window, "#keycommands-new-macro");
+	waitForElement(app, window, "#keycommands-macros listitem");
+	click(app, window, "#keycommands-add-command"); // no command selected for the step
+	audit(app, "key-commands", "#key-commands");
+	click(app, window, "#keycommands-reset-search");
+	click(app, window, "#keycommands-expand");
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json rows = app.ui().dom(window, "#keycommands-list listitem.command", 0).at("elements");
+	INFO(rows.dump());
+	std::string macroRow;
+	std::string macroName;
+	for (const Json& row : rows)
+	{
+		if (!row.is_object() || !row.contains("attributes") || !row["attributes"].is_object())
+			continue;
+		const Json& attributes = row["attributes"];
+		if (!attributes.contains("kc-command") || !attributes["kc-command"].is_string())
+			continue;
+		const std::string command = attributes["kc-command"].get<std::string>();
+		if (command.rfind("macro.", 0) == 0 && row.contains("id"))
+		{
+			macroRow = "#" + row["id"].get<std::string>();
+			macroName = command.substr(6);
+		}
+	}
+	REQUIRE(!macroRow.empty());
+	click(app, window, macroRow);
+	audit(app, "key-commands", "#key-commands");
+	click(app, window, "#keycommands-new-macro");
+	typeText(app, window, "#keycommands-macro-name", macroName); // the first macro's name is taken
+	click(app, window, "#keycommands-rename-macro");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json message = app.ui().dom(window, "#keycommands-message", 0).at("elements");
+			return !message.empty() && !message[0].value("text", std::string()).empty();
+		}));
+	audit(app, "key-commands", "#key-commands");
+	click(app, window, "#keycommands-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "key-commands"); }));
+}
+
+TEST_CASE("the channel settings window's title has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}}).at("track").at("id").get<uint64_t>();
+	selectTrack(app, track);
+	run(app, "window.channelSettings");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "channel-settings"); }));
+	const auto [window, title] = shownDocument(app, "channel-settings");
+	INFO(title);
+	CHECK(window != 0);
+	CHECK(test::translated(title));
+}
+
 TEST_CASE("the project window's menu bar, toolbar and layout menus have no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1280, 700}, true);
