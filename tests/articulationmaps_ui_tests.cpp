@@ -2022,8 +2022,9 @@ TEST_CASE("the articulation map setup has no untranslated text in pseudo mode", 
 	};
 	REQUIRE(app.waitUntil([&] { return shownDocument().first != 0; }));
 	app.shell().step(std::chrono::milliseconds(0));
-	const auto [window, title] = shownDocument();
-	CHECK(test::translated(title));
+	const std::pair<ui::WindowId, std::string> document = shownDocument();
+	const ui::WindowId window = document.first;
+	CHECK(test::translated(document.second));
 	const auto audit = [&app, window]
 	{
 		const Json elements = app.ui().dom(window, "#articulation-maps-dialog", 32).at("elements");
