@@ -55,11 +55,19 @@
 		AutoFades = {}
 		local dialog = AutoFades
 
-		local shapes = {{"linear", "Linear"}, {"exponential", "Exponential"}, {"logarithmic", "Logarithmic"},
-			{"sCurve", "S-Curve"}, {"equalPower", "Equal Power"}}
+		local shapes = {
+			{"linear", gnubase.ui.translate{id="autoFades.shapeLinear"}},
+			{"exponential", gnubase.ui.translate{id="autoFades.shapeExponential"}},
+			{"logarithmic", gnubase.ui.translate{id="autoFades.shapeLogarithmic"}},
+			{"sCurve", gnubase.ui.translate{id="autoFades.shapeSCurve"}},
+			{"equalPower", gnubase.ui.translate{id="autoFades.equalPower"}}
+		}
 		-- Equal gain crossfades mirror their fade in: every shape but equal power.
 		local crossfadeShapes = {table.unpack(shapes, 1, 4)}
-		local modes = {{"equalGain", "Equal Gain"}, {"equalPower", "Equal Power"}}
+		local modes = {
+			{"equalGain", gnubase.ui.translate{id="autoFades.equalGain"}},
+			{"equalPower", gnubase.ui.translate{id="autoFades.equalPower"}}
+		}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -97,27 +105,43 @@
 			local project = gnubase.project.get()
 			local settings = project.autoFades
 			local own = false
-			local title = "Auto Fades: Project"
+			local trackName = nil
 			for _, track in ipairs(project.tracks) do
 				if track.id == dialog.track then
-					title = "Auto Fades: " .. track.name
+					trackName = track.name
 					if type(track.autoFades) == "table" then
 						settings = track.autoFades
 						own = true
 					end
 				end
 			end
-			document:GetElementById("auto-fades-title").inner_rml = escape(title)
+			local title
+			if trackName == nil then
+				title = escape(gnubase.ui.translate{id="autoFades.titleProject"})
+			else
+				local marker = "\1"
+				local text = escape(gnubase.ui.translate{id="autoFades.titleTrack", arguments={name=marker}})
+				local name = '<span data-i18n-user="">' .. escape(trackName) .. "</span>"
+				title = text:gsub(marker, function() return name end)
+			end
+			document:GetElementById("auto-fades-title").inner_rml = title
 			document:GetElementById("auto-fades-fields").inner_rml =
-				(dialog.track ~= nil and field("Use Project Settings", check("auto-fades-project", not own)) or "") ..
-				field("Auto Fade In", check("auto-fades-in", settings.fadeIn)) ..
-				field("Auto Fade Out", check("auto-fades-out", settings.fadeOut)) ..
-				field("Auto Crossfades", check("auto-fades-crossfades", settings.crossfades)) ..
-				field("Length (ms)", '<input type="text" id="auto-fades-length" value="' .. escape(settings.length) .. '"/>') ..
-				field("Fade In", dropDown("auto-fades-in-shape", shapes, settings.fadeInShape)) ..
-				field("Fade Out", dropDown("auto-fades-out-shape", shapes, settings.fadeOutShape)) ..
-				field("Crossfades", dropDown("auto-fades-crossfade-mode", modes, settings.crossfadeMode)) ..
-				field("Crossfade Curve", dropDown("auto-fades-crossfade-shape", crossfadeShapes, settings.crossfadeShape))
+				(dialog.track ~= nil and
+					field(gnubase.ui.translate{id="autoFades.useProject"}, check("auto-fades-project", not own)) or "") ..
+				field(gnubase.ui.translate{id="autoFades.autoFadeIn"}, check("auto-fades-in", settings.fadeIn)) ..
+				field(gnubase.ui.translate{id="autoFades.autoFadeOut"}, check("auto-fades-out", settings.fadeOut)) ..
+				field(gnubase.ui.translate{id="autoFades.autoCrossfades"},
+					check("auto-fades-crossfades", settings.crossfades)) ..
+				field(gnubase.ui.translate{id="autoFades.length"},
+					'<input type="text" id="auto-fades-length" value="' .. escape(settings.length) .. '"/>') ..
+				field(gnubase.ui.translate{id="autoFades.fadeIn"},
+					dropDown("auto-fades-in-shape", shapes, settings.fadeInShape)) ..
+				field(gnubase.ui.translate{id="autoFades.fadeOut"},
+					dropDown("auto-fades-out-shape", shapes, settings.fadeOutShape)) ..
+				field(gnubase.ui.translate{id="autoFades.crossfades"},
+					dropDown("auto-fades-crossfade-mode", modes, settings.crossfadeMode)) ..
+				field(gnubase.ui.translate{id="autoFades.crossfadeCurve"},
+					dropDown("auto-fades-crossfade-shape", crossfadeShapes, settings.crossfadeShape))
 		end
 
 		-- OK: sends the settings and closes, unless they can't be set.
@@ -127,6 +151,7 @@
 				parameters.track = dialog.track
 			end
 			local problem = nil
+			local userProblem = false
 			if dialog.track ~= nil and checked(document, "auto-fades-project") then
 				parameters.useProject = true
 			else
@@ -139,31 +164,35 @@
 				parameters.crossfadeMode = valueOf(document, "auto-fades-crossfade-mode")
 				parameters.crossfadeShape = valueOf(document, "auto-fades-crossfade-shape")
 				if parameters.length == nil then
-					problem = "Length must be a number of milliseconds, 1 to 500"
+					problem = gnubase.ui.translate{id="autoFades.lengthInvalid"}
 				end
 			end
 			if problem == nil then
 				local ok, failure = pcall(gnubase.autoFades.set, parameters)
 				if not ok then
 					problem = tostring(failure)
+					userProblem = true
 				end
 			end
 			if problem == nil then
 				document:Close()
+			elseif userProblem then
+				document:GetElementById("auto-fades-message").inner_rml =
+					'<span data-i18n-user="">' .. escape(problem) .. "</span>"
 			else
 				document:GetElementById("auto-fades-message").inner_rml = escape(problem)
 			end
 		end
 	</script>
 </head>
-<body onshow="AutoFades.load(document)">
+<body onshow="AutoFades.load(document)" data-i18n-document-title="autoFades.title">
 	<dialog id="auto-fades">
-		<div class="dialog-titlebar" id="auto-fades-title">Auto Fades</div>
+		<div class="dialog-titlebar" id="auto-fades-title" data-i18n="autoFades.title">Auto Fades</div>
 		<div id="auto-fades-fields"/>
 		<div class="row">
 			<div id="auto-fades-message"/>
-			<button id="auto-fades-cancel" result="cancel">Cancel</button>
-			<button id="auto-fades-ok" class="primary" onclick="AutoFades.ok(document)">OK</button>
+			<button id="auto-fades-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="auto-fades-ok" class="primary" onclick="AutoFades.ok(document)" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

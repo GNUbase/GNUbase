@@ -26,12 +26,12 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="projectError.title">
 	<dialog id="project-error-dialog">
-		<div class="dialog-titlebar" id="project-error-title">Project Error</div>
-		<div class="row" id="project-error-message"></div>
+		<div class="dialog-titlebar" id="project-error-title" data-i18n="projectError.title">Project Error</div>
+		<div class="row" id="project-error-message" data-i18n-user=""></div>
 		<div class="row buttons">
-			<button class="primary" result="ok">OK</button>
+			<button class="primary" result="ok" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

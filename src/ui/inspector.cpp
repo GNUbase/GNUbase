@@ -2251,7 +2251,7 @@ namespace gnubase::ui
 		m_quickRenaming = renaming;
 		if (!renaming.empty())
 			if (Rml::Element* title = dialog->QuerySelector(".dialog-titlebar"))
-				title->SetInnerRML("Rename Preset");
+				title->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("preset.renameDialogTitle")));
 		if (auto* field =
 				dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("quick-control-preset-name")))
 		{

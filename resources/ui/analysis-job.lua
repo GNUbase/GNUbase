@@ -32,6 +32,14 @@ end
 
 function createAnalysisJob(message)
 	local pending, complete
+	-- Translated once here: looking strings up from a job event handler would dispatch events again.
+	local marker = "\1"
+	local progressTemplate = gnubase.ui.translate{id="analysis.analyzing", arguments={percent=marker}}
+	local cancelled = gnubase.ui.translate{id="analysis.cancelled"}
+	local function progressText(progress)
+		local percent = tostring(math.floor(progress * 100))
+		return (progressTemplate:gsub(marker, function() return percent end))
+	end
 	local function cancel()
 		local previous = pending
 		pending = nil
@@ -41,11 +49,11 @@ function createAnalysisJob(message)
 		if job.id ~= pending or job.state == "running" then return end
 		pending = nil
 		message("")
-		complete(job.state == "done", job.state == "done" and job.result or job.error or "Cancelled")
+		complete(job.state == "done", job.state == "done" and job.result or job.error or cancelled)
 	end
 	local function progress(event)
 		if event.data.job == pending then
-			message(string.format("Analyzing %d%%", math.floor(event.data.progress * 100)))
+			message(progressText(event.data.progress))
 		end
 	end
 	local function finished(event) finish(event.data.job) end
@@ -56,7 +64,7 @@ function createAnalysisJob(message)
 		start = function(command, parameters, done)
 			cancel()
 			complete = done
-			message("Analyzing 0%")
+			message(progressText(0))
 			local ok, result = pcall(command, parameters)
 			if not ok then message(""); done(false, result); return end
 			pending = result.job.id
