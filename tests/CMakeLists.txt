@@ -211,6 +211,7 @@ add_executable(gnubase-tests
 	rmlui_tests.cpp
 	routing_tests.cpp
 	rt_tests.cpp
+	ruleeditor_ui_tests.cpp
 	rulertracks_tests.cpp
 	safemode_tests.cpp
 	sampleeditor_tests.cpp
