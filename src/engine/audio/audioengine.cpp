@@ -4298,9 +4298,9 @@ namespace gnubase::engine
 			{"audio.updatePlugins", 1,
 				"Builds the processing graph again with the plugins of the slots as they are now. The engine runs it "
 				"on "
-				"its own when a plugin is ready after it was loaded or activated, failed, or asked to be restarted; a "
-				"slot's audio passes its plugin unchanged until then. Emits plugin.changed for the slots whose "
-				"plugin's status changed. Left out of engine.commandLog.",
+				"its own when a plugin is ready after it was loaded or activated, failed, asked to be restarted or "
+				"asked for a parameter rescan; a slot's audio passes its plugin unchanged until then. Emits "
+				"plugin.changed for the slots whose plugin's status changed. Left out of engine.commandLog.",
 				noParameters(), {{"type", "object"}}, false},
 			[this](CommandContext& context)
 			{
@@ -4311,15 +4311,18 @@ namespace gnubase::engine
 					rebuild();
 					announceSlots(&context);
 				}
-				// What the plugins that are now made report of their parameters, for parameter.list and automation
-				// (#70). Posted after this command, so a client that reacts to plugin.changed reads them.
+				// What the plugins that are now made or asked for a rescan report of their parameters, for
+				// parameter.list and automation (#70). Posted after this command, so a client that reacts to
+				// plugin.changed reads them.
+				const std::map<uint64_t, uint32_t> rescans = m_slots->takeRescans();
 				Json slots = Json::array();
 				const RenderSnapshot& snapshot = m_engine->renderSnapshots().latest();
 				for (const RenderChannel& channel : snapshot.channels)
 					for (const RenderSlot& slot : channel.slots)
 					{
 						const std::vector<plugins::PluginParameter> parameters = m_slots->pluginParameters(slot.id);
-						if (parameters.empty())
+						const bool rescanned = rescans.count(slot.id) != 0;
+						if (parameters.empty() && !rescanned)
 							continue;
 						Json list = Json::array();
 						for (const plugins::PluginParameter& parameter : parameters)
@@ -4332,7 +4335,10 @@ namespace gnubase::engine
 								{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
 								{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
 								{"value", parameter.value}});
-						slots.push_back({{"slot", slot.id}, {"parameters", std::move(list)}});
+						Json entry = {{"slot", slot.id}, {"parameters", std::move(list)}};
+						if (rescanned)
+							entry["rescan"] = true;
+						slots.push_back(std::move(entry));
 					}
 				m_engine->post("plugin.parameters", {{"slots", std::move(slots)}});
 				context.leaveOutOfLog();
