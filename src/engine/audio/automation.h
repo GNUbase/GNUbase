@@ -444,7 +444,8 @@ namespace gnubase::engine
 			std::atomic<float> gain{-1.0f};
 			ObjectId destination = 0;
 			bool preFader = false;
-			bool on = false; // audio thread: whether the last processed block's send was switched on
+			bool on = false;     // audio thread: whether the last processed block's send was switched on
+			bool preTap = false; // audio thread: the last audible tap, retained while this destination fades out
 		};
 		std::array<std::array<SendGain, 2>, g_maxSends> sends;
 		struct SendPan

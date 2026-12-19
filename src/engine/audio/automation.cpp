@@ -1140,12 +1140,16 @@ namespace gnubase::engine
 			(automatedOn || m_state->automation.readsSend(m_number) ||
 				m_state->automation.readsSend((2 * g_maxSends) + m_number));
 		const bool automatedPre = m_controls && m_state->automation.readsSend((2 * g_maxSends) + m_number);
+		auto& sendState = m_state->sends[m_number][m_slot];
 		if (m_tap)
 			for (int c = 0; c < std::min(context.channels, m_tap->channels()); ++c)
 			{
-				if (!automatedPre)
+				if (!automatedPre || m_fading)
 				{
-					std::memcpy(context.audio[c], m_tap->channel(c), context.frames * sizeof(float));
+					const PreFaderTap* tap = m_tap.get();
+					if (m_controls && m_fading)
+						tap = sendState.preTap ? m_pre.get() : m_post.get();
+					std::memcpy(context.audio[c], tap->channel(c), context.frames * sizeof(float));
 					continue;
 				}
 				for (uint32_t frame = 0; frame < context.frames; ++frame)
@@ -1158,6 +1162,10 @@ namespace gnubase::engine
 			}
 		if (context.frames == 0)
 			return;
+		if (m_controls && !m_fading)
+			sendState.preTap = automatedPre
+				? m_controls->channel(static_cast<int>((2 * g_maxSends) + m_number))[context.frames - 1] >= 0.5f
+				: m_settings.preFader;
 		std::atomic<float>& stored = m_state->sends[m_number][m_slot].gain;
 		auto& ramps = m_state->sendPanners[m_number][m_slot].ramps;
 		const std::array<double, 3> targets{m_settings.pan, m_settings.panLeft, m_settings.panRight};

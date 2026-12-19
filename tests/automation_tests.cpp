@@ -1569,6 +1569,17 @@ TEST_CASE("new send switch curves play on the already prepared strip", "[unit][s
 		CHECK(samples[0][frame] == expected);
 		CHECK(samples[1][frame] == expected);
 	}
+	// Clearing the destination fades what was audible, including its automated pre-fader position.
+	channel.sends.clear();
+	state->automation.setAutomation(channelAutomation(channel, 6.0));
+	SendStrip fading(state, 0, 0, 0.0f, post, false);
+	fading.controls(pre, post, controls, true, true);
+	fading.prepareFor(48000.0, frames);
+	out.clear();
+	source.process(context);
+	fading.process(context);
+	CHECK(samples[0][0] > 1.9f);
+	CHECK(samples[0][frames - 1] == 0.0f);
 }
 
 TEST_CASE("MIDI controller ramps send only changes and leave room for notes", "[unit]")

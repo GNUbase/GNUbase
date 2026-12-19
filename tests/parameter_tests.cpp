@@ -112,9 +112,10 @@ TEST_CASE("parameter.list returns a channel's parameters with their ranges, valu
 	for (const Json& parameter : parameters)
 		if (parameter.at("target").at("type") != "strip") // see the test of the strip's parameters
 			types.push_back(parameter.at("target").at("type").get<std::string>());
-	CHECK(types ==
-		std::vector<std::string>{"volume", "pan", "panLeft", "panRight", "mute", "sendLevel", "sendLevel", "sendLevel",
-			"sendLevel", "sendLevel", "sendLevel", "sendLevel", "sendLevel"});
+	std::vector<std::string> expectedTypes{"volume", "pan", "panLeft", "panRight", "mute"};
+	for (size_t number = 0; number < g_maxSends; ++number)
+		expectedTypes.insert(expectedTypes.end(), {"sendLevel", "sendOn", "sendPreFader"});
+	CHECK(types == expectedTypes);
 
 	const Json& volume = parameters.at(0);
 	CHECK(volume.at("name") == "Volume");
