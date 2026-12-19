@@ -255,10 +255,11 @@ namespace gnubase::ui
 		{
 			const std::string name =
 				std::array<const char*, 3>{"pitch", "filter", "amp"}.at(static_cast<size_t>(envelope));
-			envelopes += R"(<div class="sampler-envelope off" id="sampler-envelope-)" + name + R"(">)" +
-				R"(<div class="sampler-envelope-graph" id="sampler-envelope-graph-)" + name + R"(" envelope-graph=")" +
-				std::to_string(envelope) + R"("><div class="sampler-envelope-plot" id="sampler-envelope-plot-)" + name +
-				R"("/></div></div>)";
+			envelopes.append(R"(<div class="sampler-envelope off" id="sampler-envelope-)").append(name).append(R"(">)");
+			envelopes.append(R"(<div class="sampler-envelope-graph" id="sampler-envelope-graph-)").append(name);
+			envelopes.append(R"(" envelope-graph=")").append(std::to_string(envelope));
+			envelopes.append(R"("><div class="sampler-envelope-plot" id="sampler-envelope-plot-)").append(name);
+			envelopes.append(R"("/></div></div>)");
 		}
 		element.SetInnerRML(
 			R"(<div class="sampler-panel empty" id="sampler-panel" focuszone="sampler">)"

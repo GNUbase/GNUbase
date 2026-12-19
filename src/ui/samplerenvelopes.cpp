@@ -145,14 +145,14 @@ namespace gnubase::ui
 	// sustain node with the class sustain and the one a drag moves with dragged (p. 726).
 	void SamplerPanel::showEnvelopes()
 	{
-		Rml::Element* root = m_root.get();
+		const Rml::Element* root = m_root.get();
 		Rml::ElementDocument* document = root == nullptr ? nullptr : root->GetOwnerDocument();
 		for (int envelope = 0; envelope < 3; ++envelope)
 		{
 			const std::string name = g_names.at(static_cast<size_t>(envelope));
 			Rml::Element* block = find("sampler-envelope-" + name);
 			Rml::Element* graph = find("sampler-envelope-plot-" + name);
-			Rml::Element* toggle = find("sampler-envelope-toggle-" + name);
+			const Rml::Element* toggle = find("sampler-envelope-toggle-" + name);
 			if (block == nullptr || graph == nullptr || document == nullptr)
 				continue;
 			const bool open = m_track != 0 && toggle != nullptr && toggle->HasAttribute("checked");
@@ -249,7 +249,7 @@ namespace gnubase::ui
 	// elsewhere it adds a node there (pp. 726-727). Returns whether the click was in a graph.
 	bool SamplerPanel::clickEnvelope(const Rml::Event& event, Rml::Element* target)
 	{
-		Rml::Element* graph = withAttribute(target, "envelope-graph");
+		const Rml::Element* graph = withAttribute(target, "envelope-graph");
 		if (graph == nullptr || graph->GetNumChildren() == 0)
 			return false;
 		Rml::Element* plot = graph->GetChild(0);

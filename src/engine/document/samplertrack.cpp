@@ -205,16 +205,17 @@ namespace gnubase::engine
 				parameters[Sampler::Release] = release;
 			}
 			const auto count = static_cast<int>(values.size());
-			const int old = static_cast<int>(std::lround(parameters.count(processors::envelopeNodeCount(envelope)) != 0
-					? parameters.at(processors::envelopeNodeCount(envelope))
-					: (amp ? 4.0 : 2.0)));
+			double stored = amp ? 4.0 : 2.0; // the sampler's defaults
+			if (const auto found = parameters.find(processors::envelopeNodeCount(envelope)); found != parameters.end())
+				stored = found->second;
+			const int old = static_cast<int>(std::lround(stored));
 			parameters[processors::envelopeNodeCount(envelope)] = count;
 			parameters[processors::envelopeSustainNode(envelope)] = sustain;
 			for (int node = 0; node < std::max(count, old); ++node)
 			{
 				const uint32_t time = processors::envelopeNodeTime(envelope, node);
 				const uint32_t level = processors::envelopeNodeLevel(envelope, node);
-				if (node < count && !(amp && node < 4))
+				if (node < count && (!amp || node >= 4))
 				{
 					parameters[time] = values[static_cast<size_t>(node)].first;
 					parameters[level] = values[static_cast<size_t>(node)].second;
@@ -791,10 +792,10 @@ namespace gnubase::engine
 					envelope = processors::PitchEnvelope;
 				else if (name == "filter")
 					envelope = processors::FilterEnvelope;
-				const auto stored = channel.instrumentParameters.find(processors::envelopeSustainNode(envelope));
-				const int current = stored != channel.instrumentParameters.end()
-					? static_cast<int>(std::lround(stored->second))
-					: (envelope == processors::AmpEnvelope ? 2 : 1);
+				int current = envelope == processors::AmpEnvelope ? 2 : 1; // the sampler's defaults
+				if (const auto stored = channel.instrumentParameters.find(processors::envelopeSustainNode(envelope));
+					stored != channel.instrumentParameters.end())
+					current = static_cast<int>(std::lround(stored->second));
 				const int count = static_cast<int>(parameters.at("nodes").size());
 				const int sustain = parameters.contains("sustain") ? parameters.at("sustain").get<int>()
 																   : std::clamp(current, 0, std::max(count - 1, 0));

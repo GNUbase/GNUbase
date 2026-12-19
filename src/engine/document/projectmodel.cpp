@@ -5866,7 +5866,9 @@ namespace gnubase::engine
 				const size_t index = undo ? position - 1 - static_cast<size_t>(i) : position + static_cast<size_t>(i);
 				const HistoryStep& step = m_history.steps()[index];
 				if (only == Only::Mixer)
+				{
 					require(step.mixer, "step " + std::to_string(index + 1) + " changed no mixer parameters");
+				}
 				else
 				{
 					// The sampler panel's own history keeps the last g_samplerHistorySteps steps (p. 730).
