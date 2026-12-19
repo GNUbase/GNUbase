@@ -433,7 +433,7 @@ TEST_CASE("ui_click rejects a target whose centre stays hidden after scrolling",
 		{Rml::EventId::Mousemove, Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Click})
 		window->context().GetDocument(0)->AddEventListener(id, &recorder);
 
-	for (const char* selector : {"#cut-off", "#tall", "#wide", "#below", "#beside"})
+	for (const char* selector : {"#cut-off", "#tall", "#wide", "#below", "#beside", "#window-edge", "#clip-edge"})
 	{
 		CAPTURE(selector);
 		CHECK_THAT(fixture.fail("ui_click", {{"window", window->id()}, {"selector", selector}}),
@@ -442,14 +442,15 @@ TEST_CASE("ui_click rejects a target whose centre stays hidden after scrolling",
 	}
 }
 
-TEST_CASE("ui_click accepts centres on the boundary that RmlUi can hit", "[unit]")
+// RmlUi's hit test gives a mouse pixel to the box that covers the pixel's centre, so the pixel past the window's
+// or a clipping region's far edge is outside (#864): #window-edge and #clip-edge, whose centres are there, are hidden
+// above. A box with edges on half pixels owns the one pixel whose centre is inside, which its rounded box missed.
+TEST_CASE("ui_click aims at the pixel whose centre a box covers", "[unit]")
 {
 	Fixture fixture;
 	const ui::Window* window = fixture.open({100, 100, 640, 480}, "automation-hidden-targets.rml");
-	CHECK(fixture.call("ui_click", {{"window", window->id()}, {"selector", "#window-edge"}}).at("element").at("id") ==
-		"edge-child");
-	CHECK(fixture.call("ui_click", {{"window", window->id()}, {"selector", "#clip-edge"}}).at("element").at("id") ==
-		"clip-edge");
+	CHECK(fixture.call("ui_click", {{"window", window->id()}, {"selector", "#half-pixel"}}).at("element").at("id") ==
+		"half-pixel");
 }
 
 TEST_CASE("ui_drag rejects a start that stays hidden without blaming the other end", "[unit]")

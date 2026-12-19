@@ -77,8 +77,8 @@ namespace gnubase::ui
 				static_cast<int>(std::lround(size.x)), static_cast<int>(std::lround(size.y))};
 		}
 
-		// The pixels RmlUi's hit test gives the element: those whose centre is in its box, so an edge at half a pixel
-		// belongs to the pixel that starts there.
+		// The pixels RmlUi's hit test gives the element: those whose centre is in its box, so a pixel whose centre is
+		// on an edge belongs to the box that starts there.
 		Rect hitBox(Rml::Element& element)
 		{
 			const Rml::Vector2f offset = element.GetAbsoluteOffset(Rml::BoxArea::Border);
@@ -250,12 +250,14 @@ namespace gnubase::ui
 
 		bool pointInView(Window& window, Rml::Element& element, const Point& point)
 		{
-			// RmlUi's hit test includes the boundary, which a rounded centre can lie on, e.g. an end marker.
+			// RmlUi's hit test takes a pixel whose centre is in a box, so the far edges of the window and of a clipping
+			// region are outside.
 			const Size size = window.pixelSize();
-			if (point.x < 0 || point.y < 0 || point.x > size.width || point.y > size.height)
+			if (point.x < 0 || point.y < 0 || point.x >= size.width || point.y >= size.height)
 				return false;
 			Rml::Rectanglei clip;
-			return !Rml::ElementUtilities::GetClippingRegion(&element, clip) || clip.Contains({point.x, point.y});
+			return !Rml::ElementUtilities::GetClippingRegion(&element, clip) ||
+				(point.x >= clip.Left() && point.x < clip.Right() && point.y >= clip.Top() && point.y < clip.Bottom());
 		}
 
 		// The target's point, or the centre of its element as it is now. As a user would, an element whose centre its
@@ -517,8 +519,8 @@ namespace gnubase::ui
 		const Rml::Context& context = updated(shown);
 		const Point at = targetPoint(shown, target);
 		// Read before the drop, whose handlers may change the element or remove it.
-		Json result = {
-			{"element", nodeOrNull(context.GetElementAtPoint({static_cast<float>(at.x), static_cast<float>(at.y)}))}};
+		Json result = {{"element",
+			nodeOrNull(context.GetElementAtPoint({static_cast<float>(at.x) + 0.5F, static_cast<float>(at.y) + 0.5F}))}};
 		dropFiles(shown, at, files);
 		m_shell.inputHandled();
 		shown.requestRender();
