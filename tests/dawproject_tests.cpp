@@ -1686,7 +1686,7 @@ TEST_CASE("an instrument device on a track that doesn't play instruments is igno
 	std::map<std::string, std::string> entries = readZip(file);
 	pugi::xml_document xml;
 	REQUIRE(xml.load_string(entries.at("project.xml").c_str()));
-	pugi::xml_node structure = xml.child("Project").child("Structure");
+	const pugi::xml_node structure = xml.child("Project").child("Structure");
 	int index = 0;
 	for (const auto& track : tracks)
 	{
