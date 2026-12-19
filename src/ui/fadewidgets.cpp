@@ -576,7 +576,7 @@ namespace gnubase::ui
 			};
 
 			// The four handles of a fade, in the order a press prefers them where they lie on each other.
-			enum class Kind
+			enum class Kind : uint8_t
 			{
 				Splice,
 				Length,
