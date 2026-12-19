@@ -38,7 +38,7 @@ namespace gnubase::ui
 	private:
 		void ProcessEvent(Rml::Event& event) override;
 		void request();
-		void show(const engine::Json& projects);
+		void show(const engine::Json& recent);
 
 		EngineBinding& m_binding;
 		std::function<void(const std::string& file)> m_open;

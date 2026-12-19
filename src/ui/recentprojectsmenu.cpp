@@ -90,7 +90,7 @@ namespace gnubase::ui
 			element = element->GetParentNode())
 			if (element->HasAttribute("recent-file"))
 			{
-				const std::string file = element->GetAttribute<Rml::String>("recent-file", "");
+				const auto file = element->GetAttribute<Rml::String>("recent-file", "");
 				if (!file.empty() && m_open)
 					m_open(file);
 				return;
