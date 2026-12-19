@@ -138,31 +138,31 @@
 		}
 	</style>
 </head>
-<body class="tempo-editor">
+<body class="tempo-editor" data-i18n-document-title="tempoEditor.title">
 	<div id="toolbar" class="toolbar">
-		<button id="tempo-track-active" class="toggle" title="Activate Tempo Track">Tempo Track</button>
-		<button id="tempo-tool-select" class="icon-only" tempo-tool="select" title="Object Selection"><svg class="icon" src="../icons/tool-pointer.svg"/></button>
-		<button id="tempo-tool-draw" class="icon-only" tempo-tool="draw" title="Draw"><svg class="icon" src="../icons/tool-draw.svg"/></button>
-		<button id="tempo-tool-erase" class="icon-only" tempo-tool="erase" title="Erase"><svg class="icon" src="../icons/tool-erase.svg"/></button>
-		<select id="tempo-type" title="Type of New Tempo Points">
-			<option value="ramp">Ramp</option>
-			<option value="step">Step</option>
-			<option value="auto">Automatic</option>
+		<button id="tempo-track-active" class="toggle" title="Activate Tempo Track" data-i18n-title="transport.tempoTrack" data-i18n="tempoEditor.tempoTrack">Tempo Track</button>
+		<button id="tempo-tool-select" class="icon-only" tempo-tool="select" title="Object Selection" data-i18n-title="tempoEditor.toolSelect"><svg class="icon" src="../icons/tool-pointer.svg"/></button>
+		<button id="tempo-tool-draw" class="icon-only" tempo-tool="draw" title="Draw" data-i18n-title="tempoEditor.toolDraw"><svg class="icon" src="../icons/tool-draw.svg"/></button>
+		<button id="tempo-tool-erase" class="icon-only" tempo-tool="erase" title="Erase" data-i18n-title="tempoEditor.toolErase"><svg class="icon" src="../icons/tool-erase.svg"/></button>
+		<select id="tempo-type" title="Type of New Tempo Points" data-i18n-title="tempoEditor.typeOfNewTempoPoints">
+			<option value="ramp" data-i18n="tempoEditor.ramp">Ramp</option>
+			<option value="step" data-i18n="tempoEditor.step">Step</option>
+			<option value="auto" data-i18n="tempoEditor.typeAutomatic">Automatic</option>
 		</select>
-		<input type="text" id="current-tempo" title="Current Tempo"/>
+		<input type="text" id="current-tempo" title="Current Tempo" data-i18n-title="tempoEditor.currentTempo"/>
 	</div>
 	<div id="tempo-info" class="info-line hidden">
-		<span>Position</span><span id="tempo-position"/>
-		<span>Value</span><input type="text" id="tempo-value" title="Tempo"/>
-		<span>Type</span>
-		<select id="tempo-ramp" title="Tempo Curve Type">
-			<option value="jump">Jump</option>
-			<option value="ramp">Ramp</option>
+		<span data-i18n="tempoEditor.position">Position</span><span id="tempo-position"/>
+		<span data-i18n="tempoEditor.value">Value</span><input type="text" id="tempo-value" title="Tempo" data-i18n-title="tempoEditor.tempo"/>
+		<span data-i18n="tempoEditor.type">Type</span>
+		<select id="tempo-ramp" title="Tempo Curve Type" data-i18n-title="tempoEditor.curveType">
+			<option value="jump" data-i18n="tempoEditor.jump">Jump</option>
+			<option value="ramp" data-i18n="tempoEditor.ramp">Ramp</option>
 		</select>
 	</div>
 	<div id="signature-info" class="info-line hidden">
-		<span>Bar</span><span id="signature-position"/>
-		<span>Signature</span><input type="text" id="signature-value" title="Time Signature"/>
+		<span data-i18n="tempoEditor.bar">Bar</span><span id="signature-position"/>
+		<span data-i18n="tempoEditor.signature">Signature</span><input type="text" id="signature-value" title="Time Signature" data-i18n-title="tempoEditor.timeSignature"/>
 	</div>
 	<ruler id="tempo-ruler" class="timeline-ruler"/>
 	<div id="signature-area"/>

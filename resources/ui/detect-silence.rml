@@ -114,11 +114,11 @@
 		-- Shows the event to process next: its name and where it is in the list, and no sections until analyzed.
 		local function show(document)
 			local event = dialog.events[dialog.index]
-			local text = event.name
+			local text = '<span data-i18n-user="">' .. escape(event.name) .. "</span>"
 			if #dialog.events > 1 then
-				text = text .. " (" .. dialog.index .. " of " .. #dialog.events .. ")"
+				text = text .. " " .. escape(dialog.indexText[dialog.index])
 			end
-			document:GetElementById("ds-event").inner_rml = escape(text)
+			document:GetElementById("ds-event").inner_rml = text
 			dialog.sections = nil
 			document:GetElementById("ds-sections-display").inner_rml = ""
 			dialog.peaks(document)
@@ -138,6 +138,11 @@
 				document:Close()
 				return
 			end
+			dialog.indexText = {}
+			for index = 1, #dialog.events do
+				dialog.indexText[index] = gnubase.ui.translate{id = "detectSilence.index",
+					arguments = {index = tostring(index), count = tostring(#dialog.events)}}
+			end
 			dialog.job = createAnalysisJob(function(text) message(document, text) end)
 			dialog.index = 1
 			dialog.peaksReady = function(event)
@@ -151,13 +156,14 @@
 			if dialog.pool then
 				-- A clip has no events to split or to fade: Strip Silence and Apply Fades stay unavailable, and
 				-- Process adds the regions of the non-silent sections.
-				local unavailable = {["ds-strip"] = "Strip Silence splits events; a pool clip has none",
-					["ds-apply-fades"] = "Apply Fades gives events fades; a pool clip has none"}
-				for id, why in pairs(unavailable) do
+				local unavailable = {["ds-strip"] = "detectSilence.stripDisabledTip",
+					["ds-apply-fades"] = "detectSilence.fadeDisabledTip"}
+				for id, whyId in pairs(unavailable) do
 					document:GetElementById(id):SetAttribute("disabled", "")
-					document:GetElementById(id .. "-label"):SetAttribute("title", why)
+					document:GetElementById(id .. "-label"):SetAttribute("title", gnubase.ui.translate{id = whyId})
 				end
-				document:GetElementById("ds-process-all-label").inner_rml = "Process All Selected Clips"
+				document:GetElementById("ds-process-all-label").inner_rml =
+					escape(gnubase.ui.translate{id = "detectSilence.processAllClips"})
 			end
 			show(document)
 		end
@@ -217,7 +223,7 @@
 			local all = checked(document, "ds-process-all") and #dialog.events > 1
 			if dialog.pool then
 				if not checked(document, "ds-add-regions") then
-					message(document, "Add as Regions is the only result for a pool clip")
+					message(document, gnubase.ui.translate{id = "detectSilence.addRegionsOnly"})
 					return
 				end
 				parameters.clips = {}
@@ -270,9 +276,10 @@
 	<script src="silence-preview.lua"/>
 </head>
 <body onshow="DetectSilence.load(document)" onunload="DetectSilence.close()"
-	onmousemove="DetectSilence.move(document, event)" onmouseup="DetectSilence.release()">
+	onmousemove="DetectSilence.move(document, event)" onmouseup="DetectSilence.release()"
+	data-i18n-document-title="detectSilence.title">
 	<dialog id="detect-silence-dialog">
-		<div class="dialog-titlebar">Detect Silence</div>
+		<div class="dialog-titlebar" data-i18n="detectSilence.title">Detect Silence</div>
 		<div id="ds-event"/>
 		<div id="ds-waveform">
 			<div id="ds-view" onmousescroll="DetectSilence.wheel(document, event)"
@@ -281,57 +288,57 @@
 					<div id="ds-sections-display"/>
 					<div id="ds-wave" onmousedown="DetectSilence.press(document, event)"/>
 					<div id="ds-open-handle" class="ds-handle" threshold="open" title="Open Threshold"
-						onmousedown="DetectSilence.press(document, event)"/>
+						data-i18n-title="detectSilence.openHandleTip" onmousedown="DetectSilence.press(document, event)"/>
 					<div id="ds-close-handle" class="ds-handle" threshold="close" title="Close Threshold"
-						onmousedown="DetectSilence.press(document, event)"/>
+						data-i18n-title="detectSilence.closeHandleTip" onmousedown="DetectSilence.press(document, event)"/>
 				</div>
 			</div>
-			<fader id="ds-zoom" title="Zoom" min="1" max="16" value="1" step="1" onchange="DetectSilence.zoom(document)"/>
+			<fader id="ds-zoom" title="Zoom" data-i18n-title="detectSilence.zoomTip" min="1" max="16" value="1" step="1" onchange="DetectSilence.zoom(document)"/>
 		</div>
 		<div class="row ds-preview">
-			<span>Preview</span><slider id="ds-preview-level" min="0" max="1" value="1" step="0.01"/>
-			<input type="checkbox" id="ds-mute-gaps"/><span>Mute Gaps</span>
+			<span data-i18n="detectSilence.preview">Preview</span><slider id="ds-preview-level" min="0" max="1" value="1" step="0.01"/>
+			<input type="checkbox" id="ds-mute-gaps"/><span data-i18n="detectSilence.muteGaps">Mute Gaps</span>
 		</div>
 		<div class="content" onchange="DetectSilence.changed(document, event.target_element)">
 			<div class="column">
-				<div>Detection</div>
-				<div class="field"><span class="label">Open Threshold (dB)</span>
+				<div data-i18n="detectSilence.detection">Detection</div>
+				<div class="field"><span class="label" data-i18n="detectSilence.openThreshold">Open Threshold (dB)</span>
 					<valuefield id="ds-open-threshold" value="-20" min="-120" max="0" step="1" decimals="1"/></div>
-				<div class="field"><span class="label">Close Threshold (dB)</span>
+				<div class="field"><span class="label" data-i18n="detectSilence.closeThreshold">Close Threshold (dB)</span>
 					<valuefield id="ds-close-threshold" value="-30" min="-120" max="0" step="1" decimals="1"/></div>
-				<div class="field"><span class="label">Linked</span><input type="checkbox" id="ds-linked"/></div>
-				<div class="field"><span class="label">Minimum Time Open (ms)</span>
+				<div class="field"><span class="label" data-i18n="detectSilence.linked">Linked</span><input type="checkbox" id="ds-linked"/></div>
+				<div class="field"><span class="label" data-i18n="detectSilence.minimumOpen">Minimum Time Open (ms)</span>
 					<valuefield id="ds-minimum-open" value="10" min="0" max="10000" step="1" decimals="0"/></div>
-				<div class="field"><span class="label">Minimum Time Closed (ms)</span>
+				<div class="field"><span class="label" data-i18n="detectSilence.minimumClosed">Minimum Time Closed (ms)</span>
 					<valuefield id="ds-minimum-closed" value="100" min="0" max="10000" step="1" decimals="0"/></div>
-				<div class="field"><span class="label">Pre-roll (ms)</span>
+				<div class="field"><span class="label" data-i18n="detectSilence.preRoll">Pre-roll (ms)</span>
 					<valuefield id="ds-pre-roll" value="0" min="0" max="10000" step="1" decimals="0"/></div>
-				<div class="field"><span class="label">Post-roll (ms)</span>
+				<div class="field"><span class="label" data-i18n="detectSilence.postRoll">Post-roll (ms)</span>
 					<valuefield id="ds-post-roll" value="0" min="0" max="10000" step="1" decimals="0"/></div>
 			</div>
 			<div class="column">
-				<div>Result</div>
-				<div class="field"><span class="label">Number of Sections</span><span id="ds-sections">-</span></div>
-				<div class="field"><span class="label">Add as Regions</span><input type="checkbox" id="ds-add-regions"/></div>
-				<div class="field"><span class="label">Region Name</span>
+				<div data-i18n="detectSilence.result">Result</div>
+				<div class="field"><span class="label" data-i18n="detectSilence.numberOfSections">Number of Sections</span><span id="ds-sections">-</span></div>
+				<div class="field"><span class="label" data-i18n="detectSilence.addRegions">Add as Regions</span><input type="checkbox" id="ds-add-regions"/></div>
+				<div class="field"><span class="label" data-i18n="detectSilence.regionName">Region Name</span>
 					<input type="text" class="text" id="ds-region-name"/></div>
-				<div class="field"><span class="label">Auto Number Start</span>
+				<div class="field"><span class="label" data-i18n="detectSilence.autoNumberStart">Auto Number Start</span>
 					<valuefield id="ds-auto-number" value="1" min="0" max="100000" step="1" decimals="0"/></div>
-				<div class="field"><span class="label" id="ds-strip-label">Strip Silence</span>
+				<div class="field"><span class="label" id="ds-strip-label" data-i18n="detectSilence.stripSilence">Strip Silence</span>
 					<input type="checkbox" id="ds-strip" checked=""/></div>
-				<div class="field"><span class="label" id="ds-process-all-label">Process All Selected Events</span>
+				<div class="field"><span class="label" id="ds-process-all-label" data-i18n="detectSilence.processAllEvents">Process All Selected Events</span>
 					<input type="checkbox" id="ds-process-all"/></div>
-				<div class="field"><span class="label" id="ds-apply-fades-label">Apply Fades (ms)</span>
+				<div class="field"><span class="label" id="ds-apply-fades-label" data-i18n="detectSilence.applyFades">Apply Fades (ms)</span>
 					<input type="checkbox" id="ds-apply-fades"/>
 					<valuefield id="ds-fade-length" value="10" min="0" max="10000" step="1" decimals="0"/></div>
 			</div>
 		</div>
 		<div class="row">
 			<div id="ds-message"/>
-			<button id="ds-analyze" onclick="DetectSilence.analyze(document)">Analyze</button>
-			<input type="checkbox" id="ds-auto" onchange="DetectSilence.changed(document, element)"/><span>Auto</span>
-			<button id="ds-cancel" result="cancel">Cancel</button>
-			<button id="ds-process" class="primary" onclick="DetectSilence.process(document)">Process</button>
+			<button id="ds-analyze" onclick="DetectSilence.analyze(document)" data-i18n="detectSilence.analyze">Analyze</button>
+			<input type="checkbox" id="ds-auto" onchange="DetectSilence.changed(document, element)"/><span data-i18n="detectSilence.auto">Auto</span>
+			<button id="ds-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="ds-process" class="primary" onclick="DetectSilence.process(document)" data-i18n="common.process">Process</button>
 		</div>
 	</dialog>
 </body>

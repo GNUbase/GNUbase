@@ -27,7 +27,7 @@
 		}
 	</style>
 </head>
-<body focuszone="sampleEditor">
+<body focuszone="sampleEditor" data-i18n-document-title="sampleEditor.title">
 	<div id="sample-editor"/>
 </body>
 </rml>
