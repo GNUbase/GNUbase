@@ -52,6 +52,12 @@
 			overflow: auto;
 		}
 
+		/* The track list's own clipping would pass only its border box up: the host scrolls the wide frame instead. */
+		.preview-host .track-list
+		{
+			overflow: visible;
+		}
+
 		#controls-preview
 		{
 			min-height: 24dp;

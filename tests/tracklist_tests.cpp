@@ -3794,6 +3794,17 @@ TEST_CASE("the track controls settings dialog groups controls and keeps a group 
 	dialog.type("#controls-area-width", "200");
 	CHECK(tracks.box("#controls-preview").at("width").get<int>() == narrow + 100);
 
+	// A frame wider than the dialog scrolls in the preview's host instead of being cut off.
+	dialog.type("#controls-area-width", "700");
+	Rml::Context& context = tracks.app.main().context();
+	Rml::Element* host = nullptr;
+	for (int i = 0; i < context.GetNumDocuments() && host == nullptr; ++i)
+		host = context.GetDocument(i)->QuerySelector(".preview-host");
+	REQUIRE(host != nullptr);
+	CHECK(host->GetScrollWidth() >= static_cast<float>(tracks.box("#controls-preview").at("width").get<int>()));
+	CHECK(host->GetScrollWidth() > host->GetClientWidth());
+	dialog.type("#controls-area-width", "200");
+
 	// Move Up and Move Down move a group as a whole, and a control past a whole group.
 	tracks.click("#visible-controls > [value=monitor]");
 	tracks.click("#controls-down");
