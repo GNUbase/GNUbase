@@ -491,8 +491,8 @@ namespace gnubase::engine
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
 		// project.saved.
 		void saved(const std::string& file, CommandContext& context);
-		// Makes the file the first of the recent projects.
-		void remember(const std::string& file);
+		// Makes the file the first of the recent projects. False if the recent list couldn't be written.
+		bool remember(const std::string& file);
 		// The project of the template with this name. Throws CommandError if there is none or the name isn't a file
 		// name.
 		Project loadTemplate(const std::string& name) const;

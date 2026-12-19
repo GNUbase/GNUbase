@@ -1630,7 +1630,12 @@ TEST_CASE("the File menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	CHECK(auditMenu(app, "file-menu") == 2);
+	// A recent project, so that Recent Projects has a submenu with a user data item to audit.
+	const test::TempDir dir;
+	app.call("project.save", {{"path", (dir.path() / "Song.dawproject").u8string()}});
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, "#recent-projects-menu menuitem", 0).at("elements").empty(); }));
+	CHECK(auditMenu(app, "file-menu") == 3);
 }
 
 TEST_CASE("the Edit menu has no untranslated text in pseudo mode", "[ui]")

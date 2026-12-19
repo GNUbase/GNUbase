@@ -2703,6 +2703,7 @@ namespace gnubase::app
 		m_toolbarQuantize.reset();
 		m_statusLine.reset();
 		m_workspacesMenu.reset();
+		m_recentProjectsMenu.reset();
 		m_menu.reset();
 		m_eventDisplay.reset();
 		m_transportBar.reset();
@@ -2831,6 +2832,9 @@ namespace gnubase::app
 		applyKeySettings(); // Edit > Macros
 		if (Rml::Element* workspaces = document.GetElementById("workspaces-menu"))
 			m_workspacesMenu = std::make_unique<ui::WorkspacesMenu>(m_binding, m_strings, *workspaces);
+		if (Rml::Element* recent = document.GetElementById("recent-projects-menu"))
+			m_recentProjectsMenu = std::make_unique<ui::RecentProjectsMenu>(
+				m_binding, *recent, [this](const std::string& file) { m_files.openFile(m_main, file); });
 		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
 		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding, m_strings);
