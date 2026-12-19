@@ -249,7 +249,7 @@ namespace gnubase::ui
 	void SamplerPanel::pickNode(const Rml::Event& event, Rml::Element* target)
 	{
 		m_menuEnvelope = m_menuNode = -1;
-		Rml::Element* graph = withAttribute(target, "envelope-graph");
+		const Rml::Element* graph = withAttribute(target, "envelope-graph");
 		if (graph == nullptr || graph->GetNumChildren() == 0)
 			return;
 		m_menuEnvelope = graph->GetAttribute<int>("envelope-graph", -1);
