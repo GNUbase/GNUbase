@@ -117,9 +117,11 @@ namespace gnubase::engine
 		{
 			Json sends = Json::array();
 			for (const Send& send : saved.sends)
-				sends.push_back(
-					{{"destination", send.destination}, {"destinationName", destinationName(project, send.destination)},
-						{"on", send.on}, {"level", send.level}, {"preFader", send.preFader}});
+			{
+				Json item = toJson(send);
+				item["destinationName"] = destinationName(project, send.destination);
+				sends.push_back(std::move(item));
+			}
 			Json slots = Json::array();
 			for (const Slot& slot : saved.slots)
 				slots.push_back(toJson(slot));

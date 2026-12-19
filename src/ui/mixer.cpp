@@ -2750,8 +2750,8 @@ namespace gnubase::ui
 		if (Rml::Element* link = strip.QuerySelector("[control=linkSendPanners]"))
 		{
 			const Json& sends = json.at("sends");
-			setChecked(*link, std::all_of(sends.begin(), sends.end(),
-				[](const Json& send) { return send.value("linkPan", false); }));
+			link->SetClass("checked",
+				std::all_of(sends.begin(), sends.end(), [](const Json& send) { return send.value("linkPan", false); }));
 		}
 		Rml::ElementList controls;
 		strip.QuerySelectorAll(controls, "[param]");

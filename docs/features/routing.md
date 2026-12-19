@@ -16,6 +16,15 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 - **`channel.set` `sends`** changes them: a list of objects, each with its `send` number (1 to 8) and only what it
   changes, like the equalizer's bands. The level stops at its ends, like the fader; a lower maximum volume
   (`project.set` `maxVolume`) brings send levels above it down in the same undo step. Every change is an undo step.
+- **Send panners** (pp. 556–557). Each send has pan (-1 to 1, center 0), panner (balance or combined), panLeft and
+  panRight (-1 to 1, initially -1 and 1) and linkPan (initially false). channel.set sends changes these fields. A linked
+  send follows the channel pan values and stereo panner mode, including its pan automation; its own settings are
+  retained for unlinking. Setting pan, panLeft, panRight or panner while the send remains linked fails with a clear
+  error: unlink first. Send pan edits never change the dry channel. Native projects, frozen channel state and mixer
+  snapshots preserve the settings; standard XML fallback uses centered, unlinked sends. The Audio preferences page
+  exposes Activate Link Panners for New Tracks (audio.linkSendPanners, initially false): it defaults all eight links of
+  new audio, instrument, group and effect tracks without changing existing tracks. Older native files without send pan
+  fields load post-fader sends linked, retaining their channel pan, and pre-fader sends unlinked.
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
@@ -45,9 +54,9 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   reported by `audio.ports`; `bus.remapPorts` includes every slot. Hardware direct monitoring falls back to the graph
   when the destination bus switches or sums hardware routes. Listen, audition and the test signal follow every active
   hardware mapping, converted to its format. The main and loudness meters measure the first active slot in slot order,
-  rather than counting the same mix once per speaker set. Hardware slots currently allow overlapping and identical
-  mappings: in Summing Mode, two active identical mappings add the signal twice on those ports. Whether to refuse
-  identical mappings is undecided; this differs from channel destinations, which must be unique.
+  rather than counting the same mix once per speaker set. Hardware mappings may overlap or be identical and are not
+  refused. In Summing Mode, every active slot adds its signal to the assigned hardware ports: two slots on the same port
+  sum there (about +6.02 dB for equal signals). Channel destinations remain unique.
 - **Group/effect child destinations** (p. 43). `bus.add` accepts a group/effect channel id as `parent` and an optional
   `parentChannels` mapping, as for input/output children. Outputs and sends route to the child's id. The graph maps the
   child into the parent's first processing node, preserving its inserts and fader. Solo follows the parent through this
@@ -96,14 +105,16 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 
 ## In the audio graph
 
-- `graph::describe` adds a node per send with a destination (`NodeKind::Send`), after the channels and their slots,
-  by channel and send number, with the channel's id as its object. A post-fader send receives its channel's output,
-  in the channel's output format (stereo for a panned mono channel), so it follows the fader, the panner and the mute
-  button. A pre-fader send has the channel's own format and only an event connection from the channel, which orders
-  it after it: the channel's strip copies its audio into a `PreFaderTap` (`src/engine/audio/automation.h`) after the
-  strip's sections, before the fader, and the send node reads it there. Every send node sends to its destination's
-  first node, where it adds up in node order with the other inputs, so the mix stays bit-identical for any number of
-  threads.
+- graph::describe adds a node per configured send (NodeKind::Send). Both pre- and post-fader sends read raw
+  channel-format audio from a shared PreFaderTap, ordered after the channel fader by an event connection, which also
+  carries its path latency. Pre-fader sends tap after the strip sections, before volume and mute. Post-fader sends tap
+  immediately after volume and mute, before the channel panner and post-fader inserts (reference manual p. 556). This
+  changes older projects with post-fader inserts: those inserts no longer feed their sends. The dry path is unchanged.
+  Each send applies its own panner and gain; linked panners read the channel pan values from a separate buffer written
+  by the fader every block, without re-sending automation or instrument events. Mono panning produces stereo; stereo
+  offers balance or combined panning. Other formats await the surround panner (#188). Conversion into the destination
+  format occurs when the destination sums its inputs, in fixed node order. Independent pan changes glide over 5 ms,
+  retaining their ramps across graph rebuilds.
 - **Gains.** `SendStrip` scales the audio by the send's gain from the render snapshot (0 while it is off), gliding from
   the gain of the last block over one block, so switching a send on or changing its level doesn't click; the channel's
   state keeps the gain across graph rebuilds. Each send number has two gains there, so that a send that gets another
@@ -142,6 +153,11 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   monitored through the graph, also with direct monitoring on, since it has no device input to route.
 
 ## In the mixer
+
+The Sends section's Panning button switches between levels and send panners. Link switches all eight panners together;
+each send also has its own link button. Linked pan controls display the channel settings and stay disabled until
+unlinked. Unlinked controls reset to center with Ctrl/Cmd-click. The controls use the engine API and cached channel
+events; pan gestures do not reread the project.
 
 The mixer's strips have a Sends section (`.mixer-sends`, docking set `channel`, hidden by default and shown with Set
 up Window Layout), with a row per send: its on switch, its destination (a drop-down list of No Destination and the
@@ -279,11 +295,16 @@ its program and MIDI controllers, including the static MIDI volume and pan.
 
 Automating destination switches on channels and output busses (p. 493), setting or activating direct routing for several
 selected channels at once and the Functions menu's Summing Mode item (pp. 492, 494), direct routing in the Channel
-Settings window and link groups passing direct routes on; send panners and their link to the channel panner (p. 556);
-automation of send On and pre/post controls, live automated level readback in the send controls and control-release
-punch-out. External devices (#1867) and Control Room (#191) are outside the first release and belong to milestone M19.
+Settings window and link groups passing direct routes on; send panners passing through channel link groups, automation
+of send On and pre/post controls, live automated level readback in the send controls and control-release punch-out.
+External devices (#1867) and Control Room (#191) are outside the first release and belong to milestone M19.
 
 ## Checks
+
+- tests/routing_tests.cpp: native persistence, linked-edit refusal and undo; independent mono and stereo
+  balance/combined send panning with pre/post taps and post-fader inserts; linked pan automation at block sizes 64 and
+  127. tests/mixerwindow_tests.cpp checks linked values and disabled controls, unlinking, a drag that moves only the
+  send, no repeated project reads, and Ctrl/Cmd-click centering at 1024x600 and 1024x684 in Debug and Release.
 
 - `tests/bus_tests.cpp`: output-bus direct routing mirrors slot 1, switches and sums hardware mappings, leaves summing,
   clears active slots, refuses invalid mappings and input/child busses atomically, saves and loads, undoes, preserves

@@ -2287,7 +2287,13 @@ namespace gnubase::engine
 			}
 			for (const GoingSend& send : going)
 				if (send.node.channel == static_cast<int>(i))
+				{
+					const ChannelFormat target = send.node.bus >= 0
+						? snapshot.busses[static_cast<size_t>(send.node.bus)].format
+						: snapshot.channels[static_cast<size_t>(send.node.destination)].format;
+					state->sendPanners[send.number][send.slot].settings.panner = pannerFor(channel.format, target);
 					addSend(send.number, send.slot, 0.0f, send.node.preFader, false);
+				}
 			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
 			// source, and in from silence otherwise. The slot's channel keeps the gain, by the slot's index there and

@@ -1731,7 +1731,13 @@ namespace gnubase::engine
 			{
 				channel = Channel{project.newId(), track.id, format, 0, 0, {}, 0.0, 0.0};
 				if (hasAudio)
+				{
 					channel->output = folderOutput(project, parent);
+					const bool link =
+						context.call("settings.get", {{"key", "audio.linkSendPanners"}}).at("value").get<bool>();
+					for (Send& send : channel->sends)
+						send.linkPan = link;
+				}
 				if (type == TrackType::Audio)
 				{
 					const auto mainInput = std::find_if(project.busses.begin(), project.busses.end(),
@@ -6693,7 +6699,9 @@ namespace gnubase::engine
 				"Tracks to New Folder); for a group track, their channels play into its channel (Group Track to "
 				"Selected Tracks), and for an effect track, they send to its channel with send (1 to 8), or else "
 				"their first send without a destination, switched on, after the fader and at the user setting "
-				"audio.defaultSendLevel (Effect Track to Selected Tracks, Add Effect Track to Send); tracks without "
+				"audio.defaultSendLevel (Effect Track to Selected Tracks, Add Effect Track to Send). New audio "
+				"channels' send panner links start from audio.linkSendPanners; existing tracks are unchanged. Tracks "
+				"without "
 				"an audio channel, such as MIDI tracks and folders without a group channel, without send those with "
 				"no free send, and those whose routing would close a loop are left out; for a VCA track, their "
 				"channels go into a new link group that it "

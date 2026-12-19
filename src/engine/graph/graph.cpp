@@ -253,7 +253,7 @@ namespace gnubase::engine::graph
 			const int from = firstChannel + static_cast<int>(i); // the channel node, after the pre-fader slots
 			const int out = outputNode[i];                       // after the post-fader slots too
 			const ChannelFormat output = pannerOutput(channel.panner);
-			const auto addSend = [&](int destination, bool, int bus, uint32_t identity)
+			const auto addSend = [&](int destination, int bus, uint32_t identity)
 			{
 				const int node = static_cast<int>(graph.nodes.size());
 				const ChannelFormat target = bus >= 0 ? snapshot.busses[static_cast<size_t>(bus)].format
@@ -265,11 +265,11 @@ namespace gnubase::engine::graph
 				graph.audio.push_back({node, bus >= 0 ? bus : entry[static_cast<size_t>(destination)]});
 			};
 			for (const RenderSend& send : channel.sends)
-				addSend(send.destination, send.preFader, send.bus, static_cast<uint32_t>(send.number));
+				addSend(send.destination, send.bus, static_cast<uint32_t>(send.number));
 			for (const FadingSend& send : fadingSends)
 				if (send.channel == static_cast<int>(i))
-					addSend(send.destination, send.preFader, send.bus,
-						static_cast<uint32_t>(g_maxSends) + (send.number * 2) + send.slot);
+					addSend(
+						send.destination, send.bus, static_cast<uint32_t>(g_maxSends) + (send.number * 2) + send.slot);
 			// A side-chain source is a send from its channel into a slot's side-chain input (#74), whichever channel
 			// the slot is on. It comes after the channel's other sends and follows them by an event connection when
 			// it is pre-fader, as those do. Its identity continues past the sends' numbers, so it doesn't collide

@@ -819,6 +819,10 @@ namespace gnubase::engine::settings
 				{"audio.listenLevel",
 					"The level at which listening channels play on the monitoring bus, in dB from -144 to 12.",
 					Json{{"type", "number"}, {"minimum", -144}, {"maximum", 12}}, 0.0},
+				{"audio.linkSendPanners",
+					"Activate Link Panners for New Tracks (reference manual p. 1623): new audio channels' sends "
+					"follow the channel panner. Existing tracks are unchanged.",
+					Json{{"type", "boolean"}}, false, true},
 				{"audio.mutePreSends",
 					"Mute Pre-Send when Mute: muting a channel, with its mute button or its mute automation, also "
 					"mutes its pre-fader sends (reference manual p. 1623); off, they play on while it is muted.",

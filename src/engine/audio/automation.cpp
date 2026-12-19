@@ -1125,12 +1125,26 @@ namespace gnubase::engine
 				ramps[c].set(targets[c], stored.load(std::memory_order_relaxed) < 0.0f ? 0 : m_smoothing);
 		const graph::ProcessContext raw{context.audio, m_tap ? m_tap->channels() : context.channels, context.frames,
 			context.eventsIn, context.eventsOut, context.transport};
-		for (uint32_t frame = 0; frame < context.frames; ++frame)
+		for (uint32_t frame = 0; frame < context.frames;)
 		{
+			uint32_t until = frame + 1;
 			if (m_positions)
+			{
 				for (size_t c = 0; c < ramps.size(); ++c)
 					ramps[c].set(m_positions->channel(static_cast<int>(c))[frame], 0);
-			applyGains(raw, m_panning, frame, frame + 1, 1.0, ramps[0].next(), ramps[1].next(), ramps[2].next());
+				// Constant linked positions need the panning gains only once per run, not once per sample.
+				while (until < context.frames && m_positions->channel(0)[until] == ramps[0].value &&
+					m_positions->channel(1)[until] == ramps[1].value &&
+					m_positions->channel(2)[until] == ramps[2].value)
+					++until;
+			}
+			else if (std::none_of(
+						 ramps.begin(), ramps.end(), [](const ParameterRamp& ramp) { return ramp.length != 0; }))
+			{
+				until = context.frames;
+			}
+			applyGains(raw, m_panning, frame, until, 1.0, ramps[0].next(), ramps[1].next(), ramps[2].next());
+			frame = until;
 		}
 		const bool fadeIn =
 			m_fromSilence || (!m_state->sends[m_number][m_slot].on && stored.load(std::memory_order_relaxed) >= 0.0f);

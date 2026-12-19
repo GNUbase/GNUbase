@@ -5205,4 +5205,13 @@ TEST_CASE("send pan controls unlink without moving the dry pan and reset to cent
 	app.ui().click(window, {pan, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	REQUIRE(app.waitUntil([&] { return channelJson(app, source.channel).at("sends")[0].at("pan") == 0.0; }));
 	CHECK(channelJson(app, source.channel).at("pan") == 0.75);
+	click(app, window, section + " [control=linkSendPanners]");
+	REQUIRE(
+		app.waitUntil([&] { return has(element(app, window, section + " [control=linkSendPanners]"), "checked"); }));
+	const Json allLinked = channelJson(app, source.channel).at("sends");
+	for (const Json& send : allLinked)
+		CHECK(send.at("linkPan") == true);
+	app.call("history.undo");
+	REQUIRE(
+		app.waitUntil([&] { return !has(element(app, window, section + " [control=linkSendPanners]"), "checked"); }));
 }

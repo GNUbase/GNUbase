@@ -2500,7 +2500,10 @@ namespace gnubase::engine
 		if (mode != "balance" && mode != "combined")
 			throw std::invalid_argument("a send panner must be balance or combined");
 		send.panner = mode == "combined" ? StereoPanner::Combined : StereoPanner::Balance;
-		send.linkPan = json.value("linkPan", false);
+		// Old post-fader sends inherited the channel pan; pre-fader sends did not.
+		const bool hasPan =
+			json.contains("pan") || json.contains("panLeft") || json.contains("panRight") || json.contains("panner");
+		send.linkPan = json.value("linkPan", !hasPan && !send.preFader);
 	}
 
 	Json toJson(const ChannelSections& sections)
