@@ -543,6 +543,14 @@
 		color: #c8c8c8;
 		stroke-color: #c8c8c8;
 	}
+	crossfadedisplay .area
+	{
+		background-color: #2e2e00;
+	}
+	crossfadedisplay waveform.in
+	{
+		color: #ffff73;
+	}
 	ruler
 	{
 		color: #c8c8c8;

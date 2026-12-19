@@ -1,0 +1,512 @@
+Filters: "*rossfade*","*fade dialog*","*fade displays*","*auto fades*","*fades*","*fade display*"
+Randomness seeded to: 4078303988
+     1.079 info    Drawing through SDL_GPU, direct3d12
+     1.220 info    RmlUi: SVG plugin initialised.
+     1.386 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+     1.412 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+     1.435 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+     1.458 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+     1.484 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+     1.501 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+     1.518 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+     1.531 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+     1.932 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+     1.933 info    Theme gnubase
+     2.237 info    Window 4 opened: 900x700 pixels, dp ratio 1
+     2.245 info    RmlUi: Loading Lua plugin using the provided Lua state.
+    12.870 info    Window 4 closed
+    13.667 info    Drawing through SDL_GPU, direct3d12
+    13.781 info    RmlUi: SVG plugin initialised.
+    13.890 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+    13.904 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+    13.918 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+    13.936 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+    13.956 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+    13.966 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+    13.978 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+    13.987 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+    14.268 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+    14.269 info    Theme gnubase
+    14.454 info    Window 8 opened: 900x700 pixels, dp ratio 1
+    14.458 info    RmlUi: Loading Lua plugin using the provided Lua state.
+    21.214 info    Window 8 closed
+    26.216 info    Drawing through SDL_GPU, direct3d12
+    26.314 info    RmlUi: SVG plugin initialised.
+    26.421 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+    26.435 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+    26.449 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+    26.463 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+    26.478 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+    26.487 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+    26.496 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+    26.504 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+    26.737 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+    26.737 info    Theme gnubase
+    26.950 info    Window 12 opened: 900x700 pixels, dp ratio 1
+    26.955 info    RmlUi: Loading Lua plugin using the provided Lua state.
+    32.958 info    Window 12 closed
+    35.198 info    Drawing through SDL_GPU, direct3d12
+    35.289 info    RmlUi: SVG plugin initialised.
+    35.389 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+    35.401 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+    35.413 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+    35.426 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+    35.439 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+    35.448 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+    35.457 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+    35.464 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+    35.675 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+    35.676 info    Theme gnubase
+    35.843 info    Window 16 opened: 900x700 pixels, dp ratio 1
+    35.847 info    RmlUi: Loading Lua plugin using the provided Lua state.
+    44.156 info    Window 16 closed
+    51.001 info    Drawing through SDL_GPU, direct3d12
+    51.088 info    RmlUi: SVG plugin initialised.
+    51.184 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+    51.196 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+    51.208 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+    51.221 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+    51.233 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+    51.241 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+    51.250 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+    51.256 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+    51.479 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+    51.480 info    Theme gnubase
+    51.663 info    Window 20 opened: 900x700 pixels, dp ratio 1
+    51.668 info    RmlUi: Loading Lua plugin using the provided Lua state.
+    60.981 info    Window 20 closed
+    61.330 info    RmlUi: SVG plugin initialised.
+    61.447 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+    61.461 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+    61.477 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+    61.496 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+    61.515 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+    61.526 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+    61.536 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+    61.544 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+    61.544 info    Window 1 opened: 1000x400 pixels, dp ratio 1
+    62.157 info    Window 1 closed
+    62.753 info    Drawing through SDL_GPU, direct3d12
+    62.858 info    RmlUi: SVG plugin initialised.
+    62.966 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+    62.979 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+    62.993 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+    63.007 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+    63.020 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+    63.029 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+    63.039 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+    63.046 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+    63.275 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+    63.276 info    Theme gnubase
+    63.454 info    Window 24 opened: 900x700 pixels, dp ratio 1
+    63.458 info    RmlUi: Loading Lua plugin using the provided Lua state.
+    70.066 info    Window 24 closed
+    70.776 info    Drawing through SDL_GPU, direct3d12
+    70.867 info    RmlUi: SVG plugin initialised.
+    70.966 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+    70.979 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+    70.991 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+    71.004 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+    71.017 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+    71.025 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+    71.034 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+    71.041 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+    71.246 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+    71.247 info    Theme gnubase
+    71.413 info    Window 28 opened: 900x700 pixels, dp ratio 1
+    71.418 info    RmlUi: Loading Lua plugin using the provided Lua state.
+    77.216 info    Window 28 closed
+    87.273 info    Drawing through SDL_GPU, direct3d12
+    87.362 info    RmlUi: SVG plugin initialised.
+    87.460 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+    87.473 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+    87.485 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+    87.498 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+    87.511 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+    87.519 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+    87.527 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+    87.534 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+    87.736 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+    87.737 info    Theme gnubase
+    87.917 info    Window 32 opened: 900x700 pixels, dp ratio 1
+    87.920 info    RmlUi: Loading Lua plugin using the provided Lua state.
+    95.604 info    Window 32 closed
+    98.149 info    Drawing through SDL_GPU, direct3d12
+    98.246 info    RmlUi: SVG plugin initialised.
+    98.366 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+    98.380 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+    98.393 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+    98.408 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+    98.425 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+    98.434 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+    98.443 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+    98.451 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+    98.682 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+    98.683 info    Theme gnubase
+    98.886 info    Window 36 opened: 900x700 pixels, dp ratio 1
+    98.890 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   107.115 info    Window 36 closed
+   108.953 info    Drawing through SDL_GPU, direct3d12
+   109.043 info    RmlUi: SVG plugin initialised.
+   109.149 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   109.163 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   109.176 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   109.189 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   109.203 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   109.211 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   109.220 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   109.228 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   109.449 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   109.450 info    Theme gnubase
+   109.628 info    Window 40 opened: 900x700 pixels, dp ratio 1
+   109.633 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   118.144 info    Window 40 closed
+   118.910 info    Drawing through SDL_GPU, direct3d12
+   119.000 info    RmlUi: SVG plugin initialised.
+   119.102 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   119.115 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   119.128 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   119.141 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   119.154 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   119.163 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   119.172 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   119.179 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   119.396 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   119.397 info    Theme gnubase
+   119.568 info    Window 44 opened: 900x700 pixels, dp ratio 1
+   119.572 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   126.383 info    Window 44 closed
+   127.061 info    Drawing through SDL_GPU, direct3d12
+   127.145 info    RmlUi: SVG plugin initialised.
+   127.248 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   127.261 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   127.274 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   127.287 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   127.300 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   127.309 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   127.317 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   127.324 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   127.536 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   127.537 info    Theme gnubase
+   127.702 info    Window 48 opened: 900x700 pixels, dp ratio 1
+   127.705 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   132.943 info    Window 48 closed
+   133.590 info    Drawing through SDL_GPU, direct3d12
+   133.679 info    RmlUi: SVG plugin initialised.
+   133.779 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   133.792 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   133.804 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   133.817 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   133.830 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   133.839 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   133.847 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   133.855 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   134.066 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   134.067 info    Theme gnubase
+   134.239 info    Window 52 opened: 900x700 pixels, dp ratio 1
+   134.245 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   143.831 info    Window 52 closed
+   144.874 info    Drawing through SDL_GPU, direct3d12
+   144.970 info    RmlUi: SVG plugin initialised.
+   145.080 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   145.094 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   145.107 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   145.121 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   145.135 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   145.144 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   145.153 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   145.161 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   145.388 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   145.389 info    Theme gnubase
+   145.579 info    Window 56 opened: 1200x800 pixels, dp ratio 1
+   145.583 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   160.403 info    Window 56 closed
+   162.749 info    Drawing through SDL_GPU, direct3d12
+   162.839 info    RmlUi: SVG plugin initialised.
+   162.941 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   162.954 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   162.967 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   162.984 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   163.007 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   163.022 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   163.031 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   163.039 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   163.276 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   163.276 info    Theme gnubase
+   163.475 info    Window 60 opened: 900x700 pixels, dp ratio 1
+   163.480 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   170.569 info    Window 60 closed
+   174.475 info    RmlUi: SVG plugin initialised.
+   174.571 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   174.583 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   174.596 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   174.609 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   174.622 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   174.630 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   174.639 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   174.646 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   174.646 info    Window 1 opened: 1000x400 pixels, dp ratio 1
+   175.083 info    Window 1 closed
+   175.258 info    RmlUi: SVG plugin initialised.
+   175.357 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   175.369 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   175.382 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   175.394 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   175.407 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   175.415 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   175.424 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   175.431 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   175.431 info    Window 1 opened: 1000x400 pixels, dp ratio 1
+   175.707 warning RmlUi: Unable to open file crossfade.rml.
+   175.707 warning The event display can't open the dialog crossfade.rml
+   175.843 info    Window 1 closed
+   177.282 info    Drawing through SDL_GPU, direct3d12
+   177.378 info    RmlUi: SVG plugin initialised.
+   177.480 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   177.492 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   177.505 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   177.518 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   177.531 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   177.539 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   177.548 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   177.555 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   177.766 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   177.766 info    Theme gnubase
+   177.930 info    Window 64 opened: 900x700 pixels, dp ratio 1
+   177.933 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   184.134 info    Window 64 closed
+   186.325 info    Drawing through SDL_GPU, direct3d12
+   186.408 info    RmlUi: SVG plugin initialised.
+   186.505 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   186.517 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   186.530 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   186.542 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   186.555 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   186.563 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   186.571 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   186.578 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   186.785 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   186.786 info    Theme gnubase
+   186.948 info    Window 68 opened: 1024x720 pixels, dp ratio 1
+   186.952 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   193.929 info    Window 68 closed
+   196.958 info    RmlUi: SVG plugin initialised.
+   197.056 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   197.069 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   197.081 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   197.094 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   197.107 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   197.115 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   197.123 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   197.130 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   197.130 info    Window 1 opened: 1000x400 pixels, dp ratio 1
+   197.710 info    Window 1 closed
+   210.045 info    Drawing through SDL_GPU, direct3d12
+   210.143 info    RmlUi: SVG plugin initialised.
+   210.249 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   210.262 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   210.276 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   210.290 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   210.304 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   210.313 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   210.322 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   210.329 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   210.555 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   210.556 info    Theme gnubase
+   210.770 info    Window 72 opened: 900x700 pixels, dp ratio 1
+   210.776 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   224.331 info    Window 72 closed
+   226.009 info    Drawing through SDL_GPU, direct3d12
+   226.136 info    RmlUi: SVG plugin initialised.
+   226.253 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   226.267 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   226.281 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   226.295 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   226.309 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   226.318 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   226.327 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   226.335 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   226.574 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   226.575 info    Theme gnubase
+   226.771 info    Window 76 opened: 900x700 pixels, dp ratio 1
+   226.775 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   237.129 info    Window 76 closed
+   239.253 info    RmlUi: SVG plugin initialised.
+   239.382 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   239.397 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   239.412 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   239.426 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   239.441 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   239.451 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   239.461 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   239.469 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   239.469 info    Window 1 opened: 1000x400 pixels, dp ratio 1
+   239.925 info    Window 1 closed
+   240.929 info    Drawing through SDL_GPU, direct3d12
+   241.034 info    RmlUi: SVG plugin initialised.
+   241.173 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   241.191 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   241.206 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   241.221 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   241.236 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   241.249 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   241.259 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   241.267 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   241.563 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   241.564 info    Theme gnubase
+   241.773 info    Window 80 opened: 900x700 pixels, dp ratio 1
+   241.777 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   249.282 info    Window 80 closed
+   251.711 info    Drawing through SDL_GPU, direct3d12
+   251.813 info    RmlUi: SVG plugin initialised.
+   251.935 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   251.950 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   251.965 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   251.979 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   251.993 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   252.003 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   252.013 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   252.021 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   252.327 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   252.328 info    Theme gnubase
+   252.532 info    Window 84 opened: 900x700 pixels, dp ratio 1
+   252.536 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   260.576 info    Window 84 closed
+   261.337 info    Drawing through SDL_GPU, direct3d12
+   261.423 info    RmlUi: SVG plugin initialised.
+   261.544 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   261.560 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   261.576 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   261.595 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   261.609 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   261.619 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   261.629 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   261.637 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   261.871 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   261.872 info    Theme gnubase
+   262.070 info    Window 88 opened: 900x700 pixels, dp ratio 1
+   262.074 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   272.006 info    Window 88 closed
+   272.761 info    Drawing through SDL_GPU, direct3d12
+   272.857 info    RmlUi: SVG plugin initialised.
+   272.968 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   272.982 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   273.000 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   273.017 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   273.031 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   273.042 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   273.054 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   273.065 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   273.324 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   273.325 info    Theme gnubase
+   273.506 info    Window 92 opened: 900x700 pixels, dp ratio 1
+   273.511 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   282.144 info    Window 92 closed
+   283.342 info    Drawing through SDL_GPU, direct3d12
+   283.428 info    RmlUi: SVG plugin initialised.
+   283.527 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   283.539 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   283.552 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   283.565 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   283.577 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   283.586 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   283.594 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   283.601 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   283.806 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   283.807 info    Theme gnubase
+   283.980 info    Window 96 opened: 1200x800 pixels, dp ratio 1
+   283.984 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   332.763 info    Window 96 closed
+   335.343 info    Drawing through SDL_GPU, direct3d12
+   335.452 info    RmlUi: SVG plugin initialised.
+   335.572 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   335.586 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   335.600 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   335.621 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   335.640 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   335.650 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   335.660 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   335.668 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   335.956 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   335.957 info    Theme gnubase
+   336.173 info    Window 100 opened: 900x700 pixels, dp ratio 1
+   336.177 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   343.674 info    Window 100 closed
+   347.951 info    Drawing through SDL_GPU, direct3d12
+   348.040 info    RmlUi: SVG plugin initialised.
+   348.142 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   348.155 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   348.167 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   348.180 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   348.193 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   348.201 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   348.209 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   348.216 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   348.422 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   348.423 info    Theme gnubase
+   348.591 info    Window 104 opened: 900x700 pixels, dp ratio 1
+   348.595 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   354.298 info    Window 104 closed
+   360.939 info    Drawing through SDL_GPU, direct3d12
+   361.038 info    RmlUi: SVG plugin initialised.
+   361.150 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   361.165 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   361.179 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   361.193 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   361.208 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   361.218 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   361.229 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   361.237 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   361.474 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   361.475 info    Theme gnubase
+   361.662 info    Window 108 opened: 900x700 pixels, dp ratio 1
+   361.666 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   369.841 info    Window 108 closed
+   371.888 info    Drawing through SDL_GPU, direct3d12
+   372.000 info    RmlUi: SVG plugin initialised.
+   372.122 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   372.137 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   372.153 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   372.168 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   372.182 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   372.191 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   372.200 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   372.208 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   372.514 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   372.515 info    Theme gnubase
+   372.701 info    Window 112 opened: 900x700 pixels, dp ratio 1
+   372.706 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   379.972 info    Window 112 closed
+   383.529 info    Drawing through SDL_GPU, direct3d12
+   383.627 info    RmlUi: SVG plugin initialised.
+   383.743 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   383.758 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   383.773 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   383.788 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   383.803 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   383.813 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   383.823 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   383.831 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   384.086 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   384.087 info    Theme gnubase
+   384.285 info    Window 116 opened: 900x700 pixels, dp ratio 1
+   384.289 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   393.536 info    Window 116 closed
+   396.713 info    Drawing through SDL_GPU, direct3d12
+   396.849 info    RmlUi: SVG plugin initialised.
+   396.975 info    RmlUi: Loaded font face 'Inter' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Regular.ttf'.
+   396.989 info    RmlUi: Loaded font face 'Inter' [italic] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Italic.ttf'.
+   397.004 info    RmlUi: Loaded font face 'Inter' [weight=500] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Medium.ttf'.
+   397.018 info    RmlUi: Loaded font face 'Inter' [weight=600] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-SemiBold.ttf'.
+   397.033 info    RmlUi: Loaded font face 'Inter' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/Inter/Inter-Bold.ttf'.
+   397.043 info    RmlUi: Loaded font face 'JetBrains Mono' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf'.
+   397.052 info    RmlUi: Loaded font face 'JetBrains Mono' [bold] from 'E:/github/gnubase-slots/5/resources/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf'.
+   397.061 info    RmlUi: Loaded font face 'Noto Sans Symbols' [regular] from 'E:/github/gnubase-slots/5/resources/fonts/NotoSansSymbols/NotoSansSymbols-Regular.ttf'.
+   397.315 info    Themes: 4 from E:/github/gnubase-slots/5/resources
+   397.316 info    Theme gnubase
+   397.523 info    Window 120 opened: 1024x720 pixels, dp ratio 1
+   397.529 info    RmlUi: Loading Lua plugin using the provided Lua state.
+   408.934 info    Window 120 closed
+===============================================================================
+All tests passed (176947 assertions in 121 test cases)
+
