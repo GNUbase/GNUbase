@@ -334,6 +334,15 @@
 	{
 		image-color: #ffc44d;
 	}
+	button.toggle.trim.checked
+	{
+		decorator: svg-ninepatch(toggle-mute.svg, 6 6 6 6);
+		color: #f1f4ff;
+	}
+	button.toggle.trim.checked svg.icon
+	{
+		image-color: #f1f4ff;
+	}
 	input.text, input.password, textarea
 	{
 		decorator: svg-ninepatch(field-normal.svg, 6 6 6 6);
@@ -2121,6 +2130,10 @@
 	button.toggle.write.writing-plugin:focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-off.svg, 6 6 6 6);
+	}
+	button.toggle.trim.checked:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-mute.svg, 6 6 6 6);
 	}
 	input.checkbox:focus-visible
 	{
