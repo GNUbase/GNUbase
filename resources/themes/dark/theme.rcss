@@ -1622,14 +1622,26 @@
 	.sampler-node-dot
 	{
 		background-color: #5ea7b3;
+		border-width: 1dp;
+		border-color: #1e2022;
 	}
 	.sampler-node.sustain .sampler-node-dot
 	{
 		background-color: #7896bd;
 	}
-	.sampler-node.dragged .sampler-node-dot
+	.sampler-node.selected .sampler-node-dot
+	{
+		border-color: #f3f4f5;
+	}
+	.sampler-node.focused .sampler-node-dot, .sampler-node.dragged .sampler-node-dot
 	{
 		background-color: #f3f4f5;
+	}
+	.sampler-node-rect
+	{
+		background-color: #f3f4f533;
+		border-width: 1px;
+		border-color: #f3f4f5;
 	}
 	.sampler-bar:hover, .sampler-bar.dragged
 	{
