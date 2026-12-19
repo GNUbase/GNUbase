@@ -938,7 +938,7 @@ TEST_CASE("MCP clients set a hosted instrument's parameters and play notes and M
 	mcp.call("channel_set", {{"channel", channel}, {"instrument", "test:synth"}});
 	const Json volume = waitInstrumentParameter(mcp, channel, "Volume");
 	REQUIRE(!volume.is_null());
-	const Json target = volume.at("target");
+	const Json& target = volume.at("target");
 	CHECK(target == Json{{"type", "instrument"}, {"parameter", 1}});
 	CHECK(volume.at("minimum") == -60.0);
 	CHECK(volume.at("maximum") == 0.0);
