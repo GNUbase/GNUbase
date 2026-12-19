@@ -1494,10 +1494,22 @@
 		background-color: #506176;
 		border-color: #f3f4f5;
 	}
-	.ape-event.muted, .ape-event.inactive, .ape-event.outside
+	.ape-event.muted, .ape-event.inactive, .ape-event.outside, .audio-part-editor.part-borders .ape-event.other-part
 	{
 		background-color: #4c4e51;
 		border-color: #b7bbc0;
+	}
+	.ape-part-border
+	{
+		color: #5ea7b3;
+		border-left-width: 2dp;
+		border-left-color: #5ea7b3;
+	}
+	.ape-part-border[edge=end]
+	{
+		border-left-width: 0dp;
+		border-right-width: 2dp;
+		border-right-color: #5ea7b3;
 	}
 	.audio-part-editor .editor-part
 	{

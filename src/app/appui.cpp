@@ -1661,7 +1661,8 @@ namespace gnubase::app
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "keyEditor"});
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
-				if (ui::AudioPartEditor::nudgeAction(command.id) || std::string(command.id) == "edit.snap")
+				if (ui::AudioPartEditor::nudgeAction(command.id) || ui::AudioPartEditor::zoomAction(command.id) ||
+					std::string(command.id) == "edit.snap")
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
 				if (ui::SampleEditor::isProcessCommand(command.id))
 				{
@@ -4549,6 +4550,13 @@ namespace gnubase::app
 				audio->nudge(*action);
 				return;
 			}
+		// The zoom commands zoom the focused audio part editor's time axis.
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
+			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+			{
+				audio->zoom(*action);
+				return;
+			}
 		if (m_eventDisplay)
 			m_eventDisplay->actions().at(id)();
 	}
@@ -4571,6 +4579,9 @@ namespace gnubase::app
 		if (ui::AudioPartEditor::nudgeAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canNudge();
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
+			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+				return audio->canZoom(*action);
 		return m_eventDisplay != nullptr && m_eventDisplay->canRun(id);
 	}
 

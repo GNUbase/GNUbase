@@ -3599,6 +3599,70 @@ TEST_CASE("the nudge key commands act on the audio part editor's selected events
 	CHECK(f.app.call("event.get", {{"events", {f.part}}}).at("events").at(0).at("start") == 0);
 }
 
+TEST_CASE("the zoom key commands and the zoom history act on the audio part editor's time axis", "[ui]")
+{
+	Fixture f;
+	f.open();
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
+	REQUIRE(zone != nullptr);
+	const auto shows = [&](double start, double end)
+	{
+		const Json found = f.elements(".ape-ruler");
+		if (found.empty())
+			return false;
+		const Json& attributes = found.at(0).at("attributes");
+		return std::abs(std::stod(attributes.value("start", "nan")) - start) < 0.02 &&
+			std::abs(std::stod(attributes.value("end", "nan")) - end) < 0.02;
+	};
+	const auto key = [&](const char* name) { f.app.ui().key(f.window, name); };
+	const size_t before = f.steps();
+	f.click(of(eventSelector(f.first))); // the focus is in the editor
+	f.selects({f.first});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	// Nothing to undo or redo yet.
+	CHECK(!f.app.keys().canRun("zoom.undo", *window, zone));
+	CHECK(!f.app.keys().canRun("zoom.redo", *window, zone));
+	// H and G zoom by 2 around the middle of what shows, Shift+F shows everything.
+	key("H");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.5); }));
+	key("H");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.75, 1.25); }));
+	key("G");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.5); }));
+	// Every zoom is a step of the history, which Undo Zoom and Redo Zoom go through.
+	CHECK(f.app.keys().canRun("zoom.undo", *window, zone));
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.75, 1.25); }));
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.5); }));
+	f.app.keys().run("zoom.redo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.75, 1.25); }));
+	// A new zoom drops what could be redone.
+	key("Shift+F");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	CHECK(!f.app.keys().canRun("zoom.redo", *window, zone));
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.75, 1.25); }));
+	// A drag in the ruler is one step, however far it went.
+	const Json ruler = f.box(".ape-ruler");
+	const auto lower =
+		static_cast<int>(std::lround(ruler.at("y").get<double>() + (ruler.at("height").get<double>() * 3 / 4)));
+	const auto dp40 = static_cast<int>(std::lround(40.0F * f.context().GetDensityIndependentPixelRatio()));
+	const auto xAt = [&](double fraction)
+	{
+		return static_cast<int>(
+			std::lround(ruler.at("x").get<double>() + (fraction * ruler.at("width").get<double>())));
+	};
+	f.app.ui().drag(f.window, ui::Target{"", 0, ui::Point{xAt(0.5), lower}},
+		ui::Target{"", 0, ui::Point{xAt(0.5), lower + (2 * dp40)}});
+	REQUIRE(f.app.waitUntil([&] { return !shows(0.75, 1.25); }));
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.75, 1.25); }));
+	CHECK(f.steps() == before);
+}
+
 namespace
 {
 	// The audio part editor in the lower zone, with the event second selected and the focus in it. The part stays
@@ -3745,6 +3809,79 @@ TEST_CASE("Quantize and Reset Quantize act on the selected events of the audio p
 	f.app.keys().run("edit.quantize", Json::object(), *window, editorZone);
 	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == 0; }));
 	CHECK(f.event(f.second).at("position") == g_second + off);
+}
+
+TEST_CASE("the audio part editor's toolbar applies quantize to the selected events, chooses presets, switches soft "
+		  "and warp quantizing and opens the panel",
+	"[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto settings = [&] { return f.app.call("quantize.get").at("settings"); };
+	// The first event a little off the grid, the second on it; only the selected first one is quantized.
+	const int64_t off = g_second / 25;
+	f.app.call("event.move", {{"events", {f.first}}, {"delta", off}});
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == off; }));
+	f.app.call("event.move", {{"events", {f.second}}, {"delta", off}});
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("position") == g_second + off; }));
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	for (const char* id : {"apply", "presets", "soft", "warp", "panel"})
+		CHECK(f.elements(std::string("#ape-quantize-") + id).size() == 1);
+	f.click(of("#ape-quantize-apply"));
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == 0; }));
+	CHECK(f.event(f.second).at("position") == g_second + off);
+	// A preset, soft and warp quantizing show what the project's settings are.
+	f.click(of("#ape-quantize-presets"));
+	REQUIRE(
+		f.app.waitUntil([&] { return f.elements("menuitem[toolbar-preset=\"1/8\"]").at(0).value("visible", false); }));
+	f.click(of("menuitem[toolbar-preset=\"1/8\"]"));
+	REQUIRE(f.app.waitUntil([&] { return settings().at("grid") == "1/8"; }));
+	f.click(of("#ape-quantize-soft"));
+	REQUIRE(f.app.waitUntil([&] { return settings().at("soft") == true && f.has("#ape-quantize-soft", "checked"); }));
+	f.click(of("#ape-quantize-warp"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return settings().at("warpQuantize") == true && f.has("#ape-quantize-warp", "checked"); }));
+	f.click(of("#ape-quantize-warp"));
+	REQUIRE(f.app.waitUntil([&] { return !f.has("#ape-quantize-warp", "checked"); }));
+	f.click(of("#ape-quantize-panel"));
+	REQUIRE(
+		f.app.waitUntil([&] { return f.app.ui().dom(std::nullopt, "#quantize-panel", 0).at("elements").size() == 1; }));
+}
+
+TEST_CASE("Show Part Borders grays out the other parts and marks the active part's start and end in the ruler", "[ui]")
+{
+	Fixture f;
+	f.addOtherPart();
+	f.openParts({f.part, f.other});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(eventSelector(f.third)).size() == 1; }));
+	f.app.call("editor.set", {{"editor", "window"}, {"activePart", f.part}});
+	const auto border = [&](const char* edge) { return ".ape-part-border[edge=" + std::string(edge) + "]"; };
+	// Off at first: nothing is grayed out, and the borders are not shown.
+	CHECK_FALSE(f.has(".audio-part-editor", "part-borders"));
+	CHECK_FALSE(f.has(".ape-part-borders-toggle", "checked"));
+	CHECK_FALSE(f.elements(border("start")).at(0).value("visible", false));
+	f.click(of(".ape-part-borders-toggle"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".audio-part-editor", "part-borders"); }));
+	CHECK(f.has(".ape-part-borders-toggle", "checked"));
+	CHECK_FALSE(f.has(eventSelector(f.first), "other-part"));
+	CHECK(f.has(eventSelector(f.third), "other-part"));
+	// The borders sit at the active part's start and end (0 to 2 seconds), named as the part is.
+	const std::string name = f.display.project().at("audioParts").at(0).at("name").get<std::string>();
+	CHECK(f.elements(border("start")).at(0).value("text", "") == name);
+	const Json first = f.box(eventSelector(f.first));
+	const Json second = f.box(eventSelector(f.second));
+	CHECK(std::abs(f.box(border("start")).at("x").get<double>() - first.at("x").get<double>()) < 1.5);
+	const Json end = f.box(border("end"));
+	CHECK(std::abs(end.at("x").get<double>() + end.at("width").get<double>() - second.at("x").get<double>() -
+			  (2.0 * second.at("width").get<double>())) < 1.5);
+	// Another part active moves them, and switching it off puts everything back.
+	f.app.call("editor.set", {{"editor", "window"}, {"activePart", f.other}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(eventSelector(f.first), "other-part"); }));
+	CHECK_FALSE(f.has(eventSelector(f.third), "other-part"));
+	f.click(of(".ape-part-borders-toggle"));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".audio-part-editor", "part-borders"); }));
+	CHECK_FALSE(f.has(".ape-part-borders-toggle", "checked"));
 }
 
 TEST_CASE("Create Groove Quantize Preset acts on the selected event of the audio part editor", "[ui]")
