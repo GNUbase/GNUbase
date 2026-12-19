@@ -1846,6 +1846,26 @@ namespace gnubase::engine::settings
 								{"group", 120}, {"effect", 120}, {"vca", 120}, {"folder", 120}, {"marker", 140},
 								{"ruler", 140}, {"tempo", 144}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
 								{"arranger", 160}}}}},
+				{"ui.trackControlGroups",
+					"The track list's controls that stay side by side, by track type: each a list of two or more "
+					"controls that are next to each other in ui.trackControls (the track controls settings dialog's "
+					"Group and Ungroup, reference manual p. 190). The dialog keeps each group's controls adjacent.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							{{"type", "array"},
+								{"items", {{"type", "array"}, {"minItems", 2}, {"items", {{"type", "string"}}}}}}}},
+					Json::object()},
+				{"ui.trackControlPresets",
+					"The track controls settings dialog's presets (reference manual p. 191), by name: each the "
+					"controls (ui.trackControls), groups (ui.trackControlGroups) and widths (ui.trackWidths) it "
+					"sets.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							{{"type", "object"},
+								{"properties",
+									{{"controls", {{"type", "object"}}}, {"groups", {{"type", "object"}}},
+										{"widths", {{"type", "object"}}}}}}}},
+					Json::object()},
 				{"ui.upDownSelectsTracksOnly",
 					"Whether Up and Down (track.selectPrevious, track.selectNext) only select tracks; when off, while "
 					"an event or part is selected they also select the first one on the newly selected track "
