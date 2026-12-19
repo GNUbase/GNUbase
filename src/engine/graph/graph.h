@@ -60,6 +60,7 @@ namespace gnubase::engine::graph
 		// same. The processor writes every channel of it, after the node's own ones.
 		ChannelFormat output = ChannelFormat::None;
 		uint32_t identity = g_autoIdentity; // its ordinal among its kind and object, or its place in the graph
+		bool toDevice = false; // an output bus that plays on the device: no parent bus, no parent channel (#71)
 	};
 
 	// From the node at index from to the node at index to. port -1: the audio as such; a side-chain input's audio
@@ -179,7 +180,9 @@ namespace gnubase::engine::graph
 		// How many audio channels the node sends on: the first of its audio buffers.
 		int outputChannels(int node) const { return m_nodes[static_cast<size_t>(node)].outputChannels; }
 
-		// Samples of delay on the longest path from the graph's sources to the node's output.
+		// Samples of delay on the longest path from the graph's sources to the node's output. Every output bus that
+		// plays on the device (NodeDesc::toDevice) has the longest of them, so the device's outputs line up with each
+		// other; a child bus feeds its parent and keeps its own path latency.
 		uint32_t pathLatency(int node) const { return m_nodes[static_cast<size_t>(node)].pathLatency; }
 
 		// Audio thread. The node's audio channels, each maxFrames long. Write an input bus's audio before process;
@@ -337,6 +340,7 @@ namespace gnubase::engine::graph
 			int senders = 0;                      // the nodes it receives from, once each
 			size_t firstChannel = 0;              // into m_channels
 			uint32_t pathLatency = 0;
+			bool toDevice = false; // an output bus that plays on the device
 		};
 
 		void processNode(size_t index, uint32_t frames, const TransportBlock& transport) const noexcept;
@@ -357,6 +361,7 @@ namespace gnubase::engine::graph
 		std::vector<Node> m_nodes;
 		std::vector<NodeIdentity> m_identities; // per node, for matching delays across graphs
 		std::vector<int> m_order;
+		uint32_t m_outputLatency = 0; // the longest path latency into any device output bus: all of them are this late
 		size_t m_width = 0;
 		std::vector<std::shared_ptr<Processor>> m_processors; // kept alive while the graph exists
 
