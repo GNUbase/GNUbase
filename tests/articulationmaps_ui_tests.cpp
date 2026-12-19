@@ -4,6 +4,7 @@
 // editor's directions and attributes (#1112), driven with ui::Automation as MCP's UI tools drive them.
 // tests/articulationmaps_tests.cpp checks the maps in the engine.
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
@@ -20,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace gnubase;
@@ -1977,4 +1979,63 @@ TEST_CASE("the list editor's Sound Slot colors the notes by the slot they play, 
 	CHECK(color("note", f.notes[0]).empty());
 	CHECK(color("controller", volume).empty());
 	CHECK(color("controller", pizzicato).empty());
+}
+
+TEST_CASE("the articulation map setup has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 768}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t track =
+		app.call("track.add", {{"type", "instrument"}, {"name", "Strings"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return display.project().value("tracks", Json::array()).size() == 1; }));
+	const uint64_t map = app.call("articulationMap.add", {{"name", "Strings"}}).at("map").at("id").get<uint64_t>();
+	app.call("articulationMap.set",
+		{{"map", map}, {"groups", Json::array({"Bowing", "Extra"})},
+			{"articulations",
+				Json::array({{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}},
+					{{"name", "Legato"}, {"type", "attribute"}, {"group", 1}}})},
+			{"slots",
+				Json::array({{{"name", "Pizz"}, {"articulations", Json::array({"Pizzicato"})}, {"trigger", 37},
+								 {"outputs", Json::array({{{"status", "note"}, {"data1", 24}, {"data2", 100}}})}},
+					{{"name", "Addon"}, {"articulations", Json::array({"Legato"})}, {"trigger", 38},
+						{"addOn", true}}})},
+			{"remoteTrigger", "keySwitch"}, {"latch", true}});
+	app.call("track.set", {{"track", track}, {"articulationMap", map}});
+	const std::vector<uint64_t> tracks = {track};
+	REQUIRE(app.waitUntil(
+		[&app, &tracks]
+		{
+			app.appUi().trackList()->select(tracks);
+			return app.appUi().trackList()->selection() == tracks;
+		}));
+	app.keys().run("midi.articulationMapSetup", Json::object(), app.main(), nullptr);
+	const auto shownDocument = [&app]() -> std::pair<ui::WindowId, std::string>
+	{
+		const Json windows = app.ui().windows().at("windows");
+		for (const Json& window : windows)
+			for (const Json& document : window.at("documents"))
+				if (document.at("visible").get<bool>() &&
+					std::filesystem::u8path(document.at("source").get<std::string>()).filename().u8string() ==
+						"articulation-maps.rml")
+					return {window.at("id").get<ui::WindowId>(), document.at("title").get<std::string>()};
+		return {0, {}};
+	};
+	REQUIRE(app.waitUntil([&] { return shownDocument().first != 0; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto [window, title] = shownDocument();
+	CHECK(test::translated(title));
+	const auto audit = [&app, window]
+	{
+		const Json elements = app.ui().dom(window, "#articulation-maps-dialog", 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements.dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	audit();
+	app.ui().click(
+		window, {"#articulation-slots input[kind=slot][index=2]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	audit();
+	app.ui().click(window, {"#articulation-maps-close", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return shownDocument().first == 0; }));
 }
