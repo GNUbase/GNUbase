@@ -1275,7 +1275,8 @@ namespace gnubase::ui
 					insertMenuClick(*item);
 				break;
 			}
-			if (Rml::Element* settingsButton = target->IsClassSet("insert-ab") ? target : target->Closest(".insert-ab");
+			if (const Rml::Element* settingsButton =
+					target->IsClassSet("insert-ab") ? target : target->Closest(".insert-ab");
 				settingsButton != nullptr)
 			{
 				const Rml::Element* box = settingsButton->Closest(".insert");
