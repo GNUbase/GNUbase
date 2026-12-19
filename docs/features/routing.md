@@ -283,12 +283,12 @@ are one transaction and one undo step. The connection and Add Bus styles are sco
 
 Audio sends expose sendLevel (dB), sendOn (0 off, 1 on) and sendPreFader (0 post, 1 pre), each with number 1-8, in
 parameter.list and the automation parameter chooser's Sends group. On and pre/post lanes are stepped curves. On
-transitions glide over 5 ms to avoid clicks; pre/post switches select the appropriate unpanned tap at the point's
-sample, without rebuilding the graph. Pre-fader taps stay before the fader; post-fader taps stay immediately after
-volume and mute, before the channel panner and post-fader inserts (reference manual p. 556). Each send still applies its
-own panner. A send with only level automation keeps its static On switch. Reading disabled and virgin-territory gaps
-restore each control's static value. Changing destinations preserves the old route's fade out and the new route's fade
-in.
+transitions and pre/post crossfades run over 5 ms to avoid clicks, starting at the point's sample without rebuilding the
+graph. Pre/post playback mixes the two unpanned taps with the ramp's complementary weights. Pre-fader taps stay before
+the fader; post-fader taps stay immediately after volume and mute, before the channel panner and post-fader inserts
+(reference manual p. 556). Each send still applies its own panner. A send with only level automation keeps its static On
+switch. Reading disabled and virgin-territory gaps restore each control's static value. Changing destinations preserves
+the old route's fade out and the new route's fade in.
 
 parameter.set and the inspector's and mixer's channel.set edits of level, On and pre/post record write passes through
 the existing Touch, Auto-Latch and Cross-Over modes (reference manual pp. 870-872). All three lane kinds round-trip in

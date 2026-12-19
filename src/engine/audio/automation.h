@@ -446,6 +446,7 @@ namespace gnubase::engine
 			bool preFader = false;
 			bool on = false;     // audio thread: whether the last processed block's send was switched on
 			bool preTap = false; // audio thread: the last audible tap, retained while this destination fades out
+			bool quiet = false;  // audio thread: the last block's solo/disable gate for the unattenuated pre tap
 		};
 		std::array<std::array<SendGain, 2>, g_maxSends> sends;
 		struct SendPan

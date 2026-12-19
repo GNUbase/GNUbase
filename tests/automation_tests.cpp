@@ -1437,7 +1437,7 @@ TEST_CASE("a new send levels tap chases automation consumed by the old strip", "
 		process(newStrip); // same instrument (or no source), no start or locate, and no new curve points
 		for (uint32_t frame = 0; frame < frames; ++frame)
 		{
-			const double expected = control == AutomationTargetType::SendOn
+			const double expected = control != AutomationTargetType::SendLevel
 				? (1.0 - level) + (((2.0 * level) - 1.0) * static_cast<double>(frame) / 240.0)
 				: level;
 			CHECK(levels->channel(static_cast<int>(index))[frame] == static_cast<float>(expected));
@@ -1517,7 +1517,7 @@ TEST_CASE("new send levels taps preserve an instrument's program and pointless c
 	CHECK(count(graph::ProcessEvent::Type::Controller) == 0);
 	for (uint32_t frame = 0; frame < frames; ++frame)
 	{
-		const double expected = control == AutomationTargetType::SendOn && !initiallyTapped
+		const double expected = control != AutomationTargetType::SendLevel && !initiallyTapped
 			? 0.25 * static_cast<double>(frame) / 240.0
 			: 0.25;
 		CHECK(levels->channel(static_cast<int>(index))[frame] == static_cast<float>(expected));
@@ -1565,9 +1565,10 @@ TEST_CASE("new send switch curves play on the already prepared strip", "[unit][s
 	send.process(context);
 	for (uint32_t frame = 0; frame < frames; ++frame)
 	{
-		const float expected = 2.0f * std::min(1.0f, static_cast<float>(frame) / 240.0f);
-		CHECK(samples[0][frame] == expected);
-		CHECK(samples[1][frame] == expected);
+		const float blend = std::min(1.0f, static_cast<float>(frame) / 240.0f);
+		const float expected = (1.0f + blend) * blend;
+		CHECK(std::abs(samples[0][frame] - expected) < 1e-6f);
+		CHECK(std::abs(samples[1][frame] - expected) < 1e-6f);
 	}
 	// Clearing the destination fades what was audible, including its automated pre-fader position.
 	channel.sends.clear();

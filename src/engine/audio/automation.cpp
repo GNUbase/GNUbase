@@ -213,8 +213,9 @@ namespace gnubase::engine
 				event.type = Type::Parameter;
 				event.parameter = lane.parameter;
 				event.parameterValue = value;
-				event.ramp =
-					(lane.target.type == AutomationTargetType::Mute || lane.target.type == AutomationTargetType::SendOn)
+				event.ramp = (lane.target.type == AutomationTargetType::Mute ||
+								 lane.target.type == AutomationTargetType::SendOn ||
+								 lane.target.type == AutomationTargetType::SendPreFader)
 					? std::max(ramp, out.declick)
 					: ramp;
 				event.key = out.key;
@@ -1141,10 +1142,19 @@ namespace gnubase::engine
 				m_state->automation.readsSend((2 * g_maxSends) + m_number));
 		const bool automatedPre = m_controls && m_state->automation.readsSend((2 * g_maxSends) + m_number);
 		auto& sendState = m_state->sends[m_number][m_slot];
+		const float quietTo = m_audible ? 1.0f : 0.0f;
+		float quietFrom = sendState.quiet ? 0.0f : 1.0f;
+		if (sendState.gain.load(std::memory_order_relaxed) < 0.0f)
+			quietFrom = quietTo;
+		const auto quietGain = [&](uint32_t frame) noexcept
+		{
+			return quietFrom +
+				((quietTo - quietFrom) * static_cast<float>(frame + 1) / static_cast<float>(context.frames));
+		};
 		if (m_tap)
 			for (int c = 0; c < std::min(context.channels, m_tap->channels()); ++c)
 			{
-				if (!automatedPre || m_fading)
+				if ((!automatedPre && !(automated && m_tap == m_pre)) || m_fading)
 				{
 					const PreFaderTap* tap = m_tap.get();
 					if (m_controls && m_fading)
@@ -1154,14 +1164,16 @@ namespace gnubase::engine
 				}
 				for (uint32_t frame = 0; frame < context.frames; ++frame)
 				{
-					const PreFaderTap& tap =
-						m_controls->channel(static_cast<int>((2 * g_maxSends) + m_number))[frame] >= 0.5f ? *m_pre
-																										  : *m_post;
-					context.audio[c][frame] = tap.channel(c)[frame];
+					const float blend =
+						automatedPre ? m_controls->channel(static_cast<int>((2 * g_maxSends) + m_number))[frame] : 1.0f;
+					// The post tap already carries the channel's solo/disable fade; only the pre tap needs it here.
+					context.audio[c][frame] = (m_pre->channel(c)[frame] * blend * quietGain(frame)) +
+						(m_post->channel(c)[frame] * (1.0f - blend));
 				}
 			}
 		if (context.frames == 0)
 			return;
+		sendState.quiet = !m_audible;
 		if (m_controls && !m_fading)
 			sendState.preTap = automatedPre
 				? m_controls->channel(static_cast<int>((2 * g_maxSends) + m_number))[context.frames - 1] >= 0.5f
@@ -1198,17 +1210,17 @@ namespace gnubase::engine
 		const bool fadeIn = m_fromSilence ||
 			(!automatedOn && !m_state->sends[m_number][m_slot].on && stored.load(std::memory_order_relaxed) >= 0.0f);
 		m_state->sends[m_number][m_slot].on = m_on;
-		if (automated || m_levels)
+		if ((automated || m_levels) && (!m_controls || automatedOn || m_on))
 		{
 			const PreFaderTap& values = automated ? *m_controls : *m_levels;
 			const float* enabled = automatedOn ? m_controls->channel(static_cast<int>(g_maxSends + m_number)) : nullptr;
-			const float gate = !automated || (m_audible && (automatedOn || m_on)) ? 1.0f : 0.0f;
 			const float* levels = values.channel(static_cast<int>(m_number));
 			for (int c = 0; c < context.channels; ++c)
 				for (uint32_t frame = 0; frame < context.frames; ++frame)
-					context.audio[c][frame] *= levels[frame] * gate * (enabled != nullptr ? enabled[frame] : 1.0f) *
+					context.audio[c][frame] *= levels[frame] * (enabled != nullptr ? enabled[frame] : 1.0f) *
 						(fadeIn ? static_cast<float>(frame + 1) / static_cast<float>(context.frames) : 1.0f);
-			stored.store(levels[context.frames - 1] * gate * (enabled != nullptr ? enabled[context.frames - 1] : 1.0f),
+			stored.store(
+				levels[context.frames - 1] * quietTo * (enabled != nullptr ? enabled[context.frames - 1] : 1.0f),
 				std::memory_order_relaxed);
 			m_fromSilence = false;
 			return;

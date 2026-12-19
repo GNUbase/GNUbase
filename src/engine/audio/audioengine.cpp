@@ -2275,7 +2275,7 @@ namespace gnubase::engine
 					}
 				// Mute Pre-Send when Mute (reference manual p. 1623) mutes pre-fader sends through the tap, which the
 				// fader's mute scales, from the mute button as from mute automation.
-				addSend(number, slot, send.gain, send.preFader, fromSilence, send.on && !channel.quiet, &send);
+				addSend(number, slot, send.gain, send.preFader, fromSilence, send.on, &send);
 				next[number][slot] = {destination, send.preFader};
 			}
 			for (const GoingSend& send : going)
