@@ -1024,9 +1024,19 @@ TEST_CASE("poly pressure and registered and assignable controllers ramp between 
 	{
 		std::vector<std::pair<int64_t, int>> found;
 		for (const engine::RenderController& controller : rendered)
-			if (controller.type == engine::ControllerType::Control && controller.number == number &&
-				controller.position >= from && controller.position <= to)
+		{
+			if (controller.position < from || controller.position > to)
+				continue;
+			if (controller.type == engine::ControllerType::Control && controller.number == number)
 				found.emplace_back(controller.position, engine::midi::controllerToMidi1(controller.value));
+			if (controller.type != engine::ControllerType::Registered &&
+				controller.type != engine::ControllerType::Assignable)
+				continue;
+			for (const auto& [control, byte] : engine::midi::parameterControls(
+					 controller.type == engine::ControllerType::Registered, controller.number, controller.value))
+				if (control == number)
+					found.emplace_back(controller.position, byte);
+		}
 		std::stable_sort(found.begin(), found.end());
 		return found;
 	};

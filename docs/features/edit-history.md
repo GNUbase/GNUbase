@@ -68,6 +68,14 @@ shows it in a dialog from Edit > History; GNUbase shows it as the panel History 
   ([mixer-window.md](mixer-window.md), pp. 443-444), and `mixer.undo` and `mixer.redo` move only such steps, like the
   tab's and the mixer toolbar's Undo and Redo (pp. 443-444, 450): they refuse a jump that would cross a step with no
   `mixer`, so they never undo another client's event edit.
+- **Sampler settings.** Each step in `history.get` also says `sampler`, whether it changed one sampler track's sample or
+  settings and nothing else (its channel's sample, parameters and A/B settings, and the pool's folders, files and clips
+  that a load adds; p. 730), and `samplerTrack`, that track (0 if none). The sampler panel's Undo and Redo,
+  `sampler.undo` and `sampler.redo` with the shown `track`, move only such steps of that track, and only among the
+  last 20 of the history, as the mixer's do with `mixer`: they refuse a jump that would cross another step, so they
+  never undo another client's event edit or another sampler track's
+  ([sampler-track.md](sampler-track.md)). Unlike the reference's, which keeps the sampler's edits out of the history
+  dialog, these steps stay in the project's one history.
 - **Joining steps.** Each step has an id in `history.get`, growing with each new step. `history.join` with `after`, an
   id, and `action` joins the done steps whose id is greater into one step named action, so that a client's several
   commands are undone and redone at once: a user script is one undo step this way ([scripts.md](scripts.md)). Steps

@@ -37,6 +37,7 @@ Documents show an icon with `<svg src="…/icons/transport-play.svg"/>`. It is r
 - `track-monitor.svg` — Monitor the track input.
 - `track-read-automation.svg` — Read track automation (`R`).
 - `track-write-automation.svg` — Write track automation (`W`).
+- `track-trim-automation.svg` — Trim a track's automation (`T`).
 - `track-lanes.svg` — Show stacked take lanes.
 - `track-audio.svg` — Audio track.
 - `track-instrument.svg` — Instrument track.

@@ -853,10 +853,10 @@ TEST_CASE("a chase still to send when the sequence changes goes on, holding the 
 		controller(14, ControllerType::Program, 5, 0), controller(16, ControllerType::PitchBend, 0, 1000)};
 	auto sequencer = chasing(chaseAll(), {}, before);
 	Player player(sequencer, 16);
-	fillInputBut(player, 2); // room for two of the parameter's four control changes in the first block
+	fillInputBut(player, 2); // no room for the parameter's four control changes in the first block: it waits whole
 	player.locate(100);
 	player.play(16);
-	CHECK(ofType(player.heard, Type::Controller).size() == 2);
+	CHECK(ofType(player.heard, Type::Controller).empty());
 	player.heard.clear();
 	auto sequence = std::make_unique<MidiSequence>();
 	const std::vector<RenderController> after = {control(12, 7, 50), controller(14, ControllerType::Program, 5, 0),
@@ -864,8 +864,8 @@ TEST_CASE("a chase still to send when the sequence changes goes on, holding the 
 	sequence->chase.push_back(makeChaseTrack(after, {}, *sequence));
 	sequencer->setSequence(std::move(sequence));
 	player.play(16);
-	// The pending control change, program and pitch bend go out; neither the rest of the old parameter's four
-	// control changes nor the new sequence's parameter does.
+	// The pending control change, program and pitch bend go out; neither the old parameter nor the new sequence's
+	// parameter does.
 	const std::vector<Heard> expected = {
 		{16, Type::Controller, 0, 7, 50, {}}, {16, Type::Program, 0, 5, 0, {}}, {16, Type::PitchBend, 0, 0, 1000, {}}};
 	CHECK(player.heard == expected);

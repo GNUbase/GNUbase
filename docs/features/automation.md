@@ -42,6 +42,14 @@ undo step; the toolbar's Automation Follows Events toggle sets it, as the Global
 ([automation-panel.md](automation-panel.md)). Besides `read`, a lane has `write`, `suspendRead` and `suspendWrite`
 (below, #122).
 
+- **Plugin parameter rescans** (#70). When a plugin reports its parameters again through `HostParams::rescanParams`
+  (values after a preset, texts, names, modules or flags, or a new list while inactive), the engine re-reads them on the
+  plugin's main thread and the document follows through `plugin.parameters`, transiently and without an undo step. A
+  lane keeps its points when the plugin renames its parameter or changes its range; a lane of a parameter the plugin no
+  longer reports is orphaned and kept, playing nothing. A rescan takes the plugin's values for every parameter,
+  including one set with `parameter.set`, which follow the plugin as its own changes do, and sends nothing back to the
+  plugin. A parameter list change applies only while the plugin is inactive; a parameter a rescan adds can be automated
+  afterwards.
 - **A MIDI track's instrument lanes** (#639, which the reference lacks: there the instrument's own track or rack return
 has them). A MIDI track routed to an instrument track or a rack return (`channel.set` `output`) has `instrument` lanes
 for that instrument's parameters, which `automationLane.targets` lists under the instrument's name. They play on the
@@ -174,8 +182,10 @@ releases the lane, as of now, where the locate ended the pass, not at its old sa
   points lighter (the lane's `.trimmed`) and the curve it plays, with the trim, darker over them (`curve.trimmed-curve`,
   p. 888); the points stay what its tools edit. The automation panel's Automation Functions menu freezes the trim curves
   of every track, or of the selected ones ([automation-panel.md](automation-panel.md)), and a parameter's automation
-  track menu has Freeze Trim for its lane ([automation-tracks.md](automation-tracks.md)). A switch for a track's trim
-  mode in the UI and trimming the cue send levels come later.
+  track menu has Freeze Trim for its lane ([automation-tracks.md](automation-tracks.md)). The track list's `trim`
+  control (not in the default controls) and the mixer's Trim Automation button (shown with the user setting
+  `mixer.showTrimAutomation`, off by default) switch a track's trim mode ([track-list.md](track-list.md),
+  [mixer-window.md](mixer-window.md)); trimming the cue send levels comes later.
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is
@@ -374,14 +384,14 @@ Nothing of the CC automation input (#2502, #2542) is left open.
   suspended lane not reading, and the lane's flags round-tripping through the project file; a locate punching out where
   playback was and the lane writing again only after the release, which `channel.set`'s and `parameter.set`'s `released`
   sends: in latch and cross-over mode it lifts the block without punching a running pass out, in touch mode it is the
-  punch out, and a control released before the jump — in one cycle lap, or before a ruler click — lets the next
-  touch write, in latch and in cross-over mode; an arranger jump while playing (`arranger.goToStep` and the chain's own
-  turn) is a transport jump like a locate: with `continueOnTransportJump` off the pass punches out where playback was
-  and a held control is blocked until its release, with it on the pass ends keeping the last value and writing goes on
-  at the new position; a chain turn that doesn't move playback (the next event directly follows, or the chain's end) is
-  no jump and the pass keeps writing across it, and a step chosen with a jump mode other than none punches the pass out
-  at the jump point, not at the click; with `continueOnTransportJump` writing on at the new position after a locate,
-  rewind punching out per the write mode, the right locator in cycle mode punching out there with and without it, touch
+  punch out, and a control released before the jump — in one cycle lap, or before a ruler click — lets the next touch
+  write, in latch and in cross-over mode; an arranger jump while playing (`arranger.goToStep` and the chain's own turn)
+  is a transport jump like a locate: with `continueOnTransportJump` off the pass punches out where playback was and a
+  held control is blocked until its release, with it on the pass ends keeping the last value and writing goes on at the
+  new position; a chain turn that doesn't move playback (the next event directly follows, or the chain's end) is no jump
+  and the pass keeps writing across it, and a step chosen with a jump mode other than none punches the pass out at the
+  jump point, not at the click; with `continueOnTransportJump` writing on at the new position after a locate, rewind
+  punching out per the write mode, the right locator in cycle mode punching out there with and without it, touch
   returning over the return time, and punching out leaving out a repeated point; `parameter.set` writing a channel strip
   parameter and the volume; `removeSpikes` and `reducePoints` on their own. - - `tests/automationtrim_tests.cpp`: write
   passes in trim mode with the dummy device running: in latch mode a ramp keeps its shape, moved by the change from the
@@ -402,7 +412,8 @@ Nothing of the CC automation input (#2502, #2542) is left open.
   a track's own trim mode trims its pass with trim off, and switching it off freezes its lanes with onLeavingTrimMode,
   undone with the `track.set`; switching trim off leaves the trim curves of a track with a trim mode of its own, and a
   track leaving its own trim mode while trim is on freezes nothing; `trimAutomation` is saved with the project and
-  refused on tracks without a channel.
+  refused on tracks without a channel. The track list's and mixer's trim switches are checked in
+  `tests/tracklist_tests.cpp` and `tests/mixerwindow_tests.cpp`.
 
 - `tests/automation_tests.cpp`: mute lanes as step curves that override the button; switching between the button and
 mute automation lets no audio through at block sizes 64 and 512, and the channel is heard afterwards; a MIDI track's
@@ -440,9 +451,13 @@ plugin's reported parameters appear in `parameter.list` and a lane's points reac
 plugin's reported parameters use its own `paramValueToText` and `paramTextToValue` for `parameter.list`,
 `parameter.get`, `parameter.set` and quick controls, carry their module path in `module` and as
 `automationLane.targets`' group (else the plugin's name), and round text input by their step count, in the engine and
-through a host process; a failed slot's parameters use generic texts without asking its plugin, and a hung host's
-unanswered query stops the rest of a command's queries; the parameter stress plugin's gestures through a plugin host
-process arrive as `ParameterChange` records with their sample offsets and one gesture id per begin, change and end.
+through a host process; a plugin's `rescanParams` updates its names, texts and values transiently, takes the plugin's
+value for a parameter set with `parameter.set` without sending anything back, and adds a parameter while inactive, in
+process and through a host process; a failed slot's parameters use generic texts without asking its plugin, and a hung
+host's unanswered query stops the rest of a command's queries; the parameter stress plugin's gestures through a plugin
+host process arrive as `ParameterChange` records with their sample offsets and one gesture id per begin, change and end.
+`tests/pluginhost_tests.cpp`: a remote plugin's `rescanParams` reaches the engine host with the Info and Values flags
+after the proxy has read the changed parameter info and values.
 `tests/plugin_api_tests.cpp`: a built-in plugin's state values and the values set are clamped, stepped ones rounded, and
 NaN, infinite ones and unknown ids skipped. - `tests/sequencing_tests.cpp`: a MIDI track's mute lane ends its sounding
 notes at the point's sample and silences new ones, with and without the button; its mute releases the pedals that hold

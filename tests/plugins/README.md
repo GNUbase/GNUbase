@@ -56,7 +56,7 @@ The VST3 wrapper uses only the interface headers of the VST3 SDK (`ext/vst3sdk/p
 
 ## Building
 
-The CMake option `GNUBASE_TEST_PLUGINS` (on by default, so on in CI) builds them, with the CLAP SDK in `ext/clap` and the VST3 SDK in `ext/vst3sdk`. With the option off, CMake needs neither SDK. The target `gnubase-test-plugins` builds them all, and `gnubase-tests` depends on it. They go into `<build>/plugins/<config>/clap/` and `<build>/plugins/<config>/vst3/`, with each platform's layout:
+The CMake option `GNUBASE_TEST_PLUGINS` (on by default, so on in CI's other jobs) builds them, with the CLAP SDK in `ext/clap` and the VST3 SDK in `ext/vst3sdk`. With the option off, CMake needs neither SDK. Tests that use the plugins are guarded with `#ifndef GNUBASE_NO_TEST_PLUGINS` (the tests target defines it with the option off), as are the helpers only they use. The CI job `no-test-plugins` builds `gnubase-tests` with the option off on every pull request (Clang, Debug, no tests run), and ui-macos.yml does on main, so an unguarded use fails on the pull request instead of in main's macOS run. The target `gnubase-test-plugins` builds them all, and `gnubase-tests` depends on it. They go into `<build>/plugins/<config>/clap/` and `<build>/plugins/<config>/vst3/`, with each platform's layout:
 
 | Platform | CLAP | VST3 |
 |---|---|---|

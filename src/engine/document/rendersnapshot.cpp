@@ -315,35 +315,6 @@ namespace gnubase::engine
 			events.insert(events.end(), generated.begin(), generated.end());
 		}
 
-		// Replaces each registered or assignable controller event with the four MIDI 1.0 control changes it plays as
-		// (#177), after expandRamps has added the values of its ramp.
-		void flattenParameters(std::vector<RenderController>& events, size_t begin)
-		{
-			std::vector<RenderController> flattened;
-			flattened.reserve(events.size() - begin);
-			for (size_t i = begin; i < events.size(); ++i)
-			{
-				const RenderController& event = events[i];
-				if (event.type != ControllerType::Registered && event.type != ControllerType::Assignable)
-				{
-					flattened.push_back(event);
-					continue;
-				}
-				for (const auto& [control, byte] :
-					midi::parameterControls(event.type == ControllerType::Registered, event.number, event.value))
-				{
-					RenderController point = event;
-					point.type = ControllerType::Control;
-					point.number = control;
-					point.value = midi::controllerFromMidi1(byte);
-					point.ramp = false;
-					flattened.push_back(std::move(point));
-				}
-			}
-			events.erase(events.begin() + static_cast<std::ptrdiff_t>(begin), events.end());
-			events.insert(events.end(), flattened.begin(), flattened.end());
-		}
-
 		// Adds a part's notes and controllers, cut at the part's end, the notes as the chord track maps them if the
 		// track follows it (#173), then as the channel's MIDI modifiers, the part's velocity and the transposition it
 		// plays its notes with (#168, #896) at their start play them. follower is the part's track's.
@@ -492,7 +463,6 @@ namespace gnubase::engine
 					controller.curve == ControllerCurve::Ramp && canCurve(controller.type), controller.bend});
 			}
 			expandRamps(channel.controllers, firstController, channel.notes, firstNote);
-			flattenParameters(channel.controllers, firstController);
 		}
 
 		// MPE's initial values: a note on a MIDI channel gets the initial value of each of tuning, pressure and
@@ -1486,7 +1456,7 @@ namespace gnubase::engine
 		{
 			busIndex[bus.id] = static_cast<int>(snapshot->busses.size());
 			snapshot->busses.push_back({bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels,
-				bus.mainMix, bus.volume, 0, bus.sections});
+				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting});
 		}
 		for (size_t i = 0; i < project.busses.size(); ++i)
 			if (project.busses[i].parent != 0)
@@ -1771,7 +1741,11 @@ namespace gnubase::engine
 					continue;
 				render.sends.push_back({static_cast<int>(s), destination->second,
 					sends[s].on ? static_cast<float>(volumeGain(sends[s].level)) : 0.0f, sends[s].preFader, child,
-					volumeGain(sends[s].level), sends[s].on});
+					volumeGain(sends[s].level), sends[s].on, sends[s].pan, sends[s].panLeft, sends[s].panRight,
+					sends[s].panner, sends[s].linkPan,
+					pannerFor(render.format,
+						child >= 0 ? snapshot->busses[static_cast<size_t>(child)].format
+								   : snapshot->channels[static_cast<size_t>(destination->second)].format)});
 				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 					static_cast<size_t>(destination->second));
 			}
@@ -1856,6 +1830,10 @@ namespace gnubase::engine
 				if (warped(clip) || !pitch.empty())
 					warpEvent(project, event, std::move(map), std::move(pitch), *snapshot, render);
 			}
+			// Solo Editor (p. 693): only the events of the audio parts that an editor soloes play.
+			if (project.soloParts &&
+				!std::binary_search(project.soloParts->begin(), project.soloParts->end(), event.part))
+				continue;
 			if (const auto part = project.audioParts.find(event.part); part != project.audioParts.end() &&
 				!inPart(project, part->second, project.sampleRate / project.media.at(clip.media).sampleRate, render))
 				continue;
