@@ -396,8 +396,9 @@ namespace gnubase::engine
 		m_jobs.reset();  // no command starts a job anymore; cancels the running ones and waits for them
 	}
 
-	void Engine::applySettings()
+	void Engine::applySettings(CommandContext* context)
 	{
+		m_project->setMaxUndoSteps(static_cast<size_t>(m_settings->get(settings::g_editingMaxUndoSteps)), context);
 		MidiChase chase;
 		chase.notes = m_settings->get(settings::g_midiChaseNotes);
 		chase.controllers = m_settings->get(settings::g_midiChaseControllers);
@@ -419,7 +420,7 @@ namespace gnubase::engine
 
 	void Engine::settingsChanged(CommandContext& context, const std::vector<std::string>& keys)
 	{
-		applySettings();
+		applySettings(&context);
 		const auto changed = [&keys](std::string_view key)
 		{ return std::find(keys.begin(), keys.end(), key) != keys.end(); };
 		m_audio->portSettingsChanged(context, changed("audio.portSettings"), changed("midi.portSettings"));

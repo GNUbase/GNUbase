@@ -86,8 +86,12 @@ shows it in a dialog from Edit > History; GNUbase shows it as the panel History 
   switching back to the initial track without an event, and a failed transaction without events (#983).
 - **Through the engine.** Everything the panel does goes through these engine commands, so MCP and Lua clients jump with
   `history.undo` and `history.redo` by the difference between the position they want and `history.get`'s.
-- **Not yet:** the maximum number of undo steps in the preferences (p. 112), which `history.set` already sets; and a
-  wider default for the panel, whose zone the user sizes with its splitter.
+- **Maximum steps.** The user setting `editing.maxUndoSteps` (Maximum Undo Steps, reference manual p. 112; 0 to 100000,
+  default 0: no limit) sets how many undo steps the history keeps: the oldest steps beyond it are dropped at once, the
+  limit is saved in `settings.json`, and the preferences dialog's General page shows it. `history.set` changes the same
+  setting, so both always agree, and a change announces `history.changed`; a step that unfreezes a track still deletes
+  its freeze files when the change drops it.
+- **Not yet:** a wider default for the panel, whose zone the user sizes with its splitter.
 - **Tests:** `tests/history_tests.cpp` checks merged transactions: one undo step per key, none after another step or an
   undo, none for a gesture that ends where it started, and `mixer.undo` and `mixer.redo` moving only steps with `mixer`
   and refusing the ones that would cross a step without it; and joined steps: one undo and one redo for three steps,
@@ -111,3 +115,7 @@ shows it in a dialog from Edit > History; GNUbase shows it as the panel History 
 
 `tests/historypanel_tests.cpp` also checks that `window.history` brings the history panel's window to the front when it
 is in one of its own.
+
+`tests/history_tests.cpp` also checks the Maximum Undo Steps preference (`editing.maxUndoSteps`) trimming the history
+and staying in step with `history.set`, and `tests/preferences_tests.cpp` checks the preference in the dialog and in
+the settings file.

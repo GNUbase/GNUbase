@@ -1605,6 +1605,7 @@
 	"preferences.markerLinesActive": "From Active Marker Track",
 	"preferences.markerLinesAll": "From All Marker Tracks",
 	"preferences.markedOnly": "Save marked preferences only",
+	"preferences.maxUndoSteps": "Maximum Undo Steps",
 	"preferences.meterFallback": "Meters' Fallback",
 	"preferences.mixerChannels": "Mixer Channels",
 	"preferences.modifierAlt": "Alt",

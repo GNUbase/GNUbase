@@ -5764,6 +5764,16 @@ namespace gnubase::engine
 		publish();
 	}
 
+	void ProjectModel::setMaxUndoSteps(size_t maxSteps, CommandContext* context)
+	{
+		if (m_history.maxSteps() == maxSteps)
+			return;
+		m_history.setMaxSteps(maxSteps);
+		deleteUnfrozenFiles(false);
+		if (context != nullptr)
+			announceHistory(*context);
+	}
+
 	Json ProjectModel::runEdit(
 		const std::string& command, Project& project, const Json& parameters, CommandContext& context)
 	{
@@ -6192,16 +6202,19 @@ namespace gnubase::engine
 			[this](CommandContext& context) { return undoOrRedo(context, Direction::Redo, Only::Sampler); });
 		addControl(engine,
 			{"history.set", 1,
-				"Sets the maximum number of undo steps (0: no limit). The oldest steps beyond it are dropped. A "
-				"setting, so it stays when a new project starts.",
-				objectSchema({{"maxSteps", {{"type", "integer"}}}}, {"maxSteps"}), Json::object(), false},
-			[this](CommandContext& context)
+				"Sets the maximum number of undo steps (0: no limit), the user setting editing.maxUndoSteps and the "
+				"preferences dialog's Maximum Undo Steps (reference manual p. 112). The oldest steps beyond it are "
+				"dropped. A setting, so it stays when a new project starts.",
+				objectSchema({{"maxSteps", {{"type", "integer"}, {"minimum", 0}, {"maximum", 100000}}}}, {"maxSteps"}),
+				Json::object(), false},
+			[this, &engine](CommandContext& context)
 			{
 				const auto maxSteps = context.parameters().at("maxSteps").get<int64_t>();
 				require(maxSteps >= 0, "maxSteps must not be negative");
-				m_history.setMaxSteps(static_cast<size_t>(maxSteps));
-				deleteUnfrozenFiles(false);
-				announceHistory(context);
+				if (engine.setting("editing.maxUndoSteps").get<int64_t>() != maxSteps)
+					engine.setSettings(context, {{"editing.maxUndoSteps", maxSteps}});
+				else
+					announceHistory(context);
 				return Json::object();
 			});
 		addControl(engine,

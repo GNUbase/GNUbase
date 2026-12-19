@@ -430,6 +430,41 @@ TEST_CASE("the number of undo steps can be limited", "[unit]")
 	CHECK_THAT(reject(client, "history.set", {{"maxSteps", -1}}), ContainsSubstring("maxSteps"));
 }
 
+TEST_CASE("the Maximum Undo Steps preference limits the history and history.set follows it", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	CHECK(run(client, "settings.get", {{"key", "editing.maxUndoSteps"}}).at("value") == 0);
+	for (int i = 0; i < 5; ++i)
+		addTrack(client);
+
+	// The preference trims the history at once; 0 keeps all steps.
+	run(client, "settings.set", {{"key", "editing.maxUndoSteps"}, {"value", 3}});
+	Json history = run(client, "history.get");
+	CHECK(history.at("maxSteps") == 3);
+	CHECK(history.at("steps").size() == 3);
+	CHECK(history.at("position") == 3);
+
+	// history.set changes the same preference, and settings.get sees it.
+	run(client, "history.set", {{"maxSteps", 2}});
+	CHECK(run(client, "settings.get", {{"key", "editing.maxUndoSteps"}}).at("value") == 2);
+	history = run(client, "history.get");
+	CHECK(history.at("maxSteps") == 2);
+	CHECK(history.at("steps").size() == 2);
+
+	run(client, "settings.set", {{"key", "editing.maxUndoSteps"}, {"value", 0}});
+	CHECK(run(client, "history.get").at("maxSteps") == 0);
+
+	// Out of range values are refused, through either command.
+	CHECK_THAT(reject(client, "settings.set", {{"key", "editing.maxUndoSteps"}, {"value", -1}}),
+		ContainsSubstring("editing.maxUndoSteps"));
+	CHECK_THAT(reject(client, "settings.set", {{"key", "editing.maxUndoSteps"}, {"value", 100001}}),
+		ContainsSubstring("editing.maxUndoSteps"));
+	CHECK_THAT(reject(client, "history.set", {{"maxSteps", -1}}), ContainsSubstring("maxSteps"));
+	CHECK_THAT(reject(client, "history.set", {{"maxSteps", 100001}}), ContainsSubstring("maxSteps"));
+	CHECK(run(client, "history.get").at("maxSteps") == 0);
+}
+
 // The History tab of a mixer window (reference manual pp. 443-444, 450): the steps that changed mixer parameters.
 TEST_CASE("the history marks the steps that changed mixer parameters", "[unit]")
 {

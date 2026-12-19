@@ -255,6 +255,9 @@ namespace gnubase::engine
 		void recordTouchedParameter(const Project& project, ObjectId channel, const Json& target);
 		// {"touched": [...]}, the last touched parameters, most recent first, as automation.touched returns them.
 		Json touchedParametersJson() const { return {{"touched", m_touchedParameters}}; }
+		// Sets the history's maximum number of undo steps from the user setting editing.maxUndoSteps (reference manual
+		// p. 112): trims the history, drops the files of unfreezes it drops, and with context emits history.changed.
+		void setMaxUndoSteps(size_t maxSteps, CommandContext* context = nullptr);
 		// Sets Project::quantizePreset, for the quantize preset commands, which change presets, not the project's
 		// content, so they aren't edits. The project file saves the name, though: a new one advances the revision, so
 		// that the project counts as modified and is auto saved. Only on the command thread.
