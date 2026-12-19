@@ -11,8 +11,11 @@
 # GitHub blocks pull_request_target in public repositories unless an Actions event policy allows it; since 2026-12-02
 # runs without one end in startup_failure. The repository policy "pull_request_target for review and keyword scan"
 # (Settings, Actions, Policies) allows it and push for review.yml and keyword-scan.yml.
-# A push to a pull request from this repository whose new commits only merge other branches (main, a chained pull
-# request) is not reviewed again. Every push to a pull request from a fork is.
+# A push whose new commits only merge in what the base branch has, without a conflict resolution or any other change
+# made by hand (tools/review-skip.sh), is not reviewed again, nor is a head that a review or a running session covers
+# already. A push that makes a running session obsolete stops it. For a fork's pull request at most 5 review sessions are
+# started in 24 hours, stopped ones included (a session posts only when it finishes), so a loop of pushes can't spend
+# credits without limit; when the sessions can't be listed, none is started.
 name: Review
 
 on:
@@ -20,8 +23,15 @@ on:
     types: [opened, reopened, ready_for_review, synchronize]
 
 permissions:
+  contents: read # the checkout of tools/review-skip.sh from the base branch
   issues: read
   pull-requests: read
+
+concurrency:
+  # One job at a time per pull request, so that a push finds the session of the push before it. A third push replaces
+  # the second, which waits.
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 
 jobs:
   review:
@@ -36,39 +46,104 @@ jobs:
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      AGENT: agent_01DV6re7oPSNqrFfxSTsuNw4
+      FORK_REVIEWS_PER_DAY: 5
     steps:
+      # pull_request_target checks out the base branch, never the pull request's code.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools/review-skip.sh
+          persist-credentials: false
+
       - name: Start a review session
         run: |
           if [ -z "$ANTHROPIC_API_KEY" ]; then
             echo "No ANTHROPIC_API_KEY secret: no review."
             exit 0
           fi
-          # The merge-only skip trusts that a merge brings in commits that are on main or another team branch already.
-          # That holds for the team's branches only: a fork's merge commit can bring in anything.
-          if [ "$HEAD_REPO" = "$REPO" ]; then
-            # The agent's reviews end with this marker; GitHub records the commit each one reviewed. Anyone can post a
-            # review with the marker, so only the account the agent posts as counts.
-            last=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
-              --jq '.[] | select(.user.login == "GNUbase" and (.body | contains("<!-- review-agent -->"))) | .commit_id' |
-              tail -n 1)
-            # Only the branch's own line counts (first parents). Commits only, no trees or blobs: about a second.
-            if [ -n "$last" ]; then
-              git init -q history
-              git -C history fetch -q --filter=tree:0 "https://github.com/$REPO" "$SHA" || true
-              if git -C history merge-base --is-ancestor "$last" "$SHA" 2>/dev/null &&
-                [ "$(git -C history rev-list --first-parent --no-merges --count "$last..$SHA")" = 0 ]; then
-                echo "Nothing but merge commits since the review of $last: no new review."
-                exit 0
-              fi
+          api()
+          {
+            curl -sS --fail-with-body -g "$@" \
+              -H "x-api-key: $ANTHROPIC_API_KEY" \
+              -H "anthropic-version: 2026-10-21" \
+              -H "anthropic-beta: managed-agents-2026-04-01" \
+              -H "content-type: application/json"
+          }
+          # The agent's reviews end with this marker; GitHub records the commit each one reviewed. Anyone can post a
+          # review with the marker, so only the account the agent posts as counts.
+          reviews=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
+            --jq '.[] | select(.user.login == "GNUbase" and (.body | contains("<!-- review-agent -->"))) |
+              "\(.commit_id) \(.submitted_at)"')
+          # The sessions this workflow started for this pull request in the last 24 hours, archived ones too and
+          # whatever their status: "id status sha" lines. A session posts only when it finishes, and a push stops the
+          # session before it, so what the agent posted says nothing about what was started.
+          since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          list_sessions()
+          {
+            page=()
+            for _ in $(seq 20); do
+              response=$(api -G https://api.anthropic.com/v1/sessions --data-urlencode "agent_id=$AGENT" \
+                --data-urlencode "created_at[gte]=$since" --data-urlencode "include_archived=true" \
+                --data-urlencode "limit=100" "${page[@]}") || return 1
+              printf '%s\n' "$response" | jq -r --arg pr "$PR" \
+                '.data[] | select(.metadata.pr == $pr) | "\(.id) \(.status) \(.metadata.sha)"' || return 1
+              next=$(printf '%s\n' "$response" | jq -r '.next_page // empty') || return 1
+              [ -n "$next" ] || return 0
+              page=(--data-urlencode "page=$next")
+            done
+            return 1 # more than 2000 sessions in a day: not a list to trust
+          }
+          if sessions=$(list_sessions); then
+            listed=1
+          else
+            sessions="" listed=0
+          fi
+          # A fork's author can push as often as they like: a cap on the sessions of the last 24 hours bounds the cost.
+          # When the list can't be read, nothing is started for a fork.
+          if [ "$HEAD_REPO" != "$REPO" ]; then
+            started=$(printf '%s\n' "$sessions" | sed '/^$/d' | wc -l)
+            if [ "$listed" = 0 ]; then
+              echo "::warning::The sessions of #$PR could not be listed: no review of a fork's pull request."
+              echo "No review of #$PR at $SHA: the sessions could not be listed" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [ "$started" -ge "$FORK_REVIEWS_PER_DAY" ]; then
+              echo "$started review sessions were started for #$PR since $since: no new one until the oldest is a day old."
+              echo "No review of #$PR at $SHA: $started sessions in 24 hours" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
             fi
           fi
+          # Sessions that are still working: their heads count as reviewed, and a session for an older head is stopped
+          # below, since its review would be thrown away.
+          running=$(printf '%s\n' "$sessions" | awk '$2 == "running" || $2 == "rescheduling" {print $1, $3}')
+          handled=$(printf '%s\n%s\n' "$(printf '%s\n' "$reviews" | tail -n 1 | cut -d' ' -f1)" \
+            "$(printf '%s\n' "$running" | cut -d' ' -f2)" | sed '/^$/d' | tr '\n' ' ')
+          # Commits and trees, no files: a merge's result is compared by its tree, and merge-tree fetches the few files
+          # it needs.
+          if [ -n "$handled" ]; then
+            git init -q history
+            git -C history remote add origin "https://github.com/$REPO"
+            git -C history fetch -q --filter=blob:none origin "$BASE_SHA" "$SHA" || true
+            # shellcheck disable=SC2086 # a list of commits
+            if (cd history && sh "$GITHUB_WORKSPACE/tools/review-skip.sh" "$BASE_SHA" "$SHA" $handled); then
+              exit 0
+            fi
+          fi
+          echo "$running" | while read -r session _; do
+            [ -n "$session" ] || continue
+            echo "Stopping session $session: it reviews an older head."
+            api "https://api.anthropic.com/v1/sessions/$session/events" -d '{"events": [{"type": "user.interrupt"}]}' > /dev/null ||
+              echo "::warning::Could not stop session $session."
+          done
           # The agent files follow-up issues by milestone goal; the list saves it looking them up.
           milestones=$(gh api "repos/$REPO/milestones?state=open&per_page=100" \
             --jq '.[] | "- \(.title) (number \(.number)): \(.description // "" | gsub("\r?\n"; " "))"') ||
             milestones="" # on an error gh prints GitHub's error body, which is no milestone list
-          jq -n --arg repo "$REPO" --arg pr "$PR" --arg sha "$SHA" --arg milestones "$milestones" '{
-            agent: "agent_01DV6re7oPSNqrFfxSTsuNw4",
+          [ -n "$milestones" ] || milestones="Not available: the list could not be fetched, or no milestone is open."
+          jq -n --arg agent "$AGENT" --arg repo "$REPO" --arg pr "$PR" --arg sha "$SHA" --arg milestones "$milestones" '{
+            agent: $agent,
             environment_id: "env_01HfuHY4q2Krvzjw2qLKNwqY",
             vault_ids: ["vlt_011CgaXKfWy6gtTqobHwhrnw"],
             resources: [{type: "file", file_id: "file_011mWoPyejwwMKcvXjvoQEyA", mount_path: "/manual.pdf"}],
@@ -78,12 +153,7 @@ jobs:
             initial_events: [{type: "user.message", content: [{type: "text",
               text: "Review pull request #\($pr) in \($repo) at head commit \($sha).\n\nOpen milestones and their goals:\n\($milestones)"}]}]
           }' > session.json
-          curl -sS --fail-with-body https://api.anthropic.com/v1/sessions \
-            -H "x-api-key: $ANTHROPIC_API_KEY" \
-            -H "anthropic-version: 2026-10-21" \
-            -H "anthropic-beta: managed-agents-2026-04-01" \
-            -H "content-type: application/json" \
-            -d @session.json > response.json || {
+          api https://api.anthropic.com/v1/sessions -d @session.json > response.json || {
             cat response.json
             # Out of credits, at the usage limit, rate limited or overloaded is no fault of the pull request: the job
             # passes with a warning and a note in its summary, so the pull request shows no failing check (GitHub

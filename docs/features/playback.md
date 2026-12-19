@@ -21,8 +21,9 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   instrument is ready for live playing. The user settings `midi.chaseNotes`, `midi.chaseControllers`,
   `midi.chasePrograms` and `midi.chasePitchBend` (all on) choose what is chased; channel and polyphonic pressure and
   SysEx aren't, nor are data entry (controllers 6 and 38) and the parameter numbers (98-101) on their own, which mean
-  something only in their order; a registered or assignable controller is chased by its number instead, sent as the four
-  control changes it plays as (#2331): the last value of each registered and assignable parameter the sequence has, one
+  something only in their order; a registered or assignable controller is chased by its number instead, sent as one event
+  of its own, which plays as the four control changes (#2331, #737; it goes on in the next block when the four don't
+  fit): the last value of each registered and assignable parameter the sequence has, one
   compact chase slot each (`MidiSequence::parameters`), not one per channel and number. The sequencer's chase state
   (`ChaseScratch`) is sized in `setSequence` to the kinds its chase tracks use, its parameter slots included, so it
   keeps no fixed table and chases however many parameters the sequence has. Controller events are chased from the whole

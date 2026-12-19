@@ -6,11 +6,14 @@
 #include "ui/shell.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/Variant.h>
 
+#include <exception>
 #include <filesystem>
 #include <vector>
 
@@ -57,5 +60,58 @@ namespace gnubase::ui
 			window->requestRender();
 		}
 		return reloaded;
+	}
+
+	ReloadHook::ReloadHook(Rml::ElementDocument& document, Fill before, Fill after)
+		: m_before(*this, std::move(before)), m_after(*this, std::move(after)), m_event(g_documentReloadEvent)
+	{
+		m_before.document = document.GetObserverPtr();
+		m_after.document = m_before.document;
+		document.AddEventListener(m_event, &m_before);
+		m_before.listening = true;
+	}
+
+	ReloadHook::~ReloadHook()
+	{
+		for (Phase* phase : {&m_before, &m_after})
+			if (Rml::Element* document = phase->document.get(); document != nullptr && phase->listening)
+				document->RemoveEventListener(m_event, phase);
+	}
+
+	void ReloadHook::afterAttach()
+	{
+		if (Rml::Element* document = m_after.document.get(); document != nullptr && m_after.fill && !m_after.listening)
+		{
+			document->AddEventListener(m_event, &m_after);
+			m_after.listening = true;
+		}
+	}
+
+	void ReloadHook::Phase::ProcessEvent(Rml::Event& event)
+	{
+		Rml::Element* old = document.get();
+		if (old == nullptr || event.GetTargetElement() != old)
+			return;
+		// Only another document of the same context takes its place, whatever pointer the event has.
+		Rml::Context* context = old->GetContext();
+		const void* named = event.GetParameter<void*>("document", nullptr);
+		Rml::ElementDocument* loaded = nullptr;
+		for (int i = 0; context != nullptr && i < context->GetNumDocuments(); ++i)
+			if (Rml::ElementDocument* candidate = context->GetDocument(i); candidate != old && candidate == named)
+				loaded = candidate;
+		if (loaded == nullptr)
+			return;
+		old->RemoveEventListener(owner.m_event, this);
+		loaded->AddEventListener(owner.m_event, this);
+		document = loaded->GetObserverPtr();
+		try
+		{
+			fill(*loaded);
+		}
+		catch (const std::exception& error)
+		{
+			logging::warning(
+				"{} couldn't be filled again after it was loaded again: {}", loaded->GetSourceURL(), error.what());
+		}
 	}
 }

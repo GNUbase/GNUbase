@@ -552,6 +552,14 @@
 		color: #aeb7d0;
 		stroke-color: #aeb7d0;
 	}
+	crossfadedisplay .area
+	{
+		background-color: #10394b;
+	}
+	crossfadedisplay waveform.in
+	{
+		color: #75e8f8;
+	}
 	ruler
 	{
 		color: #aeb7d0;
@@ -1284,6 +1292,11 @@
 		background-color: #10dff2;
 		color: #090b18;
 	}
+	.key-editor-key.drum-sound.drop-target
+	{
+		background-color: #e12ad8;
+		color: #090b18;
+	}
 	.drum-sound-mute
 	{
 		font-size: 9dp;
@@ -1599,6 +1612,38 @@
 	.sampler-slice.dragged .sampler-slice-line
 	{
 		background-color: #f1f4ff;
+	}
+	.sampler-envelope-graph
+	{
+		background-color: #101426;
+	}
+	.sampler-node-stem
+	{
+		background-color: #aeb7d0;
+	}
+	.sampler-node-dot
+	{
+		background-color: #10dff2;
+		border-width: 1dp;
+		border-color: #101426;
+	}
+	.sampler-node.sustain .sampler-node-dot
+	{
+		background-color: #e12ad8;
+	}
+	.sampler-node.selected .sampler-node-dot
+	{
+		border-color: #f1f4ff;
+	}
+	.sampler-node.focused .sampler-node-dot, .sampler-node.dragged .sampler-node-dot
+	{
+		background-color: #f1f4ff;
+	}
+	.sampler-node-rect
+	{
+		background-color: #f1f4ff33;
+		border-width: 1px;
+		border-color: #f1f4ff;
 	}
 	.sampler-bar:hover, .sampler-bar.dragged
 	{

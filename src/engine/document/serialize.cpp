@@ -990,6 +990,13 @@ namespace gnubase::engine
 		return json;
 	}
 
+	Json toJson(const Send& send)
+	{
+		return {{"destination", send.destination}, {"on", send.on}, {"level", send.level}, {"preFader", send.preFader},
+			{"pan", send.pan}, {"panLeft", send.panLeft}, {"panRight", send.panRight},
+			{"panner", send.panner == StereoPanner::Combined ? "combined" : "balance"}, {"linkPan", send.linkPan}};
+	}
+
 	Json toJson(const Channel& channel)
 	{
 		const auto list = [](const std::map<uint32_t, double>& values)
@@ -1026,8 +1033,7 @@ namespace gnubase::engine
 		Json sends = Json::array();
 		if (channel.format != ChannelFormat::None)
 			for (const Send& send : channel.sends)
-				sends.push_back({{"destination", send.destination}, {"on", send.on}, {"level", send.level},
-					{"preFader", send.preFader}});
+				sends.push_back(toJson(send));
 		json["sends"] = std::move(sends);
 		Json routes = Json::array();
 		if (channel.format != ChannelFormat::None)
@@ -1776,8 +1782,7 @@ namespace gnubase::engine
 				{
 					Json sends = Json::array();
 					for (const Send& send : saved.sends)
-						sends.push_back({{"destination", send.destination}, {"on", send.on}, {"level", send.level},
-							{"preFader", send.preFader}});
+						sends.push_back(toJson(send));
 					Json slots = Json::array();
 					for (const Slot& slot : saved.slots)
 						slots.push_back(toJson(slot));
@@ -2130,10 +2135,13 @@ namespace gnubase::engine
 							checkedInteger(entry, "preFaderSlots", static_cast<int64_t>(g_maxSlots), name));
 					const Json sends = entry.value("sends", Json::array());
 					for (size_t s = 0; s < std::min(sends.size(), g_maxSends); ++s)
+					{
 						saved.sends[s] = {sends[s].value("destination", ObjectId{0}), sends[s].value("on", false),
 							checkedNumber(sends[s].value("level", Json(0.0)), g_minChannelVolume, g_maxChannelVolume,
 								name + " send level"),
 							sends[s].value("preFader", false)};
+						readSendPanning(saved.sends[s], sends[s]);
+					}
 					for (const Json& slot : entry.value("slots", Json::array()))
 						saved.slots.push_back(slotFromJson(slot));
 					if (saved.slots.size() > g_maxSlots)
@@ -2488,6 +2496,21 @@ namespace gnubase::engine
 				throw std::invalid_argument(name + ".target must be " + names);
 			target = *found;
 		}
+	}
+
+	void readSendPanning(Send& send, const Json& json)
+	{
+		send.pan = checkedNumber(json.value("pan", Json(0.0)), -1.0, 1.0, "send pan");
+		send.panLeft = checkedNumber(json.value("panLeft", Json(-1.0)), -1.0, 1.0, "send panLeft");
+		send.panRight = checkedNumber(json.value("panRight", Json(1.0)), -1.0, 1.0, "send panRight");
+		const std::string mode = json.value("panner", std::string("balance"));
+		if (mode != "balance" && mode != "combined")
+			throw std::invalid_argument("a send panner must be balance or combined");
+		send.panner = mode == "combined" ? StereoPanner::Combined : StereoPanner::Balance;
+		// Old post-fader sends inherited the channel pan; pre-fader sends did not.
+		const bool hasPan =
+			json.contains("pan") || json.contains("panLeft") || json.contains("panRight") || json.contains("panner");
+		send.linkPan = json.value("linkPan", !hasPan && !send.preFader);
 	}
 
 	Json toJson(const ChannelSections& sections)
@@ -3368,6 +3391,7 @@ namespace gnubase::engine
 					checkedNumber(
 						send.value("level", Json(0.0)), g_minChannelVolume, project.maxVolume, name + " send level"),
 					send.value("preFader", false)};
+				readSendPanning(channel.sends[s], send);
 			}
 			// Files from before direct routing have the main output alone.
 			if (channel.format != ChannelFormat::None && item.contains("directRouting") &&

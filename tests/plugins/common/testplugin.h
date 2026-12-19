@@ -24,6 +24,7 @@ namespace gnubase::testplugins
 		// For stepped parameters: one name per step from minValue up, or nullptr for plain numbers.
 		const char* const* valueNames = nullptr;
 		const char* unit = "";
+		const char* module = "";
 	};
 
 	enum class EventType : uint8_t
@@ -80,6 +81,10 @@ namespace gnubase::testplugins
 		virtual void requestNotePortRescan(uint32_t /*what*/) {}
 		// The voice info changed; the host reads Voices again.
 		virtual void requestVoiceInfoChanged() {}
+		// The parameter infos changed; the host reads Params again.
+		virtual void requestInfoRescan() {}
+		// The host calls Plugin::onMainThread soon.
+		virtual void requestCallback() {}
 	};
 
 	struct ProcessBlock
@@ -155,6 +160,8 @@ namespace gnubase::testplugins
 		// Built-in presets: none unless a plugin defines them.
 		virtual std::vector<Preset> presets() const { return {}; }
 		virtual bool loadPreset(std::string_view /*key*/) { return false; }
+		// Main thread: called when the host answered requestCallback. The test format's wrappers call it.
+		virtual void onMainThread() {}
 
 	protected:
 		// Renders frames [from, to) of the block.
@@ -162,6 +169,8 @@ namespace gnubase::testplugins
 		virtual void handleEvent(const Event& event);
 		// Called after a parameter value changed, on the thread that changed it.
 		virtual void paramChanged(uint32_t /*id*/, double /*value*/) {}
+		// The parameter infos, which a plugin may change on its main thread (test format only).
+		std::vector<ParamInfo>& mutableParams() { return m_params; }
 		double sampleRate() const { return m_sampleRate; }
 
 	private:

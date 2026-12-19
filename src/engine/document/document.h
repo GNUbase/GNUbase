@@ -239,11 +239,17 @@ namespace gnubase::engine
 		bool on = false;
 		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
 		bool preFader = false; // before the fader, so it doesn't follow the fader or the mute button
+		double pan = 0.0;
+		double panLeft = -1.0;
+		double panRight = 1.0;
+		StereoPanner panner = StereoPanner::Balance;
+		bool linkPan = false; // follows the channel's pan values instead of this send's
 	};
 
 	inline bool operator==(const Send& a, const Send& b)
 	{
-		return std::tie(a.destination, a.on, a.level, a.preFader) == std::tie(b.destination, b.on, b.level, b.preFader);
+		return std::tie(a.destination, a.on, a.level, a.preFader, a.pan, a.panLeft, a.panRight, a.panner, a.linkPan) ==
+			std::tie(b.destination, b.on, b.level, b.preFader, b.pan, b.panLeft, b.panRight, b.panner, b.linkPan);
 	}
 
 	// An audio channel has this many sends (reference manual p. 542).
@@ -2239,6 +2245,10 @@ namespace gnubase::engine
 		// tracks with a drum map that these notes are on, only the notes with their pitches play. Set from the editor
 		// views (editors.cpp); not part of undo or the file.
 		std::vector<std::pair<ObjectId, ObjectId>> soloNotes; // each a part and a note of it
+		// Solo Editor (reference manual p. 693): the audio parts of the audio part editors that have it on. Of the
+		// audio tracks, only the events of these parts play; none until an editor soloes. Set from the editor views
+		// (editors.cpp); not part of undo or the file.
+		std::optional<std::vector<ObjectId>> soloParts;
 		// What each mixer hides (#106), by mixer: lower, window1 to window4. Settings, not part of undo.
 		std::map<std::string, MixerView> mixers;
 		// Undo and Redo Visibility Change (reference manual p. 457), by mixer: the views before its last visibility

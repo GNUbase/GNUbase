@@ -866,6 +866,32 @@ TEST_CASE("out-of-range track widths from a later GNUbase are held at their limi
 	CHECK(!bad.loadReport().problems.empty());
 }
 
+TEST_CASE("the track controls groups and presets are settings of their own", "[unit]")
+{
+	settings::Store store(settings::userFormat());
+	CHECK(store.value("ui.trackControlGroups") == Json::object());
+	CHECK(store.value("ui.trackControlPresets") == Json::object());
+	// A group has two controls at least (reference manual p. 190).
+	const Json groups = {{"audio", Json::array({Json::array({"record", "monitor"})})}};
+	CHECK(store.set("ui.trackControlGroups", groups));
+	CHECK(store.value("ui.trackControlGroups") == groups);
+	CHECK_THROWS(store.set("ui.trackControlGroups", Json{{"audio", Json::array({Json::array({"record"})})}}));
+	const Json preset = {{"Slim",
+		{{"controls", {{"audio", Json::array({"mute", "solo"})}}}, {"groups", groups}, {"widths", {{"name", 100}}}}}};
+	CHECK(store.set("ui.trackControlPresets", preset));
+	CHECK_THROWS(store.set("ui.trackControlPresets", Json{{"Slim", 3}}));
+	// A preset's members are as strict as the settings they stand for.
+	CHECK_THROWS(store.set("ui.trackControlPresets", Json{{"P", {{"controls", {{"audio", Json::array({"bogus"})}}}}}}));
+	CHECK_THROWS(store.set("ui.trackControlPresets", Json{{"P", {{"widths", {{"name", "x"}}}}}}));
+	CHECK_THROWS(store.set(
+		"ui.trackControlPresets", Json{{"P", {{"groups", {{"audio", Json::array({Json::array({"record"})})}}}}}}));
+	// Lua sends a type without controls as an empty object: it is an empty list, in the setting and in a preset.
+	CHECK(store.set("ui.trackControls", Json{{"tempo", Json::object()}}));
+	CHECK(store.value("ui.trackControls").at("tempo") == Json::array());
+	CHECK(store.set("ui.trackControlPresets", Json{{"None", {{"controls", {{"tempo", Json::object()}}}}}}));
+	CHECK(store.value("ui.trackControlPresets").at("None").at("controls").at("tempo") == Json::array());
+}
+
 TEST_CASE("the user settings have typed keys with valid defaults", "[unit]")
 {
 	const settings::Store store(settings::userFormat());

@@ -819,6 +819,10 @@ namespace gnubase::engine::settings
 				{"audio.listenLevel",
 					"The level at which listening channels play on the monitoring bus, in dB from -144 to 12.",
 					Json{{"type", "number"}, {"minimum", -144}, {"maximum", 12}}, 0.0},
+				{"audio.linkSendPanners",
+					"Activate Link Panners for New Tracks (reference manual p. 1622): new audio channels' sends "
+					"follow the channel panner. Existing tracks are unchanged.",
+					Json{{"type", "boolean"}}, false, true},
 				{"audio.mutePreSends",
 					"Mute Pre-Send when Mute: muting a channel, with its mute button or its mute automation, also "
 					"mutes its pre-fader sends (reference manual p. 1623); off, they play on while it is muted.",
@@ -1846,6 +1850,21 @@ namespace gnubase::engine::settings
 								{"group", 120}, {"effect", 120}, {"vca", 120}, {"folder", 120}, {"marker", 140},
 								{"ruler", 140}, {"tempo", 144}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
 								{"arranger", 160}}}}},
+				{"ui.trackControlGroups",
+					"The track list's controls that stay side by side, by track type: each a list of two or more "
+					"controls that are next to each other in ui.trackControls (the track controls settings dialog's "
+					"Group and Ungroup, reference manual p. 190). The dialog keeps each group's controls adjacent. "
+					"The track list doesn't follow the groups yet: only the dialog's list and preview show them.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							{{"type", "array"},
+								{"items", {{"type", "array"}, {"minItems", 2}, {"items", {{"type", "string"}}}}}}}},
+					Json::object()},
+				{"ui.trackControlPresets",
+					"The track controls settings dialog's presets (reference manual p. 191), by name: each the "
+					"controls (ui.trackControls), groups (ui.trackControlGroups) and widths (ui.trackWidths) it "
+					"sets.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}, Json::object()},
 				{"ui.upDownSelectsTracksOnly",
 					"Whether Up and Down (track.selectPrevious, track.selectNext) only select tracks; when off, while "
 					"an event or part is selected they also select the first one on the newly selected track "
@@ -1966,8 +1985,21 @@ namespace gnubase::engine::settings
 				if (std::find(g_meterThresholds.begin(), g_meterThresholds.end(), definition.key) !=
 					g_meterThresholds.end())
 					thresholds[definition.key] = definition.schema;
+			// A track controls preset holds the three settings' values, each as its setting takes it.
+			Json presetMembers = Json::object();
+			for (const Definition& definition : result.definitions)
+			{
+				if (definition.key == "ui.trackControls")
+					presetMembers["controls"] = definition.schema;
+				else if (definition.key == "ui.trackControlGroups")
+					presetMembers["groups"] = definition.schema;
+				else if (definition.key == "ui.trackWidths")
+					presetMembers["widths"] = definition.schema;
+			}
 			for (Definition& definition : result.definitions)
-				if (definition.key == "meter.presets")
+				if (definition.key == "ui.trackControlPresets")
+					definition.schema["additionalProperties"] = {{"type", "object"}, {"properties", presetMembers}};
+				else if (definition.key == "meter.presets")
 					definition.schema["additionalProperties"] = {
 						{"type", "object"}, {"properties", thresholds}, {"additionalProperties", false}};
 				else if (definition.key == "ui.trackWidths")

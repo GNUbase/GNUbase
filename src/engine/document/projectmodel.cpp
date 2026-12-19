@@ -1763,7 +1763,13 @@ namespace gnubase::engine
 			{
 				channel = Channel{project.newId(), track.id, format, 0, 0, {}, 0.0, 0.0};
 				if (hasAudio)
+				{
 					channel->output = folderOutput(project, parent);
+					const bool link =
+						context.call("settings.get", {{"key", "audio.linkSendPanners"}}).at("value").get<bool>();
+					for (Send& send : channel->sends)
+						send.linkPan = link;
+				}
 				if (type == TrackType::Audio)
 				{
 					const auto mainInput = std::find_if(project.busses.begin(), project.busses.end(),
@@ -2540,6 +2546,13 @@ namespace gnubase::engine
 				if (item.contains("level"))
 					send.level = std::clamp(item.at("level").get<double>(), g_minChannelVolume, project.maxVolume);
 				send.preFader = item.value("preFader", send.preFader);
+				const bool panEdit = item.contains("pan") || item.contains("panLeft") || item.contains("panRight") ||
+					item.contains("panner");
+				require(!item.value("linkPan", send.linkPan) || !panEdit,
+					"a linked send panner cannot be edited; unlink it first");
+				Json settings = toJson(send);
+				settings.update(item);
+				readSendPanning(send, settings);
 			}
 		}
 
@@ -5810,6 +5823,7 @@ namespace gnubase::engine
 				HistoryStep& step = m_history.step(steps.size() - 1);
 				step.change = std::move(change);
 				step.mixer = mixerParameterChange(step.change);
+				step.samplerTrack = samplerChange(step.change);
 				step.movedTracks.insert(step.movedTracks.end(), m_movingTracks.begin(), m_movingTracks.end());
 				tieUnfrozenFiles(step.id);
 			}
@@ -5824,6 +5838,7 @@ namespace gnubase::engine
 		}
 		HistoryStep step{std::move(action), now(), {}, std::move(change), std::move(merge)};
 		step.mixer = mixerParameterChange(step.change);
+		step.samplerTrack = samplerChange(step.change);
 		step.movedTracks = m_movingTracks;
 		m_history.record(std::move(step));
 		tieUnfrozenFiles(steps.back().id);
@@ -5854,11 +5869,13 @@ namespace gnubase::engine
 		if (!m_soloNotesSource)
 			return;
 		auto soloNotes = m_soloNotesSource();
-		if (soloNotes == m_project.soloNotes)
+		auto soloParts = m_soloPartsSource ? m_soloPartsSource() : std::nullopt;
+		if (soloNotes == m_project.soloNotes && soloParts == m_project.soloParts)
 			return;
 		const bool saved = m_savedRevision == m_revision;
 		const bool autoSaved = m_autoSavedRevision == m_revision;
 		m_project.soloNotes = std::move(soloNotes);
+		m_project.soloParts = std::move(soloParts);
 		compileAndPublish();
 		if (saved)
 			m_savedRevision = m_revision;
@@ -5870,6 +5887,8 @@ namespace gnubase::engine
 	{
 		if (m_soloNotesSource)
 			m_project.soloNotes = m_soloNotesSource();
+		if (m_soloPartsSource)
+			m_project.soloParts = m_soloPartsSource();
 		compileAndPublish();
 	}
 
@@ -5878,7 +5897,7 @@ namespace gnubase::engine
 		m_snapshots.publish(compile(m_project, ++m_revision, &m_snapshots.latest(), m_openedRevision));
 	}
 
-	Json ProjectModel::undoOrRedo(CommandContext& context, Direction direction, bool mixerOnly)
+	Json ProjectModel::undoOrRedo(CommandContext& context, Direction direction, Only only)
 	{
 		const bool undo = direction == Direction::Undo;
 		const auto steps = context.parameters().value("steps", int64_t{1});
@@ -5888,12 +5907,28 @@ namespace gnubase::engine
 		require(available > 0, undo ? "nothing to undo" : "nothing to redo");
 		require(static_cast<size_t>(steps) <= available,
 			"only " + std::to_string(available) + (undo ? " steps can be undone" : " steps can be redone"));
-		if (mixerOnly) // a mixer's Undo and Redo move only steps that changed mixer parameters (pp. 443-444, 450)
+		// A mixer's Undo and Redo move only steps that changed mixer parameters (pp. 443-444, 450), the sampler's the
+		// sampler's (p. 730).
+		if (only != Only::None)
 			for (int64_t i = 0; i < steps; ++i)
 			{
 				const size_t index = undo ? position - 1 - static_cast<size_t>(i) : position + static_cast<size_t>(i);
-				require(m_history.steps()[index].mixer,
-					"step " + std::to_string(index + 1) + " changed no mixer parameters");
+				const HistoryStep& step = m_history.steps()[index];
+				if (only == Only::Mixer)
+				{
+					require(step.mixer, "step " + std::to_string(index + 1) + " changed no mixer parameters");
+				}
+				else
+				{
+					// The sampler panel's own history keeps the last g_samplerHistorySteps steps (p. 730).
+					// A step that changed no sampler settings has samplerTrack 0, which is no sampler track.
+					const auto track = context.parameters().at("track").get<ObjectId>();
+					require(track != 0 && step.samplerTrack == track,
+						"step " + std::to_string(index + 1) + " changed no settings of that sampler track");
+					require(index + g_samplerHistorySteps >= m_history.steps().size(),
+						"the sampler's history keeps only its last " + std::to_string(g_samplerHistorySteps) +
+							" steps");
+				}
 			}
 		if (!m_trackRenders.empty())
 		{
@@ -6051,6 +6086,7 @@ namespace gnubase::engine
 			joined =
 				HistoryStep{context.parameters().at("action").get<std::string>(), now(), {}, std::move(change), {}};
 			joined->mixer = mixerParameterChange(joined->change);
+			joined->samplerTrack = samplerChange(joined->change);
 		}
 		if (joined)
 			for (size_t i = first; i < position; ++i)
@@ -6073,6 +6109,8 @@ namespace gnubase::engine
 	{
 		const Json stepsSchema = {
 			{"type", "object"}, {"properties", {{"steps", {{"type", "integer"}}}}}, {"additionalProperties", false}};
+		const Json samplerStepsSchema =
+			objectSchema({{"track", {{"type", "integer"}}}, {"steps", {{"type", "integer"}}}}, {"track"});
 		const Json positionResult = {
 			{"type", "object"}, {"properties", {{"position", {{"type", "integer"}}}}}, {"required", {"position"}}};
 
@@ -6081,7 +6119,9 @@ namespace gnubase::engine
 				"The undo history: every step with its id (growing with each new step), action, time (UTC), details "
 				"and "
 				"whether it changed mixer parameters (mixer, what a mixer's History tab lists, reference manual pp. "
-				"443-444, 450), the position (steps before it are done, the ones after it can be redone) and the "
+				"443-444, 450) or a sampler track's settings (sampler, p. 730, and samplerTrack, the track, 0 if "
+				"none), the position (steps before it are "
+				"done, the ones after it can be redone) and the "
 				"maximum number of steps (0: no limit).",
 				objectSchema({}), {{"type", "object"}}, true},
 			[this](CommandContext&)
@@ -6089,7 +6129,8 @@ namespace gnubase::engine
 				Json steps = Json::array();
 				for (const HistoryStep& step : m_history.steps())
 					steps.push_back({{"id", step.id}, {"action", step.action}, {"time", step.time},
-						{"details", step.details}, {"mixer", step.mixer}});
+						{"details", step.details}, {"mixer", step.mixer}, {"sampler", step.samplerTrack != 0},
+						{"samplerTrack", step.samplerTrack}});
 				return Json{{"position", m_history.position()}, {"maxSteps", m_history.maxSteps()}, {"steps", steps}};
 			});
 		addControl(engine,
@@ -6105,13 +6146,27 @@ namespace gnubase::engine
 				"Undoes the last step, or the given number of steps, if they all changed mixer parameters only (what "
 				"a mixer's History tab lists, reference manual pp. 443-444, 450); refuses otherwise.",
 				stepsSchema, positionResult, false},
-			[this](CommandContext& context) { return undoOrRedo(context, Direction::Undo, true); });
+			[this](CommandContext& context) { return undoOrRedo(context, Direction::Undo, Only::Mixer); });
 		addControl(engine,
 			{"mixer.redo", 1,
 				"Redoes the next undone step, or the given number of steps, if they all changed mixer parameters only "
 				"(what a mixer's History tab lists, reference manual pp. 443-444, 450); refuses otherwise.",
 				stepsSchema, positionResult, false},
-			[this](CommandContext& context) { return undoOrRedo(context, Direction::Redo, true); });
+			[this](CommandContext& context) { return undoOrRedo(context, Direction::Redo, Only::Mixer); });
+		addControl(engine,
+			{"sampler.undo", 1,
+				"Undoes the last step, or the given number of steps, if they all changed the sample or settings of "
+				"the sampler track track only and are among the last 20 steps (the sampler panel's own edit history, "
+				"reference manual p. 730); refuses otherwise, so a step of another track is never undone.",
+				samplerStepsSchema, positionResult, false},
+			[this](CommandContext& context) { return undoOrRedo(context, Direction::Undo, Only::Sampler); });
+		addControl(engine,
+			{"sampler.redo", 1,
+				"Redoes the next undone step, or the given number of steps, if they all changed the sample or settings "
+				"of the sampler track track only and are among the last 20 steps (the sampler panel's own edit "
+				"history, reference manual p. 730); refuses otherwise, so a step of another track is never redone.",
+				samplerStepsSchema, positionResult, false},
+			[this](CommandContext& context) { return undoOrRedo(context, Direction::Redo, Only::Sampler); });
 		addControl(engine,
 			{"history.set", 1,
 				"Sets the maximum number of undo steps (0: no limit). The oldest steps beyond it are dropped. A "
@@ -6718,7 +6773,9 @@ namespace gnubase::engine
 				"Tracks to New Folder); for a group track, their channels play into its channel (Group Track to "
 				"Selected Tracks), and for an effect track, they send to its channel with send (1 to 8), or else "
 				"their first send without a destination, switched on, after the fader and at the user setting "
-				"audio.defaultSendLevel (Effect Track to Selected Tracks, Add Effect Track to Send); tracks without "
+				"audio.defaultSendLevel (Effect Track to Selected Tracks, Add Effect Track to Send). New audio "
+				"channels' send panner links start from audio.linkSendPanners; existing tracks are unchanged. Tracks "
+				"without "
 				"an audio channel, such as MIDI tracks and folders without a group channel, without send those with "
 				"no free send, and those whose routing would close a loop are left out; for a VCA track, their "
 				"channels go into a new link group that it "
@@ -7010,7 +7067,12 @@ namespace gnubase::engine
 				"destination (a group/effect channel or its child bus, 0 for none), on, level (dB, from -144 to the "
 				"project's "
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
-				"strip's sections; default after the fader). A send starts off and without a destination. "
+				"strip's sections; default after the fader). Post-fader sends tap immediately after the fader, "
+				"before the channel panner and post-fader inserts. Each send has pan (-1 to 1), panner (balance or "
+				"combined), panLeft/panRight (-1 to 1) and linkPan (default false). Linked panners follow the "
+				"channel's "
+				"pan values and mode; setting pan, panLeft, panRight or panner while linked fails: unlink first. "
+				"A send pan edit never changes the dry signal. A send starts off and without a destination. "
 				"directRouting (audio channels only; each object changes only what it has, as project.get shows it) "
 				"changes the channel's direct routing after the fader and panner: summing (default false: one slot "
 				"plays; true: all active slots play together), routes [{slot (1 to 8), destination (slot 1 mirrors "
@@ -7072,10 +7134,12 @@ namespace gnubase::engine
 															"for Track Output."}}}}}})}}}}},
 						{"inputTransformer", {{"type", "object"}}}, {"preFaderSlots", integerSchema},
 						{"sends",
-							arraySchema(
-								objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
-												 {"level", numberSchema}, {"preFader", booleanSchema}},
-									{"send"}))},
+							arraySchema(objectSchema(
+								{{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
+									{"level", numberSchema}, {"preFader", booleanSchema}, {"pan", numberSchema},
+									{"panLeft", numberSchema}, {"panRight", numberSchema}, {"linkPan", booleanSchema},
+									{"panner", enumSchema({"balance", "combined"})}},
+								{"send"}))},
 						{"directRouting",
 							{{"type", "object"},
 								{"properties",
@@ -7866,17 +7930,19 @@ namespace gnubase::engine
 				{"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema}, {"automatable", booleanSchema},
 				{"hidden", booleanSchema}, {"readOnly", booleanSchema}, {"value", numberSchema}},
 			{"id", "value"});
-		const Json slotParameters =
-			objectSchema({{"slot", idSchema}, {"parameters", arraySchema(pluginParameter)}}, {"slot", "parameters"});
+		const Json slotParameters = objectSchema(
+			{{"slot", idSchema}, {"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}}},
+			{"slot", "parameters"});
 		addEdit(engine,
 			{"plugin.parameters", 1,
 				"What the plugins of the slots reported of their parameters and their values when the engine made "
-				"them (docs/plugin-api.md, \"Parameters and automation\"), so that parameter.list, automation lanes "
-				"and "
-				"their texts reach plugins that aren't built in. The engine posts it when a plugin gets ready; it is "
-				"not part of the project file or of undo. Each slot's list updates the metadata; a parameter the "
-				"document already has keeps its value, which the plugin's own reports update, and a slot that is gone "
-				"is skipped. A hosted instrument's slot has its channel's id (#73).",
+				"them or re-read them after a rescan (docs/plugin-api.md, \"Parameters and automation\"), so that "
+				"parameter.list, automation lanes and their texts reach plugins that aren't built in. The engine posts "
+				"it when a plugin gets ready or asks for a rescan; it is not part of the project file or of undo. Each "
+				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
+				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
+				"changes do, and doesn't send them back to the plugin. A slot that is gone is skipped. A hosted "
+				"instrument's slot has its channel's id (#73).",
 				objectSchema({{"slots", arraySchema(slotParameters)}}, {"slots"}), {{"type", "object"}}, false},
 			"Plugin parameters",
 			[](Project& project, CommandContext& context)
@@ -7910,6 +7976,7 @@ namespace gnubase::engine
 						continue; // the slot went before the posted list ran
 					const std::map<uint32_t, double>& setValues =
 						instrumentSlot ? hosted->instrumentParameters : project.slots.at(id).parameters;
+					const bool rescan = slot.value("rescan", false);
 					std::vector<PluginParameter> parameters;
 					for (const Json& each : slot.at("parameters"))
 					{
@@ -7938,7 +8005,15 @@ namespace gnubase::engine
 					}
 					const auto old = project.pluginParameters.find(id);
 					std::vector<PluginParameter>& stored = project.pluginParameters[id];
-					if (old != project.pluginParameters.end())
+					if (rescan)
+					{
+						// The values are fresh from the plugin and follow it, as its own changes do; they aren't sent
+						// back to it.
+						for (PluginParameter& parameter : parameters)
+							parameter.fromPlugin = true;
+					}
+					else if (old != project.pluginParameters.end())
+					{
 						for (PluginParameter& parameter : parameters)
 							for (const PluginParameter& before : old->second)
 								if (before.id == parameter.id)
@@ -7948,6 +8023,7 @@ namespace gnubase::engine
 									parameter.value = before.value;
 									parameter.fromPlugin = before.fromPlugin;
 								}
+					}
 					changed = changed || old == project.pluginParameters.end() ||
 						old->second.size() != parameters.size() ||
 						!std::equal(parameters.begin(), parameters.end(), old->second.begin(), same);

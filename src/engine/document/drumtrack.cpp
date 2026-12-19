@@ -168,6 +168,18 @@ namespace gnubase::engine
 																								: nullptr;
 	}
 
+	const Channel* playedDrums(const Project& project, ObjectId track)
+	{
+		const Channel* drums = drumChannelOf(project, track);
+		if (const auto found = project.trackById.find(track); drums == nullptr && found != project.trackById.end())
+			if (const auto own = project.channels.find(found->second.channel);
+				own != project.channels.end() && own->second.format == ChannelFormat::None)
+				if (const auto output = project.channels.find(own->second.output);
+					output != project.channels.end() && output->second.instrument == "drumMachine")
+					drums = &output->second;
+		return drums;
+	}
+
 	void registerDrumCommands(ProjectModel& model, Engine& engine)
 	{
 		const Json integer = {{"type", "integer"}};

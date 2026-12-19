@@ -155,33 +155,6 @@ namespace gnubase::engine::plugins
 		}
 	};
 
-	// What a slot's plugin asks of the engine. A restart takes the plugin out of the graph, deactivates it and
-	// activates it again.
-	class SlotInstances::EngineHost final : public plugin::Host
-	{
-	public:
-		EngineHost(std::shared_ptr<Shared> shared, std::shared_ptr<std::atomic<bool>> restart)
-			: m_shared(std::move(shared)), m_restart(std::move(restart))
-		{
-		}
-
-		void requestRestart() override
-		{
-			m_restart->store(true);
-			// Posting a command isn't real-time safe; a request from an audio thread waits for the next graph build.
-			// Plugins in host processes ask on the IPC thread.
-			if (!m_shared->closing && !rt::isRealtimeContext())
-				m_shared->changed();
-		}
-		void requestProcess() override {}
-		void requestCallback() override {}
-		void* extension(std::string_view /*id*/) override { return nullptr; }
-
-	private:
-		std::shared_ptr<Shared> m_shared;
-		std::shared_ptr<std::atomic<bool>> m_restart;
-	};
-
 	struct SlotInstances::Instance
 	{
 		std::string plugin;
@@ -190,6 +163,7 @@ namespace gnubase::engine::plugins
 		std::shared_ptr<const std::vector<uint8_t>> state; // what it was made with
 		std::shared_ptr<std::atomic<bool>> restart = std::make_shared<std::atomic<bool>>(false);
 		std::shared_ptr<EngineHost> host; // the plugin's, outlives it
+		std::atomic<uint32_t> rescans{0}; // HostParams::Rescan flags not yet posted to the document
 
 		// Set by jobs, read by the command thread.
 		mutable std::mutex mutex;
@@ -289,6 +263,52 @@ namespace gnubase::engine::plugins
 				set({current, "failed"});
 			}
 		}
+	};
+
+	// What a slot's plugin asks of the engine. A restart takes the plugin out of the graph, deactivates it and
+	// activates it again. A parameter rescan re-reads the slot's parameters on the plugin's main thread and posts them
+	// to the document through audio.updatePlugins.
+	class SlotInstances::EngineHost final : public plugin::Host, public plugin::HostParams
+	{
+	public:
+		EngineHost(std::shared_ptr<Shared> shared, std::shared_ptr<std::atomic<bool>> restart,
+			std::weak_ptr<Instance> instance)
+			: m_shared(std::move(shared)), m_restart(std::move(restart)), m_instance(std::move(instance))
+		{
+		}
+
+		void requestRestart() override
+		{
+			m_restart->store(true);
+			// Posting a command isn't real-time safe; a request from an audio thread waits for the next graph build.
+			// Plugins in host processes ask on the IPC thread.
+			if (!m_shared->closing && !rt::isRealtimeContext())
+				m_shared->changed();
+		}
+		void requestProcess() override {}
+		void requestCallback() override {}
+		void* extension(std::string_view id) override { return plugin::provide<plugin::HostParams>(this, id); }
+
+		void rescanParams(uint32_t what) override
+		{
+			// The rescans come from the plugin's main thread; nothing from an audio thread is acted on.
+			if (what == 0 || rt::isRealtimeContext() || m_shared->closing)
+				return;
+			const std::shared_ptr<Instance> instance = m_instance.lock();
+			if (!instance)
+				return;
+			const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
+			if (!processor || !processor->refreshParameters(what))
+				return;
+			instance->rescans.fetch_or(what, std::memory_order_release);
+			m_shared->changed();
+		}
+		void requestParamFlush() override {}
+
+	private:
+		std::shared_ptr<Shared> m_shared;
+		std::shared_ptr<std::atomic<bool>> m_restart;
+		std::weak_ptr<Instance> m_instance;
 	};
 
 	SlotInstances::SlotInstances(HostManager& jobs, std::function<void()> changed,
@@ -399,7 +419,7 @@ namespace gnubase::engine::plugins
 				instance->channels = want.channels;
 				instance->instrument = want.instrument;
 				instance->state = slot.state;
-				instance->host = std::make_shared<EngineHost>(m_shared, instance->restart);
+				instance->host = std::make_shared<EngineHost>(m_shared, instance->restart, instance);
 				instance->triedRate = sampleRate;
 				instance->triedFrames = maxFrames;
 				start(instance, want);
@@ -503,6 +523,18 @@ namespace gnubase::engine::plugins
 			return {};
 		const std::scoped_lock lock(found->second->mutex);
 		return found->second->processor ? found->second->processor->parameters() : std::vector<PluginParameter>{};
+	}
+
+	std::map<uint64_t, uint32_t> SlotInstances::takeRescans()
+	{
+		std::map<uint64_t, uint32_t> rescans;
+		for (const auto& [slot, instance] : m_instances)
+		{
+			const uint32_t what = instance->rescans.exchange(0, std::memory_order_acq_rel);
+			if (what != 0)
+				rescans.emplace(slot, what);
+		}
+		return rescans;
 	}
 
 	ParameterText SlotInstances::parameterValueToText(uint64_t slot, uint32_t parameter, double value) const

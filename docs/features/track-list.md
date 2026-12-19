@@ -311,16 +311,40 @@ folder and tempo), the hidden and the visible controls of the selected type, Add
 Up, Move Down and Reset (the type's controls and controls area width, from `settings.list`), and below them Controls
 Area Width (`#controls-area-width`, the selected type's) and Track Name Width (`#track-name-width`, global), held at the
 setting's limits. Ctrl-click on a width field sets its default from `settings.list`. OK saves every type with
-`settings.set` `ui.trackControls` and `ui.trackWidths`, which the track list follows; Cancel and Escape drop the
-changes.
+`settings.set` `ui.trackControls`, `ui.trackControlGroups` and `ui.trackWidths`, which the track list follows; Cancel
+and Escape drop the changes.
+
+- **Group and Ungroup** (p. 190). The visible list takes several rows (Ctrl-click, Shift-click). Group makes the
+  selected controls, which must be next to each other, a group, together with the groups they are in; each group shows
+  its number at the right of its rows. Ungroup with a group's first (topmost) control selected dissolves the whole
+  group; with another member selected it takes only that control out of the group (p. 191), and what is left stays a
+  group while two or more of its controls are next to each other. Move Up and Move Down move a group as a whole and
+  move a control past a whole group; removing a control takes it out of its group, and a group of fewer than two
+  controls is none. The groups are the user setting `ui.trackControlGroups`, by track type:
+  lists of controls that are next to each other in `ui.trackControls`; Reset takes the type's groups away. The track
+  list doesn't keep a group's controls together yet.
+- **Controls Area Preview** (p. 191). `#controls-preview` shows the selected type's visible controls as the track
+  list draws them (M, S, icons and drop-downs: the Lua function `ui.trackControlRml` gives the track list's RML,
+  styled by the same `.track-list .track-controls` rules), only to look at, a group's in one unit, in a frame (the
+  `display` skin) as wide as the controls area width: it shows which controls fit the width and where they wrap, and
+  follows the field, the lists and the type.
+- **Presets** (p. 191). The row of `#controls-preset` (the list), `#controls-preset-name`, Save and Delete keeps
+  presets in the user setting `ui.trackControlPresets`: each the controls, groups and widths of all the types as the
+  dialog shows them, applied or not. Save writes them at once under the name typed, replacing a preset of that name;
+  choosing one puts its values into the dialog (only the controls its type has), and OK applies them; Delete takes
+  the chosen preset away. The setting's schema takes each preset's members as `ui.trackControls`,
+  `ui.trackControlGroups` and `ui.trackWidths` do, so `settings.set` refuses one the dialog couldn't apply. Switch
+  Presets in the track list is not there yet.
+- **Reset All** (p. 191) sets the controls, groups and widths of every type, and the global name width, to the
+  defaults.
 
 ## Not yet
 
 The Show Lanes control and the lanes' headers ([comping.md](comping.md)), dividing the track list, track visibility
 agents and the track type filter, track presets, track pictures, the lock control, edit channel settings, volume and pan
-in the track list, the settings dialog's groups, controls area preview, presets, Reset All and the MIDI tracks' Output
-Group and Channel Width (p. 191), the programs and presets of instrument plugins for Programs (#73, #72), the track
-height presets menu, snap track heights, the preferences dialog's page for `ui.removeTracksWarning` and
+in the track list, the track list keeping a group's controls together and Switch Presets in it, the MIDI tracks'
+Output Group and Channel Width (p. 191), the programs and presets of instrument plugins for Programs (#73, #72), the
+track height presets menu, snap track heights, the preferences dialog's page for `ui.removeTracksWarning` and
 `ui.upDownSelectsTracksOnly` (#162). Folders' group channels, data blocks and Move Selected Tracks to New Folder are in
 [folder-tracks.md](folder-tracks.md). The mixer's R and W are in [mixer-window.md](mixer-window.md).
 
@@ -397,7 +421,8 @@ events refresh the choices, without adding project reads on level changes. The c
   closing when the track list goes away; renaming with Enter and Escape; moving by a drag and undoing it; heights by a
   drag, with Ctrl for all; the wheel; folding from the toggle and the commands, in the event display too; duplicating,
   disabling, enabling and removing from the context menu and the commands; the settings dialog's Add, Remove, Move Up
-  and Reset, saved in the user setting and shown in the rows, and MIDI Channel and Output Routing offered for MIDI
+  and Reset, saved in the user setting and shown in the rows, its Group, Ungroup, preview, Reset All and presets, and
+  MIDI Channel and Output Routing offered for MIDI
   tracks alone; Output Routing choosing ports by display name, excluding hidden ports, hot-plugging, devices and their
   patches, unavailable devices, instrument destinations and Not Connected, Shift+Alt routing only the selected MIDI
   tracks as one undo step and reselecting the current port, an unselected row routed alone with no MIDI track selected

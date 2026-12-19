@@ -5168,3 +5168,66 @@ TEST_CASE("the Direct Routing section picks destinations, switches and sums them
 		app.waitUntil([&] { return !has(element(app, window, control("directRouting.routes.2.active")), "checked"); }));
 	CHECK(select("directRouting.routes.1.active") == nullptr);
 }
+
+TEST_CASE("send pan controls unlink without moving the dry pan and reset to center", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.appUi().showProject();
+	const Added source = addTrack(app, "audio", "Source");
+	const Added effect = addTrack(app, "effect", "Effect");
+	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1024, height});
+	showSends(app, window, source.channel);
+	const std::string section = strip(source.channel) + " [section=sends]";
+	click(app, window, section + " [control=sendPanning]");
+	const std::string pan = section + " [param=\"sends.1.pan\"]";
+	const std::string link = section + " [param=\"sends.1.linkPan\"]";
+	app.call("channel.set",
+		{{"channel", source.channel}, {"pan", -0.75},
+			{"sends", {{{"send", 1}, {"pan", 0.5}, {"linkPan", false}, {"destination", effect.channel}}}}});
+	REQUIRE(app.waitUntil([&] { return valueOf(app, window, pan) == 0.5; }));
+	click(app, window, link);
+	REQUIRE(app.waitUntil([&] { return element(app, window, pan).at("attributes").contains("disabled"); }));
+	CHECK(valueOf(app, window, pan) == -0.75);
+	app.call("channel.set", {{"channel", source.channel}, {"pan", 0.75}});
+	REQUIRE(app.waitUntil([&] { return valueOf(app, window, pan) == 0.75; }));
+	click(app, window, link);
+	REQUIRE(app.waitUntil([&] { return !element(app, window, pan).at("attributes").contains("disabled"); }));
+	REQUIRE(app.waitUntil([&] { return valueOf(app, window, pan) == 0.5; }));
+	const Drag moved = drag(app, window, pan, 80);
+	CHECK(moved.value < 0.5);
+	CHECK(moved.reads <= 1);
+	CHECK(channelJson(app, source.channel).at("pan") == 0.75);
+	// The previous press was a drag: click elsewhere before the reset, including in Release.
+	click(app, window, section + " [control=sendPanning]");
+	click(app, window, section + " [control=sendPanning]");
+	app.ui().click(window, {pan, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, source.channel).at("sends")[0].at("pan") == 0.0; }));
+	CHECK(channelJson(app, source.channel).at("pan") == 0.75);
+	click(app, window, section + " [control=linkSendPanners]");
+	REQUIRE(
+		app.waitUntil([&] { return has(element(app, window, section + " [control=linkSendPanners]"), "checked"); }));
+	const Json allLinked = channelJson(app, source.channel).at("sends");
+	for (const Json& send : allLinked)
+		CHECK(send.at("linkPan") == true);
+	app.call("history.undo");
+	REQUIRE(
+		app.waitUntil([&] { return !has(element(app, window, section + " [control=linkSendPanners]"), "checked"); }));
+	app.call("channel.set",
+		{{"channel", source.channel},
+			{"sends", {{{"send", 1}, {"panner", "combined"}, {"panLeft", -0.4}, {"panRight", 0.4}}}}});
+	for (const auto& reset : {std::pair{"panLeft", -1.0}, std::pair{"panRight", 1.0}})
+	{
+		const char* const field = reset.first;
+		const double expected = reset.second;
+		const std::string knob = section + " [param=\"sends.1." + field + "\"]";
+		const double before = expected * 0.4;
+		REQUIRE(app.waitUntil([&] { return valueOf(app, window, knob) == before; }));
+		app.ui().click(window, {knob, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+		REQUIRE(app.waitUntil([&] { return channelJson(app, source.channel).at("sends")[0].at(field) != before; }));
+		CHECK(channelJson(app, source.channel).at("sends")[0].at(field) == expected);
+		CHECK(valueOf(app, window, knob) == expected);
+	}
+	CHECK(channelJson(app, source.channel).at("pan") == 0.75);
+}

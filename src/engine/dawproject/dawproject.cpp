@@ -963,6 +963,14 @@ namespace gnubase::engine
 					volume.append_attribute("min") = 0.0;
 					volume.append_attribute("max") = volumeToGain(m_project.maxVolume);
 					volume.append_attribute("value") = volumeToGain(send.level);
+					pugi::xml_node pan = node.append_child("Pan");
+					pan.append_attribute("id") = (id + "p").c_str();
+					pan.append_attribute("name") = "Send Pan";
+					pan.append_attribute("unit") = "normalized";
+					pan.append_attribute("min") = 0.0;
+					pan.append_attribute("max") = 1.0;
+					const double position = send.linkPan ? channel.pan : send.pan;
+					pan.append_attribute("value") = panToNormalized(send.linkPan && channel.panBypass ? 0.0 : position);
 					pugi::xml_node enable = node.append_child("Enable");
 					enable.append_attribute("id") = (id + "e").c_str();
 					enable.append_attribute("name") = "Send On";
@@ -1858,6 +1866,8 @@ namespace gnubase::engine
 					Send& send = channel.sends[index];
 					send.preFader = std::string(node.attribute("type").as_string("post")) == "pre";
 					send.on = node.child("Enable").attribute("value").as_bool(true);
+					send.pan = normalizedToPan(finiteNumber(node.child("Pan").attribute("value"), 0.5));
+					send.linkPan = false;
 					const pugi::xml_node volume = node.child("Volume");
 					if (const pugi::xml_attribute id = volume.attribute("id"))
 						m_sendParameters[id.as_string()] = {channel.track, static_cast<uint8_t>(index + 1)};
