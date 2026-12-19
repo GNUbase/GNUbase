@@ -301,10 +301,11 @@ External devices (#1867) and Control Room (#191) are outside the first release a
 
 ## Checks
 
-- tests/routing_tests.cpp: native persistence, linked-edit refusal and undo; independent mono and stereo
-  balance/combined send panning with pre/post taps and post-fader inserts; linked pan automation at block sizes 64 and
-  127. tests/mixerwindow_tests.cpp checks linked values and disabled controls, unlinking, a drag that moves only the
-  send, no repeated project reads, and Ctrl/Cmd-click centering at 1024x600 and 1024x684 in Debug and Release.
+- `tests/routing_tests.cpp`: native persistence, clipboard settings, legacy load, new-track link defaults, linked-edit
+  refusal and undo; independent mono and stereo balance/combined send panning with pre/post taps and post-fader inserts;
+  linked pan automation at block sizes 64 and 127. `tests/mixerwindow_tests.cpp` checks linked values and disabled
+  controls, unlinking, a drag that moves only the send, no repeated project reads, all-send linking and undo, and
+  Ctrl/Cmd-click centering at 1024x600 and 1024x684 in Debug and Release.
 
 - `tests/bus_tests.cpp`: output-bus direct routing mirrors slot 1, switches and sums hardware mappings, leaves summing,
   clears active slots, refuses invalid mappings and input/child busses atomically, saves and loads, undoes, preserves

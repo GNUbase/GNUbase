@@ -820,7 +820,7 @@ namespace gnubase::engine::settings
 					"The level at which listening channels play on the monitoring bus, in dB from -144 to 12.",
 					Json{{"type", "number"}, {"minimum", -144}, {"maximum", 12}}, 0.0},
 				{"audio.linkSendPanners",
-					"Activate Link Panners for New Tracks (reference manual p. 1623): new audio channels' sends "
+					"Activate Link Panners for New Tracks (reference manual p. 1622): new audio channels' sends "
 					"follow the channel panner. Existing tracks are unchanged.",
 					Json{{"type", "boolean"}}, false, true},
 				{"audio.mutePreSends",
