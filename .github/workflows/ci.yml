@@ -585,6 +585,7 @@ jobs:
   # helper only such tests use (-Wunused-function) passes every other job and used to break main's macOS run, which
   # reports after more than two hours (#2506, #2583, #2635, #2636). Clang as on macOS, Debug because it compiles faster
   # than Release, and no tests run: the build is the check, the tests run in the other jobs and in ui-macos.yml.
+  # Main's ruleset "main: CI must pass" requires this check (no-test-plugins), so a red build stops the merge.
   no-test-plugins:
     timeout-minutes: 120
     runs-on: ubuntu-24.04
