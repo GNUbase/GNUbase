@@ -1515,8 +1515,9 @@ namespace gnubase::engine
 					reported != project.pluginParameters.end())
 					for (const PluginParameter& parameter : reported->second)
 						if (parameter.automatable && !parameter.hidden && !parameter.readOnly)
-							slot.parameterInfos.push_back({parameter.id, parameter.minimum, parameter.maximum,
-								parameter.defaultValue, parameter.value, parameter.stepped, parameter.fromPlugin});
+							slot.parameterInfos.push_back(
+								{parameter.id, parameter.minimum, parameter.maximum, parameter.defaultValue,
+									parameter.value, parameter.stepped, parameter.fromPlugin, parameter.interpolates});
 				render.instrumentSlot = std::move(slot);
 			}
 			const auto path = [&project](ObjectId id)
