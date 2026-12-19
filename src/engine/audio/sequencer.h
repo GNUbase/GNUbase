@@ -438,6 +438,8 @@ namespace gnubase::engine
 		// before or passed on meanwhile.
 		bool runEffect(const RunningEffect& running, const graph::EventBuffer& in, graph::EventBuffer& to,
 			uint32_t frames, const graph::TransportBlock& transport) noexcept;
+		// process without playing registered and assignable controllers as control changes.
+		void processEvents(const graph::ProcessContext& context) noexcept;
 		// Runs the inserts above the divider on m_input, which then holds what they play.
 		void runInputEffects(const MidiSequence& sequence, const graph::ProcessContext& context) noexcept;
 		// Runs the effects below the divider on the events in m_own and adds what they play to out.
@@ -651,6 +653,9 @@ namespace gnubase::engine
 		std::array<bool, midi::g_effectSlots> m_sendElsewhere{}; // those sends played to another instrument track
 		uint64_t m_newest = 0;
 		bool m_effects = false; // whether effects played: else the track's own events went to the output
+		// Whether process plays registered and assignable controllers as control changes as it ends; the sequencer
+		// of the sends before the modifiers leaves them for those sends' effects.
+		bool m_expandsParameters = true;
 		// Notes the inserts' output played a note-on for and no note-off since: with effects but no inserts, the
 		// track's own events.
 		std::array<bool, g_notes> m_insertsHeld{};

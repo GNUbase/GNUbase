@@ -2456,38 +2456,64 @@ namespace gnubase::app
 		const std::filesystem::path path = m_resources / "ui" / file;
 		Rml::ElementDocument* document = window.context().LoadDocument(path.generic_u8string());
 		Rml::Element* controls = document != nullptr ? document->GetElementById("transport") : nullptr;
-		Rml::Element* root = controls != nullptr ? controls : document;
-		if (root == nullptr)
+		if (document == nullptr)
 		{
 			m_shell.close(window.id());
 			logging::error("Cannot load {}", path.u8string());
 			return;
 		}
 		document->Show();
-		// The transport panel's #transport gets the controls, a docking window for its sections; the time display
-		// window has its own, at the size it was given. Controls with a command that doesn't exist or parameters it
-		// doesn't take (#446) close the window again, as a document that doesn't load does.
+		const bool panel = controls != nullptr;
+		if (!fillTransport(shown, window, *document))
+		{
+			m_shell.close(window.id());
+			shown.window = 0;
+			return;
+		}
+		// Live reload loads the document again: the controls are made again in the new one.
+		ui::ReloadHook& hook = hookReload(
+			*document,
+			[this, &shown, id = window.id()](Rml::ElementDocument& loaded)
+			{
+				shown.controls.reset();
+				if (ui::Window* found = m_shell.find(id))
+					fillTransport(shown, *found, loaded);
+			},
+			panel ? ui::ReloadHook::Fill(
+						[this, &shown, id = window.id()](Rml::ElementDocument& loaded)
+						{
+							ui::Window* found = m_shell.find(id);
+							Rml::Element* sections = loaded.GetElementById("transport");
+							if (found != nullptr && sections != nullptr && shown.controls)
+								fitTransportPanel(shown, *found, *sections, false);
+						})
+				  : ui::ReloadHook::Fill());
+		if (panel)
+		{
+			m_docking.attach(name, *document);
+			hook.afterAttach();
+			fitTransportPanel(shown, window, *controls, !spec.bounds);
+		}
+	}
+
+	// The transport panel's #transport gets the controls, a docking window for its sections; the time display window
+	// has its own, at the size it was given. Controls with a command that doesn't exist or parameters it doesn't take
+	// (#446) make the window close, as a document that doesn't load does.
+	bool AppUi::fillTransport(TransportWindow& shown, ui::Window& window, Rml::ElementDocument& document)
+	{
+		Rml::Element* controls = document.GetElementById("transport");
+		Rml::Element& root = controls != nullptr ? *controls : document;
 		try
 		{
-			shown.controls = transportControls(*root, window, root == controls);
+			shown.controls = transportControls(root, window, controls != nullptr);
 		}
 		catch (const std::invalid_argument& error)
 		{
-			m_shell.close(window.id());
-			logging::error("Cannot show {}: {}", path.u8string(), error.what());
-			return;
+			logging::error("Cannot show {}: {}", document.GetSourceURL(), error.what());
+			return false;
 		}
 		shown.window = window.id();
-		if (root == controls)
-		{
-			m_docking.attach("transportPanel", *document);
-			// Once the controls show the project, their displays grow with their text, and the panel follows (#1474,
-			// #1527, #1612).
-			m_panelFit.open(window, *controls, !spec.bounds);
-			shown.controls->onShown([this] { m_panelFit.follow(); });
-		}
-		else
-		{
+		if (controls == nullptr)
 			shown.controls->onSize(
 				[this, id = window.id()](int size)
 				{
@@ -2502,7 +2528,25 @@ namespace gnubase::app
 					bounds.height = sized.height;
 					m_shell.setBounds(id, bounds);
 				});
-		}
+		return true;
+	}
+
+	void AppUi::fitTransportPanel(TransportWindow& shown, ui::Window& window, Rml::Element& sections, bool centre)
+	{
+		// Once the controls show the project, their displays grow with their text, and the panel follows (#1474,
+		// #1527, #1612).
+		m_panelFit.open(window, sections, centre);
+		shown.controls->onShown([this] { m_panelFit.follow(); });
+	}
+
+	ui::ReloadHook& AppUi::hookReload(
+		Rml::ElementDocument& document, ui::ReloadHook::Fill before, ui::ReloadHook::Fill after)
+	{
+		m_reloadHooks.erase(std::remove_if(m_reloadHooks.begin(), m_reloadHooks.end(),
+								[](const std::unique_ptr<ui::ReloadHook>& hook) { return !hook->alive(); }),
+			m_reloadHooks.end());
+		return *m_reloadHooks.emplace_back(
+			std::make_unique<ui::ReloadHook>(document, std::move(before), std::move(after)));
 	}
 
 	void AppUi::toggleTransportPanel()
@@ -2634,18 +2678,8 @@ namespace gnubase::app
 			m_transportPanel.controls->edit(field);
 	}
 
-	ui::EventDisplay& AppUi::showProject()
+	void AppUi::releaseProject()
 	{
-		const std::filesystem::path file = m_resources / "ui" / "project.rml";
-		Rml::ElementDocument* document = m_main.context().LoadDocument(file.generic_u8string());
-		Rml::Element* root = document == nullptr ? nullptr : document->GetElementById("event-display");
-		if (root == nullptr)
-		{
-			if (document != nullptr)
-				document->Close();
-			throw std::runtime_error("cannot load the project window from " + file.u8string());
-		}
-		document->Show();
 		m_markerLines.reset();
 		m_tempoLane.reset();
 		m_signatureLane.reset();
@@ -2655,19 +2689,70 @@ namespace gnubase::app
 		m_arrangerLane.reset();
 		m_rulerLanes.reset();
 		m_inPlace.reset();
-		// The transport bar's sections are there when the docking system reads them.
-		m_transportBar.reset();
-		if (Rml::Element* bar = document->GetElementById("transport-bar"))
-			m_transportBar = transportControls(*bar, m_main, true);
-		// Before the docking system fills the Visibility tab with it.
-		m_trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, *document);
-		m_docking.attach("project", *document);
 		m_colorMenu.reset();
 		m_trackList.reset();
 		m_infoLine.reset();
 		if (const std::shared_ptr<FloatingInfoLine> floating = m_floatingInfoLine.lock())
 			floating->line.reset(); // before the event display it shows goes
 		m_toolbarQuantize.reset();
+		m_statusLine.reset();
+		m_workspacesMenu.reset();
+		m_menu.reset();
+		m_eventDisplay.reset();
+		m_transportBar.reset();
+	}
+
+	void AppUi::prepareProject(Rml::ElementDocument& document)
+	{
+		// The transport bar's sections are there when the docking system reads them.
+		if (Rml::Element* bar = document.GetElementById("transport-bar"))
+			m_transportBar = transportControls(*bar, m_main, true);
+		// Before the docking system fills the Visibility tab with it.
+		m_trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, document);
+	}
+
+	ui::EventDisplay& AppUi::showProject()
+	{
+		const std::filesystem::path file = m_resources / "ui" / "project.rml";
+		Rml::ElementDocument* document = m_main.context().LoadDocument(file.generic_u8string());
+		if (document == nullptr || document->GetElementById("event-display") == nullptr)
+		{
+			if (document != nullptr)
+				document->Close();
+			throw std::runtime_error("cannot load the project window from " + file.u8string());
+		}
+		document->Show();
+		releaseProject();
+		prepareProject(*document);
+		// Live reload (Debug builds) loads the document again: the app lets go of what filled the old one, the
+		// docking system attaches the new one, and the app fills that (docs/features/docking.md).
+		m_projectReload = std::make_unique<ui::ReloadHook>(
+			*document,
+			[this](Rml::ElementDocument& loaded)
+			{
+				releaseProject();
+				prepareProject(loaded);
+			},
+			[this](Rml::ElementDocument& loaded) { fillProject(loaded); });
+		m_docking.attach("project", *document);
+		m_projectReload->afterAttach();
+		ui::EventDisplay& display = fillProject(*document);
+		// A profile switch that GNUbase couldn't finish nor undo at the start: the Profile Manager tells the user
+		// (docs/features/profiles.md).
+		m_binding.send("profile.list", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok() && result.value.value("unfinished", false))
+					m_keys.run("window.profiles", engine::Json::object(), m_main, nullptr);
+			});
+		return display;
+	}
+
+	ui::EventDisplay& AppUi::fillProject(Rml::ElementDocument& document)
+	{
+		Rml::Element* root = document.GetElementById("event-display");
+		if (root == nullptr)
+			throw std::runtime_error("the project window has no #event-display");
 		m_eventDisplay = std::make_unique<ui::EventDisplay>(m_engine, m_binding, m_projectReads, m_strings, *root);
 		// Imports into the project window that the engine refuses say why, as the project file commands do (#1976).
 		m_eventDisplay->onImportFailed([this](const std::string& error) { m_files.showError(m_main.id(), error); });
@@ -2704,21 +2789,21 @@ namespace gnubase::app
 					floating && floating->quantize)
 					floating->quantize->showHitpointTracks(hitpointTracks());
 			});
-		if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
+		if (Rml::Element* quantize = document.GetElementById("toolbar-quantize"))
 			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
 				ui::QuantizePanel::Layout::Toolbar,
 				[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
-		m_statusLine = std::make_unique<ui::StatusLine>(m_binding, m_strings, *document);
-		if (Rml::Element* info = document->GetElementById("info-line"))
+		m_statusLine = std::make_unique<ui::StatusLine>(m_binding, m_strings, document);
+		if (Rml::Element* info = document.GetElementById("info-line"))
 		{
 			m_infoLine = std::make_unique<ui::InfoLine>(*m_eventDisplay, m_binding, m_strings, *info);
 			m_docking.arrangeSections(*info); // its fields are the sections of its setup pane, there only now
 		}
-		if (Rml::Element* tracks = document->GetElementById("track-list"))
+		if (Rml::Element* tracks = document.GetElementById("track-list"))
 			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_strings, *tracks);
 		if (m_trackList)
 			m_colorMenu = std::make_unique<ui::ColorMenu>(
-				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
+				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, document);
 		// The color tool's color on its button and its Choose Event Color pane (reference manual pp. 114-115).
 		m_eventDisplay->onToolColor(
 			[this]
@@ -2735,11 +2820,10 @@ namespace gnubase::app
 				if (m_colorMenu)
 					m_colorMenu->openAt(x, y);
 			});
-		m_menuDocument = document->GetObserverPtr();
-		m_menu = std::make_unique<ui::MainMenu>(m_keys, m_main, *document);
+		m_menuDocument = document.GetObserverPtr();
+		m_menu = std::make_unique<ui::MainMenu>(m_keys, m_main, document);
 		applyKeySettings(); // Edit > Macros
-		m_workspacesMenu.reset();
-		if (Rml::Element* workspaces = document->GetElementById("workspaces-menu"))
+		if (Rml::Element* workspaces = document.GetElementById("workspaces-menu"))
 			m_workspacesMenu = std::make_unique<ui::WorkspacesMenu>(m_binding, m_strings, *workspaces);
 		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
@@ -2851,14 +2935,6 @@ namespace gnubase::app
 					if (rename)
 						m_markerLines->rename(marker);
 				});
-		// A profile switch that GNUbase couldn't finish nor undo at the start: the Profile Manager tells the user
-		// (docs/features/profiles.md).
-		m_binding.send("profile.list", engine::Json::object(),
-			[this](const engine::Result& result)
-			{
-				if (result.ok() && result.value.value("unfinished", false))
-					m_keys.run("window.profiles", engine::Json::object(), m_main, nullptr);
-			});
 		return *m_eventDisplay;
 	}
 
@@ -3686,7 +3762,7 @@ namespace gnubase::app
 		m_editor.window = window.id();
 		const std::filesystem::path file = m_resources / "ui" / "editor.rml";
 		Rml::ElementDocument* document = window.context().LoadDocument(file.generic_u8string());
-		Rml::Element* root = document != nullptr ? document->GetElementById("midi-editor") : nullptr;
+		const Rml::Element* root = document != nullptr ? document->GetElementById("midi-editor") : nullptr;
 		if (root == nullptr)
 		{
 			m_shell.close(m_editor.window);
@@ -3695,27 +3771,49 @@ namespace gnubase::app
 			return;
 		}
 		document->Show();
-		// Open in Lower Zone opens the Editor tab in the lower zone (reference manual, p. 1198).
-		m_editor.editor = std::make_unique<ui::MidiEditor>(m_binding, m_strings, m_projectReads, *root, "window",
-			ui::EditorPart::Editor, [this] { m_docking.open("editor"); });
-		m_editor.editor->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
-		m_editor.editor->setCommandRunner(
-			[this](const std::string& command, Rml::Element* zone)
+		const auto fill = [this](Rml::ElementDocument& loaded)
+		{
+			Rml::Element* sections = loaded.GetElementById("midi-editor");
+			if (sections == nullptr)
+				throw std::runtime_error("the editor window has no #midi-editor");
+			// Open in Lower Zone opens the Editor tab in the lower zone (reference manual, p. 1198).
+			m_editor.editor = std::make_unique<ui::MidiEditor>(m_binding, m_strings, m_projectReads, *sections,
+				"window", ui::EditorPart::Editor, [this] { m_docking.open("editor"); });
+			m_editor.editor->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
+			m_editor.editor->setCommandRunner(
+				[this](const std::string& command, Rml::Element* zone)
+				{
+					ui::Window* window = m_shell.find(m_editor.window);
+					m_keys.run(command, engine::Json::object(), window != nullptr ? *window : m_main, zone);
+				});
+			m_editor.editor->setDrumMapSetup(
+				[this]
+				{
+					m_shell.post(
+						[this]
+						{
+							ui::Window* window = m_shell.find(m_editor.window);
+							openDrumMaps(window != nullptr ? *window : m_main);
+						});
+				});
+		};
+		fill(*document);
+		// Live reload loads the document again: the editor and the menu are made again in the new one.
+		ui::ReloadHook& hook = hookReload(
+			*document,
+			[this, fill](Rml::ElementDocument& loaded)
 			{
-				ui::Window* window = m_shell.find(m_editor.window);
-				m_keys.run(command, engine::Json::object(), window != nullptr ? *window : m_main, zone);
-			});
-		m_editor.editor->setDrumMapSetup(
-			[this]
+				m_editor.editor.reset();
+				m_windowMenus.erase(m_editor.window);
+				fill(loaded);
+			},
+			[this](Rml::ElementDocument& loaded)
 			{
-				m_shell.post(
-					[this]
-					{
-						ui::Window* window = m_shell.find(m_editor.window);
-						openDrumMaps(window != nullptr ? *window : m_main);
-					});
+				if (ui::Window* found = m_shell.find(m_editor.window))
+					m_windowMenus[found->id()] = std::make_unique<ui::MainMenu>(m_keys, *found, loaded);
 			});
 		m_docking.attach("editorWindow", *document);
+		hook.afterAttach();
 		m_windowMenus[window.id()] = std::make_unique<ui::MainMenu>(m_keys, window, *document);
 	}
 
@@ -3816,7 +3914,7 @@ namespace gnubase::app
 		shown.window = window.id();
 		const std::filesystem::path file = m_resources / "ui" / "mixer.rml";
 		Rml::ElementDocument* document = window.context().LoadDocument(file.generic_u8string());
-		Rml::Element* root = document != nullptr ? document->GetElementById("mixer") : nullptr;
+		const Rml::Element* root = document != nullptr ? document->GetElementById("mixer") : nullptr;
 		if (root == nullptr)
 		{
 			m_shell.close(shown.window);
@@ -3824,9 +3922,31 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the mixer window from " + file.u8string());
 		}
 		document->Show();
-		shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, *root,
-			"window" + std::to_string(number), ui::MixerKind::Window, mixerActions());
+		const auto fill = [this, &shown, number](Rml::ElementDocument& loaded)
+		{
+			Rml::Element* sections = loaded.GetElementById("mixer");
+			if (sections == nullptr)
+				throw std::runtime_error("the mixer window has no #mixer");
+			shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, *sections,
+				"window" + std::to_string(number), ui::MixerKind::Window, mixerActions());
+		};
+		fill(*document);
+		// Live reload loads the document again: the mixer and the menu are made again in the new one.
+		ui::ReloadHook& hook = hookReload(
+			*document,
+			[this, &shown, fill](Rml::ElementDocument& loaded)
+			{
+				shown.mixer.reset();
+				m_windowMenus.erase(shown.window);
+				fill(loaded);
+			},
+			[this, &shown](Rml::ElementDocument& loaded)
+			{
+				if (ui::Window* found = m_shell.find(shown.window))
+					m_windowMenus[found->id()] = std::make_unique<ui::MainMenu>(m_keys, *found, loaded);
+			});
 		m_docking.attach("mixer" + std::to_string(number), *document);
+		hook.afterAttach();
 		m_windowMenus[window.id()] = std::make_unique<ui::MainMenu>(m_keys, window, *document);
 		m_docking.saveWindows();
 		return shown.mixer.get();

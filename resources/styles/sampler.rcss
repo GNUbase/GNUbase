@@ -16,7 +16,8 @@
 	display: flex;
 	flex-direction: column;
 	height: 100%;
-	overflow: hidden;
+	overflow-x: hidden;
+	overflow-y: auto; /* with an envelope editor shown the parts needn't fit: the sections' headers keep a row */
 }
 
 .sampler-hint
@@ -33,7 +34,7 @@
 .sampler-panel.empty .sampler-toolbar, .sampler-panel.empty .sampler-timeline,
 .sampler-panel.empty .sampler-view, .sampler-panel.empty .sampler-zoom,
 .sampler-panel.empty .sampler-sections, .sampler-panel.empty .sampler-keyboard,
-.sampler-panel.empty .sampler-handles
+.sampler-panel.empty .sampler-handles, .sampler-panel.empty .sampler-envelopes
 {
 	display: none;
 }
@@ -273,7 +274,7 @@
 {
 	display: flex;
 	flex: 0 1 auto;
-	min-height: 0;
+	min-height: 28dp;
 	gap: 8dp;
 	padding: 4dp;
 	overflow: auto;
@@ -290,8 +291,18 @@
 
 .sampler-section-title
 {
+	display: flex;
 	flex-shrink: 0;
+	align-items: center;
+	justify-content: space-between;
 	height: 14dp;
+}
+
+/* The Show/Hide Modulators toggle of the Pitch, Filter and Amp sections' headers (reference manual p. 722). */
+.sampler-section-title button
+{
+	height: 14dp;
+	padding: 0 4dp;
 }
 
 .sampler-control
@@ -363,4 +374,57 @@
 .sampler-handle.root
 {
 	top: 16dp;
+}
+
+/* The envelope editors (reference manual pp. 722-727), one graph each that the section headers' toggles show, .off without
+   one. Code places a node at its time (left of the node) and level (top of its stem and dot, below the graph's top
+   for a level of 0); the sustain node is .sustain and the one being dragged .dragged. */
+.sampler-envelopes
+{
+	flex-shrink: 0;
+}
+
+.sampler-envelope.off, .sampler-node.off
+{
+	display: none;
+}
+
+.sampler-envelope-graph
+{
+	padding: 6dp;
+	margin: 2dp 6dp;
+}
+
+/* Inside the graph's padding, so that the nodes at its edges lie in the graph whole. */
+.sampler-envelope-plot
+{
+	position: relative;
+	height: 64dp;
+}
+
+.sampler-node
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 0;
+}
+
+.sampler-node-stem
+{
+	position: absolute;
+	bottom: 0;
+	width: 1dp;
+	pointer-events: none; /* nodes at the same time overlap: the dots take the clicks */
+}
+
+.sampler-node-dot
+{
+	position: absolute;
+	width: 9dp;
+	height: 9dp;
+	margin-left: -4dp;
+	margin-top: -4dp;
+	cursor: resize;
+	drag: drag;
 }

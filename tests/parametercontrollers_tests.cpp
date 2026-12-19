@@ -64,16 +64,11 @@ namespace
 			return nullptr;
 		}
 
-		// The control changes the snapshot renders, each controller number and 7-bit value.
-		std::vector<std::pair<int, int>> rendered()
+		// The controller events the snapshot renders: a registered or assignable controller is one event, which the
+		// sequencer plays as its four control changes (tests/midieffects_tests.cpp).
+		std::vector<engine::RenderController> rendered()
 		{
-			std::vector<std::pair<int, int>> controls;
-			for (const engine::RenderController& each : engine.renderSnapshots().acquire().channels.at(0).controllers)
-			{
-				REQUIRE(each.type == engine::ControllerType::Control);
-				controls.emplace_back(each.number, engine::midi::controllerToMidi1(each.value));
-			}
-			return controls;
+			return engine.renderSnapshots().acquire().channels.at(0).controllers;
 		}
 
 		engine::Engine engine;
@@ -135,18 +130,26 @@ TEST_CASE("registered and assignable controllers are saved with the project", "[
 	CHECK(f.controllers() == before);
 }
 
-TEST_CASE("registered and assignable controllers play as the control changes of their number and data entry", "[unit]")
+TEST_CASE(
+	"registered and assignable controllers render as one event each, with their number and 32-bit value", "[unit]")
 {
-	// MIDI 1.0's RPN (101, 100) and NRPN (99, 98) numbers, then the value's 14 bits as data entry MSB and LSB (6, 38).
+	// They play as MIDI 1.0's RPN (101, 100) and NRPN (99, 98) numbers, then the value's 14 bits as data entry MSB and
+	// LSB (6, 38), when the track's sequencer hands its events on (tests/midieffects_tests.cpp); in between, the MIDI
+	// effects see each as one event.
 	Fixture f;
 	f.call("controller.add",
 		{{"part", f.part},
 			{"controllers",
 				{{{"position", 0}, {"type", "registered"}, {"number", g_number}, {"value", 0.5}},
 					{{"position", 10}, {"type", "assignable"}, {"number", g_number}, {"value", 1.0}}}}});
-	const std::vector<std::pair<int, int>> expected = {
-		{101, 2}, {100, 3}, {6, 64}, {38, 0}, {99, 2}, {98, 3}, {6, 127}, {38, 127}};
-	CHECK(f.rendered() == expected);
+	const std::vector<engine::RenderController> events = f.rendered();
+	REQUIRE(events.size() == 2);
+	CHECK(events[0].type == engine::ControllerType::Registered);
+	CHECK(events[0].number == g_number);
+	CHECK(events[0].value / 4294967295.0 == Approx(0.5));
+	CHECK(events[1].type == engine::ControllerType::Assignable);
+	CHECK(events[1].number == g_number);
+	CHECK(events[1].value == 0xFFFFFFFFU);
 }
 
 TEST_CASE("MIDI file export writes registered and assignable controllers as control changes", "[integration]")

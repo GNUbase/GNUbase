@@ -28,7 +28,8 @@ namespace Rml
 namespace gnubase::ui
 {
 	// The sampler panel (#1029, reference manual pp. 710-717, 730, docs/features/sampler-track.md), a panel of the
-	// lower zone that shows the selected sampler track: its toolbar (Read Automation, the event received indicator,
+	// lower zone that shows the selected sampler track: its toolbar (Undo and Redo of the panel's own history, which
+	// move only steps that changed a sampler's settings, p. 730, Read Automation, the event received indicator,
 	// Snap to Zero Crossing, Import Audio File, the sample's file name, Normalize Sample, Trim Sample, Revert to Full
 	// Sample, Drag MIDI Phrase to Project, which the event display hears dropped on a track's lane (p. 720), Lock
 	// Parameter Settings and MIDI Reset), the waveform display with the markers of the sample's start and
@@ -101,6 +102,8 @@ namespace gnubase::ui
 
 		void ProcessEvent(Rml::Event& event) override;
 		void build(const engine::Json& processors);
+		void requestHistory();
+		void showHistory();
 		void show();
 		void readTrim();
 		void showMarkers();
@@ -127,6 +130,29 @@ namespace gnubase::ui
 		std::vector<double> sliceMarkers() const;
 		std::string sliceKey() const;
 		void sendSlices(const std::vector<double>& markers, int gesture, const std::string& description);
+
+		// The envelope editors (pp. 722-727, samplerenvelopes.cpp): one envelope's nodes, a time in seconds from the
+		// note's start and a level from 0 to 1 each, and the sustain node's index.
+		struct EnvelopeNode
+		{
+			double time = 0.0;
+			double level = 0.0;
+		};
+		struct EnvelopeView
+		{
+			std::vector<EnvelopeNode> nodes;
+			int sustain = 0;
+		};
+		EnvelopeView envelopeView(int envelope) const;
+		double nodeValue(int envelope, int offset, double fallback) const;
+		double envelopeSpan(int envelope, const EnvelopeView& view) const;
+		std::string envelopeKey(int envelope) const;
+		void sendEnvelope(int envelope, const EnvelopeView& view, int gesture, const std::string& description);
+		void showEnvelopes();
+		void dragNode(const Rml::Event& event);
+		bool doubleClickEnvelope(const Rml::Event& event, Rml::Element* target);
+		void pickNode(const Rml::Event& event, Rml::Element* target);
+		void setSustainNode();
 		void dragSlice(const Rml::Event& event);
 		void addOrRemoveSlice(float mouseX);
 		void setBar(const std::string& id, double first, double second, int gesture);
@@ -165,8 +191,17 @@ namespace gnubase::ui
 		std::string m_handle;      // the keyboard's handle a drag moves: root, low or high
 		std::string m_bar;         // the bar a drag moves: range (Start and End) or loop
 		int m_slice = -1;          // the manual slice marker a drag moves (p. 720)
-		float m_barMouse = 0.0F;   // where its drag began
-		double m_barFrom = 0.0;    // and its markers' values then
+		int m_node = -1;           // the envelope node a drag moves, of the envelope m_envelope (pp. 722-727)
+		int m_envelope = -1;
+		double m_nodeSpan = 1.0; // the seconds that the envelope editor showed when that drag began
+		int m_menuEnvelope = -1; // the envelope and node that the last right click in a graph was at (Set Sustain Node)
+		int m_menuNode = -1;
+		Rml::ObserverPtr<Rml::Element> m_envelopeMenu;       // the graphs' context menu, a child of the document
+		engine::Json m_historySteps = engine::Json::array(); // history.get's steps and position, for Undo and Redo
+		size_t m_historyPosition = 0;
+		std::array<uint32_t, 3> m_envelopeBase{}; // the ids of the envelopes' node counts: pitch, filter and amp
+		float m_barMouse = 0.0F;                  // where its drag began
+		double m_barFrom = 0.0;                   // and its markers' values then
 		double m_barTo = 0.0;
 		// The range selected in the display for Trim Sample (p. 715), shares of the sample from its start whether
 		// Reverse is on or not, none while they are equal; where the drag that selects it began, while it does, and

@@ -156,6 +156,78 @@ namespace gnubase::engine
 			channel.instrumentParameters[processors::g_samplerSliceMarkerCount] = static_cast<double>(markers.size());
 		}
 
+		// Sets one envelope's nodes (reference manual pp. 722-727): the node count, the sustain node and each node's
+		// time and level as the channel's parameters, the ones of the nodes that went away taken out. The amp
+		// envelope's first four nodes are its attack, sustain and release nodes, which Attack, Decay, Sustain and
+		// Release set (p. 726), so they must be at 0 and 0, 1, the sustain level and 0 (levels), and their times set
+		// those.
+		void setEnvelope(Channel& channel, int envelope, const Json& nodes, int sustain)
+		{
+			const bool amp = envelope == processors::AmpEnvelope;
+			const size_t minimum = amp ? 4 : 1;
+			require(nodes.is_array() && nodes.size() >= minimum && nodes.size() <= processors::g_samplerEnvelopeNodes,
+				"nodes must have " + std::to_string(minimum) + " to " +
+					std::to_string(processors::g_samplerEnvelopeNodes) + " nodes");
+			std::vector<std::pair<double, double>> values;
+			for (const Json& node : nodes)
+			{
+				require(node.is_object() && node.contains("time") && node.contains("level") &&
+						node.at("time").is_number() && node.at("level").is_number(),
+					"each node needs a time (seconds) and a level");
+				const double time = node.at("time").get<double>();
+				const double level = node.at("level").get<double>();
+				require(time >= 0.0 && time <= 100.0, "a node's time must be 0 to 100 seconds");
+				require(level >= 0.0 && level <= 1.0, "a node's level must be 0 to 1");
+				require(values.empty() || time >= values.back().first, "the nodes' times must not decrease");
+				values.emplace_back(time, level);
+			}
+			require(sustain >= 0 && sustain < static_cast<int>(values.size()), "sustain must be a node's index");
+			auto& parameters = channel.instrumentParameters;
+			if (amp)
+			{
+				require(values[0].first == 0.0 && values[0].second == 0.0 && values[1].second == 1.0 &&
+						values[3].second == 0.0,
+					"the amp envelope's first node is at time 0 and level 0, its second is at level 1 and its fourth "
+					"at level 0");
+				// Seconds to milliseconds, a rounding off the longest of ten seconds still counting as it.
+				const auto milliseconds = [](double seconds)
+				{
+					require(seconds <= 10.0 + 1e-9,
+						"the amp envelope's attack, decay and release must not be longer than 10 seconds");
+					return std::min(seconds * 1000.0, 10000.0);
+				};
+				const double attack = milliseconds(values[1].first);
+				const double decay = milliseconds(values[2].first - values[1].first);
+				const double release = milliseconds(values[3].first - values[2].first);
+				parameters[Sampler::Attack] = attack;
+				parameters[Sampler::Decay] = decay;
+				parameters[Sampler::Sustain] = values[2].second * 100.0;
+				parameters[Sampler::Release] = release;
+			}
+			const auto count = static_cast<int>(values.size());
+			double stored = amp ? 4.0 : 2.0; // the sampler's defaults
+			if (const auto found = parameters.find(processors::envelopeNodeCount(envelope)); found != parameters.end())
+				stored = found->second;
+			const int old = static_cast<int>(std::lround(stored));
+			parameters[processors::envelopeNodeCount(envelope)] = count;
+			parameters[processors::envelopeSustainNode(envelope)] = sustain;
+			for (int node = 0; node < std::max(count, old); ++node)
+			{
+				const uint32_t time = processors::envelopeNodeTime(envelope, node);
+				const uint32_t level = processors::envelopeNodeLevel(envelope, node);
+				if (node < count && (!amp || node >= 4))
+				{
+					parameters[time] = values[static_cast<size_t>(node)].first;
+					parameters[level] = values[static_cast<size_t>(node)].second;
+				}
+				else
+				{
+					parameters.erase(time);
+					parameters.erase(level);
+				}
+			}
+		}
+
 		// The markers of transient slicing (p. 720): the sample's transients (analysis::OnsetDetector) between Start
 		// and End whose peak reaches the Threshold, at least Min length from the marker before and from End, and in
 		// Transient + Grid mode within Grid catch percent of a grid note value from a line of the grid that starts at
@@ -687,6 +759,47 @@ namespace gnubase::engine
 					"give mode, slices, tempo, grid, markers, threshold, minLength, gridCatch or detect");
 				if (detect)
 					findTransients(project, channel, true);
+				return result(project, channel, context);
+			});
+
+		model.addEdit(engine,
+			{"sampler.envelope", 1,
+				"Sets the nodes of one of the sampler's envelopes (reference manual pp. 722-727): envelope pitch, "
+				"filter or amp, and nodes, up to 512 objects with a time (seconds from the note's start, 0 to 100, "
+				"not decreasing) and a level (0 to 1), and the sustain node's index (default: the one before, kept "
+				"within the nodes). The amp envelope needs at least four nodes, whose first four are its attack, "
+				"sustain and release nodes (p. 726): the first at time 0 and level 0, the second at level 1, the "
+				"fourth at level 0, and their times and the third's level set Attack, Decay, Release and Sustain. The "
+				"nodes are the instrument's parameters like the others, so they are part of the A/B settings. Emits "
+				"channel.changed. Returns the track and its channel.",
+				objectSchema(
+					{{"track", integer}, {"envelope", {{"type", "string"}, {"enum", {"pitch", "filter", "amp"}}}},
+						{"nodes",
+							{{"type", "array"},
+								{"items", objectSchema({{"time", number}, {"level", number}}, {"time", "level"})}}},
+						{"sustain", integer}},
+					{"track", "envelope", "nodes"}),
+				resultSchema, false},
+			"Edit sampler envelope",
+			[](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Channel& channel = samplerChannel(project, parameters.at("track").get<ObjectId>());
+				const std::string name = parameters.at("envelope").get<std::string>();
+				require(name == "pitch" || name == "filter" || name == "amp", "envelope must be pitch, filter or amp");
+				int envelope = processors::AmpEnvelope;
+				if (name == "pitch")
+					envelope = processors::PitchEnvelope;
+				else if (name == "filter")
+					envelope = processors::FilterEnvelope;
+				int current = envelope == processors::AmpEnvelope ? 2 : 1; // the sampler's defaults
+				if (const auto stored = channel.instrumentParameters.find(processors::envelopeSustainNode(envelope));
+					stored != channel.instrumentParameters.end())
+					current = static_cast<int>(std::lround(stored->second));
+				const int count = static_cast<int>(parameters.at("nodes").size());
+				const int sustain = parameters.contains("sustain") ? parameters.at("sustain").get<int>()
+																   : std::clamp(current, 0, std::max(count - 1, 0));
+				setEnvelope(channel, envelope, parameters.at("nodes"), sustain);
 				return result(project, channel, context);
 			});
 

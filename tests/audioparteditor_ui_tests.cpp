@@ -3722,3 +3722,105 @@ TEST_CASE("the Audition button clears when another audition replaces it and clos
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
 	CHECK(f.ran("audition.stop").size() == stops + 1);
 }
+
+TEST_CASE("the Solo Editor button and its mode menu follow the editor's solo settings", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto view = [&] { return f.app.call("editor.get", {{"editor", "window"}}); };
+	CHECK_FALSE(f.has(".ape-solo", "checked"));
+	f.click(of(".ape-solo"));
+	REQUIRE(f.app.waitUntil([&] { return view().at("soloEditor") == true && f.has(".ape-solo", "checked"); }));
+	// The mode: Solo All Parts at first, then the one that follows the Part Editing Mode.
+	CHECK(f.elements("menuitem[ape-solo-mode=allParts]").at(0).at("attributes").contains("checked"));
+	f.click(of(".ape-solo-mode"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("menuitem[ape-solo-mode=editingMode]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-solo-mode=editingMode]"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return view().at("soloEditorMode") == "editingMode" &&
+				f.elements("menuitem[ape-solo-mode=editingMode]").at(0).at("attributes").contains("checked") &&
+				!f.elements("menuitem[ape-solo-mode=allParts]").at(0).at("attributes").contains("checked");
+		}));
+	// A change from the engine shows, and a second click turns Solo Editor off.
+	f.app.call("editor.set", {{"editor", "window"}, {"soloEditor", false}});
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-solo", "checked"); }));
+	f.click(of(".ape-solo"));
+	REQUIRE(f.app.waitUntil([&] { return view().at("soloEditor") == true && f.has(".ape-solo", "checked"); }));
+	f.click(of(".ape-solo"));
+	REQUIRE(f.app.waitUntil([&] { return view().at("soloEditor") == false && !f.has(".ape-solo", "checked"); }));
+}
+
+TEST_CASE("the Audition Volume slider sets the level of the Audition button and the play tool", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 1; }));
+	CHECK_FALSE(f.ran("audition.start").at(0).at("parameters").contains("level")); // full volume sends none
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.stop").size() == 1; }));
+	// A drag from the middle of the slider far to the left: its lowest, -40 dB.
+	const Json slider = f.box(".ape-audition-volume");
+	const auto y = static_cast<int>(slider.at("y").get<double>() + (slider.at("height").get<double>() / 2.0));
+	const auto x = static_cast<int>(slider.at("x").get<double>());
+	f.drag({"", 0, ui::Point{x + static_cast<int>(slider.at("width").get<double>() / 2.0), y}},
+		{"", 0, ui::Point{std::max(1, x - 300), y}});
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 2; }));
+	const double level = f.ran("audition.start").at(1).at("parameters").at("level").get<double>();
+	CHECK(level > 0.0);
+	CHECK(level < 0.1);
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.stop").size() == 2; }));
+	// The play tool plays at it too.
+	f.tool("play");
+	f.click(f.at(0.25, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 3; }));
+	CHECK(f.ran("audition.start").at(2).at("parameters").at("level").get<double>() == level);
+}
+
+TEST_CASE("the audio part editor's zoom tool zooms to a rectangle's time, and Escape drops it", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto shows = [&](double start, double end)
+	{
+		const Json found = f.elements(".ape-ruler");
+		if (found.empty())
+			return false;
+		const Json& attributes = found.at(0).at("attributes");
+		return std::abs(std::stod(attributes.value("start", "nan")) - start) < 0.02 &&
+			std::abs(std::stod(attributes.value("end", "nan")) - end) < 0.02;
+	};
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	f.tool("zoom");
+	const size_t before = f.steps();
+	// The rectangle shows while it drags, and the display zooms to its time, dragged in either direction.
+	f.press(f.at(1.0, 0));
+	f.moveTo(f.at(0.5, 1));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	CHECK(shows(0.0, 2.0));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.0); }));
+	CHECK(!f.has(".ape-rectangle", "shown"));
+	// Another rectangle within it: its time again.
+	f.press(f.at(0.0, 0, 0.5));
+	f.moveTo(f.at(0.25, 1, 0.5));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 0.75); }));
+	// Escape ends one without its effect, and the release after it does nothing.
+	f.press(f.at(0.0, 0, 0.25));
+	f.moveTo(f.at(0.125, 1, 0.25));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.app.ui().key(f.window, "Escape");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-rectangle", "shown"); }));
+	f.release();
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shows(0.5, 0.75));
+	CHECK(f.steps() == before);
+}

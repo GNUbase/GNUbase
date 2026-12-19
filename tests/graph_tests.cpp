@@ -9,6 +9,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -185,6 +186,14 @@ namespace
 	NodeDesc node(NodeKind kind, int channels, std::shared_ptr<Processor> processor = nullptr, ObjectId object = 0)
 	{
 		return {kind, object, defaultFormat(channels), std::move(processor)};
+	}
+
+	// An output bus that plays on the device, as describe marks it.
+	NodeDesc deviceBus(int channels, std::shared_ptr<Processor> processor = nullptr)
+	{
+		NodeDesc bus = node(NodeKind::OutputBus, channels, std::move(processor));
+		bus.toDevice = true;
+		return bus;
 	}
 
 	// Writes the node's first side-chain input to its output, so a test can see what the graph delivered.
@@ -889,6 +898,135 @@ TEST_CASE("a merge with a single input path adds no delay", "[unit]")
 		std::vector<float>{0.0f, 0.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
 }
 
+TEST_CASE("every output bus on the device is late by the longest of them, so the outputs line up", "[unit]")
+{
+	// The input reaches output A through a processor that delays it by 6 samples and output B directly. B is delayed
+	// by as much, so both play the input at the same time; the channel after B, like a track that records it, is late
+	// by the same.
+	GraphDesc graph;
+	graph.nodes.push_back(node(NodeKind::InputBus, 1));
+	graph.nodes.push_back(node(NodeKind::PluginSlot, 1, std::make_shared<Delayed>(6)));
+	graph.nodes.push_back(deviceBus(1));
+	graph.nodes.push_back(deviceBus(1));
+	graph.nodes.push_back(node(NodeKind::Channel, 1));
+	graph.audio = {{0, 1}, {1, 2}, {0, 3}, {3, 4}};
+	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);
+	CHECK(compiled.pathLatency(2) == 6);
+	CHECK(compiled.pathLatency(3) == 6);
+	CHECK(compiled.pathLatency(4) == 6);
+
+	constexpr uint32_t frames = 16;
+	for (uint32_t block = 0; block < 2; ++block)
+	{
+		for (uint32_t i = 0; i < frames; ++i)
+			compiled.audio(0)[0][i] = static_cast<float>((block * frames) + i + 1);
+		compiled.process(frames);
+		for (uint32_t i = 0; i < frames; ++i)
+		{
+			const uint32_t frame = (block * frames) + i;
+			const float expected = frame >= 6 ? static_cast<float>(frame - 6 + 1) : 0.0f;
+			CHECK(compiled.audio(2)[0][i] == expected);
+			CHECK(compiled.audio(3)[0][i] == expected);
+			CHECK(compiled.audio(4)[0][i] == expected);
+		}
+	}
+}
+
+TEST_CASE("a child bus keeps its own path latency and what it feeds isn't delayed twice", "[unit]")
+{
+	// A child bus feeds a parent behind a plugin that delays by 6, and a spare output bus plays the input directly.
+	// Only the output busses on the device are raised: the child stays at 0, the parent and the spare end at 6.
+	GraphDesc graph;
+	graph.nodes.push_back(node(NodeKind::InputBus, 1));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 1)); // the child bus
+	graph.nodes.push_back(node(NodeKind::PluginSlot, 1, std::make_shared<Delayed>(6)));
+	graph.nodes.push_back(deviceBus(1));
+	graph.nodes.push_back(deviceBus(1));
+	graph.audio = {{0, 1}, {1, 2}, {2, 3}, {0, 4}};
+	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);
+	CHECK(compiled.pathLatency(1) == 0);
+	CHECK(compiled.pathLatency(3) == 6);
+	CHECK(compiled.pathLatency(4) == 6);
+
+	constexpr uint32_t frames = 16;
+	for (uint32_t i = 0; i < frames; ++i)
+		compiled.audio(0)[0][i] = static_cast<float>(i + 1);
+	compiled.process(frames);
+	for (uint32_t i = 0; i < frames; ++i)
+	{
+		const float expected = i >= 6 ? static_cast<float>(i - 6 + 1) : 0.0f;
+		CHECK(compiled.audio(3)[0][i] == expected);
+		CHECK(compiled.audio(4)[0][i] == expected);
+	}
+}
+
+TEST_CASE("a child bus of an output bus with a processor of its own isn't raised", "[unit]")
+{
+	// The output bus delays by 4 and has a child bus; a spare output bus has none. Both end at 4, not at 8.
+	GraphDesc graph;
+	graph.nodes.push_back(node(NodeKind::InputBus, 1));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 1)); // the child bus
+	graph.nodes.push_back(deviceBus(1, std::make_shared<Delayed>(4)));
+	graph.nodes.push_back(deviceBus(1));
+	graph.audio = {{0, 1}, {1, 2}, {0, 3}};
+	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);
+	CHECK(compiled.pathLatency(1) == 0);
+	CHECK(compiled.pathLatency(2) == 4);
+	CHECK(compiled.pathLatency(3) == 4);
+}
+
+TEST_CASE("an output bus with a processor of its own lines up with the others after it", "[unit]")
+{
+	// Output B's processor delays by 4, output A's path by 10: B's input is delayed by 6, so both outputs are late
+	// by 10 and not by more.
+	GraphDesc graph;
+	graph.nodes.push_back(node(NodeKind::InputBus, 1));
+	graph.nodes.push_back(node(NodeKind::PluginSlot, 1, std::make_shared<Delayed>(10)));
+	graph.nodes.push_back(deviceBus(1));
+	graph.nodes.push_back(deviceBus(1, std::make_shared<Delayed>(4)));
+	graph.audio = {{0, 1}, {1, 2}, {0, 3}};
+	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);
+	CHECK(compiled.pathLatency(2) == 10);
+	CHECK(compiled.pathLatency(3) == 10);
+
+	constexpr uint32_t frames = 32;
+	for (uint32_t i = 0; i < frames; ++i)
+		compiled.audio(0)[0][i] = static_cast<float>(i + 1);
+	compiled.process(frames);
+	for (uint32_t i = 0; i < frames; ++i)
+	{
+		const float expected = i >= 10 ? static_cast<float>(i - 10 + 1) : 0.0f;
+		CHECK(compiled.audio(2)[0][i] == expected);
+		CHECK(compiled.audio(3)[0][i] == expected);
+	}
+}
+
+TEST_CASE("output busses without latency keep the graph's path latency at zero", "[unit]")
+{
+	GraphDesc graph;
+	graph.nodes.push_back(node(NodeKind::InputBus, 1));
+	graph.nodes.push_back(deviceBus(1));
+	graph.nodes.push_back(deviceBus(1));
+	graph.audio = {{0, 1}, {0, 2}};
+	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);
+	CHECK(compiled.pathLatency(1) == 0);
+	CHECK(compiled.pathLatency(2) == 0);
+}
+
+TEST_CASE("only an output bus without a parent bus or channel plays on the device", "[unit]")
+{
+	RenderSnapshot snapshot;
+	snapshot.busses = {{1, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}},
+		{2, BusDirection::Output, ChannelFormat::Stereo, {}, 0, {0, 1}},
+		{3, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}}};
+	snapshot.busses[2].parentChannel = 7; // a group's child bus; its parent channel is not in the snapshot
+	const GraphDesc graph = describe(snapshot);
+	REQUIRE(graph.nodes.size() == 3);
+	CHECK(graph.nodes[0].toDevice);
+	CHECK(!graph.nodes[1].toDevice);
+	CHECK(!graph.nodes[2].toDevice);
+}
+
 TEST_CASE("the graph of a render snapshot routes channels to busses, groups and instruments", "[unit]")
 {
 	// Busses: stereo in, stereo out. Channels: audio track -> group -> out, MIDI track -> instrument -> out.
@@ -918,6 +1056,8 @@ TEST_CASE("the graph of a render snapshot routes channels to busses, groups and 
 	REQUIRE(graph.nodes.size() == 6);
 	CHECK(graph.nodes[0].kind == NodeKind::InputBus);
 	CHECK(graph.nodes[1].kind == NodeKind::OutputBus);
+	CHECK(graph.nodes[1].toDevice);
+	CHECK(!graph.nodes[0].toDevice);
 	CHECK(graph.nodes[2].kind == NodeKind::Channel);
 	CHECK(graph.nodes[2].object == 10);
 	CHECK(graph.nodes[4].format == ChannelFormat::None);
@@ -997,4 +1137,50 @@ TEST_CASE("a channel with plugin slots has a source node and a node per slot bef
 	CHECK(routed[7].at("kind") == "channelSource");
 	CHECK(routed[7].at("audioInputs") == Json::array({2}));
 	CHECK(routed[3].at("audioInputs") == Json::array({8}));
+}
+
+TEST_CASE("an event buffer replaces events with several in place, as far as it has room", "[unit]")
+{
+	using graph::ProcessEvent;
+	const auto doubled = [](const ProcessEvent& event, std::array<ProcessEvent, 4>& made)
+	{
+		if (event.key != 1)
+			return size_t{0};
+		made[0] = event;
+		made[1] = event;
+		made[1].key = 11;
+		made[2] = event;
+		made[2].key = 12;
+		return size_t{3};
+	};
+	const auto filled = [](size_t capacity)
+	{
+		graph::EventBuffer events(capacity);
+		for (const int each : {0, 1, 2})
+		{
+			ProcessEvent event;
+			event.type = ProcessEvent::Type::Controller;
+			event.key = static_cast<uint8_t>(each);
+			event.offset = static_cast<uint32_t>(each);
+			events.add(event);
+		}
+		return events;
+	};
+	const auto keys = [](const graph::EventBuffer& events)
+	{
+		std::vector<int> result;
+		for (const ProcessEvent& event : events)
+			result.push_back(event.key);
+		return result;
+	};
+	graph::EventBuffer room = filled(8);
+	room.expand(doubled);
+	CHECK(keys(room) == std::vector<int>{0, 1, 11, 12, 2});
+	// With room for one more only, the event takes its place and one more, and the rest keeps its order.
+	graph::EventBuffer tight = filled(4);
+	tight.expand(doubled);
+	CHECK(keys(tight) == std::vector<int>{0, 1, 11, 2});
+	graph::EventBuffer full = filled(3);
+	full.expand(doubled);
+	CHECK(keys(full) == std::vector<int>{0, 1, 2});
 }
