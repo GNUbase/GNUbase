@@ -210,8 +210,8 @@
 					</div>
 					<!-- The track controls preset in use, and Switch Presets (reference manual p. 191) -->
 					<div class="track-list-footer">
-						<span id="track-preset-name" class="track-preset-name"/>
-						<button id="switch-track-presets" class="icon-only" menu="track-presets-menu" title="Switch Presets"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
+						<span id="track-preset-name" class="track-preset-name" data-i18n-user=""/>
+						<button id="switch-track-presets" class="icon-only" menu="track-presets-menu" data-i18n-title="toolbar.switchTrackPresets"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
 					</div>
 				</div>
 				<splitter for="trackList"/>

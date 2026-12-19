@@ -3927,6 +3927,28 @@ TEST_CASE("the track controls settings dialog resets everything and saves preset
 	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("tempo") == Json::array());
 }
 
+TEST_CASE("the track list's footer has room of its own: the last track scrolls above it", "[ui]")
+{
+	Tracks tracks;
+	uint64_t last = 0;
+	for (int i = 0; i < 30; ++i)
+		last = tracks.add({{"type", "audio"}});
+	tracks.rows(30);
+	tracks.display.scrollVertically(1.0e6);
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	const Json button = tracks.box("#switch-track-presets");
+	const Json controls = tracks.box(row(last) + " .track-controls");
+	const Json lastRow = tracks.box(row(last));
+	CHECK(controls.at("y").get<int>() + controls.at("height").get<int>() <= button.at("y").get<int>());
+	CHECK(lastRow.at("y").get<int>() + lastRow.at("height").get<int>() <=
+		tracks.box("#track-list .track-list-footer").at("y").get<int>());
+	// The event display's lanes end level with the rows.
+	CHECK(tracks.box("event-lanes.events").at("y").get<int>() +
+			tracks.box("event-lanes.events").at("height").get<int>() ==
+		tracks.box("#track-list .track-rows").at("y").get<int>() +
+			tracks.box("#track-list .track-rows").at("height").get<int>());
+}
+
 TEST_CASE("the track list keeps a group's controls side by side when the controls area wraps them", "[ui]")
 {
 	Tracks tracks;
@@ -4016,8 +4038,12 @@ TEST_CASE("the MIDI tracks' Output Group and Channel Width sets the width of the
 	tracks.rows(1);
 	const auto width = [&tracks, midi](const char* control)
 	{ return tracks.box(row(midi) + " [control=" + control + "]").at("width").get<int>(); };
+	// A controls area wide enough for the unit and the buttons before it (a unit wider than the area shrinks to it).
+	tracks.app.call(
+		"settings.set", {{"key", "ui.trackWidths"}, {"value", {{"name", 120}, {"controls", {{"midi", 200}}}}}});
+	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, row(midi) + " .output-group").empty(); }));
 	// The default is as wide as the two controls always were: 96 and 44 dp, and 2 dp between them.
-	CHECK(width("output") == 96);
+	REQUIRE(tracks.app.waitUntil([&] { return width("output") == 96; }));
 	CHECK(width("midiChannel") == 44);
 
 	// The width is for both: the channel keeps its width and the output takes the rest.
@@ -4025,6 +4051,18 @@ TEST_CASE("the MIDI tracks' Output Group and Channel Width sets the width of the
 		{{"key", "ui.trackWidths"}, {"value", {{"name", 120}, {"controls", {{"midi", 200}}}, {"output", 180}}}});
 	REQUIRE(tracks.app.waitUntil([&] { return width("output") == 134; }));
 	CHECK(width("midiChannel") == 44);
+
+	// The unit of the two has the width, and the output control fills what the channel control leaves of it.
+	CHECK(tracks.box(row(midi) + " .output-group").at("width") == 180);
+	// Apart, the output control has the width alone and the channel control keeps the width its style sheet gives it.
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControls"}, {"value", {{"midi", Json::array({"output", "mute", "midiChannel"})}}}});
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(midi) + " .output-group").empty(); }));
+	REQUIRE(tracks.app.waitUntil([&] { return width("output") == 180; }));
+	CHECK(width("midiChannel") == 44);
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControls"}, {"value", {{"midi", Json::array({"mute", "solo", "output", "midiChannel"})}}}});
+	REQUIRE(tracks.app.waitUntil([&] { return width("output") == 134; }));
 
 	// Alone, the output control has all of it.
 	tracks.app.call(

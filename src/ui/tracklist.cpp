@@ -462,11 +462,6 @@ namespace gnubase::ui
 						return index;
 			return std::string::npos;
 		}
-
-		// The width of the MIDI tracks' output control: ui.trackWidths' output is that of the Output Group and Channel
-		// (reference manual p. 191), so with the channel control beside it (its 44 dp and the 2 dp margin) that is
-		// left out.
-		constexpr double g_channelControlWidth = 46.0;
 	}
 
 	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root)
@@ -1667,17 +1662,40 @@ namespace gnubase::ui
 			// A group's controls (ui.trackControlGroups) go in one unit, so that they wrap onto the next line together.
 			std::string rml;
 			const Json groups = m_groups.value(row.type, Json::array());
+			// The output and channel controls side by side are a unit, which has the setting's width.
+			const auto pairAt = [&shown](size_t index)
+			{
+				return index + 1 < shown.size() &&
+					((shown[index] == "output" && shown[index + 1] == "midiChannel") ||
+						(shown[index] == "midiChannel" && shown[index + 1] == "output"));
+			};
+			const auto pairRml = [&shown](size_t index)
+			{
+				return R"(<span class="output-group">)" + buttonRml(shown[index]) + buttonRml(shown[index + 1]) +
+					"</span>";
+			};
 			for (size_t next = 0; next < shown.size();)
 			{
 				const size_t group = groupOf(groups, shown[next]);
 				size_t end = next + 1;
 				while (group != std::string::npos && end < shown.size() && groupOf(groups, shown[end]) == group)
 					++end;
+				if (end == next + 1 && pairAt(next) && group == std::string::npos &&
+					groupOf(groups, shown[next + 1]) == std::string::npos)
+				{
+					rml += pairRml(next);
+					next += 2;
+					continue;
+				}
 				const bool together = end - next > 1;
 				if (together)
 					rml += R"(<span class="control-group">)";
-				for (; next < end; ++next)
-					rml += buttonRml(shown[next]);
+				while (next < end)
+				{
+					const bool pair = next + 1 < end && pairAt(next);
+					rml += pair ? pairRml(next) : buttonRml(shown[next]);
+					next += pair ? 2 : 1;
+				}
 				if (together)
 					rml += "</span>";
 			}
@@ -1702,11 +1720,13 @@ namespace gnubase::ui
 			for (Rml::Element* button : buttons)
 			{
 				const auto name = button->GetAttribute<Rml::String>("control", "");
+				// The output control alone has the width; beside the channel control, their unit has it, and the style
+				// sheets give the output control what the channel control leaves.
 				if (name == "output" && outputWidth)
-					setWidth(button,
-						*outputWidth -
-							(std::find(shown.begin(), shown.end(), "midiChannel") != shown.end() ? g_channelControlWidth
-																								 : 0.0));
+				{
+					Rml::Element* parent = button->GetParentNode();
+					setWidth(parent != nullptr && parent->IsClassSet("output-group") ? parent : button, *outputWidth);
+				}
 				if (name == "currentTempo" || name == "tempoType")
 				{
 					m_tempoFields.emplace_back(button->GetObserverPtr()); // fields, which showTempo fills

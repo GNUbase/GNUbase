@@ -1020,6 +1020,7 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	};
 	audited("#menu-bar");
 	audited("#track-list .track-list-header");
+	audited("#track-list .track-list-footer");
 	audited("#status-line");
 	audited("#transport-bar");
 	// The toolbar's sections that show nothing from menus or from C++ that isn't migrated yet: Snap and Grid Type show

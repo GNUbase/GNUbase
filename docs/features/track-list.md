@@ -149,8 +149,10 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   deep in folders or in a narrow track list, the name gives way; what still doesn't fit is hidden at the row's right.
   The dialog keeps what the setting has that it doesn't know, such as another type's width from a later GNUbase.
   `output` (60 to 400 dp, default 142) is the MIDI tracks' Output Group and Channel Width (p. 191), global like the
-  name's: the width of the `output` control, and with the `midiChannel` control beside it (44 dp and 2 dp between them)
-  of the two together, so the output control has the rest. The settings dialog's `#output-width` has it.
+  name's. With the `output` and `midiChannel` controls next to each other, the row puts them in a
+  `span.output-group`, which has that width; the style sheet gives the channel control its own width and the output
+  control, which flexes, the rest. Apart, or with only one of them shown, the `output` control has the width alone
+  and the channel control keeps its style sheet's. The settings dialog's `#output-width` has it.
 - **Track colors** (#1314). Code gives a track's `.track-color` strip its color as `background-color` and, only
   while the track has one, the attribute `color`; the themes do the rest. An Alt-click on the row left of the name
   opens the Choose Track Color pane for the track ([colors.md](colors.md)). The default theme, after the mockup
@@ -340,10 +342,11 @@ and Escape drop the changes.
   choosing one puts its values into the dialog (only the controls its type has), and OK applies them; Delete takes
   the chosen preset away. The setting's schema takes each preset's members as `ui.trackControls`,
   `ui.trackControlGroups` and `ui.trackWidths` do, so `settings.set` refuses one the dialog couldn't apply. Switch
-  Presets (`#switch-track-presets`, in the track list's lower right corner) opens `#track-presets-menu` with the presets
-  by name, and a click sets `ui.trackControls`, `ui.trackControlGroups` and `ui.trackWidths` to the preset's values for
+  Presets (`#switch-track-presets`, in the footer's right corner, a 24 dp strip under the rows that they and the event
+  display's lanes end above, so the last track scrolls clear of it) opens `#track-presets-menu` with the presets by
+  name, and a click sets `ui.trackControls`, `ui.trackControlGroups` and `ui.trackWidths` to the preset's values for
   the types it names (a width it doesn't have at the default, the groups of a type it names without any are none);
-  `#track-preset-name`, in the lower left corner, shows the name of the first preset the three settings are those of,
+  `#track-preset-name`, in the footer's left corner, shows the name of the first preset the three settings are those of,
   and the menu checks it; after any other change it is empty.
 - **Reset All** (p. 191) sets the controls, groups and widths of every type, and the global name and output
   widths, to the defaults.

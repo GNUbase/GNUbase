@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The track controls settings dialog (#81, docs/features/track-list.md, reference manual pp. 189-191): which
      controls the track list shows for each track type, and in which order, each type's controls area width and the
-     track name width (#493) and the MIDI tracks' output width. app::AppUi opens it (the UI command track.controlsSettings, the track list's settings
-     button and context menu). Its Lua edits copies of the user settings ui.trackControls and ui.trackWidths and OK
-     saves them with settings.set, which the track list follows. Mute and solo can't be hidden. Group and Ungroup
-     keep controls side by side (ui.trackControlGroups), the preview shows the type's controls area with a frame,
-     Reset All restores every type and presets (ui.trackControlPresets) save and recall all of it (reference manual
-     pp. 190-191). -->
+     track name width (#493) and the MIDI tracks' output width. app::AppUi opens it (the UI command
+     track.controlsSettings, the track list's settings button and context menu). Its Lua edits copies of the user
+     settings ui.trackControls and ui.trackWidths and OK saves them with settings.set, which the track list follows.
+     Mute and solo can't be hidden. Group and Ungroup keep controls side by side (ui.trackControlGroups), the preview
+     shows the type's controls area with a frame, Reset All restores every type and presets (ui.trackControlPresets)
+     save and recall all of it (reference manual pp. 190-191). -->
 <rml>
 <head>
 	<title>Track Controls Settings</title>
