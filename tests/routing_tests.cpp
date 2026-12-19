@@ -208,6 +208,13 @@ TEST_CASE(
 	const Json wet =
 		run(mixer.client, "bus.add", {{"direction", "output"}, {"ports", {"Output 3", "Output 4"}}}).at("bus").at("id");
 	run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"output", wet}});
+	// The divider and the sends before the plugin: moving a plugin that is already there past the fader makes the
+	// engine load it again, and its audio passes unchanged until it is ready, which on a busy runner outlasts the first
+	// render.
+	mixer.set({{"preFaderSlots", 0}, {"pan", -1.0}, {"volume", -6.020599913279624},
+		{"sends",
+			{{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"preFader", pre}, {"pan", 1.0},
+				{"panner", combined ? "combined" : "balance"}, {"panLeft", 1.0}, {"panRight", 1.0}}}}});
 	const Json slot = run(mixer.client, "plugin.insert", {{"channel", mixer.track}, {"plugin", "builtin:gainPan"}})
 						  .at("slot")
 						  .at("id");
@@ -215,10 +222,6 @@ TEST_CASE(
 	run(mixer.client, "parameter.set",
 		{{"channel", mixer.track}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}},
 			{"value", -12.0}});
-	mixer.set({{"preFaderSlots", 0}, {"pan", -1.0}, {"volume", -6.020599913279624},
-		{"sends",
-			{{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"preFader", pre}, {"pan", 1.0},
-				{"panner", combined ? "combined" : "balance"}, {"panLeft", 1.0}, {"panRight", 1.0}}}}});
 	const auto peaks = [&]
 	{
 		const Json start = run(mixer.client, "audio.get").at("capturedFrames");

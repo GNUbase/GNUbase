@@ -30,9 +30,9 @@ namespace gnubase::ui
 	{
 		// The markers and the handles are drag elements: their drag events come wherever the mouse is, and the
 		// dragend wherever the button goes up, outside the window too.
-		constexpr std::array<Rml::EventId, 7> g_events = {Rml::EventId::Dragstart, Rml::EventId::Drag,
+		constexpr std::array<Rml::EventId, 8> g_events = {Rml::EventId::Dragstart, Rml::EventId::Drag,
 			Rml::EventId::Dragend, Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Change,
-			Rml::EventId::Mousedown};
+			Rml::EventId::Mousedown, Rml::EventId::Keydown};
 
 		constexpr int64_t g_maxPixels = 65536;  // media.peaks' limits
 		constexpr double g_dragThreshold = 3.0; // dp the mouse moves before a press in the display selects a range
@@ -259,11 +259,29 @@ namespace gnubase::ui
 			const std::string name =
 				std::array<const char*, 3>{"pitch", "filter", "amp"}.at(static_cast<size_t>(envelope));
 			envelopes.append(R"(<div class="sampler-envelope off" id="sampler-envelope-)").append(name).append(R"(">)");
+			// The focused node's Time and Level and Fixed Mode (pp. 724-725).
+			envelopes.append(R"(<div class="sampler-envelope-bar"><span class="sampler-label">Time</span>)");
+			envelopes.append(R"(<valuefield class="sampler-node-field" title="Time" min="0" max="100" default="0")")
+				.append(R"( value="0" decimals="3" unit="s" id="sampler-envelope-time-)")
+				.append(name)
+				.append(R"(" envelope-field="time" envelope=")")
+				.append(std::to_string(envelope))
+				.append(R"("/><span class="sampler-label">Level</span>)");
+			envelopes.append(R"(<valuefield class="sampler-node-field" title="Level" min="0" max="100" default="0")")
+				.append(R"( value="0" decimals="1" unit="%" id="sampler-envelope-level-)")
+				.append(name)
+				.append(R"(" envelope-field="level" envelope=")")
+				.append(std::to_string(envelope))
+				.append(R"("/><button type="toggle" title="Fixed Mode" id="sampler-envelope-fixed-)")
+				.append(name)
+				.append(R"(" envelope=")")
+				.append(std::to_string(envelope))
+				.append(R"(">Fixed</button></div>)");
 			envelopes.append(R"(<div class="sampler-envelope-graph" id="sampler-envelope-graph-)").append(name);
 			envelopes.append(R"(" envelope-graph=")").append(std::to_string(envelope));
 			envelopes.append(R"(" contextmenu=")").append(menuId);
 			envelopes.append(R"("><div class="sampler-envelope-plot" id="sampler-envelope-plot-)").append(name);
-			envelopes.append(R"("/></div></div>)");
+			envelopes.append(R"("><div class="sampler-node-rect off"/></div></div></div>)");
 		}
 		element.SetInnerRML(
 			R"(<div class="sampler-panel empty" id="sampler-panel" focuszone="sampler">)"
@@ -310,8 +328,13 @@ namespace gnubase::ui
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
 			holder->SetInnerRML(R"(<menu class="sampler-envelope-menu" id=")" + menuId +
-				R"("><menuitem sampler-action="sustain">Set Sustain Node)"
-				R"(</menuitem></menu>)");
+				R"("><menuitem sampler-action="copy">Copy</menuitem>)"
+				R"(<menuitem sampler-action="paste">Paste</menuitem>)"
+				R"(<menuitem sampler-action="replace">Replace</menuitem>)"
+				R"(<menuitem sampler-action="duplicate">Duplicate</menuitem>)"
+				R"(<menuitem sampler-action="invert">Invert Levels</menuitem>)"
+				R"(<menuitem sampler-action="reverse">Reverse Times</menuitem>)"
+				R"(<menuitem sampler-action="sustain">Set Sustain Node</menuitem></menu>)");
 			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 			menu->AddEventListener(Rml::EventId::Click, this);
 			m_envelopeMenu = menu->GetObserverPtr();
@@ -592,6 +615,8 @@ namespace gnubase::ui
 		{
 			showMessage(""); // what failed concerned the track shown before
 			m_selectedFrom = m_selectedTo = 0.0;
+			m_nodeSelection = {};
+			m_nodeFocus = {-1, -1, -1};
 		}
 		m_track = channel != nullptr ? track : 0;
 		showHistory();
@@ -1445,8 +1470,15 @@ namespace gnubase::ui
 				panel != nullptr && within(target, find("sampler-display")))
 				panel->Focus();
 			m_pressX = event.GetParameter<float>("mouse_x", 0.0F);
+			m_pressY = event.GetParameter<float>("mouse_y", 0.0F);
 			if (event.GetParameter("button", 0) == 1)
-				pickNode(event, target); // a right click in an envelope's graph: the node Set Sustain Node takes
+				pickNode(event, target); // a right click in an envelope's graph: the node its menu works on
+			else if (event.GetParameter("button", 0) == 0 && m_track != 0)
+				pressNode(event, target, false);
+			return;
+		case Rml::EventId::Keydown:
+			if (envelopeKeyDown(event, target))
+				event.StopPropagation();
 			return;
 		case Rml::EventId::Dragstart:
 			if (m_track == 0)
@@ -1465,6 +1497,10 @@ namespace gnubase::ui
 					--m_gesture;
 					showEnvelopes();
 				}
+			}
+			else if (target != nullptr && target->GetId().rfind("sampler-envelope-plot-", 0) == 0)
+			{
+				beginRectangle(*target);
 			}
 			else if (const Rml::Element* marker = withAttribute(target, "marker"); marker != nullptr)
 			{
@@ -1502,6 +1538,11 @@ namespace gnubase::ui
 			}
 			return;
 		case Rml::EventId::Drag:
+			if (m_rectangle)
+			{
+				dragRectangle(event);
+				return;
+			}
 			if (m_selecting)
 			{
 				// Only once the mouse moved a few dp from the press: a press that wobbles less is a click.
@@ -1563,9 +1604,10 @@ namespace gnubase::ui
 				m_slice = -1;
 				showMarkers();
 			}
-			if (m_node >= 0)
+			if (m_node >= 0 || m_rectangle)
 			{
 				m_node = -1;
+				m_rectangle = false;
 				showEnvelopes();
 			}
 			return;
@@ -1577,12 +1619,20 @@ namespace gnubase::ui
 		{
 			if (const Rml::Element* menu = m_envelopeMenu.get(); menu != nullptr && event.GetCurrentElement() == menu)
 			{
-				if (withAttribute(target, "sampler-action") != nullptr)
-					setSustainNode();
+				if (const Rml::Element* item = withAttribute(target, "sampler-action"); item != nullptr)
+					menuAction(m_menuEnvelope, item->GetAttribute<Rml::String>("sampler-action", ""));
 				return;
 			}
 			if (target == nullptr || m_track == 0)
 				return;
+			if (withAttribute(target, "node") != nullptr)
+			{
+				// A click on one of several selected nodes leaves it alone. RmlUi sends the Click that ends a drag
+				// before its Dragend, while the node is still being dragged: that one selects nothing.
+				if (m_node < 0)
+					pressNode(event, target, true);
+				return;
+			}
 			// An Alt-click in the display adds a manual slice marker there, or takes one away (p. 720).
 			if (event.GetParameter<int>("alt_key", 0) != 0 && value("Playback mode") >= 0.5 &&
 				std::lround(value("Slice mode")) >= 2 && within(target, find("sampler-display")))
@@ -1646,6 +1696,20 @@ namespace gnubase::ui
 		}
 		case Rml::EventId::Change:
 		{
+			if (!m_showing && target != nullptr && target->HasAttribute("envelope-field"))
+			{
+				changeNodeField(target->GetAttribute<int>("envelope", 0),
+					target->GetAttribute<Rml::String>("envelope-field", "") == "time",
+					static_cast<double>(event.GetParameter<float>("value", 0.0F)),
+					event.GetParameter<int>("gesture", 0));
+				return;
+			}
+			if (!m_showing && target != nullptr && target->GetId().rfind("sampler-envelope-fixed-", 0) == 0)
+			{
+				m_fixed.at(static_cast<size_t>(std::clamp(target->GetAttribute<int>("envelope", 0), 0, 2))) =
+					event.GetParameter<bool>("value", false);
+				return;
+			}
 			if (!m_showing && target != nullptr && target->GetId().rfind("sampler-envelope-toggle-", 0) == 0)
 			{
 				showEnvelopes();

@@ -18,6 +18,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Rml
@@ -152,7 +153,22 @@ namespace gnubase::ui
 		void dragNode(const Rml::Event& event);
 		bool doubleClickEnvelope(const Rml::Event& event, Rml::Element* target);
 		void pickNode(const Rml::Event& event, Rml::Element* target);
-		void setSustainNode();
+		void menuAction(int envelope, const std::string& action);
+		bool moveNodes(EnvelopeView& view, int envelope, double time, double level, int from = 0) const;
+		enum class Insert : uint8_t
+		{
+			Plain,   // among the nodes
+			Shift,   // the nodes from its start on move later (Fixed Mode off)
+			Replace, // the nodes it covers go (Fixed Mode on)
+		};
+		static std::vector<int> insertNodes(
+			EnvelopeView& view, int envelope, std::vector<EnvelopeNode> added, Insert how);
+		void pressNode(const Rml::Event& event, Rml::Element* target, bool click);
+		void selectNodes(int envelope, std::set<int> nodes, int focus);
+		void beginRectangle(Rml::Element& plot);
+		void dragRectangle(const Rml::Event& event);
+		bool envelopeKeyDown(const Rml::Event& event, Rml::Element* target);
+		void changeNodeField(int envelope, bool time, double value, int gesture);
 		void dragSlice(const Rml::Event& event);
 		void addOrRemoveSlice(float mouseX);
 		void setBar(const std::string& id, double first, double second, int gesture);
@@ -196,6 +212,18 @@ namespace gnubase::ui
 		double m_nodeSpan = 1.0; // the seconds that the envelope editor showed when that drag began
 		int m_menuEnvelope = -1; // the envelope and node that the last right click in a graph was at (Set Sustain Node)
 		int m_menuNode = -1;
+		double m_menuTime = 0.0; // and the time in its graph (Paste)
+		// The nodes selected in each envelope and the focused one (p. 726), Fixed Mode (p. 724), the nodes that Copy
+		// took (times from the first) and the rectangle that a drag in a graph draws, with the nodes selected before.
+		std::array<std::set<int>, 3> m_nodeSelection;
+		std::array<int, 3> m_nodeFocus{-1, -1, -1};
+		std::array<bool, 3> m_fixed{};
+		std::vector<EnvelopeNode> m_clipboard;
+		bool m_rectangle = false;
+		std::pair<double, double> m_rectangleFrom; // the time and level where it began and where it is now
+		std::pair<double, double> m_rectangleTo;
+		std::set<int> m_rectangleBase;
+		float m_pressY = 0.0F;
 		Rml::ObserverPtr<Rml::Element> m_envelopeMenu;       // the graphs' context menu, a child of the document
 		engine::Json m_historySteps = engine::Json::array(); // history.get's steps and position, for Undo and Redo
 		size_t m_historyPosition = 0;
