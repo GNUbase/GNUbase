@@ -88,7 +88,8 @@ namespace gnubase::engine
 		Json describe(const Project& project, const Slot& slot, const SlotStatus& status)
 		{
 			Json json = toJson(slot);
-			json.erase("state"); // only files need it
+			json.erase("state"); // only files need them
+			json.erase("otherState");
 			const Channel& channel = project.channels.at(slot.channel);
 			const auto index = static_cast<size_t>(
 				std::distance(channel.slots.begin(), std::find(channel.slots.begin(), channel.slots.end(), slot.id)));
@@ -127,7 +128,9 @@ namespace gnubase::engine
 				processors::findBuiltinPlugin(plugin) != nullptr};
 		}
 
-		Json insertPlugin(Project& project, CommandContext& context, const SlotStatus& status,
+		std::filesystem::path defaultPresetFile(const Engine& engine, const std::string& plugin);
+
+		Json insertPlugin(Project& project, CommandContext& context, const SlotStatus& status, const Engine& engine,
 			const plugins::PluginManager& manager, const plugins::HostManager& hosts)
 		{
 			const Json& parameters = context.parameters();
@@ -150,6 +153,10 @@ namespace gnubase::engine
 			slot.channel = channel.id;
 			slot.plugin = plugin;
 			slot.name = known.name;
+			if (const std::filesystem::path preset = defaultPresetFile(engine, plugin); !preset.empty())
+				if (const std::optional<std::string> bytes = files::readFile(preset);
+					bytes.has_value() && !bytes->empty())
+					slot.state = std::make_shared<const std::vector<uint8_t>>(bytes->begin(), bytes->end());
 			channel.slots.insert(channel.slots.begin() + index, slot.id);
 			const ObjectId id = slot.id;
 			project.slots[id] = std::move(slot);
@@ -359,9 +366,16 @@ namespace gnubase::engine
 			return ".state";
 		}
 
+		constexpr const char* g_defaultPresetsKey = "plugins.defaultPresets";
+
+		std::filesystem::path presetFolder(const Engine& engine, const std::string& plugin)
+		{
+			return engine.settingsDirectory() / "Plugin Presets" / safeFileName(plugin);
+		}
+
 		std::filesystem::path presetFolder(const Engine& engine, const Slot& slot)
 		{
-			return engine.settingsDirectory() / "Plugin Presets" / safeFileName(slot.plugin);
+			return presetFolder(engine, slot.plugin);
 		}
 
 		constexpr std::array<const char*, 7> g_presetAttributes = {
@@ -412,12 +426,34 @@ namespace gnubase::engine
 			setPresetAttributes(presetAttributesFile(presetFolder(engine, slot)), name, attributes);
 		}
 
-		std::filesystem::path presetFile(const Engine& engine, const Slot& slot, const std::string& name)
+		std::filesystem::path presetFile(const Engine& engine, const std::string& plugin, const std::string& name)
 		{
 			const std::string problem = fileNameProblem(name);
 			require(problem.empty(), problem);
 			require(!engine.settingsDirectory().empty(), "there is no settings folder to keep plugin presets in");
-			return presetFolder(engine, slot) / std::filesystem::u8path(name + presetExtension(slot.plugin));
+			return presetFolder(engine, plugin) / std::filesystem::u8path(name + presetExtension(plugin));
+		}
+
+		std::filesystem::path presetFile(const Engine& engine, const Slot& slot, const std::string& name)
+		{
+			return presetFile(engine, slot.plugin, name);
+		}
+
+		// The preset file a plugin's default preset names, or empty when the plugin has none or its name isn't valid.
+		std::filesystem::path defaultPresetFile(const Engine& engine, const std::string& plugin)
+		{
+			if (engine.settingsDirectory().empty())
+				return {};
+			const Json& defaults = engine.setting(g_defaultPresetsKey);
+			if (!defaults.is_object())
+				return {};
+			const auto found = defaults.find(plugin);
+			if (found == defaults.end() || !found->is_string())
+				return {};
+			const std::string name = found->get<std::string>();
+			if (name.empty() || !fileNameProblem(name).empty())
+				return {};
+			return presetFolder(engine, plugin) / std::filesystem::u8path(name + presetExtension(plugin));
 		}
 
 		std::string lowerAscii(std::string text)
@@ -586,7 +622,9 @@ namespace gnubase::engine
 			"puts it before the fader; otherwise it is after the fader), plugin, name, bypass, active, the parameters "
 			"set on its plugin (see parameter.list), its split (the mono channels its stereo output is routed to, "
 			"left and right, absent when off), its sideChain (the sources of its side-chain inputs: each input, "
-			"channel, level and preFader, absent when off) and the status of its plugin in the audio engine: "
+			"channel, level and preFader, absent when off), its A/B settings (settingsB, which bank is active, and "
+			"the inactive bank's otherParameters once the first switch copied it) and the status of its plugin in "
+			"the audio engine: "
 			"\"loading\" (being made or "
 			"activated, while the audio passes it unchanged), \"active\", \"inactive\", \"failed\" (it couldn't be "
 			"made or activated), \"unavailable\" (this build has no such plugin) or \"noDevice\" (no audio device is "
@@ -616,8 +654,8 @@ namespace gnubase::engine
 				objectSchema({{"channel", idSchema}, {"plugin", {{"type", "string"}}}, {"index", indexSchema}},
 					{"channel", "plugin"}),
 				slotResult, false},
-			[this, &manager, &hosts](Project& project, CommandContext& context)
-			{ return insertPlugin(project, context, m_slotStatus, manager, hosts); });
+			[this, &engine, &manager, &hosts](Project& project, CommandContext& context)
+			{ return insertPlugin(project, context, m_slotStatus, engine, manager, hosts); });
 		add(engine,
 			{"plugin.remove", 1,
 				"Removes a slot and its plugin; the slots below it move up. Emits plugin.removed with the slot's id. "
@@ -973,6 +1011,16 @@ namespace gnubase::engine
 				require(std::filesystem::is_regular_file(file, error) && !error, "there is no plugin preset " + name);
 				require(std::filesystem::remove(file, error) && !error, "cannot remove plugin preset " + name);
 				setPresetAttributes(engine, slot, name, Json::object());
+				const std::string plugin = slot.plugin;
+				const Json& defaults = engine.setting(g_defaultPresetsKey);
+				if (defaults.is_object() && defaults.value(plugin, std::string()) == name)
+					engine.modifySetting(context, g_defaultPresetsKey,
+						[&plugin](const Json& current)
+						{
+							Json remaining = current.is_object() ? current : Json::object();
+							remaining.erase(plugin);
+							return remaining;
+						});
 				const Json result = {{"name", name}, {"file", file.u8string()}};
 				context.emit("plugin.presetsChanged", {{"slot", slot.id}, {"name", name}});
 				return result;
@@ -1057,6 +1105,151 @@ namespace gnubase::engine
 					slot, "plugin.pasteSettings", [state](plugins::PluginSlot& processor)
 					{ return processor.loadState(state, plugin::StateContext::Duplicate); },
 					"the plugin cannot load the settings", "");
+			});
+		const Json defaultEntry = objectSchema(
+			{{"plugin", {{"type", "string"}}}, {"name", {{"type", "string"}}}, {"file", {{"type", "string"}}}},
+			{"plugin", "name", "file"});
+		const Json pluginId = {{"type", "string"}, {"minLength", 1}};
+		addControl(engine,
+			{"plugin.setDefaultPreset", 1,
+				"Makes the GNUbase user preset name (plugin.savePreset) the default preset of the plugin id (Default "
+				"Preset, reference manual p. 569). Every new slot of that plugin that plugin.insert creates starts "
+				"with its state in the same undo step as the creation. The defaults are kept in the user setting "
+				"plugins.defaultPresets, not in the project. Refuses a missing user preset. Changes no project or "
+				"history; announces plugin.presetsChanged with the plugin id.",
+				objectSchema(
+					{{"plugin", pluginId}, {"name", {{"type", "string"}, {"minLength", 1}}}}, {"plugin", "name"}),
+				defaultEntry, false},
+			[&engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const std::string& plugin = parameters.at("plugin").get<std::string>();
+				const std::string& name = parameters.at("name").get<std::string>();
+				const std::filesystem::path file = presetFile(engine, plugin, name);
+				std::error_code error;
+				require(std::filesystem::is_regular_file(file, error) && !error, "there is no plugin preset " + name);
+				engine.modifySetting(context, g_defaultPresetsKey,
+					[&plugin, &name](const Json& current)
+					{
+						Json defaults = current.is_object() ? current : Json::object();
+						defaults[plugin] = name;
+						return defaults;
+					});
+				context.emit("plugin.presetsChanged", {{"plugin", plugin}});
+				return Json{{"plugin", plugin}, {"name", name}, {"file", file.u8string()}};
+			});
+		addControl(engine,
+			{"plugin.clearDefaultPreset", 1,
+				"Clears the default preset of the plugin id (plugin.setDefaultPreset). New slots of the plugin start "
+				"with its defaults again. Changes no project or history; announces plugin.presetsChanged with the "
+				"plugin id.",
+				objectSchema({{"plugin", pluginId}}, {"plugin"}), objectSchema({{"plugin", pluginId}}, {"plugin"}),
+				false},
+			[&engine](CommandContext& context)
+			{
+				const std::string& plugin = context.parameters().at("plugin").get<std::string>();
+				engine.modifySetting(context, g_defaultPresetsKey,
+					[&plugin](const Json& current)
+					{
+						Json defaults = current.is_object() ? current : Json::object();
+						defaults.erase(plugin);
+						return defaults;
+					});
+				context.emit("plugin.presetsChanged", {{"plugin", plugin}});
+				return Json{{"plugin", plugin}};
+			});
+		addControl(engine,
+			{"plugin.defaultPresets", 1,
+				"The default preset of each plugin that has one (plugin.setDefaultPreset): each entry has the plugin "
+				"id, the user preset name and its file. The defaults are the user setting plugins.defaultPresets.",
+				objectSchema({}),
+				objectSchema({{"defaults", {{"type", "array"}, {"items", defaultEntry}}}}, {"defaults"}), true},
+			[&engine](CommandContext&)
+			{
+				Json defaults = Json::array();
+				const Json& setting = engine.setting(g_defaultPresetsKey);
+				if (setting.is_object())
+					for (const auto& entry : setting.items())
+					{
+						const std::string& plugin = entry.key();
+						if (!entry.value().is_string())
+							continue;
+						const std::string name = entry.value().get<std::string>();
+						const std::filesystem::path file = defaultPresetFile(engine, plugin);
+						const std::filesystem::path resolved = file.empty()
+							? presetFolder(engine, plugin) / std::filesystem::u8path(name + presetExtension(plugin))
+							: file;
+						defaults.push_back({{"plugin", plugin}, {"name", name}, {"file", resolved.u8string()}});
+					}
+				return Json{{"defaults", std::move(defaults)}};
+			});
+		add(engine,
+			{"plugin.compare", 1,
+				"Switches a slot between its A and B settings (reference manual pp. 565-566). The slot's current "
+				"state and parameters are the active bank; the first switch copies them to the other bank and makes "
+				"the copy active, so edits after it change that bank. Further switches swap the two banks. The "
+				"active bank is the slot's settingsB; both banks are saved in native project data and GNUbase's "
+				"entry in DAWproject files. Refuses an empty slot. One undo step named Switch plugin A/B settings; "
+				"emits plugin.changed and returns the slot.",
+				objectSchema({{"slot", idSchema}}, {"slot"}), slotResult, false},
+			[this](Project& project, CommandContext& context)
+			{
+				Slot& slot = findSlot(project, context.parameters());
+				require(!slot.plugin.empty(), "slot " + std::to_string(slot.id) + " is empty");
+				const auto reportedValues = [&project, &slot]
+				{
+					std::map<uint32_t, SlotParameterValue> values;
+					if (const auto reported = project.pluginParameters.find(slot.id);
+						reported != project.pluginParameters.end())
+						for (const PluginParameter& parameter : reported->second)
+							values[parameter.id] = SlotParameterValue{parameter.value, parameter.fromPlugin};
+					return values;
+				};
+				if (!slot.otherParameters.has_value())
+				{
+					slot.otherParameters = slot.parameters;
+					slot.otherState = slot.state;
+					slot.otherValues = reportedValues();
+					slot.settingsB = true;
+				}
+				else
+				{
+					std::shared_ptr<const std::vector<uint8_t>> targetState = slot.otherState;
+					std::map<uint32_t, double> targetParameters = std::move(*slot.otherParameters);
+					if (targetState && targetState == slot.state && targetParameters != slot.parameters)
+						targetState = std::make_shared<const std::vector<uint8_t>>(*targetState);
+					const std::map<uint32_t, double> previousParameters = std::move(slot.parameters);
+					slot.parameters = std::move(targetParameters);
+					slot.otherParameters = previousParameters;
+					slot.otherState = std::exchange(slot.state, std::move(targetState));
+					slot.settingsB = !slot.settingsB;
+					const std::map<uint32_t, SlotParameterValue> targetValues = std::move(slot.otherValues);
+					slot.otherValues = reportedValues();
+					if (auto reported = project.pluginParameters.find(slot.id);
+						reported != project.pluginParameters.end())
+						for (PluginParameter& parameter : reported->second)
+						{
+							if (const auto found = targetValues.find(parameter.id); found != targetValues.end())
+							{
+								parameter.value = found->second.value;
+								parameter.fromPlugin = found->second.fromPlugin;
+							}
+							else if (const auto active = slot.parameters.find(parameter.id);
+								active != slot.parameters.end())
+							{
+								parameter.value = active->second;
+								parameter.fromPlugin = false;
+							}
+							else if (previousParameters.count(parameter.id) != 0)
+							{
+								parameter.value = parameter.defaultValue;
+								parameter.fromPlugin = true;
+							}
+						}
+				}
+				Json described = describe(project, slot, m_slotStatus);
+				context.emit("plugin.changed", {{"slot", described}});
+				return Json{{"slot", std::move(described)}};
 			});
 		const Json pluginParameter = objectSchema(
 			{{"id", {{"type", "integer"}}}, {"name", {{"type", "string"}}}, {"module", {{"type", "string"}}},
