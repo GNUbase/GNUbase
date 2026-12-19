@@ -445,6 +445,11 @@ namespace gnubase::ui
 		}
 	}
 
+	std::string trackControlRml(const std::string& control)
+	{
+		return buttonRml(control);
+	}
+
 	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root)
 		: m_display(display), m_binding(binding), m_strings(strings), m_userFrames(binding,
 																		  [this](int)

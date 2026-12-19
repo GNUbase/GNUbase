@@ -880,6 +880,16 @@ TEST_CASE("the track controls groups and presets are settings of their own", "[u
 		{{"controls", {{"audio", Json::array({"mute", "solo"})}}}, {"groups", groups}, {"widths", {{"name", 100}}}}}};
 	CHECK(store.set("ui.trackControlPresets", preset));
 	CHECK_THROWS(store.set("ui.trackControlPresets", Json{{"Slim", 3}}));
+	// A preset's members are as strict as the settings they stand for.
+	CHECK_THROWS(store.set("ui.trackControlPresets", Json{{"P", {{"controls", {{"audio", Json::array({"bogus"})}}}}}}));
+	CHECK_THROWS(store.set("ui.trackControlPresets", Json{{"P", {{"widths", {{"name", "x"}}}}}}));
+	CHECK_THROWS(store.set(
+		"ui.trackControlPresets", Json{{"P", {{"groups", {{"audio", Json::array({Json::array({"record"})})}}}}}}));
+	// Lua sends a type without controls as an empty object: it is an empty list, in the setting and in a preset.
+	CHECK(store.set("ui.trackControls", Json{{"tempo", Json::object()}}));
+	CHECK(store.value("ui.trackControls").at("tempo") == Json::array());
+	CHECK(store.set("ui.trackControlPresets", Json{{"None", {{"controls", {{"tempo", Json::object()}}}}}}));
+	CHECK(store.value("ui.trackControlPresets").at("None").at("controls").at("tempo") == Json::array());
 }
 
 TEST_CASE("the user settings have typed keys with valid defaults", "[unit]")

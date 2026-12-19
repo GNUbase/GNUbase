@@ -3781,8 +3781,12 @@ TEST_CASE("the track controls settings dialog groups controls and keeps a group 
 	CHECK(dialog.numbers().at("write") == "2");
 	CHECK(dialog.numbers().at("record") == "1");
 
-	// The preview shows the groups together in a frame as wide as the controls area.
+	// The preview shows the groups together in a frame as wide as the controls area, with the track list's controls:
+	// as wide as they are in a track row.
 	CHECK(elements(tracks.app, "#controls-preview button").size() == all.size());
+	for (const std::string control : {"mute", "record", "monitor", "channelConfiguration"})
+		CHECK(tracks.box("#controls-preview [control=" + control + "]").at("width") ==
+			tracks.box("#track-list .track-controls [control=" + control + "]").at("width"));
 	CHECK(elements(tracks.app, "#controls-preview .preview-group").size() == 2);
 	CHECK(elements(tracks.app, "#controls-preview .preview-group button").size() == 4);
 	dialog.type("#controls-area-width", "100");
@@ -3805,13 +3809,27 @@ TEST_CASE("the track controls settings dialog groups controls and keeps a group 
 	tracks.click("#controls-remove");
 	CHECK(dialog.numbers() == std::map<std::string, std::string>{{"monitor", "1"}, {"record", "1"}});
 
-	// Ungroup works on the group of the selected control; OK saves the groups and the dialog shows them again.
+	// Ungroup from the group's first control takes the whole group apart.
 	dialog.select({"record"});
 	tracks.click("#controls-ungroup");
 	CHECK(dialog.numbers().empty());
+	// From another member of it, only that control leaves the group.
 	dialog.select({"record", "monitor", "read"});
 	tracks.click("#controls-group");
 	CHECK(dialog.numbers().size() == 3);
+	dialog.select({"read"});
+	tracks.click("#controls-ungroup");
+	CHECK(dialog.numbers() == std::map<std::string, std::string>{{"monitor", "1"}, {"record", "1"}});
+	dialog.select({"record", "monitor", "read"});
+	tracks.click("#controls-group");
+	CHECK(dialog.numbers().size() == 3);
+	dialog.select({"monitor"});
+	tracks.click("#controls-ungroup");
+	CHECK(dialog.numbers().empty()); // record and read are not next to each other any more
+	dialog.select({"record", "monitor", "read"});
+	tracks.click("#controls-group");
+	CHECK(dialog.numbers().size() == 3);
+	// OK saves the groups and the dialog shows them again.
 	dialog.ok();
 	CHECK(groups() == Json({{"audio", Json::array({Json::array({"record", "monitor", "read"})})}}));
 	const ControlsDialog again(tracks);
@@ -3876,4 +3894,24 @@ TEST_CASE("the track controls settings dialog resets everything and saves preset
 	tracks.click("#controls-delete-preset");
 	CHECK(presets() == Json::object());
 	CHECK(elements(tracks.app, "#controls-preset").at(0).at("options").size() == 1);
+	tracks.click("#controls-cancel");
+	REQUIRE(tracks.app.waitUntil([&] { return !ControlsDialog::isOpen(tracks.app); }));
+
+	// A preset keeps only the controls its type has (a settings file may hold others, such as trim for audio), and a
+	// type without any control saves.
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControlPresets"},
+			{"value", {{"Odd", {{"controls", {{"audio", Json::array({"mute", "trim", "solo"})}}}}}}}});
+	const ControlsDialog odd(tracks);
+	odd.choosePreset(1);
+	CHECK(odd.values("#visible-controls") == Strings{"mute", "solo"});
+	tracks.click("#controls-types > [value=tempo]");
+	odd.select({"tempoTrack", "currentTempo", "tempoType"});
+	tracks.click("#controls-remove");
+	CHECK(odd.values("#visible-controls").empty());
+	odd.name("None");
+	tracks.click("#controls-save-preset");
+	CHECK(presets().at("None").at("controls").at("tempo") == Json::array());
+	odd.ok();
+	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("tempo") == Json::array());
 }

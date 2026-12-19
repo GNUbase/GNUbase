@@ -58,15 +58,17 @@
 			padding: 2dp;
 		}
 
-		.preview-group
+		/* The controls are the track list's, drawn by its styles, only to look at. */
+		#controls-preview, #controls-preview *
 		{
-			display: inline-block;
-			white-space: nowrap;
+			pointer-events: none;
+			tab-index: none;
 		}
 
-		#controls-preview button
+		.preview-group
 		{
-			margin: 1dp;
+			display: flex;
+			flex-wrap: nowrap;
 		}
 
 		.presets
@@ -335,7 +337,7 @@
 		-- controls together.
 		function dialog.preview(document, type)
 			local function button(control)
-				return '<button disabled="disabled">' .. names[control] .. "</button>"
+				return gnubase.ui.trackControlRml{control = control}
 			end
 			local parts, done = {}, {}
 			for _, control in ipairs(visible(type)) do
@@ -473,21 +475,24 @@
 			dialog.show(document, picked)
 		end
 
-		-- Ungroups the groups the selected controls are in.
+		-- Ungroups: the group's first (topmost) control selected takes the whole group apart, another member of it only
+		-- itself out of the group (reference manual p. 191), where tidy keeps what is left side by side as a group.
 		function dialog.ungroup(document)
 			local type = valueOf(document, "controls-types")
 			local picked = selection(document, "visible-controls")
-			local kept = {}
-			for _, group in ipairs(groups[type]) do
-				local selected = false
-				for _, control in ipairs(picked) do
-					selected = selected or contains(group, control)
-				end
-				if not selected then
-					kept[#kept + 1] = group
+			for _, control in ipairs(picked) do
+				local index = groupIndex(type, control)
+				if index and groups[type][index][1] == control then
+					table.remove(groups[type], index)
+				elseif index then
+					for place, member in ipairs(groups[type][index]) do
+						if member == control then
+							table.remove(groups[type][index], place)
+							break
+						end
+					end
 				end
 			end
-			groups[type] = kept
 			dialog.show(document, picked)
 		end
 
@@ -590,7 +595,13 @@
 				return
 			end
 			for type in pairs(available) do
-				settings[type] = copy(preset.controls and preset.controls[type] or defaults[type])
+				-- only the controls the type has: a preset may come from a settings file
+				settings[type] = {}
+				for _, control in ipairs(preset.controls and preset.controls[type] or defaults[type]) do
+					if contains(available[type], control) then
+						table.insert(settings[type], control)
+					end
+				end
 				groups[type] = {}
 				for index, group in ipairs(preset.groups and preset.groups[type] or {}) do
 					groups[type][index] = copy(group)
@@ -658,7 +669,9 @@
 			</div>
 		</div>
 		<div class="preview-host">
-			<div id="controls-preview" class="display"/>
+			<div class="track-list">
+				<div id="controls-preview" class="display track-controls"/>
+			</div>
 		</div>
 		<div class="row widths">
 			<label for="controls-area-width">Controls Area Width</label>
