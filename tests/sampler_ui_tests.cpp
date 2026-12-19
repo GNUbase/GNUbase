@@ -1055,6 +1055,7 @@ TEST_CASE("the sampler panel's Undo and Redo move only its own settings steps", 
 {
 	// Reference manual pp. 712, 730.
 	Fixture f;
+	const uint64_t second = f.app.call("sampler.create").at("track").at("id").get<uint64_t>();
 	f.open();
 	const auto shown = [&](double cutoff)
 	{
@@ -1080,16 +1081,27 @@ TEST_CASE("the sampler panel's Undo and Redo move only its own settings steps", 
 	REQUIRE(f.app.waitUntil([&] { return !enabled("#sampler-undo"); }));
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return enabled("#sampler-undo"); }));
+
+	// The step is the first track's: the second sampler track's panel has no Undo for it, and it is back for the first.
+	f.select(second);
+	REQUIRE(f.app.waitUntil([&] { return !enabled("#sampler-undo"); }));
+	f.select(f.track);
+	REQUIRE(f.app.waitUntil([&] { return enabled("#sampler-undo"); }));
 }
 
 TEST_CASE("the sampler panel's envelope editors add, move, and remove nodes and set the sustain node", "[ui]")
 {
-	// Reference manual pp. 722-727 (#1122): a click adds a node, a drag moves it, a Shift-click makes it the sustain
-	// node and an Alt-click takes it away, each one undo step through sampler.envelope.
+	// Reference manual pp. 722-727 (#1122): a double-click on the curve adds a node, a drag moves it and the nodes
+	// after it, the graph's context menu makes it the sustain node and a double-click on a node takes it away (but not
+	// the sustain node), each one undo step through sampler.envelope.
 	Fixture f;
 	f.app.setDpRatio(1.0F);
 	f.open();
 	CHECK(f.has("#sampler-envelope-pitch", "off"));
+	// The toggle is in the Pitch section's header.
+	REQUIRE(
+		f.elements(".sampler-section[section=pitch] .sampler-section-title #sampler-envelope-toggle-pitch").size() ==
+		1);
 	f.click("#sampler-envelope-toggle-pitch");
 	REQUIRE(f.app.waitUntil([&] { return !f.has("#sampler-envelope-pitch", "off"); }));
 	// The default envelope has two nodes: the start at level 0 and the second at level 1, both at 0 s.
@@ -1109,39 +1121,72 @@ TEST_CASE("the sampler panel's envelope editors add, move, and remove nodes and 
 		const Json found = node(index);
 		return found.size() == 1 ? std::stod(found[0].at("attributes").value(name, "-1")) : -1.0;
 	};
-	const size_t steps = f.app.call("history.get").at("steps").size();
+	const auto at = [&](double time, double level)
+	{ return ui::Point{static_cast<int>(x + (width * time)), static_cast<int>(y + (height * (1.0 - level)))}; };
+	const auto steps = [&] { return f.app.call("history.get").at("steps").size(); };
+	const size_t before = steps();
 
-	// A click at the middle of the graph, a quarter below its top, adds a node there (the span is one second).
-	f.app.ui().click(std::nullopt,
-		{"", 0, ui::Point{static_cast<int>(x + (width * 0.5)), static_cast<int>(y + (height * 0.25))}},
-		ui::MouseButton::Left, 1, {});
+	// A single click in the graph adds nothing; a double-click at the middle, a quarter below its top, adds a node
+	// there (the span is one second).
+	f.app.ui().click(std::nullopt, {"", 0, at(0.25, 0.5)}, ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.parameter("Pitch envelope node count") == 2.0);
+	CHECK(steps() == before);
+	f.app.ui().click(std::nullopt, {"", 0, at(0.5, 0.75)}, ui::MouseButton::Left, 2, {});
 	REQUIRE(f.app.waitUntil([&] { return f.parameter("Pitch envelope node count") == 3.0; }));
 	CHECK_THAT(f.parameter("Pitch envelope node 2 time"), WithinAbs(0.5, 0.03));
 	CHECK_THAT(f.parameter("Pitch envelope node 2 level"), WithinAbs(0.75, 0.03));
-	CHECK(f.app.call("history.get").at("steps").size() == steps + 1);
+	CHECK(steps() == before + 1);
 	REQUIRE(f.app.waitUntil([&] { return node(2).size() == 1; }));
 
-	// A drag moves it, in one undo step: to three quarters of the way and a quarter up from the bottom.
-	f.app.ui().drag(std::nullopt, of(".sampler-node-dot[node=\"2\"]"),
-		{"", 0, ui::Point{static_cast<int>(x + (width * 0.75)), static_cast<int>(y + (height * 0.75))}});
-	REQUIRE(f.app.waitUntil([&] { return f.parameter("Pitch envelope node 2 time") > 0.6; }));
-	CHECK_THAT(f.parameter("Pitch envelope node 2 time"), WithinAbs(0.75, 0.03));
-	CHECK_THAT(f.parameter("Pitch envelope node 2 level"), WithinAbs(0.25, 0.05));
-	CHECK(f.app.call("history.get").at("steps").size() == steps + 2);
-	REQUIRE(f.app.waitUntil([&] { return std::abs(attribute(2, "time") - 0.75) < 0.03; }));
+	// A second node, later on: a drag of the first one takes it along.
+	f.app.ui().click(std::nullopt, {"", 0, at(0.9, 0.5)}, ui::MouseButton::Left, 2, {});
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Pitch envelope node count") == 4.0; }));
+	CHECK_THAT(f.parameter("Pitch envelope node 3 time"), WithinAbs(0.9, 0.03));
+	REQUIRE(f.app.waitUntil([&] { return node(3).size() == 1; }));
 
-	// A Shift-click makes it the sustain node.
-	f.app.ui().click(std::nullopt, of(".sampler-node-dot[node=\"2\"]"), ui::MouseButton::Left, 1, {"shift"});
+	// The graph now shows 1.125 s. A drag moves the node in one undo step, to a little more than half of it and a
+	// quarter up from the bottom, and the node after it moves by the same time.
+	const double span = 1.125;
+	f.app.ui().drag(std::nullopt, of(".sampler-node-dot[node=\"2\"]"), {"", 0, at(0.55, 0.25)});
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Pitch envelope node 2 time") > 0.55; }));
+	CHECK_THAT(f.parameter("Pitch envelope node 2 time"), WithinAbs(0.55 * span, 0.03));
+	CHECK_THAT(f.parameter("Pitch envelope node 2 level"), WithinAbs(0.25, 0.05));
+	CHECK_THAT(
+		f.parameter("Pitch envelope node 3 time") - f.parameter("Pitch envelope node 2 time"), WithinAbs(0.4, 0.02));
+	CHECK(f.parameter("Pitch envelope node 3 time") > 0.95);
+	CHECK(steps() == before + 3);
+	REQUIRE(f.app.waitUntil([&] { return std::abs(attribute(2, "time") - (0.55 * span)) < 0.03; }));
+
+	// A right click on a node opens the graph's context menu, whose Set Sustain Node makes it the sustain node.
+	const auto setSustain = [&](int index)
+	{
+		f.app.ui().click(std::nullopt, of(".sampler-node-dot[node=\"" + std::to_string(index) + "\"]"),
+			ui::MouseButton::Right, 1, {});
+		f.app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(f.app.waitUntil([&] { return f.has(".sampler-envelope-menu", "open"); }));
+		f.click(".sampler-envelope-menu menuitem");
+		REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-envelope-menu", "open"); }));
+	};
+	setSustain(2);
 	REQUIRE(f.app.waitUntil([&] { return f.parameter("Pitch envelope sustain node") == 2.0; }));
 	REQUIRE(f.app.waitUntil([&] { return f.has(".sampler-node:nth-child(3)", "sustain"); }));
 
-	// An Alt-click takes it away.
-	CHECK(f.parameter("Pitch envelope node count") == 3.0);
-	f.app.ui().click(std::nullopt, of(".sampler-node-dot[node=\"2\"]"), ui::MouseButton::Left, 1, {"alt"});
-	REQUIRE(f.app.waitUntil([&] { return f.parameter("Pitch envelope node count") == 2.0; }));
-	CHECK(f.parameter("Pitch envelope sustain node") == 1.0);
+	// The sustain node can't be removed by a double-click on it.
+	const size_t count = steps();
+	f.app.ui().click(std::nullopt, of(".sampler-node-dot[node=\"2\"]"), ui::MouseButton::Left, 2, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.parameter("Pitch envelope node count") == 4.0);
+	CHECK(steps() == count);
+
+	// With the last node the sustain node, a double-click takes node 2 away, and the sustain node stays the last one.
+	setSustain(3);
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Pitch envelope sustain node") == 3.0; }));
+	f.app.ui().click(std::nullopt, of(".sampler-node-dot[node=\"2\"]"), ui::MouseButton::Left, 2, {});
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Pitch envelope node count") == 3.0; }));
+	CHECK(f.parameter("Pitch envelope sustain node") == 2.0);
 	REQUIRE(f.app.waitUntil(
-		[&] { return f.elements(".sampler-node-dot").size() == 3 && f.has(".sampler-node:nth-child(3)", "off"); }));
+		[&] { return f.elements(".sampler-node-dot").size() == 4 && f.has(".sampler-node:nth-child(4)", "off"); }));
 
 	// The amp envelope's attack, sustain and release nodes are Attack, Decay, Sustain and Release.
 	f.click("#sampler-envelope-toggle-amp");

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The sampler panel's envelope editors (#1122, reference manual pp. 722-727): the pitch, filter and amp envelopes'
-// nodes as dots in a graph of time and level, which a drag moves, a click adds, an Alt-click takes away and a
-// Shift-click makes the sustain node. Each gesture is one sampler.envelope step.
+// nodes as dots in a graph of time and level, which a drag moves, a double-click on the curve adds and a double-click
+// on a node takes away; the graph's context menu makes the sustain node. Each gesture is one sampler.envelope step.
 #include "ui/samplerpanel.h"
 
 #include <RmlUi/Core/Element.h>
@@ -141,8 +141,8 @@ namespace gnubase::ui
 			{{"nodes", nodes}, {"sustain", view.sustain}});
 	}
 
-	// Shows the envelope editors of the toolbar's toggles that are on: a node per dot, at its time and level, the
-	// sustain node with the class sustain and the one a drag moves with dragged (p. 726).
+	// Shows the envelope editors of the section headers' toggles that are on: a node per dot, at its time and level,
+	// the sustain node with the class sustain and the one a drag moves with dragged (p. 726).
 	void SamplerPanel::showEnvelopes()
 	{
 		const Rml::Element* root = m_root.get();
@@ -205,9 +205,10 @@ namespace gnubase::ui
 		}
 	}
 
-	// Moves the node dragged to the mouse, in time between its neighbours and in level, as far as the envelope lets it:
-	// the amp envelope's first node stays, and its attack, sustain and release nodes move as Attack, Decay, Sustain and
-	// Release do, with a stage of at most ten seconds (p. 726).
+	// Moves the node dragged to the mouse, in time not before the node before it and in level, as far as the envelope
+	// lets it: all the nodes after it move by the same time (Fixed Mode off, p. 724), the amp envelope's first node
+	// stays, and its attack, sustain and release nodes move as Attack, Decay, Sustain and Release do, with a stage of
+	// at most ten seconds (p. 726).
 	void SamplerPanel::dragNode(const Rml::Event& event)
 	{
 		Rml::Element* graph = find("sampler-envelope-plot-" + std::string(g_names.at(static_cast<size_t>(m_envelope))));
@@ -229,32 +230,71 @@ namespace gnubase::ui
 		if (std::abs(node.time - view.nodes[index].time) <= 1e-9 &&
 			std::abs(node.level - view.nodes[index].level) <= 1e-9)
 			return;
-		// The nodes after it go on later when it passes them, as with Fixed Mode off (p. 726); the amp envelope's
-		// attack, sustain and release nodes keep their stages' lengths, as Attack, Decay and Release do.
+		// The nodes after it follow by the same time, so that the amp envelope's stages keep their lengths too.
 		const double delta = node.time - view.nodes[index].time;
+		view.nodes[index] = node;
 		for (size_t after = index + 1; after < view.nodes.size(); ++after)
 		{
 			double& later = view.nodes[after].time;
-			later = amp && after < static_cast<size_t>(g_ampFixedNodes) ? later + delta : std::max(later, node.time);
-			later = std::max(later, view.nodes[after - 1].time);
+			later = std::max(later + delta, view.nodes[after - 1].time);
 		}
 		if (view.nodes.back().time > g_maxTime)
 			return;
-		view.nodes[index] = node;
 		sendEnvelope(m_envelope, view, m_gesture, "Move envelope node");
 		showEnvelopes();
 	}
 
-	// A click in an envelope's graph: on a node an Alt-click takes it away and a Shift-click makes it the sustain node,
-	// elsewhere it adds a node there (pp. 726-727). Returns whether the click was in a graph.
-	bool SamplerPanel::clickEnvelope(const Rml::Event& event, Rml::Element* target)
+	// The node that a right click in an envelope's graph is at, for its context menu's Set Sustain Node: the dot under
+	// the mouse, else the node nearest in time.
+	void SamplerPanel::pickNode(const Rml::Event& event, Rml::Element* target)
+	{
+		m_menuEnvelope = m_menuNode = -1;
+		Rml::Element* graph = withAttribute(target, "envelope-graph");
+		if (graph == nullptr || graph->GetNumChildren() == 0)
+			return;
+		m_menuEnvelope = graph->GetAttribute<int>("envelope-graph", -1);
+		if (m_menuEnvelope < 0 || m_menuEnvelope > g_amp)
+		{
+			m_menuEnvelope = -1;
+			return;
+		}
+		if (const Rml::Element* dot = withAttribute(target, "node"); dot != nullptr)
+		{
+			m_menuNode = dot->GetAttribute<int>("node", -1);
+			return;
+		}
+		const EnvelopeView view = envelopeView(m_menuEnvelope);
+		const double time = mouseNode(*graph->GetChild(0), event, envelopeSpan(m_menuEnvelope, view)).first;
+		double nearest = 0.0;
+		for (size_t index = 0; index < view.nodes.size(); ++index)
+			if (m_menuNode < 0 || std::abs(view.nodes[index].time - time) < nearest)
+			{
+				m_menuNode = static_cast<int>(index);
+				nearest = std::abs(view.nodes[index].time - time);
+			}
+	}
+
+	// Set Sustain Node in a graph's context menu (p. 725): the node picked by the right click becomes the sustain node.
+	void SamplerPanel::setSustainNode()
+	{
+		if (m_menuEnvelope < 0 || m_menuNode < 0)
+			return;
+		EnvelopeView view = envelopeView(m_menuEnvelope);
+		if (m_menuNode >= static_cast<int>(view.nodes.size()) || view.sustain == m_menuNode)
+			return;
+		view.sustain = m_menuNode;
+		sendEnvelope(m_menuEnvelope, view, --m_gesture, "Set sustain node");
+		showEnvelopes();
+	}
+
+	// A double-click in an envelope's graph: on a node it takes the node away, elsewhere it adds a node there
+	// (pp. 726-727). Returns whether the double-click was in a graph.
+	bool SamplerPanel::doubleClickEnvelope(const Rml::Event& event, Rml::Element* target)
 	{
 		const Rml::Element* graph = withAttribute(target, "envelope-graph");
 		if (graph == nullptr || graph->GetNumChildren() == 0)
 			return false;
 		Rml::Element* plot = graph->GetChild(0);
-		if (m_nodeDragged)
-			return true; // the end of a drag
 		const int envelope = graph->GetAttribute<int>("envelope-graph", -1);
 		if (envelope < 0 || envelope > g_amp)
 			return true;
@@ -264,28 +304,15 @@ namespace gnubase::ui
 		if (const Rml::Element* dot = withAttribute(target, "node"); dot != nullptr)
 		{
 			const int index = dot->GetAttribute<int>("node", -1);
-			if (index < 0 || index >= static_cast<int>(view.nodes.size()))
+			// The first node, the amp envelope's attack, sustain and release nodes and the sustain node stay (pp.
+			// 726-727).
+			if (index < (amp ? g_ampFixedNodes : 1) || index >= static_cast<int>(view.nodes.size()) ||
+				index == view.sustain)
 				return true;
-			if (event.GetParameter<int>("alt_key", 0) != 0)
-			{
-				// The first node and the amp envelope's attack, sustain and release nodes stay (p. 726).
-				if (index < (amp ? g_ampFixedNodes : 1))
-					return true;
-				view.nodes.erase(view.nodes.begin() + index);
-				if (view.sustain > index)
-					--view.sustain;
-				view.sustain = std::min(view.sustain, static_cast<int>(view.nodes.size()) - 1);
-				description = "Delete envelope node";
-			}
-			else if (event.GetParameter<int>("shift_key", 0) != 0 && view.sustain != index)
-			{
-				view.sustain = index;
-				description = "Set sustain node";
-			}
-			else
-			{
-				return true;
-			}
+			view.nodes.erase(view.nodes.begin() + index);
+			if (view.sustain > index)
+				--view.sustain;
+			description = "Delete envelope node";
 		}
 		else
 		{

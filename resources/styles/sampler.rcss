@@ -16,7 +16,8 @@
 	display: flex;
 	flex-direction: column;
 	height: 100%;
-	overflow: hidden;
+	overflow-x: hidden;
+	overflow-y: auto; /* with an envelope editor shown the parts needn't fit: the sections' headers keep a row */
 }
 
 .sampler-hint
@@ -273,7 +274,7 @@
 {
 	display: flex;
 	flex: 0 1 auto;
-	min-height: 0;
+	min-height: 28dp;
 	gap: 8dp;
 	padding: 4dp;
 	overflow: auto;
@@ -290,8 +291,18 @@
 
 .sampler-section-title
 {
+	display: flex;
 	flex-shrink: 0;
+	align-items: center;
+	justify-content: space-between;
 	height: 14dp;
+}
+
+/* The Show/Hide Modulators toggle of the Pitch, Filter and Amp sections' headers (reference manual p. 722). */
+.sampler-section-title button
+{
+	height: 14dp;
+	padding: 0 4dp;
 }
 
 .sampler-control
@@ -365,7 +376,7 @@
 	top: 16dp;
 }
 
-/* The envelope editors (reference manual pp. 722-727), one graph each that the toolbar's toggles show, .off without
+/* The envelope editors (reference manual pp. 722-727), one graph each that the section headers' toggles show, .off without
    one. Code places a node at its time (left of the node) and level (top of its stem and dot, below the graph's top
    for a level of 0); the sustain node is .sustain and the one being dragged .dragged. */
 .sampler-envelopes

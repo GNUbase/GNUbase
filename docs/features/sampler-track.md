@@ -21,9 +21,10 @@ sampler is a GNUbase processor and runs inside the engine (architecture rule 3).
 | `sampler.slices` | Sets how the sampler slices its sample (p. 720): the Slice mode `equal`, `grid`, `manual`, `transient` or `transientGrid`, the equal mode's `slices`, the sample's `tempo` in BPM and `grid` note value that grid mode cuts by, and the `markers` of the manual mode, shares of the sample from 0 to 1, counted from its end with Reverse as Start and End are; the positions between the markers make the slices, up to 128. In the transient modes the markers are found where the sample's transients are, with the `threshold` (dBFS), `minLength` (ms) and, for `transientGrid`, `gridCatch` (percent of the grid note value) the transient modes' parameters hold; `detect` finds them again, e.g. after Start, End or Reverse changed, and `markers` given with them are the user's edit. The slice playback and `sampler.slicePhrase` follow them | pp. 714, 720 |
 | `sampler.warp` | Warp (p. 718): plays the sample time-stretched; with `sync` the stretch follows the project tempo, `tempo` being the sample's own tempo in BPM (10 to 300), instead of `speed`, a percentage of the sample's own rate (12.5 to 400). The stretch ratio is the sample's tempo over the project's with `sync`, else the inverse of `speed`, clamped to the stretcher's range of 0.1 to 10. `mode` is the warp mode, `music`, `solo`, `spectral` (the default), `spectralHd` or `spectralVocal`, and `formant` shifts the formants by -24 to 24 semitones in every mode but `music` | pp. 718-719 |
 | `sampler.zeroCrossings` | A query for Snap to Zero Crossing: moves `positions`, shares of the sample as Start and End are (counted from its end with Reverse), each to the nearest frame within 50 ms where the sum of its channels changes sign, the frame of the two there that is nearer to zero; a position without one near stays | p. 713 |
-| `sampler.undo`, `sampler.redo` | The sampler panel's own edit history (p. 730): undoes or redoes the last step, or `steps` of them, if they all changed only a sampler track's sample or settings (its channel's `sample`, parameters, `settingsB` and the pool's files and clips a load adds, the step's `sampler` in `history.get`) and are among the last 20 steps of the history; refuses otherwise, e.g. at a step of the mixer, an event or another track's name, so that the panel never undoes what it doesn't show. Returns the history's `position` | p. 730 |
+| `sampler.undo`, `sampler.redo` | The sampler panel's own edit history (p. 730): undoes or redoes the last step, or `steps` of them, if they all changed only the sample or settings of the sampler track `track` (its channel's `sample`, parameters, `settingsB` and the pool's folders, files and clips a load adds, the step's `sampler` and `samplerTrack` in `history.get`) and are among the last 20 steps of the history; refuses otherwise, e.g. at a step of the mixer, an event, another track's name or another sampler track's settings, so that the panel never undoes what it doesn't show. Returns the history's `position` | p. 730 |
 
-Each but the query is one undo step and emits `channel.changed`, but `sampler.slicePhrase` `midiPart.added` and
+Each but the queries and `sampler.undo` and `sampler.redo`, which move the history's position instead of making a step,
+is one undo step and emits `channel.changed`, but `sampler.slicePhrase` `midiPart.added` and
 `note.added` instead; `sampler.create` also `track.added`, and with a file `media.added`, `clip.added`, `clip.changed`
 and, for the first one, `poolFolder.added`. Another instrument
 (`channel.set`, or a track preset's in `track.loadPreset`) drops the sample and the B settings. A preset's settings
@@ -183,8 +184,9 @@ How it plays:
   holding up those who ask for other files. `sampler.normalize` still reads a file that no sampler holds on the
   command thread, or waits there for the loader's read of it.
 
-Not yet: Key F (p. 719), the envelope editors' selecting, copying and shaping of nodes (pp. 726-727), Hot Swap Preview Sample that restores the sample before (it loads the file selected in the Media Rack,
-which GNUbase hasn't yet), loading a MIDI part dragged onto the panel (rendered
+Not yet: Key F (p. 719), the envelope editors' selecting, copying and shaping of nodes (pp. 726-727), Hot Swap Preview
+Sample that restores the sample before (it loads the file selected in the Media Rack, which GNUbase hasn't yet), loading
+a MIDI part dragged onto the panel (rendered
 through its instrument, p. 711), and transferring the sample to another instrument, which needs a plugin wrapper
 extension for samples. The toolbar's Write Automation (with the write modes, #122) and preset section are open too
 (#1122), and so are the warp modes' remaining differences (p. 718): the Spectral modes stretch down to 0% (Speed stops
@@ -282,20 +284,24 @@ root `.sampler-panel` has the class `.empty`):
 - **Sections** (`.sampler-section`): Playback, Pitch, Filter, Amp, LFO and Keyboard, a control per parameter of
   `processor.list`'s sampler (`[parameter]`, `#sampler-parameter-<id>`): a toggle for those that are on or off, a
   drop-down list for those with options, a value field for the others, each gesture one undo step (`parameter.set`
-  through `EngineBinding::sendStep`). The envelopes' node parameters have no controls of their own: the envelope editors below show them.
-- **Envelope editors** (`ui::SamplerPanel`, `src/ui/samplerenvelopes.cpp`, pp. 722-727): the toolbar's toggles P, F and A
-  (`#sampler-envelope-toggle-pitch`, `-filter`, `-amp`) show the pitch, filter and amp envelope as a graph below the
-  display (`#sampler-envelope-pitch` with its plot `#sampler-envelope-plot-pitch`, likewise for the others): a node is a
-  dot on a stem (`.sampler-node`, its dot `.sampler-node-dot` with the attributes `node`, `time` in seconds and `level`)
-  at its time, across the seconds the graph shows (the last node's time and a quarter more, at least one second, as
-  they were when a drag began), and its level, up. A click in the graph adds a node there, a drag moves a node in time
-  between its neighbours and in level, the nodes after it going on later when it passes them (Fixed Mode off, p. 726),
-  an Alt-click takes a node away and a Shift-click makes it the sustain node (`.sustain`). The first node and the amp
-  envelope's first four, its attack, sustain and release nodes, stay, and move only as far as Attack, Decay, Sustain and
-  Release go: the first stays, the second and the fourth keep their levels, a stage lasts at most 10 s and the nodes
-  after the one moved keep their stages' lengths. Each gesture is one undo step and one `sampler.envelope`
-  (`EngineBinding::sendStep`). What it leaves out, as the manual has them: the other tools, nodes selected in groups,
-  the shapes, Fixed Mode, the node's time and level entered as numbers, copy and paste, and lines between the nodes.
+  through `EngineBinding::sendStep`). The envelopes' node parameters have no controls of
+  their own: the envelope editors below show them.
+- **Envelope editors** (`ui::SamplerPanel`, `src/ui/samplerenvelopes.cpp`, pp. 722-727): the Mod toggles in the Pitch,
+  Filter and Amp sections' headers (`#sampler-envelope-toggle-pitch`, `-filter`, `-amp`, Show/Hide Pitch, Filter and Amp
+  Modulators, p. 722) show the pitch, filter and amp envelope as a graph below the display (`#sampler-envelope-pitch`
+  with its plot `#sampler-envelope-plot-pitch`, likewise for the others): a node is a dot on a stem (`.sampler-node`,
+  its dot `.sampler-node-dot` with the attributes `node`, `time` in seconds and `level`) at its time, across the
+  seconds the graph shows (the last node's time and a quarter more, at least one second, as they were when a drag
+  began), and its level, up. A double-click on the curve adds a node there (p. 726) and a double-click on a node takes
+  it away (p. 727); a drag moves a node in time, not before the node before it, and in level, all the nodes after it
+  moving by the same time (Fixed Mode off, p. 724), and a last node never past 100 s. Set Sustain Node (pp. 725-726) is
+  in the graph's context menu, which a right click opens: it makes the node under the mouse, else the nearest in time,
+  the sustain node (`.sustain`). The first node, the sustain node and the amp envelope's first four, its attack,
+  sustain and release nodes, can't be removed, and those four move only as far as Attack, Decay, Sustain and Release
+  go: the first stays, the second and the fourth keep their levels and a stage lasts at most 10 s. Each gesture is one
+  undo step and one `sampler.envelope` (`EngineBinding::sendStep`). What it leaves out, as the manual has them: the
+  other tools, nodes selected in groups (Shift-click, p. 726), the shapes, Fixed Mode, the node's time and level
+  entered as numbers, copy and paste, and lines between the nodes.
 - **Keyboard** (`.sampler-key`, attribute `key`): the root key `.root`, keys outside the key range `.outside`; a click
   sets the root key. Above it the root key handle and the key range's handles (`.sampler-handle`, attribute `handle`:
   root, low, high; p. 730) sit on their keys, in a row each, so that none lies over another however narrow the keys
@@ -417,10 +423,12 @@ Reverse, the phrase following them, the user's own markers replacing them, its c
 formant, saved and refused; `tests/sampler_ui_tests.cpp` checks that Formant is disabled without Warp and in Music, and
 that a change of a setting in a transient mode finds the markers again in one undo step.
 
-The panel's own undo history (#1122, pp. 712, 730): `tests/sampler_tests.cpp` marks the steps of a sampler's settings, its
-A/B switch, and refuses the mixer's, the name's and the 20-step limit; `tests/sampler_ui_tests.cpp` has Undo and Redo
-enabled and disabled as the history says and moving a setting back and forth.
+The panel's own undo history (#1122, pp. 712, 730): `tests/sampler_tests.cpp` marks the steps of a sampler's settings,
+its A/B switch and the first sample's pool folder, and refuses the mixer's, the name's, another sampler track's and the
+20-step limit; `tests/sampler_ui_tests.cpp` has Undo and Redo enabled and disabled as the history says and moving a
+setting back and forth.
 
 The envelope editors (#1122): `tests/sampler_tests.cpp` has `sampler.envelope` set, shrink and undo an envelope's nodes,
-set the amp envelope's Attack, Decay, Sustain and Release and what it refuses; `tests/sampler_ui_tests.cpp` adds,
-moves, sets the sustain node of and removes nodes with the mouse, and drags the amp envelope's sustain node.
+set the amp envelope's Attack, Decay, Sustain and Release and what it refuses; `tests/sampler_ui_tests.cpp`
+adds (double-click), moves (the later nodes following), sets the sustain node of (context menu) and removes nodes with
+the mouse (the sustain node refused), and drags the amp envelope's sustain node.

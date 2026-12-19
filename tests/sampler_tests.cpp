@@ -3993,22 +3993,68 @@ TEST_CASE("sampler.undo and sampler.redo act only on steps that changed a sample
 	CHECK(std::vector<bool>(shown.begin() + first, shown.end()) == std::vector<bool>{true, false, false, true});
 
 	// The last step is the sampler's: undo and redo take it back and forth, and the plain history agrees.
-	CHECK(run(client, "sampler.undo").at("position") == first + 3);
-	CHECK(run(client, "sampler.redo").at("position") == first + 4);
+	CHECK(run(client, "sampler.undo", {{"track", track}}).at("position") == first + 3);
+	CHECK(run(client, "sampler.redo", {{"track", track}}).at("position") == first + 4);
 	// The step before it isn't, so two steps are refused, and so is going on after one.
-	CHECK_THAT(reject(client, "sampler.undo", {{"steps", 2}}), ContainsSubstring("sampler"));
-	CHECK(run(client, "sampler.undo").at("position") == first + 3);
-	CHECK_THAT(reject(client, "sampler.undo", Json::object()), ContainsSubstring("sampler"));
+	CHECK_THAT(reject(client, "sampler.undo", {{"track", track}, {"steps", 2}}), ContainsSubstring("sampler"));
+	CHECK(run(client, "sampler.undo", {{"track", track}}).at("position") == first + 3);
+	CHECK_THAT(reject(client, "sampler.undo", {{"track", track}}), ContainsSubstring("sampler"));
 	CHECK(run(client, "history.get").at("position") == first + 3);
-	CHECK(run(client, "sampler.redo").at("position") == first + 4);
-	CHECK_THAT(reject(client, "sampler.redo", Json::object()), ContainsSubstring("nothing to redo"));
+	CHECK(run(client, "sampler.redo", {{"track", track}}).at("position") == first + 4);
+	CHECK_THAT(reject(client, "sampler.redo", {{"track", track}}), ContainsSubstring("nothing to redo"));
 
 	// Only the last 20 steps are the sampler's own history (p. 730): older ones are left to the project's.
 	for (int i = 0; i < 20; ++i)
 		setParameter(Sampler::Volume, -20.0 + i);
-	CHECK(run(client, "sampler.undo", {{"steps", 20}}).at("position") == first + 4);
-	CHECK_THAT(reject(client, "sampler.undo", Json::object()), ContainsSubstring("20"));
-	CHECK(run(client, "sampler.redo", {{"steps", 20}}).at("position") == first + 24);
+	CHECK(run(client, "sampler.undo", {{"track", track}, {"steps", 20}}).at("position") == first + 4);
+	CHECK_THAT(reject(client, "sampler.undo", {{"track", track}}), ContainsSubstring("20"));
+	CHECK(run(client, "sampler.redo", {{"track", track}, {"steps", 20}}).at("position") == first + 24);
+}
+
+TEST_CASE("sampler.undo and sampler.redo never move a step of another sampler track", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	const Json first = run(client, "sampler.create");
+	const Json second = run(client, "sampler.create");
+	const auto firstTrack = first.at("track").at("id").get<ObjectId>();
+	const auto secondTrack = second.at("track").at("id").get<ObjectId>();
+	const auto position = [&] { return run(client, "history.get").at("position").get<int64_t>(); };
+	const int64_t before = position();
+	run(client, "parameter.set",
+		{{"channel", first.at("channel").at("id")},
+			{"target", {{"type", "instrument"}, {"parameter", Sampler::Volume}}}, {"value", -12.0}});
+	const Json history = run(client, "history.get");
+	const Json& step = history.at("steps").back();
+	CHECK(step.at("sampler") == true);
+	CHECK(step.at("samplerTrack") == firstTrack);
+
+	// The second track's panel sees no step of its own, so its Undo is refused and nothing moves.
+	CHECK_THAT(reject(client, "sampler.undo", {{"track", secondTrack}}), ContainsSubstring("sampler track"));
+	CHECK(position() == before + 1);
+	CHECK(run(client, "sampler.undo", {{"track", firstTrack}}).at("position") == before);
+	CHECK_THAT(reject(client, "sampler.redo", {{"track", secondTrack}}), ContainsSubstring("sampler track"));
+	CHECK(position() == before);
+	CHECK(run(client, "sampler.redo", {{"track", firstTrack}}).at("position") == before + 1);
+}
+
+TEST_CASE(
+	"the first sample imported into a sampler track is a sampler step that sampler.undo takes back", "[integration]")
+{
+	// The load adds the pool's folder for the sampler tracks when the project has none (p. 730).
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create");
+	const auto track = created.at("track").at("id").get<ObjectId>();
+	REQUIRE(run(client, "pool.get").at("folders").empty());
+	run(client, "sampler.load", {{"track", track}, {"path", session.file.u8string()}});
+	REQUIRE(!run(client, "pool.get").at("folders").empty());
+	const Json history = run(client, "history.get");
+	CHECK(history.at("steps").back().at("sampler") == true);
+	CHECK(history.at("steps").back().at("samplerTrack") == track);
+	const int64_t position = history.at("position").get<int64_t>();
+	CHECK(run(client, "sampler.undo", {{"track", track}}).at("position") == position - 1);
+	CHECK(run(client, "pool.get").at("folders").empty());
 }
 
 TEST_CASE("sampler.envelope sets an envelope's nodes as the instrument's parameters, in one undo step", "[integration]")

@@ -5778,7 +5778,7 @@ namespace gnubase::engine
 				HistoryStep& step = m_history.step(steps.size() - 1);
 				step.change = std::move(change);
 				step.mixer = mixerParameterChange(step.change);
-				step.sampler = samplerChange(step.change);
+				step.samplerTrack = samplerChange(step.change);
 				step.movedTracks.insert(step.movedTracks.end(), m_movingTracks.begin(), m_movingTracks.end());
 				tieUnfrozenFiles(step.id);
 			}
@@ -5793,7 +5793,7 @@ namespace gnubase::engine
 		}
 		HistoryStep step{std::move(action), now(), {}, std::move(change), std::move(merge)};
 		step.mixer = mixerParameterChange(step.change);
-		step.sampler = samplerChange(step.change);
+		step.samplerTrack = samplerChange(step.change);
 		step.movedTracks = m_movingTracks;
 		m_history.record(std::move(step));
 		tieUnfrozenFiles(steps.back().id);
@@ -5872,7 +5872,8 @@ namespace gnubase::engine
 				else
 				{
 					// The sampler panel's own history keeps the last g_samplerHistorySteps steps (p. 730).
-					require(step.sampler, "step " + std::to_string(index + 1) + " changed no sampler settings");
+					require(step.samplerTrack == context.parameters().at("track").get<ObjectId>(),
+						"step " + std::to_string(index + 1) + " changed no settings of that sampler track");
 					require(index + g_samplerHistorySteps >= m_history.steps().size(),
 						"the sampler's history keeps only its last " + std::to_string(g_samplerHistorySteps) +
 							" steps");
@@ -6034,7 +6035,7 @@ namespace gnubase::engine
 			joined =
 				HistoryStep{context.parameters().at("action").get<std::string>(), now(), {}, std::move(change), {}};
 			joined->mixer = mixerParameterChange(joined->change);
-			joined->sampler = samplerChange(joined->change);
+			joined->samplerTrack = samplerChange(joined->change);
 		}
 		if (joined)
 			for (size_t i = first; i < position; ++i)
@@ -6057,6 +6058,8 @@ namespace gnubase::engine
 	{
 		const Json stepsSchema = {
 			{"type", "object"}, {"properties", {{"steps", {{"type", "integer"}}}}}, {"additionalProperties", false}};
+		const Json samplerStepsSchema =
+			objectSchema({{"track", {{"type", "integer"}}}, {"steps", {{"type", "integer"}}}}, {"track"});
 		const Json positionResult = {
 			{"type", "object"}, {"properties", {{"position", {{"type", "integer"}}}}}, {"required", {"position"}}};
 
@@ -6065,7 +6068,8 @@ namespace gnubase::engine
 				"The undo history: every step with its id (growing with each new step), action, time (UTC), details "
 				"and "
 				"whether it changed mixer parameters (mixer, what a mixer's History tab lists, reference manual pp. "
-				"443-444, 450) or a sampler track's settings (sampler, p. 730), the position (steps before it are "
+				"443-444, 450) or a sampler track's settings (sampler, p. 730, and samplerTrack, the track, 0 if "
+				"none), the position (steps before it are "
 				"done, the ones after it can be redone) and the "
 				"maximum number of steps (0: no limit).",
 				objectSchema({}), {{"type", "object"}}, true},
@@ -6074,7 +6078,8 @@ namespace gnubase::engine
 				Json steps = Json::array();
 				for (const HistoryStep& step : m_history.steps())
 					steps.push_back({{"id", step.id}, {"action", step.action}, {"time", step.time},
-						{"details", step.details}, {"mixer", step.mixer}, {"sampler", step.sampler}});
+						{"details", step.details}, {"mixer", step.mixer}, {"sampler", step.samplerTrack != 0},
+						{"samplerTrack", step.samplerTrack}});
 				return Json{{"position", m_history.position()}, {"maxSteps", m_history.maxSteps()}, {"steps", steps}};
 			});
 		addControl(engine,
@@ -6099,17 +6104,17 @@ namespace gnubase::engine
 			[this](CommandContext& context) { return undoOrRedo(context, Direction::Redo, Only::Mixer); });
 		addControl(engine,
 			{"sampler.undo", 1,
-				"Undoes the last step, or the given number of steps, if they all changed a sampler track's sample or "
-				"settings only and are among the last 20 steps (the sampler panel's own edit history, reference "
-				"manual p. 730); refuses otherwise.",
-				stepsSchema, positionResult, false},
+				"Undoes the last step, or the given number of steps, if they all changed the sample or settings of "
+				"the sampler track track only and are among the last 20 steps (the sampler panel's own edit history, "
+				"reference manual p. 730); refuses otherwise, so a step of another track is never undone.",
+				samplerStepsSchema, positionResult, false},
 			[this](CommandContext& context) { return undoOrRedo(context, Direction::Undo, Only::Sampler); });
 		addControl(engine,
 			{"sampler.redo", 1,
-				"Redoes the next undone step, or the given number of steps, if they all changed a sampler track's "
-				"sample or settings only and are among the last 20 steps (the sampler panel's own edit history, "
-				"reference manual p. 730); refuses otherwise.",
-				stepsSchema, positionResult, false},
+				"Redoes the next undone step, or the given number of steps, if they all changed the sample or settings "
+				"of the sampler track track only and are among the last 20 steps (the sampler panel's own edit "
+				"history, reference manual p. 730); refuses otherwise, so a step of another track is never redone.",
+				samplerStepsSchema, positionResult, false},
 			[this](CommandContext& context) { return undoOrRedo(context, Direction::Redo, Only::Sampler); });
 		addControl(engine,
 			{"history.set", 1,

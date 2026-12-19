@@ -30,8 +30,9 @@ namespace gnubase::ui
 	{
 		// The markers and the handles are drag elements: their drag events come wherever the mouse is, and the
 		// dragend wherever the button goes up, outside the window too.
-		constexpr std::array<Rml::EventId, 6> g_events = {Rml::EventId::Dragstart, Rml::EventId::Drag,
-			Rml::EventId::Dragend, Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mousedown};
+		constexpr std::array<Rml::EventId, 7> g_events = {Rml::EventId::Dragstart, Rml::EventId::Drag,
+			Rml::EventId::Dragend, Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Change,
+			Rml::EventId::Mousedown};
 
 		constexpr int64_t g_maxPixels = 65536;  // media.peaks' limits
 		constexpr double g_dragThreshold = 3.0; // dp the mouse moves before a press in the display selects a range
@@ -248,8 +249,10 @@ namespace gnubase::ui
 		for (int index = 0; index < g_maxSliceMarkers; ++index)
 			slices += std::string(R"(<div class="sampler-slice off" slice=")") + std::to_string(index) +
 				R"(" title="Slice marker"><div class="sampler-slice-line"/></div>)";
-		// The envelope editors (pp. 722-727), one graph each that the toolbar's toggles show, with the nodes added as
-		// the envelope has them (showEnvelopes).
+		// The envelope editors (pp. 722-727), one graph each that the section headers' toggles show, with the nodes
+		// added as the envelope has them (showEnvelopes).
+		std::string menuId = "sampler-envelope-menu-" + m_stepOwner;
+		std::replace(menuId.begin(), menuId.end(), ' ', '-');
 		std::string envelopes;
 		for (int envelope = 0; envelope < 3; ++envelope)
 		{
@@ -258,6 +261,7 @@ namespace gnubase::ui
 			envelopes.append(R"(<div class="sampler-envelope off" id="sampler-envelope-)").append(name).append(R"(">)");
 			envelopes.append(R"(<div class="sampler-envelope-graph" id="sampler-envelope-graph-)").append(name);
 			envelopes.append(R"(" envelope-graph=")").append(std::to_string(envelope));
+			envelopes.append(R"(" contextmenu=")").append(menuId);
 			envelopes.append(R"("><div class="sampler-envelope-plot" id="sampler-envelope-plot-)").append(name);
 			envelopes.append(R"("/></div></div>)");
 		}
@@ -283,9 +287,6 @@ namespace gnubase::ui
 			R"(<button id="sampler-trim" title="Trim Sample">Trim</button>)"
 			R"(<button id="sampler-full" title="Revert to Full Sample">Full</button>)"
 			R"(<button id="sampler-phrase" class="sampler-phrase" title="Drag MIDI Phrase to Project">Phrase</button>)"
-			R"(<button id="sampler-envelope-toggle-pitch" type="toggle" title="Show/Hide Pitch Envelope">P</button>)"
-			R"(<button id="sampler-envelope-toggle-filter" type="toggle" title="Show/Hide Filter Envelope">F</button>)"
-			R"(<button id="sampler-envelope-toggle-amp" type="toggle" title="Show/Hide Amp Envelope">A</button>)"
 			R"(<button id="sampler-lock" type="toggle" title="Lock Parameter Settings">Lock</button>)"
 			R"(<button id="sampler-midi-reset" title="MIDI Reset">Reset</button>)"
 			R"(</div><div class="sampler-timeline"><ruler class="sampler-ruler"/>)"
@@ -304,6 +305,17 @@ namespace gnubase::ui
 		for (const Rml::EventId id : g_events)
 			element.AddEventListener(id, this);
 		element.AddEventListener(m_dropEvent, this);
+		// What a right click in an envelope's graph opens (p. 725), in the document, where the popup behavior finds it.
+		if (Rml::ElementDocument* document = element.GetOwnerDocument())
+		{
+			const Rml::ElementPtr holder = document->CreateElement("div");
+			holder->SetInnerRML(R"(<menu class="sampler-envelope-menu" id=")" + menuId +
+				R"("><menuitem sampler-action="sustain">Set Sustain Node)"
+				R"(</menuitem></menu>)");
+			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+			menu->AddEventListener(Rml::EventId::Click, this);
+			m_envelopeMenu = menu->GetObserverPtr();
+		}
 		for (const char* name : {"media.peaksProgress", "media.peaksReady"})
 			m_subscriptions.push_back(m_binding.on(name,
 				[this](const engine::Event& event)
@@ -357,23 +369,33 @@ namespace gnubase::ui
 			{
 				if (alive.expired() || !result.ok())
 					return;
-				const Json& steps = result.value.at("steps");
-				const auto position = result.value.at("position").get<size_t>();
-				const auto inHistory = [&](size_t index)
-				{ return steps.at(index).at("sampler").get<bool>() && index + g_historySteps >= steps.size(); };
-				const auto enable = [this](const char* id, bool enabled)
-				{
-					Rml::Element* button = find(id);
-					if (button == nullptr || button->HasAttribute("disabled") != enabled)
-						return;
-					if (enabled)
-						button->RemoveAttribute("disabled");
-					else
-						button->SetAttribute("disabled", "");
-				};
-				enable("sampler-undo", position > 0 && inHistory(position - 1));
-				enable("sampler-redo", position < steps.size() && inHistory(position));
+				m_historySteps = result.value.at("steps");
+				m_historyPosition = result.value.at("position").get<size_t>();
+				showHistory();
 			});
+	}
+
+	// Undo and Redo are enabled while the step next to the history's position changed the shown track's sampler and
+	// is among the last ones (p. 730), as sampler.undo and sampler.redo have it.
+	void SamplerPanel::showHistory()
+	{
+		const auto mine = [&](size_t index)
+		{
+			return m_track != 0 && m_historySteps.at(index).at("samplerTrack").get<uint64_t>() == m_track &&
+				index + g_historySteps >= m_historySteps.size();
+		};
+		const auto enable = [this](const char* id, bool enabled)
+		{
+			Rml::Element* button = find(id);
+			if (button == nullptr || button->HasAttribute("disabled") != enabled)
+				return;
+			if (enabled)
+				button->RemoveAttribute("disabled");
+			else
+				button->SetAttribute("disabled", "");
+		};
+		enable("sampler-undo", m_historyPosition > 0 && mine(m_historyPosition - 1));
+		enable("sampler-redo", m_historyPosition < m_historySteps.size() && mine(m_historyPosition));
 	}
 
 	SamplerPanel::~SamplerPanel()
@@ -392,6 +414,12 @@ namespace gnubase::ui
 			for (const Rml::EventId id : g_events)
 				root->RemoveEventListener(id, this);
 			root->RemoveEventListener(m_dropEvent, this);
+		}
+		if (Rml::Element* menu = m_envelopeMenu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
 		}
 	}
 
@@ -422,7 +450,12 @@ namespace gnubase::ui
 		for (const Section& section : sections())
 		{
 			rml += std::string(R"(<div class="sampler-section" section=")") + section.id +
-				R"("><div class="sampler-section-title">)" + section.title + "</div>";
+				R"("><div class="sampler-section-title"><span>)" + section.title + "</span>";
+			// The pitch, filter and amp envelopes' editors are shown from their sections' headers (p. 722).
+			if (const std::string id = section.id; id == "pitch" || id == "filter" || id == "amp")
+				rml += R"(<button id="sampler-envelope-toggle-)" + id + R"(" type="toggle" title="Show/Hide )" +
+					section.title + R"( Modulators">Mod</button>)";
+			rml += "</div>";
 			for (const char* name : section.parameters)
 			{
 				const Parameter* found = parameter(name);
@@ -561,6 +594,7 @@ namespace gnubase::ui
 			m_selectedFrom = m_selectedTo = 0.0;
 		}
 		m_track = channel != nullptr ? track : 0;
+		showHistory();
 		m_channel = channel != nullptr ? *channel : Json();
 		listen(m_track != 0);
 		std::map<uint32_t, double> values;
@@ -1411,7 +1445,8 @@ namespace gnubase::ui
 				panel != nullptr && within(target, find("sampler-display")))
 				panel->Focus();
 			m_pressX = event.GetParameter<float>("mouse_x", 0.0F);
-			m_nodeDragged = false;
+			if (event.GetParameter("button", 0) == 1)
+				pickNode(event, target); // a right click in an envelope's graph: the node Set Sustain Node takes
 			return;
 		case Rml::EventId::Dragstart:
 			if (m_track == 0)
@@ -1421,11 +1456,12 @@ namespace gnubase::ui
 				// An envelope's node (pp. 722-727): the graph's seconds stay as they are while it moves.
 				const Rml::Element* graph = withAttribute(node, "envelope-graph");
 				m_envelope = graph == nullptr ? -1 : graph->GetAttribute<int>("envelope-graph", -1);
-				m_node = m_envelope < 0 ? -1 : node->GetAttribute<int>("node", -1);
-				if (m_node >= 0)
+				const int dragged = m_envelope < 0 ? -1 : node->GetAttribute<int>("node", -1);
+				if (dragged >= 0)
 				{
+					m_node = -1; // the span of the graph as it is, not as an earlier drag held it
 					m_nodeSpan = envelopeSpan(m_envelope, envelopeView(m_envelope));
-					m_nodeDragged = true;
+					m_node = dragged;
 					--m_gesture;
 					showEnvelopes();
 				}
@@ -1533,11 +1569,19 @@ namespace gnubase::ui
 				showEnvelopes();
 			}
 			return;
+		case Rml::EventId::Dblclick:
+			if (target != nullptr && m_track != 0)
+				doubleClickEnvelope(event, target);
+			return;
 		case Rml::EventId::Click:
 		{
-			if (target == nullptr || m_track == 0)
+			if (const Rml::Element* menu = m_envelopeMenu.get(); menu != nullptr && event.GetCurrentElement() == menu)
+			{
+				if (withAttribute(target, "sampler-action") != nullptr)
+					setSustainNode();
 				return;
-			if (clickEnvelope(event, target))
+			}
+			if (target == nullptr || m_track == 0)
 				return;
 			// An Alt-click in the display adds a manual slice marker there, or takes one away (p. 720).
 			if (event.GetParameter<int>("alt_key", 0) != 0 && value("Playback mode") >= 0.5 &&
@@ -1567,7 +1611,8 @@ namespace gnubase::ui
 			{
 				// The sampler panel's Undo and Redo (p. 730); the click may be on the button's icon.
 				if (!button->HasAttribute("disabled"))
-					m_binding.send(button->GetId() == "sampler-undo" ? "sampler.undo" : "sampler.redo");
+					m_binding.send(
+						button->GetId() == "sampler-undo" ? "sampler.undo" : "sampler.redo", {{"track", m_track}});
 			}
 			else if (target->GetId() == "sampler-midi-reset")
 			{

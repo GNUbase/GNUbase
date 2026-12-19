@@ -403,28 +403,28 @@ namespace gnubase::engine
 		return false;
 	}
 
-	bool samplerChange(const ProjectChange& change)
+	ObjectId samplerChange(const ProjectChange& change)
 	{
-		if (change.channels.empty() || change.settingsBefore || change.timeFormatBefore || change.stepPositionBefore ||
-			!change.tracks.empty() || !change.slots.empty() || !change.poolFolders.empty() ||
+		if (change.channels.size() != 1 || change.settingsBefore || change.timeFormatBefore ||
+			change.stepPositionBefore || !change.tracks.empty() || !change.slots.empty() ||
 			!change.audioEvents.empty() || !change.audioParts.empty() || !change.midiParts.empty() ||
 			!change.markers.empty() || !change.automation.empty() || !change.linkGroups.empty() ||
 			!change.drumMaps.empty() || !change.articulationMaps.empty() || !change.patterns.empty())
-			return false;
-		for (const ObjectChange<Channel>& each : change.channels)
-		{
-			if (!each.before || !each.after || each.before->instrument != "sampler")
-				return false;
-			// What the sampler panel sets: the sample, the settings, A or B. The fader, the routing and the rest are
-			// the mixer's.
-			Channel after = *each.after;
-			after.sample = each.before->sample;
-			after.instrumentParameters = each.before->instrumentParameters;
-			after.settingsB = each.before->settingsB;
-			after.otherParameters = each.before->otherParameters;
-			if (!(after == *each.before))
-				return false;
-		}
-		return true;
+			return 0;
+		// Loading a sample into a project without a sampler pool folder adds the folder, which is no other change.
+		for (const ObjectChange<PoolFolder>& each : change.poolFolders)
+			if (each.before || !each.after)
+				return 0;
+		const ObjectChange<Channel>& each = change.channels.front();
+		if (!each.before || !each.after || each.before->instrument != "sampler")
+			return 0;
+		// What the sampler panel sets: the sample, the settings, A or B. The fader, the routing and the rest are the
+		// mixer's.
+		Channel after = *each.after;
+		after.sample = each.before->sample;
+		after.instrumentParameters = each.before->instrumentParameters;
+		after.settingsB = each.before->settingsB;
+		after.otherParameters = each.before->otherParameters;
+		return after == *each.before ? each.before->track : 0;
 	}
 }

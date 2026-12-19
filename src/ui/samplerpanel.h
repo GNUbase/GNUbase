@@ -103,6 +103,7 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void build(const engine::Json& processors);
 		void requestHistory();
+		void showHistory();
 		void show();
 		void readTrim();
 		void showMarkers();
@@ -149,7 +150,9 @@ namespace gnubase::ui
 		void sendEnvelope(int envelope, const EnvelopeView& view, int gesture, const std::string& description);
 		void showEnvelopes();
 		void dragNode(const Rml::Event& event);
-		bool clickEnvelope(const Rml::Event& event, Rml::Element* target);
+		bool doubleClickEnvelope(const Rml::Event& event, Rml::Element* target);
+		void pickNode(const Rml::Event& event, Rml::Element* target);
+		void setSustainNode();
 		void dragSlice(const Rml::Event& event);
 		void addOrRemoveSlice(float mouseX);
 		void setBar(const std::string& id, double first, double second, int gesture);
@@ -190,8 +193,12 @@ namespace gnubase::ui
 		int m_slice = -1;          // the manual slice marker a drag moves (p. 720)
 		int m_node = -1;           // the envelope node a drag moves, of the envelope m_envelope (pp. 722-727)
 		int m_envelope = -1;
-		double m_nodeSpan = 1.0;    // the seconds that the envelope editor showed when that drag began
-		bool m_nodeDragged = false; // a node drag since the last press: the click that ends it adds no node
+		double m_nodeSpan = 1.0; // the seconds that the envelope editor showed when that drag began
+		int m_menuEnvelope = -1; // the envelope and node that the last right click in a graph was at (Set Sustain Node)
+		int m_menuNode = -1;
+		Rml::ObserverPtr<Rml::Element> m_envelopeMenu;       // the graphs' context menu, a child of the document
+		engine::Json m_historySteps = engine::Json::array(); // history.get's steps and position, for Undo and Redo
+		size_t m_historyPosition = 0;
 		std::array<uint32_t, 3> m_envelopeBase{}; // the ids of the envelopes' node counts: pitch, filter and amp
 		float m_barMouse = 0.0F;                  // where its drag began
 		double m_barFrom = 0.0;                   // and its markers' values then
