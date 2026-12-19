@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -967,4 +968,50 @@ TEST_CASE("a channel with plugin slots has a source node and a node per slot bef
 	CHECK(routed[7].at("kind") == "channelSource");
 	CHECK(routed[7].at("audioInputs") == Json::array({2}));
 	CHECK(routed[3].at("audioInputs") == Json::array({8}));
+}
+
+TEST_CASE("an event buffer replaces events with several in place, as far as it has room", "[unit]")
+{
+	using graph::ProcessEvent;
+	const auto doubled = [](const ProcessEvent& event, std::array<ProcessEvent, 4>& made)
+	{
+		if (event.key != 1)
+			return size_t{0};
+		made[0] = event;
+		made[1] = event;
+		made[1].key = 11;
+		made[2] = event;
+		made[2].key = 12;
+		return size_t{3};
+	};
+	const auto filled = [](size_t capacity)
+	{
+		graph::EventBuffer events(capacity);
+		for (const int each : {0, 1, 2})
+		{
+			ProcessEvent event;
+			event.type = ProcessEvent::Type::Controller;
+			event.key = static_cast<uint8_t>(each);
+			event.offset = static_cast<uint32_t>(each);
+			events.add(event);
+		}
+		return events;
+	};
+	const auto keys = [](const graph::EventBuffer& events)
+	{
+		std::vector<int> result;
+		for (const ProcessEvent& event : events)
+			result.push_back(event.key);
+		return result;
+	};
+	graph::EventBuffer room = filled(8);
+	room.expand(doubled);
+	CHECK(keys(room) == std::vector<int>{0, 1, 11, 12, 2});
+	// With room for one more only, the event takes its place and one more, and the rest keeps its order.
+	graph::EventBuffer tight = filled(4);
+	tight.expand(doubled);
+	CHECK(keys(tight) == std::vector<int>{0, 1, 11, 2});
+	graph::EventBuffer full = filled(3);
+	full.expand(doubled);
+	CHECK(keys(full) == std::vector<int>{0, 1, 2});
 }

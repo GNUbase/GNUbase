@@ -3,6 +3,8 @@
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/midi/midivalues.h"
+#include "engine/plugins/effectevents.h"
 #include "engine/processors/midieffects.h"
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
@@ -1903,5 +1905,179 @@ TEST_CASE("the sequencer clears the drumSound flag of the notes it maps, so the 
 		CHECK(out[0].key == 50);
 		CHECK(out[0].channel == 9);
 		CHECK(!out[0].drumSound);
+	}
+}
+
+namespace
+{
+	// A registered or assignable controller as the sequencer plays it into the MIDI effects: one event.
+	ProcessEvent parameterAt(bool registered, uint32_t offset, uint32_t number, uint32_t value, uint8_t channel = 0)
+	{
+		ProcessEvent event;
+		event.offset = offset;
+		event.type = ProcessEvent::Type::Controller;
+		event.controllerKind =
+			registered ? ProcessEvent::ControllerKind::Registered : ProcessEvent::ControllerKind::Assignable;
+		event.channel = channel;
+		event.parameter = number;
+		event.value = value;
+		return event;
+	}
+
+	// The control changes among the events, each a channel, controller and 7-bit value.
+	std::vector<std::vector<int>> controlChanges(const EventBuffer& events)
+	{
+		std::vector<std::vector<int>> changes;
+		for (const ProcessEvent& event : events)
+		{
+			REQUIRE(event.type == ProcessEvent::Type::Controller);
+			REQUIRE(!graph::isParameterController(event));
+			changes.push_back({event.channel, event.key, midi::controllerToMidi1(event.value)});
+		}
+		return changes;
+	}
+}
+
+TEST_CASE("a registered or assignable controller passes the MIDI effects as one event and plays as its four control "
+		  "changes",
+	"[unit]")
+{
+	// Bank 2, index 3 at half of the 14 bits, then an assignable one at all of them, on channel 5.
+	const std::vector<std::vector<int>> expected = {
+		{0, 101, 2}, {0, 100, 3}, {0, 6, 64}, {0, 38, 0}, {4, 99, 1}, {4, 98, 9}, {4, 6, 127}, {4, 38, 127}};
+	for (const char* effect : {"", "arpeggiator", "chordGenerator", "transformer"})
+	{
+		INFO("insert " << effect);
+		MidiSequencer sequencer;
+		sequencer.prepareFor(48000.0, 128);
+		auto sequence = withInsert(effect);
+		RenderController registered;
+		registered.position = 10;
+		registered.type = ControllerType::Registered;
+		registered.number = (2 * 128) + 3;
+		registered.value = 0x80000000U;
+		RenderController assignable = registered;
+		assignable.position = 20;
+		assignable.type = ControllerType::Assignable;
+		assignable.number = (1 * 128) + 9;
+		assignable.value = 0xFFFFFFFFU;
+		assignable.channel = 4;
+		sequence->controllers = {registered, assignable};
+		sequencer.setSequence(std::move(sequence));
+		const EventBuffer out = playBlock(sequencer, {}, 0);
+		CHECK(controlChanges(out) == expected);
+		CHECK(out[0].offset == 10);
+		CHECK(out[3].offset == 10);
+		CHECK(out[4].offset == 20);
+	}
+}
+
+TEST_CASE("the MIDI effects' events carry a registered or assignable controller as one MIDI 2.0 packet", "[unit]")
+{
+	plugin::EventList list(8, 0, 0);
+	const ProcessEvent registered = parameterAt(true, 7, 16383, 0x12345678U, 9);
+	plugins::convertEffectEvent(registered, 64, list);
+	const ProcessEvent assignable = parameterAt(false, 70, 300, 0xFFFFFFFFU);
+	plugins::convertEffectEvent(assignable, 64, list);
+	ProcessEvent control;
+	control.offset = 70;
+	control.type = ProcessEvent::Type::Controller;
+	control.key = 74;
+	control.value = 0x80000000U;
+	plugins::convertEffectEvent(control, 64, list);
+	REQUIRE(list.size() == 3);
+	// Message type 4, status 2 or 3 and the channel, the bank and the index; then the value.
+	CHECK(list[0].data[0] == 0x40297F7FU);
+	CHECK(list[0].data[1] == 0x12345678U);
+	CHECK(list[0].offset == 7);
+	CHECK(list[1].offset == 63); // clamped to the block
+	CHECK(list[1].data[0] == 0x4030022CU);
+	for (size_t i = 0; i < 2; ++i)
+	{
+		ProcessEvent back;
+		REQUIRE(plugins::toGraphEffectEvent(list[i], list, back));
+		const ProcessEvent& was = i == 0 ? registered : assignable;
+		CHECK(back.type == ProcessEvent::Type::Controller);
+		CHECK(back.controllerKind == was.controllerKind);
+		CHECK(back.channel == was.channel);
+		CHECK(back.parameter == was.parameter);
+		CHECK(back.value == was.value);
+		CHECK(back.key == 0);
+	}
+	ProcessEvent back;
+	REQUIRE(plugins::toGraphEffectEvent(list[2], list, back));
+	CHECK(!graph::isParameterController(back));
+	CHECK(back.key == 74);
+}
+
+TEST_CASE("the rules see a registered or assignable controller as an event of its own", "[unit]")
+{
+	using midi::LogicalTarget;
+	const auto filter = [](LogicalTarget target, midi::LogicalType type)
+	{
+		return midi::FilterLine{
+			0, target, midi::LogicalCondition::Equal, static_cast<double>(type), 0.0, 0, midi::LogicalBool::And};
+	};
+	const std::array<midi::FilterLine, 1> filters = {filter(LogicalTarget::Type, midi::LogicalType::Registered)};
+	EventBuffer out(8);
+	processors::LogicalStage stage;
+	const ProcessEvent registered = parameterAt(true, 3, 1007, 0x80000000U, 2);
+	SECTION("a value set")
+	{
+		const std::array<midi::ActionLine, 1> actions = {
+			{{LogicalTarget::MainValue, midi::LogicalOperation::SetFixed, 16383.0, 0.0}}};
+		const processors::LogicalRulesView rules{
+			filters.data(), filters.size(), midi::LogicalFunction::Transform, actions.data(), actions.size()};
+		stage.handle(registered, rules, out);
+		stage.handle(parameterAt(false, 4, 1007, 0x80000000U, 2), rules, out); // the other kind isn't found
+		REQUIRE(out.size() == 2);
+		CHECK(graph::isParameterController(out[0]));
+		CHECK(out[0].controllerKind == ProcessEvent::ControllerKind::Registered);
+		CHECK(out[0].parameter == 1007);
+		CHECK(out[0].channel == 2);
+		CHECK(out[0].value == 0xFFFFFFFFU);
+		CHECK(out[1].controllerKind == ProcessEvent::ControllerKind::Assignable);
+		CHECK(out[1].value == 0x80000000U);
+	}
+	SECTION("a number changed")
+	{
+		const std::array<midi::ActionLine, 1> actions = {
+			{{LogicalTarget::Subtype, midi::LogicalOperation::Add, 5.0, 0.0}}};
+		const processors::LogicalRulesView rules{
+			filters.data(), filters.size(), midi::LogicalFunction::Transform, actions.data(), actions.size()};
+		stage.handle(registered, rules, out);
+		REQUIRE(out.size() == 1);
+		CHECK(out[0].parameter == 1012);
+		CHECK(out[0].value == 0x80000000U);
+	}
+	SECTION("turned into a control change")
+	{
+		const std::array<midi::ActionLine, 3> actions = {{{LogicalTarget::Type, midi::LogicalOperation::SetFixed,
+															  static_cast<double>(midi::LogicalType::Controller), 0.0},
+			{LogicalTarget::Subtype, midi::LogicalOperation::SetFixed, 74.0, 0.0},
+			{LogicalTarget::MainValue, midi::LogicalOperation::SetFixed, 100.0, 0.0}}};
+		const processors::LogicalRulesView rules{
+			filters.data(), filters.size(), midi::LogicalFunction::Transform, actions.data(), actions.size()};
+		stage.handle(registered, rules, out);
+		REQUIRE(out.size() == 1);
+		CHECK(!graph::isParameterController(out[0]));
+		CHECK(out[0].key == 74);
+		CHECK(out[0].parameter == 0);
+		CHECK(midi::controllerToMidi1(out[0].value) == 100);
+	}
+	SECTION("a control change the rules would turn into one stays")
+	{
+		const std::array<midi::FilterLine, 1> controls = {filter(LogicalTarget::Type, midi::LogicalType::Controller)};
+		const std::array<midi::ActionLine, 1> actions = {{{LogicalTarget::Type, midi::LogicalOperation::SetFixed,
+			static_cast<double>(midi::LogicalType::Registered), 0.0}}};
+		const processors::LogicalRulesView rules{
+			controls.data(), controls.size(), midi::LogicalFunction::Transform, actions.data(), actions.size()};
+		ProcessEvent control;
+		control.type = ProcessEvent::Type::Controller;
+		control.key = 7;
+		stage.handle(control, rules, out);
+		REQUIRE(out.size() == 1);
+		CHECK(!graph::isParameterController(out[0]));
+		CHECK(out[0].key == 7);
 	}
 }

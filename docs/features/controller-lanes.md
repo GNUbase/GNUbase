@@ -121,7 +121,13 @@ kind, addressed by bank and index: controller events of the types `registered` a
 (bank * 128 + index) and `value` 0-1, which `controller.add` and `controller.set` take and the lanes of those types
 show, one number each. They play, and export to MIDI files, as MIDI 1.0's control changes: the parameter number (101
 and 100, or 99 and 98), then the value's 14 bits as data entry (6 and 38), in that order
-(`midi::parameterControls`). MIDI file import reads them back: a data entry (6 or 38) for the parameter that the
+(`midi::parameterControls`), which the track's sequencer does as its events leave it: before that, the render snapshot
+and the MIDI effects (the inserts and sends, and the rules' stage) have each as one event (`graph::ProcessEvent` of the
+type `Controller` with a `controllerKind` of `Registered` or `Assignable`, the number in `parameter` and the value's 32
+bits in `value`), which a MIDI effect's note port carries as one MIDI 2.0 packet of message type 4 and status 2 or 3
+(`plugins::convertEffectEvent`). The rules see them as the `registered` and `assignable` types, so a rule that finds
+one can change its number or value, or make it a control change; a control change that a rule would make one stays
+(live input has none: recording stays plain control changes). MIDI file import reads them back: a data entry (6 or 38) for the parameter that the
 channel's parameter number selected is an event of that number with the data entry's value then, an LSB at its MSB's
 tick completing the MSB's event; a data entry without a parameter selected, and a parameter number that no data entry
 took up, stay control changes. Chasing leaves out data entry and the parameter numbers, which mean something only in
@@ -270,9 +276,7 @@ the next event that plays, while the muted one keeps its own span, as a muted di
 
 SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); a live preview while the handle of a ramp is
 dragged; a channel per lane (the reference manual pp. 1157-1188 has none: its lanes show the events of every channel, as
-ours do); the MIDI effects (the live stage and inserts) seeing registered and assignable controllers as events of their
-own, which play as their four control changes there; Freeze MIDI Modifiers applying play probability and velocity
-variance. Recording stays plain control changes (p. 1159). The drum editor ([drum-editor.md](drum-editor.md)) and
+ours do); Freeze MIDI Modifiers applying play probability and velocity variance. Recording stays plain control changes (p. 1159). The drum editor ([drum-editor.md](drum-editor.md)) and
 the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key editor's lanes.
 
 ## Checks

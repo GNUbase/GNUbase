@@ -7,6 +7,7 @@
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/expressionevent.h"
 #include "engine/midi/midivalues.h"
+#include "engine/plugins/effectevents.h"
 #include "engine/plugins/pluginslot.h"
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
@@ -274,7 +275,7 @@ namespace gnubase::engine
 				break;
 			case ControllerType::SysEx:
 			case ControllerType::Articulation: // never rendered: directions play through the slots' output events
-			case ControllerType::Registered:   // never rendered: they play as control changes
+			case ControllerType::Registered:   // controllerEvent(RenderController) makes their events
 			case ControllerType::Assignable:
 			case ControllerType::Text: // never rendered: meta events play nothing
 			case ControllerType::Lyrics:
@@ -293,6 +294,18 @@ namespace gnubase::engine
 			graph::ProcessEvent event = controllerEvent(
 				controller.type, controller.channel, static_cast<uint8_t>(controller.number), controller.value, offset);
 			event.output = controller.output;
+			if (controller.type == ControllerType::Registered || controller.type == ControllerType::Assignable)
+			{
+				// One event of its own for the MIDI effects (process expands it as it leaves).
+				event.type = graph::ProcessEvent::Type::Controller;
+				event.controllerKind = controller.type == ControllerType::Registered
+					? graph::ProcessEvent::ControllerKind::Registered
+					: graph::ProcessEvent::ControllerKind::Assignable;
+				event.parameter = static_cast<uint32_t>(controller.number % (g_maxParameterNumber + 1));
+				event.key = 0;
+				event.value = controller.value;
+				event.channel = controller.channel;
+			}
 			if (controller.type == ControllerType::SysEx)
 			{
 				event.data = controller.data.data();
@@ -676,6 +689,7 @@ namespace gnubase::engine
 			if (!m_pre)
 			{
 				m_pre = std::make_shared<MidiSequencer>(m_factory);
+				m_pre->m_expandsParameters = false; // the sends before the modifiers see them as events too
 				m_pre->setChase(m_chaseSetting);
 				// Its sequences' slotsSerial is this one's, so that it keeps the sound slot it takes (takeSlot).
 				m_pre->m_mapId = m_mapId;
@@ -802,7 +816,45 @@ namespace gnubase::engine
 			(*sequence.pre).reset();
 	}
 
+	namespace
+	{
+		// Plays the registered and assignable controllers among the events as their four control changes, which is
+		// all that the instruments and outputs know (midi::parameterControls).
+		void expandParameters(graph::EventBuffer& events) noexcept
+		{
+			events.expand(
+				[](const graph::ProcessEvent& event, std::array<graph::ProcessEvent, 4>& made) noexcept -> size_t
+				{
+					if (!graph::isParameterController(event))
+						return 0;
+					const bool registered = event.controllerKind == graph::ProcessEvent::ControllerKind::Registered;
+					size_t count = 0;
+					for (const auto& [control, byte] :
+						midi::parameterControls(registered, static_cast<uint16_t>(event.parameter), event.value))
+					{
+						graph::ProcessEvent& each = made[count++];
+						each = event;
+						each.controllerKind = graph::ProcessEvent::ControllerKind::Control;
+						each.parameter = 0;
+						each.key = control;
+						each.value = midi::controllerFromMidi1(byte);
+					}
+					return count;
+				});
+		}
+	}
+
 	void MidiSequencer::process(const graph::ProcessContext& context) noexcept
+	{
+		processEvents(context);
+		if (!m_expandsParameters)
+			return;
+		expandParameters(context.eventsOut);
+		for (graph::EventBuffer& buffer : m_sendOut)
+			expandParameters(buffer);
+	}
+
+	void MidiSequencer::processEvents(const graph::ProcessContext& context) noexcept
 	{
 		// The sequence stays in use until the next block, so SysEx data lives as long as the events pointing at it.
 		const MidiSequence& sequence = m_sequence.acquire();
@@ -960,7 +1012,7 @@ namespace gnubase::engine
 		to.clear();
 		m_pluginIn.clear();
 		for (const graph::ProcessEvent& event : *input)
-			plugins::convertEvent(event, frames, m_pluginIn, true);
+			plugins::convertEffectEvent(event, frames, m_pluginIn);
 		const size_t slot = ((running.send ? midi::g_effectSlots : 0) + running.slot) % m_pluginOut.size();
 		plugin::EventList& out = m_pluginOut[slot];
 		out.clear();
@@ -997,7 +1049,7 @@ namespace gnubase::engine
 		m_failing[slot] = 0;
 		graph::ProcessEvent played;
 		for (const plugin::Event& event : out)
-			if (plugins::toGraphEvent(event, out, played))
+			if (plugins::toGraphEffectEvent(event, out, played))
 				to.add(played);
 		return failed;
 	}
