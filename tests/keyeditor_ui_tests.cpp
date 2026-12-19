@@ -510,6 +510,21 @@ TEST_CASE("the key at the mouse's pitch lights while the mouse is in the note di
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-editor-key[pitch=\"67\"]", "mouse-pitch"); }));
 }
 
+TEST_CASE("the key at the mouse's pitch follows the rows scrolling under a resting mouse", "[ui]")
+{
+	// Reference manual p. 1204. Scrolling moves another pitch's row under the mouse without a mouse move.
+	Fixture f({1024, 600});
+	f.app.setDpRatio(1.0F);
+	f.add({{0, 60, 2 * g_quarter}, {0, 72, 2 * g_quarter}});
+	f.app.ui().move(f.window, f.at(4.0, 60));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-key[pitch=\"60\"]", "mouse-pitch"); }));
+	// The mouse rests; the body scrolls the note of pitch 72 into its place.
+	f.scroll(72);
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-key[pitch=\"72\"]", "mouse-pitch"); }));
+	CHECK_FALSE(f.has(".key-editor-key[pitch=\"60\"]", "mouse-pitch"));
+}
+
 TEST_CASE("dragging the keyboard's left part zooms the pitches and scrolls the note display", "[ui]")
 {
 	// Reference manual p. 1261: to the right or left it zooms vertically, up or down it scrolls.

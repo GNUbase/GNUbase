@@ -47,9 +47,9 @@ namespace gnubase::ui
 		constexpr int g_pitches = 128;
 		constexpr double g_maxVelocity = 127.0;
 		constexpr float g_edge = 6.0F; // dp at a note's ends where the object selection tool resizes it
-		constexpr std::array<Rml::EventId, 8> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
-			Rml::EventId::Mouseup, Rml::EventId::Drag, Rml::EventId::Dragend, Rml::EventId::Click,
-			Rml::EventId::Dblclick, Rml::EventId::Change};
+		constexpr std::array<Rml::EventId, 9> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
+			Rml::EventId::Mouseover, Rml::EventId::Mouseup, Rml::EventId::Drag, Rml::EventId::Dragend,
+			Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Change};
 		// dp the drumstick goes from its press before its release deletes the sound's later notes too (p. 1242)
 		constexpr float g_dragThreshold = 4.0F;
 		// The zoom the keyboard's left part drags (p. 1261): its limits, and the dp a drag goes to the right to double
@@ -2670,6 +2670,12 @@ namespace gnubase::ui
 			m_dragged = false;
 			press(event);
 			dragDuringGesture();
+			break;
+		case Rml::EventId::Mouseover:
+			// RmlUi refreshes the hover chain when elements move under a resting mouse, sending mouseout and mouseover
+			// without a mousemove: the highlight follows the row now under the mouse.
+			showMousePitch(
+				pitchUnder(target, event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)));
 			break;
 		case Rml::EventId::Mousemove:
 		{

@@ -163,8 +163,8 @@ panel going (its tab hidden, the panel opened in a window of its own, or that wi
 in-place editor closing, or the switch to the drum editor, which builds a key editor of its own. A press on a key
 selects and deselects no notes. While the mouse is in the note display, the key at the pitch under the mouse is
 highlighted (`.mouse-pitch`), in the editor window and lower zone and in the in-place editor's row keyboard; moving over
-the note display moves the highlight, and leaving the note display or the window clears it. Selected notes' keys keep
-their lit look.
+the note display moves the highlight, the rows scrolling or moving under a resting mouse move it too, and leaving the
+note display or the window clears it. Selected notes' keys keep their lit look.
 
 A press in the note display gives the editor the keyboard focus. Its element is the focus zone `keyEditor`, where Up
 and Down transpose the selected notes by a semitone, with Shift by an octave, and Delete and Backspace delete them
@@ -357,5 +357,6 @@ info line's Range Start, Range End and Range Length (p. 1199).
   both the default 30 and 24 fps.
 
 - `tests/keyeditor_ui_tests.cpp` and `tests/inplaceeditor_ui_tests.cpp`: the key at the mouse's pitch in the note
-display has the `.mouse-pitch` class in the piano keyboard (white and black rows), moves to the next pitch, and clears
-off the note display or out of the window; the in-place editor lights the key in the track row's keyboard.
+  display has the `.mouse-pitch` class in the piano keyboard (white and black rows), moves to the next pitch, follows
+  the rows scrolling under a resting mouse, and clears off the note display or out of the window; the in-place editor
+  lights the key in the track row's keyboard.
