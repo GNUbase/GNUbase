@@ -858,13 +858,15 @@ TEST_CASE("audio part rectangle selection is independent in the lower zone", "[u
 	{ return f.app.ui().dom(std::nullopt, "#lower-zone " + selector, 0).at("elements"); };
 	REQUIRE(f.app.waitUntil([&] { return elements(".ape-event").size() == 2; }));
 	const Json display = elements(".ape-display").at(0).at("box");
+	// Near a lane's top: the toolbar takes two rows in the lower zone, which leaves the body so low that the second
+	// lane's middle is scrolled out of it.
 	const auto at = [&](double seconds, int lane)
 	{
 		const Json row = elements(".ape-lane[lane=\"" + std::to_string(lane) + "\"]").at(0).at("box");
 		return ui::Target{"", 0,
 			ui::Point{static_cast<int>(std::lround(
 						  display.at("x").get<double>() + (seconds / 2.0 * display.at("width").get<double>()))),
-				static_cast<int>(std::lround(row.at("y").get<double>() + (row.at("height").get<double>() / 2.0)))}};
+				static_cast<int>(std::lround(row.at("y").get<double>() + (row.at("height").get<double>() / 6.0)))}};
 	};
 	f.app.ui().drag(std::nullopt, at(0.75, 1), at(1.25, 0), {});
 	REQUIRE(f.app.waitUntil([&]
