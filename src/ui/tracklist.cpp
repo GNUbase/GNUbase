@@ -1402,8 +1402,9 @@ namespace gnubase::ui
 			if (current && chosen.empty())
 				chosen = preset.key();
 			const std::string name = Rml::StringUtilities::EncodeRml(preset.key());
-			items += R"(<menuitem preset=")" + name + R"(")" + (current && chosen == preset.key() ? " checked" : "") +
-				">" + name + "</menuitem>";
+			items += R"(<menuitem preset=")" + name + R"(")";
+			items += current && chosen == preset.key() ? " checked>" : ">";
+			items += name + "</menuitem>";
 		}
 		if (items.empty())
 			items = R"(<menuitem disabled="">No Presets</menuitem>)";
