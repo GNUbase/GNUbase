@@ -12,9 +12,11 @@ input plays (the input transformers). A preset library holds named rules for bot
   project's start, as the reference shows them, so a preset means the same in every project. SysEx isn't seen.
   Registered (RPN) and assignable (NRPN) controllers (#737) are two more types, seen in parts as the subtype
   (parameter number, 0-16383) and the main value (their 14-bit value, 0-16383), which stay in those ranges instead of
-  127; they turn into each other, not into other events. Live input has none: an event a rule would turn into one
-  stays as it is in the input transformers and the transformer MIDI effect, which see them as the control changes
-  (101 and 100, 99 and 98, 6, 38) they play as.
+  127; in parts they turn into each other, not into other events. Live input has none: the input transformers see only
+  plain control changes, and a control change that a rule would turn into one stays as it is. The transformer MIDI
+  effect sees them as events of their own too, one event each, not the four control changes (101 and 100, 99 and 98,
+  6, 38) they play as when the track's events leave its sequencer; so its rules can change a number or a value, or
+  turn one into a control change or another event, though not a control change into one.
   - **Filter lines** each test a target: equal, unequal, bigger, bigger or equal, less, less or equal, inside or outside
     a range (parameters 1 and 2, both included in the range) and, for the subtype, note is equal to (the same pitch class
     in any octave); the type is equal or unequal to a type. Lines join with and or or, and binding more tightly than or,

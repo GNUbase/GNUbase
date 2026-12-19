@@ -12,6 +12,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -1345,6 +1346,8 @@ namespace
 		std::atomic<bool> idle{true};
 		std::atomic<uint32_t> violations{0};
 		std::atomic<const char*> lastViolation{nullptr};
+		bool recording = false; // set before the effects are made: they note the events they get in seen
+		std::vector<plugin::Event> seen;
 
 		size_t count() const override { return m_builtins.count(); }
 		const plugin::Descriptor& descriptor(size_t index) const override { return m_builtins.descriptor(index); }
@@ -1395,9 +1398,47 @@ namespace
 		bool m_fails;
 	};
 
+	// A plugin that notes the events it gets, then processes them as the effect it wraps does.
+	class RecordingEffect final : public plugin::Plugin
+	{
+	public:
+		RecordingEffect(std::unique_ptr<plugin::Plugin> plugin, std::vector<plugin::Event>& seen)
+			: m_plugin(std::move(plugin)), m_seen(seen)
+		{
+		}
+
+		const plugin::Descriptor& descriptor() const override { return m_plugin->descriptor(); }
+		bool init() override { return m_plugin->init(); }
+		bool activate(double sampleRate, uint32_t minFrames, uint32_t maxFrames) override
+		{
+			return m_plugin->activate(sampleRate, minFrames, maxFrames);
+		}
+		void deactivate() override { m_plugin->deactivate(); }
+		bool startProcessing() noexcept override { return m_plugin->startProcessing(); }
+		void stopProcessing() noexcept override { m_plugin->stopProcessing(); }
+		void reset() noexcept override { (*m_plugin).reset(); }
+		plugin::ProcessStatus process(const plugin::Process& process) noexcept override
+		{
+			for (const plugin::Event& event : process.eventsIn)
+				if (m_seen.size() < m_seen.capacity()) // reserved: the audio thread allocates nothing
+					m_seen.push_back(event);
+			return m_plugin->process(process);
+		}
+		void* extension(std::string_view id) override { return m_plugin->extension(id); }
+
+	private:
+		std::unique_ptr<plugin::Plugin> m_plugin;
+		std::vector<plugin::Event>& m_seen;
+	};
+
 	std::unique_ptr<plugin::Plugin> TestEffects::create(std::string_view id, plugin::Host& host)
 	{
 		std::unique_ptr<plugin::Plugin> made = m_builtins.create(id, host);
+		if (made && recording)
+		{
+			seen.reserve(64);
+			made = std::make_unique<RecordingEffect>(std::move(made), seen);
+		}
 		if (made)
 			made = std::make_unique<FailingEffect>(std::move(made), failing, only.empty() || id == only);
 		if (made)
@@ -2079,5 +2120,109 @@ TEST_CASE("the rules see a registered or assignable controller as an event of it
 		REQUIRE(out.size() == 1);
 		CHECK(!graph::isParameterController(out[0]));
 		CHECK(out[0].key == 7);
+	}
+}
+
+namespace
+{
+	// The registered controller of bank 2, index 3 at half of its 14 bits, at 10 on the first channel, as its four
+	// control changes (each a channel, controller and 7-bit value).
+	const std::vector<std::vector<int>> g_registeredChanges = {{0, 101, 2}, {0, 100, 3}, {0, 6, 64}, {0, 38, 0}};
+
+	RenderController registeredController()
+	{
+		RenderController controller;
+		controller.position = 10;
+		controller.type = ControllerType::Registered;
+		controller.number = (2 * 128) + 3;
+		controller.value = 0x80000000U;
+		return controller;
+	}
+
+	// Checks that the effect got the registered controller as the one MIDI 2.0 packet of status 2 (the bank, the index
+	// and the value) that the effects get it as.
+	void checkSeenAsOnePacket(const std::vector<plugin::Event>& seen)
+	{
+		REQUIRE(seen.size() == 1);
+		CHECK(seen[0].type == plugin::EventType::Midi2);
+		CHECK(seen[0].data[0] == 0x40200203U);
+		CHECK(seen[0].data[1] == 0x80000000U);
+	}
+}
+
+TEST_CASE("an effect in an insert, a send or a send before the modifiers gets a registered controller as one event, "
+		  "which plays as its four control changes where it ends up",
+	"[unit]")
+{
+	enum class Place
+	{
+		Insert,
+		Send,
+		SendBeforeModifiers
+	};
+	const Place place = GENERATE(Place::Insert, Place::Send, Place::SendBeforeModifiers);
+	CAPTURE(static_cast<int>(place));
+	auto effects = std::make_shared<TestEffects>();
+	effects->recording = true;
+	MidiSequencer sequencer(effects);
+	sequencer.prepareFor(48000.0, 128);
+	auto sequence = std::make_unique<MidiSequence>();
+	if (place == Place::Insert)
+	{
+		sequence->inserts.slots[0].effect = "transformer";
+	}
+	else
+	{
+		// To another instrument track, which gets every event.
+		sequence->sends.slots[0].effect = "transformer";
+		sequence->sendOutputs[0] = 7;
+		sequence->sends.pre = place == Place::SendBeforeModifiers;
+		sequence->modifiers.transpose = place == Place::SendBeforeModifiers ? 12 : 0;
+	}
+	sequence->controllers = {registeredController()};
+	sequencer.setSequence(std::move(sequence));
+	const EventBuffer out = playBlock(sequencer, {}, 0);
+	checkSeenAsOnePacket(effects->seen);
+	if (place != Place::Insert)
+	{
+		// The other instrument gets the four control changes, and no event of its own.
+		CHECK(controlChanges(sequencer.sendOutput(0)) == g_registeredChanges);
+		CHECK(sequencer.sendOutput(0)[0].offset == 10);
+		CHECK(sequencer.sendOutput(0)[3].offset == 10);
+	}
+	CHECK(controlChanges(out) == g_registeredChanges); // the track's own output has them too
+}
+
+TEST_CASE("a chased registered controller reaches the effects as one event, plays as its four control changes and "
+		  "reaches the strip of a routed track as them",
+	"[unit]")
+{
+	const bool intoStrip = GENERATE(false, true);
+	CAPTURE(intoStrip);
+	auto effects = std::make_shared<TestEffects>();
+	effects->recording = true;
+	MidiSequencer sequencer(effects);
+	sequencer.prepareFor(48000.0, 128);
+	auto sequence = withInsert("transformer");
+	sequence->chase.push_back(makeChaseTrack({registeredController()}, {}, *sequence));
+	sequence->chaseIntoStrip = intoStrip;
+	sequencer.setSequence(std::move(sequence));
+	MidiChase chase;
+	chase.controllers = true;
+	sequencer.setChase(chase);
+	// The block starts a jump after the controller, which the chase then sends.
+	const EventBuffer out = playBlock(sequencer, {}, 100);
+	if (intoStrip)
+	{
+		// To the strip alone: its effects and its output have nothing of it.
+		CHECK(effects->seen.empty());
+		CHECK(out.empty());
+		CHECK(controlChanges(*sequencer.stripChase()) == g_registeredChanges);
+	}
+	else
+	{
+		checkSeenAsOnePacket(effects->seen);
+		CHECK(controlChanges(out) == g_registeredChanges);
+		CHECK(sequencer.stripChase()->empty());
 	}
 }

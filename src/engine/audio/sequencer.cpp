@@ -289,23 +289,29 @@ namespace gnubase::engine
 			return event;
 		}
 
+		// A registered or assignable controller as one event for the MIDI effects (process expands it as it leaves).
+		graph::ProcessEvent parameterEvent(
+			bool registered, uint8_t channel, uint32_t number, uint32_t value, uint32_t offset)
+		{
+			graph::ProcessEvent event = controllerEvent(ControllerType::Control, channel, 0, value, offset);
+			event.controllerKind = registered ? graph::ProcessEvent::ControllerKind::Registered
+											  : graph::ProcessEvent::ControllerKind::Assignable;
+			event.parameter = number % (g_maxParameterNumber + 1);
+			return event;
+		}
+
 		graph::ProcessEvent controllerEvent(const RenderController& controller, uint32_t offset)
 		{
+			if (controller.type == ControllerType::Registered || controller.type == ControllerType::Assignable)
+			{
+				graph::ProcessEvent event = parameterEvent(controller.type == ControllerType::Registered,
+					controller.channel, controller.number, controller.value, offset);
+				event.output = controller.output;
+				return event;
+			}
 			graph::ProcessEvent event = controllerEvent(
 				controller.type, controller.channel, static_cast<uint8_t>(controller.number), controller.value, offset);
 			event.output = controller.output;
-			if (controller.type == ControllerType::Registered || controller.type == ControllerType::Assignable)
-			{
-				// One event of its own for the MIDI effects (process expands it as it leaves).
-				event.type = graph::ProcessEvent::Type::Controller;
-				event.controllerKind = controller.type == ControllerType::Registered
-					? graph::ProcessEvent::ControllerKind::Registered
-					: graph::ProcessEvent::ControllerKind::Assignable;
-				event.parameter = static_cast<uint32_t>(controller.number % (g_maxParameterNumber + 1));
-				event.key = 0;
-				event.value = controller.value;
-				event.channel = controller.channel;
-			}
 			if (controller.type == ControllerType::SysEx)
 			{
 				event.data = controller.data.data();
@@ -324,10 +330,10 @@ namespace gnubase::engine
 			event.offset = offset;
 			return event;
 		}
-		// The chase's controller events: the render flattens a registered or assignable controller into the four
-		// control changes it plays as (rendersnapshot), so they are grouped back into one event here, of its
-		// parameter's kind (chaseKind), which a chase sends as its four control changes again (#2331). A data entry or
-		// a parameter number that stands alone keeps its own kind: it isn't chased.
+		// The chase's controller events: a registered or assignable controller is one event of its own, but the
+		// recorded or imported ones are four control changes, which are grouped into one event here, of its
+		// parameter's kind (chaseKind), which a chase sends as one event again (#2331). A data entry or a parameter
+		// number that stands alone keeps its own kind: it isn't chased.
 		std::vector<RenderController> parameterEvents(const std::vector<RenderController>& controllers)
 		{
 			std::vector<RenderController> result;
@@ -847,6 +853,7 @@ namespace gnubase::engine
 	void MidiSequencer::process(const graph::ProcessContext& context) noexcept
 	{
 		processEvents(context);
+		expandParameters(*m_stripChase);
 		if (!m_expandsParameters)
 			return;
 		expandParameters(context.eventsOut);
@@ -1662,21 +1669,27 @@ namespace gnubase::engine
 	{
 		ChaseScratch& scratch = sequence.chaseScratch;
 		const size_t slots = g_notes + 32; // where the parameter slots' kinds start (chaseKind)
+		size_t extra = 0; // the events that the parameters in out will have grown by; 0: not counted yet
 		for (; scratch.sent < scratch.count; ++scratch.sent)
 		{
 			const uint32_t kind = scratch.order[scratch.sent];
 			if (kind >= scratch.chased.size())
 				continue;
 			const ChasedController& chased = scratch.chased[kind];
-			if (kind >= slots) // a registered or assignable parameter: its four control changes (#2331)
+			if (kind >= slots) // a registered or assignable parameter: one event, as a lane's event is (#2331, #737)
 			{
-				const size_t slot = kind - slots;
-				const ChaseParameter& parameter = sequence.parameters[slot];
-				for (const auto& [control, byte] :
-					midi::parameterControls(parameter.registered, parameter.number, chased.value))
-					if (!out.add(controllerEvent(ControllerType::Control, parameter.channel, control,
-							midi::controllerFromMidi1(byte), offset)))
-						return false;
+				const ChaseParameter& parameter = sequence.parameters[kind - slots];
+				// It plays as four events when the block's events leave (process), which must all fit then: the
+				// rest of the chase waits for the next block, as it does when the buffer is full.
+				if (extra == 0)
+					extra =
+						3 * static_cast<size_t>(std::count_if(out.begin(), out.end(), graph::isParameterController));
+				if (out.size() + extra + 4 > out.capacity())
+					return false;
+				extra += 3;
+				if (!out.add(parameterEvent(
+						parameter.registered, parameter.channel, parameter.number, chased.value, offset)))
+					return false;
 			}
 			else if (!out.add(chasedEvent(kind, chased.number, chased.value, offset)))
 			{

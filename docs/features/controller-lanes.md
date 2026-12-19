@@ -360,8 +360,9 @@ the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key edit
   `tests/uithemes_tests.cpp`: every theme draws play probability and velocity variance bars dashed.
   `tests/theme_tests.cpp`: every theme draws the pitchbend lane's middle semitone line stronger than the others.
 - `tests/parametercontrollers_tests.cpp`: registered and assignable controller events and their numbers, saved with the
-  project, played and exported as parameter number and data entry, shown and drawn on their lanes, copied and pasted,
-  and `ui.parameterControllers`, also with Lua's empty tables. `tests/controllerlanes_ui_tests.cpp`: the MIDI Controller
+  project, rendered as one event each (that they play as parameter number and data entry, through the MIDI effects, the
+  sends and a chase, is tested in `tests/midieffects_tests.cpp`), exported as parameter number and data entry, shown and
+  drawn on their lanes, copied and pasted, and `ui.parameterControllers`, also with Lua's empty tables. `tests/controllerlanes_ui_tests.cpp`: the MIDI Controller
   Setup's tree with registered and assignable controllers, Expand All and Collapse All, and their lanes.
   `tests/midi_tests.cpp`: a jump not chasing data entry and the parameter numbers. `tests/midifunctions_tests.cpp`:
   Merge MIDI in Loop chasing each registered and assignable controller by its number, writing a ramp's values from the

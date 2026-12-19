@@ -62,7 +62,7 @@ a note, which shares the note with a held key and ends in a full output; an arpe
 tempo ramp; automation of an effect's parameter at its sample, kept across an unrelated edit, `parameter.list` and
 `parameter.set`, the targets refused and the lane gone with the effect; `channel.set`, `project.get` and undo, what it
 refuses (also a divider beyond the slots, outputs that aren't instrument tracks and a loop of sends), saving and
-loading; `midiEffect.list`. `tests/midieffects_tests.cpp` also: a registered and an assignable controller passing every kind of insert as one event and playing as their four control changes, as the packets of a MIDI effect's note port, and seen by the rules (#737); the effects started on the audio thread and stopped and
+loading; `midiEffect.list`. `tests/midieffects_tests.cpp` also: a registered and an assignable controller passing every kind of insert as one event and playing as their four control changes, an effect in an insert, a send and a send before the modifiers getting one as one event, and a chase sending one as one event and as its four control changes to the strip, as the packets of a MIDI effect's note port, and seen by the rules (#737); the effects started on the audio thread and stopped and
 deactivated before they go, behind a `plugin::CheckedPlugin`, which the tests of failing effects check too, as they
 reset effects on the audio thread; an effect that fails passing its events on and logged once, an insert and a send that
 start to fail after playing a chord ending it, the send then playing nothing, also a send to another instrument track,
