@@ -153,7 +153,7 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   the selection, and the editor's edits leave them out. The first scroll goes to the middle of the rows of the notes the
   list shows. With a map and Pitch Visibility off, which shows every sound, a drag on a sound's pitch up or down (4 dp
   or more, which ends its audition) moves the sound to the row under the mouse, lit as the drop target
-  (`.drop-target`), in one undo step (`drumMap.set order`): "you can manually edit the order" (p. 1233). It moves the
+  (`.drop-target`), in one undo step (`drumMap.set order`): "you can manually edit the order" (p. 1234). It moves the
   list's rows only, not the sounds' pitches or the notes.
 - **Names** (p. 1239): the Names menu chooses the active track's name list, No Names, GM Default, Pad Names or Device
   Names (`track.set nameList`). Without a map the name list names the list's sounds; with Device Names that of a MIDI
@@ -219,8 +219,8 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
 ## Not yet
 
 Show Drum Sounds in Use by Instrument for plugin instruments, which needs a wrapper extension for the pads they play;
-the score settings (Display Note, Noteheads, Voice,
-Instrument Type, Technique); importing the reference's own drum map files.
+the score settings (Display Note, Noteheads, Voice, Instrument Type, Technique); importing the reference's own drum map
+files.
 
 ## Checks
 

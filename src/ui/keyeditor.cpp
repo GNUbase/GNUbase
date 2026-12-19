@@ -2697,7 +2697,8 @@ namespace gnubase::ui
 			sound(std::nullopt);
 			if (Rml::Element* velocity = m_root.get()->QuerySelector(".key-editor-velocity"))
 				velocity->SetClass("off", true);
-			if (event.GetCurrentElement() == m_root.get())
+			// The drum sound list's drag has no drag element, so no dragend: it ends at the mouseup wherever it is.
+			if (event.GetCurrentElement() == m_root.get() || m_gesture == Gesture::SoundOrder)
 			{
 				release(event);
 				dragDuringGesture();
@@ -2781,7 +2782,7 @@ namespace gnubase::ui
 		}
 		// A click on a drum sound's pitch auditions it as the track's map plays the sound (#882, p. 1236).
 		// With a map and all sounds shown (Pitch Visibility off), a drag from there moves the sound in the list's order
-		// (p. 1233).
+		// (p. 1234).
 		if (const Rml::Element* row = withAttribute(target, "pitch", root);
 			m_drum && row != nullptr && target->IsClassSet("drum-sound-pitch"))
 		{
@@ -3204,6 +3205,13 @@ namespace gnubase::ui
 	int KeyEditor::soundRowAt(float y, bool highlight)
 	{
 		const Rml::Element* keys = m_root.get()->QuerySelector(".key-editor-keys");
+		// Only a row the body shows can be the drop row: a drag above or below the list drops on its first or last
+		// visible one, not on one scrolled out of sight.
+		if (Rml::Element* body = m_root.get()->QuerySelector(".key-editor-body"); body != nullptr)
+		{
+			const float top = body->GetAbsoluteOffset(Rml::BoxArea::Padding).y;
+			y = std::clamp(y, top, top + std::max(body->GetClientHeight() - 1.0F, 0.0F));
+		}
 		int found = 0;
 		for (int row = 0; keys != nullptr && row < keys->GetNumChildren(); ++row)
 		{

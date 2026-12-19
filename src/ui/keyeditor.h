@@ -201,7 +201,7 @@ namespace gnubase::ui
 			Line,       // the line tool's drag (p. 1213)
 			Range,      // the range selection tool's drag, a time range across the note display (pp. 285-289)
 			TimeWarp,   // the time warp tool's drag (pp. 1193, 1465-1466)
-			SoundOrder, // the press on a drum sound's pitch moves the sound in the list's order (p. 1233)
+			SoundOrder, // the press on a drum sound's pitch moves the sound in the list's order (p. 1234)
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
