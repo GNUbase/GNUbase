@@ -537,7 +537,7 @@ namespace gnubase::engine
 		std::optional<std::map<uint32_t, double>> otherParameters = std::nullopt;
 		// The inactive bank's reported parameter values, kept so that a switch shows them before the plugin reports
 		// again (not part of the project's meaning, but saved so that a loaded project switches alike).
-		std::map<uint32_t, SlotParameterValue> otherValues = {};
+		std::map<uint32_t, SlotParameterValue> otherValues;
 	};
 
 	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it (docs/plugin-api.md,
