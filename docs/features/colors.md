@@ -89,6 +89,7 @@ its track's.
   edited, not yet applied, in `editing.defaultColors` for new projects; Reset Color Set to Default
   (`#colors-reset-default`) puts that set, or the factory set while none is saved, in place of the set being edited;
   Select Colors by Name (`#colors-by-name`) shows `ui.selectColorsByName`, and Apply sets it (Cancel drops a change).
+  The dialog's fixed text comes from the table (`projectColors.*`); the color names in its list are user data.
 - **The MIDI editors' Event Colors** (pp. 1133-1136, 1269): the key, drum and in-place editors' toolbar button
   `#key-event-colors` opens a menu that sets the editor view's `eventColors` (`editor.set`, view state): `velocity`,
   the default, `pitch` and `channel`, each note in the color the user setting `ui.eventColors` gives its velocity's
@@ -109,7 +110,8 @@ its track's.
   Setup (disabled for Part and Sound Slot, p. 1134) opens the scheme's setup dialog, `resources/ui/event-colors.rml`
   (Velocity, Pitch, Channel, Grid, Voice or Chord and Scale Colors Setup, pp. 1134-1136): a row per color with its
   swatch and what it is for, and the color picker for the selected one; OK sets `ui.eventColors`, which the editors
-  follow at once, and Cancel drops the changes. The colors are the user's, not the project's.
+  follow at once, and Cancel drops the changes. Its fixed text, including the scheme titles and the rows' names and
+  numbers, comes from the table (`eventColors.*`). The colors are the user's, not the project's.
 - **The list editor's Event Colors** (pp. 1133-1134, 1249, 1255): its toolbar's `#list-event-colors` opens
   `#list-event-colors-menu` with the same schemes and Setup, on the same `eventColors` of its view, and colors the
   events in its event display (`.list-event`): Velocity and Pitch the notes, Channel every event with a channel (all
@@ -159,7 +161,8 @@ to Notes (p. 1342): the voices are assigned and stored on the notes, shown only 
   tint as the factory set and 24 applied; the missing project colors of 8 basic colors, the mouse over one
   highlighting its replacement, and Apply replacing them in tracks and parts but not other colors, undone in one step;
   a color recolored in the picker listed as missing and replaced in its track by its new color; Tracks and Folder
-  Tracks tinting the track list's rows at the color strength, following the track's color.
+  Tracks tinting the track list's rows at the color strength, following the track's color; both color setup dialogs
+  having no untranslated text in pseudo mode.
 - `tests/mixerwindow_tests.cpp`: Mixer Channels tinting strips at the color strength, not those without a color or
   busses, a selected strip in the theme's look or, with Show Color for Selected Channel, stronger by the Selection
   Brightness, and the tint following the track's color.

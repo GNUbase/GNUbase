@@ -2,10 +2,10 @@ The localization foundation (#52, M04) lives in `src/ui/stringtable.h`. It is UI
 command names, schemas and data independent of the language in which the UI presents them. The table supports English
 lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to RML,
 Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the track and
-bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs, the start screen, the
-transport controls and time display, the Windows dialog, the preferences and key commands dialogs, the channel
-settings window's title and the project window's File, Edit, Media, Project, Audio and MIDI menus, menu bar, toolbar
-and layout menus are migrated. The rest of the UI follows in later slices of #52.
+bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs, the project and event
+color setup dialogs, the start screen, the transport controls and time display, the Windows dialog, the preferences and
+key commands dialogs, the channel settings window's title and the project window's File, Edit, Media, Project, Audio and
+MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -205,8 +205,14 @@ mode, and checks the channel settings window's title.
   errors as user data and translates its invalid-value message; the MIDI SysEx Editor marks its message and byte
   values as user data. `tests/localizeddialogs_ui_tests.cpp` audits the crossfade editor's fields and options, the
   arranger editor's toolbar, lists, context menu and flatten options, the Drum Map Setup with an instrument output
-  option and the MIDI SysEx Editor in pseudo mode. The articulation map setup and rule editor still use English, and
-  the Event Colors setup waits for the color picker labels in #2667.
+  option and the MIDI SysEx Editor in pseudo mode. The articulation map setup still uses English.
+- **Color setup dialogs.** Project Colors Setup and the Event Colors Setup dialogs take their titles, tab names,
+  labels, buttons and options from the table (`projectColors.*`, `eventColors.*` and `common.*`). The project's color
+  names in the list are user data, marked `data-i18n-user`, as are the names of inserted, duplicated and preset
+  colors; the tint prefixes, a new color's name and the event colors' scheme titles, velocity ranges, pitch classes,
+  voices, grid positions and channel labels come from the table, the last with their numbers as named arguments. The
+  color picker's labels come from `colorPicker.*`. `tests/color_tests.cpp` audits the project colors setup dialog on
+  all three tabs with an inserted color and the event colors setup dialog for all six schemes in pseudo mode.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
@@ -239,5 +245,8 @@ mode, and checks the channel settings window's title.
   Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through the id of the
   item that holds each submenu, checking the count, with a user macro, the example scripts and two track versions so
   that user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the Windows
-  dialog is audited with the script console open. Existing font tests remain in `tests/fonts_tests.cpp`, and console
-  behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
+  dialog is audited with the script console open. `tests/color_tests.cpp` opens the project colors setup dialog at
+  1024 by 640, audits its three tabs with an inserted color, and opens the event colors setup dialog for all six
+  schemes at 1024 by 640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels.
+  Existing font tests remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
+  `tests/lua/ui/scripts.lua`.
