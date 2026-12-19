@@ -47,6 +47,22 @@ namespace
 		return result.value;
 	}
 
+	std::string reject(Client& client, const std::string& command, Json parameters)
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " succeeded: " << result.value.dump());
+		REQUIRE(!result.ok());
+		return result.error;
+	}
+
+	Json slotOf(const Json& project, ObjectId slot)
+	{
+		for (const Json& each : project.at("slots"))
+			if (each.at("id") == slot)
+				return each;
+		return {};
+	}
+
 	Json scanAndWait(Client& client, const std::string& path)
 	{
 		const Json started = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}});
@@ -556,4 +572,197 @@ TEST_CASE("a preset load is dropped when the slot's plugin instance changed mean
 	CHECK(run(client, "parameter.get", {{"channel", channel}, {"target", pluginTarget(slotId, 0)}})
 			  .at("parameter")
 			  .at("value") == 3.0);
+}
+
+TEST_CASE(
+	"plugin.stepPreset loads the next and previous preset in the order plugin.presets lists and wraps", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const auto control = std::make_shared<PresetControl>();
+	engine.setRenderPluginFactory(
+		[control](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& /*host*/)
+		{ return std::unique_ptr<gnubase::plugin::Plugin>(std::make_unique<PresetPlugin>(control, plugin)); });
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
+	const std::filesystem::path file = dir.path() / "gain.test";
+	writeFile(file, "plugin");
+	scanAndWait(client, file.string());
+	const Json added = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const ObjectId slotId = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "test:gain"}})
+								.at("slot")
+								.at("id")
+								.get<ObjectId>();
+	gnubase::test::waitForPlugin(client, slotId);
+
+	const Json factory = presetsReady(client, slotId, "test:gain").at("presets");
+	REQUIRE(factory.size() == 3);
+	CHECK(factory.at(0).at("name") == "Bright");
+	CHECK(factory.at(1).at("name") == "Loud");
+	CHECK(factory.at(2).at("name") == "Quiet");
+	const auto value = [&client, channel, slotId]
+	{
+		return run(client, "parameter.get", {{"channel", channel}, {"target", pluginTarget(slotId, 0)}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const auto step = [&client, slotId](int64_t direction)
+	{
+		const Json started = run(client, "plugin.stepPreset", {{"slot", slotId}, {"direction", direction}});
+		const Json finished = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		REQUIRE(finished.at("state") == "done");
+		CHECK(finished.at("result").at("slot").at("id") == slotId);
+	};
+
+	const int position = run(client, "history.get").at("position").get<int>();
+	step(1);
+	CHECK(value() == 6.0);
+	step(1);
+	CHECK(value() == 12.0);
+	step(1);
+	CHECK(value() == -12.0);
+	step(1);
+	CHECK(value() == 6.0); // wraps to the first
+	const Json bright = slotOf(run(client, "project.get"), slotId);
+	step(-1);
+	CHECK(value() == -12.0); // wraps to the last
+	CHECK(run(client, "history.get").at("position").get<int>() == position + 5);
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Load plugin preset");
+	run(client, "history.undo");
+	CHECK(run(client, "history.get").at("position").get<int>() == position + 4);
+	CHECK(slotOf(run(client, "project.get"), slotId).at("state") == bright.at("state"));
+	run(client, "history.redo");
+	CHECK(run(client, "history.get").at("position").get<int>() == position + 5);
+	CHECK(value() == -12.0);
+
+	// Loading a preset by name makes it the current one, so a step goes on from there.
+	const Json loaded = run(client, "plugin.loadPreset", {{"slot", slotId}, {"name", "Loud"}, {"source", "plugin"}});
+	REQUIRE(gnubase::test::waitForJob(client, loaded.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(value() == 12.0);
+	step(1);
+	CHECK(value() == -12.0);
+
+	// What identifies a preset is its source, location and key: another name or no category changes nothing.
+	const auto loadByKey = [&client, slotId, &value](const char* key, double expected)
+	{
+		const Json started = run(client, "plugin.loadPreset", {{"slot", slotId}, {"name", "Elsewhere"}, {"key", key}});
+		REQUIRE(gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>()).at("state") == "done");
+		CHECK(value() == expected);
+	};
+	loadByKey("loud", 12.0);
+	step(1);
+	CHECK(value() == -12.0); // Quiet follows Loud
+	loadByKey("loud", 12.0);
+	step(-1);
+	CHECK(value() == 6.0); // Bright precedes Loud
+	step(1);
+	step(1);
+	CHECK(value() == -12.0);
+
+	// User presets follow the plugin's own in plugin.presets' order.
+	run(client, "parameter.set", {{"channel", channel}, {"target", pluginTarget(slotId, 0)}, {"value", -6.0}});
+	run(client, "audio.render", {{"frames", 64}});
+	const Json saved = run(client, "plugin.savePreset", {{"slot", slotId}, {"name", "Warm"}});
+	REQUIRE(gnubase::test::waitForJob(client, saved.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	REQUIRE(presetsReady(client, slotId, "test:gain").at("presets").size() == 4);
+	step(1);
+	CHECK(value() == -6.0); // the user preset after Quiet
+	step(1);
+	CHECK(value() == 6.0); // and wraps around to Bright
+
+	CHECK_THAT(
+		reject(client, "plugin.stepPreset", {{"slot", slotId}, {"direction", 0}}), ContainsSubstring("direction"));
+	CHECK_THAT(
+		reject(client, "plugin.stepPreset", {{"slot", slotId}, {"direction", 2}}), ContainsSubstring("direction"));
+	CHECK_THAT(reject(client, "plugin.stepPreset", {{"slot", 999999}, {"direction", 1}}), ContainsSubstring("slot"));
+}
+
+TEST_CASE("plugin.copySettings and plugin.pasteSettings copy a plugin's state to another slot and undo in one step",
+	"[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const auto control = std::make_shared<PresetControl>();
+	engine.setRenderPluginFactory(
+		[control](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& /*host*/)
+		{ return std::unique_ptr<gnubase::plugin::Plugin>(std::make_unique<PresetPlugin>(control, plugin)); });
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
+	const std::filesystem::path file = dir.path() / "gain.test";
+	writeFile(file, "plugin");
+	scanAndWait(client, file.string());
+	const Json added = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const auto insert = [&client, channel]
+	{
+		const ObjectId slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "test:gain"}})
+								  .at("slot")
+								  .at("id")
+								  .get<ObjectId>();
+		gnubase::test::waitForPlugin(client, slot);
+		return slot;
+	};
+	const ObjectId source = insert();
+	const ObjectId target = insert();
+	const auto setValue = [&client, channel](ObjectId slot, double value)
+	{
+		run(client, "parameter.set", {{"channel", channel}, {"target", pluginTarget(slot, 0)}, {"value", value}});
+		run(client, "audio.render", {{"frames", 64}});
+	};
+	const auto value = [&client, channel](ObjectId slot)
+	{
+		return run(client, "parameter.get", {{"channel", channel}, {"target", pluginTarget(slot, 0)}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+
+	// Refusals: an empty clipboard and missing slots.
+	CHECK_THAT(reject(client, "plugin.pasteSettings", {{"slot", target}}), ContainsSubstring("nothing copied"));
+	CHECK_THAT(reject(client, "plugin.copySettings", {{"slot", 999999}}), ContainsSubstring("no slot"));
+	CHECK_THAT(reject(client, "plugin.pasteSettings", {{"slot", 999999}}), ContainsSubstring("no slot"));
+
+	// Copy the source's current state, change the source afterwards, and paste into the target.
+	setValue(source, -6.0);
+	const Json copied = run(client, "plugin.copySettings", {{"slot", source}});
+	const Json copiedJob = gnubase::test::waitForJob(client, copied.at("job").at("id").get<uint64_t>());
+	REQUIRE(copiedJob.at("state") == "done");
+	CHECK(copiedJob.at("result").at("plugin") == "test:gain");
+	setValue(source, 4.0);
+	setValue(target, 3.0);
+	CHECK(value(target) == 3.0);
+	const int position = run(client, "history.get").at("position").get<int>();
+	const Json pasted = run(client, "plugin.pasteSettings", {{"slot", target}});
+	const Json pasteJob = gnubase::test::waitForJob(client, pasted.at("job").at("id").get<uint64_t>());
+	REQUIRE(pasteJob.at("state") == "done");
+	CHECK(pasteJob.at("result").at("slot").at("id") == target);
+	CHECK(value(target) == -6.0);
+	CHECK(run(client, "history.get").at("position").get<int>() == position + 1);
+	const Json afterPaste = slotOf(run(client, "project.get"), target);
+	CHECK(afterPaste.at("parameters").empty());
+	CHECK(afterPaste.contains("state"));
+
+	// One undo restores the target's previous parameters and drops the pasted state.
+	run(client, "history.undo");
+	CHECK(run(client, "history.get").at("position").get<int>() == position);
+	const Json undone = slotOf(run(client, "project.get"), target);
+	REQUIRE(undone.at("parameters").size() == 1);
+	CHECK(undone.at("parameters").at(0).at("parameter") == 0);
+	CHECK(undone.at("parameters").at(0).at("value") == 3.0);
+	CHECK(!undone.contains("state"));
+	run(client, "history.redo");
+	CHECK(value(target) == -6.0);
+
+	// Settings for one plugin cannot be pasted into another.
+	const ObjectId other = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}})
+							   .at("slot")
+							   .at("id")
+							   .get<ObjectId>();
+	const std::string mismatch = reject(client, "plugin.pasteSettings", {{"slot", other}});
+	CHECK_THAT(mismatch, ContainsSubstring("test:gain"));
+	CHECK_THAT(mismatch, ContainsSubstring("builtin:eq"));
 }

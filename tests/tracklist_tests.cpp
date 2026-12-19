@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -3559,6 +3560,51 @@ TEST_CASE("Write Automation is left out of a folder track's default controls", "
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(withChannel).at("writeAutomation") == true; }));
 }
 
+// #122: Trim Automation is opt-in, switches track.set's trimAutomation, and is left out of a track without a
+// channel, as Read and Write are.
+TEST_CASE("Trim Automation in the track list switches a track's trim mode", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	const uint64_t plain = tracks.add({{"type", "folder"}});
+	const uint64_t withChannel = tracks.add({{"type", "folder"}, {"groupChannel", true}});
+	tracks.rows(3);
+	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	for (const auto& [type, list] : controls.items())
+		for (const Json& control : list)
+		{
+			INFO(type);
+			CHECK(control != "trim");
+		}
+	controls["audio"] = {"trim"};
+	controls["folder"] = {"trim"};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const std::string trim = row(audio) + " button.trim";
+	const auto disabled = [&app](const std::string& selector)
+	{
+		const Json found = elements(app, selector);
+		return found.size() == 1 && found.at(0).at("attributes").contains("disabled");
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, trim).size() == 1; }));
+	CHECK(!disabled(trim));
+	CHECK(!hasClass(elements(app, trim).at(0), "checked"));
+	tracks.click(trim);
+	REQUIRE(app.waitUntil([&] { return tracks.track(audio).at("trimAutomation") == true; }));
+	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, trim).at(0), "checked"); }));
+	app.call("track.set", {{"track", audio}, {"trimAutomation", false}});
+	REQUIRE(app.waitUntil([&] { return !hasClass(elements(app, trim).at(0), "checked"); }));
+
+	const std::string plainTrim = row(plain) + " button.trim";
+	const std::string groupTrim = row(withChannel) + " button.trim";
+	REQUIRE(app.waitUntil([&] { return elements(app, groupTrim).size() == 1; }));
+	CHECK(elements(app, plainTrim).empty());
+	CHECK(!disabled(groupTrim));
+	tracks.click(groupTrim);
+	REQUIRE(app.waitUntil([&] { return tracks.track(withChannel).at("trimAutomation") == true; }));
+	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, groupTrim).at(0), "checked"); }));
+}
+
 // #122: W in the writing color inverted while only plugin parameters are written (reference manual p. 871).
 TEST_CASE("Write Automation shows when only plugin parameters are written", "[ui]")
 {
@@ -3621,4 +3667,262 @@ TEST_CASE("Select Channel/Track on Solo selects the track on a click on Solo onl
 	tracks.app.shell().step(std::chrono::milliseconds(0));
 	tracks.click(row(a) + " button.solo");
 	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
+}
+
+namespace
+{
+	// The track controls settings dialog's open, with the values of a list's rows and what the lists and the preview
+	// show.
+	struct ControlsDialog
+	{
+		explicit ControlsDialog(Tracks& tracks) : tracks(tracks)
+		{
+			tracks.click("#track-controls-settings");
+			REQUIRE(tracks.app.waitUntil([&tracks] { return isOpen(tracks.app); }));
+		}
+
+		static bool isOpen(test::UiApp& app) { return !elements(app, "#track-controls-dialog").empty(); }
+
+		std::vector<std::string> values(const std::string& list) const
+		{
+			std::vector<std::string> values;
+			for (const Json& item : elements(tracks.app, list + " > listitem"))
+				values.push_back(item.at("attributes").at("value").get<std::string>());
+			return values;
+		}
+
+		// The group numbers the visible list shows, by control.
+		std::map<std::string, std::string> numbers() const
+		{
+			std::map<std::string, std::string> shown;
+			for (const Json& item : elements(tracks.app, "#visible-controls > listitem"))
+			{
+				const std::string control = item.at("attributes").at("value").get<std::string>();
+				const Json found = elements(tracks.app, "#visible-controls > [value=" + control + "] .group-number");
+				if (!found.empty())
+					shown[control] = found.at(0).at("text").get<std::string>();
+			}
+			return shown;
+		}
+
+		std::string value(const std::string& selector) const
+		{
+			return elements(tracks.app, selector).at(0).at("attributes").value("value", "");
+		}
+
+		void type(const std::string& selector, const std::string& text) const
+		{
+			tracks.click(selector, {}, 2);
+			tracks.app.ui().key(std::nullopt, "Mod+A");
+			tracks.app.ui().text(std::nullopt, text);
+			tracks.app.ui().key(std::nullopt, "Enter");
+			tracks.app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Text in the preset's name field, which Enter would leave with OK.
+		void name(const std::string& text) const
+		{
+			tracks.click("#controls-preset-name");
+			tracks.app.ui().key(std::nullopt, "Mod+A");
+			tracks.app.ui().text(std::nullopt, text);
+		}
+
+		// Opens the presets list, moves the selection down that many options with the arrow keys and closes it.
+		void choosePreset(int down) const
+		{
+			tracks.click("#controls-preset");
+			for (int i = 0; i < down; ++i)
+				tracks.app.ui().key(std::nullopt, "Down");
+			tracks.click("#controls-preset");
+		}
+
+		void select(const std::vector<std::string>& controls) const
+		{
+			for (size_t i = 0; i < controls.size(); ++i)
+				tracks.click("#visible-controls > [value=" + controls[i] + "]",
+					i == 0 ? std::vector<std::string>{} : std::vector<std::string>{"ctrl"});
+		}
+
+		void ok() const
+		{
+			tracks.click("#controls-ok");
+			REQUIRE(tracks.app.waitUntil([&] { return !isOpen(tracks.app); }));
+		}
+
+		Tracks& tracks;
+	};
+
+	using Strings = std::vector<std::string>;
+}
+
+TEST_CASE("the track controls settings dialog groups controls and keeps a group together", "[ui]")
+{
+	Tracks tracks;
+	tracks.add({{"type", "audio"}});
+	tracks.rows(1);
+	const auto groups = [&tracks]
+	{ return tracks.app.call("settings.get", {{"key", "ui.trackControlGroups"}}).at("value"); };
+	const ControlsDialog dialog(tracks);
+	const Strings all{"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"};
+	CHECK(dialog.values("#visible-controls") == all);
+	CHECK(dialog.numbers().empty());
+
+	// Controls that aren't next to each other can't be grouped (reference manual p. 190).
+	dialog.select({"solo", "monitor"});
+	tracks.click("#controls-group");
+	CHECK(dialog.numbers().empty());
+
+	// Group puts the selected controls side by side and numbers the group.
+	dialog.select({"record", "monitor"});
+	tracks.click("#controls-group");
+	CHECK(dialog.numbers() == std::map<std::string, std::string>{{"monitor", "1"}, {"record", "1"}});
+	dialog.select({"write", "channelConfiguration"});
+	tracks.click("#controls-group");
+	CHECK(dialog.numbers().at("write") == "2");
+	CHECK(dialog.numbers().at("record") == "1");
+
+	// The preview shows the groups together in a frame as wide as the controls area, with the track list's controls:
+	// as wide as they are in a track row.
+	CHECK(elements(tracks.app, "#controls-preview button").size() == all.size());
+	for (const std::string control : {"mute", "record", "monitor", "channelConfiguration"})
+		CHECK(tracks.box("#controls-preview [control=" + control + "]").at("width") ==
+			tracks.box("#track-list .track-controls [control=" + control + "]").at("width"));
+	CHECK(elements(tracks.app, "#controls-preview .preview-group").size() == 2);
+	CHECK(elements(tracks.app, "#controls-preview .preview-group button").size() == 4);
+	dialog.type("#controls-area-width", "100");
+	const int narrow = tracks.box("#controls-preview").at("width").get<int>();
+	dialog.type("#controls-area-width", "200");
+	CHECK(tracks.box("#controls-preview").at("width").get<int>() == narrow + 100);
+
+	// A frame wider than the dialog scrolls in the preview's host instead of being cut off.
+	dialog.type("#controls-area-width", "700");
+	Rml::Context& context = tracks.app.main().context();
+	Rml::Element* host = nullptr;
+	for (int i = 0; i < context.GetNumDocuments() && host == nullptr; ++i)
+		host = context.GetDocument(i)->QuerySelector(".preview-host");
+	REQUIRE(host != nullptr);
+	CHECK(host->GetScrollWidth() >= static_cast<float>(tracks.box("#controls-preview").at("width").get<int>()));
+	CHECK(host->GetScrollWidth() > host->GetClientWidth());
+	dialog.type("#controls-area-width", "200");
+
+	// Move Up and Move Down move a group as a whole, and a control past a whole group.
+	tracks.click("#visible-controls > [value=monitor]");
+	tracks.click("#controls-down");
+	CHECK(dialog.values("#visible-controls") ==
+		Strings{"mute", "solo", "read", "record", "monitor", "write", "channelConfiguration"});
+	tracks.click("#visible-controls > [value=read]");
+	tracks.click("#controls-down");
+	CHECK(dialog.values("#visible-controls") ==
+		Strings{"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"});
+
+	// A group of fewer than two controls is none: removing one control dissolves it.
+	tracks.click("#visible-controls > [value=write]");
+	tracks.click("#controls-remove");
+	CHECK(dialog.numbers() == std::map<std::string, std::string>{{"monitor", "1"}, {"record", "1"}});
+
+	// Ungroup from the group's first control takes the whole group apart.
+	dialog.select({"record"});
+	tracks.click("#controls-ungroup");
+	CHECK(dialog.numbers().empty());
+	// From another member of it, only that control leaves the group.
+	dialog.select({"record", "monitor", "read"});
+	tracks.click("#controls-group");
+	CHECK(dialog.numbers().size() == 3);
+	dialog.select({"read"});
+	tracks.click("#controls-ungroup");
+	CHECK(dialog.numbers() == std::map<std::string, std::string>{{"monitor", "1"}, {"record", "1"}});
+	dialog.select({"record", "monitor", "read"});
+	tracks.click("#controls-group");
+	CHECK(dialog.numbers().size() == 3);
+	dialog.select({"monitor"});
+	tracks.click("#controls-ungroup");
+	CHECK(dialog.numbers().empty()); // record and read are not next to each other any more
+	dialog.select({"record", "monitor", "read"});
+	tracks.click("#controls-group");
+	CHECK(dialog.numbers().size() == 3);
+	// OK saves the groups and the dialog shows them again.
+	dialog.ok();
+	CHECK(groups() == Json({{"audio", Json::array({Json::array({"record", "monitor", "read"})})}}));
+	const ControlsDialog again(tracks);
+	CHECK(again.numbers().size() == 3);
+	// Reset takes the type's groups away.
+	tracks.click("#controls-reset");
+	CHECK(again.numbers().empty());
+	again.ok();
+	CHECK(groups() == Json::object());
+}
+
+TEST_CASE("the track controls settings dialog resets everything and saves presets", "[ui]")
+{
+	Tracks tracks;
+	tracks.add({{"type", "audio"}});
+	tracks.rows(1);
+	const auto presets = [&tracks]
+	{ return tracks.app.call("settings.get", {{"key", "ui.trackControlPresets"}}).at("value"); };
+	const ControlsDialog dialog(tracks);
+	const Strings all{"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"};
+
+	// A preset keeps the controls, groups and widths of all the types, applied or not.
+	dialog.select({"monitor"});
+	tracks.click("#controls-remove");
+	dialog.select({"record", "read"});
+	tracks.click("#controls-group");
+	dialog.type("#track-name-width", "130");
+	dialog.type("#controls-area-width", "60");
+	dialog.name("Slim");
+	tracks.click("#controls-save-preset");
+	const Json slim = presets().at("Slim");
+	CHECK(slim.at("controls").at("audio") == Json{"mute", "solo", "record", "read", "write", "channelConfiguration"});
+	CHECK(slim.at("groups") == Json({{"audio", Json::array({Json::array({"record", "read"})})}}));
+	CHECK(slim.at("widths").at("name") == 130);
+	CHECK(slim.at("widths").at("controls").at("audio") == 60);
+	CHECK(slim.at("controls").at("tempo") == Json{"tempoTrack", "currentTempo", "tempoType"});
+	CHECK(elements(tracks.app, "#controls-preset").at(0).at("options").at(1).at("selected") == true);
+
+	// Reset All restores the default controls, groups and widths of every type, also the global name width.
+	tracks.click("#controls-reset-all");
+	CHECK(dialog.values("#visible-controls") == all);
+	CHECK(dialog.numbers().empty());
+	CHECK(dialog.value("#track-name-width") == "120");
+	CHECK(dialog.value("#controls-area-width") == "120");
+
+	// Choosing the preset puts its values into the dialog; OK applies them.
+	dialog.choosePreset(1); // after No Preset
+	CHECK(dialog.values("#visible-controls") ==
+		Strings{"mute", "solo", "record", "read", "write", "channelConfiguration"});
+	CHECK(dialog.numbers().size() == 2);
+	CHECK(dialog.value("#track-name-width") == "130");
+	CHECK(dialog.value("#controls-area-width") == "60");
+	CHECK(dialog.value("#controls-preset-name") == "Slim");
+	dialog.ok();
+	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("audio") ==
+		Json{"mute", "solo", "record", "read", "write", "channelConfiguration"});
+	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackWidths"}}).at("value").at("name") == 130);
+
+	// Delete takes the chosen preset away.
+	const ControlsDialog again(tracks);
+	again.choosePreset(1);
+	tracks.click("#controls-delete-preset");
+	CHECK(presets() == Json::object());
+	CHECK(elements(tracks.app, "#controls-preset").at(0).at("options").size() == 1);
+	tracks.click("#controls-cancel");
+	REQUIRE(tracks.app.waitUntil([&] { return !ControlsDialog::isOpen(tracks.app); }));
+
+	// A preset keeps only the controls its type has (a settings file may hold others, such as trim for audio), and a
+	// type without any control saves.
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControlPresets"},
+			{"value", {{"Odd", {{"controls", {{"audio", Json::array({"mute", "trim", "solo"})}}}}}}}});
+	const ControlsDialog odd(tracks);
+	odd.choosePreset(1);
+	CHECK(odd.values("#visible-controls") == Strings{"mute", "solo"});
+	tracks.click("#controls-types > [value=tempo]");
+	odd.select({"tempoTrack", "currentTempo", "tempoType"});
+	tracks.click("#controls-remove");
+	CHECK(odd.values("#visible-controls").empty());
+	odd.name("None");
+	tracks.click("#controls-save-preset");
+	CHECK(presets().at("None").at("controls").at("tempo") == Json::array());
+	odd.ok();
+	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("tempo") == Json::array());
 }

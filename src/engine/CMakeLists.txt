@@ -237,6 +237,7 @@ add_library(gnubase-engine STATIC
 	omf/omfwriter.cpp omf/omfwriter.h
 	peaks/peakcache.cpp peaks/peakcache.h
 	peaks/peaks.cpp peaks/peaks.h
+	plugins/effectevents.cpp plugins/effectevents.h
 	plugins/hostmanager.cpp plugins/hostmanager.h
 	plugins/pluginmanager.cpp plugins/pluginmanager.h
 	plugins/pluginscanner.cpp plugins/pluginscanner.h

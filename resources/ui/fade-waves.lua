@@ -26,9 +26,9 @@ function FadeWaves.source(project, event)
 		scale = room > 0 and event.length / room or 1}
 end
 
--- Shows in a fade display the peaks of frames fade frames of the source from frame from after its start, within
--- what it plays; none if that is no frame or the file has no peaks.
-function FadeWaves.show(display, source, from, frames)
+-- The peaks of frames fade frames of the source from frame from after its start, within what it plays, as a fade
+-- display's peaks attribute takes them: "low:high" pairs; none if that is no frame or the file has no peaks.
+function FadeWaves.peaks(source, from, frames)
 	from = math.max(0, math.min(from, source.frames))
 	frames = math.min(frames, source.frames - from)
 	local start = math.floor(source.offset + from * source.scale + 0.5)
@@ -48,7 +48,12 @@ function FadeWaves.show(display, source, from, frames)
 			end
 		end
 	end
-	display:SetAttribute("peaks", table.concat(columns, " "))
+	return table.concat(columns, " ")
+end
+
+-- Shows those peaks in a fade display.
+function FadeWaves.show(display, source, from, frames)
+	display:SetAttribute("peaks", FadeWaves.peaks(source, from, frames))
 end
 
 -- Calls redraw when the media of one of the sources sources() gives gets new peaks (media.peaksReady), as a file

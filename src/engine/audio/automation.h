@@ -281,13 +281,13 @@ namespace gnubase::engine
 		// is, as far as muted says; unpanned, if any, by the gain and the mute, without the panner; panned, if any,
 		// with the panner's output channels, gets the audio through the panner alone, without the gain and the mute.
 		void process(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted = {},
-			PreFaderTap* unpanned = nullptr, PreFaderTap* panned = nullptr) noexcept;
+			PreFaderTap* unpanned = nullptr, PreFaderTap* panned = nullptr, PreFaderTap* positions = nullptr) noexcept;
 
 	private:
 		using Ramp = ParameterRamp;
 
 		void render(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted,
-			PreFaderTap* unpanned, PreFaderTap* panned, uint32_t begin, uint32_t end) noexcept;
+			PreFaderTap* unpanned, PreFaderTap* panned, PreFaderTap* positions, uint32_t begin, uint32_t end) noexcept;
 
 		Ramp m_volume;
 		Ramp m_pan;
@@ -446,6 +446,12 @@ namespace gnubase::engine
 			bool on = false; // audio thread: whether the last processed block's send was switched on
 		};
 		std::array<std::array<SendGain, 2>, g_maxSends> sends;
+		struct SendPan
+		{
+			RenderSend settings;                // command thread only; each graph copies its settings
+			std::array<ParameterRamp, 3> ramps; // audio thread only, across graph rebuilds
+		};
+		std::array<std::array<SendPan, 2>, g_maxSends> sendPanners;
 		uint64_t sendsProject = 0; // the command thread's: the project of the destinations (RenderSnapshot::opened)
 		// The gains of the side-chain sources (#74) of the slots on this channel, by the slot's index times
 		// g_maxSideChainSources plus the source's index in the slot; the hosted instrument slot uses the index
@@ -563,6 +569,14 @@ namespace gnubase::engine
 			m_tap = std::move(tap);
 			m_tapFollowsMute = followMute;
 		}
+		// Command thread: the post-fader sends share the meter's unpanned post-fader tap.
+		std::shared_ptr<PreFaderTap> tapPostFader(int channels)
+		{
+			if (!m_unpanned)
+				m_unpanned = std::make_shared<PreFaderTap>(channels);
+			return m_unpanned;
+		}
+		void tapSendPans(std::shared_ptr<PreFaderTap> positions) { m_positions = std::move(positions); }
 		// Command thread, before the graph compiles: the source writes automated send gains here before the send
 		// nodes read them. A new tap must get values again if the old graph already consumed the automation.
 		void tapSendLevels(std::shared_ptr<PreFaderTap> levels)
@@ -663,6 +677,7 @@ namespace gnubase::engine
 		std::shared_ptr<PreFaderTap> m_render; // or none, while nothing renders from the channel
 		RenderPoint m_renderPoint = RenderPoint::Strip;
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;
+		std::shared_ptr<PreFaderTap> m_positions;           // the channel pan values, for linked send panners
 		std::shared_ptr<PreFaderTap> m_unpanned;            // what the PostFader meter measures
 		std::shared_ptr<const graph::EventBuffer> m_chased; // see chaseFrom
 		std::vector<graph::ProcessEvent> m_channelKinds;    // see chasedWhenHeard
@@ -673,8 +688,8 @@ namespace gnubase::engine
 		std::shared_ptr<SoundPortEvents> m_soundPorts; // see playsSoundPorts
 	};
 
-	// The processor of a send node (graph::NodeKind::Send): a post-fader send's input is its channel's output, a
-	// pre-fader send's the channel's PreFaderTap. It scales it by the send's gain, gliding over a block from the gain
+	// The processor of a send node (graph::NodeKind::Send): its tap is immediately before or after the fader,
+	// before the channel panner and post-fader inserts. It scales it by the send's gain, gliding from the gain
 	// of the last block, which the channel's state keeps across graphs in the gain slot `slot` (0 or 1) of the send's
 	// number, or from silence when fromSilence.
 	class SendStrip : public graph::Processor
@@ -684,9 +699,22 @@ namespace gnubase::engine
 			std::shared_ptr<PreFaderTap> tap, bool fromSilence, std::shared_ptr<PreFaderTap> levels = {},
 			bool on = false);
 
+		void pan(RenderSend settings, Panning panning, std::shared_ptr<PreFaderTap> positions)
+		{
+			m_settings = settings;
+			m_panning = panning;
+			m_positions = settings.linkPan ? std::move(positions) : nullptr;
+		}
 		void process(const graph::ProcessContext& context) noexcept override;
 
+	protected:
+		void prepare(double sampleRate, uint32_t maxFrames) override;
+
 	private:
+		RenderSend m_settings;
+		Panning m_panning;
+		std::shared_ptr<PreFaderTap> m_positions;
+		uint32_t m_smoothing = 0;
 		std::shared_ptr<ChannelState> m_state;
 		size_t m_number = 0; // the send's index
 		size_t m_slot = 0;

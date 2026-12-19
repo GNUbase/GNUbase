@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/processors/builtinplugin.h"
 #include "engine/dsp/dsp.h"
+#include "engine/plugins/effectevents.h"
 #include "engine/plugins/pluginslot.h"
 #include "engine/processors/midieffects.h"
 
@@ -133,7 +134,7 @@ namespace gnubase::engine::processors
 		for (const plugin::Event& event : process.eventsIn)
 		{
 			graph::ProcessEvent converted;
-			if (!plugins::toGraphEvent(event, process.eventsIn, converted))
+			if (!plugins::toGraphEffectEvent(event, process.eventsIn, converted))
 				continue;
 			if (converted.type == graph::ProcessEvent::Type::Parameter)
 			{
@@ -147,7 +148,7 @@ namespace gnubase::engine::processors
 		const graph::TransportBlock transport = convert(process);
 		m_processor->process({nullptr, 0, process.frames, m_events, m_eventsOut, transport});
 		for (const graph::ProcessEvent& event : m_eventsOut)
-			plugins::convertEvent(event, process.frames, process.eventsOut, true);
+			plugins::convertEffectEvent(event, process.frames, process.eventsOut);
 		return plugin::ProcessStatus::Continue;
 	}
 

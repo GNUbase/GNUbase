@@ -60,7 +60,13 @@ How recorded input lines up with what played, and how input is heard while it is
   busses sum aligned inputs. Tracks (their source and slots too), sends, group, effect and output channels, busses and
   the listen bus are all nodes and are compensated alike, and so are plugin side-chain inputs (#74), each another audio
   input of its slot's or instrument's node ([plugin-slots.md](plugin-slots.md#side-chain-sources-74)). The main mix is
-  late by its longest path, and everything in it keeps its relative timing. The sums stay in a fixed order, so the
+  late by its longest path, and everything in it keeps its relative timing. The same goes for the project's output
+  busses that play on the device, the ones without a parent bus or parent channel: every one of them is late by the
+  longest path into any of them, so a spare output bus, which has no plugin on its path, plays in step with the main
+  mix instead of ahead of it, and so do the hardware outputs they play on. A child bus of an output bus, or of a group
+  or effect channel, feeds its parent and keeps its own path latency, so what comes after it is not delayed twice;
+  whatever follows an output bus (a track that records it) counts with the longer latency. The listen bus is not one
+  of them: it plays what the user listens to and keeps its own path latency. The sums stay in a fixed order, so the
   output is bit-identical for any number of processing threads. A graph built to replace a playing one takes over the
   delay lines of the input paths whose compensation stayed the same, matched by node and input and, for sends, by the
   send's number, so a routing change, a plugin inserted or removed, or a reported latency change does not make those
@@ -76,7 +82,8 @@ How recorded input lines up with what played, and how input is heard while it is
   recording's path latency is taken into account: the record offset includes the main mix's path latency, and the graph
   feeds of tracks that record a channel or an output bus are read `path latency` frames earlier, as far as their path
   latency is below the record offset, so both device input and downmix recordings line up.
-  `tests/delaycompensation_tests.cpp` covers the delay lines, the render skipping and the rebuilds;
+  `tests/delaycompensation_tests.cpp` covers the delay lines, the output busses lining up with each other, the render
+  skipping and the rebuilds;
   `tests/latency_tests.cpp` and `tests/recording_tests.cpp` cover recording with the option on and off.
 - **Skipping path latency in renders** (#71, #760). A mixdown export, a quick or queue export, a project preview, a
   render in place, a freeze or an export from a point leaves the leading frames of its target path's latency out of its

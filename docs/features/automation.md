@@ -182,8 +182,10 @@ releases the lane, as of now, where the locate ended the pass, not at its old sa
   points lighter (the lane's `.trimmed`) and the curve it plays, with the trim, darker over them (`curve.trimmed-curve`,
   p. 888); the points stay what its tools edit. The automation panel's Automation Functions menu freezes the trim curves
   of every track, or of the selected ones ([automation-panel.md](automation-panel.md)), and a parameter's automation
-  track menu has Freeze Trim for its lane ([automation-tracks.md](automation-tracks.md)). A switch for a track's trim
-  mode in the UI and trimming the cue send levels come later.
+  track menu has Freeze Trim for its lane ([automation-tracks.md](automation-tracks.md)). The track list's `trim`
+  control (not in the default controls) and the mixer's Trim Automation button (shown with the user setting
+  `mixer.showTrimAutomation`, off by default) switch a track's trim mode ([track-list.md](track-list.md),
+  [mixer-window.md](mixer-window.md)); trimming the cue send levels comes later.
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is
@@ -386,14 +388,14 @@ Nothing of the CC automation input (#2502, #2542) is left open.
   suspended lane not reading, and the lane's flags round-tripping through the project file; a locate punching out where
   playback was and the lane writing again only after the release, which `channel.set`'s and `parameter.set`'s `released`
   sends: in latch and cross-over mode it lifts the block without punching a running pass out, in touch mode it is the
-  punch out, and a control released before the jump — in one cycle lap, or before a ruler click — lets the next
-  touch write, in latch and in cross-over mode; an arranger jump while playing (`arranger.goToStep` and the chain's own
-  turn) is a transport jump like a locate: with `continueOnTransportJump` off the pass punches out where playback was
-  and a held control is blocked until its release, with it on the pass ends keeping the last value and writing goes on
-  at the new position; a chain turn that doesn't move playback (the next event directly follows, or the chain's end) is
-  no jump and the pass keeps writing across it, and a step chosen with a jump mode other than none punches the pass out
-  at the jump point, not at the click; with `continueOnTransportJump` writing on at the new position after a locate,
-  rewind punching out per the write mode, the right locator in cycle mode punching out there with and without it, touch
+  punch out, and a control released before the jump — in one cycle lap, or before a ruler click — lets the next touch
+  write, in latch and in cross-over mode; an arranger jump while playing (`arranger.goToStep` and the chain's own turn)
+  is a transport jump like a locate: with `continueOnTransportJump` off the pass punches out where playback was and a
+  held control is blocked until its release, with it on the pass ends keeping the last value and writing goes on at the
+  new position; a chain turn that doesn't move playback (the next event directly follows, or the chain's end) is no jump
+  and the pass keeps writing across it, and a step chosen with a jump mode other than none punches the pass out at the
+  jump point, not at the click; with `continueOnTransportJump` writing on at the new position after a locate, rewind
+  punching out per the write mode, the right locator in cycle mode punching out there with and without it, touch
   returning over the return time, and punching out leaving out a repeated point; `parameter.set` writing a channel strip
   parameter and the volume; `removeSpikes` and `reducePoints` on their own. - - `tests/automationtrim_tests.cpp`: write
   passes in trim mode with the dummy device running: in latch mode a ramp keeps its shape, moved by the change from the
@@ -414,7 +416,8 @@ Nothing of the CC automation input (#2502, #2542) is left open.
   a track's own trim mode trims its pass with trim off, and switching it off freezes its lanes with onLeavingTrimMode,
   undone with the `track.set`; switching trim off leaves the trim curves of a track with a trim mode of its own, and a
   track leaving its own trim mode while trim is on freezes nothing; `trimAutomation` is saved with the project and
-  refused on tracks without a channel.
+  refused on tracks without a channel. The track list's and mixer's trim switches are checked in
+  `tests/tracklist_tests.cpp` and `tests/mixerwindow_tests.cpp`.
 
 - `tests/automation_tests.cpp`: mute lanes as step curves that override the button; switching between the button and
 mute automation lets no audio through at block sizes 64 and 512, and the channel is heard afterwards; a MIDI track's
