@@ -266,10 +266,15 @@ Plugin editors are windows of the host process (#69); GNUbase never embeds a plu
 
 GNUbase opens and closes an editor with `plugin.openEditor` and `plugin.closeEditor` and resizes it with
 `plugin.resizeEditor`, background jobs on the host manager's job thread that announce `plugin.editorOpened`,
-`plugin.editorResized` and `plugin.editorClosed`. The engine tracks each slot's open editor: opening an open editor is a
-no-op that answers its current state without an event, and closing a closed one is a no-op without an event; resizing
-an open editor updates the tracked size and resizing a closed one fails before calling the plugin, and when the slot's
-plugin is removed, replaced, fails or reloads, the editor closes once. The proxy forwards the `Gui` calls over the
+`plugin.editorResized` and `plugin.editorClosed`. The engine tracks each slot's open editor, including its size and
+whether the plugin shows it: opening an open editor is a no-op that answers its current state without an event, and
+closing a closed one is a no-op without an event; resizing an open editor updates the tracked size and resizing a
+closed one fails before calling the plugin, and when the slot's plugin is removed, replaced, fails or reloads, the
+editor closes once. A plugin's `HostGui` requests update that state too: `guiRequestResize` updates the tracked size
+and announces `plugin.editorResized` when it changes, `guiRequestShow` and `guiRequestHide` change `shown` and announce
+`plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor and announces
+`plugin.editorClosed`; it always destroys the GUI and hides it only when the plugin didn't report destroying it itself
+(CLAP asks the host to destroy a GUI the plugin reports destroyed). The proxy forwards the `Gui` calls over the
 control connection to the plugin's adapter in its host process, and `CheckedPlugin` checks them on the main thread
 after `init`. The test format's fake editor exercises these calls and the commands without an OS window.
 
@@ -282,7 +287,7 @@ after `init`. The test format's fake editor exercises these calls and the comman
 - **Key commands:** while an editor has the focus, its keys go to the host process, so without forwarding space wouldn't start playback, and on macOS the host process would be the active application for the menu's key equivalents too. The host process forwards key presses the editor doesn't handle to GNUbase (`HostGui::guiKeyUnhandled`, a `KeyEvent` with the USB HID scancode SDL uses, the character and the modifiers), and GNUbase runs the key command bound to them as if its own window had the focus. Which keys the editor handled: VST3's `IPlugView::onKeyDown` and FST's `effEditKeyDown` say so; on macOS a key event that travels the responder chain up to the frame window is unhandled; on X11, a key press the plugin's window doesn't select propagates to the frame, which forwards it. On Windows the host process's message loop sees every key before the plugin's window does, and forwards the keys that are bound to a GNUbase key command unless an edit control of the editor has the focus. GNUbase keeps the list of bound keys in the host process up to date.
 - **The editor header** (activate, bypass, read and write automation, A/B, side-chain, preset browser, functions menu: pp. 563–565) belongs to GNUbase's UI. Two options for #69: GNUbase draws it in a slim window of its own glued to the frame, which the host process reports moves and resizes for; or the host process draws it into its frame from a description the engine sends. The first keeps all UI code in GNUbase and is the proposal; on Wayland, where windows can't be glued together, GNUbase shows the header in the plugin's mixer slot and its own windows instead.
 - **Scaling:** GNUbase tells the host process the scale of the monitor the editor is on and when it changes (rule 10); the adapter passes it on (`guiSetScale`, VST3's content scale, LV2's scale option). For plugins that ignore it, the per-plugin "allow window to be resized" setting (p. 564) makes the host process run that editor without per-monitor DPI awareness, so the OS scales it.
-- **Resizing** goes through `guiCanResize`, `guiAdjustSize` and `HostGui::guiRequestResize`; the host process resizes its frame and reports the new size to GNUbase.
+- **Resizing** goes through `guiCanResize`, `guiAdjustSize` and `HostGui::guiRequestResize`; the host process resizes its frame and reports the new size to GNUbase, which tracks it and announces `plugin.editorResized`.
 - **Testing and remote control:** the host process captures its frame windows as images and injects input into them on request, so MCP's UI tools reach plugin editors too (#58, #69, #75). Every plugin also has GNUbase's **generic editor**, drawn from the parameter infos, which tests and agents can drive without pixels.
 - **GNUbase's parameter menu in the editor:** when the user right-clicks a knob, VST3 editors ask the host for its menu (`IComponentHandler3::createContextMenu`) and CLAP editors use the host's context menu extension. Both go to `HostContextMenu`: the plugin fills its own menu with GNUbase's entries (automation, remote controls) and runs one, or GNUbase pops its menu up at the click.
 
