@@ -3,6 +3,7 @@
 // UI tools drive it: every control changes the engine's project, every change from elsewhere shows, and tracks are
 // selected, renamed, moved, sized, folded, duplicated, disabled and removed.
 #include "testutils/commandholds.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "uiapp.h"
 
@@ -3925,6 +3926,67 @@ TEST_CASE("the track controls settings dialog resets everything and saves preset
 	CHECK(presets().at("None").at("controls").at("tempo") == Json::array());
 	odd.ok();
 	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("tempo") == Json::array());
+}
+
+TEST_CASE("the track controls settings dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json all = {
+		{"audio",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "channelConfiguration"})},
+		{"instrument",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "program", "editInPlace"})},
+		{"midi",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "midiChannel", "output",
+				"program", "editInPlace"})},
+		{"group", Json::array({"mute", "solo", "read", "write", "timeBase", "channelConfiguration"})},
+		{"effect", Json::array({"mute", "solo", "read", "write", "timeBase", "channelConfiguration"})},
+		{"folder", Json::array({"mute", "solo", "read", "write", "groupEditing"})},
+		{"tempo", Json::array({"tempoTrack", "currentTempo", "tempoType"})},
+		{"marker",
+			Json::array({"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
+				"markerZoom"})},
+		{"ruler", Json::array({"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"})}};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", all}});
+	app.call("settings.set", {{"key", "ui.trackControlPresets"}, {"value", {{"Mine", Json::object()}}}});
+	app.ui().click(std::nullopt, {"#track-controls-settings", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, "#track-controls-dialog", 0).at("elements").empty(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	bool titleChecked = false;
+	const Json windows = app.ui().windows().at("windows");
+	for (const Json& window : windows)
+		for (const Json& document : window.at("documents"))
+			if (document.at("visible") == true &&
+				std::filesystem::path(document.at("source").get<std::string>()).filename() == "track-controls.rml")
+			{
+				INFO(document.at("title").get<std::string>());
+				CHECK(test::translated(document.at("title").get<std::string>()));
+				titleChecked = true;
+			}
+	CHECK(titleChecked);
+
+	const auto audit = [&app]
+	{
+		const Json elements = app.ui().dom(std::nullopt, "#track-controls-dialog", 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements.dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	audit();
+	for (const char* type : {"audio", "instrument", "midi", "group", "effect", "folder", "tempo", "marker", "ruler"})
+	{
+		INFO(type);
+		app.ui().click(std::nullopt, {std::string("#controls-types > [value=") + type + "]", 0, std::nullopt},
+			ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		audit();
+	}
+	app.ui().click(std::nullopt, {"#controls-cancel", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app] { return app.ui().dom(std::nullopt, "#track-controls-dialog", 0).at("elements").empty(); }));
 }
 
 TEST_CASE("the track list's footer has room of its own: the last track scrolls above it", "[ui]")

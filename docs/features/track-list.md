@@ -351,6 +351,11 @@ and Escape drop the changes.
 - **Reset All** (p. 191) sets the controls, groups and widths of every type, and the global name and output
   widths, to the defaults.
 
+The dialog's static text, its Lua-built control names and preset entries and the tooltips and shortcut letters of the
+controls the track list and the preview draw come from the string table ([localization.md](localization.md))
+(`trackControls.*`). `tests/tracklist_tests.cpp` audits the dialog with a saved preset, user preset names marked as user
+data and every track type in pseudo mode.
+
 ## Not yet
 
 The Show Lanes control and the lanes' headers ([comping.md](comping.md)), dividing the track list, track visibility
