@@ -185,7 +185,13 @@ it, which may be older than it, leaves that selection as it is.
   selected editable events as the buttons do, and do nothing without one: they never reach what the project window has
   selected. The keys the user gives these commands count there too, in the editor window and in the lower zone.
   Commands bound everywhere that look for something to act on, such as Quantize, look past this zone to the zone around
-  it (`AppUi::quantizeTarget`), and find nothing to quantize in an audio part editor.
+  it (`AppUi::quantizeTarget`).
+- **Quantizing** (pp. 367-369, 697): Quantize (Q), Reset Quantize and Create Groove Quantize Preset with the focus in
+  the editor, or from the Edit menu while it has the focus, act on the editor's selected events (`quantize.apply`,
+  `quantize.reset`, [audio-quantize.md](audio-quantize.md)), never on the audio parts the project window has selected
+  around it, and are disabled without a selected event. The quantize panel, with no zone, takes an open editor's
+  selected events before the project window's selection, as it does selected notes. The toolbar's own quantize section
+  is not here yet.
 - **Snap** (pp. 62, 105, 696): Snap On/Off and Snap to Zero Crossing on the toolbar are the project's snap switches
   (`snap.set` with `on` and `zeroCrossing`, [snap.md](snap.md)), shown as icons like the project window's: they follow
   the project, also when MCP, Lua or the other windows change it. The display's moves, splits and resizes snap while
@@ -245,7 +251,7 @@ change a playing audition's level). The setup panes of the toolbar and the info 
 editors have so far ([docking.md](docking.md)); Solo Editor following the editor's focus (p. 1222; it soloes while it is
 on), Audition Loop (the engine's audition has no loop), auto-scroll and Link Project and Lower Zone Editor Cursors; the Combine
 Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools; Show Part Borders; the snap and grid type
-menus; quantizing and the independent track loop; the toolbar's context menu and the part display's context menu (the
+menus; the toolbar's quantize section and the independent track loop; the toolbar's context menu and the part display's context menu (the
 manual describes neither); the zoom tool's rectangle zooming vertically too (p. 101: with Zoom Tool Standard Mode
 off; the editor has no vertical zoom), zoom history, zoom key commands and zoom presets;
 shared copies of audio parts (audio parts have none yet). The waveforms follow a change of the window's size, not yet
@@ -353,3 +359,7 @@ one of the lower zone's.
   closing it; the nudge keys moving and resizing the selected events, and nothing without a selection, in the editor
   window and the lower zone; keys the user gives the nudge commands in both; Q in the lower zone's editor quantizing
   nothing.
+
+- `tests/audioparteditor_ui_tests.cpp`: Quantize and Reset Quantize from the editor window's zone moving only the
+  selected events to the grid and back in one undo step each, and the lower zone's Q sending the selected event, never
+  the project window's part, and nothing without a selection.
