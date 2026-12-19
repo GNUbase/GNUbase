@@ -1170,7 +1170,7 @@ namespace gnubase::engine
 			std::vector<std::optional<AutomationTarget>> targets;
 			for (const AutomationTarget& target : available)
 			{
-				targets.push_back(target);
+				targets.emplace_back(target);
 				if (targets.size() == g_maxQuickControls)
 					break;
 			}
@@ -1188,7 +1188,7 @@ namespace gnubase::engine
 			if (processors::findBuiltin(channel.instrument) != nullptr)
 			{
 				for (const uint32_t id : processors::defaultQuickControls(channel.instrument))
-					targets.push_back(AutomationTarget{AutomationTargetType::Instrument, id, 0, 0, 0});
+					targets.emplace_back(AutomationTarget{AutomationTargetType::Instrument, id, 0, 0, 0});
 				return targets;
 			}
 			return hostedInstrumentQuickControlTargets(model, project, channel);
@@ -1199,14 +1199,16 @@ namespace gnubase::engine
 		Json describeGlobalQuickControl(const Project& project, const Channel& channel,
 			const std::vector<std::optional<AutomationTarget>>& targets, size_t slot, SlotTexts& texts)
 		{
-			if (slot >= targets.size() || !targets.at(slot).has_value())
+			if (slot >= targets.size())
 				return {{"slot", slot}, {"target", nullptr}};
-			const AutomationTarget& assigned = *targets.at(slot);
-			Json target = toJson(assigned);
+			const std::optional<AutomationTarget>& assigned = targets.at(slot);
+			if (!assigned.has_value())
+				return {{"slot", slot}, {"target", nullptr}};
+			Json target = toJson(assigned.value());
 			Json item = {{"slot", slot}, {"target", target}};
 			const std::vector<ChannelParameter> parameters = channelParameters(project, channel);
 			const auto found = std::find_if(parameters.begin(), parameters.end(),
-				[&assigned](const ChannelParameter& parameter) { return parameter.target == assigned; });
+				[&assigned](const ChannelParameter& parameter) { return parameter.target == assigned.value(); });
 			if (found == parameters.end())
 				return item;
 			Json description = describe(project, channel, *found, texts);
@@ -1421,7 +1423,7 @@ namespace gnubase::engine
 			const auto channel = project.channels.find(track.channel);
 			if (channel != project.channels.end())
 				for (const AutomationTarget& target : hostedEffectQuickControlTargets(project, channel->second))
-					targets.push_back(target);
+					targets.emplace_back(target);
 			if (targets.empty())
 				return false;
 		}
@@ -1429,9 +1431,10 @@ namespace gnubase::engine
 		track.quickControlTracks = {};
 		for (size_t slot = 0; slot < targets.size() && slot < g_maxQuickControls; ++slot)
 		{
-			if (!targets.at(slot).has_value())
+			const std::optional<AutomationTarget>& target = targets.at(slot);
+			if (!target.has_value())
 				continue;
-			track.quickControls.at(slot) = *targets.at(slot);
+			track.quickControls.at(slot) = target.value();
 			track.quickControlTracks.at(slot) = owner;
 		}
 		return true;
