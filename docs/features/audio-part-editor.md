@@ -159,13 +159,16 @@ it, which may be older than it, leaves that selection as it is.
 - **Solo Editor** (p. 693): the toolbar's Solo Editor button and Solo Editor Mode menu are the view's `soloEditor`
   and `soloEditorMode` (`editor.set`, `editor.get`, `editor.changed`): Solo All Parts (`allParts`) or Solo follows
   'Part Editing Mode' (`editingMode`). While an audio part editor is open with it on, of the audio tracks only the
-  events of its parts (all it shows, or the editable ones) play, in the project's playback and in a render: the
-  render snapshot's playlists leave out the others (`Project::soloParts`, as Solo Instrument does for notes,
-  [drum-editor.md](drum-editor.md)), also those of the same track that aren't in the editor. Several editors solo
+  events of its parts (all it shows, or the editable ones) play, in the project's playback and in the renders that
+  take what plays (`mixdown.export`): the render snapshot's playlists leave out the others (`Project::soloParts`, as
+  Solo Instrument does for notes, [drum-editor.md](drum-editor.md)), also those of the same track that aren't in the
+  editor. Freezes and renders in place (`track.freeze`, `track.renderInPlace`) don't follow it, as they don't follow
+  channel solo: they compile the project without it ([render-in-place.md](render-in-place.md)). Several editors solo
   their parts together. It changes what plays, not the project: no undo step, and the project stays as saved.
   MIDI tracks and instruments play as before.
 - **Audition Volume** (p. 694): the slider next to the Audition button, -40 to 0 dB, is the `level` that the Audition
-  button's and the play tool's `audition.start` pass (none at 0 dB) from the next audition on, not one that plays.
+  button's and the play tool's `audition.start` pass (none at 0 dB) from the next audition on, not one that plays: the
+  engine can't change the level of a playing audition.
 - **Nudge** (pp. 695-696): Nudge Settings opens the project's nudge grid menu: Link to Grid (the default), Link to
   Primary Time Format, or a time format and step of its own. Choosing a time format disables both links. Choosing a step
   with Link to Grid changes the snap grid; otherwise it changes that format's nudge step (`nudge.set`,
@@ -237,7 +240,8 @@ it, which may be older than it, leaves that selection as it is.
 
 ## Not yet
 
-The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
+The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
+change a playing audition's level). The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
 editors have so far ([docking.md](docking.md)); Solo Editor following the editor's focus (p. 1222; it soloes while it is
 on), Audition Loop (the engine's audition has no loop), auto-scroll and Link Project and Lower Zone Editor Cursors; the Combine
 Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools; Show Part Borders; the snap and grid type

@@ -283,9 +283,9 @@ namespace gnubase::engine
 		{
 			m_changeFollower = std::move(follower);
 		}
-		// Sets Project::soloNotes from the source, for the editor views when they change: Solo Instrument changes
-		// what plays, not the project, so it publishes a render snapshot but leaves the project as saved and auto
-		// saved as it was. Only on the command thread.
+		// Sets Project::soloNotes and Project::soloParts from their sources, for the editor views when they change:
+		// Solo Instrument and Solo Editor change what plays, not the project, so it publishes a render snapshot but
+		// leaves the project as saved and auto saved as it was. Only on the command thread.
 		void updateSoloNotes();
 		// Sets Project::workspaces, for the workspace commands (#163), which aren't edits either: the project file
 		// saves the project workspaces and the active one, so a change advances the revision as setQuantizePreset's
@@ -507,9 +507,10 @@ namespace gnubase::engine
 		// command announced, which describe the step's change, so that clients that follow them needn't read the
 		// project.
 		void announceHistory(CommandContext& context, bool step = false) const;
-		// Publishes a render snapshot of the project, with Project::soloNotes from the source first.
+		// Publishes a render snapshot of the project, with Project::soloNotes and Project::soloParts from their
+		// sources first.
 		void publish();
-		// The same with Project::soloNotes as it is.
+		// The same with them as they are.
 		void compileAndPublish();
 
 		struct TrackRender;
