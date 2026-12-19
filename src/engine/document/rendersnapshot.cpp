@@ -1194,8 +1194,8 @@ namespace gnubase::engine
 			}
 			if (!crossings.empty())
 			{
-				breaks.reserve(breaks.size() + crossings.size());
-				breaks.insert(breaks.end(), crossings.begin(), crossings.end());
+				for (const int64_t crossing : crossings)
+					breaks.push_back(crossing);
 				std::sort(breaks.begin(), breaks.end());
 				breaks.erase(std::unique(breaks.begin(), breaks.end()), breaks.end());
 			}
