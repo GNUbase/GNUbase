@@ -149,7 +149,8 @@
 			for first = 1, #bytes, perLine do
 				rml[#rml + 1] = string.format('<div class="sysex-line"><span class="sysex-address">%04X</span>', first - 1)
 				for index = first, math.min(first + perLine - 1, #bytes) do
-					rml[#rml + 1] = string.format('<span class="list-item sysex-byte%s" index="%d">%02X</span>',
+					rml[#rml + 1] = string.format(
+						'<span class="list-item sysex-byte%s" index="%d" data-i18n-user="">%02X</span>',
 						index == selected and " selected" or "", index, bytes[index])
 				end
 				rml[#rml + 1] = "</div>"
@@ -251,13 +252,13 @@
 	</script>
 </head>
 <body id="sysex-editor" onshow="SysexEditor.load(document)" onsysexopen="SysexEditor.import(document)"
-	onsysexsave="SysexEditor.export(document)">
+	onsysexsave="SysexEditor.export(document)" data-i18n-document-title="sysexEditor.title">
 	<dialog id="sysex-editor-dialog">
-		<div class="dialog-titlebar">MIDI SysEx Editor</div>
+		<div class="dialog-titlebar" data-i18n="sysexEditor.title">MIDI SysEx Editor</div>
 		<div class="content">
 			<div>
 				<div class="sysex-line">
-					<span class="sysex-address">Address</span>
+					<span class="sysex-address" data-i18n="sysexEditor.address">Address</span>
 					<span class="sysex-column">0</span>
 					<span class="sysex-column">1</span>
 					<span class="sysex-column">2</span>
@@ -270,30 +271,30 @@
 				<div id="sysex-editor-bytes" onclick="SysexEditor.select(document, event)"/>
 			</div>
 			<div class="fields">
-				<label for="sysex-editor-hex">Hexadecimal</label>
+				<label for="sysex-editor-hex" data-i18n="sysexEditor.hexadecimal">Hexadecimal</label>
 				<input type="text" id="sysex-editor-hex" onchange="SysexEditor.typed(document, event, 'hex')"
 					onblur="SysexEditor.left(document)"/>
-				<label for="sysex-editor-ascii">ASCII</label>
+				<label for="sysex-editor-ascii" data-i18n="sysexEditor.ascii">ASCII</label>
 				<input type="text" id="sysex-editor-ascii" onchange="SysexEditor.typed(document, event, 'ascii')"
 					onblur="SysexEditor.left(document)"/>
-				<label for="sysex-editor-decimal">Decimal</label>
+				<label for="sysex-editor-decimal" data-i18n="sysexEditor.decimal">Decimal</label>
 				<input type="text" id="sysex-editor-decimal" onchange="SysexEditor.typed(document, event, 'decimal')"
 					onblur="SysexEditor.left(document)"/>
-				<label for="sysex-editor-binary">Binary</label>
+				<label for="sysex-editor-binary" data-i18n="sysexEditor.binary">Binary</label>
 				<input type="text" id="sysex-editor-binary" onchange="SysexEditor.typed(document, event, 'binary')"
 					onblur="SysexEditor.left(document)"/>
 			</div>
 		</div>
 		<div class="row">
-			<button id="sysex-editor-insert" onclick="SysexEditor.insert(document)">Insert</button>
-			<button id="sysex-editor-delete" onclick="SysexEditor.delete(document)">Delete</button>
-			<button id="sysex-editor-import" onclick="SysexEditor.choose(document, false)">Import</button>
-			<button id="sysex-editor-export" onclick="SysexEditor.choose(document, true)">Export</button>
+			<button id="sysex-editor-insert" onclick="SysexEditor.insert(document)" data-i18n="sysexEditor.insert">Insert</button>
+			<button id="sysex-editor-delete" onclick="SysexEditor.delete(document)" data-i18n="sysexEditor.delete">Delete</button>
+			<button id="sysex-editor-import" onclick="SysexEditor.choose(document, false)" data-i18n="sysexEditor.import">Import</button>
+			<button id="sysex-editor-export" onclick="SysexEditor.choose(document, true)" data-i18n="sysexEditor.export">Export</button>
 		</div>
 		<div class="row buttons">
-			<div id="sysex-editor-message"/>
-			<button id="sysex-editor-cancel" result="cancel">Cancel</button>
-			<button id="sysex-editor-ok" class="primary" onclick="SysexEditor.ok(document)">OK</button>
+			<div id="sysex-editor-message" data-i18n-user=""/>
+			<button id="sysex-editor-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="sysex-editor-ok" class="primary" onclick="SysexEditor.ok(document)" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>
