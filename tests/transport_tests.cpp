@@ -1756,3 +1756,54 @@ TEST_CASE("a play stop position stops at its exact sample and overrides cycle", 
 	CHECK(transport.laps() == 0);
 	CHECK(transport.advance(16).segmentCount == 0);
 }
+
+TEST_CASE("a locate during playback to a stop position cancels the stop", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u);
+	Transport transport;
+	REQUIRE(transport.locate(100));
+	REQUIRE(transport.play(-1, 5000)); // Play Selection's stop at the selection's end
+	REQUIRE(transport.advance(blockSize).playing);
+	CHECK(transport.position() == 100 + blockSize);
+	REQUIRE(transport.locate(20000)); // past the stop
+	const TransportBlock& block = transport.advance(blockSize);
+	CHECK(block.playing);
+	REQUIRE(block.segmentCount == 1);
+	CHECK(block.segments[0].position == 20000);
+	CHECK(block.segments[0].frames == blockSize);
+	CHECK(transport.playingNow());
+	CHECK(transport.position() == 20000 + blockSize);
+}
+
+TEST_CASE("a locate during the post-roll after an automatic punch out cancels the stop", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u);
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 1000;
+	settings.right = 2000;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	settings.stopAfterPunchOut = true;
+	settings.postRoll = true;
+	settings.postRollAmount = 1000; // stops at 3000
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(0));
+	REQUIRE(transport.play());
+	recordedPositions(transport, 2200, blockSize); // punched out at 2000, in the post-roll
+	CHECK(transport.position() == 2200);
+	CHECK(transport.playingNow());
+	REQUIRE(transport.locate(1500)); // back before the right locator
+	const Samples frames = 3000;
+	for (Samples done = 0; done < frames; done += blockSize)
+	{
+		const auto count = static_cast<uint32_t>(std::min<Samples>(blockSize, frames - done));
+		const TransportBlock& block = transport.advance(count);
+		REQUIRE(block.playing);
+		REQUIRE(block.segmentCount == 1);
+		CHECK(block.segments[0].position == 1500 + done);
+		CHECK(block.segments[0].frames == count);
+	}
+	CHECK(transport.playingNow());
+	CHECK(transport.position() == 1500 + frames);
+}

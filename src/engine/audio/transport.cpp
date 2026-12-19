@@ -222,8 +222,6 @@ namespace gnubase::engine
 		m_lapFrom = -1;
 		m_inPreRoll = false;
 		m_arranger.entering = true;
-		m_stopAt = -1;
-		m_stopAtPostRoll = false;
 	}
 
 	// Starts playback from the cursor, the left locator or the selection start per startMode, or from where the caller
@@ -305,6 +303,8 @@ namespace gnubase::engine
 		case Request::Type::Locate:
 			locateTo(request.position);
 			m_locate = request.locate;
+			m_stopAt = -1;
+			m_stopAtPostRoll = false;
 			if (m_recordAt >= 0) // waiting for the record start: it moves along, but not before the punch in
 				m_recordAt = recordStart(m_settings, request.position, request.position);
 			return;
