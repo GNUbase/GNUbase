@@ -62,23 +62,27 @@ namespace
 	constexpr uint32_t g_maxFrames = 256;
 
 	// Parameter ids of the test plugins (tests/plugins/README.md).
-	constexpr uint32_t g_gain = 1;          // test:gain, dB
-	constexpr uint32_t g_crash = 1;         // test:crash, 0 or 1
-	constexpr uint32_t g_hang = 1;          // test:hang, 0 or 1
-	constexpr uint32_t g_latency = 1;       // test:latency, samples
-	constexpr uint32_t g_seed = 1;          // test:stateblob
-	constexpr uint32_t g_stateSize = 2;     // test:stateblob, bytes
-	constexpr uint32_t g_stall = 1;         // test:stall, ms
-	constexpr uint32_t g_value = 2;         // test:stall
-	constexpr uint32_t g_rescan = 4;        // test:stall
-	constexpr uint32_t g_resets = 3;        // test:stall
-	constexpr uint32_t g_offline = 5;       // test:stall, 0 or 1
-	constexpr uint32_t g_notePorts = 6;     // test:stall, HostNotePorts::Rescan flags to ask for
-	constexpr uint32_t g_notePortName = 7;  // test:stall, 1 renames the note port to "Notes B"
-	constexpr uint32_t g_voiceCount = 8;    // test:stall, the voices its Voices extension reports
-	constexpr uint32_t g_trackChannels = 9; // test:stall, set by its TrackInfoListener to the track's channels
-	constexpr uint32_t g_sidechain = 10;    // test:stall, 1 while its side-chain is active
-	constexpr uint32_t g_lowLatency = 11;   // test:stall, 1 while its low-latency mode is on
+	constexpr uint32_t g_gain = 1;            // test:gain, dB
+	constexpr uint32_t g_crash = 1;           // test:crash, 0 or 1
+	constexpr uint32_t g_hang = 1;            // test:hang, 0 or 1
+	constexpr uint32_t g_latency = 1;         // test:latency, samples
+	constexpr uint32_t g_seed = 1;            // test:stateblob
+	constexpr uint32_t g_stateSize = 2;       // test:stateblob, bytes
+	constexpr uint32_t g_stall = 1;           // test:stall, ms
+	constexpr uint32_t g_value = 2;           // test:stall
+	constexpr uint32_t g_rescan = 4;          // test:stall
+	constexpr uint32_t g_resets = 3;          // test:stall
+	constexpr uint32_t g_offline = 5;         // test:stall, 0 or 1
+	constexpr uint32_t g_notePorts = 6;       // test:stall, HostNotePorts::Rescan flags to ask for
+	constexpr uint32_t g_notePortName = 7;    // test:stall, 1 renames the note port to "Notes B"
+	constexpr uint32_t g_voiceCount = 8;      // test:stall, the voices its Voices extension reports
+	constexpr uint32_t g_trackChannels = 9;   // test:stall, set by its TrackInfoListener to the track's channels
+	constexpr uint32_t g_sidechain = 10;      // test:stall, 1 while its side-chain is active
+	constexpr uint32_t g_lowLatency = 11;     // test:stall, 1 while its low-latency mode is on
+	constexpr uint32_t g_editorRequest = 1;   // test:editor: 1 resize, 2 show, 3 hide, 4 closed
+	constexpr uint32_t g_editorWidth = 2;     // test:editor, the width a resize asks for
+	constexpr uint32_t g_editorHeight = 3;    // test:editor, the height a resize asks for
+	constexpr uint32_t g_editorDestroyed = 4; // test:editor, whether closed says the plugin destroyed its editor
 
 	plugins::HostManager::Options testOptions()
 	{
@@ -1587,6 +1591,165 @@ TEST_CASE("plugin editors follow their slot's plugin in every hosting mode", "[i
 		test::waitForPlugin(client, slot);
 		open(true);
 		close();
+	}
+}
+
+TEST_CASE("a plugin's editor requests resize, show, hide and close its editor", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	manager.setDeadlines(patientOptions().deadlines);
+	engine.setRenderPluginFactory(
+		[&engine](const std::string& plugin, uint32_t channels, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		{
+			if (plugin == "builtin:gainPan")
+				return processors::BuiltinFactory(channels).create(plugin, host);
+			return engine.pluginHosts().loadHere(plugins::PluginRef{"test:editor", "", "GNUbase"}, &host);
+		});
+	const auto run = [&client](const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	run("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const Json track = run("track.add", {{"type", "audio"}});
+	const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+	const ObjectId slot =
+		run("plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id").get<ObjectId>();
+	const test::TempDir dir;
+	const std::string saved = (dir.path() / "editor-requests.dawproject").u8string();
+	run("project.save", {{"path", saved}, {"embedMedia", false}});
+	std::map<std::string, std::string> entries = test::readZip(saved);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	for (Json& item : extension.at("project").at("slots"))
+		if (item.at("id") == slot)
+			item["plugin"] = "test:editor";
+	entries["gnubase.json"] = extension.dump();
+	const std::string loaded = (dir.path() / "editor-requests-test.dawproject").u8string();
+	test::writeZip(loaded, entries);
+	run("project.load", {{"path", loaded}});
+	run("audio.updatePlugins");
+	test::waitForPlugin(client, slot);
+	const auto parameterListed = [&](const std::string& name)
+	{
+		const Json listed = run("parameter.list", {{"channel", channel}});
+		return std::any_of(listed.at("parameters").begin(), listed.at("parameters").end(),
+			[&](const Json& each) { return each.value("name", std::string()) == name; });
+	};
+	REQUIRE(eventually([&] { return parameterListed("Request"); }));
+	const auto setParameter = [&](uint32_t parameter, double value)
+	{
+		run("parameter.set",
+			{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", parameter}}},
+				{"value", value}});
+	};
+	const auto render = [&] { run("audio.render", {{"frames", 100}}); };
+	const auto matchesSlot = [slot](const Json& data) { return data.contains("slot") && data.at("slot") == slot; };
+	const auto waitEditorEvent = [&](const std::string& name)
+	{
+		const std::optional<Json> event = test::waitForEvent(client, name, matchesSlot);
+		if (!event.has_value())
+			throw std::runtime_error("no " + name + " event");
+		return *event;
+	};
+	run("transport.play");
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		test::waitForPlugin(client, slot);
+
+		const Json opened = run("plugin.openEditor", {{"slot", slot}, {"floating", true}, {"scale", 1.0}});
+		const Json openedEvent = waitEditorEvent("plugin.editorOpened");
+		CHECK(openedEvent.at("shown") == true);
+		const Json openDone = test::waitForJob(client, opened.at("job").at("id").get<uint64_t>());
+		REQUIRE(openDone.at("state") == "done");
+		CHECK(openDone.at("result").at("shown") == true);
+
+		// The plugin asks for a new size and the engine tracks it.
+		setParameter(g_editorWidth, 801.0);
+		setParameter(g_editorHeight, 601.0);
+		render();
+		setParameter(g_editorRequest, 1.0);
+		render();
+		const Json resized = waitEditorEvent("plugin.editorResized");
+		CHECK(resized.at("width") == 801);
+		CHECK(resized.at("height") == 601);
+		const Json reopenedAfterResize = run("plugin.openEditor", {{"slot", slot}});
+		const Json resizedDone = test::waitForJob(client, reopenedAfterResize.at("job").at("id").get<uint64_t>());
+		REQUIRE(resizedDone.at("state") == "done");
+		CHECK(resizedDone.at("result").at("width") == 801);
+		CHECK(resizedDone.at("result").at("height") == 601);
+		CHECK(resizedDone.at("result").at("shown") == true);
+
+		// Hide and show change the tracked shown state and announce it once each.
+		setParameter(g_editorRequest, 3.0);
+		render();
+		const Json hidden = waitEditorEvent("plugin.editorHidden");
+		CHECK(hidden.at("slot") == slot);
+		const Json reopenedWhileHidden = run("plugin.openEditor", {{"slot", slot}});
+		const Json hiddenDone = test::waitForJob(client, reopenedWhileHidden.at("job").at("id").get<uint64_t>());
+		REQUIRE(hiddenDone.at("state") == "done");
+		CHECK(hiddenDone.at("result").at("shown") == false);
+		setParameter(g_editorRequest, 2.0);
+		render();
+		const Json shown = waitEditorEvent("plugin.editorShown");
+		CHECK(shown.at("slot") == slot);
+		const Json reopenedWhileShown = run("plugin.openEditor", {{"slot", slot}});
+		const Json shownDone = test::waitForJob(client, reopenedWhileShown.at("job").at("id").get<uint64_t>());
+		REQUIRE(shownDone.at("state") == "done");
+		CHECK(shownDone.at("result").at("shown") == true);
+
+		// The plugin closes its editor itself without destroying it; the engine hides and destroys the GUI, so opening
+		// it again works.
+		setParameter(g_editorDestroyed, 0.0);
+		setParameter(g_editorRequest, 4.0);
+		render();
+		const Json closed = waitEditorEvent("plugin.editorClosed");
+		CHECK(closed.at("slot") == slot);
+		const Json closedAgain = run("plugin.closeEditor", {{"slot", slot}});
+		const Json closeDone = test::waitForJob(client, closedAgain.at("job").at("id").get<uint64_t>());
+		REQUIRE(closeDone.at("state") == "done");
+		CHECK(closeDone.at("result").at("slot") == slot);
+		const Json reopened = run("plugin.openEditor", {{"slot", slot}, {"floating", false}, {"scale", 1.0}});
+		const Json reopenedEvent = waitEditorEvent("plugin.editorOpened");
+		CHECK(reopenedEvent.at("floating") == false);
+		CHECK(reopenedEvent.at("width") == 640);
+		CHECK(reopenedEvent.at("height") == 480);
+		const Json reopenDone = test::waitForJob(client, reopened.at("job").at("id").get<uint64_t>());
+		REQUIRE(reopenDone.at("state") == "done");
+		CHECK(reopenDone.at("result").at("width") == 640);
+		CHECK(reopenDone.at("result").at("height") == 480);
+
+		// The plugin reports that it destroyed its editor itself; the engine still destroys the GUI, so opening it
+		// again works.
+		setParameter(g_editorDestroyed, 1.0);
+		setParameter(g_editorRequest, 4.0);
+		render();
+		const Json destroyedClosed = waitEditorEvent("plugin.editorClosed");
+		CHECK(destroyedClosed.at("slot") == slot);
+		const Json reopenedAfterDestroyed =
+			run("plugin.openEditor", {{"slot", slot}, {"floating", true}, {"scale", 1.0}});
+		const Json reopenedAfterDestroyedEvent = waitEditorEvent("plugin.editorOpened");
+		CHECK(reopenedAfterDestroyedEvent.at("floating") == true);
+		CHECK(reopenedAfterDestroyedEvent.at("width") == 640);
+		CHECK(reopenedAfterDestroyedEvent.at("height") == 480);
+		const Json reopenedAfterDestroyedDone =
+			test::waitForJob(client, reopenedAfterDestroyed.at("job").at("id").get<uint64_t>());
+		REQUIRE(reopenedAfterDestroyedDone.at("state") == "done");
+		CHECK(reopenedAfterDestroyedDone.at("result").at("width") == 640);
+		CHECK(reopenedAfterDestroyedDone.at("result").at("height") == 480);
+
+		const Json closedByCommand = run("plugin.closeEditor", {{"slot", slot}});
+		waitEditorEvent("plugin.editorClosed");
+		REQUIRE(test::waitForJob(client, closedByCommand.at("job").at("id").get<uint64_t>()).at("state") == "done");
+		setParameter(g_editorRequest, 0.0);
+		render();
 	}
 }
 

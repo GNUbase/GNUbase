@@ -194,6 +194,8 @@ namespace
 	{
 	public:
 		mutable uint32_t guiCalls = 0;
+		uint32_t hides = 0;
+		uint32_t destroys = 0;
 		bool failProcess = false;
 		bool created = false;
 		uint32_t width = 640;
@@ -231,6 +233,7 @@ namespace
 		void guiDestroy() override
 		{
 			++guiCalls;
+			++destroys;
 			created = false;
 		}
 		bool guiSetScale(double scale) override
@@ -288,6 +291,7 @@ namespace
 		bool guiHide() override
 		{
 			++guiCalls;
+			++hides;
 			return created;
 		}
 
@@ -1050,6 +1054,52 @@ TEST_CASE("resizing a slot's editor updates its tracked size and requires an ope
 	CHECK(!failed.ok);
 	CHECK(failed.error == "the plugin failed");
 	CHECK(made->guiCalls == callsAfterFailure);
+}
+
+TEST_CASE("a plugin reporting its editor destroyed still gets the GUI destroyed without a hide", "[unit]")
+{
+	plugins::HostManager jobs;
+	EditorPlugin* made = nullptr;
+	gnubase::plugin::Host* host = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made, &host](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& pluginHost) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<EditorPlugin>();
+			made = plugin.get();
+			host = &pluginHost;
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:editor";
+	slots.update({{&slot, 2}}, 48000.0, 128);
+	jobs.run([] {}).get();
+	slots.update({{&slot, 2}}, 48000.0, 128); // in the graph now
+	REQUIRE(made != nullptr);
+	REQUIRE(host != nullptr);
+	REQUIRE(slots.status(1) == "active");
+
+	plugins::SlotInstances::PendingEditor opening = slots.openEditor(1, false, 1.0);
+	jobs.run([] {}).get();
+	REQUIRE(opening.result.get().ok);
+	REQUIRE(made->created);
+
+	auto* hostGui = gnubase::plugin::extension<gnubase::plugin::HostGui>(*host);
+	REQUIRE(hostGui != nullptr);
+	hostGui->guiClosed(true);
+	CHECK(!made->created);
+	CHECK(made->hides == 0);
+	CHECK(made->destroys == 1);
+
+	plugins::SlotInstances::PendingEditor reopening = slots.openEditor(1, false, 1.0);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult reopened = reopening.result.get();
+	REQUIRE(reopened.ok);
+	CHECK(reopened.width == 640);
+	CHECK(reopened.height == 480);
+	CHECK(made->created);
 }
 
 TEST_CASE("the engine closes while plugins in slots are made and changed", "[integration]")
