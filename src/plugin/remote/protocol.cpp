@@ -296,6 +296,7 @@ namespace gnubase::plugin::remote
 		}
 		if (const auto* params = extension<Params>(plugin))
 		{
+			info.paramChangesInterpolated = params->paramChangesInterpolated();
 			const uint32_t count = params->paramCount();
 			for (uint32_t i = 0; i < count; ++i)
 			{
@@ -357,6 +358,7 @@ namespace gnubase::plugin::remote
 		writer.u8(info.hardRealtime ? 1 : 0);
 		writer.u8(info.audioPortsActivatable ? 1 : 0);
 		writer.u8(info.hasVoices ? 1 : 0);
+		writer.u8(info.paramChangesInterpolated ? 1 : 0);
 		writer.u32(info.voices.voiceCount);
 		writer.u32(info.voices.voiceCapacity);
 		writer.u32(info.voices.flags);
@@ -408,6 +410,7 @@ namespace gnubase::plugin::remote
 		info.hardRealtime = reader.u8() != 0;
 		info.audioPortsActivatable = reader.u8() != 0;
 		info.hasVoices = reader.u8() != 0;
+		info.paramChangesInterpolated = reader.u8() != 0;
 		info.voices.voiceCount = reader.u32();
 		info.voices.voiceCapacity = reader.u32();
 		info.voices.flags = reader.u32();

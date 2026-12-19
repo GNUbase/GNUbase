@@ -1084,6 +1084,27 @@ namespace gnubase::engine
 		}
 		if (slot.state)
 			json["state"] = toBase64(*slot.state);
+		if (slot.settingsB || slot.otherParameters.has_value() || slot.otherState)
+		{
+			json["settingsB"] = slot.settingsB;
+			if (slot.otherParameters.has_value())
+			{
+				Json other = Json::array();
+				for (const auto& [parameter, value] : *slot.otherParameters)
+					other.push_back({{"parameter", parameter}, {"value", value}});
+				json["otherParameters"] = std::move(other);
+			}
+			if (slot.otherState)
+				json["otherState"] = toBase64(*slot.otherState);
+			if (!slot.otherValues.empty())
+			{
+				Json values = Json::array();
+				for (const auto& [parameter, value] : slot.otherValues)
+					values.push_back(
+						{{"parameter", parameter}, {"value", value.value}, {"fromPlugin", value.fromPlugin}});
+				json["otherValues"] = std::move(values);
+			}
+		}
 		return json;
 	}
 
@@ -2111,6 +2132,41 @@ namespace gnubase::engine
 				if (!state.has_value())
 					throw std::invalid_argument(name + " state isn't base64");
 				slot.state = std::make_shared<const std::vector<uint8_t>>(std::move(*state));
+			}
+			if (item.contains("otherParameters"))
+				slot.otherParameters = slotParametersFromJson(item.at("otherParameters"), slot, name + " other");
+			if (item.contains("otherState"))
+			{
+				std::optional<std::vector<uint8_t>> state = fromBase64(item.at("otherState").get<std::string>());
+				if (!state.has_value())
+					throw std::invalid_argument(name + " otherState isn't base64");
+				slot.otherState = std::make_shared<const std::vector<uint8_t>>(std::move(*state));
+			}
+			if (item.contains("otherValues"))
+			{
+				if (!item.at("otherValues").is_array())
+					throw std::invalid_argument(name + " otherValues must be a list");
+				for (const Json& value : item.at("otherValues"))
+				{
+					const uint32_t parameter = value.at("parameter").get<uint32_t>();
+					const double number = value.at("value").get<double>();
+					if (!std::isfinite(number))
+						throw std::invalid_argument(name + " other value of parameter " + std::to_string(parameter) +
+							" must be a finite number");
+					if (!slot.otherValues
+							.emplace(parameter, SlotParameterValue{number, value.value("fromPlugin", true)})
+							.second)
+						throw std::invalid_argument(
+							name + " has other value of parameter " + std::to_string(parameter) + " twice");
+				}
+			}
+			slot.settingsB = item.value("settingsB", false);
+			if (!slot.otherParameters.has_value() && slot.otherState)
+				slot.otherParameters = std::map<uint32_t, double>{};
+			if (!slot.otherParameters.has_value())
+			{
+				slot.settingsB = false;
+				slot.otherValues.clear();
 			}
 			return slot;
 		}

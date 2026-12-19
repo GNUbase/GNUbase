@@ -1491,12 +1491,9 @@ namespace gnubase::engine
 		return m_slots ? m_slots->slotGeneration(slot) : 0;
 	}
 
-	std::vector<ObjectId> AudioEngine::takeClosedSlotEditors()
+	std::vector<plugins::SlotInstances::EditorEvent> AudioEngine::takeSlotEditorEvents()
 	{
-		if (!m_slots)
-			return {};
-		const std::vector<uint64_t> closed = m_slots->takeClosedEditors();
-		return {closed.begin(), closed.end()};
+		return m_slots ? m_slots->takeEditorEvents() : std::vector<plugins::SlotInstances::EditorEvent>{};
 	}
 
 	void AudioEngine::adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
@@ -2533,7 +2530,7 @@ namespace gnubase::engine
 						{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
 						{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
 						{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
-						{"value", parameter.value}});
+						{"value", parameter.value}, {"interpolated", parameter.interpolates}});
 			return list;
 		}
 	}

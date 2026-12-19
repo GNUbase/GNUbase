@@ -41,8 +41,8 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
     request answers true as CLAP's asynchronous acknowledgement, and a call's size or closed state waits with its
     pending state in one atomic value. `resize_hints_changed` has no `HostGui` equivalent and is ignored. In a host
     process the stub acknowledges these and sends them as notifications, and the proxy passes them to the engine's
-    `HostGui` in `refresh`, dropping them where the engine host doesn't offer `HostGui` (the editor UI does not yet,
-    #69).
+    `HostGui` in `refresh`, which updates the slot's tracked editor and announces the change; the UI follows the
+    events when its editor windows exist (#69).
   - The main thread is the thread that made the instance. The audio thread is whichever thread runs one of its [audio]
     calls, and a parameter flush of an active plugin, as CLAP's flush is an audio-thread call while the plugin is
     active.
@@ -59,7 +59,7 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 ## Not yet
 
 Embedded editors and parenting, real editor windows and frames, key forwarding (`guiKeyUnhandled`), resize hints
-through the wrapper, Wayland transient handles and the engine UI's `HostGui` receiver wait for #69. Also not mapped:
+through the wrapper, Wayland transient handles and the UI's `HostGui` receiver wait for #69. Also not mapped:
 voice info, track info, the host's log and context menus, and the GNUbase low-latency extension (#154 decides how
 plugins opt in). The engine's remote proxy now carries configurable ports, port activation, voices, track info,
 context menus, presets, remote controls, gui and low-latency for the adapters that implement them (#283, #72).

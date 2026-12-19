@@ -81,5 +81,10 @@ UI's only part in the recovery: it does everything through engine commands and e
   "a failed reload's error stays in the plugin notice" makes the reload fail and checks that the error shows in the
   open notice. "the plugin notice reloads every failed plugin of a crashed process at once" fails two co-hosted plugins
   and checks that one Reload brings both back.
+- `tests/mcptools_tests.cpp`: an MCP client inserts the crash and hang test plugins into slots, sees `plugin.failed`
+  with `crashed` or `hung` while GNUbase keeps running, and reloads each through `pluginhost.reload` with
+  `plugin.recovered`; the crash plugin comes back with its saved state and processes again, while the hang plugin
+  without a saved state fails again with the parameter values the engine last knew, is counted a second time and goes
+  on `plugins.get`'s blocklist.
 - `tests/pluginmanager_tests.cpp` and `tests/coverage_tests.cpp` cover the blocklist's setting and the new command's
   MCP tool and Lua binding.

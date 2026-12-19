@@ -292,6 +292,96 @@ namespace gnubase::testformat
 			return std::make_unique<Rescan>(host);
 		}
 
+		// test:editor's parameters.
+		constexpr uint32_t g_editorRequestId = 1;   // 1 resize, 2 show, 3 hide, 4 closed
+		constexpr uint32_t g_editorWidthId = 2;     // the width a resize asks for
+		constexpr uint32_t g_editorHeightId = 3;    // the height a resize asks for
+		constexpr uint32_t g_editorDestroyedId = 4; // whether closed says the plugin destroyed its editor
+
+		// test:editor, only in this format: asks its host to resize, show, hide or close its editor through the
+		// HostGui extension when Request is set on its main thread.
+		class EditorRequests final : public testplugins::TestPlugin
+		{
+		public:
+			explicit EditorRequests(testplugins::Host& host) : TestPlugin(params()), m_host(host) {}
+
+			void onMainThread() override
+			{
+				const int request = m_request.exchange(0, std::memory_order_acq_rel);
+				if (request == 0)
+					return;
+				if (request == 1)
+				{
+					double width = 0.0;
+					double height = 0.0;
+					paramValue(g_editorWidthId, width);
+					paramValue(g_editorHeightId, height);
+					m_host.requestEditorResize(
+						static_cast<uint32_t>(std::lround(width)), static_cast<uint32_t>(std::lround(height)));
+				}
+				else if (request == 2)
+				{
+					m_host.requestEditorShow();
+				}
+				else if (request == 3)
+				{
+					m_host.requestEditorHide();
+				}
+				else if (request == 4)
+				{
+					double destroyed = 0.0;
+					paramValue(g_editorDestroyedId, destroyed);
+					m_host.requestEditorClosed(destroyed >= 0.5);
+				}
+			}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id != g_editorRequestId)
+					return;
+				const int request = static_cast<int>(std::lround(value));
+				if (request < 1 || request > 4)
+					return;
+				m_request.store(request, std::memory_order_release);
+				m_host.requestCallback();
+			}
+
+		private:
+			static testplugins::ParamInfo param(uint32_t id, const char* name, double maximum, double defaultValue)
+			{
+				testplugins::ParamInfo info;
+				info.id = id;
+				info.name = name;
+				info.maxValue = maximum;
+				info.defaultValue = defaultValue;
+				info.stepped = true;
+				return info;
+			}
+
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				return {param(g_editorRequestId, "Request", 4.0, 0.0), param(g_editorWidthId, "Width", 4096.0, 640.0),
+					param(g_editorHeightId, "Height", 4096.0, 480.0),
+					param(g_editorDestroyedId, "Destroyed", 1.0, 0.0)};
+			}
+
+			testplugins::Host& m_host;
+			std::atomic<int> m_request{0};
+		};
+
+		const testplugins::Descriptor& editorDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.editor", "GNUbase Test Editor",
+				"Asks its host to resize, show, hide and close its editor", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createEditorRequests(testplugins::Host& host)
+		{
+			return std::make_unique<EditorRequests>(host);
+		}
+
 		const std::array g_entries{
 			Entry{"analyzer", testplugins::analyzerPluginDescriptor, testplugins::analyzerCreatePlugin},
 			Entry{"gain", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin},
@@ -309,6 +399,7 @@ namespace gnubase::testformat
 			Entry{"sidechaininstrument", testplugins::sidechaininstrumentPluginDescriptor,
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
+			Entry{"editor", editorDescriptor, createEditorRequests},
 		};
 
 		Descriptor describe(const Entry& entry)
@@ -471,6 +562,7 @@ namespace gnubase::testformat
 				m_hostAudioPorts = plugin::extension<HostAudioPorts>(m_host);
 				m_hostVoices = plugin::extension<HostVoices>(m_host);
 				m_hostTrackInfo = plugin::extension<HostTrackInfo>(m_host);
+				m_hostGui = plugin::extension<HostGui>(m_host);
 				trackInfoChanged(); // as a plugin may, it reads its channel's info while it initializes
 				if (m_triggerOnScan)
 					m_core->setParam(1, 1.0); // the crash and hang plugins' trigger, on the scan host's main thread
@@ -816,6 +908,8 @@ namespace gnubase::testformat
 				return m_core->textToValue(param, std::string(text).c_str(), value);
 			}
 
+			bool paramChangesInterpolated() const override { return false; }
+
 			void flushParams(const EventList& in, EventList& /*out*/) noexcept override
 			{
 				for (const Event& event : in)
@@ -925,6 +1019,26 @@ namespace gnubase::testformat
 				m_host.requestCallback();
 			}
 			void requestCallback() override { m_host.requestCallback(); }
+			void requestEditorResize(uint32_t width, uint32_t height) override
+			{
+				if (m_hostGui != nullptr)
+					static_cast<void>(m_hostGui->guiRequestResize(width, height));
+			}
+			void requestEditorShow() override
+			{
+				if (m_hostGui != nullptr)
+					static_cast<void>(m_hostGui->guiRequestShow());
+			}
+			void requestEditorHide() override
+			{
+				if (m_hostGui != nullptr)
+					static_cast<void>(m_hostGui->guiRequestHide());
+			}
+			void requestEditorClosed(bool destroyed) override
+			{
+				if (m_hostGui != nullptr)
+					m_hostGui->guiClosed(destroyed);
+			}
 			void requestNotePortRescan(uint32_t what) override
 			{
 				// HostNotePorts is for the main thread only.
@@ -951,6 +1065,7 @@ namespace gnubase::testformat
 			HostAudioPorts* m_hostAudioPorts = nullptr;
 			HostVoices* m_hostVoices = nullptr;
 			HostTrackInfo* m_hostTrackInfo = nullptr;
+			HostGui* m_hostGui = nullptr;
 			uint32_t m_reportedLatency = 0; // as for a CLAP host, no latency until the plugin says so
 			uint32_t m_inputChannels = testplugins::g_channels;
 			uint32_t m_outputChannels = testplugins::g_channels;
