@@ -33,6 +33,8 @@ namespace gnubase::engine
 		constexpr std::chrono::milliseconds g_standby{50};
 		// The pre-recorded frames go to the files in pieces of this many.
 		constexpr size_t g_historyPiece = 4096;
+		// recording.changed goes out as the takes grow at most every this many frames, and when a take changes.
+		constexpr time::Samples g_recordingUpdateFrames = 2048;
 		// The chunks hold this many frames in all, at least g_minChunks of them: over a second at 48 kHz.
 		constexpr uint32_t g_queuedFrames = 65536;
 		constexpr uint32_t g_minChunks = 32;
@@ -721,9 +723,11 @@ namespace gnubase::engine
 			keepHistory(chunk);
 			return;
 		}
+		bool changed = false;
 		if (!m_recording)
 		{
 			begin(chunk);
+			changed = true;
 		}
 		else if (const Take& take = m_takes.back(); chunk.position != take.position + take.length)
 		{
@@ -742,10 +746,12 @@ namespace gnubase::engine
 				m_cycled = m_cycled || startsLap(takeEnd, chunk.position);
 				m_takes.push_back({chunk.position, m_written, 0});
 			}
+			changed = true;
 		}
 		write(chunk.samples.data(), chunk.frames);
 		m_takes.back().length += chunk.frames;
 		m_deviceEnd = chunk.deviceFrame + chunk.frames;
+		announceRecording(changed);
 	}
 
 	Recorder::Unlocked::Unlocked(Recorder& recorder) : m_recorder(recorder)
@@ -820,7 +826,16 @@ namespace gnubase::engine
 								broadcast->originator, broadcast->originatorReference, broadcast->timeReference);
 					if (options.text && options.text->description.empty())
 						options.text->description = track.name;
-					m_files.push_back({track, path, m_createWriter(path, options), options});
+					File file;
+					file.track = track;
+					file.path = path;
+					file.writer = m_createWriter(path, options);
+					file.options = options;
+					file.media = m_nextMedia++;
+					if (m_peaks != nullptr)
+						file.peaks = m_peaks->record(
+							file.media, path, options.channels, static_cast<double>(options.sampleRate));
+					m_files.push_back(std::move(file));
 				}
 				catch (const std::exception& error)
 				{
@@ -866,6 +881,8 @@ namespace gnubase::engine
 			try
 			{
 				file.writer->write(m_trackSamples.data(), frames);
+				if (file.peaks)
+					file.peaks->append(m_trackSamples.data(), frames);
 			}
 			catch (const AudioFileFull&)
 			{
@@ -887,17 +904,32 @@ namespace gnubase::engine
 	{
 		// Once in 4 GB, so it creates the file with the lock held.
 		File& full = m_files[index];
-		File next{full.track, {}, {}, full.options, m_written};
+		File next;
+		next.track = full.track;
+		next.options = full.options;
+		next.start = m_written;
+		next.media = m_nextMedia++;
 		if (next.options.broadcast)
 			next.options.broadcast->timeReference += static_cast<uint64_t>(m_written - full.start);
 		try
 		{
 			full.writer->close();
+			if (full.peaks)
+			{
+				full.peaks->finish();
+				full.peaks.reset();
+			}
 			next.path = createFreeFile(
 				m_current.folder, fs::u8path(fileName(full.track.name) + extensionOf(m_current.format.format)), m_taken)
 							.u8string();
 			next.writer = m_createWriter(next.path, next.options);
 			next.writer->write(m_trackSamples.data(), frames);
+			if (m_peaks != nullptr)
+			{
+				next.peaks = m_peaks->record(
+					next.media, next.path, next.options.channels, static_cast<double>(next.options.sampleRate));
+				next.peaks->append(m_trackSamples.data(), frames);
+			}
 		}
 		catch (const std::exception& error)
 		{
@@ -926,7 +958,17 @@ namespace gnubase::engine
 			catch (const std::exception& error)
 			{
 				fail("can't write " + file.path + ": " + error.what());
+				if (file.peaks)
+				{
+					file.peaks->finish();
+					file.peaks.reset();
+				}
 				continue;
+			}
+			if (file.peaks)
+			{
+				file.peaks->finish();
+				file.peaks.reset();
 			}
 			// The parts of the takes in this file.
 			Json takes = Json::array();
@@ -945,6 +987,7 @@ namespace gnubase::engine
 			tracks.push_back({{"track", file.track.track}, {"path", file.path}, {"takes", std::move(takes)}});
 		}
 		m_files.clear();
+		clearRecordingState();
 		Json data = {{"project", m_current.project},
 			{"mode", g_audioRecordModes.at(static_cast<size_t>(m_current.mode))}, {"cycle", m_cycled}};
 		if (!m_pendingMidi.empty())
@@ -1213,6 +1256,70 @@ namespace gnubase::engine
 				m_historyStart = (m_historyStart + 1) % capacity;
 		}
 		m_historyEnd = chunk.deviceFrame + chunk.frames;
+	}
+
+	Json Recorder::state() const
+	{
+		const std::scoped_lock lock(m_stateMutex);
+		return m_recordingState;
+	}
+
+	Json Recorder::recordingJson() const
+	{
+		Json tracks = Json::array();
+		for (const RecordTrack& track : m_current.tracks)
+		{
+			Json files = Json::array();
+			for (const File& file : m_files)
+			{
+				if (file.track.track != track.track)
+					continue;
+				Json takes = Json::array();
+				const time::Samples fileEnd = file.end < 0 ? m_written : file.end;
+				for (const Take& take : m_takes)
+				{
+					const time::Samples from = std::max(take.offset, file.start);
+					const time::Samples to = std::min(take.offset + take.length, fileEnd);
+					if (to <= from)
+						continue;
+					Json item{{"position", take.position + (from - take.offset)}, {"offset", from - file.start},
+						{"length", to - from}};
+					if (from > take.offset)
+						item["continues"] = true;
+					takes.push_back(std::move(item));
+				}
+				if (takes.empty())
+					continue;
+				files.push_back({{"media", file.media}, {"path", file.path}, {"channels", file.options.channels},
+					{"sampleRate", file.options.sampleRate}, {"takes", std::move(takes)}});
+			}
+			if (!files.empty())
+				tracks.push_back({{"track", track.track}, {"files", std::move(files)}});
+		}
+		return {{"tracks", std::move(tracks)}};
+	}
+
+	void Recorder::announceRecording(bool force)
+	{
+		if (!m_recording || m_written <= 0)
+			return;
+		if (!force && m_reported >= 0 && m_written - m_reported < g_recordingUpdateFrames)
+			return;
+		m_reported = m_written;
+		Json state = recordingJson();
+		{
+			const std::scoped_lock lock(m_stateMutex);
+			m_recordingState = state;
+		}
+		if (m_notify && !state.at("tracks").empty())
+			m_notify("recording.changed", std::move(state));
+	}
+
+	void Recorder::clearRecordingState()
+	{
+		const std::scoped_lock lock(m_stateMutex);
+		m_recordingState = Json{{"tracks", Json::array()}};
+		m_reported = -1;
 	}
 
 	void Recorder::fail(const std::string& reason)

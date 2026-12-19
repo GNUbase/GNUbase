@@ -237,6 +237,10 @@ namespace gnubase::engine
 		// the project; the audio engine adds the device inputs of each track's input bus and the transport's audio
 		// record mode (docs/features/recording.md).
 		void setRecordSetup(std::function<RecordSetup()> setup) { m_describeRecording = std::move(setup); }
+		// Command thread: where the peaks of recordings in progress go (Recorder::setPeakCache).
+		void setPeakCache(peaks::PeakCache* peaks) { m_recorder.setPeakCache(peaks); }
+		// Command thread: the recording in progress, for recording.get.
+		Json recordingState() const { return m_recorder.state(); }
 
 		// Command thread: the controller data that record-enabled tracks that write automation received from their
 		// MIDI input since the last call, oldest first (reference manual pp. 1183-1185). The audio thread queues it
