@@ -76,6 +76,8 @@ then its defaults.
 - `tests/pluginparameters_tests.cpp`: a plugin's gestures write touch automation at their samples, its reported
   parameters use its own value and text conversion with the generic fallback, its `module` groups them in
   `parameter.list`, quick controls and `automationLane.targets` (else the plugin's slot name), and the same texts reach
-  the engine through a plugin host process; a failed slot's parameters use the generic texts without asking its
-  plugin, and a hung host stalls `parameter.list`, `automationLane.targets` and `quickControl.list` for at most one
-  query deadline each, with generic texts.
+  the engine through a plugin host process; a failed slot's parameters use the generic texts without asking its plugin,
+  and a hung host stalls `parameter.list`, `automationLane.targets` and `quickControl.list` for at most one query
+  deadline each, with generic texts; and `quickControl.loadDefaults` taking a hosted plug-in's first automatable,
+  non-hidden, writable parameters in its reported order, skipping read-only, hidden and non-automatable ones, in one
+  undo step.

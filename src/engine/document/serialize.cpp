@@ -866,6 +866,64 @@ namespace gnubase::engine
 		return std::nullopt;
 	}
 
+	void changeHardwareRouting(Bus& bus, const Json& json)
+	{
+		static_assert(std::tuple_size_v<decltype(HardwareRouting::destinations)> + 1 == g_maxDirectRoutes);
+		const auto require = [](bool condition, const char* message)
+		{
+			if (!condition)
+				throw std::invalid_argument(message);
+		};
+		require(
+			bus.parent == 0 && bus.direction == BusDirection::Output, "direct routing needs a top-level output bus");
+		HardwareRouting& routing = bus.directRouting;
+		routing.summing = json.value("summing", routing.summing);
+		for (const Json& item : json.value("routes", Json::array()))
+		{
+			const int slot = item.at("slot").get<int>();
+			require(slot >= 1 && slot <= static_cast<int>(g_maxDirectRoutes), "slot must be 1 to 8");
+			if (slot == 1)
+			{
+				if (item.contains("ports"))
+					bus.ports = item.at("ports").get<std::vector<std::string>>();
+				if (item.contains("format"))
+					require(item.at("format") == formatName(bus.format), "slot 1 has the bus's format");
+			}
+			else
+			{
+				HardwareRoute& route = routing.destinations[static_cast<size_t>(slot - 2)];
+				if (item.contains("format"))
+				{
+					const auto format = formatFromName(item.at("format").get<std::string>());
+					if (!format.has_value() || *format == ChannelFormat::None)
+						throw std::invalid_argument("route needs an audio format");
+					route.format = format.value();
+				}
+				if (item.contains("ports"))
+					route.ports = item.at("ports").get<std::vector<std::string>>();
+				require(route.ports.empty() || route.ports.size() == static_cast<size_t>(channelCount(route.format)),
+					"direct route ports need one name per channel of its format, or [] to clear the mapping");
+				if (route.ports.empty())
+					routing.actives &= static_cast<uint8_t>(~(1u << (slot - 1)));
+			}
+			const auto bit = static_cast<uint8_t>(1u << (slot - 1));
+			if (item.contains("active"))
+			{
+				const bool active = item.at("active").get<bool>();
+				require(!active || slot == 1 || !routing.destinations[static_cast<size_t>(slot - 2)].ports.empty(),
+					"an active route needs a hardware mapping");
+				if (active && !routing.summing)
+					routing.actives = bit;
+				else if (active)
+					routing.actives |= bit;
+				else
+					routing.actives &= static_cast<uint8_t>(~bit);
+			}
+		}
+		if (!routing.summing)
+			routing.actives = routing.actives == 0 ? 1 : static_cast<uint8_t>(routing.actives & -routing.actives);
+	}
+
 	Json toJson(const Bus& bus)
 	{
 		Json json = {{"id", bus.id}, {"name", bus.name}, {"direction", directionName(bus.direction)},
@@ -873,6 +931,18 @@ namespace gnubase::engine
 			{"parent", bus.parent}, {"parentChannels", bus.parentChannels}, {"mainMix", bus.mainMix},
 			{"volume", bus.volume}};
 		json.update(toJson(bus.sections));
+		if (bus.parent == 0 && bus.direction == BusDirection::Output)
+		{
+			Json routes = Json::array({{{"slot", 1}, {"format", formatName(bus.format)}, {"ports", bus.ports},
+				{"active", (bus.directRouting.actives & 1u) != 0}}});
+			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+			{
+				const HardwareRoute& route = bus.directRouting.destinations[slot - 1];
+				routes.push_back({{"slot", slot + 1}, {"format", formatName(route.format)}, {"ports", route.ports},
+					{"active", (bus.directRouting.actives & (1u << slot)) != 0}});
+			}
+			json["directRouting"] = {{"summing", bus.directRouting.summing}, {"routes", std::move(routes)}};
+		}
 		return json;
 	}
 
@@ -3123,11 +3193,15 @@ namespace gnubase::engine
 
 		// Files from before ports have only the first four.
 		for (const Json& item : json.at("busses"))
+		{
 			project.busses.push_back({item.at("id").get<ObjectId>(), item.at("name").get<std::string>(),
 				item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
 				item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
 				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
 				item.value("volume", 0.0), sectionsFromJson(item)});
+			if (item.contains("directRouting"))
+				changeHardwareRouting(project.busses.back(), item.at("directRouting"));
+		}
 		if (std::count_if(project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
 			throw std::invalid_argument("more than one bus is the main mix");
 		keepMainMix(project);

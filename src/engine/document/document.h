@@ -161,6 +161,25 @@ namespace gnubase::engine
 		StripLimiter limiter;
 	};
 
+	// An output bus's extra hardware mapping. Slot 1 uses the bus's existing format and ports.
+	struct HardwareRoute
+	{
+		ChannelFormat format = ChannelFormat::Stereo;
+		std::vector<std::string> ports;
+		bool operator==(const HardwareRoute& other) const { return format == other.format && ports == other.ports; }
+	};
+
+	struct HardwareRouting
+	{
+		std::array<HardwareRoute, 7> destinations = {};
+		uint8_t actives = 1;
+		bool summing = false;
+		bool operator==(const HardwareRouting& other) const
+		{
+			return destinations == other.destinations && actives == other.actives && summing == other.summing;
+		}
+	};
+
 	// A connection to the audio hardware, e.g. "Stereo Out" (docs/features/busses.md).
 	struct Bus
 	{
@@ -176,6 +195,7 @@ namespace gnubase::engine
 		bool mainMix = false;            // the default output; exactly one top-level output bus has it
 		double volume = 0.0;             // the fader, in dB from g_minChannelVolume to the project's maximum volume
 		ChannelSections sections = {};
+		HardwareRouting directRouting = {};
 	};
 
 	inline bool operator==(const CutFilter& a, const CutFilter& b)
@@ -2293,10 +2313,12 @@ namespace gnubase::engine
 	// and the instrument channel a MIDI track plays (#639); none for other tracks and a MIDI track routed elsewhere.
 	const Channel* instrumentChannelOf(const Project& project, const Track& track);
 
-	// Gives a track the default quick controls of the built-in instrument it plays (reference manual pp. 1007-1010,
-	// processors::defaultQuickControls) in place of its assignments: an instrument track's or rack return's own
-	// instrument's parameters, a MIDI track's those of the instrument track it plays, with that track. False, and
-	// nothing changed, for a track that plays no instrument. Defined with the quickControl.* commands.
+	// Gives a track the default quick controls of the instrument it plays in place of its assignments (reference manual
+	// pp. 1007-1010, processors::defaultQuickControls): an instrument track's or rack return's own instrument's
+	// parameters, a MIDI track's those of the instrument track it plays, with that track; a hosted instrument's are
+	// none yet (#73). A track that plays no instrument gets its channel's first hosted effect insert's first 8
+	// automatable, non-hidden, writable parameters. False, and nothing changed, for a track that has neither. Defined
+	// with the quickControl.* commands.
 	bool assignDefaultQuickControls(const Project& project, Track& track);
 
 	// The VCA faders that control a channel, nearest first: the one of its link group, the one of that VCA fader's
@@ -2428,9 +2450,9 @@ namespace gnubase::engine
 	inline bool operator==(const Bus& a, const Bus& b)
 	{
 		return std::tie(a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix, a.volume,
-				   a.sections) ==
+				   a.sections, a.directRouting) ==
 			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix, b.volume,
-				b.sections);
+				b.sections, b.directRouting);
 	}
 
 	inline bool operator==(const Channel& a, const Channel& b)

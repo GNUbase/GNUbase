@@ -3559,6 +3559,51 @@ TEST_CASE("Write Automation is left out of a folder track's default controls", "
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(withChannel).at("writeAutomation") == true; }));
 }
 
+// #122: Trim Automation is opt-in, switches track.set's trimAutomation, and is left out of a track without a
+// channel, as Read and Write are.
+TEST_CASE("Trim Automation in the track list switches a track's trim mode", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	const uint64_t plain = tracks.add({{"type", "folder"}});
+	const uint64_t withChannel = tracks.add({{"type", "folder"}, {"groupChannel", true}});
+	tracks.rows(3);
+	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	for (const auto& [type, list] : controls.items())
+		for (const Json& control : list)
+		{
+			INFO(type);
+			CHECK(control != "trim");
+		}
+	controls["audio"] = {"trim"};
+	controls["folder"] = {"trim"};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const std::string trim = row(audio) + " button.trim";
+	const auto disabled = [&app](const std::string& selector)
+	{
+		const Json found = elements(app, selector);
+		return found.size() == 1 && found.at(0).at("attributes").contains("disabled");
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, trim).size() == 1; }));
+	CHECK(!disabled(trim));
+	CHECK(!hasClass(elements(app, trim).at(0), "checked"));
+	tracks.click(trim);
+	REQUIRE(app.waitUntil([&] { return tracks.track(audio).at("trimAutomation") == true; }));
+	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, trim).at(0), "checked"); }));
+	app.call("track.set", {{"track", audio}, {"trimAutomation", false}});
+	REQUIRE(app.waitUntil([&] { return !hasClass(elements(app, trim).at(0), "checked"); }));
+
+	const std::string plainTrim = row(plain) + " button.trim";
+	const std::string groupTrim = row(withChannel) + " button.trim";
+	REQUIRE(app.waitUntil([&] { return elements(app, groupTrim).size() == 1; }));
+	CHECK(elements(app, plainTrim).empty());
+	CHECK(!disabled(groupTrim));
+	tracks.click(groupTrim);
+	REQUIRE(app.waitUntil([&] { return tracks.track(withChannel).at("trimAutomation") == true; }));
+	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, groupTrim).at(0), "checked"); }));
+}
+
 // #122: W in the writing color inverted while only plugin parameters are written (reference manual p. 871).
 TEST_CASE("Write Automation shows when only plugin parameters are written", "[ui]")
 {
