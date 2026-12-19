@@ -203,7 +203,12 @@ namespace gnubase::ui
 				 {"start", "Start"}, {"end", "End"}, {"length", "Length"}, {"volume", "Volume"}})
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"("><span class="info-label">)" +
 				label + R"(</span><textdisplay class="display" field=")" + field + R"("/></div>)";
-		root.SetInnerRML(R"(<div class="toolbar audio-part-editor-toolbar">)" + tools +
+		root.SetInnerRML(
+			R"(<div class="toolbar audio-part-editor-toolbar">)"
+			R"(<button class="ape-solo icon-only" ape-solo="" title="Solo Editor"><svg class="icon" src="../icons/track-solo.svg"/></button>)"
+			R"(<button class="ape-solo-mode icon-only" title="Solo Editor Mode">)"
+			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)" +
+			tools +
 			R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events">Color</button>)"
 			R"(<button class="ape-nudge-settings" title="Nudge Settings">Nudge Settings</button>)"
 			R"(<button class="ape-nudge-toggle" title="Show Nudge Buttons">...</button>)"
@@ -213,6 +218,7 @@ namespace gnubase::ui
 			R"(<button class="ape-snap-type" data-i18n-title="toolbar.snapType" data-i18n="snapType.grid">Grid</button>)"
 			R"(<button class="ape-grid-type" data-i18n-title="toolbar.gridType" data-i18n="gridType.bar">Bar</button>)"
 			R"(<button class="ape-audition icon-only" ape-audition="" title="Audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
+			R"(<slider class="ape-audition-volume" title="Audition Volume" min="-40" max="0" default="0" step="0.5" value="0"/>)"
 			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info">Info</button>)"
 			R"(</div><div class="toolbar ape-nudge-buttons hidden">)" +
 			nudges + R"(</div>)" +
@@ -273,6 +279,7 @@ namespace gnubase::ui
 			}));
 		makeNudgeMenu();
 		makeSnapMenus();
+		makeSoloMenu();
 		makeSizingMenu();
 		makeColorMenu();
 		for (const bool nudge : {false, true})
@@ -342,6 +349,12 @@ namespace gnubase::ui
 				if (Rml::Element* parent = element->GetParentNode())
 					parent->RemoveChild(element);
 			}
+		if (Rml::Element* menu = m_soloMenu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
 		if (Rml::Element* menu = m_sizingMenu.get())
 		{
 			menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -868,6 +881,7 @@ namespace gnubase::ui
 		for (Rml::Element* element : eventElements)
 			setClass(element, "narrow", element->GetBox().GetSize(Rml::BoxArea::Border).x < 18.0F * dpRatio());
 		renderNudge();
+		renderSolo();
 		renderColors();
 		resizeAgain();
 		renderResize();
@@ -997,7 +1011,8 @@ namespace gnubase::ui
 
 	bool AudioPartEditor::rectangleGesture() const
 	{
-		return m_gesture == Gesture::SelectRectangle || m_gesture == Gesture::MuteRectangle;
+		return m_gesture == Gesture::SelectRectangle || m_gesture == Gesture::MuteRectangle ||
+			m_gesture == Gesture::ZoomRectangle;
 	}
 
 	void AudioPartEditor::startRectangle(bool mute, bool add)
@@ -1053,6 +1068,26 @@ namespace gnubase::ui
 		rectangle->SetProperty(Rml::PropertyId::Top, dp((from.y - origin.y) / dpRatio()));
 		rectangle->SetProperty(Rml::PropertyId::Width, dp((to.x - from.x) / dpRatio()));
 		rectangle->SetProperty(Rml::PropertyId::Height, dp((to.y - from.y) / dpRatio()));
+	}
+
+	void AudioPartEditor::releaseZoomRectangle(Rml::Event& event)
+	{
+		const bool moved = dragged(event);
+		m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+		const auto [from, to] = rectangleBounds();
+		listen(false);
+		m_gesture = Gesture::None;
+		renderRectangle();
+		if (!moved)
+		{
+			const double seconds = m_rectangleStart.first;
+			zoomAround(m_zoomOut ? 2.0 : 0.5, seconds, (seconds - m_zoom.from()) / m_zoom.length());
+			return;
+		}
+		const double start = at(from).first;
+		const double end = at(to).first;
+		if (end > start)
+			showRange(start, 0.0, end - start);
 	}
 
 	void AudioPartEditor::releaseRectangle(Rml::Event& event)
@@ -1278,6 +1313,40 @@ namespace gnubase::ui
 		menu->AddEventListener(Rml::EventId::Click, this);
 		m_nudgeMenu = menu->GetObserverPtr();
 		root->QuerySelector(".ape-nudge-settings")->SetAttribute("menu", id);
+	}
+
+	void AudioPartEditor::makeSoloMenu()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::ElementDocument* document = root->GetOwnerDocument();
+		if (document == nullptr)
+			return;
+		const std::string id = "ape-solo-mode-" + m_name;
+		const Rml::ElementPtr holder = document->CreateElement("div");
+		holder->SetInnerRML(R"(<menu id=")" + id +
+			R"(">)"
+			R"(<menuitem ape-solo-mode="allParts" checked="">Solo All Parts</menuitem>)"
+			R"(<menuitem ape-solo-mode="editingMode">Solo follows 'Part Editing Mode'</menuitem></menu>)");
+		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		menu->AddEventListener(Rml::EventId::Click, this);
+		m_soloMenu = menu->GetObserverPtr();
+		root->QuerySelector(".ape-solo-mode")->SetAttribute("menu", id);
+	}
+
+	void AudioPartEditor::renderSolo()
+	{
+		if (!m_root)
+			return;
+		setClass(m_root->QuerySelector(".ape-solo"), "checked", m_view.value("soloEditor", false));
+		if (const Rml::Element* menu = m_soloMenu.get())
+			for (int i = 0; i < menu->GetNumChildren(); ++i)
+			{
+				Rml::Element* item = menu->GetChild(i);
+				if (attribute(*item, "ape-solo-mode") == m_view.value("soloEditorMode", "allParts"))
+					item->SetAttribute("checked", "");
+				else
+					item->RemoveAttribute("checked");
+			}
 	}
 
 	void AudioPartEditor::makeSnapMenus()
@@ -1576,7 +1645,10 @@ namespace gnubase::ui
 		m_auditioning = true;
 		m_auditionTrack = track;
 		renderAudition();
-		m_binding.send("audition.start", {{"track", track}, {"position", position}, {"end", end}},
+		Json parameters = {{"track", track}, {"position", position}, {"end", end}};
+		if (m_auditionLevel < 1.0)
+			parameters["level"] = m_auditionLevel;
+		m_binding.send("audition.start", std::move(parameters),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired() || result.ok())
@@ -1952,6 +2024,11 @@ namespace gnubase::ui
 				nudgeSetting(*event.GetTargetElement());
 			if (event.GetCurrentElement() == m_snapTypeMenu.get() || event.GetCurrentElement() == m_gridTypeMenu.get())
 				snapSetting(*event.GetTargetElement());
+			if (withAttribute(event.GetTargetElement(), "ape-solo", m_root.get()) != nullptr)
+				m_binding.send("editor.set", {{"editor", m_name}, {"soloEditor", !m_view.value("soloEditor", false)}});
+			if (event.GetCurrentElement() == m_soloMenu.get() && target->HasAttribute("ape-solo-mode"))
+				m_binding.send(
+					"editor.set", {{"editor", m_name}, {"soloEditorMode", attribute(*target, "ape-solo-mode")}});
 			if (target->IsClassSet("ape-info-toggle"))
 			{
 				Rml::Element* root = m_root.get();
@@ -1976,6 +2053,8 @@ namespace gnubase::ui
 					setTool(*tool);
 			break;
 		case Rml::EventId::Change:
+			if (target->IsClassSet("ape-audition-volume")) // decibels, 0 at the top
+				m_auditionLevel = std::pow(10.0, event.GetParameter<float>("value", 0.0F) / 20.0);
 			if (target->HasAttribute("field"))
 				editInfo(attribute(*target, "field"), event.GetParameter<Rml::String>("value", ""));
 			break;
@@ -2024,7 +2103,8 @@ namespace gnubase::ui
 	{
 		listen(false);
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
-		const bool rectangle = gesture == Gesture::SelectRectangle || gesture == Gesture::MuteRectangle;
+		const bool rectangle = gesture == Gesture::SelectRectangle || gesture == Gesture::MuteRectangle ||
+			gesture == Gesture::ZoomRectangle;
 		renderRectangle();
 		m_rectangleBase.clear();
 		const bool sized = gesture == Gesture::ResizeStart || gesture == Gesture::ResizeEnd;
@@ -2085,10 +2165,14 @@ namespace gnubase::ui
 			return;
 		if (m_tool == AudioPartTool::Zoom)
 		{
-			// The zoom tool zooms in by 2 around the click, with Alt (Opt) out (p. 101).
-			const double seconds = at(event).first;
-			zoomAround(event.GetParameter("alt_key", 0) != 0 ? 2.0 : 0.5, seconds,
-				(seconds - m_zoom.from()) / m_zoom.length());
+			// The zoom tool zooms in by 2 around the click, with Alt (Opt) out, or to the time of a rectangle dragged
+			// (p. 101; vertically too only with Zoom Tool Standard Mode off, and the editor has no vertical zoom).
+			m_pressed.reset();
+			m_pressedMouse = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+			m_dragged = false;
+			m_zoomOut = event.GetParameter("alt_key", 0) != 0;
+			startRectangle(false, false);
+			m_gesture = Gesture::ZoomRectangle;
 			return;
 		}
 		const bool shift = event.GetParameter("shift_key", 0) != 0;
@@ -2219,6 +2303,8 @@ namespace gnubase::ui
 				if (end <= position)
 					return; // after the part's end
 				parameters["end"] = end;
+				if (m_auditionLevel < 1.0)
+					parameters["level"] = m_auditionLevel;
 			}
 			m_auditioned = part->second.track;
 			m_auditioning = false; // the tool's audition replaces the button's
@@ -2287,6 +2373,11 @@ namespace gnubase::ui
 
 	void AudioPartEditor::release(Rml::Event& event)
 	{
+		if (m_gesture == Gesture::ZoomRectangle)
+		{
+			releaseZoomRectangle(event);
+			return;
+		}
 		if (rectangleGesture())
 		{
 			releaseRectangle(event);

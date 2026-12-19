@@ -148,6 +148,7 @@ namespace
 		void latencyChanged() override { ++latencyChanges; }
 		void rescanParams(uint32_t what) override
 		{
+			paramRescans.fetch_or(what, std::memory_order_relaxed);
 			if ((what & plugin::HostParams::Values) != 0)
 				++valueRescans;
 		}
@@ -166,6 +167,7 @@ namespace
 		std::atomic<int> restarts{0};
 		std::atomic<int> latencyChanges{0};
 		std::atomic<int> valueRescans{0};
+		std::atomic<uint32_t> paramRescans{0};
 		std::atomic<uint32_t> notePortRescans{0};
 		std::atomic<int> audioPortRescans{0};
 		std::atomic<int> voiceChanges{0};
@@ -173,28 +175,31 @@ namespace
 		bool hasTrackInfo = false;
 	};
 
-	// An engine side whose answer to a parameter rescan takes until `released`: the plugin's refresh, which calls it,
-	// holds the plugin's calls until then, a slow call that ends when the test says so.
-	class HeldRescanHost final : public plugin::Host, public plugin::HostParams
+	// An engine side whose track info query takes until `released`: the plugin's track info change, which makes that
+	// query, holds the plugin's calls until then, a slow call that ends when the test says so.
+	class HeldTrackInfoHost final : public plugin::Host, public plugin::HostTrackInfo
 	{
 	public:
 		void requestRestart() override {}
 		void requestProcess() override {}
 		void requestCallback() override {}
-		void* extension(std::string_view id) override { return plugin::provide<plugin::HostParams>(this, id); }
-		void rescanParams(uint32_t /*what*/) override
+		void* extension(std::string_view id) override { return plugin::provide<plugin::HostTrackInfo>(this, id); }
+		bool trackInfo(plugin::TrackInfo& info) const override
 		{
+			if (!armed.load())
+				return false;
 			held = true;
 			while (!released)
 				std::this_thread::sleep_for(1ms);
+			info = plugin::TrackInfo{};
+			return true;
 		}
-		void requestParamFlush() override {}
 
 		// Releases the host when it goes out of scope.
 		class Release
 		{
 		public:
-			explicit Release(HeldRescanHost& host) noexcept : m_host(host) {}
+			explicit Release(HeldTrackInfoHost& host) noexcept : m_host(host) {}
 			~Release() { m_host.released = true; }
 			Release(const Release&) = delete;
 			Release& operator=(const Release&) = delete;
@@ -202,10 +207,11 @@ namespace
 			Release& operator=(Release&&) = delete;
 
 		private:
-			HeldRescanHost& m_host;
+			HeldTrackInfoHost& m_host;
 		};
 
-		std::atomic<bool> held{false};
+		std::atomic<bool> armed{false};
+		mutable std::atomic<bool> held{false};
 		std::atomic<bool> released{false};
 	};
 
@@ -996,6 +1002,45 @@ TEST_CASE(
 		}));
 }
 
+TEST_CASE("a remote plugin's parameter rescan reaches the engine host with fresh information", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	EngineHost engineHost;
+	std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({"test:rescan", "", "GNUbase"}, &engineHost).get();
+	REQUIRE(remote);
+	plugin::remote::RemotePlugin& proxy = *remote;
+	REQUIRE(proxy.paramCount() == 2);
+	plugin::ParamInfo info;
+	REQUIRE(proxy.paramInfo(1, info));
+	CHECK(info.name == "Before");
+	CHECK(info.module == "Old");
+	SlotGraph graph(std::move(remote), plugin::ProcessMode::Realtime);
+	Noise noise;
+	const std::vector<float> input = noise.block(64);
+
+	// Setting Command (id 1) to 1 renames Target (id 2) and asks for an Info rescan. The proxy reads the new info
+	// before it passes the rescan on to the engine host.
+	graph.render(input, {parameter(0, 1, 1.0)});
+	CHECK(eventually(
+		[&]
+		{
+			plugin::ParamInfo current;
+			return (engineHost.paramRescans.load() & plugin::HostParams::Info) != 0 && proxy.paramInfo(1, current) &&
+				current.name == "After" && current.module == "New";
+		}));
+
+	// Setting Command to 2 changes Target's value and asks for a Values rescan, which updates the proxy's mirror.
+	graph.render(input, {parameter(0, 1, 2.0)});
+	CHECK(eventually(
+		[&]
+		{
+			double value = 0.0;
+			return (engineHost.paramRescans.load() & plugin::HostParams::Values) != 0 && proxy.paramValue(2, value) &&
+				std::abs(value - 0.75) < 1e-9;
+		}));
+}
+
 TEST_CASE("remote controls pass through a host process in every hosting mode", "[integration]")
 {
 	plugins::HostManager manager(patientOptions());
@@ -1130,7 +1175,8 @@ TEST_CASE("the gui extension reaches a plugin in every hosting mode", "[integrat
 	gui->guiDestroy();
 }
 
-TEST_CASE("plugin.openEditor and plugin.closeEditor drive an editor in every hosting mode", "[integration]")
+TEST_CASE("plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive an editor in every hosting mode",
+	"[integration]")
 {
 	Engine engine;
 	Client client(engine);
@@ -1193,6 +1239,31 @@ TEST_CASE("plugin.openEditor and plugin.closeEditor drive an editor in every hos
 		CHECK(openDone.at("result").at("height") == 480);
 		CHECK(openDone.at("result").at("canResize") == true);
 
+		const Json resized = run("plugin.resizeEditor", {{"slot", slot}, {"width", 801}, {"height", 601}});
+		const uint64_t resizeJob = resized.at("job").at("id").get<uint64_t>();
+		const std::optional<Json> resizedEvent = test::waitForEvent(
+			client, "plugin.editorResized", [slot](const Json& data) { return data.at("slot") == slot; });
+		REQUIRE(resizedEvent.has_value());
+		CHECK(resizedEvent->at("slot") == slot);
+		CHECK(resizedEvent->at("width") == 816);
+		CHECK(resizedEvent->at("height") == 608);
+		const Json resizeDone = test::waitForJob(client, resizeJob);
+		INFO(resizeDone.dump());
+		REQUIRE(resizeDone.at("state") == "done");
+		CHECK(resizeDone.at("result").at("slot") == slot);
+		CHECK(resizeDone.at("result").at("width") == 816);
+		CHECK(resizeDone.at("result").at("height") == 608);
+
+		const Json reopened = run("plugin.openEditor", {{"slot", slot}, {"floating", floating}, {"scale", 1.5}});
+		const Json reopenDone = test::waitForJob(client, reopened.at("job").at("id").get<uint64_t>());
+		INFO(reopenDone.dump());
+		REQUIRE(reopenDone.at("state") == "done");
+		CHECK(reopenDone.at("result").at("slot") == slot);
+		CHECK(reopenDone.at("result").at("floating") == floating);
+		CHECK(reopenDone.at("result").at("width") == 816);
+		CHECK(reopenDone.at("result").at("height") == 608);
+		CHECK(reopenDone.at("result").at("canResize") == true);
+
 		const Json closed = run("plugin.closeEditor", {{"slot", slot}});
 		const uint64_t closeJob = closed.at("job").at("id").get<uint64_t>();
 		const std::optional<Json> closedEvent = test::waitForEvent(
@@ -1203,6 +1274,12 @@ TEST_CASE("plugin.openEditor and plugin.closeEditor drive an editor in every hos
 		INFO(closeDone.dump());
 		REQUIRE(closeDone.at("state") == "done");
 		CHECK(closeDone.at("result").at("slot") == slot);
+
+		const Json refused = run("plugin.resizeEditor", {{"slot", slot}, {"width", 800}, {"height", 600}});
+		const Json refusedDone = test::waitForJob(client, refused.at("job").at("id").get<uint64_t>());
+		INFO(refusedDone.dump());
+		REQUIRE(refusedDone.at("state") == "failed");
+		CHECK(refusedDone.at("error") == "the slot's editor isn't open");
 	};
 
 	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
@@ -3228,24 +3305,26 @@ TEST_CASE("a host whose main thread is busy with a slow call still gets new plug
 TEST_CASE(
 	"a process mode change during a slow call of the same plugin applies when the plugin activates", "[integration]")
 {
-	// The slow call is a refresh that waits for the engine's answer to a parameter rescan, which takes until the test
-	// lets it go: the change comes while the refresh holds the plugin's calls, whatever the machine's load.
+	// The slow call is a track info change that waits for the engine's answer, which takes until the test lets it
+	// go: the change comes while the track info change holds the plugin's calls, whatever the machine's load.
 	plugins::HostManager::Options options = testOptions();
 	options.deadlines.query = 200ms;
 	plugins::HostManager manager(options);
-	HeldRescanHost engineHost;
+	HeldTrackInfoHost engineHost;
 	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
 		manager.load({"test:stall", "", "GNUbase"}, &engineHost).get();
 	REQUIRE(remote);
-	const HeldRescanHost::Release release(engineHost); // before the plugin goes, if the test ends early
+	const HeldTrackInfoHost::Release release(engineHost); // before the plugin goes, if the test ends early
 	plugin::remote::RemotePlugin& plugin = *remote;
 	REQUIRE(savedValue(plugin, "test:stall", g_offline) == 0.0);
-	// A stall of 1 ms that ends with a values rescan: the job thread refreshes the plugin.
-	flush(plugin, {paramEvent(g_rescan, 1.0), paramEvent(g_stall, 1.0)});
+	engineHost.armed.store(true);
+	std::thread slow([&] { plugin.trackInfoChanged(); });
+	const gnubase::test::StopAndJoin releaseAndJoin(engineHost.released, slow);
 	REQUIRE(eventually([&] { return engineHost.held.load(); }, 30000ms));
 
-	// The change doesn't wait for the refresh, and isn't lost: the plugin gets it before it activates. It returns while
-	// the refresh still holds the plugin, since only the test ends that; the guard ends it if the change waits.
+	// The change doesn't wait for the slow call, and isn't lost: the plugin gets it before it activates. It returns
+	// while the slow call still holds the plugin, since only the test ends that; the guard ends it if the change
+	// waits.
 	std::atomic<bool> changed{false};
 	std::atomic<bool> returned{false};
 	std::thread change(
@@ -3254,8 +3333,9 @@ TEST_CASE(
 			changed = plugin.setProcessMode(plugin::ProcessMode::Offline);
 			returned = true;
 		});
-	const gnubase::test::StopAndJoin releaseAndJoin(engineHost.released, change);
+	const gnubase::test::StopAndJoin joinChange(change);
 	CHECK(eventually([&] { return returned.load(); }, 30000ms));
+	joinChange.join();
 	releaseAndJoin.join();
 	CHECK(changed);
 	CHECK(savedValue(plugin, "test:stall", g_offline) == 0.0);

@@ -122,6 +122,7 @@ namespace gnubase::plugin::remote
 			m_hostTail = plugin::extension<HostTail>(*m_host);
 			m_hostVoices = plugin::extension<HostVoices>(*m_host);
 			m_hostTrackInfo = plugin::extension<HostTrackInfo>(*m_host);
+			m_hostGui = plugin::extension<HostGui>(*m_host);
 		}
 	}
 
@@ -175,8 +176,8 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		binding.instance = binding.host->newInstance();
-		binding.host->listen(
-			binding.instance, [this](Notification notification, uint32_t detail) { notified(notification, detail); });
+		binding.host->listen(binding.instance, [this](Notification notification, uint32_t detail, uint32_t extra)
+			{ notified(notification, detail, extra); });
 		Writer writer;
 		writer.string(m_id);
 		writer.string(m_path);
@@ -431,7 +432,7 @@ namespace gnubase::plugin::remote
 		m_onNotification = std::move(callback);
 	}
 
-	void RemotePlugin::notified(Notification notification, uint32_t detail)
+	void RemotePlugin::notified(Notification notification, uint32_t detail, uint32_t extra)
 	{
 		if (notification == Notification::RequestRestart)
 		{
@@ -440,9 +441,21 @@ namespace gnubase::plugin::remote
 			return;
 		}
 		if (notification == Notification::RescanParams)
+		{
 			m_paramRescan.fetch_or(detail, std::memory_order_acq_rel);
+		}
 		else if (notification == Notification::RescanNotePorts)
+		{
 			m_notePortRescan.fetch_or(detail, std::memory_order_acq_rel);
+		}
+		else if (notification == Notification::GuiRequestResize)
+		{
+			m_guiResize.store((static_cast<uint64_t>(detail) << 32) | extra, std::memory_order_release);
+		}
+		else if (notification == Notification::GuiClosed)
+		{
+			m_guiClosed.store(static_cast<uint8_t>(detail != 0 ? 2 : 1), std::memory_order_release);
+		}
 		m_notifications.fetch_or(uint32_t{1} << static_cast<uint32_t>(notification), std::memory_order_acq_rel);
 		std::function<void()> callback;
 		{
@@ -480,48 +493,54 @@ namespace gnubase::plugin::remote
 	bool RemotePlugin::refresh()
 	{
 		rt::assertNotRealtime("RemotePlugin::refresh");
-		const std::scoped_lock calls(m_callMutex);
-		if (m_trackInfoPending.load() && failure() == Failure::None)
-			sendTrackInfo(*binding());
-		const uint32_t bits = m_notifications.exchange(0, std::memory_order_acq_rel);
-		const uint32_t paramRescan = m_paramRescan.exchange(0, std::memory_order_acq_rel);
-		const uint32_t notePortRescan = m_notePortRescan.exchange(0, std::memory_order_acq_rel);
-		const auto has = [bits](Notification notification)
+		uint32_t bits = 0;
+		uint32_t paramRescan = 0;
+		uint32_t notePortRescan = 0;
+		const auto has = [&bits](Notification notification)
 		{ return (bits & (uint32_t{1} << static_cast<uint32_t>(notification))) != 0; };
-		if (bits == 0)
-			return true;
 		bool ok = true;
-		if ((has(Notification::RescanParams) || has(Notification::RescanAudioPorts) ||
-				(has(Notification::RescanNotePorts) && (notePortRescan & HostNotePorts::All) != 0) ||
-				has(Notification::LatencyChanged) || has(Notification::TailChanged) ||
-				has(Notification::VoicesChanged)) &&
-			failure() == Failure::None)
 		{
-			const std::shared_ptr<Binding> current = binding();
-			PluginInfo info;
-			std::string error;
-			// The blocks under way when the rescan begins reach the plugin before it reports its values.
+			const std::scoped_lock calls(m_callMutex);
+			if (m_trackInfoPending.load() && failure() == Failure::None)
+				sendTrackInfo(*binding());
+			bits = m_notifications.exchange(0, std::memory_order_acq_rel);
+			paramRescan = m_paramRescan.exchange(0, std::memory_order_acq_rel);
+			notePortRescan = m_notePortRescan.exchange(0, std::memory_order_acq_rel);
+			if (bits == 0)
+				return true;
+			if ((has(Notification::RescanParams) || has(Notification::RescanAudioPorts) ||
+					(has(Notification::RescanNotePorts) && (notePortRescan & HostNotePorts::All) != 0) ||
+					has(Notification::LatencyChanged) || has(Notification::TailChanged) ||
+					has(Notification::VoicesChanged)) &&
+				failure() == Failure::None)
 			{
-				const std::scoped_lock lock(m_mutex);
-				for (size_t i = 0; i < m_paramIndex.size(); ++i)
-					m_changed[i] = false;
-			}
-			const Tracking rescanning(m_rescanning);
-			awaitIdle();
-			ok = current->created && describeIn(*current, info, error);
-			if (ok)
-			{
-				const std::vector<double> values = info.values;
-				applyInfo(std::move(info), true);
-				rescanValues(values);
-				fetchRemoteControls(*current);
-			}
-			else
-			{
-				logging::warning("Cannot fetch what the plugin {} changed: {}", m_id, error);
+				const std::shared_ptr<Binding> current = binding();
+				PluginInfo info;
+				std::string error;
+				// The blocks under way when the rescan begins reach the plugin before it reports its values.
+				{
+					const std::scoped_lock lock(m_mutex);
+					for (size_t i = 0; i < m_paramIndex.size(); ++i)
+						m_changed[i] = false;
+				}
+				const Tracking rescanning(m_rescanning);
+				awaitIdle();
+				ok = current->created && describeIn(*current, info, error);
+				if (ok)
+				{
+					const std::vector<double> values = info.values;
+					applyInfo(std::move(info), true);
+					rescanValues(values);
+					fetchRemoteControls(*current);
+				}
+				else
+				{
+					logging::warning("Cannot fetch what the plugin {} changed: {}", m_id, error);
+				}
 			}
 		}
-		// On to the engine.
+		// On to the engine, outside m_callMutex: its host extensions take the engine's own locks, which are held
+		// while the engine calls back into the proxy.
 		if (has(Notification::RescanParams) && m_hostParams != nullptr)
 			m_hostParams->rescanParams(paramRescan);
 		if (has(Notification::RescanAudioPorts) && m_hostAudioPorts != nullptr)
@@ -536,6 +555,22 @@ namespace gnubase::plugin::remote
 			m_hostVoices->voiceInfoChanged();
 		if (has(Notification::StateDirty) && m_hostState != nullptr)
 			m_hostState->markStateDirty();
+		if (has(Notification::GuiRequestResize))
+		{
+			if (const uint64_t resize = m_guiResize.exchange(0, std::memory_order_acq_rel);
+				resize != 0 && m_hostGui != nullptr)
+				m_hostGui->guiRequestResize(static_cast<uint32_t>(resize >> 32), static_cast<uint32_t>(resize));
+		}
+		if (has(Notification::GuiRequestShow) && m_hostGui != nullptr)
+			m_hostGui->guiRequestShow();
+		if (has(Notification::GuiRequestHide) && m_hostGui != nullptr)
+			m_hostGui->guiRequestHide();
+		if (has(Notification::GuiClosed))
+		{
+			if (const uint8_t closed = m_guiClosed.exchange(0, std::memory_order_acq_rel);
+				closed != 0 && m_hostGui != nullptr)
+				m_hostGui->guiClosed(closed == uint8_t{2});
+		}
 		return ok;
 	}
 
@@ -2034,6 +2069,8 @@ namespace gnubase::plugin::remote
 		m_notifications.store(0, std::memory_order_relaxed);
 		m_paramRescan.store(0, std::memory_order_relaxed);
 		m_notePortRescan.store(0, std::memory_order_relaxed);
+		m_guiResize.store(0, std::memory_order_relaxed);
+		m_guiClosed.store(0, std::memory_order_relaxed);
 		m_late = false;
 		m_stopSent.store(false, std::memory_order_relaxed);
 		if (old->active)

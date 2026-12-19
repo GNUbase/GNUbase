@@ -74,9 +74,12 @@ namespace gnubase::engine::plugins
 		void update(const std::vector<Wanted>& slots, double sampleRate, uint32_t maxFrames);
 		// [command thread] The processor for a slot's node, or none while its plugin isn't ready.
 		std::shared_ptr<PluginSlot> processor(uint64_t slot) const;
-		// [command thread] The parameters the slot's plugin reported when it was made, and their values then; empty for
-		// no slot or while its plugin isn't made.
+		// [command thread] The parameters the slot's plugin reported when it was made or it asked for a rescan, and
+		// their values then; empty for no slot or while its plugin isn't made.
 		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;
+		// [command thread] The slots whose plugin asked for a parameter rescan since the last call, with the
+		// HostParams::Rescan flags, and clears them.
+		std::map<uint64_t, uint32_t> takeRescans();
 		// [command thread] The slot plugin's own text for a parameter value, or the value a text names; nullopt for no
 		// slot or plugin, no Params extension, or a plugin that doesn't convert it.
 		ParameterText parameterValueToText(uint64_t slot, uint32_t parameter, double value) const;
@@ -94,8 +97,8 @@ namespace gnubase::engine::plugins
 			bool ok = false;
 			std::vector<uint8_t> data;
 		};
-		// What opening or closing a slot's plugin editor returned. changed says whether it opened or closed an
-		// editor: an open editor asked to open again, or a closed one asked to close, is a no-op with changed false.
+		// What opening, closing or resizing a slot's plugin editor returned. changed says whether it opened or closed
+		// an editor: an open editor asked to open again, or a closed one asked to close, is a no-op with changed false.
 		struct EditorResult
 		{
 			bool ok = false;
@@ -127,9 +130,11 @@ namespace gnubase::engine::plugins
 			std::future<StateResult> result;
 		};
 		PendingSave saveState(uint64_t slot, plugin::StateContext context);
-		// [command thread] Starts opening or closing the slot's plugin editor on the plugin job thread.
+		// [command thread] Starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		PendingEditor openEditor(uint64_t slot, bool floating, double scale);
 		PendingEditor closeEditor(uint64_t slot);
+		PendingEditor resizeEditor(uint64_t slot, uint32_t width, uint32_t height);
+
 		// [command thread] Closes the editors of slots whose plugin failed or changed host instance since it opened,
 		// and returns the slots whose editors closed since the last call, also those removed or replaced by update.
 		std::vector<uint64_t> takeClosedEditors();

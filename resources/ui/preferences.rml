@@ -435,6 +435,7 @@
 			{id = "audio", name = "Audio", items = {
 				{key = "audio.mutePreSends", label = "Mute Pre-Send when Mute"},
 				{key = "audio.defaultSendLevel", label = "Default Send Level", unit = "dB"},
+				{key = "audio.linkSendPanners", label = gnubase.ui.translate{id="preferences.linkSendPanners"}},
 				{key = "audio.autoMonitoring", label = "Auto Monitoring", choices = {
 					{"manual", "Manual"}, {"whileRecordEnabled", "While Record-Enabled"},
 					{"whileRecording", "While Record Running"}, {"tapeMachine", "Tapemachine Style"}}}}},

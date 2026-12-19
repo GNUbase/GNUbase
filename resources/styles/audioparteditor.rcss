@@ -39,6 +39,11 @@
 	display: none;
 }
 
+.ape-audition-volume
+{
+	width: 40dp;
+}
+
 .ape-nudge-buttons
 {
 	flex-shrink: 0;

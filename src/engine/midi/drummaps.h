@@ -35,7 +35,7 @@ namespace gnubase::engine::midi
 	// Throws std::runtime_error if the text isn't one.
 	DrumMap readDrumMapFile(const std::string& text);
 
-	// Registers drumMap.add, drumMap.set, drumMap.remove, drumMap.export and drumMap.import.
+	// Registers drumMap.add, drumMap.fromInstrument, drumMap.set, drumMap.remove, drumMap.export and drumMap.import.
 	void registerDrumMapCommands(ProjectModel& model, Engine& engine);
 	// Registers drumMap.audition, which plays a sound on a MIDI output port right away, so it needs the audio
 	// engine's MIDI ports; call it where the audio engine exists (Engine's constructor).

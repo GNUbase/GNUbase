@@ -24,13 +24,22 @@ namespace gnubase::engine::settings
 			if (!schema.is_object())
 				return;
 			if (value.is_object() && value.empty() && schema.value("type", Json()) == "array")
+			{
 				value = Json::array();
+			}
 			else if (value.is_array())
+			{
 				for (Json& item : value)
 					emptyArrays(item, schema.value("items", Json()));
+			}
 			else if (value.is_object())
+			{
+				// A member's schema is its property's, else the one for all the others.
+				const Json properties = schema.value("properties", Json::object());
+				const Json others = schema.value("additionalProperties", Json());
 				for (auto item = value.begin(); item != value.end(); ++item)
-					emptyArrays(*item, schema.value("properties", Json::object()).value(item.key(), Json()));
+					emptyArrays(*item, properties.value(item.key(), others));
+			}
 		}
 
 		// A file that can't be used at all: why, and the suffix of the backup it is moved to. A newer GNUbase's file
