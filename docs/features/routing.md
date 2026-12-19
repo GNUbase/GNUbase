@@ -281,28 +281,38 @@ selected top-level busses, channel by channel. Shift+Alt/Opt starts each bus at 
 mapping. Channels beyond the available ports become Not Connected; children keep their inherited mappings. The changes
 are one transaction and one undo step. The connection and Add Bus styles are scoped to their dialog ids.
 
-Audio send levels are automation targets (`sendLevel`, `number` 1-8) on tracks with audio channels, including group and
-effect tracks. They appear in `parameter.list` and the automation parameter chooser's Sends group. A reading lane plays
-its level sample accurately before or after the fader, follows ramps and curves as linear gains, chases starts and
-locates, and returns to the static send level when reading is disabled or in virgin territory. Switching a send off
-still silences it; changing its destination preserves the fade out of the old route and the fade into the new one.
-`parameter.set` and the inspector's and mixer's `channel.set` level edits record write passes through the existing
-Touch, Auto-Latch and Cross-Over modes (reference manual pp. 870-872). Send level lanes round-trip in the native project
-entry; configured sends also export and import their Volume automation in DAWproject XML. XML packs configured sends
-into consecutive slots, and their curves follow those slots. A new send-level tap chases the curve again even if the old
-graph already consumed its first value, including while stopped and on flat curves with an unchanged instrument or a
-group/effect channel without a source. Only the send-level lanes are chased for a new tap; an unchanged instrument keeps
-its program and MIDI controllers, including the static MIDI volume and pan.
+Audio sends expose sendLevel (dB), sendOn (0 off, 1 on) and sendPreFader (0 post, 1 pre), each with number 1-8, in
+parameter.list and the automation parameter chooser's Sends group. On and pre/post lanes are stepped curves. On
+transitions glide over 5 ms to avoid clicks; pre/post switches select the appropriate unpanned tap at the point's
+sample, without rebuilding the graph. Pre-fader taps stay before the fader; post-fader taps stay immediately after
+volume and mute, before the channel panner and post-fader inserts (reference manual p. 556). Each send still applies its
+own panner. A send with only level automation keeps its static On switch. Reading disabled and virgin-territory gaps
+restore each control's static value. Changing destinations preserves the old route's fade out and the new route's fade
+in.
+
+parameter.set and the inspector's and mixer's channel.set edits of level, On and pre/post record write passes through
+the existing Touch, Auto-Latch and Cross-Over modes (reference manual pp. 870-872). All three lane kinds round-trip in
+the native project entry. Configured sends export and import Volume and Enable automation through standard DAWproject
+XML; pre/post automation stays in the native entry because the standard send position is an attribute, without an
+automatable parameter. XML packs configured sends into consecutive slots, and their curves follow those slots. Both
+audio taps and the control buffer are prepared even before automation is enabled, so new curves can play on the old
+graph immediately. A replacement tap chases only send controls, including while stopped and on flat curves; an unchanged
+instrument keeps its program and MIDI controllers.
 
 ## Not yet
 
 Automating destination switches on channels and output busses (p. 493), setting or activating direct routing for several
 selected channels at once and the Functions menu's Summing Mode item (pp. 492, 494), direct routing in the Channel
-Settings window and link groups passing direct routes on; send panners passing through channel link groups, automation
-of send On and pre/post controls, live automated level readback in the send controls and control-release punch-out.
-External devices (#1867) and Control Room (#191) are outside the first release and belong to milestone M19.
+Settings window and link groups passing direct routes on; send panners passing through channel link groups, live
+automated level readback in the send controls and control-release punch-out. External devices (#1867) and Control Room
+(#191) are outside the first release and belong to milestone M19.
 
 ## Checks
+
+- `tests/routing_tests.cpp`: send On/pre-post target discovery, stepped points, bounds, native persistence, Touch,
+  Auto-Latch and Cross-Over recording via parameter and channel edits, and sample-accurate playback at block sizes 64
+  and 127. `tests/automation_tests.cpp` extends tap handover and instrument MIDI-preservation checks to both switches.
+  `tests/dawproject_tests.cpp` checks send Enable automation through standard XML alone.
 
 - `tests/graph_tests.cpp` installs real fader tap writers and send processors when checking send delay-line identity
   across a rebuild. It checks the audible send before the swap, both stereo channels, pre/post sends and blocks of 4,

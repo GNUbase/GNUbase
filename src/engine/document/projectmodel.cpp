@@ -822,7 +822,7 @@ namespace gnubase::engine
 			if (!parsed.has_value())
 				throw CommandError(
 					"target.type must be volume, pan, panLeft, panRight, mute, instrument, plugin, strip, midiEffect, "
-					"controller, pitchBend, channelPressure, polyPressure or sendLevel");
+					"controller, pitchBend, channelPressure, polyPressure, sendLevel, sendOn or sendPreFader");
 			const AutomationTargetType type = *parsed;
 			AutomationTarget target;
 			target.type = type;
@@ -845,6 +845,8 @@ namespace gnubase::engine
 			};
 			switch (target.type)
 			{
+			case AutomationTargetType::SendOn:
+			case AutomationTargetType::SendPreFader:
 			case AutomationTargetType::SendLevel:
 				only({"number"});
 				require(channel.format != ChannelFormat::None, "only audio channels have audio sends");
@@ -1015,7 +1017,8 @@ namespace gnubase::engine
 		bool stepCurve(const Project& project, const AutomationLane& lane)
 		{
 			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
-			return lane.target.type == AutomationTargetType::Mute || (parameter.has_value() && parameter->stepped);
+			return lane.target.type == AutomationTargetType::Mute || lane.target.type == AutomationTargetType::SendOn ||
+				lane.target.type == AutomationTargetType::SendPreFader || (parameter.has_value() && parameter->stepped);
 		}
 
 		// The values a lane's points can have, in its target's unit.
@@ -1030,6 +1033,8 @@ namespace gnubase::engine
 			case AutomationTargetType::PanLeft:
 			case AutomationTargetType::PanRight:
 				return {-1.0, 1.0};
+			case AutomationTargetType::SendOn:
+			case AutomationTargetType::SendPreFader:
 			case AutomationTargetType::Mute:
 				return {0.0, 1.0};
 			case AutomationTargetType::Instrument:
@@ -1329,7 +1334,9 @@ namespace gnubase::engine
 			const Json& items = parameters.at("points");
 			const std::pair<double, double> range = automationRange(project, lane);
 			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
-			const bool stepped = lane.target.type == AutomationTargetType::Mute || (parameter && parameter->stepped);
+			const bool stepped = lane.target.type == AutomationTargetType::Mute ||
+				lane.target.type == AutomationTargetType::SendOn ||
+				lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped);
 			const Track& track = project.trackById.at(lane.track);
 			std::vector<AutomationPoint> points;
 			for (size_t i = 0; i < items.size(); ++i)
@@ -1357,7 +1364,9 @@ namespace gnubase::engine
 			const Json& items = parameters.at("points");
 			const std::pair<double, double> range = automationRange(project, lane);
 			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
-			const bool stepped = lane.target.type == AutomationTargetType::Mute || (parameter && parameter->stepped);
+			const bool stepped = lane.target.type == AutomationTargetType::Mute ||
+				lane.target.type == AutomationTargetType::SendOn ||
+				lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped);
 			const Track& track = project.trackById.at(lane.track);
 			std::vector<AutomationPoint> points;
 			for (size_t i = 0; i < items.size(); ++i)
@@ -4447,7 +4456,8 @@ namespace gnubase::engine
 		return objectSchema(
 			{{"type",
 				 enumSchema({"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip",
-					 "controller", "pitchBend", "channelPressure", "midiEffect", "polyPressure", "sendLevel"})},
+					 "controller", "pitchBend", "channelPressure", "midiEffect", "polyPressure", "sendLevel", "sendOn",
+					 "sendPreFader"})},
 				{"parameter", idSchema}, {"slot", idSchema}, {"number", idSchema}, {"channel", idSchema}},
 			{"type"});
 	}
@@ -4809,12 +4819,21 @@ namespace gnubase::engine
 		}
 		if (parameters.contains("sends"))
 			for (const Json& send : parameters.at("sends"))
-				if (send.contains("level"))
-				{
-					const auto number = send.at("send").get<uint8_t>();
-					writeAutomationPoint(project, context, track->first,
-						{AutomationTargetType::SendLevel, 0, number, 0, 0}, after.sends[number - 1].level, transport);
-				}
+				for (const auto& [key, type] :
+					{std::pair{"level", AutomationTargetType::SendLevel}, std::pair{"on", AutomationTargetType::SendOn},
+						std::pair{"preFader", AutomationTargetType::SendPreFader}})
+					if (send.contains(key))
+					{
+						const auto number = send.at("send").get<uint8_t>();
+						const Send& value = after.sends[number - 1];
+						double changed = value.level;
+						if (type == AutomationTargetType::SendOn)
+							changed = value.on ? 1.0 : 0.0;
+						if (type == AutomationTargetType::SendPreFader)
+							changed = value.preFader ? 1.0 : 0.0;
+						writeAutomationPoint(
+							project, context, track->first, {type, 0, number, 0, 0}, changed, transport);
+					}
 		// The pre, eq and strip keys: the section parameters whose values they changed (sections is how they were).
 		if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip"))
 			for (const processors::ParameterInfo& info : stripParameters())
@@ -4970,13 +4989,15 @@ namespace gnubase::engine
 			}
 		if (parameters.contains("sends"))
 			for (const Json& send : parameters.at("sends"))
-				if (send.contains("level"))
-				{
-					any = true;
-					const auto number = send.at("send").get<uint8_t>();
-					releaseAutomationLane(
-						project, context, track->first, {AutomationTargetType::SendLevel, 0, number, 0, 0});
-				}
+				for (const auto& [key, type] :
+					{std::pair{"level", AutomationTargetType::SendLevel}, std::pair{"on", AutomationTargetType::SendOn},
+						std::pair{"preFader", AutomationTargetType::SendPreFader}})
+					if (send.contains(key))
+					{
+						any = true;
+						const auto number = send.at("send").get<uint8_t>();
+						releaseAutomationLane(project, context, track->first, {type, 0, number, 0, 0});
+					}
 		// The pre, eq and strip keys release the lanes of their sections' parameters; named, they are controls even
 		// without lanes, so they never release every control of the channel.
 		any = any || parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip");
@@ -7055,7 +7076,8 @@ namespace gnubase::engine
 				"destination's track clears the destination and the inputs of the tracks that recorded from it. A "
 				"send's level and on glide over one audio block. While playback runs, a change of volume, pan, "
 				"panLeft, panRight, "
-				"mute, a send's level (sendLevel, number 1-8) or a section parameter that pre, eq or strip changes "
+				"mute, a send control (sendLevel, sendOn or sendPreFader, number 1-8) or a section parameter that "
+				"pre, eq or strip changes "
 				"(strip, as parameter.list names them) is written as a point of its lane's write pass while the "
 				"lane or the track writes (automationLane.set, track.set's writeAutomation). A VCA track's channel has "
 				"volume, mute, solo, "
@@ -7150,12 +7172,13 @@ namespace gnubase::engine
 					}
 				if (parameters.contains("sends"))
 					for (const Json& send : parameters.at("sends"))
-						if (send.contains("level"))
-						{
-							recordTouchedParameter(
-								project, channel, {{"type", "sendLevel"}, {"number", send.at("send")}});
-							touched = true;
-						}
+						for (const auto& [key, type] : {std::pair{"level", "sendLevel"}, std::pair{"on", "sendOn"},
+								 std::pair{"preFader", "sendPreFader"}})
+							if (send.contains(key))
+							{
+								recordTouchedParameter(project, channel, {{"type", type}, {"number", send.at("send")}});
+								touched = true;
+							}
 				if (touched)
 					context.emit("automation.touched", touchedParametersJson());
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
@@ -7565,7 +7588,8 @@ namespace gnubase::engine
 				"gets another effect); controller (target.number 0-127), pitchBend (0.5 is no bend), "
 				"channelPressure and polyPressure (target.number the pitch, 0-127), all 0 to 1, on MIDI and "
 				"instrument tracks, with target.channel 0-15 (default 0). "
-				"sendLevel is an audio send level in dB, with target.number 1-8. "
+				"sendLevel is an audio send level in dB, with target.number 1-8. sendOn and sendPreFader are stepped "
+				"send controls, 0 off/post-fader and 1 on/pre-fader, with target.number 1-8. "
 				"A track has one lane per target. read (default true): the curve plays; without it, or without points, "
 				"the parameter keeps its static value. write (default false): parameter changes on the lane's target "
 				"while playback runs are written as points of a write pass at the project cursor (see automation.set's "

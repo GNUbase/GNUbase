@@ -2215,34 +2215,25 @@ namespace gnubase::engine
 			std::shared_ptr<PreFaderTap> post;
 			std::shared_ptr<PreFaderTap> positions;
 			std::shared_ptr<PreFaderTap> levels;
-			const auto automatedSend = [&channel](size_t number)
-			{
-				return std::any_of(channel.automation.begin(), channel.automation.end(),
-					[number](const RenderAutomationLane& lane)
-					{
-						return lane.target.type == AutomationTargetType::SendLevel && lane.target.number == number + 1;
-					});
-			};
-			if (std::any_of(channel.sends.begin(), channel.sends.end(), [&automatedSend](const RenderSend& send)
-					{ return automatedSend(static_cast<size_t>(send.number)); }))
-			{
-				levels = std::make_shared<PreFaderTap>(static_cast<int>(g_maxSends));
-				sourceStrip->tapSendLevels(levels);
-			}
 			const auto addSend = [&](size_t number, size_t slot, float gain, bool preFader, bool fromSilence,
 									 bool on = false, const RenderSend* settings = nullptr)
 			{
-				if (preFader && !tap)
+				if (!tap)
 				{
 					tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
 					fader->tapPreFader(tap, m_mutePreSends);
 				}
-				if (!preFader && !post)
+				if (!post)
 					post = fader->tapPostFader(channelCount(channel.format));
 				if (!positions)
 				{
 					positions = std::make_shared<PreFaderTap>(3);
 					fader->tapSendPans(positions);
+				}
+				if (!levels)
+				{
+					levels = std::make_shared<PreFaderTap>(static_cast<int>(g_sendControls));
+					sourceStrip->tapSendLevels(levels);
 				}
 				RenderSend& saved = state->sendPanners[number][slot].settings;
 				if (settings != nullptr)
@@ -2250,7 +2241,8 @@ namespace gnubase::engine
 				while (desc.nodes[sendNode].kind != graph::NodeKind::Send)
 					++sendNode;
 				auto strip = std::make_shared<SendStrip>(state, static_cast<int>(number), static_cast<int>(slot), gain,
-					preFader ? tap : post, fromSilence, on && automatedSend(number) ? levels : nullptr, on);
+					preFader ? tap : post, fromSilence, nullptr, on);
+				strip->controls(tap, post, levels, !channel.quiet, settings == nullptr);
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
 						saved.linkPan && channel.panBypass, snapshot.panLaw},

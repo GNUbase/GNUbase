@@ -213,7 +213,10 @@ namespace gnubase::engine
 				event.type = Type::Parameter;
 				event.parameter = lane.parameter;
 				event.parameterValue = value;
-				event.ramp = lane.target.type == AutomationTargetType::Mute ? std::max(ramp, out.declick) : ramp;
+				event.ramp =
+					(lane.target.type == AutomationTargetType::Mute || lane.target.type == AutomationTargetType::SendOn)
+					? std::max(ramp, out.declick)
+					: ramp;
 				event.key = out.key;
 				out.add(lane, event, again);
 				return;
@@ -557,13 +560,32 @@ namespace gnubase::engine
 			}
 		}
 		const bool midi = channel.type == TrackType::Midi || channel.type == TrackType::Instrument;
-		// Only reading send curves need sample gains; ordinary sends keep their block-long static fades.
-		for (const RenderAutomationLane& lane : channel.automation)
-			if (lane.target.type == AutomationTargetType::SendLevel)
-				for (const RenderSend& send : channel.sends)
-					if (send.number + 1 == lane.target.number)
-						lanes.push_back({lane.target, Kind::Fader, g_sendEvents + static_cast<uint32_t>(send.number),
-							send.level, 0.0, volumeGain(maxVolume), {}});
+		// Static controls seed both taps too: automation may reach the old graph before the new one.
+		for (const RenderSend& send : channel.sends)
+		{
+			const auto number = static_cast<uint8_t>(send.number + 1);
+			for (const auto type :
+				{AutomationTargetType::SendLevel, AutomationTargetType::SendOn, AutomationTargetType::SendPreFader})
+			{
+				size_t index = 0;
+				if (type == AutomationTargetType::SendOn)
+					index = g_maxSends;
+				if (type == AutomationTargetType::SendPreFader)
+					index = 2 * g_maxSends;
+				double value = send.level;
+				if (type == AutomationTargetType::SendOn)
+					value = send.on ? 1.0 : 0.0;
+				if (type == AutomationTargetType::SendPreFader)
+					value = send.preFader ? 1.0 : 0.0;
+				lanes.push_back(
+					{{type, 0, number, 0, 0}, Kind::Fader, g_sendEvents + static_cast<uint32_t>(index + send.number),
+						value, 0.0, type == AutomationTargetType::SendLevel ? volumeGain(maxVolume) : 1.0, {}});
+				if (std::any_of(channel.automation.begin(), channel.automation.end(),
+						[type, number](const RenderAutomationLane& lane)
+						{ return lane.target.type == type && lane.target.number == number; }))
+					automation->readingSends[index + send.number] = true;
+			}
+		}
 		// Lanes of one target play side by side, each its own points: lanes of one controller on several MIDI
 		// channels, which a MIDI track set to a channel plays on its own (rendersnapshot.cpp), as it plays the parts'
 		// events of several channels. The first takes the static value; a lane added below has none.
@@ -680,7 +702,7 @@ namespace gnubase::engine
 			if (other != nullptr && (other->silent || other->revision <= heard))
 				other = nullptr;
 		automation->content = automation->instrument == old.instrument && automation->lanes == old.lanes &&
-				automation->silent == old.silent
+				automation->silent == old.silent && automation->readingSends == old.readingSends
 			? old.content
 			: automation->revision;
 		const auto revisioned = [](const PlayedLane& lane)
@@ -746,6 +768,7 @@ namespace gnubase::engine
 	{
 		const ChannelAutomation& automation = m_automation.acquire();
 		m_quiet = automation.quiet;
+		m_readingSends = automation.readingSends;
 		if (sentAgain != nullptr)
 			sentAgain->clear();
 		// The first values of a new channel don't glide, not even mute's.
@@ -788,7 +811,7 @@ namespace gnubase::engine
 				return programChanged;
 			if (lane.kind == Kind::Midi && lane.points.empty())
 				return programChanged || lane.revision > heard;
-			return changed || (chaseSendLevels && lane.target.type == AutomationTargetType::SendLevel);
+			return changed || (chaseSendLevels && isSendAutomation(lane.target.type));
 		};
 		// Not heard: a silent MIDI track, or an instrument track that is soloed out or disabled, whose sequencer may
 		// miss its parts' events too.
@@ -1112,9 +1135,27 @@ namespace gnubase::engine
 
 	void SendStrip::process(const graph::ProcessContext& context) noexcept
 	{
+		const bool automatedOn = m_controls && m_state->automation.readsSend(g_maxSends + m_number);
+		const bool automated = m_controls && !m_fading &&
+			(automatedOn || m_state->automation.readsSend(m_number) ||
+				m_state->automation.readsSend(2 * g_maxSends + m_number));
+		const bool automatedPre = m_controls && m_state->automation.readsSend(2 * g_maxSends + m_number);
 		if (m_tap)
 			for (int c = 0; c < std::min(context.channels, m_tap->channels()); ++c)
-				std::memcpy(context.audio[c], m_tap->channel(c), context.frames * sizeof(float));
+			{
+				if (!automatedPre)
+				{
+					std::memcpy(context.audio[c], m_tap->channel(c), context.frames * sizeof(float));
+					continue;
+				}
+				for (uint32_t frame = 0; frame < context.frames; ++frame)
+				{
+					const PreFaderTap& tap =
+						m_controls->channel(static_cast<int>(2 * g_maxSends + m_number))[frame] >= 0.5f ? *m_pre
+																										: *m_post;
+					context.audio[c][frame] = tap.channel(c)[frame];
+				}
+			}
 		if (context.frames == 0)
 			return;
 		std::atomic<float>& stored = m_state->sends[m_number][m_slot].gain;
@@ -1146,17 +1187,21 @@ namespace gnubase::engine
 			applyGains(raw, m_panning, frame, until, 1.0, ramps[0].next(), ramps[1].next(), ramps[2].next());
 			frame = until;
 		}
-		const bool fadeIn =
-			m_fromSilence || (!m_state->sends[m_number][m_slot].on && stored.load(std::memory_order_relaxed) >= 0.0f);
+		const bool fadeIn = m_fromSilence ||
+			(!automatedOn && !m_state->sends[m_number][m_slot].on && stored.load(std::memory_order_relaxed) >= 0.0f);
 		m_state->sends[m_number][m_slot].on = m_on;
-		if (m_levels)
+		if (automated || m_levels)
 		{
-			const float* levels = m_levels->channel(static_cast<int>(m_number));
+			const PreFaderTap& values = automated ? *m_controls : *m_levels;
+			const float* enabled = automatedOn ? m_controls->channel(static_cast<int>(g_maxSends + m_number)) : nullptr;
+			const float gate = !automated || (m_audible && (automatedOn || m_on)) ? 1.0f : 0.0f;
+			const float* levels = values.channel(static_cast<int>(m_number));
 			for (int c = 0; c < context.channels; ++c)
 				for (uint32_t frame = 0; frame < context.frames; ++frame)
-					context.audio[c][frame] *= levels[frame] *
+					context.audio[c][frame] *= levels[frame] * gate * (enabled != nullptr ? enabled[frame] : 1.0f) *
 						(fadeIn ? static_cast<float>(frame + 1) / static_cast<float>(context.frames) : 1.0f);
-			stored.store(levels[context.frames - 1], std::memory_order_relaxed);
+			stored.store(levels[context.frames - 1] * gate * (enabled != nullptr ? enabled[context.frames - 1] : 1.0f),
+				std::memory_order_relaxed);
 			m_fromSilence = false;
 			return;
 		}
@@ -1229,9 +1274,9 @@ namespace gnubase::engine
 			{
 				for (; event != m_faderEvents.end() && event->offset <= frame; ++event)
 					if (event->type == graph::ProcessEvent::Type::Parameter && event->parameter >= g_sendEvents &&
-						event->parameter < g_sendEvents + g_maxSends)
+						event->parameter < g_sendEvents + g_sendControls)
 						m_state->sendLevels[event->parameter - g_sendEvents].set(event->parameterValue, event->ramp);
-				for (size_t number = 0; number < g_maxSends; ++number)
+				for (size_t number = 0; number < static_cast<size_t>(m_sendLevels->channels()); ++number)
 					m_sendLevels->channel(static_cast<int>(number))[frame] =
 						static_cast<float>(m_state->sendLevels[number].next());
 			}
