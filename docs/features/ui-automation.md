@@ -52,7 +52,9 @@ elements, and mouse and keyboard input. [mcp.md](../mcp.md#ui-tools) is the guid
   frames would be, so a first click that opens a field leaves the second to the field. RmlUi's clock stands still for
   them, so they are one double click however long those frames take in a slow build or on a busy machine; elements that
   time double clicks of their own (the marker, signature and transposition tracks) do so on that clock too. A clock that
-  a test froze stays frozen. A drag presses at the start, moves RmlUi's clock on by a second (so presses that become
+  a test froze stays frozen. RmlUi's hit test gives a mouse pixel to the
+  element that covers the pixel's centre, so a pixel row where two elements meet belongs to the one that covers more of
+  it, and a box's far edge is outside it; a click aims at the middle of the element's own pixels (#864). A drag presses at the start, moves RmlUi's clock on by a second (so presses that become
   drags after a delay do), then moves in eight steps and releases at the end, so RmlUi sends `dragstart`, `drag` and
   `dragdrop`. The clock stays there, so neither a click nor another drag right after a drag is a double click. A press
   and a release can also come on their own (`Automation::press` and `release`, `ui_click`'s `action` `down` and `up`):

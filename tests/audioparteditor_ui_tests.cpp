@@ -2733,9 +2733,9 @@ TEST_CASE("a Ctrl drag of the audio part editor along its event's lane moves not
 	CHECK(f.event(f.second).at("lane") == 0);
 }
 
-// RmlUi's hit test gives an event the pixel rows at both edges of its box. At its bottom edge the display's next lane
-// starts, and at a scale whose pixels aren't whole dp its top edge may read as the lane above: a press there is on the
-// event's lane all the same, and the drag goes from there (#1226).
+// RmlUi's hit test gives an event the pixel rows whose centre is in its box. At a scale whose pixels aren't whole dp
+// its top row may read as the lane above, and its last row is next to the display's next lane: a press on either is on
+// the event's lane all the same, and the drag goes from there (#1226).
 TEST_CASE("a move of the audio part editor pressed on its event's edge keeps the event's lane", "[ui]")
 {
 	const std::string edge = GENERATE("bottom", "bottom, dragged a pixel up", "top");
@@ -2757,14 +2757,15 @@ TEST_CASE("a move of the audio part editor pressed on its event's edge keeps the
 		[&] { return std::abs(f.context().GetDensityIndependentPixelRatio() - (ratio * scale)) < 0.01; }));
 	f.settle();
 	const int modifiers = ctrl ? Rml::Input::KM_CTRL : 0;
-	// The event's first or last pixel row, from its box as RmlUi has it: the DOM tool rounds it.
+	// The event's first or last pixel row that RmlUi's hit test gives it, from its box as RmlUi has it: the DOM tool
+	// rounds it.
 	const auto row = [&]
 	{
 		Rml::Element* shown = f.context().GetDocument(0)->QuerySelector(eventSelector(f.first));
 		REQUIRE(shown != nullptr);
 		const float top = shown->GetAbsoluteOffset(Rml::BoxArea::Border).y;
 		const float bottom = top + shown->GetBox().GetSize(Rml::BoxArea::Border).y;
-		return static_cast<int>(edge == "top" ? std::ceil(top) : std::floor(bottom));
+		return static_cast<int>(edge == "top" ? std::ceil(top - 0.5F) : std::ceil(bottom - 0.5F) - 1.0F);
 	};
 	if (edge == "top" && scale != 1.0)
 	{
@@ -2795,8 +2796,6 @@ TEST_CASE("a move of the audio part editor pressed on its event's edge keeps the
 	const int pressed = row();
 	const auto onRow = [&](double seconds, int y)
 	{ return ui::Target{"", 0, ui::Point{pointOf(f.at(seconds, lane)).x, y}}; };
-	if (scale == 1.0 && edge != "top")
-		REQUIRE(f.laneUnder(onRow(0.25, pressed), lane + 2) == lane + 1); // the row is the next lane's first
 	f.press(onRow(0.25, pressed), modifiers);
 	const ui::Target along = onRow(0.77, edge == "bottom, dragged a pixel up" ? pressed - 1 : pressed);
 	f.moveTo(along, modifiers);

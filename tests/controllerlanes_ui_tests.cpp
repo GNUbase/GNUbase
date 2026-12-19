@@ -1098,8 +1098,7 @@ TEST_CASE(
 				found.push_back(each.at("number").get<int>());
 		return found;
 	};
-	// Just below the top row of pixels, which the note display above takes.
-	f.click(f.at(0, 8.5, 0.99));
+	f.click(f.at(0, 8.5, 1.0));
 	REQUIRE(f.app.waitUntil([&] { return programs().size() == 1; }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 1; }));
 	f.click(f.at(0, 12.5, 0.5));
@@ -1107,6 +1106,26 @@ TEST_CASE(
 	CHECK(programs()[0] >= 124);
 	CHECK(std::abs(programs()[1] - 64) <= 2);
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 2; }));
+}
+
+TEST_CASE("a press on a lane's top pixel row reaches the lane, not the note display above it, at any UI scale", "[ui]")
+{
+	// The pixel where the display ends and the lane begins belongs to the element that covers its centre (#864).
+	const double scale = GENERATE(1.0, 1.1, 1.25, 1.3, 1.5, 1.75, 2.0);
+	CAPTURE(scale);
+	Fixture f;
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "program"}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-type").at(0).at("text") == "Program Change"; }));
+	const double width = f.box(Fixture::area(0)).at("width").get<double>();
+	f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
+	// A scale that doesn't change the layout, 1, has nothing to wait for.
+	if (scale != 1.0)
+		REQUIRE(f.app.waitUntil([&] { return f.box(Fixture::area(0)).at("width").get<double>() != width; }));
+	f.tool("draw");
+	f.click(f.at(0, 8.5, 1.0));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 1; }));
+	CHECK(f.controllers()[0].at("type") == "program");
+	CHECK(f.controllers()[0].at("number").get<int>() >= 124);
 }
 
 TEST_CASE("a poly pressure lane's pitch menu, the topmost one following the selected note, Ctrl+Alt editing its events",
