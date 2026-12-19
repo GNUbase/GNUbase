@@ -143,6 +143,7 @@ namespace gnubase::pluginhost::vst3
 				{
 					Entry entry;
 					entry.item = item;
+					entry.plugin = true;
 					if (target != nullptr)
 						entry.target = vst::IPtr<vst::Vst::IContextMenuTarget>(target);
 					m_items.push_back(std::move(entry));
@@ -171,6 +172,11 @@ namespace gnubase::pluginhost::vst3
 			{
 				if (!onMainThread(m_mainThread) || !m_host.hostContextMenuCanPopup())
 					return vst::kResultFalse;
+				for (const Entry& entry : m_items)
+				{
+					if (entry.plugin)
+						return vst::kResultFalse;
+				}
 				return m_host.hostContextMenuPopup(m_param, x, y) ? vst::kResultOk : vst::kResultFalse;
 			}
 
@@ -179,6 +185,7 @@ namespace gnubase::pluginhost::vst3
 			{
 				vst::Vst::IContextMenuItem item{};
 				vst::IPtr<vst::Vst::IContextMenuTarget> target;
+				bool plugin = false;
 			};
 
 			plugin::HostContextMenu& m_host;

@@ -152,12 +152,14 @@ with `createContextMenu`; the returned `IContextMenu` holds GNUbase's entries fo
 plugin, when the parameter id is null) from the host's `HostContextMenu` extension. Entries, check marks, disabled
 entries, separators and submenus map to VST3's item flags, and each entry's target runs the host's action for the
 parameter. `popup` asks GNUbase to show its own menu at the click (`hostContextMenuCanPopup`, `hostContextMenuPopup`),
-as the host's menu in [plugin-api.md](../plugin-api.md) covers. A plugin adds, reads and removes its own entries
-through the menu with its own target. Calls off the adapter's main thread fail, and a host without `HostContextMenu`
-gets no menu (null from `createContextMenu`). The host's menu does not cross plugin host processes yet, as with the
-CLAP adapter's host context menu.
+as the host's menu in [plugin-api.md](../plugin-api.md) covers. A plugin adds, reads and removes its own entries through
+the menu with its own target; while the menu holds plugin entries, `popup` fails, so the plugin reads the host's entries
+with `getItem` and builds and shows its own menu. Calls off the adapter's main thread fail, and a host without
+`HostContextMenu` gets no menu (null from `createContextMenu`). The host's menu does not cross plugin host processes
+yet, as with the CLAP adapter's host context menu.
 
 The tests in `tests/vst3_contextmenu_tests.cpp` ("a VST3 component handler offers the host's context menu through
-IComponentHandler3" and "a VST3 plugin's context menu request reaches the host's HostContextMenu through the adapter")
-cover the item mapping, actions, popup, plugin entries, failures and the main-thread refusals, the second through the
-adapter test plugin and its parameter trigger.
+IComponentHandler3", "a VST3 context menu refuses popup while it holds plugin items" and "a VST3 plugin's context menu
+request reaches the host's HostContextMenu through the adapter") cover the item mapping, actions, popup, plugin entries,
+popup refusal with plugin entries, failures and the main-thread refusals, the last through the adapter test plugin and
+its parameter trigger.

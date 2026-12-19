@@ -338,6 +338,39 @@ TEST_CASE("a VST3 component handler offers the host's context menu through IComp
 	CHECK(hostMenu.popups == 2);
 }
 
+TEST_CASE("a VST3 context menu refuses popup while it holds plugin items", "[unit]")
+{
+	TestListener listener;
+	TestHostMenu hostMenu;
+	pluginhost::vst3::ComponentHandler handler(listener);
+	handler.setHostContextMenu(&hostMenu);
+
+	vst::Vst::IComponentHandler3* handler3 = nullptr;
+	REQUIRE(handler.queryInterface(vst::Vst::IComponentHandler3::iid, reinterpret_cast<void**>(&handler3)) ==
+		vst::kResultOk);
+	REQUIRE(handler3 != nullptr);
+
+	const vst::Vst::ParamID param = 7;
+	const vst::IPtr<vst::Vst::IContextMenu> menu =
+		vst::IPtr<vst::Vst::IContextMenu>::adopt(handler3->createContextMenu(nullptr, &param));
+	REQUIRE(menu.get() != nullptr);
+
+	CHECK(menu->popup(12, 34) == vst::kResultOk);
+	CHECK(hostMenu.popups == 1);
+
+	// With a plugin item the host cannot show the plugin's target, so the plugin builds its own menu from getItem.
+	TestTarget pluginTarget;
+	const vst::Vst::IContextMenuItem mine = menuItem("Mine", 9, 0);
+	REQUIRE(menu->addItem(mine, &pluginTarget) == vst::kResultOk);
+	CHECK(menu->popup(12, 34) == vst::kResultFalse);
+	CHECK(hostMenu.popups == 1);
+
+	// Once the plugin removes its items, the host's menu pops up again.
+	REQUIRE(menu->removeItem(mine, &pluginTarget) == vst::kResultOk);
+	CHECK(menu->popup(12, 34) == vst::kResultOk);
+	CHECK(hostMenu.popups == 2);
+}
+
 TEST_CASE(
 	"a VST3 plugin's context menu request reaches the host's HostContextMenu through the adapter", "[integration]")
 {
