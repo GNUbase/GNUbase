@@ -1081,5 +1081,70 @@ namespace gnubase::engine
 				context.emit("plugin.editorClosed", {{"slot", slot.id}});
 				return Json{{"slot", slot.id}};
 			});
+		const Json editorSizeSchema =
+			objectSchema({{"slot", idSchema}, {"width", {{"type", "integer"}, {"minimum", 1}}},
+							 {"height", {{"type", "integer"}, {"minimum", 1}}}},
+				{"slot", "width", "height"});
+		addControl(engine,
+			{"plugin.resizeEditor", 1,
+				"Resizes a slot's plugin editor as a background job and returns its job. The plugin's Gui extension "
+				"adjusts the requested width and height to the nearest size it takes, sets it and reports the editor's "
+				"size in its host process. The slot's editor must be open; the tracked size follows the plugin's "
+				"reported size. On success plugin.editorResized follows with the slot and the resulting width and "
+				"height, and the job's result is the same size. The job fails if the slot has no plugin, the plugin "
+				"failed, the slot's editor isn't open, the editor cannot be resized or the plugin refuses the size.",
+				editorSizeSchema, jobResult, false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const Slot& slot = findSlot(m_project, parameters);
+				const uint32_t width = parameters.at("width").get<uint32_t>();
+				const uint32_t height = parameters.at("height").get<uint32_t>();
+				const ObjectId slotId = slot.id;
+				const std::string plugin = slot.plugin;
+				const auto resize = m_slotEditors.resize;
+				require(static_cast<bool>(resize), "plugin editors are not available");
+				plugins::SlotInstances::PendingEditor pending = resize(slotId, width, height);
+				const auto result =
+					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
+				return engine.startJob("plugin.resizeEditor",
+					[slotId, plugin, generation = pending.generation, result](JobContext& job)
+					{
+						const plugins::SlotInstances::EditorResult resized = result->get();
+						if (!resized.ok)
+							throw std::runtime_error(
+								resized.error.empty() ? "the plugin cannot resize its editor" : resized.error);
+						return job.command("plugin.finishResizeEditor",
+							{{"slot", slotId}, {"plugin", plugin}, {"generation", generation}, {"width", resized.width},
+								{"height", resized.height}});
+					});
+			});
+		addControl(engine,
+			{"plugin.finishResizeEditor", 1,
+				"Internal resize-editor job completion: announces plugin.editorResized with the slot and size if the "
+				"slot still hosts the same plugin instance (by plugin id and generation); otherwise refuses it. "
+				"Returns "
+				"the size. Engine-posted work only.",
+				objectSchema({{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
+								 {"generation", {{"type", "integer"}, {"minimum", 0}}},
+								 {"width", {{"type", "integer"}, {"minimum", 1}}},
+								 {"height", {{"type", "integer"}, {"minimum", 1}}}},
+					{"slot", "plugin", "generation", "width", "height"}),
+				editorSizeSchema, false},
+			[this](CommandContext& context)
+			{
+				require(context.internal(), "only an editor resize job can finish it");
+				const Json& parameters = context.parameters();
+				const Slot& slot = findSlot(m_project, parameters);
+				require(slot.plugin == parameters.at("plugin").get<std::string>(),
+					"the slot's plugin changed while the editor resized");
+				require(m_slotEditors.generation &&
+						m_slotEditors.generation(slot.id) == parameters.at("generation").get<uint64_t>(),
+					"the slot's plugin changed while the editor resized");
+				Json resized = {
+					{"slot", slot.id}, {"width", parameters.at("width")}, {"height", parameters.at("height")}};
+				context.emit("plugin.editorResized", resized);
+				return resized;
+			});
 	}
 }

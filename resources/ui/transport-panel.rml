@@ -26,7 +26,7 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="transport.window">
 	<div id="transport" class="transport toolbar" sections="transport" contextmenu="transport-setup"/>
 	<notification id="tap-tempo-message" class="tap-tempo-message tooltip" duration="2"/>
 </body>

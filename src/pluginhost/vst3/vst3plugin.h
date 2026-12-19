@@ -9,6 +9,7 @@
 #include "pluginhost/vst3/vst3ns.h"
 
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivstchannelcontextinfo.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstmessage.h"
@@ -62,6 +63,7 @@ namespace gnubase::pluginhost::vst3
 							 public plugin::Tail,
 							 public plugin::NoteNames,
 							 public plugin::KeySwitches,
+							 public plugin::TrackInfoListener,
 							 private ComponentHandlerListener
 	{
 	public:
@@ -125,6 +127,8 @@ namespace gnubase::pluginhost::vst3
 		// KeySwitches: the controller's IKeyswitchController on the first event input's first channel, each key
 		// switch's title and keyswitchMin, those with a key 0-127.
 		std::vector<plugin::KeySwitch> keySwitches() override;
+		// TrackInfoListener
+		void trackInfoChanged() override;
 
 	private:
 		struct Bus
@@ -253,6 +257,7 @@ namespace gnubase::pluginhost::vst3
 		void readParams();
 		void readMidiMapping();
 		void readProgramMap();
+		void sendTrackInfo();
 		void busesChanged();
 		const Param* findParam(uint32_t id) const noexcept;
 		static double toNormalized(const Param& param, double value) noexcept;
@@ -300,6 +305,7 @@ namespace gnubase::pluginhost::vst3
 		plugin::HostAudioPorts* m_hostAudioPorts = nullptr;
 		plugin::HostNotePorts* m_hostNotePorts = nullptr;
 		plugin::HostState* m_hostState = nullptr;
+		plugin::HostTrackInfo* m_hostTrackInfo = nullptr;
 
 		ComponentHandler m_handler{*this};
 		vst::IPtr<vst::Vst::IComponent> m_component;
@@ -310,6 +316,7 @@ namespace gnubase::pluginhost::vst3
 		vst::IPtr<vst::Vst::IUnitInfo> m_units;
 		vst::IPtr<vst::Vst::IMidiMapping> m_midiMapping;
 		vst::IPtr<vst::Vst::IKeyswitchController> m_keySwitches;
+		vst::IPtr<vst::Vst::ChannelContext::IInfoListener> m_infoListener;
 		bool m_separateController = false;
 		bool m_initialized = false;
 		plugin::ProcessMode m_mode = plugin::ProcessMode::Realtime;

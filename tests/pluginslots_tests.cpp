@@ -190,6 +190,113 @@ namespace
 		bool m_initializes = true;
 	};
 
+	// A plugin with a fake editor that counts every Gui call it gets; once failProcess is set, its blocks fail.
+	class EditorPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Gui
+	{
+	public:
+		mutable uint32_t guiCalls = 0;
+		bool failProcess = false;
+		bool created = false;
+		uint32_t width = 640;
+		uint32_t height = 480;
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& /*process*/) noexcept override
+		{
+			return failProcess ? gnubase::plugin::ProcessStatus::Error : gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Gui>(this, id);
+		}
+
+		bool guiIsApiSupported(gnubase::plugin::WindowApi /*api*/, bool /*floating*/) const override
+		{
+			++guiCalls;
+			return true;
+		}
+		bool guiCreate(gnubase::plugin::WindowApi /*api*/, bool /*floating*/) override
+		{
+			++guiCalls;
+			if (created)
+				return false;
+			created = true;
+			return true;
+		}
+		void guiDestroy() override
+		{
+			++guiCalls;
+			created = false;
+		}
+		bool guiSetScale(double scale) override
+		{
+			++guiCalls;
+			return created && scale > 0.0;
+		}
+		bool guiSize(uint32_t& outWidth, uint32_t& outHeight) const override
+		{
+			++guiCalls;
+			if (!created)
+				return false;
+			outWidth = width;
+			outHeight = height;
+			return true;
+		}
+		bool guiCanResize() const override
+		{
+			++guiCalls;
+			return created;
+		}
+		bool guiAdjustSize(uint32_t& outWidth, uint32_t& outHeight) const override
+		{
+			++guiCalls;
+			if (!created)
+				return false;
+			outWidth = ((outWidth + 15) / 16) * 16;
+			outHeight = ((outHeight + 15) / 16) * 16;
+			return true;
+		}
+		bool guiSetSize(uint32_t newWidth, uint32_t newHeight) override
+		{
+			++guiCalls;
+			if (!created || newWidth == 0 || newHeight == 0)
+				return false;
+			width = newWidth;
+			height = newHeight;
+			return true;
+		}
+		bool guiSetParent(const gnubase::plugin::WindowHandle& /*parent*/) override
+		{
+			++guiCalls;
+			return created;
+		}
+		bool guiSetTransient(const gnubase::plugin::WindowHandle& /*owner*/) override
+		{
+			++guiCalls;
+			return created;
+		}
+		bool guiShow() override
+		{
+			++guiCalls;
+			return created;
+		}
+		bool guiHide() override
+		{
+			++guiCalls;
+			return created;
+		}
+
+	private:
+		gnubase::plugin::Descriptor m_descriptor{
+			"test:editor", "test", "org.gnubase.test.editor", "GNUbase Editor", "GNUbase", "1", {"audio-effect"}};
+	};
+
 	// Processes a stereo block of 128 frames of the samples.
 	void processBlock(plugins::PluginSlot& slot, std::vector<float>& left, std::vector<float>& right)
 	{
@@ -868,6 +975,82 @@ TEST_CASE("the slots' plugins get offline blocks while the engine renders offlin
 	slots.setProcessMode(gnubase::plugin::ProcessMode::Realtime);
 	processBlock(*processor, left, right);
 	CHECK(made->mode == gnubase::plugin::ProcessMode::Realtime);
+}
+
+TEST_CASE("resizing a slot's editor updates its tracked size and requires an open editor", "[unit]")
+{
+	plugins::HostManager jobs;
+	EditorPlugin* made = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<EditorPlugin>();
+			made = plugin.get();
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:editor";
+	slots.update({{&slot, 2}}, 48000.0, 128);
+	jobs.run([] {}).get();
+	slots.update({{&slot, 2}}, 48000.0, 128); // in the graph now
+	REQUIRE(made != nullptr);
+	REQUIRE(slots.status(1) == "active");
+
+	plugins::SlotInstances::PendingEditor opening = slots.openEditor(1, false, 1.0);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult opened = opening.result.get();
+	REQUIRE(opened.ok);
+	CHECK(opened.changed);
+	CHECK(opened.width == 640);
+	CHECK(opened.height == 480);
+	CHECK(opened.canResize);
+
+	plugins::SlotInstances::PendingEditor resizing = slots.resizeEditor(1, 801, 601);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult resized = resizing.result.get();
+	REQUIRE(resized.ok);
+	CHECK(resized.width == 816);
+	CHECK(resized.height == 608);
+
+	plugins::SlotInstances::PendingEditor reopening = slots.openEditor(1, false, 1.0);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult reopened = reopening.result.get();
+	REQUIRE(reopened.ok);
+	CHECK(!reopened.changed);
+	CHECK(reopened.width == 816);
+	CHECK(reopened.height == 608);
+	CHECK(reopened.canResize);
+
+	plugins::SlotInstances::PendingEditor closing = slots.closeEditor(1);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult closed = closing.result.get();
+	REQUIRE(closed.ok);
+	CHECK(closed.changed);
+
+	const uint32_t callsAfterClose = made->guiCalls;
+	plugins::SlotInstances::PendingEditor refused = slots.resizeEditor(1, 800, 600);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult rejected = refused.result.get();
+	CHECK(!rejected.ok);
+	CHECK(rejected.error == "the slot's editor isn't open");
+	CHECK(made->guiCalls == callsAfterClose);
+
+	made->failProcess = true;
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::shared_ptr<plugins::PluginSlot> processor = slots.processor(1);
+	REQUIRE(processor != nullptr);
+	processBlock(*processor, left, right);
+	const uint32_t callsAfterFailure = made->guiCalls;
+	plugins::SlotInstances::PendingEditor failedResize = slots.resizeEditor(1, 800, 600);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult failed = failedResize.result.get();
+	CHECK(!failed.ok);
+	CHECK(failed.error == "the plugin failed");
+	CHECK(made->guiCalls == callsAfterFailure);
 }
 
 TEST_CASE("the engine closes while plugins in slots are made and changed", "[integration]")

@@ -69,6 +69,12 @@ Connections use these commands ([routing.md](routing.md)).
   port names, and hands them to the audio thread with the graph. The audio thread copies and adds samples, and runs the
   bus's processing sections with preallocated DSP state and parameter-event buffers.
 
+Output busses also have eight direct hardware routing slots (`bus.set` `directRouting`, reference manual pp. 492–494;
+[routing.md](routing.md)). Slot 1 is the existing port mapping; the others map hardware outputs in their own formats.
+Only active slots reach the device, after the bus fader, with format conversion. Bus presets and the last used
+configuration keep every slot and the summing state. Missing-port reporting and remapping cover inactive slots too.
+Destination-switch automation remains a gap for both channels and busses.
+
 ## Checks
 
 `tests/bus_tests.cpp` checks that user and Default presets, undo/redo, the last used configuration and a restarted

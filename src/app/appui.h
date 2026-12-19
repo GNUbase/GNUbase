@@ -295,7 +295,7 @@ namespace gnubase::app
 		// Fills an element with the transport controls (resources/ui/transport.rml) and drives them.
 		std::unique_ptr<ui::TransportControls> transportControls(Rml::Element& root, ui::Window& window, bool fill);
 		// name is its window's in ui.layout (ui::Docking::addWindow).
-		void toggle(TransportWindow& shown, const char* name, const char* file, const char* title, ui::Size size);
+		void toggle(TransportWindow& shown, const char* name, const char* file, const char* titleId, ui::Size size);
 		// Edits a display of the transport bar, or of the transport panel, which opens if the bar doesn't show.
 		void enter(const std::string& field);
 		// File > Import: the OS's file dialog for the window, then the event display imports what the user chose;

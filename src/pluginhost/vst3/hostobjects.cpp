@@ -214,8 +214,29 @@ namespace gnubase::pluginhost::vst3
 
 	// ---- HostApplication ----
 
+	vst::tresult PLUGIN_API HostApplication::queryInterface(const vst::TUID interfaceId, void** obj)
+	{
+		if (obj == nullptr)
+			return vst::kInvalidArgument;
+		if (vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IPlugInterfaceSupport::iid))
+			return m_interfaceSupport.queryInterface(interfaceId, obj);
+		return vst::Vst::HostApplication::queryInterface(interfaceId, obj);
+	}
+
 	vst::tresult PLUGIN_API HostApplication::getName(vst::Vst::String128 name)
 	{
 		return vst::Vst::StringConvert::convert("GNUbase", name) ? vst::kResultOk : vst::kInternalError;
+	}
+
+	vst::tresult PLUGIN_API HostApplication::InterfaceSupport::isPlugInterfaceSupported(const vst::TUID interfaceId)
+	{
+		const bool supported = vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IComponent::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IAudioProcessor::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IEditController::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IConnectionPoint::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IUnitInfo::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IMidiMapping::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IKeyswitchController::iid);
+		return supported ? vst::kResultTrue : vst::kResultFalse;
 	}
 }

@@ -31,6 +31,7 @@ namespace gnubase::engine
 		double volume = 0.0;        // the fader, in dB
 		ObjectId parentChannel = 0; // a group/effect parent's id; stays an id when a mixdown drops downstream channels
 		ChannelSections sections = {};
+		HardwareRouting directRouting = {};
 	};
 
 	struct RenderMedia

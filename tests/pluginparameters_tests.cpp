@@ -212,6 +212,8 @@ namespace
 		static constexpr uint32_t g_reported = 1000;
 		static constexpr uint32_t g_meter = 1002;   // read only
 		static constexpr uint32_t g_stepped = 1003; // four fractional steps
+		static constexpr uint32_t g_hidden = 1004;  // hidden
+		static constexpr uint32_t g_fixed = 1005;   // not automatable
 
 		struct Emission
 		{
@@ -289,7 +291,7 @@ namespace
 			return true;
 		}
 
-		uint32_t paramCount() const override { return 4; }
+		uint32_t paramCount() const override { return 6; }
 		bool paramInfo(uint32_t index, gnubase::plugin::ParamInfo& info) const override
 		{
 			info = gnubase::plugin::ParamInfo{};
@@ -309,10 +311,20 @@ namespace
 				info.name = "Meter";
 				info.id = g_meter;
 			}
-			else
+			else if (index == 3)
 			{
 				info.name = "Stepped";
 				info.id = g_stepped;
+			}
+			else if (index == 4)
+			{
+				info.name = "Hidden";
+				info.id = g_hidden;
+			}
+			else
+			{
+				info.name = "Fixed";
+				info.id = g_fixed;
 			}
 			info.flags = gnubase::plugin::ParamInfo::Automatable;
 			if (index == 2)
@@ -322,6 +334,10 @@ namespace
 				info.flags |= gnubase::plugin::ParamInfo::Stepped;
 				info.stepCount = 4;
 			}
+			if (index == 4)
+				info.flags |= gnubase::plugin::ParamInfo::Hidden;
+			if (index == 5)
+				info.flags = 0;
 			info.minimum = index == 1 ? -24.0 : 0.0;
 			info.maximum = index == 1 ? 24.0 : 1.0;
 			return true;
@@ -1293,6 +1309,52 @@ TEST_CASE("a plugin's reported parameters use its own texts and module group", "
 	const Json quick = run(client, "quickControl.list", {{"track", setup.track}}).at("quickControls").at(0);
 	CHECK(quick.at("text") == "Other");
 	CHECK(quick.at("module") == "Oscillators/Osc 1");
+}
+
+TEST_CASE("quickControl.loadDefaults assigns a hosted effect plug-in's first automatable parameters in its order",
+	"[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const gnubase::test::TempDir dir;
+	const ScriptedSetup setup = setUpScripted(engine, client, "test:gain", dir.path() / "gain.test");
+	REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Reported").is_null(); }));
+	run(client, "quickControl.assign", {{"track", setup.track}, {"slot", 7}, {"target", {{"type", "volume"}}}});
+	CHECK(run(client, "quickControl.list", {{"track", setup.track}}).at("quickControls").at(7).at("target") ==
+		Json{{"type", "volume"}});
+
+	// The read-only, hidden and non-automatable parameters are skipped, in the order the plug-in reported them, and
+	// the slots past the last parameter stay empty.
+	const Json loaded = run(client, "quickControl.loadDefaults", {{"track", setup.track}}).at("quickControls");
+	REQUIRE(loaded.size() == 8);
+	const auto target = [&setup](uint32_t parameter)
+	{ return Json{{"type", "plugin"}, {"slot", setup.slot}, {"parameter", parameter}}; };
+	CHECK(loaded.at(0).at("target") == target(ScriptedPlugin::g_reported));
+	CHECK(loaded.at(0).at("name") == "Reported");
+	CHECK(loaded.at(1).at("target") == target(g_bellGain));
+	CHECK(loaded.at(1).at("name") == "Bell");
+	CHECK(loaded.at(2).at("target") == target(ScriptedPlugin::g_stepped));
+	CHECK(loaded.at(2).at("name") == "Stepped");
+	for (size_t slot = 3; slot < g_maxQuickControls; ++slot)
+		CHECK(loaded.at(slot).at("target").is_null());
+	for (const Json& each : loaded)
+	{
+		const std::string name = each.value("name", std::string());
+		CHECK(name != "Meter");
+		CHECK(name != "Hidden");
+		CHECK(name != "Fixed");
+	}
+
+	// Replacing the assignments is one undo step.
+	run(client, "history.undo");
+	const Json undone = run(client, "quickControl.list", {{"track", setup.track}}).at("quickControls");
+	CHECK(undone.at(0).at("target").is_null());
+	CHECK(undone.at(7).at("target") == Json{{"type", "volume"}});
+	run(client, "history.redo");
+	const Json redone = run(client, "quickControl.list", {{"track", setup.track}}).at("quickControls");
+	CHECK(redone.at(0).at("target") == target(ScriptedPlugin::g_reported));
+	CHECK(redone.at(2).at("target") == target(ScriptedPlugin::g_stepped));
 }
 
 TEST_CASE("a failed slot's parameter texts fall back to generic texts without asking its plugin", "[integration]")
