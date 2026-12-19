@@ -248,6 +248,118 @@ TEST_CASE("the tempo curve shows the tempo track's events on its lane, where cli
 	REQUIRE(fixture.waitUntil([&curve] { return curve.IsClassSet("hidden"); }));
 }
 
+TEST_CASE("the tempo track's lane snaps new and moved tempo events to the project's grid", "[unit]")
+{
+	Fixture fixture;
+	// Snap on, the grid on beats (p. 1449): at 120 BPM a beat is a quarter note, half a second.
+	fixture.call("snap.set", {{"on", true}, {"format", "barsBeats"}, {"grid", "beat"}});
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.display.snap().on; }));
+	fixture.call("track.add", {{"type", "audio"}});
+	fixture.call("track.add", {{"type", "tempo"}});
+	fixture.call("project.set", {{"tempoTrackActive", true}});
+	Rml::Element& curve = fixture.curve();
+	REQUIRE(fixture.waitUntil([&curve] { return !curve.IsClassSet("hidden"); }));
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.points().size() == 1; }));
+
+	// A click on empty curve adds an event on the nearest beat: 1.3 s goes to 1.5 s, three quarters.
+	fixture.click(fixture.at(1.3, curve.GetOffsetHeight() / 2.0));
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.tempoTrack().size() == 2; }));
+	CHECK(fixture.tempoTrack()[1].at("position").get<int64_t>() == 3 * g_quarter);
+
+	// A drag snaps the moved event to the nearest beat: 2.2 s goes to 2.0 s, four quarters.
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.points().size() == 2; }));
+	fixture.automation.drag(std::nullopt, centre(*fixture.points()[1]), fixture.at(2.2, curve.GetOffsetHeight()));
+	fixture.step();
+	REQUIRE(fixture.waitUntil(
+		[&fixture] { return fixture.tempoTrack()[1].at("position").get<int64_t>() == 4 * g_quarter; }));
+
+	// With snap off the event goes where the mouse is: 2.2 s is four and four tenths of a quarter (p. 1452).
+	fixture.call("snap.set", {{"on", false}});
+	REQUIRE(fixture.waitUntil([&fixture] { return !fixture.display.snap().on; }));
+	fixture.automation.drag(std::nullopt, centre(*fixture.points()[1]), fixture.at(2.2, curve.GetOffsetHeight()));
+	fixture.step();
+	REQUIRE(fixture.waitUntil(
+		[&fixture]
+		{
+			return std::abs(fixture.tempoTrack()[1].at("position").get<int64_t>() - (4.4 * g_quarter)) < g_quarter / 10;
+		}));
+}
+
+TEST_CASE("the tempo track editor snaps new and moved tempo events to the project's grid", "[ui]")
+{
+	test::UiApp app{{1000, 600}};
+	app.appUi().showProject();
+	app.call("project.set", {{"tempoTrackActive", true}});
+	// An event at 101 s, off the two-second bar grid at 120 BPM.
+	app.call("tempo.add", {{"position", 202 * g_quarter}, {"bpm", 100.0}, {"ramp", false}});
+	app.ui().key(std::nullopt, "Mod+T");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().tempoEditor() != nullptr; }));
+	const ui::WindowId window = app.appUi().tempoWindow();
+	Rml::ElementDocument& document = editorDocument(app);
+	REQUIRE(app.waitUntil(
+		[&document]
+		{
+			Rml::ElementList points;
+			document.QuerySelectorAll(points, ".tempo-point");
+			return points.size() == 2;
+		}));
+	Rml::Element* area = document.GetElementById("tempo-curve-area");
+	REQUIRE(area != nullptr);
+	// Snap on, the grid on bars (p. 1449), set while the editor is open.
+	app.call("snap.set", {{"on", true}, {"format", "barsBeats"}, {"grid", "bar"}});
+	REQUIRE(app.waitUntil([&app] { return app.call("snap.get").at("on") == true; }));
+	app.shell().step(milliseconds(0)); // snap.changed reaches the editor
+	REQUIRE(app.waitUntil(
+		[&document]
+		{
+			Rml::ElementList points;
+			document.QuerySelectorAll(points, ".tempo-point");
+			return points.size() == 2;
+		}));
+	// The editor shows the whole 600 s project with 8 dp on either side (place()).
+	const float ratio = area->GetContext() == nullptr ? 1.0F : area->GetContext()->GetDensityIndependentPixelRatio();
+	const double width = (area->GetClientWidth() / ratio) - 16.0;
+	const double scale = 600.0 / width;
+	const double start = -8.0 * scale;
+	const auto xOf = [&](double seconds)
+	{ return static_cast<int>(std::lround(area->GetAbsoluteLeft() + (((seconds - start) / scale) * ratio))); };
+	Rml::ElementList points;
+	document.QuerySelectorAll(points, ".tempo-point");
+	REQUIRE(points.size() == 2);
+	const ui::Target from = centre(*points[1]);
+	const ui::Point at{from.point->x, from.point->y};
+	// Dragged from 101 s to 105.4 s, the event snaps to the bar at 106 s, 212 quarters.
+	app.ui().drag(window, from, ui::Target{"", 0, ui::Point{xOf(105.4), at.y}});
+	app.shell().step(milliseconds(0));
+	REQUIRE(app.waitUntil([&app]
+		{ return app.call("project.get").at("tempoTrack")[1].at("position").get<int64_t>() == 212 * g_quarter; }));
+
+	// With snap off, a drag lands where the mouse is: 111 s, a quarter note off the two-second grid.
+	app.call("snap.set", {{"on", false}});
+	REQUIRE(app.waitUntil([&app] { return app.call("snap.get").at("on") == false; }));
+	app.shell().step(milliseconds(0)); // snap.changed reaches the editor
+	REQUIRE(app.waitUntil(
+		[&document]
+		{
+			Rml::ElementList found;
+			document.QuerySelectorAll(found, ".tempo-point");
+			return found.size() == 2 && found[1]->GetAttribute<int64_t>("position", 0) == 212 * g_quarter;
+		}));
+	points.clear();
+	document.QuerySelectorAll(points, ".tempo-point");
+	REQUIRE(points.size() == 2);
+	const ui::Target moved = centre(*points[1]);
+	const int y = moved.point->y;
+	app.ui().drag(window, moved, ui::Target{"", 0, ui::Point{xOf(111.0), y}});
+	app.shell().step(milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const int64_t position = app.call("project.get").at("tempoTrack")[1].at("position").get<int64_t>();
+			return std::abs(position - (222 * g_quarter)) < (g_quarter * 3) / 2;
+		}));
+}
+
 TEST_CASE("the tempo track editor switches the tempo mode and edits the tempo events", "[ui]")
 {
 	test::UiApp app{{1000, 600}};
