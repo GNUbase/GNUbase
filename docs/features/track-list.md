@@ -148,6 +148,11 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   no controls shown has a controls area 0 dp wide, so its name keeps the room. In a row too narrow for both, such as
   deep in folders or in a narrow track list, the name gives way; what still doesn't fit is hidden at the row's right.
   The dialog keeps what the setting has that it doesn't know, such as another type's width from a later GNUbase.
+  `output` (60 to 400 dp, default 142) is the MIDI tracks' Output Group and Channel Width (p. 191), global like the
+  name's. With the `output` and `midiChannel` controls next to each other, the row puts them in a
+  `span.output-group`, which has that width; the style sheet gives the channel control its own width and the output
+  control, which flexes, the rest. Apart, or with only one of them shown, the `output` control has the width alone
+  and the channel control keeps its style sheet's. The settings dialog's `#output-width` has it.
 - **Track colors** (#1314). Code gives a track's `.track-color` strip its color as `background-color` and, only
   while the track has one, the attribute `color`; the themes do the rest. An Alt-click on the row left of the name
   opens the Choose Track Color pane for the track ([colors.md](colors.md)). The default theme, after the mockup
@@ -322,7 +327,10 @@ and Escape drop the changes.
   move a control past a whole group; removing a control takes it out of its group, and a group of fewer than two
   controls is none. The groups are the user setting `ui.trackControlGroups`, by track type:
   lists of controls that are next to each other in `ui.trackControls`; Reset takes the type's groups away. The track
-  list doesn't keep a group's controls together yet.
+  list keeps a group's controls together: a row puts the controls of a group that are next to each other in a
+  `span.control-group` (`display: flex` without wrap), so that when the controls area wraps its controls onto more lines
+  a group moves to the next line as a whole. A group member that isn't shown, or isn't next to the others, is no part
+  of it, and a group of one control is none.
 - **Controls Area Preview** (p. 191). `#controls-preview` shows the selected type's visible controls as the track
   list draws them (M, S, icons and drop-downs: the Lua function `ui.trackControlRml` gives the track list's RML,
   styled by the same `.track-list .track-controls` rules), only to look at, a group's in one unit, in a frame (the
@@ -334,18 +342,22 @@ and Escape drop the changes.
   choosing one puts its values into the dialog (only the controls its type has), and OK applies them; Delete takes
   the chosen preset away. The setting's schema takes each preset's members as `ui.trackControls`,
   `ui.trackControlGroups` and `ui.trackWidths` do, so `settings.set` refuses one the dialog couldn't apply. Switch
-  Presets in the track list is not there yet.
-- **Reset All** (p. 191) sets the controls, groups and widths of every type, and the global name width, to the
-  defaults.
+  Presets (`#switch-track-presets`, in the footer's right corner, a 24 dp strip under the rows that they and the event
+  display's lanes end above, so the last track scrolls clear of it) opens `#track-presets-menu` with the presets by
+  name, and a click sets `ui.trackControls`, `ui.trackControlGroups` and `ui.trackWidths` to the preset's values for
+  the types it names (a width it doesn't have at the default, the groups of a type it names without any are none);
+  `#track-preset-name`, in the footer's left corner, shows the name of the first preset the three settings are those of,
+  and the menu checks it; after any other change it is empty.
+- **Reset All** (p. 191) sets the controls, groups and widths of every type, and the global name and output
+  widths, to the defaults.
 
 ## Not yet
 
 The Show Lanes control and the lanes' headers ([comping.md](comping.md)), dividing the track list, track visibility
 agents and the track type filter, track presets, track pictures, the lock control, edit channel settings, volume and pan
-in the track list, the track list keeping a group's controls together and Switch Presets in it, the MIDI tracks'
-Output Group and Channel Width (p. 191), the programs and presets of instrument plugins for Programs (#73, #72), the
-track height presets menu, snap track heights, the preferences dialog's page for `ui.removeTracksWarning` and
-`ui.upDownSelectsTracksOnly` (#162). Folders' group channels, data blocks and Move Selected Tracks to New Folder are in
+in the track list, the programs and presets of instrument plugins for Programs (#73, #72), the track height presets
+menu, snap track heights, the preferences dialog's page for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly`
+(#162). Folders' group channels, data blocks and Move Selected Tracks to New Folder are in
 [folder-tracks.md](folder-tracks.md). The mixer's R and W are in [mixer-window.md](mixer-window.md).
 
 The optional MIDI Output Routing control uses cached port names and the shared project state. An unavailable selected
