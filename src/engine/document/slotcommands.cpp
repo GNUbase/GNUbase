@@ -1321,7 +1321,7 @@ namespace gnubase::engine
 					slot.otherParameters = std::move(slot.parameters);
 					slot.parameters = std::move(targetParameters);
 					slot.otherState = live;
-					slot.state = std::make_shared<const std::vector<uint8_t>>(std::move(*stateBytes));
+					slot.state = std::make_shared<const std::vector<uint8_t>>(*stateBytes);
 					slot.settingsB = !slot.settingsB;
 					for (PluginParameter& parameter : parsed)
 						if (const auto active = slot.parameters.find(parameter.id); active != slot.parameters.end())
