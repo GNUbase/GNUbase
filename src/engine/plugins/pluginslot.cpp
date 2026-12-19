@@ -98,6 +98,7 @@ namespace gnubase::engine::plugins
 		if (params == nullptr)
 			return false;
 		const uint32_t count = params->paramCount();
+		const bool interpolates = params->paramChangesInterpolated();
 		parameters.reserve(count);
 		for (uint32_t i = 0; i < count; ++i)
 		{
@@ -105,6 +106,7 @@ namespace gnubase::engine::plugins
 			if (!params->paramInfo(i, parameter.info))
 				continue;
 			params->paramValue(parameter.info.id, parameter.value);
+			parameter.interpolates = interpolates;
 			parameters.push_back(std::move(parameter));
 		}
 		return true;

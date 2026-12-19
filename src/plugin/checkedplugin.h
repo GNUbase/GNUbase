@@ -249,6 +249,13 @@ namespace gnubase::plugin
 			return params != nullptr && params->paramTextToValue(param, text, value);
 		}
 
+		bool paramChangesInterpolated() const override
+		{
+			const auto* params =
+				checked<Params>("Params::paramChangesInterpolated: not on the main thread or before init");
+			return params != nullptr && params->paramChangesInterpolated();
+		}
+
 		void flushParams(const EventList& in, EventList& out) noexcept override
 		{
 			const Lifecycle lifecycle = m_lifecycle.load();
