@@ -47,6 +47,8 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
     button.ape-nudge-toggle         the points that show or hide the six nudge buttons
     button.ape-snap                 Snap On/Off; .checked while snap is on
     button.ape-snap-zero            Snap to Zero Crossing; .checked while it is on
+    button.ape-snap-type            the Snap Type menu; shows the chosen snap type
+    button.ape-grid-type            the Grid Type menu; shows the chosen grid type
     button.ape-audition             Audition; .checked while its audition goes on
   .toolbar.ape-nudge-buttons        .hidden until the points show them; button.ape-nudge[ape-nudge]
   .info-line.ape-info               the first selected event: textdisplay[field=start|end|length|volume]; .empty
@@ -72,8 +74,9 @@ the ruler say (below); each event shows what its part lets play of it, at its ti
 with real-time warping ([warp.md](warp.md)) at its played length (`playedLength`), its waveform drawn evenly over it. An
 event moved out of its part, which the part hides entirely, shows whole and dimmed, like a muted one, and the display
 reaches it, so that it can be selected and moved back. Code places the parts and the events in percent of the width and
-the lanes and events at their lane, 48 dp each. While the project's snap is on (`snap.set`), moves and splits snap to
-the project's quantize grid; with it off they go where the mouse is.
+the lanes and events at their lane, 48 dp each. While the project's snap is on (`snap.set`), moves, splits and resizes
+snap by the project's snap settings, its snap type and its grid in use ([snap.md](snap.md)); with it off they go where
+the mouse is.
 
 A gesture (a move or an audition) follows the drag events of an RmlUi drag element: the editable events with the object
 selection tool and the whole display with the play and scrub tools (`drag: drag` in the style sheet, by the `tool`
@@ -193,12 +196,19 @@ it, which may be older than it, leaves that selection as it is.
   selected events before the project window's selection, as it does selected notes. The panel's Slice, Create Warp
   Markers and Crossfade buttons and its hitpoint track list still use the project window's selection
   (`AppUi::selectedAudioEvents`). The toolbar's own quantize section is not here yet.
-- **Snap** (pp. 62, 105, 696): Snap On/Off and Snap to Zero Crossing on the toolbar are the project's snap switches
+- **Snap** (pp. 62, 105, 696-697): Snap On/Off and Snap to Zero Crossing on the toolbar are the project's snap switches
   (`snap.set` with `on` and `zeroCrossing`, [snap.md](snap.md)), shown as icons like the project window's: they follow
-  the project, also when MCP, Lua or the other windows change it. The display's moves, splits and resizes snap while
-  `on`. Splits and the mouse's and the nudge buttons' resizes (and the previews of those) send
-  `zeroCrossing` while it is on: the cut or the edge goes to the nearest crossing of the audio, as in the project
-  window. The snap type and the grid type menus are not here yet; the display snaps to the quantize grid.
+  the project, also when MCP, Lua or the other windows change it. Snap Type and Grid Type are menus of the project's
+  snap settings too: Snap Type lists the snap types and Grid Type the grid types of the editor's ruler format
+  (musical for Bars+Beats, time-based for Seconds; p. 697), filled from the engine's table (`engine::gridTypes`) and
+  rebuilt when the ruler format changes, the chosen one checked and shown on its button, also when it is not in the
+  menu. Picking one sends `snap.set` with the type, or the grid type with the ruler's format; both menus follow
+  `snap.changed` from MCP, Lua or the other windows and add no undo step. The display's moves, splits and resizes snap
+  by the project's snap settings: grid relative keeps the distance to the grid, events magnets the other events' edges
+  and snap points, and the cursor attracts when near, as `snap.position` does; with Snap Type Shuffle, which trades
+  places with neighbouring events in the project window, they go unsnapped. Splits and the mouse's and the nudge
+  buttons' resizes (and the previews of those) send `zeroCrossing` while it is on: the cut or the edge goes to the
+  nearest crossing of the audio, as in the project window.
 - **Audition** (pp. 700-701): the toolbar's Audition button plays the section from the first to the last selected
   event, on the first one's track; with no event selected it plays the active part's track from the project cursor to
   the part's end, and nothing when the cursor is past it (`audition.start`, [audition.md](audition.md)). The button
@@ -209,7 +219,7 @@ it, which may be older than it, leaves that selection as it is.
 - **Mouse resizing** (p. 699, reference manual p. 265): the Object Selection tool resizes an editable event from either
   lower corner. Its upper edge and centre still move it. A click on the active tool opens Normal Sizing and Sizing Moves
   Contents; the window and lower-zone editor keep separate choices. The selected editable events resize together, or a
-  corner press selects its event alone first. Snap uses the existing quantize grid; with snap off the edge follows the
+  corner press selects its event alone first. Snap uses the project's snap settings; with snap off the edge follows the
   pointer. The engine's `event.previewResize` supplies the boxes and waveform content while dragging, including clip
   limits, without changing audio or history. Requests coalesce to the latest pointer position and are asked again after
   project changes; obsolete replies cannot revive a cancelled gesture. Release sends one `event.resize`, and the preview
@@ -248,16 +258,16 @@ it, which may be older than it, leaves that selection as it is.
 ## Not yet
 
 The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
-change a playing audition's level). The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
-editors have so far ([docking.md](docking.md)); Solo Editor following the editor's focus (p. 1222; it soloes while it is
-on), Audition Loop (the engine's audition has no loop), auto-scroll and Link Project and Lower Zone Editor Cursors; the Combine
-Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools; Show Part Borders; the snap and grid type
-menus; the toolbar's quantize section, the quantize panel's audio sections (Slice, Create Warp Markers, Crossfade and the
-hitpoint tracks) on the editor's selection, and the independent track loop; the toolbar's context menu and the part display's context menu (the
-manual describes neither); the zoom tool's rectangle zooming vertically too (p. 101: with Zoom Tool Standard Mode
-off; the editor has no vertical zoom), zoom history, zoom key commands and zoom presets;
-shared copies of audio parts (audio parts have none yet). The waveforms follow a change of the window's size, not yet
-one of the lower zone's.
+change a playing audition's level). The setup panes of the toolbar and the info line (p. 1575), which only the project
+window and the key, drum and in-place editors have so far ([docking.md](docking.md)); Solo Editor following the editor's
+focus (p. 1222; it soloes while it is on), Audition Loop (the engine's audition has no loop), auto-scroll and Link
+Project and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time Warp
+tools; Show Part Borders; the toolbar's quantize section, the quantize panel's audio sections (Slice, Create Warp
+Markers, Crossfade and the hitpoint tracks) on the editor's selection, and the independent track loop; the toolbar's
+context menu and the part display's context menu (the manual describes neither); the zoom tool's rectangle zooming
+vertically too (p. 101: with Zoom Tool Standard Mode off; the editor has no vertical zoom), zoom history, zoom key
+commands and zoom presets; shared copies of audio parts (audio parts have none yet). The waveforms follow a change of
+the window's size, not yet one of the lower zone's.
 
 ## Checks
 
@@ -355,11 +365,12 @@ one of the lower zone's.
   the lower zone.
 
 - `tests/audioparteditor_ui_tests.cpp`: the Snap button switching snap off and on and following `snap.set`, J with the
-  focus in the editor; Snap to Zero Crossing sending `zeroCrossing` with a split and a nudge resize, which then land
-  on the sine's crossings; the Audition button's section of the selected events, from the cursor to the part's end
-  without a selection, its second click, the play tool and an audition of another track replacing it, and the editor
-  closing it; the nudge keys moving and resizing the selected events, and nothing without a selection, in the editor
-  window and the lower zone; keys the user gives the nudge commands in both.
+focus in the editor; the Snap Type and Grid Type menus setting `snap.set`, a move following the chosen grid, and both
+  buttons and menus following `snap.changed` from MCP; Snap to Zero Crossing sending `zeroCrossing` with a split and a
+  nudge resize, which then land on the sine's crossings; the Audition button's section of the selected events, from
+  the cursor to the part's end without a selection, its second click, the play tool and an audition of another track
+  replacing it, and the editor closing it; the nudge keys moving and resizing the selected events, and nothing without
+  a selection, in the editor window and the lower zone; keys the user gives the nudge commands in both.
 
 - `tests/audioparteditor_ui_tests.cpp`: Quantize and Reset Quantize from the editor window's zone moving only the
   selected events to the grid and back in one undo step each, the lower zone's Q sending the selected event, never the

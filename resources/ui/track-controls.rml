@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The track controls settings dialog (#81, docs/features/track-list.md, reference manual pp. 189-191): which
      controls the track list shows for each track type, and in which order, each type's controls area width and the
-     track name width (#493). app::AppUi opens it (the UI command track.controlsSettings, the track list's settings
-     button and context menu). Its Lua edits copies of the user settings ui.trackControls and ui.trackWidths and OK
-     saves them with settings.set, which the track list follows. Mute and solo can't be hidden. Group and Ungroup
-     keep controls side by side (ui.trackControlGroups), the preview shows the type's controls area with a frame,
-     Reset All restores every type and presets (ui.trackControlPresets) save and recall all of it (reference manual
-     pp. 190-191). -->
+     track name width (#493) and the MIDI tracks' output width. app::AppUi opens it (the UI command
+     track.controlsSettings, the track list's settings button and context menu). Its Lua edits copies of the user
+     settings ui.trackControls and ui.trackWidths and OK saves them with settings.set, which the track list follows.
+     Mute and solo can't be hidden. Group and Ungroup keep controls side by side (ui.trackControlGroups), the preview
+     shows the type's controls area with a frame, Reset All restores every type and presets (ui.trackControlPresets)
+     save and recall all of it (reference manual pp. 190-191). -->
 <rml>
 <head>
 	<title>Track Controls Settings</title>
@@ -319,6 +319,10 @@
 			local nameField = document:GetElementById("track-name-width")
 			nameField:SetAttribute("default", string.format("%g", defaultWidths.name))
 			nameField:SetAttribute("value", string.format("%g", widths.name))
+			widths.output = widths.output or defaultWidths.output
+			local outputField = document:GetElementById("output-width")
+			outputField:SetAttribute("default", string.format("%g", defaultWidths.output))
+			outputField:SetAttribute("value", string.format("%g", widths.output))
 			dialog.showPresets(document, "")
 			dialog.show(document)
 		end
@@ -332,6 +336,11 @@
 		-- The widths typed: the name's, and the controls area's of the type the field shows.
 		function dialog.nameWidth(element)
 			widths.name = whole(element) or widths.name
+		end
+
+		-- The MIDI tracks' Output Group and Channel Width (reference manual p. 191), global like the name's.
+		function dialog.outputWidth(element)
+			widths.output = whole(element) or widths.output
 		end
 
 		function dialog.controlsWidth(element, document)
@@ -511,7 +520,7 @@
 			dialog.show(document)
 		end
 
-		-- Every type's defaults, and the global name width.
+		-- Every type's defaults, and the global name and output widths.
 		function dialog.resetAll(document)
 			for type in pairs(available) do
 				settings[type] = copy(defaults[type])
@@ -522,6 +531,8 @@
 			end
 			widths.name = defaultWidths.name
 			document:GetElementById("track-name-width"):SetAttribute("value", string.format("%g", widths.name))
+			widths.output = defaultWidths.output
+			document:GetElementById("output-width"):SetAttribute("value", string.format("%g", widths.output))
 			dialog.showPresets(document, "")
 			dialog.show(document)
 		end
@@ -584,7 +595,8 @@
 			for type, width in pairs(widths.controls) do
 				areas[type] = width
 			end
-			presets[name] = {controls = controls, groups = grouped, widths = {name = widths.name, controls = areas}}
+			presets[name] = {controls = controls, groups = grouped,
+				widths = {name = widths.name, output = widths.output, controls = areas}}
 			gnubase.settings.set{key = "ui.trackControlPresets", value = presets}
 			dialog.showPresets(document, name)
 		end
@@ -617,6 +629,8 @@
 			end
 			widths.name = preset.widths and preset.widths.name or defaultWidths.name
 			document:GetElementById("track-name-width"):SetAttribute("value", string.format("%g", widths.name))
+			widths.output = preset.widths and preset.widths.output or defaultWidths.output
+			document:GetElementById("output-width"):SetAttribute("value", string.format("%g", widths.output))
 			dialog.show(document)
 		end
 
@@ -686,6 +700,11 @@
 			<label for="track-name-width">Track Name Width (global)</label>
 			<valuefield id="track-name-width" min="20" max="400" step="1" decimals="0"
 				unit="dp" onchange="TrackControls.nameWidth(element)"/>
+		</div>
+		<div class="row widths">
+			<label for="output-width">Output Group and Channel Width (MIDI)</label>
+			<valuefield id="output-width" min="60" max="400" step="1" decimals="0"
+				unit="dp" onchange="TrackControls.outputWidth(element)"/>
 		</div>
 		<div class="row presets">
 			<label for="controls-preset">Presets</label>

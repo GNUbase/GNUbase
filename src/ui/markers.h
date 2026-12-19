@@ -34,6 +34,8 @@ namespace Rml
 // docs/features/markers.md describes both.
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// A marker as the UI shows it, at its time in seconds from the project start.
 	struct MarkerItem
 	{
@@ -230,8 +232,8 @@ namespace gnubase::ui
 	class MarkersWindow final : private Rml::EventListener
 	{
 	public:
-		MarkersWindow(
-			engine::Engine& engine, EngineBinding& binding, ProjectReads& reads, Rml::ElementDocument& document);
+		MarkersWindow(engine::Engine& engine, EngineBinding& binding, ProjectReads& reads, const StringTable& strings,
+			Rml::ElementDocument& document);
 		~MarkersWindow() override;
 		MarkersWindow(const MarkersWindow&) = delete;
 		MarkersWindow& operator=(const MarkersWindow&) = delete;
@@ -299,6 +301,7 @@ namespace gnubase::ui
 		engine::Engine& m_engine;
 		EngineBinding& m_binding;
 		ProjectReads& m_reads;
+		const StringTable& m_strings;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		Rml::ObserverPtr<Rml::Element> m_document;
 		Rml::Element* m_list = nullptr;

@@ -32,13 +32,14 @@ end
 
 function createAnalysisJob(message)
 	local pending, complete
-	-- Translated before the job runs: a command or function called in a progress handler takes the events that
-	-- arrived meanwhile, which can include the job's end, and the outer handler would overwrite what that showed.
-	local analyzing = {}
-	for percent = 0, 100 do
-		analyzing[percent] = gnubase.ui.translate{id = "analysis.analyzing", arguments = {percent = tostring(percent)}}
+	-- Translated once here: looking strings up from a job event handler would dispatch events again.
+	local marker = "\1"
+	local progressTemplate = gnubase.ui.translate{id="analysis.analyzing", arguments={percent=marker}}
+	local cancelled = gnubase.ui.translate{id="analysis.cancelled"}
+	local function progressText(progress)
+		local percent = tostring(math.floor(progress * 100))
+		return (progressTemplate:gsub(marker, function() return percent end))
 	end
-	local cancelled = gnubase.ui.translate{id = "analysis.cancelled"}
 	local function cancel()
 		local previous = pending
 		pending = nil
@@ -52,7 +53,7 @@ function createAnalysisJob(message)
 	end
 	local function progress(event)
 		if event.data.job == pending then
-			message(analyzing[math.max(0, math.min(100, math.floor(event.data.progress * 100)))])
+			message(progressText(event.data.progress))
 		end
 	end
 	local function finished(event) finish(event.data.job) end
@@ -63,7 +64,7 @@ function createAnalysisJob(message)
 		start = function(command, parameters, done)
 			cancel()
 			complete = done
-			message(analyzing[0])
+			message(progressText(0))
 			local ok, result = pcall(command, parameters)
 			if not ok then message(""); done(false, result); return end
 			pending = result.job.id

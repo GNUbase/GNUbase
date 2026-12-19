@@ -36,14 +36,14 @@
 		end
 	</script>
 </head>
-<body>
+<body data-i18n-document-title="importMidi.title">
 	<dialog id="import-midi-dialog">
-		<div class="dialog-titlebar">Import MIDI File</div>
-		<div class="row">Create a new project for the MIDI file?</div>
+		<div class="dialog-titlebar" data-i18n="importMidi.title">Import MIDI File</div>
+		<div class="row" data-i18n="importMidi.createQuestion">Create a new project for the MIDI file?</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="import-midi-current" onclick="ImportMidi.choose(document, false)">No</button>
-			<button id="import-midi-new" class="primary" onclick="ImportMidi.choose(document, true)">Yes</button>
+			<button result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="import-midi-current" onclick="ImportMidi.choose(document, false)" data-i18n="importMidi.no">No</button>
+			<button id="import-midi-new" class="primary" onclick="ImportMidi.choose(document, true)" data-i18n="importMidi.yes">Yes</button>
 		</div>
 	</dialog>
 </body>

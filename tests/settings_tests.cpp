@@ -842,15 +842,15 @@ TEST_CASE("out-of-range track widths from a later GNUbase are held at their limi
 {
 	const TempDir dir;
 	const fs::path file = dir.path() / "settings.json";
-	const Json widths = {
-		{"name", 500}, {"controls", {{"audio", 900}, {"tempo", -10}, {"chord", 200}}}, {"channel", 60}};
+	const Json widths = {{"name", 500}, {"controls", {{"audio", 900}, {"tempo", -10}, {"chord", 200}}}, {"channel", 60},
+		{"output", 450}};
 	writeText(file, Json{{"version", settings::userFormat().version}, {"values", {{"ui.trackWidths", widths}}}}.dump());
 	{
 		settings::Store store(settings::userFormat(), dir.path());
 		CHECK(store.loadReport().status == settings::LoadStatus::Loaded);
 		CHECK(store.loadReport().problems.empty());
-		const Json held = {
-			{"name", 400}, {"controls", {{"audio", 800}, {"tempo", 0}, {"chord", 200}}}, {"channel", 60}};
+		const Json held = {{"name", 400}, {"controls", {{"audio", 800}, {"tempo", 0}, {"chord", 200}}}, {"channel", 60},
+			{"output", 400}};
 		CHECK(store.value("ui.trackWidths") == held);
 		// The file keeps the later build's value until this one writes the setting, and then writes the held
 		// widths rather than the defaults.
@@ -858,6 +858,11 @@ TEST_CASE("out-of-range track widths from a later GNUbase are held at their limi
 		CHECK(!store.set("ui.trackWidths", held)); // its value already, but the file gets the held widths
 		CHECK(readJson(file).at("values").at("ui.trackWidths") == held);
 	}
+	// The output width is held at its lower limit as well.
+	writeText(file,
+		Json{{"version", settings::userFormat().version}, {"values", {{"ui.trackWidths", {{"output", 10}}}}}}.dump());
+	const settings::Store narrow(settings::userFormat(), dir.path());
+	CHECK(narrow.value("ui.trackWidths").at("output") == 60);
 	// A value of another shape still falls back to the default.
 	writeText(file,
 		Json{{"version", settings::userFormat().version}, {"values", {{"ui.trackWidths", {{"name", "wide"}}}}}}.dump());
