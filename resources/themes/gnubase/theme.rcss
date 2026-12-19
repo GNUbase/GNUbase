@@ -1292,6 +1292,11 @@
 		background-color: #10dff2;
 		color: #090b18;
 	}
+	.key-editor-key.drum-sound.drop-target
+	{
+		background-color: #e12ad8;
+		color: #090b18;
+	}
 	.drum-sound-mute
 	{
 		font-size: 9dp;

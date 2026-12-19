@@ -23,6 +23,7 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <utility>
@@ -1606,4 +1607,134 @@ TEST_CASE("a right click in the drum editor's note display opens the toolbox, by
 	rightClick(f.at(8, 38), {"ctrl"});
 	CHECK(!toolbox());
 	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", false}});
+}
+
+TEST_CASE("Create Drum Map from Instrument in the Map menu makes the drum track's map and uses it", "[ui]")
+{
+	// p. 1238: only for an instrument that can tell, here the drum machine's pads that play something.
+	Fixture f;
+	f.click(of("#drum-map"));
+	CHECK(
+		f.elements("#drum-map-menu menuitem[drum-map-action=instrument]").at(0).at("attributes").contains("disabled"));
+	f.click(of("#drum-map"));
+
+	const Json drums = f.app.call("drum.create", {{"name", "Kit Box"}});
+	const auto drumTrack = drums.at("track").at("id").get<uint64_t>();
+	const auto part =
+		f.app.call("midiPart.add", {{"track", drumTrack}, {"position", 0}, {"length", g_bar}}).at("part").at("id");
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-map").at(0).value("text", "") == "No Drum Map"; }));
+	f.click(of("#drum-map"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return !f.elements("#drum-map-menu menuitem[drum-map-action=instrument]")
+						.at(0)
+						.at("attributes")
+						.contains("disabled");
+		}));
+	f.click(of("#drum-map-menu menuitem[drum-map-action=instrument]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-map").at(0).value("text", "") == "Kit Box"; }));
+	const Json maps = f.app.call("project.get").at("drumMaps");
+	REQUIRE(maps.size() == 3);
+	const Json& created = maps.at(2);
+	CHECK(created.at("name") == "Kit Box");
+	CHECK(created.at("order").at(0) == 36); // the pads' sounds at the top
+	// The list shows the pads' names, the pitches without a pad as Sound N.
+	REQUIRE(f.app.waitUntil([&]
+		{ return f.elements(sound(36) + " .drum-sound-name").at(0).at("attributes").at("value") == "Bass Drum 1"; }));
+	CHECK(f.elements(sound(37) + " .drum-sound-name").at(0).at("attributes").at("value") == "Sound 38");
+}
+
+TEST_CASE("a drag on a drum sound's pitch moves the sound in the list's order, with all sounds shown", "[ui]")
+{
+	Fixture f;
+	const auto order = [&] { return f.drumMap().at("order").get<std::vector<int>>(); };
+	const auto expected = [](std::vector<int> moved)
+	{
+		std::vector<int> all = std::move(moved);
+		for (int pitch = static_cast<int>(all.size()); pitch < 128; ++pitch)
+			all.push_back(pitch);
+		return all;
+	};
+	REQUIRE(order() == expected({}));
+
+	// A click that stays only auditions the sound.
+	f.click(of(sound(3) + " .drum-sound-pitch"));
+	CHECK(order() == expected({}));
+
+	// Sound 3 dropped on the row of sound 1: the sounds in between move down by one, and the list follows.
+	f.app.ui().drag(f.window, of(sound(3) + " .drum-sound-pitch"), of(sound(1) + " .drum-sound-pitch"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return order() == expected({0, 3, 1, 2}); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".drum-sound").at(1).at("attributes").at("pitch") == "3"; }));
+	CHECK(f.elements(".drum-sound.drop-target").empty());
+
+	// And back down, below sound 4.
+	f.app.ui().drag(f.window, of(sound(3) + " .drum-sound-pitch"), of(sound(4) + " .drum-sound-pitch"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return order() == expected({0, 1, 2, 4, 3}); }));
+
+	// Undo takes the move back as one step.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return order() == expected({0, 3, 1, 2}); }));
+
+	// With Pitch Visibility on, the list isn't edited by hand (p. 1234).
+	f.click(of(".key-input[setting=pitchVisibility]"));
+	f.app.ui().drag(f.window, of(sound(2) + " .drum-sound-pitch"), of(sound(0) + " .drum-sound-pitch"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(order() == expected({0, 3, 1, 2}));
+}
+
+TEST_CASE("a drag of a drum sound dropped above the list takes the first visible row, not one scrolled out", "[ui]")
+{
+	Fixture f;
+	f.scroll(60);
+	const Json body = f.box(".key-editor-body");
+	// The first row the list's body shows, at least partly.
+	int first = -1;
+	const Json rows = f.elements(".drum-sound");
+	for (size_t row = 0; row < rows.size() && first < 0; ++row)
+	{
+		const Json& box = rows[row].at("box");
+		if (box.at("y").get<double>() + box.at("height").get<double>() > body.at("y").get<double>())
+			first = static_cast<int>(row);
+	}
+	REQUIRE(first > 0); // the list is scrolled: rows lie above the body
+	std::vector<int> expected(128);
+	std::iota(expected.begin(), expected.end(), 0);
+	expected.erase(expected.begin() + 60);
+	expected.insert(expected.begin() + first, 60);
+
+	// Sound 60, over the editor window's toolbar above the list, where only the clamped row can be the target.
+	const ui::Point from = f.at(0, 60).point.value_or(ui::Point{});
+	f.app.ui().press(f.window, of(sound(60) + " .drum-sound-pitch"), ui::MouseButton::Left);
+	f.app.ui().move(f.window, {"", 0, ui::Point{from.x, static_cast<int>(body.at("y").get<double>()) - 8}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".drum-sound.drop-target").size() == 1; }));
+	CHECK(f.elements(".drum-sound.drop-target").at(0).at("attributes").at("pitch") == std::to_string(first));
+	f.app.ui().release(
+		f.window, {"", 0, ui::Point{from.x, static_cast<int>(body.at("y").get<double>()) - 8}}, ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("order").get<std::vector<int>>() == expected; }));
+}
+
+TEST_CASE("a drag of a drum sound released outside the editor leaves no drop row", "[ui]")
+{
+	Fixture f;
+	f.scroll(36);
+	f.app.ui().press(f.window, of(sound(36) + " .drum-sound-pitch"), ui::MouseButton::Left);
+	f.app.ui().move(f.window, of(sound(35) + " .drum-sound-pitch"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().move(f.window, of(sound(34) + " .drum-sound-pitch"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(".drum-sound.drop-target").empty(); }));
+	// Released over the editor window's toolbar, outside the key editor: the drag ends there.
+	f.app.ui().release(f.window, of("#editor-keep-contents"), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".drum-sound.drop-target").empty(); }));
+	// Back over the list with no button held, the mouse lights no row.
+	f.app.ui().move(f.window, of(sound(38) + " .drum-sound-pitch"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.elements(".drum-sound.drop-target").empty());
 }
