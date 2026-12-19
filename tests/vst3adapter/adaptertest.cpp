@@ -130,9 +130,9 @@ namespace
 
 	// ---- The component: buses, processing, state ----
 
-	class Component final
-		: public vst::U::Implements<vst::U::Directly<sv::IComponent, sv::IAudioProcessor, sv::IConnectionPoint>,
-			  vst::U::Indirectly<vst::IPluginBase>>
+	class Component final : public vst::U::Implements<vst::U::Directly<sv::IComponent, sv::IAudioProcessor,
+														  sv::IConnectionPoint, sv::IProcessContextRequirements>,
+								vst::U::Indirectly<vst::IPluginBase>>
 	{
 	public:
 		// IPluginBase
@@ -273,12 +273,28 @@ namespace
 		tresult PLUGIN_API setProcessing(vst::TBool /*state*/) override { return kResultOk; }
 		vst::uint32 PLUGIN_API getTailSamples() override { return g_tail; }
 
+		// IProcessContextRequirements: tempo, transport state and the musical position; not the rest.
+		vst::uint32 PLUGIN_API getProcessContextRequirements() override
+		{
+			return sv::IProcessContextRequirements::kNeedTempo | sv::IProcessContextRequirements::kNeedTransportState |
+				sv::IProcessContextRequirements::kNeedProjectTimeMusic;
+		}
+
 		tresult PLUGIN_API process(sv::ProcessData& data) override
 		{
 			collectChanges(data);
 			handleEvents(data);
-			if (data.processContext != nullptr && (data.processContext->state & sv::ProcessContext::kTempoValid) != 0)
-				output(data, Tempo, 0, data.processContext->tempo / 1000.0);
+			if (data.processContext != nullptr)
+			{
+				const sv::ProcessContext& context = *data.processContext;
+				if ((context.state & sv::ProcessContext::kTempoValid) != 0)
+					output(data, Tempo, 0, context.tempo / 1000.0);
+				output(data, ContextState, 0, static_cast<double>(context.state) / g_contextStateScale);
+				output(data, ContextMusic, 0, context.projectTimeMusic);
+				output(data, ContextBar, 0, context.barPositionMusic);
+				output(data, ContextContinuous, 0, static_cast<double>(context.continousTimeSamples) / 1048576.0);
+				output(data, ContextTimeSig, 0, static_cast<double>(context.timeSigNumerator) / 16.0);
+			}
 			output(data, ProcessMode, 0, data.processMode == m_setupMode ? (m_setupMode + 1) / 4.0 : 0.0);
 			if (data.numSamples > 0 && data.numOutputs > 0)
 				render(data);
@@ -485,7 +501,8 @@ namespace
 				static constexpr std::array<const char*, ParamCount> titles{"Gain", "Bypass", "Mode", "Latency",
 					"Program", "Note count", "Last tuning", "Tempo", "Edit trigger", "Layout", "Audio edit",
 					"Process mode", "", "Bend", "Pressure", "Bank MSB", "Bank LSB", "Host supported",
-					"Host unsupported"};
+					"Host unsupported", "Context state", "Context music", "Context bar", "Context continuous",
+					"Context time signature", "Host context requirements"};
 				copy(info.title, titles[static_cast<size_t>(i)]);
 				switch (i)
 				{
@@ -526,6 +543,12 @@ namespace
 				case ProcessMode:
 				case HostSupported:
 				case HostUnsupported:
+				case ContextState:
+				case ContextMusic:
+				case ContextBar:
+				case ContextContinuous:
+				case ContextTimeSig:
+				case HostContextRequirements:
 					info.flags = sv::ParameterInfo::kIsReadOnly;
 					break;
 				case Bend:
@@ -563,6 +586,8 @@ namespace
 					support->isPlugInterfaceSupported(sv::IMidiMapping::iid) == kResultTrue ? 1.0 : 0.0;
 				m_values[HostUnsupported] =
 					support->isPlugInterfaceSupported(sv::IMidiLearn::iid) == kResultFalse ? 1.0 : 0.0;
+				m_values[HostContextRequirements] =
+					support->isPlugInterfaceSupported(sv::IProcessContextRequirements::iid) == kResultTrue ? 1.0 : 0.0;
 			}
 			return kResultOk;
 		}

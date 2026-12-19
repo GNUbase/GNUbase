@@ -23,9 +23,16 @@ move in `errors`. Changing the settings with `settings.set` or `settings.reset` 
 The VST3 adapter's host context (`HostApplication`) answers `IPlugInterfaceSupport`, which the component and the
 controller get as the same context when the adapter initializes them. `isPlugInterfaceSupported` asks whether the
 host uses a plug-in interface and returns `kResultTrue` for the interfaces the adapter queries and calls: `IComponent`,
-`IAudioProcessor`, `IEditController`, `IConnectionPoint`, `IUnitInfo`, `IMidiMapping` and `IKeyswitchController`. It
-returns `kResultFalse` for the rest, including `IMidiLearn`, `IAutomationState` and `INoteExpressionController`,
-which are not used.
+`IAudioProcessor`, `IEditController`, `IConnectionPoint`, `IUnitInfo`, `IMidiMapping`, `IKeyswitchController` and
+`IProcessContextRequirements`. It returns `kResultFalse` for the rest, including `IMidiLearn`, `IAutomationState` and
+`INoteExpressionController`, which are not used.
+
+When the component implements `IProcessContextRequirements`, the adapter asks it once after initialization and before
+activation, and fills in only the process context fields the plug-in asks for: system time, continuous time, musical
+position, bar position, cycle range, clock, tempo, time signature, chord, frame rate or transport state. The fields
+GNUbase has no data for stay empty, and the always-valid sample rate and project time in samples are always set.
+Fields the plug-in did not ask for keep their valid flags clear and are zero, even when the host knows their values. A
+plug-in without the interface gets the full context, as older VST3 hosts gave.
 
 ## Performance
 
@@ -128,6 +135,9 @@ vendor's plugins while the number of processes stays small.
 - `tests/vst3_adapter_tests.cpp` ("a VST3 plugin asks its host context which plugin interfaces are supported" and its
   plugin host process variant): checks that the adapter test plugin's host context answers `IPlugInterfaceSupport` with
   `kResultTrue` for `IMidiMapping` and `kResultFalse` for `IMidiLearn`, in process and through a host process.
+- `tests/vst3_adapter_tests.cpp` ("the VST3 adapter fills only the process context fields the plug-in asks for"): checks
+  the requested tempo, transport state and musical position in the process context, and that the continuous time, bar
+  position, time signature and cycle range the adapter test plugin does not ask for stay empty.
 - `tests/coverage_tests.cpp` covers the commands' MCP tools and Lua bindings.
 
 ## VST3 channel context

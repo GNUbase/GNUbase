@@ -236,7 +236,8 @@ namespace gnubase::pluginhost::vst3
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IConnectionPoint::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IUnitInfo::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IMidiMapping::iid) ||
-			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IKeyswitchController::iid);
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IKeyswitchController::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IProcessContextRequirements::iid);
 		return supported ? vst::kResultTrue : vst::kResultFalse;
 	}
 }

@@ -42,6 +42,11 @@ namespace gnubase::pluginhost::vst3
 		constexpr vst::TBool g_true = 1;
 		constexpr vst::TBool g_false = 0;
 		constexpr bool g_comFormat = COM_COMPATIBLE != 0;
+		using ContextNeed = vst::Vst::IProcessContextRequirements;
+		constexpr uint32_t g_allContextNeeds = ContextNeed::kNeedSystemTime | ContextNeed::kNeedContinousTimeSamples |
+			ContextNeed::kNeedProjectTimeMusic | ContextNeed::kNeedBarPositionMusic | ContextNeed::kNeedCycleMusic |
+			ContextNeed::kNeedSamplesToNextClock | ContextNeed::kNeedTempo | ContextNeed::kNeedTimeSignature |
+			ContextNeed::kNeedChord | ContextNeed::kNeedFrameRate | ContextNeed::kNeedTransportState;
 
 		void appendUtf8(std::string& text, uint32_t code)
 		{
@@ -368,6 +373,15 @@ namespace gnubase::pluginhost::vst3
 		{
 			terminate();
 			return false;
+		}
+		// Asked once between initialize and activation, as VST3 requires; a component without the interface wants
+		// all the context the host has.
+		m_hasContextRequirements = false;
+		m_contextRequirements = 0;
+		if (const vst::IPtr<ContextNeed> requirements = vst::U::cast<ContextNeed>(m_processor))
+		{
+			m_contextRequirements = requirements->getProcessContextRequirements();
+			m_hasContextRequirements = true;
 		}
 		if (m_separateController)
 		{
@@ -964,39 +978,59 @@ namespace gnubase::pluginhost::vst3
 		m_context.sampleRate = m_sampleRate;
 		const auto since = static_cast<int64_t>(start) - static_cast<int64_t>(std::min(segment.offset, start));
 		m_context.projectTimeSamples = transport.position + since;
+		// Fill only the fields the component asked for; a component without the requirements interface gets all of
+		// them, as hosts did before it.
+		const uint32_t requested = m_hasContextRequirements ? m_contextRequirements : g_allContextNeeds;
+		const auto wants = [requested](uint32_t need) { return (requested & need) != 0; };
+		using Context = vst::Vst::ProcessContext;
 		uint32_t state = 0;
-		if ((transport.flags & plugin::Transport::Playing) != 0)
-			state |= vst::Vst::ProcessContext::kPlaying;
-		if ((transport.flags & plugin::Transport::Recording) != 0)
-			state |= vst::Vst::ProcessContext::kRecording;
-		if (process.steadyTime >= 0)
+		if (wants(ContextNeed::kNeedTransportState))
+		{
+			if ((transport.flags & plugin::Transport::Playing) != 0)
+				state |= Context::kPlaying;
+			if ((transport.flags & plugin::Transport::Recording) != 0)
+				state |= Context::kRecording;
+			if ((transport.flags & plugin::Transport::Cycle) != 0)
+				state |= Context::kCycleActive;
+		}
+		if (wants(ContextNeed::kNeedContinousTimeSamples) && process.steadyTime >= 0)
 		{
 			m_context.continousTimeSamples = process.steadyTime + start;
-			state |= vst::Vst::ProcessContext::kContTimeValid;
+			state |= Context::kContTimeValid;
 		}
 		const bool tempoValid = (transport.flags & plugin::Transport::TempoValid) != 0;
-		if (tempoValid)
+		if (wants(ContextNeed::kNeedTempo) && tempoValid)
 		{
 			m_context.tempo = transport.tempo;
-			state |= vst::Vst::ProcessContext::kTempoValid;
+			state |= Context::kTempoValid;
 		}
 		if ((transport.flags & plugin::Transport::MusicalValid) != 0)
 		{
-			const double quarters = tempoValid && m_sampleRate > 0.0
-				? static_cast<double>(since) * transport.tempo / 60.0 / m_sampleRate
-				: 0.0;
-			m_context.projectTimeMusic = transport.positionQuarters + quarters;
-			m_context.barPositionMusic = transport.barStart;
-			m_context.timeSigNumerator = transport.timeSignatureNumerator;
-			m_context.timeSigDenominator = transport.timeSignatureDenominator;
-			state |= vst::Vst::ProcessContext::kProjectTimeMusicValid | vst::Vst::ProcessContext::kBarPositionValid |
-				vst::Vst::ProcessContext::kTimeSigValid;
+			if (wants(ContextNeed::kNeedProjectTimeMusic))
+			{
+				const double quarters = tempoValid && m_sampleRate > 0.0
+					? static_cast<double>(since) * transport.tempo / 60.0 / m_sampleRate
+					: 0.0;
+				m_context.projectTimeMusic = transport.positionQuarters + quarters;
+				state |= Context::kProjectTimeMusicValid;
+			}
+			if (wants(ContextNeed::kNeedBarPositionMusic))
+			{
+				m_context.barPositionMusic = transport.barStart;
+				state |= Context::kBarPositionValid;
+			}
+			if (wants(ContextNeed::kNeedTimeSignature))
+			{
+				m_context.timeSigNumerator = transport.timeSignatureNumerator;
+				m_context.timeSigDenominator = transport.timeSignatureDenominator;
+				state |= Context::kTimeSigValid;
+			}
 		}
-		if ((transport.flags & plugin::Transport::Cycle) != 0)
+		if ((transport.flags & plugin::Transport::Cycle) != 0 && wants(ContextNeed::kNeedCycleMusic))
 		{
 			m_context.cycleStartMusic = transport.cycleStart;
 			m_context.cycleEndMusic = transport.cycleEnd;
-			state |= vst::Vst::ProcessContext::kCycleActive | vst::Vst::ProcessContext::kCycleValid;
+			state |= Context::kCycleValid;
 		}
 		m_context.state = state;
 	}
