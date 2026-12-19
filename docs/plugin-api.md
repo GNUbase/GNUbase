@@ -188,7 +188,13 @@ Dialects: the engine always produces notes and expressions; it builds no MIDI fo
 - **MIDI for a port that only takes notes** (no MIDI dialect): the engine doesn't send it there. It counts what it drops, and the routing UI can show that the port takes no MIDI. Channel-wide pitch bend and pressure can reach such a port as tuning and pressure expressions with a wildcard note id and key, which every note port takes (#176).
 - **VST3** has no CC, pitch bend or channel pressure events: its event buses report the notes dialect and MIDI 1.0, and the adapter turns those MIDI messages into parameter changes through `IMidiMapping`. It reads the mapping on the main thread after `init` and again when the plugin calls `restartComponent(kMidiCCAssignmentChanged)`, and publishes the table to the audio thread as an immutable snapshot, so processing never calls the edit controller. A converted message becomes a `ParamValue` for the processor, and also an output `ParamValue` event with `DontRecord`, so the engine's parameter mirror follows it without recording it as automation. Bank selects (CC 0 and 32) are controllers like any other. A program change sets the program change parameter (`kIsProgramChange`) of the unit that plays its bus and channel (`IUnitInfo::getUnitByBus`, else the root unit) to program / step count, as VST3 hosts do; the table is read with the MIDI mapping. A MIDI 2.0 program change with a valid bank sends the bank selects first. Poly pressure becomes `kPolyPressureEvent`, with the note id of the voice it touches, or with only the key when no voice plays it. System exclusive messages become `kDataEvent`s of type `kMidiSysEx`. MIDI the plugin has no use for (unmapped CCs, programs its list doesn't have) is dropped.
 
-Formats without sample-accurate input for some events (LV2 control ports, FST parameters, mid-block transport changes in VST3, AU and FST) are processed by the adapter in sub-blocks split at those events, with a shared helper that also adjusts the transport and steady time of each sub-block. Plugins that demand fixed block sizes (LV2's `bufsz:fixedBlockLength`, FST plugins that misbehave) are never split; their changes apply at the start of the block.
+Formats without sample-accurate input for some events (LV2 control ports, FST parameters, mid-block transport changes in
+VST3, AU and FST) are processed by the adapter in sub-blocks split at those events, with a shared helper that also
+adjusts the transport and steady time of each sub-block. Their minimum sub-block is 32 frames
+(`plugin::g_minParameterSubBlock`, a constant, not a setting), which bounds the overhead of frequent parameter changes
+and keeps rendering bit-identical for any thread count. CLAP and VST3 keep sample-accurate events untouched. Plugins
+that demand fixed block sizes (LV2's `bufsz:fixedBlockLength`, FST plugins that misbehave) are never split; their
+changes apply at the start of the block.
 
 ## Parameters and automation
 
@@ -201,7 +207,10 @@ Formats without sample-accurate input for some events (LV2 control ports, FST pa
 - **Gestures** drive touch automation: between begin and end the automation of that parameter records instead of playing (#70, #120). Output events carry the stream frame of their block, so recorded automation lands at the frame the plugin processed when the change arrived. That is the frame the user hears only on the live path: a prefetched slot runs up to the prefetch latency ahead, so its knob moves would lag and its touch automation would land early. A slot whose editor is open, or whose automation is in a write mode, is therefore a live source ([anticipative-processing.md](anticipative-processing.md#two-paths-through-one-graph)).
 - **Modulation** (the reference's modulators, pp. 1049–1077) uses `ParamMod` for parameters marked modulatable: an offset that doesn't change the value or the automation. For other parameters the engine sends `ParamValue` events computed from the automated value plus the modulation, and keeps the automated value as the base, so stopping modulation restores it.
 - **Per-note values** (CLAP's polyphonic parameters) are `ParamValue` and `ParamMod` events with a note match.
-- **Automation curves** are sampled by the engine at their breakpoints and in between at a fixed resolution. Events are steps; VST3 interprets the points of its parameter queues as linear segments, which the adapter keeps, so curves sound the same in both.
+- **Automation curves** are sampled by the engine at their breakpoints and in between at a fixed resolution. A linear
+  segment goes to a plugin whose `Params::paramChangesInterpolated()` is true (VST3) as breakpoints: the segment's start
+  and end with their sample offsets, which the plug-in interpolates linearly between. Other formats get sampled values;
+  curved segments get a point every 32 frames (`g_minParameterSubBlock`).
 - **The engine keeps a mirror** of every parameter value of a slot, updated from what it sends and from the plugin's
 output events. The UI, MCP and Lua read values from the mirror without a round trip to the host process. Display texts
 are fetched for parameters that are shown with `Params::paramValueToText`, and text input with
@@ -460,21 +469,30 @@ Features beyond any single format go into extensions under the same mechanism. B
 
 Features that need no extension, because the engine builds them on the core for every plugin: suspending processing on silence, bypass with latency-compensated crossfades, activating and deactivating a plugin, A/B settings, copy and paste of settings, default presets, insert chain presets, the generic editor, side-chain switches and output activation.
 
+## Decisions
+
+- **Sub-block splitting** (open question 5, #70): formats without sample-accurate parameter changes are processed in
+  sub-blocks split at parameter changes, with a fixed minimum sub-block of 32 frames (`plugin::g_minParameterSubBlock`,
+  a constant, not a setting), so frequent automation stays cheap and rendering is bit-identical for any thread count.
+  CLAP and VST3 keep their sample-accurate events untouched.
+- **Automation interpolation** (open question 6, #70): VST3 adapters get the engine's automation breakpoints (segment
+  start and end with their sample offsets; the plug-in interpolates linearly between them), while other formats get
+  sampled values. Curved segments get a point every 32 frames. A linear segment rendered through a VST3 test plugin
+  and a CLAP one nulls within tolerance (`tests/pluginautomationnull_tests.cpp`).
+
 ## Open questions
 
 1. **64-bit samples.** The API is float only, like the engine. CLAP and VST3 offer double precision; it can be added as a port flag later without changing anything else.
 2. **Process mode changes** (decided): a main-thread call while inactive, so a restart; a slot that moves from the prefetch to the live path keeps its mode until the next stop (see "Process"). If disk-streaming samplers misbehave with that, their slots can turn prefetching off.
 3. **AUv3 parameter addresses** are 64-bit. Use them directly when they fit in 32 bits, otherwise a table built from a stable hash and saved with the state?
 4. **DAWproject parameter ids** are signed 32-bit integers, VST3's are unsigned. Store them as their two's complement, as other hosts do? To check with #72.
-5. **Sub-block splitting** for formats without sample-accurate parameters: split at every change, or at a minimum sub-block size such as 32 frames, which bounds the overhead of automation that changes every frame?
-6. **Automation interpolation**: is the engine's sampled automation close enough to VST3's linear segments for null tests between formats, or does the engine send VST3 adapters its breakpoints instead?
-7. **The plugin control thread**: decided in #64: one per host process connection (`plugin::remote::HostConnection`). It reads replies and notifications; main-thread calls send their request and wait for the reply with a timeout.
-8. **The editor header**: a glued GNUbase window, or drawn by the host process (#69)?
-9. **CLAP's thread pool** extension: the host process serves it with its own workers within the block's deadline. How many, per host process or per instance (#64, #76)?
-10. **MIDI 2.0**: should notes and expressions be replaced by MIDI 2.0 packets as the engine's internal note format, or stay CLAP-like with MIDI 2.0 as a dialect?
-11. **Note expression ranges**: VST3 expressions are normalized and plugins can define their own. The adapter maps the common seven, and custom ones already have their ids (from `g_firstPluginExpression` on); their names and ranges need an extension (#176).
-13. **Editors on Wayland**: X11 editors can't be linked to a native Wayland GNUbase window. Should GNUbase run on XWayland by default while such editors are open, or accept unlinked floating editors (#69)?
-12. **ARA** (#185) and LV2 UIs that need direct access to the plugin instance: both work inside the host process, but ARA's document controller also needs the engine's audio sources across the IPC, which ARA's own IPC support may cover.
+5. **The plugin control thread**: decided in #64: one per host process connection (`plugin::remote::HostConnection`). It reads replies and notifications; main-thread calls send their request and wait for the reply with a timeout.
+6. **The editor header**: a glued GNUbase window, or drawn by the host process (#69)?
+7. **CLAP's thread pool** extension: the host process serves it with its own workers within the block's deadline. How many, per host process or per instance (#64, #76)?
+8. **MIDI 2.0**: should notes and expressions be replaced by MIDI 2.0 packets as the engine's internal note format, or stay CLAP-like with MIDI 2.0 as a dialect?
+9. **Note expression ranges**: VST3 expressions are normalized and plugins can define their own. The adapter maps the common seven, and custom ones already have their ids (from `g_firstPluginExpression` on); their names and ranges need an extension (#176).
+10. **Editors on Wayland**: X11 editors can't be linked to a native Wayland GNUbase window. Should GNUbase run on XWayland by default while such editors are open, or accept unlinked floating editors (#69)?
+11. **ARA** (#185) and LV2 UIs that need direct access to the plugin instance: both work inside the host process, but ARA's document controller also needs the engine's audio sources across the IPC, which ARA's own IPC support may cover.
 
 ## Implementation steps
 

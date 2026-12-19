@@ -816,6 +816,8 @@ namespace gnubase::testformat
 				return m_core->textToValue(param, std::string(text).c_str(), value);
 			}
 
+			bool paramChangesInterpolated() const override { return false; }
+
 			void flushParams(const EventList& in, EventList& /*out*/) noexcept override
 			{
 				for (const Event& event : in)

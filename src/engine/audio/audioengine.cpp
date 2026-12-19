@@ -4356,7 +4356,7 @@ namespace gnubase::engine
 								{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
 								{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
 								{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
-								{"value", parameter.value}});
+								{"value", parameter.value}, {"interpolated", parameter.interpolates}});
 						Json entry = {{"slot", slot.id}, {"parameters", std::move(list)}};
 						if (rescanned)
 							entry["rescan"] = true;

@@ -539,7 +539,8 @@ namespace gnubase::engine
 					{"stepCount", info.stepCount}, {"stepped", (info.flags & plugin::ParamInfo::Stepped) != 0},
 					{"automatable", (info.flags & plugin::ParamInfo::Automatable) != 0},
 					{"hidden", (info.flags & plugin::ParamInfo::Hidden) != 0},
-					{"readOnly", (info.flags & plugin::ParamInfo::ReadOnly) != 0}, {"value", parameter.value}});
+					{"readOnly", (info.flags & plugin::ParamInfo::ReadOnly) != 0}, {"value", parameter.value},
+					{"interpolated", parameter.interpolates}});
 			}
 			return list;
 		}
@@ -559,6 +560,7 @@ namespace gnubase::engine
 			parameter.hidden = item.at("hidden").get<bool>();
 			parameter.readOnly = item.at("readOnly").get<bool>();
 			parameter.value = item.at("value").get<double>();
+			parameter.interpolates = item.value("interpolated", false);
 			parameter.fromPlugin = true;
 			const std::string name = "plugin parameter " + std::to_string(parameter.id);
 			require(std::isfinite(parameter.minimum) && std::isfinite(parameter.maximum) &&
@@ -1063,7 +1065,8 @@ namespace gnubase::engine
 				{"minimum", {{"type", "number"}}}, {"maximum", {{"type", "number"}}}, {"default", {{"type", "number"}}},
 				{"stepCount", {{"type", "integer"}}}, {"stepped", {{"type", "boolean"}}},
 				{"automatable", {{"type", "boolean"}}}, {"hidden", {{"type", "boolean"}}},
-				{"readOnly", {{"type", "boolean"}}}, {"value", {{"type", "number"}}}},
+				{"readOnly", {{"type", "boolean"}}}, {"value", {{"type", "number"}}},
+				{"interpolated", {{"type", "boolean"}}}},
 			{"id", "name", "module", "minimum", "maximum", "default", "stepCount", "stepped", "automatable", "hidden",
 				"readOnly", "value"});
 		addEdit(engine,

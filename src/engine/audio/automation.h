@@ -86,6 +86,9 @@ namespace gnubase::engine
 		// A plugin lane whose static value is the plugin's own report, not a value the host set: it must not be sent
 		// back to the plugin it came from, and its changing report must not re-send the channel's lanes (#70).
 		bool reported = false;
+		// A plugin lane whose plugin interpolates between parameter changes (Params::paramChangesInterpolated, VST3):
+		// its ramps go out as breakpoints with the segment's start and end, not as sampled values.
+		bool interpolates = false;
 
 		bool operator==(const PlayedLane& other) const;
 		// Whether its target glides along ramps, frame by frame: the fader's parameters and the pre gain. The others
