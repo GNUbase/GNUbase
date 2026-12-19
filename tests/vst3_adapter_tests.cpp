@@ -975,7 +975,7 @@ TEST_CASE("the VST3 adapter fills only the process context fields the plug-in as
 	};
 
 	// Tempo, transport state and the musical position were asked for; the other fields stay empty.
-	const uint32_t state = static_cast<uint32_t>(std::lround(valueOfParam(ContextState) * g_contextStateScale));
+	const auto state = static_cast<uint32_t>(std::lround(valueOfParam(ContextState) * g_contextStateScale));
 	CHECK((state & ContextPlaying) != 0);
 	CHECK((state & ContextRecording) != 0);
 	CHECK((state & ContextCycleActive) != 0);
