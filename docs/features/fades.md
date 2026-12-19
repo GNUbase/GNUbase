@@ -191,8 +191,8 @@ API; its crossfade editor splice point tests check the Overlap fields, the Splic
 and the curves and faded waveforms stretched around them, exact splice points kept when OK changes nothing, and As
 Default and the presets keeping them; its crossfade display tests check both events' waveforms, area and curves, the
 zoom buttons, Zoom to Fade and Auto Zoom after nudges, the dialog's height, and the splice point handles' drags
-against the Overlap fields, in equal gain and custom modes.Further crossfade display tests drag the length handles (Length and Overlap fields, Symmetric Fades, the limits), the
-resize and middle handles (the events' ends and starts, Symmetric Fades as one undo step, a refused move), and test the
-Select Crossfade buttons with Project Selection Follows Fade, the Volume fields (sent with OK, out of range refused)
-and the audition level. The pixel under the mouse is 20 to 40 samples wide, so they compare positions with a margin
-of a pixel or two.
+against the Overlap fields, in equal gain and custom modes. Further crossfade display tests drag the length handles
+(Length and Overlap fields, Symmetric Fades, what OK sends, the limits), the resize and middle handles (the events' ends
+and starts, Symmetric Fades as one undo step, a refused move), and test the Select Crossfade buttons with Project
+Selection Follows Fade, the Volume fields (sent with OK, out of range refused) and the audition level. The pixel under
+the mouse is 20 to 40 samples wide, so they compare positions with a margin of a pixel or two.

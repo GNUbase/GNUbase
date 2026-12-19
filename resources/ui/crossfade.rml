@@ -183,6 +183,10 @@
 			return string.format("%.1f", value)
 		end
 
+		local function decibels(value)
+			return string.format("%.1f", value)
+		end
+
 		local function percent(fraction)
 			return string.format("%.1f", fraction * 100)
 		end
@@ -498,9 +502,9 @@
 			for _, event in ipairs(project.audioEvents) do
 				if event.id == dialog.from then
 					dialog.outRate = framesPerMs(project, event)
-					dialog.volumes.out = milliseconds(event.volume)
+					dialog.volumes.out = decibels(event.volume)
 				elseif event.id == dialog.to then
-					dialog.volumes["in"] = milliseconds(event.volume)
+					dialog.volumes["in"] = decibels(event.volume)
 					dialog.inRate = framesPerMs(project, event)
 					dialog.track = event.track
 					crossfade = event.crossfade

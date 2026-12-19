@@ -613,7 +613,7 @@ namespace gnubase::ui
 				case Kind::Splice:
 					break;
 				case Kind::Middle:
-					y = 0.5;
+					y = engine::fadeGain(side.fade, 0.5);
 					break;
 				case Kind::Length:
 					x = side.in ? side.stretch.to : side.stretch.from;

@@ -1764,6 +1764,10 @@ TEST_CASE("the length handles of the crossfade display resize the fades and keep
 	CHECK(handle("in", 3).position == Catch::Approx(0.5));
 	CHECK(handle("in", 3).value == Catch::Approx(0.5));
 
+	// The middle handle is on the curve at the splice point: 0.71 of the full gain in equal power.
+	choose(app, "#crossfade-mode", 1);
+	CHECK(handle("in", 3).value == Catch::Approx(std::sqrt(0.5)).margin(0.01));
+	CHECK(handle("out", 3).value == Catch::Approx(std::sqrt(0.5)).margin(0.01));
 	choose(app, "#crossfade-mode", 2);
 	CHECK(fieldNumber(app, "#crossfade-out-length") == Catch::Approx(250.0));
 	// The fade out's length handle from 0.25 to 0.4 of the display: 39600, so the fade is 8400 samples, 175 ms, and
@@ -1786,16 +1790,23 @@ TEST_CASE("the length handles of the crossfade display resize the fades and keep
 	CHECK(fieldNumber(app, "#crossfade-in-overlap") == Catch::Approx(71.4).margin(0.3));
 	CHECK(fieldNumber(app, "#crossfade-out-overlap") == Catch::Approx(fieldNumber(app, "#crossfade-in-overlap")));
 
-	// A fade is never longer than the overlap, nor shorter than a tenth of a millisecond.
-	app.ui().drag(std::nullopt, pointIn(app, area, 0.6, 0.95), pointIn(app, area, 0.99, 0.95));
-	CHECK(fieldNumber(app, "#crossfade-in-length") == Catch::Approx(250.0));
-
-	// OK sends the lengths the handles made.
+	// OK sends the lengths the handles made: 175 ms is 8400 frames for both fades, with the same splice points.
 	click(app, "#crossfade-ok");
 	closes(app, "#crossfade-editor");
 	const Json crossfade = eventOf(app, editor.events.second).at("crossfade");
-	CHECK(crossfade.value("length", 0) == 0);
-	CHECK(crossfade.value("outLength", 0) == 0);
+	CHECK(crossfade.at("length").get<int64_t>() == Catch::Approx(8400).margin(48));
+	CHECK(crossfade.at("outLength").get<int64_t>() == Catch::Approx(8400).margin(48));
+	CHECK(crossfade.at("outSplicePoint").get<double>() == Catch::Approx(0.7143).margin(0.01));
+	CHECK(crossfade.at("splicePoint").get<double>() == Catch::Approx(0.7143).margin(0.01));
+
+	// A fade is never longer than the overlap, nor shorter than a tenth of a millisecond.
+	run(app, "audio.crossfade", "#crossfade-editor");
+	click(app, "#crossfade-symmetric");
+	app.ui().drag(std::nullopt, pointIn(app, area, 0.6, 0.95), pointIn(app, area, 0.99, 0.95));
+	CHECK(fieldNumber(app, "#crossfade-in-length") == Catch::Approx(250.0));
+	app.ui().drag(std::nullopt, pointIn(app, area, 0.75, 0.95), pointIn(app, area, 0.05, 0.95));
+	CHECK(fieldNumber(app, "#crossfade-in-length") == Catch::Approx(0.1).margin(0.05));
+	CHECK(fieldNumber(app, "#crossfade-out-length") == Catch::Approx(0.1).margin(0.05));
 }
 
 TEST_CASE("the resize and middle handles of the crossfade display resize the area and move the fade", "[ui]")
