@@ -154,7 +154,7 @@ namespace gnubase::ui
 		bool doubleClickEnvelope(const Rml::Event& event, Rml::Element* target);
 		void pickNode(const Rml::Event& event, Rml::Element* target);
 		void menuAction(int envelope, const std::string& action);
-		bool moveNodes(EnvelopeView& view, int envelope, double time, double level) const;
+		bool moveNodes(EnvelopeView& view, int envelope, double time, double level, int from = 0) const;
 		enum class Insert : uint8_t
 		{
 			Plain,   // among the nodes

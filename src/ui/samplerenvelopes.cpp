@@ -276,8 +276,9 @@ namespace gnubase::ui
 	// Moves the nodes selected in an envelope by a time and a level, as far as the envelope lets them: no node moves
 	// before the one before it, the first node stays, the amp envelope's attack, sustain and release nodes keep
 	// their levels and their stages last at most ten seconds, and no node goes past the longest time (pp. 724, 726).
-	// With Fixed Mode off the nodes after the first moved one follow it in time. Returns whether anything changed.
-	bool SamplerPanel::moveNodes(EnvelopeView& view, int envelope, double time, double level) const
+	// With Fixed Mode off the nodes after the first moved one follow it in time; no node before `from` moves in time.
+	// Returns whether anything changed.
+	bool SamplerPanel::moveNodes(EnvelopeView& view, int envelope, double time, double level, int from) const
 	{
 		const bool amp = envelope == g_amp;
 		const std::set<int>& chosen = m_nodeSelection.at(static_cast<size_t>(envelope));
@@ -290,7 +291,7 @@ namespace gnubase::ui
 		const bool fixed = m_fixed.at(static_cast<size_t>(envelope));
 		std::vector<bool> moves(nodes.size(), false);
 		for (int index = 1; index < count; ++index)
-			moves[static_cast<size_t>(index)] = fixed ? chosen.count(index) != 0 : index >= first;
+			moves[static_cast<size_t>(index)] = index >= from && (fixed ? chosen.count(index) != 0 : index >= first);
 		// The times that all the moved nodes can move by, from what lies before and after each run of them.
 		double low = -g_maxTime;
 		double high = g_maxTime;
@@ -704,7 +705,8 @@ namespace gnubase::ui
 	}
 
 	// The Time (seconds, from the node before) or Level (percent) field of an envelope: the focused node gets the
-	// value, the other selected nodes move by the same amount (pp. 725, 727).
+	// value. The nodes after it in time follow it (the selected ones with Fixed Mode on, all with it off), so the
+	// time from the node before is what was typed; Level moves the selected nodes by the same amount (pp. 725, 727).
 	void SamplerPanel::changeNodeField(int envelope, bool time, double value, int gesture)
 	{
 		const int focus = m_nodeFocus.at(static_cast<size_t>(envelope));
@@ -714,7 +716,7 @@ namespace gnubase::ui
 			m_nodeSelection.at(static_cast<size_t>(envelope)).insert(focus);
 			const EnvelopeNode node = view.nodes[static_cast<size_t>(focus)];
 			const double before = focus > 0 ? view.nodes[static_cast<size_t>(focus - 1)].time : 0.0;
-			if (time ? moveNodes(view, envelope, value - (node.time - before), 0.0)
+			if (time ? moveNodes(view, envelope, value - (node.time - before), 0.0, focus)
 					 : moveNodes(view, envelope, 0.0, (value / 100.0) - node.level))
 				sendEnvelope(
 					envelope, view, gesture, time ? "Change envelope node time" : "Change envelope node level");

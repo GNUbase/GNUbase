@@ -1267,7 +1267,7 @@ TEST_CASE("the sampler panel's envelope editors select nodes, move them together
 	CHECK_THAT(node(3, "time"), WithinAbs(0.7, 0.03));
 	CHECK_THAT(node(4, "time"), WithinAbs(0.8, 0.03));
 
-	// The focused node's Time and Level (seconds and percent) move the selected nodes by the same amount.
+	// The focused node's Time (seconds from the node before) and Level (percent).
 	const auto type = [&](const char* field, const char* text)
 	{
 		f.app.ui().click(std::nullopt, of(field), ui::MouseButton::Left, 2, {});
@@ -1279,7 +1279,16 @@ TEST_CASE("the sampler panel's envelope editors select nodes, move them together
 	type("#sampler-envelope-time-pitch", "0.25"); // from the node before it, which is at 0.5
 	REQUIRE(f.app.waitUntil([&] { return node(3, "time") > 0.74; }));
 	CHECK_THAT(node(3, "time"), WithinAbs(0.75, 0.002));
-	CHECK_THAT(node(2, "time"), WithinAbs(0.55, 0.03));
+	CHECK_THAT(node(2, "time"), WithinAbs(0.5, 0.03)); // the node before it stays: only the focused node moves
+	CHECK_THAT(node(3, "time") - node(2, "time"), WithinAbs(0.25, 0.002));
+	// Fixed Mode off: the nodes after the focused one follow it, the node before it stays.
+	f.click("#sampler-envelope-fixed-pitch");
+	type("#sampler-envelope-time-pitch", "0.3");
+	REQUIRE(f.app.waitUntil([&] { return node(3, "time") > 0.79; }));
+	CHECK_THAT(node(3, "time") - node(2, "time"), WithinAbs(0.3, 0.002));
+	CHECK_THAT(node(2, "time"), WithinAbs(0.5, 0.03));
+	CHECK_THAT(node(4, "time"), WithinAbs(0.85, 0.03));
+	f.click("#sampler-envelope-fixed-pitch");
 	type("#sampler-envelope-level-pitch", "50");
 	REQUIRE(f.app.waitUntil([&] { return node(3, "level") > 0.45; }));
 	CHECK_THAT(node(3, "level"), WithinAbs(0.5, 0.002));
