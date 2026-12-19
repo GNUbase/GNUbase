@@ -3156,14 +3156,27 @@ splitter.column .splitter-grip-horizontal
 	display: block;
 }
 
-/* The Preset Management pop-up at the top of a loaded slot's control panel (reference manual pp. 563-569,
-   docs/features/plugin-slots.md). */
-.insert-panel .insert-presets
+/* The Preset Management pop-up and A/B settings switch at the top of a loaded slot's control panel (reference manual
+   pp. 563-569, docs/features/inspector.md). */
+.insert-panel-controls
+{
+	display: flex;
+	align-items: center;
+	gap: 4dp;
+	margin-bottom: 2dp;
+}
+
+.insert-panel .insert-presets, .insert-panel .insert-ab
 {
 	min-width: 0;
 	height: 20dp;
 	padding: 2dp 8dp;
-	margin-bottom: 2dp;
+}
+
+.insert-panel .insert-ab
+{
+	width: 24dp;
+	padding: 2dp 0;
 }
 
 /* A loaded slot's split row (#638, docs/features/plugin-slots.md): the switch that routes the slot's stereo output to

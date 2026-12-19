@@ -353,11 +353,15 @@ namespace gnubase::ui
 		return rml;
 	}
 
-	std::string InsertRack::panelRml(const std::string& slot, const Json* plugin)
+	std::string InsertRack::panelRml(const std::string& slot, const Json* plugin, bool settingsB)
 	{
-		std::string rml = R"(<button class="insert-presets" title=")" +
+		std::string rml = R"(<div class="insert-panel-controls"><button class="insert-presets" title=")" +
 			Rml::StringUtilities::EncodeRml(m_strings.text("inserts.presetsTip")) + R"(">)" +
-			Rml::StringUtilities::EncodeRml(m_strings.text("inserts.presetsLabel")) + "</button>";
+			Rml::StringUtilities::EncodeRml(m_strings.text("inserts.presetsLabel")) +
+			R"(</button><button class="insert-ab" title=")" +
+			Rml::StringUtilities::EncodeRml(m_strings.text("inserts.switchSettings")) + R"(">)" +
+			Rml::StringUtilities::EncodeRml(m_strings.text(settingsB ? "inserts.settingsB" : "inserts.settingsA")) +
+			"</button></div>";
 		if (plugin == nullptr)
 			return rml;
 		for (const Json& parameter : plugin->at("parameters"))
@@ -566,15 +570,26 @@ namespace gnubase::ui
 				continue;
 			const std::string pluginId = loaded ? slot->at("plugin").get<std::string>() : std::string();
 			const Json* plugin = loaded ? builtinEffect(m_processors, pluginId) : nullptr;
+			const bool settingsB = loaded && slot->value("settingsB", false);
 			const std::string panelKey = pluginId + (plugin != nullptr ? "|builtin" : "");
 			if (panel->GetAttribute<Rml::String>("plugin", "") != panelKey)
 			{
-				panel->SetInnerRML(loaded ? panelRml(name, plugin) : std::string());
+				panel->SetInnerRML(loaded ? panelRml(name, plugin, settingsB) : std::string());
 				panel->SetAttribute("plugin", panelKey);
 				Rml::ElementList controls;
 				panel->QuerySelectorAll(controls, "[control]");
 				for (Rml::Element* control : controls)
 					control->SetAttribute("contextmenu", m_insertMenuId);
+			}
+			if (loaded)
+			{
+				if (Rml::Element* settings = panel->QuerySelector(".insert-ab"))
+				{
+					const std::string label = Rml::StringUtilities::EncodeRml(
+						m_strings.text(settingsB ? "inserts.settingsB" : "inserts.settingsA"));
+					if (settings->GetInnerRML() != label)
+						settings->SetInnerRML(label);
+				}
 			}
 			if (plugin == nullptr)
 				continue;
@@ -1258,6 +1273,20 @@ namespace gnubase::ui
 					item = target;
 				if (!item->HasAttribute("disabled"))
 					insertMenuClick(*item);
+				break;
+			}
+			if (Rml::Element* settingsButton = target->IsClassSet("insert-ab") ? target : target->Closest(".insert-ab");
+				settingsButton != nullptr)
+			{
+				const Rml::Element* box = settingsButton->Closest(".insert");
+				if (box == nullptr)
+					break;
+				const auto channelText = box->GetAttribute<Rml::String>("channel", "");
+				const uint64_t channelId = std::strtoull(channelText.c_str(), nullptr, 10);
+				const Json* channel = projectChannel(channelId);
+				const Json* slot = channel != nullptr ? slotAt(*channel, box->GetAttribute<int>("slot", -1)) : nullptr;
+				if (slot != nullptr)
+					m_binding.send("plugin.compare", {{"slot", slot->at("id")}}, whenRefused());
 				break;
 			}
 			if (Rml::Element* presetButton =
