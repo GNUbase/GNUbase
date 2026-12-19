@@ -1627,7 +1627,10 @@ namespace gnubase::ui
 				return;
 			if (withAttribute(target, "node") != nullptr)
 			{
-				pressNode(event, target, true); // a click on one of several selected nodes leaves it alone
+				// A click on one of several selected nodes leaves it alone. RmlUi sends the Click that ends a drag
+				// before its Dragend, while the node is still being dragged: that one selects nothing.
+				if (m_node < 0)
+					pressNode(event, target, true);
 				return;
 			}
 			// An Alt-click in the display adds a manual slice marker there, or takes one away (p. 720).

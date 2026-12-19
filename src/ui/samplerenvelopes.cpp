@@ -251,7 +251,10 @@ namespace gnubase::ui
 				rectangle->SetProperty(
 					Rml::PropertyId::Height, percent(std::abs(m_rectangleFrom.second - m_rectangleTo.second)));
 			}
-			const EnvelopeNode focused = focus >= 0 ? view.nodes[static_cast<size_t>(focus)] : EnvelopeNode{};
+			EnvelopeNode focused = focus >= 0 ? view.nodes[static_cast<size_t>(focus)] : EnvelopeNode{};
+			if (focus > 0)
+				focused.time -=
+					view.nodes[static_cast<size_t>(focus - 1)].time; // the time from the node before (p. 727)
 			for (const auto& [id, shownValue] : {std::pair<const char*, double>{"time", focused.time},
 					 std::pair<const char*, double>{"level", focused.level * 100.0}})
 				if (Rml::Element* field = find(std::string("sampler-envelope-") + id + "-" + name); field != nullptr &&
@@ -507,13 +510,14 @@ namespace gnubase::ui
 		std::stable_sort(placed.begin(), placed.end(),
 			[](const Placed& left, const Placed& right) { return left.node.time < right.node.time; });
 		std::vector<int> fresh;
+		const int sustain = view.sustain;
 		view.nodes.clear();
 		for (size_t index = 0; index < placed.size(); ++index)
 		{
 			view.nodes.push_back(placed[index].node);
 			if (placed[index].origin < 0)
 				fresh.push_back(static_cast<int>(index));
-			else if (placed[index].origin == view.sustain)
+			else if (placed[index].origin == sustain)
 				view.sustain = static_cast<int>(index);
 		}
 		return fresh;
@@ -590,7 +594,14 @@ namespace gnubase::ui
 			}
 			else if (action == "replace")
 			{
+				// The clipboard's nodes are stretched or compressed to the time range of the selection (p. 727).
 				from = nodes[static_cast<size_t>(chosen.front())].time;
+				const double range = nodes[static_cast<size_t>(chosen.back())].time - from;
+				if (source.empty())
+					return;
+				if (const double length = source.back().time; range > 1e-9 && length > 1e-9)
+					for (EnvelopeNode& node : source)
+						node.time *= range / length;
 				mode = Insert::Plain;
 				for (auto at = chosen.rbegin(); at != chosen.rend(); ++at)
 					if (movable(*at))
@@ -692,8 +703,8 @@ namespace gnubase::ui
 		showEnvelopes();
 	}
 
-	// The Time (seconds) or Level (percent) field of an envelope: the focused node gets the value, the other selected
-	// nodes move by the same amount (p. 725).
+	// The Time (seconds, from the node before) or Level (percent) field of an envelope: the focused node gets the
+	// value, the other selected nodes move by the same amount (pp. 725, 727).
 	void SamplerPanel::changeNodeField(int envelope, bool time, double value, int gesture)
 	{
 		const int focus = m_nodeFocus.at(static_cast<size_t>(envelope));
@@ -702,7 +713,8 @@ namespace gnubase::ui
 		{
 			m_nodeSelection.at(static_cast<size_t>(envelope)).insert(focus);
 			const EnvelopeNode node = view.nodes[static_cast<size_t>(focus)];
-			if (time ? moveNodes(view, envelope, value - node.time, 0.0)
+			const double before = focus > 0 ? view.nodes[static_cast<size_t>(focus - 1)].time : 0.0;
+			if (time ? moveNodes(view, envelope, value - (node.time - before), 0.0)
 					 : moveNodes(view, envelope, 0.0, (value / 100.0) - node.level))
 				sendEnvelope(
 					envelope, view, gesture, time ? "Change envelope node time" : "Change envelope node level");

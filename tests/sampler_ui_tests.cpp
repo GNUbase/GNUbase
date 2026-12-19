@@ -1276,7 +1276,7 @@ TEST_CASE("the sampler panel's envelope editors select nodes, move them together
 		f.app.ui().key(std::nullopt, "Enter");
 		f.app.shell().step(std::chrono::milliseconds(0));
 	};
-	type("#sampler-envelope-time-pitch", "0.75");
+	type("#sampler-envelope-time-pitch", "0.25"); // from the node before it, which is at 0.5
 	REQUIRE(f.app.waitUntil([&] { return node(3, "time") > 0.74; }));
 	CHECK_THAT(node(3, "time"), WithinAbs(0.75, 0.002));
 	CHECK_THAT(node(2, "time"), WithinAbs(0.55, 0.03));
@@ -1325,6 +1325,171 @@ TEST_CASE("the sampler panel's envelope editors select nodes, move them together
 	menu(dot(1), "invert");
 	REQUIRE(f.app.waitUntil([&] { return node(1, "level") < 0.5; }));
 	CHECK_THAT(node(2, "level"), WithinAbs(1.0 - level, 0.001));
+}
+
+namespace
+{
+	// The pitch envelope's graph open in the sampler panel with nodes at 0, 0.1 (the sustain node), 0.3, 0.5 and 0.7 s,
+	// and what the envelope editors' tests read and click: where a time and level are, a node's dot, the nodes
+	// selected, a node's values and the graph's context menu.
+	struct EnvelopeRig
+	{
+		Fixture f;
+		Json graph;
+
+		EnvelopeRig()
+		{
+			f.app.setDpRatio(1.0F);
+			f.open();
+			Json nodes = Json::array();
+			for (const auto& [time, level] : {std::pair{0.0, 0.0}, {0.1, 1.0}, {0.3, 0.6}, {0.5, 0.4}, {0.7, 0.2}})
+				nodes.push_back({{"time", time}, {"level", level}});
+			f.app.call(
+				"sampler.envelope", {{"track", f.track}, {"envelope", "pitch"}, {"nodes", nodes}, {"sustain", 1}});
+			f.click("#sampler-envelope-toggle-pitch");
+			REQUIRE(f.app.waitUntil([&] { return f.elements(".sampler-node-dot").size() == 5; }));
+			graph = f.box("#sampler-envelope-plot-pitch");
+		}
+
+		ui::Point at(double time, double level) const
+		{
+			return {static_cast<int>(graph.at("x").get<double>() + (graph.at("width").get<double>() * time)),
+				static_cast<int>(graph.at("y").get<double>() + (graph.at("height").get<double>() * (1.0 - level)))};
+		}
+
+		static ui::Target dot(int index) { return of(".sampler-node-dot[node=\"" + std::to_string(index) + "\"]"); }
+
+		std::vector<int> selected()
+		{
+			std::vector<int> result;
+			for (const Json& each : f.elements(".sampler-node.selected .sampler-node-dot"))
+				result.push_back(std::stoi(each.at("attributes").value("node", "-1")));
+			return result;
+		}
+
+		double node(int index, const char* what)
+		{
+			return f.parameter("Pitch envelope node " + std::to_string(index) + " " + what);
+		}
+
+		// Selects nodes: a click on the first, Shift and a click on each of the others.
+		void select(const std::vector<int>& indices)
+		{
+			f.app.ui().click(std::nullopt, dot(indices.front()), ui::MouseButton::Left, 1, {});
+			for (size_t at = 1; at < indices.size(); ++at)
+				f.app.ui().click(std::nullopt, dot(indices[at]), ui::MouseButton::Left, 1, {"shift"});
+			REQUIRE(f.app.waitUntil([&] { return selected() == indices; }));
+		}
+
+		// An item of the context menu that a right click at where opens.
+		void menu(const ui::Target& where, const char* action)
+		{
+			f.app.ui().click(std::nullopt, where, ui::MouseButton::Right, 1, {});
+			f.app.shell().step(std::chrono::milliseconds(0));
+			REQUIRE(f.app.waitUntil([&] { return f.has(".sampler-envelope-menu", "open"); }));
+			f.click(std::string(".sampler-envelope-menu menuitem[sampler-action=\"") + action + "\"]");
+			REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-envelope-menu", "open"); }));
+		}
+	};
+}
+
+TEST_CASE("a drag of several selected envelope nodes keeps them selected when the mouse goes up over a node", "[ui]")
+{
+	// Reference manual p. 726 (#1122): RmlUi sends the Click that ends a drag before its Dragend, and the dragged dot
+	// is under the mouse by then; that Click must not shrink the selection to the dragged node.
+	EnvelopeRig rig;
+	auto& f = rig.f;
+	rig.select({2, 3});
+	f.app.ui().press(std::nullopt, EnvelopeRig::dot(2), ui::MouseButton::Left);
+	f.app.ui().move(std::nullopt, {"", 0, rig.at(0.35, 0.55)});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().move(std::nullopt, {"", 0, rig.at(0.4, 0.5)});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK_THAT(rig.node(2, "time"), WithinAbs(0.4, 0.03));
+	f.app.ui().release(std::nullopt, {"", 0, rig.at(0.4, 0.5)}, ui::MouseButton::Left); // over the dragged dot
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(rig.selected() == std::vector<int>{2, 3});
+	// A plain click on one of them afterwards selects only it.
+	f.app.ui().click(std::nullopt, EnvelopeRig::dot(3), ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return rig.selected() == std::vector<int>{3}; }));
+}
+
+TEST_CASE("the sampler panel's envelope editors replace, duplicate, reverse and delete nodes and paste before the "
+		  "sustain node",
+	"[ui]")
+{
+	// Reference manual pp. 725-727 (#1122): Replace stretches or compresses the copied nodes to the time range of the
+	// selection, Duplicate puts the nodes after themselves, Reverse Times refuses when unselected nodes would change
+	// places, Delete with Fixed Mode on leaves the nodes after it where they are, and a paste before the sustain node
+	// leaves it on its node.
+	EnvelopeRig rig;
+	auto& f = rig.f;
+	using Nodes = std::vector<int>;
+	const auto count = [&] { return f.parameter("Pitch envelope node count"); };
+
+	// Replace with a clipboard longer than the selection: nodes 2 to 4 (0.4 s long) go into 2 and 3 (0.2 s).
+	rig.select({2, 3, 4});
+	rig.menu(EnvelopeRig::dot(3), "copy");
+	rig.select({2, 3});
+	rig.menu(EnvelopeRig::dot(2), "replace");
+	REQUIRE(f.app.waitUntil([&] { return count() == 6.0 && rig.node(3, "time") < 0.45; }));
+	CHECK_THAT(rig.node(2, "time"), WithinAbs(0.3, 0.001));
+	CHECK_THAT(rig.node(3, "time"), WithinAbs(0.4, 0.001));
+	CHECK_THAT(rig.node(4, "time"), WithinAbs(0.5, 0.001));
+	CHECK_THAT(rig.node(4, "level"), WithinAbs(0.2, 0.001));
+	CHECK_THAT(rig.node(5, "time"), WithinAbs(0.7, 0.001)); // the node after the selection stays
+	CHECK(f.parameter("Pitch envelope sustain node") == 1.0);
+
+	// Replace with a clipboard shorter than the selection: nodes 3 and 4 (0.1 s) go into 2 and 5 (0.4 s).
+	rig.select({3, 4});
+	rig.menu(EnvelopeRig::dot(3), "copy");
+	rig.select({2, 5});
+	rig.menu(EnvelopeRig::dot(2), "replace");
+	REQUIRE(f.app.waitUntil([&] { return rig.node(2, "level") < 0.5; }));
+	CHECK(count() == 6.0);
+	CHECK_THAT(rig.node(2, "time"), WithinAbs(0.3, 0.001));
+	CHECK_THAT(rig.node(2, "level"), WithinAbs(0.4, 0.001));
+	CHECK_THAT(rig.node(5, "time"), WithinAbs(0.7, 0.001));
+	CHECK_THAT(rig.node(5, "level"), WithinAbs(0.2, 0.001));
+
+	// Reverse Times refuses when node 4, which isn't selected, would change places with node 3; with the nodes 3 and 4
+	// it swaps their levels.
+	rig.select({2, 3, 5});
+	rig.menu(EnvelopeRig::dot(2), "reverse");
+	CHECK_THAT(rig.node(3, "time"), WithinAbs(0.4, 0.001));
+	CHECK_THAT(rig.node(3, "level"), WithinAbs(0.4, 0.001));
+	rig.select({3, 4});
+	rig.menu(EnvelopeRig::dot(3), "reverse");
+	REQUIRE(f.app.waitUntil([&] { return rig.node(3, "level") < 0.3; }));
+	CHECK_THAT(rig.node(3, "time"), WithinAbs(0.4, 0.001));
+	CHECK_THAT(rig.node(4, "level"), WithinAbs(0.4, 0.001));
+	CHECK_THAT(rig.node(4, "time"), WithinAbs(0.5, 0.001));
+
+	// Duplicate (with Fixed Mode on, the nodes it covers go): nodes 3 and 4 again, right after themselves.
+	f.click("#sampler-envelope-fixed-pitch");
+	rig.menu(EnvelopeRig::dot(3), "duplicate");
+	REQUIRE(f.app.waitUntil([&] { return count() == 7.0; }));
+	CHECK_THAT(rig.node(5, "time"), WithinAbs(0.6, 0.001));
+	CHECK_THAT(rig.node(5, "level"), WithinAbs(0.2, 0.001));
+	CHECK_THAT(rig.node(6, "time"), WithinAbs(0.7, 0.001));
+	CHECK_THAT(rig.node(6, "level"), WithinAbs(0.4, 0.001));
+	CHECK(rig.selected() == Nodes{5, 6});
+
+	// Delete with Fixed Mode on: the nodes after node 3 keep their times.
+	rig.select({3});
+	f.app.ui().key(std::nullopt, "Delete");
+	REQUIRE(f.app.waitUntil([&] { return count() == 6.0; }));
+	CHECK_THAT(rig.node(3, "time"), WithinAbs(0.5, 0.001));
+	CHECK_THAT(rig.node(5, "time"), WithinAbs(0.7, 0.001));
+
+	// A paste before the sustain node (at 0.1 s) moves the sustain along with its node, from 1 to 2.
+	rig.select({4});
+	rig.menu(EnvelopeRig::dot(4), "copy");
+	rig.menu({"", 0, rig.at(0.05, 0.5)}, "paste");
+	REQUIRE(f.app.waitUntil([&] { return count() == 7.0; }));
+	CHECK_THAT(rig.node(1, "time"), WithinAbs(0.05, 0.03));
+	CHECK(f.parameter("Pitch envelope sustain node") == 2.0);
+	CHECK_THAT(rig.node(2, "time"), WithinAbs(0.1, 0.001));
 }
 
 TEST_CASE("the add track dialog's Input Routing offers the visible MIDI input ports by the names they show as", "[ui]")

@@ -1622,7 +1622,7 @@
 	.sampler-node-dot
 	{
 		background-color: #0969da;
-		border-width: 1px;
+		border-width: 1dp;
 		border-color: #ffffff;
 	}
 	.sampler-node.sustain .sampler-node-dot

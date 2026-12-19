@@ -296,20 +296,24 @@ root `.sampler-panel` has the class `.empty`):
   it gives it). A drag moves the selected nodes in time, not before the node before them, and in level, and a last
   node never goes past 100 s; with Fixed Mode off (the Fixed toggle above the graph, `#sampler-envelope-fixed-pitch`,
   p. 724) all the nodes after the first selected one move by the same time, with it on only the selected ones. Time
-  (seconds) and Level (percent) above the graph (`#sampler-envelope-time-pitch`, `-level-`) show the focused node's and
-  set it, the other selected nodes moving by the same amount (p. 725). Delete and Backspace take the selected nodes
-  away (p. 727); with Fixed Mode off the nodes after them close the gap. The graph's context menu, which a right click
+  (seconds from the node before it, as the amp envelope's Attack, Decay and Release read, p. 727) and Level (percent)
+  above the graph (`#sampler-envelope-time-pitch`, `-level-`) show the focused node's and set it, the other selected
+  nodes moving by the same amount (p. 725). Delete and Backspace take the selected nodes
+  away (p. 727); with Fixed Mode off the nodes after them close the gap, with it on they stay where they are, so
+  that the Time of the node to the right of the deleted ones grows. The graph's context menu, which a right click
   opens (it selects the node under the mouse unless that is one of several selected), has, as on p. 725, Copy (the
   selected nodes into the panel's clipboard), Paste (at the mouse: the nodes after it move later with Fixed Mode off,
-  the nodes it covers go with it on), Replace (the selected nodes by the clipboard's), Duplicate (right after the
+  the nodes it covers go with it on), Replace (the selected nodes by the clipboard's, stretched or compressed to the time from the first selected node
+  to the last, p. 727), Duplicate (right after the
   selection), Invert Levels and Reverse Times (around the middle of the selected nodes; Reverse Times refuses a
   selection with unselected nodes between whose times it would pass) and Set Sustain Node, which makes the node
   under the mouse, else the nearest in time, the sustain node (`.sustain`). The first node, the sustain node and the
   amp envelope's first four, its attack, sustain and release nodes, can't be removed, replaced or have their times
   reversed, and those four move only as far as Attack, Decay, Sustain and Release go: the first stays, the second and
   the fourth keep their levels and a stage lasts at most 10 s. Each gesture is one undo step and one
-  `sampler.envelope` (`EngineBinding::sendStep`). What it leaves out, as the manual has them: the Erase, Draw and Paint
-  tools and the shapes (Select Shape, Save Shape), the Curve between two nodes (the engine's envelopes are straight
+  `sampler.envelope` (`EngineBinding::sendStep`). What it leaves out, as the manual has them: the Edit tool's selection rectangle with its
+  six handles, the drag modifiers (Shift for finer steps, Ctrl/Cmd for time only, Alt/Opt for level only) and the
+  Ctrl/Cmd insert line (p. 727), the Erase, Draw and Paint tools and the shapes (Select Shape, Save Shape), the Curve between two nodes (the engine's envelopes are straight
   lines), lines between the nodes, Sync Envelope and the Shaper modes' tempo options, and the Env Attack, Decay,
   Sustain and Release quick controls.
 - **Keyboard** (`.sampler-key`, attribute `key`): the root key `.root`, keys outside the key range `.outside`; a click
@@ -442,6 +446,9 @@ The envelope editors (#1122): `tests/sampler_tests.cpp` has `sampler.envelope` s
 set the amp envelope's Attack, Decay, Sustain and Release and what it refuses; `tests/sampler_ui_tests.cpp`
 adds (double-click), moves (the later nodes following), sets the sustain node of (context menu) and removes nodes with
 the mouse (the sustain node refused), and drags the amp envelope's sustain node; another case selects nodes (click,
-Shift, rectangle, Mod+A, arrow keys), moves them together with Fixed Mode off and on, sets the focused node's Time and
-Level, deletes the selected nodes with and without Fixed Mode, and copies, pastes and inverts them from the context
-menu.
+Shift, rectangle, Mod+A, arrow keys), moves them together with Fixed Mode off and on, sets the focused node's Time
+(from the node before it) and Level, deletes the selected nodes with Fixed Mode off, and copies, pastes and inverts
+them from the context menu; a second case keeps a group selected after a real drag (the Click that ends it is
+ignored), pastes before the sustain node (which stays on its node), replaces nodes with a clipboard longer and shorter
+than the selection, duplicates and reverses times (and refuses when unselected nodes would change places), and
+deletes with Fixed Mode on.

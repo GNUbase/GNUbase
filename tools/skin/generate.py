@@ -1308,7 +1308,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # Its envelope editors (pp. 722-727): the graph, the nodes as dots on stems, the sustain node in the second accent
         (".sampler-envelope-graph", {"background-color": c["surface"]}),
         (".sampler-node-stem", {"background-color": c["textMuted"]}),
-        (".sampler-node-dot", {"background-color": c["accent"], "border-width": f"{widths['control']}px",
+        (".sampler-node-dot", {"background-color": c["accent"], "border-width": f"{widths['control']}dp",
                                "border-color": c["surface"]}),
         (".sampler-node.sustain .sampler-node-dot", {"background-color": c["accent2"]}),
         (".sampler-node.selected .sampler-node-dot", {"border-color": c["text"]}),
