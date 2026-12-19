@@ -480,48 +480,54 @@ namespace gnubase::plugin::remote
 	bool RemotePlugin::refresh()
 	{
 		rt::assertNotRealtime("RemotePlugin::refresh");
-		const std::scoped_lock calls(m_callMutex);
-		if (m_trackInfoPending.load() && failure() == Failure::None)
-			sendTrackInfo(*binding());
-		const uint32_t bits = m_notifications.exchange(0, std::memory_order_acq_rel);
-		const uint32_t paramRescan = m_paramRescan.exchange(0, std::memory_order_acq_rel);
-		const uint32_t notePortRescan = m_notePortRescan.exchange(0, std::memory_order_acq_rel);
-		const auto has = [bits](Notification notification)
+		uint32_t bits = 0;
+		uint32_t paramRescan = 0;
+		uint32_t notePortRescan = 0;
+		const auto has = [&bits](Notification notification)
 		{ return (bits & (uint32_t{1} << static_cast<uint32_t>(notification))) != 0; };
-		if (bits == 0)
-			return true;
 		bool ok = true;
-		if ((has(Notification::RescanParams) || has(Notification::RescanAudioPorts) ||
-				(has(Notification::RescanNotePorts) && (notePortRescan & HostNotePorts::All) != 0) ||
-				has(Notification::LatencyChanged) || has(Notification::TailChanged) ||
-				has(Notification::VoicesChanged)) &&
-			failure() == Failure::None)
 		{
-			const std::shared_ptr<Binding> current = binding();
-			PluginInfo info;
-			std::string error;
-			// The blocks under way when the rescan begins reach the plugin before it reports its values.
+			const std::scoped_lock calls(m_callMutex);
+			if (m_trackInfoPending.load() && failure() == Failure::None)
+				sendTrackInfo(*binding());
+			bits = m_notifications.exchange(0, std::memory_order_acq_rel);
+			paramRescan = m_paramRescan.exchange(0, std::memory_order_acq_rel);
+			notePortRescan = m_notePortRescan.exchange(0, std::memory_order_acq_rel);
+			if (bits == 0)
+				return true;
+			if ((has(Notification::RescanParams) || has(Notification::RescanAudioPorts) ||
+					(has(Notification::RescanNotePorts) && (notePortRescan & HostNotePorts::All) != 0) ||
+					has(Notification::LatencyChanged) || has(Notification::TailChanged) ||
+					has(Notification::VoicesChanged)) &&
+				failure() == Failure::None)
 			{
-				const std::scoped_lock lock(m_mutex);
-				for (size_t i = 0; i < m_paramIndex.size(); ++i)
-					m_changed[i] = false;
-			}
-			const Tracking rescanning(m_rescanning);
-			awaitIdle();
-			ok = current->created && describeIn(*current, info, error);
-			if (ok)
-			{
-				const std::vector<double> values = info.values;
-				applyInfo(std::move(info), true);
-				rescanValues(values);
-				fetchRemoteControls(*current);
-			}
-			else
-			{
-				logging::warning("Cannot fetch what the plugin {} changed: {}", m_id, error);
+				const std::shared_ptr<Binding> current = binding();
+				PluginInfo info;
+				std::string error;
+				// The blocks under way when the rescan begins reach the plugin before it reports its values.
+				{
+					const std::scoped_lock lock(m_mutex);
+					for (size_t i = 0; i < m_paramIndex.size(); ++i)
+						m_changed[i] = false;
+				}
+				const Tracking rescanning(m_rescanning);
+				awaitIdle();
+				ok = current->created && describeIn(*current, info, error);
+				if (ok)
+				{
+					const std::vector<double> values = info.values;
+					applyInfo(std::move(info), true);
+					rescanValues(values);
+					fetchRemoteControls(*current);
+				}
+				else
+				{
+					logging::warning("Cannot fetch what the plugin {} changed: {}", m_id, error);
+				}
 			}
 		}
-		// On to the engine.
+		// On to the engine, outside m_callMutex: its host extensions take the engine's own locks, which are held
+		// while the engine calls back into the proxy.
 		if (has(Notification::RescanParams) && m_hostParams != nullptr)
 			m_hostParams->rescanParams(paramRescan);
 		if (has(Notification::RescanAudioPorts) && m_hostAudioPorts != nullptr)

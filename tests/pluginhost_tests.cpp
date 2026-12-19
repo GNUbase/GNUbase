@@ -175,28 +175,31 @@ namespace
 		bool hasTrackInfo = false;
 	};
 
-	// An engine side whose answer to a parameter rescan takes until `released`: the plugin's refresh, which calls it,
-	// holds the plugin's calls until then, a slow call that ends when the test says so.
-	class HeldRescanHost final : public plugin::Host, public plugin::HostParams
+	// An engine side whose track info query takes until `released`: the plugin's track info change, which makes that
+	// query, holds the plugin's calls until then, a slow call that ends when the test says so.
+	class HeldTrackInfoHost final : public plugin::Host, public plugin::HostTrackInfo
 	{
 	public:
 		void requestRestart() override {}
 		void requestProcess() override {}
 		void requestCallback() override {}
-		void* extension(std::string_view id) override { return plugin::provide<plugin::HostParams>(this, id); }
-		void rescanParams(uint32_t /*what*/) override
+		void* extension(std::string_view id) override { return plugin::provide<plugin::HostTrackInfo>(this, id); }
+		bool trackInfo(plugin::TrackInfo& info) const override
 		{
+			if (!armed.load())
+				return false;
 			held = true;
 			while (!released)
 				std::this_thread::sleep_for(1ms);
+			info = plugin::TrackInfo{};
+			return true;
 		}
-		void requestParamFlush() override {}
 
 		// Releases the host when it goes out of scope.
 		class Release
 		{
 		public:
-			explicit Release(HeldRescanHost& host) noexcept : m_host(host) {}
+			explicit Release(HeldTrackInfoHost& host) noexcept : m_host(host) {}
 			~Release() { m_host.released = true; }
 			Release(const Release&) = delete;
 			Release& operator=(const Release&) = delete;
@@ -204,10 +207,11 @@ namespace
 			Release& operator=(Release&&) = delete;
 
 		private:
-			HeldRescanHost& m_host;
+			HeldTrackInfoHost& m_host;
 		};
 
-		std::atomic<bool> held{false};
+		std::atomic<bool> armed{false};
+		mutable std::atomic<bool> held{false};
 		std::atomic<bool> released{false};
 	};
 
@@ -3269,24 +3273,26 @@ TEST_CASE("a host whose main thread is busy with a slow call still gets new plug
 TEST_CASE(
 	"a process mode change during a slow call of the same plugin applies when the plugin activates", "[integration]")
 {
-	// The slow call is a refresh that waits for the engine's answer to a parameter rescan, which takes until the test
-	// lets it go: the change comes while the refresh holds the plugin's calls, whatever the machine's load.
+	// The slow call is a track info change that waits for the engine's answer, which takes until the test lets it
+	// go: the change comes while the track info change holds the plugin's calls, whatever the machine's load.
 	plugins::HostManager::Options options = testOptions();
 	options.deadlines.query = 200ms;
 	plugins::HostManager manager(options);
-	HeldRescanHost engineHost;
+	HeldTrackInfoHost engineHost;
 	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
 		manager.load({"test:stall", "", "GNUbase"}, &engineHost).get();
 	REQUIRE(remote);
-	const HeldRescanHost::Release release(engineHost); // before the plugin goes, if the test ends early
+	const HeldTrackInfoHost::Release release(engineHost); // before the plugin goes, if the test ends early
 	plugin::remote::RemotePlugin& plugin = *remote;
 	REQUIRE(savedValue(plugin, "test:stall", g_offline) == 0.0);
-	// A stall of 1 ms that ends with a values rescan: the job thread refreshes the plugin.
-	flush(plugin, {paramEvent(g_rescan, 1.0), paramEvent(g_stall, 1.0)});
+	engineHost.armed.store(true);
+	std::thread slow([&] { plugin.trackInfoChanged(); });
+	const gnubase::test::StopAndJoin releaseAndJoin(engineHost.released, slow);
 	REQUIRE(eventually([&] { return engineHost.held.load(); }, 30000ms));
 
-	// The change doesn't wait for the refresh, and isn't lost: the plugin gets it before it activates. It returns while
-	// the refresh still holds the plugin, since only the test ends that; the guard ends it if the change waits.
+	// The change doesn't wait for the slow call, and isn't lost: the plugin gets it before it activates. It returns
+	// while the slow call still holds the plugin, since only the test ends that; the guard ends it if the change
+	// waits.
 	std::atomic<bool> changed{false};
 	std::atomic<bool> returned{false};
 	std::thread change(
@@ -3295,8 +3301,9 @@ TEST_CASE(
 			changed = plugin.setProcessMode(plugin::ProcessMode::Offline);
 			returned = true;
 		});
-	const gnubase::test::StopAndJoin releaseAndJoin(engineHost.released, change);
+	const gnubase::test::StopAndJoin joinChange(change);
 	CHECK(eventually([&] { return returned.load(); }, 30000ms));
+	joinChange.join();
 	releaseAndJoin.join();
 	CHECK(changed);
 	CHECK(savedValue(plugin, "test:stall", g_offline) == 0.0);

@@ -241,7 +241,9 @@ namespace gnubase::engine::plugins
 		mutable std::mutex m_parameterMutex;
 		std::vector<PluginParameter> m_parameters;
 		std::vector<std::pair<uint32_t, uint32_t>> m_parameterIndex; // id → index in m_parameters, sorted by id
-		mutable std::mutex m_pluginMutex; // guards m_plugin's lifetime against main-thread queries and destroy
+		// Guards m_plugin's lifetime against main-thread queries and destroy. Lock order: before the remote proxy's
+		// m_callMutex; the proxy calls the engine's slot callbacks without holding its call lock.
+		mutable std::mutex m_pluginMutex;
 		// Audio thread: the gesture each parameter has open, if any, and the ids of the gestures reported.
 		std::vector<uint64_t> m_openGestures;
 		uint64_t m_nextGesture = 0;

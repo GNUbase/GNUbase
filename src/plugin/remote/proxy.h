@@ -340,7 +340,9 @@ namespace gnubase::plugin::remote
 		HostTrackInfo* m_hostTrackInfo = nullptr;
 		std::function<void()> m_onDestroy;
 
-		// Serializes the slow main-thread calls, which are never meant to overlap.
+		// Serializes the slow main-thread calls, which are never meant to overlap. Lock order: after a slot's
+		// m_pluginMutex; engine callbacks that read a slot (HostParams and the state/latency/tail/voices host
+		// extensions) are made without it held.
 		std::timed_mutex m_callMutex;
 		// Guards the binding pointer, the cached info and the parameter index; never held while waiting for the host.
 		mutable std::mutex m_mutex;
