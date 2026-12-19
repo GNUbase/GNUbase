@@ -117,9 +117,11 @@ namespace gnubase::engine
 		{
 			Json sends = Json::array();
 			for (const Send& send : saved.sends)
-				sends.push_back(
-					{{"destination", send.destination}, {"destinationName", destinationName(project, send.destination)},
-						{"on", send.on}, {"level", send.level}, {"preFader", send.preFader}});
+			{
+				Json item = toJson(send);
+				item["destinationName"] = destinationName(project, send.destination);
+				sends.push_back(std::move(item));
+			}
 			Json slots = Json::array();
 			for (const Slot& slot : saved.slots)
 				slots.push_back(toJson(slot));
@@ -173,6 +175,7 @@ namespace gnubase::engine
 					checkedNumber(sends[s].value("level", Json(0.0)), 0.0, g_minChannelVolume, g_maxChannelVolume,
 						name + " send " + std::to_string(s + 1) + " level"),
 					sends[s].value("preFader", false)};
+				readSendPanning(settings.sends[s], sends[s]);
 				saved.sendNames[s] = sends[s].value("destinationName", std::string());
 			}
 			const Json slots = entry.value("slots", Json::array());

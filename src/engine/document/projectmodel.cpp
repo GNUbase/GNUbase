@@ -1731,7 +1731,13 @@ namespace gnubase::engine
 			{
 				channel = Channel{project.newId(), track.id, format, 0, 0, {}, 0.0, 0.0};
 				if (hasAudio)
+				{
 					channel->output = folderOutput(project, parent);
+					const bool link =
+						context.call("settings.get", {{"key", "audio.linkSendPanners"}}).at("value").get<bool>();
+					for (Send& send : channel->sends)
+						send.linkPan = link;
+				}
 				if (type == TrackType::Audio)
 				{
 					const auto mainInput = std::find_if(project.busses.begin(), project.busses.end(),
@@ -2508,6 +2514,13 @@ namespace gnubase::engine
 				if (item.contains("level"))
 					send.level = std::clamp(item.at("level").get<double>(), g_minChannelVolume, project.maxVolume);
 				send.preFader = item.value("preFader", send.preFader);
+				const bool panEdit = item.contains("pan") || item.contains("panLeft") || item.contains("panRight") ||
+					item.contains("panner");
+				require(!item.value("linkPan", send.linkPan) || !panEdit,
+					"a linked send panner cannot be edited; unlink it first");
+				Json settings = toJson(send);
+				settings.update(item);
+				readSendPanning(send, settings);
 			}
 		}
 
@@ -6728,7 +6741,9 @@ namespace gnubase::engine
 				"Tracks to New Folder); for a group track, their channels play into its channel (Group Track to "
 				"Selected Tracks), and for an effect track, they send to its channel with send (1 to 8), or else "
 				"their first send without a destination, switched on, after the fader and at the user setting "
-				"audio.defaultSendLevel (Effect Track to Selected Tracks, Add Effect Track to Send); tracks without "
+				"audio.defaultSendLevel (Effect Track to Selected Tracks, Add Effect Track to Send). New audio "
+				"channels' send panner links start from audio.linkSendPanners; existing tracks are unchanged. Tracks "
+				"without "
 				"an audio channel, such as MIDI tracks and folders without a group channel, without send those with "
 				"no free send, and those whose routing would close a loop are left out; for a VCA track, their "
 				"channels go into a new link group that it "
@@ -7020,7 +7035,12 @@ namespace gnubase::engine
 				"destination (a group/effect channel or its child bus, 0 for none), on, level (dB, from -144 to the "
 				"project's "
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
-				"strip's sections; default after the fader). A send starts off and without a destination. "
+				"strip's sections; default after the fader). Post-fader sends tap immediately after the fader, "
+				"before the channel panner and post-fader inserts. Each send has pan (-1 to 1), panner (balance or "
+				"combined), panLeft/panRight (-1 to 1) and linkPan (default false). Linked panners follow the "
+				"channel's "
+				"pan values and mode; setting pan, panLeft, panRight or panner while linked fails: unlink first. "
+				"A send pan edit never changes the dry signal. A send starts off and without a destination. "
 				"directRouting (audio channels only; each object changes only what it has, as project.get shows it) "
 				"changes the channel's direct routing after the fader and panner: summing (default false: one slot "
 				"plays; true: all active slots play together), routes [{slot (1 to 8), destination (slot 1 mirrors "
@@ -7082,10 +7102,12 @@ namespace gnubase::engine
 															"for Track Output."}}}}}})}}}}},
 						{"inputTransformer", {{"type", "object"}}}, {"preFaderSlots", integerSchema},
 						{"sends",
-							arraySchema(
-								objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
-												 {"level", numberSchema}, {"preFader", booleanSchema}},
-									{"send"}))},
+							arraySchema(objectSchema(
+								{{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
+									{"level", numberSchema}, {"preFader", booleanSchema}, {"pan", numberSchema},
+									{"panLeft", numberSchema}, {"panRight", numberSchema}, {"linkPan", booleanSchema},
+									{"panner", enumSchema({"balance", "combined"})}},
+								{"send"}))},
 						{"directRouting",
 							{{"type", "object"},
 								{"properties",

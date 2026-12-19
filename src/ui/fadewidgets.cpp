@@ -481,15 +481,23 @@ namespace gnubase::ui
 		// <crossfadedisplay>: the two events of a crossfade in one display (reference manual pp. 389-393): the event
 		// fading out up to the end of the crossfade area and the event fading in from its start, each as it is in a
 		// <waveform class="unfaded"> and as its fade plays it in a <waveform class="faded">, the fades' curves over
-		// them, and the area where the events overlap shaded in a <div class="area">. Each fade has a splice point
-		// (the Overlap control): a dashed <curve class="splice"> with a handle at its top, which a drag moves along
-		// the fade's stretch. Everything is given in fractions across the display, left to right, so that the document
-		// can zoom it: area, the crossfade area; out-span and in-span, the parts of the events shown; out-fade and
-		// in-fade, the stretches the fades play over, each "from:to"; out-splice and in-splice, the splice points
-		// through their stretches, between 0 and 1; out-peaks and in-peaks, the waveforms of the spans as a
-		// <fadedisplay> has its peaks; and the curves, as a <fadedisplay> has them: out-shape, out-interpolation and
-		// out-points, in-shape, in-interpolation and in-points. A drag of a splice point sets its attribute and
-		// sends "change" with the "side" ("in" or "out") and its new splice point as "value".
+		// them, and the area where the events overlap shaded in a <div class="area">. Each fade has four handles
+		// (a <curve class="handles out"> or "handles in", the splice point's first): the splice point's (the
+		// Overlap control, at the top of its dashed <curve class="splice">), the middle one on the curve at the
+		// splice point (which moves the fade), the length handle at the far end of the fade's stretch at the top
+		// (which resizes the fade without moving its splice point) and the resize handle at its other end at the
+		// bottom, at the crossfade area's edge (which resizes the area and moves the splice point with it). Everything
+		// is given in fractions across the display, left to right, so that the document can zoom it: area, the
+		// crossfade area; out-span and in-span, the parts of the events shown; out-fade and in-fade, the stretches
+		// the fades play over, each "from:to"; out-splice and in-splice, the splice points through their stretches,
+		// between 0 and 1; out-peaks and in-peaks, the waveforms of the spans as a <fadedisplay> has its peaks; and
+		// the curves, as a <fadedisplay> has them: out-shape, out-interpolation and out-points, in-shape,
+		// in-interpolation and in-points. A drag of a handle sends "change" with its "kind" ("splice", "middle",
+		// "length" or "resize"), the "side" ("in" or "out"), "value", where the handle is across the display, "start",
+		// where the handle was when it was grabbed, and "final", true when the mouse is released. A splice point's drag
+		// also sets its attribute, and its "value" is the new splice point; the middle and resize handles send only
+		// the final change, and show where the mouse holds them until then, while the document makes of the others
+		// what it likes by setting the attributes.
 		class CrossfadeDisplay final : public Rml::Element
 		{
 		public:
@@ -567,6 +575,57 @@ namespace gnubase::ui
 				double spliceAt() const { return stretch.from + (splice * (stretch.to - stretch.from)); }
 			};
 
+			// The four handles of a fade, in the order a press prefers them where they lie on each other.
+			enum class Kind : uint8_t
+			{
+				Splice,
+				Length,
+				Resize,
+				Middle
+			};
+			static constexpr std::array<Kind, 4> g_kinds = {Kind::Splice, Kind::Length, Kind::Resize, Kind::Middle};
+
+			static const char* kindName(Kind kind)
+			{
+				switch (kind)
+				{
+				case Kind::Splice:
+					return "splice";
+				case Kind::Length:
+					return "length";
+				case Kind::Resize:
+					return "resize";
+				case Kind::Middle:
+					return "middle";
+				}
+				return "";
+			}
+
+			// Where a handle is: across the display, and its height from 0 at the bottom to 1 at the top. A fade out's
+			// length handle is at the start of its stretch, its resize handle at the area's end; a fade in's the other
+			// way round.
+			static CurvePoint handleAt(const Side& side, Kind kind, bool grabbed)
+			{
+				double x = side.spliceAt();
+				double y = 1.0;
+				switch (kind)
+				{
+				case Kind::Splice:
+					break;
+				case Kind::Middle:
+					y = engine::fadeGain(side.fade, 0.5);
+					break;
+				case Kind::Length:
+					x = side.in ? side.stretch.to : side.stretch.from;
+					break;
+				case Kind::Resize:
+					x = side.in ? side.stretch.from : side.stretch.to;
+					y = 0.0;
+					break;
+				}
+				return {x, y, engine::AutomationShape::Linear, 0.0, grabbed, false};
+			}
+
 			std::string attribute(const Side& side, const char* what, const char* fallback = "") const
 			{
 				return GetAttribute<Rml::String>(std::string(side.name()) + "-" + what, fallback);
@@ -615,7 +674,15 @@ namespace gnubase::ui
 						const double at = side->spliceAt();
 						splice.push_back({at, 0.0, engine::AutomationShape::Linear, 0.0, false, false});
 						splice.push_back({at, 1.0, engine::AutomationShape::Linear, 0.0, false, false});
-						handle.push_back({at, 1.0, engine::AutomationShape::Linear, 0.0, m_grabbed == side, true});
+						for (const Kind kind : g_kinds)
+						{
+							const bool grabbed = m_grabbed == side && m_kind == kind;
+							CurvePoint point = handleAt(*side, kind, grabbed);
+							// The mouse holds a handle that only the document's answer to the drop moves.
+							if (grabbed && (kind == Kind::Middle || kind == Kind::Resize))
+								point.position += m_shift;
+							handle.push_back(point);
+						}
 					}
 					side->spliceLine->setPoints(std::move(splice), false, true);
 					side->handles->setPoints(std::move(handle), true);
@@ -638,55 +705,83 @@ namespace gnubase::ui
 				}
 				else if (event == Rml::EventId::Drag && m_grabbed != nullptr)
 				{
-					move(event);
+					move(event, false);
 				}
 				else if (event == Rml::EventId::Dragend && m_grabbed != nullptr)
 				{
-					move(event);
+					move(event, true);
 					m_grabbed = nullptr;
+					m_shift = 0.0;
 					show();
 				}
 			}
 
-			// Grabs the splice point nearest to the mouse, if one is near enough.
+			// Grabs the handle nearest to the mouse, if one is near enough.
 			void press(const Rml::Event& event)
 			{
 				const double x = mouseX(event);
 				const Rml::Vector2f size = GetBox().GetSize(Rml::BoxArea::Content);
-				double nearest =
-					g_grabRadius * (GetContext() != nullptr ? GetContext()->GetDensityIndependentPixelRatio() : 1.0F);
+				const float scale = GetContext() != nullptr ? GetContext()->GetDensityIndependentPixelRatio() : 1.0F;
+				const double y = 1.0 -
+					((event.GetParameter("mouse_y", 0.0F) - GetAbsoluteOffset(Rml::BoxArea::Content).y) /
+						std::max(size.y, 1.0F));
+				double nearest = g_grabRadius * scale;
 				m_grabbed = nullptr;
 				for (Side* side : {&m_out, &m_in})
 				{
-					const double distance = std::abs(x - side->spliceAt()) * size.x;
-					if (side->stretch.to > side->stretch.from && distance <= nearest)
+					if (side->stretch.to <= side->stretch.from)
+						continue;
+					for (const Kind kind : g_kinds)
 					{
-						nearest = distance;
-						m_grabbed = side;
+						const CurvePoint handle = handleAt(*side, kind, false);
+						const double distance = std::hypot((x - handle.position) * size.x, (y - handle.value) * size.y);
+						if (distance < nearest)
+						{
+							nearest = distance;
+							m_grabbed = side;
+							m_kind = kind;
+							m_started = handle.position;
+							m_pressed = x;
+						}
 					}
 				}
+				m_shift = 0.0;
 				if (m_grabbed != nullptr)
 					show();
 			}
 
-			// Moves the grabbed splice point to the mouse, within its stretch, and tells the document.
-			void move(const Rml::Event& event)
+			// Moves the grabbed handle with the mouse and tells the document: a splice point moves along its stretch,
+			// the others are the document's to move, or only on the final change.
+			void move(const Rml::Event& event, bool last)
 			{
 				Side& side = *m_grabbed;
-				const double length = side.stretch.to - side.stretch.from;
-				side.splice = std::clamp((mouseX(event) - side.stretch.from) / length, g_spliceGap, 1.0 - g_spliceGap);
-				std::ostringstream text;
-				text.imbue(std::locale::classic());
-				text.precision(9);
-				text << side.splice;
-				m_changing = true;
-				SetAttribute(std::string(side.name()) + "-splice", text.str());
-				m_changing = false;
-				show();
+				const double x = mouseX(event);
 				Rml::Dictionary parameters;
 				parameters["side"] = Rml::String(side.name());
-				parameters["value"] = side.splice;
-				DispatchEvent(Rml::EventId::Change, parameters);
+				parameters["kind"] = Rml::String(kindName(m_kind));
+				parameters["final"] = last;
+				parameters["start"] = m_started;
+				if (m_kind == Kind::Splice)
+				{
+					const double length = side.stretch.to - side.stretch.from;
+					side.splice = std::clamp((x - side.stretch.from) / length, g_spliceGap, 1.0 - g_spliceGap);
+					std::ostringstream text;
+					text.imbue(std::locale::classic());
+					text.precision(9);
+					text << side.splice;
+					m_changing = true;
+					SetAttribute(std::string(side.name()) + "-splice", text.str());
+					m_changing = false;
+					parameters["value"] = side.splice;
+				}
+				else
+				{
+					m_shift = x - m_pressed;
+					parameters["value"] = m_started + m_shift;
+				}
+				show();
+				if (m_kind == Kind::Splice || m_kind == Kind::Length || last)
+					DispatchEvent(Rml::EventId::Change, parameters);
 			}
 
 			widgets::Listener m_listener{[this](Rml::Event& event) { listen(event); }};
@@ -694,8 +789,12 @@ namespace gnubase::ui
 			std::optional<Range> m_areaRange;
 			Side m_out;
 			Side m_in;
-			Side* m_grabbed = nullptr; // the side whose splice point the mouse holds
-			bool m_changing = false;   // the widget sets its own splice attribute
+			Side* m_grabbed = nullptr;  // the side whose handle the mouse holds
+			Kind m_kind = Kind::Splice; // which of its handles
+			double m_started = 0.0;     // where the handle was across the display when it was grabbed
+			double m_pressed = 0.0;     // where the mouse was then
+			double m_shift = 0.0; // how far the mouse has dragged it since, for handles the document moves on release
+			bool m_changing = false; // the widget sets its own splice attribute
 		};
 	}
 

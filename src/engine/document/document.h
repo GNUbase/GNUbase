@@ -239,11 +239,17 @@ namespace gnubase::engine
 		bool on = false;
 		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
 		bool preFader = false; // before the fader, so it doesn't follow the fader or the mute button
+		double pan = 0.0;
+		double panLeft = -1.0;
+		double panRight = 1.0;
+		StereoPanner panner = StereoPanner::Balance;
+		bool linkPan = false; // follows the channel's pan values instead of this send's
 	};
 
 	inline bool operator==(const Send& a, const Send& b)
 	{
-		return std::tie(a.destination, a.on, a.level, a.preFader) == std::tie(b.destination, b.on, b.level, b.preFader);
+		return std::tie(a.destination, a.on, a.level, a.preFader, a.pan, a.panLeft, a.panRight, a.panner, a.linkPan) ==
+			std::tie(b.destination, b.on, b.level, b.preFader, b.pan, b.panLeft, b.panRight, b.panner, b.linkPan);
 	}
 
 	// An audio channel has this many sends (reference manual p. 542).

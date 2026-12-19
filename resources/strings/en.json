@@ -687,6 +687,7 @@
 	},
 	"pool.cleanupTitle": "Clean Up Media Folders",
 	"pool.megabytes": "{size} MB",
+	"preferences.linkSendPanners": "Activate Link Panners for New Tracks",
 	"preset.addTitle": "Add Track from Preset",
 	"preset.keepBoth": "Channel and Patch",
 	"preset.keepChannel": "Channel",

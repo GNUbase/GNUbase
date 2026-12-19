@@ -30,7 +30,13 @@
      plays it, the fades' curves and, as a handle at the top of each dashed splice line, the Overlap controls: a
      drag of a handle (p. 392) is an edit of its Overlap field. Zoom In and Zoom Out zoom around the middle of the
      view, the arrows scroll it, and Zoom to Fade (p. 391) fits it to the crossfade area with half its length of the
-     events around it; Auto Zoom, on at first, fits it again after every nudge, length or preset. -->
+     events around it; Auto Zoom, on at first, fits it again after every nudge, length or preset. The display's
+     handles (pp. 393-395): the length handle of a fade is an edit of its Length field that keeps the splice point where
+     it is, the resize handle resizes the area with the splice point going along and the middle handle moves the fade,
+     both as crossfade.nudge. Previous and Next (Select Crossfade, p. 392) show the track's neighbouring crossfade,
+     and Project Selection Follows Fade selects its events in the project window. The Volume fields are the events'
+     volumes (audioEvent.set, sent with OK in one undo step with the crossfade), the Volume slider the audition's level
+     (audition.start). -->
 <rml>
 <head>
 	<title>Crossfade</title>
@@ -49,7 +55,7 @@
 		{
 			display: flex;
 			align-items: center;
-			height: 28dp;
+			height: 26dp;
 		}
 
 		.field .label
@@ -98,7 +104,7 @@
 		fadedisplay
 		{
 			width: 250dp;
-			height: 80dp;
+			height: 60dp;
 		}
 
 		#crossfade-displays
@@ -115,9 +121,15 @@
 			margin: 8dp 12dp 0 12dp;
 		}
 
-		#crossfade-zoom .label
+		#crossfade-zoom .label, #crossfade-select .label
 		{
 			margin-left: 12dp;
+		}
+
+		#crossfade-select slider
+		{
+			width: 70dp;
+			margin-left: 6dp;
 		}
 
 		#crossfade-message
@@ -168,6 +180,10 @@
 		end
 
 		local function milliseconds(value)
+			return string.format("%.1f", value)
+		end
+
+		local function decibels(value)
 			return string.format("%.1f", value)
 		end
 
@@ -274,22 +290,6 @@
 				dialog.linking = false
 			end
 			dialog.showSplices(document, false)
-			message(document, true, "")
-		end
-
-		-- A splice point's handle in the crossfade display moved (p. 392), as its Overlap field changed: with Symmetric
-		-- Fades on, or in equal gain or equal power, the other fade's splice point moves with it.
-		function dialog.dragSplice(document, event)
-			if dialog.splices == nil then
-				return
-			end
-			local side = event.parameters.side
-			dialog.splices[side] = tonumber(event.parameters.value)
-			local symmetric = document:GetElementById("crossfade-symmetric")
-			if dialog.mode ~= "custom" or (symmetric ~= nil and symmetric:HasAttribute("checked")) then
-				dialog.splices[side == "in" and "out" or "in"] = dialog.splices[side]
-			end
-			dialog.showSplices(document, true)
 			message(document, true, "")
 		end
 
@@ -497,10 +497,14 @@
 			dialog.to = tonumber(document:GetAttribute("to"))
 			local project = gnubase.project.get()
 			local crossfade = nil
+			-- The volumes of the two events as their fields show them (p. 390).
+			dialog.volumes = {}
 			for _, event in ipairs(project.audioEvents) do
 				if event.id == dialog.from then
 					dialog.outRate = framesPerMs(project, event)
+					dialog.volumes.out = decibels(event.volume)
 				elseif event.id == dialog.to then
+					dialog.volumes["in"] = decibels(event.volume)
 					dialog.inRate = framesPerMs(project, event)
 					dialog.track = event.track
 					crossfade = event.crossfade
@@ -508,6 +512,7 @@
 			end
 			dialog.rate = project.sampleRate
 			dialog.viewStart = nil -- fitted to the area by showWaves
+			dialog.holding = false
 			dialog.readSources(project)
 			local inLength, outLength = dialog.readArea(crossfade)
 			-- What the length fields show, and the clip frames they stand for while they show it.
@@ -554,6 +559,10 @@
 					' Crossfade.showWaves(document)"/><span class="label after">Fade In Overlap (%)</span>' ..
 					'<input type="text" class="short" id="crossfade-in-overlap" value="' ..
 					percent(inSplice) .. '" onchange="Crossfade.chooseOverlap(document, \'in\')"/>') ..
+				field("Fade Out Volume (dB)", '<input type="text" class="short" id="crossfade-out-volume" value="' ..
+					dialog.volumes.out .. '"/><span class="label after">Fade In Volume (dB)</span>' ..
+					'<input type="text" class="short" id="crossfade-in-volume" value="' .. dialog.volumes["in"] ..
+					'"/>') ..
 				'<div class="field"><span class="label">Splice Point Offset (%)</span>' ..
 				'<textdisplay id="crossfade-splice-offset" value="' .. percent(outSplice - inSplice) .. '"/>' ..
 				'<span class="label after">Symmetric Fades</span>' ..
@@ -564,6 +573,7 @@
 			dialog.applyMode(document)
 			dialog.showPresets(document, "")
 			dialog.showWaves(document)
+			dialog.showSelect(document)
 			-- Peaks still being made show when they are.
 			FadeWaves.stop(dialog.following)
 			dialog.following = FadeWaves.follow(function() return {dialog.outSource, dialog.inSource} end,
@@ -643,7 +653,25 @@
 			if parameters.mode == "custom" then
 				parameters.outSplicePoint = outOverlap
 			end
-			finish(document, pcall(gnubase.crossfade.set, parameters))
+			-- Volumes (p. 390) are the events' own, as their volume handles change them: only those that were edited.
+			local commands = {{command = "crossfade.set", parameters = parameters}}
+			for _, side in ipairs({"out", "in"}) do
+				local text = valueOf(document, "crossfade-" .. side .. "-volume")
+				if text ~= dialog.volumes[side] then
+					local volume = tonumber(text)
+					if volume == nil or volume < -144 or volume > 6 then
+						finish(document, false, "Volumes must be numbers of dB from -144 to 6")
+						return
+					end
+					commands[#commands + 1] = {command = "audioEvent.set",
+						parameters = {event = side == "out" and dialog.from or dialog.to, volume = volume}}
+				end
+			end
+			if #commands == 1 then
+				finish(document, pcall(gnubase.crossfade.set, parameters))
+			else
+				finish(document, pcall(gnubase.history.transaction, {description = "Edit Crossfade", commands = commands}))
+			end
 		end
 
 		-- The settings shown as editing.defaultCrossfade and crossfade presets have them, or nil if a length isn't a
@@ -791,10 +819,13 @@
 			end
 			local ok, failure = pcall(gnubase.crossfade.nudge, parameters)
 			message(document, ok, failure)
-			if not ok then
-				return
+			if ok then
+				dialog.refresh(document)
 			end
-			-- The area changed: a length field still showing what it showed shows the crossfade's length now.
+		end
+
+		-- The area changed: a length field still showing what it showed shows the crossfade's length now.
+		function dialog.refresh(document)
 			local crossfade = nil
 			local project = gnubase.project.get()
 			for _, event in ipairs(project.audioEvents) do
@@ -840,7 +871,7 @@
 			FadeWaves.show(document:GetElementById("crossfade-out-display"), out, out.frames - outFrames, outFrames)
 			FadeWaves.show(document:GetElementById("crossfade-in-display"), into, 0, inMs * into.rate)
 			local auto = document:GetElementById("crossfade-auto-zoom")
-			if dialog.viewStart == nil or (auto ~= nil and auto:HasAttribute("checked")) then
+			if dialog.viewStart == nil or (not dialog.holding and auto ~= nil and auto:HasAttribute("checked")) then
 				dialog.fitView()
 			end
 			dialog.showArea(document)
@@ -886,6 +917,185 @@
 				math.min(first + width, dialog.inEnd))
 		end
 
+		-- A project sample from a place across the crossfade display.
+		local function sampleAt(value)
+			return dialog.viewStart + value * (dialog.viewEnd - dialog.viewStart)
+		end
+
+		local function symmetric(document)
+			local box = document:GetElementById("crossfade-symmetric")
+			return box ~= nil and box:HasAttribute("checked")
+		end
+
+		-- A handle of the crossfade display moved (pp. 392-395). The splice point's handle is an edit of its Overlap
+		-- field: with Symmetric Fades on, or in equal gain or equal power, the other fade's splice point moves with
+		-- it. The length handle is an edit of its fade's Length field that keeps its splice point where it is in the
+		-- project, with Symmetric Fades both lengths. Both follow the mouse; the view stays where it is until the drop.
+		-- The middle handle and the resize handle send only the drop: the middle one moves the fade (the area, with
+		-- Symmetric Fades or in equal gain and equal power; in custom only that fade's end of it), the resize one
+		-- resizes the area, with its splice point going with it, by moving the end of the event fading out (the fade
+		-- out's) or the start of the one fading in (the fade in's), both opposite ways with Symmetric Fades. Each is
+		-- a crossfade.nudge, which Cancel doesn't take back.
+		function dialog.dragHandle(document, event)
+			if dialog.splices == nil or dialog.viewStart == nil then
+				return
+			end
+			local parameters = event.parameters
+			local side, kind = parameters.side, parameters.kind
+			local together = dialog.mode ~= "custom" or symmetric(document)
+			if kind == "splice" then
+				dialog.splices[side] = tonumber(parameters.value)
+				if together then
+					dialog.splices[side == "in" and "out" or "in"] = dialog.splices[side]
+				end
+				dialog.showSplices(document, true)
+				message(document, true, "")
+			elseif kind == "length" then
+				dialog.dragLength(document, side, sampleAt(parameters.value))
+				if parameters.final then
+					dialog.holding = false
+					local auto = document:GetElementById("crossfade-auto-zoom")
+					if auto ~= nil and auto:HasAttribute("checked") then
+						dialog.fitView()
+					end
+					dialog.showArea(document)
+				end
+			elseif parameters.final then
+				local delta = math.floor(sampleAt(parameters.value) - sampleAt(parameters.start) + 0.5)
+				local nudges = {}
+				if kind == "middle" then
+					nudges[1] = {together and "fade" or (side == "out" and "fadeOut" or "fadeIn"), delta}
+				else
+					nudges[1] = {side == "out" and "fadeOut" or "fadeIn", delta}
+					if symmetric(document) then
+						nudges[2] = {side == "out" and "fadeIn" or "fadeOut", -delta}
+					end
+				end
+				if delta ~= 0 then
+					dialog.runNudges(document, nudges)
+				end
+			end
+		end
+
+		-- The fade's length (side "out" or "in") as its length handle puts it at a project sample, at least 0.1 ms and
+		-- at most the overlap, with its splice point where it was in the project when the drag began.
+		function dialog.dragLength(document, side, at)
+			local perMs = dialog.rate / 1000
+			local id = "crossfade-" .. side .. "-length"
+			local function from(ms)
+				return side == "out" and dialog.areaEnd - ms * perMs or dialog.areaStart
+			end
+			if not dialog.holding then
+				dialog.holding = true
+				local old = math.max(0, math.min(shownMs(document, id), dialog.overlap))
+				dialog.heldSplice = from(old) + dialog.splices[side] * old * perMs
+			end
+			local length = side == "out" and dialog.areaEnd - at or at - dialog.areaStart
+			local ms = math.max(0.1, math.min(length / perMs, dialog.overlap))
+			local splice = math.max(0.01, math.min(0.99, (dialog.heldSplice - from(ms)) / (ms * perMs)))
+			dialog.splices[side] = splice
+			if dialog.mode ~= "custom" or symmetric(document) then
+				dialog.splices[side == "in" and "out" or "in"] = splice
+			end
+			dialog.linking = true
+			document:GetElementById(id):SetAttribute("value", milliseconds(ms))
+			if symmetric(document) then
+				document:GetElementById("crossfade-" .. (side == "in" and "out" or "in") .. "-length"):SetAttribute(
+					"value", milliseconds(ms))
+			end
+			dialog.linking = false
+			dialog.showSplices(document, true)
+			dialog.showWaves(document)
+			message(document, true, "")
+		end
+
+		-- Moves the ends of the crossfade's area with one crossfade.nudge each, {move, delta}, as one undo step.
+		function dialog.runNudges(document, nudges)
+			local commands = {}
+			for i, nudge in ipairs(nudges) do
+				commands[i] = {command = "crossfade.nudge",
+					parameters = {event = dialog.to, delta = nudge[2], move = nudge[1]}}
+			end
+			local ok, failure = pcall(gnubase.history.transaction,
+				{description = "Nudge Crossfade", commands = commands})
+			message(document, ok, failure)
+			-- The handle goes back where the area is, nudged or not.
+			dialog.refresh(document)
+		end
+
+		-- The crossfades that play on the editor's track, by where the event fading in starts: {from, to} ids.
+		local function crossfades()
+			local project = gnubase.project.get()
+			local ids = {}
+			for _, event in ipairs(project.audioEvents) do
+				if event.track == dialog.track then
+					ids[#ids + 1] = event.id
+				end
+			end
+			local info = gnubase.event.get{events = ids}.events
+			local where = {}
+			for i, id in ipairs(ids) do
+				where[id] = info[i]
+			end
+			local found = {}
+			for _, event in ipairs(project.audioEvents) do
+				local out = nil
+				if type(event.crossfade) == "table" then
+					out = where[event.crossfade.from]
+				end
+				local into = where[event.id]
+				if out ~= nil and into ~= nil and out.start < into.start and into.start < out["end"] and
+					out["end"] < into["end"] then
+					found[#found + 1] = {from = event.crossfade.from, to = event.id, start = into.start}
+				end
+			end
+			table.sort(found, function(a, b) return a.start < b.start end)
+			return found
+		end
+
+		-- Enables the Select Crossfade buttons that have a crossfade to go to.
+		function dialog.showSelect(document)
+			local found = crossfades()
+			local index = 0
+			for i, crossfade in ipairs(found) do
+				if crossfade.to == dialog.to then
+					index = i
+				end
+			end
+			for button, to in pairs({previous = index - 1, next = index + 1}) do
+				local control = document:GetElementById("crossfade-select-" .. button)
+				if found[to] == nil then
+					control:SetAttribute("disabled", "")
+				else
+					control:RemoveAttribute("disabled")
+				end
+			end
+		end
+
+		-- Select Crossfade (p. 392): the editor shows the previous (direction -1) or next (1) crossfade of its track,
+		-- as it opens, which drops what its fields changed but not the nudges. With Project Selection Follows Fade on,
+		-- the project window selects the crossfade's two events.
+		function dialog.selectCrossfade(document, direction)
+			local found = crossfades()
+			for i, crossfade in ipairs(found) do
+				if crossfade.to == dialog.to and found[i + direction] ~= nil then
+					local target = found[i + direction]
+					document:SetAttribute("from", tostring(target.from))
+					document:SetAttribute("to", tostring(target.to))
+					dialog.load(document)
+					if document:GetElementById("crossfade-follows"):HasAttribute("checked") then
+						gnubase.ui.selectInProject{events = {target.from, target.to}}
+					end
+					return
+				end
+			end
+		end
+
+		-- The audition level, from the Volume slider (p. 392).
+		local function level(document)
+			return math.max(0, math.min(1, tonumber(valueOf(document, "crossfade-audition-level")) or 1))
+		end
+
 		-- Zoom In and Zoom Out: the view's width times factor around its middle, from a few samples to a few areas.
 		function dialog.zoom(document, factor)
 			if dialog.viewStart == nil then
@@ -929,7 +1139,7 @@
 				return
 			end
 			local ok, failure = pcall(gnubase.audition.start,
-				{track = dialog.track, position = position, ["end"] = to, events = events})
+				{track = dialog.track, position = position, ["end"] = to, events = events, level = level(document)})
 			document:GetElementById("crossfade-message").inner_rml = ok and "" or escape(tostring(failure))
 			dialog.playing = ok
 		end
@@ -973,7 +1183,7 @@
 				<button id="crossfade-preset-save" onclick="Crossfade.savePreset(document)">Save Preset</button>
 			</div>
 		</div>
-		<crossfadedisplay id="crossfade-area-display" onchange="Crossfade.dragSplice(document, event)"/>
+		<crossfadedisplay id="crossfade-area-display" onchange="Crossfade.dragHandle(document, event)"/>
 		<div id="crossfade-zoom" class="row">
 			<button id="crossfade-zoom-out" onclick="Crossfade.zoom(document, 2)" title="Zoom Out">Zoom Out</button>
 			<button id="crossfade-zoom-in" onclick="Crossfade.zoom(document, 0.5)" title="Zoom In">Zoom In</button>
@@ -982,6 +1192,14 @@
 			<button id="crossfade-zoom-fade" onclick="Crossfade.zoomToFade(document)" title="Zoom to Fade">Zoom to Fade</button>
 			<span class="label">Auto Zoom</span>
 			<input type="checkbox" id="crossfade-auto-zoom" checked onchange="Crossfade.chooseAutoZoom(document)"/>
+		</div>
+		<div id="crossfade-select" class="row">
+			<button id="crossfade-select-previous" onclick="Crossfade.selectCrossfade(document, -1)" title="Select Previous Crossfade">Previous</button>
+			<button id="crossfade-select-next" onclick="Crossfade.selectCrossfade(document, 1)" title="Select Next Crossfade">Next</button>
+			<span class="label">Project Selection Follows Fade</span>
+			<input type="checkbox" id="crossfade-follows"/>
+			<span class="label">Volume</span>
+			<slider id="crossfade-audition-level" min="0" max="1" value="1" step="0.01" title="Audition Volume"/>
 		</div>
 		<div id="crossfade-displays">
 			<fadedisplay id="crossfade-out-display" fade="out" onchange="Crossfade.draw(document, 'out', event)"/>

@@ -384,15 +384,35 @@
 	flex-shrink: 0;
 }
 
-.sampler-envelope.off, .sampler-node.off
+.sampler-envelope.off, .sampler-node.off, .sampler-node-rect.off
 {
 	display: none;
+}
+
+/* The focused node's Time and Level fields and Fixed Mode above a graph. */
+.sampler-envelope-bar
+{
+	display: flex;
+	align-items: center;
+	gap: 4dp;
+	margin: 2dp 6dp 0;
+}
+
+.sampler-envelope-bar .sampler-label
+{
+	width: auto;
+}
+
+.sampler-node-field
+{
+	width: 72dp;
 }
 
 .sampler-envelope-graph
 {
 	padding: 6dp;
 	margin: 2dp 6dp;
+	tab-index: auto; /* the keys select and take away nodes while it has the focus */
 }
 
 /* Inside the graph's padding, so that the nodes at its edges lie in the graph whole. */
@@ -400,6 +420,14 @@
 {
 	position: relative;
 	height: 64dp;
+	drag: drag; /* a drag on the curve draws the rectangle that selects nodes */
+}
+
+/* Code places the rectangle (left, top, width and height) inside the plot. */
+.sampler-node-rect
+{
+	position: absolute;
+	pointer-events: none;
 }
 
 .sampler-node
@@ -427,4 +455,5 @@
 	margin-top: -4dp;
 	cursor: resize;
 	drag: drag;
+	box-sizing: border-box;
 }
