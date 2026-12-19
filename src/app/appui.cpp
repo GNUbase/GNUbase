@@ -790,7 +790,7 @@ namespace gnubase::app
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		ui::registerLocalization(m_rmlui, m_strings);
-		ui::registerWidgets(m_rmlui);
+		ui::registerWidgets(m_rmlui, m_strings);
 		m_rmlui.loadCursors(resources / "cursors");
 		initLua(m_lua, m_shell);
 		addLocalizationFunctions();

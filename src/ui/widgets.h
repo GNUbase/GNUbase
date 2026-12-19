@@ -14,6 +14,7 @@ namespace Rml
 namespace gnubase::ui
 {
 	class RmlUi;
+	class StringTable;
 
 	// The event a <dialog> sends when it closes, with the parameter "result": "cancel" for Escape, or the result
 	// attribute of what closed it.
@@ -50,12 +51,12 @@ namespace gnubase::ui
 	// (value, checked, disabled) and in the state classes that the themes style, and report what the user changed
 	// with a "change" event whose "value" parameter is the new value, so data-value and data-checked bind them to data
 	// models. Call it before loading documents that use them.
-	void registerWidgets(RmlUi& rmlui);
+	void registerWidgets(RmlUi& rmlui, const StringTable& strings);
 
 	// The groups of widgets that registerWidgets registers, each in a source file of its own.
-	void registerValueWidgets(RmlUi& rmlui); // knobs, faders, sliders, value fields, meters
-	void registerPopupWidgets(RmlUi& rmlui); // menus, context menus, tooltips, dialogs
-	void registerViewWidgets(RmlUi& rmlui);  // list, tree and table views, splitters
-	void registerColorWidgets(RmlUi& rmlui); // the color picker
-	void registerFadeWidgets(RmlUi& rmlui);  // the fade display
+	void registerValueWidgets(RmlUi& rmlui);                             // knobs, faders, sliders, value fields, meters
+	void registerPopupWidgets(RmlUi& rmlui);                             // menus, context menus, tooltips, dialogs
+	void registerViewWidgets(RmlUi& rmlui);                              // list, tree and table views, splitters
+	void registerColorWidgets(RmlUi& rmlui, const StringTable& strings); // the color picker
+	void registerFadeWidgets(RmlUi& rmlui);                              // the fade display
 }

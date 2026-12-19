@@ -14,6 +14,7 @@
 #include "ui/livereload.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
+#include "ui/stringtable.h"
 #include "ui/themes.h"
 #include "ui/widgets.h"
 
@@ -1968,7 +1969,8 @@ TEST_CASE("a menu that opens in a floating strip's window of one row gets the ro
 	FakeStrips f(Json::object(), true); // the strip's own menu#status-menu
 	REQUIRE(f.laidOut);
 	// Menus that open and close, with their look, in the documents loaded from now on.
-	ui::registerWidgets(f.ui.rmlui);
+	const ui::StringTable strings(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
+	ui::registerWidgets(f.ui.rmlui, strings);
 	const ui::Themes themes(std::filesystem::path(GNUBASE_RESOURCES_DIR));
 	f.docking.setStripPlace("test", "statusBar", "floating");
 	REQUIRE(f.waitUntil([&f] { return f.docking.stripWindow("statusBar") != nullptr; }));
