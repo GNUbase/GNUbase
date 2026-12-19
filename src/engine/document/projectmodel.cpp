@@ -992,7 +992,7 @@ namespace gnubase::engine
 					for (const PluginParameter& each : reported->second)
 						if (each.id == lane.target.parameter && each.automatable && !each.hidden && !each.readOnly)
 							return processors::ParameterInfo{each.id, each.name, each.minimum, each.maximum,
-								each.defaultValue, each.unit, each.stepped, each.stepCount, {}};
+								each.defaultValue, {}, each.stepped, each.stepCount, {}};
 				return std::nullopt;
 			}
 			const processors::BuiltinInfo* info = nullptr;

@@ -19,8 +19,9 @@ then its defaults.
   range, default, unit, whether it is stepped, the names of a stepped parameter's values, its `module` (the group path a
   plugin reported for the parameter, empty for the others), its static value and its display text. For a parameter a
   plugin reported, its `unit` is the unit the plugin reports (VST3's `ParameterInfo::units`, e.g. `dB`; empty when the
-  plugin gives none), and the text comes from the plugin's `Params::paramValueToText` when it converts the value, and
-  from the generic number text otherwise.
+  plugin gives none) and is metadata only, since the value stays 0 to 1: the text comes from the plugin's
+  `Params::paramValueToText` when it converts the value, and from the generic number text, without the unit,
+  otherwise.
 - `parameter.set` takes a `value` or a `text`, one undo step, and `linked` (true by default). Text is the name of one of
   the parameter's options, or a number optionally followed by the unit, in any case and with any spacing (`"-6 dB"`,
   `"2.5s"`, `"rms"`); for a parameter a plugin reported, the plugin's own `Params::paramTextToValue` is tried first,

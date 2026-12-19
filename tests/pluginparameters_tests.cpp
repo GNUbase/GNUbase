@@ -1379,7 +1379,12 @@ TEST_CASE("a failed slot's parameter texts fall back to generic texts without as
 		if (each.at("name") == "Reported")
 		{
 			found = true;
-			CHECK(each.at("text") == "0.00 dB");
+			CHECK(each.at("text") == "0.00");
+			CHECK(each.at("unit") == "dB");
+			// The unit describes the plugin's plain values, not GNUbase's 0 to 1: typed text with it is refused.
+			const Result typed = client.call(
+				"parameter.set", {{"channel", setup.channel}, {"target", each.at("target")}, {"text", "-6 dB"}});
+			CHECK(!typed.ok());
 		}
 	CHECK(found);
 }
