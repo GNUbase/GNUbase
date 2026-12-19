@@ -567,6 +567,19 @@ namespace gnubase::engine
 		bool fromPlugin = true;
 	};
 
+	inline bool operator==(const PluginParameter& a, const PluginParameter& b)
+	{
+		return std::tie(a.id, a.name, a.module, a.minimum, a.maximum, a.defaultValue, a.stepCount, a.stepped,
+				   a.automatable, a.hidden, a.readOnly, a.value, a.fromPlugin) ==
+			std::tie(b.id, b.name, b.module, b.minimum, b.maximum, b.defaultValue, b.stepCount, b.stepped,
+				b.automatable, b.hidden, b.readOnly, b.value, b.fromPlugin);
+	}
+
+	inline bool operator!=(const PluginParameter& a, const PluginParameter& b)
+	{
+		return !(a == b);
+	}
+
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.
 	inline constexpr double g_minChannelVolume = -144.0;
 	inline constexpr double g_maxChannelVolume = 12.0;
@@ -2227,7 +2240,8 @@ namespace gnubase::engine
 		ObjectId activeMarkerTrack = 0; // the marker track that marker commands use by default, or 0
 		std::map<ObjectId, AutomationLane> automation;
 		// The parameters the plugins in the slots reported, by slot. Filled by the engine as plugins are made and as
-		// they change values (plugin.parameters, automation.pluginChanges); not part of the file or of undo.
+		// they change values (plugin.parameters, automation.pluginChanges); not part of the file, while undo of the
+		// commands that change them puts them back.
 		std::map<ObjectId, std::vector<PluginParameter>> pluginParameters;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;

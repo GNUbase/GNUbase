@@ -304,7 +304,10 @@ the plugin before the values set. The native project entry saves it as base64, a
 instrument device's state file under `plugins/`; a file without GNUbase's entry reads the id and state from the device.
 Automation lanes can target the reported parameters as `instrument` targets and play into the plugin. Loading another
 instrument clears its state and values, and the hosted instrument's parameter changes survive undo, redo and a project
-round trip ([plugin-slots.md](plugin-slots.md#instrument-slots-73)).
+round trip ([plugin-slots.md](plugin-slots.md#instrument-slots-73)). A hosted instrument's presets are listed, stepped,
+saved and loaded through the plugin preset commands with the channel's id as the slot, in GNUbase's `Plugin Presets`
+folder and the plugin's format-native presets; loading one replaces the sound in one undo step named Load plugin
+preset.
 
 ## Remaining work
 
@@ -315,7 +318,7 @@ this slice; #122, #123 and #195 remain open with partial work merged.
 
 Third-party instruments are offered in the instrument selector and the add track and Add Rack Instrument dialogs, and
 the engine hosts plugin instruments in `channel.set`, `track.add` and `instrument.createRack` (#73), with their
-parameters, state and automation wired. Native editors, generic control panels and presets for third-party instruments
+parameters, state, presets and automation wired. Native editors and generic control panels for third-party instruments
 are still to come, as are the conditional Activate Outputs and Side-Chaining controls (reference manual pp. 987–988)
 for instruments with extra outputs or side-chain inputs; built-in instruments expose one output and no side-chain input,
 while a hosted instrument's side-chain sources are set with `instrument.setSideChain` through the engine API
