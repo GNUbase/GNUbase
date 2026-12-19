@@ -1921,6 +1921,40 @@ meter .meter-peak
 	clip: always;
 }
 
+/* The track controls preset in use at the left and Switch Presets at the right, over the rows' lower edge; only the
+   button takes the pointer. */
+.track-list .track-list-footer
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: 24dp;
+	z-index: 2;
+	padding: 1dp 4dp;
+	box-sizing: border-box;
+	pointer-events: none;
+}
+
+.track-list .track-list-footer .track-preset-name
+{
+	float: left;
+	line-height: 22dp;
+}
+
+.track-list .track-list-footer button
+{
+	float: right;
+	pointer-events: auto;
+}
+
+/* A group of the track's controls (ui.trackControlGroups) stays on one line: it wraps as a whole. */
+.track-list .track-controls .control-group
+{
+	display: flex;
+	flex-wrap: nowrap;
+}
+
 .no-overviewLine .track-list .track-list-header
 {
 	height: 24dp;
