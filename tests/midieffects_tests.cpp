@@ -2127,7 +2127,10 @@ namespace
 {
 	// The registered controller of bank 2, index 3 at half of its 14 bits, at 10 on the first channel, as its four
 	// control changes (each a channel, controller and 7-bit value).
-	const std::vector<std::vector<int>> g_registeredChanges = {{0, 101, 2}, {0, 100, 3}, {0, 6, 64}, {0, 38, 0}};
+	std::vector<std::vector<int>> registeredChanges()
+	{
+		return {{0, 101, 2}, {0, 100, 3}, {0, 6, 64}, {0, 38, 0}};
+	}
 
 	RenderController registeredController()
 	{
@@ -2154,7 +2157,7 @@ TEST_CASE("an effect in an insert, a send or a send before the modifiers gets a 
 		  "which plays as its four control changes where it ends up",
 	"[unit]")
 {
-	enum class Place
+	enum class Place : uint8_t
 	{
 		Insert,
 		Send,
@@ -2186,11 +2189,11 @@ TEST_CASE("an effect in an insert, a send or a send before the modifiers gets a 
 	if (place != Place::Insert)
 	{
 		// The other instrument gets the four control changes, and no event of its own.
-		CHECK(controlChanges(sequencer.sendOutput(0)) == g_registeredChanges);
+		CHECK(controlChanges(sequencer.sendOutput(0)) == registeredChanges());
 		CHECK(sequencer.sendOutput(0)[0].offset == 10);
 		CHECK(sequencer.sendOutput(0)[3].offset == 10);
 	}
-	CHECK(controlChanges(out) == g_registeredChanges); // the track's own output has them too
+	CHECK(controlChanges(out) == registeredChanges()); // the track's own output has them too
 }
 
 TEST_CASE("a chased registered controller reaches the effects as one event, plays as its four control changes and "
@@ -2217,12 +2220,12 @@ TEST_CASE("a chased registered controller reaches the effects as one event, play
 		// To the strip alone: its effects and its output have nothing of it.
 		CHECK(effects->seen.empty());
 		CHECK(out.empty());
-		CHECK(controlChanges(*sequencer.stripChase()) == g_registeredChanges);
+		CHECK(controlChanges(*sequencer.stripChase()) == registeredChanges());
 	}
 	else
 	{
 		checkSeenAsOnePacket(effects->seen);
-		CHECK(controlChanges(out) == g_registeredChanges);
+		CHECK(controlChanges(out) == registeredChanges());
 		CHECK(sequencer.stripChase()->empty());
 	}
 }
