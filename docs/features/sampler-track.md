@@ -24,20 +24,18 @@ sampler is a GNUbase processor and runs inside the engine (architecture rule 3).
 | `sampler.undo`, `sampler.redo` | The sampler panel's own edit history (p. 730): undoes or redoes the last step, or `steps` of them, if they all changed only the sample or settings of the sampler track `track` (its channel's `sample`, parameters, `settingsB` and the pool's folders, files and clips a load adds, the step's `sampler` and `samplerTrack` in `history.get`) and are among the last 20 steps of the history; refuses otherwise, e.g. at a step of the mixer, an event, another track's name or another sampler track's settings, so that the panel never undoes what it doesn't show. Returns the history's `position` | p. 730 |
 
 Each but the queries and `sampler.undo` and `sampler.redo`, which move the history's position instead of making a step,
-is one undo step and emits `channel.changed`, but `sampler.slicePhrase` `midiPart.added` and
-`note.added` instead; `sampler.create` also `track.added`, and with a file `media.added`, `clip.added`, `clip.changed`
-and, for the first one, `poolFolder.added`. Another instrument
-(`channel.set`, or a track preset's in `track.loadPreset`) drops the sample and the B settings. A preset's settings
-are A: `track.savePreset` saves the settings that play as A without the others, so `track.loadPreset` and
-`track.addFromPreset` give a sampler A alone. A sampler's clip counts as used in the pool
+is one undo step and emits `channel.changed`, but `sampler.slicePhrase` `midiPart.added` and `note.added` instead;
+`sampler.create` also `track.added`, and with a file `media.added`, `clip.added`, `clip.changed` and, for the first one,
+`poolFolder.added`. Another instrument (`channel.set`, or a track preset's in `track.loadPreset`) drops the sample and
+the B settings. A preset's settings are A: `track.savePreset` saves the settings that play as A without the others, so
+`track.loadPreset` and `track.addFromPreset` give a sampler A alone. A sampler's clip counts as used in the pool
 (`pool.get`, `pool.removeUnused`, `clip.remove` refuses it, `media.removeMissing` empties the sampler) and in a backup
 (`project.backup`, p. 710: its `removeUnused` keeps it, and `minimize` copies a file that a sampler plays whole, as
 Start, End and the loop are shares of it). Imported and exported tracks (`track.import`, `track.export`) and track
 presets (`track.savePreset`, with the sample's file in the preset, and `track.loadPreset`) take their sample along,
 whose clip goes into the pool folder Sampler Tracks when the project hasn't the same one yet, as the drum pads' go into
-Drum Machine ([drum-track.md](drum-track.md)). The
-sample and both A/B settings are saved with the channel in `gnubase.json`; a clip that isn't in the pool when the
-project loads is dropped.
+Drum Machine ([drum-track.md](drum-track.md)). The sample and both A/B settings are saved with the channel in
+`gnubase.json`; a clip that isn't in the pool when the project loads is dropped.
 
 The sampler's settings are its parameters (`processor.list`, `parameter.set`, automatable like any instrument's):
 
@@ -186,12 +184,11 @@ How it plays:
 
 Not yet: Key F (p. 719), the envelope editors' selecting, copying and shaping of nodes (pp. 726-727), Hot Swap Preview
 Sample that restores the sample before (it loads the file selected in the Media Rack, which GNUbase hasn't yet), loading
-a MIDI part dragged onto the panel (rendered
-through its instrument, p. 711), and transferring the sample to another instrument, which needs a plugin wrapper
-extension for samples. The toolbar's Write Automation (with the write modes, #122) and preset section are open too
-(#1122), and so are the warp modes' remaining differences (p. 718): the Spectral modes stretch down to 0% (Speed stops
-at 12.5% in every mode), and Spectral HD and Spectral Vocal have no algorithms of their own (both use the Spectral
-preset now).
+a MIDI part dragged onto the panel (rendered through its instrument, p. 711), and transferring the sample to another
+instrument, which needs a plugin wrapper extension for samples. The toolbar's Write Automation (with the write modes,
+#122) and preset section are open too (#1122), and so are the warp modes' remaining differences (p. 718): the Spectral
+modes stretch down to 0% (Speed stops at 12.5% in every mode), and Spectral HD and Spectral Vocal have no algorithms of
+their own (both use the Spectral preset now).
 
 ## In the UI
 
@@ -284,8 +281,8 @@ root `.sampler-panel` has the class `.empty`):
 - **Sections** (`.sampler-section`): Playback, Pitch, Filter, Amp, LFO and Keyboard, a control per parameter of
   `processor.list`'s sampler (`[parameter]`, `#sampler-parameter-<id>`): a toggle for those that are on or off, a
   drop-down list for those with options, a value field for the others, each gesture one undo step (`parameter.set`
-  through `EngineBinding::sendStep`). The envelopes' node parameters have no controls of
-  their own: the envelope editors below show them.
+  through `EngineBinding::sendStep`). The envelopes' node parameters have no controls of their own: the envelope editors
+  below show them.
 - **Envelope editors** (`ui::SamplerPanel`, `src/ui/samplerenvelopes.cpp`, pp. 722-727): the Mod toggles in the Pitch,
   Filter and Amp sections' headers (`#sampler-envelope-toggle-pitch`, `-filter`, `-amp`, Show/Hide Pitch, Filter and Amp
   Modulators, p. 722) show the pitch, filter and amp envelope as a graph below the display (`#sampler-envelope-pitch`

@@ -4038,6 +4038,24 @@ TEST_CASE("sampler.undo and sampler.redo never move a step of another sampler tr
 	CHECK(run(client, "sampler.redo", {{"track", firstTrack}}).at("position") == before + 1);
 }
 
+TEST_CASE("sampler.undo and sampler.redo refuse a track that is no sampler track", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create");
+	const auto track = created.at("track").at("id").get<ObjectId>();
+	// A step that is no sampler step has no sampler track (0), which must not match a track of 0.
+	run(client, "track.set", {{"track", track}, {"name", "Keys"}});
+	const Json history = run(client, "history.get");
+	REQUIRE(history.at("steps").back().at("samplerTrack") == 0);
+	const int64_t position = history.at("position").get<int64_t>();
+	CHECK_THAT(reject(client, "sampler.undo", {{"track", 0}}), ContainsSubstring("sampler track"));
+	CHECK(run(client, "history.get").at("position") == position);
+	run(client, "history.undo");
+	CHECK_THAT(reject(client, "sampler.redo", {{"track", 0}}), ContainsSubstring("sampler track"));
+	CHECK(run(client, "history.get").at("position") == position - 1);
+}
+
 TEST_CASE(
 	"the first sample imported into a sampler track is a sampler step that sampler.undo takes back", "[integration]")
 {

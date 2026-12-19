@@ -5872,7 +5872,9 @@ namespace gnubase::engine
 				else
 				{
 					// The sampler panel's own history keeps the last g_samplerHistorySteps steps (p. 730).
-					require(step.samplerTrack == context.parameters().at("track").get<ObjectId>(),
+					// A step that changed no sampler settings has samplerTrack 0, which is no sampler track.
+					const auto track = context.parameters().at("track").get<ObjectId>();
+					require(track != 0 && step.samplerTrack == track,
 						"step " + std::to_string(index + 1) + " changed no settings of that sampler track");
 					require(index + g_samplerHistorySteps >= m_history.steps().size(),
 						"the sampler's history keeps only its last " + std::to_string(g_samplerHistorySteps) +
