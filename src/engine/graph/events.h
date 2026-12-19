@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -11,6 +13,15 @@ namespace gnubase::engine::graph
 	// resolution of MIDI 2.0 (see engine/midi/midivalues.h for MIDI 1.0).
 	struct ProcessEvent
 	{
+		// What a Type::Controller event is: a control change, or a registered (RPN) or assignable (NRPN) controller
+		// (#177, #737) as one event, which only the MIDI effects see (see parameter).
+		enum class ControllerKind : uint8_t
+		{
+			Control,
+			Registered,
+			Assignable,
+		};
+
 		enum class Type : uint8_t
 		{
 			NoteOn,
@@ -29,20 +40,31 @@ namespace gnubase::engine::graph
 
 		uint32_t offset = 0; // frame within the block
 		Type type = Type::NoteOn;
-		uint8_t channel = 0;           // MIDI channel, 0-15
-		uint8_t key = 0;               // notes: the pitch; see Type for the others
-		bool drumSound = false;        // notes played into a track: key is a drum sound's pitch, not an I-note
-		uint32_t output = 0;           // notes: 0 for the track, otherwise a stable MIDI output slot plus one
-		uint16_t velocity = 0;         // notes, 0-65535
-		uint32_t value = 0;            // 0-4294967295; see Type
-		uint32_t parameter = 0;        // parameter changes: the processor's parameter id
-		double parameterValue = 0.0;   // parameter changes: the new value
+		uint8_t channel = 0;    // MIDI channel, 0-15
+		uint8_t key = 0;        // notes: the pitch; see Type for the others
+		bool drumSound = false; // notes played into a track: key is a drum sound's pitch, not an I-note
+		uint32_t output = 0;    // notes: 0 for the track, otherwise a stable MIDI output slot plus one
+		uint16_t velocity = 0;  // notes, 0-65535
+		uint32_t value = 0;     // 0-4294967295; see Type
+		uint32_t parameter = 0; // parameter changes: the processor's parameter id; a registered or assignable
+								// controller: its number, 0-16383 (key is 0, value its 32 bits)
+		ControllerKind controllerKind = ControllerKind::Control; // controllers
+		double parameterValue = 0.0;                             // parameter changes: the new value
 		uint32_t ramp = 0;             // parameter changes: frames over which the value moves in a straight line from
 									   // the current one to the new one, the frame at offset still having the current
 									   // one; 0 jumps. Processors that don't glide take the new value at once.
 		const uint8_t* data = nullptr; // SysEx; valid during the block
 		uint32_t size = 0;
 	};
+
+	// Whether an event is a registered or assignable controller as one event (ProcessEvent::ControllerKind). The
+	// track's sequencer plays it as its four MIDI 1.0 control changes (midi::parameterControls) when its events leave
+	// it, so no other processor sees one.
+	inline bool isParameterController(const ProcessEvent& event)
+	{
+		return event.type == ProcessEvent::Type::Controller &&
+			event.controllerKind != ProcessEvent::ControllerKind::Control;
+	}
 
 	// Whether a controller is a pedal that holds notes: sustain (64), sostenuto (66) or hold 2 (69).
 	inline bool holdsNotes(uint8_t controller)
@@ -123,6 +145,28 @@ namespace gnubase::engine::graph
 				if (!remove(m_events[i]))
 					m_events[kept++] = m_events[i];
 			m_size = kept;
+			m_after = 0;
+		}
+
+		// Replaces each event that expand turns into events with them, in place: expand(event, made) writes up to
+		// made.size() events to made and returns how many, 0 for an event that stays. Events that don't fit in the
+		// buffer are dropped. The events added next come from another source.
+		template <typename Expand> void expand(Expand expand) noexcept
+		{
+			std::array<ProcessEvent, 4> made;
+			for (size_t i = 0; i < m_size; ++i)
+			{
+				size_t count = std::min(expand(m_events[i], made), made.size());
+				if (count == 0)
+					continue;
+				count = std::min(count, m_events.size() - m_size + 1);
+				for (size_t j = m_size; j > i + 1; --j)
+					m_events[j + count - 2] = m_events[j - 1];
+				for (size_t j = 0; j < count; ++j)
+					m_events[i + j] = made[j];
+				m_size += count - 1;
+				i += count - 1;
+			}
 			m_after = 0;
 		}
 

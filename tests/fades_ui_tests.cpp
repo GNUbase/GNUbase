@@ -1527,3 +1527,407 @@ TEST_CASE("the fade displays show an event's own clip frames at any sample rate 
 	click(app, "#crossfade-cancel");
 	closes(app, "#crossfade-editor");
 }
+
+namespace
+{
+	// A "from:to" attribute of an element, in fractions.
+	std::pair<double, double> rangeAttr(test::UiApp& app, const std::string& selector, const std::string& name)
+	{
+		const std::string text = attributes(app, selector).value(name, std::string());
+		INFO(selector << " " << name << "=" << text);
+		const size_t colon = text.find(':');
+		REQUIRE(colon != std::string::npos);
+		return {std::stod(text.substr(0, colon)), std::stod(text.substr(colon + 1))};
+	}
+
+	// The highest peak of the first or last column of a waveform, as a share of full scale.
+	double columnPeak(const ui::Waveform* wave, bool last)
+	{
+		REQUIRE(wave != nullptr);
+		REQUIRE(wave->channels().size() == 1);
+		const std::vector<int16_t>& high = wave->channels()[0].high;
+		REQUIRE(!high.empty());
+		return (last ? high.back() : high.front()) / 32767.0;
+	}
+}
+
+TEST_CASE(
+	"the crossfade editor shows both events in one display, with the area where they overlap, and zooms it", "[ui]")
+{
+	// Reference manual pp. 389-392: the advanced editor's display shows the fade out event and the fade in event with
+	// the crossfade area, their fades, and the splice points as handles, with Zoom to Fade and Auto Zoom.
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "ramp.wav";
+	std::vector<float> ramp(96000);
+	for (size_t i = 0; i < ramp.size(); ++i)
+		ramp[i] = static_cast<float>(i) / 96000.0F; // its level says which frame it is
+	test::writeWav(file, {ramp, 1, 48000});
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const Json media = app.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const uint64_t first = addEvent(app, track, clip, 0);
+	const uint64_t second = addEvent(app, track, clip, 36000); // the area is 36000 to 48000
+	REQUIRE(app.waitUntil([&app, &media]
+		{ return app.call("media.peaks", {{"media", media}, {"pixels", 16}}).at("status") == "ready"; }));
+	app.call("event.crossfade", {{"events", {first, second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({first, second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	const std::string area = "#crossfade-area-display";
+	const auto wave = [&app, &area](const char* kind) { return waveIn(app, area + " waveform." + kind); };
+	REQUIRE(
+		app.waitUntil([&wave] { return wave("unfaded.in") != nullptr && !wave("unfaded.in")->channels().empty(); }));
+
+	// The dialog fits on the smallest window the app is tested in.
+	{
+		Rml::Element* dialog = rmlElement(app, "#crossfade-editor");
+		REQUIRE(dialog != nullptr);
+		CHECK(dialog->GetScrollHeight() <= 684.0F);
+	}
+
+	// The view is the area with half its length around it: the area is the middle half. The events show their parts
+	// in view: the fade out event up to the area's end, the fade in event from its start.
+	CHECK(checked(app, "#crossfade-auto-zoom"));
+	CHECK(rangeAttr(app, area, "area").first == Catch::Approx(0.25));
+	CHECK(rangeAttr(app, area, "area").second == Catch::Approx(0.75));
+	CHECK(rangeAttr(app, area, "out-span").first == Catch::Approx(0.0));
+	CHECK(rangeAttr(app, area, "out-span").second == Catch::Approx(0.75));
+	CHECK(rangeAttr(app, area, "in-span").first == Catch::Approx(0.25));
+	CHECK(rangeAttr(app, area, "in-span").second == Catch::Approx(1.0));
+	// Their waveforms: the fade out event's frames 30000 to 48000, the fade in event's 0 to 18000.
+	CHECK(columnPeak(wave("unfaded.out"), false) == Catch::Approx(30000.0 / 96000.0).margin(0.002));
+	CHECK(columnPeak(wave("unfaded.out"), true) == Catch::Approx(0.5).margin(0.002));
+	CHECK(columnPeak(wave("unfaded.in"), false) == Catch::Approx(0.0).margin(0.002));
+	CHECK(columnPeak(wave("unfaded.in"), true) == Catch::Approx(18000.0 / 96000.0).margin(0.002));
+	CHECK(wave("unfaded.out")->span().start == Catch::Approx(0.0));
+	CHECK(wave("unfaded.out")->span().length == Catch::Approx(0.75));
+	// The fades' curves over the whole area, and their splice points in the middle with a handle each.
+	const ui::Curve* fadeOut = curveOf(app, area + " curve.line.out");
+	const ui::Curve* fadeIn = curveOf(app, area + " curve.line.in");
+	REQUIRE(fadeOut != nullptr);
+	REQUIRE(fadeIn != nullptr);
+	CHECK(fadeOut->points().front().position == Catch::Approx(0.25));
+	CHECK(fadeOut->points().front().value == Catch::Approx(1.0));
+	CHECK(fadeOut->points().back().position == Catch::Approx(0.75));
+	CHECK(fadeOut->points().back().value == Catch::Approx(0.0));
+	CHECK(fadeIn->points().front().value == Catch::Approx(0.0));
+	CHECK(fadeIn->points().back().value == Catch::Approx(1.0));
+	const ui::Waveform* fadedOut = wave("faded.out");
+	REQUIRE(fadedOut != nullptr);
+	CHECK(fadedOut->volume().gain * engine::curveGain(fadedOut->volume().points, 0.0) == Catch::Approx(1.0));
+	for (const char* side : {"out", "in"})
+	{
+		const ui::Curve* handle = curveOf(app, area + " curve.handles." + side);
+		REQUIRE(handle != nullptr);
+		REQUIRE(handle->points().size() == 4);
+		CHECK(handle->points()[0].position == Catch::Approx(0.5));
+	}
+
+	// Zoom In halves the view around its middle: the area fills it. Zoom Out twice shows it in the middle quarter; the
+	// arrows scroll a quarter of the view; Zoom to Fade fits it again.
+	click(app, "#crossfade-zoom-in");
+	CHECK(rangeAttr(app, area, "area").first == Catch::Approx(0.0));
+	CHECK(rangeAttr(app, area, "area").second == Catch::Approx(1.0));
+	click(app, "#crossfade-zoom-out");
+	click(app, "#crossfade-zoom-out");
+	CHECK(rangeAttr(app, area, "area").first == Catch::Approx(0.375));
+	CHECK(rangeAttr(app, area, "area").second == Catch::Approx(0.625));
+	click(app, "#crossfade-scroll-right");
+	CHECK(rangeAttr(app, area, "area").first == Catch::Approx(0.375 - 0.25));
+	click(app, "#crossfade-zoom-fade");
+	CHECK(rangeAttr(app, area, "area").first == Catch::Approx(0.25));
+	CHECK(rangeAttr(app, area, "area").second == Catch::Approx(0.75));
+	// The curve goes beyond the display when zoomed in; the waveform keeps its peaks for the part in view.
+	click(app, "#crossfade-zoom-in");
+	click(app, "#crossfade-zoom-in");
+	CHECK(fadeOut->points().front().position < 0.0);
+	CHECK(columnPeak(wave("unfaded.out"), false) > 30000.0 / 96000.0);
+	click(app, "#crossfade-zoom-fade");
+
+	// Auto Zoom fits the view after a nudge; without it the view stays where it is.
+	choose(app, "#crossfade-nudge-range", 2);
+	click(app, "#crossfade-nudge-out-left");
+	REQUIRE(app.waitUntil([&app] { return commands(app, "crossfade.nudge").size() == 1; }));
+	CHECK(app.waitUntil([&app, &area] { return rangeAttr(app, area, "area").second == Catch::Approx(0.75); }));
+	click(app, "#crossfade-auto-zoom");
+	CHECK_FALSE(checked(app, "#crossfade-auto-zoom"));
+	click(app, "#crossfade-nudge-out-left");
+	REQUIRE(app.waitUntil([&app] { return commands(app, "crossfade.nudge").size() == 2; }));
+	CHECK(app.waitUntil([&app, &area] { return rangeAttr(app, area, "area").second < 0.7; }));
+	click(app, "#crossfade-auto-zoom");
+	CHECK(rangeAttr(app, area, "area").second == Catch::Approx(0.75));
+}
+
+TEST_CASE("a drag of a splice point's handle in the crossfade display edits its Overlap field", "[ui]")
+{
+	// Reference manual pp. 390-392: the Overlap controls move the splice points; equal gain and Symmetric Fades link
+	// the fades', Custom lets each have its own, and the Splice Point Offset shows their distance.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	app.call("event.crossfade", {{"events", {events.first, events.second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({events.first, events.second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	const std::string area = "#crossfade-area-display";
+	const auto overlap = [&app](const char* side)
+	{ return std::stod(element(app, std::string("#crossfade-") + side + "-overlap").at("value").get<std::string>()); };
+	const auto splice = [&app, &area](const char* side)
+	{ return std::stod(attributes(app, area).at(std::string(side) + "-splice").get<std::string>()); };
+	const auto handleAt = [&app, &area](const char* side)
+	{ return curveOf(app, area + " curve.handles." + side)->points().at(0).position; };
+
+	// Equal gain: both fades' splice points move, at 0.5 in the middle of the area, which is the middle half.
+	CHECK(handleAt("in") == Catch::Approx(0.5));
+	app.ui().drag(std::nullopt, pointIn(app, area, 0.5, 0.95), pointIn(app, area, 0.6, 0.95));
+	CHECK(overlap("in") == Catch::Approx(70.0).margin(1.0));
+	CHECK(overlap("out") == Catch::Approx(overlap("in")));
+	CHECK(splice("in") == Catch::Approx(0.7).margin(0.01));
+	CHECK(splice("out") == Catch::Approx(splice("in")));
+	CHECK(handleAt("in") == Catch::Approx(0.6).margin(0.005));
+	CHECK(attributes(app, "#crossfade-in-display").at("splice").get<std::string>() ==
+		attributes(app, area).at("in-splice").get<std::string>());
+
+	// Custom: each fade's own, and the Splice Point Offset shows the distance. The handle nearer to the mouse is the
+	// one grabbed.
+	choose(app, "#crossfade-mode", 2);
+	type(app, "#crossfade-out-overlap", "25");
+	CHECK(handleAt("out") == Catch::Approx(0.375).margin(0.005));
+	app.ui().drag(std::nullopt, pointIn(app, area, 0.375, 0.95), pointIn(app, area, 0.45, 0.95));
+	CHECK(overlap("out") == Catch::Approx(40.0).margin(1.0));
+	CHECK(overlap("in") == Catch::Approx(70.0).margin(1.0));
+	CHECK(std::stod(attributes(app, "#crossfade-splice-offset").at("value").get<std::string>()) ==
+		Catch::Approx(overlap("out") - overlap("in")));
+
+	// OK sends the splice points the drags made.
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	const Json crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK(crossfade.at("splicePoint").get<double>() == Catch::Approx(0.7).margin(0.01));
+	CHECK(crossfade.at("outSplicePoint").get<double>() == Catch::Approx(0.4).margin(0.01));
+}
+
+namespace
+{
+	// Where an event is, in project samples, as event.get tells.
+	Json whereIs(test::UiApp& app, uint64_t id)
+	{
+		return app.call("event.get", {{"events", {id}}}).at("events").at(0);
+	}
+
+	// The crossfade display of an editor open on the two default events, and the helpers its tests share.
+	struct CrossfadeEditor
+	{
+		explicit CrossfadeEditor(test::UiApp& app) : display(app.appUi().showProject()), events(app)
+		{
+			REQUIRE(app.waitUntil([this] { return display.project().at("audioEvents").size() == 2; }));
+			app.call("event.crossfade", {{"events", {events.first, events.second}}});
+			REQUIRE(
+				app.waitUntil([this] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+			display.select({events.first, events.second});
+			run(app, "audio.crossfade", "#crossfade-editor");
+		}
+
+		ui::EventDisplay& display;
+		Events events;
+	};
+
+	double fieldNumber(test::UiApp& app, const char* id)
+	{
+		return std::stod(element(app, id).at("value").get<std::string>());
+	}
+}
+
+TEST_CASE("the length handles of the crossfade display resize the fades and keep their splice points", "[ui]")
+{
+	// Reference manual pp. 394-395: dragging a fade's length handle in the crossfade display is a change of its
+	// Length field, with Symmetric Fades both, and the splice point stays where it is in the project. The events
+	// overlap from 36000 to 48000, the middle half of the display.
+	test::UiApp app({900, 700});
+	const CrossfadeEditor editor(app);
+	const std::string area = "#crossfade-area-display";
+	const auto handle = [&app, &area](const char* side, size_t index)
+	{ return curveOf(app, area + " curve.handles." + side)->points().at(index); };
+
+	// Each fade has its splice point, length, resize and middle handle: a fade out's length handle at the top where
+	// its stretch starts, its resize handle at the bottom where the area ends.
+	CHECK(handle("out", 1).position == Catch::Approx(0.25));
+	CHECK(handle("out", 1).value == Catch::Approx(1.0));
+	CHECK(handle("out", 2).position == Catch::Approx(0.75));
+	CHECK(handle("out", 2).value == Catch::Approx(0.0));
+	CHECK(handle("in", 1).position == Catch::Approx(0.75));
+	CHECK(handle("in", 2).position == Catch::Approx(0.25));
+	CHECK(handle("in", 3).position == Catch::Approx(0.5));
+	CHECK(handle("in", 3).value == Catch::Approx(0.5));
+
+	// The middle handle is on the curve at the splice point: 0.71 of the full gain in equal power.
+	choose(app, "#crossfade-mode", 1);
+	CHECK(handle("in", 3).value == Catch::Approx(std::sqrt(0.5)).margin(0.01));
+	CHECK(handle("out", 3).value == Catch::Approx(std::sqrt(0.5)).margin(0.01));
+	choose(app, "#crossfade-mode", 2);
+	CHECK(fieldNumber(app, "#crossfade-out-length") == Catch::Approx(250.0));
+	// The fade out's length handle from 0.25 to 0.4 of the display: 39600, so the fade is 8400 samples, 175 ms, and
+	// its splice point, at 42000, is 0.2857 of it. The other fade is as it was and the view stays.
+	app.ui().drag(std::nullopt, pointIn(app, area, 0.25, 0.95), pointIn(app, area, 0.4, 0.95));
+	CHECK(fieldNumber(app, "#crossfade-out-length") == Catch::Approx(175.0).margin(0.6));
+	CHECK(fieldNumber(app, "#crossfade-out-overlap") == Catch::Approx(28.6).margin(0.3));
+	CHECK(fieldNumber(app, "#crossfade-in-length") == Catch::Approx(250.0));
+	CHECK(fieldNumber(app, "#crossfade-in-overlap") == Catch::Approx(50.0));
+	CHECK(rangeAttr(app, area, "area").first == Catch::Approx(0.25));
+	CHECK(rangeAttr(app, area, "out-fade").first == Catch::Approx(0.4).margin(0.002));
+	CHECK(handle("out", 1).position == Catch::Approx(0.4).margin(0.002));
+
+	// With Symmetric Fades the fade in's length handle sets both: 175 ms from 36000 to 44400, the splice points
+	// equal.
+	click(app, "#crossfade-symmetric");
+	app.ui().drag(std::nullopt, pointIn(app, area, 0.75, 0.95), pointIn(app, area, 0.6, 0.95));
+	CHECK(fieldNumber(app, "#crossfade-in-length") == Catch::Approx(175.0).margin(0.6));
+	CHECK(fieldNumber(app, "#crossfade-out-length") == Catch::Approx(fieldNumber(app, "#crossfade-in-length")));
+	CHECK(fieldNumber(app, "#crossfade-in-overlap") == Catch::Approx(71.4).margin(0.3));
+	CHECK(fieldNumber(app, "#crossfade-out-overlap") == Catch::Approx(fieldNumber(app, "#crossfade-in-overlap")));
+
+	// OK sends the lengths the handles made: 175 ms is 8400 frames for both fades, with the same splice points.
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	const Json crossfade = eventOf(app, editor.events.second).at("crossfade");
+	CHECK(crossfade.at("length").get<int64_t>() == Catch::Approx(8400).margin(48));
+	CHECK(crossfade.at("outLength").get<int64_t>() == Catch::Approx(8400).margin(48));
+	CHECK(crossfade.at("outSplicePoint").get<double>() == Catch::Approx(0.7143).margin(0.01));
+	CHECK(crossfade.at("splicePoint").get<double>() == Catch::Approx(0.7143).margin(0.01));
+
+	// A fade is never longer than the overlap, nor shorter than a tenth of a millisecond.
+	run(app, "audio.crossfade", "#crossfade-editor");
+	click(app, "#crossfade-symmetric");
+	app.ui().drag(std::nullopt, pointIn(app, area, 0.6, 0.95), pointIn(app, area, 0.99, 0.95));
+	CHECK(fieldNumber(app, "#crossfade-in-length") == Catch::Approx(250.0));
+	app.ui().drag(std::nullopt, pointIn(app, area, 0.75, 0.95), pointIn(app, area, 0.05, 0.95));
+	CHECK(fieldNumber(app, "#crossfade-in-length") == Catch::Approx(0.1).margin(0.05));
+	CHECK(fieldNumber(app, "#crossfade-out-length") == Catch::Approx(0.1).margin(0.05));
+}
+
+TEST_CASE("the resize and middle handles of the crossfade display resize the area and move the fade", "[ui]")
+{
+	// Reference manual pp. 393-395: the right handle of the fade out and the left handle of the fade in resize the
+	// crossfade area, with Symmetric Fades both ends the same amount in; the middle handle moves the fade. Each is
+	// a crossfade.nudge, applied when the mouse is released.
+	test::UiApp app({900, 700});
+	const CrossfadeEditor editor(app);
+	const std::string area = "#crossfade-area-display";
+	const auto& events = editor.events;
+	const auto edge = [&app](uint64_t id, const char* which) { return whereIs(app, id).at(which).get<int64_t>(); };
+
+	// The fade out's resize handle, 0.1 of the display (2400 samples) to the left: the fade out event ends there, to
+	// within a pixel of the mouse (40 samples).
+	app.ui().drag(std::nullopt, pointIn(app, area, 0.75, 0.05), pointIn(app, area, 0.65, 0.05));
+	REQUIRE(app.waitUntil([&] { return edge(events.first, "end") != 48000; }));
+	const int64_t end = edge(events.first, "end");
+	CHECK(end == Catch::Approx(45600).margin(100));
+	CHECK(edge(events.second, "start") == 36000);
+	// The fields that showed the whole overlap show the new one, and the view fits the area again.
+	CHECK(app.waitUntil([&app, end]
+		{ return fieldNumber(app, "#crossfade-out-length") == Catch::Approx((end - 36000) / 48.0).margin(0.1); }));
+	CHECK(rangeAttr(app, area, "area").first == Catch::Approx(0.25));
+
+	// With Symmetric Fades the fade in's resize handle moves the start of the fade in event right and the end of the
+	// fade out event left by as much, as one undo step: 0.1 of the view, which is twice the area wide (1920 samples).
+	click(app, "#crossfade-symmetric");
+	app.ui().drag(std::nullopt, pointIn(app, area, 0.25, 0.05), pointIn(app, area, 0.35, 0.05));
+	REQUIRE(app.waitUntil([&] { return edge(events.second, "start") != 36000; }));
+	const int64_t start = edge(events.second, "start");
+	CHECK(start - 36000 == Catch::Approx(1920).margin(80));
+	CHECK(end - edge(events.first, "end") == start - 36000);
+	app.call("history.undo");
+	CHECK(edge(events.second, "start") == 36000);
+	CHECK(edge(events.first, "end") == end);
+	app.call("history.redo");
+	CHECK(edge(events.second, "start") == start);
+	click(app, "#crossfade-symmetric");
+
+	// The middle handle moves the fade, in equal gain both ends: the view is twice the area (5760 samples) wide, and
+	// 0.1 of it 1152.
+	const int64_t shortEnd = edge(events.first, "end");
+	REQUIRE(app.waitUntil([&app, start, shortEnd]
+		{ return fieldNumber(app, "#crossfade-out-length") == Catch::Approx((shortEnd - start) / 48.0).margin(0.1); }));
+	app.ui().drag(std::nullopt, pointIn(app, area, 0.5, 0.5), pointIn(app, area, 0.6, 0.5));
+	REQUIRE(app.waitUntil([&] { return edge(events.second, "start") != start; }));
+	CHECK(edge(events.second, "start") - start == Catch::Approx(1152).margin(60));
+	CHECK(edge(events.first, "end") - shortEnd == edge(events.second, "start") - start);
+
+	// A move the events can't follow is refused with its reason.
+	const int64_t moved = edge(events.second, "start");
+	app.ui().drag(std::nullopt, pointIn(app, area, 0.25, 0.05), pointIn(app, area, 0.99, 0.05));
+	CHECK(app.waitUntil([&app] { return !element(app, "#crossfade-message").value("text", std::string()).empty(); }));
+	CHECK(edge(events.second, "start") == moved);
+}
+
+TEST_CASE("the crossfade editor's Select Crossfade buttons show the neighbouring crossfades", "[ui]")
+{
+	// Reference manual p. 392: Select Crossfade selects the previous or next crossfade area of the track, and Project
+	// Selection Follows Fade selects its events in the project window.
+	test::UiApp app({900, 700});
+	const CrossfadeEditor editor(app);
+	const auto& events = editor.events;
+	const Json project = app.call("project.get");
+	const uint64_t third = addEvent(app, events.track, project.at("clips").at(0).at("id"), 72000);
+	app.call("event.crossfade", {{"events", {events.second, third}}});
+	REQUIRE(app.waitUntil([&] { return eventOf(app, third).at("crossfade").is_object(); }));
+	// The editor shows its crossfade's neighbours: nothing before the first one.
+	click(app, "#crossfade-cancel");
+	closes(app, "#crossfade-editor");
+	editor.display.select({events.first, events.second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	CHECK(disabled(app, "#crossfade-select-previous"));
+	CHECK_FALSE(disabled(app, "#crossfade-select-next"));
+
+	// Next shows the crossfade of the second and third event: Remove then removes that one.
+	click(app, "#crossfade-select-next");
+	CHECK(app.waitUntil([&app] { return !disabled(app, "#crossfade-select-previous"); }));
+	CHECK(disabled(app, "#crossfade-select-next"));
+	// Without Project Selection Follows Fade the selection stays.
+	CHECK(editor.display.selection() == std::vector<uint64_t>{events.first, events.second});
+	click(app, "#crossfade-select-previous");
+	CHECK(app.waitUntil([&app] { return disabled(app, "#crossfade-select-previous"); }));
+	click(app, "#crossfade-follows");
+	click(app, "#crossfade-select-next");
+	REQUIRE(app.waitUntil([&] { return editor.display.selection() == std::vector<uint64_t>{events.second, third}; }));
+	click(app, "#crossfade-remove");
+	closes(app, "#crossfade-editor");
+	CHECK(eventOf(app, third).at("crossfade").is_null());
+	CHECK(eventOf(app, events.second).at("crossfade").is_object());
+}
+
+TEST_CASE("the crossfade editor's Volume fields set the events' volumes and its slider the audition level", "[ui]")
+{
+	// Reference manual pp. 390, 392: Volume changes the volume of the crossfaded events, as their volume handles do,
+	// and the Volume next to the audition buttons sets the audition level.
+	test::UiApp app({900, 700});
+	const CrossfadeEditor editor(app);
+	const auto& events = editor.events;
+	CHECK(fieldNumber(app, "#crossfade-out-volume") == Catch::Approx(0.0));
+	CHECK(fieldNumber(app, "#crossfade-in-volume") == Catch::Approx(0.0));
+
+	// The audition plays at the level of the slider.
+	app.ui().drag(std::nullopt, pointIn(app, "#crossfade-audition-level", 0.98, 0.5),
+		pointIn(app, "#crossfade-audition-level", 0.5, 0.5));
+	click(app, "#crossfade-play");
+	REQUIRE(app.waitUntil([&app] { return !commands(app, "audition.start").empty(); }));
+	CHECK(commands(app, "audition.start").back().at("level").get<double>() == Catch::Approx(0.5).margin(0.15));
+
+	// Only a volume that was edited is sent, with the crossfade, as one undo step; a number out of range is refused.
+	type(app, "#crossfade-in-volume", "-6.5");
+	type(app, "#crossfade-out-volume", "9");
+	click(app, "#crossfade-ok");
+	CHECK(app.waitUntil([&app] { return !element(app, "#crossfade-message").value("text", std::string()).empty(); }));
+	CHECK(open(app, "#crossfade-editor"));
+	type(app, "#crossfade-out-volume", "0.0");
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	CHECK(eventOf(app, events.second).at("volume").get<double>() == Catch::Approx(-6.5));
+	CHECK(eventOf(app, events.first).at("volume").get<double>() == Catch::Approx(0.0));
+	app.call("history.undo");
+	CHECK(eventOf(app, events.second).at("volume").get<double>() == Catch::Approx(0.0));
+}

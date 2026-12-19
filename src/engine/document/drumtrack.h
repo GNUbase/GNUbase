@@ -34,4 +34,8 @@ namespace gnubase::engine
 
 	// The drum machine's channel of a drum track, or nullptr for any other track.
 	const Channel* drumChannelOf(const Project& project, ObjectId track);
+
+	// The channel of the built-in drum machine the track plays: a drum track's own, or the instrument track's that a
+	// MIDI track plays to; nullptr for none.
+	const Channel* playedDrums(const Project& project, ObjectId track);
 }

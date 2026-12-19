@@ -124,6 +124,9 @@ namespace gnubase::engine
 		// Whether it changed mixer parameters (volume, pan, routing, the pre section, EQ, the strip, sends, inserts or
 		// a bus's fader, reference manual p. 450): what a mixer's History tab lists (pp. 443-444).
 		bool mixer = false;
+		// The sampler track whose sample or settings it changed and nothing else, what the sampler panel's own undo
+		// history lists (reference manual p. 730); 0: no such step.
+		ObjectId samplerTrack = 0;
 		// NOLINTNEXTLINE(readability-redundant-member-init): aggregate callers may omit this field, also with GCC
 		std::vector<ObjectId> movedTracks{}; // explicit track moves, including moves within one folder
 	};
@@ -131,6 +134,14 @@ namespace gnubase::engine
 	// Whether a change is a mixer parameter change (reference manual p. 450): a change of channels, slots or busses
 	// and nothing else, so that what a track, an event or an automation lane changed is no mixer parameter change.
 	bool mixerParameterChange(const ProjectChange& change);
+
+	// The sampler track whose sample or settings a change changed (reference manual p. 730): its channel's sample,
+	// parameters and A/B settings, and the pool's folders, files and clips that loading a sample adds, and nothing
+	// else. 0: it is no such change, or it changed more than one sampler track.
+	ObjectId samplerChange(const ProjectChange& change);
+
+	// How many of the last steps the sampler panel's own history keeps (reference manual p. 730).
+	inline constexpr size_t g_samplerHistorySteps = 20;
 
 	// The steps before position() are done; the ones after it were undone and can be redone.
 	class History

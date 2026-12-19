@@ -293,7 +293,7 @@ namespace gnubase::plugin::remote
 		void publish(Binding* binding);
 		void idle() noexcept;   // [audio] ends a block's use of m_live
 		void awaitIdle() const; // [main] waits until the block under way, if any, has ended
-		void notified(Notification notification, uint32_t detail);
+		void notified(Notification notification, uint32_t detail, uint32_t extra);
 		void applyInfo(PluginInfo info, bool keepValues);
 		void setParams(const PluginInfo& info);
 		void rescanValues(const std::vector<double>& values);
@@ -338,9 +338,12 @@ namespace gnubase::plugin::remote
 		HostTail* m_hostTail = nullptr;
 		HostVoices* m_hostVoices = nullptr;
 		HostTrackInfo* m_hostTrackInfo = nullptr;
+		HostGui* m_hostGui = nullptr;
 		std::function<void()> m_onDestroy;
 
-		// Serializes the slow main-thread calls, which are never meant to overlap.
+		// Serializes the slow main-thread calls, which are never meant to overlap. Lock order: after a slot's
+		// m_pluginMutex; engine callbacks that read a slot (HostParams and the state/latency/tail/voices host
+		// extensions) are made without it held.
 		std::timed_mutex m_callMutex;
 		// Guards the binding pointer, the cached info and the parameter index; never held while waiting for the host.
 		mutable std::mutex m_mutex;
@@ -386,6 +389,10 @@ namespace gnubase::plugin::remote
 		std::atomic<uint32_t> m_notifications{0};
 		std::atomic<uint32_t> m_paramRescan{0};
 		std::atomic<uint32_t> m_notePortRescan{0};
+		// Pending HostGui calls: the resize size is width in the high 32 bits and height in the low 32 bits, 0
+		// meaning none; the closed state is 0 none, 1 closed, 2 closed and destroyed.
+		std::atomic<uint64_t> m_guiResize{0};
+		std::atomic<uint8_t> m_guiClosed{0};
 
 		// The binding the audio thread uses: m_busy is set while it does, so the main thread knows when an old
 		// binding is free. m_idled counts the blocks that ended, so a wait can't miss the short pause between two.

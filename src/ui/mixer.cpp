@@ -356,7 +356,8 @@ namespace gnubase::ui
 					knob(path + "q", "Q-Factor", 0.1, 12.0, 1.0) +
 					(band == 1 || band == 4 ? choice(path + "type", "EQ Type") : std::string()));
 			}
-			std::string sends;
+			std::string sends = row(R"(<button control="sendPanning" title="Send Panning">Panning</button>)"
+									R"(<button control="linkSendPanners" title="Link Panners">Link</button>)");
 			for (int send = 1; send <= g_sends; ++send)
 			{
 				const std::string path = "sends." + std::to_string(send) + ".";
@@ -369,6 +370,12 @@ namespace gnubase::ui
 					.append(R"(" contextmenu="mixer-send-slot-menu">)")
 					.append(controls)
 					.append("</div>");
+				sends += R"(<div class="mixer-row hidden" send-pan=")" + std::to_string(send) + R"(">)";
+				sends += toggle(path + "linkPan", "Link Send Panner to Channel Panner", "Link");
+				sends += choice(path + "panner", "Send Panner");
+				sends += knob(path + "pan", "Send Pan", -1.0, 1.0, 0.0);
+				sends += knob(path + "panLeft", "Send Left Pan", -1.0, 1.0, -1.0);
+				sends += knob(path + "panRight", "Send Right Pan", -1.0, 1.0, 1.0) + "</div>";
 			}
 			std::string rml = section("pre", "Pre",
 				knob("pre.gain", "Pre-Gain", -24.0, 24.0, 0.0) + toggle("pre.phase", "Phase", "Ø") +
@@ -440,6 +447,8 @@ namespace gnubase::ui
 		// type of EQ band 1 or 4.
 		widgets::Options sectionChoices(const std::string& param)
 		{
+			if (endsWith(param, ".panner"))
+				return {{"balance", "Balance"}, {"combined", "Combined"}};
 			if (endsWith(param, ".slope"))
 				return {{"6", "6 dB"}, {"12", "12 dB"}, {"24", "24 dB"}, {"36", "36 dB"}, {"48", "48 dB"}};
 			if (param == "eq.bands.1.type")
@@ -724,7 +733,7 @@ namespace gnubase::ui
 			for (const Json& bus : project.at("busses"))
 				if (bus.at("direction") == direction && bus.at("parent") == 0)
 					result.push_back({bus.at("id").get<uint64_t>(), 0, direction, bus.at("name").get<std::string>(),
-						nullptr, {}, {}, bus.value("volume", 0.0), false, false, &bus});
+						nullptr, {}, {}, bus.value("volume", 0.0), false, false, false, &bus});
 		};
 		busses("input");
 		std::map<uint64_t, const Json*> channels;
@@ -741,7 +750,8 @@ namespace gnubase::ui
 				track.value("picture", std::string()),
 				color.is_string() && relativeLuminance(color.get<std::string>()).has_value() ? color.get<std::string>()
 																							 : std::string(),
-				0.0, !track.value("frozen", Json()).is_null(), track.value("writeAutomation", false)});
+				0.0, !track.value("frozen", Json()).is_null(), track.value("writeAutomation", false),
+				track.value("trimAutomation", false)});
 		}
 		busses("output");
 		return result;
@@ -846,6 +856,8 @@ namespace gnubase::ui
 		std::string layout = m_kind == MixerKind::Window ? R"(<button type="toggle" toggle="menuBar">Menu Bar</button>)"
 														   R"(<button type="toggle" toggle="left">Left Zone</button>)"
 														 : "";
+		layout +=
+			R"(<button type="toggle" trim-toggle="">)" + encode(m_strings.text("automation.showTrim")) + "</button>";
 		layout += R"(<div setup-presets="channel"/><button setup-preset-save="channel">Save Preset</button>)"
 				  R"(<button setup-all="channel">Show All</button><button setup-reset="channel">Reset All</button>)"
 				  R"(<div setup="channel"/>)";
@@ -1095,10 +1107,11 @@ namespace gnubase::ui
 						requestLatencies();
 				}
 			}));
-		for (const char* key : {"audio.constrainLatency", "audio.defaultSendLevel", "audio.eqTransition",
-				 "meter.colorHandles", "meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime", "meter.position",
-				 "meter.fallback", "ui.colorizeMixerChannels", "ui.colorStrength", "ui.showSelectedChannelColor",
-				 "ui.selectionBrightness", "ui.selectOnSolo", "mixer.scrollToSelectedChannel"})
+		for (const char* key :
+			{"audio.constrainLatency", "audio.defaultSendLevel", "audio.eqTransition", "meter.colorHandles",
+				"meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime", "meter.position", "meter.fallback",
+				"ui.colorizeMixerChannels", "ui.colorStrength", "ui.showSelectedChannelColor", "ui.selectionBrightness",
+				"ui.selectOnSolo", "mixer.scrollToSelectedChannel", "mixer.showTrimAutomation"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
@@ -1155,6 +1168,9 @@ namespace gnubase::ui
 					requestQuickControls();
 			}));
 
+		requestHardwarePorts();
+		for (const char* name : {"audio.changed", "audio.portsChanged", "bus.added", "bus.removed", "project.reset"})
+			m_subscriptions.push_back(m_binding.on(name, [this](const engine::Event&) { requestHardwarePorts(); }));
 		m_insertRack = std::make_unique<InsertRack>(
 			m_binding, m_strings, root, "mixer", m_stepOwner, [this] { requestProject(); });
 		if (!settings)
@@ -1467,6 +1483,123 @@ namespace gnubase::ui
 			setEnabled(*button, undo);
 		if (Rml::Element* button = root->QuerySelector("#mixer-redo"))
 			setEnabled(*button, redo);
+	}
+
+	void Mixer::requestHardwarePorts()
+	{
+		m_binding.send("audio.ports", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_hardwarePorts = result.value;
+				for (const MixerChannel& channel : m_channels)
+					if (channel.bus != nullptr)
+						showChannel(channel.id);
+			});
+	}
+
+	void Mixer::showHardwareRouting(Rml::Element& strip, const Json& bus)
+	{
+		Rml::Element* section = strip.QuerySelector("[section=directRouting]");
+		if (section == nullptr || !bus.contains("directRouting"))
+			return;
+		const std::string state = bus.at("directRouting").dump() + m_hardwarePorts.dump();
+		if (attribute(*section, "hardware-state") == state)
+			return;
+		std::string rml;
+		const auto select = [](const std::string& attributes, const widgets::Options& choices, const std::string& value)
+		{
+			std::string rml = "<select " + attributes + ">";
+			for (const auto& [key, text] : choices)
+				rml += "<option value=\"" + encode(key) + "\"" + (key == value ? " selected" : "") + ">" +
+					encode(text) + "</option>";
+			return rml + "</select>";
+		};
+		widgets::Options formats{{"", "No Destination"}};
+		for (const std::string& format : engine::formatNames())
+			formats.emplace_back(format, format);
+		for (const Json& route : bus.at("directRouting").at("routes"))
+		{
+			const std::string slot = std::to_string(route.at("slot").get<int>());
+			const std::string attr = "hardware-route=\"" + slot + "\" ";
+			const std::string format = route.at("format").get<std::string>();
+			std::vector<std::string> ports = route.at("ports").get<std::vector<std::string>>();
+			if (slot == "1" && ports.empty())
+				for (const Json& resolved : m_hardwarePorts.value("busses", Json::array()))
+					if (resolved.at("bus") == bus.at("id"))
+						for (const Json& name : resolved.at("ports"))
+							ports.push_back(name.is_string() ? name.get<std::string>() : "");
+			const auto parsed = engine::formatFromName(format);
+			if (!parsed.has_value())
+				continue;
+			ports.resize(static_cast<size_t>(engine::channelCount(parsed.value())));
+			rml += R"(<div class="mixer-row"><button type="toggle" class="toggle" param="directRouting.routes.)";
+			rml += slot + ".active\"";
+			if (route.at("active").get<bool>())
+				rml += " checked";
+			if (slot != "1" && route.at("ports").empty())
+				rml += " disabled";
+			rml += ">";
+			rml += slot + "</button>";
+			rml += select(attr + "hardware-format title=\"Hardware Format\"" + (slot == "1" ? " disabled" : ""),
+				formats, slot != "1" && route.at("ports").empty() ? "" : format);
+			rml += "</div>";
+			for (size_t c = 0; c < ports.size(); ++c)
+			{
+				widgets::Options choices{{"", "Not Connected"}};
+				bool found = ports[c].empty();
+				for (const Json& port : m_hardwarePorts.value("outputs", Json::array()))
+				{
+					const std::string name = port.at("name").get<std::string>();
+					if (port.at("visible").get<bool>() || name == ports[c])
+						choices.emplace_back(name, port.at("showAs").get<std::string>());
+					found = found || name == ports[c];
+				}
+				if (!found)
+					choices.emplace_back(ports[c], ports[c] + " (Missing)");
+				rml += "<div class=\"mixer-row\">" +
+					select(attr + "hardware-port=\"" + std::to_string(c) + R"(" title="Hardware Port")", choices,
+						ports[c]) +
+					"</div>";
+			}
+		}
+		const bool updating = std::exchange(m_updating, true);
+		section->SetInnerRML(rml);
+		section->SetAttribute("hardware-state", state);
+		m_updating = updating;
+	}
+
+	void Mixer::changeHardwareRoute(Rml::Element& control, const Rml::Event& event)
+	{
+		const MixerChannel* channel = channelOf(&control);
+		if (channel == nullptr || channel->bus == nullptr)
+			return;
+		const int slot = std::stoi(attribute(control, "hardware-route"));
+		Json route = channel->bus->at("directRouting").at("routes").at(static_cast<size_t>(slot - 1));
+		const auto value = event.GetParameter<Rml::String>("value", "");
+		if (control.HasAttribute("hardware-format") && value.empty())
+		{
+			m_binding.send("bus.set",
+				{{"bus", channel->id}, {"directRouting", {{"routes", {{{"slot", slot}, {"ports", Json::array()}}}}}}});
+			return;
+		}
+		if (control.HasAttribute("hardware-format"))
+			route["format"] = value;
+		const auto format = engine::formatFromName(route.at("format").get<std::string>());
+		if (!format.has_value())
+			return;
+		std::vector<std::string> ports = route.at("ports").get<std::vector<std::string>>();
+		if (slot == 1 && ports.empty())
+			for (const Json& bus : m_hardwarePorts.value("busses", Json::array()))
+				if (bus.at("bus") == channel->id)
+					for (const Json& name : bus.at("ports"))
+						ports.push_back(name.is_string() ? name.get<std::string>() : "");
+		ports.resize(static_cast<size_t>(engine::channelCount(format.value())));
+		if (control.HasAttribute("hardware-port"))
+			ports.at(static_cast<size_t>(std::stoul(attribute(control, "hardware-port")))) = value;
+		route["ports"] = std::move(ports);
+		m_binding.send("bus.set", {{"bus", channel->id}, {"directRouting", {{"routes", {std::move(route)}}}}});
 	}
 
 	// ponytail: reads the whole project after every change but the channels' (#1881), as the event display does.
@@ -2207,7 +2340,10 @@ namespace gnubase::ui
 					R"("><svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
 					R"(<button class="toggle write" control="write" title=")" +
 					title("automation.write") +
-					R"("><svg class="icon" src="../icons/track-write-automation.svg"/></button></div>)";
+					R"("><svg class="icon" src="../icons/track-write-automation.svg"/></button>)" +
+					R"(<button class="toggle trim)" + std::string(m_showTrimAutomation ? "" : " hidden") +
+					R"(" control="trim" title=")" + title("automation.trim") +
+					R"("><svg class="icon" src="../icons/track-trim-automation.svg"/></button></div>)";
 			}
 			// Edit Channel Settings (reference manual p. 500).
 			if (channel->channel != nullptr && m_kind != MixerKind::ChannelSettings && m_actions.editChannel)
@@ -2379,6 +2515,18 @@ namespace gnubase::ui
 			m_selectOnSolo = value.get<bool>();
 			return;
 		}
+		if (key == "mixer.showTrimAutomation")
+		{
+			m_showTrimAutomation = value.get<bool>();
+			if (Rml::Element* pane = menu("mixer-layout-pane"))
+				if (Rml::Element* toggle = pane->QuerySelector("[trim-toggle]"))
+					setChecked(*toggle, m_showTrimAutomation);
+			for (const auto& [id, strip] : m_stripOf)
+				if (strip != nullptr)
+					if (Rml::Element* trim = strip->QuerySelector("button[control=trim]"))
+						trim->SetClass("hidden", !m_showTrimAutomation);
+			return;
+		}
 		if (key == "meter.position")
 		{
 			// The engine measures there (meter.get): the menus only show where.
@@ -2463,6 +2611,8 @@ namespace gnubase::ui
 
 	void Mixer::updateStrip(Rml::Element& strip, const MixerChannel& channel)
 	{
+		if (channel.bus != nullptr)
+			showHardwareRouting(strip, *channel.bus);
 		if (Rml::Element* name = strip.QuerySelector(".mixer-channel-name"))
 		{
 			setText(*name, channel.name);
@@ -2597,6 +2747,12 @@ namespace gnubase::ui
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
 		strip.SetClass(
 			"no-panner", channel.channel != nullptr && json.at("format") != "none" && !hasPanner(m_project, json));
+		if (Rml::Element* link = strip.QuerySelector("[control=linkSendPanners]"))
+		{
+			const Json& sends = json.at("sends");
+			link->SetClass("checked",
+				std::all_of(sends.begin(), sends.end(), [](const Json& send) { return send.value("linkPan", false); }));
+		}
 		Rml::ElementList controls;
 		strip.QuerySelectorAll(controls, "[param]");
 		m_updating = true; // filling a drop-down list sends a change
@@ -2617,6 +2773,29 @@ namespace gnubase::ui
 			if (control->HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, channel.id, param)))
 				continue; // the control is ahead of the engine
 			Json value = paramValue(json, param);
+			if (param.rfind("sends.", 0) == 0)
+			{
+				const std::vector<std::string> keys = paramPath(param);
+				const std::string& field = keys.back();
+				if (field == "pan" || field == "panLeft" || field == "panRight" || field == "panner")
+				{
+					const Json& send = json.at("sends").at(std::stoul(keys[1]) - 1);
+					const bool linked = send.value("linkPan", false);
+					if (linked)
+						value = json.at(field);
+					setEnabled(*control,
+						!linked &&
+							hasPanner(m_project, {{"format", json.at("format")}, {"output", send.at("destination")}}));
+					const bool combined =
+						json.at("format") == "stereo" && (linked ? json.at("panner") : send.at("panner")) == "combined";
+					bool hidden = !combined;
+					if (field == "pan")
+						hidden = combined;
+					else if (field == "panner")
+						hidden = json.at("format") != "stereo";
+					control->SetClass("hidden", hidden);
+				}
+			}
 			if (param == "midiPan" && value.is_null())
 				value = 64; // no MIDI pan, as before the first change: the knob shows its default, the center
 			if (param == "input" || param == "output")
@@ -2637,7 +2816,7 @@ namespace gnubase::ui
 						std::to_string(value.get<uint64_t>()));
 				}
 			}
-			else if (control->GetTagName() == "select" && param.rfind("sends.", 0) != 0)
+			else if (control->GetTagName() == "select" && (param.rfind("sends.", 0) != 0 || endsWith(param, ".panner")))
 			{
 				if (!value.is_null())
 					widgets::fill(*control, sectionChoices(param),
@@ -2693,6 +2872,12 @@ namespace gnubase::ui
 			write->SetClass("checked", channel.writeAutomation);
 			write->SetClass("writing", writing);
 			write->SetClass("writing-plugin", writing && plugins);
+		}
+		if (Rml::Element* trim = strip.QuerySelector("button[control=trim]"))
+		{
+			trim->SetClass("checked", channel.trimAutomation);
+			trim->SetClass("hidden", !m_showTrimAutomation);
+			setEnabled(*trim, channel.channel != nullptr);
 		}
 	}
 
@@ -2882,10 +3067,12 @@ namespace gnubase::ui
 		Rml::Element* slotMenu = menu("mixer-direct-routing-menu");
 		Rml::Element* item = slotMenu != nullptr ? slotMenu->QuerySelector("[direct-routing=summing]") : nullptr;
 		const MixerChannel* channel = channelOf(&section);
-		if (item == nullptr || channel == nullptr || channel->channel == nullptr)
+		if (item == nullptr || channel == nullptr ||
+			(channel->channel == nullptr && (channel->bus == nullptr || !channel->bus->contains("directRouting"))))
 			return;
 		m_directSource = section.GetObserverPtr();
-		setChecked(*item, channel->channel->value("directRouting", Json::object()).value("summing", false));
+		const Json& json = channel->channel != nullptr ? *channel->channel : *channel->bus;
+		setChecked(*item, json.value("directRouting", Json::object()).value("summing", false));
 	}
 
 	const MixerChannel* Mixer::channelOf(Rml::Element* element) const
@@ -3927,17 +4114,28 @@ namespace gnubase::ui
 		switch (event.GetId())
 		{
 		case Rml::EventId::Change:
-			if (target->HasAttribute("direct-routing"))
+			if (target->HasAttribute("trim-toggle"))
+			{
+				m_binding.send("settings.set",
+					{{"key", "mixer.showTrimAutomation"}, {"value", event.GetParameter("value", false)}});
+			}
+			else if (target->HasAttribute("hardware-route") && !m_updating)
+			{
+				changeHardwareRoute(*target, event);
+			}
+			else if (target->HasAttribute("direct-routing"))
 			{
 				Rml::Element* source = m_directSource.get();
 				m_directSource.reset();
 				if (source == nullptr || !m_root || !m_root->Contains(source))
 					break;
 				const MixerChannel* channel = channelOf(source);
-				if (channel == nullptr || channel->channel == nullptr)
+				if (channel == nullptr)
 					break;
-				m_binding.send("channel.set",
-					{{"channel", channel->id}, {"directRouting", {{"summing", event.GetParameter("value", true)}}}});
+				const bool bus = channel->bus != nullptr;
+				m_binding.send(bus ? "bus.set" : "channel.set",
+					{{bus ? "bus" : "channel", channel->id},
+						{"directRouting", {{"summing", event.GetParameter("value", true)}}}});
 			}
 			else if (target->GetId() == "mixer-channel-count") // Set Number of Channels (reference manual p. 448)
 			{
@@ -4080,7 +4278,7 @@ namespace gnubase::ui
 						Json value;
 						if (given->GetType() == Rml::Variant::BOOL)
 							value = given->Get<bool>();
-						else if (endsWith(param, ".type"))
+						else if (endsWith(param, ".type") || endsWith(param, ".panner"))
 							value = given->Get<Rml::String>();
 						else
 							value = std::stoull(given->Get<Rml::String>("0"));
@@ -4106,7 +4304,36 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Click:
-			if (target->GetId() == "mixer-send-position" || target->GetId() == "mixer-send-add-effect")
+			if (attribute(*target, "control") == "sendPanning")
+			{
+				Rml::Element* section = target->GetParentNode();
+				while (section != nullptr && attribute(*section, "section") != "sends")
+					section = section->GetParentNode();
+				if (section != nullptr)
+				{
+					const bool panning = !section->IsClassSet("panning");
+					section->SetClass("panning", panning);
+					target->SetClass("checked", panning);
+					Rml::ElementList rows;
+					section->QuerySelectorAll(rows, "[send], [send-pan]");
+					for (Rml::Element* row : rows)
+						row->SetClass("hidden", row->HasAttribute("send-pan") != panning);
+				}
+			}
+			else if (attribute(*target, "control") == "linkSendPanners")
+			{
+				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
+				{
+					const Json& sends = channel->channel->at("sends");
+					const bool linked = std::all_of(
+						sends.begin(), sends.end(), [](const Json& send) { return send.value("linkPan", false); });
+					Json changes = Json::array();
+					for (size_t n = 0; n < sends.size(); ++n)
+						changes.push_back({{"send", n + 1}, {"linkPan", !linked}});
+					m_binding.send("channel.set", {{"channel", channel->id}, {"sends", std::move(changes)}});
+				}
+			}
+			else if (target->GetId() == "mixer-send-position" || target->GetId() == "mixer-send-add-effect")
 			{
 				sendMenuClick(target->GetId() == "mixer-send-add-effect");
 			}
@@ -4291,6 +4518,13 @@ namespace gnubase::ui
 						else
 							m_binding.send("track.set",
 								{{"track", channel->track}, {"writeAutomation", !channel->writeAutomation}});
+					}
+					// Trim Automation (reference manual p. 888): switches the track's own trim mode.
+					else if (control == "trim" && channel->track != 0)
+					{
+						if (!controlElement->HasAttribute("disabled"))
+							m_binding.send(
+								"track.set", {{"track", channel->track}, {"trimAutomation", !channel->trimAutomation}});
 					}
 					// Channel Configuration (reference manual p. 209) switches the channel between mono and
 					// stereo; the button is disabled where it can't.

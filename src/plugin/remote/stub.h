@@ -21,16 +21,24 @@
 
 namespace gnubase::plugin::remote
 {
+	// What one idle() pass found: a notification the plugin asked for, with the values some carry.
+	struct PluginNotification
+	{
+		Notification notification = Notification::RequestRestart;
+		uint32_t detail = 0;
+		uint32_t extra = 0;
+	};
+
 	// The host process's side of one plugin instance (docs/plugin-api.md, "Split across the engine and the host
 	// process"): it drives the plugin, which a format adapter created, from the engine's messages. Main-thread
 	// requests come from the host process's control loop (handle); blocks arrive on the instance's audio connection
 	// and are processed on a real-time thread of the stub's own while the plugin is active.
 	//
 	// It is also the plugin's plugin::Host with the host extensions HostAudioPorts, HostNotePorts, HostParams,
-	// HostState, HostLatency, HostTail, HostVoices, HostTrackInfo, HostTimers and HostFileDescriptors, and passes
-	// what the plugin asks of the engine on: as notifications (idle) or as flags of the next block's result. Nothing
-	// from the engine is trusted: requests and blocks are checked against what the plugin was activated with before
-	// the plugin sees them.
+	// HostState, HostLatency, HostTail, HostVoices, HostTrackInfo, HostGui, HostTimers and HostFileDescriptors, and
+	// passes what the plugin asks of the engine on: as notifications (idle) or as flags of the next block's result.
+	// Nothing from the engine is trusted: requests and blocks are checked against what the plugin was activated with
+	// before the plugin sees them.
 	class PluginStub final : public Host,
 							 public HostAudioPorts,
 							 public HostNotePorts,
@@ -40,6 +48,7 @@ namespace gnubase::plugin::remote
 							 public HostTail,
 							 public HostVoices,
 							 public HostTrackInfo,
+							 public HostGui,
 							 public HostTimers,
 							 public HostFileDescriptors
 	{
@@ -63,9 +72,8 @@ namespace gnubase::plugin::remote
 		bool handle(Message type, Reader& request, Writer& reply, std::string& error);
 
 		// [main] Calls Plugin::onMainThread if the plugin asked for it, fires the timers and ready file descriptor
-		// watches the plugin registered, and returns what the plugin asked of the engine since the last call, each with
-		// its detail.
-		std::vector<std::pair<Notification, uint32_t>> idle();
+		// watches the plugin registered, and returns what the plugin asked of the engine since the last call.
+		std::vector<PluginNotification> idle();
 
 		// [main] Ends the audio thread. False if it doesn't end in time: the plugin hangs in process(), and the stub
 		// must not be destroyed. The host process then exits without destroying it.
@@ -82,7 +90,7 @@ namespace gnubase::plugin::remote
 				return static_cast<HostFileDescriptors*>(this);
 #endif
 			return provide<HostTimers, HostAudioPorts, HostNotePorts, HostParams, HostState, HostLatency, HostTail,
-				HostVoices, HostTrackInfo>(this, id);
+				HostVoices, HostTrackInfo, HostGui>(this, id);
 		}
 
 		// Host extensions
@@ -94,6 +102,13 @@ namespace gnubase::plugin::remote
 		void latencyChanged() override { notify(Notification::LatencyChanged); }
 		void tailChanged() override { notify(Notification::TailChanged); }
 		void voiceInfoChanged() override { notify(Notification::VoicesChanged); }
+		// The host process acknowledges these and passes them on as notifications; the engine's HostGui gets them in
+		// RemotePlugin::refresh. Editor windows and their keys wait for #69.
+		bool guiRequestResize(uint32_t width, uint32_t height) override;
+		bool guiRequestShow() override;
+		bool guiRequestHide() override;
+		void guiClosed(bool destroyed) override;
+		void guiKeyUnhandled(const KeyEvent& /*key*/) override {}
 		// The engine pushed the channel's info with Message::Create or Message::TrackInfo.
 		void setTrackInfo(TrackInfo info)
 		{
@@ -158,6 +173,10 @@ namespace gnubase::plugin::remote
 		std::atomic<uint32_t> m_notifications{0};
 		std::atomic<uint32_t> m_paramRescan{0};
 		std::atomic<uint32_t> m_notePortRescan{0};
+		// Pending HostGui calls: the resize size is width in the high 32 bits and height in the low 32 bits, 0
+		// meaning none; the closed state is 0 none, 1 closed, 2 closed and destroyed.
+		std::atomic<uint64_t> m_guiResize{0};
+		std::atomic<uint8_t> m_guiClosed{0};
 		std::atomic<uint32_t> m_resultFlags{0}; // ResultFlags for the next block's result
 
 		// While active: the audio connection, the ports, and what the audio thread works with, allocated here.

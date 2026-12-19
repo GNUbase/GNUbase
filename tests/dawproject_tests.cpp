@@ -17,6 +17,7 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <pugixml.hpp>
@@ -1885,6 +1886,7 @@ TEST_CASE(
 
 TEST_CASE("sends are saved, with their destination, type, level and on also in project.xml", "[integration]")
 {
+	const bool bypass = GENERATE(false, true);
 	const test::TempDir dir;
 	Engine engine;
 	Client client(engine);
@@ -1892,10 +1894,11 @@ TEST_CASE("sends are saved, with their destination, type, level and on also in p
 	const Json reverb = run(client, "track.add", {{"type", "effect"}, {"name", "Reverb"}});
 	const Json group = run(client, "track.add", {{"type", "group"}, {"name", "Group"}});
 	run(client, "channel.set",
-		{{"channel", idOf(audio, "channel")},
+		{{"channel", idOf(audio, "channel")}, {"pan", -0.5}, {"panBypass", bypass},
 			{"sends",
-				{{{"send", 1}, {"destination", idOf(reverb, "channel")}, {"on", true}, {"level", -6.0}},
-					{{"send", 3}, {"destination", idOf(group, "channel")}, {"preFader", true}, {"level", -144.0}}}}});
+				{{{"send", 1}, {"destination", idOf(reverb, "channel")}, {"on", true}, {"level", -6.0}, {"pan", 0.25}},
+					{{"send", 3}, {"destination", idOf(group, "channel")}, {"preFader", true}, {"level", -144.0},
+						{"linkPan", true}}}}});
 	const Json before = run(client, "project.get");
 	const std::string file = utf8(dir.path() / "song.dawproject");
 	run(client, "project.save", {{"path", file}});
@@ -1918,6 +1921,11 @@ TEST_CASE("sends are saved, with their destination, type, level and on also in p
 	CHECK(std::string(first.attribute("type").as_string()) == "post");
 	CHECK(std::abs(first.child("Volume").attribute("value").as_double() - std::pow(10.0, -6.0 / 20.0)) < 1e-9);
 	CHECK(first.child("Enable").attribute("value").as_bool());
+	CHECK(std::string(first.child("Pan").attribute("unit").as_string()) == "normalized");
+	CHECK(first.child("Pan").attribute("min").as_double() == 0.0);
+	CHECK(first.child("Pan").attribute("max").as_double() == 1.0);
+	CHECK(first.child("Pan").attribute("value").as_double() == 0.625);
+	CHECK(first.next_sibling("Send").child("Pan").attribute("value").as_double() == (bypass ? 0.5 : 0.25));
 	CHECK(std::string(first.next_sibling("Send").attribute("type").as_string()) == "pre");
 
 	// From project.xml alone the sends come one after the other, with the right destinations.
@@ -1932,10 +1940,14 @@ TEST_CASE("sends are saved, with their destination, type, level and on also in p
 	CHECK(loadedSends[0].at("on") == true);
 	CHECK(std::abs(loadedSends[0].at("level").get<double>() + 6.0) < 1e-9);
 	CHECK(loadedSends[0].at("preFader") == false);
+	CHECK(loadedSends[0].at("pan") == 0.25);
+	CHECK(loadedSends[0].at("linkPan") == false);
 	CHECK(loadedSends[1].at("destination") == loaded.at("channels")[2].at("id"));
 	CHECK(loadedSends[1].at("on") == false);
 	CHECK(loadedSends[1].at("level") == -144.0);
 	CHECK(loadedSends[1].at("preFader") == true);
+	CHECK(loadedSends[1].at("pan") == (bypass ? 0.0 : -0.5));
+	CHECK(loadedSends[1].at("linkPan") == false);
 	CHECK(loadedSends[2].at("destination") == 0);
 }
 

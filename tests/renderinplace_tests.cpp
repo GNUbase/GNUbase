@@ -2187,6 +2187,55 @@ TEST_CASE("freezes and renders before the fader keep the notes of MIDI tracks wh
 	}
 }
 
+TEST_CASE("freezes and renders keep the events outside the parts an audio part editor soloes (#146)", "[integration]")
+{
+	// Solo Editor leaves the events of other parts out of the live snapshot (Project::soloParts); renders don't follow
+	// it.
+	Session project;
+	project.addTrack("Soloed");
+	const Session::Track other = project.addTrack("Other");
+	const Json events = run(project.client, "project.get").at("audioEvents");
+	REQUIRE(events.size() == 2);
+	const ObjectId part =
+		run(project.client, "event.toPart", {{"events", {events.at(0).at("id")}}}).at("events").at(0).get<ObjectId>();
+	const std::string render = GENERATE("freeze", "channelSettings", "dry", "separateEvents");
+	CAPTURE(render);
+	const auto rendered = [&]
+	{
+		std::vector<std::vector<float>> files;
+		if (render == "freeze")
+		{
+			const Json frozen = run(project.client, "track.freeze", {{"tracks", {other.track}}, {"tail", 0}});
+			files.push_back(samplesOf(frozen.at("tracks").at(0).at("frozen").at("path").get<std::string>()));
+			run(project.client, "track.unfreeze", {{"tracks", {other.track}}});
+			return files;
+		}
+		Json parameters = {{"tracks", {other.track}}, {"tail", 0}};
+		if (render == "separateEvents")
+			parameters["mode"] = render;
+		else
+			parameters["processing"] = render;
+		const Json result = run(project.client, "track.renderInPlace", parameters);
+		for (const Json& media : result.at("media"))
+			files.push_back(samplesOf(mediaPath(project, media)));
+		run(project.client, "history.undo");
+		return files;
+	};
+	const std::vector<std::vector<float>> before = rendered();
+	REQUIRE(!before.empty());
+	run(project.client, "editor.open", {{"editor", "window"}, {"parts", {part}}});
+	run(project.client, "editor.set", {{"editor", "window"}, {"soloEditor", true}});
+	run(project.client, "audio.render", {{"frames", 4096}});
+	// The live snapshot plays only the soloed part's event, but the other track's events still render.
+	const std::vector<std::vector<float>> during = rendered();
+	REQUIRE(during.size() == before.size());
+	for (size_t i = 0; i < during.size(); ++i)
+	{
+		CHECK(peakOf(before[i]) > 0.01f);
+		CHECK(firstDifference(during[i], before[i]) == -1);
+	}
+}
+
 TEST_CASE("an instrument track without parts freezes and renders the notes a MIDI send plays into it (#2287)",
 	"[integration]")
 {

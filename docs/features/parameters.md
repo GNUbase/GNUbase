@@ -35,6 +35,15 @@ then its defaults.
   `parameter.list`, `parameter.get` and `automationLane.targets` report as `module`; `automationLane.targets` sets the
   parameter's `group` to that path when it is not empty, else to the plugin's name (the slot's name for a plugin that
   isn't built in). A built-in plugin's own parameters have no module.
+- **Plugin parameter rescans.** When a slot's plugin asks the engine to read its parameters again
+  (`HostParams::rescanParams`: values after a preset, value texts, infos such as names, modules or flags, or the whole
+  list while inactive), the engine reads them on the plugin's main thread and re-posts the slot's list with
+  `plugin.parameters` (`rescan`), so `parameter.list`, `parameter.get`, `parameter.set`, quick controls and
+  `automationLane.targets` show the new names, modules, ranges, options and values without the plugin being made again.
+  A rescan takes the plugin's values for every parameter, including one set with `parameter.set`, which follow the
+  plugin as its own changes do, and sends nothing back to it. The change is transient (not an undo step or in the
+  project file), and automation lanes of parameters a plugin no longer reports are kept. A parameter list change (ids
+  added, removed or reordered) applies only while the plugin is inactive.
 - **Hung or failed plugins.** A slot whose plugin has failed (`PluginSlot::failed()`, e.g. a crashed or hung host)
   isn't asked for value or text conversion, so its parameters use the generic texts. When a plugin in a host process
   gets no answer to one conversion query, the rest of that command's parameters of that plugin use the generic texts
@@ -53,6 +62,10 @@ then its defaults.
 - `tests/pluginparameters_tests.cpp`: a plugin's gestures write touch automation at their samples, its reported
   parameters use its own value and text conversion with the generic fallback, its `module` groups them in
   `parameter.list`, quick controls and `automationLane.targets` (else the plugin's slot name), and the same texts reach
-  the engine through a plugin host process; a failed slot's parameters use the generic texts without asking its
-  plugin, and a hung host stalls `parameter.list`, `automationLane.targets` and `quickControl.list` for at most one
-  query deadline each, with generic texts.
+  the engine through a plugin host process; a failed slot's parameters use the generic texts without asking its plugin,
+  and a hung host stalls `parameter.list`, `automationLane.targets` and `quickControl.list` for at most one query
+  deadline each, with generic texts; `quickControl.loadDefaults` taking a hosted plug-in's first automatable,
+  non-hidden, writable parameters in its reported order, skipping read-only, hidden and non-automatable ones, in one
+  undo step; and a plugin's `rescanParams` updating its names, texts and values transiently in the document,
+  taking the plugin's value for a parameter set with `parameter.set` without sending values back, and adding a
+  parameter while inactive, in process and through a host process.

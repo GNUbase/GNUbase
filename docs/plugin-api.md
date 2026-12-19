@@ -216,8 +216,19 @@ and values, also for plugins that aren't built in. A parameter the plugin report
 `Params::paramValueToText` and `paramTextToValue` for display texts and text input in those commands, with the generic
 number text as fallback; its `module` is the parameter's `group` in `automationLane.targets` when it has one. A
 re-posted list keeps a parameter's value, which the plugin's own reports update; a value a plugin reported isn't sent
-back to it. `plugin.insert` takes built-in effects and effects of other formats that the plugin scan knows (#66, #282).
-- `HostParams::rescanParams` tells the engine what changed: values (after a preset), texts, infos, or everything (only while inactive, e.g. a plugin that changes its parameter set with its configuration).
+back to it. When a plugin calls `HostParams::rescanParams`, the engine reads its `Params` again on the main thread,
+updates the slot's mirror and re-posts the slot's list with `rescan` true: the plugin's names, modules, flags, ranges
+and values replace what the document had, as its own changes do, and aren't sent back to it; a re-posted list without
+`rescan` keeps the document's values. The change is transient, not in the file or in undo, and automation lanes of
+parameters the plugin no longer reports are kept. `plugin.insert` takes built-in effects and effects of other formats
+that the plugin scan knows (#66, #282).
+- `HostParams::rescanParams` tells the engine what changed: values (after a preset), texts, infos, or everything (only
+  while inactive, e.g. a plugin that changes its parameter set with its configuration). Values, text and info rescans
+  are applied while the plugin is active when its parameter ids and their order stay the same: the slot re-reads its
+  parameters, takes their values and doesn't send them back, and re-posts the list. A parameter list change (ids added,
+  removed or reordered) is applied only while the plugin is inactive; a list change asked for while active is ignored
+  until the plugin is made again, as the proxy ignores it in a host process. A rescan asked for from an audio thread is
+  ignored.
 - **Bypass:** a plugin's own bypass parameter (VST3 `kIsBypass`, AU's bypass property, LV2's `lv2:enabled`, CLAP's bypass flag) is used for the slot's bypass switch, so the plugin fades and keeps its latency. Otherwise the engine bypasses the plugin itself, with a short crossfade to the input delayed by the plugin's latency, so bypassing never shifts timing.
 - DAWproject automation refers to parameters by id and stores values in the parameter's own range. A VST3 plugin's range is 0 to 1 for every parameter, so its automation is stored normalized, as DAWproject expects (#72).
 - **Ids** must stay the same across versions of a plugin, because automation and saved projects use them. CLAP, VST3 and AU have such ids. LV2 control port indices don't: a new version can insert ports. The LV2 adapter uses a 32-bit FNV-1a hash of the port's `lv2:symbol`, which LV2 requires to stay stable, and of the URI for `patch:` parameters. A collision within one plugin, unlikely as it is, is resolved in port order by taking the next free id, and the state stores symbols, not ids.
@@ -253,13 +264,14 @@ back to it. `plugin.insert` takes built-in effects and effects of other formats 
 
 Plugin editors are windows of the host process (#69); GNUbase never embeds a plugin window in one of its own windows across processes. On Windows a parent/child or owner/owned relationship between windows of different threads, and so of different processes, attaches the threads' input queues, transitively ([The Old New Thing, 2013](https://devblogs.microsoft.com/oldnewthing/20130412-00/?p=4683)). A hanging plugin editor could then freeze GNUbase's UI, which rule 3 forbids.
 
-GNUbase opens and closes an editor with `plugin.openEditor` and `plugin.closeEditor`, background jobs on the host
-manager's job thread that announce `plugin.editorOpened` and `plugin.editorClosed`. The engine tracks each slot's open
-editor: opening an open editor is a no-op that answers its current state without an event, and closing a closed one is
-a no-op without an event; when the slot's plugin is removed, replaced, fails or reloads, the editor closes once. The
-proxy forwards the `Gui` calls over the control connection to the plugin's adapter in its host process, and
-`CheckedPlugin` checks them on the main thread after `init`. The test format's fake editor exercises these calls and
-the commands without an OS window.
+GNUbase opens and closes an editor with `plugin.openEditor` and `plugin.closeEditor` and resizes it with
+`plugin.resizeEditor`, background jobs on the host manager's job thread that announce `plugin.editorOpened`,
+`plugin.editorResized` and `plugin.editorClosed`. The engine tracks each slot's open editor: opening an open editor is a
+no-op that answers its current state without an event, and closing a closed one is a no-op without an event; resizing
+an open editor updates the tracked size and resizing a closed one fails before calling the plugin, and when the slot's
+plugin is removed, replaced, fails or reloads, the editor closes once. The proxy forwards the `Gui` calls over the
+control connection to the plugin's adapter in its host process, and `CheckedPlugin` checks them on the main thread
+after `init`. The test format's fake editor exercises these calls and the commands without an OS window.
 
 - `Gui` is CLAP's editor interface: supported window APIs (Win32, Cocoa, X11, Wayland), embedded or floating, create and destroy, scale, size and resizing, parent, transient owner, show and hide. VST3, AU, LV2 and FST editors are embedded views; CLAP editors can be either.
 - The host process creates a top-level **frame window** per editor and embeds the plugin's view in it, so parent and child are in the same process and thread. The frame has no relationship to any GNUbase window that the OS would turn into shared input; the host process keeps it in front of GNUbase's windows by other means, per OS (#69):

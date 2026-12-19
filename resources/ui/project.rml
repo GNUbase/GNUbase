@@ -233,268 +233,268 @@
 	<div id="transport-bar" class="strip transport" strip="transportBar" default="hidden" sections="transport" fit="room" contextmenu="transport-setup"/>
 
 	<menu id="file-menu">
-		<menuitem command="file.new">New Project</menuitem>
-		<menuitem command="file.open">Open...</menuitem>
+		<menuitem command="file.new" data-i18n="menu.file.newProject">New Project</menuitem>
+		<menuitem command="file.open" data-i18n="menu.file.open">Open...</menuitem>
 		<menuseparator/>
-		<menuitem command="file.save">Save</menuitem>
-		<menuitem command="file.saveAs">Save As...</menuitem>
-		<menuitem command="file.backup">Back up Project...</menuitem>
-		<menuitem command="file.saveTemplate">Save as Template...</menuitem>
-		<menuitem command="file.saveNewVersion">Save New Version</menuitem>
-		<menuitem command="file.revert">Revert</menuitem>
+		<menuitem command="file.save" data-i18n="menu.file.save">Save</menuitem>
+		<menuitem command="file.saveAs" data-i18n="menu.file.saveAs">Save As...</menuitem>
+		<menuitem command="file.backup" data-i18n="menu.file.backupProject">Back up Project...</menuitem>
+		<menuitem command="file.saveTemplate" data-i18n="menu.file.saveAsTemplate">Save as Template...</menuitem>
+		<menuitem command="file.saveNewVersion" data-i18n="menu.file.saveNewVersion">Save New Version</menuitem>
+		<menuitem command="file.revert" data-i18n="menu.file.revert">Revert</menuitem>
 		<menuseparator/>
-		<menuitem id="import-submenu">Import
+		<menuitem id="import-submenu"><span data-i18n="menu.file.import">Import</span>
 			<menu>
-				<menuitem command="file.importAudio">Audio File...</menuitem>
-				<menuitem command="file.importMidi">MIDI File...</menuitem>
-				<menuitem command="file.importTempo">Tempo Track...</menuitem>
-				<menuitem command="file.importMarkers">Markers...</menuitem>
-				<menuitem command="file.importTracks">Tracks from Project or Track Archive...</menuitem>
+				<menuitem command="file.importAudio" data-i18n="menu.file.audioFile">Audio File...</menuitem>
+				<menuitem command="file.importMidi" data-i18n="menu.file.midiFile">MIDI File...</menuitem>
+				<menuitem command="file.importTempo" data-i18n="menu.file.tempoTrack">Tempo Track...</menuitem>
+				<menuitem command="file.importMarkers" data-i18n="menu.file.markers">Markers...</menuitem>
+				<menuitem command="file.importTracks" data-i18n="menu.file.tracksFromProjectOrTrackArchive">Tracks from Project or Track Archive...</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="export-submenu">Export
+		<menuitem id="export-submenu"><span data-i18n="menu.file.export">Export</span>
 			<menu>
-				<menuitem command="file.exportMixdown">Audio Mixdown...</menuitem>
-				<menuitem command="file.quickExport">Quick Audio Export...</menuitem>
-				<menuitem command="file.exportTempo">Tempo Track...</menuitem>
-				<menuitem command="file.exportMarkers">Markers...</menuitem>
-				<menuitem command="file.exportTracks">Selected Tracks...</menuitem>
-				<menuitem command="keyCommands.exportAssignments">Key Command Assignments...</menuitem>
+				<menuitem command="file.exportMixdown" data-i18n="menu.file.audioMixdown">Audio Mixdown...</menuitem>
+				<menuitem command="file.quickExport" data-i18n="menu.file.quickAudioExport">Quick Audio Export...</menuitem>
+				<menuitem command="file.exportTempo" data-i18n="menu.file.tempoTrack">Tempo Track...</menuitem>
+				<menuitem command="file.exportMarkers" data-i18n="menu.file.markers">Markers...</menuitem>
+				<menuitem command="file.exportTracks" data-i18n="menu.file.selectedTracks">Selected Tracks...</menuitem>
+				<menuitem command="keyCommands.exportAssignments" data-i18n="menu.file.keyCommandAssignments">Key Command Assignments...</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
-		<menuitem command="file.quit">Quit</menuitem>
+		<menuitem command="file.quit" data-i18n="menu.file.quit">Quit</menuitem>
 	</menu>
 	<menu id="media-menu">
-		<menuitem command="window.pool">Open Pool Window</menuitem>
+		<menuitem command="window.pool" data-i18n="menu.media.openPoolWindow">Open Pool Window</menuitem>
 		<menuseparator/>
-		<menuitem command="pool.import">Import Medium...</menuitem>
-		<menuitem command="poolFolder.add">Create Folder</menuitem>
+		<menuitem command="pool.import" data-i18n="menu.media.importMedium">Import Medium...</menuitem>
+		<menuitem command="poolFolder.add" data-i18n="menu.media.createFolder">Create Folder</menuitem>
 		<menuseparator/>
-		<menuitem command="pool.removeUnused">Remove Unused Media</menuitem>
-		<menuitem command="pool.findMissing">Find Missing Files...</menuitem>
-		<menuitem command="media.removeMissing">Remove Missing Files</menuitem>
-		<menuitem command="media.conform">Conform Files</menuitem>
-		<menuitem command="pool.cleanup">Clean Up Media Folders...</menuitem>
+		<menuitem command="pool.removeUnused" data-i18n="menu.media.removeUnusedMedia">Remove Unused Media</menuitem>
+		<menuitem command="pool.findMissing" data-i18n="menu.media.findMissingFiles">Find Missing Files...</menuitem>
+		<menuitem command="media.removeMissing" data-i18n="menu.media.removeMissingFiles">Remove Missing Files</menuitem>
+		<menuitem command="media.conform" data-i18n="menu.media.conformFiles">Conform Files</menuitem>
+		<menuitem command="pool.cleanup" data-i18n="menu.media.cleanUpMediaFolders">Clean Up Media Folders...</menuitem>
 		<menuseparator/>
-		<menuitem command="pool.prepareArchive">Prepare Archive</menuitem>
+		<menuitem command="pool.prepareArchive" data-i18n="menu.media.prepareArchive">Prepare Archive</menuitem>
 	</menu>
 	<menu id="edit-menu">
-		<menuitem command="history.undo">Undo</menuitem>
-		<menuitem command="history.redo">Redo</menuitem>
+		<menuitem command="history.undo" data-i18n="menu.edit.undo">Undo</menuitem>
+		<menuitem command="history.redo" data-i18n="menu.edit.redo">Redo</menuitem>
 		<menuseparator/>
-		<menuitem command="edit.cut">Cut</menuitem>
-		<menuitem command="edit.copy">Copy</menuitem>
-		<menuitem command="edit.paste">Paste</menuitem>
-		<menuitem command="edit.delete">Delete</menuitem>
+		<menuitem command="edit.cut" data-i18n="menu.edit.cut">Cut</menuitem>
+		<menuitem command="edit.copy" data-i18n="menu.edit.copy">Copy</menuitem>
+		<menuitem command="edit.paste" data-i18n="menu.edit.paste">Paste</menuitem>
+		<menuitem command="edit.delete" data-i18n="menu.edit.delete">Delete</menuitem>
 		<menuseparator/>
-		<menuitem id="range-submenu">Range
+		<menuitem id="range-submenu"><span data-i18n="menu.edit.range">Range</span>
 			<menu>
-				<menuitem command="edit.globalCopy">Global Copy</menuitem>
-				<menuitem command="edit.cutTime">Cut Time</menuitem>
-				<menuitem command="edit.deleteTime">Delete Time</menuitem>
-				<menuitem command="edit.pasteTime">Paste Time</menuitem>
+				<menuitem command="edit.globalCopy" data-i18n="menu.edit.globalCopy">Global Copy</menuitem>
+				<menuitem command="edit.cutTime" data-i18n="menu.edit.cutTime">Cut Time</menuitem>
+				<menuitem command="edit.deleteTime" data-i18n="menu.edit.deleteTime">Delete Time</menuitem>
+				<menuitem command="edit.pasteTime" data-i18n="menu.edit.pasteTime">Paste Time</menuitem>
 				<menuseparator/>
-				<menuitem command="edit.splitRange">Split</menuitem>
-				<menuitem command="edit.cropRange">Crop</menuitem>
+				<menuitem command="edit.splitRange" data-i18n="menu.edit.split">Split</menuitem>
+				<menuitem command="edit.cropRange" data-i18n="menu.edit.crop">Crop</menuitem>
 				<menuseparator/>
-				<menuitem command="edit.insertSilence">Insert Silence</menuitem>
+				<menuitem command="edit.insertSilence" data-i18n="menu.edit.insertSilence">Insert Silence</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="functions-submenu">Functions
+		<menuitem id="functions-submenu"><span data-i18n="menu.edit.functions">Functions</span>
 			<menu>
-				<menuitem command="edit.splitAtCursor">Split at Cursor</menuitem>
-				<menuitem command="edit.splitLoop">Split Loop</menuitem>
+				<menuitem command="edit.splitAtCursor" data-i18n="menu.edit.splitAtCursor">Split at Cursor</menuitem>
+				<menuitem command="edit.splitLoop" data-i18n="menu.edit.splitLoop">Split Loop</menuitem>
 				<menuseparator/>
-				<menuitem command="edit.duplicate">Duplicate</menuitem>
-				<menuitem command="edit.repeat">Repeat...</menuitem>
-				<menuitem command="edit.fillLoop">Fill Loop</menuitem>
-				<menuitem command="edit.pasteAtOrigin">Paste at Origin</menuitem>
-				<menuitem command="edit.pasteRelative">Paste Relative to Cursor</menuitem>
+				<menuitem command="edit.duplicate" data-i18n="menu.edit.duplicate">Duplicate</menuitem>
+				<menuitem command="edit.repeat" data-i18n="menu.edit.repeat">Repeat...</menuitem>
+				<menuitem command="edit.fillLoop" data-i18n="menu.edit.fillLoop">Fill Loop</menuitem>
+				<menuitem command="edit.pasteAtOrigin" data-i18n="menu.edit.pasteAtOrigin">Paste at Origin</menuitem>
+				<menuitem command="edit.pasteRelative" data-i18n="menu.edit.pasteRelativeToCursor">Paste Relative to Cursor</menuitem>
 				<menuseparator/>
-				<menuitem command="edit.toRealCopy">Convert to Real Copy</menuitem>
+				<menuitem command="edit.toRealCopy" data-i18n="menu.edit.convertToRealCopy">Convert to Real Copy</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="select-submenu">Select
+		<menuitem id="select-submenu"><span data-i18n="menu.edit.select">Select</span>
 			<menu>
-				<menuitem command="edit.selectAll">All</menuitem>
-				<menuitem command="edit.selectNone">None</menuitem>
-				<menuitem command="edit.invertSelection">Invert</menuitem>
-				<menuitem command="edit.selectInLoop">In Loop</menuitem>
-				<menuitem command="edit.selectFromStartToCursor">From Start to Cursor</menuitem>
-				<menuitem command="edit.selectFromCursorToEnd">From Cursor to End</menuitem>
-				<menuitem command="edit.selectUnderCursor">Events under Cursor</menuitem>
+				<menuitem command="edit.selectAll" data-i18n="menu.edit.all">All</menuitem>
+				<menuitem command="edit.selectNone" data-i18n="menu.edit.none">None</menuitem>
+				<menuitem command="edit.invertSelection" data-i18n="menu.edit.invert">Invert</menuitem>
+				<menuitem command="edit.selectInLoop" data-i18n="menu.edit.inLoop">In Loop</menuitem>
+				<menuitem command="edit.selectFromStartToCursor" data-i18n="menu.edit.fromStartToCursor">From Start to Cursor</menuitem>
+				<menuitem command="edit.selectFromCursorToEnd" data-i18n="menu.edit.fromCursorToEnd">From Cursor to End</menuitem>
+				<menuitem command="edit.selectUnderCursor" data-i18n="menu.edit.eventsUnderCursor">Events under Cursor</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="move-submenu">Move
+		<menuitem id="move-submenu"><span data-i18n="menu.edit.move">Move</span>
 			<menu>
-				<menuitem command="edit.moveStartToCursor">Event Start to Cursor</menuitem>
-				<menuitem command="edit.moveEndToCursor">Event End to Cursor</menuitem>
-				<menuitem command="edit.toSelectedTrack">Event/Range to Selected Track</menuitem>
+				<menuitem command="edit.moveStartToCursor" data-i18n="menu.edit.eventStartToCursor">Event Start to Cursor</menuitem>
+				<menuitem command="edit.moveEndToCursor" data-i18n="menu.edit.eventEndToCursor">Event End to Cursor</menuitem>
+				<menuitem command="edit.toSelectedTrack" data-i18n="menu.edit.eventRangeToSelectedTrack">Event/Range to Selected Track</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
 		<!-- Render in place and freeze (reference manual pp. 219-220, 1471-1477, docs/features/render-in-place.md) -->
-		<menuitem id="render-in-place-submenu">Render in Place
+		<menuitem id="render-in-place-submenu"><span data-i18n="menu.edit.renderInPlace">Render in Place</span>
 			<menu>
-				<menuitem command="track.renderSelected">Render (with Current Settings)</menuitem>
-				<menuitem command="track.renderSettings">Render Settings...</menuitem>
+				<menuitem command="track.renderSelected" data-i18n="menu.edit.renderWithCurrentSettings">Render (with Current Settings)</menuitem>
+				<menuitem command="track.renderSettings" data-i18n="menu.edit.renderSettings">Render Settings...</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="freeze-submenu">Freeze/Unfreeze
+		<menuitem id="freeze-submenu"><span data-i18n="menu.edit.freezeUnfreeze">Freeze/Unfreeze</span>
 			<menu>
-				<menuitem command="track.freezeSelectedSettings">Selected Tracks...</menuitem>
-				<menuitem command="track.freezeSelected">Selected Tracks (with Current Settings)</menuitem>
+				<menuitem command="track.freezeSelectedSettings" data-i18n="menu.edit.selectedTracks">Selected Tracks...</menuitem>
+				<menuitem command="track.freezeSelected" data-i18n="menu.edit.selectedTracksWithCurrentSettings">Selected Tracks (with Current Settings)</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
-		<menuitem command="edit.mute">Mute</menuitem>
-		<menuitem command="edit.unmute">Unmute</menuitem>
-		<menuitem command="edit.lock">Lock</menuitem>
-		<menuitem command="edit.unlock">Unlock</menuitem>
+		<menuitem command="edit.mute" data-i18n="menu.edit.mute">Mute</menuitem>
+		<menuitem command="edit.unmute" data-i18n="menu.edit.unmute">Unmute</menuitem>
+		<menuitem command="edit.lock" data-i18n="menu.edit.lock">Lock</menuitem>
+		<menuitem command="edit.unlock" data-i18n="menu.edit.unlock">Unlock</menuitem>
 		<menuseparator/>
 		<!-- Quantizing (reference manual pp. 367-368, docs/features/quantize.md) -->
-		<menuitem command="edit.quantize">Quantize</menuitem>
-		<menuitem command="edit.resetQuantize">Reset Quantize</menuitem>
-		<menuitem command="window.quantizePanel">Quantize Panel</menuitem>
-		<menuitem id="advanced-quantize-submenu">Advanced Quantize
+		<menuitem command="edit.quantize" data-i18n="menu.edit.quantize">Quantize</menuitem>
+		<menuitem command="edit.resetQuantize" data-i18n="menu.edit.resetQuantize">Reset Quantize</menuitem>
+		<menuitem command="window.quantizePanel" data-i18n="menu.edit.quantizePanel">Quantize Panel</menuitem>
+		<menuitem id="advanced-quantize-submenu"><span data-i18n="menu.edit.advancedQuantize">Advanced Quantize</span>
 			<menu>
-				<menuitem command="edit.quantizeLengths">Quantize MIDI Event Lengths</menuitem>
-				<menuitem command="edit.quantizeEnds">Quantize MIDI Event Ends</menuitem>
-				<menuitem command="edit.freezeQuantize">Freeze MIDI Quantize</menuitem>
+				<menuitem command="edit.quantizeLengths" data-i18n="menu.edit.quantizeMidiEventLengths">Quantize MIDI Event Lengths</menuitem>
+				<menuitem command="edit.quantizeEnds" data-i18n="menu.edit.quantizeMidiEventEnds">Quantize MIDI Event Ends</menuitem>
+				<menuitem command="edit.freezeQuantize" data-i18n="menu.edit.freezeMidiQuantize">Freeze MIDI Quantize</menuitem>
 				<menuseparator/>
-				<menuitem command="edit.createGrooveQuantize">Create Groove Quantize Preset</menuitem>
+				<menuitem command="edit.createGrooveQuantize" data-i18n="menu.edit.createGrooveQuantizePreset">Create Groove Quantize Preset</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
 		<!-- The MIDI editors (docs/features/midi-editors.md) -->
-		<menuitem command="editor.openClose">Open/Close Editor</menuitem>
-		<menuitem command="window.lowerZoneEditor">Open Editor in Lower Zone</menuitem>
+		<menuitem command="editor.openClose" data-i18n="menu.edit.openCloseEditor">Open/Close Editor</menuitem>
+		<menuitem command="window.lowerZoneEditor" data-i18n="menu.edit.openEditorInLowerZone">Open Editor in Lower Zone</menuitem>
 		<!-- Drum maps (docs/features/drum-editor.md) -->
-		<menuitem command="drumMap.load">Load Drum Map...</menuitem>
-		<menuitem command="drumMap.save">Save Drum Map...</menuitem>
+		<menuitem command="drumMap.load" data-i18n="menu.edit.loadDrumMap">Load Drum Map...</menuitem>
+		<menuitem command="drumMap.save" data-i18n="menu.edit.saveDrumMap">Save Drum Map...</menuitem>
 		<!-- The pattern editor (docs/features/pattern-editor.md) -->
-		<menuitem command="editor.openPattern">Open Pattern Editor</menuitem>
-		<menuitem command="pattern.loadPreset">Load Pattern Preset...</menuitem>
-		<menuitem command="pattern.savePreset">Save Pattern Preset...</menuitem>
+		<menuitem command="editor.openPattern" data-i18n="menu.edit.openPatternEditor">Open Pattern Editor</menuitem>
+		<menuitem command="pattern.loadPreset" data-i18n="menu.edit.loadPatternPreset">Load Pattern Preset...</menuitem>
+		<menuitem command="pattern.savePreset" data-i18n="menu.edit.savePatternPreset">Save Pattern Preset...</menuitem>
 		<menuseparator/>
 		<!-- docs/features/key-commands.md: the macros, which app::AppUi fills in -->
-		<menuitem id="macros-submenu">Macros
+		<menuitem id="macros-submenu"><span data-i18n="menu.edit.macros">Macros</span>
 			<menu id="macros-menu">
-				<menuitem command="window.keyCommands">Key Commands...</menuitem>
+				<menuitem command="window.keyCommands" data-i18n="menu.edit.keyCommands">Key Commands...</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem command="window.keyCommands">Key Commands...</menuitem>
+		<menuitem command="window.keyCommands" data-i18n="menu.edit.keyCommands">Key Commands...</menuitem>
 		<!-- docs/features/profiles.md -->
-		<menuitem command="window.profiles">Profile Manager...</menuitem>
+		<menuitem command="window.profiles" data-i18n="menu.edit.profileManager">Profile Manager...</menuitem>
 		<!-- docs/features/scripts.md: the user scripts, which app::AppUi fills in -->
-		<menuitem id="scripts-submenu">Scripts
+		<menuitem id="scripts-submenu"><span data-i18n="menu.edit.scripts">Scripts</span>
 			<menu id="scripts-menu">
-				<menuitem command="window.scriptConsole">Script Console</menuitem>
+				<menuitem command="window.scriptConsole" data-i18n="menu.edit.scriptConsole">Script Console</menuitem>
 			</menu>
 		</menuitem>
 		<!-- docs/features/preferences.md -->
-		<menuitem command="window.preferences">Preferences...</menuitem>
+		<menuitem command="window.preferences" data-i18n="menu.edit.preferences">Preferences...</menuitem>
 	</menu>
 	<!-- Track handling (reference manual pp. 213-225) -->
 	<menu id="color-menu"/>
 	<menu id="project-menu">
-		<menuitem command="project.addTrack">Add Track...</menuitem>
+		<menuitem command="project.addTrack" data-i18n="menu.project.addTrack">Add Track...</menuitem>
 		<!-- Sampler tracks (reference manual pp. 143-144, docs/features/sampler-track.md) -->
-		<menuitem command="project.addSamplerTrack">Add Sampler Track...</menuitem>
+		<menuitem command="project.addSamplerTrack" data-i18n="menu.project.addSamplerTrack">Add Sampler Track...</menuitem>
 		<!-- Drum tracks (reference manual pp. 145-146, docs/features/drum-track.md) -->
-		<menuitem command="project.addDrumTrack">Add Drum Track...</menuitem>
+		<menuitem command="project.addDrumTrack" data-i18n="menu.project.addDrumTrack">Add Drum Track...</menuitem>
 		<menuseparator/>
-		<menuitem command="project.colorsSetup">Project Colors Setup...</menuitem>
+		<menuitem command="project.colorsSetup" data-i18n="menu.project.projectColorsSetup">Project Colors Setup...</menuitem>
 		<!-- docs/features/midi-rules.md -->
-		<menuitem command="project.inputTransformer">Project Input Transformer...</menuitem>
+		<menuitem command="project.inputTransformer" data-i18n="menu.project.projectInputTransformer">Project Input Transformer...</menuitem>
 		<!-- docs/features/project-rules.md -->
-		<menuitem command="project.ruleEditor">Project Rule Editor...</menuitem>
+		<menuitem command="project.ruleEditor" data-i18n="menu.project.projectRuleEditor">Project Rule Editor...</menuitem>
 		<menuseparator/>
 		<!-- The tempo track (reference manual pp. 1447, 1451, docs/features/tempo-track.md) -->
-		<menuitem id="tempo-track-submenu">Tempo Track
+		<menuitem id="tempo-track-submenu"><span data-i18n="menu.project.tempoTrack">Tempo Track</span>
 			<menu>
-				<menuitem command="window.tempoTrack">Open Tempo Track Editor</menuitem>
-				<menuitem command="tempo.toggleTrack">Activate Tempo Track</menuitem>
+				<menuitem command="window.tempoTrack" data-i18n="menu.project.openTempoTrackEditor">Open Tempo Track Editor</menuitem>
+				<menuitem command="tempo.toggleTrack" data-i18n="menu.project.activateTempoTrack">Activate Tempo Track</menuitem>
 				<menuseparator/>
 				<!-- docs/features/tempo-detection.md -->
-				<menuitem command="tempo.detection">Tempo Detection...</menuitem>
+				<menuitem command="tempo.detection" data-i18n="menu.project.tempoDetection">Tempo Detection...</menuitem>
 				<menuseparator/>
 				<!-- docs/features/time-warp.md -->
-				<menuitem command="tempo.openProcessTempo">Process Tempo...</menuitem>
-				<menuitem command="tempo.openProcessBars">Process Bars...</menuitem>
+				<menuitem command="tempo.openProcessTempo" data-i18n="menu.project.processTempo">Process Tempo...</menuitem>
+				<menuitem command="tempo.openProcessBars" data-i18n="menu.project.processBars">Process Bars...</menuitem>
 			</menu>
 		</menuitem>
 		<!-- The chord track (reference manual pp. 1336, 1341-1343, docs/features/chord-track.md) -->
-		<menuitem id="chord-track-submenu">Chord Track
+		<menuitem id="chord-track-submenu"><span data-i18n="menu.project.chordTrack">Chord Track</span>
 			<menu>
-				<menuitem command="track.chordsToMidiSelected">Chords to MIDI</menuitem>
-				<menuitem command="track.createChordEventsSelected">Create Chord Events...</menuitem>
-				<menuitem command="track.mapToChordTrackSelected">Map to Chord Track...</menuitem>
-				<menuitem command="track.assignVoicesSelected">Assign Voices to Notes</menuitem>
+				<menuitem command="track.chordsToMidiSelected" data-i18n="menu.project.chordsToMidi">Chords to MIDI</menuitem>
+				<menuitem command="track.createChordEventsSelected" data-i18n="menu.project.createChordEvents">Create Chord Events...</menuitem>
+				<menuitem command="track.mapToChordTrackSelected" data-i18n="menu.project.mapToChordTrack">Map to Chord Track...</menuitem>
+				<menuitem command="track.assignVoicesSelected" data-i18n="menu.project.assignVoicesToNotes">Assign Voices to Notes</menuitem>
 			</menu>
 		</menuitem>
 		<!-- The chord pads (reference manual p. 1346, docs/features/chord-pads.md) -->
-		<menuitem command="window.chordPads">Show/Hide Chord Pads</menuitem>
+		<menuitem command="window.chordPads" data-i18n="menu.project.showHideChordPads">Show/Hide Chord Pads</menuitem>
 		<!-- The sampler panel (reference manual p. 712, docs/features/sampler-track.md) -->
-		<menuitem command="window.sampler">Show Sampler</menuitem>
+		<menuitem command="window.sampler" data-i18n="menu.project.showSampler">Show Sampler</menuitem>
 		<!-- The drum machine (reference manual p. 938, docs/features/drum-track.md) -->
-		<menuitem command="window.drumMachine">Show Drum Machine</menuitem>
+		<menuitem command="window.drumMachine" data-i18n="menu.project.showDrumMachine">Show Drum Machine</menuitem>
 		<!-- The automation panel (reference manual pp. 882-894, docs/features/automation-panel.md) -->
-		<menuitem command="window.automation">Automation</menuitem>
+		<menuitem command="window.automation" data-i18n="menu.project.automation">Automation</menuitem>
 		<menuseparator/>
-		<menuitem command="track.removeSelected">Remove Selected Tracks</menuitem>
-		<menuitem command="track.removeEmpty">Remove Empty Tracks</menuitem>
-		<menuitem command="track.duplicateSelected">Duplicate Tracks</menuitem>
+		<menuitem command="track.removeSelected" data-i18n="menu.project.removeSelectedTracks">Remove Selected Tracks</menuitem>
+		<menuitem command="track.removeEmpty" data-i18n="menu.project.removeEmptyTracks">Remove Empty Tracks</menuitem>
+		<menuitem command="track.duplicateSelected" data-i18n="menu.project.duplicateTracks">Duplicate Tracks</menuitem>
 		<menuseparator/>
 		<!-- Track versions of the selected tracks (reference manual pp. 230-237, docs/features/track-versions.md);
 		     ui::TrackList fills the list with the first one's versions, which a click activates. -->
-		<menuitem id="track-versions-submenu">Track Versions
+		<menuitem id="track-versions-submenu"><span data-i18n="menu.project.trackVersions">Track Versions</span>
 			<menu>
-				<menuitem command="trackVersions.new">New Version</menuitem>
-				<menuitem command="trackVersions.duplicate">Duplicate Version</menuitem>
-				<menuitem command="trackVersions.rename">Rename Version...</menuitem>
-				<menuitem command="trackVersions.remove">Delete Version</menuitem>
+				<menuitem command="trackVersions.new" data-i18n="menu.project.newVersion">New Version</menuitem>
+				<menuitem command="trackVersions.duplicate" data-i18n="menu.project.duplicateVersion">Duplicate Version</menuitem>
+				<menuitem command="trackVersions.rename" data-i18n="menu.project.renameVersion">Rename Version...</menuitem>
+				<menuitem command="trackVersions.remove" data-i18n="menu.project.deleteVersion">Delete Version</menuitem>
 				<menuseparator/>
-				<menuitem command="trackVersions.selectSameId">Select Tracks with Same Version ID</menuitem>
-				<menuitem command="trackVersions.assignCommonId">Assign Common Version ID</menuitem>
+				<menuitem command="trackVersions.selectSameId" data-i18n="menu.project.selectTracksWithSameVersionId">Select Tracks with Same Version ID</menuitem>
+				<menuitem command="trackVersions.assignCommonId" data-i18n="menu.project.assignCommonVersionId">Assign Common Version ID</menuitem>
 				<menuseparator/>
-				<menuitem id="track-versions-list-submenu">Activate Version
+				<menuitem id="track-versions-list-submenu"><span data-i18n="menu.project.activateVersion">Activate Version</span>
 					<menu id="track-versions-list"/>
 				</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="track-folding-submenu">Track Folding
+		<menuitem id="track-folding-submenu"><span data-i18n="menu.project.trackFolding">Track Folding</span>
 			<menu>
-				<menuitem command="track.toggleFolding">Toggle Selected Track</menuitem>
-				<menuitem command="track.foldAll">Fold Tracks</menuitem>
-				<menuitem command="track.unfoldAll">Unfold Tracks</menuitem>
-				<menuitem command="track.flipFolding">Flip Fold States</menuitem>
+				<menuitem command="track.toggleFolding" data-i18n="menu.project.toggleSelectedTrack">Toggle Selected Track</menuitem>
+				<menuitem command="track.foldAll" data-i18n="menu.project.foldTracks">Fold Tracks</menuitem>
+				<menuitem command="track.unfoldAll" data-i18n="menu.project.unfoldTracks">Unfold Tracks</menuitem>
+				<menuitem command="track.flipFolding" data-i18n="menu.project.flipFoldStates">Flip Fold States</menuitem>
 				<menuseparator/>
-				<menuitem command="track.moveSelectedToNewFolder">Move Selected Tracks to New Folder</menuitem>
-				<menuitem command="track.moveSelectedToNewFolderWithGroupChannel">Move Selected Tracks to New Folder with Group Channel</menuitem>
+				<menuitem command="track.moveSelectedToNewFolder" data-i18n="menu.project.moveSelectedTracksToNewFolder">Move Selected Tracks to New Folder</menuitem>
+				<menuitem command="track.moveSelectedToNewFolderWithGroupChannel" data-i18n="menu.project.moveSelectedTracksToNewFolderWithGroupChannel">Move Selected Tracks to New Folder with Group Channel</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
 		<!-- Convert Tracks (reference manual pp. 209-212, docs/features/multichannel-tracks.md) -->
-		<menuitem id="convert-tracks-submenu">Convert Tracks
+		<menuitem id="convert-tracks-submenu"><span data-i18n="menu.project.convertTracks">Convert Tracks</span>
 			<menu>
-				<menuitem command="project.convertSplitToMono">Multi-Channel to Mono...</menuitem>
-				<menuitem command="project.convertMergeToMultiChannel">Mono to Multi-Channel...</menuitem>
+				<menuitem command="project.convertSplitToMono" data-i18n="menu.project.multiChannelToMono">Multi-Channel to Mono...</menuitem>
+				<menuitem command="project.convertMergeToMultiChannel" data-i18n="menu.project.monoToMultiChannel">Mono to Multi-Channel...</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
-		<menuitem command="project.autoFades">Auto Fades Settings...</menuitem>
-		<menuitem command="window.projectSetup">Project Setup...</menuitem>
+		<menuitem command="project.autoFades" data-i18n="menu.project.autoFadesSettings">Auto Fades Settings...</menuitem>
+		<menuitem command="window.projectSetup" data-i18n="menu.project.projectSetup">Project Setup...</menuitem>
 		<menuseparator/>
 		<!-- The project previews (reference manual pp. 132-133, docs/features/project-files.md) -->
-		<menuitem id="project-preview-submenu">Project Preview
+		<menuitem id="project-preview-submenu"><span data-i18n="menu.project.projectPreview">Project Preview</span>
 			<menu>
-				<menuitem command="project.preview.create">Create</menuitem>
-				<menuitem command="project.preview.setStart">Set Preview Start to Cursor</menuitem>
-				<menuitem command="project.preview.remove">Remove</menuitem>
+				<menuitem command="project.preview.create" data-i18n="menu.project.create">Create</menuitem>
+				<menuitem command="project.preview.setStart" data-i18n="menu.project.setPreviewStartToCursor">Set Preview Start to Cursor</menuitem>
+				<menuitem command="project.preview.remove" data-i18n="menu.project.remove">Remove</menuitem>
 				<menuseparator/>
-				<menuitem type="toggle" command="project.preview.createWhenClosing">Create when Closing Projects</menuitem>
+				<menuitem type="toggle" command="project.preview.createWhenClosing" data-i18n="menu.project.createWhenClosingProjects">Create when Closing Projects</menuitem>
 			</menu>
 		</menuitem>
 	</menu>
@@ -502,122 +502,122 @@
 	     docs/features/audio-part-editor.md), fades and crossfades (reference manual
 	     pp. 381-397, docs/features/fades.md) -->
 	<menu id="audio-menu">
-		<menuitem command="audio.openPartEditor">Open Audio Part Editor</menuitem>
+		<menuitem command="audio.openPartEditor" data-i18n="menu.audio.openAudioPartEditor">Open Audio Part Editor</menuitem>
 		<menuseparator/>
-		<menuitem command="audio.eventsToPart">Events to Part</menuitem>
-		<menuitem command="audio.dissolvePart">Dissolve Part</menuitem>
+		<menuitem command="audio.eventsToPart" data-i18n="menu.audio.eventsToPart">Events to Part</menuitem>
+		<menuitem command="audio.dissolvePart" data-i18n="menu.audio.dissolvePart">Dissolve Part</menuitem>
 		<menuseparator/>
 		<!-- Invert Phase On/Off (reference manual pp. 276-277, docs/features/parts-and-events.md) -->
-		<menuitem command="audio.invertPhase">Invert Phase On/Off</menuitem>
+		<menuitem command="audio.invertPhase" data-i18n="menu.audio.invertPhaseOnOff">Invert Phase On/Off</menuitem>
 		<menuseparator/>
-		<menuitem id="fades-submenu">Fades
+		<menuitem id="fades-submenu"><span data-i18n="menu.audio.fades">Fades</span>
 			<menu>
-				<menuitem command="audio.fadeInToRange">Fade In to Range Start</menuitem>
-				<menuitem command="audio.fadeOutFromRange">Fade Out from Range End</menuitem>
-				<menuitem command="audio.adjustFadesToRange">Adjust Fades to Range</menuitem>
-				<menuitem command="audio.crossfade">Crossfade</menuitem>
+				<menuitem command="audio.fadeInToRange" data-i18n="menu.audio.fadeInToRangeStart">Fade In to Range Start</menuitem>
+				<menuitem command="audio.fadeOutFromRange" data-i18n="menu.audio.fadeOutFromRangeEnd">Fade Out from Range End</menuitem>
+				<menuitem command="audio.adjustFadesToRange" data-i18n="menu.audio.adjustFadesToRange">Adjust Fades to Range</menuitem>
+				<menuitem command="audio.crossfade" data-i18n="menu.audio.crossfade">Crossfade</menuitem>
 				<menuseparator/>
-				<menuitem command="audio.applyStandardFadeIn">Apply Standard Fade In</menuitem>
-				<menuitem command="audio.applyStandardFadeOut">Apply Standard Fade Out</menuitem>
+				<menuitem command="audio.applyStandardFadeIn" data-i18n="menu.audio.applyStandardFadeIn">Apply Standard Fade In</menuitem>
+				<menuitem command="audio.applyStandardFadeOut" data-i18n="menu.audio.applyStandardFadeOut">Apply Standard Fade Out</menuitem>
 				<menuseparator/>
-				<menuitem command="audio.removeFadeIn">Remove Fade In</menuitem>
-				<menuitem command="audio.removeFadeOut">Remove Fade Out</menuitem>
-				<menuitem command="audio.removeFades">Remove Fades</menuitem>
+				<menuitem command="audio.removeFadeIn" data-i18n="menu.audio.removeFadeIn">Remove Fade In</menuitem>
+				<menuitem command="audio.removeFadeOut" data-i18n="menu.audio.removeFadeOut">Remove Fade Out</menuitem>
+				<menuitem command="audio.removeFades" data-i18n="menu.audio.removeFades">Remove Fades</menuitem>
 				<menuseparator/>
-				<menuitem command="audio.fadeEditor">Open Fade Editor(s)</menuitem>
+				<menuitem command="audio.fadeEditor" data-i18n="menu.audio.openFadeEditors">Open Fade Editor(s)</menuitem>
 			</menu>
 		</menuitem>
 		<!-- Volume curves (reference manual p. 401, docs/features/volume-curves.md) -->
-		<menuitem command="audio.removeVolumeCurve">Remove Volume Curve</menuitem>
+		<menuitem command="audio.removeVolumeCurve" data-i18n="menu.audio.removeVolumeCurve">Remove Volume Curve</menuitem>
 		<menuseparator/>
 		<!-- The audio functions (reference manual pp. 603-609, docs/features/audio-functions.md) -->
-		<menuitem id="audio-advanced-submenu">Advanced
+		<menuitem id="audio-advanced-submenu"><span data-i18n="menu.audio.advanced">Advanced</span>
 			<menu>
-				<menuitem command="audio.detectSilence">Detect Silence...</menuitem>
-				<menuitem command="audio.closeGapsCrossfade">Close Gaps (Crossfade)</menuitem>
-				<menuitem command="audio.closeGapsTimeStretch">Close Gaps (Time Stretch)</menuitem>
-				<menuitem command="audio.deleteOverlaps">Delete Overlaps</menuitem>
+				<menuitem command="audio.detectSilence" data-i18n="menu.audio.detectSilence">Detect Silence...</menuitem>
+				<menuitem command="audio.closeGapsCrossfade" data-i18n="menu.audio.closeGapsCrossfade">Close Gaps (Crossfade)</menuitem>
+				<menuitem command="audio.closeGapsTimeStretch" data-i18n="menu.audio.closeGapsTimeStretch">Close Gaps (Time Stretch)</menuitem>
+				<menuitem command="audio.deleteOverlaps" data-i18n="menu.audio.deleteOverlaps">Delete Overlaps</menuitem>
 				<menuseparator/>
 				<!-- docs/features/time-warp.md -->
-				<menuitem command="audio.setDefinitionFromTempo">Set Definition from Tempo...</menuitem>
-				<menuitem command="audio.copyWarpMarkers">Copy Warp Markers from Selected Event</menuitem>
-				<menuitem command="audio.pasteWarpMarkers">Paste Warp Markers to Selected Events</menuitem>
+				<menuitem command="audio.setDefinitionFromTempo" data-i18n="menu.audio.setDefinitionFromTempo">Set Definition from Tempo...</menuitem>
+				<menuitem command="audio.copyWarpMarkers" data-i18n="menu.audio.copyWarpMarkersFromSelectedEvent">Copy Warp Markers from Selected Event</menuitem>
+				<menuitem command="audio.pasteWarpMarkers" data-i18n="menu.audio.pasteWarpMarkersToSelectedEvents">Paste Warp Markers to Selected Events</menuitem>
 			</menu>
 		</menuitem>
 		<!-- Hitpoints (reference manual p. 642, docs/features/hitpoints.md) -->
-		<menuitem id="audio-hitpoints-submenu">Hitpoints
+		<menuitem id="audio-hitpoints-submenu"><span data-i18n="menu.audio.hitpoints">Hitpoints</span>
 			<menu>
-				<menuitem command="audio.divideAtHitpoints">Divide Audio Events at Hitpoints</menuitem>
+				<menuitem command="audio.divideAtHitpoints" data-i18n="menu.audio.divideAudioEventsAtHitpoints">Divide Audio Events at Hitpoints</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem command="audio.spectrumAnalyzer">Spectrum Analyzer</menuitem>
-		<menuitem command="audio.statistics">Statistics</menuitem>
+		<menuitem command="audio.spectrumAnalyzer" data-i18n="menu.audio.spectrumAnalyzer">Spectrum Analyzer</menuitem>
+		<menuitem command="audio.statistics" data-i18n="menu.audio.statistics">Statistics</menuitem>
 		<!-- Sampler tracks (reference manual p. 711, docs/features/sampler-track.md) -->
-		<menuitem command="audio.createSamplerTrack">Create Sampler Track</menuitem>
+		<menuitem command="audio.createSamplerTrack" data-i18n="menu.audio.createSamplerTrack">Create Sampler Track</menuitem>
 		<!-- Warping (reference manual pp. 657-658, docs/features/warp.md) -->
-		<menuitem id="audio-realtime-submenu">Realtime Processing
+		<menuitem id="audio-realtime-submenu"><span data-i18n="menu.audio.realtimeProcessing">Realtime Processing</span>
 			<menu>
-				<menuitem command="audio.flatten">Flatten Realtime Processing</menuitem>
-				<menuitem command="audio.unstretch">Unstretch Audio</menuitem>
+				<menuitem command="audio.flatten" data-i18n="menu.audio.flattenRealtimeProcessing">Flatten Realtime Processing</menuitem>
+				<menuitem command="audio.unstretch" data-i18n="menu.audio.unstretchAudio">Unstretch Audio</menuitem>
 			</menu>
 		</menuitem>
 	</menu>
 	<!-- MIDI functions (reference manual pp. 1118-1131, docs/features/midi-functions.md) -->
 	<menu id="midi-menu">
-		<menuitem command="midi.reset">Reset</menuitem>
+		<menuitem command="midi.reset" data-i18n="menu.midi.reset">Reset</menuitem>
 		<menuseparator/>
 		<!-- The MIDI editors in the editor window (docs/features/midi-editors.md) -->
-		<menuitem command="editor.openKey">Open Key Editor</menuitem>
-		<menuitem command="editor.openDrum">Open Drum Editor</menuitem>
-		<menuitem command="editor.openList">Open List Editor</menuitem>
-		<menuitem command="editor.openInPlace">Open In-Place Editor</menuitem>
+		<menuitem command="editor.openKey" data-i18n="menu.midi.openKeyEditor">Open Key Editor</menuitem>
+		<menuitem command="editor.openDrum" data-i18n="menu.midi.openDrumEditor">Open Drum Editor</menuitem>
+		<menuitem command="editor.openList" data-i18n="menu.midi.openListEditor">Open List Editor</menuitem>
+		<menuitem command="editor.openInPlace" data-i18n="menu.midi.openInPlaceEditor">Open In-Place Editor</menuitem>
 		<menuseparator/>
-		<menuitem command="midi.transposeSetup">Transpose Setup...</menuitem>
+		<menuitem command="midi.transposeSetup" data-i18n="menu.midi.transposeSetup">Transpose Setup...</menuitem>
 		<menuseparator/>
 		<!-- docs/features/midi-rules.md -->
-		<menuitem command="midi.ruleEditor">Rule Editor...</menuitem>
+		<menuitem command="midi.ruleEditor" data-i18n="menu.midi.ruleEditor">Rule Editor...</menuitem>
 		<!-- docs/features/articulation-maps.md -->
-		<menuitem command="midi.articulationMapSetup">Articulation Map Setup...</menuitem>
+		<menuitem command="midi.articulationMapSetup" data-i18n="menu.midi.articulationMapSetup">Articulation Map Setup...</menuitem>
 		<!-- docs/features/drum-editor.md -->
-		<menuitem command="drumMap.setup">Drum Map Setup...</menuitem>
-		<menuitem command="midi.convertONotes">O-Note Conversion</menuitem>
+		<menuitem command="drumMap.setup" data-i18n="menu.midi.drumMapSetup">Drum Map Setup...</menuitem>
+		<menuitem command="midi.convertONotes" data-i18n="menu.midi.oNoteConversion">O-Note Conversion</menuitem>
 		<!-- docs/features/note-expression-setup.md -->
-		<menuitem id="midi-note-expression-submenu">Note Expression
+		<menuitem id="midi-note-expression-submenu"><span data-i18n="menu.midi.noteExpression">Note Expression</span>
 			<menu>
-				<menuitem command="midi.convertToNoteExpression">Convert to Note Expression</menuitem>
+				<menuitem command="midi.convertToNoteExpression" data-i18n="menu.midi.convertToNoteExpression">Convert to Note Expression</menuitem>
 			</menu>
 		</menuitem>
 		<!-- docs/features/automation.md -->
-		<menuitem command="midi.ccAutomationSetup">CC Automation Setup...</menuitem>
+		<menuitem command="midi.ccAutomationSetup" data-i18n="menu.midi.ccAutomationSetup">CC Automation Setup...</menuitem>
 		<menuseparator/>
-		<menuitem command="midi.mergeInLoop">Merge MIDI in Loop...</menuitem>
-		<menuitem command="midi.dissolvePart">Dissolve Part...</menuitem>
-		<menuitem command="midi.bounceMidi">Bounce MIDI</menuitem>
+		<menuitem command="midi.mergeInLoop" data-i18n="menu.midi.mergeMidiInLoop">Merge MIDI in Loop...</menuitem>
+		<menuitem command="midi.dissolvePart" data-i18n="menu.midi.dissolvePart">Dissolve Part...</menuitem>
+		<menuitem command="midi.bounceMidi" data-i18n="menu.midi.bounceMidi">Bounce MIDI</menuitem>
 		<menuseparator/>
-		<menuitem id="midi-functions-submenu">Functions
+		<menuitem id="midi-functions-submenu"><span data-i18n="menu.midi.functions">Functions</span>
 			<menu>
-				<menuitem command="midi.functionsLegato">Legato</menuitem>
-				<menuitem command="midi.functionsFixedLengths">Fixed Lengths</menuitem>
-				<menuitem command="midi.functionsFixedVelocity">Fixed Velocity</menuitem>
-				<menuitem command="midi.functionsVelocity">Velocity...</menuitem>
-				<menuitem command="midi.functionsPedalsToNoteLength">Pedals to Note Length</menuitem>
+				<menuitem command="midi.functionsLegato" data-i18n="menu.midi.legato">Legato</menuitem>
+				<menuitem command="midi.functionsFixedLengths" data-i18n="menu.midi.fixedLengths">Fixed Lengths</menuitem>
+				<menuitem command="midi.functionsFixedVelocity" data-i18n="menu.midi.fixedVelocity">Fixed Velocity</menuitem>
+				<menuitem command="midi.functionsVelocity" data-i18n="menu.midi.velocity">Velocity...</menuitem>
+				<menuitem command="midi.functionsPedalsToNoteLength" data-i18n="menu.midi.pedalsToNoteLength">Pedals to Note Length</menuitem>
 				<menuseparator/>
-				<menuitem command="midi.functionsDeleteOverlapsMono">Delete Overlaps (mono)</menuitem>
-				<menuitem command="midi.functionsDeleteOverlapsPoly">Delete Overlaps (poly)</menuitem>
-				<menuitem command="midi.functionsDeleteDoubles">Delete Doubles</menuitem>
-				<menuitem command="midi.functionsDeleteNotes">Delete Notes...</menuitem>
-				<menuitem command="midi.functionsDeleteControllers">Delete Controllers</menuitem>
-				<menuitem command="midi.functionsDeleteContinuousControllers">Delete Continuous Controllers</menuitem>
-				<menuitem command="midi.functionsRestrictPolyphony">Restrict Polyphony...</menuitem>
-				<menuitem command="midi.functionsThinOut">Thin Out Data</menuitem>
-				<menuitem command="midi.functionsExtractAutomation">Extract MIDI Automation</menuitem>
+				<menuitem command="midi.functionsDeleteOverlapsMono" data-i18n="menu.midi.deleteOverlapsMono">Delete Overlaps (mono)</menuitem>
+				<menuitem command="midi.functionsDeleteOverlapsPoly" data-i18n="menu.midi.deleteOverlapsPoly">Delete Overlaps (poly)</menuitem>
+				<menuitem command="midi.functionsDeleteDoubles" data-i18n="menu.midi.deleteDoubles">Delete Doubles</menuitem>
+				<menuitem command="midi.functionsDeleteNotes" data-i18n="menu.midi.deleteNotes">Delete Notes...</menuitem>
+				<menuitem command="midi.functionsDeleteControllers" data-i18n="menu.midi.deleteControllers">Delete Controllers</menuitem>
+				<menuitem command="midi.functionsDeleteContinuousControllers" data-i18n="menu.midi.deleteContinuousControllers">Delete Continuous Controllers</menuitem>
+				<menuitem command="midi.functionsRestrictPolyphony" data-i18n="menu.midi.restrictPolyphony">Restrict Polyphony...</menuitem>
+				<menuitem command="midi.functionsThinOut" data-i18n="menu.midi.thinOutData">Thin Out Data</menuitem>
+				<menuitem command="midi.functionsExtractAutomation" data-i18n="menu.midi.extractMidiAutomation">Extract MIDI Automation</menuitem>
 				<menuseparator/>
-				<menuitem command="midi.functionsReverse">Reverse</menuitem>
-				<menuitem command="midi.functionsMirror">Mirror</menuitem>
-				<menuitem command="midi.functionsStrum">Strum</menuitem>
-				<menuitem command="midi.functionsStretch">Stretch</menuitem>
+				<menuitem command="midi.functionsReverse" data-i18n="menu.midi.reverse">Reverse</menuitem>
+				<menuitem command="midi.functionsMirror" data-i18n="menu.midi.mirror">Mirror</menuitem>
+				<menuitem command="midi.functionsStrum" data-i18n="menu.midi.strum">Strum</menuitem>
+				<menuitem command="midi.functionsStretch" data-i18n="menu.midi.stretch">Stretch</menuitem>
 				<menuseparator/>
-				<menuitem command="midi.calculateTempo">Calculate Tempo from MIDI Events...</menuitem>
+				<menuitem command="midi.calculateTempo" data-i18n="menu.midi.calculateTempoFromMidiEvents">Calculate Tempo from MIDI Events...</menuitem>
 			</menu>
 		</menuitem>
 	</menu>

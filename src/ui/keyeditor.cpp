@@ -2697,7 +2697,8 @@ namespace gnubase::ui
 			sound(std::nullopt);
 			if (Rml::Element* velocity = m_root.get()->QuerySelector(".key-editor-velocity"))
 				velocity->SetClass("off", true);
-			if (event.GetCurrentElement() == m_root.get())
+			// The drum sound list's drag has no drag element, so no dragend: it ends at the mouseup wherever it is.
+			if (event.GetCurrentElement() == m_root.get() || m_gesture == Gesture::SoundOrder)
 			{
 				release(event);
 				dragDuringGesture();
@@ -2780,10 +2781,18 @@ namespace gnubase::ui
 			return;
 		}
 		// A click on a drum sound's pitch auditions it as the track's map plays the sound (#882, p. 1236).
+		// With a map and all sounds shown (Pitch Visibility off), a drag from there moves the sound in the list's order
+		// (p. 1234).
 		if (const Rml::Element* row = withAttribute(target, "pitch", root);
 			m_drum && row != nullptr && target->IsClassSet("drum-sound-pitch"))
 		{
-			sound(std::stoi(attribute(*row, "pitch")));
+			m_orderPitch = std::stoi(attribute(*row, "pitch"));
+			sound(m_orderPitch);
+			if (activeMap() != nullptr && !m_view.value("pitchVisibility", false))
+			{
+				m_gesture = Gesture::SoundOrder;
+				m_pressedY = event.GetParameter("mouse_y", 0.0F);
+			}
 			return;
 		}
 		const Rml::Element* area = root->QuerySelector(".key-editor-grid");
@@ -3193,10 +3202,47 @@ namespace gnubase::ui
 			edge;
 	}
 
+	int KeyEditor::soundRowAt(float y, bool highlight)
+	{
+		const Rml::Element* keys = m_root.get()->QuerySelector(".key-editor-keys");
+		// Only a row the body shows can be the drop row: a drag above or below the list drops on its first or last
+		// visible one, not on one scrolled out of sight.
+		if (Rml::Element* body = m_root.get()->QuerySelector(".key-editor-body"); body != nullptr)
+		{
+			const float top = body->GetAbsoluteOffset(Rml::BoxArea::Padding).y;
+			y = std::clamp(y, top, top + std::max(body->GetClientHeight() - 1.0F, 0.0F));
+		}
+		int found = 0;
+		for (int row = 0; keys != nullptr && row < keys->GetNumChildren(); ++row)
+		{
+			Rml::Element* child = keys->GetChild(row);
+			const float top = child->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+			if (y >= top)
+				found = row;
+			child->SetClass("drop-target", false);
+		}
+		if (highlight && keys != nullptr && found < keys->GetNumChildren())
+			keys->GetChild(found)->SetClass("drop-target", true);
+		return std::min(found, std::max(static_cast<int>(m_order.size()) - 1, 0));
+	}
+
 	void KeyEditor::drag(Rml::Event& event)
 	{
 		if (m_gesture == Gesture::None)
 			return;
+		if (m_gesture == Gesture::SoundOrder)
+		{
+			const Rml::Context* context = m_root.get()->GetContext();
+			const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
+			const float y = event.GetParameter("mouse_y", 0.0F);
+			// The sound stops sounding once the press turns into a drag.
+			if (std::abs(y - m_pressedY) >= g_dragThreshold * ratio)
+			{
+				sound(std::nullopt);
+				soundRowAt(y, true);
+			}
+			return;
+		}
 		if (m_gesture == Gesture::ZoomScroll)
 		{
 			zoomScroll(event);
@@ -3679,6 +3725,25 @@ namespace gnubase::ui
 			endExpression();
 			return;
 		}
+		if (gesture == Gesture::SoundOrder)
+		{
+			// The sound takes the place of the row it is dropped on, the others move up or down by one.
+			const Rml::Context* context = m_root.get()->GetContext();
+			const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
+			const float y = event.GetParameter("mouse_y", 0.0F);
+			const int to = soundRowAt(y, false);
+			const Json* map = activeMap();
+			const auto from = std::find(m_order.begin(), m_order.end(), m_orderPitch);
+			if (map != nullptr && from != m_order.end() && std::abs(y - m_pressedY) >= g_dragThreshold * ratio &&
+				to != static_cast<int>(from - m_order.begin()))
+			{
+				std::vector<int> order = m_order;
+				order.erase(order.begin() + (from - m_order.begin()));
+				order.insert(order.begin() + to, m_orderPitch);
+				m_binding.send("drumMap.set", {{"map", map->at("id")}, {"order", order}});
+			}
+			return;
+		}
 		const auto [ticks, pitch] = at(event);
 		if (gesture == Gesture::Erase && m_pressed)
 		{
@@ -3875,8 +3940,11 @@ namespace gnubase::ui
 
 	void KeyEditor::cancelGesture()
 	{
-		if (std::exchange(m_gesture, Gesture::None) == Gesture::None)
+		const Gesture ended = std::exchange(m_gesture, Gesture::None);
+		if (ended == Gesture::None)
 			return;
+		if (ended == Gesture::SoundOrder)
+			soundRowAt(0.0F, false); // no row is the drop target any more
 		removeDrawn();
 		if (Rml::Element* velocity = m_root.get()->QuerySelector(".key-editor-velocity"))
 			velocity->SetClass("off", true);
@@ -4276,7 +4344,12 @@ namespace gnubase::ui
 		if (map != nullptr)
 			rml += R"(<menuitem drum-map-action="copy">New Copy</menuitem>)"
 				   R"(<menuitem drum-map-action="remove">Remove</menuitem>)";
-		rml += R"(<menuseparator/><menuitem drum-map-action="setup">Drum Map Setup...</menuitem>)";
+		// Create Drum Map from Instrument (p. 1238), for an instrument that tells its sounds.
+		const auto inUse = m_view.find("soundsInUse");
+		rml += std::string(R"(<menuseparator/><menuitem drum-map-action="instrument")") +
+			(inUse != m_view.end() && inUse->is_array() ? "" : " disabled") +
+			">Create Drum Map from Instrument</menuitem>";
+		rml += R"(<menuitem drum-map-action="setup">Drum Map Setup...</menuitem>)";
 		if (Rml::Element* menu = m_drum && m_menus.size() > 3 ? m_menus[3].get() : nullptr;
 			menu != nullptr && rml != m_mapMenuRml)
 		{
@@ -4297,8 +4370,13 @@ namespace gnubase::ui
 				m_drumMapSetup();
 			return;
 		}
-		if (track == 0)
+		if (track == 0 || target.HasAttribute("disabled"))
 			return;
+		if (action == "instrument")
+		{
+			m_binding.send("drumMap.fromInstrument", {{"track", track}, {"use", true}});
+			return;
+		}
 		if (target.HasAttribute("drum-map"))
 		{
 			m_binding.send("track.set", {{"track", track}, {"drumMap", idAttribute(target, "drum-map")}});
