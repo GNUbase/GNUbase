@@ -1339,11 +1339,13 @@ TEST_CASE("the mixer window has no untranslated text in pseudo mode", "[ui]")
 		CHECK(test::translatedTree(shown));
 	};
 	auditPart("#menu-bar");
-	for (const auto& [button, menu] : {std::pair{"#menu-bar button[menu=file-menu]", "#file-menu"},
+	for (const auto& entry : {std::pair{"#menu-bar button[menu=file-menu]", "#file-menu"},
 			 std::pair{"#menu-bar button[menu=edit-menu]", "#edit-menu"},
 			 std::pair{"#menu-bar button[menu=studio-menu]", "#studio-menu"},
 			 std::pair{"#menu-bar button[menu=window-menu]", "#window-menu"}})
 	{
+		const std::string button = entry.first;
+		const std::string menu = entry.second;
 		INFO(button);
 		click(app, window, button);
 		REQUIRE(app.waitUntil(
