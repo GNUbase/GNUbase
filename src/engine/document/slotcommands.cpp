@@ -603,6 +603,16 @@ namespace gnubase::engine
 			require(parameter.minimum <= parameter.maximum, name + " must have a minimum at most its maximum");
 			return parameter;
 		}
+
+		std::map<uint32_t, SlotParameterValue> reportedParameterValues(const Project& project, const Slot& slot)
+		{
+			std::map<uint32_t, SlotParameterValue> values;
+			if (const auto reported = project.pluginParameters.find(slot.id);
+				reported != project.pluginParameters.end())
+				for (const PluginParameter& parameter : reported->second)
+					values[parameter.id] = SlotParameterValue{parameter.value, parameter.fromPlugin};
+			return values;
+		}
 	}
 
 	Json ProjectModel::describeSlot(const Project& project, ObjectId slot) const
@@ -1183,73 +1193,64 @@ namespace gnubase::engine
 					}
 				return Json{{"defaults", std::move(defaults)}};
 			});
-		add(engine,
+		addControl(engine,
 			{"plugin.compare", 1,
-				"Switches a slot between its A and B settings (reference manual pp. 565-566). The slot's current "
-				"state and parameters are the active bank; the first switch copies them to the other bank and makes "
-				"the copy active, so edits after it change that bank. Further switches swap the two banks. The "
-				"active bank is the slot's settingsB; both banks are saved in native project data and GNUbase's "
-				"entry in DAWproject files. Refuses an empty slot. One undo step named Switch plugin A/B settings; "
-				"emits plugin.changed and returns the slot.",
-				objectSchema({{"slot", idSchema}}, {"slot"}), slotResult, false},
-			[this](Project& project, CommandContext& context)
+				"Switches a slot between its A and B settings (reference manual pp. 565-566) as a background job and "
+				"returns its job. The live plugin's state is saved with the duplicate state context: on the first "
+				"switch it goes into both banks, with the copy in B made active so that edits after it change B; on "
+				"later switches it goes into the bank being left. The other bank's state is then loaded into the "
+				"running plugin and its parameter values become active. A slot's settingsB says which bank is active; "
+				"both banks are saved in native project data and GNUbase's entry in DAWproject files. Refuses an empty "
+				"slot. The job fails if the plugin cannot save or load its state; on success its result has the slot, "
+				"in one undo step named Switch plugin A/B settings that emits plugin.changed.",
+				objectSchema({{"slot", idSchema}}, {"slot"}), jobResult, false},
+			[this, &engine](CommandContext& context)
 			{
-				Slot& slot = findSlot(project, context.parameters());
-				require(!slot.plugin.empty(), "slot " + std::to_string(slot.id) + " is empty");
-				const auto reportedValues = [&project, &slot]
+				const Slot& slot = findSlot(m_project, context.parameters());
+				const ObjectId slotId = slot.id;
+				require(!slot.plugin.empty(), "slot " + std::to_string(slotId) + " is empty");
+				const std::string plugin = slot.plugin;
+				const bool first = !slot.otherParameters.has_value();
+				const auto saveState = m_slotPresets.saveState;
+				require(static_cast<bool>(saveState), "plugin presets are not available");
+				plugins::SlotInstances::PendingSave saved = saveState(slotId, plugin::StateContext::Duplicate);
+				std::optional<plugins::SlotInstances::PendingLoad> loaded;
+				if (!first)
 				{
-					std::map<uint32_t, SlotParameterValue> values;
-					if (const auto reported = project.pluginParameters.find(slot.id);
-						reported != project.pluginParameters.end())
-						for (const PluginParameter& parameter : reported->second)
-							values[parameter.id] = SlotParameterValue{parameter.value, parameter.fromPlugin};
-					return values;
-				};
-				if (!slot.otherParameters.has_value())
-				{
-					slot.otherParameters = slot.parameters;
-					slot.otherState = slot.state;
-					slot.otherValues = reportedValues();
-					slot.settingsB = true;
+					const auto load = m_slotPresets.load;
+					require(static_cast<bool>(load), "plugin presets are not available");
+					const std::shared_ptr<const std::vector<uint8_t>> targetState = slot.otherState;
+					require(targetState != nullptr, "the slot has no other A/B settings state");
+					loaded = load(slotId, [targetState](plugins::PluginSlot& processor)
+						{ return processor.loadState(*targetState, plugin::StateContext::Duplicate); });
 				}
-				else
-				{
-					std::shared_ptr<const std::vector<uint8_t>> targetState = slot.otherState;
-					std::map<uint32_t, double> targetParameters = std::move(*slot.otherParameters);
-					if (targetState && targetState == slot.state && targetParameters != slot.parameters)
-						targetState = std::make_shared<const std::vector<uint8_t>>(*targetState);
-					const std::map<uint32_t, double> previousParameters = std::move(slot.parameters);
-					slot.parameters = std::move(targetParameters);
-					slot.otherParameters = previousParameters;
-					slot.otherState = std::exchange(slot.state, std::move(targetState));
-					slot.settingsB = !slot.settingsB;
-					const std::map<uint32_t, SlotParameterValue> targetValues = std::move(slot.otherValues);
-					slot.otherValues = reportedValues();
-					if (auto reported = project.pluginParameters.find(slot.id);
-						reported != project.pluginParameters.end())
-						for (PluginParameter& parameter : reported->second)
+				const auto savedResult =
+					std::make_shared<std::future<plugins::SlotInstances::StateResult>>(std::move(saved.result));
+				std::shared_ptr<std::future<plugins::SlotInstances::PresetResult>> loadedResult;
+				if (loaded)
+					loadedResult =
+						std::make_shared<std::future<plugins::SlotInstances::PresetResult>>(std::move(loaded->result));
+				return engine.startJob("plugin.compare",
+					[slotId, plugin, generation = saved.generation, first, savedResult, loadedResult](JobContext& job)
+					{
+						const plugins::SlotInstances::StateResult live = savedResult->get();
+						if (!live.ok)
+							throw std::runtime_error("the plugin cannot save its settings");
+						std::vector<uint8_t> targetState;
+						std::vector<plugins::PluginParameter> parameters;
+						if (!first)
 						{
-							if (const auto found = targetValues.find(parameter.id); found != targetValues.end())
-							{
-								parameter.value = found->second.value;
-								parameter.fromPlugin = found->second.fromPlugin;
-							}
-							else if (const auto active = slot.parameters.find(parameter.id);
-								active != slot.parameters.end())
-							{
-								parameter.value = active->second;
-								parameter.fromPlugin = false;
-							}
-							else if (previousParameters.count(parameter.id) != 0)
-							{
-								parameter.value = parameter.defaultValue;
-								parameter.fromPlugin = true;
-							}
+							const plugins::SlotInstances::PresetResult target = loadedResult->get();
+							if (!target.ok)
+								throw std::runtime_error("the plugin cannot load the other settings");
+							targetState = target.state;
+							parameters = target.parameters;
 						}
-				}
-				Json described = describe(project, slot, m_slotStatus);
-				context.emit("plugin.changed", {{"slot", described}});
-				return Json{{"slot", std::move(described)}};
+						return job.command("plugin.finishCompare",
+							{{"slot", slotId}, {"plugin", plugin}, {"generation", generation}, {"first", first},
+								{"liveState", toBase64(live.data)}, {"state", toBase64(targetState)},
+								{"parameters", pluginParametersJson(parameters)}});
+					});
 			});
 		const Json pluginParameter = objectSchema(
 			{{"id", {{"type", "integer"}}}, {"name", {{"type", "string"}}}, {"module", {{"type", "string"}}},
@@ -1259,6 +1260,86 @@ namespace gnubase::engine
 				{"readOnly", {{"type", "boolean"}}}, {"value", {{"type", "number"}}}},
 			{"id", "name", "module", "minimum", "maximum", "default", "stepCount", "stepped", "automatable", "hidden",
 				"readOnly", "value"});
+		addEdit(engine,
+			{"plugin.finishCompare", 1,
+				"Internal A/B settings compare job completion: stores the live plugin state the job saved in the bank "
+				"being left and, on a later switch, makes the other bank active with the state and reported parameters "
+				"that loading it produced, in one undo step named Switch plugin A/B settings. Refuses a slot whose "
+				"plugin "
+				"instance changed meanwhile. Emits plugin.changed with the slot and returns it. Engine-posted work "
+				"only.",
+				objectSchema({{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
+								 {"generation", {{"type", "integer"}, {"minimum", 0}}},
+								 {"first", {{"type", "boolean"}}}, {"liveState", {{"type", "string"}}},
+								 {"state", {{"type", "string"}}}, {"parameters", arraySchema(pluginParameter)}},
+					{"slot", "plugin", "generation", "first", "liveState", "state", "parameters"}),
+				slotResult, false},
+			"Switch plugin A/B settings",
+			[this](Project& project, CommandContext& context)
+			{
+				require(context.internal(), "only an A/B settings compare job can finish it");
+				const Json& parameters = context.parameters();
+				Slot& slot = findSlot(project, parameters);
+				require(slot.plugin == parameters.at("plugin").get<std::string>(),
+					"the slot's plugin changed while its A/B settings switched");
+				require(m_slotPresets.generation &&
+						m_slotPresets.generation(slot.id) == parameters.at("generation").get<uint64_t>(),
+					"the slot's plugin changed while its A/B settings switched");
+				const std::optional<std::vector<uint8_t>> liveBytes =
+					fromBase64(parameters.at("liveState").get<std::string>());
+				require(liveBytes.has_value(), "live state isn't base64");
+				const auto live = std::make_shared<const std::vector<uint8_t>>(*liveBytes);
+				const bool first = parameters.at("first").get<bool>();
+				if (first)
+				{
+					require(!slot.otherParameters.has_value(), "the slot already has two A/B settings banks");
+					slot.otherParameters = slot.parameters;
+					slot.otherState = live;
+					slot.state = live;
+					slot.otherValues = reportedParameterValues(project, slot);
+					slot.settingsB = true;
+					if (m_slotPresets.adoptState)
+						m_slotPresets.adoptState(slot.id, slot.state);
+				}
+				else
+				{
+					require(slot.otherParameters.has_value(), "the slot has no other A/B settings bank");
+					const std::optional<std::vector<uint8_t>> stateBytes =
+						fromBase64(parameters.at("state").get<std::string>());
+					require(stateBytes.has_value(), "state isn't base64");
+					std::vector<PluginParameter> parsed;
+					std::set<uint32_t> seen;
+					for (const Json& item : parameters.at("parameters"))
+					{
+						PluginParameter parameter = pluginParameterFromJson(item);
+						require(seen.insert(parameter.id).second,
+							"duplicate plugin parameter " + std::to_string(parameter.id));
+						parsed.push_back(std::move(parameter));
+					}
+					slot.otherValues = reportedParameterValues(project, slot);
+					std::map<uint32_t, double> targetParameters = std::move(*slot.otherParameters);
+					slot.otherParameters = std::move(slot.parameters);
+					slot.parameters = std::move(targetParameters);
+					slot.otherState = live;
+					slot.state = std::make_shared<const std::vector<uint8_t>>(std::move(*stateBytes));
+					slot.settingsB = !slot.settingsB;
+					for (PluginParameter& parameter : parsed)
+						if (const auto active = slot.parameters.find(parameter.id); active != slot.parameters.end())
+						{
+							parameter.value = active->second;
+							parameter.fromPlugin = false;
+						}
+					if (parsed.empty())
+						project.pluginParameters.erase(slot.id);
+					else
+						project.pluginParameters[slot.id] = std::move(parsed);
+					if (m_slotPresets.adoptState)
+						m_slotPresets.adoptState(slot.id, slot.state);
+				}
+				Json described = describe(project, slot, m_slotStatus);
+				context.emit("plugin.changed", {{"slot", described}});
+				return Json{{"slot", std::move(described)}};
+			});
 		addEdit(engine,
 			{"plugin.finishPresetLoad", 1,
 				"Internal preset load job completion: applies the state and parameter values that plugin.loadPreset, "

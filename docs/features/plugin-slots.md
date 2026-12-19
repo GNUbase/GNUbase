@@ -166,16 +166,18 @@ slot of a plugin that has a default preset with the preset's state in the same u
 unreadable preset file leaves the slot at the plugin's defaults. `plugin.removePreset` also clears the default when it
 removed that plugin's default, and the commands announce `plugin.presetsChanged` with the plugin id.
 
-`plugin.compare` (`slot`) switches a slot between its A and B settings (reference manual pp. 565-566). The slot's
-current state and parameter values are the active bank; the first switch copies them to the other bank and makes that
-copy active, so edits after it change the copy, and further switches swap the two banks. A slot's `settingsB` says which
-bank is active, and once there are two banks, the inactive bank's `otherParameters` lists the parameter values it has
-on top of its state. Each switch is one undo step named Switch plugin A/B settings and emits `plugin.changed`; an empty
-slot is refused. Both banks' state and parameters are saved in native project data and in GNUbase's entry in DAWproject
-files, with the reported parameter values the inactive bank had, so switching shows them at once; a file's state from
-which a plugin is made again loads the active bank's parameters as before. `plugin.compare` keeps a bank's parameters
-set with `parameter.set`, loaded with `plugin.loadPreset` or changed by the host alike, and its state bytes are loaded
-into the plugin again when the two banks' states differ.
+`plugin.compare` (`slot`) switches a slot between its A and B settings (reference manual pp. 565-566) as a background
+job and returns its job. It saves the live plugin's state with the duplicate state context: on the first switch into
+both banks, with the copy in B made active so edits after it change B, and on later switches into the bank being left;
+it then loads the other bank's state into the running plugin and makes its parameter values active. A slot's `settingsB`
+says which bank is active, and once there are two banks, the inactive bank's `otherParameters` lists the parameter
+values it has on top of its state. The completion is one undo step named Switch plugin A/B settings that emits
+`plugin.changed` and returns the slot; the job fails if the plugin cannot save or load its state, and an empty slot is
+refused. Both banks' state and parameters are saved in native project data and in GNUbase's entry in DAWproject files,
+with the reported parameter values the inactive bank had; a file's state from which a plugin is made again loads the
+active bank's parameters as before. `plugin.compare` keeps a bank's parameters set with `parameter.set`, loaded with
+`plugin.loadPreset` or changed by the host alike, and captures changes the plugin makes in its own editor through its
+live state, so switching plays the settings of the bank it shows.
 
 Tests: `tests/pluginpresets_tests.cpp` steps through a plugin's factory presets in `plugin.presets`' order and both
 wraps, follows a preset loaded with `plugin.loadPreset`, steps into user presets after the factory ones, undoes a step
@@ -187,7 +189,8 @@ in one undo step that undoes and redoes, and refuse an empty clipboard, missing 
 refuse a missing preset, leave a cleared slot at the plugin's defaults, and drop the default when its user preset is
 removed; `plugin.compare` switches a slot's parameter bank and its preset-loaded state bank between A and B in one undo
 step each, restores both values and the active bank from a DAWproject file's GNUbase entry, and switches them again
-after loading.
+after loading; a plugin that changes its own settings keeps the other bank's settings in the running plugin when
+switching, with each bank's state loaded into the plugin.
 
 ## Editors (#69)
 
@@ -390,6 +393,8 @@ the divider is after every slot.
   `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
   refused. User presets keep the attributes they were saved with across sessions, leave empty values out, refuse an
   unknown attribute or a value that isn't text, replace the attributes when saved again and drop them when removed.
+  `plugin.compare` switches A/B settings banks through a job in one undo step each, restores them from a DAWproject file,
+  and loads the other bank into a plugin whose settings changed in its own editor.
 - `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
