@@ -4,6 +4,7 @@
 #include "plugin/extensions.h"
 #include "plugins/common/testplugin.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -215,6 +216,82 @@ namespace gnubase::testformat
 			return std::make_unique<TextStall>();
 		}
 
+		// test:rescan's parameters.
+		constexpr uint32_t g_rescanCommandId = 1; // 1 renames Target and asks for an Info rescan, 2 changes its value
+		constexpr uint32_t g_rescanTargetId = 2;  // renamed to "After" or set to 0.75
+
+		// test:rescan, only in this format: its Command parameter (id 1) renames Target (id 2) and asks for an Info
+		// rescan, or changes Target's value and asks for a Values rescan.
+		class Rescan final : public testplugins::TestPlugin
+		{
+		public:
+			explicit Rescan(testplugins::Host& host) : TestPlugin(params()), m_host(host) {}
+
+			void onMainThread() override
+			{
+				const int command = m_command.exchange(0, std::memory_order_acq_rel);
+				if (command == 0)
+					return;
+				if (command == 1)
+				{
+					for (testplugins::ParamInfo& info : mutableParams())
+						if (info.id == g_rescanTargetId)
+						{
+							info.name = "After";
+							info.module = "New";
+						}
+					m_host.requestInfoRescan();
+				}
+				else
+				{
+					setParam(g_rescanTargetId, 0.75);
+					m_host.requestValuesRescan();
+				}
+			}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id != g_rescanCommandId)
+					return;
+				const int command = static_cast<int>(std::lround(value));
+				if (command < 1 || command > 2)
+					return;
+				m_command.store(command, std::memory_order_release);
+				m_host.requestCallback();
+			}
+
+		private:
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				testplugins::ParamInfo command;
+				command.id = g_rescanCommandId;
+				command.name = "Command";
+				command.maxValue = 2.0;
+				testplugins::ParamInfo target;
+				target.id = g_rescanTargetId;
+				target.name = "Before";
+				target.module = "Old";
+				target.maxValue = 1.0;
+				return {command, target};
+			}
+
+			testplugins::Host& m_host;
+			std::atomic<int> m_command{0};
+		};
+
+		const testplugins::Descriptor& rescanDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.rescan", "GNUbase Test Rescan",
+				"Changes a parameter and asks the host to read its parameters again", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createRescan(testplugins::Host& host)
+		{
+			return std::make_unique<Rescan>(host);
+		}
+
 		const std::array g_entries{
 			Entry{"analyzer", testplugins::analyzerPluginDescriptor, testplugins::analyzerCreatePlugin},
 			Entry{"gain", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin},
@@ -231,6 +308,7 @@ namespace gnubase::testformat
 				0, 0, 0, 0, true},
 			Entry{"sidechaininstrument", testplugins::sidechaininstrumentPluginDescriptor,
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
+			Entry{"rescan", rescanDescriptor, createRescan},
 		};
 
 		Descriptor describe(const Entry& entry)
@@ -715,6 +793,7 @@ namespace gnubase::testformat
 				if (param.valueNames != nullptr)
 					info.flags |= ParamInfo::Enum;
 				info.name = param.name;
+				info.module = param.module;
 				info.minimum = param.minValue;
 				info.maximum = param.maxValue;
 				info.defaultValue = param.defaultValue;
@@ -810,8 +889,14 @@ namespace gnubase::testformat
 
 			void onMainThread() override
 			{
-				if (m_rescanValues.exchange(false) && m_hostParams != nullptr)
-					m_hostParams->rescanParams(HostParams::Values);
+				m_core->onMainThread();
+				uint32_t rescan = 0;
+				if (m_rescanValues.exchange(false))
+					rescan |= HostParams::Values;
+				if (m_rescanInfo.exchange(false))
+					rescan |= HostParams::Info;
+				if (rescan != 0 && m_hostParams != nullptr)
+					m_hostParams->rescanParams(rescan);
 				if (const uint32_t what = m_notePortRescan.exchange(0); what != 0 && m_hostNotePorts != nullptr)
 					m_hostNotePorts->rescanNotePorts(what);
 				if (m_voiceInfoChanged.exchange(false) && m_hostVoices != nullptr)
@@ -834,6 +919,12 @@ namespace gnubase::testformat
 				m_rescanValues = true;
 				m_host.requestCallback();
 			}
+			void requestInfoRescan() override
+			{
+				m_rescanInfo = true;
+				m_host.requestCallback();
+			}
+			void requestCallback() override { m_host.requestCallback(); }
 			void requestNotePortRescan(uint32_t what) override
 			{
 				// HostNotePorts is for the main thread only.
@@ -867,6 +958,7 @@ namespace gnubase::testformat
 			ChannelLayout m_outputLayout = ChannelLayout::Stereo;
 			std::unique_ptr<testplugins::TestPlugin> m_core;
 			std::atomic<bool> m_rescanValues{false};
+			std::atomic<bool> m_rescanInfo{false};
 			std::atomic<uint32_t> m_notePortRescan{0};
 			std::atomic<bool> m_voiceInfoChanged{false};
 			// The fake editor's state.

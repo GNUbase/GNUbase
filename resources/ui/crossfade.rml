@@ -25,7 +25,12 @@
      (pp. 390-392): Symmetric Fades moves both together, and equal gain and equal power always share the fade in's;
      the Splice Point Offset field shows their distance in percent, and each display marks its splice with a dashed
      line, its curve and faded waveform stretched around it. OK sends the splice points (crossfade.set), and As
-     Default, Save Preset, Recall Default and the presets keep them. -->
+     Default, Save Preset, Recall Default and the presets keep them. The crossfade display above them (p. 389) shows
+     both events in one display, the area where they overlap shaded, each event's waveform as it is and as its fade
+     plays it, the fades' curves and, as a handle at the top of each dashed splice line, the Overlap controls: a
+     drag of a handle (p. 392) is an edit of its Overlap field. Zoom In and Zoom Out zoom around the middle of the
+     view, the arrows scroll it, and Zoom to Fade (p. 391) fits it to the crossfade area with half its length of the
+     events around it; Auto Zoom, on at first, fits it again after every nudge, length or preset. -->
 <rml>
 <head>
 	<title>Crossfade</title>
@@ -59,8 +64,18 @@
 
 		.field .label.after
 		{
-			width: 130dp;
+			width: 150dp;
 			margin-left: 12dp;
+		}
+
+		.field input.text.short
+		{
+			width: 80dp;
+		}
+
+		.field button.nudge
+		{
+			min-width: 40dp;
 		}
 
 		.field button
@@ -91,6 +106,18 @@
 			display: flex;
 			justify-content: space-between;
 			margin: 8dp 12dp 0 12dp;
+		}
+
+		crossfadedisplay
+		{
+			width: 576dp;
+			height: 80dp;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#crossfade-zoom .label
+		{
+			margin-left: 12dp;
 		}
 
 		#crossfade-message
@@ -201,6 +228,10 @@
 				if display ~= nil then
 					display:SetAttribute("splice", string.format("%.15g", value))
 				end
+				local area = document:GetElementById("crossfade-area-display")
+				if area ~= nil then
+					area:SetAttribute(side .. "-splice", string.format("%.15g", value))
+				end
 				if fields then
 					local text = percent(value)
 					dialog.shownOverlap[side] = {text, value}
@@ -246,6 +277,22 @@
 			message(document, true, "")
 		end
 
+		-- A splice point's handle in the crossfade display moved (p. 392), as its Overlap field changed: with Symmetric
+		-- Fades on, or in equal gain or equal power, the other fade's splice point moves with it.
+		function dialog.dragSplice(document, event)
+			if dialog.splices == nil then
+				return
+			end
+			local side = event.parameters.side
+			dialog.splices[side] = tonumber(event.parameters.value)
+			local symmetric = document:GetElementById("crossfade-symmetric")
+			if dialog.mode ~= "custom" or (symmetric ~= nil and symmetric:HasAttribute("checked")) then
+				dialog.splices[side == "in" and "out" or "in"] = dialog.splices[side]
+			end
+			dialog.showSplices(document, true)
+			message(document, true, "")
+		end
+
 		-- Gives the fade's display ("in" or "out") the curve shown.
 		function dialog.showCurve(document, side)
 			local curve = dialog.curves[side]
@@ -257,6 +304,10 @@
 			display:SetAttribute("shape", curve.shape)
 			display:SetAttribute("interpolation", curve.interpolation)
 			display:SetAttribute("points", table.concat(points, " "))
+			local area = document:GetElementById("crossfade-area-display")
+			area:SetAttribute(side .. "-shape", curve.shape)
+			area:SetAttribute(side .. "-interpolation", curve.interpolation)
+			area:SetAttribute(side .. "-points", table.concat(points, " "))
 		end
 
 		-- Gives the fade's shape and Curve Type fields the curve shown.
@@ -418,6 +469,8 @@
 			local where = gnubase.event.get{events = {dialog.from, dialog.to}}.events
 			dialog.areaStart = where[2].start
 			dialog.areaEnd = where[1]["end"]
+			dialog.outStart = where[1].start
+			dialog.inEnd = where[2]["end"]
 			dialog.overlap = (dialog.areaEnd - dialog.areaStart) / dialog.rate * 1000
 			return crossfade.length > 0 and crossfade.length / dialog.inRate or dialog.overlap,
 				crossfade.outLength > 0 and crossfade.outLength / dialog.outRate or dialog.overlap
@@ -454,6 +507,7 @@
 				end
 			end
 			dialog.rate = project.sampleRate
+			dialog.viewStart = nil -- fitted to the area by showWaves
 			dialog.readSources(project)
 			local inLength, outLength = dialog.readArea(crossfade)
 			-- What the length fields show, and the clip frames they stand for while they show it.
@@ -489,16 +543,16 @@
 				field("Mode", dropDown("crossfade-mode", modes, crossfade.mode,
 					"Crossfade.chooseMode(document)")) ..
 				curveFields("out", "Fade Out") ..
-				field("Fade Out Length (ms)", '<input type="text" id="crossfade-out-length" value="' ..
+				field("Fade Out Length (ms)", '<input type="text" class="short" id="crossfade-out-length" value="' ..
 					milliseconds(outLength) .. '" onchange="' .. linked("out-length", "in-length") ..
-					' Crossfade.showWaves(document)"/>') ..
-				field("Fade Out Overlap (%)", '<input type="text" id="crossfade-out-overlap" value="' ..
+					' Crossfade.showWaves(document)"/><span class="label after">Fade Out Overlap (%)</span>' ..
+					'<input type="text" class="short" id="crossfade-out-overlap" value="' ..
 					percent(outSplice) .. '" onchange="Crossfade.chooseOverlap(document, \'out\')"/>') ..
 				curveFields("in", "Fade In") ..
-				field("Fade In Length (ms)", '<input type="text" id="crossfade-in-length" value="' ..
+				field("Fade In Length (ms)", '<input type="text" class="short" id="crossfade-in-length" value="' ..
 					milliseconds(inLength) .. '" onchange="' .. linked("in-length", "out-length") ..
-					' Crossfade.showWaves(document)"/>') ..
-				field("Fade In Overlap (%)", '<input type="text" id="crossfade-in-overlap" value="' ..
+					' Crossfade.showWaves(document)"/><span class="label after">Fade In Overlap (%)</span>' ..
+					'<input type="text" class="short" id="crossfade-in-overlap" value="' ..
 					percent(inSplice) .. '" onchange="Crossfade.chooseOverlap(document, \'in\')"/>') ..
 				'<div class="field"><span class="label">Splice Point Offset (%)</span>' ..
 				'<textdisplay id="crossfade-splice-offset" value="' .. percent(outSplice - inSplice) .. '"/>' ..
@@ -785,6 +839,86 @@
 			local outFrames = math.min(outMs * out.rate, out.frames)
 			FadeWaves.show(document:GetElementById("crossfade-out-display"), out, out.frames - outFrames, outFrames)
 			FadeWaves.show(document:GetElementById("crossfade-in-display"), into, 0, inMs * into.rate)
+			local auto = document:GetElementById("crossfade-auto-zoom")
+			if dialog.viewStart == nil or (auto ~= nil and auto:HasAttribute("checked")) then
+				dialog.fitView()
+			end
+			dialog.showArea(document)
+		end
+
+		-- Zoom to Fade (p. 391): the view, in project samples, is the crossfade area with half its length of the events
+		-- around it on each side.
+		function dialog.fitView()
+			local length = math.max(dialog.areaEnd - dialog.areaStart, 1)
+			dialog.viewStart = dialog.areaStart - length / 2
+			dialog.viewEnd = dialog.areaEnd + length / 2
+		end
+
+		-- Shows the crossfade display (p. 389): the view's stretch of the project with the crossfade area in it, the
+		-- stretches the fades play over, and the waveforms of the parts of the events in view, the fading out event's
+		-- up to the area's end and the fading in event's from its start. Fractions across the view, as the display
+		-- takes them.
+		function dialog.showArea(document)
+			local display = document:GetElementById("crossfade-area-display")
+			if display == nil or dialog.viewStart == nil or dialog.outSource == nil then
+				return
+			end
+			local first, width = dialog.viewStart, dialog.viewEnd - dialog.viewStart
+			local function range(from, to)
+				return string.format("%.9g:%.9g", (from - first) / width, (to - first) / width)
+			end
+			local perMs = dialog.rate / 1000
+			local outLength = math.max(0, math.min(shownMs(document, "crossfade-out-length"), dialog.overlap)) * perMs
+			local inLength = math.max(0, math.min(shownMs(document, "crossfade-in-length"), dialog.overlap)) * perMs
+			display:SetAttribute("area", range(dialog.areaStart, dialog.areaEnd))
+			display:SetAttribute("out-fade", range(dialog.areaEnd - outLength, dialog.areaEnd))
+			display:SetAttribute("in-fade", range(dialog.areaStart, dialog.areaStart + inLength))
+			-- An event's visible part from from to to, and its peaks: its fade frames are spread evenly over its length.
+			local function show(side, source, start, finish, from, to)
+				local frames = source.frames / (finish - start)
+				display:SetAttribute(side .. "-span", range(from, to))
+				display:SetAttribute(side .. "-peaks",
+					FadeWaves.peaks(source, (from - start) * frames, (to - from) * frames))
+			end
+			show("out", dialog.outSource, dialog.outStart, dialog.areaEnd, math.max(first, dialog.outStart),
+				math.min(first + width, dialog.areaEnd))
+			show("in", dialog.inSource, dialog.areaStart, dialog.inEnd, math.max(first, dialog.areaStart),
+				math.min(first + width, dialog.inEnd))
+		end
+
+		-- Zoom In and Zoom Out: the view's width times factor around its middle, from a few samples to a few areas.
+		function dialog.zoom(document, factor)
+			if dialog.viewStart == nil then
+				return
+			end
+			local middle = (dialog.viewStart + dialog.viewEnd) / 2
+			local width = (dialog.viewEnd - dialog.viewStart) * factor
+			width = math.max(32, math.min(width, math.max(dialog.areaEnd - dialog.areaStart, 1) * 64))
+			dialog.viewStart, dialog.viewEnd = middle - width / 2, middle + width / 2
+			dialog.showArea(document)
+		end
+
+		-- Scrolls the view a quarter of its width to the left (-1) or the right (1).
+		function dialog.scroll(document, direction)
+			if dialog.viewStart == nil then
+				return
+			end
+			local shift = (dialog.viewEnd - dialog.viewStart) / 4 * direction
+			dialog.viewStart, dialog.viewEnd = dialog.viewStart + shift, dialog.viewEnd + shift
+			dialog.showArea(document)
+		end
+
+		function dialog.zoomToFade(document)
+			dialog.fitView()
+			dialog.showArea(document)
+		end
+
+		-- Auto Zoom turned on fits the view at once.
+		function dialog.chooseAutoZoom(document)
+			-- The box's checked attribute sends change while the document loads, before it has its document.
+			if document ~= nil and document:GetElementById("crossfade-auto-zoom"):HasAttribute("checked") then
+				dialog.zoomToFade(document)
+			end
 		end
 
 		-- Auditions a stretch of the track the crossfade is on (reference manual p. 392): audition.start plays the
@@ -839,6 +973,16 @@
 				<button id="crossfade-preset-save" onclick="Crossfade.savePreset(document)">Save Preset</button>
 			</div>
 		</div>
+		<crossfadedisplay id="crossfade-area-display" onchange="Crossfade.dragSplice(document, event)"/>
+		<div id="crossfade-zoom" class="row">
+			<button id="crossfade-zoom-out" onclick="Crossfade.zoom(document, 2)" title="Zoom Out">Zoom Out</button>
+			<button id="crossfade-zoom-in" onclick="Crossfade.zoom(document, 0.5)" title="Zoom In">Zoom In</button>
+			<button id="crossfade-scroll-left" onclick="Crossfade.scroll(document, -1)" title="Scroll Left">&lt;</button>
+			<button id="crossfade-scroll-right" onclick="Crossfade.scroll(document, 1)" title="Scroll Right">&gt;</button>
+			<button id="crossfade-zoom-fade" onclick="Crossfade.zoomToFade(document)" title="Zoom to Fade">Zoom to Fade</button>
+			<span class="label">Auto Zoom</span>
+			<input type="checkbox" id="crossfade-auto-zoom" checked onchange="Crossfade.chooseAutoZoom(document)"/>
+		</div>
 		<div id="crossfade-displays">
 			<fadedisplay id="crossfade-out-display" fade="out" onchange="Crossfade.draw(document, 'out', event)"/>
 			<fadedisplay id="crossfade-in-display" fade="in" onchange="Crossfade.draw(document, 'in', event)"/>
@@ -872,13 +1016,11 @@
 			</div>
 			<div class="field">
 				<span class="label">Nudge Fade Out</span>
-				<button id="crossfade-nudge-out-left" onclick="Crossfade.nudge(document, 'out', -1)" title="Nudge Fade Out Left">&lt;</button>
-				<button id="crossfade-nudge-out-right" onclick="Crossfade.nudge(document, 'out', 1)" title="Nudge Fade Out Right">&gt;</button>
-			</div>
-			<div class="field">
-				<span class="label">Nudge Fade In</span>
-				<button id="crossfade-nudge-in-left" onclick="Crossfade.nudge(document, 'in', -1)" title="Nudge Fade In Left">&lt;</button>
-				<button id="crossfade-nudge-in-right" onclick="Crossfade.nudge(document, 'in', 1)" title="Nudge Fade In Right">&gt;</button>
+				<button class="nudge" id="crossfade-nudge-out-left" onclick="Crossfade.nudge(document, 'out', -1)" title="Nudge Fade Out Left">&lt;</button>
+				<button class="nudge" id="crossfade-nudge-out-right" onclick="Crossfade.nudge(document, 'out', 1)" title="Nudge Fade Out Right">&gt;</button>
+				<span class="label after">Nudge Fade In</span>
+				<button class="nudge" id="crossfade-nudge-in-left" onclick="Crossfade.nudge(document, 'in', -1)" title="Nudge Fade In Left">&lt;</button>
+				<button class="nudge" id="crossfade-nudge-in-right" onclick="Crossfade.nudge(document, 'in', 1)" title="Nudge Fade In Right">&gt;</button>
 			</div>
 		</div>
 		<div class="row">

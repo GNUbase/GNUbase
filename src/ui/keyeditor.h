@@ -201,10 +201,14 @@ namespace gnubase::ui
 			Line,       // the line tool's drag (p. 1213)
 			Range,      // the range selection tool's drag, a time range across the note display (pp. 285-289)
 			TimeWarp,   // the time warp tool's drag (pp. 1193, 1465-1466)
+			SoundOrder, // the press on a drum sound's pitch moves the sound in the list's order (p. 1234)
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
 		void press(Rml::Event& event);
+		// The index in m_order of the drum sound row under the mouse's y, the nearest at the ends; with highlight, that
+		// row lit as the drop target (SoundOrder).
+		int soundRowAt(float y, bool highlight);
 		void drag(Rml::Event& event);
 		// The selected notes where a move or resize has taken them, at the time and pitch now under m_draggedTo: after
 		// every mouse move, when the display shows the project again during the gesture (#1789) and when an in-place
@@ -511,6 +515,7 @@ namespace gnubase::ui
 		Gesture m_gesture = Gesture::None;
 		std::pair<double, int> m_pressedAt;
 		float m_pressedX = 0.0F;                            // the mouse's x at the press, in pixels
+		int m_orderPitch = 0;                               // the drum sound that SoundOrder moves
 		float m_pressedY = 0.0F;                            // the mouse's y at the press, in pixels
 		std::optional<Note> m_pressed;                      // the note pressed, as it was
 		std::optional<std::pair<float, float>> m_draggedTo; // the mouse at a move's or resize's last move, in pixels

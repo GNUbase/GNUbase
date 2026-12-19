@@ -552,6 +552,14 @@
 		color: #c8c8c8;
 		stroke-color: #c8c8c8;
 	}
+	crossfadedisplay .area
+	{
+		background-color: #2e2e00;
+	}
+	crossfadedisplay waveform.in
+	{
+		color: #ffff73;
+	}
 	ruler
 	{
 		color: #c8c8c8;
@@ -1280,6 +1288,11 @@
 	.key-editor-key.drum-sound.selected
 	{
 		background-color: #ffff00;
+		color: #000000;
+	}
+	.key-editor-key.drum-sound.drop-target
+	{
+		background-color: #00ffff;
 		color: #000000;
 	}
 	.drum-sound-mute

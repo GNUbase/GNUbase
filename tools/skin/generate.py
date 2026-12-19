@@ -882,6 +882,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # A fade display that takes no edits, as the crossfade editor's equal power mode has it (docs/features/
         # widgets.md), in the muted color.
         ("fadedisplay[disabled] curve", {"color": c["textMuted"], "stroke-color": c["textMuted"]}),
+        # The crossfade display: the area where the two events overlap, and the event fading in in a second color
+        ("crossfadedisplay .area", {"background-color": mix(c["surface"], c["accent"], .18)}),
+        ("crossfadedisplay waveform.in", {"color": mix(c["accent"], c["text"], .45)}),
         ("ruler", {"color": c["textMuted"], "stroke-color": c["border"], "stroke-width": f"{widths['hairline']}dp",
                    "font-size": f"{sizes['small']}dp"}),
         # The event display (docs/features/event-display.md): overview line, ruler, lanes and cursors
@@ -1174,6 +1177,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-editor-key.drum-sound", {"background-color": c["surfaceRaised"], "color": c["text"],
                                        "font-size": f"{sizes['extraSmall']}dp"}),
         (".key-editor-key.drum-sound.selected", {"background-color": c["accent"], "color": c["background"]}),
+        # the row a dragged sound is dropped on
+        (".key-editor-key.drum-sound.drop-target", {"background-color": c["accent2"], "color": c["background"]}),
         (".drum-sound-mute", {"font-size": f"{sizes['tiny']}dp"}),
         ("select.drum-sound-field", {"font-size": f"{sizes['tiny']}dp"}),
         # The controller lanes (docs/features/controller-lanes.md): the lanes' areas like the note display, a line

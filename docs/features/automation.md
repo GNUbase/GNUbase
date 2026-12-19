@@ -42,6 +42,14 @@ undo step; the toolbar's Automation Follows Events toggle sets it, as the Global
 ([automation-panel.md](automation-panel.md)). Besides `read`, a lane has `write`, `suspendRead` and `suspendWrite`
 (below, #122).
 
+- **Plugin parameter rescans** (#70). When a plugin reports its parameters again through `HostParams::rescanParams`
+  (values after a preset, texts, names, modules or flags, or a new list while inactive), the engine re-reads them on the
+  plugin's main thread and the document follows through `plugin.parameters`, transiently and without an undo step. A
+  lane keeps its points when the plugin renames its parameter or changes its range; a lane of a parameter the plugin no
+  longer reports is orphaned and kept, playing nothing. A rescan takes the plugin's values for every parameter,
+  including one set with `parameter.set`, which follow the plugin as its own changes do, and sends nothing back to the
+  plugin. A parameter list change applies only while the plugin is inactive; a parameter a rescan adds can be automated
+  afterwards.
 - **A MIDI track's instrument lanes** (#639, which the reference lacks: there the instrument's own track or rack return
 has them). A MIDI track routed to an instrument track or a rack return (`channel.set` `output`) has `instrument` lanes
 for that instrument's parameters, which `automationLane.targets` lists under the instrument's name. They play on the
@@ -443,9 +451,13 @@ plugin's reported parameters appear in `parameter.list` and a lane's points reac
 plugin's reported parameters use its own `paramValueToText` and `paramTextToValue` for `parameter.list`,
 `parameter.get`, `parameter.set` and quick controls, carry their module path in `module` and as
 `automationLane.targets`' group (else the plugin's name), and round text input by their step count, in the engine and
-through a host process; a failed slot's parameters use generic texts without asking its plugin, and a hung host's
-unanswered query stops the rest of a command's queries; the parameter stress plugin's gestures through a plugin host
-process arrive as `ParameterChange` records with their sample offsets and one gesture id per begin, change and end.
+through a host process; a plugin's `rescanParams` updates its names, texts and values transiently, takes the plugin's
+value for a parameter set with `parameter.set` without sending anything back, and adds a parameter while inactive, in
+process and through a host process; a failed slot's parameters use generic texts without asking its plugin, and a hung
+host's unanswered query stops the rest of a command's queries; the parameter stress plugin's gestures through a plugin
+host process arrive as `ParameterChange` records with their sample offsets and one gesture id per begin, change and end.
+`tests/pluginhost_tests.cpp`: a remote plugin's `rescanParams` reaches the engine host with the Info and Values flags
+after the proxy has read the changed parameter info and values.
 `tests/plugin_api_tests.cpp`: a built-in plugin's state values and the values set are clamped, stepped ones rounded, and
 NaN, infinite ones and unknown ids skipped. - `tests/sequencing_tests.cpp`: a MIDI track's mute lane ends its sounding
 notes at the point's sample and silences new ones, with and without the button; its mute releases the pedals that hold

@@ -355,20 +355,6 @@ namespace gnubase::engine
 			return view;
 		}
 
-		// The channel of the built-in drum machine the track plays: a drum track's own, or the instrument track's that
-		// a MIDI track plays to; null for none.
-		const Channel* playedDrums(const Project& project, ObjectId track)
-		{
-			const Channel* drums = drumChannelOf(project, track);
-			if (const auto found = project.trackById.find(track); drums == nullptr && found != project.trackById.end())
-				if (const auto own = project.channels.find(found->second.channel);
-					own != project.channels.end() && own->second.format == ChannelFormat::None)
-					if (const auto output = project.channels.find(own->second.output);
-						output != project.channels.end() && output->second.instrument == "drumMachine")
-						drums = &output->second;
-			return drums;
-		}
-
 		// Show Drum Sounds in Use by Instrument (#1493, p. 1234): the pitches of the track's drum sounds whose pads its
 		// instrument plays, the built-in drum machine of a drum track or of the instrument track a MIDI track plays to,
 		// through the track's drum map's O-notes; null for an instrument that can't tell.

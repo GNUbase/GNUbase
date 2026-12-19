@@ -20,6 +20,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -964,4 +965,50 @@ TEST_CASE("a MIDI device's patches name a track's drum sounds", "[unit]")
 		if (track.at("type") == "midi")
 			savedTrack = track;
 	CHECK(savedTrack.at("nameList") == "device");
+}
+
+TEST_CASE("Create Drum Map from Instrument makes a map of the sounds the drum machine plays", "[unit]")
+{
+	Fixture f;
+	const Json drums = f.call("drum.create", {{"name", "Kit"}});
+	const auto drumTrack = drums.at("track").at("id").get<uint64_t>();
+	f.call("drum.setPad", {{"track", drumTrack}, {"pad", 36}, {"name", "Thump"}});
+
+	// A drum track: the pads that play something at the top, named as they are, each on its own note.
+	const Json added = f.call("drumMap.fromInstrument", {{"track", drumTrack}}).at("map");
+	CHECK(added.at("name") == "Kit");
+	const std::vector<int> kit = {36, 38, 39, 42, 44, 45, 46, 48, 49, 50, 56};
+	const auto order = added.at("order").get<std::vector<int>>();
+	CHECK(std::vector<int>(order.begin(), order.begin() + 11) == kit);
+	CHECK(std::set<int>(order.begin(), order.end()).size() == 128);
+	CHECK(added.at("sounds").at(36).at("name") == "Thump");
+	CHECK(added.at("sounds").at(38).at("name") == "Acoustic Snare");
+	CHECK(added.at("sounds").at(38).at("oNote") == 38);
+	CHECK(added.at("sounds").at(37).at("name") == "Sound 38");
+	CHECK(f.map(added.at("id").get<uint64_t>()) == added);
+	f.call("history.undo");
+	CHECK(f.maps().size() == 1);
+
+	// A MIDI track playing to the drum track, which then uses the map in the same undo step.
+	const Json midi = f.call("track.add", {{"type", "midi"}}).at("track");
+	f.call("channel.set", {{"channel", midi.at("channel")}, {"output", drums.at("channel").at("id")}});
+	const auto midiTrack = midi.at("id").get<uint64_t>();
+	const Json used = f.call("drumMap.fromInstrument", {{"track", midiTrack}, {"use", true}}).at("map");
+	CHECK(used.at("name") == "Kit");
+	f.track = midiTrack;
+	CHECK(f.trackJson().at("drumMap") == used.at("id"));
+	f.call("history.undo");
+	CHECK(f.trackJson().at("drumMap") == 0);
+	CHECK(f.maps().size() == 1);
+
+	// Refused: an instrument that can't tell, no sounds, no track and an audio track.
+	const auto plain = f.call("track.add", {{"type", "instrument"}}).at("track").at("id").get<uint64_t>();
+	CHECK_THAT(f.fails("drumMap.fromInstrument", {{"track", plain}}), ContainsSubstring("tells its sounds"));
+	f.call("drum.create", {{"name", "Empty"}, {"kit", false}});
+	const Json tracks = f.call("project.get").at("tracks");
+	CHECK_THAT(f.fails("drumMap.fromInstrument", {{"track", tracks.back().at("id")}}), ContainsSubstring("no sounds"));
+	CHECK_THAT(f.fails("drumMap.fromInstrument", {{"track", 999}}), ContainsSubstring("no track 999"));
+	const auto audio = f.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	CHECK_THAT(f.fails("drumMap.fromInstrument", {{"track", audio}}), ContainsSubstring("MIDI and instrument"));
+	CHECK(f.maps().size() == 1);
 }

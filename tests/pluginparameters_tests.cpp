@@ -386,6 +386,190 @@ namespace
 		std::atomic<bool> m_failProcess{false};
 		size_t m_block = 0; // audio thread
 	};
+
+	// A plugin whose names, values and parameter list the test changes, asking the engine to re-read them through
+	// HostParams::rescanParams on its main thread. It records the parameter changes the engine sends it.
+	// NOLINTNEXTLINE(misc-multiple-inheritance): a plugin implements the API's extensions by inheriting them
+	class RescanPlugin final : public gnubase::plugin::Plugin,
+							   public gnubase::plugin::Params,
+							   public gnubase::plugin::AudioPorts
+	{
+	public:
+		static constexpr uint32_t g_reported = 1000;
+		static constexpr uint32_t g_static = 1001;
+		static constexpr uint32_t g_added = 1002;
+
+		struct Received
+		{
+			uint32_t param = 0;
+			double value = 0.0;
+		};
+
+		struct Parameter
+		{
+			gnubase::plugin::ParamInfo info;
+			double value = 0.0;
+		};
+
+		explicit RescanPlugin(gnubase::plugin::Host& host) : m_host(host)
+		{
+			m_descriptor.id = "test:rescan";
+			gnubase::plugin::ParamInfo reported;
+			reported.id = g_reported;
+			reported.name = "Reported";
+			reported.module = "Old";
+			reported.flags = gnubase::plugin::ParamInfo::Automatable;
+			gnubase::plugin::ParamInfo kept;
+			kept.id = g_static;
+			kept.name = "Static";
+			kept.flags = gnubase::plugin::ParamInfo::Automatable;
+			m_parameters = {{std::move(reported), 0.0}, {std::move(kept), 0.0}};
+		}
+
+		bool init() override
+		{
+			m_hostParams = gnubase::plugin::extension<gnubase::plugin::HostParams>(m_host);
+			return true;
+		}
+
+		void renameAndRescan()
+		{
+			Parameter& parameter = find(g_reported);
+			parameter.info.name = "Renamed";
+			parameter.info.module = "New";
+			m_hostParams->rescanParams(gnubase::plugin::HostParams::Info);
+		}
+
+		void changeTextAndRescan()
+		{
+			m_text = "changed text";
+			m_hostParams->rescanParams(gnubase::plugin::HostParams::Text);
+		}
+
+		void changeValuesAndRescan(double reported, double kept)
+		{
+			find(g_reported).value = reported;
+			find(g_static).value = kept;
+			m_hostParams->rescanParams(gnubase::plugin::HostParams::Values);
+		}
+
+		void addParameterAndRescan()
+		{
+			gnubase::plugin::ParamInfo added;
+			added.id = g_added;
+			added.name = "Added";
+			added.flags = gnubase::plugin::ParamInfo::Automatable;
+			m_parameters.push_back({std::move(added), 0.0});
+			m_hostParams->rescanParams(gnubase::plugin::HostParams::All);
+		}
+
+		std::array<Received, 256> received{};
+		std::atomic<size_t> receivedCount{0};
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
+		{
+			for (const gnubase::plugin::Event& event : process.eventsIn)
+				if (event.type == gnubase::plugin::EventType::ParamValue)
+				{
+					const size_t count = receivedCount.load(std::memory_order_relaxed);
+					if (count < received.size())
+					{
+						received[count] = {event.param, event.value};
+						receivedCount.store(count + 1, std::memory_order_release);
+					}
+				}
+			if (process.audioInputCount > 0 && process.audioOutputCount > 0)
+			{
+				const gnubase::plugin::AudioBuffer& input = process.audioInputs[0];
+				gnubase::plugin::AudioBuffer& output = process.audioOutputs[0];
+				output.constantMask = 0;
+				for (uint32_t c = 0; c < output.channelCount; ++c)
+				{
+					float* out = output.channels[c];
+					if (c < input.channelCount)
+						std::copy(input.channels[c], input.channels[c] + process.frames, out);
+					else
+						std::fill(out, out + process.frames, 0.0f);
+				}
+			}
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Params, gnubase::plugin::AudioPorts>(this, id);
+		}
+
+		uint32_t audioPortCount(bool /*input*/) const override { return 1; }
+		bool audioPortInfo(bool input, uint32_t index, gnubase::plugin::AudioPortInfo& info) const override
+		{
+			if (index != 0)
+				return false;
+			info = gnubase::plugin::AudioPortInfo{};
+			info.id = input ? 1 : 2;
+			info.name = input ? "In" : "Out";
+			info.channelCount = 2;
+			info.layout = gnubase::plugin::ChannelLayout::Stereo;
+			info.flags = gnubase::plugin::AudioPortInfo::Main;
+			return true;
+		}
+
+		uint32_t paramCount() const override { return static_cast<uint32_t>(m_parameters.size()); }
+		bool paramInfo(uint32_t index, gnubase::plugin::ParamInfo& info) const override
+		{
+			if (index >= m_parameters.size())
+				return false;
+			info = m_parameters[index].info;
+			return true;
+		}
+		bool paramValue(uint32_t param, double& value) const override
+		{
+			for (const Parameter& parameter : m_parameters)
+				if (parameter.info.id == param)
+				{
+					value = parameter.value;
+					return true;
+				}
+			return false;
+		}
+		bool paramValueToText(uint32_t param, double /*value*/, std::string& text) const override
+		{
+			if (param != g_reported)
+				return false;
+			text = m_text;
+			return true;
+		}
+		bool paramTextToValue(uint32_t /*param*/, std::string_view /*text*/, double& /*value*/) const override
+		{
+			return false;
+		}
+		void flushParams(
+			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
+		{
+		}
+
+	private:
+		Parameter& find(uint32_t id)
+		{
+			for (Parameter& parameter : m_parameters)
+				if (parameter.info.id == id)
+					return parameter;
+			return m_parameters.front();
+		}
+
+		gnubase::plugin::Host& m_host;
+		gnubase::plugin::HostParams* m_hostParams = nullptr;
+		gnubase::plugin::Descriptor m_descriptor;
+		std::vector<Parameter> m_parameters;
+		std::string m_text = "first text";
+	};
 }
 
 namespace
@@ -458,6 +642,16 @@ namespace
 			if (plugin.received[i].param == param)
 				return true;
 		return false;
+	}
+
+	size_t receivedValue(const RescanPlugin& plugin, uint32_t param, double value)
+	{
+		const size_t count = plugin.receivedCount.load();
+		size_t matches = 0;
+		for (size_t i = 0; i < count; ++i)
+			if (plugin.received[i].param == param && std::abs(plugin.received[i].value - value) < 1e-9)
+				++matches;
+		return matches;
 	}
 }
 
@@ -1346,4 +1540,151 @@ TEST_CASE("a plugin's reported parameters are grouped by module in automation ta
 	REQUIRE(stepped != nullptr);
 	CHECK(stepped->at("group") == "GNUbase Test Gain");
 	CHECK(stepped->at("module") == "");
+}
+
+TEST_CASE("a plugin's parameter rescans update the document in process", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	auto made = std::make_shared<std::atomic<RescanPlugin*>>(nullptr);
+	engine.setRenderPluginFactory(
+		[made](const std::string& /*plugin*/, uint32_t /*channels*/, gnubase::plugin::Host& host)
+		{
+			auto plugin = std::make_unique<RescanPlugin>(host);
+			made->store(plugin.get());
+			return std::unique_ptr<gnubase::plugin::Plugin>(plugin.release());
+		});
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "rescan.test";
+	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+	run(client, "plugins.scan", {{"paths", Json::array({file.u8string()})}, {"timeout", 30000}});
+	const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(scanned.has_value());
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const Json slot = insert(client, channel, "test:rescan");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Reported").is_null(); }));
+	RescanPlugin* plugin = made->load();
+	REQUIRE(plugin != nullptr);
+	CHECK(parameterOf(client, channel, "Reported").at("module") == "Old");
+
+	// An Info rescan renames the parameter and its module group, transiently.
+	const size_t steps = historySteps(client);
+	plugin->renameAndRescan();
+	REQUIRE(until(
+		[&]
+		{
+			return !parameterOf(client, channel, "Renamed").is_null() &&
+				parameterOf(client, channel, "Reported").is_null();
+		}));
+	CHECK(parameterOf(client, channel, "Renamed").at("module") == "New");
+	CHECK(historySteps(client) == steps);
+
+	// A Text rescan leaves the parameters as they are; the new text is read from the plugin.
+	plugin->changeTextAndRescan();
+	REQUIRE(until(
+		[&]
+		{
+			const Json renamed = parameterOf(client, channel, "Renamed");
+			return !renamed.is_null() && renamed.value("text", std::string()) == "changed text";
+		}));
+	CHECK(historySteps(client) == steps);
+
+	// A Values rescan takes the plugin's value for every parameter, including one the host set, and sends nothing
+	// back.
+	const Json staticTarget = {{"type", "plugin"}, {"slot", slot}, {"parameter", RescanPlugin::g_static}};
+	run(client, "parameter.set", {{"channel", channel}, {"target", staticTarget}, {"value", 0.5}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	REQUIRE(until([&] { return receivedValue(*plugin, RescanPlugin::g_static, 0.5) > 0; }));
+	const size_t staticReceived = receivedValue(*plugin, RescanPlugin::g_static, 0.5);
+	const size_t stepsBeforeValues = historySteps(client);
+	plugin->changeValuesAndRescan(0.25, 0.2);
+	REQUIRE(until(
+		[&]
+		{
+			const Json reported = parameterOf(client, channel, "Renamed");
+			const Json changed = parameterOf(client, channel, "Static");
+			return !reported.is_null() && !changed.is_null() &&
+				std::abs(reported.at("value").get<double>() - 0.25) < 1e-9 &&
+				std::abs(changed.at("value").get<double>() - 0.2) < 1e-9;
+		}));
+	CHECK(historySteps(client) == stepsBeforeValues);
+	run(client, "audio.updatePlugins");
+	run(client, "audio.render", {{"frames", 100}});
+	run(client, "audio.render", {{"frames", 100}});
+	CHECK(receivedValue(*plugin, RescanPlugin::g_static, 0.5) == staticReceived);
+	CHECK(receivedValue(*plugin, RescanPlugin::g_reported, 0.25) == 0);
+
+	// A parameter list change while the plugin is inactive adds the parameter.
+	run(client, "plugin.set", {{"slot", slot}, {"active", false}});
+	waitForPlugin(client, slot, "inactive");
+	const size_t stepsBeforeAdd = historySteps(client);
+	plugin->addParameterAndRescan();
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Added").is_null(); }));
+	CHECK(parameterOf(client, channel, "Added").at("module") == "");
+	CHECK(historySteps(client) == stepsBeforeAdd);
+}
+
+TEST_CASE("a plugin's parameter rescans update the document through a host process", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& hosts = engine.pluginHosts();
+	hosts.setExecutable(GNUBASE_PLUGINHOST);
+	gnubase::plugin::remote::Deadlines deadlines;
+	deadlines.realtimeMinimum = deadlines.offline;
+	deadlines.realtimeMaximum = deadlines.offline;
+	deadlines.query = std::chrono::seconds(10);
+	hosts.setDeadlines(deadlines);
+	engine.setRenderPluginFactory(
+		[&engine](const std::string& plugin, uint32_t /*channels*/,
+			gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			if (plugin != "test:rescan")
+				return nullptr;
+			return engine.pluginHosts().loadHere(plugins::PluginRef{plugin, "", "GNUbase"}, &host);
+		});
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "rescan.test";
+	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+	run(client, "plugins.scan", {{"paths", Json::array({file.u8string()})}, {"timeout", 30000}});
+	const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(scanned.has_value());
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const Json slot = insert(client, channel, "test:rescan");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Before").is_null(); }));
+	CHECK(parameterOf(client, channel, "Before").at("module") == "Old");
+	const Json command = {{"type", "plugin"}, {"slot", slot}, {"parameter", 1}};
+
+	// Command 1 renames the target parameter and asks for an Info rescan.
+	run(client, "parameter.set", {{"channel", channel}, {"target", command}, {"value", 1.0}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	const size_t stepsAfterRename = historySteps(client);
+	REQUIRE(until(
+		[&]
+		{
+			return !parameterOf(client, channel, "After").is_null() && parameterOf(client, channel, "Before").is_null();
+		}));
+	CHECK(parameterOf(client, channel, "After").at("module") == "New");
+	CHECK(historySteps(client) == stepsAfterRename);
+
+	// Command 2 changes the target's value and asks for a Values rescan.
+	run(client, "parameter.set", {{"channel", channel}, {"target", command}, {"value", 2.0}});
+	run(client, "audio.render", {{"frames", 100}});
+	const size_t stepsAfterValues = historySteps(client);
+	REQUIRE(until(
+		[&]
+		{
+			const Json after = parameterOf(client, channel, "After");
+			return !after.is_null() && std::abs(after.at("value").get<double>() - 0.75) < 1e-9;
+		}));
+	CHECK(historySteps(client) == stepsAfterValues);
 }
