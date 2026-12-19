@@ -215,7 +215,7 @@ namespace gnubase::plugin
 		// [main] Whether consecutive ParamValue events of one parameter are linear segments that the plugin
 		// interpolates between, as VST3's parameter queues are. The host then sends automation ramps as breakpoints
 		// (the segment's start and end) instead of sampled values; other formats get sampled values.
-		virtual bool paramChangesInterpolated() const { return false; }
+		virtual bool paramChangesInterpolated() const = 0;
 
 		// [main while not processing, audio while processing] Applies parameter events without processing audio,
 		// and reports the plugin's own changes and gestures, like process() does.
