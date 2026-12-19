@@ -135,6 +135,9 @@ namespace gnubase::ui
 		m_cuts = &add(*m_area, "div", "cutting-positions");
 		m_hitpoints = &add(*m_area, "div", "hitpoints");
 		m_volumeReadout = &add(*m_area, "div", "volume-readout tooltip");
+		m_dragInfo = &add(*m_area, "div", "drag-info tooltip");
+		for (const char* row : {"start", "end", "length"})
+			add(*m_dragInfo, "div", row);
 		m_automationArea = &add(*m_area, "div", "automation-lanes");
 		m_editor = &add(*m_area, "div", "automation-editor");
 		m_curveEditor = &add(*m_area, "div", "volume-curve-editor");
@@ -1072,7 +1075,6 @@ namespace gnubase::ui
 		for (const auto& [lane, piece] : m_mutedPieces)
 			if (lane < muted.size())
 				muted[lane].events.push_back({piece.start, piece.length});
-		const double shift = m_drag == Drag::Events && m_dragMoved ? m_dragDx * m_view.scale : 0.0;
 		const std::optional<TimeSpan> repeated = m_drag == Drag::Repeat ? selectionBlock() : std::nullopt;
 		for (const Shown& shown : m_events)
 		{
@@ -1085,18 +1087,12 @@ namespace gnubase::ui
 			if (std::binary_search(m_selection.begin(), m_selection.end(), shown.id) && lane >= 0 &&
 				lane < static_cast<int64_t>(selected.size()))
 			{
-				double start = shown.start + shift;
-				double length = shown.end - shown.start;
-				if (m_drag == Drag::Events && m_dragMoved && m_dragTicks)
-				{
-					start = m_time.tempo.toSeconds(m_time.tempo.toTicks(shown.start) + *m_dragTicks);
-					if (!shown.audio)
-						length = m_time.tempo.toSeconds(m_time.tempo.toTicks(shown.end) + *m_dragTicks) - start;
-				}
-				selected[static_cast<size_t>(lane)].events.push_back({start, length});
+				const TimeSpan moved = movedSpan(shown);
+				selected[static_cast<size_t>(lane)].events.push_back({moved.start, moved.length});
 				// A repeat drag shows its copies after the selection, back to back.
 				for (int copy = 1; repeated && copy <= m_repeatCount; ++copy)
-					selected[static_cast<size_t>(lane)].events.push_back({start + (copy * repeated->length), length});
+					selected[static_cast<size_t>(lane)].events.push_back(
+						{moved.start + (copy * repeated->length), moved.length});
 			}
 		}
 		for (std::vector<EventLanes::Lane>* overlay : {&muted, &selected, &snapPoints})
@@ -1117,6 +1113,19 @@ namespace gnubase::ui
 		showAutomationLanes();
 		showPointer();
 		placeHitpoints();
+		showDragInfo();
+	}
+
+	TimeSpan EventDisplay::movedSpan(const Shown& shown) const
+	{
+		const double length = shown.end - shown.start;
+		if (m_drag != Drag::Events || !m_dragMoved)
+			return {shown.start, length};
+		if (!m_dragTicks)
+			return {shown.start + (m_dragDx * m_view.scale), length};
+		const double start = m_time.tempo.toSeconds(m_time.tempo.toTicks(shown.start) + *m_dragTicks);
+		return {start,
+			shown.audio ? length : m_time.tempo.toSeconds(m_time.tempo.toTicks(shown.end) + *m_dragTicks) - start};
 	}
 
 	void EventDisplay::followTransport(const Json& status, engine::RequestId request)
@@ -2042,7 +2051,7 @@ namespace gnubase::ui
 		m_names = nullptr;
 		m_mutedLanes = m_selectedLanes = m_folderLanes = nullptr;
 		m_fadeLines = nullptr;
-		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = nullptr;
+		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = m_dragInfo = nullptr;
 		m_automationArea = m_editor = m_curveEditor = nullptr;
 		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
 		m_toolbars.clear(); // the project window's toolbar goes with its document
@@ -2138,9 +2147,9 @@ namespace gnubase::ui
 				m_mouse.reset();
 			break;
 		case Rml::EventId::Keydown:
-			// Escape cancels a drag of edges (#732), and does nothing else then.
+			// Escape cancels a drag of edges (#732) or a move of events (#799), and does nothing else then.
 			if (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_ESCAPE &&
-				cancelResize())
+				(cancelResize() || cancelMove()))
 			{
 				event.StopPropagation();
 				break;
