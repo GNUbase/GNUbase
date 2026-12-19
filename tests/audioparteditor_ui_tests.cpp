@@ -1709,7 +1709,7 @@ TEST_CASE("an open audio part editor follows the audio parts selected in the pro
 	CHECK(f.view().at("parts") == Json::array({other}));
 }
 
-TEST_CASE("the quantize commands are disabled in the audio part editor as it has no notes", "[ui]")
+TEST_CASE("the quantize commands are disabled in the audio part editor without a selected event", "[ui]")
 {
 	Fixture f;
 	f.open();
@@ -3723,7 +3723,7 @@ TEST_CASE("Quantize and Reset Quantize act on the selected events of the audio p
 	REQUIRE(window != nullptr);
 	Rml::Element* editorZone = window->context().GetDocument(0)->GetElementById("main-zone");
 	REQUIRE(editorZone != nullptr);
-	// The first event a little off the sixteenth grid (an eighth of a second), the second on it.
+	// The first event a little off the grid (1/25 s: the sixteenth grid steps an eighth of a second), the second on it.
 	const int64_t off = g_second / 25;
 	f.app.call("event.move", {{"events", {f.first}}, {"delta", off}});
 	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == off; }));
@@ -3738,12 +3738,56 @@ TEST_CASE("Quantize and Reset Quantize act on the selected events of the audio p
 	CHECK(f.steps() == before + 1);
 	f.app.keys().run("edit.resetQuantize", Json::object(), *window, editorZone);
 	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == off; }));
+	CHECK(f.steps() == before + 2);
 	// An event that is not selected stays where it is.
 	f.app.call("event.move", {{"events", {f.second}}, {"delta", off}});
 	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("position") == g_second + off; }));
 	f.app.keys().run("edit.quantize", Json::object(), *window, editorZone);
 	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == 0; }));
 	CHECK(f.event(f.second).at("position") == g_second + off);
+}
+
+TEST_CASE("Create Groove Quantize Preset acts on the selected event of the audio part editor", "[ui]")
+{
+	Fixture f;
+	f.open();
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* editorZone = window->context().GetDocument(0)->GetElementById("main-zone");
+	REQUIRE(editorZone != nullptr);
+	// Without a selected event it is disabled, and the project window's part around the editor does not count.
+	CHECK(!f.app.keys().canRun("edit.createGrooveQuantize", *window, editorZone));
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	CHECK(f.app.keys().canRun("edit.createGrooveQuantize", *window, editorZone));
+	f.app.keys().run("edit.createGrooveQuantize", Json::object(), *window, editorZone);
+	// The sine has no hitpoints, so the engine refuses the preset; what counts is the event it was asked about.
+	REQUIRE(f.app.waitUntil([&] { return f.ran("quantize.extractGroove").size() == 1; }));
+	const Json parameters = f.ran("quantize.extractGroove").at(0).at("parameters");
+	CHECK(parameters.at("event") == f.second);
+	CHECK(!parameters.contains("part"));
+}
+
+TEST_CASE(
+	"Quantize from no zone takes the audio part editor's selected events before the project window's part", "[ui]")
+{
+	Fixture f;
+	f.open();
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* editorZone = window->context().GetDocument(0)->GetElementById("main-zone");
+	REQUIRE(editorZone != nullptr);
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	// The app has the editor's selection once Quantize is enabled in the editor's zone.
+	REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("edit.quantize", *window, editorZone); }));
+	const size_t applied = f.ran("quantize.apply").size();
+	f.app.keys().run("edit.quantize", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.ran("quantize.apply").size() == applied + 1; }));
+	// The editor's selected event only: not the part the project window has selected.
+	const Json parameters = f.ran("quantize.apply").at(applied).at("parameters");
+	CHECK(parameters.at("events") == Json::array({f.second}));
+	CHECK(parameters.at("audioParts") == Json::array());
 }
 
 TEST_CASE("the Audition button clears when another audition replaces it and closing the editor stops it", "[ui]")
