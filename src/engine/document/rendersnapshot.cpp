@@ -595,6 +595,8 @@ namespace gnubase::engine
 			case AutomationTargetType::PanLeft:
 			case AutomationTargetType::PanRight:
 			case AutomationTargetType::Mute:
+			case AutomationTargetType::SendOn:
+			case AutomationTargetType::SendPreFader:
 			case AutomationTargetType::SendLevel:
 				return true;
 			default:

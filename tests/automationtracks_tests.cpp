@@ -207,8 +207,8 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 	f.app.ui().click(std::nullopt, {".automation-parameter", 1, std::nullopt}, ui::MouseButton::Left, 1, {});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(hasClass(elements(f.app, "#automation-parameter-menu").at(0), "open"));
-	// The fader's five, the 41 of the channel strip's sections and the eight audio sends.
-	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target").size() == 5 + 41 + 8);
+	// The fader's five, the 41 of the channel strip's sections and three controls per audio send.
+	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target").size() == 5 + 41 + (3 * 8));
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.checked").at(0).value("text", "") == "Pan");
 	// The selector is taller than the window and opens at its top, where it stays while the search narrows it and
 	// when the search text goes again (#1665): it doesn't jump under its button.
@@ -226,7 +226,8 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 	for (int i = 0; i < 4; ++i)
 		f.app.ui().key(std::nullopt, "Backspace");
 	CHECK(top() == opened);
-	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target:not(.hidden)").size() == 5 + 41 + 8);
+	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target:not(.hidden)").size() ==
+		5 + 41 + (3 * 8));
 	f.app.ui().text(std::nullopt, "LEFT");
 	CHECK(top() == opened);
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target:not(.hidden)").size() == 1);
@@ -306,8 +307,12 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 	CHECK(elements(f.app, ".automation-row").empty());
 }
 
-TEST_CASE("the automation parameter selector offers audio send levels", "[ui]")
+TEST_CASE("the automation parameter selector offers audio send controls", "[ui]")
 {
+	const auto entry = GENERATE(std::pair{"Send 8 level", "sendLevel"}, std::pair{"Send 8 on", "sendOn"},
+		std::pair{"Send 8 pre/post", "sendPreFader"});
+	const std::string label = entry.first;
+	const std::string type = entry.second;
 	const int height = GENERATE(600, 684);
 	CAPTURE(height);
 	Automation f;
@@ -316,16 +321,15 @@ TEST_CASE("the automation parameter selector offers audio send levels", "[ui]")
 	f.showVolume();
 	f.click(".automation-parameter");
 	f.click("#automation-parameter-menu .automation-search");
-	f.app.ui().text(std::nullopt, "Send 8 level");
+	f.app.ui().text(std::nullopt, label);
 	const std::string choice = "#automation-parameter-menu menuitem.automation-target:not(.hidden)";
 	REQUIRE(f.app.waitUntil([&] { return elements(f.app, choice).size() == 1; }));
 	f.click(choice);
-	REQUIRE(f.app.waitUntil(
-		[&] { return elements(f.app, ".automation-parameter").at(0).value("text", "") == "Send 8 level"; }));
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-parameter").at(0).value("text", "") == label; }));
 	REQUIRE(f.display.laneAutomation().size() == 2);
 	const Json* lane = f.display.unaddedLane(f.display.laneAutomation()[1]);
 	REQUIRE(lane != nullptr);
-	CHECK(lane->at("target") == Json{{"type", "sendLevel"}, {"number", 8}});
+	CHECK(lane->at("target") == Json{{"type", type}, {"number", 8}});
 	CHECK(f.lanes().empty()); // selecting a parameter creates no project data until points are drawn
 }
 

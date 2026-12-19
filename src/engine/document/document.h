@@ -1192,7 +1192,15 @@ namespace gnubase::engine
 						 // parameter
 		PolyPressure,    // number (the pitch) and channel; 0 to 1
 		SendLevel,       // number: audio send 1-8; level in dB
+		SendOn,          // number: audio send 1-8; 0 off, 1 on
+		SendPreFader,    // number: audio send 1-8; 0 post-fader, 1 pre-fader
 	};
+
+	inline bool isSendAutomation(AutomationTargetType type)
+	{
+		return type == AutomationTargetType::SendLevel || type == AutomationTargetType::SendOn ||
+			type == AutomationTargetType::SendPreFader;
+	}
 
 	struct AutomationTarget
 	{
