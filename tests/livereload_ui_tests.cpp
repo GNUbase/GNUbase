@@ -116,17 +116,43 @@ TEST_CASE("live reload fills the transport panel, the time display, the mixer an
 	for (const size_t count : before)
 		REQUIRE(count > 0);
 
+	const auto timeText = [&app, timeDisplay]
+	{
+		const Json found = elements(app, "#time-display", timeDisplay);
+		return found.empty() ? std::string() : found.at(0).value("text", std::string());
+	};
+	REQUIRE(!timeText().empty());
+	int64_t position = 0;
 	for (const char* file : {"transport-panel.rml", "time-display.rml", "mixer.rml", "editor.rml"})
 	{
 		INFO(file);
 		resources.touch(app, file);
 		REQUIRE(app.waitUntil([&counts, &before] { return counts() == before; }));
-		// The controls belong to the new documents: they still work.
+		// The controls belong to the new documents: they still work. The time display follows the cursor.
 		CHECK(app.appUi().mixer(1) != nullptr);
 		CHECK(app.appUi().editorWindow() != nullptr);
 		CHECK(app.appUi().transportPanel() != nullptr);
 		CHECK(app.appUi().timeDisplay() != nullptr);
+		const std::string shown = timeText();
+		position += 2 * time::g_ticksPerQuarter;
+		app.call("transport.locate", {{"position", position}});
+		CHECK(app.waitUntil([&timeText, &shown] { return timeText() != shown; }));
 	}
+	// The editor window's menu bar is made again: its Edit menu opens and lists its commands.
+	const auto shownIn = [&app, editor](const std::string& selector)
+	{
+		const Json found = elements(app, selector, editor);
+		return !found.empty() && found.at(0).value("visible", false);
+	};
+	const std::string item = "menuitem[command=\"edit.mute\"]";
+	REQUIRE(!shownIn(item));
+	// The menu bar is hidden where the title bar shows the menu (#2092): show it.
+	if (!elements(app, "#menu-bar.hidden", editor).empty())
+		app.keys().run("window.menuBar", Json::object(), *app.shell().find(editor), nullptr);
+	REQUIRE(app.waitUntil([&shownIn] { return shownIn("#menu-bar button[menu=edit-menu]"); }));
+	app.ui().click(editor, {"#menu-bar button[menu=edit-menu]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.waitUntil([&shownIn, &item] { return shownIn(item); }));
 	// The project window's own panels stay as they were.
 	CHECK(counts() == before);
 }

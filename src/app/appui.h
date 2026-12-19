@@ -297,7 +297,8 @@ namespace gnubase::app
 		// Fills an element with the transport controls (resources/ui/transport.rml) and drives them.
 		std::unique_ptr<ui::TransportControls> transportControls(Rml::Element& root, ui::Window& window, bool fill);
 		// The controls of a transport window's document, made again when live reload loads the document again;
-		// false if they don't fit it (the window closes). fitTransportPanel makes the panel follow its sections.
+		// false if they don't fit it: the window closes when it opens, and after a live reload it stays open without
+		// controls. fitTransportPanel makes the panel follow its sections.
 		bool fillTransport(TransportWindow& shown, ui::Window& window, Rml::ElementDocument& document);
 		void fitTransportPanel(TransportWindow& shown, ui::Window& window, Rml::Element& sections, bool centre);
 		// Makes what a window's document holds again when live reload loads it again (ui::ReloadHook), for as long
