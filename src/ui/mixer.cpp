@@ -374,8 +374,8 @@ namespace gnubase::ui
 				sends += toggle(path + "linkPan", "Link Send Panner to Channel Panner", "Link");
 				sends += choice(path + "panner", "Send Panner");
 				sends += knob(path + "pan", "Send Pan", -1.0, 1.0, 0.0);
-				sends += knob(path + "panLeft", "Send Left Pan", -1.0, 1.0, 0.0);
-				sends += knob(path + "panRight", "Send Right Pan", -1.0, 1.0, 0.0) + "</div>";
+				sends += knob(path + "panLeft", "Send Left Pan", -1.0, 1.0, -1.0);
+				sends += knob(path + "panRight", "Send Right Pan", -1.0, 1.0, 1.0) + "</div>";
 			}
 			std::string rml = section("pre", "Pre",
 				knob("pre.gain", "Pre-Gain", -24.0, 24.0, 0.0) + toggle("pre.phase", "Phase", "Ø") +

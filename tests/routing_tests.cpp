@@ -250,6 +250,15 @@ TEST_CASE(
 	CHECK(linked[1] == 0.0f);
 	CHECK(std::abs(linked[2] - wetLevel) < 0.001);
 	CHECK(linked[3] == 0.0f);
+	mixer.set({{"panBypass", true}});
+	const std::vector<float> bypassed = peaks();
+	CHECK(std::abs(bypassed[0] - bypassed[1]) < 0.001);
+	CHECK(bypassed[2] > 0.1f);
+	CHECK(std::abs(bypassed[2] - bypassed[3]) < 0.001);
+	mixer.set({{"sends", {{{"send", 1}, {"linkPan", false}}}}});
+	const std::vector<float> unlinked = peaks();
+	CHECK(unlinked[2] == 0.0f);
+	CHECK(std::abs(unlinked[3] - independent[3]) < 0.001);
 }
 
 TEST_CASE("linked send panners follow channel pan automation sample by sample", "[integration][send-panners]")

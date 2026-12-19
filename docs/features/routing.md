@@ -18,13 +18,15 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   (`project.set` `maxVolume`) brings send levels above it down in the same undo step. Every change is an undo step.
 - **Send panners** (pp. 556–557). Each send has pan (-1 to 1, center 0), panner (balance or combined), panLeft and
   panRight (-1 to 1, initially -1 and 1) and linkPan (initially false). channel.set sends changes these fields. A linked
-  send follows the channel pan values and stereo panner mode, including its pan automation; its own settings are
-  retained for unlinking. Setting pan, panLeft, panRight or panner while the send remains linked fails with a clear
+  send follows the channel pan values and stereo panner mode, including its pan automation and bypass; its own settings
+  are retained for unlinking. Setting pan, panLeft, panRight or panner while the send remains linked fails with a clear
   error: unlink first. Send pan edits never change the dry channel. Native projects, frozen channel state and mixer
-  snapshots preserve the settings; standard XML fallback uses centered, unlinked sends. The Audio preferences page
-  exposes Activate Link Panners for New Tracks (audio.linkSendPanners, initially false): it defaults all eight links of
-  new audio, instrument, group and effect tracks without changing existing tracks. Older native files without send pan
-  fields load post-fader sends linked, retaining their channel pan, and pre-fader sends unlinked.
+  snapshots preserve the settings; standard XML exports normalized send Pan with the effective channel pan when linked,
+  centered when that panner is bypassed. XML imports send Pan unlinked, or centered if absent; link state and combined
+  left/right settings stay in the native entry. The Audio preferences page exposes Activate Link Panners for New Tracks
+  (audio.linkSendPanners, initially false): it defaults all eight links of new audio, instrument, group and effect
+  tracks without changing existing tracks. Older native files without send pan fields load post-fader sends linked,
+  retaining their channel pan, and pre-fader sends unlinked.
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
@@ -156,8 +158,9 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 
 The Sends section's Panning button switches between levels and send panners. Link switches all eight panners together;
 each send also has its own link button. Linked pan controls display the channel settings and stay disabled until
-unlinked. Unlinked controls reset to center with Ctrl/Cmd-click. The controls use the engine API and cached channel
-events; pan gestures do not reread the project.
+unlinked. Ctrl/Cmd-click centers an unlinked balance panner; combined left/right controls reset to -1 and 1, preserving
+the full stereo spread. The controls use the engine API and cached channel events; pan gestures do not reread the
+project.
 
 The mixer's strips have a Sends section (`.mixer-sends`, docking set `channel`, hidden by default and shown with Set
 up Window Layout), with a row per send: its on switch, its destination (a drop-down list of No Destination and the
@@ -302,10 +305,11 @@ External devices (#1867) and Control Room (#191) are outside the first release a
 ## Checks
 
 - `tests/routing_tests.cpp`: native persistence, clipboard settings, legacy load, new-track link defaults, linked-edit
-  refusal and undo; independent mono and stereo balance/combined send panning with pre/post taps and post-fader inserts;
-  linked pan automation at block sizes 64 and 127. `tests/mixerwindow_tests.cpp` checks linked values and disabled
-  controls, unlinking, a drag that moves only the send, no repeated project reads, all-send linking and undo, and
-  Ctrl/Cmd-click centering at 1024x600 and 1024x684 in Debug and Release.
+  refusal and undo; independent mono and stereo balance/combined send panning with pre/post taps and post-fader inserts,
+  linked pan bypass and independent sends under bypass; linked pan automation at block sizes 64 and 127.
+  `tests/mixerwindow_tests.cpp` checks linked values and disabled controls, unlinking, a drag that moves only the send,
+  no repeated project reads, all-send linking and undo, and Ctrl/Cmd-click centering and combined left/right resets at
+  1024x600 and 1024x684 in Debug and Release.
 
 - `tests/bus_tests.cpp`: output-bus direct routing mirrors slot 1, switches and sums hardware mappings, leaves summing,
   clears active slots, refuses invalid mappings and input/child busses atomically, saves and loads, undoes, preserves
@@ -386,8 +390,8 @@ External devices (#1867) and Control Room (#191) are outside the first release a
   signal; folder duplication remapping routes, destination removal clearing them, project save/load, hand-edited loop
   cleanup and a hand-edited file whose repeated destination keeps the first slot, drops the later ones with a warning
   and saves cleanly.
-- `tests/dawproject_tests.cpp` saves and loads sends, and reads them and outputs into effect channels from
-  `project.xml` alone.
+- `tests/dawproject_tests.cpp` saves and loads sends, and reads them and outputs into effect channels from `project.xml`
+  alone, including normalized independent and linked send Pan and pan bypass.
 - `tests/mixerwindow_tests.cpp`: the Sends section picks a destination, switches a send on and before the fader,
   turns its level with the wheel, gives it the default send level with Ctrl-click, above +6 dB and below -60 dB too,
   where the knob still starts at -60 dB, and shows another client's change; the destination lists leave out the

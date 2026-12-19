@@ -2252,7 +2252,8 @@ namespace gnubase::engine
 				auto strip = std::make_shared<SendStrip>(state, static_cast<int>(number), static_cast<int>(slot), gain,
 					preFader ? tap : post, fromSilence, on && automatedSend(number) ? levels : nullptr, on);
 				strip->pan(saved,
-					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo, false, snapshot.panLaw},
+					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
+						saved.linkPan && channel.panBypass, snapshot.panLaw},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
