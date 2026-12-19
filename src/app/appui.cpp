@@ -1944,10 +1944,11 @@ namespace gnubase::app
 		}
 		const std::string message = "Cannot use " + backend + (id.empty() ? "" : " - " + id) + ": " + reason + "; " +
 			instead + " plays instead";
-		m_files.showNotice(m_main.id(), "Audio Device", message);
+		m_files.showNotice(m_main.id(), "notices.audioDevice", message);
 	}
 
-	void AppUi::showKeyCommandsError(ui::WindowId window, const std::string& title, const std::string& error)
+	void AppUi::showKeyCommandsError(
+		ui::WindowId window, const std::string& title, const std::string& titleId, const std::string& error)
 	{
 		if (!error.empty())
 			logging::warning("{}: {}", title, error);
@@ -1958,7 +1959,7 @@ namespace gnubase::app
 		if (message != nullptr)
 			message->SetInnerRML(Rml::StringUtilities::EncodeRml(error));
 		else if (!error.empty())
-			m_files.showNotice(window, title, error);
+			m_files.showNotice(window, titleId, error);
 	}
 
 	// The movable strips (#1322): the transport bar can dock at the project window's top or bottom, or float in a
@@ -2102,17 +2103,19 @@ namespace gnubase::app
 					dialog.filters = {{"Key commands files", "json"}};
 					dialog.parent = window.id();
 					m_shell.showFileDialog(dialog,
-						[this, exporting, id = window.id(), title = dialog.title](const ui::FileDialogResult& result)
+						[this, exporting, id = window.id(), title = dialog.title,
+							titleId = exporting ? "notices.exportKeyCommands" : "notices.importKeyCommands"](
+							const ui::FileDialogResult& result)
 						{
 							if (!result.error.empty())
 								logging::warning("The file dialog failed: {}", result.error);
 							if (result.files.empty())
 								return;
 							const std::filesystem::path& file = result.files.front();
-							const auto finished = [this, id, title](const engine::Result& done)
+							const auto finished = [this, id, title, titleId](const engine::Result& done)
 							{
 								// A command that worked takes the message of an earlier failure away.
-								showKeyCommandsError(id, title, done.ok() ? std::string() : done.error);
+								showKeyCommandsError(id, title, titleId, done.ok() ? std::string() : done.error);
 							};
 							if (exporting)
 								m_binding.send("keyCommands.export", {{"path", file.u8string()}}, finished);
@@ -2148,8 +2151,8 @@ namespace gnubase::app
 						}
 						catch (const std::exception& error)
 						{
-							showKeyCommandsError(
-								id, title, std::string("Can't write the key command assignments: ") + error.what());
+							showKeyCommandsError(id, title, "notices.exportKeyAssignments",
+								std::string("Can't write the key command assignments: ") + error.what());
 						}
 					});
 			}});
@@ -2966,7 +2969,7 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the markers window from " + file.u8string());
 		}
 		document->Show();
-		m_markers = std::make_unique<ui::MarkersWindow>(m_engine, m_binding, m_projectReads, *document);
+		m_markers = std::make_unique<ui::MarkersWindow>(m_engine, m_binding, m_projectReads, m_strings, *document);
 		// Sync Selection: the markers window's selection is the project window's.
 		m_markers->onSelect(
 			[this](const std::vector<uint64_t>& selection)
@@ -4094,7 +4097,7 @@ namespace gnubase::app
 								if (const std::string missing = ui::missingMedia(result.value); !missing.empty())
 									notice += (notice.empty() ? "" : " ") + missing;
 								if (!notice.empty())
-									m_files.showNotice(id, "Export Selected Tracks", notice);
+									m_files.showNotice(id, "notices.exportTracks", notice);
 							});
 					});
 			}});

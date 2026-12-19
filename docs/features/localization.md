@@ -169,6 +169,19 @@ document title is `channelSettings.title`; its strip content is the mixer's and 
 `tests/localizeddialogs_ui_tests.cpp` audits every preferences page, its tool modifiers question and messages, the key
 commands dialog with selected commands, assigned keys, Press Key, Remove and Defaults questions and macros in pseudo
 mode, and checks the channel settings window's title.
+- **Markers window, Statistics and small dialogs.** The Markers window takes its toolbar labels, tooltips, menu items,
+  column headers and marker types from the table (`markers.*`), and its marker track drop-down marks track names as
+  user data. Statistics takes its title, Close button and all table labels, units, channel names and note names from
+  the table (`statistics.*`), with each clip's name as user data; `analysis-job.lua` takes its progress and cancelled
+  text from it too (`analysis.*`). The project error dialog takes its title and OK button from the table
+  (`projectError.*`), its message is a `data-i18n-user` element, and a notice's title is a string id the caller passes
+  (`notices.*`). Auto Fades takes its titles, labels, curve and mode options and length message from the table
+  (`autoFades.*`), keeping a track's name in a `data-i18n-user` span and an engine failure in another. Repeat Events
+  and Import MIDI File take their titles, labels, question and buttons from the table (`repeatEvents.*`,
+  `importMidi.*`), as do the controller lane preset and quick control preset name dialogs (`preset.saveDialogTitle`,
+  `preset.renameDialogTitle`). `tests/localizeddialogs_ui_tests.cpp` audits the Markers window with its menus, the
+  Statistics window's tables, Auto Fades for the project and a track with its length message, the project error
+  dialog, Repeat Events, Import MIDI File and both preset name dialogs in pseudo mode.
 - **Windows dialog.** Window > Windows takes its title, buttons and drop-down options from the table
   (`windowsDialog.*`); the windows' names come from their documents' titles and are listed as user data. The project
   window, the transport panel and the time display give their documents a translated title
