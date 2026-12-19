@@ -309,12 +309,13 @@ outside the first release and belong to milestone M19.
 
 ## Checks
 
-- `tests/routing_tests.cpp`: send On/pre-post target discovery, stepped points, bounds, native persistence, Touch,
-  Auto-Latch and Cross-Over recording via parameter and channel edits, and sample-accurate playback at block sizes 64
-  and 127. `tests/automation_tests.cpp` extends tap handover and instrument MIDI-preservation checks to both switches.
+- `tests/routing_tests.cpp`: send On/pre-post target discovery, stepped points, bounds, native persistence, Touch, Auto-
+  Latch and Cross-Over recording via parameter and channel edits, and sample-accurate playback at block sizes 64 and
+  127. `tests/automation_tests.cpp` extends tap handover and instrument MIDI-preservation checks to both switches,
+  including newly enabled curves on existing taps and retaining the last tap while a removed destination fades.
   `tests/dawproject_tests.cpp` checks send Enable automation through standard XML alone.
-  `tests/automationtracks_tests.cpp` picks level, On and pre/post in the parameter selector at 1024x600 and 1024x684,
-  in Debug and Release.
+  `tests/automationtracks_tests.cpp` picks level, On and pre/post in the parameter selector at 1024x600 and 1024x684, in
+  Debug and Release.
 
 - `tests/graph_tests.cpp` installs real fader tap writers and send processors when checking send delay-line identity
   across a rebuild. It checks the audible send before the swap, both stereo channels, pre/post sends and blocks of 4,
