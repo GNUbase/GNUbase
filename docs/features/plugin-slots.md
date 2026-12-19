@@ -167,23 +167,28 @@ in one undo step that undoes and redoes, and refuse an empty clipboard, missing 
 `plugin.openEditor` opens a slot's plugin editor as a background job and returns its job. The slot's plugin provides
 its editor through the `Gui` extension; the proxy forwards each call over the control connection to the plugin in its
 host process. `floating` asks for a floating window and `scale` (1 by default) is the UI scale. On success the job's
-result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height` and `canResize`. The engine
-tracks the open editor of each slot: opening a slot whose editor is already open is a no-op that calls neither create
-nor emits `plugin.editorOpened`, and its job's result is the current editor. `plugin.closeEditor` hides and destroys
-the editor the same way, its job's result has the slot, and it announces `plugin.editorClosed` with the slot; closing
-a slot with no editor open is a no-op without an event. Both commands take effect, and announce their events, in the
-order they are sent, also when a client sends them without waiting between: a slot's editor jobs finish one after the
-other. When a slot's plugin goes away (removal, replacement, a host crash or a reload), the engine closes its editor
-and announces `plugin.editorClosed` once. Both commands require the same plugin instance that made the request, as
-their internal completion commands check by plugin id and generation.
+result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height`, `canResize` and `shown` (false
+while the plugin hid its editor). The engine tracks the open editor of each slot: opening a slot whose editor is
+already open is a no-op that calls neither create nor emits `plugin.editorOpened`, and its job's result is the current
+editor. `plugin.closeEditor` hides and destroys the editor the same way, its job's result has the slot, and it
+announces `plugin.editorClosed` with the slot; closing a slot with no editor open is a no-op without an event. Both
+commands take effect, and announce their events, in the order they are sent, also when a client sends them without
+waiting between: a slot's editor jobs finish one after the other. When a slot's plugin goes away (removal,
+replacement, a host crash or a reload), the engine closes its editor and announces `plugin.editorClosed` once. Both
+commands require the same plugin instance that made the request, as their internal completion commands check by plugin
+id and generation.
 `plugin.resizeEditor` resizes an open editor as a job on the plugin job thread: the plugin's `Gui` extension adjusts the
 requested `width` and `height` to the nearest size it takes (`guiAdjustSize`), sets them (`guiSetSize`) and reports the
 editor's size (`guiSize`) in its host process; the slot's tracked editor size follows what `guiSize` returned. It
 requires the same plugin instance as its internal completion command checks, and fails when the slot has no plugin, its
 plugin failed, its editor isn't open, the plugin has no editor, the editor cannot be resized or the plugin refuses the
 size. The job's result and a `plugin.editorResized` event carry the slot and the resulting `width` and `height`.
-Real OS windows, editor frames and embedding are not in this slice; the test format's fake editor records the `Gui`
-calls and its size so tests run without a window.
+A plugin can ask its host for the same through `HostGui`: `guiRequestResize` updates an open editor's tracked `width`
+and `height` and announces `plugin.editorResized` when they change, `guiRequestShow` and `guiRequestHide` change
+`shown` and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the editor and
+announces `plugin.editorClosed`, destroying an editor the plugin didn't destroy itself. Requests for a slot without an
+open editor are ignored. Real OS windows, editor frames and embedding are not in this slice; the test format's fake
+editor records the `Gui` calls and its size so tests run without a window.
 
 ## Status and events
 
@@ -378,14 +383,20 @@ the divider is after every slot.
   opening an open editor answers the current state without an event and closing a closed one is a no-op without an
   event, that open then close and close then open sent without waiting take effect in that order, and that removing
   or replacing the slot's plugin, a host crash or a reload closes the editor once, in every hosting mode.
+- `tests/pluginhost_tests.cpp` (`a plugin's editor requests resize, show, hide and close its editor`): the test
+  format's editor plugin asks its host through `HostGui` to resize, show, hide and close its editor in every hosting
+  mode; the engine tracks the resized size and shown state, announces `plugin.editorResized`, `plugin.editorHidden`,
+  `plugin.editorShown` and `plugin.editorClosed`, ignores requests for a closed editor, destroys an editor the plugin
+  closed itself, and lets it open again afterwards.
 - `tests/pluginhost_tests.cpp` (`a checked plugin checks the gui extension`): `CheckedPlugin` allows `Gui` calls on the
   main thread after `init` and refuses and reports every call on the audio thread.
 
 ## Not yet
 
-- Real plugin editor windows, frames, embedding, editor screenshots and input are still #69's; `plugin.openEditor`,
-  `plugin.resizeEditor` and `plugin.closeEditor` reach a plugin's `Gui` extension in its host process, but there is no
-  OS window yet, and the MCP UI tools reach them later.
+- Real plugin editor windows, frames, embedding, editor screenshots, editor input and key forwarding are still #69's;
+  `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` reach a plugin's `Gui` extension in its host
+  process and `HostGui` requests update the engine's editor state, but there is no OS window yet, and the MCP UI tools
+  reach them later.
 - `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address insert slots; instrument slots and editor
   headers are follow-ups in #69.
 - An instrument slot hosts a plugin instrument already (#73), but its parameters, state, automation and extra outputs
