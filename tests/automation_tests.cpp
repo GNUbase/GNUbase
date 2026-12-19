@@ -1438,7 +1438,7 @@ TEST_CASE("a new send levels tap chases automation consumed by the old strip", "
 		for (uint32_t frame = 0; frame < frames; ++frame)
 		{
 			const double expected = control == AutomationTargetType::SendOn
-				? (1.0 - level) + (2.0 * level - 1.0) * static_cast<double>(frame) / 240.0
+				? (1.0 - level) + (((2.0 * level) - 1.0) * static_cast<double>(frame) / 240.0)
 				: level;
 			CHECK(levels->channel(static_cast<int>(index))[frame] == static_cast<float>(expected));
 		}
