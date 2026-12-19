@@ -50,6 +50,7 @@ namespace gnubase::engine::plugins
 		double value = 0.0;
 		TransportStamp stamp; // the project position of the event's frame, with its lap and whether it played
 		uint64_t gesture = 0; // 0 for a value that no gesture of the plugin is open for
+		bool record = true;   // false for an event the plugin marked DontRecord: the value follows, automation doesn't
 	};
 
 	// Appends a graph event to a plugin's events, at the offset clamped to the block of `frames`: notes (drumSound as

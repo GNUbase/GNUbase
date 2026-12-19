@@ -583,7 +583,7 @@ namespace gnubase::engine
 					{"playing", each.stamp.playing}, {"lap", each.stamp.lap},
 					{"arrangerJumps", each.stamp.arrangerJumps}, {"locates", each.stamp.locates},
 					{"lapFrom", each.stamp.lapFrom}, {"arrangerJumpFrom", each.stamp.arrangerJumpFrom},
-					{"gesture", each.gesture}});
+					{"gesture", each.gesture}, {"record", each.record}});
 			}
 			const std::string merge = session != 0 ? "plugin gestures " + std::to_string(session) : std::string();
 			commands.push_back(

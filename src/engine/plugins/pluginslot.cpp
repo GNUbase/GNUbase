@@ -848,6 +848,7 @@ namespace gnubase::engine::plugins
 			change.parameter = event.param;
 			change.value = event.value;
 			change.stamp = stampAt(context, event.offset);
+			change.record = (event.flags & plugin::Event::DontRecord) == 0;
 			const auto found = std::lower_bound(m_parameterIndex.begin(), m_parameterIndex.end(), event.param,
 				[](const std::pair<uint32_t, uint32_t>& entry, uint32_t id) { return entry.first < id; });
 			const bool known = found != m_parameterIndex.end() && found->first == event.param;
