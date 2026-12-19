@@ -75,9 +75,9 @@ from the plugin name. CLAP allows resizing (`can_resize`, `get_resize_hints`, `a
 embedded windows, so the adapter does not call it and reports that floating editors cannot be resized. `clap_host_gui`
 requests (`request_resize`, `request_show`, `request_hide`, `closed`) go to the host's `HostGui` extension, deferred to
 the main thread when the plugin calls them on another, and cross host processes as notifications to the engine's
-`HostGui`. Embedded editors and parenting, host-driven resizing, key forwarding (`guiKeyUnhandled`), resize hints
-through the wrapper, Wayland transient handles, real editor windows and frames, and the engine UI's receiver of
-`HostGui` wait for the editor windows of #69.
+`HostGui`, which updates the slot's tracked editor state and announces the change. Embedded editors and parenting,
+host-driven resizing, key forwarding (`guiKeyUnhandled`), resize hints through the wrapper, Wayland transient handles,
+real editor windows and frames, and the UI's receiver of `HostGui` wait for the editor windows of #69.
 
 ## Default hosting mode
 
@@ -113,12 +113,13 @@ vendor's plugins while the number of processes stays small.
   proxy's cache after the host process is gone.
 - `tests/pluginhost_tests.cpp` ("the gui extension reaches a plugin in every hosting mode", "plugin.openEditor,
   plugin.resizeEditor and plugin.closeEditor drive an editor in every hosting mode", "plugin editors follow their slot's
-  plugin in every hosting mode", "a checked plugin checks the gui extension"): compares every `Gui` call in process and
-  through the test plugin host in every hosting mode, drives the test format's fake editor with `plugin.openEditor`,
-  `plugin.resizeEditor` and `plugin.closeEditor` and checks their events, checks that opening again after a resize
-  answers the resized size and that resizing a closed editor fails, checks that a host crash along with removal,
-  replacement and reload closes an open editor once, and checks that a host crash while an editor is open leaves
-  GNUbase running.
+  plugin in every hosting mode", "a plugin's editor requests resize, show, hide and close its editor", "a checked plugin
+  checks the gui extension"): compares every `Gui` call in process and through the test plugin host in every hosting
+  mode, drives the test format's fake editor with `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor`
+  and checks their events, checks that opening again after a resize answers the resized size and that resizing a
+  closed editor fails, checks that a host crash along with removal, replacement and reload closes an open editor once,
+  checks that a host crash while an editor is open leaves GNUbase running, and checks that a plugin's `HostGui`
+  requests update the editor's tracked size and shown state and announce their events.
 - `tests/pluginhost_tests.cpp` ("low-latency mode passes through a host process in every hosting mode"): compares
   the low-latency mode in process and through a host process in every hosting mode, checks that it moves with a
   plugin to another host process, and checks the `CheckedPlugin` rules.
