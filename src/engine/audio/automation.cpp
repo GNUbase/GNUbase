@@ -411,9 +411,10 @@ namespace gnubase::engine
 		}
 
 		// Plays an interpolating plugin lane's curves over one transport segment as breakpoints: the segment's start
-		// and end samples, with curved segments broken every plugin::g_minParameterSubBlock frames. The plugin
-		// interpolates between the points (VST3's parameter queues), so a linear segment is exact and a step is a
-		// hold point at the sample before the jump. True for a lane whose plugin interpolates between changes.
+		// and end samples, with curved segments broken every plugin::g_minParameterSubBlock frames while half of the
+		// buffer stays free for notes. The plugin interpolates between the points (VST3's parameter queues), so a
+		// linear segment is exact and a step is a hold point at the sample before the jump. True for a lane whose
+		// plugin interpolates between changes.
 		bool playsBreakpoints(const PlayedLane& lane) noexcept
 		{
 			return lane.kind == Kind::Plugin && lane.interpolates;
@@ -470,7 +471,7 @@ namespace gnubase::engine
 					{
 						const int64_t interval = plugin::g_minParameterSubBlock;
 						const int64_t first = from.position + ((((at - from.position) / interval) + 1) * interval);
-						for (int64_t grid = first; grid < until; grid += interval)
+						for (int64_t grid = first; grid < until && roomForRamp(out.of(lane)); grid += interval)
 							point(grid, betweenPlugin(from, to, grid));
 					}
 					point(until - 1, betweenPlugin(from, to, until - 1));

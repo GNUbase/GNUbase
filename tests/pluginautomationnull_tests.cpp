@@ -162,6 +162,33 @@ TEST_CASE(
 	CHECK(found->interpolates);
 }
 
+TEST_CASE("many curved lanes in one interpolating slot leave half of the event buffer free", "[unit]")
+{
+	using Shape = AutomationShape;
+	constexpr size_t laneCount = 8;
+	constexpr uint32_t frames = 4096;
+	AutomationPlayer player;
+	auto automation = std::make_unique<ChannelAutomation>();
+	for (uint32_t parameter = 1; parameter <= laneCount; ++parameter)
+	{
+		PlayedLane lane{{AutomationTargetType::Plugin, parameter, 0, 0, 77}, PlayedLane::Kind::Plugin, parameter, 0.0,
+			0.0, 1.0, {{0, 0.0, Shape::Curve, 0.5}, {frames, 1.0, Shape::Curve, 0.5}}};
+		lane.interpolates = true;
+		automation->lanes.push_back(std::move(lane));
+	}
+	player.setAutomation(std::move(automation));
+	graph::EventBuffer source(graph::g_maxEventsPerBlock);
+	graph::EventBuffer fader(graph::g_maxEventsPerBlock);
+	graph::EventBuffer plugins(graph::g_maxEventsPerBlock);
+	const graph::TransportSegment segment{0, frames, 0};
+	const int processor = 0;
+	player.play({true, 0, &segment, 1}, {&processor}, {77}, source, fader, plugins);
+	// The 32-frame interior breakpoints stop at half the buffer; only the lanes' unconditional start and end points
+	// go past it, so the notes keep their room.
+	CHECK(plugins.size() <= (plugins.capacity() / 2) + (laneCount * 3));
+	CHECK(plugins.size() < plugins.capacity());
+}
+
 TEST_CASE("a linear automation segment rendered through VST3 and CLAP test plugins nulls", "[integration]")
 {
 	TestHost vst3Host;
