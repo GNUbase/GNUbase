@@ -287,8 +287,9 @@ transitions and pre/post crossfades run over 5 ms to avoid clicks, starting at t
 graph. Pre/post playback mixes the two unpanned taps with the ramp's complementary weights. Pre-fader taps stay before
 the fader; post-fader taps stay immediately after volume and mute, before the channel panner and post-fader inserts
 (reference manual p. 556). Each send still applies its own panner. A send with only level automation keeps its static On
-switch. Reading disabled and virgin-territory gaps restore each control's static value. Changing destinations preserves
-the old route's fade out and the new route's fade in.
+switch and its one-block On/off fade. Solo/disable changes also fade over one block: the post tap already carries that
+fade, and the send applies it to the pre tap. Reading disabled and virgin-territory gaps restore each control's static
+value. Changing destinations preserves the old route's fade out and the new route's fade in.
 
 parameter.set and the inspector's and mixer's channel.set edits of level, On and pre/post record write passes through
 the existing Touch, Auto-Latch and Cross-Over modes (reference manual pp. 870-872). All three lane kinds round-trip in
@@ -311,8 +312,9 @@ outside the first release and belong to milestone M19.
 
 - `tests/routing_tests.cpp`: send On/pre-post target discovery, stepped points, bounds, native persistence, Touch, Auto-
   Latch and Cross-Over recording via parameter and channel edits, and sample-accurate playback at block sizes 64 and
-  127. `tests/automation_tests.cpp` extends tap handover and instrument MIDI-preservation checks to both switches,
-  including newly enabled curves on existing taps and retaining the last tap while a removed destination fades.
+  127; one-block send-off fades and solo-out/restore fades on pre/post sends for all three send lane kinds.
+  `tests/automation_tests.cpp` extends tap handover and instrument MIDI-preservation checks to both switches, including
+  newly enabled curves on existing taps and retaining the last tap while a removed destination fades.
   `tests/dawproject_tests.cpp` checks send Enable automation through standard XML alone.
   `tests/automationtracks_tests.cpp` picks level, On and pre/post in the parameter selector at 1024x600 and 1024x684, in
   Debug and Release.
