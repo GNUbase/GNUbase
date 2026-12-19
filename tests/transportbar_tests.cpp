@@ -3051,7 +3051,7 @@ TEST_CASE(
 	// Without a selection, Start from Selection does nothing; Start from Selection or Cycle Start is accepted.
 	openSubmenu("start-mode-submenu");
 	REQUIRE(app.waitUntil([&app] { return visible(app, "#start-mode-cursor"); }));
-	REQUIRE(app.waitUntil([&app, &menuChecked] { return menuChecked("#start-mode-cursor"); }));
+	REQUIRE(app.waitUntil([&menuChecked] { return menuChecked("#start-mode-cursor"); }));
 	CHECK(!menuChecked("#start-mode-selection"));
 	click(app, "#start-mode-selection");
 	app.shell().step(std::chrono::milliseconds(0));
@@ -3059,7 +3059,7 @@ TEST_CASE(
 	CHECK(menuChecked("#start-mode-cursor"));
 	clickMenu("start-mode-submenu", "#start-mode-selection-or-cycle");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("startMode") == "selectionOrCycleStart"; }));
-	REQUIRE(app.waitUntil([&app, &menuChecked] { return menuChecked("#start-mode-selection-or-cycle"); }));
+	REQUIRE(app.waitUntil([&menuChecked] { return menuChecked("#start-mode-selection-or-cycle"); }));
 	CHECK(!menuChecked("#start-mode-cursor"));
 	app.call("transport.set", {{"left", 48000}, {"right", 96000}});
 	app.call("transport.locate", {{"position", 0}});
@@ -3084,7 +3084,7 @@ TEST_CASE(
 
 	// Select the part in the project window: the commands act on its bounds and tracks.
 	display.select({partId});
-	REQUIRE(app.waitUntil([&app, &disabled] { return !disabled("#play-selection"); }));
+	REQUIRE(app.waitUntil([&disabled] { return !disabled("#play-selection"); }));
 
 	const auto runRange = [&app, &clickMenu](const std::string& item)
 	{
@@ -3138,7 +3138,7 @@ TEST_CASE(
 	CHECK(solo(secondChannel) == false);
 	app.call("audio.render", {{"frames", 60000}});
 	REQUIRE(waitFor(app, [](const Json& playing) { return playing.at("playing") == false; }));
-	REQUIRE(app.waitUntil([&app, &solo, firstChannel] { return !solo(firstChannel); }));
+	REQUIRE(app.waitUntil([&solo, firstChannel] { return !solo(firstChannel); }));
 	CHECK(solo(secondChannel) == true);
 	state = runRange("#loop-selection-solo");
 	CHECK(state.at("cycle") == true);
@@ -3147,13 +3147,13 @@ TEST_CASE(
 	CHECK(solo(firstChannel) == true);
 	CHECK(solo(secondChannel) == false);
 	app.call("transport.stop");
-	REQUIRE(app.waitUntil([&app, &solo, firstChannel] { return !solo(firstChannel); }));
+	REQUIRE(app.waitUntil([&solo, firstChannel] { return !solo(firstChannel); }));
 	CHECK(solo(secondChannel) == true);
 
 	// Start from Selection and Start from Selection or Cycle Start start at the selection's start, checked in the menu.
 	clickMenu("start-mode-submenu", "#start-mode-selection");
 	REQUIRE(waitFor(app, [](const Json& transportState) { return transportState.at("startMode") == "selection"; }));
-	REQUIRE(app.waitUntil([&app, &menuChecked] { return menuChecked("#start-mode-selection"); }));
+	REQUIRE(app.waitUntil([&menuChecked] { return menuChecked("#start-mode-selection"); }));
 	CHECK(!menuChecked("#start-mode-selection-or-cycle"));
 	app.call("transport.locate", {{"position", 0}});
 	click(app, "#start");
@@ -3163,7 +3163,7 @@ TEST_CASE(
 	clickMenu("start-mode-submenu", "#start-mode-selection-or-cycle");
 	REQUIRE(waitFor(
 		app, [](const Json& transportState) { return transportState.at("startMode") == "selectionOrCycleStart"; }));
-	REQUIRE(app.waitUntil([&app, &menuChecked] { return menuChecked("#start-mode-selection-or-cycle"); }));
+	REQUIRE(app.waitUntil([&menuChecked] { return menuChecked("#start-mode-selection-or-cycle"); }));
 	CHECK(!menuChecked("#start-mode-selection"));
 	app.call("transport.locate", {{"position", 0}});
 	click(app, "#start");

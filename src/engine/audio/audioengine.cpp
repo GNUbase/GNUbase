@@ -5361,8 +5361,7 @@ namespace gnubase::engine
 		require(m_selectionStart >= 0 && m_selectionEnd >= 0, "there is no selection");
 		const time::Samples start = m_selectionStart;
 		const time::Samples end = m_selectionEnd;
-		const time::Samples twoSeconds =
-			static_cast<time::Samples>(std::llround(2.0 * m_snapshots.latest().sampleRate));
+		const auto twoSeconds = static_cast<time::Samples>(std::llround(2.0 * m_snapshots.latest().sampleRate));
 		bool loop = false;
 		bool solo = false;
 		time::Samples from = -1;
