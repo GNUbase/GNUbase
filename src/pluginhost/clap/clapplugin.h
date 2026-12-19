@@ -50,9 +50,10 @@ namespace gnubase::pluginhost::clap
 	//   their note match, gestures, MIDI 1.0, MIDI 2.0 and system exclusive messages. The first transport segment is
 	//   the block's transport, each further one a transport event at its offset.
 	// - It is the plugin's clap_host_t, with thread-check (the main thread is the thread that made the instance, the
-	//   audio thread whichever runs one of its [audio] calls), params, latency, tail, state, audio-ports and
-	//   note-ports. What the plugin asks for is passed on to the plugin::Host and its extensions; a call the plugin
-	//   makes on another thread than CLAP allows is deferred to the main thread, through Host::requestCallback.
+	//   audio thread whichever runs one of its [audio] calls), params, latency, tail, state, audio-ports, note-ports
+	//   and track info. What the plugin asks for is passed on to the plugin::Host and its extensions; a call the
+	//   plugin makes on another thread than CLAP allows is deferred to the main thread, through
+	//   Host::requestCallback.
 	class ClapPlugin final : public plugin::Plugin,
 							 public plugin::AudioPorts,
 							 public plugin::NotePorts,
@@ -66,7 +67,8 @@ namespace gnubase::pluginhost::clap
 							 public plugin::RemoteControls,
 							 public plugin::Gui,
 							 public plugin::Timers,
-							 public plugin::FileDescriptors
+							 public plugin::FileDescriptors,
+							 public plugin::TrackInfoListener
 	{
 	public:
 		// [main] The thread it is created on is its main thread. Creates the CLAP plugin, which init() initializes.
@@ -135,6 +137,8 @@ namespace gnubase::pluginhost::clap
 		// Timers, FileDescriptors: the host process's main thread calls these for what the plugin registered.
 		void timerFired(uint32_t timerId) noexcept override;
 		void fileDescriptorReady(int fd, uint32_t flags) noexcept override;
+		// TrackInfoListener: the channel's info changed, which the plugin reads through clap_host_track_info.
+		void trackInfoChanged() override;
 
 		// clap_host_t's callbacks and extensions, for the plugin; ClapPlugin::host(clapHost) is the adapter.
 		static ClapPlugin& host(const clap_host_t* clapHost) { return *static_cast<ClapPlugin*>(clapHost->host_data); }
@@ -163,6 +167,7 @@ namespace gnubase::pluginhost::clap
 		bool requestGuiShow() noexcept;
 		bool requestGuiHide() noexcept;
 		void guiClosed(bool destroyed) noexcept;
+		bool trackInfo(clap_track_info_t& info) const noexcept;
 
 	private:
 		// An input event for the plugin, in CLAP's layout.
@@ -217,6 +222,7 @@ namespace gnubase::pluginhost::clap
 		plugin::HostGui* m_hostGui = nullptr;
 		plugin::HostTimers* m_hostTimers = nullptr;
 		plugin::HostFileDescriptors* m_hostFileDescriptors = nullptr;
+		plugin::HostTrackInfo* m_hostTrackInfo = nullptr;
 
 		clap_host_t m_clapHost{};
 		const clap_plugin_t* m_plugin = nullptr;
@@ -235,6 +241,7 @@ namespace gnubase::pluginhost::clap
 		const clap_plugin_gui_t* m_gui = nullptr;
 		const clap_plugin_timer_support_t* m_timerSupport = nullptr;
 		const clap_plugin_posix_fd_support_t* m_fdSupport = nullptr;
+		const clap_plugin_track_info_t* m_trackInfo = nullptr;
 
 		// Parameter ids and their cookies, sorted by id: read on the main thread after init and after a rescan of all
 		// parameters, which happens only while the plugin is inactive.

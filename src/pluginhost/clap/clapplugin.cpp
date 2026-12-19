@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -304,6 +305,11 @@ namespace gnubase::pluginhost::clap
 			ClapPlugin::host(host).guiClosed(wasDestroyed);
 		}
 
+		bool trackInfo(const clap_host_t* host, clap_track_info_t* info) noexcept
+		{
+			return info != nullptr && ClapPlugin::host(host).trackInfo(*info);
+		}
+
 		const clap_host_thread_check_t g_threadCheck = {isMainThread, isAudioThread};
 		const clap_host_params_t g_hostParams = {rescanParams, clearParam, requestParamFlush};
 		const clap_host_latency_t g_hostLatency = {latencyChanged};
@@ -327,6 +333,7 @@ namespace gnubase::pluginhost::clap
 
 		const clap_host_preset_load_t g_hostPresetLoad = {hostPresetError, hostPresetLoaded};
 		const clap_host_timer_support_t g_hostTimers = {registerTimer, unregisterTimer};
+		const clap_host_track_info_t g_hostTrackInfo = {trackInfo};
 #ifndef _WIN32
 		// POSIX file descriptors don't exist on Windows, so the host offers neither the extension nor the watches
 		// there.
@@ -441,6 +448,7 @@ namespace gnubase::pluginhost::clap
 		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
 		m_hostGui = plugin::extension<plugin::HostGui>(m_host);
 		m_hostTimers = plugin::extension<plugin::HostTimers>(m_host);
+		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
 #ifndef _WIN32
 		m_hostFileDescriptors = plugin::extension<plugin::HostFileDescriptors>(m_host);
 #endif
@@ -463,6 +471,9 @@ namespace gnubase::pluginhost::clap
 		if (m_remoteControls == nullptr) // the draft id, before the extension's name was final
 			m_remoteControls = static_cast<const clap_plugin_remote_controls_t*>(find(CLAP_EXT_REMOTE_CONTROLS_COMPAT));
 		m_gui = static_cast<const clap_plugin_gui_t*>(find(CLAP_EXT_GUI));
+		m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO));
+		if (m_trackInfo == nullptr)
+			m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO_COMPAT));
 		m_timerSupport = static_cast<const clap_plugin_timer_support_t*>(find(CLAP_EXT_TIMER_SUPPORT));
 #ifndef _WIN32
 		m_fdSupport = static_cast<const clap_plugin_posix_fd_support_t*>(find(CLAP_EXT_POSIX_FD_SUPPORT));
@@ -552,12 +563,14 @@ namespace gnubase::pluginhost::clap
 			(id == plugin::RemoteControls::extensionId() && m_remoteControls == nullptr) ||
 			(id == plugin::Gui::extensionId() && m_gui == nullptr) ||
 			(id == plugin::Timers::extensionId() && m_timerSupport == nullptr) ||
-			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr);
+			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr) ||
+			(id == plugin::TrackInfoListener::extensionId() &&
+				(m_trackInfo == nullptr || m_trackInfo->changed == nullptr));
 		if (missing)
 			return nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets,
 			plugin::Latency, plugin::Tail, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::Gui,
-			plugin::Timers, plugin::FileDescriptors>(this, id);
+			plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener>(this, id);
 	}
 
 	void ClapPlugin::onMainThread()
@@ -1410,6 +1423,12 @@ namespace gnubase::pluginhost::clap
 		return m_render != nullptr && m_render->has_hard_realtime_requirement(m_plugin);
 	}
 
+	void ClapPlugin::trackInfoChanged()
+	{
+		if (m_trackInfo != nullptr && m_trackInfo->changed != nullptr)
+			m_trackInfo->changed(m_plugin);
+	}
+
 	// ---- What the plugin asks of its host ----
 
 	const void* ClapPlugin::hostExtension(const char* id)
@@ -1420,7 +1439,8 @@ namespace gnubase::pluginhost::clap
 			{CLAP_EXT_PARAMS, &g_hostParams}, {CLAP_EXT_LATENCY, &g_hostLatency}, {CLAP_EXT_TAIL, &g_hostTail},
 			{CLAP_EXT_STATE, &g_hostState}, {CLAP_EXT_AUDIO_PORTS, &g_hostAudioPorts},
 			{CLAP_EXT_NOTE_PORTS, &g_hostNotePorts}, {CLAP_EXT_GUI, &g_hostGui},
-			{CLAP_EXT_TIMER_SUPPORT, &g_hostTimers}, {CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad}};
+			{CLAP_EXT_TIMER_SUPPORT, &g_hostTimers}, {CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad},
+			{CLAP_EXT_TRACK_INFO, &g_hostTrackInfo}, {CLAP_EXT_TRACK_INFO_COMPAT, &g_hostTrackInfo}};
 		for (const auto& [name, extension] : extensions)
 		{
 			if (std::strcmp(id, name) == 0)
@@ -1436,6 +1456,28 @@ namespace gnubase::pluginhost::clap
 	bool ClapPlugin::isAudioThread() const noexcept
 	{
 		return g_audioPlugin == this;
+	}
+
+	bool ClapPlugin::trackInfo(clap_track_info_t& info) const noexcept
+	{
+		if (m_hostTrackInfo == nullptr)
+			return false;
+		plugin::TrackInfo track;
+		if (!m_hostTrackInfo->trackInfo(track))
+			return false;
+		info = clap_track_info_t{};
+		info.flags =
+			CLAP_TRACK_INFO_HAS_TRACK_NAME | CLAP_TRACK_INFO_HAS_TRACK_COLOR | CLAP_TRACK_INFO_HAS_AUDIO_CHANNEL;
+		if (track.bus)
+			info.flags |= CLAP_TRACK_INFO_IS_FOR_BUS;
+		std::snprintf(info.name, sizeof(info.name), "%s", track.name.c_str());
+		info.color.alpha = 0xff;
+		info.color.red = static_cast<uint8_t>((track.color >> 16) & 0xff);
+		info.color.green = static_cast<uint8_t>((track.color >> 8) & 0xff);
+		info.color.blue = static_cast<uint8_t>(track.color & 0xff);
+		info.audio_channel_count = static_cast<int32_t>(track.channelCount);
+		info.audio_port_type = nullptr;
+		return true;
 	}
 
 	void ClapPlugin::requestRestart() noexcept
