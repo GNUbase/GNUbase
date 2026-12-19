@@ -61,8 +61,8 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 Embedded editors and parenting, real editor windows and frames, key forwarding (`guiKeyUnhandled`), resize hints
 through the wrapper, Wayland transient handles and the engine UI's `HostGui` receiver wait for #69. Also not mapped:
 configurable ports, port activation, surround and ambisonic layouts, voice info, the host's log and context menus. The
-engine's remote proxy now carries configurable ports, port activation, voices, context menus, presets, remote controls,
-gui and low-latency for the adapters that implement them (#283, #72).
+engine's remote proxy now carries configurable ports, port activation, voices, track info, context menus, presets,
+remote controls, gui and low-latency for the adapters that implement them (#283, #72).
 
 ## Tests
 
