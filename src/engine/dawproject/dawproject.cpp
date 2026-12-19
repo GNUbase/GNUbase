@@ -986,6 +986,35 @@ namespace gnubase::engine
 			void writeDevices(pugi::xml_node channelNode, const Channel& channel)
 			{
 				pugi::xml_node devices;
+				// A hosted plugin instrument (#73) is a device with the instrument role, its state a file in plugins/.
+				if (!channel.instrument.empty() && processors::findBuiltin(channel.instrument) == nullptr &&
+					isPluginId(channel.instrument))
+				{
+					if (const char* element = deviceElement(channel.instrument))
+					{
+						devices = channelNode.prepend_child("Devices");
+						pugi::xml_node device = devices.append_child(element);
+						const std::string_view format = pluginFormat(channel.instrument);
+						const std::string deviceId =
+							format.empty() ? channel.instrument : channel.instrument.substr(format.size() + 1);
+						device.append_attribute("id") = xmlId("di", channel.id).c_str();
+						device.append_attribute("name") = channel.instrument.c_str();
+						device.append_attribute("deviceID") = deviceId.c_str();
+						device.append_attribute("deviceName") = channel.instrument.c_str();
+						device.append_attribute("deviceRole") = "instrument";
+						device.append_attribute("loaded") = channel.instrumentActive;
+						pugi::xml_node enabled = device.append_child("Enabled");
+						enabled.append_attribute("id") = (xmlId("di", channel.id) + "e").c_str();
+						enabled.append_attribute("name") = "On/Off";
+						enabled.append_attribute("value") = true;
+						if (channel.instrumentState && !channel.instrumentState->empty())
+						{
+							const std::string path = "plugins/" + std::to_string(channel.id) + stateExtension(format);
+							device.append_child("State").append_attribute("path") = path.c_str();
+							m_stateFiles[path] = channel.instrumentState;
+						}
+					}
+				}
 				for (const ObjectId id : channel.slots)
 				{
 					const Slot& slot = m_project.slots.at(id);
@@ -1697,7 +1726,7 @@ namespace gnubase::engine
 					channel.solo = channelNode.attribute("solo").as_bool(false);
 					channel.notes = channelNode.attribute("comment").as_string();
 					if (audio)
-						readDevices(channelNode.child("Devices"), channel);
+						readDevices(channelNode.child("Devices"), channel, type);
 					track.channel = channel.id;
 					m_project.channels[channel.id] = channel;
 					m_channels[channelNode.attribute("id").as_string()] = channel.id;
@@ -1718,21 +1747,21 @@ namespace gnubase::engine
 			// project's folder. Either way only a plain relative path inside it is read, so that a project can't copy
 			// a file from elsewhere into its next save. A missing or unsafe one leaves the plugin with no state; the
 			// slot stays, so saving the project again keeps what the file had (#72).
-			void readState(pugi::xml_node device, Slot& slot)
+			std::shared_ptr<const std::vector<uint8_t>> readState(pugi::xml_node device)
 			{
 				const pugi::xml_node state = device.child("State");
 				if (!state)
-					return;
+					return nullptr;
 				const std::filesystem::path inside = pathOf(state.attribute("path").as_string("")).lexically_normal();
 				if (inside.empty() || inside.has_root_path() || *inside.begin() == std::filesystem::path(".."))
-					return;
+					return nullptr;
 				std::vector<uint8_t> bytes;
 				if (state.attribute("external").as_bool(false))
 				{
 					const std::filesystem::path file = m_fileFolder / inside;
 					std::error_code error;
 					if (!std::filesystem::is_regular_file(file, error) || error)
-						return;
+						return nullptr;
 					try
 					{
 						const std::vector<char> read = readBytes(file.u8string());
@@ -1740,26 +1769,27 @@ namespace gnubase::engine
 					}
 					catch (const DawProjectError&)
 					{
-						return;
+						return nullptr;
 					}
 				}
 				else
 				{
 					const std::string name = inside.generic_u8string();
 					if (!m_zip.contains(name))
-						return;
+						return nullptr;
 					const std::string data = m_zip.text(name);
 					bytes.assign(data.begin(), data.end());
 				}
-				if (!bytes.empty())
-					slot.state = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+				if (bytes.empty())
+					return nullptr;
+				return std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
 			}
 
 			// A channel's devices into its slots: built-in ones, which another application may have kept, with their
 			// parameters as far as the plugin has them and within their ranges, and plugins of other formats with
 			// their state. A plugin this build doesn't have stays too, so that saving the project again keeps its
 			// state (#72).
-			void readDevices(pugi::xml_node devices, Channel& channel)
+			void readDevices(pugi::xml_node devices, Channel& channel, TrackType type)
 			{
 				for (const pugi::xml_node device : devices.children())
 				{
@@ -1770,7 +1800,24 @@ namespace gnubase::engine
 					// A channel's Devices of an instrument or a note effect of another application aren't slots;
 					// instruments of other formats come later (#73).
 					const std::string_view role = device.attribute("deviceRole").as_string("");
-					if (role == "instrument" || role == "noteFX")
+					if (role == "instrument")
+					{
+						// A hosted plugin instrument (#73): its id and state file, which other applications keep in
+						// the channel's Devices with the instrument role. Only a track that plays instruments takes
+						// it; elsewhere it is ignored, like any instrument of another format.
+						if (hostsInstrument(type))
+						{
+							const char* prefix = element == "BuiltinDevice" ? nullptr : pluginPrefix(element);
+							if (prefix != nullptr && channel.instrument.empty())
+							{
+								channel.instrument = std::string(prefix) + deviceId;
+								if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
+									channel.instrumentState = state;
+							}
+						}
+						continue;
+					}
+					if (role == "noteFX")
 						continue;
 					Slot slot;
 					const processors::BuiltinInfo* info = nullptr;
@@ -1808,7 +1855,8 @@ namespace gnubase::engine
 								value = std::round(value);
 							slot.parameters[found->id] = value;
 						}
-					readState(device, slot);
+					if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
+						slot.state = state;
 					channel.slots.push_back(slot.id);
 					m_project.slots[slot.id] = std::move(slot);
 				}

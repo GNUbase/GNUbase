@@ -17,25 +17,25 @@ Assignments are saved with the project.
   link group pass-on; one undo step, and refused while the slot is empty. `quickControl.clear` removes all assignments
   (Remove All QC Assignments, p. 1010); one undo step.
 - **Default quick controls** (pp. 1007-1008, 1010). A track that plays a built-in instrument from the start — an
-  instrument track or rack return added with its instrument (`track.add` `instrument`, `sampler.create`,
-  `drum.create`, `instrument.createRack`), or a MIDI track added with such a channel as its output — gets the
-  instrument's default quick controls in the same undo step (`processors::defaultQuickControls`): the sampler's sound
-  parameters (Coarse, Fine, Cutoff, Resonance, Attack, Decay, Sustain, Release), the drum machine's global ones (Level,
-  the delay's time, feedback and level, the reverb's room size, time, damping and level), and any other instrument's
-  first 8, such as the test synth's Level, Attack and Release; the other slots stay empty. A MIDI track's are the
-  instrument track's parameters, with that track in the targets, as its own channel has no instrument parameters. The
-  manual doesn't say which of its own instruments' parameters these are, so these are GNUbase's choice. A MIDI track
-  routed to an instrument by hand (`channel.set` `output`) gets none (p. 1010). An instrument loaded later
-  (`channel.set` `instrument`) assigns nothing either: p. 1007 doesn't tie the defaults to creation, but the ticket
-  limits them to new tracks, so this is GNUbase's choice. `quickControl.loadDefaults` (Get Default QCs from Plug-in,
-  p. 1010) then replaces all 8 slots with the defaults of the instrument the track plays, one undo step. The instrument
-  decides first: a built-in one gives its defaults, a hosted one gives none until its parameters are wired (#73). A
-  track that plays no instrument gets, instead, the defaults of its channel's first hosted (non-built-in) effect insert
-  that has parameters: that plug-in's first 8 automatable, non-hidden, writable parameters in the order it reported
-  them (`plugin.parameters`), each a `plugin` target of the insert's slot, the slots past them empty; later inserts
-  add nothing. Defaults for effect inserts are GNUbase's own choice; only instrument and MIDI tracks have defaults
-  from their plug-in. A track with neither is refused. Inserting the plug-in keeps the track's existing assignments,
-  and such assignments are saved with the project like any other.
+  instrument track or rack return added with its instrument (`track.add` `instrument`, `sampler.create`, `drum.create`,
+  `instrument.createRack`), or a MIDI track added with such a channel as its output — gets the instrument's default
+  quick controls in the same undo step (`processors::defaultQuickControls`): the sampler's sound parameters (Coarse,
+  Fine, Cutoff, Resonance, Attack, Decay, Sustain, Release), the drum machine's global ones (Level, the delay's time,
+  feedback and level, the reverb's room size, time, damping and level), and any other instrument's first 8, such as the
+  test synth's Level, Attack and Release; the other slots stay empty. A MIDI track's are the instrument track's
+  parameters, with that track in the targets, as its own channel has no instrument parameters. The manual doesn't say
+  which of its own instruments' parameters these are, so these are GNUbase's choice. A MIDI track routed to an
+  instrument by hand (`channel.set` `output`) gets none (p. 1010). An instrument loaded later (`channel.set`
+  `instrument`) assigns nothing either: p. 1007 doesn't tie the defaults to creation, but the ticket limits them to new
+  tracks, so this is GNUbase's choice. `quickControl.loadDefaults` (Get Default QCs from Plug-in, p. 1010) then replaces
+  all 8 slots with the defaults of the instrument the track plays, one undo step. The instrument decides first: a
+  built-in one gives its defaults, a hosted one gives none yet. A track that plays no instrument gets, instead, the
+  defaults of its channel's first hosted (non-built-in) effect insert that has parameters: that plug-in's first 8
+  automatable, non-hidden, writable parameters in the order it reported them (`plugin.parameters`), each a `plugin`
+  target of the insert's slot, the slots past them empty; later inserts add nothing. Defaults for effect inserts are
+  GNUbase's own choice; only instrument and MIDI tracks have defaults from their plug-in. A track with neither is
+  refused. Inserting the plug-in keeps the track's existing assignments, and such assignments are saved with the project
+  like any other.
 - **Other tracks' parameters** (p. 1012). With `track` in its target, `quickControl.assign` assigns a parameter of that
   track's channel instead (`Track::quickControlTracks` keeps the track, 0 for the track's own), which the slot lists
   with its target and `quickControl.set` changes. A target with the track's own id is its own channel's. Quick control

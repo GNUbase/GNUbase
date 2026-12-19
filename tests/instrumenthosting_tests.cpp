@@ -4,7 +4,10 @@
 // on the track's channel, and its reported latency counts for delay compensation.
 #include "engine/audio/sequencer.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/dawproject/dawproject.h"
+#include "engine/document/document.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/graph/processor.h"
 #include "engine/plugins/hostmanager.h"
@@ -25,8 +28,13 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -154,8 +162,10 @@ namespace
 	}
 
 	// An instrument track playing the test synth, rendered offline in the engine's process (the tests' plugin factory)
-	// or through a plugin host process, with the given number of processing threads.
-	std::vector<float> renderSynth(bool hosted, int threads, const std::string& mode = std::string())
+	// or through a plugin host process, with the given number of processing threads. edit changes the project before
+	// the render; with a roundTrip file the project is saved and loaded again before the render.
+	std::vector<float> renderSynth(bool hosted, int threads, const std::string& mode = std::string(),
+		const std::function<void(Client&, ObjectId)>& edit = {}, const std::filesystem::path& roundTrip = {})
 	{
 		Engine engine;
 		Client client(engine);
@@ -195,6 +205,21 @@ namespace
 		run(client, "audio.updatePlugins");
 		engine.pluginHosts().run([] {}).get();
 		run(client, "audio.updatePlugins");
+		if (edit)
+		{
+			edit(client, channel);
+			engine.pluginHosts().run([] {}).get();
+			run(client, "audio.updatePlugins");
+		}
+		if (!roundTrip.empty())
+		{
+			run(client, "project.save", {{"path", roundTrip.u8string()}});
+			run(client, "project.new");
+			run(client, "project.load", {{"path", roundTrip.u8string()}});
+			run(client, "audio.updatePlugins");
+			engine.pluginHosts().run([] {}).get();
+			run(client, "audio.updatePlugins");
+		}
 		run(client, "audio.setProcessing", {{"multiProcessing", threads > 1}, {"threads", threads}});
 		run(client, "transport.play");
 		run(client, "audio.render", {{"frames", g_frames}});
@@ -203,6 +228,34 @@ namespace
 										 .get<std::vector<float>>();
 		REQUIRE(samples.size() == static_cast<size_t>(g_frames));
 		return samples;
+	}
+
+	Json volumeTarget(Client& client, ObjectId channel)
+	{
+		const Json listed = run(client, "parameter.list", {{"channel", channel}}).at("parameters");
+		for (const Json& parameter : listed)
+			if (parameter.at("name") == "Volume" && parameter.at("target").at("type") == "instrument")
+				return parameter.at("target");
+		throw std::runtime_error("the hosted instrument has no Volume parameter");
+	}
+
+	// TestPlugin's state blob: its magic, parameter count, then each parameter id and value.
+	std::vector<uint8_t> synthState(double volumeDb, double releaseMs)
+	{
+		std::vector<uint8_t> bytes;
+		const auto append = [&bytes](const auto& value)
+		{
+			const size_t at = bytes.size();
+			bytes.resize(at + sizeof(value));
+			std::memcpy(bytes.data() + at, &value, sizeof(value));
+		};
+		append(uint32_t{0x50544247U}); // "GBTP"
+		append(uint32_t{2});
+		append(uint32_t{1});
+		append(volumeDb);
+		append(uint32_t{2});
+		append(releaseMs);
+		return bytes;
 	}
 
 	bool audible(const std::vector<float>& samples)
@@ -267,6 +320,156 @@ TEST_CASE("an instrument track plays the test synth in process and through a hos
 	const gnubase::test::AudioDiff diff = gnubase::test::compareWithGolden("instrument-hosted-synth", audio, 1e-5f);
 	INFO(diff.report);
 	CHECK(diff.equal);
+}
+
+TEST_CASE("a hosted instrument's parameters survive a project save and load and render the same", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const auto setVolume = [](Client& client, ObjectId channel)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", volumeTarget(client, channel)}, {"value", -24.0}});
+	};
+	for (const bool hosted : {false, true})
+		for (const char* mode : {"", "shared", "perVendor", "perPlugin", "perInstance"})
+		{
+			if (!hosted && mode[0] != '\0')
+				continue;
+			CAPTURE(hosted, mode);
+			const std::filesystem::path file = dir.path() / "instrument-parameters.dawproject";
+			const std::vector<float> before = renderSynth(hosted, 1, std::string(mode), setVolume);
+			const std::vector<float> after = renderSynth(hosted, 1, std::string(mode), setVolume, file);
+			REQUIRE(audible(before));
+			CHECK(after == before);
+		}
+}
+
+TEST_CASE("a hosted instrument's state blob is saved, loaded and rendered in every hosting mode", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	std::string file;
+	{
+		Engine engine;
+		Client client(engine);
+		registerTestSynth(engine);
+		const Json track = run(client, "track.add", {{"type", "instrument"}});
+		const ObjectId trackId = track.at("track").at("id").get<ObjectId>();
+		const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
+		const ObjectId part =
+			run(client, "midiPart.add", {{"track", trackId}, {"position", 0}, {"length", ticks(g_frames)}})
+				.at("part")
+				.at("id")
+				.get<ObjectId>();
+		run(client, "note.add",
+			{{"part", part},
+				{"notes",
+					{{{"position", 0}, {"length", ticks(9600)}, {"pitch", 60}, {"velocity", 1.0}},
+						{{"position", ticks(9600)}, {"length", ticks(9600)}, {"pitch", 64}, {"velocity", 0.75}},
+						{{"position", ticks(19200)}, {"length", ticks(19200)}, {"pitch", 67}, {"velocity", 1.0}},
+						{{"position", ticks(38400)}, {"length", ticks(9600)}, {"pitch", 72}, {"velocity", 0.5}}}}});
+		Project project = projectFromJson(run(client, "project.get"));
+		project.channels.at(channel).instrumentState =
+			std::make_shared<const std::vector<uint8_t>>(synthState(-24.0, 20.0));
+		file = (dir.path() / "instrument-state.dawproject").u8string();
+		saveDawProject(project, file, {});
+	}
+	const auto render = [&file](bool hosted, const std::string& mode)
+	{
+		Engine engine;
+		Client client(engine);
+		if (hosted)
+		{
+			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+			setPatientDeadlines(engine);
+			if (!mode.empty())
+				run(client, "pluginhost.setMode", {{"mode", mode}});
+		}
+		else
+		{
+			engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+											  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+				{ return gnubase::testformat::createTestPlugin(plugin, host); });
+		}
+		registerTestSynth(engine);
+		run(client, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 5}});
+		run(client, "project.load", {{"path", file}});
+		run(client, "audio.updatePlugins");
+		engine.pluginHosts().run([] {}).get();
+		run(client, "audio.updatePlugins");
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", g_frames}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", g_frames}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const std::vector<float> expected = renderSynth(false, 1, std::string(),
+		[](Client& client, ObjectId channel)
+		{
+			run(client, "parameter.set",
+				{{"channel", channel}, {"target", volumeTarget(client, channel)}, {"value", -24.0}});
+		});
+	REQUIRE(audible(expected));
+	for (const bool hosted : {false, true})
+		for (const char* mode : {"", "shared", "perVendor", "perPlugin", "perInstance"})
+		{
+			if (!hosted && mode[0] != '\0')
+				continue;
+			CAPTURE(hosted, mode);
+			const std::vector<float> rendered = render(hosted, mode);
+			CHECK(rendered == expected);
+		}
+}
+
+TEST_CASE("a hosted instrument's state is an instrument device's state file in the project container", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "state.dawproject").u8string();
+	const std::vector<uint8_t> state = synthState(-24.0, 20.0);
+	ObjectId channel = 0;
+	{
+		Engine engine;
+		Client client(engine);
+		const Json track = run(client, "track.add", {{"type", "instrument"}});
+		channel = track.at("channel").at("id").get<ObjectId>();
+		Json project = run(client, "project.get");
+		for (Json& each : project.at("channels"))
+			if (each.at("id") == channel)
+			{
+				each["instrument"] = "clap:org.gnubase.test.synth";
+				each["instrumentState"] = toBase64(state);
+			}
+		saveDawProject(projectFromJson(project), file, {});
+	}
+	const std::string path = "plugins/" + std::to_string(channel) + ".clap-preset";
+	const std::map<std::string, std::string> entries = gnubase::test::readZip(file);
+	const auto saved = entries.find(path);
+	REQUIRE(saved != entries.end());
+	CHECK(std::vector<uint8_t>(saved->second.begin(), saved->second.end()) == state);
+	const std::string xml = entries.at("project.xml");
+	CHECK(xml.find("ClapPlugin") != std::string::npos);
+	CHECK(xml.find("deviceRole=\"instrument\"") != std::string::npos);
+	CHECK(xml.find("org.gnubase.test.synth") != std::string::npos);
+	CHECK(xml.find("plugins/" + std::to_string(channel) + ".clap-preset") != std::string::npos);
+
+	// A file without GNUbase's entry reads the instrument and its state from project.xml and the container.
+	std::map<std::string, std::string> without = entries;
+	REQUIRE(without.erase("gnubase.json") == 1);
+	const std::string fromXml = (dir.path() / "from-xml.dawproject").u8string();
+	gnubase::test::writeZip(fromXml, without);
+	Engine engine;
+	Client client(engine);
+	run(client, "project.load", {{"path", fromXml}});
+	const Json project = run(client, "project.get");
+	bool kept = false;
+	for (const Json& each : project.at("channels"))
+		if (each.at("id") == channel)
+		{
+			kept =
+				each.at("instrument") == "clap:org.gnubase.test.synth" && each.at("instrumentState") == toBase64(state);
+		}
+	CHECK(kept);
 }
 
 TEST_CASE("channel.set and track.add refuse plugin instruments the selectors don't offer", "[integration]")
