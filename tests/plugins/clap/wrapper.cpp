@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Turns a test plugin (common/testplugin.h) into a CLAP plugin: the entry point, a factory with one plugin, and the
-// audio-ports, note-ports, note-name, remote-controls, params, state, latency, tail and render extensions. Linked into
-// every .clap test plugin.
+// audio-ports, note-ports, note-name, remote-controls, context-menu, params, state, latency, tail, render and gui
+// extensions. Linked into every .clap test plugin.
 #include "../common/testplugin.h"
 
 #include <clap/clap.h>
@@ -345,6 +345,45 @@ namespace gnubase::testplugins
 				return true;
 			}
 
+			// ContextMenu: the test format's entries, which no test plugin's actions change a parameter for.
+			static bool contextMenuPopulate(const clap_plugin_t* /*plugin*/, const clap_context_menu_target_t* target,
+				const clap_context_menu_builder_t* builder)
+			{
+				if (builder == nullptr || builder->add_item == nullptr)
+					return false;
+				if (target != nullptr && target->kind == CLAP_CONTEXT_MENU_TARGET_KIND_PARAM)
+				{
+					if (target->id != 0)
+						return false;
+					clap_context_menu_entry_t max{};
+					max.label = "Max";
+					max.is_enabled = true;
+					max.action_id = 3;
+					return builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_ENTRY, &max);
+				}
+				if (target != nullptr && target->kind != CLAP_CONTEXT_MENU_TARGET_KIND_GLOBAL)
+					return false;
+				clap_context_menu_entry_t reset{};
+				reset.label = "Reset Value";
+				reset.is_enabled = true;
+				reset.action_id = 1;
+				if (!builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_ENTRY, &reset))
+					return false;
+				if (!builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_SEPARATOR, nullptr))
+					return false;
+				clap_context_menu_entry_t set{};
+				set.label = "Set Value";
+				set.is_enabled = true;
+				set.action_id = 2;
+				return builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_ENTRY, &set);
+			}
+
+			static bool contextMenuPerform(
+				const clap_plugin_t* /*plugin*/, const clap_context_menu_target_t* /*target*/, clap_id /*actionId*/)
+			{
+				return false;
+			}
+
 			static uint32_t paramCount(const clap_plugin_t* plugin)
 			{
 				return static_cast<uint32_t>(self(plugin)->m_core->params().size());
@@ -626,6 +665,8 @@ namespace gnubase::testplugins
 		const clap_plugin_audio_ports_t g_audioPorts = {ClapPlugin::audioPortCount, ClapPlugin::audioPortInfo};
 		const clap_plugin_note_ports_t g_notePorts = {ClapPlugin::notePortCount, ClapPlugin::notePortInfo};
 		const clap_plugin_note_name_t g_noteNames = {ClapPlugin::noteNameCount, ClapPlugin::noteName};
+		const clap_plugin_context_menu_t g_contextMenu = {
+			ClapPlugin::contextMenuPopulate, ClapPlugin::contextMenuPerform};
 		const clap_plugin_remote_controls_t g_remoteControls = {
 			ClapPlugin::remoteControlsCount, ClapPlugin::remoteControlsPage};
 		const clap_plugin_params_t g_params = {ClapPlugin::paramCount, ClapPlugin::paramInfo, ClapPlugin::paramValue,
@@ -649,6 +690,8 @@ namespace gnubase::testplugins
 				return &g_notePorts;
 			if (std::strcmp(id, CLAP_EXT_NOTE_NAME) == 0 && pluginDescriptor().instrument)
 				return &g_noteNames;
+			if (std::strcmp(id, CLAP_EXT_CONTEXT_MENU) == 0 || std::strcmp(id, CLAP_EXT_CONTEXT_MENU_COMPAT) == 0)
+				return &g_contextMenu;
 			if (std::strcmp(id, CLAP_EXT_REMOTE_CONTROLS) == 0)
 				return &g_remoteControls;
 			if (std::strcmp(id, CLAP_EXT_PARAMS) == 0)
