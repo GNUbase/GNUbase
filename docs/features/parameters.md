@@ -89,6 +89,7 @@ then its defaults.
   and a hung host stalls `parameter.list`, `automationLane.targets` and `quickControl.list` for at most one query
   deadline each, with generic texts; `quickControl.loadDefaults` taking a hosted plug-in's first automatable,
   non-hidden, writable parameters in its reported order, skipping read-only, hidden and non-automatable ones, in one
-  undo step; and a plugin's `rescanParams` updating its names, texts and values transiently in the document,
-  taking the plugin's value for a parameter set with `parameter.set` without sending values back, and adding a
-  parameter while inactive, in process and through a host process.
+  undo step; and a plugin's `rescanParams` updating its names, texts and values transiently in the document, taking
+  the plugin's value for a parameter set with `parameter.set` without sending values back, adding a parameter while
+  inactive, in process and through a host process, and a hosted instrument's values rescan taking the plugin's fresh
+  values.

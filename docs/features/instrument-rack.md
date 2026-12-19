@@ -437,4 +437,5 @@ return with it. `tests/instrumenthosting_tests.cpp` checks that `instrument.crea
 instrument and refuses an effect, an unknown plugin and a hidden one, that a hosted instrument's parameters and state
 survive a project save and load and render the same in process and every hosting mode, and that its state is saved as
 the instrument device's state file in the container; `tests/pluginparameters_tests.cpp` checks that a hosted
-instrument's reported parameters are listed, set, undone and redone, and survive a project round trip.
+instrument's reported parameters are listed, set, undone and redone, survive a project round trip, and take the
+plugin's fresh values on a rescan.

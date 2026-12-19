@@ -1637,6 +1637,58 @@ TEST_CASE("a hosted instrument's parameters are listed, set, undone and saved", 
 }
 #endif
 
+TEST_CASE("a hosted instrument's parameter rescan takes the plugin's fresh values", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	auto made = std::make_shared<std::atomic<RescanPlugin*>>(nullptr);
+	engine.setRenderPluginFactory(
+		[made](const std::string& plugin, uint32_t /*channels*/,
+			gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			if (plugin != "test:rescan")
+				return nullptr;
+			auto rescan = std::make_unique<RescanPlugin>(host);
+			made->store(rescan.get());
+			return std::unique_ptr<gnubase::plugin::Plugin>(rescan.release());
+		});
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:rescan";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.rescan";
+	descriptor.name = "GNUbase Test rescan";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
+	descriptor.features = {"instrument"};
+	engine.pluginManager().noteLoaded({"test:rescan", "", "GNUbase"}, descriptor);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json track = run(client, "track.add", {{"type", "instrument"}});
+	const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "test:rescan"}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Reported").is_null(); }));
+	RescanPlugin* plugin = made->load();
+	REQUIRE(plugin != nullptr);
+	const Json reported = parameterOf(client, channel, "Reported");
+	CHECK(reported.at("target") == Json{{"type", "instrument"}, {"parameter", RescanPlugin::g_reported}});
+	CHECK(reported.at("value").get<double>() == 0.0);
+
+	const size_t steps = historySteps(client);
+	plugin->changeValuesAndRescan(0.25, 0.2);
+	REQUIRE(until(
+		[&]
+		{
+			const Json fresh = parameterOf(client, channel, "Reported");
+			const Json kept = parameterOf(client, channel, "Static");
+			return !fresh.is_null() && !kept.is_null() && std::abs(fresh.at("value").get<double>() - 0.25) < 1e-9 &&
+				std::abs(kept.at("value").get<double>() - 0.2) < 1e-9;
+		}));
+	CHECK(historySteps(client) == steps);
+}
+
 TEST_CASE("a plugin's parameter rescans update the document in process", "[integration]")
 {
 	Engine engine;

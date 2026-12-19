@@ -4373,12 +4373,15 @@ namespace gnubase::engine
 				{
 					if (!channel.instrumentSlot)
 						continue;
-					const std::vector<plugins::PluginParameter> parameters =
-						m_slots->pluginParameters(channel.instrumentSlot->id);
-					if (parameters.empty())
+					const uint64_t slot = channel.instrumentSlot->id;
+					const std::vector<plugins::PluginParameter> parameters = m_slots->pluginParameters(slot);
+					const bool rescanned = rescans.count(slot) != 0;
+					if (parameters.empty() && !rescanned)
 						continue;
-					slots.push_back(
-						{{"slot", channel.instrumentSlot->id}, {"parameters", reportedParametersJson(parameters)}});
+					Json entry = {{"slot", slot}, {"parameters", reportedParametersJson(parameters)}};
+					if (rescanned)
+						entry["rescan"] = true;
+					slots.push_back(std::move(entry));
 				}
 				m_engine->post("plugin.parameters", {{"slots", std::move(slots)}});
 				context.leaveOutOfLog();
