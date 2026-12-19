@@ -206,6 +206,7 @@ namespace gnubase::engine
 					each.info.defaultValue = parameter.defaultValue;
 					each.info.stepped = parameter.stepped;
 					each.info.stepCount = parameter.stepCount;
+					each.info.unit = parameter.unit;
 					each.module = parameter.module;
 					each.pluginText = true;
 					parameters.push_back(std::move(each));

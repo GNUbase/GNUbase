@@ -1015,6 +1015,7 @@ TEST_CASE("a remote plugin's parameter rescan reaches the engine host with fresh
 	REQUIRE(proxy.paramInfo(1, info));
 	CHECK(info.name == "Before");
 	CHECK(info.module == "Old");
+	CHECK(info.unit == "Old unit");
 	SlotGraph graph(std::move(remote), plugin::ProcessMode::Realtime);
 	Noise noise;
 	const std::vector<float> input = noise.block(64);
@@ -1027,7 +1028,7 @@ TEST_CASE("a remote plugin's parameter rescan reaches the engine host with fresh
 		{
 			plugin::ParamInfo current;
 			return (engineHost.paramRescans.load() & plugin::HostParams::Info) != 0 && proxy.paramInfo(1, current) &&
-				current.name == "After" && current.module == "New";
+				current.name == "After" && current.module == "New" && current.unit == "New unit";
 		}));
 
 	// Setting Command to 2 changes Target's value and asks for a Values rescan, which updates the proxy's mirror.
@@ -3599,6 +3600,7 @@ TEST_CASE("plugin infos with empty names round-trip, however many parameters the
 		param.id = i + 1;
 		param.maximum = 1.0;
 		param.name = i % 2 == 0 ? "" : "A";
+		param.unit = i % 2 == 0 ? "" : "dB";
 		info.params.push_back(param);
 		info.values.push_back(static_cast<double>(i) / 100.0);
 	}
@@ -3616,8 +3618,11 @@ TEST_CASE("plugin infos with empty names round-trip, however many parameters the
 	REQUIRE(read.params.size() == 100);
 	CHECK(read.params[0].name.empty());
 	CHECK(read.params[0].module.empty());
+	CHECK(read.params[0].unit.empty());
+	CHECK(read.params[1].unit == "dB");
 	CHECK(read.params[99].id == 100);
 	CHECK(read.params[99].name == "A");
+	CHECK(read.params[99].unit == "dB");
 	CHECK(read.values == info.values);
 	CHECK(read.latency == 64);
 	CHECK(read.tail == 7);

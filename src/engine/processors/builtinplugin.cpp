@@ -221,6 +221,7 @@ namespace gnubase::engine::processors
 		if (!parameter.options.empty())
 			info.flags |= plugin::ParamInfo::Enum;
 		info.name = parameter.name;
+		info.unit = parameter.unit;
 		info.minimum = parameter.minimum;
 		info.maximum = parameter.maximum;
 		info.defaultValue = parameter.defaultValue;

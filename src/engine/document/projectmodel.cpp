@@ -992,7 +992,7 @@ namespace gnubase::engine
 					for (const PluginParameter& each : reported->second)
 						if (each.id == lane.target.parameter && each.automatable && !each.hidden && !each.readOnly)
 							return processors::ParameterInfo{each.id, each.name, each.minimum, each.maximum,
-								each.defaultValue, {}, each.stepped, each.stepCount, {}};
+								each.defaultValue, each.unit, each.stepped, each.stepCount, {}};
 				return std::nullopt;
 			}
 			const processors::BuiltinInfo* info = nullptr;
@@ -7894,9 +7894,10 @@ namespace gnubase::engine
 			});
 		const Json pluginParameter = objectSchema(
 			{{"id", {{"type", "integer"}}}, {"name", {{"type", "string"}}}, {"module", {{"type", "string"}}},
-				{"minimum", numberSchema}, {"maximum", numberSchema}, {"default", numberSchema},
-				{"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema}, {"automatable", booleanSchema},
-				{"hidden", booleanSchema}, {"readOnly", booleanSchema}, {"value", numberSchema}},
+				{"unit", {{"type", "string"}}}, {"minimum", numberSchema}, {"maximum", numberSchema},
+				{"default", numberSchema}, {"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema},
+				{"automatable", booleanSchema}, {"hidden", booleanSchema}, {"readOnly", booleanSchema},
+				{"value", numberSchema}},
 			{"id", "value"});
 		const Json slotParameters = objectSchema(
 			{{"slot", idSchema}, {"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}}},
@@ -7917,10 +7918,11 @@ namespace gnubase::engine
 				context.markUnrecorded();
 				const auto same = [](const PluginParameter& a, const PluginParameter& b)
 				{
-					return a.id == b.id && a.name == b.name && a.module == b.module && a.minimum == b.minimum &&
-						a.maximum == b.maximum && a.defaultValue == b.defaultValue && a.stepCount == b.stepCount &&
-						a.stepped == b.stepped && a.automatable == b.automatable && a.hidden == b.hidden &&
-						a.readOnly == b.readOnly && a.value == b.value && a.fromPlugin == b.fromPlugin;
+					return a.id == b.id && a.name == b.name && a.module == b.module && a.unit == b.unit &&
+						a.minimum == b.minimum && a.maximum == b.maximum && a.defaultValue == b.defaultValue &&
+						a.stepCount == b.stepCount && a.stepped == b.stepped && a.automatable == b.automatable &&
+						a.hidden == b.hidden && a.readOnly == b.readOnly && a.value == b.value &&
+						a.fromPlugin == b.fromPlugin;
 				};
 				bool changed = false;
 				for (const Json& slot : context.parameters().at("slots"))
@@ -7936,6 +7938,7 @@ namespace gnubase::engine
 						parameter.id = each.at("id").get<uint32_t>();
 						parameter.name = each.at("name").get<std::string>();
 						parameter.module = each.at("module").get<std::string>();
+						parameter.unit = each.at("unit").get<std::string>();
 						parameter.minimum = each.at("minimum").get<double>();
 						parameter.maximum = each.at("maximum").get<double>();
 						parameter.defaultValue = each.at("default").get<double>();
