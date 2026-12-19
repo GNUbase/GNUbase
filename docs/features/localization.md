@@ -1,10 +1,11 @@
 The localization foundation (#52, M04) lives in `src/ui/stringtable.h`. It is UI code: the headless engine keeps its
 command names, schemas and data independent of the language in which the UI presents them. The table supports English
-lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to RML,
-Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the track and
-bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs, the start screen, the
-transport controls and time display, the Windows dialog and the project window's File, Edit, Media, Project, Audio and
-MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI follows in later slices of #52.
+lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to
+RML, Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the
+track and bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs, the start
+screen, the transport controls and time display, the Windows dialog, the project window's File through Studio menus,
+menu bar, toolbar, Track Versions pop-up menu, Track Visibility Configurations, docking strip items and layout menus
+are migrated. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -142,19 +143,25 @@ MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI 
 - **Project window.** The menu bar's buttons, the toolbar's section labels, tooltips and button texts, the track list
   header, the status line's tooltips, the Workspaces, Window and window layout menus and the setup panes take their text
   from the table (`menu.*`, `toolbar.*`, `workspaces.*`, `windowMenu.*`, `windowLayout.*`, `statusLine.*` and
-  `setup.*`). The File, Edit, Media, Project, Audio and MIDI menus take their item labels from `menu.*` too; an item
-  that holds a submenu carries its label in an inner span with `data-i18n`, since `data-i18n` replaces the item's
-  children. Macro names, script names and the track versions' names and IDs stay user data, marked `data-i18n-user`;
-  `app::AppUi` writes the fixed Key Commands and Script Console items from the table. `ui::StatusLine` writes the record
-  format with named arguments and `ui::WorkspacesMenu` takes the table for No Workspace and the G and P type badges,
-  keeping workspace names as user data in a span of their own. The Audio Device Lost and Audio Device Silent messages
-  come from the table with the device name as a `data-i18n-user` argument (`ui::localizedRml`). The zoom presets, ruler
-  format and nudge settings menus take their fixed items from it too (`zoomPresets.*`, `timeFormat.*` and `nudge.*`);
-  the project window's document title is `project.window`. The Transport and Studio menus' items, the menus that supply
-  a toolbar button's text (Snap Type, Automation Mode, the grid and root key), the track visibility configurations, the
-  quantize section and the strip grips and Dock at Top and Bottom items that `ui::Docking` writes still use English and
-  migrate in later slices. The Track Versions pop-up menu at a track's name and the track list's context menu still use
-  English too.
+  `setup.*`). The File, Edit, Media, Project, Audio, MIDI, Transport and Studio menus take their item labels from
+  `menu.*` too; an item that holds a submenu carries its label in an inner span with `data-i18n`, since `data-i18n`
+  replaces the item's children. Macro names, script names and the track versions' names and IDs stay user data, marked
+  `data-i18n-user`; `app::AppUi` writes the fixed Key Commands and Script Console items from the table and
+  `ui::TrackList` writes the Track Versions pop-up menu's fixed labels from `menu.project.*`. `ui::StatusLine` writes
+  the record format with named arguments and `ui::WorkspacesMenu` takes the table for No Workspace and the G and P type
+  badges, keeping workspace names as user data in a span of their own. The Audio Device Lost and Audio Device Silent
+  messages come from the table with the device name as a `data-i18n-user` argument (`ui::localizedRml`). The zoom
+  presets, ruler format and nudge settings menus take their fixed items from it too (`zoomPresets.*`, `timeFormat.*` and
+  `nudge.*`); the project window's document title is `project.window`. The track list's context menu, the menus that
+  supply a toolbar button's text (Snap Type, Automation Mode, the grid and root key), the quantize section and the
+  tools' context menus still use English and migrate in later slices. Native window titles, undo step names, engine
+  errors and the mixer window's menus (`resources/ui/mixer.rml` and `ui::Mixer`) still use English as well.
+- **Track visibility.** The Track Visibility Configurations button and menu, the name dialog's titles, buttons and
+  validation messages, and the Visibility tab's Track and Editor tabs and Sync menu take their text from the table
+  (`trackVisibility.*` and `common.*`); configuration and track names stay user data marked `data-i18n-user`.
+- **Docking strips.** The Dock at Top, Dock at Bottom and Float in Window items of `resources/ui/strip-window.rml` and
+  those `ui::Docking` adds to a strip's context menu, and the grip's tooltip, take their text from the table
+  (`docking.*`).
 - **Windows dialog.** Window > Windows takes its title, buttons and drop-down options from the table
   (`windowsDialog.*`); the windows' names come from their documents' titles and are listed as user data. The project
   window, the transport panel and the time display give their documents a translated title
@@ -184,9 +191,11 @@ MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI 
   message. The start screen test opens it with a template, a recent project, a user location and the Project Location
   fields, and opens each list's context menu; the transport test opens the panel, the time format and Tap Tempo menus,
   the setup pane and the time display window; the project window test audits the menu bar, the migrated toolbar
-  sections, the status line, the transport bar and the Workspaces, Window, window layout and toolbar setup menus, and
-  the File, Edit, Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through
-  the id of the item that holds each submenu, checking the count, with a user macro, the example scripts and two track
-  versions so that user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the
-  Windows dialog is audited with the script console open. Existing font tests remain in `tests/fonts_tests.cpp`, and
-  console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
+  sections, the status line, the transport bar with its grip and dock items, and the Workspaces, Window, window layout
+  and toolbar setup menus, and the File through Studio menu tests open each menu and all 31 of its submenus in turn
+  through the id of the item that holds each submenu, checking the count, with a user macro, the example scripts and
+  two track versions so that user data sits beside fixed items, skipping `.menu-keys` spans because they show key
+  bindings; the Track Versions pop-up menu test opens the pop-up with two versions, and the Track Visibility
+  Configurations test audits the configurations menu, the name dialog with a taken name and the Visibility tab's tabs,
+  sync menu and track names; the Windows dialog is audited with the script console open. Existing font tests remain in
+  `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.

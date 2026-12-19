@@ -1004,16 +1004,13 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	waitForElement(app, std::nullopt, "#workspaces-menu menuitem[workspace-type=project]");
 	app.shell().step(std::chrono::milliseconds(0));
 
-	// A strip's contents; the grip that docking.cpp adds, with its tooltip, isn't migrated yet.
+	// A strip's contents, including the grip that docking.cpp adds with its tooltip.
 	const auto audited = [&app](const std::string& selector)
 	{
 		const Json elements = app.ui().dom(std::nullopt, selector, 32).at("elements");
 		REQUIRE(elements.size() == 1);
 		for (const Json& child : elements[0].value("children", Json::array()))
 		{
-			const Json classes = child.value("classes", Json::array());
-			if (std::find(classes.begin(), classes.end(), "strip-grip") != classes.end())
-				continue;
 			INFO(child.dump());
 			CHECK(test::translatedTree(child));
 		}
@@ -1023,15 +1020,14 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	audited("#status-line");
 	audited("#transport-bar");
 	// The toolbar's sections that show nothing from menus or from C++ that isn't migrated yet: Snap and Grid Type show
-	// the chosen menu entry, Quantize is filled by ui::QuantizePanel and Track Visibility Configurations shows the
-	// active configuration.
+	// the chosen menu entry and Quantize is filled by ui::QuantizePanel.
 	const Json sections = app.ui().dom(std::nullopt, "#toolbar .toolbar-section", 32).at("elements");
 	REQUIRE(sections.size() >= 8);
 	size_t checked = 0;
 	for (const Json& section : sections)
 	{
 		const std::string id = section.at("attributes").value("section", std::string());
-		if (id == "snap" || id == "gridType" || id == "quantize" || id == "trackVisibility")
+		if (id == "snap" || id == "gridType" || id == "quantize")
 			continue;
 		INFO(section.dump());
 		CHECK(test::translatedTree(section));
@@ -1054,22 +1050,7 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 		REQUIRE(opened.size() == 1);
 		CHECK(opened[0].at("visible") == true);
 		INFO(opened[0].dump());
-		// The Dock at Top, Dock at Bottom and Float in Window items that docking.cpp adds aren't migrated yet.
-		Json shownMenu = opened[0];
-		const std::function<void(Json&)> dropDocking = [&dropDocking](Json& node)
-		{
-			Json kept = Json::array();
-			for (Json& child : node.value("children", Json::array()))
-				if (!child.value("attributes", Json::object()).contains("strip-place"))
-				{
-					dropDocking(child);
-					kept.push_back(child);
-				}
-			if (node.contains("children"))
-				node["children"] = kept;
-		};
-		dropDocking(shownMenu);
-		CHECK(test::translatedTree(shownMenu));
+		CHECK(test::translatedTree(opened[0]));
 		app.ui().key(std::nullopt, "Escape");
 		app.shell().step(std::chrono::milliseconds(0));
 	}
@@ -1123,4 +1104,103 @@ TEST_CASE("the MIDI menu has no untranslated text in pseudo mode", "[ui]")
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
 	CHECK(auditMenu(app, "midi-menu") == 2);
+}
+
+TEST_CASE("the Transport menu has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	CHECK(auditMenu(app, "transport-menu") == 6);
+}
+
+TEST_CASE("the Studio menu has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	CHECK(auditMenu(app, "studio-menu") == 1);
+}
+
+TEST_CASE("the Track Versions pop-up menu has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"name", "Lead"}}).at("track").at("id").get<uint64_t>();
+	app.call("trackVersion.duplicate", {{"tracks", {track}}});
+	selectTrack(app, track);
+	const std::string arrow = "#track-list listitem[value=\"" + std::to_string(track) + "\"] .track-versions-toggle";
+	waitForElement(app, std::nullopt, arrow);
+	click(app, std::nullopt, arrow);
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = app.ui().dom(std::nullopt, "#track-versions-menu menuitem[version]", 0).at("elements");
+			return !found.empty();
+		}));
+	auditOpenedMenu(app, "#track-versions-menu");
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+}
+
+TEST_CASE("the Track Visibility Configurations have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 700}, true);
+	app.setDpRatio(0.8F);
+	app.appUi().showProject();
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"name", "Lead"}}).at("track").at("id").get<uint64_t>();
+	app.call("trackVisibility.set",
+		{{"configurations", {{{"name", "No Drums"}, {"hidden", {track}}}}}, {"configuration", "No Drums"}});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return !app.ui()
+						.dom(std::nullopt, "#track-visibility-configurations-menu menuitem[configuration]", 0)
+						.at("elements")
+						.empty();
+		}));
+	click(app, std::nullopt, "#track-visibility-configurations");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = app.ui().dom(std::nullopt, "#track-visibility-configurations-menu", 0).at("elements");
+			return found.size() == 1 && found[0].at("visible") == true;
+		}));
+	auditOpenedMenu(app, "#track-visibility-configurations-menu");
+
+	// Add Configuration's dialog, its title and the reason a taken name keeps it open.
+	click(app, std::nullopt, "#track-visibility-configurations-menu menuitem[visibility-configuration=add]");
+	const ui::WindowId window = audit(app, "visibility-configuration");
+	app.ui().text(window, "No Drums");
+	app.ui().key(window, "Enter");
+	app.shell().step(std::chrono::milliseconds(0));
+	waitForElement(app, window, "#visibility-configuration-error");
+	const Json error = app.ui().dom(window, "#visibility-configuration-error", 8).at("elements");
+	REQUIRE(error.size() == 1);
+	INFO(error[0].dump());
+	CHECK(test::translatedTree(error[0]));
+	click(app, window, "#visibility-configuration-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "visibility-configuration"); }));
+
+	// The Visibility tab's Track page: the tabs, the sync menu and the tracks' names as user data.
+	app.appUi().docking().open("visibility");
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, ".track-visibility-item", 0).at("elements").empty(); }));
+	for (const char* selector : {".visibility-tabs", "#track-visibility-sync", ".track-visibility-item"})
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 8).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found[0].dump());
+		CHECK(test::translatedTree(found[0]));
+	}
+	click(app, std::nullopt, "#track-visibility-sync");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = app.ui().dom(std::nullopt, "#track-visibility-sync-menu", 0).at("elements");
+			return found.size() == 1 && found[0].at("visible") == true;
+		}));
+	auditOpenedMenu(app, "#track-visibility-sync-menu");
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
 }

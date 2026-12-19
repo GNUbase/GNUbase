@@ -2,6 +2,7 @@
 #include "ui/trackvisibility.h"
 
 #include "platform/log.h"
+#include "ui/localization.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -58,8 +59,8 @@ namespace gnubase::ui
 		constexpr int g_indent = 12;
 	}
 
-	TrackVisibility::TrackVisibility(EngineBinding& binding, Rml::ElementDocument& document)
-		: m_binding(binding), m_document(document.GetObserverPtr())
+	TrackVisibility::TrackVisibility(EngineBinding& binding, const StringTable& strings, Rml::ElementDocument& document)
+		: m_binding(binding), m_strings(strings), m_document(document.GetObserverPtr())
 	{
 		if (Rml::Element* button = document.GetElementById("track-visibility-configurations"))
 			m_button = button->GetObserverPtr();
@@ -108,20 +109,25 @@ namespace gnubase::ui
 		m_panel = element.GetObserverPtr();
 		element.SetInnerRML(
 			R"(<div class="visibility-page track-visibility" page="track"><div class="toolbar track-visibility-toolbar">)"
-			R"(<button id="track-visibility-sync" menu="track-visibility-sync-menu" )"
-			R"(title="Sync Visibility of Project and Mixer: On/Off">=</button></div>)"
+			R"(<button id="track-visibility-sync" menu="track-visibility-sync-menu" title=")" +
+			encode(m_strings.text("trackVisibility.syncTip")) +
+			R"(">=</button></div>)"
 			R"(<div class="track-visibility-list"/></div>)"
 			R"(<div class="visibility-page hidden" page="editor"/>)"
-			R"(<div class="visibility-tabs"><button class="visibility-tab checked" page="track">Track</button>)"
-			R"(<button class="visibility-tab" page="editor">Editor</button></div>)");
+			R"(<div class="visibility-tabs"><button class="visibility-tab checked" page="track">)" +
+			encode(m_strings.text("trackVisibility.track")) +
+			R"(</button>)"
+			R"(<button class="visibility-tab" page="editor">)" +
+			encode(m_strings.text("trackVisibility.editor")) + R"(</button></div>)");
 		element.AddEventListener(Rml::EventId::Click, this);
 		// The menu in the document's body, where it isn't clipped by the zone.
 		Rml::ElementDocument* document = element.GetOwnerDocument();
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		std::string items;
 		for (int number = 1; number <= 4; ++number)
-			items += R"(<menuitem type="toggle" sync="window)" + std::to_string(number) +
-				R"(">Sync Project and Mixer )" + std::to_string(number) + "</menuitem>";
+			items += R"(<menuitem type="toggle" sync="window)" + std::to_string(number) + R"(">)" +
+				encode(m_strings.text("trackVisibility.syncMixer", {{"number", std::to_string(number)}})) +
+				"</menuitem>";
 		holder->SetInnerRML(R"(<menu id="track-visibility-sync-menu">)" + items + "</menu>");
 		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 		menu->AddEventListener(Rml::EventId::Click, this);
@@ -173,13 +179,19 @@ namespace gnubase::ui
 		const auto active = m_visibility.at("configuration").get<std::string>();
 		if (Rml::Element* button = m_button.get())
 			setInner(button,
-				active.empty() ? std::string("Configurations")
-							   : encode(active) + (m_visibility.at("modified").get<bool>() ? " *" : ""));
-		std::string rml = R"(<menuitem visibility-configuration="add">Add Configuration...</menuitem>)";
+				active.empty() ? encode(m_strings.text("trackVisibility.configurations"))
+							   : R"(<span data-i18n-user="">)" + encode(active) + "</span>" +
+						(m_visibility.at("modified").get<bool>() ? " *" : ""));
+		const auto item = [](const char* action, const std::string& text, const std::string& extra = "")
+		{
+			return R"(<menuitem visibility-configuration=")" + std::string(action) + R"(")" + extra + ">" + text +
+				"</menuitem>";
+		};
 		const std::string disabled = active.empty() ? R"( disabled="")" : "";
-		rml += R"(<menuitem visibility-configuration="update")" + disabled + ">Update Configuration</menuitem>";
-		rml += R"(<menuitem visibility-configuration="rename")" + disabled + ">Rename Configuration...</menuitem>";
-		rml += R"(<menuitem visibility-configuration="delete")" + disabled + ">Delete Configuration</menuitem>";
+		std::string rml = item("add", encode(m_strings.text("trackVisibility.add")));
+		rml += item("update", encode(m_strings.text("trackVisibility.update")), disabled);
+		rml += item("rename", encode(m_strings.text("trackVisibility.rename")), disabled);
+		rml += item("delete", encode(m_strings.text("trackVisibility.delete")), disabled);
 		const Json& configurations = m_visibility.at("configurations");
 		if (!configurations.empty())
 			rml += "<menuseparator/>";
@@ -187,7 +199,7 @@ namespace gnubase::ui
 		{
 			const auto name = configuration.at("name").get<std::string>();
 			rml += R"(<menuitem type="toggle" configuration=")" + encode(name) + '"' +
-				(name == active ? R"( checked="")" : "") + ">" + encode(name) + "</menuitem>";
+				(name == active ? R"( checked="")" : "") + R"( data-i18n-user="">)" + encode(name) + "</menuitem>";
 		}
 		setInner(m_menu.get(), rml);
 		showPanelList();
@@ -208,8 +220,8 @@ namespace gnubase::ui
 			levels[id] = level;
 			rml += R"(<button class="track-visibility-item)" + std::string(m_hidden.count(id) == 0 ? " checked" : "") +
 				R"(" track=")" + std::to_string(id) + R"(" level=")" + std::to_string(level) + R"(">)" +
-				(level > 0 ? R"(<span class="track-visibility-indent"/>)" : "") +
-				encode(track.at("name").get<std::string>()) + "</button>";
+				(level > 0 ? R"(<span class="track-visibility-indent"/>)" : "") + R"(<span data-i18n-user="">)" +
+				encode(track.at("name").get<std::string>()) + "</span></button>";
 		}
 		Rml::Element* list = panel->QuerySelector(".track-visibility-list");
 		setInner(list, rml);
@@ -327,7 +339,9 @@ namespace gnubase::ui
 		m_renaming = rename;
 		if (rename)
 		{
-			setInner(dialog->GetElementById("visibility-configuration-title"), "Rename Configuration");
+			const std::string title = m_strings.text("trackVisibility.renameTitle");
+			dialog->SetTitle(title);
+			setInner(dialog->GetElementById("visibility-configuration-title"), encode(title));
 			if (auto* field =
 					dynamic_cast<Rml::ElementFormControl*>(dialog->GetElementById("visibility-configuration-name")))
 				field->SetValue(m_visibility.at("configuration").get<std::string>());
@@ -350,7 +364,7 @@ namespace gnubase::ui
 		std::string problem;
 		if (name.empty())
 		{
-			problem = "A configuration needs a name.";
+			problem = localizedRml(m_strings, "trackVisibility.needsName", {});
 		}
 		else
 		{
@@ -358,11 +372,11 @@ namespace gnubase::ui
 			for (const Json& configuration : m_visibility.at("configurations"))
 				if (configuration.at("name").get<std::string>() == name && !(m_renaming && name == active))
 				{
-					problem = "A configuration is named " + name + " already.";
+					problem = localizedRml(m_strings, "trackVisibility.nameTaken", {{"name", name}});
 					break;
 				}
 		}
-		setInner(dialog->GetElementById("visibility-configuration-error"), encode(problem));
+		setInner(dialog->GetElementById("visibility-configuration-error"), problem);
 		if (problem.empty())
 			closeDialog(*dialog, "ok");
 	}

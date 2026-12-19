@@ -171,7 +171,7 @@
 			</div>
 		</div>
 		<div class="toolbar-section" section="trackVisibility" data-i18n-label="toolbar.section.trackVisibility">
-			<button id="track-visibility-configurations" menu="track-visibility-configurations-menu" data-i18n-title="toolbar.trackVisibility">Configurations</button>
+			<button id="track-visibility-configurations" menu="track-visibility-configurations-menu" data-i18n-title="toolbar.trackVisibility" data-i18n="trackVisibility.configurations">Configurations</button>
 		</div>
 		<!-- Deactivate All Mute, Solo and Listen States (reference manual p. 58), which ui::EventDisplay shows -->
 		<div class="toolbar-section" section="states" data-i18n-label="toolbar.section.states">
@@ -708,90 +708,90 @@
 	     track whose arrow opened it and with its functions, and runs the clicks on -->
 	<menu id="track-versions-menu"/>
 	<menu id="transport-menu">
-		<menuitem command="transport.play">Start</menuitem>
-		<menuitem command="transport.stop">Stop</menuitem>
-		<menuitem command="transport.toggle">Start/Stop</menuitem>
-		<menuitem command="transport.record">Record</menuitem>
-		<menuitem id="lock-record" command="transport.set" parameters='{"lockRecord": true}'>Lock Record</menuitem>
-		<menuitem id="unlock-record" command="transport.set" parameters='{"lockRecord": false}'>Unlock Record</menuitem>
+		<menuitem command="transport.play" data-i18n="menu.transport.start">Start</menuitem>
+		<menuitem command="transport.stop" data-i18n="menu.transport.stop">Stop</menuitem>
+		<menuitem command="transport.toggle" data-i18n="menu.transport.toggle">Start/Stop</menuitem>
+		<menuitem command="transport.record" data-i18n="menu.transport.record">Record</menuitem>
+		<menuitem id="lock-record" command="transport.set" parameters='{"lockRecord": true}' data-i18n="menu.transport.lockRecord">Lock Record</menuitem>
+		<menuitem id="unlock-record" command="transport.set" parameters='{"lockRecord": false}' data-i18n="menu.transport.unlockRecord">Unlock Record</menuitem>
 		<menuseparator/>
-		<menuitem id="audio-record-mode-submenu">Audio Record Mode
+		<menuitem id="audio-record-mode-submenu"><span data-i18n="menu.transport.audioRecordMode">Audio Record Mode</span>
 			<menu>
-				<menuitem id="audio-record-mode-keep-history" command="transport.set" parameters='{"audioRecordMode": "keepHistory"}'>Keep History</menuitem>
-				<menuitem command="transport.set" parameters='{"audioRecordMode": "cycleHistoryReplace"}'>Cycle History + Replace</menuitem>
-				<menuitem id="audio-record-mode-replace" command="transport.set" parameters='{"audioRecordMode": "replace"}'>Replace</menuitem>
+				<menuitem id="audio-record-mode-keep-history" command="transport.set" parameters='{"audioRecordMode": "keepHistory"}' data-i18n="menu.transport.keepHistory">Keep History</menuitem>
+				<menuitem command="transport.set" parameters='{"audioRecordMode": "cycleHistoryReplace"}' data-i18n="menu.transport.cycleHistoryReplace">Cycle History + Replace</menuitem>
+				<menuitem id="audio-record-mode-replace" command="transport.set" parameters='{"audioRecordMode": "replace"}' data-i18n="menu.transport.replace">Replace</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="midi-record-mode-submenu">MIDI Record Mode
+		<menuitem id="midi-record-mode-submenu"><span data-i18n="menu.transport.midiRecordMode">MIDI Record Mode</span>
 			<menu>
-				<menuitem id="midi-record-mode-new-parts" command="transport.set" parameters='{"midiRecordMode": "newParts"}'>New Parts</menuitem>
-				<menuitem id="midi-record-mode-merge" command="transport.set" parameters='{"midiRecordMode": "merge"}'>Merge</menuitem>
-				<menuitem command="transport.set" parameters='{"midiRecordMode": "replace"}'>Replace</menuitem>
+				<menuitem id="midi-record-mode-new-parts" command="transport.set" parameters='{"midiRecordMode": "newParts"}' data-i18n="menu.transport.newParts">New Parts</menuitem>
+				<menuitem id="midi-record-mode-merge" command="transport.set" parameters='{"midiRecordMode": "merge"}' data-i18n="menu.transport.merge">Merge</menuitem>
+				<menuitem command="transport.set" parameters='{"midiRecordMode": "replace"}' data-i18n="menu.transport.replace">Replace</menuitem>
 				<menuseparator/>
-				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "mix"}'>Mix</menuitem>
-				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "overwrite"}'>Overwrite</menuitem>
-				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "keepLast"}'>Keep Last</menuitem>
-				<menuitem id="midi-cycle-record-mode-stacked" command="transport.set" parameters='{"midiCycleRecordMode": "stacked"}'>Stacked</menuitem>
-				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "mixStacked"}'>Mix-Stacked (No Mute)</menuitem>
+				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "mix"}' data-i18n="menu.transport.mix">Mix</menuitem>
+				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "overwrite"}' data-i18n="menu.transport.overwrite">Overwrite</menuitem>
+				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "keepLast"}' data-i18n="menu.transport.keepLast">Keep Last</menuitem>
+				<menuitem id="midi-cycle-record-mode-stacked" command="transport.set" parameters='{"midiCycleRecordMode": "stacked"}' data-i18n="menu.transport.stacked">Stacked</menuitem>
+				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "mixStacked"}' data-i18n="menu.transport.mixStacked">Mix-Stacked (No Mute)</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="midi-retrospective-submenu">MIDI Retrospective Recording
+		<menuitem id="midi-retrospective-submenu"><span data-i18n="menu.transport.midiRetrospective">MIDI Retrospective Recording</span>
 			<menu>
-				<menuitem id="midi-retrospective-all-inputs" command="track.insertFromAllMidiInputs">Insert from All MIDI Inputs</menuitem>
-				<menuitem id="midi-retrospective-empty" command="midi.clearRetrospective">Empty All Buffers</menuitem>
+				<menuitem id="midi-retrospective-all-inputs" command="track.insertFromAllMidiInputs" data-i18n="menu.transport.insertFromAllMidiInputs">Insert from All MIDI Inputs</menuitem>
+				<menuitem id="midi-retrospective-empty" command="midi.clearRetrospective" data-i18n="menu.transport.emptyAllBuffers">Empty All Buffers</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="pre-post-roll-submenu">Pre-roll &amp; Post-roll
+		<menuitem id="pre-post-roll-submenu"><span data-i18n="menu.transport.prePostRoll">Pre-roll &amp; Post-roll</span>
 			<menu>
-				<menuitem id="use-pre-roll" command="transport.toggle" parameters='{"setting": "preRoll"}'>Use Pre-roll</menuitem>
-				<menuitem id="use-post-roll" command="transport.toggle" parameters='{"setting": "postRoll"}'>Use Post-roll</menuitem>
+				<menuitem id="use-pre-roll" command="transport.toggle" parameters='{"setting": "preRoll"}' data-i18n="menu.transport.usePreRoll">Use Pre-roll</menuitem>
+				<menuitem id="use-post-roll" command="transport.toggle" parameters='{"setting": "postRoll"}' data-i18n="menu.transport.usePostRoll">Use Post-roll</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
 		<!-- Run from the menu, the wind commands step once (reference manual p. 300) -->
-		<menuitem command="wind.rewind">Rewind</menuitem>
-		<menuitem command="wind.forward">Forward</menuitem>
-		<menuitem command="wind.fastRewind">Fast Rewind</menuitem>
-		<menuitem command="wind.fastForward">Fast Forward</menuitem>
-		<menuitem command="locate.nudgeCursorLeft">Nudge Cursor Left</menuitem>
-		<menuitem command="locate.nudgeCursorRight">Nudge Cursor Right</menuitem>
-		<menuitem command="transport.locate" parameters='{"target": "projectStart"}'>Go to Project Start</menuitem>
+		<menuitem command="wind.rewind" data-i18n="menu.transport.rewind">Rewind</menuitem>
+		<menuitem command="wind.forward" data-i18n="menu.transport.forward">Forward</menuitem>
+		<menuitem command="wind.fastRewind" data-i18n="menu.transport.fastRewind">Fast Rewind</menuitem>
+		<menuitem command="wind.fastForward" data-i18n="menu.transport.fastForward">Fast Forward</menuitem>
+		<menuitem command="locate.nudgeCursorLeft" data-i18n="menu.transport.nudgeCursorLeft">Nudge Cursor Left</menuitem>
+		<menuitem command="locate.nudgeCursorRight" data-i18n="menu.transport.nudgeCursorRight">Nudge Cursor Right</menuitem>
+		<menuitem command="transport.locate" parameters='{"target": "projectStart"}' data-i18n="menu.transport.goToProjectStart">Go to Project Start</menuitem>
 		<menuseparator/>
-		<menuitem id="locators-submenu">Locators
+		<menuitem id="locators-submenu"><span data-i18n="menu.transport.locators">Locators</span>
 			<menu>
-				<menuitem command="transport.locate" parameters='{"target": "leftLocator"}'>Go to Left Locator Position</menuitem>
-				<menuitem id="locate-right-locator" command="transport.locate" parameters='{"target": "rightLocator"}'>Go to Right Locator Position</menuitem>
-				<menuitem command="transport.set" parameters='{"left": "cursor"}'>Set Left Locator to Project Cursor Position</menuitem>
-				<menuitem command="transport.set" parameters='{"right": "cursor"}'>Set Right Locator to Project Cursor Position</menuitem>
-				<menuitem command="transport.exchangeLocators">Exchange Left &amp; Right Locator Positions</menuitem>
+				<menuitem command="transport.locate" parameters='{"target": "leftLocator"}' data-i18n="menu.transport.goToLeftLocator">Go to Left Locator Position</menuitem>
+				<menuitem id="locate-right-locator" command="transport.locate" parameters='{"target": "rightLocator"}' data-i18n="menu.transport.goToRightLocator">Go to Right Locator Position</menuitem>
+				<menuitem command="transport.set" parameters='{"left": "cursor"}' data-i18n="menu.transport.setLeftLocatorToCursor">Set Left Locator to Project Cursor Position</menuitem>
+				<menuitem command="transport.set" parameters='{"right": "cursor"}' data-i18n="menu.transport.setRightLocatorToCursor">Set Right Locator to Project Cursor Position</menuitem>
+				<menuitem command="transport.exchangeLocators" data-i18n="menu.transport.exchangeLocators">Exchange Left &amp; Right Locator Positions</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="cursor-submenu">Set Project Cursor Position
+		<menuitem id="cursor-submenu"><span data-i18n="menu.transport.setCursorPosition">Set Project Cursor Position</span>
 			<menu>
-				<menuitem command="marker.locateNext">Locate Next Marker</menuitem>
-				<menuitem command="marker.locatePrevious">Locate Previous Marker</menuitem>
+				<menuitem command="marker.locateNext" data-i18n="menu.transport.locateNextMarker">Locate Next Marker</menuitem>
+				<menuitem command="marker.locatePrevious" data-i18n="menu.transport.locatePreviousMarker">Locate Previous Marker</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
-		<menuitem command="window.metronomeSetup">Metronome Setup...</menuitem>
+		<menuitem command="window.metronomeSetup" data-i18n="menu.transport.metronomeSetup">Metronome Setup...</menuitem>
 	</menu>
 	<menu id="studio-menu">
-		<menuitem command="window.audioConnections">Audio Connections...</menuitem>
-		<menuitem command="window.instruments">Instruments</menuitem>
-		<menuitem command="window.mixer">Mixer</menuitem>
-		<menuitem command="window.lowerZoneMixer">Mixer in Project Window</menuitem>
-		<menuitem command="window.mixer2">Mixer 2</menuitem>
-		<menuitem command="window.mixer3">Mixer 3</menuitem>
-		<menuitem command="window.mixer4">Mixer 4</menuitem>
+		<menuitem command="window.audioConnections" data-i18n="menu.studio.audioConnections">Audio Connections...</menuitem>
+		<menuitem command="window.instruments" data-i18n="menu.studio.instruments">Instruments</menuitem>
+		<menuitem command="window.mixer" data-i18n="menu.studio.mixer">Mixer</menuitem>
+		<menuitem command="window.lowerZoneMixer" data-i18n="menu.studio.mixerInProject">Mixer in Project Window</menuitem>
+		<menuitem command="window.mixer2" data-i18n="menu.studio.mixer2">Mixer 2</menuitem>
+		<menuitem command="window.mixer3" data-i18n="menu.studio.mixer3">Mixer 3</menuitem>
+		<menuitem command="window.mixer4" data-i18n="menu.studio.mixer4">Mixer 4</menuitem>
 		<menuseparator/>
-		<menuitem command="window.onScreenKeyboard">On-Screen Keyboard</menuitem>
-		<menuitem id="studio-more-options">More Options
+		<menuitem command="window.onScreenKeyboard" data-i18n="menu.studio.onScreenKeyboard">On-Screen Keyboard</menuitem>
+		<menuitem id="studio-more-options"><span data-i18n="menu.studio.moreOptions">More Options</span>
 			<menu>
-				<menuitem command="window.midiDeviceManager">MIDI Device Manager</menuitem>
-				<menuitem command="window.maxRecordTime">Max. Record Time</menuitem>
+				<menuitem command="window.midiDeviceManager" data-i18n="menu.studio.midiDeviceManager">MIDI Device Manager</menuitem>
+				<menuitem command="window.maxRecordTime" data-i18n="menu.studio.maxRecordTime">Max. Record Time</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem command="window.studioSetup">Studio Setup...</menuitem>
+		<menuitem command="window.studioSetup" data-i18n="menu.studio.studioSetup">Studio Setup...</menuitem>
 	</menu>
 
 	<!-- docs/features/workspaces.md: ui::WorkspacesMenu adds No Workspace and the workspaces after these -->
