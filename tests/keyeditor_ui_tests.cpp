@@ -477,6 +477,39 @@ TEST_CASE("a click on a key of the keyboard plays its pitch on the track's instr
 	CHECK(f.plays({{0x90, 62, 100}, {0x80, 62, 0}}));
 }
 
+TEST_CASE("the key at the mouse's pitch lights while the mouse is in the note display", "[ui]")
+{
+	// Reference manual p. 1204.
+	Fixture f({1024, 600});
+	f.app.setDpRatio(1.0F);
+	f.add({{0, 60, 2 * g_quarter}});
+	// A white key's row: C3, over the note there.
+	f.app.ui().move(f.window, f.at(4.0, 60));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-key[pitch=\"60\"]", "mouse-pitch"); }));
+	CHECK_FALSE(f.has(".key-editor-key[pitch=\"61\"]", "mouse-pitch"));
+	// A black key's row: C#3.
+	f.app.ui().move(f.window, f.at(4.0, 61));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-key[pitch=\"61\"]", "mouse-pitch"); }));
+	CHECK_FALSE(f.has(".key-editor-key[pitch=\"60\"]", "mouse-pitch"));
+	// Off the note display, on the toolbar, nothing lights.
+	f.app.ui().move(f.window, of("#editor-keep-contents"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-editor-key[pitch=\"61\"]", "mouse-pitch"); }));
+	// Back in the note display, then the mouse leaves the window.
+	f.app.ui().move(f.window, f.at(4.0, 67));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-key[pitch=\"67\"]", "mouse-pitch"); }));
+	ui::Window* window = f.app.shell().find(f.app.appUi().editorWindowId());
+	REQUIRE(window != nullptr);
+	Rml::Context& context = window->context();
+	context.ProcessMouseMove(-50, -50, 0);
+	context.ProcessMouseLeave();
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-editor-key[pitch=\"67\"]", "mouse-pitch"); }));
+}
+
 TEST_CASE("dragging the keyboard's left part zooms the pitches and scrolls the note display", "[ui]")
 {
 	// Reference manual p. 1261: to the right or left it zooms vertically, up or down it scrolls.
