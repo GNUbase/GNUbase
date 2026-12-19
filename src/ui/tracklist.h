@@ -236,6 +236,10 @@ namespace gnubase::ui
 		void outputChange(Rml::Element& control, const std::string& value);
 		// The MIDI channel a MIDI track's row chose (channel.set midiChannel).
 		void midiChannelChange(Rml::Element& control, const std::string& value);
+		// The Volume and Pan sliders (reference manual pp. 192-193): a channel's volume and pan, or a MIDI channel's
+		// midiVolume and midiPan, one undo step per gesture.
+		void sliderChange(Rml::Element& control, const Rml::Event& event);
+		void showLevel(Rml::Element& slider, const Row& row, const engine::Json* channel, const engine::Json& project);
 		// The patch a MIDI track's Programs chose (channel.set program and bank), or the program an instrument track's
 		// chose (instrument.loadProgram).
 		void programChange(Rml::Element& control, const std::string& value);
@@ -322,6 +326,7 @@ namespace gnubase::ui
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
 		UserFramesSetting m_userFrames;
+		std::string m_stepOwner;
 		std::string m_outputStep;
 		widgets::Options m_outputPorts;
 		bool m_portsKnown = false;
