@@ -490,7 +490,7 @@ TEST_CASE("the event display shows a growing take and its waveform while recordi
 		}));
 	const double first = fixture.lanes()[0].events[0].length;
 	CHECK(first > 0.0);
-	const int64_t media = waveforms(fixture.document)[0]->GetAttribute<int64_t>("media", 0);
+	const auto media = waveforms(fixture.document)[0]->GetAttribute<int64_t>("media", 0);
 	CHECK(media != 0);
 
 	// The take and its waveform grow while the rest of the recording is written.

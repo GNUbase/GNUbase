@@ -833,8 +833,7 @@ namespace gnubase::engine
 					file.options = options;
 					file.media = m_nextMedia++;
 					if (m_peaks != nullptr)
-						file.peaks = m_peaks->record(
-							file.media, path, options.channels, static_cast<double>(options.sampleRate));
+						file.peaks = m_peaks->record(file.media, path, options.channels, options.sampleRate);
 					m_files.push_back(std::move(file));
 				}
 				catch (const std::exception& error)
@@ -926,8 +925,7 @@ namespace gnubase::engine
 			next.writer->write(m_trackSamples.data(), frames);
 			if (m_peaks != nullptr)
 			{
-				next.peaks = m_peaks->record(
-					next.media, next.path, next.options.channels, static_cast<double>(next.options.sampleRate));
+				next.peaks = m_peaks->record(next.media, next.path, next.options.channels, next.options.sampleRate);
 				next.peaks->append(m_trackSamples.data(), frames);
 			}
 		}
@@ -1312,7 +1310,7 @@ namespace gnubase::engine
 			m_recordingState = state;
 		}
 		if (m_notify && !state.at("tracks").empty())
-			m_notify("recording.changed", std::move(state));
+			m_notify("recording.changed", state);
 	}
 
 	void Recorder::clearRecordingState()
