@@ -122,6 +122,7 @@ add_executable(gnubase-tests
 	keyeditor_ui_tests.cpp
 	latency_tests.cpp
 	linkgroups_tests.cpp
+	livereload_ui_tests.cpp
 	listeditor_tests.cpp
 	listeditor_ui_tests.cpp
 	lockrecord_tests.cpp
