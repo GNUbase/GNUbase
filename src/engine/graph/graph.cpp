@@ -679,21 +679,39 @@ namespace gnubase::engine::graph
 		}
 		assignIdentities();
 
-		for (const int index : m_order)
+		// Every output bus is late by the longest of them, so the device's outputs stay aligned with each other: the
+		// first pass finds each node's own path latency, the second raises the output busses to the longest one, and
+		// what follows them with it (#71). An output bus's inputs are at least as late as its output is, less what its
+		// own processor delays.
+		const auto inputFloor = [](const Node& node, uint32_t outputFloor) noexcept
 		{
-			Node& node = m_nodes[static_cast<size_t>(index)];
-			uint32_t latency = 0;
-			// Events carry no audio, but a pre-fader send node gets its audio from its channel's tap and follows that
-			// channel by an event connection, so both kinds of input count.
-			for (const std::vector<int>* inputs : {&node.audioInputs, &node.eventInputs})
-				for (const int input : *inputs)
-					latency = std::max(latency, m_nodes[static_cast<size_t>(input)].pathLatency);
-			// A side-chain input is an audio input of the node too: it counts in the path latency like any other.
-			for (const SideChainBus& bus : node.sideChains)
-				for (const SideChainSource& source : bus.inputs)
-					latency = std::max(latency, m_nodes[static_cast<size_t>(source.from)].pathLatency);
-			node.pathLatency = latency + (node.processor != nullptr ? node.processor->latency() : 0);
-		}
+			const uint32_t own = node.processor != nullptr ? node.processor->latency() : 0;
+			return node.kind == NodeKind::OutputBus && outputFloor > own ? outputFloor - own : 0;
+		};
+		const auto computeLatencies = [this, &inputFloor](uint32_t outputFloor)
+		{
+			for (const int index : m_order)
+			{
+				Node& node = m_nodes[static_cast<size_t>(index)];
+				uint32_t latency = inputFloor(node, outputFloor);
+				// Events carry no audio, but a pre-fader send node gets its audio from its channel's tap and follows
+				// that channel by an event connection, so both kinds of input count.
+				for (const std::vector<int>* inputs : {&node.audioInputs, &node.eventInputs})
+					for (const int input : *inputs)
+						latency = std::max(latency, m_nodes[static_cast<size_t>(input)].pathLatency);
+				// A side-chain input is an audio input of the node too: it counts in the path latency like any other.
+				for (const SideChainBus& bus : node.sideChains)
+					for (const SideChainSource& source : bus.inputs)
+						latency = std::max(latency, m_nodes[static_cast<size_t>(source.from)].pathLatency);
+				node.pathLatency = latency + (node.processor != nullptr ? node.processor->latency() : 0);
+			}
+		};
+		computeLatencies(0);
+		for (const Node& node : m_nodes)
+			if (node.kind == NodeKind::OutputBus)
+				m_outputLatency = std::max(m_outputLatency, node.pathLatency);
+		if (m_outputLatency > 0)
+			computeLatencies(m_outputLatency);
 
 		// Delay every audio input that arrives earlier than the node's longest one, so all of them line up, the
 		// side-chain inputs with the main ones. The rings are allocated here, once, so the audio thread never
@@ -707,7 +725,7 @@ namespace gnubase::engine::graph
 		for (size_t index = 0; index < m_nodes.size(); ++index)
 		{
 			Node& node = m_nodes[index];
-			uint32_t longest = 0;
+			uint32_t longest = inputFloor(node, m_outputLatency);
 			for (const int input : node.audioInputs)
 				longest = std::max(longest, m_nodes[static_cast<size_t>(input)].pathLatency);
 			for (const SideChainBus& bus : node.sideChains)

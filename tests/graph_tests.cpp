@@ -859,6 +859,77 @@ TEST_CASE("a merge with a single input path adds no delay", "[unit]")
 		std::vector<float>{0.0f, 0.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
 }
 
+TEST_CASE("every output bus is late by the longest of them, so the outputs line up", "[unit]")
+{
+	// The input reaches output A through a processor that delays it by 6 samples and output B directly. B is delayed
+	// by as much, so both play the input at the same time; output C, which follows B, is late by the same.
+	GraphDesc graph;
+	graph.nodes.push_back(node(NodeKind::InputBus, 1));
+	graph.nodes.push_back(node(NodeKind::PluginSlot, 1, std::make_shared<Delayed>(6)));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 1));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 1));
+	graph.nodes.push_back(node(NodeKind::Channel, 1));
+	graph.audio = {{0, 1}, {1, 2}, {0, 3}, {3, 4}};
+	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);
+	CHECK(compiled.pathLatency(2) == 6);
+	CHECK(compiled.pathLatency(3) == 6);
+	CHECK(compiled.pathLatency(4) == 6);
+
+	constexpr uint32_t frames = 16;
+	for (uint32_t block = 0; block < 2; ++block)
+	{
+		for (uint32_t i = 0; i < frames; ++i)
+			compiled.audio(0)[0][i] = static_cast<float>((block * frames) + i + 1);
+		compiled.process(frames);
+		for (uint32_t i = 0; i < frames; ++i)
+		{
+			const uint32_t frame = (block * frames) + i;
+			const float expected = frame >= 6 ? static_cast<float>(frame - 6 + 1) : 0.0f;
+			CHECK(compiled.audio(2)[0][i] == expected);
+			CHECK(compiled.audio(3)[0][i] == expected);
+			CHECK(compiled.audio(4)[0][i] == expected);
+		}
+	}
+}
+
+TEST_CASE("an output bus with a processor of its own lines up with the others after it", "[unit]")
+{
+	// Output B's processor delays by 4, output A's path by 10: B's input is delayed by 6, so both outputs are late
+	// by 10 and not by more.
+	GraphDesc graph;
+	graph.nodes.push_back(node(NodeKind::InputBus, 1));
+	graph.nodes.push_back(node(NodeKind::PluginSlot, 1, std::make_shared<Delayed>(10)));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 1));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 1, std::make_shared<Delayed>(4)));
+	graph.audio = {{0, 1}, {1, 2}, {0, 3}};
+	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);
+	CHECK(compiled.pathLatency(2) == 10);
+	CHECK(compiled.pathLatency(3) == 10);
+
+	constexpr uint32_t frames = 32;
+	for (uint32_t i = 0; i < frames; ++i)
+		compiled.audio(0)[0][i] = static_cast<float>(i + 1);
+	compiled.process(frames);
+	for (uint32_t i = 0; i < frames; ++i)
+	{
+		const float expected = i >= 10 ? static_cast<float>(i - 10 + 1) : 0.0f;
+		CHECK(compiled.audio(2)[0][i] == expected);
+		CHECK(compiled.audio(3)[0][i] == expected);
+	}
+}
+
+TEST_CASE("output busses without latency keep the graph's path latency at zero", "[unit]")
+{
+	GraphDesc graph;
+	graph.nodes.push_back(node(NodeKind::InputBus, 1));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 1));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 1));
+	graph.audio = {{0, 1}, {0, 2}};
+	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);
+	CHECK(compiled.pathLatency(1) == 0);
+	CHECK(compiled.pathLatency(2) == 0);
+}
+
 TEST_CASE("the graph of a render snapshot routes channels to busses, groups and instruments", "[unit]")
 {
 	// Busses: stereo in, stereo out. Channels: audio track -> group -> out, MIDI track -> instrument -> out.

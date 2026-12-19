@@ -179,7 +179,8 @@ namespace gnubase::engine::graph
 		// How many audio channels the node sends on: the first of its audio buffers.
 		int outputChannels(int node) const { return m_nodes[static_cast<size_t>(node)].outputChannels; }
 
-		// Samples of delay on the longest path from the graph's sources to the node's output.
+		// Samples of delay on the longest path from the graph's sources to the node's output. Every output bus has the
+		// longest of them, so the device's outputs line up with each other.
 		uint32_t pathLatency(int node) const { return m_nodes[static_cast<size_t>(node)].pathLatency; }
 
 		// Audio thread. The node's audio channels, each maxFrames long. Write an input bus's audio before process;
@@ -357,6 +358,7 @@ namespace gnubase::engine::graph
 		std::vector<Node> m_nodes;
 		std::vector<NodeIdentity> m_identities; // per node, for matching delays across graphs
 		std::vector<int> m_order;
+		uint32_t m_outputLatency = 0; // the longest path latency into any output bus: all of them are this late
 		size_t m_width = 0;
 		std::vector<std::shared_ptr<Processor>> m_processors; // kept alive while the graph exists
 

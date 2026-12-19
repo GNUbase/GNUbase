@@ -190,6 +190,59 @@ TEST_CASE("a graph rebuilt while playing keeps the compensated path's delay line
 	}
 }
 
+namespace
+{
+	// A monitored track with the sine plays into the main mix, with a limiter in its slot if limiter is set; another
+	// one plays into a spare output bus on the device's third and fourth outputs. Returns both outputs.
+	std::array<std::vector<float>, 2> renderTwoOutputs(bool limiter, int threads)
+	{
+		Engine engine;
+		Client client(engine);
+		run(client, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 2}, {"outputChannels", 4},
+				{"captureSeconds", 1}, {"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+		const ObjectId spare = run(client, "bus.add",
+			{{"direction", "output"}, {"format", "stereo"}, {"ports", Json::array({"Output 3", "Output 4"})}})
+								   .at("bus")
+								   .at("id")
+								   .get<ObjectId>();
+		const ObjectId main = addMonitoredTrack(client);
+		const ObjectId other = addMonitoredTrack(client);
+		run(client, "channel.set", {{"channel", other}, {"output", spare}});
+		if (limiter)
+			insertLimiter(client, main);
+		run(client, "audio.setProcessing", {{"threads", threads}});
+		run(client, "audio.render", {{"frames", g_frames}});
+		const auto capture = [&client](int channel)
+		{
+			return run(client, "audio.capture", {{"channel", channel}, {"start", 0}, {"frames", g_frames}})
+				.at("samples")
+				.get<std::vector<float>>();
+		};
+		return {capture(0), capture(2)};
+	}
+}
+
+TEST_CASE("a plugin's latency on the main mix delays the other output busses as well", "[integration]")
+{
+	const auto plain = renderTwoOutputs(false, 1);
+	const auto compensated = renderTwoOutputs(true, 1);
+	REQUIRE(plain[1].size() == g_frames);
+	REQUIRE(!silent(plain[1], g_frames / 2, g_frames));
+
+	// The main mix is late by the limiter's look-ahead, and so is the spare bus, which has no latency of its own: its
+	// first frames are silent and it plays what it played before, the look-ahead later.
+	for (const size_t output : {size_t{0}, size_t{1}})
+	{
+		CAPTURE(output);
+		CHECK(silent(compensated[output], 0, g_limiterLatency));
+		for (int64_t frame = g_limiterLatency; frame < g_frames; ++frame)
+			CHECK(compensated[output][static_cast<size_t>(frame)] ==
+				plain[output][static_cast<size_t>(frame - g_limiterLatency)]);
+	}
+	CHECK(renderTwoOutputs(true, 8) == compensated);
+}
+
 #ifndef GNUBASE_NO_TEST_PLUGINS
 namespace
 {
