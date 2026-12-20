@@ -122,6 +122,8 @@ namespace gnubase::engine
 		{
 			time::Samples position = -1; // -1: not sounding
 			uint16_t velocity = 0;
+			uint8_t attributeType = 0; // its MIDI 2.0 note-on attribute (#1862), type 0 for none
+			uint16_t attributeData = 0;
 			Json expressions; // its expression points so far, positions in project samples
 		};
 

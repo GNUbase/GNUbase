@@ -3448,6 +3448,29 @@ TEST_CASE("notes, expressions, parameters, modulation, MIDI, sysex and transport
 	stop(*plugin);
 }
 
+TEST_CASE("a note's MIDI 2.0 attribute reaches a CLAP plugin as a MIDI 2.0 note-on", "[integration]")
+{
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	start(*plugin);
+	Runner runner(*plugin);
+	plugin::Event on = noteEvent(plugin::EventType::NoteOn, 12, 60, 1.0);
+	on.channel = 2;
+	on.data[0] = plugin::packNoteAttribute(0x11, 0xA000);
+	runner.prepare(std::vector<float>(32, 0.0f), {on});
+	CHECK(runner.process() == plugin::ProcessStatus::Tail);
+	const std::scoped_lock lock(recorder::g_record.mutex);
+	const std::vector<recorder::Recorded>& in = recorder::g_record.events;
+	REQUIRE(in.size() == 1);
+	CHECK(in[0].event.header.type == CLAP_EVENT_MIDI2);
+	CHECK(in[0].event.header.time == 12);
+	CHECK(in[0].event.midi2.data[0] == (0x40000000U | (0x92U << 16) | (60U << 8) | 0x11U));
+	CHECK(in[0].event.midi2.data[1] == ((65535U << 16) | 0xA000U));
+	stop(*plugin);
+}
+
 TEST_CASE("a CLAP plugin's parameter flush takes values and modulation on the thread CLAP gives it", "[integration]")
 {
 	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");

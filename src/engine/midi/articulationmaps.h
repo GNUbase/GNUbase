@@ -35,6 +35,17 @@ namespace gnubase::engine::midi
 	// Real-time safe.
 	uint16_t slotVelocity(const SoundSlot& slot, uint16_t velocity) noexcept;
 
+	// A sound slot's MIDI 2.0 note-on attribute (#1862): the orchestral articulation profile's classification
+	// (0x10-0x1F) and 16-bit data; type 0 for none. Real-time safe.
+	struct NoteAttribute
+	{
+		uint8_t type = 0;
+		uint16_t data = 0;
+	};
+
+	// The attribute the slot's output mapping sends, or {0, 0}; a map has at most one attribute output per slot.
+	NoteAttribute slotAttribute(const SoundSlot& slot) noexcept;
+
 	// Whether two slots have articulations of a group in common. Real-time safe.
 	bool shareGroup(const ArticulationMap& map, const SoundSlot& a, const SoundSlot& b) noexcept;
 

@@ -52,7 +52,9 @@ namespace gnubase::tests::vst3adapter
 		ContextTimeSig = 25,    // read only: time signature numerator / 16
 		HostContextRequirements = 26, // read only: 1 if IPlugInterfaceSupport says IProcessContextRequirements is
 									  // supported, otherwise 0
-		ParamCount = 27,
+		LastAttributeType = 27,       // read only: the last MIDI 2.0 note-on attribute type received / 32
+		LastAttributeData = 28,       // read only: its 16-bit data / 65535
+		ParamCount = 29,
 
 	};
 
