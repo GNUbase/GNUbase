@@ -57,4 +57,4 @@ show the names at once when they change.
 `tests/controllernames_tests.cpp` (engine): standard names and reset, global and device names, a device name
 overriding the global one for that device only, the settings round trip and Export Setup / Import Setup.
 `tests/controllernames_ui_tests.cpp` (app): the names in a controller lane and its menus, in the list editor and the
-inspector, and the MIDI Controller Setup's Name field.
+inspector, the MIDI Controller Setup's Name field, and the dialog's pseudo-mode audit.
