@@ -306,3 +306,32 @@ TEST_CASE("lyrics are the lyric events of a MIDI file", "[integration]")
 		std::vector<Json>{
 			{{"text", "hel"}, {"hyphen", true}}, {{"text", "lo"}}, {{"extender", true}}, {{"text", "wor"}}});
 }
+
+TEST_CASE(
+	"the syllables of a chord's notes of different lengths stay on their pitches through a MIDI file", "[integration]")
+{
+	// The reader gives notes in the order they end, the export writes the syllables by position and pitch: a chord of
+	// pitch 60 for two beats ("ah") and pitch 64 for one beat ("oh") must come back as it went.
+	const gnubase::test::TempDir dir;
+	Fixture f;
+	Json notes = Json::array();
+	notes.push_back(
+		{{"position", 4 * g_ticksPerQuarter}, {"length", 2 * g_ticksPerQuarter}, {"pitch", 60}, {"velocity", 0.5}});
+	notes.push_back(
+		{{"position", 4 * g_ticksPerQuarter}, {"length", g_ticksPerQuarter}, {"pitch", 64}, {"velocity", 0.5}});
+	const Json chord = run(f.client, "note.add", {{"part", f.part}, {"notes", notes}});
+	Json lyrics = Json::array();
+	lyrics.push_back({{"note", chord.at("notes").at(0).at("id")}, {"text", "ah"}});
+	lyrics.push_back({{"note", chord.at("notes").at(1).at("id")}, {"text", "oh"}});
+	run(f.client, "lyrics.set", {{"part", f.part}, {"lyrics", lyrics}});
+	const std::string path = (dir.path() / "chord.mid").u8string();
+	run(f.client, "midiFile.export", {{"path", path}, {"ppq", 96}});
+	run(f.client, "project.new");
+	run(f.client, "midiFile.import", {{"path", path}});
+	std::map<int, std::string> byPitch;
+	const Json imported = run(f.client, "project.get").at("midiParts").at(0);
+	for (const Json& note : imported.at("notes"))
+		if (note.at("position") == 4 * g_ticksPerQuarter)
+			byPitch[note.at("pitch").get<int>()] = note.value("lyric", Json::object()).value("text", std::string());
+	CHECK(byPitch == std::map<int, std::string>{{60, "ah"}, {64, "oh"}});
+}

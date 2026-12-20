@@ -1617,7 +1617,7 @@ TEST_CASE("the in-place editor's toolbar and info line have setup panes", "[ui]"
 		std::vector<std::string>{"parts", "tools", "transpose", "stepInput", "autoSelect", "acousticFeedback",
 			"lengthQuantize", "insertVelocity", "eventColors", "expression", "transpositions"});
 	CHECK(docking.sections("project", "inPlaceInfoLine") ==
-		std::vector<std::string>{"start", "end", "length", "pitch", "lyric", "articulations", "velocity",
+		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "lyric", "velocity",
 			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
 			"curveType"});
 

@@ -451,7 +451,7 @@ namespace gnubase::ui
 		std::string info;
 		for (const auto& [field, label] :
 			std::vector<std::pair<const char*, const char*>>{{"start", "Start"}, {"end", "End"}, {"length", "Length"},
-				{"pitch", "Pitch"}, {"lyric", "Lyric"}, {"articulations", "Articulations"}, {"velocity", "Velocity"},
+				{"pitch", "Pitch"}, {"articulations", "Articulations"}, {"lyric", "Lyric"}, {"velocity", "Velocity"},
 				{"releaseVelocity", "Off Velocity"}, {"channel", "Channel"}})
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
 				R"(" label=")" + label + R"("><span class="info-label">)" + label +

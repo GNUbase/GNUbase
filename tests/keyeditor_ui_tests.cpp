@@ -4305,7 +4305,7 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "lengthQuantize",
 			"insertVelocity", "eventColors", "expression", "transpositions"});
 	CHECK(docking.sections("editorWindow", "keyEditorInfoLine") ==
-		std::vector<std::string>{"start", "end", "length", "pitch", "lyric", "articulations", "velocity",
+		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "lyric", "velocity",
 			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
 			"curveType"});
 	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 10);
@@ -4323,6 +4323,11 @@ TEST_CASE("lyrics typed on the info line go over the notes from the selected one
 	Fixture f;
 	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}, {g_quarter, 62, g_quarter},
 		{2 * g_quarter, 64, g_quarter}, {3 * g_quarter, 65, g_quarter}});
+	// The info line clips what doesn't fit the editor window, and Lyric comes after the fields of the notes' time and
+	// pitch: Start and End, which this test doesn't use, make room for it, as a user's Setup would.
+	for (const char* section : {"start", "end"})
+		f.app.appUi().docking().setSectionHidden("editorWindow", "keyEditorInfoLine", section, true);
+	REQUIRE(f.app.waitUntil([&f] { return !f.elements(".key-editor-info textdisplay[field=lyric]").empty(); }));
 	const auto type = [&f](const std::string& text)
 	{
 		f.click(of(".key-editor-info textdisplay[field=lyric]"), 2);

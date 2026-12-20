@@ -46,7 +46,8 @@ entry (or from before this) has none, since DAWproject has no place for lyrics; 
 
 A standard MIDI file has a note's syllable as a lyrics meta event (FF 05) at the note's start, typed as above:
 `midiFile.export` writes them, and `midiFile.import` takes a lyrics event at the start of a note for its syllable, the
-first note there without one. Other lyrics events stay events of their own.
+lowest note there without one (the export writes a chord's syllables by pitch, and the file's notes are read in the
+order they end). Other lyrics events stay events of their own.
 
 ## In the UI
 
@@ -58,5 +59,5 @@ takes the syllable away and keeps the note's language and pronunciation, as `lyr
 ## Tests
 
 `tests/lyrics_tests.cpp` covers the commands, undo and redo, moving, copying, splitting, gluing and quantizing, the
-project file with and without its GNUbase entry, and MIDI file export and import. `tests/keyeditor_ui_tests.cpp` types
-lyrics over several notes.
+project file with and without its GNUbase entry, and MIDI file export and import, with a chord's syllables of notes of
+different lengths. `tests/keyeditor_ui_tests.cpp` types lyrics over several notes.

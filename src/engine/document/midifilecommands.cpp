@@ -122,18 +122,22 @@ namespace gnubase::engine
 			return result;
 		}
 
-		// A lyric event at the start of a note is the note's syllable (#1860), as the export writes it: the first
-		// note there without one takes it, and the event is gone. Other lyric events stay controller events.
+		// A lyric event at the start of a note is the note's syllable (#1860), as the export writes it: the lowest
+		// note there without one takes it (the export writes a chord's syllables by pitch; the reader's notes come in
+		// the order they end), and the event is gone. Other lyric events stay controller events.
 		void lyricsToNotes(midifile::ImportedTrack& track)
 		{
 			const auto taken = [&track](const Controller& event)
 			{
 				if (event.type != ControllerType::Lyrics)
 					return false;
-				const auto note = std::find_if(track.notes.begin(), track.notes.end(),
-					[&event](const Note& each) { return each.position == event.position && each.lyric.empty(); });
+				Note* note = nullptr;
+				for (Note& each : track.notes)
+					if (each.position == event.position && each.lyric.empty() &&
+						(note == nullptr || each.pitch < note->pitch))
+						note = &each;
 				const std::string text(event.data.begin(), event.data.end());
-				if (note == track.notes.end() || text.empty() || text.size() > 256)
+				if (note == nullptr || text.empty() || text.size() > 256)
 					return false;
 				note->lyric = lyricFromTyped(text);
 				return true;
