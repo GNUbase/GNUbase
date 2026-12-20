@@ -1557,16 +1557,16 @@ namespace gnubase::engine
 			{"hasLowLatency", m_slots && m_slots->hasLowLatency(slot)}};
 	}
 
-	plugins::SlotInstances::RemoteFactory AudioEngine::remoteFactory()
+	plugins::SlotInstances::RemoteFactory AudioEngine::remoteFactory(bool patient)
 	{
 		if (m_engine == nullptr)
 			return {};
 		Engine* engine = m_engine;
-		return [engine](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		return [engine, patient](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
 		{
 			const std::optional<plugins::PluginRef> known = engine->pluginManager().ref(plugin);
 			const plugins::PluginRef ref{plugin, std::string(), std::string()};
-			return engine->pluginHosts().loadHere(known.value_or(ref), &host);
+			return engine->pluginHosts().loadHere(known.value_or(ref), &host, patient);
 		};
 	}
 

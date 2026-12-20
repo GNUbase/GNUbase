@@ -147,8 +147,9 @@ namespace gnubase::engine::plugins
 			const PluginRef& plugin, plugin::Host* engineHost = nullptr);
 		// [job thread] Creates and initializes a remote plugin as load does, for callers that already run on the job
 		// thread, such as the plugins of slots (SlotInstances). Throws like load's future.
+		// patient: its blocks wait as long as offline ones (plugin::remote::Deadlines::patient).
 		std::unique_ptr<plugin::remote::RemotePlugin> loadHere(
-			const PluginRef& plugin, plugin::Host* engineHost = nullptr);
+			const PluginRef& plugin, plugin::Host* engineHost = nullptr, bool patient = false);
 
 		// [not the job thread] A remote plugin as load() makes it, but not initialized, and waits for it. For tests.
 		std::unique_ptr<plugin::remote::RemotePlugin> create(
@@ -270,7 +271,8 @@ namespace gnubase::engine::plugins
 		static void post(Shared& shared, std::function<void()> job);
 		static std::vector<std::shared_ptr<plugin::remote::HostConnection>> dropUnused(Shared& shared);
 		static void refresh(Shared& shared, uint64_t id);
-		std::unique_ptr<plugin::remote::RemotePlugin> make(const PluginRef& plugin, plugin::Host* engineHost);
+		std::unique_ptr<plugin::remote::RemotePlugin> make(
+			const PluginRef& plugin, plugin::Host* engineHost, bool patient = false);
 		std::future<std::vector<std::string>> reload();
 		std::vector<std::string> moveAll();
 		void jobs();

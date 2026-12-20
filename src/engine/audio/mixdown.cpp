@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -35,6 +36,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -55,6 +57,32 @@ namespace gnubase::engine
 				throw CommandError(message);
 		}
 
+		// A file naming scheme (reference manual pp. 1486-1488): attributes joined by the separator.
+		struct NamingScheme
+		{
+			enum class Attribute : uint8_t
+			{
+				Name,
+				FreeText,
+				ChannelNumber,
+				ChannelType,
+				ChannelName,
+				ProjectName,
+				Counter
+			};
+			std::vector<std::pair<Attribute, std::string>> attributes; // the free text of FreeText
+			std::string separator = " - ";
+			int counterStart = 1;
+			int digits = 1;
+		};
+
+		constexpr std::array<std::pair<const char*, NamingScheme::Attribute>, 7> g_namingAttributes = {
+			{{"name", NamingScheme::Attribute::Name}, {"freeText", NamingScheme::Attribute::FreeText},
+				{"channelNumber", NamingScheme::Attribute::ChannelNumber},
+				{"channelType", NamingScheme::Attribute::ChannelType},
+				{"channelName", NamingScheme::Attribute::ChannelName},
+				{"projectName", NamingScheme::Attribute::ProjectName}, {"counter", NamingScheme::Attribute::Counter}}};
+
 		struct FileFormat
 		{
 			AudioFormat format = AudioFormat::Wav;
@@ -68,6 +96,8 @@ namespace gnubase::engine
 			bool waveExtensible = true;
 			bool rf64 = true;
 			int flacCompression = 5;
+			bool realTime = false;
+			std::optional<NamingScheme> naming;
 		};
 
 		struct PreparedMixdown
@@ -411,6 +441,29 @@ namespace gnubase::engine
 				"flacCompression applies only to FLAC files");
 			result.waveExtensible = parameters.value("waveExtensible", true);
 			result.rf64 = parameters.value("rf64", true);
+			result.realTime = parameters.value("realTime", false);
+			if (const auto scheme = parameters.find("namingScheme"); scheme != parameters.end())
+			{
+				NamingScheme naming;
+				for (const Json& attribute : scheme->at("attributes"))
+				{
+					const std::string type = attribute.at("type").get<std::string>();
+					const auto found =
+						static_cast<size_t>(std::find_if(g_namingAttributes.begin(), g_namingAttributes.end(),
+												[&type](const auto& candidate) { return type == candidate.first; }) -
+							g_namingAttributes.begin());
+					require(found < g_namingAttributes.size(), "the naming attribute " + type + " is unknown");
+					const NamingScheme::Attribute kind = g_namingAttributes[found].second;
+					const bool text = kind == NamingScheme::Attribute::FreeText;
+					require(text == attribute.contains("text"),
+						"freeText naming attributes need text, and only they have it");
+					naming.attributes.emplace_back(kind, attribute.value("text", std::string()));
+				}
+				naming.separator = scheme->value("separator", naming.separator);
+				naming.counterStart = scheme->value("counterStart", naming.counterStart);
+				naming.digits = scheme->value("digits", naming.digits);
+				result.naming = std::move(naming);
+			}
 			result.flacCompression = parameters.value("flacCompression", 5);
 			require(result.flacCompression >= 0 && result.flacCompression <= 8, "flacCompression must be from 0 to 8");
 			if (const auto chunk = parameters.find("broadcastWave"); chunk != parameters.end())
@@ -476,6 +529,77 @@ namespace gnubase::engine
 				if (track.at("channel") == object)
 					return track.at("name").get<std::string>();
 			return std::nullopt;
+		}
+
+		// The file name, without extension, that a naming scheme gives a bus or channel: its number counts the busses
+		// or the tracks with a channel, and its type is the track's type or "bus". File names from several attributes
+		// skip the empty ones.
+		std::string schemeStem(const NamingScheme& scheme, const Json& project, ObjectId object,
+			const std::string& name, const std::string& channelName, int64_t counter)
+		{
+			std::string type = "bus";
+			int number = 0;
+			bool isBus = false;
+			for (const Json& bus : project.at("busses"))
+			{
+				++number;
+				if (bus.at("id") == object)
+				{
+					isBus = true;
+					break;
+				}
+			}
+			if (!isBus)
+			{
+				number = 0;
+				for (const Json& track : project.at("tracks"))
+					if (track.value("channel", ObjectId{0}) != 0)
+					{
+						++number;
+						if (track.at("channel") == object)
+						{
+							type = track.at("type").get<std::string>();
+							break;
+						}
+					}
+			}
+			std::string digits = std::to_string(counter);
+			if (digits.size() < static_cast<size_t>(scheme.digits))
+				digits.insert(0, static_cast<size_t>(scheme.digits) - digits.size(), '0');
+			std::string stem;
+			for (const auto& [attribute, text] : scheme.attributes)
+			{
+				std::string part;
+				switch (attribute)
+				{
+				case NamingScheme::Attribute::Name:
+					part = name;
+					break;
+				case NamingScheme::Attribute::FreeText:
+					part = text;
+					break;
+				case NamingScheme::Attribute::ChannelNumber:
+					part = std::to_string(number);
+					break;
+				case NamingScheme::Attribute::ChannelType:
+					part = type;
+					break;
+				case NamingScheme::Attribute::ChannelName:
+					part = channelName;
+					break;
+				case NamingScheme::Attribute::ProjectName:
+					part = project.value("name", std::string());
+					break;
+				case NamingScheme::Attribute::Counter:
+					part = digits;
+					break;
+				}
+				if (part.empty())
+					continue;
+				stem += (stem.empty() ? "" : scheme.separator) + part;
+			}
+			require(!stem.empty(), "the naming scheme gives an empty file name for " + channelName);
+			return stem;
 		}
 
 		// A slot's plugin and its channel in project.get's project, for errors: e.g. "Gain and pan on Guitar". An
@@ -706,10 +830,12 @@ namespace gnubase::engine
 				plain.returnToStart = plain.metronome = false;
 				plain.startMode = StartMode::Cursor;
 				// Plugins render offline, so a host process waits for their blocks as long as they take.
-				const auto offline = [this](bool on)
+				// A real-time export keeps them in real-time mode, for plugins that need time to settle (p. 1485).
+				const auto offline = [this, &format](bool on)
 				{
 					if (m_slots)
-						m_slots->setProcessMode(on ? plugin::ProcessMode::Offline : plugin::ProcessMode::Realtime);
+						m_slots->setProcessMode(
+							on && !format.realTime ? plugin::ProcessMode::Offline : plugin::ProcessMode::Realtime);
 				};
 				// The strips of channels rendered from a point leave their audio in the targets' taps.
 				const auto tap = [this, &targets, point](bool on)
@@ -802,6 +928,7 @@ namespace gnubase::engine
 					}
 					uint64_t done = 0;
 					const uint64_t total = static_cast<uint64_t>(end - start + tail) + longestLatency;
+					const auto began = std::chrono::steady_clock::now();
 					render(total,
 						[&](uint32_t frames)
 						{
@@ -812,6 +939,21 @@ namespace gnubase::engine
 									0.8 * static_cast<double>(done) / static_cast<double>(total), "Rendering audio");
 							}
 							done += frames;
+							// Real time: a block is ready when its last frame would have played, so the export takes
+							// as long as playback does. Cancelling stops the wait.
+							if (format.realTime)
+							{
+								const auto due = began +
+									std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+										std::chrono::duration<double>(static_cast<double>(done) / projectRate));
+								while (std::chrono::steady_clock::now() < due)
+								{
+									if (job != nullptr)
+										job->checkCancelled();
+									std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(
+										due - std::chrono::steady_clock::now(), std::chrono::milliseconds(20)));
+								}
+							}
 							for (Target& target : targets)
 							{
 								uint32_t begin = 0;
@@ -945,6 +1087,7 @@ namespace gnubase::engine
 			const std::string from = parameters.value("point", std::string("output"));
 			std::vector<Target> targets;
 			std::set<fs::path> taken;
+			int64_t position = 0; // a channel's files share its counter, as in mixdown.namingPreview
 			for (const ObjectId object : objects)
 			{
 				const std::optional<std::string> found = nameOf(project, object);
@@ -958,6 +1101,9 @@ namespace gnubase::engine
 					target.object = object;
 					target.name = *found;
 					std::string stem = objects.size() == 1 ? name : name + " - " + target.name;
+					if (format.naming)
+						stem = schemeStem(
+							*format.naming, project, object, name, target.name, format.naming->counterStart + position);
 					if (format.channelMode == "split")
 					{
 						target.firstChannel = static_cast<int>(c);
@@ -970,6 +1116,7 @@ namespace gnubase::engine
 					taken.insert(target.path);
 					targets.push_back(std::move(target));
 				}
+				++position;
 			}
 			std::optional<RenderPoint> point;
 			if (from == "source")
@@ -1111,7 +1258,8 @@ namespace gnubase::engine
 		const auto sampleWait = m_offlineSampleWait.load();
 		const auto warpStretch = m_warps.stretch();
 		const auto factory = m_renderPluginFactory;
-		const auto remote = remoteFactory();
+		// A real-time export runs the plugins in real-time mode but never writes a late block as silence.
+		const auto remote = remoteFactory(request.value("realTime", false));
 		const MidiChase chase = m_chase;
 		const uint32_t blockSize = m_device->format().blockSize;
 		plugins::HostManager* hosts = &m_engine->pluginHosts();
@@ -1135,7 +1283,10 @@ namespace gnubase::engine
 			renderer.m_threads = 1;
 			renderer.m_slots =
 				std::make_unique<plugins::SlotInstances>(*hosts, [] {}, [](uint64_t) { return true; }, factory, remote);
-			renderer.m_slots->setProcessMode(plugin::ProcessMode::Offline); // before they are made and activated
+			// Before they are made and activated; a real-time export keeps them real-time.
+			renderer.m_slots->setProcessMode(prepared->parameters.value("realTime", false)
+					? plugin::ProcessMode::Realtime
+					: plugin::ProcessMode::Offline);
 			renderer.setDevice({{"blockSize", blockSize}, {"sampleRate", prepared->snapshot.sampleRate},
 				{"captureSeconds", 0}, {"inputChannels", 0}});
 			// Wait on the plugin job queue, then publish their ready processors in this render's graph.
@@ -1162,6 +1313,16 @@ namespace gnubase::engine
 					"sampleFormat": {"type": "string", "enum": ["int16", "int24", "int32", "float32", "float64"]},
 					"sampleRate": {"type": "number"}, "dither": {"type": "boolean"}, "normalize": {"type": "number"},
 					"conflicts": {"type": "string", "enum": ["unique", "overwrite"]},
+					"realTime": {"type": "boolean"},
+					"namingScheme": {"type": "object", "additionalProperties": false, "required": ["attributes"],
+						"properties": {"attributes": {"type": "array", "minItems": 1, "maxItems": 16,
+							"items": {"type": "object", "additionalProperties": false, "required": ["type"],
+								"properties": {"type": {"type": "string", "enum": ["name", "freeText",
+									"channelNumber", "channelType", "channelName", "projectName", "counter"]},
+								"text": {"type": "string"}}}},
+							"separator": {"type": "string", "maxLength": 16},
+							"counterStart": {"type": "integer", "minimum": 0, "maximum": 999999},
+							"digits": {"type": "integer", "minimum": 1, "maximum": 9}}},
 					"broadcastWave": {"type": "object", "additionalProperties": false, "properties": {
 						"description": {"type": "string"}, "author": {"type": "string"},
 						"reference": {"type": "string"}}},
@@ -1213,9 +1374,13 @@ namespace gnubase::engine
 				"its path (the plugin slots, strip look-ahead and longest path into its node, or with point the "
 				"latency up to that point), so it starts at start and lines up with the project timeline. tail "
 				"renders up to that many seconds (0 to 60) after end, ending after the last sample a 24-bit file "
-				"doesn't hold as silence. The transport and its settings are as before afterwards; a device "
-				"continues running, and separate plugin instances render in offline mode. Refused while the device "
-				"runs at "
+				"doesn't hold as silence. namingScheme names the files by attributes instead (see "
+				"mixdown.namingPreview); name stays the one the name attribute adds. realTime (default false) "
+				"renders as slowly as playback would take, with the plugins in real-time mode instead of offline "
+				"mode, for plugins that need time to settle (reference manual p. 1485). The transport and its "
+				"settings are as before afterwards; a device "
+				"continues running, and separate plugin instances render in offline mode (or in real-time mode with "
+				"realTime). Refused while the device runs at "
 				"another sample rate than the project. Returns the files written, each with its channel, name, "
 				"absolute path and frames in the job result. Returns a cancellable job immediately; progress and "
 				"completion "
@@ -1227,6 +1392,50 @@ namespace gnubase::engine
 			{
 				return engine.startJob(
 					"mixdown.export", mixdownWork(context.parameters(), context.call("project.get")));
+			});
+		engine.registerCommand(
+			{"mixdown.namingPreview", 1,
+				"Previews the file names a naming scheme (reference manual pp. 1486-1488) gives mixdown.export's "
+				"channels: for each, the name without its extension, as the file will be called (characters that file "
+				"systems refuse replaced by _; a name that is taken still gets a number). Takes mixdown.export's name "
+				"and namingScheme. namingScheme joins its attributes with the separator (default \" - \"), skipping "
+				"empty ones: name, freeText (with its text), channelNumber (the position of the bus among the "
+				"busses or of the track among those with a channel, from 1), channelType (the track's type, or bus), "
+				"channelName, projectName, and counter, which counts the channels from counterStart (default 1) padded "
+				"with zeros to digits (default 1). With channelMode split, mixdown.export gives all files of a channel "
+				"its name and counter and adds the speaker's suffix (-L). Changes nothing.",
+				[]
+				{
+					Json schema = Json::parse(R"({"type": "object", "additionalProperties": false,
+						"required": ["name", "channels", "namingScheme"],
+						"properties": {"name": {"type": "string", "minLength": 1},
+						"channels": {"type": "array", "items": {"type": "integer"}}}})");
+					schema["properties"]["namingScheme"] = mixdownParameters().at("properties").at("namingScheme");
+					return schema;
+				}(),
+				Json::parse(R"({"type": "object", "required": ["names"], "properties": {"names": {"type": "array",
+					"items": {"type": "object", "required": ["channel", "name"],
+					"properties": {"channel": {"type": "integer"}, "name": {"type": "string"}}}}}})"),
+				false},
+			[](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const FileFormat format = formatFrom(parameters, 48000.0);
+				const Json project = context.call("project.get");
+				Json names = Json::array();
+				int64_t index = 0;
+				for (const ObjectId object : parameters.at("channels").get<std::vector<ObjectId>>())
+				{
+					const std::optional<std::string> found = nameOf(project, object);
+					if (!found)
+						throw CommandError("there is no bus or channel " + std::to_string(object));
+					names.push_back({{"channel", object},
+						{"name",
+							fileName(
+								schemeStem(*format.naming, project, object, parameters.at("name").get<std::string>(),
+									*found, format.naming->counterStart + index++))}});
+				}
+				return Json{{"names", std::move(names)}};
 			});
 		engine.registerCommand(
 			{"mixdown.quickExport", 2,

@@ -1102,3 +1102,143 @@ TEST_CASE("mixdown format options validate and survive presets saved queues and 
 		CHECK(!fs::exists(project.folder.path() / "Invalid"));
 	}
 }
+
+TEST_CASE("a mixdown names its files by a naming scheme", "[integration]")
+{
+	Session project;
+	run(project.client, "project.set", {{"name", "Song"}});
+	const ObjectId bass = project.addTrack("Bass", 0);
+	const ObjectId drums = project.addTrack("Dr/ums", 0);
+	const Json scheme = {
+		{"attributes",
+			{{{"type", "projectName"}}, {{"type", "freeText"}, {"text", "stem"}}, {{"type", "freeText"}, {"text", ""}},
+				{{"type", "channelNumber"}}, {{"type", "channelType"}}, {{"type", "channelName"}},
+				{{"type", "counter"}}, {{"type", "name"}}}},
+		{"separator", "_"}, {"counterStart", 7}, {"digits", 3}};
+
+	const Json preview = run(project.client, "mixdown.namingPreview",
+		{{"name", "mix"}, {"channels", {bass, drums}}, {"namingScheme", scheme}});
+	REQUIRE(preview.at("names").size() == 2);
+	CHECK(preview.at("names").at(0).at("name") == "Song_stem_1_audio_Bass_007_mix");
+	CHECK(preview.at("names").at(1).at("name") == "Song_stem_2_audio_Dr_ums_008_mix");
+
+	// The export names its files as the preview does, in the order of the channels, and the main mix is a bus.
+	const Json exported =
+		project.exportMixdown({{"channels", {bass, drums}}, {"namingScheme", scheme}, {"start", 0}, {"end", 1000}});
+	REQUIRE(exported.at("files").size() == 2);
+	CHECK_THAT(
+		exported.at("files").at(0).at("path").get<std::string>(), EndsWith("Song_stem_1_audio_Bass_007_mix.wav"));
+	CHECK_THAT(
+		exported.at("files").at(1).at("path").get<std::string>(), EndsWith("Song_stem_2_audio_Dr_ums_008_mix.wav"));
+	const Json main = run(project.client, "mixdown.namingPreview",
+		{{"name", "mix"}, {"channels", Json::array()}, {"namingScheme", {{"attributes", {{{"type", "name"}}}}}}});
+	CHECK(main.at("names").empty());
+	const std::string again = project.exportedFile({{"channels", {bass}},
+		{"namingScheme", {{"attributes", {{{"type", "channelName"}}}}}}, {"start", 0}, {"end", 1000}});
+	CHECK_THAT(again, EndsWith("Bass.wav"));
+	// A name that is taken still gets a number.
+	CHECK_THAT(project.exportedFile({{"channels", {bass}},
+				   {"namingScheme", {{"attributes", {{{"type", "channelName"}}}}}}, {"start", 0}, {"end", 1000}}),
+		EndsWith("Bass (2).wav"));
+}
+
+TEST_CASE("a split mixdown's files share their channel's counter, as the preview names it", "[integration]")
+{
+	Session project;
+	const auto first = project.addFormatTrack("stereo");
+	const auto second = project.addFormatTrack("stereo");
+	const Json scheme = {{"attributes", {{{"type", "channelName"}}, {{"type", "counter"}}}}, {"separator", "_"},
+		{"counterStart", 3}, {"digits", 2}};
+	const Json preview = run(project.client, "mixdown.namingPreview",
+		{{"name", "x"}, {"channels", {first.first, second.first}}, {"namingScheme", scheme}});
+	REQUIRE(preview.at("names").size() == 2);
+	const Json files = project
+						   .exportMixdown({{"channels", {first.first, second.first}}, {"namingScheme", scheme},
+							   {"start", 0}, {"end", 1000}, {"channelMode", "split"}})
+						   .at("files");
+	REQUIRE(files.size() == 4);
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		const std::string expected =
+			preview.at("names").at(i / 2).at("name").get<std::string>() + (i % 2 == 0 ? "-L.wav" : "-R.wav");
+		CHECK_THAT(files.at(i).at("path").get<std::string>(), EndsWith(expected));
+	}
+	CHECK(preview.at("names").at(0).at("name") != preview.at("names").at(1).at("name"));
+}
+
+TEST_CASE("a mixdown's naming scheme counts busses and refuses what gives no name", "[integration]")
+{
+	Session project;
+	project.addTrack("Bass", 0);
+	const Json busses = run(project.client, "project.get").at("busses");
+	ObjectId main = 0;
+	size_t position = 0; // of the bus among the busses, from 1
+	for (const Json& bus : busses)
+	{
+		if (main == 0)
+			++position;
+		if (bus.value("mainMix", false))
+			main = bus.at("id").get<ObjectId>();
+	}
+	REQUIRE(main != 0);
+	const Json preview = run(project.client, "mixdown.namingPreview",
+		{{"name", "mix"}, {"channels", {main}},
+			{"namingScheme", {{"attributes", {{{"type", "channelType"}}, {{"type", "channelNumber"}}}}}}});
+	CHECK(preview.at("names").at(0).at("name") == "bus - " + std::to_string(position));
+
+	const Json empty = {{"attributes", {{{"type", "freeText"}, {"text", ""}}}}};
+	CHECK_THAT(reject(project.client, "mixdown.namingPreview",
+				   {{"name", "mix"}, {"channels", {main}}, {"namingScheme", empty}}),
+		ContainsSubstring("empty file name"));
+	CHECK_THAT(reject(project.client, "mixdown.namingPreview",
+				   {{"name", "mix"}, {"channels", {main}},
+					   {"namingScheme", {{"attributes", {{{"type", "name"}, {"text", "x"}}}}}}}),
+		ContainsSubstring("only they have it"));
+	CHECK_THAT(
+		reject(project.client, "mixdown.namingPreview",
+			{{"name", "mix"}, {"channels", {main}}, {"namingScheme", {{"attributes", {{{"type", "freeText"}}}}}}}),
+		ContainsSubstring("freeText naming attributes need text"));
+	CHECK(!reject(project.client, "mixdown.namingPreview",
+		{{"name", "mix"}, {"channels", {main}}, {"namingScheme", {{"attributes", Json::array()}}}})
+			.empty());
+	CHECK_THAT(reject(project.client, "mixdown.namingPreview",
+				   {{"name", "mix"}, {"channels", {9999}}, {"namingScheme", {{"attributes", {{{"type", "name"}}}}}}}),
+		ContainsSubstring("9999"));
+	CHECK_THAT(reject(project.client, "mixdown.export",
+				   {{"folder", (project.folder.path() / "new").u8string()}, {"name", "mix"}, {"start", 0},
+					   {"end", 1000}, {"namingScheme", empty}}),
+		ContainsSubstring("empty file name"));
+	CHECK(!fs::exists(project.folder.path() / "new"));
+}
+
+TEST_CASE("a real-time mixdown takes as long as playback and writes the same audio", "[integration]")
+{
+	Session project;
+	project.addTrack("Ramp", 0);
+	const double rate = run(project.client, "project.get").at("sampleRate").get<double>();
+	const auto frames = static_cast<int64_t>(rate / 5.0); // 0.2 s
+	const std::string offline = project.exportedFile({{"name", "offline"}, {"start", 0}, {"end", frames}});
+	const auto begin = std::chrono::steady_clock::now();
+	const std::string realTime =
+		project.exportedFile({{"name", "realtime"}, {"start", 0}, {"end", frames}, {"realTime", true}});
+	// Waiting for the conditions of playback: an export can't be faster than that, whatever the load.
+	CHECK(std::chrono::steady_clock::now() - begin >= std::chrono::milliseconds(190));
+	CHECK(firstDifference(readFile(realTime).samples, readFile(offline).samples) == -1);
+}
+
+TEST_CASE("cancelling a real-time mixdown stops it at once and removes its files", "[integration]")
+{
+	Session project;
+	project.addTrack("Ramp", 0);
+	const double rate = run(project.client, "project.get").at("sampleRate").get<double>();
+	// An hour of playback: the job ends only by its cancellation, however far it has come.
+	const Result started = project.client.call("mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "long"}, {"start", 0},
+			{"end", static_cast<int64_t>(rate * 3600.0)}, {"realTime", true}});
+	REQUIRE(started.ok());
+	const auto id = started.value.at("job").at("id").get<uint64_t>();
+	run(project.client, "job.cancel", {{"job", id}});
+	const Json job = gnubase::test::waitForJob(project.client, id);
+	CHECK(job.at("state") == "cancelled");
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+}

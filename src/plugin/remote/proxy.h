@@ -41,6 +41,15 @@ namespace gnubase::plugin::remote
 		// states, rescans, destroy.
 		std::chrono::milliseconds job{std::chrono::seconds(30)};
 
+		// These deadlines with a real-time block as patient as an offline one: a render that runs the plugins in
+		// real-time mode but must not write a late block as silence (mixdown.export with realTime).
+		Deadlines patient() const noexcept
+		{
+			Deadlines result = *this;
+			result.realtimeMinimum = result.realtimeMaximum = result.hang = offline;
+			return result;
+		}
+
 		// The deadline of a block of `frames` frames.
 		std::chrono::nanoseconds forBlock(uint32_t frames, double sampleRate, bool offline) const noexcept;
 	};

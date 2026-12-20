@@ -4,7 +4,8 @@
      audio, instrument, group and effect channels, the main mix checked, and on Export sends mixdown.export for the
      checked ones over the displayed sample range, initially the locator range, with the chosen file settings. The
      queue section saves and restores export definitions through the queue API (reference manual pp. 1490-1494).
-     The background job shows progress with Cancel while editing remains available. -->
+     The naming scheme panel builds mixdown.export's namingScheme (reference manual pp. 1486-1488) with its preview
+     from mixdown.namingPreview. The background job shows progress with Cancel while editing remains available. -->
 <rml>
 <head>
 	<title>Export Audio Mixdown</title>
@@ -188,6 +189,7 @@
 	<script src="export-queue.lua"/>
 	<script src="export-format.lua"/>
 	<script src="export-general.lua"/>
+	<script src="export-naming.lua"/>
 </head>
 <body onload="ExportMixdown.load(document)" onunload="ExportMixdown.closeQueue(document)"
 	onchange="ExportMixdown.changed(document, event)"
@@ -271,7 +273,46 @@
 					data-i18n="mixdown.startQueueExport"/>
 			</div>
 		</div>
+		<div class="row">
+			<button id="mixdown-naming-toggle" onclick="ExportMixdown.toggleNaming(document)"
+				data-i18n="mixdown.namingScheme"/>
+		</div>
+		<div id="mixdown-naming-panel">
+			<div class="field"><input type="checkbox" id="mixdown-scheme-use"/>
+				<span class="format-option-label" data-i18n="mixdown.useNamingScheme"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.namingAttribute"/>
+				<select id="mixdown-scheme-attribute">
+					<option value="name" selected data-i18n="mixdown.attributeName"/>
+					<option value="freeText" data-i18n="mixdown.attributeFreeText"/>
+					<option value="channelNumber" data-i18n="mixdown.attributeChannelNumber"/>
+					<option value="channelType" data-i18n="mixdown.attributeChannelType"/>
+					<option value="channelName" data-i18n="mixdown.attributeChannelName"/>
+					<option value="projectName" data-i18n="mixdown.attributeProjectName"/>
+					<option value="counter" data-i18n="mixdown.attributeCounter"/>
+				</select>
+				<button id="mixdown-scheme-add" onclick="ExportMixdown.schemeAdd(document)"
+					data-i18n="mixdown.addAttribute"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.attributeFreeText"/>
+				<input type="text" class="text" id="mixdown-scheme-text"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.namingResult"/>
+				<span id="mixdown-scheme-result"></span>
+				<button id="mixdown-scheme-remove" onclick="ExportMixdown.schemeRemove(document)"
+					data-i18n="mixdown.removeLastAttribute"/>
+				<button id="mixdown-scheme-clear" onclick="ExportMixdown.schemeClear(document)"
+					data-i18n="common.clear"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.separator"/>
+				<input type="text" class="text" id="mixdown-scheme-separator" value=" - "/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.counterStart"/>
+				<input type="text" class="text" id="mixdown-scheme-counter" value="1"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.digits"/><select id="mixdown-scheme-digits">
+				<option value="1" selected>1</option><option value="2">2</option><option value="3">3</option>
+				<option value="4">4</option><option value="5">5</option><option value="6">6</option>
+			</select></div>
+			<div class="field"><span class="label" data-i18n="mixdown.namingPreview"/>
+				<span id="mixdown-scheme-preview"></span></div>
+		</div>
 		<div class="row location-actions">
+			<input type="checkbox" id="mixdown-realtime"/><span data-i18n="mixdown.realTime"/>
 			<input type="checkbox" id="mixdown-keep-open"/><span data-i18n="mixdown.keepOpen"/>
 			<button id="mixdown-open-folder" onclick="ExportMixdown.openFolder(document)"
 				data-i18n="mixdown.openFolder"/>
