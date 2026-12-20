@@ -429,8 +429,9 @@ namespace gnubase::engine
 		m_peaks.reset(); // stops its worker while the clients can still be reached
 	}
 
-	void Engine::applySettings()
+	void Engine::applySettings(CommandContext* context)
 	{
+		m_project->setMaxUndoSteps(static_cast<size_t>(m_settings->get(settings::g_editingMaxUndoSteps)), context);
 		MidiChase chase;
 		chase.notes = m_settings->get(settings::g_midiChaseNotes);
 		chase.controllers = m_settings->get(settings::g_midiChaseControllers);
@@ -452,7 +453,7 @@ namespace gnubase::engine
 
 	void Engine::settingsChanged(CommandContext& context, const std::vector<std::string>& keys)
 	{
-		applySettings();
+		applySettings(&context);
 		const auto changed = [&keys](std::string_view key)
 		{ return std::find(keys.begin(), keys.end(), key) != keys.end(); };
 		m_audio->portSettingsChanged(context, changed("audio.portSettings"), changed("midi.portSettings"));
@@ -743,6 +744,11 @@ namespace gnubase::engine
 					break;
 				case plugins::SlotInstances::EditorEvent::Kind::Closed:
 					context.emit("plugin.editorClosed", {{"slot", event.slot}});
+					break;
+				case plugins::SlotInstances::EditorEvent::Kind::Key:
+					context.emit("plugin.editorKey",
+						{{"slot", event.slot}, {"scancode", event.scancode}, {"character", event.character},
+							{"modifiers", event.modifiers}, {"down", event.down}, {"repeat", event.repeat}});
 					break;
 				}
 			}

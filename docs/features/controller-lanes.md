@@ -230,7 +230,13 @@ the next event that plays, while the muted one keeps its own span, as a muted di
   playing the playback position, in the editor window, the lower zone and the in-place editor.
 - **The divider** between the note display and the lanes (p. 1158) is a drag element: a drag up makes the lane list
   higher, down lower, and on release `editor.set` keeps the height as the view's `lanesHeight`, which the list then
-  has. In a low editor the lanes still give way before the note display.
+  has. A list that the divider sized takes the room it asks for (the editor gets `.lanes-sized`): the note display
+  shrinks first and only then the lanes give way, so the divider can give the lanes more than 60 % of the editor
+  (#2459). A drag keeps `lanesHeight` within what the editor can give (the editor's height less its rows above the note
+  display, the lanes' footer and a minimum of 80 dp for the note display). The minimum holds only for the drag: in a low
+  editor, or one made lower after a drag, the note display gives way and the lanes' footer stays whole inside the
+  editor. The stylesheet's height, without a divider drag, still gives way before the note display in a low editor
+  (#1775).
 - **Auto Select Controllers** is a button of the key editor's toolbar (`.key-input[setting=autoSelectControllers]`).
   Selected controller events move with the notes that the object selection tool moves (p. 1188).
 - **The selection rectangle and the controller event editor** (p. 1187): with the Object Selection tool, a drag from

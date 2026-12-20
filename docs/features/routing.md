@@ -296,6 +296,11 @@ selected top-level busses, channel by channel. Shift+Alt/Opt starts each bus at 
 mapping. Channels beyond the available ports become Not Connected; children keep their inherited mappings. The changes
 are one transaction and one undo step. The connection and Add Bus styles are scoped to their dialog ids.
 
+The dialog's text comes from the string table (`audioConnections.*`, `common.*`, `bus.*` and `format.*`), keeping bus,
+track, device, port and preset names as user data with the fixed choices beside them audited in pseudo mode;
+`tests/localizeddialogs_ui_tests.cpp` audits all three pages, a user preset, hidden and missing ports, child busses and
+the context menu.
+
 Audio sends expose sendLevel (dB), sendOn (0 off, 1 on) and sendPreFader (0 post, 1 pre), each with number 1-8, in
 parameter.list and the automation parameter chooser's Sends group. On and pre/post lanes are stepped curves. On
 transitions and pre/post crossfades run over 5 ms to avoid clicks, starting at the point's sample without rebuilding the
@@ -385,7 +390,9 @@ destinations are hardware ports), live automated send-control readback and contr
   loop-safe output lists, including off sends and recording from output busses; no project reads for channel, send or
   bus levels; mapped child creation, invalid mappings, project reset and removing selected parents with their children;
   range and toggle selection, numbered and lettered bulk names, context-menu and Backspace removal, and consecutive or
-  repeated port assignment, each with undo.
+  repeated port assignment, each with undo. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode on
+  its three pages, with assigned, hidden and missing ports, a user preset, child busses, the context menu and an engine
+  error.
 - `tests/audioconnections_ui_tests.cpp` also checks group/effect child creation and mapping, qualified choices, child
   rename, collapse, removal and undo, Add Track choices, and input/output feedback through group and hardware children.
   `tests/mixerwindow_tests.cpp` checks child sends and exclusion through a parent's off sends.

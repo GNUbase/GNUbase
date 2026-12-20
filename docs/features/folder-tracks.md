@@ -33,6 +33,19 @@ manual pp. 160–161, 221–226). Adding, nesting, moving and folding folders is
 - **Group Editing mode** (pp. 196, 274): `track.set` `groupEditing` turns it on or off for a folder (refused for
   other tracks), one undo step, saved with the project in `gnubase.json`. The engine only keeps it; the project window
   selects with it (below).
+- **Mute and solo of a folder without a group channel** (p. 221, #2726): `track.set` `mute` and `solo`, for folders
+  that have no group channel (a folder with one uses its channel's buttons, `channel.set`). `Track::mute` and
+  `Track::solo` are document state: undo steps, saved in `toJson(Track)` and so in the DAWproject container's extra
+  entry (DAWproject has no mute for a track without a channel). `markSilent` (`rendersnapshot.cpp`) treats every track
+  inside the folder, nested folders and their group channels included, as muted while the folder is, and as soloed
+  while it is, so the usual solo rules apply: the tracks inside and what they play through stay heard, other soloed
+  channels are heard too, solo defeat keeps a channel heard, and a muted track inside stays silent. The tracks' own
+  buttons don't change, and a muted folder wins over the mute lanes of the tracks inside it, a nested folder's group
+  channel's too: they are left out of the render snapshot, since a folder without a group channel has no automation
+  that could override its button. A soloed folder with no track inside it solos nothing. Turning the group channel on
+  gives the folder's mute and solo to the channel, turning it off takes them back. `channel.set` with `solo` and
+  `exclusive` and `channel.deactivateAll` (state `mute` or `solo`, which also returns the `tracks` it changed) reset
+  the folders' too. Renders in place take what plays without solo, folders' solo included.
 - **Events:** `channel.added` and `channel.removed` for the group channel, `channel.changed` for each rerouted
   channel, `track.changed` for recolored tracks, besides `track.moved` and `track.changed`.
 - **DAWproject:** a folder is a track with child tracks; one with a group channel has a channel that the tracks
@@ -56,6 +69,9 @@ manual pp. 160–161, 221–226). Adding, nesting, moving and folding folders is
 - A folder with a group channel shows the track controls of its channel (mute, solo and read), as a group track does.
   Write Automation is not among a folder's default controls, since a folder without a group channel can't write, but a
   folder with one can add `write` to its `ui.trackControls`.
+- A folder without a group channel shows Mute and Solo, with the same look as the other tracks' (`ui.trackControls`:
+  they always show), which send `track.set`; Ctrl, Alt and click and hold on S do nothing more there (no exclusive
+  solo, no solo defeat).
 - **Group Editing** (`[control=groupEditing]`, `.checked` while on, p. 196): a folder's track control, with or
   without a group channel, in `ui.trackControls`' default folder controls and the track controls settings dialog. While
   it is on, the event display (`EventDisplay::select`) selects with an event or part on a track inside the folder,
@@ -70,8 +86,9 @@ manual pp. 160–161, 221–226). Adding, nesting, moving and folding folders is
 ## Not yet
 
 Event details instead of data blocks on folders, and automation instead of data on folders with a group channel
-(p. 222); mute and solo on folders without a group channel; phase-coherent warping of the edit group (p. 196); the
-modified folder icon; the folder's channel in the mixer, and moving channels into folders there; Deep Track Folding;
+(p. 222); the Deactivate All buttons of the project window toolbar and the mixer lighting for a folder's mute or
+solo, and the project rule editor seeing them (#2745); phase-coherent warping of the edit group (p. 196); the modified
+folder icon; the folder's channel in the mixer, and moving channels into folders there; Deep Track Folding;
 and a folder's data blocks following an event drag (they move on the drop).
 
 ## Checks
@@ -82,6 +99,9 @@ and a folder's data blocks following an event drag (they move on the drop).
   MIDI tracks and undo; turning a group channel on and off, with nested folders, automation and outside routes;
   channels routed by hand and disconnected ones keeping their routing; `track.add` with `tracks`, refusing marker
   tracks and duplicates; folder colors with and without `editing.applyFolderColor`, nested and null.
+- `tests/document_tests.cpp` also: a folder's mute and solo silence and keep the tracks inside it, nested ones too,
+  with other soloed channels, solo defeat and a muted track inside, exclusive solo and Deactivate All, the move to the
+  group channel and back, refusals and undo and redo; `tests/dawproject_tests.cpp` saves and loads them.
 - `tests/tracklist_tests.cpp` drives the project window with `ui::Automation`: Move Selected Tracks to New Folder,
   with and without a group channel, the context menu's Enable and Disable Group Channel, disabled while they have
   nothing to do, and the data blocks by `ui.folderData` while the folder is folded and unfolded.

@@ -959,8 +959,8 @@ namespace gnubase::engine
 				{{"show", track.pitchbendGrid.show}, {"snap", track.pitchbendGrid.snap}, {"up", track.pitchbendGrid.up},
 					{"down", track.pitchbendGrid.down}, {"link", track.pitchbendGrid.link}}},
 			{"groupEditing", track.groupEditing}, {"lock", track.lock}, {"showClickPatterns", track.showClickPatterns},
-			{"writeAutomation", track.writeAutomation}, {"trimAutomation", track.trimAutomation},
-			{"eventType", track.patternEvents ? "pattern" : "midiPart"}};
+			{"writeAutomation", track.writeAutomation}, {"trimAutomation", track.trimAutomation}, {"mute", track.mute},
+			{"solo", track.solo}, {"eventType", track.patternEvents ? "pattern" : "midiPart"}};
 		Json quickControls = Json::array();
 		for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
 		{
@@ -3250,6 +3250,9 @@ namespace gnubase::engine
 				track.type == TrackType::Signature && item.value("showClickPatterns", false);   // #101
 			track.writeAutomation = track.channel != 0 && item.value("writeAutomation", false); // #122
 			track.trimAutomation = track.channel != 0 && item.value("trimAutomation", false);
+			// Folders without a group channel (#2726).
+			track.mute = track.type == TrackType::Folder && track.channel == 0 && item.value("mute", false);
+			track.solo = track.type == TrackType::Folder && track.channel == 0 && item.value("solo", false);
 			track.patternEvents = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
 				item.value("eventType", std::string("midiPart")) == "pattern"; // and #1122 MIDI parts
 			// Files from before #195 have no quick controls.

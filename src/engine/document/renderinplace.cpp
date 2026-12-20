@@ -179,10 +179,14 @@ namespace gnubase::engine
 			result.snapshot = &live;
 			if (project.soloNotes.empty() && !project.soloParts &&
 				std::none_of(project.channels.begin(), project.channels.end(),
+					[](const auto& entry) { return entry.second.solo; }) &&
+				std::none_of(project.trackById.begin(), project.trackById.end(),
 					[](const auto& entry) { return entry.second.solo; }))
 				return result;
 			Project unsoloed = project;
 			for (auto& entry : unsoloed.channels)
+				entry.second.solo = false;
+			for (auto& entry : unsoloed.trackById)
 				entry.second.solo = false;
 			unsoloed.soloNotes.clear();
 			unsoloed.soloParts.reset();

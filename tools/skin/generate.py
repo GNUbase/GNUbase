@@ -1166,6 +1166,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                                  "background-color": c["accent"] + "1a"}),
         (".key-editor-trim-line", {"height": f"{widths['hairline']}dp", "background-color": c["accent"]}),
         (".key-editor-step-cursor", {"background-color": c["accent"]}),
+        # Marker lines behind the notes and across the controller lanes (docs/features/key-editor.md): the project
+        # window's color
+        (".key-editor-marker-line, .lane-marker-line", {"width": f"{widths['hairline']}dp",
+                                                        "background-color": mix(c["background"], c["accent2"], .5)}),
         # Per-note expression (docs/features/note-expression.md): its steps as lines over the notes and in the
         # expression editor, which lies over the note display. A line is the step's background, so that an
         # expression's Parameter Color, which code sets as its background-color, replaces the theme's (#2120)

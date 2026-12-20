@@ -400,7 +400,9 @@ namespace gnubase::engine
 		void execute(Request& request);
 		std::shared_ptr<const Command> find(const std::string& name) const; // throws CommandError if unknown
 		Json runInside(const std::string& command, const Json& parameters, CommandContext& outer);
-		void applySettings(); // hands the user settings to the parts of the engine that use them
+		// Hands the user settings to the parts of the engine that use them; with context, announces the events they
+		// cause.
+		void applySettings(CommandContext* context = nullptr);
 		// After a command changed the user settings with these keys: applies them and emits the events that follow.
 		void settingsChanged(CommandContext& context, const std::vector<std::string>& keys);
 

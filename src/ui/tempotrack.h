@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/document/snap.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
 #include "ui/enginebinding.h"
@@ -96,6 +97,11 @@ namespace gnubase::ui
 		// The time axis: seconds from the project start at the left edge, and seconds per dp.
 		void setView(double start, double scale);
 		void setTool(std::function<TempoTool()> tool) { m_tool = std::move(tool); }
+		// Where a horizontal position in seconds snaps to, from where it was (for grid relative) and with the extra
+		// magnets, as the event display snaps; without one positions go where the mouse is.
+		using SnapFunction = std::function<double(
+			double seconds, std::optional<double> from, const std::vector<time::Samples>& magnets)>;
+		void setSnap(SnapFunction snap) { m_snap = std::move(snap); }
 		// The selected tempo events, by position in ticks. onSelect is told of the user's changes.
 		const std::vector<int64_t>& selection() const { return m_selection; }
 		void setSelection(std::vector<int64_t> positions);
@@ -112,6 +118,7 @@ namespace gnubase::ui
 			Rml::Vector2f from; // where the press was, in pixels
 			std::pair<double, double> range;
 			bool onEvent = false;           // moves the selected events; else drags a rectangle or adds an event
+			int64_t pressed = 0;            // the event pressed, 0 if none
 			std::optional<int64_t> toggled; // a selected event pressed with Ctrl or Shift, out if it doesn't move
 			std::vector<int64_t> base;      // the selection that the rectangle adds to
 			bool moved = false;             // beyond g_dragStart
@@ -129,6 +136,9 @@ namespace gnubase::ui
 		void endDrag();
 		// Adds a tempo event at a point in pixels, with the tempo the height there says.
 		void addAt(Rml::Vector2f mouse);
+		// The snapped horizontal position in seconds, with the other tempo events as magnets; moving leaves the
+		// selected events out as magnets.
+		double snapped(double seconds, std::optional<double> from, bool moving) const;
 		// The tempo event within reach of a point in pixels, by position.
 		std::optional<int64_t> hit(Rml::Vector2f mouse) const;
 		void select(std::vector<int64_t> positions);
@@ -143,6 +153,7 @@ namespace gnubase::ui
 		double m_start = 0.0;
 		double m_scale = 0.01;
 		std::function<TempoTool()> m_tool;
+		SnapFunction m_snap;
 		std::vector<int64_t> m_selection;
 		std::function<void()> m_onSelect;
 		std::optional<Drag> m_drag;
@@ -209,6 +220,8 @@ namespace gnubase::ui
 		void show();
 		bool showCurrentTempo(); // #current-tempo; whether its text changed
 		void place();
+		engine::SnapGrid snapGrid() const;
+		double snapped(double seconds, std::optional<double> from, const std::vector<time::Samples>& magnets) const;
 
 		engine::Engine& m_engine;
 		EngineBinding& m_binding;
@@ -218,8 +231,13 @@ namespace gnubase::ui
 		std::unique_ptr<SignatureRow> m_signatures;
 		TempoTool m_tool = TempoTool::Select;
 		std::string m_type = "auto";
-		bool m_showing = false; // setting the fields' values
-		int64_t m_cursor = 0;   // samples
+		engine::SnapSettings m_snap;
+		engine::midi::QuantizeSettings m_quantize;
+		double m_viewStart = 0.0;
+		double m_viewScale = 0.01;
+		std::vector<time::Samples> m_markers; // for snapping to events, in samples
+		bool m_showing = false;               // setting the fields' values
+		int64_t m_cursor = 0;                 // samples
 		bool m_loading = false;
 		bool m_stale = false;
 		std::vector<Subscription> m_subscriptions;

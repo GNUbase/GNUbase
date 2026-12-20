@@ -81,6 +81,10 @@ namespace gnubase::ui
 		// Only another time axis: moves the bars and steps shown. With a tempo map, which must outlive the lanes or
 		// the next call, the axis is linear in seconds (ui/timeformat.h, axisFraction).
 		void setRange(int64_t from, int64_t to, const time::TempoMap* tempo = nullptr);
+		// The marker lines across every lane (reference manual pp. 422, 425-426), at these project ticks: the key
+		// editor tells the lanes where the markers its user setting ui.markerLines shows are, as it draws them in the
+		// note display. They take no mouse input.
+		void setMarkers(std::vector<int64_t> ticks);
 		// The key editor's tool by name (keyToolName) and the line tool's mode: line, parabola, sine, triangle, square
 		// or paint.
 		void setTool(std::string tool, std::string lineMode);
@@ -216,6 +220,8 @@ namespace gnubase::ui
 		void placeDivider(int height);
 		// The lane list's height, dp, for a drag of the divider that is at the event's mouse now.
 		int dividerHeight(const Rml::Event& event) const;
+		// The most the lane list can have, dp: what the editor has less its other rows and the note display's minimum.
+		int maxHeight() const;
 		// The Articulations lane's area (#1112, pp. 1287-1289): the sound slots lane, then a row per articulation of
 		// laneMap with its directions and attributes. Its items, in the order of the area's rows, go into items.
 		std::string articulationArea(std::vector<Item>& items) const;
@@ -245,7 +251,8 @@ namespace gnubase::ui
 		// The groups of the lane's map collapsed into a row each (p. 1287), by index.
 		std::set<int> collapsedGroups() const;
 		void setCollapsedGroups(const std::set<int>& groups);
-		void placeItems(); // the bars and steps of m_items on the time axis
+		void placeItems();                           // the bars and steps of m_items on the time axis
+		void placeMarkers(Rml::Element& area) const; // and the marker lines across the lane
 		std::vector<Item> items(const Lane& lane) const;
 		// The lane under the event's target and the point in its area: project ticks and a value from 0 to 1.
 		std::optional<size_t> laneAt(Rml::Element* target) const;
@@ -324,6 +331,7 @@ namespace gnubase::ui
 		int64_t m_from = 0;
 		int64_t m_to = 1;
 		const time::TempoMap* m_tempo = nullptr; // setRange's
+		std::vector<int64_t> m_markers;          // setMarkers'
 		std::string m_rml;                       // the lanes' elements as last set
 		std::vector<std::vector<Item>> m_items;  // each lane's bars or steps as last rendered
 		engine::Json m_presets = engine::Json::array();
