@@ -466,6 +466,44 @@ TEST_CASE("an instrument track frozen without its inserts plays them on its free
 	CHECK_THROWS_AS(projectFromJson(saved), std::invalid_argument);
 }
 
+TEST_CASE("a frozen track keeps its post-fader insert slots playing", "[integration]")
+{
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	project.insertGain(audio.channel, -6.0);
+	run(project.client, "channel.set", {{"channel", audio.channel}, {"preFaderSlots", 1}});
+	const ObjectId post = project.insertGain(audio.channel, -3.0);
+	run(project.client, "audio.render", {{"frames", 4096}});
+	const std::vector<float> staticMix = project.mainMix();
+	// The post-fader slot's automation plays after the freeze too.
+	const ObjectId lane = run(project.client, "automationLane.add",
+		{{"track", audio.track}, {"target", {{"type", "plugin"}, {"slot", post}, {"parameter", 0}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(project.client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", -3.0}, {"shape", "step"}},
+					{{"position", 3000}, {"value", -12.0}, {"shape", "step"}}}}});
+	run(project.client, "audio.render", {{"frames", 4096}});
+	const std::vector<float> live = project.mainMix();
+	REQUIRE(nullTest(live, staticMix) > 0.01f);
+
+	const Json frozen = run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+	CHECK(frozen.at("tracks").at(0).at("frozen").at("inserts") == true);
+	// The freeze file holds the pre-fader slot; the post-fader slot keeps playing after the fader.
+	CHECK(project.slotNodes() == 1);
+	gnubase::test::waitForPlugin(project.client, post);
+	CHECK(nullTest(project.mainMix(), live) < 1e-20f);
+
+	// The post-fader slot still responds on the frozen track.
+	run(project.client, "automationLane.set", {{"lane", lane}, {"read", false}});
+	project.setGain(audio.channel, post, -12.0);
+	run(project.client, "audio.render", {{"frames", 4096}});
+	CHECK(turnedDownBy(project.mainMix(), staticMix, 9.0) < 1e-5f);
+}
+
 TEST_CASE("a standalone rack return freezes its routed MIDI and restores its saved freeze", "[integration]")
 {
 	Session session;
@@ -1364,6 +1402,7 @@ TEST_CASE("render in place puts what a track plays on a new audio track", "[inte
 
 	SECTION("dry, with a range")
 	{
+		run(project.client, "channel.set", {{"channel", mono.channel}, {"preFaderSlots", 0}});
 		const Json result = run(project.client, "track.renderInPlace",
 			{{"tracks", {mono.track}}, {"processing", "dry"}, {"start", 2000}, {"end", 3000},
 				{"sourceTracks", "disable"}});
@@ -1381,6 +1420,10 @@ TEST_CASE("render in place puts what a track plays on a new audio track", "[inte
 		const Json copy = run(project.client, "plugin.get", {{"slot", state.at("slots").back().at("id")}});
 		CHECK(copy.at("slot").at("id") != gain);
 		CHECK(copy.at("slot").at("plugin") == "builtin:gainPan");
+		CHECK(copy.at("slot").at("preFader") == false);
+		for (const Json& channel : state.at("channels"))
+			if (channel.at("track") == result.at("tracks").at(0))
+				CHECK(channel.at("preFaderSlots") == 0);
 	}
 }
 

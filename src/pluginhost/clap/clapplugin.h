@@ -50,9 +50,9 @@ namespace gnubase::pluginhost::clap
 	//   their note match, gestures, MIDI 1.0, MIDI 2.0 and system exclusive messages. The first transport segment is
 	//   the block's transport, each further one a transport event at its offset.
 	// - It is the plugin's clap_host_t, with thread-check (the main thread is the thread that made the instance, the
-	//   audio thread whichever runs one of its [audio] calls), params, latency, tail, state, audio-ports, note-ports
-	//   and track info. What the plugin asks for is passed on to the plugin::Host and its extensions; a call the
-	//   plugin makes on another thread than CLAP allows is deferred to the main thread, through
+	//   audio thread whichever runs one of its [audio] calls), params, latency, tail, voice-info, state, audio-ports,
+	//   note-ports and track info. What the plugin asks for is passed on to the plugin::Host and its extensions; a call
+	//   the plugin makes on another thread than CLAP allows is deferred to the main thread, through
 	//   Host::requestCallback.
 	class ClapPlugin final : public plugin::Plugin,
 							 public plugin::AudioPorts,
@@ -64,6 +64,7 @@ namespace gnubase::pluginhost::clap
 							 public plugin::Presets,
 							 public plugin::Latency,
 							 public plugin::Tail,
+							 public plugin::Voices,
 							 public plugin::Render,
 							 public plugin::NoteNames,
 							 public plugin::RemoteControls,
@@ -123,9 +124,10 @@ namespace gnubase::pluginhost::clap
 		// Presets: the file's preset discovery providers and loading one with the preset-load extension.
 		std::vector<plugin::PresetInfo> presets() override;
 		bool loadPreset(const plugin::PresetInfo& preset) override;
-		// Latency, Tail, Render
+		// Latency, Tail, Voices, Render
 		uint32_t latency() const override;
 		uint32_t tail() const noexcept override;
+		bool voiceInfo(plugin::VoiceInfo& info) const override;
 		bool hasHardRealtimeRequirement() const override;
 		// NoteNames, RemoteControls
 		std::vector<plugin::NoteName> noteNames() override;
@@ -161,6 +163,7 @@ namespace gnubase::pluginhost::clap
 		void requestParamFlush() noexcept;
 		void latencyChanged() noexcept;
 		void tailChanged() noexcept;
+		void voiceInfoChanged() noexcept;
 		void markStateDirty() noexcept;
 		void rescanAudioPorts(uint32_t flags) noexcept;
 		void rescanNotePorts(uint32_t flags) noexcept;
@@ -201,6 +204,7 @@ namespace gnubase::pluginhost::clap
 			DeferredDirty = 4,
 			DeferredGuiShow = 8,
 			DeferredGuiHide = 16,
+			DeferredVoiceInfo = 32,
 		};
 
 		// While an [audio] call runs: the calling thread is the instance's audio thread.
@@ -225,6 +229,7 @@ namespace gnubase::pluginhost::clap
 		plugin::HostParams* m_hostParams = nullptr;
 		plugin::HostLatency* m_hostLatency = nullptr;
 		plugin::HostTail* m_hostTail = nullptr;
+		plugin::HostVoices* m_hostVoices = nullptr;
 		plugin::HostState* m_hostState = nullptr;
 		plugin::HostAudioPorts* m_hostAudioPorts = nullptr;
 		plugin::HostNotePorts* m_hostNotePorts = nullptr;
@@ -248,6 +253,7 @@ namespace gnubase::pluginhost::clap
 		const clap_plugin_preset_load_t* m_presetLoad = nullptr;
 		const clap_plugin_latency_t* m_latency = nullptr;
 		const clap_plugin_tail_t* m_tail = nullptr;
+		const clap_plugin_voice_info_t* m_voiceInfo = nullptr;
 		const clap_plugin_render_t* m_render = nullptr;
 		const clap_plugin_note_name_t* m_noteNames = nullptr;
 		const clap_plugin_remote_controls_t* m_remoteControls = nullptr;

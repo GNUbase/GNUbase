@@ -2707,6 +2707,7 @@ namespace gnubase::app
 		m_toolbarQuantize.reset();
 		m_statusLine.reset();
 		m_workspacesMenu.reset();
+		m_recentProjectsMenu.reset();
 		m_menu.reset();
 		m_eventDisplay.reset();
 		m_transportBar.reset();
@@ -2835,6 +2836,9 @@ namespace gnubase::app
 		applyKeySettings(); // Edit > Macros
 		if (Rml::Element* workspaces = document.GetElementById("workspaces-menu"))
 			m_workspacesMenu = std::make_unique<ui::WorkspacesMenu>(m_binding, m_strings, *workspaces);
+		if (Rml::Element* recent = document.GetElementById("recent-projects-menu"))
+			m_recentProjectsMenu = std::make_unique<ui::RecentProjectsMenu>(
+				m_binding, *recent, [this](const std::string& file) { m_files.openFile(m_main, file); });
 		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
 		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding, m_strings);
@@ -3256,6 +3260,17 @@ namespace gnubase::app
 		actions.choosePicture = [this](const Rml::Element& from, uint64_t track) { choosePicture(from, track); };
 		// Later in the step: the click may be in the channel settings window, which opening it would rebuild.
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
+		// Show Automated QC Assignments (reference manual pp. 1012-1013): opens the automation tracks in the project
+		// window, later in the step.
+		actions.showAutomation = [this](uint64_t track, const std::vector<engine::Json>& targets)
+		{
+			m_shell.post(
+				[this, track, targets]
+				{
+					if (m_eventDisplay)
+						m_eventDisplay->showAutomationTargets(track, targets);
+				});
+		};
 		// Add Effect Track to Send (p. 554): the add track dialog's effect page, in the mixer's window, later in the
 		// step, outside the drop-down list's event. The new track goes below the track whose send it is.
 		actions.addEffectTrack = [this](Rml::Element& from, uint64_t track, int send)

@@ -22,9 +22,10 @@ namespace Rml
 // The Inserts rack shared by the inspector, the mixer strips and the channel settings window (#113,
 // docs/features/plugin-slots.md): one row per plugin slot with its bypass and activate switches, its name, which opens
 // the effect selector for an empty slot or the control panel for a loaded one, its edit button, the split row, and the
-// slot's context menu; a loaded slot's control panel has the Preset Management pop-up at its top, plus the effect
-// selector #<prefix>-effect-menu, preset menu #<prefix>-preset-menu and slot context menu #<prefix>-insert-menu in
-// the document's body. Use it on the UI thread; the binding, the strings and the root must outlive it.
+// slot's context menu; a loaded slot's control panel has the Preset Management pop-up and the A/B settings switch at
+// its top, plus the effect selector #<prefix>-effect-menu, preset menu #<prefix>-preset-menu and slot context menu
+// #<prefix>-insert-menu in the document's body. Use it on the UI thread; the binding, the strings and the root must
+// outlive it.
 namespace gnubase::ui
 {
 	class StringTable;
@@ -84,7 +85,7 @@ namespace gnubase::ui
 		uint64_t trackOfChannel(uint64_t channel) const;
 		std::string stepKey(uint64_t channel, const std::string& name) const;
 		std::string fieldValue(const std::string& key, const std::string& value, uint64_t read) const;
-		std::string panelRml(const std::string& slot, const engine::Json* plugin);
+		std::string panelRml(const std::string& slot, const engine::Json* plugin, bool settingsB);
 		std::string quickSlotsMenuRml() const;
 
 		EngineBinding& m_binding;

@@ -628,10 +628,9 @@ namespace gnubase::ui
 			m_gesture == Gesture::Move ? movedBy(*m_pressed, seconds) : m_pressedAhead.first, lane - m_pressed->lane};
 	}
 
-	// RmlUi's hit test takes in both edges of a box, so the pressed event also gets the pixel row at its bottom edge,
-	// where at() reads the next lane, and at a scale whose pixels aren't whole dp at() may read its top row as the lane
-	// above. The press counts as on the lane the event shows on: the mouse comes half a pixel into the event's element
-	// by what the press was at its edge, so that the move goes from that lane, as its time goes from the pressed point.
+	// At a scale whose pixels aren't whole dp at() may read an event's top pixel row as the lane above. The press
+	// counts as on the lane the event shows on: the mouse comes half a pixel into the event's element by what the press
+	// was at its edge, so that the move goes from that lane, as its time goes from the pressed point.
 	std::pair<double, int> AudioPartEditor::movedAt(Rml::Vector2f mouse) const
 	{
 		return at(Rml::Vector2f(mouse.x, mouse.y + m_intoEvent));

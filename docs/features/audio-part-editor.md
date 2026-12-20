@@ -106,10 +106,9 @@ The other selected events go by as many lanes as the pressed one, none above lan
 still shows a move the editor hasn't shown the engine's answer to goes from where the element shows, in time and lane,
 also when it ends before that answer: its preview and its own move start from there, and a drag with Ctrl keeps the
 element's time. The mouse is read in the display's padding box, where RmlUi places the lanes and the events, so a border
-a theme gives the display doesn't shift them. A press on the pixel row at an event's bottom edge, which RmlUi's hit test
-gives the event and the display's lanes the next lane, or on its top row, which at a scale whose pixels aren't whole dp
-may read as the lane above, counts as on the lane the event shows on: a drag along that row leaves the event there, with
-and without Ctrl. While a move drags, the events it moves show where it takes them, also after the editor shows the
+a theme gives the display doesn't shift them. A press on an event's top pixel row, which at a scale whose pixels
+aren't whole dp may read as the lane above, counts as on the lane the event shows on: a drag along that row leaves the
+event there, with and without Ctrl. While a move drags, the events it moves show where it takes them, also after the editor shows the
 project again (as when the selection of the press comes back, or after a change of snap, which shows at once) and after
 the display is laid out again: a window that changes its size, a wheel scroll of the lanes and the scrollbar that a new
 lane brings change which time and lane are under the mouse, and the move is worked out again then, before the mouse

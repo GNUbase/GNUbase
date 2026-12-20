@@ -89,30 +89,32 @@ Assignments are saved with the project.
   section is unavailable on tracks without a channel. The slots and the parameter list are read with `quickControl.list`
   and `parameter.list` whenever the track shown or the project read changes, so another client's changes show.
 - **Mixer** (p. 495). Each strip of a track's channel has the Quick Controls section (`[section=quickControls]`, label
-  Quick Controls), hidden by default and shown with Set up Window Layout above the fader section; busses have none,
-  and the channel settings window doesn't show it, as the reference has the section in the mixer only. It shows the
-  track's 8 slots as the inspector does: a drop-down list of the track's channel's parameters (No Parameter first),
-  and below it the assigned parameter's value, a drop-down list of the options for a stepped parameter or a value
-  field for the others; a slot with another track's parameter shows that track's name before the parameter's. A
-  choice in a list sends `quickControl.assign` and a gesture on the value sends `quickControl.set`, one undo step per
-  gesture, and the strips read `quickControl.list` and their channel's `parameter.list` while the section is shown —
-  after a project read, when a step changes the slots, and when the value of an assigned parameter changes — so
-  another client's assignments and values show. The section's header (`.mixer-quick-controls-header`) opens its
-  context menu, `Show Quick Controls as` (`#mixer-quickcontrols-menu`, pp. 495–496): Combined Destination & Value puts
-  each slot's destination list and value on one row, and Separate Destination & Value stacks them, which is the
-  default. The choice applies to the mixer's strips and is view state without an undo step, local to that mixer. The
-  manual doesn't say which view is the default or whether the choice is saved; GNUbase keeps Separate Destination &
-  Value and the choice per mixer window. Remove All QC Assignments stays in the inspector (p. 1010).
+  Quick Controls), hidden by default and shown with Set up Window Layout above the fader section; busses have none, and
+  the channel settings window doesn't show it, as the reference has the section in the mixer only. It shows the track's
+  8 slots as the inspector does: a drop-down list of the track's channel's parameters (No Parameter first), and below it
+  the assigned parameter's value, a drop-down list of the options for a stepped parameter or a value field for the
+  others; a slot with another track's parameter shows that track's name before the parameter's. A choice in a list sends
+  `quickControl.assign` and a gesture on the value sends `quickControl.set`, one undo step per gesture, and the strips
+  read `quickControl.list` and their channel's `parameter.list` while the section is shown — after a project read, when
+  a step changes the slots, and when the value of an assigned parameter changes — so another client's assignments and
+  values show. The section's header (`.mixer-quick-controls-header`) opens its context menu
+  (`#mixer-quickcontrols-menu`, pp. 495–496, 1012–1013), `Show Quick Controls as`: Combined Destination & Value puts
+  each slot's destination list and value on one row, and Separate Destination & Value stacks them, which is the default.
+  The choice applies to the mixer's strips and is view state without an undo step, local to that mixer. The manual
+  doesn't say which view is the default or whether the choice is saved; GNUbase keeps Separate Destination & Value and
+  the choice per mixer window. The menu also has Show Automated QC Assignments (pp. 1012-1013), which opens the
+  automation tracks of the strip's track's assigned parameters as the inspector's does. Remove All QC Assignments stays
+  in the inspector (p. 1010).
 - **Read and Write** (p. 1007). R and W above the slots (`[control=quickControls-read]`,
   `[control=quickControls-write]`) switch the automation of the assigned parameters, another track's on that track's
   lane: R makes their lanes read or stop reading, W write or stop writing, each click one undo step
   (`history.transaction` of `automationLane.set`). W adds the lane a parameter lacks, writing (`automationLane.add`),
   since only a lane can take the points a write pass records. R is lit while the assigned parameters have lanes and all
   of them read, W while every assigned parameter's lane writes.
-- **Show Automated QC Assignments** (pp. 1012-1013), on the section header's context menu, opens the automation tracks
-  of the assigned parameters whose lanes have points, and of volume whether or not it has a lane ("it is always shown
-  as automated", unadded without one), below those already shown (`EventDisplay::showAutomationTargets`). It is view
-  state and no undo step.
+- **Show Automated QC Assignments** (pp. 1012-1013), on the section header's context menu in the inspector and in a
+  mixer strip, opens the automation tracks of the assigned parameters whose lanes have points, and of volume whether or
+  not it has a lane ("it is always shown as automated", unadded without one), below those already shown
+  (`EventDisplay::showAutomationTargets`). It is view state and no undo step.
 - **Effect parameters** (p. 1009). A right click on a parameter in an insert slot's control panel in the inspector opens
   the slot's context menu with Add "x" to Quick Controls, which assigns the parameter to the first empty slot (nothing
   while all 8 are taken), and Add "x" to Quick Controls Slot, whose submenu has the 8 slots, x being the parameter's
@@ -264,13 +266,15 @@ writing automation with the remote controls (p. 1081).
 - `tests/studiosetup_tests.cpp`: the Track Quick Controls remote page picks the MIDI input and Pick-up Mode and sends
   them with Apply, learns Control Change on a slot from the keyboard's control change and shows its status, channel
   and address, stops learning when the dialog closes, and shows the setup again when it opens.
-- `tests/mixerwindow_tests.cpp`: a mixer window's Quick Controls section is hidden until Set up Window Layout shows
-  it, and only a track's strip has it; its slots assign Volume and Mute from their drop-down lists and change them
-  from the value field and the options list (one undo step, undo takes it back), No Parameter clears a slot, another
-  client's assignment and value show, and `quickControl.clear` empties every slot. The section header's Show Quick
-  Controls as menu starts in Separate Destination & Value with the destination above the value, switches every strip
-  to Combined Destination & Value with them on one row and back, checks the chosen item, and adds no undo step; its
-  header and menu are translated in pseudo mode.
+- `tests/mixerwindow_tests.cpp`: a mixer window's Quick Controls section is hidden until Set up Window Layout shows it,
+  and only a track's strip has it; its slots assign Volume and Mute from their drop-down lists and change them from the
+  value field and the options list (one undo step, undo takes it back), No Parameter clears a slot, another client's
+  assignment and value show, and `quickControl.clear` empties every slot. The section header's Show Quick Controls as
+  menu starts in Separate Destination & Value with the destination above the value, switches every strip to Combined
+  Destination & Value with them on one row and back, checks the chosen item, and adds no undo step; Show Automated QC
+  Assignments from a strip's header opens the automation tracks of the assigned parameters with points and of volume
+  without a lane, another track's on that track, without an undo step; its header and menu are translated in pseudo
+  mode.
 - `tests/instrumentrack_ui_tests.cpp`: each loaded instrument's global quick controls expand and collapse from its
   button, show the instrument's 8 slots from `quickControl.globalList`, change a value through `parameter.set` in one
   undo step with no project read, follow an external `parameter.set` and a `channel.set` to another instrument; Show

@@ -332,8 +332,9 @@ namespace gnubase::ui
 	{
 		const Rml::Vector2f mouse = {
 			event.GetParameter<float>("mouse_x", 0.0F), event.GetParameter<float>("mouse_y", 0.0F)};
-		for (int i = 0; i < m_labels->GetNumChildren(); ++i) // the labels let the mouse through
-			if (Rml::Element* label = m_labels->GetChild(i); label->IsVisible() && label->IsPointWithinElement(mouse))
+		const Rml::Vector2f centre = mouse + Rml::Vector2f(0.5F, 0.5F); // of the pixel, as RmlUi's hit test takes it
+		for (int i = 0; i < m_labels->GetNumChildren(); ++i)            // the labels let the mouse through
+			if (Rml::Element* label = m_labels->GetChild(i); label->IsVisible() && label->IsPointWithinElement(centre))
 				return {label->GetAttribute<uint64_t>("marker", 0), Part::Marker};
 		const double reach = g_markerReach * m_display.view().scale;
 		const uint64_t track = at.track->id;
