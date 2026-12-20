@@ -672,14 +672,19 @@ namespace gnubase::engine
 		}
 
 		// The part's notes in the order lyrics run over them (#1860): by start, then pitch, then id.
+		void sortLyricOrder(std::vector<Note*>& notes)
+		{
+			std::sort(notes.begin(), notes.end(), [](const Note* a, const Note* b)
+				{ return std::tie(a->position, a->pitch, a->id) < std::tie(b->position, b->pitch, b->id); });
+		}
+
 		std::vector<Note*> inLyricOrder(MidiPart& part)
 		{
 			std::vector<Note*> notes;
 			notes.reserve(part.notes.size());
 			for (auto& [id, note] : part.notes)
 				notes.push_back(&note);
-			std::sort(notes.begin(), notes.end(), [](const Note* a, const Note* b)
-				{ return std::tie(a->position, a->pitch, a->id) < std::tie(b->position, b->pitch, b->id); });
+			sortLyricOrder(notes);
 			return notes;
 		}
 
@@ -806,6 +811,7 @@ namespace gnubase::engine
 					require(found != part.notes.end(), "the part has no note " + id.dump());
 					notes.push_back(&found->second);
 				}
+				sortLyricOrder(notes);
 				return notes;
 			}
 			const auto from = parameters.value("from", std::numeric_limits<time::Ticks>::min());

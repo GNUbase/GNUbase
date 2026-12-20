@@ -52,7 +52,8 @@ first note there without one. Other lyrics events stay events of their own.
 
 The key editor shows a note's syllable in its box (`.key-note-lyric`). The info line has a Lyric field for the selected
 note: typing a syllable and Enter sets it; typing several, separated by spaces or hyphens, sets them over the notes
-from the selected one on, and the selection moves to the note after the last, so typing goes on there.
+from the selected one on, and the selection moves to the note after the last, so typing goes on there. A blank field
+takes the syllable away and keeps the note's language and pronunciation, as `lyrics.set` with empty text does.
 
 ## Tests
 

@@ -2660,7 +2660,7 @@ namespace gnubase::ui
 
 	// The Lyric field (#1860): the text typed goes over the notes of the first's part from the first one on, a syllable
 	// each (lyrics.enter), and the selection moves to the note after the last, so that typing goes on there. No text
-	// takes the first note's syllable away.
+	// takes the first note's syllable away and keeps its language and pronunciation (lyrics.set with empty text).
 	void KeyEditor::enterLyrics(const Note& first, const std::string& text)
 	{
 		if (text == first.lyric)
@@ -2668,7 +2668,7 @@ namespace gnubase::ui
 		const bool blank = text.find_first_not_of(" \t") == std::string::npos;
 		if (blank)
 		{
-			m_binding.send("lyrics.clear", {{"part", first.part}, {"notes", {first.id}}});
+			m_binding.send("lyrics.set", {{"part", first.part}, {"lyrics", {{{"note", first.id}, {"text", ""}}}}});
 			return;
 		}
 		const uint64_t part = first.part;

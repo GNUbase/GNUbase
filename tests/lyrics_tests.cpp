@@ -169,6 +169,12 @@ TEST_CASE("lyrics.clear and lyrics.get work on a range of notes", "[integration]
 	CHECK(f.get({{"notes", {f.notes[3]}}}).at(0).at("text") == "four");
 	CHECK(f.get().at(1) ==
 		Json{{"note", f.notes[1]}, {"position", g_ticksPerQuarter}, {"typed", "two"}, {"text", "two"}});
+	// Named out of order, the notes still come in the order of their starts.
+	const Json named = f.get({{"notes", {f.notes[3], f.notes[0], f.notes[2]}}});
+	REQUIRE(named.size() == 3);
+	CHECK(named.at(0).at("note") == f.notes[0]);
+	CHECK(named.at(1).at("note") == f.notes[2]);
+	CHECK(named.at(2).at("note") == f.notes[3]);
 
 	CHECK(run(f.client, "lyrics.clear", {{"part", f.part}, {"from", g_ticksPerQuarter}, {"to", 3 * g_ticksPerQuarter}})
 			  .at("notes")
@@ -193,6 +199,15 @@ TEST_CASE("lyrics are undone and redone as one step each", "[integration]")
 	CHECK(f.get().empty());
 	run(f.client, "history.redo");
 	CHECK(f.typed() == Strings{"a", "b", "c", "d"});
+
+	// A note removed takes its syllable with it; undo brings both back.
+	run(f.client, "note.remove", {{"part", f.part}, {"notes", {f.notes[1]}}});
+	CHECK(f.typed() == Strings{"a", "c", "d"});
+	run(f.client, "history.undo");
+	CHECK(f.typed() == Strings{"a", "b", "c", "d"});
+	CHECK(f.note(f.notes[1]).at("lyric") == Json{{"text", "b"}});
+	run(f.client, "history.redo");
+	CHECK(f.typed() == Strings{"a", "c", "d"});
 }
 
 TEST_CASE("lyrics move, copy, split, glue and quantize with their notes", "[integration]")
@@ -222,8 +237,13 @@ TEST_CASE("lyrics move, copy, split, glue and quantize with their notes", "[inte
 	run(f.client, "note.glue", {{"part", f.part}, {"note", f.notes[1]}, {"next", f.get().at(1).at("note")}});
 	CHECK(f.typed() == Strings{"b", "c", "d", "a"});
 
-	// Quantizing changes the timing only.
+	// Quantizing changes the timing only: a note off the grid moves to it and keeps its syllable.
+	const int64_t offGrid = (3 * g_ticksPerQuarter) + 10;
+	run(f.client, "note.set", {{"part", f.part}, {"notes", {{{"id", f.notes[3]}, {"position", offGrid}}}}});
+	CHECK(f.note(f.notes[3]).at("position") == offGrid);
 	run(f.client, "quantize.apply", {{"part", f.part}, {"settings", {{"grid", "1/16"}}}});
+	CHECK(f.note(f.notes[3]).at("position") != offGrid);
+	CHECK(f.note(f.notes[3]).at("lyric") == Json{{"text", "d"}});
 	CHECK(f.typed() == Strings{"b", "c", "d", "a"});
 }
 
