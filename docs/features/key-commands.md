@@ -151,8 +151,10 @@ have no default keys: bound by the user, they cycle the parts the focused editor
 
 The audio part editor is the focus zone `audioPartEditor` ([audio-part-editor.md](audio-part-editor.md)): the Nudge
 commands (`edit.nudgeLeft` and the five others) and Snap On/Off have their keys there too, and the nudge commands act on
-the editor's selected events instead of the project window's. A command bound everywhere that asks which editor, such
-as `edit.quantize`, looks past this zone to the zone around it (`AppUi::quantizeTarget`), as for the key editor below.
+the editor's selected events instead of the project window's. The Zoom category's `zoom.in`, `zoom.out`, `zoom.full`,
+`zoom.undo` and `zoom.redo` act on the editor's time axis and its own zoom history there. A command bound everywhere
+that asks which editor, such as `edit.quantize`, looks past this zone to the zone around it (`AppUi::quantizeTarget`),
+as for the key editor below.
 
 The key editor's element is the focus zone `keyEditor` ([key-editor.md](key-editor.md), #679), in the editor window,
 the lower zone and the in-place editors: a command bound there acts on the editor whose zone it was pressed in. A

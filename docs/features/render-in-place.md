@@ -66,22 +66,24 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   the end of its last event or note (on an instrument track or return also those of the MIDI tracks that play it through
   their output or a MIDI send) at `inserts`, with a tail of up to 30 s by default, into a 32-bit float WAV file named
   after the track in the `Freeze` folder next to the project file (p. 220), or for a project without a file in the
-  folder its recordings go to. The file skips the latency of the path it replaces (the slots and pre section up to
-  `inserts`, or the instrument up to `source`), so the frozen track plays at the same project positions as before
+  folder its recordings go to. The file skips the latency of the path it replaces (the pre-fader slots and pre section
+  up to `inserts`, or the instrument up to `source`), so the frozen track plays at the same project positions as before
   freezing. Then the track is frozen: `Track::frozen` holds the file, its sample rate, channels and length, saved in the
   project's GNUbase entry. One undo step.
 - **`includeInserts: false`** (Include Inserts for Instrument Tracks off, p. 992) renders a track instrument or rack
   return at `source`: the file holds the instrument only, and `frozen.inserts` is false. The frozen track then plays its
-  pre section and plugin slots on the file, with their automation, so they stay editable and the track null-tests
-  against the live render (tested). An audio track's file holds its slots in any case.
+  pre section, pre-fader slots and post-fader slots on the file, with their automation, so they stay editable and the
+  track null-tests against the live render (tested). An audio track's file holds its pre-fader slots in any case, while
+  its post-fader slots play after the fader.
 - **A frozen track** (`compile` in `rendersnapshot.cpp`) plays its file from the project's start as an audio track's
   event, with the media file and event ids of its channel and track, instead of its events, parts and instrument,
-  without its plugin slots, its pre section (both only if the file holds them) and auto fades, and without the
-  automation of its instrument, MIDI and what the file holds. Its strip's other sections, fader, pan, mute and sends
-  play as before, with their automation (p. 220: level, panning, EQ and sends can still be changed). Because its file
-  skipped the slots' latency, the frozen track null-tests against the live render, sample-aligned, also with plugin
-  latency (#71): the test renders a project with a frozen audio track and an instrument track, each with an insert and
-  strip settings, and compares it with the live render, before freezing and after unfreezing.
+  without its pre-fader plugin slots, its pre section (both only if the file holds them) and auto fades, and without the
+  automation of its instrument, MIDI and what the file holds. Its post-fader slots still play after the fader, with
+  their automation. Its strip's other sections, fader, pan, mute and sends play as before, with their automation
+  (p. 220: level, panning, EQ and sends can still be changed). Because its file skipped the slots' latency, the frozen
+  track null-tests against the live render, sample-aligned, also with plugin latency (#71): the test renders a project
+  with a frozen audio track and an instrument track, each with an insert and strip settings, and compares it with the
+  live render, before freezing and after unfreezing.
 - **A frozen track neither monitors nor records** (p. 220: its controls are locked): its input would play past the
   freeze file, and its takes wouldn't play. Nor do the MIDI tracks that play a frozen instrument track or rack return,
   whose notes the freeze file plays (`lockedByFreeze` in `renderinplace.h`). The track list and the inspector disable
@@ -161,19 +163,19 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   range. Selected events and separate/block modes require unfrozen tracks. Render in the Edit menu passes the event
   display's selection (see In the UI).
 - `processing` (p. 1472): `dry` renders at `source`, and the new track gets the channel's plugin slots (copies, with
-  their state), strip sections, fader, pan and sends; `channelSettings` (the default) renders at `strip`, and the new
-  track gets the fader, pan and sends; `completeSignalPath` renders the output bus that the track's output ends in,
-  through its groups, as the bus plays the track alone: the track's fader and panner, its groups, its effect channels
-  and the groups after them, before the bus's fader, in the bus's format, so a mono track gives a stereo track on a
-  stereo bus. `completeSignalPathMasterFx` (Complete Signal Path + Master FX, pp. 1473, 1476) also renders the master
-  bus settings: the bus's fader, the only one an output bus has so far. The private render compiles the project with
-  the track soloed alone, without solo defeat, so that the groups and effect channels play only what it plays into
-  them, and for `completeSignalPath` with the busses at 0 dB; the channels that solo silences are left out of it
-  ([mixdown.md](mixdown.md)). The new track has no settings of its own and plays into the bus, past the groups and
-  effect channels its file holds already (tested: the files are bit-identical to the main mix with the other tracks
-  muted, at 0 dB and at the bus's fader). The notes that other tracks send into a rendered instrument through MIDI
-  sends stay in it: a MIDI track that sends into a soloed one is heard, and an instrument track's MIDI send plays
-  while solo silences its audio (tested, also for a freeze while soloed). While it renders, the groups and effect
+  their state and pre-/post-fader divider), strip sections, fader, pan and sends; `channelSettings` (the default)
+  renders at `strip`, and the new track gets the fader, pan and sends; `completeSignalPath` renders the output bus that
+  the track's output ends in, through its groups, as the bus plays the track alone: the track's fader and panner, its
+  groups, its effect channels and the groups after them, before the bus's fader, in the bus's format, so a mono track
+  gives a stereo track on a stereo bus. `completeSignalPathMasterFx` (Complete Signal Path + Master FX, pp. 1473, 1476)
+  also renders the master bus settings: the bus's fader, the only one an output bus has so far. The private render
+  compiles the project with the track soloed alone, without solo defeat, so that the groups and effect channels play
+  only what it plays into them, and for `completeSignalPath` with the busses at 0 dB; the channels that solo silences
+  are left out of it ([mixdown.md](mixdown.md)). The new track has no settings of its own and plays into the bus, past
+  the groups and effect channels its file holds already (tested: the files are bit-identical to the main mix with the
+  other tracks muted, at 0 dB and at the bus's fader). The notes that other tracks send into a rendered instrument
+  through MIDI sends stay in it: a MIDI track that sends into a soloed one is heard, and an instrument track's MIDI send
+  plays while solo silences its audio (tested, also for a freeze while soloed). While it renders, the groups and effect
   channels on the path and the busses are locked too (tested).
 - `sourceTracks` (p. 1473): `keep` (the default), `mute`, `disable` or `remove` the tracks it rendered.
   `hideSourceTracks` (p. 1473) hides them in the project window, unless they are removed, with `trackVisibility.set`,
@@ -269,29 +271,31 @@ the reference and with the unfrozen render.
 background-job tests hold jobs at progress while another client edits: protected edits and transactions are refused,
 unrelated edits and events outside the range succeed, completion adds one undo step, and cancellation or failure unlocks
 without a project change. The mixdown snapshot test edits and removes the exported source while the job runs and
-compares the result with the starting audio. An instrument track frozen without its inserts null-tests against the
-live render, plays its slot on the freeze file and keeps `inserts` in the project file; Mute Source Events and Hide
-Source Tracks are checked with their undo, Mute Source Events of a range with Range Tool Splits Partly Selected Events
-on and off. An unfreeze with `deleteFiles` keeps its file while it can be undone and after an undo whose redo was
-dropped, also by an unfreeze that keeps its files, deletes it once the step is dropped from the history, on closing
-deletes the files of the done unfreezes only, keeps the file of a reverted project, and deletes its file when the
-engine shuts down. A tail in bars is as long as the same tail in seconds in 4/4 and follows a
-3/4 signature, a folder of its own that isn't there yet gets the file, and a mixdown is the sum of the tracks'
-complete signal paths, on one track, without the tracks' own files, in float32 and in int24 within its rounding, and
-named after its name made a file name; with Channel Settings, it holds the pans, not the faders and mutes, and its track
-is centred at 0 dB without sends. A complete signal path through a group with an insert and an effect channel, with
-another track in the group, is bit-identical to the main mix with that track muted and the bus at 0 dB, and with +
-Master FX at the bus's fader; its new track plays into the bus.
-`tests/tracklist_tests.cpp` renders a selected MIDI part, a selection
-range and, with neither, the selected track through the Edit menu's Render, and checks that the render and freeze
-dialogs' options reach the commands, are saved for the commands with current settings, and leave a selection's tracks
-as they are; Unfreeze Channel Options' Delete Freeze Files reaches the unfreeze and is saved, and Render
-Selection of a range mutes what it reaches into; Tail Mode in bars, a File Path chosen in the folder dialog and Mix down to One Audio File render one file
-there, Dry disables the mixdown, Off renders without the saved tail, one track renders without the mixdown, and the
-dialog closes with the track list that opened it. `tests/inspector_tests.cpp` and `tests/mixerwindow_tests.cpp` check
-the Freeze Channel buttons of the inspector and the mixer strips: there only on audio and instrument tracks, opening
-the freeze and unfreeze dialogs for their one track — in the mixer's window for a strip —, and lit while the track is frozen. `tests/mixdown_ui_tests.cpp` uses the real app's automation API to check the rendering state class,
-progress and Cancel for all three background render commands.
+compares the result with the starting audio. An instrument track frozen without its inserts null-tests against the live
+render, plays its slot on the freeze file and keeps `inserts` in the project file; a frozen track with pre- and
+post-fader slots bakes the pre-fader slot into the freeze file and keeps playing the post-fader slot and its automation
+after the fader, and dry render in place keeps the copied slots' divider; Mute Source Events and Hide Source Tracks are
+checked with their undo, Mute Source Events of a range with Range Tool Splits Partly Selected Events on and off. An
+unfreeze with `deleteFiles` keeps its file while it can be undone and after an undo whose redo was dropped, also by an
+unfreeze that keeps its files, deletes it once the step is dropped from the history, on closing deletes the files of the
+done unfreezes only, keeps the file of a reverted project, and deletes its file when the engine shuts down. A tail in
+bars is as long as the same tail in seconds in 4/4 and follows a 3/4 signature, a folder of its own that isn't there yet
+gets the file, and a mixdown is the sum of the tracks' complete signal paths, on one track, without the tracks' own
+files, in float32 and in int24 within its rounding, and named after its name made a file name; with Channel Settings, it
+holds the pans, not the faders and mutes, and its track is centred at 0 dB without sends. A complete signal path through
+a group with an insert and an effect channel, with another track in the group, is bit-identical to the main mix with
+that track muted and the bus at 0 dB, and with + Master FX at the bus's fader; its new track plays into the bus.
+`tests/tracklist_tests.cpp` renders a selected MIDI part, a selection range and, with neither, the selected track
+through the Edit menu's Render, and checks that the render and freeze dialogs' options reach the commands, are saved for
+the commands with current settings, and leave a selection's tracks as they are; Unfreeze Channel Options' Delete Freeze
+Files reaches the unfreeze and is saved, and Render Selection of a range mutes what it reaches into; Tail Mode in bars,
+a File Path chosen in the folder dialog and Mix down to One Audio File render one file there, Dry disables the mixdown,
+Off renders without the saved tail, one track renders without the mixdown, and the dialog closes with the track list
+that opened it. `tests/inspector_tests.cpp` and `tests/mixerwindow_tests.cpp` check the Freeze Channel buttons of the
+inspector and the mixer strips: there only on audio and instrument tracks, opening the freeze and unfreeze dialogs for
+their one track — in the mixer's window for a strip —, and lit while the track is frozen. `tests/mixdown_ui_tests.cpp`
+uses the real app's automation API to check the rendering state class, progress and Cancel for all three background
+render commands.
 
 A shutdown regression in `tests/renderinplace_tests.cpp` stops command posting during an active multi-track freeze or
 render in place, checking that the job releases sample leases before the live loader is destroyed and removes its

@@ -172,9 +172,9 @@
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
 
-		local function option(value, text, selected)
-			return '<option value="' .. escape(value) .. '"' .. (selected and " selected" or "") .. ">" ..
-				escape(text) .. "</option>"
+		local function option(value, text, selected, userData)
+			return '<option value="' .. escape(value) .. '"' .. (selected and " selected" or "") ..
+				(userData and ' data-i18n-user=""' or "") .. ">" .. escape(text) .. "</option>"
 		end
 
 		-- attributes: what tells the check box apart, e.g. 'id="multi-processing"'.
@@ -188,7 +188,8 @@
 		end
 
 		local function milliseconds(frames, sampleRate)
-			return string.format("%.1f ms", frames * 1000 / sampleRate)
+			return gnubase.ui.translate{id="studioSetup.milliseconds",
+				arguments={value=string.format("%.1f", frames * 1000 / sampleRate)}}
 		end
 
 		local function numberText(value)
@@ -211,33 +212,38 @@
 			setup.drivers = {}
 			setup.loadedDriver = ""
 			if device == nil then
-				options[1] = option("", "No Driver", true)
+				options[1] = option("", gnubase.ui.translate{id="studioSetup.noDriver"}, true)
 			end
 			for _, backend in ipairs(devices.backends) do
 				for _, info in ipairs(backend.devices or {}) do
 					setup.drivers[#setup.drivers + 1] = {backend = backend.name, device = info.id}
-					local text = backend.name .. " - " .. info.name .. (info.available == false and " (unavailable)" or "")
+					local unavailable = info.available == false and
+						" (" .. gnubase.ui.translate{id="studioSetup.unavailable"} .. ")" or ""
+					local text = backend.name .. " - " .. info.name .. unavailable
 					local selected = device ~= nil and device.backend == backend.name and device.id == info.id
 					if selected then
 						setup.loadedDriver = tostring(#setup.drivers)
 					end
-					options[#options + 1] = option(#setup.drivers, text, selected)
+					options[#options + 1] = option(#setup.drivers, text, selected, true)
 				end
 			end
-			local rml = field("Audio Driver",
+			local rml = field(gnubase.ui.translate{id="studioSetup.audioDriver"},
 				'<select id="driver" onchange="StudioSetup.touchDriver(document)">' .. table.concat(options) .. "</select>")
 			if device ~= nil then
-				rml = rml .. field("Input Latency", '<span id="input-latency">' ..
+				rml = rml .. field(gnubase.ui.translate{id="studioSetup.inputLatency"}, '<span id="input-latency">' ..
 					milliseconds(device.inputLatency, device.sampleRate) .. "</span>") ..
-					field("Output Latency", '<span id="output-latency">' ..
+					field(gnubase.ui.translate{id="studioSetup.outputLatency"}, '<span id="output-latency">' ..
 					milliseconds(device.outputLatency, device.sampleRate) .. "</span>") ..
-					field("HW Sample Rate", "<span>" .. numberText(device.sampleRate) .. " Hz</span>") ..
-					field("Adjust for Record Latency", checkbox('id="adjust-record-latency"', device.adjustRecordLatency)) ..
-					field("Record Shift (samples)", '<input type="text" id="record-shift" value="' ..
-					device.recordShift .. '"/>')
+					field(gnubase.ui.translate{id="studioSetup.hwSampleRate"},
+						"<span>" .. gnubase.ui.translate{id="studioSetup.hertz",
+							arguments={value=numberText(device.sampleRate)}} .. "</span>") ..
+					field(gnubase.ui.translate{id="studioSetup.adjustRecordLatency"},
+						checkbox('id="adjust-record-latency"', device.adjustRecordLatency)) ..
+					field(gnubase.ui.translate{id="studioSetup.recordShift"},
+						'<input type="text" id="record-shift" value="' .. device.recordShift .. '"/>')
 			end
-			return rml ..
-				field("Activate Multi Processing", checkbox('id="multi-processing"', status.processing.multiProcessing))
+			return rml .. field(gnubase.ui.translate{id="studioSetup.multiProcessing"},
+				checkbox('id="multi-processing"', status.processing.multiProcessing))
 		end
 
 		-- A select of values with current selected; current is added when values lack it, so that the select never
@@ -259,11 +265,19 @@
 
 		local function portRows(ports, input)
 			local rows = {}
+			local direction = input and gnubase.ui.translate{id="studioSetup.in"} or
+				gnubase.ui.translate{id="studioSetup.out"}
+			local state = function(active)
+				if active then
+					return gnubase.ui.translate{id="studioSetup.active"}
+				end
+				return gnubase.ui.translate{id="studioSetup.inactive"}
+			end
 			for _, port in ipairs(ports) do
 				rows[#rows + 1] = '<tr class="port" name="' .. escape(port.name) .. '" input="' .. tostring(input) ..
-					'"><td>' .. (input and "In" or "Out") .. "</td><td>" .. escape(port.name) ..
+					'"><td>' .. direction .. '</td><td data-i18n-user="">' .. escape(port.name) ..
 					'</td><td><input type="text" class="show-as" value="' .. escape(port.showAs) .. '"/></td><td>' ..
-					checkbox('class="visible"', port.visible) .. "</td><td>" .. (port.visible and "Active" or "Inactive") ..
+					checkbox('class="visible"', port.visible) .. "</td><td>" .. state(port.visible) ..
 					"</td></tr>"
 			end
 			return table.concat(rows)
@@ -271,8 +285,9 @@
 
 		-- Above a ports table: its Reset button, #reset-audio-ports or #reset-midi-ports.
 		local function portsTitle(id)
-			return field("Ports", '<button id="reset-' .. id .. '" onclick="StudioSetup.resetPorts(document, \'' .. id ..
-				'\')">Reset</button>')
+			return field(gnubase.ui.translate{id="studioSetup.ports"},
+				'<button id="reset-' .. id .. '" onclick="StudioSetup.resetPorts(document, \'' .. id .. '\')">' ..
+				escape(gnubase.ui.translate{id="studioSetup.reset"}) .. "</button>")
 		end
 
 		-- The open device's page. audio.get's device lists its sample rates, block sizes and clock sources, current
@@ -280,7 +295,7 @@
 		local function audioDevicePage(status, ports)
 			local device = status.device
 			if device == nil then
-				return "<p>No audio device.</p>"
+				return "<p>" .. escape(gnubase.ui.translate{id="studioSetup.noAudioDevice"}) .. "</p>"
 			end
 			local clockSources = device.clockSources or {}
 			local clock = ""
@@ -292,58 +307,113 @@
 					options[1] = option("", "", true)
 				end
 				for _, name in ipairs(clockSources) do
-					options[#options + 1] = option(name, name, name == device.clockSource)
+					options[#options + 1] = option(name, name, name == device.clockSource, true)
 				end
-				clock = field("Clock Source", '<select id="clock-source">' .. table.concat(options) .. "</select>")
+				clock = field(gnubase.ui.translate{id="studioSetup.clockSource"},
+					'<select id="clock-source">' .. table.concat(options) .. "</select>")
 			end
 			return '<div class="field"><button id="control-panel" onclick="StudioSetup.controlPanel(document)"' ..
-				(device.controlPanel and "" or " disabled") .. ">Control Panel</button></div>" ..
-				field("Input Latency", "<span>" .. milliseconds(device.inputLatency, device.sampleRate) .. "</span>") ..
-				field("Output Latency", "<span>" .. milliseconds(device.outputLatency, device.sampleRate) .. "</span>") ..
-				field("Sample Rate", choices("sample-rate", device.sampleRates or {}, device.sampleRate)) ..
-				field("Buffer Size", choices("block-size", device.blockSizes or {}, device.blockSize)) .. clock ..
-				field("Externally Clocked", checkbox('id="externally-clocked"', device.externallyClocked)) ..
-				field("Direct Monitoring",
+				(device.controlPanel and "" or " disabled") .. ">" ..
+				escape(gnubase.ui.translate{id="studioSetup.controlPanel"}) .. "</button></div>" ..
+				field(gnubase.ui.translate{id="studioSetup.inputLatency"},
+					"<span>" .. milliseconds(device.inputLatency, device.sampleRate) .. "</span>") ..
+				field(gnubase.ui.translate{id="studioSetup.outputLatency"},
+					"<span>" .. milliseconds(device.outputLatency, device.sampleRate) .. "</span>") ..
+				field(gnubase.ui.translate{id="studioSetup.sampleRate"},
+					choices("sample-rate", device.sampleRates or {}, device.sampleRate)) ..
+				field(gnubase.ui.translate{id="studioSetup.bufferSize"},
+					choices("block-size", device.blockSizes or {}, device.blockSize)) .. clock ..
+				field(gnubase.ui.translate{id="studioSetup.externallyClocked"},
+					checkbox('id="externally-clocked"', device.externallyClocked)) ..
+				field(gnubase.ui.translate{id="studioSetup.directMonitoring"},
 					checkbox('id="direct-monitoring"', device.directMonitoring, not device.canMonitorDirectly)) ..
 				portsTitle("audio-ports") ..
-				'<table class="ports"><thead><tr><td>I/O</td><td>Port System Name</td><td>Show As</td><td>Visible</td>' ..
-				'<td>State</td></tr></thead><tbody id="audio-ports">' .. portRows(ports.inputs, true) ..
+				'<table class="ports"><thead><tr><td>' .. gnubase.ui.translate{id="studioSetup.io"} .. "</td><td>" ..
+				gnubase.ui.translate{id="studioSetup.portSystemName"} .. "</td><td>" ..
+				gnubase.ui.translate{id="studioSetup.showAs"} .. "</td><td>" ..
+				gnubase.ui.translate{id="studioSetup.visible"} .. "</td><td>" ..
+				gnubase.ui.translate{id="studioSetup.state"} ..
+				'</td></tr></thead><tbody id="audio-ports">' .. portRows(ports.inputs, true) ..
 				portRows(ports.outputs, false) .. "</tbody></table>"
 		end
 
 		local function midiPage(ports)
 			local rows = {}
 			for index, port in ipairs(ports) do
-				local state = not port.present and "Not Present" or (port.visible and "Active" or "Inactive")
+				local state
+				if not port.present then
+					state = gnubase.ui.translate{id="studioSetup.notPresent"}
+				elseif port.visible then
+					state = gnubase.ui.translate{id="studioSetup.active"}
+				else
+					state = gnubase.ui.translate{id="studioSetup.inactive"}
+				end
+				local direction = port.input and gnubase.ui.translate{id="studioSetup.in"} or
+					gnubase.ui.translate{id="studioSetup.out"}
 				rows[#rows + 1] = '<tr class="port" index="' .. index .. '" name="' .. escape(port.name) .. '"><td>' ..
-					(port.input and "In" or "Out") ..
-					"</td><td>" .. escape(port.name) .. '</td><td><input type="text" class="show-as" value="' ..
+					direction .. '</td><td data-i18n-user="">' .. escape(port.name) ..
+					'</td><td><input type="text" class="show-as" value="' ..
 					escape(port.showAs) .. '"/></td><td>' .. checkbox('class="visible"', port.visible) .. "</td><td>" ..
 					state .. "</td><td>" .. (port.input and checkbox('class="all-inputs"', port.inAllInputs) or "") ..
 					"</td></tr>"
 			end
 			return portsTitle("midi-ports") ..
-				'<table class="ports"><thead><tr><td>I/O</td><td>Port System Name</td><td>Show As</td>' ..
-				"<td>Visible</td><td>State</td><td>In 'All MIDI Inputs'</td></tr></thead><tbody id=\"midi-ports\">" ..
+				'<table class="ports"><thead><tr><td>' .. gnubase.ui.translate{id="studioSetup.io"} .. "</td><td>" ..
+				gnubase.ui.translate{id="studioSetup.portSystemName"} .. "</td><td>" ..
+				gnubase.ui.translate{id="studioSetup.showAs"} .. "</td><td>" ..
+				gnubase.ui.translate{id="studioSetup.visible"} .. "</td><td>" ..
+				gnubase.ui.translate{id="studioSetup.state"} .. "</td><td>" ..
+				gnubase.ui.translate{id="studioSetup.inAllMidiInputs"} ..
+				"</td></tr></thead><tbody id=\"midi-ports\">" ..
 				table.concat(rows) .. "</tbody></table>"
 		end
 
 		-- The Note Expression Input page (reference manual pp. 1295-1298): the MIDI Input list selects an input, whose
 		-- MPE setup (mpe in midi.ports) shows below it; each input has its fields, the others' hidden. Built again after
 		-- Apply, it keeps showing the input selected (setup.mpeShown, its backend/id).
-		local mpeModes = {{"off", "Off"}, {"lower", "MPE Mode, Lower Zone"}, {"upper", "MPE Mode, Upper Zone"},
-			{"rotation", "Channel Rotation"}, {"both", "MPE Mode, Both Zones"}}
-		local initialsX = {{"off", "Off"}, {"center", "Center (64)"}}
-		local initialsY = {{"off", "Off"}, {"min", "Min (0)"}, {"center", "Center (64)"}, {"max", "Max (127)"}}
+		local mpeModes = {
+			{"off", gnubase.ui.translate{id="studioSetup.mpeOff"}},
+			{"lower", gnubase.ui.translate{id="studioSetup.mpeLower"}},
+			{"upper", gnubase.ui.translate{id="studioSetup.mpeUpper"}},
+			{"rotation", gnubase.ui.translate{id="studioSetup.mpeRotation"}},
+			{"both", gnubase.ui.translate{id="studioSetup.mpeBoth"}}
+		}
+		local initialsX = {
+			{"off", gnubase.ui.translate{id="studioSetup.mpeOff"}},
+			{"center", gnubase.ui.translate{id="studioSetup.center64"}}
+		}
+		local initialsY = {
+			{"off", gnubase.ui.translate{id="studioSetup.mpeOff"}},
+			{"min", gnubase.ui.translate{id="studioSetup.min0"}},
+			{"center", gnubase.ui.translate{id="studioSetup.center64"}},
+			{"max", gnubase.ui.translate{id="studioSetup.max127"}}
+		}
 		-- A dimension's MIDI Message (#1674): aftertouch, pitch bend or a controller.
-		local mpeMessages = {{"aftertouch", "Aftertouch"}, {"pitchBend", "Pitchbend"}}
+		local mpeMessages = {
+			{"aftertouch", gnubase.ui.translate{id="studioSetup.aftertouch"}},
+			{"pitchBend", gnubase.ui.translate{id="studioSetup.pitchBend"}}
+		}
 		for number = 0, 127 do
-			mpeMessages[#mpeMessages + 1] = {"cc" .. number, "CC " .. number .. (number == 74 and " (Brightness)" or "")}
+			local label
+			if number == 74 then
+				label = gnubase.ui.translate{id="studioSetup.ccBrightness", arguments={number=tostring(number)}}
+			else
+				label = gnubase.ui.translate{id="studioSetup.cc", arguments={number=tostring(number)}}
+			end
+			mpeMessages[#mpeMessages + 1] = {"cc" .. number, label}
 		end
 		-- Its Note Expression Assignment.
-		local mpeExpressions = {{"none", "None"}, {"volume", "Volume"}, {"pan", "Pan"}, {"tuning", "Tuning"},
-			{"vibrato", "Vibrato"}, {"expression", "Expression"}, {"brightness", "Brightness"}, {"pressure", "Pressure"},
-			{"polyPressure", "MIDI PolyPressure"}}
+		local mpeExpressions = {
+			{"none", gnubase.ui.translate{id="studioSetup.none"}},
+			{"volume", gnubase.ui.translate{id="studioSetup.expressionVolume"}},
+			{"pan", gnubase.ui.translate{id="studioSetup.expressionPan"}},
+			{"tuning", gnubase.ui.translate{id="studioSetup.expressionTuning"}},
+			{"vibrato", gnubase.ui.translate{id="studioSetup.expressionVibrato"}},
+			{"expression", gnubase.ui.translate{id="studioSetup.expressionExpression"}},
+			{"brightness", gnubase.ui.translate{id="studioSetup.expressionBrightness"}},
+			{"pressure", gnubase.ui.translate{id="studioSetup.expressionPressure"}},
+			{"polyPressure", gnubase.ui.translate{id="studioSetup.expressionPolyPressure"}}
+		}
 		-- The members of mpe that the page edits with a select, by its class.
 		local mpeSelects = {mode = "mpe-mode", initialX = "mpe-initial-x", initialY = "mpe-initial-y",
 			xMessage = "mpe-x-message", pressureMessage = "mpe-pressure-message", yMessage = "mpe-y-message",
@@ -375,17 +445,26 @@
 		local function describe(bytes)
 			local status, channel = bytes[1] & 0xF0, (bytes[1] & 0x0F) + 1
 			local first, second = bytes[2] or 0, bytes[3] or 0
-			local kinds = {[0x80] = "Note Off " .. first .. " " .. second, [0x90] = "Note On " .. first .. " " .. second,
-				[0xA0] = "Poly Pressure " .. first .. " " .. second, [0xB0] = "CC " .. first .. " " .. second,
-				[0xC0] = "Program " .. first, [0xD0] = "Aftertouch " .. first,
-				[0xE0] = "Pitchbend " .. (first + (second << 7))}
+			local pair = {first = tostring(first), second = tostring(second)}
+			local kinds = {
+				[0x80] = gnubase.ui.translate{id="studioSetup.midiNoteOff", arguments=pair},
+				[0x90] = gnubase.ui.translate{id="studioSetup.midiNoteOn", arguments=pair},
+				[0xA0] = gnubase.ui.translate{id="studioSetup.midiPolyPressure", arguments=pair},
+				[0xB0] = gnubase.ui.translate{id="studioSetup.midiCc", arguments=pair},
+				[0xC0] = gnubase.ui.translate{id="studioSetup.midiProgram", arguments={first=tostring(first)}},
+				[0xD0] = gnubase.ui.translate{id="studioSetup.midiAftertouch", arguments={first=tostring(first)}},
+				[0xE0] = gnubase.ui.translate{id="studioSetup.midiPitchbend",
+					arguments={value=tostring(first + (second << 7))}}
+			}
 			if status == 0x90 and second == 0 then
 				status = 0x80
 			end
 			if kinds[status] == nil then
-				return "System " .. string.format("%02X", bytes[1])
+				return gnubase.ui.translate{id="studioSetup.midiSystem",
+					arguments={byte=string.format("%02X", bytes[1])}}
 			end
-			return "Ch " .. channel .. " " .. kinds[status]
+			return gnubase.ui.translate{id="studioSetup.midiChannel",
+				arguments={channel=tostring(channel), message=kinds[status]}}
 		end
 
 		local function activityRml(key)
@@ -408,41 +487,52 @@
 				if port.input then
 					local mpe = port.mpe
 					local shown = portKey(port) == shownKey
-					inputs[#inputs + 1] = option(index, port.showAs, shown)
+					inputs[#inputs + 1] = option(index, port.showAs, shown, true)
 					fields[#fields + 1] = '<div class="mpe-port' .. (shown and " shown" or "") .. '" index="' .. index ..
 						'">' ..
-						(port.mpeDevice and field("Detected Device", '<span class="mpe-device">' ..
-							escape(port.mpeDevice) .. "</span>") or "") ..
-						field("Pressure MIDI Message", named("mpe-pressure-message", mpeMessages, mpe.pressureMessage)) ..
-						field("Pressure Note Expression", named("mpe-pressure-expression", mpeExpressions,
-							mpe.pressureExpression)) ..
-						field("Horizontal/X MIDI Message", named("mpe-x-message", mpeMessages, mpe.xMessage)) ..
-						field("Horizontal/X Initial Value", named("mpe-initial-x", initialsX, mpe.initialX)) ..
-						field("Use for Tuning", checkbox('class="mpe-tuning" onchange="StudioSetup.mpeTuningChanged(element)"',
-							mpe.tuning)) ..
-						field("Pitch Range", '<input type="text" class="mpe-pitch-range" value="' .. mpe.pitchRange ..
-							'"/>') ..
-						field("Horizontal/X Note Expression", named("mpe-x-expression", mpeExpressions,
-							mpe.tuning and "tuning" or mpe.xExpression, ' own="' .. mpe.xExpression ..
-							'" onchange="StudioSetup.mpeXExpressionChanged(element)"' .. (mpe.tuning and " disabled" or ""))) ..
-						field("Vertical/Y MIDI Message", named("mpe-y-message", mpeMessages, mpe.yMessage)) ..
-						field("Vertical/Y Initial Value", named("mpe-initial-y", initialsY, mpe.initialY)) ..
-						field("Vertical/Y Note Expression", named("mpe-y-expression", mpeExpressions, mpe.yExpression)) ..
-						field("Multi-Channel Input Mode", named("mpe-mode", mpeModes, mpe.mode,
-							' onchange="StudioSetup.mpeModeChanged(element)"')) ..
-						field("Used Channels", numbered("mpe-channels", 16, mpe.channels)) ..
-						field("Upper Zone Channels", numbered("mpe-upper-channels", 13, mpe.upperChannels,
-							mpe.mode ~= "both")) ..
-						field("First Channel", numbered("mpe-first-channel", 16, mpe.firstChannel,
-							mpe.mode ~= "rotation")) ..
-						field("MIDI Activity", "") ..
+						(port.mpeDevice and field(gnubase.ui.translate{id="studioSetup.detectedDevice"},
+							'<span class="mpe-device" data-i18n-user="">' .. escape(port.mpeDevice) .. "</span>") or "") ..
+						field(gnubase.ui.translate{id="studioSetup.pressureMidiMessage"},
+							named("mpe-pressure-message", mpeMessages, mpe.pressureMessage)) ..
+						field(gnubase.ui.translate{id="studioSetup.pressureNoteExpression"},
+							named("mpe-pressure-expression", mpeExpressions, mpe.pressureExpression)) ..
+						field(gnubase.ui.translate{id="studioSetup.xMidiMessage"},
+							named("mpe-x-message", mpeMessages, mpe.xMessage)) ..
+						field(gnubase.ui.translate{id="studioSetup.xInitialValue"},
+							named("mpe-initial-x", initialsX, mpe.initialX)) ..
+						field(gnubase.ui.translate{id="studioSetup.useForTuning"},
+							checkbox('class="mpe-tuning" onchange="StudioSetup.mpeTuningChanged(element)"',
+								mpe.tuning)) ..
+						field(gnubase.ui.translate{id="studioSetup.pitchRange"},
+							'<input type="text" class="mpe-pitch-range" value="' .. mpe.pitchRange .. '"/>') ..
+						field(gnubase.ui.translate{id="studioSetup.xNoteExpression"},
+							named("mpe-x-expression", mpeExpressions, mpe.tuning and "tuning" or mpe.xExpression,
+								' own="' .. mpe.xExpression ..
+								'" onchange="StudioSetup.mpeXExpressionChanged(element)"' ..
+								(mpe.tuning and " disabled" or ""))) ..
+						field(gnubase.ui.translate{id="studioSetup.yMidiMessage"},
+							named("mpe-y-message", mpeMessages, mpe.yMessage)) ..
+						field(gnubase.ui.translate{id="studioSetup.yInitialValue"},
+							named("mpe-initial-y", initialsY, mpe.initialY)) ..
+						field(gnubase.ui.translate{id="studioSetup.yNoteExpression"},
+							named("mpe-y-expression", mpeExpressions, mpe.yExpression)) ..
+						field(gnubase.ui.translate{id="studioSetup.multiChannelInputMode"},
+							named("mpe-mode", mpeModes, mpe.mode, ' onchange="StudioSetup.mpeModeChanged(element)"')) ..
+						field(gnubase.ui.translate{id="studioSetup.usedChannels"},
+							numbered("mpe-channels", 16, mpe.channels)) ..
+						field(gnubase.ui.translate{id="studioSetup.upperZoneChannels"},
+							numbered("mpe-upper-channels", 13, mpe.upperChannels, mpe.mode ~= "both")) ..
+						field(gnubase.ui.translate{id="studioSetup.firstChannel"},
+							numbered("mpe-first-channel", 16, mpe.firstChannel, mpe.mode ~= "rotation")) ..
+						field(gnubase.ui.translate{id="studioSetup.midiActivity"}, "") ..
 						'<div class="mpe-activity">' .. activityRml(portKey(port)) .. "</div></div>"
 				end
 			end
 			if #inputs == 0 then
-				return "<p>No MIDI input.</p>"
+				return "<p>" .. escape(gnubase.ui.translate{id="studioSetup.noMidiInput"}) .. "</p>"
 			end
-			return field("MIDI Input", '<select id="mpe-input" onchange="StudioSetup.showMpeInput(document, ' ..
+			return field(gnubase.ui.translate{id="studioSetup.midiInput"},
+				'<select id="mpe-input" onchange="StudioSetup.showMpeInput(document, ' ..
 				"element:GetAttribute('value'))\">" .. table.concat(inputs) .. "</select>") .. table.concat(fields)
 		end
 
@@ -453,37 +543,48 @@
 			for slot = 0, 7 do
 				local binding = (remote.controls or {})[slot + 1]
 				local selected = remote.learn == slot
+				local status = binding ~= nil and gnubase.ui.translate{id="studioSetup.controlChange"} or ""
+				local channel = binding ~= nil and
+					gnubase.ui.translate{id="studioSetup.remoteChannel", arguments={channel=tostring(binding.channel + 1)}} or
+					""
+				local controller = binding ~= nil and
+					gnubase.ui.translate{id="studioSetup.remoteController", arguments={controller=tostring(binding.controller)}} or
+					""
 				rows[#rows + 1] = '<tr class="remote-control' .. (selected and " selected" or "") .. '" slot="' .. slot ..
-					'" onclick="StudioSetup.remoteSelect(document, ' .. slot .. ')"><td class="remote-name">QuickControl ' ..
-					(slot + 1) .. '</td><td class="remote-status">' ..
-					(binding ~= nil and "Control Change" or "") .. '</td><td class="remote-channel">' ..
-					(binding ~= nil and ("Ch " .. (binding.channel + 1)) or "") ..
-					'</td><td class="remote-controller">' ..
-					(binding ~= nil and ("CC " .. binding.controller) or "") .. "</td></tr>"
+					'" onclick="StudioSetup.remoteSelect(document, ' .. slot .. ')"><td class="remote-name">' ..
+					escape(gnubase.ui.translate{id="studioSetup.quickControl", arguments={number=tostring(slot + 1)}}) ..
+					'</td><td class="remote-status">' .. status .. '</td><td class="remote-channel">' .. channel ..
+					'</td><td class="remote-controller">' .. controller .. "</td></tr>"
 			end
 			return table.concat(rows)
 		end
 
 		local function remotePage(remote, ports)
-			local options = {option("", "None", remote.input == "")}
+			local options = {option("", gnubase.ui.translate{id="studioSetup.none"}, remote.input == "")}
 			local found = remote.input == ""
 			for _, port in ipairs(ports) do
 				if port.input then
 					local key = port.backend .. "/in/" .. port.id
 					local selected = key == remote.input
 					found = found or selected
-					options[#options + 1] = option(key, port.backend .. " - " .. port.showAs, selected)
+					options[#options + 1] = option(key, port.backend .. " - " .. port.showAs, selected, true)
 				end
 			end
 			if not found then
-				options[#options + 1] = option(remote.input, remote.input, true)
+				options[#options + 1] = option(remote.input, remote.input, true, true)
 			end
-			return field("MIDI Input", '<select id="remote-input">' .. table.concat(options) .. "</select>") ..
-				field("Pick-up Mode", checkbox('id="remote-pickup"', remote.pickup)) ..
-				field("Learn", checkbox('id="remote-learn" onchange="StudioSetup.remoteLearnChanged(document, element)"',
-					remote.learn ~= nil)) ..
-				'<table class="remote-controls"><thead><tr><td>Control Name</td><td>MIDI Status</td>' ..
-				"<td>Channel</td><td>Address</td></tr></thead><tbody id=\"remote-controls\">" ..
+			return field(gnubase.ui.translate{id="studioSetup.midiInput"},
+				'<select id="remote-input">' .. table.concat(options) .. "</select>") ..
+				field(gnubase.ui.translate{id="studioSetup.pickupMode"},
+					checkbox('id="remote-pickup"', remote.pickup)) ..
+				field(gnubase.ui.translate{id="studioSetup.learn"},
+					checkbox('id="remote-learn" onchange="StudioSetup.remoteLearnChanged(document, element)"',
+						remote.learn ~= nil)) ..
+				'<table class="remote-controls"><thead><tr><td>' .. gnubase.ui.translate{id="studioSetup.controlName"} ..
+				"</td><td>" .. gnubase.ui.translate{id="studioSetup.midiStatus"} .. "</td><td>" ..
+				gnubase.ui.translate{id="studioSetup.channel"} .. "</td><td>" ..
+				gnubase.ui.translate{id="studioSetup.address"} ..
+				'</td></tr></thead><tbody id="remote-controls">' ..
 				remoteControlRows(remote) .. "</tbody></table>"
 		end
 
@@ -495,19 +596,29 @@
 				return nil
 			end
 			local device = status.device
-			local instead = "the dummy device"
+			local instead = gnubase.ui.translate{id="studioSetup.dummyDevice"}
 			if device ~= nil and device.backend ~= "dummy" then
 				instead = device.backend .. " - " .. (device.name ~= "" and device.name or device.id)
 			end
-			return "Cannot use " .. failed.backend .. (failed.device ~= "" and " - " .. failed.device or "") .. ": " ..
-				failed.reason .. "; " .. instead .. " plays instead"
+			local name = failed.backend .. (failed.device ~= "" and " - " .. failed.device or "")
+			return gnubase.ui.translate{id="studioSetup.cannotUse",
+				arguments={device=name, reason=failed.reason, instead=instead}}
 		end
 
 		-- Shows the errors of commands that failed, and why the device chosen last can't be used.
 		local function report(document, errors)
 			local messages = {table.unpack(errors)}
-			messages[#messages + 1] = failure(setup.status)
-			document:GetElementById("studio-setup-message").inner_rml = escape(table.concat(messages, "; "))
+			local problem = failure(setup.status)
+			if problem ~= nil then
+				messages[#messages + 1] = problem
+			end
+			local message = document:GetElementById("studio-setup-message")
+			if errors.user or problem ~= nil then
+				message:SetAttribute("data-i18n-user", "")
+			else
+				message:RemoveAttribute("data-i18n-user")
+			end
+			message.inner_rml = escape(table.concat(messages, "; "))
 		end
 
 		-- The user picked another option of the Audio Driver list than the one it loaded with, maybe the loaded one
@@ -528,7 +639,14 @@
 			setup.remote = gnubase.quickControl.remote()
 			setup.learnOn = setup.remote.learn ~= nil
 			local device = setup.status.device
-			document:GetElementById("devices-device").inner_rml = escape(device and device.name or "Audio Device")
+			local deviceItem = document:GetElementById("devices-device")
+			if device ~= nil then
+				deviceItem:SetAttribute("data-i18n-user", "")
+				deviceItem.inner_rml = escape(device.name)
+			else
+				deviceItem:RemoveAttribute("data-i18n-user")
+				deviceItem.inner_rml = escape(gnubase.ui.translate{id="studioSetup.pageDevice"})
+			end
 			document:GetElementById("page-system").inner_rml = audioSystemPage(devices, setup.status)
 			document:GetElementById("page-device").inner_rml = audioDevicePage(setup.status, setup.audioPorts)
 			document:GetElementById("page-midi").inner_rml = midiPage(setup.midiPorts)
@@ -544,6 +662,7 @@
 					local item = list:AppendChild(document:CreateElement("listitem"))
 					item:SetClass("devices-mpe-device", true)
 					item:SetAttribute("value", "mpe" .. index)
+					item:SetAttribute("data-i18n-user", "")
 					item.inner_rml = escape(port.mpeDevice)
 				end
 			end
@@ -729,6 +848,7 @@
 			local ok, result = pcall(command, parameters)
 			if not ok then
 				errors[#errors + 1] = tostring(result)
+				errors.user = true
 			end
 			return ok
 		end
@@ -772,7 +892,7 @@
 			end
 			local recordShift = math.tointeger(tonumber(valueOf(document:GetElementById("record-shift"))))
 			if recordShift == nil then
-				errors[#errors + 1] = "Record Shift must be a whole number of samples"
+				errors[#errors + 1] = gnubase.ui.translate{id="studioSetup.recordShiftInvalid"}
 			elseif recordShift ~= device.recordShift then
 				changes.recordShift = recordShift
 			end
@@ -849,7 +969,7 @@
 				local port = setup.midiPorts[tonumber(fields:GetAttribute("index"))]
 				local pitchRange = math.tointeger(tonumber(valueOf(fields:QuerySelector("input.mpe-pitch-range"))))
 				if pitchRange == nil or pitchRange < 1 or pitchRange > 96 then
-					errors[#errors + 1] = "Pitch Range must be a whole number of semitones from 1 to 96"
+					errors[#errors + 1] = gnubase.ui.translate{id="studioSetup.pitchRangeInvalid"}
 				else
 					local mpe = {channels = math.tointeger(tonumber(valueOf(fields:QuerySelector("select.mpe-channels")))),
 						firstChannel = math.tointeger(tonumber(valueOf(fields:QuerySelector("select.mpe-first-channel")))),
@@ -920,16 +1040,17 @@
 		end
 	</script>
 </head>
-<body onload="StudioSetup.load(document)" onunload="StudioSetup.close()">
+<body onload="StudioSetup.load(document)" onunload="StudioSetup.close()"
+	data-i18n-document-title="studioSetup.title">
 	<dialog id="studio-setup">
-		<div class="dialog-titlebar">Studio Setup</div>
+		<div class="dialog-titlebar" data-i18n="studioSetup.title">Studio Setup</div>
 		<div class="content">
 			<listview id="studio-devices" value="system" onchange="StudioSetup.show(document, element:GetAttribute('value'))">
-				<listitem id="devices-system" value="system" class="selected">Audio System</listitem>
-				<listitem id="devices-device" value="device">Audio Device</listitem>
-				<listitem id="devices-midi" value="midi">MIDI Port Setup</listitem>
-				<listitem id="devices-mpe" value="mpe">Note Expression Input</listitem>
-				<listitem id="devices-remote" value="remote">Track Quick Controls</listitem>
+				<listitem id="devices-system" value="system" class="selected" data-i18n="studioSetup.pageSystem">Audio System</listitem>
+				<listitem id="devices-device" value="device" data-i18n="studioSetup.pageDevice">Audio Device</listitem>
+				<listitem id="devices-midi" value="midi" data-i18n="studioSetup.pageMidi">MIDI Port Setup</listitem>
+				<listitem id="devices-mpe" value="mpe" data-i18n="studioSetup.pageMpe">Note Expression Input</listitem>
+				<listitem id="devices-remote" value="remote" data-i18n="studioSetup.pageRemote">Track Quick Controls</listitem>
 			</listview>
 			<div class="page shown" id="page-system"/>
 			<div class="page" id="page-device"/>
@@ -939,10 +1060,11 @@
 		</div>
 		<div class="row">
 			<div id="studio-setup-message"/>
-			<button id="reset-device" title="Opens the audio device again" onclick="StudioSetup.reset(document)">Reset</button>
-			<button id="apply" onclick="StudioSetup.applyAndLoad(document)">Apply</button>
-			<button id="cancel" result="cancel">Cancel</button>
-			<button id="ok" class="primary" onclick="StudioSetup.ok(document)">OK</button>
+			<button id="reset-device" title="Opens the audio device again" data-i18n-title="studioSetup.resetTip"
+				onclick="StudioSetup.reset(document)" data-i18n="studioSetup.reset">Reset</button>
+			<button id="apply" onclick="StudioSetup.applyAndLoad(document)" data-i18n="studioSetup.apply">Apply</button>
+			<button id="cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="ok" class="primary" onclick="StudioSetup.ok(document)" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

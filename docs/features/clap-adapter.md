@@ -25,7 +25,7 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
   providers declare locations and filetypes; their metadata becomes `PresetInfo`s for this plugin, with the location
   flags inherited when a preset sets none, and `preset-load/2` loads one by location and load key; internal presets have
   an empty location and the plugin location kind), latency, tail (in samples, so read again for each activation;
-  `INT32_MAX` and more is infinite), remote controls (pages of eight parameters), context menus (the plugin's entries
+  `INT32_MAX` and more is infinite), voices (count, capacity and overlapping notes), remote controls (pages of eight parameters), context menus (the plugin's entries
   for its whole editor or one parameter: entries, check entries, separators and submenus; titles and other kinds the
   wrapper cannot represent are refused through the builder's `supports`), render and editors.
 - **Editors (`clap.gui` as the wrapper's `Gui`):** floating editors only for now: `is_api_supported` and `create` are
@@ -36,7 +36,7 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
   hide map one to one. `suggest_title` is called with the plugin's descriptor name after creation when the plugin
   offers it, and `set_transient` maps Win32, Cocoa and X11 handles from the wrapper's `WindowHandle`; a Wayland handle
   of another process is an xdg-foreign string that `clap_window_t` has no field for, so it returns false.
-- **The host (`clap_host_t`):** thread check, params, latency, tail, state, preset load, audio ports, surround and
+- **The host (`clap_host_t`):** thread check, params, latency, tail, voice info, state, preset load, audio ports, surround and
   ambisonic changes (both ask for an audio port rescan), note ports, context menus, gui, timers and POSIX file
   descriptor watches.
   - `clap_host_gui` routes `request_resize`, `request_show`, `request_hide` and `closed` to the host's `HostGui`
@@ -51,7 +51,7 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
     active.
   - `request_restart`, `request_process`, `request_callback` and the params' `request_flush` go to the `plugin::Host`
     at once.
-  - Calls that CLAP allows only on the main thread (parameter, audio port and note port rescans, latency and tail
+  - Calls that CLAP allows only on the main thread (parameter, audio port and note port rescans, latency, tail and voice info
     changes, a dirty state) wait for the next `onMainThread` when the plugin makes them on another thread; the adapter
     asks the host for that callback. The plugin's `on_main_thread` runs only after it asked for a callback itself.
   - `clap_host_context_menu` maps the host's `HostContextMenu`: `populate` adds the host's entries to the plugin's
@@ -67,7 +67,7 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 
 Embedded editors and parenting, real editor windows and frames, key forwarding (`guiKeyUnhandled`), resize hints
 through the wrapper, Wayland transient handles and the UI's `HostGui` receiver wait for #69. Also not mapped:
-voice info, track info, the host's log, and the GNUbase low-latency extension (#154 decides how plugins opt in). The
+track info, the host's log, and the GNUbase low-latency extension (#154 decides how plugins opt in). The
 remote stub and the engine do not implement `HostContextMenu` yet, so a plugin in a host process is not offered the
 host's context menu. The engine's remote proxy now carries configurable ports, port activation, voices, track info,
 context menus, presets, remote controls, gui and low-latency for the adapters that implement them (#283, #72).
@@ -77,8 +77,8 @@ context menus, presets, remote controls, gui and low-latency for the adapters th
 `tests/clap_adapter_tests.cpp` loads each CLAP test plugin (gain, synth, latency, paramstress, stateblob) through the
 adapter and compares it with the same plugin through the test format, bit for bit: in the test process (descriptions,
 audio and output events of 40 blocks with parameter changes and notes) and through the shipped host's CLAP format in a
-plugin host process; the hosted comparison also checks note ports, remote controls, context menus and the render
-extension. The test plugins' context menus match the test format's, and the test plugin's editor and context menu pass
+plugin host process; the hosted comparison also checks note ports, remote controls, context menus, the render
+extension and voice info. The test plugins' context menus match the test format's, and the test plugin's editor and context menu pass
 through a host process in every hosting mode. It also checks the state round trip, latency and restart requests, the
 tail, the absence of allocations while processing, preset discovery of the wrapped test plugins and of preset files
 (flags, plugin ids, extensions and loading by location and key), and, with a recording CLAP plugin, every conversion,
