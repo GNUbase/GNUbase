@@ -420,23 +420,48 @@ count × 16 bytes:
 
 First entry in the paired sample: tick 0, 4/4 — the DAWproject says `<TimeSignature numerator="4" denominator="4">`.
 
-### `MListNode` — the event list of one track
+### `MListNode` — a list, of a track's events or of a project's tracks
+
+A record body that is a list opens with a name and a u32 that says which kind of list it is:
 
 ```
-u32 len + string   track name (NUL + BOM form)
-header             [u32 0][u64 A][u64 B][u32 count]          (64-bit: 24 bytes)
-                   [u32 0][u32 A][u32 B][u32 count]          (32-bit: 16 bytes)
-child records      MMidiPartEvent / MAudioEvent / ...
+u32 len + string   name (NUL + BOM form; 15.x counts the BOM towards the length)
+u32 0              a part's event list ("MMidiPart"): the two document ids and the event count follow
+u32 1              a track list ("MListNode"): a 1.0, a zero and the record count follow
 ```
 
-`A` and `B` are identical for every list of one document — 610 and 879 in the paired sample, 523 and 752 in an 11.0
-file — so they are document-level ids rather than per-object ones (the master list of the stereo output channel is the
-one exception, with `A = 0xFFFFFFFFFFFFFFFF`). `count` is the number of child records that follow. The same header
-shape appears in `MMidiPart`, which is why the two are easy to confuse with a fixed `[u32]×6` layout.
+A part's event list:
 
-`MListNode` for that master list has only `u32 0` after the name and then children — the variants of this class are
-not uniform, so a reader should not assume a fixed header length. The first child of that list is the tempo track,
-which is how the arrangement reaches `MTempoTrackEvent` and `MSignatureTrackEvent`.
+```
+[u32 0][u64 A][u64 B][u32 eventCount]     (64-bit: 24 bytes)
+[u32 0][u32 A][u32 B][u32 eventCount]     (32-bit: 16 bytes)
+```
+
+A track list:
+
+```
+[u32 1][f64 1.0][u32 0][u16 recordCount]  (18 bytes, the same in both containers)
+```
+
+Both forms are verified in every generation: a 2.2.0 file's track list reads `1`, `1.0`, `0`, `2`, and a 14.0.5 `RIF2`
+one the same 18 bytes. `A` and `B` are identical for every part of one document — 610 and 879 in the paired sample, 523
+and 752 in an 11.0 file — so they are document-level ids, and their width follows the container. An earlier version of
+this document read the track list as a variant of the part header, with a u32 zero, ids and a u32 count; that was
+wrong, and a reader that expects it cannot open a single track list.
+
+The records of a track list are the project's top-level tracks: `MFolderTrack`, which holds a track list of its own and
+a `MTrack`, or one of the track events (`MInstrumentTrackEvent`, `MMidiTrackEvent`, `MAudioTrackEvent`,
+`MDrumTrackEvent`, `MDeviceTrackEvent`, ...), which hold the track's `MListNode` and its device object. Most are
+instances of a class that an earlier record of the same payload defines, so a reader has to name them from their
+`0x80…|offset` tag before it can tell a track from anything else. The conductor tracks (`MTempoTrackEvent`,
+`MSignatureTrackEvent`, `MMarkerTrackEvent`) are records of the same list, which is how the arrangement reaches the
+project's tempo and time signature.
+
+**A track's record does not delimit the records that follow it.** In a 14.0.5 project the records of a folder's track
+list run past that list's declared `bodyLen` by 15 %, and one `MMarkerTrackEvent` record's body is four bytes shorter
+than the records after it, which puts the next tag four bytes late. A reader that walks a list by its `bodyLen` and its
+`recordCount` therefore loses the track structure: every part still decodes, with its notes, but which track it belongs
+to does not. Section 9 keeps that open.
 
 ### `MMidiPartEvent` (v2) — a MIDI part on the timeline
 
@@ -734,10 +759,14 @@ Then, per class, decode bodies with the layouts in section 5. Working rules that
 
 Honest list, so nobody re-derives these:
 
-- What the two document-level ids `A` and `B` in the `MListNode`/`MMidiPart` headers mean. They are not offsets, they
-  are identical for all lists of a document, and the master list has `A = 0xFFFFFFFFFFFFFFFF`. Guesses (class ids,
-  arrangement ids) are unverified.
-- The `u16` at the start of `MMidiPartEvent` and `MAudioEvent` bodies (always 0 in the samples).
+- Which track a part belongs to. A part's event names it, and its notes decode, but the records of a track list do not
+  delimit their tracks (section 6), so a reader that walks them tolerantly finds every part of a project and none of
+  the boundaries. The importer in `engine/cpr` therefore reports a project's parts in file order, without grouping them
+  by track, and the track list only as far as folders and their names go.
+- What the two document-level ids `A` and `B` of a part's event list mean. They are not offsets and are identical for
+  every part of a document; guesses (document ids, class ids) are unverified.
+- The `u16` at the start of `MMidiPartEvent` and `MAudioEvent` bodies (always 0 in the samples), and the `f64 1.0` and
+  `u32 0` of a track list's header.
 - The `0x0006` marker that opens every attribute group of type 2. It never changes, so it is untested as a field.
 - The classes 15 and 16 bring, beyond their names: score symbols (`MScoreEvent`, `GlobalScoreSymbolsTrack`,
   `ScGlobalPart`, `ScMeasureTrack`, `ScAttrib`), play ranges (`MPlayRangeEvent`, `MPlayRangeListItem`,

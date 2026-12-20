@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -72,6 +73,9 @@ namespace gnubase::engine::cpr
 		std::size_t archOffset = 0;
 		std::size_t archSize = 0;
 		std::vector<Record> records;
+		// The class definitions of every body of the section, by their offset in its ARCH payload: an instance names
+		// the class it is one of this way.
+		std::map<std::size_t, std::string> definitions;
 	};
 
 	// The version block: what wrote the file. The application name is the vendor's product name, which the naming
@@ -105,16 +109,22 @@ namespace gnubase::engine::cpr
 		const Section* findSection(const std::string& name) const;
 	};
 
-	// The name and the two document ids that open an event list ("MListNode") and a MIDI part ("MMidiPart"). The
-	// master list of a project has no ids, only the name and the count.
+	// What opens a list: a MIDI part's event list ("MMidiPart") or a track list ("MListNode"). Both start with the
+	// name and a u32 that says which of the two it is.
 	struct ListHeader
 	{
+		enum class Kind
+		{
+			EventList, // "MMidiPart": the two document ids and the event count, then the events
+			TrackList, // "MListNode": a 1.0, a zero and a u16 count, then that many records
+		};
+
 		std::string name;
-		bool hasIds = false;
-		std::uint64_t firstId = 0;
-		std::uint64_t secondId = 0;
-		std::uint32_t count = 0;  // child records that follow
-		std::size_t children = 0; // file offset where they begin
+		Kind kind = Kind::EventList;
+		std::uint64_t firstId = 0;  // EventList only
+		std::uint64_t secondId = 0; // EventList only
+		std::uint32_t count = 0;    // events, or records, that follow
+		std::size_t children = 0;   // file offset where they begin
 	};
 
 	ListHeader readListHeader(const Document& document, const Record& record);
@@ -181,6 +191,60 @@ namespace gnubase::engine::cpr
 	};
 
 	std::vector<SignaturePoint> readSignatureTrack(const Document& document, const Record& record);
+
+	// A timeline event that holds a part: where it starts, its length, and where in the part's own content it begins,
+	// all in ticks (480 per quarter).
+	struct TimelineEvent
+	{
+		double start = 0;
+		double length = 0;
+		double offset = 0;
+	};
+
+	TimelineEvent readTimelineEvent(const Document& document, const Record& record);
+
+	// A part of a track, with the notes it holds.
+	struct ArrangedPart
+	{
+		TimelineEvent span;
+		MidiPart content;
+	};
+
+	// A track of the project's track list. A folder track holds the tracks that are in it.
+	struct ArrangedTrack
+	{
+		enum class Kind
+		{
+			Midi,
+			Instrument,
+			Audio,
+			Folder,
+			Other,
+		};
+
+		std::string name;
+		Kind kind = Kind::Other;
+		std::string className;             // the format's own name for the track, which says what it holds
+		std::vector<ArrangedTrack> tracks; // a folder track's tracks, in file order
+	};
+
+	// The musical content of a project file: its parts and notes, the track list they hang from, and its tempo and
+	// time signatures. The parts are in file order but not grouped by track: a track's record does not delimit the
+	// records that follow it, so which track a part belongs to is not something the records still say (section 9 of
+	// docs/cpr-format.md).
+	struct Arrangement
+	{
+		std::vector<ArrangedTrack> tracks;      // the track list, folders with the tracks inside them
+		std::vector<ArrangedPart> parts;        // every MIDI part of the arrangement, in file order
+		std::vector<TempoPoint> tempo;          // of the tempo track, in file order
+		std::vector<SignaturePoint> signatures; // of the time signature track, in file order
+		std::size_t audioEvents = 0;            // audio events, whose clips this reader does not decode
+		std::size_t undecodedParts = 0;         // parts that stopped early or did not decode at all
+	};
+
+	// Reads the arrangement of a document: the track list below the arrangement record, each track with its parts and
+	// their notes, and the tempo and time signatures of the project. Throws Error for a document without them.
+	Arrangement readArrangement(const Document& document);
 
 	// Reads a file, or bytes already in memory (`name` only labels errors). Throws Error on anything that does not add
 	// up: an unknown magic, a chunk or a body that runs past its parent, a record that is not a definition, a base

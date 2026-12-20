@@ -177,6 +177,7 @@ namespace gnubase::test::cprfixture
 		}
 
 		// The header an event list and a MIDI part share: a zero, the two document ids, and how many entries follow.
+		// What opens a part's event list: a zero, the two ids every part of a document carries, and the event count.
 		Bytes listHeader(std::size_t width, std::uint32_t count)
 		{
 			Bytes header;
@@ -184,6 +185,17 @@ namespace gnubase::test::cprfixture
 			appendNumber(header, 610, width);
 			appendNumber(header, 879, width);
 			appendNumber(header, count, 4);
+			return header;
+		}
+
+		// What opens a track list: a one, 1.0, a zero, and the record count as a u16.
+		Bytes trackListHeader(std::uint32_t count)
+		{
+			Bytes header;
+			appendNumber(header, 1, 4);
+			appendReal(header, 1.0);
+			appendNumber(header, 0, 4);
+			appendNumber(header, count, 2);
 			return header;
 		}
 
@@ -227,12 +239,12 @@ namespace gnubase::test::cprfixture
 			return body;
 		}
 
-		// One track: an event list whose children are its parts, each a timeline event with the part itself inside.
+		// One track: the timeline event that holds it, and inside that its event list, whose children are its parts.
 		Record listNode(const Track& track, std::size_t width, bool bom, bool bomInLength)
 		{
 			Record list = definition("MListNode", 6);
 			list.body = string(track.name, bom, bomInLength);
-			append(list.body, listHeader(width, static_cast<std::uint32_t>(track.parts.size())));
+			append(list.body, trackListHeader(static_cast<std::uint32_t>(track.parts.size())));
 			for (const Part& part : track.parts)
 			{
 				Record event = definition("MMidiPartEvent", 2);
@@ -243,7 +255,13 @@ namespace gnubase::test::cprfixture
 				event.children.push_back(definition("MMidiPart", 2, midiPartBody(part, width, bom, bomInLength)));
 				list.children.push_back(std::move(event));
 			}
-			return list;
+			Record trackEvent = definition("MMidiTrackEvent", 2);
+			appendNumber(trackEvent.body, 0, 2); // the u16 every timeline event starts with
+			appendReal(trackEvent.body, 0);
+			appendReal(trackEvent.body, 0);
+			appendReal(trackEvent.body, 0);
+			trackEvent.children.push_back(std::move(list));
+			return trackEvent;
 		}
 	}
 

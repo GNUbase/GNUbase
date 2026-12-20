@@ -5,6 +5,7 @@
 #include <array>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <sstream>
@@ -44,6 +45,21 @@ namespace gnubase::engine::cpr
 				}
 			}
 			return value;
+		}
+
+		// Names the instances whose class was defined later in the section than the instance: a scan that walks one
+		// body at a time meets an instance before the definition it refers to when the definition lies further down the
+		// file.
+		void nameInstances(Record& record, const std::map<std::size_t, std::string>& definitions)
+		{
+			if (record.kind == Record::Kind::Instance && record.className.empty())
+			{
+				const auto known = definitions.find(record.definition);
+				if (known != definitions.end())
+					record.className = known->second;
+			}
+			for (Record& child : record.children)
+				nameInstances(child, definitions);
 		}
 
 		// C++17 has no std::endian, so the one place that needs to know asks the machine itself.
@@ -530,12 +546,25 @@ namespace gnubase::engine::cpr
 						if (record.kind == Record::Kind::Definition)
 							definitions[record.offset] = record.className;
 					}
+					// The scan needs a class definition before the instance that refers to it can be skipped, so it
+					// runs twice: the first pass collects every definition the bytes hold, the second walks the same
+					// bodies again and now steps over the instances it could not follow before.
+					std::vector<Record> ignored;
+					for (const Record& record : section.records)
+					{
+						if (record.bodySize > 0)
+							scanChildren(m_document.bytes, record.bodyOffset, record.bodyOffset + record.bodySize,
+								section.archOffset, width, definitions, 0, ignored);
+					}
 					for (Record& record : section.records)
 					{
 						if (record.bodySize > 0)
 							scanChildren(m_document.bytes, record.bodyOffset, record.bodyOffset + record.bodySize,
 								section.archOffset, width, definitions, 0, record.children);
 					}
+					section.definitions = definitions;
+					for (Record& record : section.records)
+						nameInstances(record, section.definitions);
 				}
 			}
 
@@ -605,6 +634,24 @@ namespace gnubase::engine::cpr
 		return found;
 	}
 
+	// Whether the class is one of the records a track list holds: a track, or the conductor track of tempo, time
+	// signature or markers. A body's other objects, such as the track's device, are not.
+	bool isTrackClass(const std::string& className)
+	{
+		return className.size() > 5 && className.compare(className.size() - 5, 5, "Track") == 0 ||
+			className.find("TrackEvent") != std::string::npos;
+	}
+
+	// The records of that class anywhere below `record`, depth first, which is how a body's nested objects are found.
+	void collectClass(const Record& record, const std::string& className, std::vector<const Record*>& out)
+	{
+		for (const Record& child : record.children)
+			if (child.className == className)
+				out.push_back(&child);
+		for (const Record& child : record.children)
+			collectClass(child, className, out);
+	}
+
 	ListHeader readListHeader(const Document& document, const Record& record)
 	{
 		const std::size_t width = document.container == Container::Rif2 ? 8 : 4;
@@ -613,33 +660,177 @@ namespace gnubase::engine::cpr
 		ListHeader header;
 		header.name = cursor.string("a name");
 
-		// Both forms start with a u32 that is always zero. What follows is either two document ids and a count, or, for
-		// the master list of a project, the children themselves, which begin with an object tag: the high bit of the
-		// next field is what tells the two apart, and it is clear for an id.
-		if (cursor.number(4, "the first field of the header") != 0)
-			throw Error("at " + hex(record.bodyOffset) + ": \"" + record.className + "\" does not start with zero");
-
-		bool ids = false;
-		if (cursor.left() >= width)
+		// After the name comes a u32 that says which list this is: 0 for a part's events, 1 for a track list.
+		const std::uint64_t kind = cursor.number(4, "the kind of list");
+		if (kind == 0)
 		{
-			Cursor peek = cursor;
-			const std::uint64_t first = peek.number(width, "an id");
-			ids = (first >> (width * 8 - 1)) == 0;
-		}
-		if (ids && cursor.left() >= 2 * width + 4)
-		{
-			Cursor withIds = cursor;
-			header.hasIds = true;
-			header.firstId = withIds.number(width, "an id");
-			header.secondId = withIds.number(width, "an id");
-			header.count = static_cast<std::uint32_t>(withIds.number(4, "a count"));
-			header.children = withIds.offset();
+			// An event list: the two ids every part of the document carries, then how many events follow.
+			header.kind = ListHeader::Kind::EventList;
+			header.firstId = cursor.number(width, "an id");
+			header.secondId = cursor.number(width, "an id");
+			header.count = static_cast<std::uint32_t>(cursor.number(4, "an event count"));
+			header.children = cursor.offset();
 			return header;
 		}
-		header.hasIds = false;
-		header.count = static_cast<std::uint32_t>(record.children.size());
-		header.children = cursor.offset();
-		return header;
+		if (kind == 1)
+		{
+			// A track list: 1.0, a zero, and how many records follow, as a u16.
+			header.kind = ListHeader::Kind::TrackList;
+			cursor.real("the list header's version");
+			cursor.number(4, "the list header's unused field");
+			header.count = static_cast<std::uint32_t>(cursor.number(2, "a record count"));
+			header.children = cursor.offset();
+			return header;
+		}
+		throw Error("at " + hex(record.bodyOffset) + ": \"" + record.className + "\" holds a list of kind " +
+			std::to_string(kind) + ", neither a part's events nor a track list");
+	}
+
+	TimelineEvent readTimelineEvent(const Document& document, const Record& record)
+	{
+		const std::size_t end = record.bodyOffset + record.bodySize;
+		Cursor cursor(document.bytes, record.bodyOffset, end, "\"" + record.className + "\" body");
+		cursor.number(2, "a timeline event's first field");
+		TimelineEvent event;
+		event.start = cursor.real("the start of a part");
+		event.length = cursor.real("the length of a part");
+		event.offset = cursor.real("the offset of a part's content");
+		return event;
+	}
+
+	Arrangement readArrangement(const Document& document)
+	{
+		const Section* section = document.findSection("Arrangement1");
+		if (section == nullptr)
+			for (const Section& candidate : document.sections)
+				if (candidate.rootClass == "PArrangement")
+					section = &candidate;
+		if (section == nullptr)
+			throw Error("the file has no arrangement section");
+		const Record* root = nullptr;
+		for (const Record& record : section->records)
+			if (record.className == "PArrangement")
+				root = &record;
+		if (root == nullptr)
+			throw Error("the arrangement section holds no \"PArrangement\" record");
+		const Record* master = nullptr;
+		if (const Record* arrangementRoot = root->child("MRoot"))
+			master = arrangementRoot->child("MTrackList");
+		if (master == nullptr)
+			master = root->child("MTrackList");
+		if (master == nullptr)
+			throw Error("the arrangement holds no \"MTrackList\" record");
+
+		Arrangement arrangement;
+
+		// A record of a track list is a track when it holds an event list or, for a folder, another track list: the
+		// tolerant walk of bodies also finds class names in dense blobs, and those hold neither.
+		const std::function<std::vector<ArrangedTrack>(const Record&)> readTrackList =
+			[&](const Record& list) -> std::vector<ArrangedTrack>
+		{
+			std::vector<ArrangedTrack> tracks;
+			for (const Record& record : list.children)
+			{
+				if (!isTrackClass(record.className))
+					continue;
+				const Record* node = record.child("MListNode");
+				const Record* nested = record.child("MTrackList");
+				if (node == nullptr && nested == nullptr)
+					continue;
+				ArrangedTrack track;
+				track.className = record.className;
+				if (record.className == "MMidiTrackEvent")
+					track.kind = ArrangedTrack::Kind::Midi;
+				else if (record.className == "MInstrumentTrackEvent")
+					track.kind = ArrangedTrack::Kind::Instrument;
+				else if (record.className == "MAudioTrackEvent")
+					track.kind = ArrangedTrack::Kind::Audio;
+				else if (record.className == "MFolderTrack")
+					track.kind = ArrangedTrack::Kind::Folder;
+				// A folder's name is the name of the track list it holds; the other tracks name theirs.
+				try
+				{
+					track.name = readListHeader(document, node != nullptr ? *node : *nested).name;
+				}
+				catch (const Error&)
+				{
+				}
+				if (nested != nullptr)
+					track.tracks = readTrackList(*nested);
+				tracks.push_back(std::move(track));
+			}
+			return tracks;
+		};
+		arrangement.tracks = readTrackList(*master);
+
+		// Every part of the arrangement, in file order, whatever record holds it: the walk of a track's body stops at
+		// a body size that covers less than the records after it (section 9 of docs/cpr-format.md), so which track a
+		// part belongs to is not something these records still say.
+		std::vector<const Record*> partEvents;
+		collectClass(*root, "MMidiPartEvent", partEvents);
+		for (const Record* event : partEvents)
+		{
+			const Record* content = event->child("MMidiPart");
+			if (content == nullptr)
+			{
+				++arrangement.undecodedParts;
+				continue;
+			}
+			ArrangedPart part;
+			try
+			{
+				part.span = readTimelineEvent(document, *event);
+				part.content = readMidiPart(document, *content);
+			}
+			catch (const Error&)
+			{
+				++arrangement.undecodedParts;
+				continue;
+			}
+			if (!part.content.complete)
+				++arrangement.undecodedParts;
+			arrangement.parts.push_back(std::move(part));
+		}
+		std::vector<const Record*> audioEvents;
+		collectClass(*root, "MAudioEvent", audioEvents);
+		arrangement.audioEvents = audioEvents.size();
+
+		// The conductor tracks hold the project's tempo and time signature.
+		std::vector<const Record*> tempos;
+		std::vector<const Record*> signatures;
+		collectClass(*root, "MTempoTrackEvent", tempos);
+		collectClass(*root, "MSignatureTrackEvent", signatures);
+		for (const Record* record : tempos)
+		{
+			try
+			{
+				const TempoTrack tempo = readTempoTrack(document, *record);
+				if (!tempo.points.empty())
+				{
+					arrangement.tempo = tempo.points;
+					break;
+				}
+			}
+			catch (const Error&)
+			{
+			}
+		}
+		for (const Record* record : signatures)
+		{
+			try
+			{
+				const std::vector<SignaturePoint> points = readSignatureTrack(document, *record);
+				if (!points.empty())
+				{
+					arrangement.signatures = points;
+					break;
+				}
+			}
+			catch (const Error&)
+			{
+			}
+		}
+		return arrangement;
 	}
 
 	MidiPart readMidiPart(const Document& document, const Record& record)
@@ -828,4 +1019,5 @@ namespace gnubase::engine::cpr
 		}
 		return nullptr;
 	}
+
 }

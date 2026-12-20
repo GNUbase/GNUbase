@@ -328,17 +328,19 @@ TEST_CASE("the records of a body are its children", "[unit][cpr]")
 	REQUIRE(trackList != nullptr);
 	REQUIRE(trackList->children.size() == 1);
 
-	const Record& list = trackList->children.front();
-	CHECK(list.className == "MListNode");
-	REQUIRE(list.children.size() == 1);
-	CHECK(list.children.front().className == "MMidiPartEvent");
-	REQUIRE(list.children.front().children.size() == 1);
-	CHECK(list.children.front().children.front().className == "MMidiPart");
-	CHECK(list.childrenOf("MMidiPartEvent").size() == 1);
-	CHECK(list.child("MMidiPart") == nullptr); // it is a grandchild, not a child
+	const Record& track = trackList->children.front();
+	CHECK(track.className == "MMidiTrackEvent");
+	const Record* list = track.child("MListNode");
+	REQUIRE(list != nullptr);
+	REQUIRE(list->children.size() == 1);
+	CHECK(list->children.front().className == "MMidiPartEvent");
+	REQUIRE(list->children.front().children.size() == 1);
+	CHECK(list->children.front().children.front().className == "MMidiPart");
+	CHECK(list->childrenOf("MMidiPartEvent").size() == 1);
+	CHECK(list->child("MMidiPart") == nullptr); // it is a grandchild, not a child
 }
 
-TEST_CASE("an event list names a track and counts its parts", "[unit][cpr]")
+TEST_CASE("a track list names the track and counts its parts", "[unit][cpr]")
 {
 	Spec spec;
 	spec.tracks.push_back({"Drums", {Part{"One", 0, 1920, 0, {}}, Part{"Two", 1920, 960, 0, {}}}});
@@ -346,13 +348,30 @@ TEST_CASE("an event list names a track and counts its parts", "[unit][cpr]")
 
 	const Record* trackList = trackListOf(document);
 	REQUIRE(trackList != nullptr);
-	REQUIRE(!trackList->children.empty());
-	const ListHeader header = gnubase::engine::cpr::readListHeader(document, trackList->children.front());
+	const Record* list = find(*trackList, "MListNode");
+	REQUIRE(list != nullptr);
+	const ListHeader header = gnubase::engine::cpr::readListHeader(document, *list);
 
 	CHECK(header.name == "Drums");
-	CHECK(header.hasIds);
+	CHECK(header.kind == ListHeader::Kind::TrackList);
 	CHECK(header.count == 2);
-	// The two ids are the same for every list of a document, which is why they are part of the header.
+}
+
+TEST_CASE("a part's event list carries the document's two ids", "[unit][cpr]")
+{
+	Spec spec;
+	spec.tracks.push_back({"Drums", {Part{"One", 0, 1920, 0, {{36, 100, 0, 0, 120}}}}});
+	const Document document = read(spec);
+
+	const Record* trackList = trackListOf(document);
+	REQUIRE(trackList != nullptr);
+	const Record* part = find(*trackList, "MMidiPart");
+	REQUIRE(part != nullptr);
+	const ListHeader header = gnubase::engine::cpr::readListHeader(document, *part);
+
+	CHECK(header.kind == ListHeader::Kind::EventList);
+	CHECK(header.count == 1);
+	// The two ids are the same for every part of a document, which is why they are part of the header.
 	CHECK(header.firstId == 610);
 	CHECK(header.secondId == 879);
 }
@@ -365,7 +384,7 @@ TEST_CASE("a MIDI part decodes its notes", "[unit][cpr]")
 
 	const Record* trackList = trackListOf(document);
 	REQUIRE(trackList != nullptr);
-	const Record* part = find(trackList->children.front(), "MMidiPart");
+	const Record* part = find(*trackList, "MMidiPart");
 	REQUIRE(part != nullptr);
 	const MidiPart midi = gnubase::engine::cpr::readMidiPart(document, *part);
 
@@ -394,7 +413,7 @@ TEST_CASE("a part without events ends after its header", "[unit][cpr]")
 
 	const Record* trackList = trackListOf(document);
 	REQUIRE(trackList != nullptr);
-	const Record* part = find(trackList->children.front(), "MMidiPart");
+	const Record* part = find(*trackList, "MMidiPart");
 	REQUIRE(part != nullptr);
 	const MidiPart midi = gnubase::engine::cpr::readMidiPart(document, *part);
 
@@ -416,7 +435,7 @@ TEST_CASE("a name reads the same with the BOM inside or after its length", "[uni
 
 		const Record* trackList = trackListOf(document);
 		REQUIRE(trackList != nullptr);
-		const Record* part = find(trackList->children.front(), "MMidiPart");
+		const Record* part = find(*trackList, "MMidiPart");
 		REQUIRE(part != nullptr);
 		CHECK(gnubase::engine::cpr::readMidiPart(document, *part).name == "Fill");
 	}
@@ -431,7 +450,7 @@ TEST_CASE("a part skips an object where an event belongs", "[unit][cpr]")
 
 	const Record* trackList = trackListOf(document);
 	REQUIRE(trackList != nullptr);
-	const Record* part = find(trackList->children.front(), "MMidiPart");
+	const Record* part = find(*trackList, "MMidiPart");
 	REQUIRE(part != nullptr);
 	const MidiPart midi = gnubase::engine::cpr::readMidiPart(document, *part);
 
@@ -440,6 +459,46 @@ TEST_CASE("a part skips an object where an event belongs", "[unit][cpr]")
 	CHECK(midi.complete);
 	CHECK(midi.events.front().data1 == 60);
 	CHECK(midi.events.front().duration == 480.0);
+}
+
+TEST_CASE("the arrangement of a project comes out as tracks and parts", "[unit][cpr]")
+{
+	Spec spec;
+	spec.tracks.push_back({"Drums", {Part{"Fill", 960, 1920, 0, {{36, 100, 0, 0, 120}, {38, 90, 0, 480, 240}}}}});
+	const Document document = read(spec);
+
+	const gnubase::engine::cpr::Arrangement arrangement = gnubase::engine::cpr::readArrangement(document);
+
+	REQUIRE(arrangement.tracks.size() == 1);
+	CHECK(arrangement.tracks.front().name == "Drums");
+	CHECK(arrangement.tracks.front().kind == gnubase::engine::cpr::ArrangedTrack::Kind::Midi);
+	REQUIRE(arrangement.parts.size() == 1);
+	const gnubase::engine::cpr::ArrangedPart& part = arrangement.parts.front();
+	CHECK(part.span.start == 960.0);
+	CHECK(part.span.length == 1920.0);
+	CHECK(part.span.offset == 0.0);
+	CHECK(part.content.name == "Fill");
+	REQUIRE(part.content.events.size() == 2);
+	CHECK(part.content.events.front().data1 == 36);
+	CHECK(part.content.events.back().position == 480.0);
+	CHECK(arrangement.undecodedParts == 0);
+}
+
+TEST_CASE("the arrangement of a real project holds its parts and notes", "[unit][cpr]")
+{
+	const Document document = gnubase::engine::cpr::readFile(dataFile("cpr-2.2-midi.cpr"));
+	const gnubase::engine::cpr::Arrangement arrangement = gnubase::engine::cpr::readArrangement(document);
+
+	REQUIRE(!arrangement.tracks.empty());
+	REQUIRE(!arrangement.parts.empty());
+	// The one part of the fixture's single MIDI track, from its 32 events.
+	CHECK(arrangement.parts.front().content.eventCount == 32);
+	CHECK(arrangement.parts.front().content.events.size() == 32);
+	CHECK(arrangement.undecodedParts == 0);
+	REQUIRE(!arrangement.tempo.empty());
+	CHECK(std::abs(60.0 / arrangement.tempo.front().secondsPerBeat - 120.0) < 0.001);
+	REQUIRE(!arrangement.signatures.empty());
+	CHECK(arrangement.signatures.front().numerator == 4);
 }
 
 TEST_CASE("tempo and time signature come out of a real project", "[unit][cpr]")
@@ -530,25 +589,11 @@ TEST_CASE("every project file of a corpus parses", "[.][cpr][corpus]")
 				}
 			}
 
-			// The track lists say how many parts they hold, which is the number this walk has to find. An empty
-			// project declares none, so it is not a failure.
-			std::size_t declared = 0;
-			std::vector<const Record*> lists;
-			collect(root, "MListNode", lists);
-			for (const Record* list : lists)
-			{
-				try
-				{
-					const ListHeader header = gnubase::engine::cpr::readListHeader(document, *list);
-					if (header.hasIds) // the master list of the project counts tracks, not parts
-						declared += header.count;
-				}
-				catch (const Error&)
-				{
-				}
-			}
-			if (declared > 0 && decodedHere == 0)
-				failures.push_back(file + ": " + std::to_string(declared) + " parts declared, none decoded");
+			// A project that holds part events must decode some parts; an empty one holds none, which is no failure.
+			std::vector<const Record*> partEvents;
+			collect(root, "MMidiPartEvent", partEvents);
+			if (!partEvents.empty() && decodedHere == 0)
+				failures.push_back(file + ": " + std::to_string(partEvents.size()) + " part events, none decoded");
 
 			// The tempo and time signature tracks of a project are always there and always hold a first point.
 			if (!decodesAny(root, "MTempoTrackEvent", [&](const Record& record)
