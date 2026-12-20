@@ -213,6 +213,13 @@ mode, and checks the channel settings window's title.
   window, the transport panel and the time display give their documents a translated title
   (`data-i18n-document-title`), so the rows show them translated; `tests/localizeddialogs_ui_tests.cpp` checks the
   rows of the project window and the script console and the titles of the transport panel and the time display.
+- **Articulation map setup.** The Articulation Map Setup takes its title, labels, headings, buttons, drop-down options
+  and generated default group, articulation and slot names from the table (`articulationMaps.*` and `common.*`), as do
+  its Lua-built row labels, add-on badge and modifier note, and the P mark of maps the project uses. Map, group,
+  articulation, slot and output names stay user data, marked `data-i18n-user` on the map list, the group options and the
+  articulation combinations; an engine error shows in a `data-i18n-user` span. The Import Map and Export Map native file
+  dialogs still use English. `tests/articulationmaps_ui_tests.cpp` audits the setup with a map, both sound slots, the
+  add-on slot's message and user data in pseudo mode.
 - **Editor dialogs.** The crossfade editor, the arranger editor, the Drum Map Setup and the MIDI SysEx Editor take
   their titles, labels, buttons, tooltips and options from the table (`crossfadeEditor.*`, `arrangerEditor.*`,
   `drumMaps.*`, `sysexEditor.*` and `common.*`). The crossfade editor's Lua-built fields, curve type tooltips,
@@ -222,7 +229,7 @@ mode, and checks the channel settings window's title.
   errors as user data and translates its invalid-value message; the MIDI SysEx Editor marks its message and byte
   values as user data. `tests/localizeddialogs_ui_tests.cpp` audits the crossfade editor's fields and options, the
   arranger editor's toolbar, lists, context menu and flatten options, the Drum Map Setup with an instrument output
-  option and the MIDI SysEx Editor in pseudo mode. The articulation map setup still uses English.
+  option and the MIDI SysEx Editor in pseudo mode.
 - **Audio Connections.** `resources/ui/audio-connections.rml` takes its titles, page tabs, toolbar buttons, column
   headings, tooltips, row actions and preset choices from the table (`audioConnections.*`, `common.*`, `bus.*` and
   `format.*`); the Group/Effect output lists take their fixed No Bus entry from it too, through
