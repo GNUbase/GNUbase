@@ -1500,6 +1500,134 @@ TEST_CASE("the quick control preset dialog has no untranslated text in pseudo mo
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "quick-control-preset"); }));
 }
 
+TEST_CASE("the mixer window has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	run(app, "window.mixer");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().mixer(1) != nullptr; }));
+	const ui::WindowId window = app.appUi().mixerWindow(1);
+	app.appUi().docking().setVisible("mixer1", "menuBar", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&app, window] { return !app.ui().dom(window, "#menu-bar", 0).at("elements").empty(); }));
+	const auto mixerWindow = shownDocument(app, "mixer");
+	REQUIRE(mixerWindow.first != 0);
+	CHECK(test::translated(mixerWindow.second));
+	const auto auditPart = [&app, window](const std::string& selector)
+	{
+		const Json elements = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements.dump());
+		Json shown = elements[0];
+		dropMenuKeys(shown);
+		CHECK(test::translatedTree(shown));
+	};
+	auditPart("#menu-bar");
+	for (const auto& entry : {std::pair{"#menu-bar button[menu=file-menu]", "#file-menu"},
+			 std::pair{"#menu-bar button[menu=edit-menu]", "#edit-menu"},
+			 std::pair{"#menu-bar button[menu=studio-menu]", "#studio-menu"},
+			 std::pair{"#menu-bar button[menu=window-menu]", "#window-menu"}})
+	{
+		const std::string button = entry.first;
+		const std::string menu = entry.second;
+		INFO(button);
+		click(app, window, button);
+		REQUIRE(app.waitUntil(
+			[&app, window, &menu]
+			{
+				const Json found = app.ui().dom(window, menu, 0).at("elements");
+				return found.size() == 1 && found[0].at("visible") == true;
+			}));
+		auditPart(menu);
+		app.ui().key(window, "Escape");
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+}
+
+TEST_CASE("the floating panel window has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 700}, true);
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "right", true);
+	app.appUi().docking().open("automation");
+	app.appUi().docking().setFloating("automation", true);
+	REQUIRE(app.waitUntil([&app] { return app.appUi().docking().windowOf("automation") != nullptr; }));
+	const ui::WindowId window = app.appUi().docking().windowOf("automation")->id();
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto auditPart = [&app, window](const std::string& selector)
+	{
+		const Json elements = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements.dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	auditPart("#toolbar");
+	waitForElement(app, window, ".automation-functions");
+	click(app, window, ".automation-functions");
+	REQUIRE(app.waitUntil(
+		[&app, window]
+		{
+			const Json found = app.ui().dom(window, "#automation-functions-menu", 0).at("elements");
+			return found.size() == 1 && found[0].at("visible") == true;
+		}));
+	auditPart("#automation-functions-menu");
+}
+
+TEST_CASE("the Project Setup dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	run(app, "window.projectSetup");
+	const ui::WindowId window = audit(app, "project-setup", "#project-setup");
+	typeText(app, window, "#setup-start", "soon");
+	click(app, window, "#setup-ok");
+	REQUIRE(app.waitUntil(
+		[&app, window]
+		{
+			const Json found = app.ui().dom(window, "#project-setup-message", 0).at("elements");
+			return found.size() == 1 && !found[0].value("text", std::string()).empty();
+		}));
+	const Json elements = app.ui().dom(window, "#project-setup", 32).at("elements");
+	REQUIRE(elements.size() == 1);
+	INFO(elements.dump());
+	CHECK(test::translatedTree(elements[0]));
+	click(app, window, "#setup-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "project-setup"); }));
+}
+
+TEST_CASE("the Studio Setup dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	run(app, "window.studioSetup");
+	const ui::WindowId window = audit(app, "studio-setup", "#studio-setup");
+	const auto auditDialog = [&app, window]
+	{
+		const Json elements = app.ui().dom(window, "#studio-setup", 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements.dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	for (const char* page : {"#devices-device", "#devices-midi", "#devices-mpe", "#devices-remote"})
+	{
+		INFO(page);
+		click(app, window, page);
+		auditDialog();
+	}
+	click(app, window, "#devices-system");
+	typeText(app, window, "#record-shift", "soon");
+	click(app, window, "#ok");
+	REQUIRE(app.waitUntil(
+		[&app, window]
+		{
+			const Json found = app.ui().dom(window, "#studio-setup-message", 0).at("elements");
+			return found.size() == 1 && !found[0].value("text", std::string()).empty();
+		}));
+	auditDialog();
+	click(app, window, "#cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "studio-setup"); }));
+}
+
 TEST_CASE("the MIDI SysEx Editor has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);

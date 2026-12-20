@@ -64,7 +64,7 @@ and layout menus are migrated. The rest of the UI follows in later slices of #52
   `data-i18n-user` where the audit reads them. Its selector, Preset Management pop-up, preset menu and save dialog, slot
   context menu and rack are audited in pseudo mode by `tests/inserts_ui_tests.cpp`.
 - **Mixer Read/Write Automation tooltips.** The R and W buttons on a track's mixer strip take their tooltips from
-  `automation.read` and `automation.write`; the rest of the mixer's text stays as before.
+  `automation.read` and `automation.write`; the rest of the mixer's C++ text stays as before.
 - **Tempo, signature, bar and project file dialogs.** Insert Tempo Event at Cursor, Process Tempo, Calculate Tempo from
   MIDI Events, Set Definition from Tempo, Insert Time Signature Event, Process Bars, Back up Project Options and its
   progress, Prepare Archive, Clean Up Media Folders, Save as Template (also as Rename Template and Rename Project),
@@ -111,6 +111,15 @@ and layout menus are migrated. The rest of the UI follows in later slices of #52
   name in a `data-i18n-user` cell, while its types and Total Channel Latency come from the table. The snapshot warning
   and recall settings dialogs are static documents translated by the localization plugin. Engine data such as channel
   and plugin names stays as supplied.
+- **Mixer window and project window dialogs.** The mixer window's title, menu bar and four menus take their text
+  from the table (`mixer.title` and `menu.*`). The floating panel window's Dock button and Automation Functions menu
+  (`panelWindow.*`, `automationPanel.*`), Project Setup (`projectSetup.*`) and Studio Setup (`studioSetup.*`) take
+  their titles, labels, buttons, tooltips, options, validation messages and status text from the table. Project
+  Setup's frame rates, time formats, file types, pan laws and volume choices and Studio Setup's built-in choices,
+  units, MIDI Activity descriptions and validation messages come from it in Lua; Studio Setup marks user device and
+  port names, MIDI input names and a failed-device message as `data-i18n-user`. `tests/localizeddialogs_ui_tests.cpp`
+  audits the mixer window with its menus, a floating panel window, Project Setup with a validation message, and every
+  Studio Setup page with a validation message in pseudo mode.
 - **Workspace and zoom preset dialogs.** New Workspace, the Workspaces organizer, Save Preset and Organize Presets take
   their titles, labels, headings and buttons from the table (`addWorkspace.*`, `workspaces.*`, `zoomPreset.*`,
   `zoomPresets.*` and `common.*`). Workspace names in the organizer's lists are user data marked `data-i18n-user`, and
