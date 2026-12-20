@@ -1412,7 +1412,7 @@ TEST_CASE("the sample editor draws the project's grid, shows and hides it and ch
 	// Show/Hide Grid.
 	f.click(of("#se-show-grid"));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").empty(); }));
-	CHECK_FALSE(f.has("#se-show-grid", "checked"));
+	CHECK(!f.has("#se-show-grid", "checked"));
 	f.click(of("#se-show-grid"));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").size() == 20; }));
 	// The Grid Type menu lists the ruler format's grid types and changes the project's grid.
