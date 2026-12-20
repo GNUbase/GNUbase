@@ -744,6 +744,12 @@ namespace gnubase::engine
 				case plugins::SlotInstances::EditorEvent::Kind::Closed:
 					context.emit("plugin.editorClosed", {{"slot", event.slot}});
 					break;
+				case plugins::SlotInstances::EditorEvent::Kind::Key:
+					context.emit("plugin.editorKey",
+						{{"slot", event.slot}, {"scancode", event.key.scancode}, {"character", event.key.character},
+							{"modifiers", event.key.modifiers}, {"down", event.key.down},
+							{"repeat", event.key.repeat}});
+					break;
 				}
 			}
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())

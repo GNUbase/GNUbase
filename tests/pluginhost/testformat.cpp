@@ -298,10 +298,14 @@ namespace gnubase::testformat
 		}
 
 		// test:editor's parameters.
-		constexpr uint32_t g_editorRequestId = 1;   // 1 resize, 2 show, 3 hide, 4 closed
+		constexpr uint32_t g_editorRequestId = 1;   // 1 resize, 2 show, 3 hide, 4 closed, 5 key
 		constexpr uint32_t g_editorWidthId = 2;     // the width a resize asks for
 		constexpr uint32_t g_editorHeightId = 3;    // the height a resize asks for
 		constexpr uint32_t g_editorDestroyedId = 4; // whether closed says the plugin destroyed its editor
+		constexpr uint32_t g_editorScancodeId = 5;  // the scancode a key request sends
+		constexpr uint32_t g_editorCharacterId = 6; // its character
+		constexpr uint32_t g_editorModifiersId = 7; // its modifiers
+		constexpr uint32_t g_editorKeyFlagsId = 8;  // 1 for a key release, 2 for a repeat (bits: up, repeat)
 
 		// test:editor, only in this format: asks its host to resize, show, hide or close its editor through the
 		// HostGui extension when Request is set on its main thread.
@@ -338,6 +342,21 @@ namespace gnubase::testformat
 					paramValue(g_editorDestroyedId, destroyed);
 					m_host.requestEditorClosed(destroyed >= 0.5);
 				}
+				else if (request == 5)
+				{
+					double scancode = 0.0;
+					double character = 0.0;
+					double modifiers = 0.0;
+					double flags = 0.0;
+					paramValue(g_editorScancodeId, scancode);
+					paramValue(g_editorCharacterId, character);
+					paramValue(g_editorModifiersId, modifiers);
+					paramValue(g_editorKeyFlagsId, flags);
+					const auto bits = static_cast<uint32_t>(std::lround(flags));
+					m_host.requestEditorKey(static_cast<uint32_t>(std::lround(scancode)),
+						static_cast<uint32_t>(std::lround(character)), static_cast<uint32_t>(std::lround(modifiers)),
+						(bits & 1u) == 0, (bits & 2u) != 0);
+				}
 			}
 
 		protected:
@@ -346,7 +365,7 @@ namespace gnubase::testformat
 				if (id != g_editorRequestId)
 					return;
 				const int request = static_cast<int>(std::lround(value));
-				if (request < 1 || request > 4)
+				if (request < 1 || request > 5)
 					return;
 				m_request.store(request, std::memory_order_release);
 				m_host.requestCallback();
@@ -366,9 +385,12 @@ namespace gnubase::testformat
 
 			static std::vector<testplugins::ParamInfo> params()
 			{
-				return {param(g_editorRequestId, "Request", 4.0, 0.0), param(g_editorWidthId, "Width", 4096.0, 640.0),
-					param(g_editorHeightId, "Height", 4096.0, 480.0),
-					param(g_editorDestroyedId, "Destroyed", 1.0, 0.0)};
+				return {param(g_editorRequestId, "Request", 5.0, 0.0), param(g_editorWidthId, "Width", 4096.0, 640.0),
+					param(g_editorHeightId, "Height", 4096.0, 480.0), param(g_editorDestroyedId, "Destroyed", 1.0, 0.0),
+					param(g_editorScancodeId, "Scancode", 1024.0, 0.0),
+					param(g_editorCharacterId, "Character", 1114111.0, 0.0),
+					param(g_editorModifiersId, "Modifiers", 15.0, 0.0),
+					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0)};
 			}
 
 			testplugins::Host& m_host;
@@ -1092,6 +1114,19 @@ namespace gnubase::testformat
 			{
 				if (m_hostGui != nullptr)
 					m_hostGui->guiClosed(destroyed);
+			}
+			void requestEditorKey(
+				uint32_t scancode, uint32_t character, uint32_t modifiers, bool down, bool repeat) override
+			{
+				if (m_hostGui == nullptr)
+					return;
+				plugin::KeyEvent key;
+				key.scancode = scancode;
+				key.character = character;
+				key.modifiers = modifiers;
+				key.down = down;
+				key.repeat = repeat;
+				m_hostGui->guiKeyUnhandled(key);
 			}
 			void requestNotePortRescan(uint32_t what) override
 			{
