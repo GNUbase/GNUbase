@@ -2117,7 +2117,7 @@ namespace gnubase::app
 			floating->colorMenu = std::make_unique<ui::ColorMenu>(
 				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
 		if (!floating->trackVisibility)
-			floating->trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, *document);
+			floating->trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, *document, m_strings);
 		m_eventDisplay->addToolbar(toolbar);
 	}
 
@@ -2770,7 +2770,7 @@ namespace gnubase::app
 		if (Rml::Element* bar = document.GetElementById("transport-bar"))
 			m_transportBar = transportControls(*bar, m_main, true);
 		// Before the docking system fills the Visibility tab with it.
-		m_trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, document);
+		m_trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, document, m_strings);
 	}
 
 	ui::EventDisplay& AppUi::showProject()

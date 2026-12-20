@@ -130,7 +130,7 @@
 		     (docs/features/automation-panel.md). -->
 		<div class="toolbar-section" section="automationMode" data-i18n-label="toolbar.section.automationMode" default="hidden">
 			<button id="automation-follows-events" type="toggle" class="icon-only" data-i18n-title="toolbar.automationFollowsEvents"><svg class="icon" src="../icons/automation-follows-events.svg"/></button>
-			<button id="global-automation-mode" menu="automation-mode-menu" data-i18n-title="toolbar.globalAutomationMode">Auto-Latch</button>
+			<button id="global-automation-mode" menu="automation-mode-menu" data-i18n-title="toolbar.globalAutomationMode" data-i18n="automationMode.latch">Auto-Latch</button>
 			<button id="open-automation-panel" class="icon-only" data-i18n-title="toolbar.openAutomationPanel" onclick="gnubase.ui.command{command = 'window.automation'}"><svg class="icon" src="../icons/layout-automation.svg"/></button>
 		</div>
 		<div class="toolbar-section" section="autoScroll" data-i18n-label="toolbar.section.autoScroll">
@@ -142,11 +142,11 @@
 		</div>
 		<div class="toolbar-section" section="snap" data-i18n-label="toolbar.section.snap">
 			<button id="snap" type="toggle" class="icon-only" data-i18n-title="toolbar.snap"><svg class="icon" src="../icons/general-snap.svg"/></button>
-			<button id="snap-type" menu="snap-type-menu" data-i18n-title="toolbar.snapType">Grid</button>
+			<button id="snap-type" menu="snap-type-menu" data-i18n-title="toolbar.snapType" data-i18n="snapType.grid">Grid</button>
 			<button id="snap-zero-crossing" type="toggle" class="icon-only" data-i18n-title="toolbar.snapZeroCrossing"><svg class="icon" src="../icons/general-zero-crossing.svg"/></button>
 		</div>
 		<div class="toolbar-section" section="gridType" data-i18n-label="toolbar.section.gridType">
-			<button id="grid-type" menu="grid-type-menu" data-i18n-title="toolbar.gridType">Bar</button>
+			<button id="grid-type" menu="grid-type-menu" data-i18n-title="toolbar.gridType" data-i18n="gridType.bar">Bar</button>
 		</div>
 		<div class="toolbar-section" section="quantize" data-i18n-label="toolbar.section.quantize">
 			<!-- Apply Quantize, the quantize presets, Soft Quantize and Open Quantize Panel (reference manual p. 368), which
@@ -173,7 +173,7 @@
 			</div>
 		</div>
 		<div class="toolbar-section" section="trackVisibility" data-i18n-label="toolbar.section.trackVisibility">
-			<button id="track-visibility-configurations" menu="track-visibility-configurations-menu" data-i18n-title="toolbar.trackVisibility">Configurations</button>
+			<button id="track-visibility-configurations" menu="track-visibility-configurations-menu" data-i18n-title="toolbar.trackVisibility" data-i18n="trackVisibility.configurations">Configurations</button>
 		</div>
 		<!-- Deactivate All Mute, Solo and Listen States (reference manual p. 58), which ui::EventDisplay shows -->
 		<div class="toolbar-section" section="states" data-i18n-label="toolbar.section.states">
@@ -640,197 +640,197 @@
 	</menu>
 	<menu id="track-presets-menu"/>
 	<menu id="track-list-menu">
-		<menuitem command="project.addTrack">Add Track...</menuitem>
-		<menuitem command="project.addSamplerTrack">Add Sampler Track...</menuitem>
-		<menuitem command="project.addDrumTrack">Add Drum Track...</menuitem>
+		<menuitem command="project.addTrack" data-i18n="menu.project.addTrack">Add Track...</menuitem>
+		<menuitem command="project.addSamplerTrack" data-i18n="menu.project.addSamplerTrack">Add Sampler Track...</menuitem>
+		<menuitem command="project.addDrumTrack" data-i18n="menu.project.addDrumTrack">Add Drum Track...</menuitem>
 		<!-- Track presets (reference manual pp. 199, 238-243, docs/features/track-presets.md) -->
-		<menuitem command="project.addTrackFromPreset">Add Track from Preset...</menuitem>
-		<menuitem command="track.saveTrackPreset">Save Track Preset...</menuitem>
-		<menuitem command="track.loadTrackPreset">Load Track Preset...</menuitem>
+		<menuitem command="project.addTrackFromPreset" data-i18n="menu.trackList.addTrackFromPreset">Add Track from Preset...</menuitem>
+		<menuitem command="track.saveTrackPreset" data-i18n="menu.trackList.saveTrackPreset">Save Track Preset...</menuitem>
+		<menuitem command="track.loadTrackPreset" data-i18n="menu.trackList.loadTrackPreset">Load Track Preset...</menuitem>
 		<!-- Routing (reference manual pp. 546, 554, docs/features/routing.md) and VCA faders (p. 517, link-groups.md) -->
-		<menuitem command="track.addGroupToSelected">Group Track to Selected Tracks...</menuitem>
-		<menuitem command="track.addEffectToSelected">Effect Track to Selected Tracks...</menuitem>
-		<menuitem command="track.addVcaToSelected">VCA Track to Selected Tracks...</menuitem>
-		<menuitem command="track.duplicateSelected">Duplicate Tracks</menuitem>
-		<menuitem command="track.removeSelected">Remove Selected Tracks</menuitem>
-		<menuitem command="track.removeEmpty">Remove Empty Tracks</menuitem>
+		<menuitem command="track.addGroupToSelected" data-i18n="menu.trackList.groupToSelected">Group Track to Selected Tracks...</menuitem>
+		<menuitem command="track.addEffectToSelected" data-i18n="menu.trackList.effectToSelected">Effect Track to Selected Tracks...</menuitem>
+		<menuitem command="track.addVcaToSelected" data-i18n="menu.trackList.vcaToSelected">VCA Track to Selected Tracks...</menuitem>
+		<menuitem command="track.duplicateSelected" data-i18n="menu.project.duplicateTracks">Duplicate Tracks</menuitem>
+		<menuitem command="track.removeSelected" data-i18n="menu.project.removeSelectedTracks">Remove Selected Tracks</menuitem>
+		<menuitem command="track.removeEmpty" data-i18n="menu.project.removeEmptyTracks">Remove Empty Tracks</menuitem>
 		<menuseparator/>
-		<menuitem command="track.disableSelected">Disable Selected Tracks</menuitem>
-		<menuitem command="track.enableSelected">Enable Selected Tracks</menuitem>
-		<menuitem command="track.freezeSelectedSettings">Freeze/Unfreeze Selected Tracks</menuitem>
+		<menuitem command="track.disableSelected" data-i18n="menu.trackList.disableSelected">Disable Selected Tracks</menuitem>
+		<menuitem command="track.enableSelected" data-i18n="menu.trackList.enableSelected">Enable Selected Tracks</menuitem>
+		<menuitem command="track.freezeSelectedSettings" data-i18n="menu.trackList.freezeSelected">Freeze/Unfreeze Selected Tracks</menuitem>
 		<menuseparator/>
 		<!-- The tempo track (reference manual p. 1450) -->
-		<menuitem command="tempo.selectAll">Select All Events</menuitem>
+		<menuitem command="tempo.selectAll" data-i18n="menu.trackList.selectAllEvents">Select All Events</menuitem>
 		<menuseparator/>
 		<!-- Automation tracks (reference manual p. 880) -->
-		<menuitem command="track.toggleAutomationSelected">Show/Hide Automation</menuitem>
-		<menuitem command="track.toggleLanesSelected">Show Lanes</menuitem>
-		<menuitem command="track.showUsedAutomation">Show All Used Automation</menuitem>
-		<menuitem command="track.hideAllAutomation">Hide All Automation</menuitem>
+		<menuitem command="track.toggleAutomationSelected" data-i18n="menu.trackList.toggleAutomation">Show/Hide Automation</menuitem>
+		<menuitem command="track.toggleLanesSelected" data-i18n="menu.trackList.toggleLanes">Show Lanes</menuitem>
+		<menuitem command="track.showUsedAutomation" data-i18n="menu.trackList.showUsedAutomation">Show All Used Automation</menuitem>
+		<menuitem command="track.hideAllAutomation" data-i18n="menu.trackList.hideAllAutomation">Hide All Automation</menuitem>
 		<!-- Copying automation to other tracks (reference manual pp. 878-879) -->
-		<menuitem command="track.copyAutomationAll">Copy Automation of All Tracks (Locator Range)</menuitem>
-		<menuitem command="track.copyAutomationSelected">Copy Automation of Selected Tracks (Locator Range)</menuitem>
-		<menuitem command="track.copyAutomationSelectedParameters">Copy Automation of Selected Parameters (Locator Range)</menuitem>
-		<menuitem command="track.pasteAutomationAll">Paste Automation of All Tracks (Locator Range)</menuitem>
-		<menuitem command="track.pasteAutomationSelected">Paste Automation of Selected Tracks (Locator Range)</menuitem>
-		<menuitem command="track.pasteAutomationSelectedParameters">Paste Automation of Selected Parameters (Locator Range)</menuitem>
+		<menuitem command="track.copyAutomationAll" data-i18n="menu.trackList.copyAutomationAll">Copy Automation of All Tracks (Locator Range)</menuitem>
+		<menuitem command="track.copyAutomationSelected" data-i18n="menu.trackList.copyAutomationSelected">Copy Automation of Selected Tracks (Locator Range)</menuitem>
+		<menuitem command="track.copyAutomationSelectedParameters" data-i18n="menu.trackList.copyAutomationSelectedParameters">Copy Automation of Selected Parameters (Locator Range)</menuitem>
+		<menuitem command="track.pasteAutomationAll" data-i18n="menu.trackList.pasteAutomationAll">Paste Automation of All Tracks (Locator Range)</menuitem>
+		<menuitem command="track.pasteAutomationSelected" data-i18n="menu.trackList.pasteAutomationSelected">Paste Automation of Selected Tracks (Locator Range)</menuitem>
+		<menuitem command="track.pasteAutomationSelectedParameters" data-i18n="menu.trackList.pasteAutomationSelectedParameters">Paste Automation of Selected Parameters (Locator Range)</menuitem>
 		<menuseparator/>
 		<!-- Folder tracks (reference manual pp. 222-224) -->
-		<menuitem command="track.enableSelectedGroupChannels">Enable Group Channel</menuitem>
-		<menuitem command="track.disableSelectedGroupChannels">Disable Group Channel</menuitem>
-		<menuitem id="folder-data-submenu">Show Data on Folder Tracks
+		<menuitem command="track.enableSelectedGroupChannels" data-i18n="menu.trackList.enableGroupChannel">Enable Group Channel</menuitem>
+		<menuitem command="track.disableSelectedGroupChannels" data-i18n="menu.trackList.disableGroupChannel">Disable Group Channel</menuitem>
+		<menuitem id="folder-data-submenu"><span data-i18n="preferences.folderData">Show Data on Folder Tracks</span>
 			<menu>
-				<menuitem command="settings.set" parameters='{"key": "ui.folderData", "value": "always"}'>Always Show Data</menuitem>
-				<menuitem command="settings.set" parameters='{"key": "ui.folderData", "value": "never"}'>Never Show Data</menuitem>
-				<menuitem command="settings.set" parameters='{"key": "ui.folderData", "value": "hideWhenExpanded"}'>Hide Data When Expanded</menuitem>
+				<menuitem command="settings.set" parameters='{"key": "ui.folderData", "value": "always"}' data-i18n="preferences.folderAlways">Always Show Data</menuitem>
+				<menuitem command="settings.set" parameters='{"key": "ui.folderData", "value": "never"}' data-i18n="preferences.folderNever">Never Show Data</menuitem>
+				<menuitem command="settings.set" parameters='{"key": "ui.folderData", "value": "hideWhenExpanded"}' data-i18n="preferences.folderHideWhenExpanded">Hide Data When Expanded</menuitem>
 			</menu>
 		</menuitem>
 		<!-- Marker tracks (reference manual p. 425, docs/features/markers.md) -->
-		<menuitem id="marker-lines-submenu">Show Marker Lines
+		<menuitem id="marker-lines-submenu"><span data-i18n="preferences.markerLines">Show Marker Lines</span>
 			<menu>
-				<menuitem id="marker-lines-active" command="settings.set" parameters='{"key": "ui.markerLines", "value": "active"}'>Active Marker Track</menuitem>
-				<menuitem id="marker-lines-all" command="settings.set" parameters='{"key": "ui.markerLines", "value": "all"}'>All Marker Tracks</menuitem>
-				<menuitem id="marker-lines-off" command="settings.set" parameters='{"key": "ui.markerLines", "value": "off"}'>Off</menuitem>
+				<menuitem id="marker-lines-active" command="settings.set" parameters='{"key": "ui.markerLines", "value": "active"}' data-i18n="menu.trackList.activeMarkerTrack">Active Marker Track</menuitem>
+				<menuitem id="marker-lines-all" command="settings.set" parameters='{"key": "ui.markerLines", "value": "all"}' data-i18n="menu.trackList.allMarkerTracks">All Marker Tracks</menuitem>
+				<menuitem id="marker-lines-off" command="settings.set" parameters='{"key": "ui.markerLines", "value": "off"}' data-i18n="menu.trackList.off">Off</menuitem>
 			</menu>
 		</menuitem>
 		<!-- The transpose track (reference manual p. 416, docs/features/transpose.md) -->
-		<menuitem command="transpose.assignRootKey">Set Root Key for Unassigned Events</menuitem>
+		<menuitem command="transpose.assignRootKey" data-i18n="menu.trackList.assignRootKey">Set Root Key for Unassigned Events</menuitem>
 		<menuseparator/>
-		<menuitem command="track.autoFades">Auto Fades Settings...</menuitem>
-		<menuitem command="track.controlsSettings">Track Controls Settings...</menuitem>
+		<menuitem command="track.autoFades" data-i18n="menu.trackList.autoFadesSettings">Auto Fades Settings...</menuitem>
+		<menuitem command="track.controlsSettings" data-i18n="menu.trackList.trackControlsSettings">Track Controls Settings...</menuitem>
 	</menu>
 	<!-- The parameter selector of an automation track, which ui::TrackList fills (reference manual p. 880) -->
 	<menu id="automation-parameter-menu"/>
 	<!-- The automation panel's Automation Functions menu (reference manual p. 889, docs/features/automation-panel.md),
 	     which ui::AutomationPanel runs -->
 	<menu id="automation-functions-menu">
-		<menuitem function="deleteAll">Delete All Automation in Project</menuitem>
-		<menuitem function="deleteSelectedTracks">Delete Automation of Selected Tracks</menuitem>
-		<menuitem function="deleteInRange">Delete Automation in Range</menuitem>
+		<menuitem function="deleteAll" data-i18n="automationPanel.deleteAll">Delete All Automation in Project</menuitem>
+		<menuitem function="deleteSelectedTracks" data-i18n="automationPanel.deleteSelectedTracks">Delete Automation of Selected Tracks</menuitem>
+		<menuitem function="deleteInRange" data-i18n="automationPanel.deleteInRange">Delete Automation in Range</menuitem>
 		<menuseparator/>
-		<menuitem function="fillGapsSelectedTracks">Fill Gaps on Selected Tracks</menuitem>
-		<menuitem function="fillGapsCurrentValue">Fill Gaps with Current Value (Selected Tracks)</menuitem>
+		<menuitem function="fillGapsSelectedTracks" data-i18n="automationPanel.fillGapsSelectedTracks">Fill Gaps on Selected Tracks</menuitem>
+		<menuitem function="fillGapsCurrentValue" data-i18n="automationPanel.fillGapsCurrentValue">Fill Gaps with Current Value (Selected Tracks)</menuitem>
 		<menuseparator/>
-		<menuitem function="freezeTrimAll">Freeze All Trim Automation in Project</menuitem>
-		<menuitem function="freezeTrimSelectedTracks">Freeze Trim Automation of Selected Tracks</menuitem>
+		<menuitem function="freezeTrimAll" data-i18n="automationPanel.freezeTrimAll">Freeze All Trim Automation in Project</menuitem>
+		<menuitem function="freezeTrimSelectedTracks" data-i18n="automationPanel.freezeTrimSelectedTracks">Freeze Trim Automation of Selected Tracks</menuitem>
 		<menuseparator/>
-		<menuitem function="copyAll">Copy Automation of All Tracks</menuitem>
-		<menuitem function="copySelected">Copy Automation of Selected Tracks</menuitem>
-		<menuitem function="copySelectedParameters">Copy Automation of Selected Parameters</menuitem>
+		<menuitem function="copyAll" data-i18n="automationPanel.copyAll">Copy Automation of All Tracks</menuitem>
+		<menuitem function="copySelected" data-i18n="automationPanel.copySelected">Copy Automation of Selected Tracks</menuitem>
+		<menuitem function="copySelectedParameters" data-i18n="automationPanel.copySelectedParameters">Copy Automation of Selected Parameters</menuitem>
 		<menuseparator/>
-		<menuitem function="pasteAll">Paste Automation of All Tracks</menuitem>
-		<menuitem function="pasteSelected">Paste Automation of Selected Tracks</menuitem>
-		<menuitem function="pasteSelectedParameters">Paste Automation of Selected Parameters</menuitem>
+		<menuitem function="pasteAll" data-i18n="automationPanel.pasteAll">Paste Automation of All Tracks</menuitem>
+		<menuitem function="pasteSelected" data-i18n="automationPanel.pasteSelected">Paste Automation of Selected Tracks</menuitem>
+		<menuitem function="pasteSelectedParameters" data-i18n="automationPanel.pasteSelectedParameters">Paste Automation of Selected Parameters</menuitem>
 	</menu>
 	<!-- The Track Versions pop-up menu (reference manual p. 231), which ui::TrackList fills with the versions of the
 	     track whose arrow opened it and with its functions, and runs the clicks on -->
 	<menu id="track-versions-menu"/>
 	<menu id="transport-menu">
-		<menuitem command="transport.play">Start</menuitem>
-		<menuitem command="transport.stop">Stop</menuitem>
-		<menuitem command="transport.toggle">Start/Stop</menuitem>
-		<menuitem command="transport.record">Record</menuitem>
-		<menuitem id="lock-record" command="transport.set" parameters='{"lockRecord": true}'>Lock Record</menuitem>
-		<menuitem id="unlock-record" command="transport.set" parameters='{"lockRecord": false}'>Unlock Record</menuitem>
-		<menuitem id="start-mode-submenu">Start Mode
+		<menuitem command="transport.play" data-i18n="menu.transport.start">Start</menuitem>
+		<menuitem command="transport.stop" data-i18n="menu.transport.stop">Stop</menuitem>
+		<menuitem command="transport.toggle" data-i18n="menu.transport.startStop">Start/Stop</menuitem>
+		<menuitem command="transport.record" data-i18n="menu.transport.record">Record</menuitem>
+		<menuitem id="lock-record" command="transport.set" parameters='{"lockRecord": true}' data-i18n="menu.transport.lockRecord">Lock Record</menuitem>
+		<menuitem id="unlock-record" command="transport.set" parameters='{"lockRecord": false}' data-i18n="menu.transport.unlockRecord">Unlock Record</menuitem>
+		<menuitem id="start-mode-submenu"><span data-i18n="menu.transport.startMode">Start Mode</span>
 			<menu>
-				<menuitem id="start-mode-cursor" command="transport.set" parameters='{"startMode": "cursor"}'>Start from Project Cursor Position</menuitem>
-				<menuitem id="start-mode-cycle" command="transport.set" parameters='{"startMode": "cycleStart"}'>Start from Cycle Start</menuitem>
-				<menuitem id="start-mode-selection" command="transport.set" parameters='{"startMode": "selection"}'>Start from Selection</menuitem>
-				<menuitem id="start-mode-selection-or-cycle" command="transport.set" parameters='{"startMode": "selectionOrCycleStart"}'>Start from Selection or Cycle Start</menuitem>
+				<menuitem id="start-mode-cursor" command="transport.set" parameters='{"startMode": "cursor"}' data-i18n="menu.transport.startFromCursor">Start from Project Cursor Position</menuitem>
+				<menuitem id="start-mode-cycle" command="transport.set" parameters='{"startMode": "cycleStart"}' data-i18n="menu.transport.startFromCycle">Start from Cycle Start</menuitem>
+				<menuitem id="start-mode-selection" command="transport.set" parameters='{"startMode": "selection"}' data-i18n="menu.transport.startFromSelection">Start from Selection</menuitem>
+				<menuitem id="start-mode-selection-or-cycle" command="transport.set" parameters='{"startMode": "selectionOrCycleStart"}' data-i18n="menu.transport.startFromSelectionOrCycle">Start from Selection or Cycle Start</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
-		<menuitem id="audio-record-mode-submenu">Audio Record Mode
+		<menuitem id="audio-record-mode-submenu"><span data-i18n="menu.transport.audioRecordMode">Audio Record Mode</span>
 			<menu>
-				<menuitem id="audio-record-mode-keep-history" command="transport.set" parameters='{"audioRecordMode": "keepHistory"}'>Keep History</menuitem>
-				<menuitem command="transport.set" parameters='{"audioRecordMode": "cycleHistoryReplace"}'>Cycle History + Replace</menuitem>
-				<menuitem id="audio-record-mode-replace" command="transport.set" parameters='{"audioRecordMode": "replace"}'>Replace</menuitem>
+				<menuitem id="audio-record-mode-keep-history" command="transport.set" parameters='{"audioRecordMode": "keepHistory"}' data-i18n="menu.transport.keepHistory">Keep History</menuitem>
+				<menuitem command="transport.set" parameters='{"audioRecordMode": "cycleHistoryReplace"}' data-i18n="menu.transport.cycleHistoryReplace">Cycle History + Replace</menuitem>
+				<menuitem id="audio-record-mode-replace" command="transport.set" parameters='{"audioRecordMode": "replace"}' data-i18n="menu.transport.replace">Replace</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="midi-record-mode-submenu">MIDI Record Mode
+		<menuitem id="midi-record-mode-submenu"><span data-i18n="menu.transport.midiRecordMode">MIDI Record Mode</span>
 			<menu>
-				<menuitem id="midi-record-mode-new-parts" command="transport.set" parameters='{"midiRecordMode": "newParts"}'>New Parts</menuitem>
-				<menuitem id="midi-record-mode-merge" command="transport.set" parameters='{"midiRecordMode": "merge"}'>Merge</menuitem>
-				<menuitem command="transport.set" parameters='{"midiRecordMode": "replace"}'>Replace</menuitem>
+				<menuitem id="midi-record-mode-new-parts" command="transport.set" parameters='{"midiRecordMode": "newParts"}' data-i18n="menu.transport.newParts">New Parts</menuitem>
+				<menuitem id="midi-record-mode-merge" command="transport.set" parameters='{"midiRecordMode": "merge"}' data-i18n="menu.transport.merge">Merge</menuitem>
+				<menuitem command="transport.set" parameters='{"midiRecordMode": "replace"}' data-i18n="menu.transport.replace">Replace</menuitem>
 				<menuseparator/>
-				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "mix"}'>Mix</menuitem>
-				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "overwrite"}'>Overwrite</menuitem>
-				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "keepLast"}'>Keep Last</menuitem>
-				<menuitem id="midi-cycle-record-mode-stacked" command="transport.set" parameters='{"midiCycleRecordMode": "stacked"}'>Stacked</menuitem>
-				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "mixStacked"}'>Mix-Stacked (No Mute)</menuitem>
+				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "mix"}' data-i18n="menu.transport.mix">Mix</menuitem>
+				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "overwrite"}' data-i18n="menu.transport.overwrite">Overwrite</menuitem>
+				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "keepLast"}' data-i18n="menu.transport.keepLast">Keep Last</menuitem>
+				<menuitem id="midi-cycle-record-mode-stacked" command="transport.set" parameters='{"midiCycleRecordMode": "stacked"}' data-i18n="menu.transport.stacked">Stacked</menuitem>
+				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "mixStacked"}' data-i18n="menu.transport.mixStacked">Mix-Stacked (No Mute)</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="midi-retrospective-submenu">MIDI Retrospective Recording
+		<menuitem id="midi-retrospective-submenu"><span data-i18n="menu.transport.midiRetrospective">MIDI Retrospective Recording</span>
 			<menu>
-				<menuitem id="midi-retrospective-all-inputs" command="track.insertFromAllMidiInputs">Insert from All MIDI Inputs</menuitem>
-				<menuitem id="midi-retrospective-empty" command="midi.clearRetrospective">Empty All Buffers</menuitem>
+				<menuitem id="midi-retrospective-all-inputs" command="track.insertFromAllMidiInputs" data-i18n="menu.transport.insertFromAllMidiInputs">Insert from All MIDI Inputs</menuitem>
+				<menuitem id="midi-retrospective-empty" command="midi.clearRetrospective" data-i18n="menu.transport.emptyAllBuffers">Empty All Buffers</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="pre-post-roll-submenu">Pre-roll &amp; Post-roll
+		<menuitem id="pre-post-roll-submenu"><span data-i18n="menu.transport.prePostRoll">Pre-roll &amp; Post-roll</span>
 			<menu>
-				<menuitem id="use-pre-roll" command="transport.toggle" parameters='{"setting": "preRoll"}'>Use Pre-roll</menuitem>
-				<menuitem id="use-post-roll" command="transport.toggle" parameters='{"setting": "postRoll"}'>Use Post-roll</menuitem>
+				<menuitem id="use-pre-roll" command="transport.toggle" parameters='{"setting": "preRoll"}' data-i18n="menu.transport.usePreRoll">Use Pre-roll</menuitem>
+				<menuitem id="use-post-roll" command="transport.toggle" parameters='{"setting": "postRoll"}' data-i18n="menu.transport.usePostRoll">Use Post-roll</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
 		<!-- Run from the menu, the wind commands step once (reference manual p. 300) -->
-		<menuitem command="wind.rewind">Rewind</menuitem>
-		<menuitem command="wind.forward">Forward</menuitem>
-		<menuitem command="wind.fastRewind">Fast Rewind</menuitem>
-		<menuitem command="wind.fastForward">Fast Forward</menuitem>
-		<menuitem command="locate.nudgeCursorLeft">Nudge Cursor Left</menuitem>
-		<menuitem command="locate.nudgeCursorRight">Nudge Cursor Right</menuitem>
-		<menuitem command="transport.locate" parameters='{"target": "projectStart"}'>Go to Project Start</menuitem>
+		<menuitem command="wind.rewind" data-i18n="menu.transport.rewind">Rewind</menuitem>
+		<menuitem command="wind.forward" data-i18n="menu.transport.forward">Forward</menuitem>
+		<menuitem command="wind.fastRewind" data-i18n="menu.transport.fastRewind">Fast Rewind</menuitem>
+		<menuitem command="wind.fastForward" data-i18n="menu.transport.fastForward">Fast Forward</menuitem>
+		<menuitem command="locate.nudgeCursorLeft" data-i18n="menu.transport.nudgeCursorLeft">Nudge Cursor Left</menuitem>
+		<menuitem command="locate.nudgeCursorRight" data-i18n="menu.transport.nudgeCursorRight">Nudge Cursor Right</menuitem>
+		<menuitem command="transport.locate" parameters='{"target": "projectStart"}' data-i18n="menu.transport.goToProjectStart">Go to Project Start</menuitem>
 		<menuseparator/>
-		<menuitem id="locators-submenu">Locators
+		<menuitem id="locators-submenu"><span data-i18n="menu.transport.locators">Locators</span>
 			<menu>
-				<menuitem command="transport.locate" parameters='{"target": "leftLocator"}'>Go to Left Locator Position</menuitem>
-				<menuitem id="locate-right-locator" command="transport.locate" parameters='{"target": "rightLocator"}'>Go to Right Locator Position</menuitem>
-				<menuitem command="transport.set" parameters='{"left": "cursor"}'>Set Left Locator to Project Cursor Position</menuitem>
-				<menuitem command="transport.set" parameters='{"right": "cursor"}'>Set Right Locator to Project Cursor Position</menuitem>
-				<menuitem command="transport.exchangeLocators">Exchange Left &amp; Right Locator Positions</menuitem>
+				<menuitem command="transport.locate" parameters='{"target": "leftLocator"}' data-i18n="menu.transport.goToLeftLocator">Go to Left Locator Position</menuitem>
+				<menuitem id="locate-right-locator" command="transport.locate" parameters='{"target": "rightLocator"}' data-i18n="menu.transport.goToRightLocator">Go to Right Locator Position</menuitem>
+				<menuitem command="transport.set" parameters='{"left": "cursor"}' data-i18n="menu.transport.setLeftLocator">Set Left Locator to Project Cursor Position</menuitem>
+				<menuitem command="transport.set" parameters='{"right": "cursor"}' data-i18n="menu.transport.setRightLocator">Set Right Locator to Project Cursor Position</menuitem>
+				<menuitem command="transport.exchangeLocators" data-i18n="menu.transport.exchangeLocators">Exchange Left &amp; Right Locator Positions</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="cursor-submenu">Set Project Cursor Position
+		<menuitem id="cursor-submenu"><span data-i18n="menu.transport.setCursorPosition">Set Project Cursor Position</span>
 			<menu>
-				<menuitem command="marker.locateNext">Locate Next Marker</menuitem>
-				<menuitem command="marker.locatePrevious">Locate Previous Marker</menuitem>
+				<menuitem command="marker.locateNext" data-i18n="menu.transport.locateNextMarker">Locate Next Marker</menuitem>
+				<menuitem command="marker.locatePrevious" data-i18n="menu.transport.locatePreviousMarker">Locate Previous Marker</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="play-project-range-submenu">Play Project Range
+		<menuitem id="play-project-range-submenu"><span data-i18n="menu.transport.playProjectRange">Play Project Range</span>
 			<menu>
-				<menuitem id="play-from-selection-start" command="transport.playProjectRange" parameters='{"action": "fromSelectionStart"}'>Play from Selection Start</menuitem>
-				<menuitem id="play-from-selection-end" command="transport.playProjectRange" parameters='{"action": "fromSelectionEnd"}'>Play from Selection End</menuitem>
-				<menuitem id="play-until-selection-start" command="transport.playProjectRange" parameters='{"action": "untilSelectionStart"}'>Play until Selection Start</menuitem>
-				<menuitem id="play-until-selection-end" command="transport.playProjectRange" parameters='{"action": "untilSelectionEnd"}'>Play until Selection End</menuitem>
-				<menuitem id="play-selection" command="transport.playProjectRange" parameters='{"action": "selection"}'>Play Selection</menuitem>
-				<menuitem id="loop-selection" command="transport.playProjectRange" parameters='{"action": "loopSelection"}'>Loop Selection</menuitem>
-				<menuitem id="play-selection-solo" command="transport.playProjectRange" parameters='{"action": "selectionSolo"}'>Play Selection Solo</menuitem>
-				<menuitem id="loop-selection-solo" command="transport.playProjectRange" parameters='{"action": "loopSelectionSolo"}'>Loop Selection Solo</menuitem>
+				<menuitem id="play-from-selection-start" command="transport.playProjectRange" parameters='{"action": "fromSelectionStart"}' data-i18n="menu.transport.playFromSelectionStart">Play from Selection Start</menuitem>
+				<menuitem id="play-from-selection-end" command="transport.playProjectRange" parameters='{"action": "fromSelectionEnd"}' data-i18n="menu.transport.playFromSelectionEnd">Play from Selection End</menuitem>
+				<menuitem id="play-until-selection-start" command="transport.playProjectRange" parameters='{"action": "untilSelectionStart"}' data-i18n="menu.transport.playUntilSelectionStart">Play until Selection Start</menuitem>
+				<menuitem id="play-until-selection-end" command="transport.playProjectRange" parameters='{"action": "untilSelectionEnd"}' data-i18n="menu.transport.playUntilSelectionEnd">Play until Selection End</menuitem>
+				<menuitem id="play-selection" command="transport.playProjectRange" parameters='{"action": "selection"}' data-i18n="menu.transport.playSelection">Play Selection</menuitem>
+				<menuitem id="loop-selection" command="transport.playProjectRange" parameters='{"action": "loopSelection"}' data-i18n="menu.transport.loopSelection">Loop Selection</menuitem>
+				<menuitem id="play-selection-solo" command="transport.playProjectRange" parameters='{"action": "selectionSolo"}' data-i18n="menu.transport.playSelectionSolo">Play Selection Solo</menuitem>
+				<menuitem id="loop-selection-solo" command="transport.playProjectRange" parameters='{"action": "loopSelectionSolo"}' data-i18n="menu.transport.loopSelectionSolo">Loop Selection Solo</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
-		<menuitem command="window.metronomeSetup">Metronome Setup...</menuitem>
+		<menuitem command="window.metronomeSetup" data-i18n="menu.transport.metronomeSetup">Metronome Setup...</menuitem>
 	</menu>
 	<menu id="studio-menu">
-		<menuitem command="window.audioConnections">Audio Connections...</menuitem>
-		<menuitem command="window.instruments">Instruments</menuitem>
-		<menuitem command="window.mixer">Mixer</menuitem>
-		<menuitem command="window.lowerZoneMixer">Mixer in Project Window</menuitem>
-		<menuitem command="window.mixer2">Mixer 2</menuitem>
-		<menuitem command="window.mixer3">Mixer 3</menuitem>
-		<menuitem command="window.mixer4">Mixer 4</menuitem>
+		<menuitem command="window.audioConnections" data-i18n="menu.studio.audioConnections">Audio Connections...</menuitem>
+		<menuitem command="window.instruments" data-i18n="menu.studio.instruments">Instruments</menuitem>
+		<menuitem command="window.mixer" data-i18n="menu.studio.mixer">Mixer</menuitem>
+		<menuitem command="window.lowerZoneMixer" data-i18n="menu.studio.mixerInProjectWindow">Mixer in Project Window</menuitem>
+		<menuitem command="window.mixer2" data-i18n="menu.studio.mixer2">Mixer 2</menuitem>
+		<menuitem command="window.mixer3" data-i18n="menu.studio.mixer3">Mixer 3</menuitem>
+		<menuitem command="window.mixer4" data-i18n="menu.studio.mixer4">Mixer 4</menuitem>
 		<menuseparator/>
-		<menuitem command="window.onScreenKeyboard">On-Screen Keyboard</menuitem>
-		<menuitem id="studio-more-options">More Options
+		<menuitem command="window.onScreenKeyboard" data-i18n="menu.studio.onScreenKeyboard">On-Screen Keyboard</menuitem>
+		<menuitem id="studio-more-options"><span data-i18n="menu.studio.moreOptions">More Options</span>
 			<menu>
-				<menuitem command="window.midiDeviceManager">MIDI Device Manager</menuitem>
-				<menuitem command="window.maxRecordTime">Max. Record Time</menuitem>
+				<menuitem command="window.midiDeviceManager" data-i18n="menu.studio.midiDeviceManager">MIDI Device Manager</menuitem>
+				<menuitem command="window.maxRecordTime" data-i18n="menu.studio.maxRecordTime">Max. Record Time</menuitem>
 			</menu>
 		</menuitem>
 		<menuitem command="window.pluginManager" data-i18n="menu.studio.pluginManager">Plug-in Manager</menuitem>
-		<menuitem command="window.studioSetup">Studio Setup...</menuitem>
+		<menuitem command="window.studioSetup" data-i18n="menu.studio.studioSetup">Studio Setup...</menuitem>
 	</menu>
 
 	<!-- docs/features/workspaces.md: ui::WorkspacesMenu adds No Workspace and the workspaces after these -->
@@ -902,9 +902,9 @@
 	</menu>
 	<!-- The Global Automation Mode pop-up menu (reference manual p. 885): the write mode of automation.set -->
 	<menu id="automation-mode-menu">
-		<menuitem write-mode="touch">Touch</menuitem>
-		<menuitem write-mode="latch">Auto-Latch</menuitem>
-		<menuitem write-mode="crossover">Cross-Over</menuitem>
+		<menuitem write-mode="touch" data-i18n="automationMode.touch">Touch</menuitem>
+		<menuitem write-mode="latch" data-i18n="automationMode.latch">Auto-Latch</menuitem>
+		<menuitem write-mode="crossover" data-i18n="automationMode.crossover">Cross-Over</menuitem>
 	</menu>
 	<menu id="root-key-menu">
 		<menuitem root-key="">-</menuitem>
@@ -922,14 +922,14 @@
 		<menuitem root-key="B">B</menuitem>
 	</menu>
 	<menu id="snap-type-menu">
-		<menuitem snap-type="grid">Grid</menuitem>
-		<menuitem snap-type="gridRelative">Grid Relative</menuitem>
-		<menuitem snap-type="events">Events</menuitem>
-		<menuitem snap-type="shuffle">Shuffle</menuitem>
-		<menuitem snap-type="cursor">Cursor</menuitem>
-		<menuitem snap-type="gridCursor">Grid + Cursor</menuitem>
-		<menuitem snap-type="eventsCursor">Events + Cursor</menuitem>
-		<menuitem snap-type="eventsGridCursor">Events + Grid + Cursor</menuitem>
+		<menuitem snap-type="grid" data-i18n="snapType.grid">Grid</menuitem>
+		<menuitem snap-type="gridRelative" data-i18n="snapType.gridRelative">Grid Relative</menuitem>
+		<menuitem snap-type="events" data-i18n="snapType.events">Events</menuitem>
+		<menuitem snap-type="shuffle" data-i18n="snapType.shuffle">Shuffle</menuitem>
+		<menuitem snap-type="cursor" data-i18n="snapType.cursor">Cursor</menuitem>
+		<menuitem snap-type="gridCursor" data-i18n="snapType.gridCursor">Grid + Cursor</menuitem>
+		<menuitem snap-type="eventsCursor" data-i18n="snapType.eventsCursor">Events + Cursor</menuitem>
+		<menuitem snap-type="eventsGridCursor" data-i18n="snapType.eventsGridCursor">Events + Grid + Cursor</menuitem>
 	</menu>
 	<menu id="grid-type-menu"/>
 	<!-- The nudge grid (reference manual pp. 62, 258, 267): the snap grid that the nudge commands use. The links take
@@ -949,25 +949,25 @@
 	</menu>
 	<!-- The tools' modes, which a second click on the tool's button opens (reference manual pp. 252, 265, 873) -->
 	<menu id="object-selection-menu">
-		<menuitem sizing="normal">Normal Sizing</menuitem>
-		<menuitem sizing="moveContents">Sizing Moves Contents</menuitem>
-		<menuitem disabled="">Sizing Applies Time Stretch</menuitem>
+		<menuitem sizing="normal" data-i18n="objectSelection.normal">Normal Sizing</menuitem>
+		<menuitem sizing="moveContents" data-i18n="objectSelection.moveContents">Sizing Moves Contents</menuitem>
+		<menuitem disabled="" data-i18n="objectSelection.timeStretch">Sizing Applies Time Stretch</menuitem>
 	</menu>
 	<menu id="line-menu">
-		<menuitem line-mode="line">Line</menuitem>
-		<menuitem line-mode="parabola">Parabola</menuitem>
-		<menuitem line-mode="sine">Sine</menuitem>
-		<menuitem line-mode="triangle">Triangle</menuitem>
-		<menuitem line-mode="square">Square</menuitem>
+		<menuitem line-mode="line" data-i18n="lineMode.line">Line</menuitem>
+		<menuitem line-mode="parabola" data-i18n="lineMode.parabola">Parabola</menuitem>
+		<menuitem line-mode="sine" data-i18n="lineMode.sine">Sine</menuitem>
+		<menuitem line-mode="triangle" data-i18n="lineMode.triangle">Triangle</menuitem>
+		<menuitem line-mode="square" data-i18n="lineMode.square">Square</menuitem>
 	</menu>
 	<menu id="time-warp-toolbar-menu">
-		<menuitem warp-mode="warpGrid">Warp Grid</menuitem>
-		<menuitem warp-mode="warpGridFollow">Warp Grid (musical events follow)</menuitem>
-		<menuitem warp-mode="freeWarp">Free Warp</menuitem>
+		<menuitem warp-mode="warpGrid" data-i18n="warpMode.warpGrid">Warp Grid</menuitem>
+		<menuitem warp-mode="warpGridFollow" data-i18n="warpMode.warpGridFollow">Warp Grid (musical events follow)</menuitem>
+		<menuitem warp-mode="freeWarp" data-i18n="warpMode.freeWarp">Free Warp</menuitem>
 	</menu>
 	<menu id="play-menu">
-		<menuitem play-mode="play">Play</menuitem>
-		<menuitem play-mode="scrub">Scrub</menuitem>
+		<menuitem play-mode="play" data-i18n="playMode.play">Play</menuitem>
+		<menuitem play-mode="scrub" data-i18n="playMode.scrub">Scrub</menuitem>
 	</menu>
 	<!-- A right click in the event lanes opens the toolbox or, with a modifier key, the context menu, or the other way
 	     round (reference manual pp. 65, 1602) -->
@@ -987,57 +987,57 @@
 		<menuitem tool="color" data-i18n-title="toolbar.color"><svg class="icon" src="../icons/tool-color.svg"/></menuitem>
 	</menu>
 	<menu id="event-display-menu">
-		<menuitem id="tools-submenu">Tools
+		<menuitem id="tools-submenu"><span data-i18n="menu.eventDisplay.tools">Tools</span>
 			<menu>
-				<menuitem tool="objectSelection">Object Selection</menuitem>
-				<menuitem tool="rangeSelection">Range Selection</menuitem>
-				<menuitem tool="comp">Comp</menuitem>
-				<menuitem tool="draw">Draw</menuitem>
-				<menuitem tool="erase">Erase</menuitem>
-				<menuitem tool="split">Split</menuitem>
-				<menuitem tool="glue">Glue</menuitem>
-				<menuitem tool="mute">Mute</menuitem>
-				<menuitem tool="zoom">Zoom</menuitem>
-				<menuitem tool="line">Line</menuitem>
-				<menuitem tool="play">Play</menuitem>
-				<menuitem tool="timeWarp">Time Warp</menuitem>
-				<menuitem tool="color">Color</menuitem>
+				<menuitem tool="objectSelection" data-i18n="toolbar.objectSelection">Object Selection</menuitem>
+				<menuitem tool="rangeSelection" data-i18n="toolbar.rangeSelection">Range Selection</menuitem>
+				<menuitem tool="comp" data-i18n="toolbar.comp">Comp</menuitem>
+				<menuitem tool="draw" data-i18n="toolbar.draw">Draw</menuitem>
+				<menuitem tool="erase" data-i18n="toolbar.erase">Erase</menuitem>
+				<menuitem tool="split" data-i18n="toolbar.split">Split</menuitem>
+				<menuitem tool="glue" data-i18n="toolbar.glue">Glue</menuitem>
+				<menuitem tool="mute" data-i18n="toolbar.mute">Mute</menuitem>
+				<menuitem tool="zoom" data-i18n="toolbar.zoom">Zoom</menuitem>
+				<menuitem tool="line" data-i18n="toolbar.line">Line</menuitem>
+				<menuitem tool="play" data-i18n="toolbar.play">Play</menuitem>
+				<menuitem tool="timeWarp" data-i18n="toolbar.timeWarp">Time Warp</menuitem>
+				<menuitem tool="color" data-i18n="toolbar.color">Color</menuitem>
 				<!-- The time warp tool's modes, also behind its toolbar button (reference manual p. 1465). -->
-				<menuitem id="time-warp-submenu">Time Warp Mode
+				<menuitem id="time-warp-submenu"><span data-i18n="menu.eventDisplay.timeWarpMode">Time Warp Mode</span>
 					<menu id="time-warp-menu">
-						<menuitem warp-mode="warpGrid">Warp Grid</menuitem>
-						<menuitem warp-mode="warpGridFollow">Warp Grid (musical events follow)</menuitem>
-						<menuitem warp-mode="freeWarp">Free Warp</menuitem>
+						<menuitem warp-mode="warpGrid" data-i18n="warpMode.warpGrid">Warp Grid</menuitem>
+						<menuitem warp-mode="warpGridFollow" data-i18n="warpMode.warpGridFollow">Warp Grid (musical events follow)</menuitem>
+						<menuitem warp-mode="freeWarp" data-i18n="warpMode.freeWarp">Free Warp</menuitem>
 					</menu>
 				</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
-		<menuitem command="edit.cut">Cut</menuitem>
-		<menuitem command="edit.copy">Copy</menuitem>
-		<menuitem command="edit.paste">Paste</menuitem>
-		<menuitem command="edit.delete">Delete</menuitem>
+		<menuitem command="edit.cut" data-i18n="menu.edit.cut">Cut</menuitem>
+		<menuitem command="edit.copy" data-i18n="menu.edit.copy">Copy</menuitem>
+		<menuitem command="edit.paste" data-i18n="menu.edit.paste">Paste</menuitem>
+		<menuitem command="edit.delete" data-i18n="menu.edit.delete">Delete</menuitem>
 		<menuseparator/>
-		<menuitem command="edit.splitAtCursor">Split at Cursor</menuitem>
-		<menuitem command="edit.splitRange">Split Range</menuitem>
-		<menuitem command="edit.cropRange">Crop Range</menuitem>
-		<menuitem command="edit.glue">Glue</menuitem>
-		<menuitem command="edit.duplicate">Duplicate</menuitem>
-		<menuitem command="edit.repeat">Repeat...</menuitem>
+		<menuitem command="edit.splitAtCursor" data-i18n="menu.edit.splitAtCursor">Split at Cursor</menuitem>
+		<menuitem command="edit.splitRange" data-i18n="menu.eventDisplay.splitRange">Split Range</menuitem>
+		<menuitem command="edit.cropRange" data-i18n="menu.eventDisplay.cropRange">Crop Range</menuitem>
+		<menuitem command="edit.glue" data-i18n="menu.eventDisplay.glue">Glue</menuitem>
+		<menuitem command="edit.duplicate" data-i18n="menu.edit.duplicate">Duplicate</menuitem>
+		<menuitem command="edit.repeat" data-i18n="menu.edit.repeat">Repeat...</menuitem>
 		<menuseparator/>
-		<menuitem command="edit.selectAll">Select All</menuitem>
-		<menuitem command="edit.selectNone">Select None</menuitem>
+		<menuitem command="edit.selectAll" data-i18n="menu.eventDisplay.selectAll">Select All</menuitem>
+		<menuitem command="edit.selectNone" data-i18n="menu.eventDisplay.selectNone">Select None</menuitem>
 		<menuseparator/>
-		<menuitem command="edit.mute">Mute</menuitem>
-		<menuitem command="edit.unmute">Unmute</menuitem>
-		<menuitem command="edit.lock">Lock</menuitem>
-		<menuitem command="edit.unlock">Unlock</menuitem>
+		<menuitem command="edit.mute" data-i18n="menu.edit.mute">Mute</menuitem>
+		<menuitem command="edit.unmute" data-i18n="menu.edit.unmute">Unmute</menuitem>
+		<menuitem command="edit.lock" data-i18n="menu.edit.lock">Lock</menuitem>
+		<menuitem command="edit.unlock" data-i18n="menu.edit.unlock">Unlock</menuitem>
 	</menu>
 	<menu id="auto-scroll-menu">
-		<menuitem id="page-scroll">Page Scroll</menuitem>
-		<menuitem id="stationary-cursor">Stationary Cursor</menuitem>
+		<menuitem id="page-scroll" data-i18n="autoScroll.page">Page Scroll</menuitem>
+		<menuitem id="stationary-cursor" data-i18n="autoScroll.stationaryCursor">Stationary Cursor</menuitem>
 		<menuseparator/>
-		<menuitem id="suspend-auto-scroll">Suspend Auto-Scroll when Editing</menuitem>
+		<menuitem id="suspend-auto-scroll" data-i18n="autoScroll.suspendWhenEditing">Suspend Auto-Scroll when Editing</menuitem>
 	</menu>
 	<menu id="track-visibility-configurations-menu"/>
 </body>
