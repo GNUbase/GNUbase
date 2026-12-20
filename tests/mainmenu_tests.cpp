@@ -397,6 +397,87 @@ TEST_CASE("main menu items are disabled while their command can't run", "[ui]")
 // What a release and an item's own command change shows in the DOM that MCP's UI tools read right after the input,
 // without a step of the shell (#1173): the event display selects when the mouse button is released, and Edit >
 // Select changes what the items for selected events can do.
+TEST_CASE("File > Recent Projects lists recent projects and opens the chosen one after unsaved changes", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const std::filesystem::path one = dir.path() / "One.dawproject";
+	const std::filesystem::path two = dir.path() / "Two.dawproject";
+	const auto recentItems = [&app]
+	{
+		std::vector<std::string> names;
+		for (const Json& item : elements(app, "#recent-projects-menu menuitem"))
+			names.push_back(item.value("text", std::string()));
+		return names;
+	};
+	const auto openRecent = [&app](int row)
+	{
+		click(app, "#menu-bar button[menu=file-menu]");
+		app.ui().move(std::nullopt, {"#recent-projects-submenu", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#recent-projects-menu"); }));
+		click(app, "#recent-projects-menu menuitem:nth-child(" + std::to_string(row) + ")");
+	};
+
+	// With no recent projects the submenu is disabled and has no entries.
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#recent-projects-menu").size() == 1; }));
+	CHECK(recentItems().empty());
+	CHECK(disabled(app, "#recent-projects-submenu"));
+
+	// Saving adds each project at the top, newest first, and enables the submenu.
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.save", {{"path", one.u8string()}});
+	REQUIRE(app.waitUntil([&] { return recentItems() == std::vector<std::string>{"One"}; }));
+	CHECK(!disabled(app, "#recent-projects-submenu"));
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.save", {{"path", two.u8string()}});
+	REQUIRE(app.waitUntil([&] { return recentItems() == std::vector<std::string>{"Two", "One"}; }));
+
+	// Choosing a project asks about unsaved changes; Cancel keeps the project, Discard opens the chosen one.
+	app.call("track.add", {{"type", "audio"}});
+	REQUIRE(app.waitUntil([&app] { return app.call("project.revision").at("modified").get<bool>(); }));
+	openRecent(2);
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#discard-changes-dialog").empty(); }));
+	click(app, "#discard-changes-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#discard-changes-dialog").empty(); }));
+	CHECK(app.call("project.get").at("tracks").size() == 3);
+	openRecent(2);
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#discard-changes-dialog").empty(); }));
+	click(app, "#discard-changes");
+	const std::string onePath = std::filesystem::absolute(one).u8string();
+	REQUIRE(app.waitUntil([&app, &onePath] { return app.call("project.location").at("file") == onePath; }));
+	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return recentItems() == std::vector<std::string>{"One", "Two"}; }));
+
+	// A new project keeps the list.
+	app.call("project.new");
+	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").empty(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(recentItems() == std::vector<std::string>{"One", "Two"});
+
+	// Forgetting projects elsewhere updates the submenu, which is empty and disabled once none is left.
+	app.call("project.forgetRecent", {{"file", std::filesystem::absolute(two).u8string()}});
+	REQUIRE(app.waitUntil([&] { return recentItems() == std::vector<std::string>{"One"}; }));
+	app.call("project.forgetRecent");
+	REQUIRE(app.waitUntil([&] { return recentItems().empty(); }));
+	REQUIRE(app.waitUntil([&app] { return disabled(app, "#recent-projects-submenu"); }));
+
+	// A recent project whose file is gone isn't listed; one whose file is the only one left disables the submenu.
+	const std::filesystem::path three = dir.path() / "Three.dawproject";
+	const std::filesystem::path four = dir.path() / "Four.dawproject";
+	app.call("project.save", {{"path", three.u8string()}});
+	REQUIRE(app.waitUntil([&] { return recentItems() == std::vector<std::string>{"Three"}; }));
+	std::error_code error;
+	std::filesystem::remove(three, error);
+	CHECK(!error);
+	app.call("project.save", {{"path", four.u8string()}});
+	REQUIRE(app.waitUntil([&] { return recentItems() == std::vector<std::string>{"Four"}; }));
+	app.call("project.forgetRecent", {{"file", std::filesystem::absolute(four).u8string()}});
+	REQUIRE(app.waitUntil([&] { return recentItems().empty(); }));
+	REQUIRE(app.waitUntil([&app] { return disabled(app, "#recent-projects-submenu"); }));
+}
+
 TEST_CASE(
 	"the main menu's items follow a release's selection and an item's own command without a step of the shell", "[ui]")
 {

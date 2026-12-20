@@ -88,6 +88,17 @@ namespace gnubase::engine::plugins
 		return {value, false};
 	}
 
+	std::vector<plugin::RemoteControlsPage> PluginSlot::remoteControlsPages() const
+	{
+		if (failed())
+			return {};
+		const std::scoped_lock lock(m_pluginMutex);
+		if (!m_plugin)
+			return {};
+		auto* controls = plugin::extension<plugin::RemoteControls>(*m_plugin);
+		return controls != nullptr ? controls->remoteControlsPages() : std::vector<plugin::RemoteControlsPage>{};
+	}
+
 	bool PluginSlot::readParameters(std::vector<PluginParameter>& parameters) const
 	{
 		parameters.clear();
@@ -848,6 +859,7 @@ namespace gnubase::engine::plugins
 			change.parameter = event.param;
 			change.value = event.value;
 			change.stamp = stampAt(context, event.offset);
+			change.record = (event.flags & plugin::Event::DontRecord) == 0;
 			const auto found = std::lower_bound(m_parameterIndex.begin(), m_parameterIndex.end(), event.param,
 				[](const std::pair<uint32_t, uint32_t>& entry, uint32_t id) { return entry.first < id; });
 			const bool known = found != m_parameterIndex.end() && found->first == event.param;

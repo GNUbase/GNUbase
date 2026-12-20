@@ -103,7 +103,8 @@ the edits of several parts go in one `history.transaction`.
   .editor-parts                       an .editor-part-row[track] per track, its .editor-part[part] at their time
   .key-editor-body                    scrolls vertically
     .key-editor-keys                  the piano keyboard: 128 .key-editor-key[pitch], the 75 white keys first, then
-                                      the 53 .black ones over them; C keys named, .selected for selected notes. With
+                                      the 53 .black ones over them; C keys named, .selected for selected notes and
+                                      .mouse-pitch for the pitch under the mouse in the note display. With
                                       the active track's drum sound names (the view's soundNames, drum-editor.md)
                                       the keys show them as their text and title, and the editor's root has
                                       .named-keys, which makes the keyboard, the parts' margin and the controller
@@ -123,6 +124,10 @@ the edits of several parts go in one `history.transaction`.
                                       Selection, menu #key-expression-menu) and .key-expression-area with the
                                       selected notes' .key-expression-step, which take no mouse events either
                                       (note-expression.md)
+  .key-editor-hscroll               the horizontal scrollbar under the note display: scrollbarhorizontal with a
+                                      .key-editor-hscroll-track (slidertrack) and a .key-editor-hscroll-thumb
+                                      (sliderbar); start and end, the ticks shown; .off while the whole range shows or
+                                      in the in-place editor
   .controller-lanes                   the controller lanes (controller-lanes.md)
 #key-editor-toolbox                   menu.toolbox with a menuitem[key-tool] per tool, as icons with their titles, [checked] for the current one
 .editor-chord-editing                 the inspector's Chord Editing section: .editor-chord-type (the chord's name),
@@ -137,6 +142,14 @@ tool below); each pitch is a row of the height `keyeditor.rcss` gives it, highes
 the middle of the notes, after the first layout that gives the note display its size (`fitLines`, after its window's
 update). Code places the notes, parts, cursor and range in percent of the grid. Positions snap to the project's
 quantize grid; Ctrl (Cmd) turns snapping off.
+
+Once zoomed in, the wheel over the note display scrolls the shown stretch horizontally: Shift with the wheel or a
+horizontal wheel scrolls a tenth of the shown stretch per line, and the plain wheel still scrolls the pitches
+vertically. The horizontal scrollbar under the note display shows the stretch as its thumb's width and place, and a drag
+of its thumb or a press on its track moves it, clamped to the parts' range; its `start` and `end` attributes are the
+ticks shown. The shown stretch is the editor's view state like its zoom, no undo step and not saved, independent per
+editor; the in-place editor has no horizontal scrollbar and keeps the project window's timeline (p. 1259). The parts
+row, notes, step input cursor, selection range, expression lines and controller lanes stay on the scrolled axis.
 
 The keyboard beside the grid is a piano keyboard (p. 1204), as high as the grid's rows. Each black key is exactly its
 pitch's row and narrower than the white keys, drawn over them at the left. The 7 white keys of an octave span the
@@ -153,14 +166,17 @@ zoom scales that height as the style sheet gives it at each press there, so a th
 zoom 1 at once and a zoomed one at its next press there, and a height that is no length (a percentage or auto) has
 nothing to scale. Within 5 dp of zoom 1 a drag snaps to it, since a drag back rarely ends on exactly the dp it started
 from. No theme gives the rows a height of its own yet; one that does would need the zoom applied again where the theme
-is activated. A press there plays the pitch under it as the rest of the keyboard does, and a drag of a few dp turns
-the press into the gesture. Pressing a key plays its pitch on the active part's track until the mouse is released,
-wherever that is: `midi.inject` sends a note on (velocity 100) into the track's channel as if from its MIDI input, so
-its instrument plays it, and then the note off, also whenever the key editor goes while the key is held: the editor
-window closing or being closed, the editor showing the list, pattern or audio part editor instead, the lower zone's
-Editor panel going (its tab hidden, the panel opened in a window of its own, or that window closed or docked again), an
+is activated. A press there plays the pitch under it as the rest of the keyboard does, and a drag of a few dp turns the
+press into the gesture. Pressing a key plays its pitch on the active part's track until the mouse is released, wherever
+that is: `midi.inject` sends a note on (velocity 100) into the track's channel as if from its MIDI input, so its
+instrument plays it, and then the note off, also whenever the key editor goes while the key is held: the editor window
+closing or being closed, the editor showing the list, pattern or audio part editor instead, the lower zone's Editor
+panel going (its tab hidden, the panel opened in a window of its own, or that window closed or docked again), an
 in-place editor closing, or the switch to the drum editor, which builds a key editor of its own. A press on a key
-selects and deselects no notes.
+selects and deselects no notes. While the mouse is in the note display, the key at the pitch under the mouse is
+highlighted (`.mouse-pitch`), in the editor window and lower zone and in the in-place editor's row keyboard; moving over
+the note display moves the highlight, the rows scrolling or moving under a resting mouse move it too, and leaving the
+note display or the window clears it. Selected notes' keys keep their lit look.
 
 A press in the note display gives the editor the keyboard focus. Its element is the focus zone `keyEditor`, where Up
 and Down transpose the selected notes by a semitone, with Shift by an octave, and Delete and Backspace delete them
@@ -257,12 +273,10 @@ keys, so Delete deletes the notes, not the project window's selected events.
 ## Not yet
 
 The nudge buttons, Solo Editor, Record in Editor, pitch visibility, the Scale Assistant, the status line and Set up
-Window Layout; horizontal scrolling (the Zoom tool zooms, the wheel, the sliders and the scrollbars come later); the
-key at the mouse's pitch lit while the mouse moves in the note display (p. 1204); drum map names in the key editor and
-articulation names; Add to Chord Track, Match with Chord Track, Create Chord Events and the chord insert tools;
-quantizing from the toolbar (#132) and the Length section's functions (#133); the key editor's context menu; editing
-selection ranges (moving, resizing and splitting the notes at their edges, pp. 287-288) and the info line's Range
-Start, Range End and Range Length (p. 1199).
+Window Layout; the zoom sliders; drum map names in the key editor and articulation names; Add to Chord Track, Match with
+Chord Track, Create Chord Events and the chord insert tools; quantizing from the toolbar (#132) and the Length
+section's functions (#133); the key editor's context menu; editing selection ranges (moving, resizing and splitting the
+notes at their edges, pp. 287-288) and the info line's Range Start, Range End and Range Length (p. 1199).
 
 ## Checks
 
@@ -312,8 +326,13 @@ Start, Range End and Range Length (p. 1199).
   step; the range selection tool making a range on a drag and selecting the notes intersecting it, the band across
   the whole note display, a click's zero-length range selecting the note at it, and the range and selection kept over
   another tool; the zoom tool zooming in by 2 around the click and with Alt out, clamped at the whole range and at a
-  sixteenth note, kept as an edit shows the project again; the time warp tool warping the pressed musical position to
-  the release's time on a drag, in one undo step, and nothing on a click; Shift+M and Shift+U muting and unmuting the
+  sixteenth note, kept as an edit shows the project again; the wheel scrolling the zoomed note display horizontally
+  with Shift and as a horizontal wheel and leaving it with the plain wheel, the horizontal scrollbar's thumb showing
+  the stretch and its place and dragging to both ends, the parts row, notes, step input cursor, selection range,
+  expression lines and controller lanes aligned with the scrolled axis, a draw at the moved position landing at its
+  time, no undo step, the view independent per editor, and a horizontal scroll over the in-place editor keeping the
+  project window's timeline; the time warp tool warping the pressed musical position to the release's time on a drag,
+  in one undo step, and nothing on a click; Shift+M and Shift+U muting and unmuting the
   selected notes of two parts, dimmed, each in one undo step, and
   the same from the editor window's menu bar and from the project window's Edit > Mute with the lower zone's key
   editor focused, which mutes its notes, not the project window's selected part (#2342); Sizing Applies Time Stretch
@@ -352,3 +371,8 @@ Start, Range End and Range Length (p. 1199).
 
 - `tests/keyeditor_ui_tests.cpp` also checks the info line showing user frames at `transport.userFramesPerSecond`,
   both the default 30 and 24 fps.
+
+- `tests/keyeditor_ui_tests.cpp` and `tests/inplaceeditor_ui_tests.cpp`: the key at the mouse's pitch in the note
+  display has the `.mouse-pitch` class in the piano keyboard (white and black rows), moves to the next pitch, follows
+  the rows scrolling under a resting mouse, and clears off the note display or out of the window; the in-place editor
+  lights the key in the track row's keyboard.

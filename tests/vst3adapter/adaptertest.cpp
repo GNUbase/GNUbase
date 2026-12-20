@@ -14,6 +14,7 @@
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstchannelcontextinfo.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
+#include "pluginterfaces/vst/ivstcontextmenu.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivsthostapplication.h"
@@ -130,9 +131,9 @@ namespace
 
 	// ---- The component: buses, processing, state ----
 
-	class Component final
-		: public vst::U::Implements<vst::U::Directly<sv::IComponent, sv::IAudioProcessor, sv::IConnectionPoint>,
-			  vst::U::Indirectly<vst::IPluginBase>>
+	class Component final : public vst::U::Implements<vst::U::Directly<sv::IComponent, sv::IAudioProcessor,
+														  sv::IConnectionPoint, sv::IProcessContextRequirements>,
+								vst::U::Indirectly<vst::IPluginBase>>
 	{
 	public:
 		// IPluginBase
@@ -273,12 +274,28 @@ namespace
 		tresult PLUGIN_API setProcessing(vst::TBool /*state*/) override { return kResultOk; }
 		vst::uint32 PLUGIN_API getTailSamples() override { return g_tail; }
 
+		// IProcessContextRequirements: tempo, transport state and the musical position; not the rest.
+		vst::uint32 PLUGIN_API getProcessContextRequirements() override
+		{
+			return sv::IProcessContextRequirements::kNeedTempo | sv::IProcessContextRequirements::kNeedTransportState |
+				sv::IProcessContextRequirements::kNeedProjectTimeMusic;
+		}
+
 		tresult PLUGIN_API process(sv::ProcessData& data) override
 		{
 			collectChanges(data);
 			handleEvents(data);
-			if (data.processContext != nullptr && (data.processContext->state & sv::ProcessContext::kTempoValid) != 0)
-				output(data, Tempo, 0, data.processContext->tempo / 1000.0);
+			if (data.processContext != nullptr)
+			{
+				const sv::ProcessContext& context = *data.processContext;
+				if ((context.state & sv::ProcessContext::kTempoValid) != 0)
+					output(data, Tempo, 0, context.tempo / 1000.0);
+				output(data, ContextState, 0, static_cast<double>(context.state) / g_contextStateScale);
+				output(data, ContextMusic, 0, context.projectTimeMusic);
+				output(data, ContextBar, 0, context.barPositionMusic);
+				output(data, ContextContinuous, 0, static_cast<double>(context.continousTimeSamples) / 1048576.0);
+				output(data, ContextTimeSig, 0, static_cast<double>(context.timeSigNumerator) / 16.0);
+			}
 			output(data, ProcessMode, 0, data.processMode == m_setupMode ? (m_setupMode + 1) / 4.0 : 0.0);
 			if (data.numSamples > 0 && data.numOutputs > 0)
 				render(data);
@@ -485,13 +502,15 @@ namespace
 				static constexpr std::array<const char*, ParamCount> titles{"Gain", "Bypass", "Mode", "Latency",
 					"Program", "Note count", "Last tuning", "Tempo", "Edit trigger", "Layout", "Audio edit",
 					"Process mode", "", "Bend", "Pressure", "Bank MSB", "Bank LSB", "Host supported",
-					"Host unsupported"};
+					"Host unsupported", "Menu", "Menu result", "Context state", "Context music", "Context bar",
+					"Context continuous", "Context time signature", "Host context requirements"};
 				copy(info.title, titles[static_cast<size_t>(i)]);
 				switch (i)
 				{
 				case Gain:
 					info.defaultNormalizedValue = 0.5;
 					info.unitId = 1;
+					copy(info.units, "dB");
 					break;
 				case Bypass:
 					info.stepCount = 1;
@@ -526,6 +545,13 @@ namespace
 				case ProcessMode:
 				case HostSupported:
 				case HostUnsupported:
+				case MenuResult:
+				case ContextState:
+				case ContextMusic:
+				case ContextBar:
+				case ContextContinuous:
+				case ContextTimeSig:
+				case HostContextRequirements:
 					info.flags = sv::ParameterInfo::kIsReadOnly;
 					break;
 				case Bend:
@@ -533,7 +559,7 @@ namespace
 				case BankMsb:
 				case BankLsb: // continuous and automatable, from 0
 					break;
-				default: // EditTrigger, Layout, AudioEdit
+				default: // EditTrigger, Layout, AudioEdit, Menu
 					info.stepCount = 1;
 					info.flags = sv::ParameterInfo::kIsHidden;
 					break;
@@ -563,6 +589,8 @@ namespace
 					support->isPlugInterfaceSupported(sv::IMidiMapping::iid) == kResultTrue ? 1.0 : 0.0;
 				m_values[HostUnsupported] =
 					support->isPlugInterfaceSupported(sv::IMidiLearn::iid) == kResultFalse ? 1.0 : 0.0;
+				m_values[HostContextRequirements] =
+					support->isPlugInterfaceSupported(sv::IProcessContextRequirements::iid) == kResultTrue ? 1.0 : 0.0;
 			}
 			return kResultOk;
 		}
@@ -620,7 +648,7 @@ namespace
 
 		tresult PLUGIN_API getParamStringByValue(sv::ParamID id, sv::ParamValue value, sv::String128 string) override
 		{
-			std::array<char, 64> text{};
+			std::array<char, 128> text{};
 			if (id == ContextName)
 			{
 				copy(text.data(), m_contextNameSet ? m_contextName.c_str() : "unset", text.size());
@@ -659,6 +687,10 @@ namespace
 			else if (id == EditTrigger)
 			{
 				copy(text.data(), m_connected ? "Connected" : "Unconnected", text.size());
+			}
+			else if (id == MenuResult)
+			{
+				copy(text.data(), m_menuResult.empty() ? "none" : m_menuResult.c_str(), text.size());
 			}
 			else if (id < ParamCount)
 			{
@@ -736,6 +768,75 @@ namespace
 				m_handler->endEdit(Gain);
 				if (const auto handler2 = vst::U::cast<sv::IComponentHandler2>(m_handler))
 					handler2->setDirty(1);
+			}
+			if (id == Menu && value >= 0.5)
+			{
+				// As if the user right-clicked Gain in the editor.
+				m_values[Menu] = 0.0;
+				m_menuResult.clear();
+				const auto handler3 = vst::U::cast<sv::IComponentHandler3>(m_handler);
+				if (handler3 == nullptr)
+				{
+					m_menuResult = "no handler";
+				}
+				else
+				{
+					const sv::ParamID menuParam = Gain;
+					const vst::IPtr<sv::IContextMenu> menu =
+						vst::IPtr<sv::IContextMenu>::adopt(handler3->createContextMenu(nullptr, &menuParam));
+					if (menu == nullptr)
+					{
+						m_menuResult = "no menu";
+					}
+					else
+					{
+						bool executed = false;
+						tresult execResult = kResultFalse;
+						for (vst::int32 i = 0; i < menu->getItemCount(); ++i)
+						{
+							sv::IContextMenuItem item{};
+							sv::IContextMenuTarget* target = nullptr;
+							if (menu->getItem(i, item, &target) != kResultOk)
+							{
+								m_menuResult += "?;";
+								break;
+							}
+							if (!m_menuResult.empty())
+								m_menuResult += ';';
+							m_menuResult += ascii(item.name);
+							m_menuResult += ':';
+							m_menuResult += std::to_string(item.tag);
+							m_menuResult += ':';
+							char kind = 'e';
+							if (item.flags == sv::IContextMenuItem::kIsGroupStart)
+								kind = 'g';
+							else if (item.flags == sv::IContextMenuItem::kIsGroupEnd)
+								kind = 'h';
+							else if ((item.flags & sv::IContextMenuItem::kIsSeparator) != 0)
+								kind = 's';
+							else if ((item.flags & sv::IContextMenuItem::kIsChecked) != 0)
+								kind = 'c';
+							else if ((item.flags & sv::IContextMenuItem::kIsDisabled) != 0)
+								kind = 'd';
+							m_menuResult += kind;
+							if (target != nullptr)
+							{
+								m_menuResult += 't';
+								if (!executed)
+								{
+									execResult = target->executeMenuItem(item.tag);
+									executed = true;
+								}
+								target->release();
+							}
+						}
+						const tresult popupResult = menu->popup(12, 34);
+						m_menuResult += ";exec=";
+						m_menuResult += std::to_string(execResult == kResultOk ? 1 : 0);
+						m_menuResult += ";popup=";
+						m_menuResult += std::to_string(popupResult == kResultOk ? 1 : 0);
+					}
+				}
 			}
 			if (id == Layout && value != old)
 				m_handler->restartComponent(sv::kIoChanged);
@@ -957,6 +1058,7 @@ namespace
 		sv::IConnectionPoint* m_peer = nullptr; // the component, while connected
 		bool m_connected = false;
 		int32_t m_edits = 0;
+		std::string m_menuResult;
 		std::string m_contextName;
 		bool m_contextNameSet = false;
 		vst::int64 m_contextNameLength = -1;

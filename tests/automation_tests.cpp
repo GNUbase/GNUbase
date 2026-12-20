@@ -1887,6 +1887,59 @@ TEST_CASE("plugin parameters in slots have automation lanes that go with the plu
 	CHECK(laneIds(client) == before);
 }
 
+TEST_CASE("a plugin change marked DontRecord updates the document's value without writing automation", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const ObjectId track = idOf(run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}), "track");
+	const ObjectId channel = channelOf(client, track);
+	const Json slot = insertPlugin(client, channel, "builtin:eq");
+	gnubase::test::waitForPlugin(client, slot);
+	constexpr uint32_t reported = 1234;
+	run(client, "plugin.parameters",
+		{{"slots",
+			{{{"slot", slot},
+				{"parameters",
+					{{{"id", reported}, {"name", "Reported"}, {"module", ""}, {"unit", ""}, {"minimum", 0.0},
+						{"maximum", 1.0}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false}, {"automatable", true},
+						{"hidden", false}, {"readOnly", false}, {"value", 0.25}}}}}}}});
+	const Json target = pluginTarget(slot, reported);
+	const ObjectId lane =
+		idOf(run(client, "automationLane.add", {{"track", track}, {"target", target}, {"write", true}}), "lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.25}, {"shape", "step"}}}}});
+	run(client, "transport.play");
+	const auto points = [&]
+	{ return run(client, "automationLane.list", {{"track", track}}).at("lanes").at(0).at("points"); };
+	const auto value = [&]
+	{
+		return run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	// A change the plugin marked DontRecord, e.g. a mapped controller or a value its processor reported: the
+	// document's value follows the plugin, but no point is written.
+	run(client, "automation.pluginChanges",
+		{{"slot", slot}, {"parameter", reported},
+			{"changes",
+				{{{"kind", "value"}, {"value", 0.75}, {"position", 50}, {"playing", true}, {"record", false},
+					{"locates", 0}}}}});
+	CHECK(value() == 0.75);
+	REQUIRE(points().size() == 1);
+	CHECK(points().at(0).at("value") == 0.25);
+	// A change the plugin made in its editor writes its point.
+	run(client, "automation.pluginChanges",
+		{{"slot", slot}, {"parameter", reported},
+			{"changes", {{{"kind", "value"}, {"value", 0.5}, {"position", 100}, {"playing", true}, {"locates", 0}}}}});
+	CHECK(value() == 0.5);
+	const Json written = points();
+	REQUIRE(written.size() == 2);
+	CHECK(written.at(1).at("position") == 100);
+	CHECK(written.at(1).at("value") == 0.5);
+}
+
 TEST_CASE("plugin parameter automation plays sample-accurately in its slot", "[integration]")
 {
 	const int blockSize = GENERATE(64, 100);

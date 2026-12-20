@@ -124,6 +124,7 @@ namespace
 		std::array<gnubase::plugin::TransportSegment, 4> transport{}; // of the last block
 		uint32_t transportCount = 0;
 		std::atomic<uint32_t> flood{0};
+		uint16_t floodFlags = 0;                                                    // Event::Flags of the played events
 		gnubase::plugin::ProcessMode mode = gnubase::plugin::ProcessMode::Prefetch; // of the last block
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
@@ -146,6 +147,7 @@ namespace
 				}
 			gnubase::plugin::Event played;
 			played.type = gnubase::plugin::EventType::ParamValue;
+			played.flags = floodFlags;
 			for (uint32_t i = 0; i < flood; ++i)
 				process.eventsOut.push(played);
 			return gnubase::plugin::ProcessStatus::Continue;
@@ -817,6 +819,28 @@ TEST_CASE("more parameter changes than a block has room for reach the plugin in 
 	processBlock(slot, left, right);
 	CHECK(plugin.changes == count + 1);
 	CHECK(plugin.values[7] == 0.25);
+}
+
+TEST_CASE("a plugin's output parameter change keeps the DontRecord flag for the engine", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
+	auto made = std::make_unique<CountingPlugin>(1, true);
+	CountingPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	plugin.flood = 1;
+	processBlock(slot, left, right);
+	plugins::ParameterChange change;
+	REQUIRE(changes.tryPop(change));
+	CHECK(change.kind == plugins::ParameterChange::Kind::Value);
+	CHECK(change.record);
+	plugin.floodFlags = gnubase::plugin::Event::DontRecord;
+	processBlock(slot, left, right);
+	REQUIRE(changes.tryPop(change));
+	CHECK(change.kind == plugins::ParameterChange::Kind::Value);
+	CHECK(!change.record);
 }
 
 TEST_CASE(

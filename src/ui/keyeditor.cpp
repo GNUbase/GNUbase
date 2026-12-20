@@ -47,9 +47,9 @@ namespace gnubase::ui
 		constexpr int g_pitches = 128;
 		constexpr double g_maxVelocity = 127.0;
 		constexpr float g_edge = 6.0F; // dp at a note's ends where the object selection tool resizes it
-		constexpr std::array<Rml::EventId, 8> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
-			Rml::EventId::Mouseup, Rml::EventId::Drag, Rml::EventId::Dragend, Rml::EventId::Click,
-			Rml::EventId::Dblclick, Rml::EventId::Change};
+		constexpr std::array<Rml::EventId, 10> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
+			Rml::EventId::Mouseover, Rml::EventId::Mouseup, Rml::EventId::Mousescroll, Rml::EventId::Drag,
+			Rml::EventId::Dragend, Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Change};
 		// dp the drumstick goes from its press before its release deletes the sound's later notes too (p. 1242)
 		constexpr float g_dragThreshold = 4.0F;
 		// The zoom the keyboard's left part drags (p. 1261): its limits, and the dp a drag goes to the right to double
@@ -60,8 +60,10 @@ namespace gnubase::ui
 		constexpr float g_zoomSnap = 0.05F; // within 5 dp of a drag of zoom 1, in doublings, the zoom is 1 (#1627)
 		// dp: the drum editor's Adapt to Zoom (p. 1227) snaps to the finest note value at least this wide
 		constexpr double g_minGridWidth = 12.0;
-		// The horizontal zoom (#679, reference manual p. 101): the note display shows at least a sixteenth note.
+		// The horizontal zoom (#679, reference manual p. 101): the note display shows at least a sixteenth note, and
+		// the wheel scrolls a tenth of what it shows per line.
 		constexpr int64_t g_minView = time::g_ticksPerQuarter / 4;
+		constexpr double g_wheelScroll = 0.1;
 
 		constexpr std::array<std::pair<KeyTool, const char*>, 11> g_tools = {{
 			{KeyTool::ObjectSelection, "objectSelection"},
@@ -214,6 +216,14 @@ namespace gnubase::ui
 		{
 			for (; element != nullptr && element != stop; element = element->GetParentNode())
 				if (element->HasAttribute(name))
+					return element;
+			return nullptr;
+		}
+
+		Rml::Element* withClass(Rml::Element* element, const char* name, const Rml::Element* stop)
+		{
+			for (; element != nullptr && element != stop; element = element->GetParentNode())
+				if (element->IsClassSet(name))
 					return element;
 			return nullptr;
 		}
@@ -540,7 +550,10 @@ namespace gnubase::ui
 			(drum ? std::string()
 				  : R"(<div class="key-expression-editor off"><button class="key-expression-type" menu="key-expression-menu)" +
 						m_menuSuffix + R"(" title="Parameter Selection"/><div class="key-expression-area"/></div>)") +
-			R"(</div></div>)"
+			R"(</div></div>)" +
+			R"(<div class="key-editor-hscroll off"><scrollbarhorizontal class="key-editor-hscroll-control">)"
+			R"(<slidertrack class="key-editor-hscroll-track"/><sliderbar class="key-editor-hscroll-thumb"/>)"
+			R"(</scrollbarhorizontal></div>)"
 			R"(<div class="controller-lanes"/>)");
 		if (Rml::Element* keysElement = root.QuerySelector(".key-editor-keys"))
 		{
@@ -1128,6 +1141,69 @@ namespace gnubase::ui
 			context->RequestNextUpdate(0);
 	}
 
+	void KeyEditor::wheel(Rml::Event& event)
+	{
+		const Rml::Element* root = m_root.get();
+		if (root == nullptr || m_range)
+			return;
+		if (withClass(event.GetTargetElement(), "key-editor-grid", root) == nullptr)
+			return;
+		const float lines = event.GetParameter("wheel_delta_y", 0.0F);
+		const float across = event.GetParameter("wheel_delta_x", 0.0F);
+		const bool shift = event.GetParameter("shift_key", 0) != 0;
+		// A horizontal wheel scrolls across without Shift; Shift turns a vertical wheel into one across.
+		const float turned = across != 0.0F || !shift ? across : lines;
+		if (turned == 0.0F)
+			return;
+		event.StopPropagation();
+		const int64_t length = m_to - m_from;
+		if (length >= m_baseTo - m_baseFrom)
+			return;
+		const double moved =
+			static_cast<double>(m_from) + (static_cast<double>(turned) * g_wheelScroll * static_cast<double>(length));
+		showRange(moved, 0.0, static_cast<double>(length));
+	}
+
+	void KeyEditor::dragScroll(const Rml::Event& event)
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* track = root != nullptr ? root->QuerySelector(".key-editor-hscroll-track") : nullptr;
+		if (track == nullptr)
+			return;
+		const float width = track->GetBox().GetSize(Rml::BoxArea::Border).x;
+		const int64_t length = m_to - m_from;
+		if (width <= 0.0F || length >= m_baseTo - m_baseFrom)
+			return;
+		const float dx = event.GetParameter("mouse_x", 0.0F) - m_pressedX;
+		const auto whole = static_cast<double>(m_baseTo - m_baseFrom);
+		const int64_t from =
+			m_hscrollFrom + static_cast<int64_t>(std::llround(static_cast<double>(dx) / width * whole));
+		showRange(static_cast<double>(from), 0.0, static_cast<double>(length));
+	}
+
+	void KeyEditor::placeScroll()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* scroll = root != nullptr ? root->QuerySelector(".key-editor-hscroll") : nullptr;
+		if (scroll == nullptr)
+			return;
+		const int64_t whole = m_baseTo - m_baseFrom;
+		const int64_t length = m_to - m_from;
+		const bool off = m_range.has_value() || m_parts.empty() || whole <= 0 || length >= whole;
+		setClass(scroll, "off", off);
+		scroll->SetAttribute("start", std::to_string(m_from));
+		scroll->SetAttribute("end", std::to_string(m_to));
+		Rml::Element* thumb = scroll->QuerySelector(".key-editor-hscroll-thumb");
+		if (thumb != nullptr && whole > 0)
+		{
+			const double width = std::clamp(static_cast<double>(length) / static_cast<double>(whole), 0.0, 1.0);
+			const double left =
+				std::clamp(static_cast<double>(m_from - m_baseFrom) / static_cast<double>(whole), 0.0, 1.0 - width);
+			thumb->SetProperty(Rml::PropertyId::Left, percent(left * 100.0));
+			thumb->SetProperty(Rml::PropertyId::Width, percent(width * 100.0));
+		}
+	}
+
 	void KeyEditor::buildKeys(Rml::Element& keysElement)
 	{
 		keysElement.SetInnerRML(m_keysRml);
@@ -1164,6 +1240,7 @@ namespace gnubase::ui
 		for (const Rml::EventId event : g_rootEvents)
 			keys->AddEventListener(event, this);
 		m_keys = keys->GetObserverPtr();
+		applyMousePitch();
 		placeKeys(); // the keys' height and place in the row as the note display is now
 	}
 
@@ -1469,6 +1546,7 @@ namespace gnubase::ui
 			lit[static_cast<size_t>(shownPitch(*note))] = true;
 		for (Rml::Element* key : keys)
 			setClass(key, "selected", lit[static_cast<size_t>(std::stoi(attribute(*key, "pitch")))]);
+		applyMousePitch();
 
 		Rml::ElementList inputs;
 		root->QuerySelectorAll(inputs, ".key-input");
@@ -1710,6 +1788,7 @@ namespace gnubase::ui
 		placeLine();
 		placeExpression();
 		placeRange();
+		placeScroll();
 	}
 
 	bool KeyEditor::fitLines(const Rml::Context& updated)
@@ -2669,10 +2748,23 @@ namespace gnubase::ui
 			press(event);
 			dragDuringGesture();
 			break;
+		case Rml::EventId::Mouseover:
+			// RmlUi refreshes the hover chain when elements move under a resting mouse, sending mouseout and mouseover
+			// without a mousemove: the highlight follows the row now under the mouse.
+			showMousePitch(
+				pitchUnder(target, event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)));
+			break;
 		case Rml::EventId::Mousemove:
+		{
 			m_mouseX = event.GetParameter("mouse_x", 0.0F);
+			const float mouseY = event.GetParameter("mouse_y", 0.0F);
+			showMousePitch(pitchUnder(target, m_mouseX, mouseY));
 			showPointer(*target, m_mouseX, heldModifiers(event));
 			drag(event);
+			break;
+		}
+		case Rml::EventId::Mousescroll:
+			wheel(event);
 			break;
 		case Rml::EventId::Keydown:
 		case Rml::EventId::Keyup:
@@ -2687,9 +2779,9 @@ namespace gnubase::ui
 			// the trim line follow the mouse wherever it is, also outside the window, where the platform captures it
 			// while the button is held but nothing is hovered; in the editor the root's mousemove computes the same
 			// absolute state, so both are harmless.
-			if (m_gesture == Gesture::ZoomScroll || m_gesture == Gesture::Draw || m_gesture == Gesture::Expression ||
-				m_gesture == Gesture::Select || m_gesture == Gesture::Trim || m_gesture == Gesture::Line ||
-				m_gesture == Gesture::Range)
+			if (m_gesture == Gesture::ZoomScroll || m_gesture == Gesture::HorizontalScroll ||
+				m_gesture == Gesture::Draw || m_gesture == Gesture::Expression || m_gesture == Gesture::Select ||
+				m_gesture == Gesture::Trim || m_gesture == Gesture::Line || m_gesture == Gesture::Range)
 				drag(event);
 			break;
 		case Rml::EventId::Mouseup:
@@ -2714,6 +2806,7 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Mouseout:
+			showMousePitch(-1);
 			// The mouse leaving the window ends the pitch too: the button going up out there sends no mouseup. A
 			// gesture whose drag never started, as when the window lost the focus before the mouse moved (#1191), gets
 			// no dragend either: it ends here without its effect, so that its notes don't follow the mouse back
@@ -2753,6 +2846,31 @@ namespace gnubase::ui
 		// The document's mousedown in the capture phase (ProcessEvent) has ended a gesture whose release never came.
 		Rml::Element* root = m_root.get();
 		Rml::Element* target = event.GetTargetElement();
+		// The horizontal scrollbar: a drag of its thumb moves the zoomed stretch; a press on its track centers the
+		// thumb there first.
+		const bool onThumb = withClass(target, "key-editor-hscroll-thumb", root) != nullptr;
+		Rml::Element* scrollTrack = onThumb ? root->QuerySelector(".key-editor-hscroll-track")
+											: withClass(target, "key-editor-hscroll-track", root);
+		if (scrollTrack != nullptr && !m_range && m_to - m_from < m_baseTo - m_baseFrom)
+		{
+			const Rml::Vector2f origin = scrollTrack->GetAbsoluteOffset(Rml::BoxArea::Border);
+			const float width = scrollTrack->GetBox().GetSize(Rml::BoxArea::Border).x;
+			const float mouseX = event.GetParameter("mouse_x", 0.0F);
+			m_pressedX = mouseX;
+			m_pressed.reset();
+			if (!onThumb && width > 0.0F)
+			{
+				const int64_t length = m_to - m_from;
+				const auto whole = static_cast<double>(m_baseTo - m_baseFrom);
+				const double fraction = static_cast<double>(mouseX - origin.x) / static_cast<double>(width);
+				const int64_t from = m_baseFrom +
+					static_cast<int64_t>(std::llround((fraction * whole) - (static_cast<double>(length) * 0.5)));
+				showRange(static_cast<double>(from), 0.0, static_cast<double>(length));
+			}
+			m_hscrollFrom = m_from;
+			m_gesture = Gesture::HorizontalScroll;
+			return;
+		}
 		// The keyboard's left part (p. 1261): a press plays the pitch under it as a key does, and a drag zooms the
 		// pitches and scrolls the note display.
 		if (!m_drum && target->IsClassSet("key-editor-keys-zoom"))
@@ -2995,6 +3113,45 @@ namespace gnubase::ui
 		if (width > 3 * edge && x <= edge)
 			return Gesture::ResizeStart;
 		return Gesture::Move;
+	}
+
+	int KeyEditor::pitchUnder(const Rml::Element* target, float mouseX, float mouseY) const
+	{
+		Rml::Element* root = m_root.get();
+		if (m_drum || root == nullptr || target == nullptr || m_order.empty())
+			return -1;
+		const Rml::Element* grid = root->QuerySelector(".key-editor-grid");
+		bool inside = false;
+		for (const Rml::Element* element = target; element != nullptr && element != root;
+			element = element->GetParentNode())
+			inside = inside || element == grid;
+		return inside ? at(mouseX, mouseY).second : -1;
+	}
+
+	void KeyEditor::showMousePitch(int pitch)
+	{
+		if (pitch == m_mousePitch)
+			return;
+		m_mousePitch = pitch;
+		applyMousePitch();
+	}
+
+	void KeyEditor::applyMousePitch()
+	{
+		Rml::Element* keys = m_keys.get();
+		if (keys == nullptr)
+			if (Rml::Element* root = m_root.get())
+				keys = root->QuerySelector(".key-editor-keys");
+		if (keys == nullptr)
+			return;
+		Rml::ElementList shown;
+		keys->QuerySelectorAll(shown, ".key-editor-key.mouse-pitch");
+		for (Rml::Element* key : shown)
+			key->SetClass("mouse-pitch", false);
+		if (m_mousePitch < 0 || m_mousePitch >= g_pitches)
+			return;
+		if (Rml::Element* key = keys->QuerySelector(".key-editor-key[pitch=\"" + std::to_string(m_mousePitch) + "\"]"))
+			key->SetClass("mouse-pitch", true);
 	}
 
 	void KeyEditor::showPointer(Rml::Element& target, float mouseX, HeldModifiers keys)
@@ -3246,6 +3403,11 @@ namespace gnubase::ui
 		if (m_gesture == Gesture::ZoomScroll)
 		{
 			zoomScroll(event);
+			return;
+		}
+		if (m_gesture == Gesture::HorizontalScroll)
+		{
+			dragScroll(event);
 			return;
 		}
 		if (m_gesture == Gesture::Expression)
@@ -3712,8 +3874,9 @@ namespace gnubase::ui
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
 		if (gesture == Gesture::None)
 			return;
-		// The keyboard's drag edits nothing; the note an earlier press remembered must not resize either.
-		if (gesture == Gesture::ZoomScroll)
+		// The keyboard's and scrollbar's drags edit nothing; the note an earlier press remembered must not resize
+		// either.
+		if (gesture == Gesture::ZoomScroll || gesture == Gesture::HorizontalScroll)
 		{
 			m_pressed.reset();
 			return;

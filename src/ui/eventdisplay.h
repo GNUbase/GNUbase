@@ -121,6 +121,15 @@ namespace gnubase::ui
 		std::vector<uint64_t> tracks;
 	};
 
+	// The project window's selection for the transport (transport.setSelection): its range's start and end in project
+	// samples, or the selected events' earliest start and latest end, and the tracks it is on.
+	struct SelectionBounds
+	{
+		int64_t start = 0;
+		int64_t end = 0;
+		std::vector<uint64_t> tracks;
+	};
+
 	// Fills an element of a document with the event display and follows the project through the engine binding: an
 	// overview line, the ruler, a lane of events per track, the project cursor and the cross-hair cursor, classed for
 	// the style sheets. While playing it reads the playback position once a frame. It reads the whole project after a
@@ -222,6 +231,11 @@ namespace gnubase::ui
 		std::optional<std::pair<uint64_t, int64_t>> trackAt(float x, float y) const;
 		// Creates an event of a sample-editor region on the audio lane under the release, in window pixels.
 		void dropRegion(const engine::Json& region, float x, float y);
+		// Pool clips dragged from the pool panel and dropped at a point of the project window (pixels, #2721,
+		// reference manual pp. 745-746): events on the audio lane there, following its time base and the project's
+		// snap setting, or new audio tracks below the tracks. With shift, an audio event under the point has its
+		// clip replaced by the first clip.
+		void dropPoolClips(const std::vector<uint64_t>& clips, float x, float y, bool shift);
 		// The sampler panel's Drag MIDI Phrase to Project (reference manual pp. 720, 735-736): the slices' part of
 		// track where a point of the project window (pixels) is, onto the track's lane there, with sampler.slicePhrase;
 		// whether a lane took it.
@@ -295,6 +309,9 @@ namespace gnubase::ui
 		// Where the selection starts, in ticks: the selection range's start, else the first selected event's; none
 		// without either (Tap Tempo's tempo event, reference manual p. 1458).
 		std::optional<int64_t> selectionStart() const;
+		// The selection's bounds for the transport, in project samples, with the tracks of the range or selected
+		// events; none without a range or selected events.
+		std::optional<SelectionBounds> selectionBounds() const;
 		// Selects the first event on the track's lane, by start; with none there or the track not shown, the
 		// selection stays (Up and Down while an event is selected, reference manual p. 218, ui/tracklist.h).
 		void selectFirstOn(uint64_t track);
@@ -623,6 +640,8 @@ namespace gnubase::ui
 		double dpFrom(Rml::Element& element, float x) const;
 
 		void requestProject();
+		// Tells the engine the selection changed (transport.setSelection), when its bounds or tracks changed.
+		void sendSelection();
 		// Puts a channel-only step's channel into the project, as its channel.changed brought it (#1881).
 		void takeChannel(const engine::Event& channelChanged);
 		// Shows m_project, with event.previewResize's answer over it while an edge is dragged.
@@ -787,6 +806,9 @@ namespace gnubase::ui
 		void areaUp(Rml::Event& event);
 		// A drag dx and dy dp from the press, across or up and down only when restricted.
 		static std::pair<double, double> restricted(double dx, double dy, bool constrained);
+		// Where a move of events shows an event that it moves, in seconds: shifted as far as the pressed one, by ticks
+		// for a musical move, in which an audio event keeps its length in seconds; where it is without a move.
+		TimeSpan movedSpan(const Shown& shown) const;
 		// How many lanes a drag dy dp down moves the selection: none unless every selected event lands on a lane of
 		// a track of its type.
 		int laneShift(double dy) const;
@@ -799,6 +821,12 @@ namespace gnubase::ui
 		void endResize(); // drops the preview and the answers still on their way
 		void resizeUp(engine::Json parameters);
 		bool cancelResize();
+		// Escape cancels a move or copy of events once it shows (the Escape of a drag of edges): the events stay, the
+		// release sends nothing.
+		bool cancelMove();
+		// .drag-info at the mouse while events are moved or resized (#799, reference manual pp. 69, 256, 265): the
+		// pressed event's start, end and length as the drag shows them, in the ruler's time format.
+		void showDragInfo();
 		void resizeProjectChanged(); // a project.get answer came in
 		void resizeKeysChanged();    // the modifier keys held changed
 		// Sends the move or copy of the selection: the shift's parameters (event.move's delta or ticks), lanes down.
@@ -1257,6 +1285,9 @@ namespace gnubase::ui
 		std::vector<Shown> m_events;
 		std::vector<std::pair<size_t, TimeSpan>> m_mutedPieces; // by lane: what shows of covered muted events
 		std::vector<uint64_t> m_selection;
+		int64_t m_sentSelectionStart = -1;
+		int64_t m_sentSelectionEnd = -1;
+		std::vector<uint64_t> m_sentSelectionTracks;
 		EventLanes* m_mutedLanes = nullptr;    // muted events over the others
 		EventLanes* m_selectedLanes = nullptr; // selected events over those
 		EventLanes* m_folderLanes = nullptr;   // folders' data blocks, under the events
@@ -1269,11 +1300,18 @@ namespace gnubase::ui
 		std::set<uint64_t> m_locked;
 		std::set<uint64_t> m_shared;
 		std::map<uint64_t, AudioEventSpan> m_audioSpans;
+		// The recording in progress (recording.changed / recording.get), shown as events until recording.added or
+		// recording.failed: its temporary media ids and stable display event ids for each file and take.
+		engine::Json m_recording = engine::Json{{"tracks", engine::Json::array()}};
+		bool m_recordingFresh = false;
+		std::map<std::pair<uint64_t, size_t>, uint64_t> m_recordingEventIds;
+		uint64_t m_nextRecordingEventId = uint64_t{1} << 62;
 		std::string m_partMarksRml;          // what m_partMarks holds
 		Rml::Element* m_cuts = nullptr;      // the .cutting-position lines
 		Rml::Element* m_hitpoints = nullptr; // the selected audio events' .hitpoint markers
 		std::string m_hitpointRows;          // what m_hitpoints holds
 		Rml::Element* m_volumeReadout = nullptr;
+		Rml::Element* m_dragInfo = nullptr;
 		std::vector<int64_t> m_cuttingPositions;
 		size_t m_cutsShown = 0;                 // lines in m_cuts
 		std::map<uint64_t, AudioFades> m_fades; // by audio event
@@ -1368,7 +1406,8 @@ namespace gnubase::ui
 		RangeEdge m_rangeEdge = RangeEdge::None;   // the edge a RangeEdge drag moves
 		double m_pressX = 0.0;                     // dp in the event lanes
 		double m_pressY = 0.0;
-		std::string m_pressed; // the modifiers held at the press: ctrl, alt and shift joined with +
+		std::pair<double, double> m_dragMouse; // where a drag of events or edges has the mouse, dp in the lanes
+		std::string m_pressed;                 // the modifiers held at the press: ctrl, alt and shift joined with +
 		std::map<std::string, std::string> m_toolModifiers;
 		bool m_modifiersKnown = false; // changed since they were asked for
 		Rml::Element* m_rangeElement = nullptr;

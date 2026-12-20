@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -29,6 +30,7 @@ namespace Rml
 namespace gnubase::ui
 {
 	class ColorMenu;
+	class QuantizePanel;
 	class StringTable;
 	class Toolbox;
 
@@ -54,7 +56,10 @@ namespace gnubase::ui
 	class AudioPartEditor final : private Rml::EventListener
 	{
 	public:
-		AudioPartEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view);
+		// runCommand runs a UI command of the toolbar's Quantize section (edit.quantize, window.quantizePanel) with the
+		// editor's zone as the command's, so that Apply Quantize takes the editor's selected events (p. 697).
+		AudioPartEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view,
+			std::function<void(const std::string&, Rml::Element*)> runCommand = {});
 		~AudioPartEditor() override;
 		AudioPartEditor(const AudioPartEditor&) = delete;
 		AudioPartEditor& operator=(const AudioPartEditor&) = delete;
@@ -75,6 +80,11 @@ namespace gnubase::ui
 		static std::optional<std::string> nudgeAction(const std::string& command);
 		bool canNudge() const; // an editable event is selected
 		void nudge(const std::string& action);
+		// The Zoom category's key command (zoom.in, zoom.out, zoom.full, zoom.undo, zoom.redo) as an action of zoom(),
+		// or none; zoom() zooms the editor's time axis, canZoom() is false for an undo or redo with no step to take.
+		static std::optional<std::string> zoomAction(const std::string& command);
+		bool canZoom(const std::string& action) const;
+		void zoom(const std::string& action);
 
 	private:
 		struct Event
@@ -180,6 +190,7 @@ namespace gnubase::ui
 		// least a sixteenth note, with the time at fraction of the width.
 		bool showRange(double at, double fraction, double length);
 		void zoomAround(double factor, double at, double fraction);
+		void zoomStep(double at, double fraction, double length);
 		// Ctrl (Cmd) and the wheel over the display or the ruler zoom, Shift and the wheel scroll (p. 101).
 		void wheel(Rml::Event& event);
 		TimeFormat rulerFormat() const;
@@ -187,6 +198,7 @@ namespace gnubase::ui
 		void makeSnapMenus();
 		// Solo Editor and its mode (p. 693): editor.set soloEditor and soloEditorMode.
 		void makeSoloMenu();
+		void renderPartBorders();
 		void renderSolo();
 		void renderNudge();
 		void renderSnap();
@@ -198,7 +210,7 @@ namespace gnubase::ui
 		void snapSetting(Rml::Element& item);
 		void followTransport(const engine::Json& status);
 		void audition();
-		void startAudition(uint64_t track, int64_t position, int64_t end);
+		void startAudition(const std::vector<uint64_t>& tracks, int64_t position, int64_t end);
 		void renderAudition();
 		bool zeroCrossing() const; // Snap to Zero Crossing is on
 		std::string partsRml() const;
@@ -264,6 +276,7 @@ namespace gnubase::ui
 		std::vector<Subscription> m_gridSubscriptions;
 		std::optional<Subscription> m_transportSubscription;
 		std::optional<Subscription> m_auditionSubscription;
+		bool m_partBorders = false;   // Show Part Borders
 		bool m_auditioning = false;   // the Audition button's audition goes on
 		uint64_t m_auditionTrack = 0; // the track it auditions
 
@@ -277,7 +290,10 @@ namespace gnubase::ui
 		float m_zoomPressY = 0.0F;
 		double m_zoomAnchor = 0.0; // seconds at the ruler drag's press, which stays at the fraction of the width
 		double m_zoomLength = 1.0; // seconds the display showed at the press
-		float m_intoEvent = 0.0F;  // px that bring the press into its event's element (movedAt())
+		std::pair<double, double> m_zoomBefore;            // from and length before a drag in the ruler
+		std::vector<std::pair<double, double>> m_zoomUndo; // the zoom history: from and length of each step
+		std::vector<std::pair<double, double>> m_zoomRedo;
+		float m_intoEvent = 0.0F; // px that bring the press into its event's element (movedAt())
 		// Seconds and lanes the pressed event's element shows on from the event in the project shown, by a move the
 		// editor sent and doesn't show the engine's answer to yet; none once it does (updateMove()).
 		std::pair<double, int> m_pressedAhead;
@@ -309,6 +325,8 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_colorPalette; // belongs to the document, outside the editor's clipped zone
 		std::unique_ptr<ColorMenu> m_colorMenu;
 		std::unique_ptr<Toolbox> m_toolbox;
+		std::unique_ptr<QuantizePanel> m_quantizePanel; // the toolbar's Quantize section
+		std::function<void(const std::string&, Rml::Element*)> m_runCommand;
 	};
 
 	const char* audioPartToolName(AudioPartTool tool);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/document/snap.h"
 #include "engine/engine.h"
 #include "ui/cursors.h"
 #include "ui/enginebinding.h"
@@ -142,6 +143,12 @@ namespace gnubase::ui
 		float dpRatio() const;
 		double displayWidth() const; // dp
 		double frameAt(const Rml::Event& event) const;
+		double draggedFrame(const Rml::Event& event, Drag drag) const; // frameAt, on the grid for some drags
+		engine::SnapSettings snapSettings() const;
+		engine::SnapGrid snapGrid(engine::GridFormat format) const;
+		double snapFrame(double frame) const; // with Snap On, the grid line nearest to a clip frame
+		void renderSnap();                    // Snap On/Off, Show/Hide Grid and Grid Type
+		void renderGrid();                    // the grid in the waveform display
 		int64_t projectSample(double frame) const;
 		bool hasEvent() const { return m_length > 0; }
 		std::pair<int64_t, int64_t> rangeOrEvent() const; // the selection range, or the event's section
@@ -156,6 +163,9 @@ namespace gnubase::ui
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers after it went
 		engine::Json m_project = engine::Json::object();
 		engine::Json m_view = engine::Json::object();
+		bool m_showGrid = true;                             // Show/Hide Grid (p. 630)
+		std::string m_gridRows;                             // the grid lines shown, as last built
+		std::optional<engine::GridFormat> m_gridMenuFormat; // the format the grid type menu lists
 		bool m_loading = false;
 		bool m_stale = false;
 		SampleTool m_tool = SampleTool::Range;

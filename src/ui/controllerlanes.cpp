@@ -150,6 +150,12 @@ namespace gnubase::ui
 
 		constexpr double g_pi = 3.14159265358979323846;
 
+		// The most editor.set takes for lanesHeight, dp.
+		constexpr int g_maxLanesHeight = 4000;
+		// The note display's minimum height that a drag of the divider leaves, dp. Not in the stylesheet, so that in a
+		// low editor the note display gives way and the lanes' footer stays inside the editor.
+		constexpr int g_minNoteDisplay = 80;
+
 		void setClass(Rml::Element* element, const char* name, bool set)
 		{
 			if (element != nullptr && element->IsClassSet(name) != set)
@@ -1163,8 +1169,10 @@ namespace gnubase::ui
 		Rml::Element* list = root != nullptr ? root->QuerySelector(".controller-lane-list") : nullptr;
 		if (list == nullptr)
 			return;
-		// .sized lifts the stylesheet's maximum height.
+		// .sized lifts the stylesheet's maximum height; .lanes-sized on the editor lets the list take the room it asks
+		// for.
 		setClass(list, "sized", height > 0);
+		setClass(root->GetParentNode(), "lanes-sized", height > 0);
 		if (height > 0)
 			list->SetProperty(Rml::PropertyId::Height, dp(height));
 		else
@@ -2130,7 +2138,27 @@ namespace gnubase::ui
 		// Up makes the lanes higher; at least a dp, since 0 is the stylesheet's height, and at most what editor.set
 		// takes.
 		const float moved = (m_dividerFrom.first - event.GetParameter("mouse_y", 0.0F)) / ratio;
-		return std::clamp(static_cast<int>(std::lround(m_dividerFrom.second + moved)), 1, 4000);
+		return std::clamp(static_cast<int>(std::lround(m_dividerFrom.second + moved)), 1, maxHeight());
+	}
+
+	int ControllerLanes::maxHeight() const
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* editor = root != nullptr ? root->GetParentNode() : nullptr;
+		Rml::Element* list = root != nullptr ? root->QuerySelector(".controller-lane-list") : nullptr;
+		const Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
+		if (editor == nullptr || list == nullptr)
+			return g_maxLanesHeight;
+		Rml::Element* body = editor->QuerySelector(".key-editor-body");
+		if (body == nullptr)
+			return g_maxLanesHeight;
+		// What the editor has, less the rows above the note display, the lanes' own rows besides the list (the
+		// footer), and the note display's minimum.
+		float rest = editor->GetBox().GetSize(Rml::BoxArea::Content).y -
+			(body->GetAbsoluteOffset(Rml::BoxArea::Margin).y - editor->GetAbsoluteOffset(Rml::BoxArea::Content).y);
+		rest -= root->GetBox().GetSize(Rml::BoxArea::Margin).y - list->GetBox().GetSize(Rml::BoxArea::Border).y;
+		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
+		return std::clamp(static_cast<int>(std::floor(rest / ratio)) - g_minNoteDisplay, 1, g_maxLanesHeight);
 	}
 
 	void ControllerLanes::drag(Rml::Event& event)

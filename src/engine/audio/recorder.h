@@ -6,6 +6,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/document.h"
 #include "engine/graph/events.h"
+#include "engine/peaks/peakcache.h"
 #include "engine/schema.h"
 #include "platform/audio/device.h"
 #include "platform/rt/spscqueue.h"
@@ -210,6 +211,8 @@ namespace gnubase::engine
 		// Creates the writer of each file: AudioFileWriter::create, but in tests.
 		using CreateWriter =
 			std::function<std::unique_ptr<AudioFileWriter>(const std::string& path, const WriteOptions& options)>;
+		// Temporary media ids while recordings run, below 2^53 so JSON clients keep them exactly.
+		static constexpr ObjectId g_recordingMediaBase = ObjectId{1} << 50;
 
 		explicit Recorder(Notify notify, CreateWriter createWriter = AudioFileWriter::create);
 		~Recorder(); // ends a recording that is still open, once its files are created
@@ -245,6 +248,11 @@ namespace gnubase::engine
 		// half the pool, waits until the disk thread has handled all of them, so that no block finds the pool empty.
 		// False if that took longer than timeout.
 		bool waitForChunks(std::chrono::milliseconds timeout);
+
+		// Command thread: the recording in progress, as recording.get and recording.changed report it.
+		Json state() const;
+		// Command thread, before the next recording: where the tracks' peaks go while their files grow.
+		void setPeakCache(peaks::PeakCache* peaks) { m_peaks = peaks; }
 
 		// Input frames lost because the disk thread fell behind.
 		uint64_t dropped() const { return m_dropped.load(std::memory_order_relaxed); }
@@ -296,6 +304,8 @@ namespace gnubase::engine
 			std::string path;
 			std::unique_ptr<AudioFileWriter> writer;
 			WriteOptions options;
+			ObjectId media = 0; // the temporary media id media.peaks answers under while recording
+			std::unique_ptr<peaks::PeakRecorder> peaks;
 			time::Samples start = 0; // the recording's frame that is its first (m_written)
 			time::Samples end = -1;  // where it was full or a write failed: the file ends there, or -1
 		};
@@ -351,6 +361,9 @@ namespace gnubase::engine
 		void handleMidi(const Chunk& chunk);
 		void beginMidi(const Chunk& chunk);
 		void endMidi();
+		Json recordingJson() const;                 // holding m_mutex
+		void announceRecording(bool force = false); // holding m_mutex
+		void clearRecordingState();
 		// Whether a take that starts at start after one that ended at end is a cycle lap, by the latest setup.
 		bool startsLap(time::Samples end, time::Samples start) const;
 		void keepRetrospective(const MidiInput& input, const Chunk& chunk);
@@ -375,6 +388,11 @@ namespace gnubase::engine
 
 		Notify m_notify;
 		CreateWriter m_createWriter;
+		peaks::PeakCache* m_peaks = nullptr;
+		ObjectId m_nextMedia = g_recordingMediaBase;
+		mutable std::mutex m_stateMutex; // guards m_recordingState, which state() reads on the command thread
+		Json m_recordingState = Json{{"tracks", Json::array()}};
+		time::Samples m_reported = -1; // m_written when the last recording.changed went out
 
 		// Set by prepare, while no audio thread runs.
 		int m_channels = 0;

@@ -306,6 +306,7 @@ namespace gnubase::pluginhost::vst3
 		plugin::HostNotePorts* m_hostNotePorts = nullptr;
 		plugin::HostState* m_hostState = nullptr;
 		plugin::HostTrackInfo* m_hostTrackInfo = nullptr;
+		plugin::HostContextMenu* m_hostContextMenu = nullptr;
 
 		ComponentHandler m_handler{*this};
 		vst::IPtr<vst::Vst::IComponent> m_component;
@@ -319,6 +320,8 @@ namespace gnubase::pluginhost::vst3
 		vst::IPtr<vst::Vst::ChannelContext::IInfoListener> m_infoListener;
 		bool m_separateController = false;
 		bool m_initialized = false;
+		bool m_hasContextRequirements = false;
+		uint32_t m_contextRequirements = 0; // IProcessContextRequirements::Flags, when the component implements it
 		plugin::ProcessMode m_mode = plugin::ProcessMode::Realtime;
 
 		std::vector<Bus> m_audioInputs;

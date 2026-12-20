@@ -215,8 +215,8 @@ namespace gnubase::ui
 		Rml::Element* root = element.GetFirstChild();
 		m_root = root->GetObserverPtr();
 		m_view = root->GetElementById("pool")->GetObserverPtr();
-		for (const Rml::EventId id :
-			{Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mousedown, Rml::EventId::Mouseup})
+		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mousedown,
+				 Rml::EventId::Mouseup, Rml::EventId::Dragstart, Rml::EventId::Dragend})
 			root->AddEventListener(id, this);
 		root->AddEventListener(Rml::EventId::Blur, this, true); // blur and focus don't bubble
 		root->AddEventListener(Rml::EventId::Focus, this, true);
@@ -256,8 +256,8 @@ namespace gnubase::ui
 		}
 		if (!m_root)
 			return;
-		for (const Rml::EventId id :
-			{Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mousedown, Rml::EventId::Mouseup})
+		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mousedown,
+				 Rml::EventId::Mouseup, Rml::EventId::Dragstart, Rml::EventId::Dragend})
 			m_root->RemoveEventListener(id, this);
 		m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Focus, this, true);
@@ -457,6 +457,20 @@ namespace gnubase::ui
 				drop(value);
 			m_dragged.clear();
 		}
+		else if (event == Rml::EventId::Dragstart)
+		{
+			m_draggedClips.clear();
+			for (const std::string& value : m_dragged)
+				if (value.size() > 1 && value[0] == 'c')
+					m_draggedClips.push_back(idOf(value));
+		}
+		else if (event == Rml::EventId::Dragend)
+		{
+			if (!m_draggedClips.empty() && m_clipDrop)
+				m_clipDrop(m_draggedClips, event.GetParameter<float>("mouse_x", 0.0F),
+					event.GetParameter<float>("mouse_y", 0.0F), event.GetParameter<int>("shift_key", 0) != 0);
+			m_draggedClips.clear();
+		}
 	}
 
 	void PoolPanel::update()
@@ -601,6 +615,15 @@ namespace gnubase::ui
 		for (const std::string& value : selection())
 			if (value.front() == 'c')
 				clips += value.substr(1) + " ";
+		return clips;
+	}
+
+	std::vector<uint64_t> PoolPanel::selectedClips() const
+	{
+		std::vector<uint64_t> clips;
+		for (const std::string& value : selection())
+			if (value.size() > 1 && value[0] == 'c')
+				clips.push_back(idOf(value));
 		return clips;
 	}
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Auditioning and scrubbing one audio track (#470, docs/features/audition.md) or one media file (#730), and the
-// commands audition.start, audition.scrub and audition.stop.
+// Auditioning and scrubbing the audio tracks of a section (#470, docs/features/audition.md) or one media file (#730),
+// and the commands audition.start, audition.scrub, audition.update and audition.stop.
 #include "engine/audio/audition.h"
 
 #include "engine/audio/audioengine.h"
@@ -42,7 +42,7 @@ namespace gnubase::engine
 		state->serial = ++m_serial;
 		{
 			const std::scoped_lock lock(m_mutex);
-			m_cuePlaying = state->player != nullptr;
+			m_cuePlaying = !state->players.empty();
 			m_cueSerial = state->serial;
 			m_cueStart = state->start;
 		}
@@ -52,7 +52,8 @@ namespace gnubase::engine
 	void Audition::play(const Subject& subject, const Playback::Track& source,
 		std::map<ObjectId, std::string> mediaPaths, double sampleRate, time::Samples position, time::Samples end,
 		int channels, uint32_t maxFrames, float level,
-		std::optional<std::vector<std::pair<time::Samples, time::Samples>>> sections)
+		std::optional<std::vector<std::pair<time::Samples, time::Samples>>> sections,
+		const std::vector<Playback::Track>& together)
 	{
 		// Where the audition before plays on from until this one is out, if one plays.
 		time::Samples playsOn = -1;
@@ -80,9 +81,14 @@ namespace gnubase::engine
 		state->buffer.assign(static_cast<size_t>(channels) * maxFrames, 0.0f);
 		for (int c = 0; c < channels; ++c)
 			state->audio.push_back(state->buffer.data() + (static_cast<size_t>(c) * maxFrames));
-		state->player = std::make_shared<TrackPlayer>(source.playlist, source.channel, m_playback);
-		state->player->prepareFor(sampleRate, maxFrames);
-		m_playback.setTracks({source}, std::move(mediaPaths), sampleRate);
+		std::vector<Playback::Track> tracks{source};
+		tracks.insert(tracks.end(), together.begin(), together.end());
+		for (const Playback::Track& track : tracks)
+		{
+			state->players.push_back(std::make_shared<TrackPlayer>(track.playlist, track.channel, m_playback));
+			state->players.back()->prepareFor(sampleRate, maxFrames);
+		}
+		m_playback.setTracks(std::move(tracks), std::move(mediaPaths), sampleRate);
 		// Exactly at the position before the audio thread starts reading, as a transport start does.
 		Playback::Cue cue;
 		cue.position = position;
@@ -164,6 +170,12 @@ namespace gnubase::engine
 		m_scrubTo = position;
 		m_scrubFrames = frames;
 		m_scrubSerial = m_serial;
+	}
+
+	bool Audition::ended() const
+	{
+		const uint64_t ended = m_ended.load(std::memory_order_relaxed);
+		return ended != 0 && ended == m_serial && !m_scrubbing && m_subject != Subject();
 	}
 
 	void Audition::stop()
@@ -298,11 +310,11 @@ namespace gnubase::engine
 			for (size_t i = 0; i < count; ++i)
 				outputs[port][i] += audio[i * stride];
 		};
-		if (state.player && m_position < state.end)
+		if (!state.players.empty() && m_position < state.end)
 		{
 			const uint32_t count = std::min(frames, state.maxFrames);
-			for (size_t c = 0; c < channels; ++c)
-				std::fill_n(state.audio[c], count, 0.0f);
+			// Up to the end, where the position stays, so that the streams aren't read any further.
+			const auto audible = static_cast<size_t>(std::min<time::Samples>(count, state.end - m_position));
 			const graph::TransportSegment segment{0, count, m_position};
 			graph::TransportBlock transport;
 			transport.playing = true;
@@ -310,36 +322,41 @@ namespace gnubase::engine
 			transport.segments = &segment;
 			transport.segmentCount = 1;
 			m_playback.beginBlock();
-			state.player->process(
-				{state.audio.data(), static_cast<int>(channels), count, m_eventsIn, m_eventsOut, transport});
-			m_playback.endBlock();
-			// Up to the end, where the position stays, so that the streams aren't read any further.
-			const auto audible = static_cast<size_t>(std::min<time::Samples>(count, state.end - m_position));
-			// Detect Silence's preview preserves time in muted gaps. The immutable mask and buffers were allocated
-			// on the command thread; one search per block skips sections already played.
-			if (state.sections || state.level != 1.0f)
+			for (const std::shared_ptr<TrackPlayer>& player : state.players)
 			{
-				size_t section = 0;
-				if (state.sections)
-					section =
-						static_cast<size_t>(std::lower_bound(state.sections->begin(), state.sections->end(), m_position,
-												[](const auto& each, time::Samples at) { return each.second <= at; }) -
-							state.sections->begin());
-				for (size_t i = 0; i < audible; ++i)
+				for (size_t c = 0; c < channels; ++c)
+					std::fill_n(state.audio[c], count, 0.0f);
+				player->process(
+					{state.audio.data(), static_cast<int>(channels), count, m_eventsIn, m_eventsOut, transport});
+				// Detect Silence's preview preserves time in muted gaps. The immutable mask and buffers were
+				// allocated on the command thread; one search per block skips sections already played.
+				if (state.sections || state.level != 1.0f)
 				{
-					const auto at = m_position + static_cast<time::Samples>(i);
+					size_t section = 0;
 					if (state.sections)
-						while (section < state.sections->size() && (*state.sections)[section].second <= at)
-							++section;
-					const bool keep =
-						!state.sections || (section < state.sections->size() && (*state.sections)[section].first <= at);
-					for (size_t c = 0; c < channels; ++c)
-						state.audio[c][i] = keep ? state.audio[c][i] * state.level : 0.0f;
+						section = static_cast<size_t>(
+							std::lower_bound(state.sections->begin(), state.sections->end(), m_position,
+								[](const auto& each, time::Samples at) { return each.second <= at; }) -
+							state.sections->begin());
+					for (size_t i = 0; i < audible; ++i)
+					{
+						const auto at = m_position + static_cast<time::Samples>(i);
+						if (state.sections)
+							while (section < state.sections->size() && (*state.sections)[section].second <= at)
+								++section;
+						const bool keep = !state.sections ||
+							(section < state.sections->size() && (*state.sections)[section].first <= at);
+						for (size_t c = 0; c < channels; ++c)
+							state.audio[c][i] = keep ? state.audio[c][i] * state.level : 0.0f;
+					}
 				}
+				for (size_t c = 0; c < channels; ++c)
+					add(c, state.audio[c], 1, audible);
 			}
-			for (size_t c = 0; c < channels; ++c)
-				add(c, state.audio[c], 1, audible);
+			m_playback.endBlock();
 			m_position += static_cast<time::Samples>(audible);
+			if (m_position >= state.end)
+				m_ended.store(state.serial, std::memory_order_relaxed); // the cue thread has the command thread end it
 		}
 		else if (state.scrub)
 		{
@@ -354,6 +371,13 @@ namespace gnubase::engine
 		m_states.release();
 	}
 
+	void AudioEngine::postAuditionEnd()
+	{
+		const uint64_t ended = m_audition.endedSerial();
+		if (ended != m_auditionEndPosted.exchange(ended) && m_engine != nullptr)
+			m_engine->post("audition.update");
+	}
+
 	void AudioEngine::registerAuditionCommands(Engine& engine)
 	{
 		const Json status = Json::parse(R"({"type": "object", "additionalProperties": false,
@@ -364,6 +388,8 @@ namespace gnubase::engine
 			"required": ["position"], "properties": {"track": {"type": "integer"}, "media": {"type": "integer"},
 			"clip": {"type": "integer"}, "position": {"type": "integer"}}})");
 		Json startParameters = parameters;
+		startParameters["properties"]["tracks"] = Json::parse(R"({"type":"array","minItems":1,"maxItems":1024,
+			"items":{"type":"integer","minimum":1}})");
 		startParameters["properties"]["end"] = {{"type", "integer"}};
 		startParameters["properties"]["level"] = {{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
 		startParameters["properties"]["events"] = Json::parse(R"({"type":"array","minItems":1,"maxItems":4096,
@@ -373,13 +399,17 @@ namespace gnubase::engine
 			"properties":{"start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":0}}}})");
 		Json scrubParameters = parameters;
 		scrubParameters["properties"]["seconds"] = {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1}};
-		const auto report = [this](CommandContext& context)
+		const auto current = [this]
 		{
 			const Audition::Subject& subject = m_audition.subject();
 			std::string mode = "off";
 			if (subject != Audition::Subject())
 				mode = m_audition.scrubbing() ? "scrub" : "play";
-			Json result = {{"track", subject.track}, {"media", subject.media}, {"clip", subject.clip}, {"mode", mode}};
+			return Json{{"track", subject.track}, {"media", subject.media}, {"clip", subject.clip}, {"mode", mode}};
+		};
+		const auto report = [current](CommandContext& context)
+		{
+			const Json result = current();
 			context.emit("audition.changed", result);
 			return result;
 		};
@@ -391,6 +421,7 @@ namespace gnubase::engine
 		{
 			Audition::Subject subject;
 			Playback::Track playback;
+			std::vector<Playback::Track> together; // further audio tracks that play with it
 			time::Samples position = 0;
 			std::optional<time::Samples> end;
 			int channels = 0;
@@ -399,7 +430,7 @@ namespace gnubase::engine
 		const auto source = [this](const Json& given)
 		{
 			require(m_device != nullptr, "there is no audio device; set one with audio.setDevice");
-			require(given.count("track") + given.count("media") + given.count("clip") == 1,
+			require(given.count("track") + given.count("tracks") + given.count("media") + given.count("clip") == 1,
 				"give either a track, a media file or a clip");
 			Source result;
 			const RenderSnapshot& snapshot = m_snapshots.latest();
@@ -407,7 +438,34 @@ namespace gnubase::engine
 			const auto end = given.find("end");
 			if (end != given.end())
 				require(end->get<time::Samples>() > position, "end must be after position");
-			if (given.contains("track"))
+			if (given.contains("tracks"))
+			{
+				require(!given.contains("sections") && !given.contains("events"),
+					"sections require a media file or clip, and events a single track");
+				require(position >= 0 && position <= g_maxPosition,
+					"position must be 0 to " + std::to_string(g_maxPosition) + " samples");
+				std::set<ObjectId> seen;
+				for (const Json& id : given.at("tracks"))
+				{
+					const auto track = id.get<ObjectId>();
+					const auto found = m_auditionTracks.find(track);
+					require(found != m_auditionTracks.end(), "no audio track " + std::to_string(track));
+					require(seen.insert(track).second, "audio track " + std::to_string(track) + " is given twice");
+					if (result.subject.track == 0)
+					{
+						result.subject.track = track; // the result names the first
+						result.playback = found->second;
+					}
+					else
+					{
+						result.together.push_back(found->second);
+					}
+				}
+				result.position = position;
+				if (end != given.end())
+					result.end = end->get<time::Samples>();
+			}
+			else if (given.contains("track"))
 			{
 				require(!given.contains("sections"), "sections require a media file or clip");
 				result.subject.track = given.at("track").get<ObjectId>();
@@ -517,9 +575,13 @@ namespace gnubase::engine
 			{"audition.start", 1,
 				"Auditions an audio track, as the play tool does while the mouse is pressed: plays its events from "
 				"position (samples) until audition.stop, straight to the main mix's outputs, without its channel's "
-				"fader, pan, mute and effects, and without the transport. With end (samples, after position) it plays "
-				"up to there and then nothing, as the sample editor plays a slice, while its mode stays play until "
-				"audition.stop or another audition. A mono clip plays on every channel. Or, instead of track, a media "
+				"fader, pan, mute and effects, and without the transport. Or, instead of track, tracks (ids of audio "
+				"tracks, "
+				"at least one): all of them play together, and the result's track is the first. With end (samples, "
+				"after position) it plays "
+				"up to there and then nothing, as the sample editor plays a slice, and it ends there: audition.changed "
+				"announces the mode off, as audition.stop does. A mono clip plays on every channel. Or, instead of "
+				"track, a media "
 				"file on its own: position and end are then its sample frames, from 0 to its length, without the "
 				"events that play it. Or, instead of either, a clip: its media file so, with the clip's fades, as the "
 				"sample editor plays its clip; the result's clip is then the clip, and media its media file. Ends what "
@@ -536,7 +598,7 @@ namespace gnubase::engine
 				const Source given = source(context.parameters());
 				m_audition.play(given.subject, given.playback, m_mediaPaths, m_snapshots.latest().sampleRate,
 					given.position, given.end.value_or(g_maxPosition + 1), given.channels, m_device->format().blockSize,
-					context.parameters().value("level", 1.0f), given.sections);
+					context.parameters().value("level", 1.0f), given.sections, given.together);
 				return report(context);
 			});
 		engine.registerCommand(
@@ -578,6 +640,22 @@ namespace gnubase::engine
 					given.position, seconds, given.channels);
 				if (given.subject.track != 0)
 					context.emit("transport.changed", transportStatus());
+				return report(context);
+			});
+		engine.registerCommand(
+			{"audition.update", 1,
+				"Ends an audition that played up to its end (audition.start with end) and announces audition.changed "
+				"with the mode off. The engine runs it itself when the audio thread reached the end; an audition that "
+				"has not ended, or was replaced, stays as it is, and such runs stay out of engine.commandLog.",
+				Json{{"type", "object"}, {"additionalProperties", false}}, status, false},
+			[this, report, current](CommandContext& context)
+			{
+				if (!m_audition.ended())
+				{
+					context.leaveOutOfLog(); // the engine's own run that changed nothing
+					return current();
+				}
+				m_audition.stop();
 				return report(context);
 			});
 		engine.registerCommand(
