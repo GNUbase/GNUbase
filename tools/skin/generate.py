@@ -1158,6 +1158,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-note.muted", {"background-color": mix(c["surfaceRaised"], c["textMuted"], .55),
                              "border-color": c["textMuted"]}),
         (".key-note.muted.selected", {"background-color": mix(c["accent2"], c["textMuted"], .65)}),
+        (".key-note-lyric", {"color": c["text"], "font-size": f"{sizes['micro']}dp"}),
         (".key-editor-velocity", {"color": c["text"], "font-size": f"{sizes['micro']}dp"}),
         (".key-editor-grid .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
                                               "background-color": c["accent"] + "1a"}),

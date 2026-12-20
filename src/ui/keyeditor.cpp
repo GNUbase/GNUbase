@@ -2,6 +2,7 @@
 #include "ui/keyeditor.h"
 
 #include "engine/document/document.h"
+#include "engine/document/serialize.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/controllerlanes.h"
@@ -447,9 +448,10 @@ namespace gnubase::ui
 				inputs += button;
 		}
 		std::string info;
-		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{{"start", "Start"},
-				 {"end", "End"}, {"length", "Length"}, {"pitch", "Pitch"}, {"articulations", "Articulations"},
-				 {"velocity", "Velocity"}, {"releaseVelocity", "Off Velocity"}, {"channel", "Channel"}})
+		for (const auto& [field, label] :
+			std::vector<std::pair<const char*, const char*>>{{"start", "Start"}, {"end", "End"}, {"length", "Length"},
+				{"pitch", "Pitch"}, {"lyric", "Lyric"}, {"articulations", "Articulations"},
+				{"velocity", "Velocity"}, {"releaseVelocity", "Off Velocity"}, {"channel", "Channel"}})
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
 				R"(" label=")" + label + R"("><span class="info-label">)" + label +
 				R"(</span><textdisplay class="display" field=")" + field + R"("/>)" +
@@ -917,7 +919,9 @@ namespace gnubase::ui
 						note.at("pitch").get<int>(), note.at("velocity").get<double>(),
 						note.at("releaseVelocity").get<double>(), note.at("channel").get<int>(), item.editable,
 						note.value("mute", false), note.value("articulations", std::vector<std::string>()),
-						note.value("expressions", Json::array())});
+						note.value("expressions", Json::array()),
+						note.contains("lyric") ? engine::lyricTyped(engine::lyricFromJson(note.at("lyric"), "lyric"))
+											   : std::string()});
 			}
 		// While a selection that select() sent is unanswered, the view can be older than it, such as the editor.changed
 		// of the selection before: the notes stay as the mouse selected them, so that a move right after a click moves
@@ -1485,6 +1489,8 @@ namespace gnubase::ui
 			rml += R"(<div class="key-note)" + std::string(diamonds() ? " drum-note" : "") +
 				(note.editable ? "" : " inactive") + (note.mute ? " muted" : "") + R"(" part=")" +
 				std::to_string(note.part) + R"(" note=")" + std::to_string(note.id) + R"(">)";
+			if (!note.lyric.empty()) // the syllable (#1860)
+				rml += R"(<span class="key-note-lyric">)" + Rml::StringUtilities::EncodeRml(note.lyric) + "</span>";
 			if (expression)
 			{
 				// Scan the points only for kinds this note uses, while keeping the expressions' drawing order.
@@ -2208,7 +2214,8 @@ namespace gnubase::ui
 			{"pitch", engine::midi::pitchName(first.pitch)},
 			{"velocity", std::to_string(std::lround(first.velocity * g_maxVelocity))},
 			{"releaseVelocity", std::to_string(std::lround(first.releaseVelocity * g_maxVelocity))},
-			{"channel", std::to_string(first.channel + 1)}, {"articulations", joinNames(first.articulations)}};
+			{"channel", std::to_string(first.channel + 1)}, {"articulations", joinNames(first.articulations)},
+			{"lyric", first.lyric}};
 		const Json* map = articulationMap(first);
 		setClass(line->QuerySelector(".info-field[info-field=articulations]"), "unknown",
 			unknownArticulations(map, first.articulations, "attribute"));
@@ -2547,6 +2554,11 @@ namespace gnubase::ui
 			edit("Change notes", std::move(commands));
 			return;
 		}
+		if (field == "lyric")
+		{
+			enterLyrics(*notes.front(), text);
+			return;
+		}
 		const Note& first = *notes.front();
 		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 		const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
@@ -2644,6 +2656,33 @@ namespace gnubase::ui
 		for (auto& [part, items] : changes)
 			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
 		edit("Change notes", std::move(commands));
+	}
+
+	// The Lyric field (#1860): the text typed goes over the notes of the first's part from the first one on, a syllable
+	// each (lyrics.enter), and the selection moves to the note after the last, so that typing goes on there. No text
+	// takes the first note's syllable away.
+	void KeyEditor::enterLyrics(const Note& first, const std::string& text)
+	{
+		if (text == first.lyric)
+			return;
+		const bool blank = text.find_first_not_of(" \t") == std::string::npos;
+		if (blank)
+		{
+			m_binding.send("lyrics.clear", {{"part", first.part}, {"notes", {first.id}}});
+			return;
+		}
+		const uint64_t part = first.part;
+		m_binding.send("lyrics.enter", {{"part", part}, {"from", first.id}, {"text", text}},
+			[this, part, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!result.ok())
+				{
+					logging::warning("The key editor cannot enter lyrics: {}", result.error);
+					return;
+				}
+				if (!alive.expired() && result.value.at("next").is_number_unsigned())
+					select({{part, result.value.at("next").get<uint64_t>()}});
+			});
 	}
 
 	void KeyEditor::toolbar(Rml::Element& target)

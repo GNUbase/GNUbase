@@ -56,6 +56,13 @@
 	padding: 0 6dp;
 }
 
+/* The Lyric field (#1860): a syllable or several, as wide as a few while it is empty, so that it can be clicked. */
+.key-editor-info textdisplay[field=lyric]
+{
+	min-width: 80dp;
+	text-align: left;
+}
+
 /* The Articulations field: names, as wide as a few even while it is empty, so that it can be clicked. */
 .key-editor-info textdisplay[field=articulations]
 {
@@ -322,6 +329,19 @@
 {
 	position: absolute;
 	box-sizing: border-box;
+}
+
+/* A note's syllable (#1860), in the note's box; the mouse goes to the note. */
+.key-note-lyric
+{
+	position: absolute;
+	left: 3dp;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	pointer-events: none;
 }
 
 .key-editor-step-cursor

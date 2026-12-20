@@ -1237,6 +1237,11 @@
 	{
 		background-color: #a1aebf;
 	}
+	.key-note-lyric
+	{
+		color: #f3f4f5;
+		font-size: 8dp;
+	}
 	.key-editor-velocity
 	{
 		color: #f3f4f5;

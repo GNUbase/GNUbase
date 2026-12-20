@@ -174,6 +174,7 @@ namespace gnubase::ui
 			bool mute = false;                                // muted, dimmed (#679)
 			std::vector<std::string> articulations;           // its attributes (#1112)
 			engine::Json expressions = engine::Json::array(); // its expression points (#176), by position
+			std::string lyric;                                // its syllable as it is typed (#1860), or empty
 		};
 
 		struct Part
@@ -461,6 +462,7 @@ namespace gnubase::ui
 		void addNotes(const Part& part, const std::vector<std::pair<int64_t, int>>& starts, int64_t length,
 			std::optional<double> velocity = std::nullopt);
 		void editInfo(const std::string& field, const std::string& text);
+		void enterLyrics(const Note& first, const std::string& text);
 		// The articulation map of a note's track, or null.
 		const engine::Json* articulationMap(const Note& note) const;
 		// The info line's pop-up menu of the attributes (#1580, p. 1290): an attribute chosen goes to every selected
