@@ -218,13 +218,15 @@ control's last step answered, its strip shows the engine's value; a refused one 
   Constrain Delay Compensation ([latency-and-monitoring.md](latency-and-monitoring.md)), the user setting
   `audio.constrainLatency`; and EQ/Filter Transition, a submenu whose Soft and Quick items set the user setting
   `audio.eqTransition` and are checked as it says: there the strips' cut filters and equalizers take their changes at
-  once instead of gliding ([channel-strip.md](channel-strip.md)). Save Selected Channels and Load Selected Channels open
-  the file dialog in the mixer's window and then send `mixer.saveChannels` or `mixer.loadChannels` with the selected
-  channels in the mixer's order, disabled while no such channel is selected; Reset Mixer Channels sends
-  `mixer.resetChannels` with the selected channels, or without any when none is selected; Link Mixer Windows (p. 462)
-  sends `mixer.set` `linked` and is checked while the window is linked, and is not in the lower zone's menu. Global
-  Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter position and Reset Meters,
-  p. 467), which follow the meter settings in both menus.
+  once instead of gliding ([channel-strip.md](channel-strip.md)). Direct Routing: Summing Mode (pp. 492, 494), a toggle
+  that sets Summing Mode for every selected audio channel and output bus with direct routing in one undo step, enabled
+  while one is selected and checked while all of them sum ([routing.md](routing.md)). Save Selected Channels and Load
+  Selected Channels open the file dialog in the mixer's window and then send `mixer.saveChannels` or
+  `mixer.loadChannels` with the selected channels in the mixer's order, disabled while no such channel is selected;
+  Reset Mixer Channels sends `mixer.resetChannels` with the selected channels, or without any when none is selected;
+  Link Mixer Windows (p. 462) sends `mixer.set` `linked` and is checked while the window is linked, and is not in the
+  lower zone's menu. Global Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter
+  position and Reset Meters, p. 467), which follow the meter settings in both menus.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
   window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Quick Controls, Notepad and Fader,
   and reorders them, with Show All, Reset All and presets ([docking.md](docking.md)). Its Trim Automation toggle sets
@@ -342,8 +344,8 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 The right zone; the channel overview and the meter bridge; channel visibility configurations, the transport buttons of
 the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the
-Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels, the Functions
-menu's Direct Routing Summing Mode item and After Fader Listen Mode. The windows' places are kept in `ui.layout` and
+Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels and After Fader
+Listen Mode. The windows' places are kept in `ui.layout` and
 workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks

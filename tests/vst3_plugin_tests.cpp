@@ -697,11 +697,18 @@ TEST_CASE("the VST3 gain test plugin applies the points of a queue in order", "[
 	process(plugin, block, events);
 
 	const auto level = [](double db) { return static_cast<float>(0.5 * std::pow(10.0, db / 20.0)); };
+	// The queue's points are linear segments: 32 to 96 ramps from -6 dB to the later point's -20 dB.
+	const auto ramped = [&level](uint32_t frame)
+	{
+		const double t = static_cast<double>(frame - 32) / static_cast<double>(96 - 32);
+		return level(-6.0 + ((-20.0 + 6.0) * t));
+	};
 	for (const auto& channel : block.out)
 	{
 		CHECK(channel[31] == 0.5f);
 		CHECK_THAT(channel[32], WithinRel(level(-6.0), 1e-6f));
-		CHECK_THAT(channel[95], WithinRel(level(-6.0), 1e-6f));
+		CHECK_THAT(channel[64], WithinRel(ramped(64), 1e-6f));
+		CHECK_THAT(channel[95], WithinRel(ramped(95), 1e-6f));
 		CHECK_THAT(channel[96], WithinRel(level(-20.0), 1e-6f));
 		CHECK_THAT(channel[255], WithinRel(level(-20.0), 1e-6f));
 	}
