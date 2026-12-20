@@ -81,6 +81,39 @@ namespace gnubase::ui
 				quad(mesh, x0 + width, y0 + width, x1 - width, y1 - width, body);
 		}
 
+		// A filled ellipse around (x, y) with radii rx and ry, as a twelve-sided polygon.
+		void ellipse(Rml::Mesh& mesh, float x, float y, float rx, float ry, Colour colour)
+		{
+			constexpr int g_segments = 12;
+			const auto base = static_cast<int>(mesh.vertices.size());
+			for (int i = 0; i < g_segments; ++i)
+			{
+				const double angle = (2.0 * 3.14159265358979323846 * i) / g_segments;
+				mesh.vertices.push_back({Rml::Vector2f{static_cast<float>(x + (rx * std::cos(angle))),
+											 static_cast<float>(y + (ry * std::sin(angle)))},
+					colour, {}});
+			}
+			for (int i = 1; i < g_segments - 1; ++i)
+				mesh.indices.insert(mesh.indices.end(), {base, base + i, base + i + 1});
+		}
+
+		// A horizontal line a whole number of pixels high, its top edge on a whole pixel, centred on y.
+		void horizontal(Rml::Mesh& mesh, float x0, float x1, float y, float width, Colour colour)
+		{
+			if (x1 <= x0 || width <= 0.0F || colour.alpha == 0)
+				return;
+			const float top = std::round(y - (width / 2.0F));
+			quad(mesh, x0, top, x1, top + width, colour);
+		}
+
+		// A MIDI note's diatonic step, C-1 at -7: C4 (pitch 60) is 35, E4 37 and G4 39.
+		int diatonicStep(int pitch)
+		{
+			constexpr std::array<int, 12> g_letterSteps = {0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6};
+			const int clamped = std::clamp(pitch, 0, 127);
+			return ((clamped / 12) * 7) + g_letterSteps.at(static_cast<size_t>(clamped % 12));
+		}
+
 		// A line of the given width from a to b, with square ends, so that lines meeting at an angle leave no gap.
 		void line(Rml::Mesh& mesh, Rml::Vector2<double> a, Rml::Vector2<double> b, Colour colour, double width)
 		{
@@ -588,14 +621,81 @@ namespace gnubase::ui
 				const Range& range = m_ranges[lane][static_cast<size_t>(part - parts.begin())];
 				const double left = std::max(part->start, from);
 				const double right = std::min(part->end(), to);
-				// Each pitch a row (part->row), the highest at the top: a line a row's share of the box high, at most a
-				// sixth.
-				const int pitches = range.highest - range.lowest + 1;
-				const float line = std::max(
-					1.0F, std::round(std::min(height / static_cast<float>(std::max(pitches, 1)), height / 6.0F)));
-				const float step = pitches > 1 ? (height - line) / static_cast<float>(pitches - 1) : 0.0F;
-				if (notes.alpha != 0)
+				if (part->scores && !part->drums)
 				{
+					const float partLeft = frame.x(part->start);
+					const float partRight = frame.x(part->end());
+					const float partWidth = partRight - partLeft;
+					const int lowStep = part->notes.empty() ? 0 : diatonicStep(range.lowest);
+					const int highStep = part->notes.empty() ? 0 : diatonicStep(range.highest);
+					const int centerStep =
+						part->notes.empty() ? 41 : static_cast<int>(std::lround((lowStep + highStep) / 2.0));
+					// A diatonic step's height, in whole pixels: the five-line staff (eight steps) and the notes' range
+					// fit the box.
+					float unit = std::max(1.0F, std::floor(height / 10.0F));
+					float halfHeight = std::max(1.0F, std::round(unit * 0.75F));
+					float halfWidth = std::max(2.0F, std::round(unit * 1.1F));
+					const int span = highStep - lowStep;
+					if (!part->notes.empty() && span > 0)
+					{
+						const float fit = (height - (2.0F * halfHeight)) / static_cast<float>(span);
+						unit = std::min(unit, std::max(1.0F, std::floor(fit)));
+						halfHeight = std::max(1.0F, std::round(unit * 0.75F));
+						halfWidth = std::max(2.0F, std::round(unit * 1.1F));
+					}
+					halfHeight = std::min(halfHeight, std::max(1.0F, std::floor(height / 2.0F)));
+					const float centerY = std::round(y0 + (height / 2.0F));
+					const Colour staff = stroke();
+					const float staffX0 = frame.x(left);
+					const float staffX1 = frame.x(right);
+					if (staff.alpha != 0 && staffX1 > staffX0)
+						for (int offset = -4; offset <= 4; offset += 2)
+							horizontal(
+								mesh, staffX0, staffX1, centerY - (static_cast<float>(offset) * unit), barWidth, staff);
+					const float noteHalfWidth = std::min(halfWidth, std::floor(partWidth / 2.0F));
+					if (notes.alpha != 0 && noteHalfWidth >= 1.0F)
+					{
+						const float stemWidth = std::max(1.0F, std::round(unit * 0.25F));
+						const float stemLength = 4.0F * unit;
+						const float ledgerHalf = noteHalfWidth + std::max(1.0F, std::round(unit / 2.0F));
+						auto note = std::lower_bound(part->notes.begin(), part->notes.end(), left,
+							[](const Note& item, double position) { return item.start < position; });
+						for (; note != part->notes.end() && note->start < right; ++note)
+						{
+							const int step = diatonicStep(note->pitch);
+							const int offset = step - centerStep;
+							const float cy = std::clamp(
+								centerY - (static_cast<float>(offset) * unit), y0 + halfHeight, y1 - halfHeight);
+							const float cx =
+								std::clamp(frame.x(note->start), partLeft + noteHalfWidth, partRight - noteHalfWidth);
+							if (staff.alpha != 0)
+							{
+								const float ledgerX0 = std::max(partLeft, cx - ledgerHalf);
+								const float ledgerX1 = std::min(partRight, cx + ledgerHalf);
+								for (int at = 6; at <= offset; at += 2)
+									horizontal(mesh, ledgerX0, ledgerX1, centerY - (static_cast<float>(at) * unit),
+										barWidth, staff);
+								for (int at = -6; at >= offset; at -= 2)
+									horizontal(mesh, ledgerX0, ledgerX1, centerY - (static_cast<float>(at) * unit),
+										barWidth, staff);
+							}
+							ellipse(mesh, cx, cy, noteHalfWidth, halfHeight, notes);
+							const bool up = cy >= centerY;
+							const float stemX = up ? cx + noteHalfWidth - stemWidth : cx - noteHalfWidth;
+							const float stemEnd = up ? std::max(y0, cy - stemLength) : std::min(y1, cy + stemLength);
+							if (up ? stemEnd < cy : stemEnd > cy)
+								quad(mesh, stemX, up ? stemEnd : cy, stemX + stemWidth, up ? cy : stemEnd, notes);
+						}
+					}
+				}
+				else if (notes.alpha != 0)
+				{
+					// Each pitch a row (part->row), the highest at the top: a line a row's share of the box high, at
+					// most a sixth.
+					const int pitches = range.highest - range.lowest + 1;
+					const float line = std::max(
+						1.0F, std::round(std::min(height / static_cast<float>(std::max(pitches, 1)), height / 6.0F)));
+					const float step = pitches > 1 ? (height - line) / static_cast<float>(pitches - 1) : 0.0F;
 					auto note = std::lower_bound(part->notes.begin(), part->notes.end(), left - range.longest,
 						[](const Note& item, double position) { return item.start < position; });
 					for (; note != part->notes.end() && note->start < right; ++note)
