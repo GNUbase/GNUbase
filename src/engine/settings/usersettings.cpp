@@ -1539,6 +1539,11 @@ namespace gnubase::engine::settings
 					Json{{"type", "string"},
 						{"enum", {"auto", "selection", "playbackStart", "cursor", "project", "display"}}},
 					"auto"},
+				{"transport.playbackToggleLocalPreview",
+					"Playback Toggle Triggers Local Preview (reference manual p. 1616): while on, Space with an audio "
+					"clip selected in the pool starts or stops the clip's local preview instead of toggling transport "
+					"playback.",
+					Json{{"type", "boolean"}}, true, true},
 				{"transport.userFramesPerSecond",
 					"The frame rate of the user frames time format, fps (User) (reference manual pp. 69-70, 1616): "
 					"frames per second from 1 to 1000, 30 by default. The event display, the editors and their info "

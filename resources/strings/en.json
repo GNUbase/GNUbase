@@ -1301,6 +1301,8 @@
 		"other": "{count} more are missing and can't be copied."
 	},
 	"pool.archiveTitle": "Prepare Archive",
+	"pool.audition": "Audition",
+	"pool.auditionFailed": "Audition failed: {error}",
 	"pool.cleanupQuestion": {
 		"one": "{count} file in the media folders, {size}, isn't used by the project, its undo history or a template. Remove it from the disk? This can't be undone.",
 		"other": "{count} files in the media folders, {size} in all, aren't used by the project, its undo history or a template. Remove them from the disk? This can't be undone."
@@ -2260,6 +2262,7 @@
 	"preferences.peakHoldTime": "Meters' Peak Hold Time",
 	"preferences.percent": "{value}%",
 	"preferences.pitchbend": "Pitchbend",
+	"preferences.playbackToggleLocalPreview": "Playback Toggle Triggers Local Preview",
 	"preferences.polyPressure": "Poly Pressure",
 	"preferences.preRecordSeconds": "Audio Pre-Record Seconds",
 	"preferences.presets": "Preference Presets",
