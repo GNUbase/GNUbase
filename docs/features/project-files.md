@@ -58,8 +58,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   kept in `recent-projects.json` in the settings folder ([settings.md](settings.md)), so they are the user's, not the
   project's, and several GNUbase processes add to the list without losing each other's entries (`Store::modify`).
   `project.recent` lists them with their names, which the start screen shows, and whether each file is still there;
-  `project.forgetRecent` removes one, or all; a file saved or opened is the first again. A name is the one versions take
-  (`projectFileStem`): `Mix v2.1` for a file `Mix v2.1`, `Song` for `Song.dawproject.` (#798).
+  `project.forgetRecent` removes one, or all; a file saved or opened is the first again, and saving, opening,
+  forgetting, renaming or deleting a project file announces the change with `project.recentChanged`. A name is the one
+  versions take (`projectFileStem`): `Mix v2.1` for a file `Mix v2.1`, `Song` for `Song.dawproject.` (#798).
 - **Templates.** `project.saveTemplate` saves the project as `Project Templates/<name>.dawproject` in the settings
   folder; `project.templates` lists them by name, and `project.new` with `template` starts from one.
   Templates refer to their media where they are instead of copying them (the reference asks to remove the clips from the
@@ -184,6 +185,11 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 | Revert | `file.revert` | | `project.revert`; disabled while the project has no file |
 | Quit | `file.quit` | Mod+Q | quits GNUbase |
 
+- **Recent Projects submenu.** File > Recent Projects (`#recent-projects-menu`) lists the recent projects that still
+  exist, in `project.recent`'s order, newest first, showing each project's name, and is disabled while there are none
+  ([main-menu.md](main-menu.md)). Choosing one opens it through the same unsaved changes question and load path as File
+  > Open and the start screen (`ui::RecentProjectsMenu`). It follows saves, opens, new projects and projects forgotten
+  elsewhere.
 - **Unsaved changes.** Opening a project (Open, the start screen), creating one, reverting and quitting first ask
   `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the changes,
   and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again once it
@@ -335,11 +341,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 ## Not yet
 
 The reference's hub beyond the start screen, its project location, user locations, the Projects page's lists' order and
-sorting, template descriptions and categories, web content and Open Hub When Closing Projects; what Create when
-Closing Projects does, the creation and saving of a preview when a project closes, together with Close; Recent Projects
-in the File menu; asking whether to keep audio recorded since the last save on Revert; Close and several open projects
-with Activate Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open Last
-Project on Startup.
+sorting, template descriptions and categories, web content and Open Hub When Closing Projects; what Create when Closing
+Projects does, the creation and saving of a preview when a project closes, together with Close; asking whether to keep
+audio recorded since the last save on Revert; Close and several open projects with Activate Project; the time of the
+last edit in auto save names; Run Setup on Create New Project and Open Last Project on Startup.
 
 Quit requests (#615): what the OS does with the question's window (the Dock's Quit with the main window minimized, a
 Linux session's logout) is not checked. The tests minimize the window and read SDL's window flags on Windows and macOS
@@ -411,8 +416,11 @@ behind an error and goes with its window leaving the next quit request to ask ag
 newer question came still answering, so that Cancel there leaves quitting working, a quit question cancelled before the
 engine answered its second look letting the next quit request ask (the engine held by a test command), and with the quit
 question: the error makes way for it, an auto save failing while it is open leaves it open, and the error shows at the
-next failure after Cancel. `tests/uitools_tests.cpp` checks `ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua`
-the unsaved changes question through `gnubase.ui.close`, and `tests/widgets_tests.cpp` `ui::closeDialog`.
-`tests/clock_tests.cpp` checks the clock's ticks and `advance` on their own.
+next failure after Cancel. File > Recent Projects lists the recent projects that still exist newest first, skips those
+whose files are gone, is disabled without any, asks before it opens a project over unsaved changes, and follows saves,
+opens, new projects and projects forgotten elsewhere (`tests/mainmenu_tests.cpp`). `tests/uitools_tests.cpp` checks
+`ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and
+`tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their
+own.
 
 Project object ids stay within Lua's positive integer range. A load refuses ids at or above 9223372036854775807, or a next-id counter above it, with a clear error; the last signed integer is reserved for that counter. Allocation also refuses to pass that limit, so a project cannot create ids that scripts would receive as negative values.

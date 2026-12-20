@@ -146,31 +146,52 @@
 
 		-- The controls each type can show (ui/tracklist.h applies the same), and how the dialog names them.
 		local available = {
-			audio = {"mute", "solo", "record", "monitor", "read", "write", "timeBase", "channelConfiguration"},
+			-- Volume and Pan: reference manual p. 192.
+			audio = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
+				"channelConfiguration"},
 			-- Edit In-Place and Programs: reference manual p. 194
-			instrument = {"mute", "solo", "record", "monitor", "read", "write", "timeBase", "program",
-				"editInPlace"},
-			-- MIDI Channel: reference manual p. 349; Programs: p. 195
-			midi = {"mute", "solo", "record", "monitor", "read", "write", "timeBase", "midiChannel", "output",
+			instrument = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
 				"program", "editInPlace"},
-			group = {"mute", "solo", "read", "write", "timeBase", "channelConfiguration"},
-			effect = {"mute", "solo", "read", "write", "timeBase", "channelConfiguration"},
-			folder = {"mute", "solo", "read", "write", "groupEditing"}, -- reference manual p. 196
+			-- MIDI Channel: reference manual p. 349; Programs: p. 195; Volume and MIDI Pan: p. 193
+			midi = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
+				"midiChannel", "output", "program", "editInPlace"},
+			group = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "channelConfiguration"},
+			effect = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "channelConfiguration"},
+			folder = {"mute", "solo", "read", "write", "volume", "pan", "groupEditing"}, -- reference manual p. 196
 			tempo = {"tempoTrack", "currentTempo", "tempoType"},
 			-- reference manual pp. 422-423
 			marker = {"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
 				"markerZoom"},
 			ruler = {"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"}, -- reference manual p. 159
 		}
-		local names = {mute = "Mute", solo = "Solo", record = "Record Enable", monitor = "Monitor",
-			read = "Read Automation", write = "Write Automation", timeBase = "Switch Time Base", tempoTrack = "Activate Tempo Track",
-			currentTempo = "Current Tempo", tempoType = "Type of New Tempo Points", timeFormat = "Time Format",
-			timeOffsetOn = "Time Offset On/Off", timeOffset = "Time Offset",
-			setTimeOffset = "Set Time Offset to Project Cursor Position", addPositionMarker = "Add Position Marker",
-			addCycleMarker = "Add Cycle Marker", activateMarkerTrack = "Activate Track", markerLocate = "Locate",
-			markerCycle = "Cycle", markerZoom = "Zoom", midiChannel = "MIDI Channel", groupEditing = "Group Editing",
-			editInPlace = "Edit In-Place", program = "Programs", output = "Output Routing",
-			channelConfiguration = "Channel Configuration"}
+		local names = {mute = gnubase.ui.translate{id="trackControls.control.mute"},
+			solo = gnubase.ui.translate{id="trackControls.control.solo"},
+			record = gnubase.ui.translate{id="trackControls.control.record"},
+			monitor = gnubase.ui.translate{id="trackControls.control.monitor"},
+			read = gnubase.ui.translate{id="trackControls.control.read"},
+			volume = gnubase.ui.translate{id="trackControls.control.volume"},
+			pan = gnubase.ui.translate{id="trackControls.control.pan"},
+			write = gnubase.ui.translate{id="trackControls.control.write"},
+			timeBase = gnubase.ui.translate{id="trackControls.control.timeBase"},
+			tempoTrack = gnubase.ui.translate{id="trackControls.control.tempoTrack"},
+			currentTempo = gnubase.ui.translate{id="trackControls.control.currentTempo"},
+			tempoType = gnubase.ui.translate{id="trackControls.control.tempoType"},
+			timeFormat = gnubase.ui.translate{id="trackControls.control.timeFormat"},
+			timeOffsetOn = gnubase.ui.translate{id="trackControls.control.timeOffsetOn"},
+			timeOffset = gnubase.ui.translate{id="trackControls.control.timeOffset"},
+			setTimeOffset = gnubase.ui.translate{id="trackControls.control.setTimeOffset"},
+			addPositionMarker = gnubase.ui.translate{id="trackControls.control.addPositionMarker"},
+			addCycleMarker = gnubase.ui.translate{id="trackControls.control.addCycleMarker"},
+			activateMarkerTrack = gnubase.ui.translate{id="trackControls.control.activateMarkerTrack"},
+			markerLocate = gnubase.ui.translate{id="trackControls.control.markerLocate"},
+			markerCycle = gnubase.ui.translate{id="trackControls.control.markerCycle"},
+			markerZoom = gnubase.ui.translate{id="trackControls.control.markerZoom"},
+			midiChannel = gnubase.ui.translate{id="trackControls.control.midiChannel"},
+			groupEditing = gnubase.ui.translate{id="trackControls.control.groupEditing"},
+			editInPlace = gnubase.ui.translate{id="trackControls.control.editInPlace"},
+			program = gnubase.ui.translate{id="trackControls.control.program"},
+			output = gnubase.ui.translate{id="trackControls.control.output"},
+			channelConfiguration = gnubase.ui.translate{id="trackControls.control.channelConfiguration"}}
 		local always = {mute = true, solo = true} -- reference manual p. 190
 
 		local settings = {} -- the setting as the dialog edits it, by type
@@ -218,12 +239,16 @@
 			end
 		end
 
-		-- The rows of controls; the visible list's (type given) show the number of the group a control is in.
-		local function rows(controls, type)
+		-- The rows of controls; numbered shows the visible list's group numbers for the type.
+		local function rows(controls, type, numbered)
 			local rml = {}
 			for _, control in ipairs(controls) do
-				local group = type and groupIndex(type, control)
-				rml[#rml + 1] = '<listitem value="' .. control .. '">' .. names[control] ..
+				local group = numbered and groupIndex(type, control)
+				local name = names[control]
+				if type == "midi" and control == "pan" then
+					name = gnubase.ui.translate{id="trackControls.control.midiPan"}
+				end
+				rml[#rml + 1] = '<listitem value="' .. control .. '">' .. escape(name) ..
 					(group and '<span class="group-number text-muted">' .. group .. "</span>" or "") .. "</listitem>"
 			end
 			return table.concat(rml)
@@ -385,7 +410,7 @@
 				end
 			end
 			local function pick(list, id)
-				document:GetElementById(id).inner_rml = rows(list, id == "visible-controls" and type or nil)
+				document:GetElementById(id).inner_rml = rows(list, type, id == "visible-controls")
 				local picked = {}
 				for _, control in ipairs(selected or {}) do
 					if contains(list, control) then
@@ -571,10 +596,11 @@
 				names[#names + 1] = name
 			end
 			table.sort(names)
-			local options = {'<option value=""' .. (chosen == "" and " selected" or "") .. ">No Preset</option>"}
+			local options = {'<option value=""' .. (chosen == "" and " selected" or "") .. ">" ..
+				escape(gnubase.ui.translate{id="trackControls.noPreset"}) .. "</option>"}
 			for _, name in ipairs(names) do
 				options[#options + 1] = '<option value="' .. escape(name) .. '"' ..
-					(name == chosen and " selected" or "") .. ">" .. escape(name) .. "</option>"
+					(name == chosen and " selected" or "") .. ' data-i18n-user="">' .. escape(name) .. "</option>"
 			end
 			presetsUpdating = true
 			document:GetElementById("controls-presets").inner_rml =
@@ -655,36 +681,42 @@
 		end
 	</script>
 </head>
-<body onload="TrackControls.load(document)">
+<body onload="TrackControls.load(document)" data-i18n-document-title="trackControls.title">
 	<dialog id="track-controls-dialog">
-		<div class="dialog-titlebar">Track Controls Settings</div>
+		<div class="dialog-titlebar" data-i18n="trackControls.title">Track Controls Settings</div>
 		<div class="content">
 			<listview id="controls-types" value="audio" onchange="TrackControls.show(document)">
-				<listitem value="audio" class="selected">Audio</listitem>
-				<listitem value="instrument">Instrument</listitem>
-				<listitem value="midi">MIDI</listitem>
-				<listitem value="group">Group</listitem>
-				<listitem value="effect">Effect</listitem>
-				<listitem value="folder">Folder</listitem>
-				<listitem value="tempo">Tempo</listitem>
-				<listitem value="marker">Marker</listitem>
-				<listitem value="ruler">Ruler</listitem>
+				<listitem value="audio" class="selected" data-i18n="addTrack.typeAudio">Audio</listitem>
+				<listitem value="instrument" data-i18n="addTrack.typeInstrument">Instrument</listitem>
+				<listitem value="midi" data-i18n="addTrack.typeMidi">MIDI</listitem>
+				<listitem value="group" data-i18n="addTrack.typeGroup">Group</listitem>
+				<listitem value="effect" data-i18n="addTrack.typeEffect">Effect</listitem>
+				<listitem value="folder" data-i18n="addTrack.typeFolder">Folder</listitem>
+				<listitem value="tempo" data-i18n="addTrack.typeTempo">Tempo</listitem>
+				<listitem value="marker" data-i18n="addTrack.typeMarker">Marker</listitem>
+				<listitem value="ruler" data-i18n="addTrack.typeRuler">Ruler</listitem>
 			</listview>
 			<div class="controls-list">
-				<div>Hidden Controls</div>
+				<div data-i18n="trackControls.hiddenControls">Hidden Controls</div>
 				<listview id="hidden-controls"/>
 			</div>
 			<div class="controls-buttons">
-				<button id="controls-add" onclick="TrackControls.add(document)">Add</button>
-				<button id="controls-remove" onclick="TrackControls.remove(document)">Remove</button>
-				<button id="controls-up" onclick="TrackControls.move(document, -1)">Move Up</button>
-				<button id="controls-down" onclick="TrackControls.move(document, 1)">Move Down</button>
-				<button id="controls-group" onclick="TrackControls.group(document)">Group</button>
-				<button id="controls-ungroup" onclick="TrackControls.ungroup(document)">Ungroup</button>
-				<button id="controls-reset" onclick="TrackControls.reset(document)">Reset</button>
+				<button id="controls-add" onclick="TrackControls.add(document)" data-i18n="common.add">Add</button>
+				<button id="controls-remove" onclick="TrackControls.remove(document)"
+					data-i18n="common.remove">Remove</button>
+				<button id="controls-up" onclick="TrackControls.move(document, -1)"
+					data-i18n="trackControls.moveUp">Move Up</button>
+				<button id="controls-down" onclick="TrackControls.move(document, 1)"
+					data-i18n="trackControls.moveDown">Move Down</button>
+				<button id="controls-group" onclick="TrackControls.group(document)"
+					data-i18n="trackControls.group">Group</button>
+				<button id="controls-ungroup" onclick="TrackControls.ungroup(document)"
+					data-i18n="trackControls.ungroup">Ungroup</button>
+				<button id="controls-reset" onclick="TrackControls.reset(document)"
+					data-i18n="trackControls.reset">Reset</button>
 			</div>
 			<div class="controls-list">
-				<div>Visible Controls</div>
+				<div data-i18n="trackControls.visibleControls">Visible Controls</div>
 				<listview id="visible-controls" multiple=""/>
 			</div>
 		</div>
@@ -694,30 +726,33 @@
 			</div>
 		</div>
 		<div class="row widths">
-			<label for="controls-area-width">Controls Area Width</label>
+			<label for="controls-area-width" data-i18n="trackControls.controlsAreaWidth">Controls Area Width (dp)</label>
 			<valuefield id="controls-area-width" min="0" max="800" step="1" decimals="0"
-				unit="dp" onchange="TrackControls.controlsWidth(element, document)"/>
-			<label for="track-name-width">Track Name Width (global)</label>
+				onchange="TrackControls.controlsWidth(element, document)"/>
+			<label for="track-name-width" data-i18n="trackControls.trackNameWidth">Track Name Width (global, dp)</label>
 			<valuefield id="track-name-width" min="20" max="400" step="1" decimals="0"
-				unit="dp" onchange="TrackControls.nameWidth(element)"/>
+				onchange="TrackControls.nameWidth(element)"/>
 		</div>
 		<div class="row widths">
-			<label for="output-width">Output Group and Channel Width (MIDI)</label>
+			<label for="output-width" data-i18n="trackControls.outputWidth">Output Group and Channel Width (MIDI, dp)</label>
 			<valuefield id="output-width" min="60" max="400" step="1" decimals="0"
-				unit="dp" onchange="TrackControls.outputWidth(element)"/>
+				onchange="TrackControls.outputWidth(element)"/>
 		</div>
 		<div class="row presets">
-			<label for="controls-preset">Presets</label>
+			<label for="controls-preset" data-i18n="trackControls.presets">Presets</label>
 			<span id="controls-presets"/>
 			<input type="text" id="controls-preset-name" value=""/>
-			<button id="controls-save-preset" onclick="TrackControls.savePreset(document)">Save</button>
-			<button id="controls-delete-preset" onclick="TrackControls.deletePreset(document)">Delete</button>
+			<button id="controls-save-preset" onclick="TrackControls.savePreset(document)"
+				data-i18n="common.save">Save</button>
+			<button id="controls-delete-preset" onclick="TrackControls.deletePreset(document)"
+				data-i18n="common.delete">Delete</button>
 		</div>
 		<div class="row">
-			<button id="controls-reset-all" onclick="TrackControls.resetAll(document)">Reset All</button>
+			<button id="controls-reset-all" onclick="TrackControls.resetAll(document)"
+				data-i18n="trackControls.resetAll">Reset All</button>
 			<span class="spacer"/>
-			<button id="controls-cancel" result="cancel">Cancel</button>
-			<button id="controls-ok" class="primary" onclick="TrackControls.apply(document)">OK</button>
+			<button id="controls-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="controls-ok" class="primary" onclick="TrackControls.apply(document)" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

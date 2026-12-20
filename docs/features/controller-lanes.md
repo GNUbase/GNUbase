@@ -230,7 +230,13 @@ the next event that plays, while the muted one keeps its own span, as a muted di
   playing the playback position, in the editor window, the lower zone and the in-place editor.
 - **The divider** between the note display and the lanes (p. 1158) is a drag element: a drag up makes the lane list
   higher, down lower, and on release `editor.set` keeps the height as the view's `lanesHeight`, which the list then
-  has. In a low editor the lanes still give way before the note display.
+  has. A list that the divider sized takes the room it asks for (the editor gets `.lanes-sized`): the note display
+  shrinks first and only then the lanes give way, so the divider can give the lanes more than 60 % of the editor
+  (#2459). A drag keeps `lanesHeight` within what the editor can give (the editor's height less its rows above the note
+  display, the lanes' footer and a minimum of 80 dp for the note display). The minimum holds only for the drag: in a low
+  editor, or one made lower after a drag, the note display gives way and the lanes' footer stays whole inside the
+  editor. The stylesheet's height, without a divider drag, still gives way before the note display in a low editor
+  (#1775).
 - **Auto Select Controllers** is a button of the key editor's toolbar (`.key-input[setting=autoSelectControllers]`).
   Selected controller events move with the notes that the object selection tool moves (p. 1188).
 - **The selection rectangle and the controller event editor** (p. 1187): with the Object Selection tool, a drag from
@@ -356,7 +362,8 @@ the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key edit
   filled from the track and its OK sending `track.set`, also a Down changed with Link on, and the draw tool's events on
   the lane snapping to the grid with Snap on and staying where painted with it off; the lane menus' rhombus for the
   controllers with events and their submenus, each lane's value at the project cursor as it moves, and a drag of the
-  divider sizing the lanes, kept as `lanesHeight`. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`.
+  divider sizing the lanes, kept as `lanesHeight`; a press on a program change lane's top pixel row reaching the lane, not the
+  note display above it, at seven UI scales (#864). `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`.
   `tests/uithemes_tests.cpp`: every theme draws play probability and velocity variance bars dashed.
   `tests/theme_tests.cpp`: every theme draws the pitchbend lane's middle semitone line stronger than the others.
 - `tests/parametercontrollers_tests.cpp`: registered and assignable controller events and their numbers, saved with the

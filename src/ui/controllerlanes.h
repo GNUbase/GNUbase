@@ -216,6 +216,8 @@ namespace gnubase::ui
 		void placeDivider(int height);
 		// The lane list's height, dp, for a drag of the divider that is at the event's mouse now.
 		int dividerHeight(const Rml::Event& event) const;
+		// The most the lane list can have, dp: what the editor has less its other rows and the note display's minimum.
+		int maxHeight() const;
 		// The Articulations lane's area (#1112, pp. 1287-1289): the sound slots lane, then a row per articulation of
 		// laneMap with its directions and attributes. Its items, in the order of the area's rows, go into items.
 		std::string articulationArea(std::vector<Item>& items) const;

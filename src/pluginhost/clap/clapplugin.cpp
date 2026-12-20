@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -24,6 +25,40 @@ namespace gnubase::pluginhost::clap
 		constexpr size_t g_maxInputEvents = plugin::remote::g_maxEvents + plugin::remote::g_maxTransportSegments;
 		constexpr size_t g_textSize = 256;
 		constexpr uint32_t g_expressionCount = 7; // CLAP's note expressions: the common set, see plugin::NoteExpression
+		// CLAP's surround identifiers 0 to 17 match WAVE_FORMAT_EXTENSIBLE's speaker bits. The wrapper's speaker masks
+		// assume WAVE order, where channel i is speaker bit i: a CLAP channel map is in that order only when its ids
+		// are strictly ascending.
+		constexpr uint64_t g_waveSpeakers = 0x3ffff;
+		constexpr uint32_t g_waveSpeakerCount = 18;
+		static_assert(CLAP_SURROUND_FL == 0 && CLAP_SURROUND_TBR == 17);
+
+		bool speakersToChannelMap(uint64_t speakers, uint32_t channelCount, uint8_t* map) noexcept
+		{
+			if (speakers == 0 || (speakers & ~g_waveSpeakers) != 0)
+				return false;
+			uint32_t count = 0;
+			for (uint32_t id = 0; id < g_waveSpeakerCount; ++id)
+			{
+				if ((speakers & (uint64_t{1} << id)) == 0)
+					continue;
+				if (count >= channelCount)
+					return false;
+				map[count++] = static_cast<uint8_t>(id);
+			}
+			return count == channelCount;
+		}
+
+		uint64_t channelMapToSpeakers(const uint8_t* map, uint32_t count) noexcept
+		{
+			uint64_t mask = 0;
+			for (uint32_t i = 0; i < count; ++i)
+			{
+				if (map[i] >= g_waveSpeakerCount || (i > 0 && map[i] <= map[i - 1]))
+					return 0;
+				mask |= uint64_t{1} << map[i];
+			}
+			return mask;
+		}
 
 		// The instance whose [audio] call runs on this thread, for CLAP's thread check.
 		thread_local const ClapPlugin* g_audioPlugin = nullptr;
@@ -227,6 +262,11 @@ namespace gnubase::pluginhost::clap
 			ClapPlugin::host(host).tailChanged();
 		}
 
+		void hostVoiceInfoChanged(const clap_host_t* host) noexcept
+		{
+			ClapPlugin::host(host).voiceInfoChanged();
+		}
+
 		void markStateDirty(const clap_host_t* host) noexcept
 		{
 			ClapPlugin::host(host).markStateDirty();
@@ -280,6 +320,16 @@ namespace gnubase::pluginhost::clap
 		}
 #endif
 
+		void surroundChanged(const clap_host_t* host) noexcept
+		{
+			ClapPlugin::host(host).rescanAudioPorts(CLAP_AUDIO_PORTS_RESCAN_PORT_TYPE);
+		}
+
+		void ambisonicChanged(const clap_host_t* host) noexcept
+		{
+			ClapPlugin::host(host).rescanAudioPorts(CLAP_AUDIO_PORTS_RESCAN_PORT_TYPE);
+		}
+
 		void guiResizeHintsChanged(const clap_host_t* /*host*/) noexcept
 		{
 		}
@@ -304,12 +354,20 @@ namespace gnubase::pluginhost::clap
 			ClapPlugin::host(host).guiClosed(wasDestroyed);
 		}
 
+		bool trackInfo(const clap_host_t* host, clap_track_info_t* info) noexcept
+		{
+			return info != nullptr && ClapPlugin::host(host).trackInfo(*info);
+		}
+
 		const clap_host_thread_check_t g_threadCheck = {isMainThread, isAudioThread};
 		const clap_host_params_t g_hostParams = {rescanParams, clearParam, requestParamFlush};
 		const clap_host_latency_t g_hostLatency = {latencyChanged};
 		const clap_host_tail_t g_hostTail = {tailChanged};
+		const clap_host_voice_info_t g_hostVoiceInfo = {hostVoiceInfoChanged};
 		const clap_host_state_t g_hostState = {markStateDirty};
 		const clap_host_audio_ports_t g_hostAudioPorts = {audioPortsRescanFlagSupported, rescanAudioPorts};
+		const clap_host_surround_t g_hostSurround = {surroundChanged};
+		const clap_host_ambisonic_t g_hostAmbisonic = {ambisonicChanged};
 		const clap_host_note_ports_t g_hostNotePorts = {supportedDialects, rescanNotePorts};
 		const clap_host_gui_t g_hostGui = {
 			guiResizeHintsChanged, guiRequestResize, guiRequestShow, guiRequestHide, hostGuiClosed};
@@ -327,6 +385,7 @@ namespace gnubase::pluginhost::clap
 
 		const clap_host_preset_load_t g_hostPresetLoad = {hostPresetError, hostPresetLoaded};
 		const clap_host_timer_support_t g_hostTimers = {registerTimer, unregisterTimer};
+		const clap_host_track_info_t g_hostTrackInfo = {trackInfo};
 #ifndef _WIN32
 		// POSIX file descriptors don't exist on Windows, so the host offers neither the extension nor the watches
 		// there.
@@ -436,11 +495,13 @@ namespace gnubase::pluginhost::clap
 		m_hostParams = plugin::extension<plugin::HostParams>(m_host);
 		m_hostLatency = plugin::extension<plugin::HostLatency>(m_host);
 		m_hostTail = plugin::extension<plugin::HostTail>(m_host);
+		m_hostVoices = plugin::extension<plugin::HostVoices>(m_host);
 		m_hostState = plugin::extension<plugin::HostState>(m_host);
 		m_hostAudioPorts = plugin::extension<plugin::HostAudioPorts>(m_host);
 		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
 		m_hostGui = plugin::extension<plugin::HostGui>(m_host);
 		m_hostTimers = plugin::extension<plugin::HostTimers>(m_host);
+		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
 #ifndef _WIN32
 		m_hostFileDescriptors = plugin::extension<plugin::HostFileDescriptors>(m_host);
 #endif
@@ -448,6 +509,22 @@ namespace gnubase::pluginhost::clap
 			return false;
 		const auto find = [this](const char* id) { return m_plugin->get_extension(m_plugin, id); };
 		m_audioPorts = static_cast<const clap_plugin_audio_ports_t*>(find(CLAP_EXT_AUDIO_PORTS));
+		m_configurablePorts =
+			static_cast<const clap_plugin_configurable_audio_ports_t*>(find(CLAP_EXT_CONFIGURABLE_AUDIO_PORTS));
+		if (m_configurablePorts == nullptr)
+			m_configurablePorts = static_cast<const clap_plugin_configurable_audio_ports_t*>(
+				find(CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT));
+		m_portActivation =
+			static_cast<const clap_plugin_audio_ports_activation_t*>(find(CLAP_EXT_AUDIO_PORTS_ACTIVATION));
+		if (m_portActivation == nullptr)
+			m_portActivation =
+				static_cast<const clap_plugin_audio_ports_activation_t*>(find(CLAP_EXT_AUDIO_PORTS_ACTIVATION_COMPAT));
+		m_surround = static_cast<const clap_plugin_surround_t*>(find(CLAP_EXT_SURROUND));
+		if (m_surround == nullptr)
+			m_surround = static_cast<const clap_plugin_surround_t*>(find(CLAP_EXT_SURROUND_COMPAT));
+		m_ambisonic = static_cast<const clap_plugin_ambisonic_t*>(find(CLAP_EXT_AMBISONIC));
+		if (m_ambisonic == nullptr)
+			m_ambisonic = static_cast<const clap_plugin_ambisonic_t*>(find(CLAP_EXT_AMBISONIC_COMPAT));
 		m_notePorts = static_cast<const clap_plugin_note_ports_t*>(find(CLAP_EXT_NOTE_PORTS));
 		m_params = static_cast<const clap_plugin_params_t*>(find(CLAP_EXT_PARAMS));
 		m_state = static_cast<const clap_plugin_state_t*>(find(CLAP_EXT_STATE));
@@ -457,12 +534,16 @@ namespace gnubase::pluginhost::clap
 			m_presetLoad = static_cast<const clap_plugin_preset_load_t*>(find(CLAP_EXT_PRESET_LOAD_COMPAT));
 		m_latency = static_cast<const clap_plugin_latency_t*>(find(CLAP_EXT_LATENCY));
 		m_tail = static_cast<const clap_plugin_tail_t*>(find(CLAP_EXT_TAIL));
+		m_voiceInfo = static_cast<const clap_plugin_voice_info_t*>(find(CLAP_EXT_VOICE_INFO));
 		m_render = static_cast<const clap_plugin_render_t*>(find(CLAP_EXT_RENDER));
 		m_noteNames = static_cast<const clap_plugin_note_name_t*>(find(CLAP_EXT_NOTE_NAME));
 		m_remoteControls = static_cast<const clap_plugin_remote_controls_t*>(find(CLAP_EXT_REMOTE_CONTROLS));
 		if (m_remoteControls == nullptr) // the draft id, before the extension's name was final
 			m_remoteControls = static_cast<const clap_plugin_remote_controls_t*>(find(CLAP_EXT_REMOTE_CONTROLS_COMPAT));
 		m_gui = static_cast<const clap_plugin_gui_t*>(find(CLAP_EXT_GUI));
+		m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO));
+		if (m_trackInfo == nullptr)
+			m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO_COMPAT));
 		m_timerSupport = static_cast<const clap_plugin_timer_support_t*>(find(CLAP_EXT_TIMER_SUPPORT));
 #ifndef _WIN32
 		m_fdSupport = static_cast<const clap_plugin_posix_fd_support_t*>(find(CLAP_EXT_POSIX_FD_SUPPORT));
@@ -493,6 +574,11 @@ namespace gnubase::pluginhost::clap
 		if (!m_plugin->activate(m_plugin, sampleRate, minFrames, maxFrames))
 			return false;
 		m_active = true;
+		// [main-thread] in CLAP, so asked once here and cached for setAudioPortActiveWhileProcessing().
+		m_activatableWhileProcessing.store(m_portActivation != nullptr &&
+				m_portActivation->can_activate_while_processing != nullptr &&
+				m_portActivation->can_activate_while_processing(m_plugin),
+			std::memory_order_relaxed);
 		// The tail is in samples, so the host reads it again for each activation's sample rate.
 		if (tail() != 0 && m_hostTail != nullptr)
 			m_hostTail->tailChanged();
@@ -540,6 +626,10 @@ namespace gnubase::pluginhost::clap
 	void* ClapPlugin::extension(std::string_view id)
 	{
 		const bool missing = (id == plugin::AudioPorts::extensionId() && m_audioPorts == nullptr) ||
+			(id == plugin::ConfigurableAudioPorts::extensionId() &&
+				(m_configurablePorts == nullptr || m_configurablePorts->apply_configuration == nullptr)) ||
+			(id == plugin::AudioPortsActivation::extensionId() &&
+				(m_portActivation == nullptr || m_portActivation->set_active == nullptr)) ||
 			(id == plugin::NotePorts::extensionId() && m_notePorts == nullptr) ||
 			(id == plugin::Params::extensionId() && m_params == nullptr) ||
 			(id == plugin::State::extensionId() && m_state == nullptr && m_stateContext == nullptr) ||
@@ -547,17 +637,21 @@ namespace gnubase::pluginhost::clap
 				m_presetLoad == nullptr) ||
 			(id == plugin::Latency::extensionId() && m_latency == nullptr) ||
 			(id == plugin::Tail::extensionId() && m_tail == nullptr) ||
+			(id == plugin::Voices::extensionId() && m_voiceInfo == nullptr) ||
 			(id == plugin::Render::extensionId() && m_render == nullptr) ||
 			(id == plugin::NoteNames::extensionId() && m_noteNames == nullptr) ||
 			(id == plugin::RemoteControls::extensionId() && m_remoteControls == nullptr) ||
 			(id == plugin::Gui::extensionId() && m_gui == nullptr) ||
 			(id == plugin::Timers::extensionId() && m_timerSupport == nullptr) ||
-			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr);
+			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr) ||
+			(id == plugin::TrackInfoListener::extensionId() &&
+				(m_trackInfo == nullptr || m_trackInfo->changed == nullptr));
 		if (missing)
 			return nullptr;
-		return plugin::provide<plugin::AudioPorts, plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets,
-			plugin::Latency, plugin::Tail, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::Gui,
-			plugin::Timers, plugin::FileDescriptors>(this, id);
+		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
+			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
+			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::Gui, plugin::Timers,
+			plugin::FileDescriptors, plugin::TrackInfoListener>(this, id);
 	}
 
 	void ClapPlugin::onMainThread()
@@ -574,6 +668,8 @@ namespace gnubase::pluginhost::clap
 			latencyChanged();
 		if ((deferred & DeferredTail) != 0)
 			tailChanged();
+		if ((deferred & DeferredVoiceInfo) != 0)
+			voiceInfoChanged();
 		if ((deferred & DeferredDirty) != 0)
 			markStateDirty();
 		if (const uint64_t resize = m_guiResize.exchange(0, std::memory_order_acq_rel);
@@ -891,12 +987,124 @@ namespace gnubase::pluginhost::clap
 		info.name = text(port.name);
 		info.channelCount = port.channel_count;
 		if (port.port_type != nullptr && std::strcmp(port.port_type, CLAP_PORT_MONO) == 0)
+		{
 			info.layout = plugin::ChannelLayout::Mono;
+		}
 		else if (port.port_type != nullptr && std::strcmp(port.port_type, CLAP_PORT_STEREO) == 0)
+		{
 			info.layout = plugin::ChannelLayout::Stereo;
-		if ((port.flags & CLAP_AUDIO_PORT_IS_MAIN) != 0)
-			info.flags |= plugin::AudioPortInfo::Main;
+		}
+		else if (port.port_type != nullptr && std::strcmp(port.port_type, CLAP_PORT_SURROUND) == 0 &&
+			m_surround != nullptr && m_surround->get_channel_map != nullptr && port.channel_count > 0 &&
+			port.channel_count <= 64)
+		{
+			uint8_t map[64] = {};
+			const uint32_t count = m_surround->get_channel_map(m_plugin, input, index, map, port.channel_count);
+			if (count == port.channel_count)
+			{
+				if (const uint64_t speakers = channelMapToSpeakers(map, count); speakers != 0)
+				{
+					info.layout = plugin::ChannelLayout::Surround;
+					info.speakers = speakers;
+				}
+			}
+		}
+		else if (port.port_type != nullptr && std::strcmp(port.port_type, CLAP_PORT_AMBISONIC) == 0 &&
+			m_ambisonic != nullptr && m_ambisonic->get_config != nullptr)
+		{
+			clap_ambisonic_config_t config{};
+			if (m_ambisonic->get_config(m_plugin, input, index, &config) &&
+				config.ordering == CLAP_AMBISONIC_ORDERING_ACN &&
+				config.normalization == CLAP_AMBISONIC_NORMALIZATION_SN3D)
+				info.layout = plugin::ChannelLayout::Ambisonic;
+		}
+		info.flags =
+			(port.flags & CLAP_AUDIO_PORT_IS_MAIN) != 0 ? plugin::AudioPortInfo::Main : plugin::AudioPortInfo::Optional;
 		return true;
+	}
+
+	bool ClapPlugin::applyAudioPortRequests(const std::vector<plugin::AudioPortRequest>& requests)
+	{
+		if (!m_initialized || m_active || m_configurablePorts == nullptr ||
+			m_configurablePorts->apply_configuration == nullptr)
+			return false;
+		std::vector<clap_audio_port_configuration_request_t> clapRequests(requests.size());
+		std::vector<std::vector<uint8_t>> channelMaps(requests.size());
+		std::vector<clap_ambisonic_config_t> ambisonicConfigs(requests.size());
+		for (size_t i = 0; i < requests.size(); ++i)
+		{
+			const plugin::AudioPortRequest& request = requests[i];
+			clap_audio_port_configuration_request_t& clapRequest = clapRequests[i];
+			clapRequest.is_input = request.input;
+			clapRequest.port_index = request.index;
+			clapRequest.channel_count = request.channelCount;
+			clapRequest.port_type = nullptr;
+			clapRequest.port_details = nullptr;
+			switch (request.layout)
+			{
+			case plugin::ChannelLayout::Mono:
+				if (request.channelCount != 1)
+					return false;
+				clapRequest.port_type = CLAP_PORT_MONO;
+				break;
+			case plugin::ChannelLayout::Stereo:
+				if (request.channelCount != 2)
+					return false;
+				clapRequest.port_type = CLAP_PORT_STEREO;
+				break;
+			case plugin::ChannelLayout::Surround:
+				if (request.channelCount == 0 || request.channelCount > 64)
+					return false;
+				channelMaps[i].resize(request.channelCount);
+				if (!speakersToChannelMap(request.speakers, request.channelCount, channelMaps[i].data()))
+					return false;
+				clapRequest.port_type = CLAP_PORT_SURROUND;
+				clapRequest.port_details = channelMaps[i].data();
+				break;
+			case plugin::ChannelLayout::Ambisonic:
+				if (request.channelCount == 0)
+					return false;
+				ambisonicConfigs[i].ordering = CLAP_AMBISONIC_ORDERING_ACN;
+				ambisonicConfigs[i].normalization = CLAP_AMBISONIC_NORMALIZATION_SN3D;
+				clapRequest.port_type = CLAP_PORT_AMBISONIC;
+				clapRequest.port_details = &ambisonicConfigs[i];
+				break;
+			case plugin::ChannelLayout::Other:
+				return false;
+			}
+		}
+		const auto count = static_cast<uint32_t>(clapRequests.size());
+		const clap_audio_port_configuration_request_t* list = clapRequests.empty() ? nullptr : clapRequests.data();
+		if (m_configurablePorts->can_apply_configuration != nullptr &&
+			!m_configurablePorts->can_apply_configuration(m_plugin, list, count))
+			return false;
+		if (!m_configurablePorts->apply_configuration(m_plugin, list, count))
+			return false;
+		if (m_hostAudioPorts != nullptr)
+			m_hostAudioPorts->rescanAudioPorts();
+		return true;
+	}
+
+	bool ClapPlugin::audioPortsActivatableWhileProcessing() const
+	{
+		return m_portActivation != nullptr && m_portActivation->can_activate_while_processing != nullptr &&
+			m_portActivation->can_activate_while_processing(m_plugin);
+	}
+
+	bool ClapPlugin::setAudioPortActive(bool input, uint32_t index, bool active)
+	{
+		if (!m_initialized || m_active || m_portActivation == nullptr || m_portActivation->set_active == nullptr)
+			return false;
+		return m_portActivation->set_active(m_plugin, input, index, active, 32);
+	}
+
+	bool ClapPlugin::setAudioPortActiveWhileProcessing(bool input, uint32_t index, bool active) noexcept
+	{
+		if (!m_active || m_portActivation == nullptr || m_portActivation->set_active == nullptr ||
+			!m_activatableWhileProcessing.load(std::memory_order_relaxed))
+			return false;
+		const AudioScope scope(*this);
+		return m_portActivation->set_active(m_plugin, input, index, active, 32);
 	}
 
 	uint32_t ClapPlugin::notePortCount(bool input) const
@@ -1405,9 +1613,30 @@ namespace gnubase::pluginhost::clap
 		return frames >= static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ? plugin::g_infiniteTail : frames;
 	}
 
+	bool ClapPlugin::voiceInfo(plugin::VoiceInfo& info) const
+	{
+		if (m_voiceInfo == nullptr || m_voiceInfo->get == nullptr || !m_active)
+			return false;
+		clap_voice_info_t clapInfo{};
+		if (!m_voiceInfo->get(m_plugin, &clapInfo))
+			return false;
+		info = plugin::VoiceInfo{};
+		info.voiceCount = clapInfo.voice_count;
+		info.voiceCapacity = clapInfo.voice_capacity;
+		if ((clapInfo.flags & CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES) != 0)
+			info.flags |= plugin::VoiceInfo::OverlappingNotes;
+		return true;
+	}
+
 	bool ClapPlugin::hasHardRealtimeRequirement() const
 	{
 		return m_render != nullptr && m_render->has_hard_realtime_requirement(m_plugin);
+	}
+
+	void ClapPlugin::trackInfoChanged()
+	{
+		if (m_trackInfo != nullptr && m_trackInfo->changed != nullptr)
+			m_trackInfo->changed(m_plugin);
 	}
 
 	// ---- What the plugin asks of its host ----
@@ -1418,9 +1647,13 @@ namespace gnubase::pluginhost::clap
 			return nullptr;
 		static const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_THREAD_CHECK, &g_threadCheck},
 			{CLAP_EXT_PARAMS, &g_hostParams}, {CLAP_EXT_LATENCY, &g_hostLatency}, {CLAP_EXT_TAIL, &g_hostTail},
-			{CLAP_EXT_STATE, &g_hostState}, {CLAP_EXT_AUDIO_PORTS, &g_hostAudioPorts},
-			{CLAP_EXT_NOTE_PORTS, &g_hostNotePorts}, {CLAP_EXT_GUI, &g_hostGui},
-			{CLAP_EXT_TIMER_SUPPORT, &g_hostTimers}, {CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad}};
+			{CLAP_EXT_VOICE_INFO, &g_hostVoiceInfo}, {CLAP_EXT_STATE, &g_hostState},
+			{CLAP_EXT_AUDIO_PORTS, &g_hostAudioPorts}, {CLAP_EXT_SURROUND, &g_hostSurround},
+			{CLAP_EXT_SURROUND_COMPAT, &g_hostSurround}, {CLAP_EXT_AMBISONIC, &g_hostAmbisonic},
+			{CLAP_EXT_AMBISONIC_COMPAT, &g_hostAmbisonic}, {CLAP_EXT_NOTE_PORTS, &g_hostNotePorts},
+			{CLAP_EXT_GUI, &g_hostGui}, {CLAP_EXT_TIMER_SUPPORT, &g_hostTimers},
+			{CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad}, {CLAP_EXT_TRACK_INFO, &g_hostTrackInfo},
+			{CLAP_EXT_TRACK_INFO_COMPAT, &g_hostTrackInfo}};
 		for (const auto& [name, extension] : extensions)
 		{
 			if (std::strcmp(id, name) == 0)
@@ -1436,6 +1669,28 @@ namespace gnubase::pluginhost::clap
 	bool ClapPlugin::isAudioThread() const noexcept
 	{
 		return g_audioPlugin == this;
+	}
+
+	bool ClapPlugin::trackInfo(clap_track_info_t& info) const noexcept
+	{
+		if (m_hostTrackInfo == nullptr)
+			return false;
+		plugin::TrackInfo track;
+		if (!m_hostTrackInfo->trackInfo(track))
+			return false;
+		info = clap_track_info_t{};
+		info.flags =
+			CLAP_TRACK_INFO_HAS_TRACK_NAME | CLAP_TRACK_INFO_HAS_TRACK_COLOR | CLAP_TRACK_INFO_HAS_AUDIO_CHANNEL;
+		if (track.bus)
+			info.flags |= CLAP_TRACK_INFO_IS_FOR_BUS;
+		std::snprintf(info.name, sizeof(info.name), "%s", track.name.c_str());
+		info.color.alpha = 0xff;
+		info.color.red = static_cast<uint8_t>((track.color >> 16) & 0xff);
+		info.color.green = static_cast<uint8_t>((track.color >> 8) & 0xff);
+		info.color.blue = static_cast<uint8_t>(track.color & 0xff);
+		info.audio_channel_count = static_cast<int32_t>(track.channelCount);
+		info.audio_port_type = nullptr;
+		return true;
 	}
 
 	void ClapPlugin::requestRestart() noexcept
@@ -1512,6 +1767,14 @@ namespace gnubase::pluginhost::clap
 			defer(DeferredTail);
 		else if (m_hostTail != nullptr)
 			m_hostTail->tailChanged();
+	}
+
+	void ClapPlugin::voiceInfoChanged() noexcept
+	{
+		if (!isMainThread())
+			defer(DeferredVoiceInfo);
+		else if (m_hostVoices != nullptr)
+			m_hostVoices->voiceInfoChanged();
 	}
 
 	void ClapPlugin::markStateDirty() noexcept

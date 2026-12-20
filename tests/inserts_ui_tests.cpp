@@ -203,6 +203,75 @@ TEST_CASE("the channel settings window shows the insert rack and edits the chann
 	CHECK(app.call("history.get").at("position").get<int64_t>() == position - 1);
 }
 
+TEST_CASE("the insert rack's effect control panel switches a slot between its A and B settings", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:gainPan"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+	const std::string first = rack + " .insert[slot=0]";
+	const auto settingsB = [&]
+	{ return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("settingsB").get<bool>(); };
+	const Json target = {{"type", "plugin"}, {"slot", slotId}, {"parameter", 0}};
+	const auto value = [&]
+	{
+		return app.call("parameter.get", {{"channel", guitar.channel}, {"target", target}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const auto setValue = [&](double setting)
+	{
+		app.call("parameter.set", {{"channel", guitar.channel}, {"target", target}, {"value", setting}});
+		app.call("audio.render", {{"frames", 64}});
+	};
+
+	// The switch sits at the top of a loaded slot's control panel, not in the slot row, and shows the active bank.
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-panel .insert-ab").size() == 1; }));
+	CHECK(elements(app, window, first + " .inspector-row .insert-ab").empty());
+	CHECK(element(app, window, first + " .insert-ab").at("text") == "A");
+	CHECK(element(app, window, first + " .insert-ab").at("attributes").at("title") == "Switch between A/B Settings");
+
+	// The first switch copies the live settings into both banks and makes B active, in one undo step.
+	setValue(-6.0);
+	REQUIRE(app.waitUntil([&] { return value() == -6.0; }));
+	const int64_t position = app.call("history.get").at("position").get<int64_t>();
+	click(app, window, first + " .insert-ab");
+	REQUIRE(app.waitUntil([&] { return settingsB(); }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-ab").at("text") == "B"; }));
+	CHECK(value() == -6.0);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position + 1);
+	CHECK(app.call("history.get").at("steps").back().at("action") == "Switch plugin A/B settings");
+
+	// Edits change only the active bank; switching restores the other bank and switches back again.
+	setValue(3.0);
+	REQUIRE(app.waitUntil([&] { return value() == 3.0; }));
+	click(app, window, first + " .insert-ab");
+	REQUIRE(app.waitUntil([&] { return !settingsB(); }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-ab").at("text") == "A"; }));
+	REQUIRE(app.waitUntil([&] { return value() == -6.0; }));
+	click(app, window, first + " .insert-ab");
+	REQUIRE(app.waitUntil([&] { return settingsB(); }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-ab").at("text") == "B"; }));
+	REQUIRE(app.waitUntil([&] { return value() == 3.0; }));
+
+	// Undo switches back to the other bank and the panel shows it.
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return !settingsB(); }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-ab").at("text") == "A"; }));
+	REQUIRE(app.waitUntil([&] { return value() == -6.0; }));
+}
+
 #ifndef GNUBASE_NO_TEST_PLUGINS
 TEST_CASE("the insert effect selector offers scanned third-party effects from the active collection", "[ui]")
 {

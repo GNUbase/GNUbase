@@ -30,8 +30,9 @@ namespace Rml
 namespace gnubase::ui
 {
 	// The RML of a control of ui.trackControls as the track list draws it, for the track controls settings dialog's
-	// preview. Throws std::out_of_range for a name that is no control.
-	std::string trackControlRml(const std::string& control);
+	// preview, with its tooltip and shortcut from the string table. Throws std::out_of_range for a name that is no
+	// control.
+	std::string trackControlRml(const StringTable& strings, const std::string& control);
 
 	// Fills an element of a document with a row per track of the event display's project, at its lanes' heights and
 	// scrolled with them: a <listview multiple> with a tree row (<listitem>) per track, whose value is the track's id,
@@ -236,6 +237,10 @@ namespace gnubase::ui
 		void outputChange(Rml::Element& control, const std::string& value);
 		// The MIDI channel a MIDI track's row chose (channel.set midiChannel).
 		void midiChannelChange(Rml::Element& control, const std::string& value);
+		// The Volume and Pan sliders (reference manual pp. 192-193): a channel's volume and pan, or a MIDI channel's
+		// midiVolume and midiPan, one undo step per gesture.
+		void sliderChange(Rml::Element& control, const Rml::Event& event);
+		void showLevel(Rml::Element& slider, const Row& row, const engine::Json* channel, const engine::Json& project);
 		// The patch a MIDI track's Programs chose (channel.set program and bank), or the program an instrument track's
 		// chose (instrument.loadProgram).
 		void programChange(Rml::Element& control, const std::string& value);
@@ -322,6 +327,7 @@ namespace gnubase::ui
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
 		UserFramesSetting m_userFrames;
+		std::string m_stepOwner;
 		std::string m_outputStep;
 		widgets::Options m_outputPorts;
 		bool m_portsKnown = false;

@@ -123,7 +123,7 @@ modifiers, which change the keys below):
 |---|---|---|
 | Click | Selects the event, or nothing on an empty spot | p. 253 |
 | Ctrl (Cmd) or Shift and a click | Adds the event to the selection or takes it out, also where the keys are a drag's tool modifier (Copy, Shared Copy, Disable Snapping at a lower corner): a press with them released without a drag. Such a press leaves the selection as it is until the drag starts, and the release works out the click from the selection then, without events that went meanwhile | |
-| Drag | Moves the selection, also onto other tracks; snapped ([snap.md](snap.md)) | p. 256 |
+| Drag | Moves the selection, also onto other tracks; snapped ([snap.md](snap.md)); Escape cancels the drag | p. 256 |
 | Alt and a drag; with Shift too | Copies the selection; shared copies of parts | pp. 270–271 |
 | Constraint Direction modifier (Ctrl/Cmd by default) while dragging | Keeps a move or copy across or up and down, whichever the mouse went further | pp. 256, 271 |
 | Left, Right | Selects the event before or after the selected one on its track | p. 253 |
@@ -213,7 +213,16 @@ while the mouse keeps the snap grid (p. 258).
   the preview goes, and no later project asks it again. Escape cancels the drag: the events show their size again,
   the release sends nothing, and the key commands don't get the Escape. A part's notes show as the answer has them,
   moved with the start by sizing that moves the contents. Every step copies the whole project, on the command thread
-  and in the display; the project window has no info tip during drags yet.
+  and in the display.
+- **An info tip during drags** (#799, pp. 69, 256, 265). While events are moved or copied (once the drag delay has
+  passed and the mouse moved) and while an edge is dragged, a tip at the mouse (`.drag-info`, with the tooltip's
+  look) shows the pressed event's new start, end and length, in the ruler's time format: rows `.start`, `.end` and
+  `.length` with the string table's `eventDisplay.dragStart`, `dragEnd` and `dragLength`. A move's values are those
+  of the preview the display draws (a musical move in ticks, an audio event keeping its length in samples), a
+  resize's those of `event.previewResize`'s answer. It sits below and right of the mouse, or on the side with more
+  room in the other quarters of the lanes (classes `before` and `above`), and goes with the release, with a drag that
+  ends outside the window and with Escape. Escape also cancels a move or copy once it shows, as it does a drag of
+  edges: the events stay where they are, the release sends nothing, and the key commands don't get the Escape.
 - **The arrow keys** (pp. 218, 253): Left and Right (`edit.selectPrevious`, `edit.selectNext`) select the event
   before the first selected one or after the last on its track; at the first or last event, or with no event
   selected, they do nothing. Up and Down always step the track selection (`track.selectPrevious`,
@@ -268,7 +277,10 @@ Not yet: the info line (#89, which `event.get` feeds).
   release puts it, in both modes; a drag whose release the display didn't see, and one whose pressed event went, ending
   without their preview. With the engine held, a second release before the first one's project reaches the display, and
   the project that lands a release coming in during the next drag with another client's move in it, which asks that
-  drag's preview again. A click on the same event right after a scripted drag is a single click.
+  drag's preview again. A click on the same event right after a scripted drag is a single click. The info tip during
+  drags: a part's move in bars and beats and an audio event's resize at its end and start in seconds, its rows at the
+  new values at every step, gone with the release and with Escape, which cancels the move without reaching the key
+  commands.
 - `tests/uiapp_tests.cpp` presses the default keys in the app's project window: select all, duplicate, mute, nudge and
   Backspace; Left and Right selecting parts, Up and Down stepping the tracks and selecting their first parts, also
   across a track without parts, only the track with no part selected, and changing nothing at the first or last track;

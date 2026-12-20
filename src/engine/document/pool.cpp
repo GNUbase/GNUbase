@@ -8,9 +8,11 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/channelformat.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
+#include "engine/document/warp.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
@@ -147,6 +149,8 @@ namespace gnubase::engine
 		void rescaleClip(Clip& clip, const Rescale& rescale)
 		{
 			rescaleFades(clip.fadeIn, clip.fadeOut, rescale, rescale.length);
+			if (clip.snapPoint)
+				clip.snapPoint = std::min(rescale(*clip.snapPoint), std::max<time::Samples>(0, rescale.length - 1));
 			ClipWarp& warp = clip.warp;
 			warp.gridStart = std::min(rescale(warp.gridStart), rescale.length - 1);
 			time::Samples before = warp.gridStart;
@@ -768,6 +772,121 @@ namespace gnubase::engine
 			rescaleUses(project, context, rescales);
 	}
 
+	Json ProjectModel::insertClips(Project& project, CommandContext& context)
+	{
+		const Json& parameters = context.parameters();
+		const auto clips = parameters.at("clips").get<std::vector<ObjectId>>();
+		require(!clips.empty(), "clips must not be empty");
+		const ObjectId givenTrack = parameters.value("track", ObjectId{0});
+		if (givenTrack != 0)
+		{
+			const Track& track = find(project.trackById, givenTrack, "track");
+			require(track.type == TrackType::Audio, "track " + std::to_string(givenTrack) + " isn't an audio track");
+		}
+		const int lane = parameters.value("lane", 0);
+		require(givenTrack != 0 || lane == 0, "lane needs a track");
+		const time::Samples position = parameters.contains("position")
+			? parameters.at("position").get<time::Samples>()
+			: context.call("transport.get").at("position").get<time::Samples>();
+		require(position >= 0, "position must not be negative");
+		const auto run = [this, &project, &context](const char* command, const Json& commandParameters)
+		{ return runEdit(command, project, commandParameters, context); };
+
+		Json tracks = Json::array();
+		Json events = Json::array();
+		if (parameters.contains("replace"))
+		{
+			require(clips.size() == 1, "replace needs one clip");
+			const ObjectId eventId = parameters.at("replace").get<ObjectId>();
+			const AudioEvent& existing = find(project.audioEvents, eventId, "audio event");
+			const Clip& clip = find(project.clips, clips.front(), "clip");
+			const MediaFile& media = project.media.at(clip.media);
+			require(media.length > 0, "clip " + std::to_string(clip.id) + " has no sample frames");
+			const time::Samples offset = existing.offset < media.length ? existing.offset : 0;
+			const time::Samples length = std::min(existing.length, media.length - offset);
+			require(length > 0, "the new clip is too short for the event");
+			run("audioEvent.set", {{"event", eventId}, {"clip", clip.id}, {"offset", offset}, {"length", length}});
+			events.push_back(eventId);
+			return {{"tracks", std::move(tracks)}, {"events", std::move(events)}};
+		}
+
+		const bool oneTrack = parameters.value("oneTrack", false);
+		const auto newAudioTrack = [&](const Clip& clip, const MediaFile& media)
+		{
+			Json trackParameters = {{"type", "audio"}, {"name", clip.name}};
+			if (media.channels > 0 && media.channels <= g_maxFormatChannels)
+				trackParameters["channels"] = media.channels;
+			const ObjectId id = run("track.add", trackParameters).at("track").at("id").get<ObjectId>();
+			tracks.push_back(id);
+			return id;
+		};
+		const auto alignedPosition = [&](const Clip& clip, const MediaFile& media, const Track& track)
+		{
+			if (!clip.snapPoint || *clip.snapPoint == 0)
+				return time::rebase(
+					{time::TimeBase::Linear, position}, track.timeBase, project.tempo, project.sampleRate);
+			if (warped(clip) && clip.warp.musical)
+			{
+				const time::Ticks insertTicks = project.tempo.toTicks(position, project.sampleRate);
+				const double deltaBeats = definitionBeatAt(project, clip, static_cast<double>(*clip.snapPoint)) -
+					definitionBeatAt(project, clip, 0.0);
+				const time::Ticks startTicks = std::max<time::Ticks>(
+					0, insertTicks - std::llround(deltaBeats * static_cast<double>(time::g_ticksPerQuarter)));
+				if (track.timeBase == time::TimeBase::Musical)
+					return time::Position{time::TimeBase::Musical, startTicks};
+				return time::Position{time::TimeBase::Linear, project.tempo.toSamples(startTicks, project.sampleRate)};
+			}
+			double offset = static_cast<double>(*clip.snapPoint) * project.sampleRate / media.sampleRate;
+			if (warped(clip))
+			{
+				AudioEvent sample;
+				sample.clip = clip.id;
+				sample.offset = 0;
+				sample.length = media.length;
+				sample.position = {time::TimeBase::Linear, 0};
+				offset = eventSamples(project, sample, static_cast<double>(*clip.snapPoint)) -
+					eventSamples(project, sample, 0.0);
+			}
+			const time::Samples start = std::max<time::Samples>(0, position - std::llround(offset));
+			return time::rebase({time::TimeBase::Linear, start}, track.timeBase, project.tempo, project.sampleRate);
+		};
+
+		ObjectId sharedTrack = givenTrack;
+		for (size_t i = 0; i < clips.size(); ++i)
+		{
+			const Clip& clip = find(project.clips, clips[i], "clip");
+			const MediaFile& media = project.media.at(clip.media);
+			require(media.length > 0, "clip " + std::to_string(clip.id) + " has no sample frames");
+			ObjectId target = 0;
+			bool onGiven = false;
+			if (oneTrack)
+			{
+				if (sharedTrack == 0)
+					sharedTrack = newAudioTrack(clip, media);
+				target = sharedTrack;
+				onGiven = givenTrack != 0;
+			}
+			else if (i == 0 && givenTrack != 0)
+			{
+				target = givenTrack;
+				onGiven = true;
+			}
+			else
+			{
+				target = newAudioTrack(clip, media);
+			}
+			const time::Position at = alignedPosition(clip, media, project.trackById.at(target));
+			Json eventParameters = {{"track", target}, {"clip", clip.id}, {"position", at.value}};
+			if (onGiven && lane > 0)
+				eventParameters["lane"] = lane;
+			if (clip.snapPoint)
+				eventParameters["snapPoint"] = *clip.snapPoint;
+			const Json added = run("audioEvent.add", eventParameters).at("event");
+			events.push_back(added.at("id"));
+		}
+		return {{"tracks", std::move(tracks)}, {"events", std::move(events)}};
+	}
+
 	void ProjectModel::registerPoolCommands(Engine& engine, Jobs& jobs)
 	{
 		const Json integer = {{"type", "integer"}};
@@ -785,10 +904,11 @@ namespace gnubase::engine
 		};
 
 		const Json folderSchema = objectSchema({{"id", integer}, {"name", string}, {"parent", integer}});
+		const Json nullableInteger = {{"type", {"integer", "null"}}};
 		const Json clipSchema = objectSchema({{"id", integer}, {"name", string}, {"folder", integer},
 			{"media", integer}, {"used", integer}, {"path", string}, {"sampleRate", number}, {"channels", integer},
 			{"length", integer}, {"missing", boolean}, {"external", boolean}, {"rootKey", string},
-			{"audioEvents", integer}, {"rootKeysDiffer", boolean}});
+			{"audioEvents", integer}, {"rootKeysDiffer", boolean}, {"snapPoint", nullableInteger}});
 		add(engine,
 			{"pool.get", 1,
 				"The pool (reference manual pp. 739-744): its folders, and every clip with the folder it is in, the "
@@ -801,7 +921,8 @@ namespace gnubase::engine
 				"missing, also those no clip uses. A clip's rootKey is the root key its audio events "
 				"share (the Key column, p. 417), \"\" when they have none or differ, which rootKeysDiffer tells "
 				"apart; audioEvents counts the audio events that play it, those of inactive track versions too, "
-				"which clip.set rootKey sets.",
+				"which clip.set rootKey sets. snapPoint is where in the clip (its sample frames) it snaps when "
+				"inserted (reference manual p. 627), or null for its start.",
 				objectSchema({}),
 				objectSchema({{"folders", {{"type", "array"}, {"items", folderSchema}}},
 								 {"clips", {{"type", "array"}, {"items", clipSchema}}}, {"audioFiles", integer},
@@ -870,7 +991,8 @@ namespace gnubase::engine
 						{"channels", media.channels}, {"length", media.length},
 						{"missing", missingMedia.count(clip.media) != 0}, {"external", external(media)},
 						{"rootKey", rootKeyName(found.differ ? -1 : found.key)}, {"audioEvents", found.events},
-						{"rootKeysDiffer", found.differ}});
+						{"rootKeysDiffer", found.differ},
+						{"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)}});
 				}
 				Json folders = Json::array();
 				for (const auto& [id, folder] : project.poolFolders)
@@ -949,9 +1071,12 @@ namespace gnubase::engine
 				"rootKey (\"\" for none, C, C# and so on to B) is the pool's Key column (reference manual p. 417): "
 				"every audio event that plays the clip gets it as its root key (audioEvent.set rootKey), also those "
 				"that inactive track versions hold; the audio file stays as it is. Refused for a clip that no audio "
-				"event plays, which has nowhere to keep a root key (pool.get audioEvents 0).",
+				"event plays, which has nowhere to keep a root key (pool.get audioEvents 0). snapPoint is where in "
+				"the clip (its sample frames, within it) it snaps when inserted into the project (reference manual "
+				"p. 627); null for its start.",
 				objectSchema({{"clip", integer}, {"name", string}, {"folder", integer},
-								 {"rootKey", Json{{"type", "string"}, {"enum", rootKeyNames()}}}},
+								 {"rootKey", Json{{"type", "string"}, {"enum", rootKeyNames()}}},
+								 {"snapPoint", nullableInteger}},
 					{"clip"}),
 				result({"clip"}), false},
 			[](Project& project, CommandContext& context)
@@ -961,6 +1086,22 @@ namespace gnubase::engine
 				clip.name = folderName(parameters, clip.name);
 				clip.folder = parameters.value("folder", clip.folder);
 				requireFolder(project, clip.folder);
+				if (parameters.contains("snapPoint"))
+				{
+					if (parameters.at("snapPoint").is_null())
+					{
+						clip.snapPoint.reset();
+					}
+					else
+					{
+						const time::Samples point = parameters.at("snapPoint").get<time::Samples>();
+						const time::Samples length = project.media.at(clip.media).length;
+						require(point >= 0 && point < length,
+							"snapPoint must be within the clip (0 to " +
+								std::to_string(std::max<time::Samples>(0, length - 1)) + ")");
+						clip.snapPoint = point;
+					}
+				}
 				if (parameters.contains("rootKey"))
 				{
 					const std::string name = parameters.at("rootKey").get<std::string>();
@@ -991,6 +1132,25 @@ namespace gnubase::engine
 				context.emit("clip.changed", changed);
 				return changed;
 			});
+
+		addEdit(engine,
+			{"pool.insert", 1,
+				"Inserts pool clips into the project as audio events that play them, without copying media, as one "
+				"undo step (reference manual pp. 745-746). Each clip's event is positioned so the clip's snap point "
+				"(if it has one) aligns with position, in project samples (default the project cursor). With track, "
+				"an audio track, the clips go on it; with oneTrack true all clips share one track, else every clip "
+				"after the first goes on a new audio track (without track each clip gets one). New audio tracks go "
+				"at the end of the project, named after their clips, with the clips' channels. lane puts events that "
+				"go on track on that lane of it. With replace, an audio event, the first (only) clip replaces the "
+				"clip its event plays, keeping the event's edits and trimming its offset and length if the new clip "
+				"is shorter (reference manual p. 247). Returns the new tracks and the events added or replaced.",
+				objectSchema(
+					{{"clips", ids}, {"position", integer}, {"track", integer}, {"oneTrack", boolean},
+						{"lane", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}}, {"replace", integer}},
+					{"clips"}),
+				objectSchema({{"tracks", ids}, {"events", ids}}, {"tracks", "events"}), false},
+			"Insert clips into project",
+			[this](Project& project, CommandContext& context) { return insertClips(project, context); });
 
 		add(engine,
 			{"pool.removeUnused", 1,

@@ -6,6 +6,7 @@
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/time/tempomap.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -1824,6 +1825,181 @@ TEST_CASE("audioFile.import with clipsOnly adds files to the pool without tracks
 	CHECK_THAT(reject(song.client, "audioFile.import",
 				   {{"files", {utf8(song.library / "a.wav")}}, {"clipsOnly", true}, {"oneTrack", true}}),
 		ContainsSubstring("clipsOnly"));
+}
+
+TEST_CASE("pool.insert inserts clips on a track aligned by their snap points in one undo step", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	writeFile(dir.path() / "a.wav", 4800, 1, 48000.0);
+	writeFile(dir.path() / "b.wav", 9600, 2, 48000.0);
+	const ObjectId aMedia =
+		run(client, "media.add", {{"path", utf8(dir.path() / "a.wav")}}).at("media").at("id").get<ObjectId>();
+	const ObjectId a = run(client, "clip.add", {{"media", aMedia}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId bMedia =
+		run(client, "media.add", {{"path", utf8(dir.path() / "b.wav")}}).at("media").at("id").get<ObjectId>();
+	const ObjectId b = run(client, "clip.add", {{"media", bMedia}}).at("clip").at("id").get<ObjectId>();
+	// A missing file is a clip as well, and inserts like any other.
+	const Json goneMedia = run(client, "media.add",
+		{{"path", utf8(dir.path() / "gone.wav")}, {"sampleRate", 48000.0}, {"channels", 1}, {"length", 480}})
+							   .at("media");
+	const ObjectId gone = run(client, "clip.add", {{"media", goneMedia.at("id")}}).at("clip").at("id").get<ObjectId>();
+
+	CHECK(run(client, "clip.set", {{"clip", a}, {"snapPoint", 1000}}).at("clip").at("snapPoint") == 1000);
+	CHECK_THAT(reject(client, "clip.set", {{"clip", a}, {"snapPoint", -1}}), ContainsSubstring("snapPoint"));
+	CHECK_THAT(reject(client, "clip.set", {{"clip", a}, {"snapPoint", 4800}}), ContainsSubstring("snapPoint"));
+	CHECK(run(client, "clip.set", {{"clip", a}, {"snapPoint", Json()}}).at("clip").at("snapPoint").is_null());
+	run(client, "clip.set", {{"clip", a}, {"snapPoint", 1000}});
+
+	const ObjectId track =
+		run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>();
+	const Json before = run(client, "project.get");
+	const size_t beforeSteps = steps(client);
+	const auto historyPosition = [&client] { return run(client, "history.get").at("position").get<size_t>(); };
+	const size_t beforePosition = historyPosition();
+	const Json inserted = run(
+		client, "pool.insert", {{"clips", {a, b, gone}}, {"track", track}, {"position", 48000}, {"oneTrack", true}});
+	CHECK(inserted.at("tracks").empty());
+	REQUIRE(inserted.at("events").size() == 3);
+	Json project = run(client, "project.get");
+	CHECK(project.at("media").size() == before.at("media").size());
+	CHECK(project.at("clips").size() == before.at("clips").size());
+	REQUIRE(project.at("audioEvents").size() == 3);
+	const Json first = byId(project.at("audioEvents"), inserted.at("events").at(0));
+	CHECK(first.at("track") == track);
+	CHECK(first.at("clip") == a);
+	CHECK(first.at("position") == 47000);
+	CHECK(first.at("offset") == 0);
+	CHECK(first.at("length") == 4800);
+	CHECK(first.at("snapPoint") == 1000);
+	const Json second = byId(project.at("audioEvents"), inserted.at("events").at(1));
+	CHECK(second.at("track") == track);
+	CHECK(second.at("clip") == b);
+	CHECK(second.at("position") == 48000);
+	CHECK(second.at("length") == 9600);
+	CHECK(second.at("snapPoint").is_null());
+	const Json missing = byId(project.at("audioEvents"), inserted.at("events").at(2));
+	CHECK(missing.at("track") == track);
+	CHECK(missing.at("clip") == gone);
+	CHECK(missing.at("position") == 48000);
+	CHECK(missing.at("length") == 480);
+	const Json pool = run(client, "pool.get");
+	CHECK(byId(pool.at("clips"), a).at("used") == 1);
+	CHECK(byId(pool.at("clips"), b).at("used") == 1);
+	CHECK(byId(pool.at("clips"), gone).at("used") == 1);
+	CHECK(steps(client) == beforeSteps + 1);
+
+	run(client, "history.undo");
+	project = run(client, "project.get");
+	CHECK(project.at("audioEvents").empty());
+	CHECK(historyPosition() == beforePosition);
+	run(client, "history.redo");
+	CHECK(run(client, "project.get").at("audioEvents").size() == 3);
+	CHECK(historyPosition() == beforePosition + 1);
+}
+
+TEST_CASE("pool.insert starts new audio tracks and replaces a clip on shift-dropped events", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	writeFile(dir.path() / "a.wav", 4800, 1, 48000.0);
+	writeFile(dir.path() / "b.wav", 9600, 2, 48000.0);
+	writeFile(dir.path() / "short.wav", 480, 1, 48000.0);
+	const ObjectId a = run(client, "clip.add",
+		{{"media", run(client, "media.add", {{"path", utf8(dir.path() / "a.wav")}}).at("media").at("id")}})
+						   .at("clip")
+						   .at("id")
+						   .get<ObjectId>();
+	const ObjectId b = run(client, "clip.add",
+		{{"media", run(client, "media.add", {{"path", utf8(dir.path() / "b.wav")}}).at("media").at("id")}})
+						   .at("clip")
+						   .at("id")
+						   .get<ObjectId>();
+	const ObjectId shorter = run(client, "clip.add",
+		{{"media", run(client, "media.add", {{"path", utf8(dir.path() / "short.wav")}}).at("media").at("id")}})
+								 .at("clip")
+								 .at("id")
+								 .get<ObjectId>();
+	run(client, "clip.set", {{"clip", a}, {"snapPoint", 1000}});
+	run(client, "settings.set", {{"key", "editing.defaultTimeBase"}, {"value", "linear"}});
+
+	// Each clip on a new track of its own, named after the clip, with its channels.
+	const Json separate = run(client, "pool.insert", {{"clips", {a, b}}, {"position", 96000}, {"oneTrack", false}});
+	REQUIRE(separate.at("tracks").size() == 2);
+	REQUIRE(separate.at("events").size() == 2);
+	Json project = run(client, "project.get");
+	REQUIRE(project.at("tracks").size() == 2);
+	CHECK(project.at("tracks")[0].at("name") == "a");
+	CHECK(project.at("tracks")[1].at("name") == "b");
+	const Json ea = byId(project.at("audioEvents"), separate.at("events").at(0));
+	const Json eb = byId(project.at("audioEvents"), separate.at("events").at(1));
+	CHECK(ea.at("track") == separate.at("tracks").at(0));
+	CHECK(ea.at("position") == 95000);
+	CHECK(eb.at("track") == separate.at("tracks").at(1));
+	CHECK(eb.at("position") == 96000);
+	run(client, "history.undo");
+	project = run(client, "project.get");
+	CHECK(project.at("tracks").empty());
+	CHECK(project.at("audioEvents").empty());
+
+	// All on one new track.
+	const Json together = run(client, "pool.insert", {{"clips", {a, b}}, {"position", 48000}, {"oneTrack", true}});
+	REQUIRE(together.at("tracks").size() == 1);
+	project = run(client, "project.get");
+	REQUIRE(project.at("tracks").size() == 1);
+	CHECK(project.at("tracks")[0].at("id") == together.at("tracks").at(0));
+	REQUIRE(project.at("audioEvents").size() == 2);
+	for (const Json& event : project.at("audioEvents"))
+		CHECK(event.at("track") == together.at("tracks").at(0));
+	CHECK(byId(project.at("audioEvents"), together.at("events").at(0)).at("position") == 47000);
+	CHECK(byId(project.at("audioEvents"), together.at("events").at(1)).at("position") == 48000);
+	run(client, "history.undo");
+
+	// With a track given and oneTrack false, the first clip goes on it and the other on a new track.
+	const ObjectId track =
+		run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>();
+	const Json split =
+		run(client, "pool.insert", {{"clips", {a, b}}, {"track", track}, {"position", 4800}, {"oneTrack", false}});
+	REQUIRE(split.at("tracks").size() == 1);
+	project = run(client, "project.get");
+	CHECK(byId(project.at("audioEvents"), split.at("events").at(0)).at("track") == track);
+	CHECK(byId(project.at("audioEvents"), split.at("events").at(0)).at("position") == 3800);
+	CHECK(byId(project.at("audioEvents"), split.at("events").at(1)).at("track") == split.at("tracks").at(0));
+	CHECK(byId(project.at("audioEvents"), split.at("events").at(1)).at("position") == 4800);
+
+	// A musical track takes its position in ticks, aligned at the clip's snap point.
+	const ObjectId musical =
+		run(client, "track.add", {{"type", "audio"}, {"timeBase", "musical"}}).at("track").at("id").get<ObjectId>();
+	const Json onMusical = run(client, "pool.insert", {{"clips", {a}}, {"track", musical}, {"position", 48000}});
+	const gnubase::time::TempoMap tempo(120.0);
+	CHECK(byId(run(client, "project.get").at("audioEvents"), onMusical.at("events").at(0)).at("position") ==
+		tempo.toTicks(47000, 48000.0));
+
+	// Replacing an event's clip keeps its edits; a shorter new clip trims the event's length.
+	const ObjectId event = run(client, "audioEvent.add",
+		{{"track", track}, {"clip", a}, {"position", 96000}, {"offset", 100}, {"length", 3000}, {"volume", -3.0},
+			{"mute", true}})
+							   .at("event")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "pool.insert", {{"clips", {b}}, {"replace", event}});
+	Json replaced = byId(run(client, "project.get").at("audioEvents"), event);
+	CHECK(replaced.at("clip") == b);
+	CHECK(replaced.at("position") == 96000);
+	CHECK(replaced.at("offset") == 100);
+	CHECK(replaced.at("length") == 3000);
+	CHECK(replaced.at("volume") == -3.0);
+	CHECK(replaced.at("mute") == true);
+	run(client, "pool.insert", {{"clips", {shorter}}, {"replace", event}});
+	replaced = byId(run(client, "project.get").at("audioEvents"), event);
+	CHECK(replaced.at("clip") == shorter);
+	CHECK(replaced.at("offset") == 100);
+	CHECK(replaced.at("length") == 380);
+	run(client, "history.undo");
+	CHECK(byId(run(client, "project.get").at("audioEvents"), event).at("clip") == b);
+	CHECK_THAT(reject(client, "pool.insert", {{"clips", {a, b}}, {"replace", event}}), ContainsSubstring("one clip"));
 }
 
 TEST_CASE("archive picture copies keep edits made while the job runs", "[integration]")

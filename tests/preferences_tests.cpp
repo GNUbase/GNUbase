@@ -547,6 +547,54 @@ TEST_CASE("the preferences dialog's preferences take effect", "[ui]")
 	CHECK(app.waitUntil([&app] { return app.shell().theme() == "dark"; }));
 }
 
+TEST_CASE("the Maximum Undo Steps preference limits the history", "[ui]")
+{
+	test::UiApp app({1000, 760});
+	for (int i = 0; i < 4; ++i)
+		app.call("track.add", {{"type", "audio"}});
+	openDialog(app);
+	page(app, "general");
+	REQUIRE(shown(app, "#pref-editing-maxUndoSteps") == "0");
+	type(app, "#pref-editing-maxUndoSteps", "2");
+	click(app, "#preferences-ok");
+	CHECK(closed(app));
+	CHECK(app.call("settings.get", {{"key", "editing.maxUndoSteps"}}).at("value") == 2);
+	Json history = app.call("history.get");
+	CHECK(history.at("maxSteps") == 2);
+	CHECK(history.at("steps").size() == 2);
+	CHECK(history.at("position") == 2);
+
+	// history.set changes the same preference, which the dialog shows.
+	app.call("history.set", {{"maxSteps", 4}});
+	openDialog(app);
+	page(app, "general");
+	CHECK(shown(app, "#pref-editing-maxUndoSteps") == "4");
+	click(app, "#preferences-cancel");
+	CHECK(closed(app));
+}
+
+TEST_CASE("the Maximum Undo Steps preference is saved in the settings file", "[integration]")
+{
+	const test::TempDir dir;
+	{
+		engine::Engine engine(gnubase::audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		run(client, "settings.set", {{"key", "editing.maxUndoSteps"}, {"value", 2}});
+		for (int i = 0; i < 3; ++i)
+			run(client, "track.add", {{"type", "audio"}});
+		CHECK(run(client, "history.get").at("steps").size() == 2);
+	}
+	{
+		engine::Engine engine(gnubase::audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		CHECK(run(client, "settings.get", {{"key", "editing.maxUndoSteps"}}).at("value") == 2);
+		CHECK(run(client, "history.get").at("maxSteps") == 2);
+		for (int i = 0; i < 3; ++i)
+			run(client, "track.add", {{"type", "audio"}});
+		CHECK(run(client, "history.get").at("steps").size() == 2);
+	}
+}
+
 TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference presets", "[ui]")
 {
 	test::UiApp app({1000, 760});
@@ -569,7 +617,8 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	type(app, "#preferences-preset-name", "General");
 	click(app, "#preferences-save-preset");
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value").at("General") ==
-		Json({{"project.autoSave", true}, {"project.autoSaveFiles", 8}, {"project.autoSaveInterval", 15}}));
+		Json({{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
+			{"project.autoSaveInterval", 15}}));
 	click(app, "#preferences-cancel");
 	CHECK(closed(app));
 	CHECK(app.call("settings.get", {{"key", "project.autoSaveFiles"}}).at("value") == 5);
@@ -597,7 +646,8 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	click(app, "#preferences-delete-preset");
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value") ==
 		Json({{"General",
-			{{"project.autoSave", true}, {"project.autoSaveFiles", 8}, {"project.autoSaveInterval", 15}}}}));
+			{{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
+				{"project.autoSaveInterval", 15}}}}));
 	CHECK(element(app, "#preferences-preset").at("value") == "");
 
 	// Delete without a chosen preset says why and leaves the name field alone.

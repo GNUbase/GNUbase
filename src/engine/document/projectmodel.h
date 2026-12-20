@@ -10,6 +10,7 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "platform/rt/snapshotpublisher.h"
+#include "plugin/extensions.h"
 
 #include <chrono>
 #include <cstdint>
@@ -255,6 +256,9 @@ namespace gnubase::engine
 		void recordTouchedParameter(const Project& project, ObjectId channel, const Json& target);
 		// {"touched": [...]}, the last touched parameters, most recent first, as automation.touched returns them.
 		Json touchedParametersJson() const { return {{"touched", m_touchedParameters}}; }
+		// Sets the history's maximum number of undo steps from the user setting editing.maxUndoSteps (reference manual
+		// p. 112): trims the history, drops the files of unfreezes it drops, and with context emits history.changed.
+		void setMaxUndoSteps(size_t maxSteps, CommandContext* context = nullptr);
 		// Sets Project::quantizePreset, for the quantize preset commands, which change presets, not the project's
 		// content, so they aren't edits. The project file saves the name, though: a new one advances the revision, so
 		// that the project counts as modified and is auto saved. Only on the command thread.
@@ -328,6 +332,22 @@ namespace gnubase::engine
 		};
 		void setSlotParameterText(SlotParameterText text) { m_slotParameterText = std::move(text); }
 		const SlotParameterText& slotParameterText() const { return m_slotParameterText; }
+		// The audio engine's remote control pages of a slot's plugin (RemoteControls::remoteControlsPages), wired here
+		// (AudioEngine::slotRemoteControls). Optional for commands without a live plugin: a hosted instrument's global
+		// quick controls then use its reported parameters.
+		void setSlotRemoteControls(std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> pages)
+		{
+			m_slotRemoteControls = std::move(pages);
+		}
+		const std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)>& slotRemoteControls() const
+		{
+			return m_slotRemoteControls;
+		}
+		// A new track that plays a hosted instrument gets its default quick controls once the audio engine's plugin
+		// reports its parameters (plugin.parameters): track.add marks it, plugin.parameters gives them and clears the
+		// mark. Changing the track's quick controls cancels it. Only on the command thread.
+		void markDefaultQuickControlsPending(ObjectId track);
+		void cancelDefaultQuickControls(ObjectId track);
 		// Engine wires the audio engine's queue of controller input here: the command thread drains it and writes the
 		// controllers onto their automation tracks (automation.writeInput, reference manual pp. 1183-1185).
 		void setControllerAutomationInput(std::function<std::vector<ControllerAutomationInput>()> take)
@@ -439,6 +459,11 @@ namespace gnubase::engine
 		// while playing (reference manual p. 885). Only on the command thread, as part of that transport command.
 		void transportCommandRan(
 			CommandContext& context, const std::string& command, const Json& before, const Json& transport);
+		// Play Selection Solo and Loop Selection Solo: solos the channels of the selected tracks for playback, keeping
+		// the channels' solo states, and restores them when playback stops. Temporary view state, not an undo step: the
+		// project stays as saved and auto saved. Only on the command thread.
+		void beginSelectionSolo(const std::vector<ObjectId>& tracks, CommandContext& context);
+		void restoreSelectionSolo(CommandContext& context);
 
 	private:
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
@@ -469,7 +494,8 @@ namespace gnubase::engine
 		void registerRenderCommands(Engine& engine); // renderinplace.cpp: track.freeze, track.renderInPlace
 		Json addRecording(Project& project, CommandContext& context, Jobs& jobs);
 		void registerPoolCommands(Engine& engine, Jobs& jobs); // pool.cpp: pool.*, poolFolder.*, clip.set, media (#93)
-		void registerFadeCommands(Engine& engine);             // fadeedits.cpp: fades, crossfades and auto fades
+		Json insertClips(Project& project, CommandContext& context); // pool.insert (#2721)
+		void registerFadeCommands(Engine& engine);                   // fadeedits.cpp: fades, crossfades and auto fades
 		void registerWarpCommands(Engine& engine);      // warp.cpp: musical mode, definition grid, warp markers (#144)
 		void registerParameterCommands(Engine& engine); // parameters.cpp: parameter.list, parameter.get, parameter.set
 		void registerQuickControlCommands(Engine& engine); // parameters.cpp: quickControl.* (#195)
@@ -491,8 +517,8 @@ namespace gnubase::engine
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
 		// project.saved.
 		void saved(const std::string& file, CommandContext& context);
-		// Makes the file the first of the recent projects.
-		void remember(const std::string& file);
+		// Makes the file the first of the recent projects. False if the recent list couldn't be written.
+		bool remember(const std::string& file);
 		// The project of the template with this name. Throws CommandError if there is none or the name isn't a file
 		// name.
 		Project loadTemplate(const std::string& name) const;
@@ -697,6 +723,17 @@ namespace gnubase::engine
 		std::shared_ptr<const LaneClipboard> m_laneClipboard;
 		std::function<std::string(ObjectId)> m_slotStatus;
 		SlotParameterText m_slotParameterText;
+		std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> m_slotRemoteControls;
+		struct PendingDefaultQuickControls
+		{
+			ObjectId channel = 0;
+			std::string instrument;
+		};
+		// By track id: new tracks whose hosted instrument had not reported its parameters yet when they were added.
+		std::map<ObjectId, PendingDefaultQuickControls> m_pendingDefaultQuickControls;
+		// Gives the pending tracks their defaults whose hosted instrument reported its parameters; whether any track
+		// changed.
+		bool resolvePendingDefaultQuickControls(Project& project, CommandContext& context);
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
 		SlotEditors m_slotEditors;
@@ -709,6 +746,9 @@ namespace gnubase::engine
 		std::optional<AutomationClipboard> m_automationClipboard;
 		std::function<std::vector<std::pair<ObjectId, ObjectId>>()> m_soloNotesSource;
 		std::function<std::optional<std::vector<ObjectId>>()> m_soloPartsSource;
+		// The channels' solo states before Play Selection Solo or Loop Selection Solo, while it runs; empty otherwise.
+		std::map<ObjectId, bool> m_selectionSoloBefore;
+		bool m_selectionSoloActive = false;
 		std::function<void(CommandContext& context)> m_changeFollower;
 		rt::SnapshotPublisher<RenderSnapshot> m_snapshots;
 	};

@@ -163,10 +163,27 @@ TEST_CASE("AltGr doesn't open the menu bar on a layout that has it", "[ui]")
 		checkRightAndLeftAlt(app, !german);
 	}
 #else
-	// AltGr isn't told from Right Alt here yet (#568): Right Alt is Alt.
+	// Right Alt is Alt where the layout has no AltGr; one that has it makes that key the level 3 shift (below).
 	CHECK(!ui::SdlWindowSystem::hasAltGr());
 	checkRightAndLeftAlt(app, true);
 #endif
+}
+
+TEST_CASE("AltGr that the keymap makes the level 3 shift key isn't Alt", "[ui]")
+{
+	test::UiApp app;
+	app.show("popups.rml");
+
+	// On X11 and Wayland, SDL turns the keysym ISO_Level3_Shift, which a layout with AltGr puts on the right Alt key,
+	// into SDLK_MODE for that key (SDL_GetKeyCodeFromKeySym), not SDLK_RALT: the key is no Alt there (#568).
+	pressAlt(app, SDLK_MODE);
+	push(app, SDL_EVENT_KEY_UP, SDLK_MODE, SDL_SCANCODE_RALT); // the window system drops only Alt's key-ups
+	CHECK(!visible(app, "#file"));
+
+	pressAlt(app);
+	releaseAlt(app);
+	CHECK(visible(app, "#file"));
+	app.ui().key(std::nullopt, "Escape");
 }
 
 #endif

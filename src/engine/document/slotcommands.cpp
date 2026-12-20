@@ -83,6 +83,30 @@ namespace gnubase::engine
 			return found->second;
 		}
 
+		// What an editor command acts on: a channel's insert slot, or a hosted instrument slot, whose channel's id is
+		// the slot (#73).
+		struct EditorSlot
+		{
+			ObjectId slot = 0;
+			std::string plugin;
+		};
+
+		EditorSlot findEditorSlot(const Project& project, const Json& parameters)
+		{
+			const auto id = parameters.at("slot").get<ObjectId>();
+			if (const auto slot = project.slots.find(id); slot != project.slots.end())
+				return {id, slot->second.plugin};
+			const auto channel = project.channels.find(id);
+			require(channel != project.channels.end(), "no slot " + std::to_string(id));
+			const auto track = project.trackById.find(channel->second.track);
+			require(track != project.trackById.end() && hostsInstrument(track->second.type) &&
+					!channel->second.instrument.empty() &&
+					processors::findBuiltin(channel->second.instrument) == nullptr &&
+					isPluginId(channel->second.instrument),
+				"channel " + std::to_string(id) + " has no hosted instrument");
+			return {id, channel->second.instrument};
+		}
+
 		using SlotStatus = std::function<std::string(ObjectId)>;
 
 		Json describe(const Project& project, const Slot& slot, const SlotStatus& status)
@@ -602,7 +626,7 @@ namespace gnubase::engine
 			for (const plugins::PluginParameter& parameter : parameters)
 			{
 				const plugin::ParamInfo& info = parameter.info;
-				list.push_back({{"id", info.id}, {"name", info.name}, {"module", info.module},
+				list.push_back({{"id", info.id}, {"name", info.name}, {"module", info.module}, {"unit", info.unit},
 					{"minimum", info.minimum}, {"maximum", info.maximum}, {"default", info.defaultValue},
 					{"stepCount", info.stepCount}, {"stepped", (info.flags & plugin::ParamInfo::Stepped) != 0},
 					{"automatable", (info.flags & plugin::ParamInfo::Automatable) != 0},
@@ -619,6 +643,7 @@ namespace gnubase::engine
 			parameter.id = item.at("id").get<uint32_t>();
 			parameter.name = item.at("name").get<std::string>();
 			parameter.module = item.at("module").get<std::string>();
+			parameter.unit = item.at("unit").get<std::string>();
 			parameter.minimum = item.at("minimum").get<double>();
 			parameter.maximum = item.at("maximum").get<double>();
 			parameter.defaultValue = item.at("default").get<double>();
@@ -1418,13 +1443,13 @@ namespace gnubase::engine
 			});
 		const Json pluginParameter = objectSchema(
 			{{"id", {{"type", "integer"}}}, {"name", {{"type", "string"}}}, {"module", {{"type", "string"}}},
-				{"minimum", {{"type", "number"}}}, {"maximum", {{"type", "number"}}}, {"default", {{"type", "number"}}},
-				{"stepCount", {{"type", "integer"}}}, {"stepped", {{"type", "boolean"}}},
-				{"automatable", {{"type", "boolean"}}}, {"hidden", {{"type", "boolean"}}},
-				{"readOnly", {{"type", "boolean"}}}, {"value", {{"type", "number"}}},
+				{"unit", {{"type", "string"}}}, {"minimum", {{"type", "number"}}}, {"maximum", {{"type", "number"}}},
+				{"default", {{"type", "number"}}}, {"stepCount", {{"type", "integer"}}},
+				{"stepped", {{"type", "boolean"}}}, {"automatable", {{"type", "boolean"}}},
+				{"hidden", {{"type", "boolean"}}}, {"readOnly", {{"type", "boolean"}}}, {"value", {{"type", "number"}}},
 				{"interpolated", {{"type", "boolean"}}}},
-			{"id", "name", "module", "minimum", "maximum", "default", "stepCount", "stepped", "automatable", "hidden",
-				"readOnly", "value"});
+			{"id", "name", "module", "unit", "minimum", "maximum", "default", "stepCount", "stepped", "automatable",
+				"hidden", "readOnly", "value"});
 		addEdit(engine,
 			{"plugin.finishCompare", 1,
 				"Internal A/B settings compare job completion: stores the live plugin state the job saved in the bank "
@@ -1761,14 +1786,14 @@ namespace gnubase::engine
 		};
 		addControl(engine,
 			{"plugin.openEditor", 1,
-				"Opens a slot's plugin editor as a background job and returns its job. The plugin's Gui extension "
-				"creates "
+				"Opens a slot's plugin editor as a background job and returns its job. The slot is an insert slot or a "
+				"hosted instrument slot, whose slot id is the channel's id (#73). The plugin's Gui extension creates "
 				"and shows the editor in its host process; floating asks for a floating window, and scale is the UI "
-				"scale "
-				"(1 by default). On success plugin.editorOpened follows with the slot, whether it is floating, its "
-				"size, whether it can be resized and whether the plugin has it shown (shown is false while the plugin "
-				"hid its editor), and the job's result is the same editor. If the slot's editor is already open this "
-				"is a no-op that calls neither the plugin nor emits plugin.editorOpened, and the job's result is the "
+				"scale (1 by default). On success plugin.editorOpened follows with the slot, whether it is floating, "
+				"its size, whether it can be resized and whether the plugin has it shown (shown is false while the "
+				"plugin hid its editor), and the job's result is the same editor. If the slot's editor is already "
+				"open this is a no-op that calls neither the plugin nor emits plugin.editorOpened, and the job's "
+				"result is the "
 				"current editor. The job fails if the plugin has no editor or cannot open it.",
 				objectSchema({{"slot", idSchema}, {"floating", {{"type", "boolean"}}},
 								 {"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}},
@@ -1777,11 +1802,11 @@ namespace gnubase::engine
 			[this, &engine, takeTurn](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				const Slot& slot = findSlot(m_project, parameters);
+				const EditorSlot slot = findEditorSlot(m_project, parameters);
 				const bool floating = parameters.value("floating", false);
 				const double scale = parameters.value("scale", 1.0);
 				require(std::isfinite(scale) && scale > 0.0, "scale must be positive");
-				const ObjectId slotId = slot.id;
+				const ObjectId slotId = slot.slot;
 				const std::string plugin = slot.plugin;
 				const auto open = m_slotEditors.open;
 				require(static_cast<bool>(open), "plugin editors are not available");
@@ -1825,13 +1850,13 @@ namespace gnubase::engine
 			{
 				require(context.internal(), "only an editor open job can finish it");
 				const Json& parameters = context.parameters();
-				const Slot& slot = findSlot(m_project, parameters);
+				const EditorSlot slot = findEditorSlot(m_project, parameters);
 				require(slot.plugin == parameters.at("plugin").get<std::string>(),
 					"the slot's plugin changed while the editor opened");
 				require(m_slotEditors.generation &&
-						m_slotEditors.generation(slot.id) == parameters.at("generation").get<uint64_t>(),
+						m_slotEditors.generation(slot.slot) == parameters.at("generation").get<uint64_t>(),
 					"the slot's plugin changed while the editor opened");
-				Json editor = {{"slot", slot.id}, {"floating", parameters.at("floating")},
+				Json editor = {{"slot", slot.slot}, {"floating", parameters.at("floating")},
 					{"width", parameters.at("width")}, {"height", parameters.at("height")},
 					{"canResize", parameters.at("canResize")}, {"shown", parameters.at("shown")}};
 				context.emit("plugin.editorOpened", editor);
@@ -1839,7 +1864,8 @@ namespace gnubase::engine
 			});
 		addControl(engine,
 			{"plugin.closeEditor", 1,
-				"Closes a slot's plugin editor as a background job and returns its job. If the slot has no editor open "
+				"Closes a slot's plugin editor as a background job and returns its job. The slot is an insert slot or "
+				"a hosted instrument slot, whose slot id is the channel's id (#73). If the slot has no editor open "
 				"this is a no-op that calls neither the plugin nor emits plugin.editorClosed, and the job's result "
 				"has the slot. On success plugin.editorClosed follows with the slot, and the job's result has the "
 				"slot.",
@@ -1847,8 +1873,8 @@ namespace gnubase::engine
 			[this, &engine, takeTurn](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				const Slot& slot = findSlot(m_project, parameters);
-				const ObjectId slotId = slot.id;
+				const EditorSlot slot = findEditorSlot(m_project, parameters);
+				const ObjectId slotId = slot.slot;
 				const auto close = m_slotEditors.close;
 				require(static_cast<bool>(close), "plugin editors are not available");
 				plugins::SlotInstances::PendingEditor pending = close(slotId);
@@ -1878,9 +1904,9 @@ namespace gnubase::engine
 			[this](CommandContext& context)
 			{
 				require(context.internal(), "only an editor close job can finish it");
-				const Slot& slot = findSlot(m_project, context.parameters());
-				context.emit("plugin.editorClosed", {{"slot", slot.id}});
-				return Json{{"slot", slot.id}};
+				const EditorSlot slot = findEditorSlot(m_project, context.parameters());
+				context.emit("plugin.editorClosed", {{"slot", slot.slot}});
+				return Json{{"slot", slot.slot}};
 			});
 		const Json editorSizeSchema =
 			objectSchema({{"slot", idSchema}, {"width", {{"type", "integer"}, {"minimum", 1}}},
@@ -1888,8 +1914,9 @@ namespace gnubase::engine
 				{"slot", "width", "height"});
 		addControl(engine,
 			{"plugin.resizeEditor", 1,
-				"Resizes a slot's plugin editor as a background job and returns its job. The plugin's Gui extension "
-				"adjusts the requested width and height to the nearest size it takes, sets it and reports the editor's "
+				"Resizes a slot's plugin editor as a background job and returns its job. The slot is an insert slot or "
+				"a hosted instrument slot, whose slot id is the channel's id (#73). The plugin's Gui extension adjusts "
+				"the requested width and height to the nearest size it takes, sets it and reports the editor's "
 				"size in its host process. The slot's editor must be open; the tracked size follows the plugin's "
 				"reported size. On success plugin.editorResized follows with the slot and the resulting width and "
 				"height, and the job's result is the same size. The job fails if the slot has no plugin, the plugin "
@@ -1898,10 +1925,10 @@ namespace gnubase::engine
 			[this, &engine](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				const Slot& slot = findSlot(m_project, parameters);
+				const EditorSlot slot = findEditorSlot(m_project, parameters);
 				const uint32_t width = parameters.at("width").get<uint32_t>();
 				const uint32_t height = parameters.at("height").get<uint32_t>();
-				const ObjectId slotId = slot.id;
+				const ObjectId slotId = slot.slot;
 				const std::string plugin = slot.plugin;
 				const auto resize = m_slotEditors.resize;
 				require(static_cast<bool>(resize), "plugin editors are not available");
@@ -1936,14 +1963,14 @@ namespace gnubase::engine
 			{
 				require(context.internal(), "only an editor resize job can finish it");
 				const Json& parameters = context.parameters();
-				const Slot& slot = findSlot(m_project, parameters);
+				const EditorSlot slot = findEditorSlot(m_project, parameters);
 				require(slot.plugin == parameters.at("plugin").get<std::string>(),
 					"the slot's plugin changed while the editor resized");
 				require(m_slotEditors.generation &&
-						m_slotEditors.generation(slot.id) == parameters.at("generation").get<uint64_t>(),
+						m_slotEditors.generation(slot.slot) == parameters.at("generation").get<uint64_t>(),
 					"the slot's plugin changed while the editor resized");
 				Json resized = {
-					{"slot", slot.id}, {"width", parameters.at("width")}, {"height", parameters.at("height")}};
+					{"slot", slot.slot}, {"width", parameters.at("width")}, {"height", parameters.at("height")}};
 				context.emit("plugin.editorResized", resized);
 				return resized;
 			});
