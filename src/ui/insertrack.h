@@ -95,8 +95,8 @@ namespace gnubase::ui
 		std::string fieldValue(const std::string& key, const std::string& value, uint64_t read) const;
 		std::string panelRml(
 			const std::string& slot, const std::vector<const engine::Json*>& parameters, bool hosted, bool settingsB);
-		std::string panelKey(const std::string& pluginId, const engine::Json* builtinPlugin, bool hosted,
-			const std::vector<const engine::Json*>& parameters) const;
+		static std::string panelKey(const std::string& pluginId, const engine::Json* builtinPlugin, bool hosted,
+			const std::vector<const engine::Json*>& parameters);
 		std::string quickSlotsMenuRml() const;
 
 		EngineBinding& m_binding;

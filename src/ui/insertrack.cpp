@@ -416,8 +416,8 @@ namespace gnubase::ui
 		return rml;
 	}
 
-	std::string InsertRack::panelKey(const std::string& pluginId, const Json* builtinPlugin, bool hosted,
-		const std::vector<const Json*>& parameters) const
+	std::string InsertRack::panelKey(
+		const std::string& pluginId, const Json* builtinPlugin, bool hosted, const std::vector<const Json*>& parameters)
 	{
 		if (builtinPlugin != nullptr)
 			return pluginId + "|builtin";
@@ -590,7 +590,9 @@ namespace gnubase::ui
 		}
 		else if (const auto fetched = m_parametersKey.find(channelId);
 			fetched == m_parametersKey.end() || fetched->second != hostedKey)
+		{
 			requestParameters(channelId, hostedKey);
+		}
 		for (size_t index = 0; index < engine::g_maxSlots; ++index)
 		{
 			const std::string name = "inserts-" + std::to_string(index);

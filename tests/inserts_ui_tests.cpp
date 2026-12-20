@@ -432,8 +432,7 @@ TEST_CASE("the insert rack's effect control panel shows and edits a hosted effec
 	// Loading a preset replaces the reported value, and the panel shows the newly loaded one.
 	click(app, window, first + " .insert-panel .insert-presets");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-preset-menu.open").size() == 1; }));
-	const std::string loud =
-		"#mixer-preset-menu menuitem.insert-preset[preset-source=\"plugin\"][preset-name=\"Loud\"]";
+	const std::string loud = R"(#mixer-preset-menu menuitem.insert-preset[preset-source="plugin"][preset-name="Loud"])";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, loud).size() == 1; }, std::chrono::seconds(30)));
 	click(app, window, loud);
 	REQUIRE(app.waitUntil([&] { return value() == 6.0; }, std::chrono::seconds(30)));
