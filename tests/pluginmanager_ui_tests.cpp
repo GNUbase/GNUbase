@@ -148,8 +148,10 @@ namespace
 			if (each.value("text", std::string()).rfind(name, 0) == 0)
 				row = each.at("attributes").value("value", std::string());
 		std::vector<std::string> texts;
+		std::string cells = "#pm-rows-" + kind + " tr[value=\"";
+		cells += row + "\"] td";
 		if (!row.empty())
-			for (const Json& cell : elements(app, "#pm-rows-" + kind + " tr[value=\"" + row + "\"] td"))
+			for (const Json& cell : elements(app, cells))
 				texts.push_back(cell.value("text", std::string()));
 		return texts;
 	}
@@ -175,12 +177,6 @@ namespace
 		for (auto it = selected; it != found; it += found > selected ? 1 : -1)
 			app.ui().key(std::nullopt, found > selected ? "Down" : "Up");
 		click(app, selector);
-	}
-
-	bool has(const Json& element, const std::string& name)
-	{
-		const Json names = element.value("classes", Json::array());
-		return std::find(names.begin(), names.end(), name) != names.end();
 	}
 
 	// The ids of the plugins in a folder of the collection, by the folder's name.
