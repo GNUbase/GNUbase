@@ -7,6 +7,7 @@
 #include "platform/rt/seqlockpair.h"
 #include "platform/rt/spscqueue.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -19,8 +20,10 @@ namespace gnubase::engine
 	// Where playback starts.
 	enum class StartMode : uint8_t
 	{
-		Cursor,     // the project cursor
-		CycleStart, // the left locator
+		Cursor,                // the project cursor
+		CycleStart,            // the left locator
+		Selection,             // the current selection's start
+		SelectionOrCycleStart, // the current selection's start, or the left locator without a selection
 	};
 
 	// What a recording does to the events of its track that it overlaps (reference manual p. 345), as recording.add
@@ -108,9 +111,11 @@ namespace gnubase::engine
 		explicit Transport(uint32_t maxFrames = 8192);
 
 		// Command thread. Each returns false, and changes nothing, if too many requests are waiting.
-		// From startPosition: the cursor, or the left locator in StartMode::CycleStart, less the pre-roll; with from at
-		// or after 0, from there less the pre-roll instead: where the arranger puts playback (#880).
-		bool play(time::Samples from = -1);
+		// From startPosition: the cursor, or the left locator in StartMode::CycleStart, the selection start in
+		// StartMode::Selection, or the left locator without one in StartMode::SelectionOrCycleStart, less the pre-roll;
+		// with from at or after 0, from there less the pre-roll instead: where the arranger puts playback (#880).
+		// With stopAt at or after 0, playback stops at that position, at its exact sample.
+		bool play(time::Samples from = -1, time::Samples stopAt = -1);
 		bool stop(); // ends recording or a count-in; returns to the start if returnToStart is set
 		// While playing: punches in, or with punchIn before the left locator lets the punch in start recording there;
 		// off punches out. Stopped, on starts playback as play does and recording where play would start without the
@@ -122,6 +127,12 @@ namespace gnubase::engine
 		// Positions and locators are clamped to 0 to g_maxPosition.
 		bool locate(time::Samples position);         // also the new start position for returnToStart
 		bool set(const TransportSettings& settings); // new locators and modes
+		// Command thread: where the project window's selection starts, for the selection start modes; -1 without one.
+		void setSelection(time::Samples start)
+		{
+			m_selectionStart.store(start >= 0 ? std::min(start, g_maxPosition) : -1);
+		}
+		time::Samples selectionStart() const { return m_selectionStart.load(); }
 		// Arranger playback: makes state the one playing (after a locate to where it plays), or with pending lets its
 		// step or event take over at the next jump point. plan is the plan the state's indices walk, on the caller's
 		// thread: the request then carries the state's events and ranks and the plan's generation, so a later plan
@@ -229,12 +240,13 @@ namespace gnubase::engine
 			graph::CountIn countIn{};        // Record from stop
 			ArrangerState arranger{};        // Arrange; record: pending
 			uint64_t arrangerGeneration = 0; // Arrange: the generation of the plan the state's indices walk
+			time::Samples stopAt = -1;       // Play: where playback stops
 		};
 
 		bool send(const Request& request);
 		void apply(const Request& request) noexcept;
 		void locateTo(time::Samples position) noexcept;
-		void start(time::Samples from = -1) noexcept;
+		void start(time::Samples from = -1, time::Samples stopAt = -1) noexcept;
 		void startRecording() noexcept;
 		void autoStop() noexcept;
 		void publish(bool changed) noexcept;
@@ -262,7 +274,8 @@ namespace gnubase::engine
 		time::Samples m_start = 0;     // where playback started or was last located to
 		bool m_inPreRoll = false;      // the pre-roll plays: the position hasn't reached m_start yet
 		time::Samples m_recordAt = -1; // a recording from stop, or one that waits for the punch in, starts here
-		time::Samples m_stopAt = -1;   // after an automatic punch out: where playback stops
+		time::Samples m_stopAt = -1;   // after an automatic punch out or a play to a position: where playback stops
+		bool m_stopAtPostRoll = false; // m_stopAt is the post-roll's: setting stopAfterPunchOut off clears it
 		time::Samples m_lapAt = -1;    // where the cycle jumped to, for the next segment to start a lap there
 		time::Samples m_lapFrom = -1;  // where the current cycle lap jumped from: the right locator it began at
 		uint64_t m_locate = 0;         // the last locate applied
@@ -290,6 +303,8 @@ namespace gnubase::engine
 		std::atomic<uint8_t> m_state{0};
 		std::atomic<uint64_t> m_changes{0};
 		std::atomic<uint64_t> m_laps{0}; // laps()
+		std::atomic<time::Samples> m_selectionStart{
+			-1}; // the project window's selection start, for the selection modes
 		// Written by the audio thread, before it publishes the cursor after an arranger turn: arrangerJumps() and
 		// arrangerJumpFrom().
 		std::atomic<uint64_t> m_arrangerJumps{0};
