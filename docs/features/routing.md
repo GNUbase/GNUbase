@@ -8,12 +8,13 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 ## In the engine
 
 - **Sends** (pp. 552–557). Every audio channel (audio, instrument, group and effect channels, folders' group
-  channels) has eight sends, `Channel::sends` in `src/engine/document/document.h`, in `project.get` as its `sends`
-  array; MIDI channels have none (an empty array). Each has a `destination` (a group or effect channel, 0 for none),
-  `on`, a `level` in dB from -144 (silence) to the project's maximum volume, and `preFader`. A send starts off, at
-  0 dB, after the fader and without a destination, as in the reference, where a send is switched on after choosing
-  its destination (p. 555).
-- **`channel.set` `sends`** changes them: a list of objects, each with its `send` number (1 to 8) and only what it
+  channels) has sixteen sends (the reference manual has eight, #1864), `Channel::sends` in
+  `src/engine/document/document.h`, in `project.get` as its `sends` array; MIDI channels have none
+  (an empty array). Each has a `destination` (a group or effect channel, 0 for none), `on`, a `level` in dB
+  from -144 (silence) to the project's maximum volume, and `preFader`. A send starts off, at 0 dB, after the fader
+  and without a destination, as in the reference, where a send is switched on after choosing its destination
+  (p. 555). Projects from before sixteen sends have eight: they load unchanged, the new sends empty.
+- **`channel.set` `sends`** changes them: a list of objects, each with its `send` number (1 to 16) and only what it
   changes, like the equalizer's bands. The level stops at its ends, like the fader; a lower maximum volume
   (`project.set` `maxVolume`) brings send levels above it down in the same undo step. Every change is an undo step.
 - **Send panners** (pp. 556–557). Each send has pan (-1 to 1, center 0), panner (balance or combined), panLeft and
@@ -28,7 +29,7 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   normalized send Pan with the effective channel pan when linked, centered when that panner is bypassed. XML imports
   send Pan unlinked, or centered if absent; link state and combined left/right settings stay in the native entry. The
   Audio preferences page exposes Activate Link Panners for New Tracks (audio.linkSendPanners, initially false): it
-  defaults all eight links of new audio, instrument, group and effect tracks without changing existing tracks. Older
+  defaults all sixteen links of new audio, instrument, group and effect tracks without changing existing tracks. Older
   native files without send pan fields load post-fader sends linked, retaining their channel pan, and pre-fader sends
   unlinked.
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
@@ -88,7 +89,7 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   channel with the send given by `send` (Add Effect Track to Send, p. 553), or else its first send without a
   destination, switched on, after the fader, at the user setting `audio.defaultSendLevel`. All in one undo step.
   Tracks that can't be routed are left out, as the reference routes those that can: tracks without an audio channel
-  (MIDI, marker and ruler tracks, VCA tracks, folders without a group channel) and, without `send`, tracks whose eight
+  (MIDI, marker and ruler tracks, VCA tracks, folders without a group channel) and, without `send`, tracks whose sixteen
   sends all have a destination. A selected folder stands for its group channel, not for the tracks inside it, which
   are routed only when they are selected themselves. Tracks whose routing would close a loop are left out too, such
   as the group channel of the project's Group or FX folder that the new track goes into.
@@ -111,7 +112,7 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   channel the channels that send to it ([solo-mute-listen.md](solo-mute-listen.md)).
 - **DAWproject** has sends: each send with a destination is a `Send` in its channel's `Sends`, with `destination`,
   `type` `pre` or `post`, a `Volume` as a linear gain and `Enable`. A project read from `project.xml` alone gets its
-  first eight sends as sends 1 to 8, in order; GNUbase's extra entry keeps their numbers.
+  first sixteen sends as sends 1 to 16, in order; GNUbase's extra entry keeps their numbers.
 
 ## In the audio graph
 
@@ -164,7 +165,7 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 
 ## In the mixer
 
-The Sends section's Panning button switches between levels and send panners. Link switches all eight panners together;
+The Sends section's Panning button switches between levels and send panners. Link switches all sixteen panners together;
 each send also has its own link button. Linked pan controls display the channel settings and stay disabled until
 unlinked. Ctrl/Cmd-click centers an unlinked balance panner; combined left/right controls reset to -1 and 1, preserving
 the full stereo spread. The controls use the engine API and cached channel events; pan gestures do not reread the
@@ -218,7 +219,7 @@ The track list's context menu has Group Track to Selected Tracks and Effect Trac
 and its Add Track passes the selected tracks as `tracks`. The group and effect pages have Add to Project 'Group' or
 'FX' Folder (`projectFolder`).
 
-The inspector's Sends section offers the eight audio sends on audio, instrument, group and effect channels and folders
+The inspector's Sends section offers the sixteen audio sends on audio, instrument, group and effect channels and folders
 with a group channel. Each slot has a qualified destination list, On, Pre and a level field. The lists exclude feedback
 through outputs, off sends and recording inputs, using the cached project. Level gestures are one undo step and keep
 their displayed value while the engine answers; level-only edits add no project reads. Ctrl/Cmd-click uses the current
@@ -296,7 +297,7 @@ selected top-level busses, channel by channel. Shift+Alt/Opt starts each bus at 
 mapping. Channels beyond the available ports become Not Connected; children keep their inherited mappings. The changes
 are one transaction and one undo step. The connection and Add Bus styles are scoped to their dialog ids.
 
-Audio sends expose sendLevel (dB), sendOn (0 off, 1 on) and sendPreFader (0 post, 1 pre), each with number 1-8, in
+Audio sends expose sendLevel (dB), sendOn (0 off, 1 on) and sendPreFader (0 post, 1 pre), each with number 1-16, in
 parameter.list and the automation parameter chooser's Sends group. On and pre/post lanes are stepped curves. On
 transitions and pre/post crossfades run over 5 ms to avoid clicks, starting at the point's sample without rebuilding the
 graph. Pre/post playback mixes the two unpanned taps with the ramp's complementary weights. Pre-fader taps stay before
@@ -354,8 +355,13 @@ destinations are hardware ports), live automated send-control readback and contr
   group and effect channels, playing and stopped, with zero or stale ramps and with all insert slots occupied; replacing
   a tap on an unchanged instrument preserves its program and static MIDI volume/pan.
 
-- `tests/automationtracks_tests.cpp`: the parameter selector includes all eight sends and selects Send 8 level at
+- `tests/automationtracks_tests.cpp`: the parameter selector includes all sixteen sends and selects Send 16 level at
   1024x600 and 1024x684 in Debug and Release.
+
+- `tests/routing_tests.cpp` (#1864): all sixteen sends, each to its own effect channel at its own level, are heard
+  at those levels pre- and post-fader and render bit-identically on 1, 2 and 4 threads; send 16 is automated and the
+  numbers 0 and 17 are refused. `tests/dawproject_tests.cpp` round-trips sends 1, 9 and 16 through the entry and
+  through `project.xml` alone, and loads an entry that has eight sends.
 
 - `tests/routing_tests.cpp`: send-level parameter discovery and validation, native save/load, pre/post-fader automation
   with and without inserts at two block sizes, independent sends, unread lanes, virgin territory, Off, locate chase,

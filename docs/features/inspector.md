@@ -146,7 +146,7 @@ no editor is displayed in the lower zone.
                                    .midi-effect-panel with [control=midiInserts-0-parameter-rate] etc.
     [section=midiSends]            the same with midiSends-, button[control=midiSends-pre] and per slot
                                    select[control=midiSends-0-output]
-    [section=sends]                eight audio sends: .audio-send[send=1..8], select[control=send-1-destination],
+    [section=sends]                sixteen audio sends: .audio-send[send=1..16], select[control=send-1-destination],
                                    button[control=send-1-on], button[control=send-1-preFader] and
                                    valuefield[control=send-1-level]; context menu #inspector-send-menu
     [section=noteExpression]       MIDI and instrument tracks: button[control=noteExpression-bypass], a row per
@@ -232,7 +232,7 @@ no editor is displayed in the lower zone.
   Transformer (pp. 1097, 1393, [midi-rules.md](midi-rules.md)): Off, Project or Track (`channel.set` `inputTransformer`
   `mode`) and, while it isn't off, Open Panel..., which opens the project input transformer or the track's and leaves
   the mode as it was.
-- **Audio Sends** (pp. 552-557, [routing.md](routing.md)): eight send slots on audio channels, with qualified group,
+- **Audio Sends** (pp. 552-557, [routing.md](routing.md)): sixteen send slots on audio channels, with qualified group,
   effect and child destinations that cannot feed back, On, Pre and level. The section starts collapsed. Its context menu
   moves a send to pre- or post-fader and opens Add Effect Track to Send for the selected tracks; the destination list
   offers the latter too. Level gestures are one undo step, keep their values while the engine answers and use cached

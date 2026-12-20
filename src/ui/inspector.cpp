@@ -49,6 +49,8 @@ namespace gnubase::ui
 	{
 		using engine::Json;
 
+		constexpr int g_sends = 16; // engine::g_maxSends
+
 		// An arranger step's repeat modes (reference manual p. 407), as arranger.setChain takes them.
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_arrangerModes = {{
 			{"normal", "Normal"},
@@ -723,7 +725,7 @@ namespace gnubase::ui
 		if (Rml::Element* section = root.QuerySelector("[section=sends]"))
 		{
 			std::string rml = R"(<button class="section-header">Sends</button><div class="section-body">)";
-			for (int number = 1; number <= 8; ++number)
+			for (int number = 1; number <= g_sends; ++number)
 			{
 				const std::string prefix = "send-" + std::to_string(number) + "-";
 				rml.append(R"(<div class="audio-send" send=")").append(std::to_string(number));
@@ -904,7 +906,7 @@ namespace gnubase::ui
 				destinations.push_back(choice);
 		if (m_addEffectTrack)
 			destinations.emplace_back("add", "Add Effect Track to Send");
-		for (int number = 1; number <= 8; ++number)
+		for (int number = 1; number <= g_sends; ++number)
 		{
 			const Json& send = m_channel.at("sends").at(number - 1);
 			for (const std::string field : {"destination", "on", "preFader", "level"})
@@ -962,7 +964,7 @@ namespace gnubase::ui
 		if (row == nullptr || !m_channel.is_object())
 			return;
 		const int number = row->GetAttribute<int>("send", 0);
-		if (number < 1 || number > 8)
+		if (number < 1 || number > g_sends)
 			return;
 		const auto name = control.GetAttribute<Rml::String>("control", "");
 		const std::string field = name.substr(name.find_last_of('-') + 1);
@@ -2821,7 +2823,7 @@ namespace gnubase::ui
 					m_sendNumber = row->GetAttribute<int>("send", 0);
 					m_sendChannel = m_channel.at("id").get<uint64_t>();
 					m_sendTracks = m_selected;
-					if (m_sendNumber >= 1 && m_sendNumber <= 8)
+					if (m_sendNumber >= 1 && m_sendNumber <= g_sends)
 					{
 						const bool pre = m_channel.at("sends").at(m_sendNumber - 1).at("preFader").get<bool>();
 						m_sendPre = fieldValue(stepKey(m_stepOwner, m_sendChannel,
@@ -2861,7 +2863,7 @@ namespace gnubase::ui
 			if (m_sendMenu && target->Closest("menu") == m_sendMenu.get() && !target->HasAttribute("disabled"))
 			{
 				const Json* channel = findIn(m_project, "channels", m_sendChannel);
-				if (channel != nullptr && m_sendNumber >= 1 && m_sendNumber <= 8)
+				if (channel != nullptr && m_sendNumber >= 1 && m_sendNumber <= g_sends)
 				{
 					if (target->IsClassSet("send-pre"))
 						setSend(m_sendChannel, m_sendNumber, "preFader", m_sendPre);

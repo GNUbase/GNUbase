@@ -8,7 +8,7 @@ its own.
 - **Automation** (#120) lives in lanes (`AutomationLane`): one per track and target, with a read flag and points. A
 target is the channel's `volume`, `pan` or the combined panner's `panLeft` and `panRight` ([mixer.md](mixer.md)), its
 `mute` button on tracks with audio channels and on MIDI tracks, an audio send level (`sendLevel`, in dB), On switch
-(`sendOn`, 0/1) or pre/post switch (`sendPreFader`, 0/1), each with `number` 1-8 ([routing.md](routing.md)), a parameter
+(`sendOn`, 0/1) or pre/post switch (`sendPreFader`, 0/1), each with `number` 1-16 ([routing.md](routing.md)), a parameter
 of the track's built-in `instrument` (on a MIDI track, of the instrument it plays, below), a parameter of the built-in
 `plugin` in one of the channel's slots (`slot` and `parameter`, as `parameter.list` names them), a parameter of the
 channel `strip`'s sections on tracks with audio channels (`parameter`: the pre section, the equalizer, the gate, the

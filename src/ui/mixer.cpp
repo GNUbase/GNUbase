@@ -69,7 +69,7 @@ namespace gnubase::ui
 		constexpr double g_silence = -144.0;       // engine::g_minChannelVolume
 		constexpr double g_sendKnobMin = -60.0;    // a send level knob's lowest level, as the fader's
 		constexpr float g_meterEnd = 0.001f;       // -60 dB, where a channel meter's bar ends
-		constexpr int g_sends = 8;                 // engine::g_maxSends
+		constexpr int g_sends = 16;                // engine::g_maxSends
 		constexpr int g_directRoutes = 8;          // engine::g_maxDirectRoutes
 		constexpr const char* g_addEffect = "add"; // a send destination list's Add Effect Track to Send
 		// The channel meters' +3 dB digital scale (reference manual pp. 467-468, 1614): -60 to +3 dB, and the marks
