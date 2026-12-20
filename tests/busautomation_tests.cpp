@@ -7,6 +7,7 @@
 #include "testutils/ticks.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -276,4 +277,60 @@ TEST_CASE("a bus writes its section parameters into lanes while playback runs", 
 		CHECK(std::any_of(
 			busses.begin(), busses.end(), [](const Json& bus) { return bus.value("writeAutomation", false); }));
 	}
+}
+
+TEST_CASE(
+	"bus.set's released punches out a touch pass of the changed section and leaves a latch pass running", "[unit]")
+{
+	Output output;
+	const std::string mode = GENERATE(as<std::string>{}, "touch", "latch");
+	INFO(mode);
+	run(output.client, "automation.set", {{"writeMode", mode}});
+	const ObjectId lane = output.lane(preGain());
+	run(output.client, "automationLane.set", {{"lane", lane}, {"write", true}});
+	run(output.client, "transport.play");
+	run(output.client, "audio.render", {{"frames", 4800}});
+	run(output.client, "bus.set", {{"bus", output.bus}, {"pre", {{"gain", 3.0}}}});
+	CHECK(run(output.client, "automation.get").at("writingLanes") == Json::array({lane}));
+
+	// Another section's key released leaves the pass alone.
+	run(output.client, "bus.set",
+		{{"bus", output.bus}, {"eq", {{"bands", {{{"band", 2}, {"gain", 1.0}}}}}}, {"released", true}});
+	CHECK(run(output.client, "automation.get").at("writingLanes") == Json::array({lane}));
+
+	run(output.client, "bus.set", {{"bus", output.bus}, {"pre", {{"gain", 4.0}}}, {"released", true}});
+	const Json writing = run(output.client, "automation.get").at("writingLanes");
+	if (mode == "touch")
+		CHECK(writing.empty());
+	else
+		CHECK(writing == Json::array({lane}));
+}
+
+TEST_CASE("bus.applyPreset takes the lanes of the busses it replaces with them", "[unit]")
+{
+	Output output;
+	const ObjectId lane = output.lane(preGain());
+	run(output.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -3.0}, {"shape", "step"}}}}});
+	run(output.client, "bus.savePreset", {{"direction", "output"}, {"name", "Mine"}});
+	run(output.client, "bus.applyPreset", {{"direction", "output"}, {"name", "Mine"}});
+	// The old bus is gone with its lane, and the one that took its place has none.
+	ObjectId replaced = 0;
+	const Json project = run(output.client, "project.get");
+	for (const Json& each : project.at("busses"))
+		if (each.at("direction") == "output")
+			replaced = each.at("id").get<ObjectId>();
+	REQUIRE(replaced != output.bus);
+	CHECK(run(output.client, "automationLane.list", {{"bus", replaced}}).at("lanes").empty());
+
+	// The next publish compiles, and the project saves and loads.
+	run(output.client, "transport.play");
+	run(output.client, "audio.render", {{"frames", 4800}});
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "preset.dawproject").u8string();
+	run(output.client, "transport.stop");
+	run(output.client, "project.save", {{"path", path}});
+	run(output.client, "project.new");
+	run(output.client, "project.load", {{"path", path}});
+	CHECK(run(output.client, "project.get").at("busses").size() > 0);
 }

@@ -83,7 +83,7 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
   the bus's settings as the static values (`busAutomation`, `RenderBus::automation`): a lane that reads and has points
   plays its curve before the bus fader, the others keep the setting, which glides to a new value over 5 ms for the pre
   gain, and the limiter's look-ahead counts in the bus's latency while the limiter is on or a lane of its switch
-  exists. Writing: `bus.set`'s `pre`, `eq` and `strip` keys write the parameters they change as points of their lanes'
+  plays. Writing: `bus.set`'s `pre`, `eq` and `strip` keys write the parameters they change as points of their lanes'
   write passes while playback runs, as `channel.set` does ([automation.md](automation.md)), with `released` ending a
   touch-mode pass; `bus.set`'s `writeAutomation` is the bus's W (saved with the project): every parameter of the bus
   writes, a parameter without a lane gets one, reading, at its first write, turning it on turns reading on for the
@@ -122,7 +122,8 @@ The strip's other modules (tools: de-esser and envelope shaper; saturation), the
 maximizer and standard limiter, moving modules in the signal flow, side-chains, auto release and auto makeup, gain
 reduction and gate state LEDs, the EQ curve display and note names for frequencies, EQ and strip presets, choosing the
 combined panner in the pan control's context menu (it is `channel.set`'s `panner`), pre-fader and post-fader insert
-slots, and the sections in the inspector. The channel settings window shows them for one channel
+slots, the sections in the inspector, and automation tracks for bus lanes in the project window and in the
+project-wide automation functions, which skip them (#2761). The channel settings window shows them for one channel
 ([channel-settings.md](channel-settings.md)). The mixers' Routing section is in [mixer-window.md](mixer-window.md). The
 sends are in [routing.md](routing.md). Mapping the equalizer onto DAWproject's `Equalizer` device comes with DAWproject
 devices.

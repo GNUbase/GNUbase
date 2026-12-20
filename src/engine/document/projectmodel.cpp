@@ -3640,6 +3640,10 @@ namespace gnubase::engine
 			project.busses.erase(
 				std::remove_if(project.busses.begin(), project.busses.end(), hardware), project.busses.end());
 			project.busses.insert(project.busses.begin() + at, created.begin(), created.end());
+			// The automation lanes of the replaced busses go with them, as when a bus is removed.
+			for (auto lane = project.automation.begin(); lane != project.automation.end();)
+				lane = std::find(old.begin(), old.end(), lane->second.bus) != old.end() ? project.automation.erase(lane)
+																						: std::next(lane);
 			for (const Bus& bus : created)
 			{
 				const std::string problem = busProblem(project, bus);
@@ -6999,8 +7003,8 @@ namespace gnubase::engine
 			{"bus.applyPreset", 1,
 				"Replaces the project's busses of a direction with a preset's (see bus.presets). Channels that used "
 				"the old busses move to the new bus at the same place, or to none (inputs) or the main mix "
-				"(outputs). Restores saved Pre, EQ and Strip sections; old presets have them off. Returns the new "
-				"busses.",
+				"(outputs). The automation lanes of the old busses are removed. Restores saved Pre, EQ and Strip "
+				"sections; old presets have them off. Returns the new busses.",
 				presetName,
 				{{"type", "object"}, {"properties", {{"busses", {{"type", "array"}}}}}, {"required", {"busses"}}},
 				false},
