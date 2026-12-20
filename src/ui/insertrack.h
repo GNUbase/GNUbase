@@ -9,10 +9,12 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace Rml
 {
@@ -69,6 +71,12 @@ namespace gnubase::ui
 		void fillPresetMenu();
 		void presetMenuClick(Rml::Element& target);
 		void presetsChanged(const engine::Event& event);
+		void pluginChanged(const engine::Event& event);
+		void historyChanged(const engine::Event& event);
+		void requestParameters(uint64_t channel, const std::string& key);
+		std::string hostedSlotsKey(const engine::Json& channel) const;
+		std::vector<const engine::Json*> parametersOf(
+			uint64_t channel, uint64_t slot, const engine::Json* builtinPlugin) const;
 		void openPresetDialog(uint64_t slot);
 		void closedPresetDialog(Rml::Event& event);
 		std::string presetPlugin(uint64_t slot) const;
@@ -85,7 +93,10 @@ namespace gnubase::ui
 		uint64_t trackOfChannel(uint64_t channel) const;
 		std::string stepKey(uint64_t channel, const std::string& name) const;
 		std::string fieldValue(const std::string& key, const std::string& value, uint64_t read) const;
-		std::string panelRml(const std::string& slot, const engine::Json* plugin, bool settingsB);
+		std::string panelRml(
+			const std::string& slot, const std::vector<const engine::Json*>& parameters, bool hosted, bool settingsB);
+		std::string panelKey(const std::string& pluginId, const engine::Json* builtinPlugin, bool hosted,
+			const std::vector<const engine::Json*>& parameters) const;
 		std::string quickSlotsMenuRml() const;
 
 		EngineBinding& m_binding;
@@ -122,11 +133,16 @@ namespace gnubase::ui
 		engine::Json m_menuParameter;
 		std::string m_menuName;
 		std::set<uint64_t> m_openPanels;
+		std::map<uint64_t, std::string> m_parametersKey; // per channel, the hosted slots parameter.list is for
+		std::map<uint64_t, engine::Json> m_parameters;   // per channel, parameter.list's parameters
+		std::map<uint64_t, std::string> m_slotStatuses;  // per slot, the status plugin.changed reported last
 		bool m_showing = false; // while show sets the controls, whose changes aren't the user's
 		Subscription m_reset;
 		Subscription m_settingsChanged;
 		Subscription m_pluginsChanged;
 		Subscription m_presetsChanged;
+		Subscription m_pluginChanged;
+		Subscription m_historyChanged;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

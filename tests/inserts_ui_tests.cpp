@@ -360,6 +360,88 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 #endif
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("the insert rack's effect control panel shows and edits a hosted effect's parameters", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "gain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:gain"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	app.call("audio.updatePlugins");
+
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+	const std::string first = rack + " .insert[slot=0]";
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
+
+	// The slot's hosted effect reports its Gain through parameter.list; the panel shows it like a built-in effect's
+	// parameter, with the plugin's unit.
+	const std::string gain = first + " valuefield[control=inserts-0-parameter-1]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, gain).size() == 1; }, std::chrono::seconds(30)));
+	CHECK(elements(app, window, first + " .insert-panel .insert-presets").size() == 1);
+	CHECK(element(app, window, first + " .inspector-row[row=\"1\"] .inspector-label").at("text") == "Gain");
+	CHECK(element(app, window, gain + " .valuefield-text").at("text") == "0.0 dB");
+	const Json target = {{"type", "plugin"}, {"slot", slotId}, {"parameter", 1}};
+	const auto value = [&]
+	{
+		return app.call("parameter.get", {{"channel", guitar.channel}, {"target", target}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const auto shown = [&](const std::string& text)
+	{ return element(app, window, gain + " .valuefield-text").at("text") == text; };
+
+	// Typing a value sends parameter.set with the slot's plugin target, as one undo step.
+	const int64_t position = app.call("history.get").at("position").get<int64_t>();
+	type(app, window, gain, "-6");
+	REQUIRE(app.waitUntil([&] { return value() == -6.0; }));
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position + 1);
+	REQUIRE(app.waitUntil([&] { return shown("-6.0 dB"); }));
+
+	// Another client sets it, and undo shows the engine's value again.
+	app.call("parameter.set", {{"channel", guitar.channel}, {"target", target}, {"value", 3.0}});
+	REQUIRE(app.waitUntil([&] { return shown("3.0 dB"); }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return value() == -6.0; }));
+	REQUIRE(app.waitUntil([&] { return shown("-6.0 dB"); }));
+
+	// The parameter's context menu names it for Quick Controls, like a built-in effect's.
+	click(app, window, gain, ui::MouseButton::Right);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").size() == 1; }));
+	CHECK(element(app, window, "#mixer-insert-menu .insert-menu-add-qc .qc-label").at("text") ==
+		"Add \"Gain\" to Quick Controls");
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").empty(); }));
+
+	// Loading a preset replaces the reported value, and the panel shows the newly loaded one.
+	click(app, window, first + " .insert-panel .insert-presets");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-preset-menu.open").size() == 1; }));
+	const std::string loud =
+		"#mixer-preset-menu menuitem.insert-preset[preset-source=\"plugin\"][preset-name=\"Loud\"]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, loud).size() == 1; }, std::chrono::seconds(30)));
+	click(app, window, loud);
+	REQUIRE(app.waitUntil([&] { return value() == 6.0; }, std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return shown("6.0 dB"); }, std::chrono::seconds(30)));
+}
+#endif
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
 TEST_CASE(
 	"the insert rack's Preset Management pop-up lists, loads, saves and removes a slot's presets and follows another "
 	"client",
