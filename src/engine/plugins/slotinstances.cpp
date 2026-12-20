@@ -392,7 +392,11 @@ namespace gnubase::engine::plugins
 					return;
 			}
 			EditorEvent event{EditorEvent::Kind::Key, instance->slot};
-			event.key = key;
+			event.scancode = key.scancode;
+			event.character = key.character;
+			event.modifiers = key.modifiers;
+			event.down = key.down;
+			event.repeat = key.repeat;
 			m_shared->recordEditorEvent(event);
 			m_shared->changed();
 		}

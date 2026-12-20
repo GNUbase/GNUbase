@@ -143,7 +143,7 @@ namespace gnubase::engine::plugins
 
 		// An editor change the plugin asked its host for (HostGui) or that the engine found (removal, failure,
 		// replacement): resized, shown, hidden or closed, or a key it didn't handle. Width and height are set for
-		// Resized only, key for Key only.
+		// Resized only, the key fields for Key only.
 		struct EditorEvent
 		{
 			enum class Kind : uint8_t
@@ -159,7 +159,11 @@ namespace gnubase::engine::plugins
 			uint64_t slot = 0;
 			uint32_t width = 0;
 			uint32_t height = 0;
-			plugin::KeyEvent key;
+			uint32_t scancode = 0; // the key of a Key event: as plugin::KeyEvent has it
+			uint32_t character = 0;
+			uint32_t modifiers = 0;
+			bool down = true;
+			bool repeat = false;
 		};
 
 		// [command thread] Closes the editors of slots whose plugin failed or changed host instance since it opened,

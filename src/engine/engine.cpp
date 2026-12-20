@@ -746,9 +746,8 @@ namespace gnubase::engine
 					break;
 				case plugins::SlotInstances::EditorEvent::Kind::Key:
 					context.emit("plugin.editorKey",
-						{{"slot", event.slot}, {"scancode", event.key.scancode}, {"character", event.key.character},
-							{"modifiers", event.key.modifiers}, {"down", event.key.down},
-							{"repeat", event.key.repeat}});
+						{{"slot", event.slot}, {"scancode", event.scancode}, {"character", event.character},
+							{"modifiers", event.modifiers}, {"down", event.down}, {"repeat", event.repeat}});
 					break;
 				}
 			}
