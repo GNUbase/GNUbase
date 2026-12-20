@@ -5,57 +5,135 @@
 	<script>
 		InstrumentPresets = {}
 		local browser = InstrumentPresets
-		local events = {"instrument.presetsChanged", "channel.changed", "track.removed", "project.reset"}
+		local events = {"instrument.presetsChanged", "plugin.presetsChanged", "channel.changed", "track.removed",
+			"project.reset", "job.finished"}
 		local function escape(value)
 			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
 		end
 		local function message(document, text)
 			document:GetElementById("instrument-preset-message").inner_rml = escape(text)
 		end
-		local function refresh(document)
-			local ok, result = pcall(gnubase.instrument.presets, {channel = tonumber(document:GetAttribute("channel"))})
-			if not ok then message(document, result); return end
-			local st = browser.current
-			st.instrument, st.track = result.instrument, result.track
-			local element = document:GetElementById("instrument-preset-list")
-			local selected, found = element:GetAttribute("value"), false
-			-- A select's inner_rml would add the options to those it has.
-			local select = Element.As.ElementFormControlSelect(element)
-			select:RemoveAll()
-			for _, preset in ipairs(result.presets) do
-				select:Add(escape(preset.name), preset.name)
-				if preset.name == selected then found = true end
-			end
-			if #result.presets == 0 then select:Add("No user presets", "") end
-			element:SetAttribute("value", found and selected or (#result.presets > 0 and result.presets[1].name or ""))
-			st.presets = result.presets
-			for _, id in ipairs({"load", "rename", "remove", "default"}) do
-				local button = document:GetElementById("instrument-preset-" .. id)
-				if #result.presets > 0 then button:RemoveAttribute("disabled") else button:SetAttribute("disabled", "") end
-			end
-			if result.readOnly then document:GetElementById("instrument-preset-save"):SetAttribute("disabled", "") end
-			browser.selected(document)
-		end
 		local function chosen(document)
 			return document:GetElementById("instrument-preset-list"):GetAttribute("value") or ""
 		end
-		-- Default shows whether the chosen preset is its instrument's default preset.
-		function browser.selected(document)
-			local st, name, on = browser.current, chosen(document), false
-			for _, preset in ipairs(st and st.presets or {}) do
-				if preset.name == name then on = preset.default end
+		local function setDisabled(document, id, disabled)
+			local button = document:GetElementById(id)
+			if disabled then button:SetAttribute("disabled", "") else button:RemoveAttribute("disabled") end
+		end
+		local function presetValue(st, preset, index)
+			if st.hosted then return tostring(index) end
+			return preset.name
+		end
+		local function chosenPreset(st, value)
+			for index, preset in ipairs(st.presets or {}) do
+				if presetValue(st, preset, index) == value then return preset end
 			end
+			return nil
+		end
+		-- Default shows whether the chosen preset is its instrument's default preset; the actions match the selection.
+		function browser.selected(document)
+			local st = browser.current
+			if not st then return end
+			local preset = chosenPreset(st, chosen(document))
+			local busy = st.job ~= nil
+			setDisabled(document, "instrument-preset-load", preset == nil or busy)
+			setDisabled(document, "instrument-preset-rename", st.hosted or preset == nil or busy)
+			setDisabled(document, "instrument-preset-remove",
+				busy or preset == nil or (st.hosted and preset.source ~= "user"))
+			setDisabled(document, "instrument-preset-default", st.hosted or preset == nil or busy)
+			setDisabled(document, "instrument-preset-save", st.readOnly or busy)
 			local button = document:GetElementById("instrument-preset-default")
-			if on then button:SetAttribute("checked", "") else button:RemoveAttribute("checked") end
+			if not st.hosted and preset ~= nil and preset.default == true then
+				button:SetAttribute("checked", "")
+			else
+				button:RemoveAttribute("checked")
+			end
+		end
+		local function refresh(document)
+			local st = browser.current
+			if not st then return end
+			if st.refreshing then
+				st.refreshAgain = true
+				return
+			end
+			st.refreshing = true
+			local channel = tonumber(document:GetAttribute("channel"))
+			local ok, listed = pcall(gnubase.instrument.presets, {channel = channel})
+			if not ok then
+				st.refreshing = false
+				message(document, listed)
+				return
+			end
+			st.instrument, st.track, st.readOnly = listed.instrument, listed.track, listed.readOnly
+			local hostedOk, plugin = pcall(gnubase.plugin.presets, {slot = channel})
+			local presets, pending
+			if hostedOk then
+				st.hosted = true
+				presets, pending = plugin.presets, plugin.pending
+			else
+				st.hosted = false
+				presets, pending = listed.presets, false
+			end
+			st.plugin = st.hosted and st.instrument or nil
+			st.presets, st.pending = presets, pending
+			local element = document:GetElementById("instrument-preset-list")
+			local selected, kept = chosen(document), false
+			-- A select's inner_rml would add the options to those it has.
+			local select = Element.As.ElementFormControlSelect(element)
+			select:RemoveAll()
+			for index, preset in ipairs(presets) do
+				local value = presetValue(st, preset, index)
+				select:Add(escape(preset.name), value)
+				if value == selected then kept = true end
+			end
+			if #presets == 0 then select:Add(st.hosted and "No presets" or "No user presets", "") end
+			local first = #presets > 0 and presetValue(st, presets[1], 1) or ""
+			element:SetAttribute("value", kept and selected or first)
+			document:GetElementById("instrument-preset-label").inner_rml = st.hosted and "Preset" or "User preset"
+			st.refreshing = false
+			browser.selected(document)
+			if st.refreshAgain then
+				st.refreshAgain = false
+				refresh(document)
+			end
+		end
+		local function finishJob(document, job)
+			local st = browser.current
+			if not st or st.job ~= job.id or job.state == "running" then return end
+			local done = st.onDone
+			st.job, st.onDone = nil, nil
+			if done then done(document, job) end
+		end
+		-- Plugin presets load and save in background jobs; a fast job can finish before its id is known here.
+		local function startJob(document, command, arguments, done)
+			local st = browser.current
+			if not st or st.job then return end
+			local ok, result = pcall(command, arguments)
+			if not ok then
+				message(document, result)
+				return
+			end
+			st.job, st.onDone = result.job.id, done
+			browser.selected(document)
+			finishJob(document, gnubase.job.get{job = st.job}.job)
+		end
+		local function jobFailed(document, job)
+			message(document, job.error or "The plugin could not finish")
+			browser.selected(document)
 		end
 		local function library(document, command, arguments, done)
 			local ok, result = pcall(command, arguments)
-			if not ok then message(document, result); return false end
+			if not ok then
+				message(document, result)
+				return false
+			end
 			refresh(document)
 			message(document, done)
 			return true
 		end
 		function browser.rename(document)
+			local st = browser.current
+			if st and st.hosted then return end
 			local newName = document:GetElementById("instrument-preset-name"):GetAttribute("value") or ""
 			if library(document, gnubase.instrument.renamePreset, {name = chosen(document), newName = newName},
 				"Renamed") then
@@ -64,9 +142,20 @@
 			end
 		end
 		function browser.remove(document)
-			library(document, gnubase.instrument.removePreset, {name = chosen(document)}, "Removed")
+			local st = browser.current
+			if not st then return end
+			local preset = chosenPreset(st, chosen(document))
+			if not preset then return end
+			if st.hosted then
+				library(document, gnubase.plugin.removePreset, {slot = tonumber(document:GetAttribute("channel")),
+					name = preset.name}, "Removed")
+				return
+			end
+			library(document, gnubase.instrument.removePreset, {name = preset.name}, "Removed")
 		end
 		function browser.default(document)
+			local st = browser.current
+			if st and st.hosted then return end
 			local on = document:GetElementById("instrument-preset-default"):HasAttribute("checked")
 			library(document, gnubase.instrument.setDefaultPreset,
 				{instrument = browser.current.instrument, name = on and "" or chosen(document)},
@@ -74,15 +163,32 @@
 		end
 		function browser.open(document)
 			browser.current = {document = document}
-			refresh(document)
 			local st = browser.current
 			st.follow = function(event)
+				if event.name == "job.finished" then
+					finishJob(document, event.data.job)
+					return
+				end
 				if event.name == "project.reset" or (event.name == "track.removed" and event.data.track == st.track)
 					or (event.name == "channel.changed" and event.data.channel.id == tonumber(document:GetAttribute("channel"))
-						and event.data.channel.instrument ~= st.instrument) then document:Close()
-				elseif event.name == "instrument.presetsChanged" then refresh(document) end
+						and event.data.channel.instrument ~= st.instrument) then
+					document:Close()
+					return
+				end
+				if event.name == "instrument.presetsChanged" and not st.hosted then
+					refresh(document)
+				elseif event.name == "plugin.presetsChanged" and st.hosted then
+					local data = event.data
+					if data.plugin == st.plugin or data.slot == tonumber(document:GetAttribute("channel")) then
+						refresh(document)
+					end
+				end
 			end
+			refresh(document)
+			if browser.current ~= st then return end
 			for _, name in ipairs(events) do gnubase.on(name, st.follow) end
+			-- Discovery may have finished during refresh, before the handler was registered.
+			if st.pending then refresh(document) end
 		end
 		function browser.close(document)
 			local st = browser.current
@@ -101,23 +207,59 @@
 			if shown then button:SetAttribute("checked", "") else button:RemoveAttribute("checked") end
 		end
 		function browser.save(document)
+			local st = browser.current
+			if not st then return end
+			local channel = tonumber(document:GetAttribute("channel"))
+			local name = document:GetElementById("instrument-preset-name"):GetAttribute("value") or ""
 			local attributes = {}
-			for _, name in ipairs(attributeNames) do
-				attributes[name] = document:GetElementById("instrument-preset-" .. name):GetAttribute("value") or ""
+			for _, attribute in ipairs(attributeNames) do
+				attributes[attribute] = document:GetElementById("instrument-preset-" .. attribute):GetAttribute("value") or ""
 			end
-			local ok, result = pcall(gnubase.instrument.savePreset, {
-				channel = tonumber(document:GetAttribute("channel")),
-				name = document:GetElementById("instrument-preset-name"):GetAttribute("value") or "",
+			if st.hosted then
+				startJob(document, gnubase.plugin.savePreset, {slot = channel, name = name, attributes = attributes},
+					function(doc, job)
+						if job.state == "done" then
+							refresh(doc)
+							message(doc, "Saved")
+						else
+							jobFailed(doc, job)
+						end
+					end)
+				return
+			end
+			local ok, result = pcall(gnubase.instrument.savePreset, {channel = channel, name = name,
 				attributes = attributes})
-			if not ok then message(document, result); return end
+			if not ok then
+				message(document, result)
+				return
+			end
 			refresh(document)
-			message(document, #result.missing > 0 and ("Missing sample files: " .. table.concat(result.missing, ", ")) or "Saved")
+			message(document, #result.missing > 0 and ("Missing sample files: " .. table.concat(result.missing, ", ")) or
+				"Saved")
 		end
 		function browser.load(document)
-			local ok, result = pcall(gnubase.instrument.loadPreset, {
-				channel = tonumber(document:GetAttribute("channel")),
-				name = document:GetElementById("instrument-preset-list"):GetAttribute("value") or ""})
-			if not ok then message(document, result); return end
+			local st = browser.current
+			if not st then return end
+			local channel = tonumber(document:GetAttribute("channel"))
+			if st.hosted then
+				local preset = chosenPreset(st, chosen(document))
+				if not preset then return end
+				startJob(document, gnubase.plugin.loadPreset, {slot = channel, name = preset.name,
+					source = preset.source, location = preset.location, key = preset.key, category = preset.category},
+					function(doc, job)
+						if job.state == "done" then
+							doc:Close()
+						else
+							jobFailed(doc, job)
+						end
+					end)
+				return
+			end
+			local ok, result = pcall(gnubase.instrument.loadPreset, {channel = channel, name = chosen(document)})
+			if not ok then
+				message(document, result)
+				return
+			end
 			document:Close()
 		end
 	</script>
@@ -125,7 +267,7 @@
 <body onshow="InstrumentPresets.open(document)" onunload="InstrumentPresets.close(document)">
 	<dialog id="instrument-presets-dialog">
 		<div class="dialog-titlebar">Instrument Sound Presets</div>
-		<div class="preset-row"><label for="instrument-preset-list">User preset</label>
+		<div class="preset-row"><label id="instrument-preset-label" for="instrument-preset-list">User preset</label>
 			<select id="instrument-preset-list" onchange="InstrumentPresets.selected(document)"/></div>
 		<div class="preset-buttons">
 			<button id="instrument-preset-rename" disabled title="Rename the preset to the name below"

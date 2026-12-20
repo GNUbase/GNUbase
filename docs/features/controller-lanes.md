@@ -356,7 +356,8 @@ the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key edit
   filled from the track and its OK sending `track.set`, also a Down changed with Link on, and the draw tool's events on
   the lane snapping to the grid with Snap on and staying where painted with it off; the lane menus' rhombus for the
   controllers with events and their submenus, each lane's value at the project cursor as it moves, and a drag of the
-  divider sizing the lanes, kept as `lanesHeight`. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`.
+  divider sizing the lanes, kept as `lanesHeight`; a press on a program change lane's top pixel row reaching the lane, not the
+  note display above it, at seven UI scales (#864). `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`.
   `tests/uithemes_tests.cpp`: every theme draws play probability and velocity variance bars dashed.
   `tests/theme_tests.cpp`: every theme draws the pitchbend lane's middle semitone line stronger than the others.
 - `tests/parametercontrollers_tests.cpp`: registered and assignable controller events and their numbers, saved with the

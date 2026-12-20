@@ -933,13 +933,15 @@ namespace gnubase::ui
 		menus.emplace_back(R"(<menu id="mixer-direct-routing-menu">)",
 			R"(<menuitem type="toggle" direct-routing="summing" checked="">Summing Mode</menuitem>)");
 		menus.emplace_back(R"(<menu id="mixer-meter-menu">)", g_meterItems);
-		// The Quick Controls section header's menu (reference manual pp. 495-496).
+		// The Quick Controls section header's menu (reference manual pp. 495-496, 1012-1013).
 		menus.emplace_back(R"(<menu id="mixer-quickcontrols-menu">)",
 			R"(<menuitem submenu="quickControlsView">)" + encode(strings.text("quickControls.showAs")) + R"(<menu>)" +
 				R"(<menuitem quick-controls-view="combined">)" + encode(strings.text("quickControls.combined")) +
 				"</menuitem>"
 				R"(<menuitem quick-controls-view="separate" checked="">)" +
-				encode(strings.text("quickControls.separate")) + "</menuitem></menu></menuitem>");
+				encode(strings.text("quickControls.separate")) + R"(</menuitem></menu></menuitem>)" +
+				R"(<menuitem quick-controls-show-automated>)" + encode(strings.text("quickControls.showAutomated")) +
+				"</menuitem>");
 		menus.emplace_back(R"(<menu id="mixer-layout-pane" class="setup-pane">)", layout);
 		for (const auto& [open, items] : menus)
 		{
@@ -980,6 +982,7 @@ namespace gnubase::ui
 					{
 						m_sendSource.reset(); // a new project may reuse the same channel ids and rows
 						m_directSource.reset();
+						m_quickSource.reset();
 						m_writing.clear();       // and the lanes its write passes ran on
 						m_pendingClicks.clear(); // the old project's channels' clicks, whose ids the new one's may have
 						showHistoryButtons(false, false);
@@ -2081,8 +2084,9 @@ namespace gnubase::ui
 			widgets::Options choices = assignments;
 			if (target.is_object() && target.contains("track"))
 			{
+				const Json tracks = m_project.value("tracks", Json::array());
 				const Json* other = nullptr;
-				for (const Json& each : m_project.value("tracks", Json::array()))
+				for (const Json& each : tracks)
 					if (each.value("id", Json()) == target.at("track"))
 						other = &each;
 				choices.emplace_back(target.dump(),
@@ -2255,6 +2259,44 @@ namespace gnubase::ui
 				else if (!m_binding.sending(what))
 					requestQuickControl(track, false);
 			});
+	}
+
+	void Mixer::showAutomatedQuickControls(uint64_t track)
+	{
+		// The automation tracks of the slots' parameters that have automation, and volume's always (pp. 1012-1013).
+		const auto listed = m_quickControls.find(track);
+		if (listed == m_quickControls.end() || !m_actions.showAutomation)
+			return;
+		const Json automation = m_project.value("automation", Json::array());
+		std::map<uint64_t, std::vector<Json>> shown;
+		std::vector<std::pair<uint64_t, Json>> seen;
+		for (const Json& slot : listed->second)
+		{
+			Json target = slot.value("target", Json());
+			if (!target.is_object() || !slot.contains("name"))
+				continue;
+			uint64_t laneTrack = track;
+			if (target.contains("track")) // another track's parameter (p. 1012) is on its lane there
+			{
+				laneTrack = target.at("track").get<uint64_t>();
+				target.erase("track");
+			}
+			if (std::any_of(seen.begin(), seen.end(),
+					[&](const auto& other) { return other.first == laneTrack && other.second == target; }))
+				continue;
+			seen.emplace_back(laneTrack, target);
+			const Json* lane = nullptr;
+			for (const Json& each : automation)
+				if (each.at("track") == laneTrack && each.at("target") == target)
+				{
+					lane = &each;
+					break;
+				}
+			if (target.at("type") == "volume" || (lane != nullptr && !lane->at("points").empty()))
+				shown[laneTrack].push_back(target);
+		}
+		for (const auto& [laneTrack, targets] : shown)
+			m_actions.showAutomation(laneTrack, targets);
 	}
 
 	void Mixer::showQuickControlsView()
@@ -4526,6 +4568,16 @@ namespace gnubase::ui
 					: QuickControlsView::Separate;
 				showQuickControlsView();
 			}
+			else if (target->HasAttribute("quick-controls-show-automated"))
+			{
+				Rml::Element* source = m_quickSource.get();
+				m_quickSource.reset();
+				if (source != nullptr && m_root && m_root->Contains(source))
+				{
+					if (const MixerChannel* channel = channelOf(source); channel != nullptr && channel->track != 0)
+						showAutomatedQuickControls(channel->track);
+				}
+			}
 			else if (target->HasAttribute("eq-transition")) // EQ/Filter Transition (pp. 461-462)
 			{
 				m_binding.send(
@@ -4667,8 +4719,13 @@ namespace gnubase::ui
 		{
 			const int button = event.GetParameter<int>("button", 0);
 			if (button == 1)
+			{
+				m_quickSource.reset();
+				if (Rml::Element* header = closest(target, "mixer-quick-controls-header", m_root.get()))
+					m_quickSource = header->GetObserverPtr();
 				if (Rml::Element* section = closest(target, "mixer-direct-routing", m_root.get()))
 					showDirectRoutingMenu(*section);
+			}
 			if (button == 1)
 				if (Rml::Element* row = closest(target, "mixer-row", m_root.get());
 					row != nullptr && row->HasAttribute("send"))
