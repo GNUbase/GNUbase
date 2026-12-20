@@ -3019,3 +3019,20 @@ TEST_CASE("freeze refusals include standalone returns among the supported track 
 	CHECK_THAT(reject(session.client, command, {{"tracks", {midi.at("track").at("id")}}}),
 		ContainsSubstring("standalone rack returns"));
 }
+
+TEST_CASE("a real-time mixdown's plugins are activated and process in real-time mode", "[integration]")
+{
+	Session session;
+	const auto source = session.addTrack("Source");
+	session.insertGain(source.channel, -6);
+	const auto modes = std::make_shared<Modes>();
+	session.engine.setRenderPluginFactory(
+		[modes](const std::string& plugin, uint32_t channels, gnubase::plugin::Host& host)
+		{ return std::make_unique<ModeRecorder>(processors::BuiltinFactory(channels).create(plugin, host), modes); });
+	run(session.client, "mixdown.export",
+		{{"folder", session.folder.path().u8string()}, {"name", "realtime"}, {"start", 0}, {"end", 7000},
+			{"realTime", true}});
+	CHECK(modes->activated == std::vector<gnubase::plugin::ProcessMode>{gnubase::plugin::ProcessMode::Realtime});
+	CHECK(modes->offlineBlocks.load() == 0);
+	CHECK(modes->realtimeBlocks.load() > 0);
+}

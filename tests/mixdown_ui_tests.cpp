@@ -1076,3 +1076,65 @@ TEST_CASE("mixdown FLAC compression controls affect queued jobs and exported fil
 	const auto reader = engine::AudioFileReader::open((dir.path() / "out" / "Mixdown.flac").u8string());
 	CHECK(reader->info().frames == 1001);
 }
+
+TEST_CASE("mixdown naming scheme and real-time controls reach saved jobs and exported files", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	const uint64_t lead = addTrack(app, dir);
+	app.call("transport.set", {{"left", 0}, {"right", 1000}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	type(app, "#mixdown-folder", (dir.path() / "out").u8string());
+	click(app, "#mixdown-channel-" + std::to_string(mainMixId(app)));
+	click(app, "#mixdown-channel-" + std::to_string(lead));
+	click(app, "#mixdown-naming-toggle");
+	CHECK(element(app, "#mixdown-scheme-preview").value("text", std::string()).empty());
+	click(app, "#mixdown-scheme-use");
+	choose(app, "#mixdown-scheme-attribute", 1); // Free Text
+	type(app, "#mixdown-scheme-text", "take");
+	click(app, "#mixdown-scheme-add");
+	choose(app, "#mixdown-scheme-attribute", 3); // Channel Name
+	click(app, "#mixdown-scheme-add");
+	type(app, "#mixdown-scheme-separator", "_");
+	type(app, "#mixdown-scheme-counter", "5");
+	choose(app, "#mixdown-scheme-attribute", 2); // Counter
+	click(app, "#mixdown-scheme-add");
+	choose(app, "#mixdown-scheme-digits", 2);
+	CHECK_THAT(element(app, "#mixdown-scheme-result").value("text", std::string()),
+		ContainsSubstring("take | Channel Name | Counter"));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, "#mixdown-scheme-preview").value("text", std::string()) == "take_Lead_005"; }));
+	click(app, "#mixdown-realtime");
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+	const Json saved = app.call("mixdown.queueGet").at("entries")[0].at("settings");
+	CHECK(saved.at("realTime") == true);
+	CHECK(saved.at("namingScheme").at("separator") == "_");
+	CHECK(saved.at("namingScheme").at("counterStart") == 5);
+	CHECK(saved.at("namingScheme").at("digits") == 3);
+	REQUIRE(saved.at("namingScheme").at("attributes").size() == 3);
+	CHECK(saved.at("namingScheme").at("attributes")[0] == Json({{"type", "freeText"}, {"text", "take"}}));
+	CHECK(saved.at("namingScheme").at("attributes")[1] == Json({{"type", "channelName"}}));
+
+	// A saved job brings its scheme back, and one without a scheme clears it.
+	click(app, "#mixdown-scheme-clear");
+	click(app, "#mixdown-realtime");
+	CHECK(element(app, "#mixdown-scheme-result").value("text", std::string()).empty());
+	click(app, "#mixdown-job-1");
+	CHECK_THAT(element(app, "#mixdown-scheme-result").value("text", std::string()),
+		ContainsSubstring("take | Channel Name | Counter"));
+	CHECK(element(app, "#mixdown-realtime").at("attributes").contains("checked"));
+	CHECK(element(app, "#mixdown-scheme-separator").at("value") == "_");
+
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	const Json jobs = app.call("job.list").at("jobs");
+	REQUIRE(jobs.size() == 1);
+	const Json files = exported(app, jobs[0].at("id"));
+	REQUIRE(files.size() == 1);
+	CHECK(std::filesystem::path(files[0].at("path").get<std::string>()).filename() == "take_Lead_005.wav");
+}
