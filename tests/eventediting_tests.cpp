@@ -865,6 +865,15 @@ TEST_CASE("an info tip shows a dragged event's new start, end and length until t
 		CHECK(dragInfo(f, "start") == "Start: 0:00:02.000");
 		CHECK(dragInfo(f, "end") == "End: 0:00:02.800");
 		CHECK(dragInfo(f, "length") == "Length: 0:00:00.800");
+		// Moved down, the size stays and no new preview comes, but the tip follows the mouse.
+		Rml::Element* tip = f.document.QuerySelector(".event-display .drag-info");
+		REQUIRE(tip != nullptr);
+		const auto top = [tip, lanes] { return tip->GetAbsoluteTop() - lanes->GetAbsoluteTop(); };
+		CHECK(top() < 80.0F);
+		move(278, 80);
+		context.Update(); // the move came past the shell, which sees nothing new to draw
+		CHECK(top() > 80.0F);
+		CHECK(dragInfo(f, "end") == "End: 0:00:02.800");
 		context.ProcessMouseButtonUp(0, 0);
 		f.step();
 		CHECK(dragInfo(f, "start").empty());

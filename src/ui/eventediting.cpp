@@ -1443,6 +1443,7 @@ namespace gnubase::ui
 			m_resizeDx = dx;
 			narrowToPressed();
 			previewResize(resizeParameters(dx, m_drag));
+			showDragInfo(); // at the mouse also while the preview's size stays the same
 			return;
 		}
 		if (m_drag == Drag::Repeat)
