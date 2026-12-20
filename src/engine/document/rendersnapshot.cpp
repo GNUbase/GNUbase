@@ -645,6 +645,20 @@ namespace gnubase::engine
 				dsp::StretchPreset::Quality, {}});
 		}
 
+		// Whether a folder around a track has the state: folders without a group channel mute and solo the tracks
+		// inside them, nested folders included (#2726).
+		bool folderHas(const Project& project, ObjectId track, bool Track::* state)
+		{
+			for (ObjectId folder = project.trackById.at(track).parent; folder != 0;)
+			{
+				const Track& around = project.trackById.at(folder);
+				if (around.*state)
+					return true;
+				folder = around.parent;
+			}
+			return false;
+		}
+
 		// Mute, solo and disabled tracks: with a channel soloed, only soloed channels, those they play into and those
 		// that play into them are heard, and channels with solo defeat with those they play into (feeds: the channels
 		// each channel plays or sends into, by index). Pre-fader sends don't follow the mute button, so only a channel
@@ -658,7 +672,7 @@ namespace gnubase::engine
 			for (size_t i = 0; i < count; ++i)
 			{
 				const Channel& channel = project.channels.at(snapshot.channels[i].id);
-				if (channel.solo)
+				if (channel.solo || folderHas(project, snapshot.channels[i].track, &Track::solo))
 					soloed.push_back(i);
 				else if (channel.soloDefeat)
 					defeated.push_back(i);
@@ -688,15 +702,19 @@ namespace gnubase::engine
 				reach(fedBy, soloed);
 				reach(feeds, defeated);
 			}
-			// Mute automation that plays overrides the mute button (ChannelFader::Mute).
+			// Mute automation that plays overrides the mute button (ChannelFader::Mute), but not a muted folder's: its
+			// tracks' mute lanes don't play (compile leaves them out).
 			std::set<ObjectId> automated;
 			for (const auto& [id, lane] : project.automation)
-				if (lane.target.type == AutomationTargetType::Mute && readsAutomation(lane) && !lane.points.empty())
+				if (lane.target.type == AutomationTargetType::Mute && readsAutomation(lane) && !lane.points.empty() &&
+					!folderHas(project, lane.track, &Track::mute))
 					automated.insert(lane.track);
 			for (size_t i = 0; i < count; ++i)
 			{
 				RenderChannel& channel = snapshot.channels[i];
-				const bool muted = project.channels.at(channel.id).mute && automated.count(channel.track) == 0;
+				const bool muted =
+					(project.channels.at(channel.id).mute || folderHas(project, channel.track, &Track::mute)) &&
+					automated.count(channel.track) == 0;
 				const bool quiet = !heard[i] || !project.trackById.at(channel.track).enabled;
 				channel.silent = quiet || muted;
 				channel.quiet = quiet;
@@ -1957,6 +1975,9 @@ namespace gnubase::engine
 			}
 			if (!readsAutomation(lane) || lane.points.empty() || (channel == trackChannel.end() && !vca) ||
 				(track.frozen && !afterFreeze(lane.target, *track.frozen, project.channels.at(track.channel))))
+				continue;
+			// A muted folder wins over the mute lanes of the tracks inside it (#2726).
+			if (lane.target.type == AutomationTargetType::Mute && folderHas(project, lane.track, &Track::mute))
 				continue;
 			// Gaps (reference manual p. 881) are steps to the static value; a mute lane's is the mute button. A VCA
 			// fader's curve is multiplied into other channels' curves here, so its gaps get its static volume now.
