@@ -1458,7 +1458,7 @@ TEST_CASE("MCP clients list, load, save, step and remove a hosted instrument's p
 	mcp.call("channel_set", {{"channel", channel}, {"instrument", "test:synth"}});
 	const Json volume = waitInstrumentParameter(mcp, channel, "Volume");
 	REQUIRE(!volume.is_null());
-	const Json volumeTarget = volume.at("target");
+	const Json& volumeTarget = volume.at("target");
 
 	// The synth's factory presets discover in the background and plugin.presetsChanged announces when ready.
 	Json listed = mcp.call("plugin_presets", {{"slot", channel}});
