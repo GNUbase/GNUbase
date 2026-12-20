@@ -1863,9 +1863,10 @@ meter .meter-peak
 	text-align: center;
 }
 
-/* The event volume while its control is dragged (docs/features/volume-curves.md), beside it; code places it and the
-   display gives it the tooltip's look. */
-.event-display .volume-readout
+/* The event volume while its control is dragged (docs/features/volume-curves.md), beside it, and the info tip while
+   events are moved or resized (docs/features/parts-and-events.md), at the mouse; code places them and the display
+   gives them the tooltip's look. */
+.event-display .volume-readout, .event-display .drag-info
 {
 	display: none;
 	position: absolute;
@@ -1874,9 +1875,27 @@ meter .meter-peak
 	white-space: nowrap;
 }
 
-.event-display .volume-readout.shown
+.event-display .volume-readout.shown, .event-display .drag-info.shown
 {
 	display: block;
+}
+
+/* Clear of the mouse pointer, on whichever side of it the code puts the tip. */
+.event-display .drag-info
+{
+	margin: 20dp 0dp 0dp 12dp;
+}
+
+.event-display .drag-info.before
+{
+	margin-left: 0dp;
+	margin-right: 12dp;
+}
+
+.event-display .drag-info.above
+{
+	margin-top: 0dp;
+	margin-bottom: 8dp;
 }
 
 /* Why the engine refused an edit of events (#1367), a little longer and wider than a tool's name. */
