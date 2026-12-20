@@ -273,7 +273,8 @@ TEST_CASE("the tempo track's lane snaps new and moved tempo events to the projec
 	REQUIRE(fixture.waitUntil(
 		[&fixture] { return fixture.tempoTrack()[1].at("position").get<int64_t>() == 4 * g_quarter; }));
 
-	// With snap off the event goes where the mouse is: 2.2 s is four and four tenths of a quarter (p. 1452).
+	// With snap off the event goes where the mouse is (p. 1452). It plays 100 BPM now, after 2 s at 120 BPM, so 2.2 s
+	// is 4 and a third quarters.
 	fixture.call("snap.set", {{"on", false}});
 	REQUIRE(fixture.waitUntil([&fixture] { return !fixture.display.snap().on; }));
 	fixture.automation.drag(std::nullopt, centre(*fixture.points()[1]), fixture.at(2.2, curve.GetOffsetHeight()));
@@ -281,18 +282,63 @@ TEST_CASE("the tempo track's lane snaps new and moved tempo events to the projec
 	REQUIRE(fixture.waitUntil(
 		[&fixture]
 		{
-			return std::abs(fixture.tempoTrack()[1].at("position").get<int64_t>() - (4.4 * g_quarter)) <
+			return std::abs(fixture.tempoTrack()[1].at("position").get<int64_t>() - (4.0 + (1.0 / 3.0)) * g_quarter) <
 				g_quarter / 10.0;
 		}));
+}
+
+TEST_CASE("the tempo track's lane snaps to other tempo events and to the cursor with those snap types", "[unit]")
+{
+	Fixture fixture;
+	fixture.call("track.add", {{"type", "audio"}});
+	fixture.call("track.add", {{"type", "tempo"}});
+	fixture.call("project.set", {{"tempoTrackActive", true}});
+	// Events at 2 s and 5 s, at 120 BPM like the rest: a quarter is half a second.
+	fixture.call("tempo.add", {{"position", 4 * g_quarter}, {"bpm", 120.0}, {"ramp", false}});
+	fixture.call("tempo.add", {{"position", 10 * g_quarter}, {"bpm", 120.0}, {"ramp", false}});
+	Rml::Element& curve = fixture.curve();
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.points().size() == 3; }));
+	const double near = 3.0 * fixture.display.view().scale; // seconds: 3 dp, within the 8 dp that magnets pull from
+
+	// Events: a click 3 dp from the event at 2 s, but away from it in tempo, adds an event on it, which tempo.add
+	// changes to the clicked tempo, instead of one at the mouse.
+	fixture.call("snap.set", {{"on", true}, {"type", "events"}});
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.display.snap().type == engine::SnapType::Events; }));
+	fixture.click(fixture.at(2.0 + near, 0.0));
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.tempoTrack()[1].at("bpm").get<double>() > 125.0; }));
+	CHECK(fixture.tempoTrack().size() == 3);
+	CHECK(fixture.tempoTrack()[1].at("position").get<int64_t>() == 4 * g_quarter);
+
+	// A dragged event doesn't snap back to where it was, only to other events: the last one goes where the mouse is,
+	// 3 dp to the right of its old place.
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.points().size() == 3; }));
+	const ui::Target last = centre(*fixture.points()[2]);
+	fixture.automation.drag(std::nullopt, last, fixture.at(5.0 + near, curve.GetOffsetHeight() / 2.0));
+	fixture.step();
+	REQUIRE(fixture.waitUntil(
+		[&fixture] { return fixture.tempoTrack()[2].at("position").get<int64_t>() > 10 * g_quarter; }));
+	CHECK(fixture.tempoTrack().size() == 3);
+
+	// Cursor: with the cursor at 3.5 s, a click 3 dp from it adds an event at the cursor. The event at 2 s plays 140
+	// BPM now, so the 1.5 s after it are 3.5 quarters.
+	fixture.call("snap.set", {{"type", "cursor"}});
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.display.snap().type == engine::SnapType::Cursor; }));
+	const double rate = fixture.call("project.get").at("sampleRate").get<double>();
+	fixture.call("transport.locate", {{"position", static_cast<int64_t>(3.5 * rate)}});
+	REQUIRE(fixture.waitUntil([&fixture] { return std::abs(fixture.display.cursor() - 3.5) < 0.001; }));
+	fixture.click(fixture.at(3.5 + near, curve.GetOffsetHeight() / 2.0));
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.tempoTrack().size() == 4; }));
+	CHECK(fixture.tempoTrack()[2].at("position").get<int64_t>() == Approx(7.5 * g_quarter).margin(2));
 }
 
 TEST_CASE("the tempo track editor snaps new and moved tempo events to the project's grid", "[ui]")
 {
 	test::UiApp app{{1000, 600}};
 	app.appUi().showProject();
-	app.call("project.set", {{"tempoTrackActive", true}});
-	// An event at 101 s, off the two-second bar grid at 120 BPM.
-	app.call("tempo.add", {{"position", 202 * g_quarter}, {"bpm", 100.0}, {"ramp", false}});
+	// A 40 s project, so that a bar of 2 s at 120 BPM is wide, about 50 dp, on the editor's curve.
+	app.call("project.set", {{"tempoTrackActive", true}, {"length", 40.0}});
+	// An event at 10.5 s, off the bar grid, at the same tempo, so that a quarter is half a second throughout.
+	app.call("tempo.add", {{"position", 21 * g_quarter}, {"bpm", 120.0}, {"ramp", false}});
 	app.ui().key(std::nullopt, "Mod+T");
 	REQUIRE(app.waitUntil([&app] { return app.appUi().tempoEditor() != nullptr; }));
 	const ui::WindowId window = app.appUi().tempoWindow();
@@ -317,10 +363,10 @@ TEST_CASE("the tempo track editor snaps new and moved tempo events to the projec
 			document.QuerySelectorAll(points, ".tempo-point");
 			return points.size() == 2;
 		}));
-	// The editor shows the whole 600 s project with 8 dp on either side (place()).
+	// The editor shows the whole 40 s project with 8 dp on either side (place()).
 	const float ratio = area->GetContext() == nullptr ? 1.0F : area->GetContext()->GetDensityIndependentPixelRatio();
 	const double width = (area->GetClientWidth() / ratio) - 16.0;
-	const double scale = 600.0 / width;
+	const double scale = 40.0 / width;
 	const double start = -8.0 * scale;
 	const auto xOf = [&](double seconds)
 	{ return static_cast<int>(std::lround(area->GetAbsoluteLeft() + (((seconds - start) / scale) * ratio))); };
@@ -333,13 +379,13 @@ TEST_CASE("the tempo track editor snaps new and moved tempo events to the projec
 			static_cast<int>(element.GetAbsoluteTop() + (element.GetOffsetHeight() / 2.0F))};
 	};
 	const ui::Point at = centrePoint(*points[1]);
-	// Dragged from 101 s to 105.4 s, the event snaps to the bar at 106 s, 212 quarters.
-	app.ui().drag(window, ui::Target{"", 0, at}, ui::Target{"", 0, ui::Point{xOf(105.4), at.y}});
+	// Dragged from 10.5 s to 12.6 s, 25.2 quarters, the event snaps to the bar at 12 s, 24 quarters.
+	app.ui().drag(window, ui::Target{"", 0, at}, ui::Target{"", 0, ui::Point{xOf(12.6), at.y}});
 	app.shell().step(milliseconds(0));
 	REQUIRE(app.waitUntil([&app]
-		{ return app.call("project.get").at("tempoTrack")[1].at("position").get<int64_t>() == 212 * g_quarter; }));
+		{ return app.call("project.get").at("tempoTrack")[1].at("position").get<int64_t>() == 24 * g_quarter; }));
 
-	// With snap off, a drag lands where the mouse is: 111 s, a quarter note off the two-second grid.
+	// With snap off, a drag lands where the mouse is: 17 s, 34 quarters, half a bar from the grid lines.
 	app.call("snap.set", {{"on", false}});
 	REQUIRE(app.waitUntil([&app] { return app.call("snap.get").at("on") == false; }));
 	app.shell().step(milliseconds(0)); // snap.changed reaches the editor
@@ -348,19 +394,19 @@ TEST_CASE("the tempo track editor snaps new and moved tempo events to the projec
 		{
 			Rml::ElementList found;
 			document.QuerySelectorAll(found, ".tempo-point");
-			return found.size() == 2 && found[1]->GetAttribute<int64_t>("position", 0) == 212 * g_quarter;
+			return found.size() == 2 && found[1]->GetAttribute<int64_t>("position", 0) == 24 * g_quarter;
 		}));
 	points.clear();
 	document.QuerySelectorAll(points, ".tempo-point");
 	REQUIRE(points.size() == 2);
 	const ui::Point moved = centrePoint(*points[1]);
-	app.ui().drag(window, ui::Target{"", 0, moved}, ui::Target{"", 0, ui::Point{xOf(111.0), moved.y}});
+	app.ui().drag(window, ui::Target{"", 0, moved}, ui::Target{"", 0, ui::Point{xOf(17.0), moved.y}});
 	app.shell().step(milliseconds(0));
 	REQUIRE(app.waitUntil(
 		[&app]
 		{
 			const int64_t position = app.call("project.get").at("tempoTrack")[1].at("position").get<int64_t>();
-			return std::abs(position - (222 * g_quarter)) < (g_quarter * 3) / 2;
+			return std::abs(position - (34 * g_quarter)) < g_quarter / 2;
 		}));
 }
 
