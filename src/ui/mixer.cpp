@@ -932,6 +932,10 @@ namespace gnubase::ui
 			R"(<menuitem id="mixer-send-add-effect">Add Effect Track to Send...</menuitem>)");
 		menus.emplace_back(R"(<menu id="mixer-direct-routing-menu">)",
 			R"(<menuitem type="toggle" direct-routing="summing" checked="">Summing Mode</menuitem>)");
+		menus.emplace_back(R"(<menu id="mixer-panner-menu">)",
+			R"(<menuitem panner-mode="balance" checked="">)" + encode(m_strings.text("mixer.pannerBalance")) +
+				R"(</menuitem><menuitem panner-mode="combined">)" + encode(m_strings.text("mixer.pannerCombined")) +
+				"</menuitem>");
 		menus.emplace_back(R"(<menu id="mixer-meter-menu">)", g_meterItems);
 		// The Quick Controls section header's menu (reference manual pp. 495-496, 1012-1013).
 		menus.emplace_back(R"(<menu id="mixer-quickcontrols-menu">)",
@@ -983,6 +987,7 @@ namespace gnubase::ui
 						m_sendSource.reset(); // a new project may reuse the same channel ids and rows
 						m_directSource.reset();
 						m_quickSource.reset();
+						m_pannerSource.reset();
 						m_writing.clear();       // and the lanes its write passes ran on
 						m_pendingClicks.clear(); // the old project's channels' clicks, whose ids the new one's may have
 						showHistoryButtons(false, false);
@@ -2375,13 +2380,22 @@ namespace gnubase::ui
 				rml += R"(<div class="mixer-panner"><knob class="mixer-pan" param="midiPan" title="Pan" min="0" )"
 					   R"(max="127" default="64" step="1"/></div>)";
 			if (audio)
+			{
+				const std::string pannerMenu =
+					channel->channel->at("format") == "stereo" ? R"( contextmenu="mixer-panner-menu")" : "";
 				rml += R"(<div class="mixer-panner"><button type="toggle" class="toggle" param="panBypass" )"
 					   R"(title="Pan Bypass">B</button>)"
-					   R"(<knob class="mixer-pan" param="pan" title="Pan" min="-1" max="1" default="0" step="0.01"/>)"
-					   R"(<knob class="mixer-pan mixer-pan-side" param="panLeft" title="Pan Left" min="-1" max="1" )"
-					   R"(default="-1" step="0.01"/>)"
-					   R"(<knob class="mixer-pan mixer-pan-side" param="panRight" title="Pan Right" min="-1" max="1" )"
-					   R"(default="1" step="0.01"/></div>)";
+					   R"(<knob class="mixer-pan" param="pan" title="Pan" min="-1" max="1" default="0" step="0.01")" +
+					pannerMenu +
+					R"(/>)"
+					R"(<knob class="mixer-pan mixer-pan-side" param="panLeft" title="Pan Left" min="-1" max="1" )"
+					R"(default="-1" step="0.01")" +
+					pannerMenu +
+					R"(/>)"
+					R"(<knob class="mixer-pan mixer-pan-side" param="panRight" title="Pan Right" min="-1" max="1" )"
+					R"(default="1" step="0.01")" +
+					pannerMenu + R"(/></div>)";
+			}
 			if (vca) // instead of the panner, the link group it controls, and its pop-up menu (p. 516)
 				rml += R"(<div class="mixer-row mixer-vca"><select class="mixer-vca-group" )"
 					   R"(title="VCA Channel Controls Link Group"/><button class="mixer-vca-menu icon-only" )"
@@ -3142,6 +3156,21 @@ namespace gnubase::ui
 		m_directSource = section.GetObserverPtr();
 		const Json& json = channel->channel != nullptr ? *channel->channel : *channel->bus;
 		setChecked(*item, json.value("directRouting", Json::object()).value("summing", false));
+	}
+
+	void Mixer::showPannerMenu(Rml::Element& control)
+	{
+		m_pannerSource.reset();
+		Rml::Element* pannerMenu = menu("mixer-panner-menu");
+		const MixerChannel* channel = channelOf(&control);
+		if (pannerMenu == nullptr || channel == nullptr || channel->channel == nullptr ||
+			channel->channel->at("format") != "stereo")
+			return;
+		const std::string current = channel->channel->value("panner", std::string("balance"));
+		for (int i = 0; i < pannerMenu->GetNumChildren(); ++i)
+			if (Rml::Element* item = pannerMenu->GetChild(i); item->HasAttribute("panner-mode"))
+				setChecked(*item, attribute(*item, "panner-mode") == current);
+		m_pannerSource = control.GetObserverPtr();
 	}
 
 	const MixerChannel* Mixer::channelOf(Rml::Element* element) const
@@ -4561,6 +4590,23 @@ namespace gnubase::ui
 				m_binding.send(
 					"settings.set", {{"key", "meter.position"}, {"value", attribute(*target, "meter-position")}});
 			}
+			else if (target->HasAttribute("panner-mode"))
+			{
+				Rml::Element* source = m_pannerSource.get();
+				m_pannerSource.reset();
+				if (source != nullptr && m_root && m_root->Contains(source))
+					if (const MixerChannel* channel = channelOf(source);
+						channel != nullptr && channel->channel != nullptr && channel->channel->at("format") == "stereo")
+					{
+						const std::string mode = attribute(*target, "panner-mode");
+						if (mode != channel->channel->value("panner", std::string("balance")))
+						{
+							Json parameters = {{"channel", channel->id}, {"panner", mode}};
+							applyLinkModes(parameters);
+							m_binding.send("channel.set", std::move(parameters));
+						}
+					}
+			}
 			else if (target->HasAttribute("quick-controls-view"))
 			{
 				m_quickControlsView = attribute(*target, "quick-controls-view") == "combined"
@@ -4730,6 +4776,9 @@ namespace gnubase::ui
 				if (Rml::Element* row = closest(target, "mixer-row", m_root.get());
 					row != nullptr && row->HasAttribute("send"))
 					showSendMenu(*row);
+			if (button == 1)
+				if (Rml::Element* pan = closest(target, "mixer-pan", m_root.get()))
+					showPannerMenu(*pan);
 			if (Rml::Element* control = target->GetTagName() == "select" ? target : target->Closest("select");
 				button == 0 && control != nullptr &&
 				(attribute(*control, "param") == "input" || attribute(*control, "param") == "output"))

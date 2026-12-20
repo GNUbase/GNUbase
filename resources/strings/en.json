@@ -490,6 +490,8 @@
 	"menu.studio.onScreenKeyboard": "On-Screen Keyboard",
 	"menu.studio.pluginManager": "Plug-in Manager",
 	"menu.studio.studioSetup": "Studio Setup...",
+	"mixer.pannerBalance": "Stereo Balance Panner",
+	"mixer.pannerCombined": "Stereo Combined Panner",
 	"mixer.title": "Mixer",
 	"panelWindow.dock": "Dock",
 	"panelWindow.dockTip": "Dock the panel in its zone",

@@ -1718,6 +1718,89 @@ TEST_CASE("the channel strip's pre, equalizer and strip sections and the panner 
 	CHECK(!has(element(app, window, control("pre.phase")), "checked"));
 }
 
+TEST_CASE("a stereo channel's pan control menu chooses the balance or combined panner", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Json monoAdded = app.call("track.add", {{"type", "audio"}, {"name", "Mono"}, {"format", "mono"}});
+	const uint64_t mono = monoAdded.at("channel").at("id").get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	const auto control = [&](uint64_t channel, const char* param)
+	{ return strip(channel) + " [param=\"" + param + "\"]"; };
+	const auto openMenu = [&](Window which, uint64_t channel, const char* param)
+	{
+		app.ui().click(which, {control(channel, param), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil([&] { return has(element(app, which, "#mixer-panner-menu"), "open"); }));
+	};
+	const auto checked = [&](Window which, const char* mode)
+	{
+		return has(
+			element(app, which, std::string("#mixer-panner-menu menuitem[panner-mode=") + mode + "]"), "checked");
+	};
+	const auto history = [&] { return app.call("history.get").at("position").get<int64_t>(); };
+
+	// Balance by default. Choosing it again changes nothing.
+	openMenu(window, guitar.channel, "pan");
+	CHECK(checked(window, "balance"));
+	CHECK(!checked(window, "combined"));
+	const int64_t before = history();
+	click(app, window, "#mixer-panner-menu menuitem[panner-mode=balance]");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(history() == before);
+	CHECK(channelJson(app, guitar.channel).at("panner") == "balance");
+
+	// Combined: one undo step and the strip shows the two controls.
+	openMenu(window, guitar.channel, "pan");
+	click(app, window, "#mixer-panner-menu menuitem[panner-mode=combined]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("panner") == "combined"; }));
+	CHECK(history() == before + 1);
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, control(guitar.channel, "panLeft")).at("visible").get<bool>(); }));
+	CHECK(!element(app, window, control(guitar.channel, "pan")).at("visible").get<bool>());
+
+	// The menu opens from either combined control with Combined checked, and Balance switches back.
+	openMenu(window, guitar.channel, "panLeft");
+	CHECK(checked(window, "combined"));
+	CHECK(!checked(window, "balance"));
+	click(app, window, "#mixer-panner-menu menuitem[panner-mode=balance]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("panner") == "balance"; }));
+	CHECK(history() == before + 2);
+	REQUIRE(
+		app.waitUntil([&] { return element(app, window, control(guitar.channel, "pan")).at("visible").get<bool>(); }));
+
+	// Another client's change shows the next time the menu opens.
+	app.call("channel.set", {{"channel", guitar.channel}, {"panner", "combined"}});
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, control(guitar.channel, "panLeft")).at("visible").get<bool>(); }));
+	openMenu(window, guitar.channel, "panRight");
+	CHECK(checked(window, "combined"));
+	click(app, window, "#mixer-panner-menu menuitem[panner-mode=combined]"); // already combined: no change
+	app.shell().step(std::chrono::milliseconds(0));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("panner") == "balance"; }));
+	app.call("history.redo");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("panner") == "combined"; }));
+
+	// Mono channels have no stereo panner menu.
+	app.ui().click(window, {control(mono, "pan"), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!has(element(app, window, "#mixer-panner-menu"), "open"));
+
+	// The channel settings window has the same menu.
+	app.appUi().trackList()->select({guitar.track});
+	app.keys().run("window.channelSettings", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().channelSettings() != nullptr; }));
+	const Window settings = app.appUi().channelSettingsWindow();
+	REQUIRE(app.waitUntil([&] { return elements(app, settings, control(guitar.channel, "panRight")).size() == 1; }));
+	openMenu(settings, guitar.channel, "panRight");
+	CHECK(checked(settings, "combined"));
+	click(app, settings, "#mixer-panner-menu menuitem[panner-mode=balance]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("panner") == "balance"; }));
+}
+
 TEST_CASE("the mixer's Quick Controls section assigns parameters to slots and changes their values", "[ui]")
 {
 	test::UiApp app({1200, 900});
