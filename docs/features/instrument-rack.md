@@ -384,11 +384,12 @@ floating racks at both compact window sizes. They count project reads during ges
 The global quick-control tests cover the instrument's own slots, value edits through `parameter.set` in one undo step
 without project reads, values following an external `parameter.set` and a changed instrument, Show All/Hide All,
 per-instrument and Previous/Next focus with wrapping, Show global quick controls for One Slot Only, the focus following
-the track selection for an instrument track, a rack return and a MIDI track routed to one, disabled controls on
-unloaded returns, and pseudo-mode translation of the new toolbar, entry and settings menu text. The instrument panel's
-parameter context menu adds Level and Attack to the next empty and a chosen quick control slot for an instrument track
-and a rack return, one undo step each, opens the panel's Functions menu elsewhere, assigns nothing when all 8 slots are
-taken, and its menu text is translated in pseudo mode.
+the track selection for an instrument track, a rack return and a MIDI track routed to one, disabled controls on unloaded
+returns, and pseudo-mode translation of the new toolbar, entry and settings menu text. The instrument panel's parameter
+context menu adds Level and Attack to the next empty and a chosen quick control slot for an instrument track and a rack
+return, one undo step each, opens the panel's Functions menu elsewhere, assigns nothing when all 8 slots are taken, and
+its menu text is translated in pseudo mode. A pseudo-mode test also audits the whole panel, its Functions menu and the
+sound preset browser with its messages and user data.
 
 The replacement tests check both instrument types: a different loaded instrument reactivates, same-instrument and
 program edits preserve deactivation, invalid replacements are atomic, undo/redo restore the old state and loading after

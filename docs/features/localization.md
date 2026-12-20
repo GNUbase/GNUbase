@@ -231,6 +231,15 @@ mode, and checks the channel settings window's title.
   manager's validation messages come from the table. `tests/localizeddialogs_ui_tests.cpp` audits the manager with
   its patch tree, assignment and output options and validation message, Import MIDI Devices and Device Panel with
   its controls, no-output message and empty-panel placeholder in pseudo mode.
+- **Instrument panel and sound presets.** The built-in instrument panel's window and document title, toolbar buttons,
+  tooltips, program list, Functions menu and parameter context menu take their text from the table (`instrumentPanel.*`,
+  `inserts.*` and `common.*`). Track, instrument, parameter, program and option names come from the engine and stay as
+  supplied, marked `data-i18n-user` on their own elements and options. Instrument Sound Presets takes its document
+  title, heading, labels, buttons, tooltips, empty-list text and messages from the table (`instrumentPresets.*` and
+  `common.*`); preset names are user data marked option by option, hosted plugin presets included, missing sample
+  files sit in a `data-i18n-user` span, and engine errors and a failed plugin job's error in another.
+  `tests/instrumentrack_ui_tests.cpp` audits the panel, its Functions menu and the
+  browser, saving, setting and clearing the default, renaming, a refused name and removing in pseudo mode.
 - **Color setup dialogs.** Project Colors Setup and the Event Colors Setup dialogs take their titles, tab names,
   labels, buttons and options from the table (`projectColors.*`, `eventColors.*` and `common.*`). The project's color
   names in the list are user data, marked `data-i18n-user`, as are the names of inserted, duplicated and preset
@@ -272,7 +281,9 @@ mode, and checks the channel settings window's title.
   Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through the id of the item
   that holds each submenu, checking the count, with a user macro, the example scripts and two track versions so that
   user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the Windows dialog is
-  audited with the script console open. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640,
+  audited with the script console open. `tests/instrumentrack_ui_tests.cpp` audits the instrument panel, its Functions
+  menu and the sound preset browser in pseudo mode, including the empty library, saving, the default preset messages,
+  renaming, a refused name and removing. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640,
   audits its three tabs with an inserted color, and opens the event colors setup dialog for all six schemes at 1024 by
   640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
   remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
