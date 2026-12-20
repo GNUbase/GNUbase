@@ -253,6 +253,7 @@ namespace gnubase::engine
 		m_touchedParameters.clear();   // and the last touched parameters' ids
 		m_automationPasses.clear();    // and its write passes
 		m_announcedWriting.clear();    // which the reset ends without an announcement
+		m_pendingDefaultQuickControls.clear();
 		// With where the project is now, as project.location has it, so that a listener knows it with the reset.
 		context.emit("project.reset",
 			{{"file", m_file.empty() ? Json() : Json(m_file)},
@@ -268,8 +269,8 @@ namespace gnubase::engine
 		m_autoSavedRevision = m_revision;
 		m_lastSave = m_clock->now();
 		m_autoSaveFailure.reset();
-		if (!m_file.empty())
-			remember(m_file);
+		if (!m_file.empty() && remember(m_file))
+			context.emit("project.recentChanged");
 	}
 
 	void ProjectModel::saved(const std::string& file, CommandContext& context)
@@ -284,13 +285,14 @@ namespace gnubase::engine
 		m_autoSavedRevision = m_revision;
 		m_lastSave = m_clock->now();
 		m_autoSaveFailure.reset(); // it may have moved to another folder
-		remember(file);
 		context.emit("project.saved", {{"file", m_file}});
+		if (remember(file))
+			context.emit("project.recentChanged");
 	}
 
 	// Bookkeeping only: the project was saved or opened already, so a recent list that can't be written doesn't make
 	// the command fail.
-	void ProjectModel::remember(const std::string& file)
+	bool ProjectModel::remember(const std::string& file)
 	{
 		try
 		{
@@ -303,10 +305,12 @@ namespace gnubase::engine
 							files.push_back(other);
 					return files;
 				});
+			return true;
 		}
 		catch (const settings::SettingsError& error)
 		{
 			logging::warning("Cannot add {} to the recent projects: {}", file, error.what());
+			return false;
 		}
 	}
 
@@ -521,7 +525,7 @@ namespace gnubase::engine
 		addControl(engine,
 			{"project.forgetRecent", 1,
 				"Removes file from the recent projects (see project.recent), or every project without file. The "
-				"files stay. Returns the recent projects left.",
+				"files stay. Sends project.recentChanged. Returns the recent projects left.",
 				objectSchema({{"file", stringSchema}}), recentResult, false},
 			[this, listRecent](CommandContext& context)
 			{
@@ -538,6 +542,7 @@ namespace gnubase::engine
 									files.push_back(file);
 						return files;
 					});
+				context.emit("project.recentChanged");
 				return listRecent();
 			});
 
@@ -681,7 +686,8 @@ namespace gnubase::engine
 			return file;
 		};
 		// Bookkeeping, as in remember: the file was renamed or deleted already.
-		const auto followRecent = [this](const fs::path& file, const std::optional<fs::path>& renamed)
+		const auto followRecent =
+			[this](CommandContext& context, const fs::path& file, const std::optional<fs::path>& renamed)
 		{
 			try
 			{
@@ -696,6 +702,7 @@ namespace gnubase::engine
 								files.push_back(renamed->u8string());
 						return files;
 					});
+				context.emit("project.recentChanged");
 			}
 			catch (const settings::SettingsError& error)
 			{
@@ -706,7 +713,8 @@ namespace gnubase::engine
 			{"project.renameFile", 1,
 				"Renames the project file file (a .dawproject file, not the open project's) to name, a file name "
 				"without the extension, in its folder, where no other file may have it; the recent projects follow "
-				"(see project.recent). Its folder and media stay as they are. Returns the new file.",
+				"(see project.recent), announcing the change with project.recentChanged. Its folder and media stay as "
+				"they are. Returns the new file.",
 				objectSchema({{"file", stringSchema}, {"name", stringSchema}}, {"file", "name"}), fileResult, false},
 			[projectFile, followRecent](CommandContext& context)
 			{
@@ -721,14 +729,14 @@ namespace gnubase::engine
 					"there is a file " + renamed.filename().u8string() + " already");
 				fs::rename(file, renamed, error);
 				require(!error, "cannot rename the project file: " + error.message());
-				followRecent(file, renamed);
+				followRecent(context, file, renamed);
 				return Json{{"file", renamed.u8string()}};
 			});
 		addControl(engine,
 			{"project.deleteFile", 1,
 				"Deletes the project file file (a .dawproject file, not the open project's), and takes it out of the "
-				"recent projects (see project.recent). Its folder and the media in it stay. Returns the file "
-				"deleted.",
+				"recent projects (see project.recent), announcing the change with project.recentChanged. Its folder "
+				"and the media in it stay. Returns the file deleted.",
 				objectSchema({{"file", stringSchema}}, {"file"}), fileResult, false},
 			[projectFile, followRecent](CommandContext& context)
 			{
@@ -736,7 +744,7 @@ namespace gnubase::engine
 				std::error_code error;
 				fs::remove(file, error);
 				require(!error, "cannot delete the project file: " + error.message());
-				followRecent(file, std::nullopt);
+				followRecent(context, file, std::nullopt);
 				return Json{{"file", file.u8string()}};
 			});
 

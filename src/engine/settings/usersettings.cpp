@@ -1783,7 +1783,9 @@ namespace gnubase::engine::settings
 					"folder, marker, ruler, tempo, signature, transpose, chord, arranger), in order: mute, solo, "
 					"record, monitor "
 					"(audio, instrument "
-					"and MIDI tracks), read, write and trim (automation), timeBase, midiChannel (MIDI tracks: their "
+					"and MIDI tracks), read, write and trim (automation), volume (the channel's fader in dB, or a MIDI "
+					"channel's midiVolume), pan (the channel's panner, or a MIDI channel's midiPan), timeBase, "
+					"midiChannel (MIDI tracks: their "
 					"channel.set "
 					"midiChannel, Any or "
 					"1 to 16), output (MIDI tracks: Output Routing to an instrument, output port or installed device), "
@@ -1815,16 +1817,16 @@ namespace gnubase::engine::settings
 								{"items",
 									{{"type", "string"},
 										{"enum",
-											{"mute", "solo", "record", "monitor", "read", "write", "trim", "timeBase",
-												"midiChannel", "output", "tempoTrack", "currentTempo", "tempoType",
-												"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset",
-												"transposeMute", "keepInOctave", "transposeLock", "chordRecord",
-												"chordMute", "chordAudition", "showScales", "addPositionMarker",
-												"addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
-												"markerZoom", "groupEditing", "signatureLock", "signatureOptions",
-												"arrangerChain", "arrangerItem", "arrangerRepeat", "arrangerMode",
-												"arrangerEditor", "editInPlace", "program",
-												"channelConfiguration"}}}}}}},
+											{"mute", "solo", "record", "monitor", "read", "write", "trim", "volume",
+												"pan", "timeBase", "midiChannel", "output", "tempoTrack",
+												"currentTempo", "tempoType", "timeFormat", "timeOffsetOn", "timeOffset",
+												"setTimeOffset", "transposeMute", "keepInOctave", "transposeLock",
+												"chordRecord", "chordMute", "chordAudition", "showScales",
+												"addPositionMarker", "addCycleMarker", "activateMarkerTrack",
+												"markerLocate", "markerCycle", "markerZoom", "groupEditing",
+												"signatureLock", "signatureOptions", "arrangerChain", "arrangerItem",
+												"arrangerRepeat", "arrangerMode", "arrangerEditor", "editInPlace",
+												"program", "channelConfiguration"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
 						{"instrument", {"mute", "solo", "record", "monitor", "read", "write"}},
 						{"midi", {"mute", "solo", "record", "monitor", "read", "write"}},

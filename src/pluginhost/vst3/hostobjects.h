@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "plugin/extensions.h"
 #include "pluginhost/vst3/vst3ns.h"
 
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
+#include "pluginterfaces/vst/ivstcontextmenu.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstmessage.h"
@@ -18,6 +20,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <thread>
 #include <vector>
 
 // What a VST3 host gives its plugins: streams, parameter changes, event lists, the component handler and the host
@@ -143,10 +146,11 @@ namespace gnubase::pluginhost::vst3
 		~ComponentHandlerListener() = default;
 	};
 
-	// The host's side of a controller: edits, restarts, the dirty state and program list changes.
+	// The host's side of a controller: edits, restarts, the dirty state, program list changes and the host's context
+	// menu for the editor.
 	class ComponentHandler final
-		: public vst::U::ImplementsNonDestroyable<
-			  vst::U::Directly<vst::Vst::IComponentHandler, vst::Vst::IComponentHandler2, vst::Vst::IUnitHandler>>
+		: public vst::U::ImplementsNonDestroyable<vst::U::Directly<vst::Vst::IComponentHandler,
+			  vst::Vst::IComponentHandler2, vst::Vst::IUnitHandler, vst::Vst::IComponentHandler3>>
 	{
 	public:
 		explicit ComponentHandler(ComponentHandlerListener& listener) : m_listener(listener) {}
@@ -165,8 +169,15 @@ namespace gnubase::pluginhost::vst3
 		vst::tresult PLUGIN_API notifyProgramListChange(
 			vst::Vst::ProgramListID listId, vst::int32 programIndex) override;
 
+		// [main] GNUbase's parameter menu for the plugin's editor, null while the host has none.
+		void setHostContextMenu(plugin::HostContextMenu* menu) { m_hostContextMenu = menu; }
+		vst::Vst::IContextMenu* PLUGIN_API createContextMenu(
+			vst::IPlugView* plugView, const vst::Vst::ParamID* paramID) override;
+
 	private:
 		ComponentHandlerListener& m_listener;
+		plugin::HostContextMenu* m_hostContextMenu = nullptr;
+		std::thread::id m_mainThread = std::this_thread::get_id();
 	};
 
 	// The host application: GNUbase's name, messages and attribute lists for plugins that talk between their component

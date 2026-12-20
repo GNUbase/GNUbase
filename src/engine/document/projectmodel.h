@@ -10,6 +10,7 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "platform/rt/snapshotpublisher.h"
+#include "plugin/extensions.h"
 
 #include <chrono>
 #include <cstdint>
@@ -331,6 +332,22 @@ namespace gnubase::engine
 		};
 		void setSlotParameterText(SlotParameterText text) { m_slotParameterText = std::move(text); }
 		const SlotParameterText& slotParameterText() const { return m_slotParameterText; }
+		// The audio engine's remote control pages of a slot's plugin (RemoteControls::remoteControlsPages), wired here
+		// (AudioEngine::slotRemoteControls). Optional for commands without a live plugin: a hosted instrument's global
+		// quick controls then use its reported parameters.
+		void setSlotRemoteControls(std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> pages)
+		{
+			m_slotRemoteControls = std::move(pages);
+		}
+		const std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)>& slotRemoteControls() const
+		{
+			return m_slotRemoteControls;
+		}
+		// A new track that plays a hosted instrument gets its default quick controls once the audio engine's plugin
+		// reports its parameters (plugin.parameters): track.add marks it, plugin.parameters gives them and clears the
+		// mark. Changing the track's quick controls cancels it. Only on the command thread.
+		void markDefaultQuickControlsPending(ObjectId track);
+		void cancelDefaultQuickControls(ObjectId track);
 		// Engine wires the audio engine's queue of controller input here: the command thread drains it and writes the
 		// controllers onto their automation tracks (automation.writeInput, reference manual pp. 1183-1185).
 		void setControllerAutomationInput(std::function<std::vector<ControllerAutomationInput>()> take)
@@ -494,8 +511,8 @@ namespace gnubase::engine
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
 		// project.saved.
 		void saved(const std::string& file, CommandContext& context);
-		// Makes the file the first of the recent projects.
-		void remember(const std::string& file);
+		// Makes the file the first of the recent projects. False if the recent list couldn't be written.
+		bool remember(const std::string& file);
 		// The project of the template with this name. Throws CommandError if there is none or the name isn't a file
 		// name.
 		Project loadTemplate(const std::string& name) const;
@@ -700,6 +717,17 @@ namespace gnubase::engine
 		std::shared_ptr<const LaneClipboard> m_laneClipboard;
 		std::function<std::string(ObjectId)> m_slotStatus;
 		SlotParameterText m_slotParameterText;
+		std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> m_slotRemoteControls;
+		struct PendingDefaultQuickControls
+		{
+			ObjectId channel = 0;
+			std::string instrument;
+		};
+		// By track id: new tracks whose hosted instrument had not reported its parameters yet when they were added.
+		std::map<ObjectId, PendingDefaultQuickControls> m_pendingDefaultQuickControls;
+		// Gives the pending tracks their defaults whose hosted instrument reported its parameters; whether any track
+		// changed.
+		bool resolvePendingDefaultQuickControls(Project& project, CommandContext& context);
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
 		SlotEditors m_slotEditors;

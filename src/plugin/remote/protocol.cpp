@@ -60,6 +60,7 @@ namespace gnubase::plugin::remote
 			writer.u32(param.flags);
 			writer.string(param.name);
 			writer.string(param.module);
+			writer.string(param.unit);
 			writer.f64(param.minimum);
 			writer.f64(param.maximum);
 			writer.f64(param.defaultValue);
@@ -72,6 +73,7 @@ namespace gnubase::plugin::remote
 			param.flags = reader.u32();
 			param.name = reader.string();
 			param.module = reader.string();
+			param.unit = reader.string();
 			param.minimum = reader.f64();
 			param.maximum = reader.f64();
 			param.defaultValue = reader.f64();

@@ -1872,6 +1872,83 @@ TEST_CASE("the mixer's Quick Controls header menu shows the slots combined or se
 	CHECK(app.call("history.get").at("position").get<int64_t>() == history);
 }
 
+TEST_CASE("the mixer's Quick Controls header menu shows the automated assignments", "[ui]")
+{
+	// Reference manual pp. 1012-1013: Show Automated QC Assignments opens the automation tracks of the assigned
+	// parameters with points, and of volume whether or not it has a lane, also from the mixer's section.
+	test::UiApp app({1200, 900});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Added keys = addTrack(app, "audio", "Keys");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	const std::string section = strip(keys.channel) + " [section=quickControls]";
+	const std::string header = section + " .mixer-quick-controls-header";
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=quickControls]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, header).size() == 1; }));
+
+	const Json volume = {{"type", "volume"}};
+	const Json pan = {{"type", "pan"}};
+	const Json mute = {{"type", "mute"}};
+	const Json bassPan = {{"type", "pan"}, {"track", bass.track}};
+	app.call("quickControl.assign", {{"track", keys.track}, {"slot", 0}, {"target", volume}});
+	app.call("quickControl.assign", {{"track", keys.track}, {"slot", 1}, {"target", pan}});
+	app.call("quickControl.assign", {{"track", keys.track}, {"slot", 2}, {"target", mute}});
+	app.call("quickControl.assign", {{"track", keys.track}, {"slot", 3}, {"target", bassPan}});
+	const uint64_t panLane =
+		app.call("automationLane.add", {{"track", keys.track}, {"target", pan}}).at("lane").at("id").get<uint64_t>();
+	app.call("automationPoint.add", {{"lane", panLane}, {"points", {{{"position", 0}, {"value", 0.5}}}}});
+	const uint64_t muteLane =
+		app.call("automationLane.add", {{"track", keys.track}, {"target", mute}}).at("lane").at("id").get<uint64_t>();
+	const uint64_t bassLane =
+		app.call("automationLane.add", {{"track", bass.track}, {"target", pan}}).at("lane").at("id").get<uint64_t>();
+	app.call("automationPoint.add", {{"lane", bassLane}, {"points", {{{"position", 0}, {"value", -0.5}}}}});
+	REQUIRE(app.waitUntil([&] { return !display.automationShown(keys.track); }));
+	REQUIRE(app.waitUntil([&] { return !display.automationShown(bass.track); }));
+	const auto select = [&](const std::string& selector)
+	{ return dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, selector)); };
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Rml::ElementFormControlSelect* list = select(section + " select[control=quickControl-3]");
+			return list != nullptr && list->GetValue() == bassPan.dump();
+		}));
+
+	const std::string items = "#mixer-quickcontrols-menu ";
+	app.ui().click(window, {header, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-quickcontrols-menu"), "open"); }));
+	CHECK(element(app, window, items + "menuitem[quick-controls-show-automated]").at("text") ==
+		"Show Automated QC Assignments");
+	const int64_t history = app.call("history.get").at("position").get<int64_t>();
+	click(app, window, items + "menuitem[quick-controls-show-automated]");
+
+	// The pan lane with its point and volume without a lane (unadded), not the mute lane without points; the other
+	// track's parameter opens on that track's lane.
+	const auto lanesOn = [&](uint64_t track)
+	{
+		std::vector<uint64_t> found;
+		const auto& automation = display.laneAutomation();
+		for (size_t i = 0; i < automation.size(); ++i)
+			if (automation[i] != 0 && display.laneTracks().at(i) == track)
+				found.push_back(automation[i]);
+		return found;
+	};
+	REQUIRE(app.waitUntil([&] { return lanesOn(keys.track).size() == 2 && lanesOn(bass.track).size() == 1; }));
+	const std::vector<uint64_t> lanes = lanesOn(keys.track);
+	CHECK(std::count(lanes.begin(), lanes.end(), panLane) == 1);
+	CHECK(std::count(lanes.begin(), lanes.end(), muteLane) == 0);
+	const auto unadded =
+		std::find_if(lanes.begin(), lanes.end(), [&](uint64_t lane) { return display.unaddedLane(lane) != nullptr; });
+	REQUIRE(unadded != lanes.end());
+	CHECK(display.unaddedLane(*unadded)->at("target") == volume);
+	CHECK(lanesOn(bass.track) == std::vector<uint64_t>{bassLane});
+	CHECK(app.call("history.get").at("position").get<int64_t>() == history);
+}
+
 TEST_CASE("the mixer's Quick Controls header and menu are translated in pseudo mode", "[ui]")
 {
 	test::UiApp app({1200, 900}, true);
@@ -2104,10 +2181,13 @@ namespace
 	}
 
 	void pickRoute(test::UiApp& app, Window window, uint64_t channel, const char* param, uint64_t destination,
-		const std::vector<std::string>& modifiers)
+		const std::vector<std::string>& modifiers, bool openWithModifiers = false)
 	{
 		const std::string select = strip(channel) + " select[param=" + param + "]";
-		click(app, window, select);
+		if (openWithModifiers)
+			app.ui().click(window, {select, 0, std::nullopt}, ui::MouseButton::Left, 1, modifiers);
+		else
+			click(app, window, select);
 		// An open drop-down lays its options out when drawn, also in a hidden test window.
 		app.ui().screenshot(window, {});
 		auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, select));
@@ -5167,6 +5247,77 @@ TEST_CASE("the Direct Routing section picks destinations, switches and sums them
 	REQUIRE(
 		app.waitUntil([&] { return !has(element(app, window, control("directRouting.routes.2.active")), "checked"); }));
 	CHECK(select("directRouting.routes.1.active") == nullptr);
+}
+
+TEST_CASE("Shift-Alt direct routing sets and activates a slot on the selected channels, and a link group passes "
+		  "Summing Mode on",
+	"[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added reverb = addTrack(app, "effect", "Reverb");
+	const Added delay = addTrack(app, "effect", "Delay");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=directRouting]");
+	REQUIRE(app.waitUntil(
+		[&] { return !has(element(app, window, strip(a.channel) + " [section=directRouting]"), "hidden"); }));
+	app.ui().key(window, "Escape");
+	const auto control = [&](uint64_t channel, const std::string& param)
+	{ return strip(channel) + " [param=\"" + param + "\"]"; };
+	const auto route = [&](uint64_t channel, int slot)
+	{ return channelJson(app, channel).at("directRouting").at("routes").at(slot - 1); };
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(b.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(
+		app.waitUntil([&] { return selectedChannels(app, window) == std::vector<uint64_t>{a.channel, b.channel}; }));
+	const int64_t before = app.call("history.get").at("position").get<int64_t>();
+
+	// The destination picked in one selected channel's slot goes to the other one, in one undo step (p. 493).
+	pickRoute(app, window, a.channel, "directRouting.routes.2.destination", reverb.channel, {"shift", "alt"}, true);
+	REQUIRE(app.waitUntil([&] { return route(b.channel, 2).at("destination") == reverb.channel; }));
+	CHECK(route(a.channel, 2).at("destination") == reverb.channel);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 1);
+
+	// Clicking the slot with Shift+Alt activates it for both; a plain click switches only its own channel back.
+	app.ui().click(window, {control(a.channel, "directRouting.routes.2.active"), 0, std::nullopt},
+		ui::MouseButton::Left, 1, {"shift", "alt"});
+	REQUIRE(app.waitUntil(
+		[&] { return route(a.channel, 2).at("active") == true && route(b.channel, 2).at("active") == true; }));
+	REQUIRE(app.waitUntil(
+		[&] { return !has(element(app, window, control(b.channel, "directRouting.routes.1.active")), "checked"); }));
+	click(app, window, control(b.channel, "directRouting.routes.1.active"));
+	REQUIRE(app.waitUntil([&] { return route(b.channel, 1).at("active") == true; }));
+	CHECK(route(a.channel, 2).at("active") == true);
+	CHECK(route(b.channel, 2).at("active") == false);
+
+	// Picking the destination a slot's list already shows goes on to the other selected channel too.
+	app.call("channel.set",
+		{{"channel", a.channel}, {"directRouting", {{"routes", {{{"slot", 3}, {"destination", delay.channel}}}}}}});
+	const std::string list = strip(a.channel) + " select[param=\"directRouting.routes.3.destination\"]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, list));
+			return select != nullptr && select->GetValue() == std::to_string(delay.channel);
+		}));
+	CHECK(route(b.channel, 3).at("destination") == 0);
+	pickRoute(app, window, a.channel, "directRouting.routes.3.destination", delay.channel, {"shift", "alt"}, true);
+	REQUIRE(app.waitUntil([&] { return route(b.channel, 3).at("destination") == delay.channel; }));
+	CHECK(route(a.channel, 3).at("destination") == delay.channel);
+
+	// Summing Mode in the section's menu goes on to the channels of a link group with Routing (p. 494).
+	app.call("linkGroup.add", {{"channels", {a.channel, b.channel}}});
+	app.ui().click(
+		window, {strip(a.channel) + " [section=directRouting]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&] { return findElement(app, window, "#mixer-direct-routing-menu")->IsClassSet("open"); }));
+	click(app, window, "#mixer-direct-routing-menu [direct-routing=summing]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, b.channel).at("directRouting").at("summing") == true; }));
+	CHECK(channelJson(app, a.channel).at("directRouting").at("summing") == true);
 }
 
 TEST_CASE("send pan controls unlink without moving the dry pan and reset to center", "[ui]")

@@ -1576,12 +1576,12 @@ namespace gnubase::engine
 
 		// Commands.
 
-		Json addTrack(Project& project, CommandContext& context);
+		Json addTrack(ProjectModel& model, Project& project, CommandContext& context);
 
 		// The project's Group or FX folder (reference manual pp. 150-152): the first folder named so at the top level,
 		// added at its end if there is none.
 		// ponytail: found by name, so a renamed folder gets a new one; a flag on the track if that matters.
-		ObjectId projectFolder(Project& project, const std::string& name, CommandContext& context)
+		ObjectId projectFolder(ProjectModel& model, Project& project, const std::string& name, CommandContext& context)
 		{
 			for (const ObjectId id : project.tracks)
 				if (const Track& track = project.trackById.at(id);
@@ -1589,7 +1589,7 @@ namespace gnubase::engine
 					return id;
 			const Json parameters = {{"type", "folder"}, {"name", name}};
 			CommandContext inner(parameters, &context);
-			return addTrack(project, inner).at("track").at("id").get<ObjectId>();
+			return addTrack(model, project, inner).at("track").at("id").get<ObjectId>();
 		}
 
 		// Group Track to Selected Tracks and Effect Track to Selected Tracks (reference manual pp. 546, 554): the
@@ -1680,7 +1680,7 @@ namespace gnubase::engine
 				"only MIDI and instrument tracks have pattern events as their event type");
 		}
 
-		Json addTrack(Project& project, CommandContext& context)
+		Json addTrack(ProjectModel& model, Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
 			const TrackType type = trackType(parameters.at("type").get<std::string>());
@@ -1693,7 +1693,7 @@ namespace gnubase::engine
 				require(folder != folders.end(),
 					"only group, effect and VCA tracks go into the project's Group, FX and VCA folders");
 				require(parent == 0, "a track in the project's folder has no other parent");
-				parent = projectFolder(project, folder->second, context);
+				parent = projectFolder(model, project, folder->second, context);
 			}
 			const size_t index = insertIndex(parameters, siblings(project, parent));
 			const bool groupChannel = parameters.value("groupChannel", false);
@@ -1803,8 +1803,10 @@ namespace gnubase::engine
 				route(project, *channel, project.channels.at(channel->id), parameters);
 				channel = project.channels.at(channel->id);
 			}
-			// A track that plays an instrument from the start gets its default quick controls (p. 1007).
-			assignDefaultQuickControls(project, project.trackById.at(track.id));
+			// A track that plays an instrument from the start gets its default quick controls (p. 1007); a hosted
+			// instrument's arrive once its plugin reports its parameters.
+			if (assignDefaultQuickControls(model, project, project.trackById.at(track.id)))
+				model.markDefaultQuickControlsPending(track.id);
 
 			Json result = {{"track", toJson(project.trackById.at(track.id))},
 				{"channel", channel ? toJson(*channel) : Json(nullptr)}};
@@ -1840,8 +1842,8 @@ namespace gnubase::engine
 			return result;
 		}
 
-		Json createRackInstrument(Project& project, CommandContext& context, const plugins::PluginManager& manager,
-			const plugins::HostManager& hosts)
+		Json createRackInstrument(ProjectModel& model, Project& project, CommandContext& context,
+			const plugins::PluginManager& manager, const plugins::HostManager& hosts)
 		{
 			const Json& parameters = context.parameters();
 			const std::string instrument = parameters.at("instrument").get<std::string>();
@@ -1856,9 +1858,9 @@ namespace gnubase::engine
 			const auto make = [&](const Json& arguments)
 			{
 				CommandContext inner(arguments, &context);
-				return addTrack(project, inner);
+				return addTrack(model, project, inner);
 			};
-			const ObjectId root = projectFolder(project, "Rack Instruments", context);
+			const ObjectId root = projectFolder(model, project, "Rack Instruments", context);
 			const ObjectId folder =
 				make({{"type", "folder"}, {"name", title}, {"parent", root}}).at("track").at("id").get<ObjectId>();
 			Json arguments = {
@@ -2693,6 +2695,25 @@ namespace gnubase::engine
 										  : std::clamp(send.level + moved, g_minChannelVolume, project.maxVolume);
 				}
 				send.preFader = item.value("preFader", send.preFader);
+				// The send panner (pp. 556-557): pan, panLeft and panRight by as much as they moved on the channel's
+				// send, stopping at -1 and 1, or with absolute as they are now (p. 460); panner and linkPan as given. A
+				// send that follows its channel's pan (as the command leaves it) takes no pan edit, as it takes none
+				// from the user.
+				const auto index = static_cast<size_t>(number - 1);
+				const bool followsPan = item.value("linkPan", send.linkPan);
+				Json settings = toJson(send);
+				for (const auto& [key, member] : {std::pair{"pan", &Send::pan}, std::pair{"panLeft", &Send::panLeft},
+						 std::pair{"panRight", &Send::panRight}})
+					if (item.contains(key) && !followsPan)
+						settings[key] = absolute
+							? after.sends[index].*member
+							: std::clamp(
+								  send.*member + after.sends[index].*member - before.sends[index].*member, -1.0, 1.0);
+				if (item.contains("panner") && !followsPan)
+					settings["panner"] = item.at("panner");
+				if (item.contains("linkPan"))
+					settings["linkPan"] = item.at("linkPan");
+				readSendPanning(send, settings);
 			}
 		}
 
@@ -2830,6 +2851,28 @@ namespace gnubase::engine
 					to = trial;
 				}
 			}
+			// The direct routing (pp. 458, 492-494) goes on as given, to each audio channel that can take it: Summing
+			// Mode, destinations and activations; a channel without a slot's destination can't switch to it and a
+			// destination that would loop or repeat another slot's keeps the channel's own.
+			if (parameters.contains("directRouting"))
+				for (const ObjectId other : targets("routing"))
+				{
+					Channel& to = follower(other);
+					if (to.format == ChannelFormat::None)
+						continue; // a MIDI or VCA channel has no direct routing
+					Channel trial = to;
+					try
+					{
+						setDirectRouting(project, trial, parameters.at("directRouting"));
+						if (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(trial))
+							throw CommandError(directRoutingRepeatText(other, *repeat));
+					}
+					catch (const std::exception&)
+					{
+						continue;
+					}
+					to = trial;
+				}
 			const std::pair<const char*, bool Channel::*> buttons[] = {{"mute", &Channel::mute},
 				{"solo", &Channel::solo}, {"soloDefeat", &Channel::soloDefeat}, {"listen", &Channel::listen},
 				{"monitor", &Channel::monitor}, {"recordEnable", &Channel::recordEnable}};
@@ -4935,7 +4978,9 @@ namespace gnubase::engine
 		};
 		if (!listed())
 			return std::nullopt;
-		// The values text and the static values follow the plugin, as its own changes reach it.
+		// The values text and the static values follow the plugin, as its own changes reach it. They are no part of the
+		// undo step.
+		context.ignorePluginParameters();
 		if (auto reported = project.pluginParameters.find(slotId); reported != project.pluginParameters.end())
 			for (const Json& change : parameters.at("changes"))
 				if (change.at("kind") == "value")
@@ -4951,6 +4996,10 @@ namespace gnubase::engine
 		bool wrote = false;
 		for (const Json& change : parameters.at("changes"))
 		{
+			// A change the plugin marked DontRecord, e.g. a mapped controller or a value its processor reported,
+			// updates the document's value above but the host mustn't record it as automation.
+			if (!change.value("record", true))
+				continue;
 			AutomationWrite write;
 			TransportStamp& stamp = write.stamp.emplace();
 			stamp.playing = change.value("playing", true);
@@ -5717,6 +5766,8 @@ namespace gnubase::engine
 						m_project = std::move(before);
 						return result;
 					}
+					if (context.ignoresPluginParameters())
+						before.pluginParameters = m_project.pluginParameters;
 					syncSharedParts(sharedPartsOf(before), m_project, context);
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
@@ -5772,6 +5823,62 @@ namespace gnubase::engine
 		deleteUnfrozenFiles(false);
 		if (context != nullptr)
 			announceHistory(*context);
+	}
+
+	void ProjectModel::markDefaultQuickControlsPending(ObjectId track)
+	{
+		const auto found = m_project.trackById.find(track);
+		if (found == m_project.trackById.end())
+			return;
+		const Channel* played = instrumentChannelOf(m_project, found->second);
+		if (played == nullptr || played->instrument.empty() || processors::findBuiltin(played->instrument) != nullptr ||
+			!isPluginId(played->instrument) ||
+			m_project.pluginParameters.find(played->id) != m_project.pluginParameters.end())
+			return;
+		m_pendingDefaultQuickControls[track] = {played->id, played->instrument};
+	}
+
+	void ProjectModel::cancelDefaultQuickControls(ObjectId track)
+	{
+		m_pendingDefaultQuickControls.erase(track);
+	}
+
+	bool ProjectModel::resolvePendingDefaultQuickControls(Project& project, CommandContext& context)
+	{
+		if (m_pendingDefaultQuickControls.empty())
+			return false;
+		bool changed = false;
+		for (auto pending = m_pendingDefaultQuickControls.begin(); pending != m_pendingDefaultQuickControls.end();)
+		{
+			const auto track = project.trackById.find(pending->first);
+			const Channel* played =
+				track == project.trackById.end() ? nullptr : instrumentChannelOf(project, track->second);
+			if (played == nullptr || played->id != pending->second.channel ||
+				played->instrument != pending->second.instrument)
+			{
+				pending = m_pendingDefaultQuickControls.erase(pending);
+				continue;
+			}
+			if (project.pluginParameters.find(played->id) == project.pluginParameters.end())
+			{
+				++pending;
+				continue;
+			}
+			const bool empty = std::all_of(track->second.quickControls.begin(), track->second.quickControls.end(),
+				[](const std::optional<AutomationTarget>& slot) { return !slot.has_value(); });
+			if (!empty)
+			{
+				pending = m_pendingDefaultQuickControls.erase(pending);
+				continue;
+			}
+			if (assignDefaultQuickControls(*this, project, track->second))
+			{
+				context.emit("track.changed", {{"track", toJson(track->second)}});
+				changed = true;
+			}
+			pending = m_pendingDefaultQuickControls.erase(pending);
+		}
+		return changed;
 	}
 
 	Json ProjectModel::runEdit(
@@ -6785,8 +6892,8 @@ namespace gnubase::engine
 								 {"midiTrack", idSchema}},
 					{"track", "channel", "folder", "midiTrack"}),
 				false},
-			"Add Rack Instrument", [&manager, &hosts](Project& project, CommandContext& context)
-			{ return createRackInstrument(project, context, manager, hosts); });
+			"Add Rack Instrument", [this, &manager, &hosts](Project& project, CommandContext& context)
+			{ return createRackInstrument(*this, project, context, manager, hosts); });
 		add(engine,
 			{"track.add", 1,
 				"Adds a track and its channel. Tracks go into a folder with parent, at index among its tracks "
@@ -6848,14 +6955,14 @@ namespace gnubase::engine
 					{"properties", {{"track", {{"type", "object"}}}, {"channel", {{"type", {"object", "null"}}}}}},
 					{"required", {"track", "channel"}}},
 				false},
-			[&manager, &hosts](Project& project, CommandContext& context)
+			[this, &manager, &hosts](Project& project, CommandContext& context)
 			{
 				// A plugin instrument must be one the selectors offer (#73); a built-in one is checked in route.
 				if (context.parameters().contains("instrument"))
 					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
 						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
 						requireInstrumentPlugin(manager, hosts, instrument);
-				return addTrack(project, context);
+				return addTrack(*this, project, context);
 			});
 		add(engine,
 			{"track.set", 1,
@@ -7137,7 +7244,10 @@ namespace gnubase::engine
 				"p. 461): channel ids that take the change too, with the channels linked to them, as if a group linked "
 				"them "
 				"all, also while linked is false; they also take the pre section, panLeft, panRight, panBypass and "
-				"midiPan, which no group links. With released (default false) the command also says that the control "
+				"midiPan, which no group links. A group that links the routing, and quickLink, pass directRouting "
+				"on as given, to each audio channel that can take it (Summing Mode, destinations and activations; "
+				"a channel that can't, such as one without a destination in the slot to activate, keeps its own). With "
+				"released (default false) the command also says that the control "
 				"of the parameters it "
 				"sets was released (the mouse button up): a lane that a locate or a cycle jump punched out while its "
 				"control was held writes again from the next touch, and in touch mode the release is the punch out of "
@@ -7965,10 +8075,10 @@ namespace gnubase::engine
 			});
 		const Json pluginParameter = objectSchema(
 			{{"id", {{"type", "integer"}}}, {"name", {{"type", "string"}}}, {"module", {{"type", "string"}}},
-				{"minimum", numberSchema}, {"maximum", numberSchema}, {"default", numberSchema},
-				{"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema}, {"automatable", booleanSchema},
-				{"hidden", booleanSchema}, {"readOnly", booleanSchema}, {"value", numberSchema},
-				{"interpolated", {{"type", "boolean"}}}},
+				{"unit", {{"type", "string"}}}, {"minimum", numberSchema}, {"maximum", numberSchema},
+				{"default", numberSchema}, {"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema},
+				{"automatable", booleanSchema}, {"hidden", booleanSchema}, {"readOnly", booleanSchema},
+				{"value", numberSchema}, {"interpolated", {{"type", "boolean"}}}},
 			{"id", "value"});
 		const Json slotParameters = objectSchema(
 			{{"slot", idSchema}, {"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}}},
@@ -7986,16 +8096,16 @@ namespace gnubase::engine
 				"is gone is skipped. A hosted instrument's slot has its channel's id (#73).",
 				objectSchema({{"slots", arraySchema(slotParameters)}}, {"slots"}), {{"type", "object"}}, false},
 			"Plugin parameters",
-			[](Project& project, CommandContext& context)
+			[this](Project& project, CommandContext& context)
 			{
 				context.markUnrecorded();
 				const auto same = [](const PluginParameter& a, const PluginParameter& b)
 				{
-					return a.id == b.id && a.name == b.name && a.module == b.module && a.minimum == b.minimum &&
-						a.maximum == b.maximum && a.defaultValue == b.defaultValue && a.stepCount == b.stepCount &&
-						a.stepped == b.stepped && a.automatable == b.automatable && a.hidden == b.hidden &&
-						a.readOnly == b.readOnly && a.value == b.value && a.fromPlugin == b.fromPlugin &&
-						a.interpolates == b.interpolates;
+					return a.id == b.id && a.name == b.name && a.module == b.module && a.unit == b.unit &&
+						a.minimum == b.minimum && a.maximum == b.maximum && a.defaultValue == b.defaultValue &&
+						a.stepCount == b.stepCount && a.stepped == b.stepped && a.automatable == b.automatable &&
+						a.hidden == b.hidden && a.readOnly == b.readOnly && a.value == b.value &&
+						a.fromPlugin == b.fromPlugin && a.interpolates == b.interpolates;
 				};
 				bool changed = false;
 				const auto hostedInstrumentChannel = [&project](ObjectId id) -> const Channel*
@@ -8026,6 +8136,7 @@ namespace gnubase::engine
 						parameter.id = each.at("id").get<uint32_t>();
 						parameter.name = each.at("name").get<std::string>();
 						parameter.module = each.at("module").get<std::string>();
+						parameter.unit = each.at("unit").get<std::string>();
 						parameter.minimum = each.at("minimum").get<double>();
 						parameter.maximum = each.at("maximum").get<double>();
 						parameter.defaultValue = each.at("default").get<double>();
@@ -8072,17 +8183,19 @@ namespace gnubase::engine
 						!std::equal(parameters.begin(), parameters.end(), old->second.begin(), same);
 					stored = std::move(parameters);
 				}
+				if (resolvePendingDefaultQuickControls(project, context))
+					changed = true;
 				if (!changed)
 					context.markUnchanged();
 				return Json::object();
 			});
-		const Json pluginChange =
-			objectSchema({{"kind", enumSchema({"value", "begin", "end"})}, {"value", numberSchema},
-							 {"position", {{"type", "integer"}}}, {"playing", booleanSchema},
-							 {"lap", {{"type", "integer"}}}, {"arrangerJumps", {{"type", "integer"}}},
-							 {"locates", {{"type", "integer"}}}, {"lapFrom", {{"type", "integer"}}},
-							 {"arrangerJumpFrom", {{"type", "integer"}}}, {"gesture", {{"type", "integer"}}}},
-				{"kind", "value", "position"});
+		const Json pluginChange = objectSchema(
+			{{"kind", enumSchema({"value", "begin", "end"})}, {"value", numberSchema},
+				{"position", {{"type", "integer"}}}, {"playing", booleanSchema}, {"lap", {{"type", "integer"}}},
+				{"arrangerJumps", {{"type", "integer"}}}, {"locates", {{"type", "integer"}}},
+				{"lapFrom", {{"type", "integer"}}}, {"arrangerJumpFrom", {{"type", "integer"}}},
+				{"gesture", {{"type", "integer"}}}, {"record", booleanSchema}},
+			{"kind", "value", "position"});
 		addEdit(
 			engine,
 			{"automation.pluginChanges", 1,
@@ -8093,9 +8206,11 @@ namespace gnubase::engine
 				"stamp and not by a later transport state, and a gesture's end releases the lane (touch automation, "
 				"reference manual pp. 870-872). A change whose locates is older than the transport's now was queued "
 				"before a locate and is dropped rather than open a pass at its old position; a gesture's end is still "
-				"applied, releasing the lane as of now (#2541). A change to a parameter the document doesn't list, "
-				"such as a read-only meter or a hidden one, is skipped and the result says so. The document's values "
-				"of the slot's parameters follow the plugin's.",
+				"applied, releasing the lane as of now (#2541). A change the plugin marked DontRecord (record false, "
+				"e.g. a mapped controller or a value its processor reported) updates the document's value without "
+				"writing automation. A change to a parameter the document doesn't list, such as a read-only meter or a "
+				"hidden one, is skipped and the result says so. The document's values of the slot's parameters follow "
+				"the plugin's.",
 				objectSchema({{"slot", idSchema}, {"parameter", {{"type", "integer"}}},
 								 {"changes", arraySchema(pluginChange)}, {"merge", {{"type", "string"}}}},
 					{"slot", "parameter", "changes"}),

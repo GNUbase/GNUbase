@@ -34,7 +34,7 @@ namespace gnubase::testplugins
 	const Descriptor& pluginDescriptor()
 	{
 		static const Descriptor descriptor{"org.gnubase.test.sidechain", "GNUbase Test Side-chain",
-			"Adds its side-chain input to its main input", false};
+			"Adds its side-chain input to its main input", false, false, true};
 		return descriptor;
 	}
 
