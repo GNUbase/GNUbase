@@ -829,6 +829,7 @@
 				<menuitem command="window.maxRecordTime">Max. Record Time</menuitem>
 			</menu>
 		</menuitem>
+		<menuitem command="window.pluginManager" data-i18n="menu.studio.pluginManager">Plug-in Manager</menuitem>
 		<menuitem command="window.studioSetup">Studio Setup...</menuitem>
 	</menu>
 
