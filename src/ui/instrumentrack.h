@@ -72,6 +72,7 @@ namespace gnubase::ui
 		uint64_t focusedFromSelection(const std::vector<uint64_t>& selection) const;
 		void refreshGlobalControls();
 		void setGlobalFocus(uint64_t track);
+		void notifyGlobalFocus();
 		void message(const std::string& text);
 
 		EngineBinding& m_binding;

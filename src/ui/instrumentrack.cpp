@@ -190,6 +190,7 @@ namespace gnubase::ui
 						m_globalExpanded.clear();
 						m_globalControls.clear();
 						m_globalFocus = 0;
+						notifyGlobalFocus();
 						m_selection.clear();
 						m_located = 0;
 						m_inputsFor = 0;
@@ -426,6 +427,7 @@ namespace gnubase::ui
 		if (std::none_of(m_entries.begin(), m_entries.end(), [this](const Json& entry)
 				{ return entry.at("track") == m_located && !entry.at("instrument").get<std::string>().empty(); }))
 			m_located = 0;
+		const uint64_t previousFocus = m_globalFocus;
 		if (m_globalFocus != 0 &&
 			!std::any_of(m_entries.begin(), m_entries.end(), [this](const Json& entry)
 				{ return entry.at("track") == m_globalFocus && !entry.at("instrument").get<std::string>().empty(); }))
@@ -436,6 +438,8 @@ namespace gnubase::ui
 			if (!loaded.empty())
 				m_globalFocus = loaded.front();
 		}
+		if (m_globalFocus != previousFocus)
+			notifyGlobalFocus();
 		updateInputs();
 		show();
 	}
@@ -918,6 +922,14 @@ namespace gnubase::ui
 		if (m_globalOneSlot && track != 0)
 			m_globalExpanded.insert(track);
 		refreshGlobalControls();
+		notifyGlobalFocus();
+	}
+
+	void InstrumentRack::notifyGlobalFocus()
+	{
+		// The engine's global quick controls remote control drives the focused instrument (reference manual p. 1090).
+		m_binding.send(
+			"quickControl.globalRemoteFocus", {{"track", m_globalFocus == 0 ? Json(nullptr) : Json(m_globalFocus)}});
 	}
 
 	uint64_t InstrumentRack::focusedFromSelection(const std::vector<uint64_t>& selection) const

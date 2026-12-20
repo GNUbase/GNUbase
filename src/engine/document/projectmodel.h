@@ -373,6 +373,21 @@ namespace gnubase::engine
 			if (m_quickControlRemoteInput)
 				m_quickControlRemoteInput(key);
 		}
+		// Engine wires the audio engine's MIDI remote control input here: the global (VST) quick controls' remote
+		// control listens on the input port with this key (backend/in/id), or on none for "" (#195).
+		void setQuickControlGlobalRemoteInput(std::function<void(const std::string&)> setter)
+		{
+			m_quickControlGlobalRemoteInput = std::move(setter);
+			if (m_quickControlGlobalRemoteInput)
+				m_quickControlGlobalRemoteInput(m_quickControlGlobalRemoteInputKey);
+		}
+		// The quickControl.* commands change the global remote input port with this.
+		void setQuickControlGlobalRemoteInputKey(const std::string& key)
+		{
+			m_quickControlGlobalRemoteInputKey = key;
+			if (m_quickControlGlobalRemoteInput)
+				m_quickControlGlobalRemoteInput(key);
+		}
 
 		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
 		// audio engine, project.save writes it into the project file and project.playPreview plays one from a file
@@ -613,6 +628,8 @@ namespace gnubase::engine
 		std::function<std::vector<Json>()> m_pluginChangesInput;
 		std::function<void(const std::string&)> m_quickControlRemoteInput; // sets the MIDI remote input port
 		std::string m_quickControlRemoteInputKey;
+		std::function<void(const std::string&)> m_quickControlGlobalRemoteInput; // the global quick controls' input
+		std::string m_quickControlGlobalRemoteInputKey;
 		// The parameters the last parameter.set and channel.set calls set, most recent first, at most
 		// g_maxTouchedParameters, each {track, channel, target} as parameter.list names the target; cleared when
 		// another project opens.

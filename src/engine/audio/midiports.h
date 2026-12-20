@@ -182,9 +182,11 @@ namespace gnubase::engine
 			uint8_t value = 0;      // 0 to 127
 			uint64_t port = 0;      // chordPadPortHash of the input port's key it came from
 		};
-		// Command thread: the MIDI input port (key backend/in/id) whose control changes go to the quick controls'
-		// remote control, or "" for none. Lists and opens the port, also when it is hidden.
+		// Command thread: the MIDI input port (key backend/in/id) whose control changes go to the track quick
+		// controls' remote control, or "" for none. Lists and opens the port, also when it is hidden.
 		void setRemoteControlInput(const std::string& key);
+		// Command thread: the same for the global (VST) quick controls' remote control.
+		void setGlobalRemoteControlInput(const std::string& key);
 		// Command thread: the next control change that came in on the remote input. False if there is none.
 		bool takeRemoteControl(RemoteControlEvent& event) { return m_remoteControls.tryPop(event); }
 
@@ -351,6 +353,8 @@ namespace gnubase::engine
 		std::atomic<size_t> m_monitorDropped{0};
 		std::string m_remoteControlKey;                           // command thread: setRemoteControlInput's key
 		std::atomic<uint64_t> m_remoteControlPort{0};             // audio thread: its chordPadPortHash, 0 for none
+		std::string m_globalRemoteControlKey;                     // command thread: setGlobalRemoteControlInput's key
+		std::atomic<uint64_t> m_globalRemoteControlPort{0};       // audio thread: its chordPadPortHash, 0 for none
 		rt::SpscQueue<RemoteControlEvent> m_remoteControls{1024}; // control changes on it, for the command thread
 		// MIDI output: what the audio thread queued, the open outputs by slot and their keys, and the thread that
 		// sends to them, woken by the audio thread.
