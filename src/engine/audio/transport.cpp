@@ -29,9 +29,21 @@ namespace gnubase::engine
 	namespace
 	{
 		// Where playback from stop would start without the pre-roll.
-		time::Samples startWithoutPreRoll(const TransportSettings& settings, time::Samples cursor)
+		time::Samples startWithoutPreRoll(
+			const TransportSettings& settings, time::Samples cursor, time::Samples selectionStart)
 		{
-			return settings.startMode == StartMode::CycleStart ? settings.left : cursor;
+			switch (settings.startMode)
+			{
+			case StartMode::Cursor:
+				return cursor;
+			case StartMode::CycleStart:
+				return settings.left;
+			case StartMode::Selection:
+				return selectionStart >= 0 ? selectionStart : cursor;
+			case StartMode::SelectionOrCycleStart:
+				return selectionStart >= 0 ? selectionStart : settings.left;
+			}
+			return cursor;
 		}
 
 		time::Samples withPreRoll(const TransportSettings& settings, time::Samples start)
@@ -62,7 +74,7 @@ namespace gnubase::engine
 
 	time::Samples Transport::playStart(time::Samples from) const
 	{
-		return from >= 0 ? from : startWithoutPreRoll(m_requested, position());
+		return from >= 0 ? from : startWithoutPreRoll(m_requested, position(), selectionStart());
 	}
 
 	bool Transport::sync()
@@ -100,10 +112,14 @@ namespace gnubase::engine
 		return applied < locates ? target : cursor;
 	}
 
-	bool Transport::play(time::Samples from)
+	bool Transport::play(time::Samples from, time::Samples stopAt)
 	{
 		const time::Samples start = playStart(from);
-		if (!send({Request::Type::Play, from, {}, 0}))
+		Request request;
+		request.type = Request::Type::Play;
+		request.position = from;
+		request.stopAt = stopAt >= 0 ? std::min(stopAt, g_maxPosition) : -1;
+		if (!send(request))
 			return false;
 		if (!m_requestedPlaying)
 			m_playbackStart = start;
@@ -142,9 +158,10 @@ namespace gnubase::engine
 		const bool fromStop = !m_requestedPlaying || m_requestedCountingIn;
 		if (fromStop)
 		{
-			m_playbackStart = startWithoutPreRoll(m_requested, position());
+			m_playbackStart = startWithoutPreRoll(m_requested, position(), selectionStart());
 			const time::Samples from = startPosition();
-			now = from == recordStart(m_requested, startWithoutPreRoll(m_requested, position()), from);
+			now =
+				from == recordStart(m_requested, startWithoutPreRoll(m_requested, position(), selectionStart()), from);
 		}
 		m_requestedCountingIn = on && (m_requestedCountingIn || (fromStop && countIn.length > 0));
 		m_requestedRecording = on && now;
@@ -207,17 +224,19 @@ namespace gnubase::engine
 		m_arranger.entering = true;
 	}
 
-	// Starts playback from the cursor or the left locator, or from where the caller says with from at or after 0 (the
-	// arranger's chain start, #880), less the pre-roll; returnToStart comes back to the former.
-	void Transport::start(time::Samples from) noexcept
+	// Starts playback from the cursor, the left locator or the selection start per startMode, or from where the caller
+	// says with from at or after 0 (an arranger's chain start, #880, or Play Project Range), less the pre-roll;
+	// returnToStart comes back to the former. With stopAt at or after 0, playback stops there.
+	void Transport::start(time::Samples from, time::Samples stopAt) noexcept
 	{
-		m_start = from >= 0 ? from : startWithoutPreRoll(m_settings, m_position);
+		m_start = from >= 0 ? from : startWithoutPreRoll(m_settings, m_position, selectionStart());
 		m_position = withPreRoll(m_settings, m_start);
 		m_lapAt = -1;
 		m_lapFrom = -1;
 		m_inPreRoll = m_position < m_start; // the pre-roll plays toward the start
 		m_playing = true;
-		m_stopAt = -1;
+		m_stopAt = stopAt >= 0 ? std::min(stopAt, g_maxPosition) : -1;
+		m_stopAtPostRoll = false;
 		m_arranger.entering = true;
 	}
 
@@ -238,11 +257,13 @@ namespace gnubase::engine
 		m_recordAt = -1;
 		m_position = m_settings.returnToStart ? m_start : m_stopAt;
 		m_stopAt = -1;
+		m_stopAtPostRoll = false;
 	}
 
 	void Transport::chase(time::Samples position) noexcept
 	{
 		m_stopAt = -1;
+		m_stopAtPostRoll = false;
 		if (position >= 0)
 		{
 			locateTo(std::min(position, g_maxPosition));
@@ -262,7 +283,7 @@ namespace gnubase::engine
 		{
 		case Request::Type::Play:
 			if (!m_playing && !m_countingIn)
-				start(request.position);
+				start(request.position, request.stopAt);
 			return;
 		case Request::Type::Stop:
 			if (m_playing || m_countingIn)
@@ -275,6 +296,7 @@ namespace gnubase::engine
 			m_recording = false;
 			m_recordAt = -1;
 			m_stopAt = -1;
+			m_stopAtPostRoll = false;
 			if (m_settings.returnToStart)
 				m_position = m_start;
 			return;
@@ -282,13 +304,18 @@ namespace gnubase::engine
 			locateTo(request.position);
 			m_locate = request.locate;
 			m_stopAt = -1;
+			m_stopAtPostRoll = false;
 			if (m_recordAt >= 0) // waiting for the record start: it moves along, but not before the punch in
 				m_recordAt = recordStart(m_settings, request.position, request.position);
 			return;
 		case Request::Type::Set:
 			m_settings = request.settings;
-			if (!m_settings.stopAfterPunchOut)
-				m_stopAt = -1;   // switched off during the post-roll: playback goes on
+			if (!m_settings.stopAfterPunchOut && m_stopAtPostRoll)
+			{
+				// Switched off during the post-roll: playback goes on.
+				m_stopAt = -1;
+				m_stopAtPostRoll = false;
+			}
 			if (m_recordAt >= 0) // waiting for the record start: it follows the punch in (#588)
 				m_recordAt = recordStart(m_settings, std::max(m_start, m_position), m_position);
 			return;
@@ -369,7 +396,7 @@ namespace gnubase::engine
 		time::Samples countInStart = -1;
 		if (m_countingIn)
 		{
-			const time::Samples start = startWithoutPreRoll(m_settings, m_position);
+			const time::Samples start = startWithoutPreRoll(m_settings, m_position, selectionStart());
 			countInStart = withPreRoll(m_settings, start);
 			recording = recordStart(m_settings, start, countInStart) == countInStart;
 		}
@@ -467,8 +494,9 @@ namespace gnubase::engine
 			return m_block;
 		}
 
-		// In arranger mode the chain decides where playback goes, not the cycle.
-		const bool cycles = !arranged && m_settings.cycle && m_settings.left != m_settings.right;
+		// In arranger mode the chain decides where playback goes, not the cycle. A playback that stops at a position
+		// plays through to it, also with cycle on.
+		const bool cycles = !arranged && m_settings.cycle && m_settings.left != m_settings.right && m_stopAt < 0;
 		m_block.cycle = cycles;
 		const bool punchesOut = m_settings.punchOut && !m_settings.lockRecord; // Lock Record ignores it
 		while (offset < frames)
@@ -548,8 +576,11 @@ namespace gnubase::engine
 			if (m_recording && punchesOut && m_position == m_settings.right)
 			{
 				m_recording = false;
-				if (m_settings.stopAfterPunchOut && !cycles)
+				if (m_settings.stopAfterPunchOut && !m_settings.cycle)
+				{
 					m_stopAt = m_settings.right + (m_settings.postRoll ? m_settings.postRollAmount : 0);
+					m_stopAtPostRoll = true;
+				}
 			}
 			if (m_stopAt >= 0 && m_position >= m_stopAt) // at the exact sample: the rest of the block is silent
 			{

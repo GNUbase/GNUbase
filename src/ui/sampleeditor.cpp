@@ -3,6 +3,8 @@
 
 #include "engine/audio/fades.h"
 #include "engine/document/serialize.h"
+#include "engine/document/snap.h"
+#include "engine/midi/quantizesettings.h"
 #include "engine/time/tempomap.h"
 #include "ui/canvas.h"
 #include "ui/cursors.h"
@@ -103,8 +105,11 @@ namespace gnubase::ui
 		constexpr int64_t g_maxPixels = 65536; // media.peaks' limits
 		constexpr int64_t g_maxColumnValues = 262144;
 		constexpr double g_zoomStep = 2.0;
-		constexpr double g_minScale = 1.0 / 16.0; // frames per dp: zoomed in to 16 dp per frame
-		constexpr double g_dragThreshold = 2.0;   // dp a hitpoint moves before a press drags it
+		constexpr double g_minScale = 1.0 / 16.0;     // frames per dp: zoomed in to 16 dp per frame
+		constexpr double g_dragThreshold = 2.0;       // dp a hitpoint moves before a press drags it
+		constexpr double g_minGridLineDistance = 4.0; // dp between grid lines, or none show
+		constexpr double g_minGridWidth = 12.0;       // dp: adapt to zoom's finest note value is at least this wide
+		constexpr size_t g_maxGridLines = 4096;
 		constexpr std::array<std::pair<const char*, const char*>, 5> g_processes = {{
 			{"cut", "Cut"},
 			{"copy", "Copy"},
@@ -270,6 +275,9 @@ namespace gnubase::ui
 			R"(<button id="se-warp-reset">Reset</button>)";
 		root.SetInnerRML(R"(<div class="sample-editor empty"><div class="toolbar sample-editor-toolbar">)" + tools +
 			R"(<button id="se-zero-crossing">Snap to Zero Crossing</button>)"
+			R"(<button id="se-snap" title="Snap On/Off">Snap</button>)"
+			R"(<button id="se-show-grid" title="Show/Hide Grid">Grid</button>)"
+			R"(<button id="se-grid-type" menu="se-grid-type-menu" title="Grid Type">Bar</button>)"
 			R"(<button id="se-zoom-menu" menu="se-zoom-actions">Zoom</button>)"
 			R"(<div id="toolbar-quantize" class="toolbar-quantize"/><div class="spacer"/>)" +
 			layout + R"(</div><div class="info-line se-info">)" + info +
@@ -294,7 +302,8 @@ namespace gnubase::ui
 			R"(</div><div class="se-main"><div class="se-canvas"><div class="se-timeline">)"
 			R"(<button id="se-level-menu" menu="se-level-units">Level</button><ruler class="se-ruler"/>)"
 			R"(<div class="se-zoom-spacer"/></div>)"
-			R"(<div class="se-wave-area"><div class="se-level"/><div class="se-display"><waveform class="se-wave"/>)"
+			R"(<div class="se-wave-area"><div class="se-level"/><div class="se-display">)"
+			R"(<div class="se-grid"/><waveform class="se-wave"/>)"
 			R"(<div class="se-outside se-before"/><div class="se-outside se-after"/><div class="se-region-shown"/>)"
 			R"(<div class="se-selection"/><div class="se-hitpoints"/><div class="se-warp-markers"/>)"
 			R"(<div class="se-snap-point"/><div class="se-region-handle" edge="start"/>)"
@@ -311,6 +320,7 @@ namespace gnubase::ui
 			R"(</menu>)"
 			R"(<menu id="se-level-units"><menuitem level-unit="percent">Percent</menuitem>)"
 			R"(<menuitem level-unit="db">dB</menuitem><menuitem id="se-half-axis">Show Half Level Axis</menuitem></menu>)"
+			R"(<menu id="se-grid-type-menu"></menu>)"
 			R"(<menu id="se-zoom-actions"><menuitem zoom="in">Zoom In</menuitem>)"
 			R"(<menuitem zoom="out">Zoom Out</menuitem><menuitem zoom="full">Zoom Full</menuitem>)"
 			R"(<menuitem zoom="selection">Zoom to Selection</menuitem>)"
@@ -343,7 +353,7 @@ namespace gnubase::ui
 			root.AddEventListener(event, this, true);
 		setTool(SampleTool::Range);
 
-		for (const char* event : {"history.changed", "project.reset", "snap.changed"})
+		for (const char* event : {"history.changed", "project.reset", "quantize.changed", "snap.changed"})
 			m_subscriptions.push_back(m_binding.on(event,
 				[this, reset = std::string(event) == "project.reset"](const engine::Event& changed)
 				{
@@ -633,6 +643,13 @@ namespace gnubase::ui
 		return std::clamp(m_start + (x * m_scale), 0.0, static_cast<double>(m_length));
 	}
 
+	// Where a drag of this kind is: the range's edges, a region's edges and the snap point go to the grid with Snap On.
+	double SampleEditor::draggedFrame(const Rml::Event& event, Drag drag) const
+	{
+		const double frame = frameAt(event);
+		return drag == Drag::Range || drag == Drag::Region || drag == Drag::SnapPoint ? snapFrame(frame) : frame;
+	}
+
 	int64_t SampleEditor::projectSample(double frame) const
 	{
 		return m_clipStart + std::llround(frame * m_ratio);
@@ -809,6 +826,7 @@ namespace gnubase::ui
 		if (m_project.contains("snap"))
 			zeroCrossing = m_project.at("snap").value("zeroCrossing", false);
 		setClass(root->QuerySelector("#se-zero-crossing"), "checked", zeroCrossing);
+		renderSnap();
 		// The Hitpoints section: Edit Hitpoints and the clip's filters, the minimum length in milliseconds.
 		setClass(root->QuerySelector("#se-edit-hitpoints"), "checked", m_editHitpoints);
 		setClass(editor, "edit-hitpoints", m_editHitpoints);
@@ -853,6 +871,7 @@ namespace gnubase::ui
 		field("zoom", hasEvent() && m_scale > 0.0 ? Rml::CreateString("%.2f samples/pixel", samplesPerPixel) : "");
 		if (!hasEvent() || !(m_scale > 0.0))
 		{
+			renderGrid();
 			renderRegions();
 			renderHitpoints();
 			renderWarp();
@@ -901,6 +920,7 @@ namespace gnubase::ui
 			wave->SetAttribute("media", m_media);
 			wave->SetAttribute("gain", m_gain);
 		}
+		renderGrid();
 		place(root->QuerySelector(".se-before"), m_start, static_cast<double>(m_offset));
 		place(root->QuerySelector(".se-after"), static_cast<double>(m_offset + m_eventLength),
 			std::max(length, m_start + (displayWidth() * m_scale)));
@@ -928,6 +948,143 @@ namespace gnubase::ui
 		renderRegions();
 		renderHitpoints();
 		renderWarp();
+	}
+
+	engine::SnapSettings SampleEditor::snapSettings() const
+	{
+		return engine::snapSettingsFrom(m_project.value("snap", Json::object()), engine::SnapSettings{}, true);
+	}
+
+	// The project's grid at the display's zoom: its tempo and signatures, quantize settings and frame rates, as the
+	// project window's event display has it.
+	engine::SnapGrid SampleEditor::snapGrid(engine::GridFormat format) const
+	{
+		engine::SnapGrid grid;
+		grid.tempo = m_time.tempo;
+		grid.signatures = m_time.signatures;
+		grid.sampleRate = m_time.sampleRate;
+		grid.quantize = engine::midi::quantizeSettingsFromJson(m_project.value("quantize", Json::object()));
+		grid.frameRate = format == engine::GridFormat::UserFrames
+			? time::FrameRate{m_time.userFramesPerSecond, false, false}
+			: m_time.frameRate;
+		grid.startTime = m_time.startTime;
+		// Adapt to zoom (reference manual p. 107): the finest note value, down to a 64th, at least g_minGridWidth
+		// wide at the tempo at the display's left edge; zoomed out, bars.
+		const double secondsPerDp = m_scale * m_ratio / m_time.sampleRate;
+		if (secondsPerDp > 0.0)
+		{
+			const double left = static_cast<double>(std::max<int64_t>(0, projectSample(m_start))) / m_time.sampleRate;
+			const double quarter = 60.0 / m_time.tempo.bpmAt(m_time.tempo.toTicks(left));
+			for (time::Ticks step = 2 * time::g_ticksPerQuarter; step >= time::g_ticksPerQuarter / 16; step /= 2)
+				if (static_cast<double>(step) / static_cast<double>(time::g_ticksPerQuarter) * quarter / secondsPerDp >=
+					g_minGridWidth)
+					grid.zoomStep = step;
+		}
+		return grid;
+	}
+
+	// A clip frame snapped to the project's grid with Snap On (pp. 630-631), in the event's clip-to-project mapping:
+	// the grid lines are positions in the project, so frames between them go to the nearest one. The other events,
+	// markers and the cursor don't attract in this editor, and Grid Relative has no earlier position to keep a
+	// distance from, so each snap type with a grid snaps to the nearest line.
+	double SampleEditor::snapFrame(double frame) const
+	{
+		const engine::SnapSettings snap = snapSettings();
+		if (!snap.on || !hasEvent() || !(m_ratio > 0.0))
+			return frame;
+		engine::SnapTarget target;
+		target.position = projectSample(frame);
+		target.range = -1; // no magnets in range
+		const time::Samples snapped =
+			time::toSamples(engine::snap(snap, snapGrid(snap.format), target), m_time.tempo, m_time.sampleRate);
+		return std::clamp(static_cast<double>(snapped - m_clipStart) / m_ratio, 0.0, static_cast<double>(m_length));
+	}
+
+	// Snap On/Off, Show/Hide Grid and the Grid Type menu with the grid types of the project's ruler format.
+	void SampleEditor::renderSnap()
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		const engine::SnapSettings snap = snapSettings();
+		setClass(root->QuerySelector("#se-snap"), "checked", snap.on);
+		setClass(root->QuerySelector("#se-show-grid"), "checked", m_showGrid);
+		Rml::Element* menu = root->GetOwnerDocument()->GetElementById("se-grid-type-menu");
+		if (menu == nullptr)
+			return;
+		if (!m_gridMenuFormat || *m_gridMenuFormat != snap.format)
+		{
+			std::string items;
+			for (const engine::GridType type : engine::gridTypes(snap.format))
+				items += std::string(R"(<menuitem grid-type=")") + engine::gridTypeName(type) + R"(">)" +
+					gridTypeText(type) + "</menuitem>";
+			menu->SetInnerRML(items);
+			m_gridMenuFormat = snap.format;
+		}
+		for (int i = 0; i < menu->GetNumChildren(); ++i)
+		{
+			Rml::Element* item = menu->GetChild(i);
+			const bool checked = attribute(*item, "grid-type") == engine::gridTypeName(snap.grid());
+			if (!checked && item->HasAttribute("checked"))
+				item->RemoveAttribute("checked");
+			else if (checked && !item->HasAttribute("checked"))
+				item->SetAttribute("checked", "");
+		}
+		setInner(root->QuerySelector("#se-grid-type"), gridTypeText(snap.grid()));
+	}
+
+	// The grid in the waveform display (p. 630): a line at each grid line of the project's grid type that lies in
+	// the clip, at its place in the event's mapping. Grid lines closer than g_minGridLineDistance are left out, as
+	// in the project window. Rebuilt only when the lines change.
+	void SampleEditor::renderGrid()
+	{
+		Rml::Element* shown = m_root ? m_root->QuerySelector(".se-grid") : nullptr;
+		if (shown == nullptr)
+			return;
+		std::vector<double> lines; // clip frames
+		if (m_showGrid && hasEvent() && m_scale > 0.0 && m_ratio > 0.0)
+		{
+			const engine::SnapSettings snap = snapSettings();
+			const engine::GridType type = snap.grid();
+			const engine::SnapGrid grid = snapGrid(snap.format);
+			const double first = std::max(0.0, m_start);
+			const double last = std::min(static_cast<double>(m_length), m_start + (displayWidth() * m_scale));
+			const time::Samples from = std::max<time::Samples>(0, projectSample(first));
+			const time::Samples to = projectSample(last);
+			const auto samples = [this](const time::Position& line)
+			{ return time::toSamples(line, m_time.tempo, m_time.sampleRate); };
+			time::Position line = engine::nearestGridLine(type, grid, from);
+			while (lines.size() < g_maxGridLines)
+			{
+				const time::Samples at = samples(line);
+				if (at > to)
+					break;
+				const double frame = static_cast<double>(at - m_clipStart) / m_ratio;
+				if (at >= from && frame >= first && frame <= last)
+					lines.push_back(frame);
+				// The line nearest a step on, so that swing and bars of other lengths stay on the grid.
+				time::Position step = line;
+				step.value += engine::gridStep(type, grid, at).value;
+				time::Position next = engine::nearestGridLine(type, grid, samples(step));
+				if (samples(next) <= at)
+					next = step;
+				if (static_cast<double>(samples(next) - at) / m_ratio / m_scale < g_minGridLineDistance)
+				{
+					lines.clear(); // too close to see apart: none
+					break;
+				}
+				line = next;
+			}
+		}
+		std::string rml;
+		for (const double frame : lines)
+			rml += R"(<div class="se-half-axis se-grid-line" style="left:)" +
+				Rml::CreateString("%.2f", (frame - m_start) / m_scale) + R"(dp;"/>)";
+		if (rml != m_gridRows)
+		{
+			shown->SetInnerRML(rml);
+			m_gridRows = rml;
+		}
 	}
 
 	void SampleEditor::renderAxes()
@@ -1426,6 +1583,24 @@ namespace gnubase::ui
 		const std::string id = named != nullptr ? attribute(*named, "id") : std::string();
 		if (clickWarp(id))
 			return;
+		if (id == "se-snap")
+		{
+			m_binding.send("snap.set", {{"on", !snapSettings().on}});
+			return;
+		}
+		if (id == "se-show-grid")
+		{
+			m_showGrid = !m_showGrid;
+			render();
+			return;
+		}
+		if (const Rml::Element* item = withAttribute(&target, "grid-type", root))
+		{
+			const engine::SnapSettings snap = snapSettings();
+			m_binding.send(
+				"snap.set", {{"grid", attribute(*item, "grid-type")}, {"format", engine::gridFormatName(snap.format)}});
+			return;
+		}
 		if (id == "se-zero-crossing")
 		{
 			const bool on = m_project.contains("snap") && m_project.at("snap").value("zeroCrossing", false);
@@ -1844,6 +2019,8 @@ namespace gnubase::ui
 						std::abs(frame - static_cast<double>(m_selectionEnd))
 					? static_cast<double>(m_selectionEnd)
 					: static_cast<double>(m_selectionStart);
+			else
+				m_pressed = m_dragged = snapFrame(frame);
 			m_drag = Drag::Range;
 			render();
 			break;
@@ -2093,7 +2270,7 @@ namespace gnubase::ui
 			ask(false);
 			return;
 		}
-		m_dragged = frameAt(event);
+		m_dragged = draggedFrame(event, m_drag);
 		if (m_drag == Drag::Draw)
 		{
 			drawSamples(event);
@@ -2143,11 +2320,12 @@ namespace gnubase::ui
 					{"end", m_drawSamples.rbegin()->first + 1}, {"channel", m_drawChannel}, {"samples", samples}});
 			return;
 		}
-		m_dragged = frameAt(event);
+		const double mouse = frameAt(event); // where the mouse is, before the grid
+		m_dragged = draggedFrame(event, drag);
 		if (drag == Drag::Region)
 		{
 			if (const Json* selected = region(m_region);
-				selected != nullptr && std::abs(m_dragged - m_pressed) / m_scale >= g_dragThreshold)
+				selected != nullptr && std::abs(mouse - m_pressed) / m_scale >= g_dragThreshold)
 			{
 				const int64_t frame = std::clamp<int64_t>(std::llround(m_dragged),
 					m_regionEdge == "start" ? 0 : selected->at("start").get<int64_t>() + 1,
@@ -2191,7 +2369,9 @@ namespace gnubase::ui
 			// Within the event: a snap point outside it counts as none.
 			const double frame =
 				std::clamp(m_dragged, static_cast<double>(m_offset), static_cast<double>(m_offset + m_eventLength - 1));
-			m_binding.send("event.setSnapPoint", {{"events", {m_event}}, {"position", projectSample(frame)}});
+			// A press without a drag leaves it where it is, not on the grid.
+			if (std::abs(mouse - m_pressed) / m_scale >= g_dragThreshold || !snapSettings().on)
+				m_binding.send("event.setSnapPoint", {{"events", {m_event}}, {"position", projectSample(frame)}});
 			render();
 			return;
 		}

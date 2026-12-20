@@ -1119,9 +1119,9 @@ TEST_CASE("sample editor half axes and sliders follow waveform zoom and scroll",
 	const double full = f.editor().scale();
 	f.click(of("#se-level-menu"));
 	f.click(of("#se-half-axis"));
-	CHECK(f.elements(".se-half-axis").size() == 2);
+	CHECK(f.elements(".se-half-axes .se-half-axis").size() == 2);
 	const Json area = f.box(".se-display");
-	CHECK(f.near(f.box(".se-half-axis").at("y").get<double>(),
+	CHECK(f.near(f.box(".se-half-axes .se-half-axis").at("y").get<double>(),
 		area.at("y").get<double>() + (area.at("height").get<double>() * 0.25)));
 	const auto slide = [&](const char* id, double fraction, bool vertical = false)
 	{
@@ -1142,11 +1142,11 @@ TEST_CASE("sample editor half axes and sliders follow waveform zoom and scroll",
 	CHECK(value("#se-scroll") > 0);
 	slide("#se-vertical-zoom", 0.15, true);
 	CHECK(value("#se-vertical-zoom") < 0);
-	CHECK(f.near(f.box(".se-half-axis").at("y").get<double>(),
+	CHECK(f.near(f.box(".se-half-axes .se-half-axis").at("y").get<double>(),
 		area.at("y").get<double>() + (area.at("height").get<double>() * 0.25)));
 	f.click(of("#se-level-menu"));
 	f.click(of("#se-half-axis"));
-	CHECK(f.elements(".se-half-axis").empty());
+	CHECK(f.elements(".se-half-axes .se-half-axis").empty());
 	f.click(of("#se-zoom-menu"));
 	f.click(of("[zoom=undo]"));
 	CHECK(value("#se-vertical-zoom") == 0.0);
@@ -1378,4 +1378,141 @@ TEST_CASE("a right click in the sample editor's display opens the toolbox, by th
 	rightClick(f.at(3000), {"ctrl"});
 	CHECK(!toolbox());
 	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", false}});
+}
+
+namespace
+{
+	// The 10 ms grid of the seconds ruler: 480 project samples. The fixture's clip starts at project sample 47000, so
+	// its lines are at clip frames 40, 520, ..., 9160: twenty of them.
+	void tenMilliseconds(Fixture& f)
+	{
+		f.app.call("snap.set", {{"format", "seconds"}, {"grid", "10ms"}, {"type", "grid"}});
+	}
+
+	int64_t gridFrame(int index)
+	{
+		return 40 + (480 * index);
+	}
+}
+
+TEST_CASE("the sample editor draws the project's grid, shows and hides it and chooses its grid type", "[ui]")
+{
+	Fixture f;
+	f.open();
+	// The default grid is bars: a bar is two seconds at 120 bpm, which the clip's 0.2 seconds don't reach.
+	CHECK(f.elements(".se-grid-line").empty());
+	tenMilliseconds(f);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").size() == 20; }));
+	// Each line is at its clip frame in the display (p. 630).
+	const Json lines = f.elements(".se-grid-line");
+	for (const int index : {0, 7, 19})
+		CHECK(f.near(lines.at(static_cast<size_t>(index)).at("box").at("x").get<double>(),
+			f.x(static_cast<double>(gridFrame(index))), 2.0));
+	CHECK(f.text("#se-grid-type") == "10ms");
+	// Show/Hide Grid.
+	f.click(of("#se-show-grid"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").empty(); }));
+	CHECK(!f.has("#se-show-grid", "checked"));
+	f.click(of("#se-show-grid"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").size() == 20; }));
+	// The Grid Type menu lists the ruler format's grid types and changes the project's grid.
+	f.click(of("#se-grid-type"));
+	CHECK(f.elements("#se-grid-type-menu menuitem").size() == 4);
+	f.click(of("#se-grid-type-menu [grid-type=\"1ms\"]"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("grid") == "1ms"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-grid-type") == "1ms"; }));
+	// 1 ms lines are closer than 4 dp at this zoom, so none show.
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").empty(); }));
+	// Snap On/Off is the project's snap setting.
+	f.click(of("#se-snap"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("on") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#se-snap", "checked"); }));
+	f.click(of("#se-snap"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("on") == false && !f.has("#se-snap", "checked"); }));
+}
+
+TEST_CASE("with Snap On the sample editor's range, region edges and snap point land on the grid", "[ui]")
+{
+	Fixture f;
+	f.app.call("clip.addRegion", {{"clip", f.clip}, {"start", 2000}, {"end", 4000}});
+	f.open();
+	tenMilliseconds(f);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").size() == 20; }));
+	// Snap off: positions go where the mouse is.
+	f.drag(f.at(2000), f.at(3000));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionEnd").get<int64_t>() > 0; }));
+	CHECK(std::abs(f.view().at("selectionStart").get<int64_t>() - 2000) <= 20);
+	CHECK(std::abs(f.view().at("selectionEnd").get<int64_t>() - 3000) <= 20);
+	// Snap on: the range's edges go to the nearest lines, 1960 and 2920.
+	f.click(of("#se-snap"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#se-snap", "checked"); }));
+	f.drag(f.at(2000), f.at(3000));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionStart") == gridFrame(4); }));
+	CHECK(f.view().at("selectionEnd") == gridFrame(6));
+	// Shift and a click moves the nearer end of the range, here the end, to the line nearest to the mouse: 3400, not
+	// 3200.
+	f.click(f.at(3200), {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionEnd") == gridFrame(7); }));
+	CHECK(f.view().at("selectionStart") == gridFrame(4));
+	f.drag(f.at(2000), f.at(3000));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionEnd") == gridFrame(6); }));
+	// A click without a drag still selects nothing.
+	f.click(f.at(3000));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionEnd") == 0; }));
+	// With Snap to Zero Crossing, the edges that the grid put on 1960 and 2920 go on to the zero crossings.
+	f.click(of("#se-zero-crossing"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#se-zero-crossing", "checked"); }));
+	f.drag(f.at(2000), f.at(3000));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionStart") == 2000; }));
+	CHECK(f.view().at("selectionEnd") == 2900);
+	// A region's edges, dragged by their handles.
+	f.click(of(f.row(0)));
+	for (const std::string edge : {"start", "end"})
+	{
+		f.drag(of(".se-region-handle[edge=" + edge + "]"), f.at(edge == "start" ? 2500 : 4500));
+		const int64_t expected = edge == "start" ? gridFrame(5) : gridFrame(9);
+		REQUIRE(f.app.waitUntil([&] { return f.regions().at(0).at(edge) == expected; }));
+	}
+	// The snap point: a press on its handle without a drag leaves it where it is.
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.click(of(".se-snap-point"));
+	CHECK(f.app.call("history.get").at("steps").size() == steps);
+	CHECK(f.app.call("project.get").at("audioEvents").at(0).at("snapPoint").is_null());
+	f.drag(of(".se-snap-point"), f.at(3000));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json point = f.app.call("project.get").at("audioEvents").at(0).at("snapPoint");
+			return !point.is_null() && point.get<int64_t>() == gridFrame(6);
+		}));
+}
+
+TEST_CASE("the sample editor's Use Quantize grid follows the project's quantize settings", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.app.call("quantize.set", {{"settings", {{"grid", "1/16"}}}});
+	f.app.call("snap.set", {{"format", "barsBeats"}, {"grid", "quantize"}, {"type", "grid"}});
+	// A sixteenth is 6000 samples at 120 bpm: lines at project samples 48000 and 54000, clip frames 1000 and 7000.
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").size() == 2; }));
+	// quantize.set makes no undo step, so the grid comes with quantize.changed: a 64th is 1500 samples, six lines.
+	f.app.call("quantize.set", {{"settings", {{"grid", "1/64"}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").size() == 6; }));
+	CHECK(f.near(f.elements(".se-grid-line").at(1).at("box").at("x").get<double>(), f.x(2500), 2.0));
+}
+
+TEST_CASE("the sample editor's grid and snapping follow the event's clip-to-project mapping", "[ui]")
+{
+	Fixture f(24000); // A clip frame spans two project samples: the grid has twice the lines of the file's rate.
+	f.open();
+	REQUIRE(f.view().at("ratio") == 2.0);
+	tenMilliseconds(f);
+	// 480 project samples are 240 frames; the clip starts at project sample 46000, so lines at frames 40, 280, ...
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").size() == 40; }));
+	CHECK(f.near(f.elements(".se-grid-line").at(3).at("box").at("x").get<double>(), f.x(40 + (240 * 3)), 2.0));
+	f.click(of("#se-snap"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#se-snap", "checked"); }));
+	f.drag(f.at(2000), f.at(3000));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionStart") == 40 + (240 * 8); }));
+	CHECK(f.view().at("selectionEnd") == 40 + (240 * 12));
 }

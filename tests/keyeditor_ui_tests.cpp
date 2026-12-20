@@ -1839,6 +1839,324 @@ TEST_CASE("the zoom tool zooms the note display in and out around the click", "[
 	CHECK(std::abs(shown() - (4.0 * width)) <= 1.5);
 }
 
+TEST_CASE("the key editor scrolls its note display horizontally with the wheel and the scrollbar, keeping its items "
+		  "aligned",
+	"[ui]")
+{
+	// Reference manual pp. 1133, 1189-1204: the key editor scrolls horizontally once zoomed in, with the wheel and a
+	// horizontal scrollbar, and the parts, notes, cursor, range, expression lines and controller lanes follow the
+	// scrolled time axis.
+	Fixture f({1024, 600});
+	f.app.setDpRatio(1.0F);
+	const std::vector<uint64_t> ids = f.add({{0, 60, 2 * g_sixteenth}, {4 * g_sixteenth, 62, 2 * g_sixteenth},
+		{8 * g_sixteenth, 64, 2 * g_sixteenth}, {12 * g_sixteenth, 67, 2 * g_sixteenth}});
+	const Json points = Json::array({{{"type", "volume"}, {"position", 0}, {"value", 0.5}},
+		{{"type", "volume"}, {"position", g_sixteenth}, {"value", 1.0}}});
+	f.app.call("note.set", {{"part", f.part}, {"notes", Json::array({{{"id", ids[2]}, {"expressions", points}}})}});
+	f.app.call("editor.set",
+		{{"editor", "window"}, {"showExpression", true}, {"stepInput", true}, {"stepPosition", 10 * g_sixteenth},
+			{"range", {{"start", 9 * g_sixteenth}, {"end", 11 * g_sixteenth}}}});
+	f.settle();
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.has(".key-editor-range", "shown") && !f.has(".key-editor-step-cursor", "off") &&
+				!f.elements(noteSelector(ids[2]) + " .key-expression-step").empty();
+		}));
+	// The whole bar fits before the zoom: the scrollbar is off.
+	CHECK(f.has(".key-editor-hscroll", "off"));
+	const size_t history = f.app.call("history.get").at("steps").size();
+
+	const auto spans = [&f]
+	{
+		const Json found = f.elements(".key-editor-hscroll");
+		if (found.empty())
+			return std::pair<int64_t, int64_t>{-1, -1};
+		const Json& attributes = found.at(0).at("attributes");
+		return std::pair<int64_t, int64_t>{
+			std::stoll(attributes.value("start", "0")), std::stoll(attributes.value("end", "0"))};
+	};
+	f.tool("zoom");
+	f.click(f.at(8, 60));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto [from, to] = spans();
+			return !f.has(".key-editor-hscroll", "off") && to - from == g_bar / 2;
+		}));
+	CHECK(spans().first >= 3 * g_sixteenth);
+	CHECK(spans().first <= 5 * g_sixteenth);
+	const auto thumbFractions = [&f]
+	{
+		const Json track = f.box(".key-editor-hscroll-track");
+		const Json thumb = f.box(".key-editor-hscroll-thumb");
+		return std::make_pair(
+			(thumb.at("x").get<double>() - track.at("x").get<double>()) / track.at("width").get<double>(),
+			thumb.at("width").get<double>() / track.at("width").get<double>());
+	};
+	const auto near = [](double left, double right, double tolerance = 1.5)
+	{ return std::abs(left - right) <= tolerance; };
+	const auto aligned = [&]
+	{
+		const Json grid = f.box(".key-editor-grid");
+		const double gridX = grid.at("x").get<double>();
+		const double gridWidth = grid.at("width").get<double>();
+		if (gridWidth <= 0.0)
+			return false;
+		const auto span = spans();
+		const int64_t from = span.first;
+		const int64_t to = span.second;
+		if (to <= from)
+			return false;
+		const auto xAt = [&](int64_t ticks)
+		{ return gridX + ((static_cast<double>(ticks - from) / static_cast<double>(to - from)) * gridWidth); };
+		const Json track = f.box(".key-editor-hscroll-track");
+		const Json partRow = f.box(".editor-part-row");
+		const Json note = f.box(noteSelector(ids[2]));
+		const Json band = f.box(".key-editor-range");
+		const Json cursor = f.box(".key-editor-step-cursor");
+		const Json step = f.box(noteSelector(ids[2]) + " .key-expression-step");
+		const Json area = f.box(".controller-lane-area");
+		const Json bar = f.box(".controller-bar[note=\"" + std::to_string(ids[2]) + "\"]");
+		return near(track.at("x").get<double>(), gridX) && near(track.at("width").get<double>(), gridWidth) &&
+			near(partRow.at("x").get<double>(), gridX) && near(partRow.at("width").get<double>(), gridWidth) &&
+			near(note.at("x").get<double>(), xAt(8 * g_sixteenth)) &&
+			near(band.at("x").get<double>(), xAt(9 * g_sixteenth)) &&
+			near(band.at("width").get<double>(), xAt(11 * g_sixteenth) - xAt(9 * g_sixteenth)) &&
+			near(cursor.at("x").get<double>(), xAt(10 * g_sixteenth)) &&
+			near(step.at("x").get<double>(), xAt(8 * g_sixteenth)) &&
+			near(step.at("width").get<double>(), xAt(9 * g_sixteenth) - xAt(8 * g_sixteenth)) &&
+			near(area.at("x").get<double>(), gridX) && near(area.at("width").get<double>(), gridWidth) &&
+			near(bar.at("x").get<double>(), xAt(8 * g_sixteenth));
+	};
+	REQUIRE(f.app.waitUntil(aligned));
+	{
+		const auto [left, width] = thumbFractions();
+		const auto [from, to] = spans();
+		CHECK(near(width, static_cast<double>(to - from) / static_cast<double>(g_bar), 0.02));
+		CHECK(near(left, static_cast<double>(from) / static_cast<double>(g_bar), 0.02));
+	}
+	const auto gridTarget = [&](double fraction, int pitch)
+	{
+		const Json grid = f.box(".key-editor-grid");
+		const double x = grid.at("x").get<double>() + (fraction * grid.at("width").get<double>());
+		const double y = grid.at("y").get<double>() + ((127.5 - pitch) / 128.0 * grid.at("height").get<double>());
+		return ui::Target{"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}};
+	};
+
+	// Shift and the wheel scroll a tenth of the visible stretch per line; a horizontal wheel does too without Shift;
+	// the plain vertical wheel leaves the stretch alone.
+	const auto bounds = spans();
+	const int64_t start = bounds.first;
+	const int64_t end = bounds.second;
+	const int64_t length = end - start;
+	f.app.ui().wheel(f.window, gridTarget(0.5, 60), 0.0F, 2.0F, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return spans().first == start + std::llround(0.2 * static_cast<double>(length)); }));
+	CHECK(spans().second - spans().first == length);
+	const auto wheeled = spans();
+	f.app.ui().wheel(f.window, gridTarget(0.5, 60), 1.0F, 0.0F, {});
+	REQUIRE(f.app.waitUntil(
+		[&] { return spans().first == wheeled.first + std::llround(0.1 * static_cast<double>(length)); }));
+	CHECK(spans().second - spans().first == length);
+	const auto plain = spans();
+	f.app.ui().wheel(f.window, gridTarget(0.5, 60), 0.0F, 2.0F, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(spans() == plain);
+	// That wheel scrolls the pitches, smoothly over some frames: wait for the note display to rest, so that the
+	// points the test aims at below are where they will be.
+	{
+		double last = f.box(".key-editor-grid").at("y").get<double>();
+		int resting = 0;
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const double now = f.box(".key-editor-grid").at("y").get<double>();
+				resting = now == last ? resting + 1 : 0;
+				last = now;
+				return resting >= 5;
+			}));
+	}
+
+	// Scrolling clamps at both ends of the parts' range.
+	f.app.ui().wheel(f.window, gridTarget(0.5, 60), 0.0F, 40.0F, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return spans().second == g_bar; }));
+	CHECK(spans().first == g_bar - length);
+	f.app.ui().wheel(f.window, gridTarget(0.5, 60), 0.0F, -40.0F, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return spans().first == 0; }));
+	CHECK(spans().second == length);
+
+	// Dragging the scrollbar's thumb moves the visible stretch, reflects it in the thumb's place and width, and
+	// clamps at both ends too.
+	const auto point = [](double x, double y)
+	{ return ui::Target{"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}}; };
+	{
+		const Json track = f.box(".key-editor-hscroll-track");
+		const Json thumb = f.box(".key-editor-hscroll-thumb");
+		const double y = thumb.at("y").get<double>() + (thumb.at("height").get<double>() / 2.0);
+		const double from = thumb.at("x").get<double>() + (thumb.at("width").get<double>() / 2.0);
+		const double to = from + (track.at("width").get<double>() * 0.25);
+		f.app.ui().drag(f.window, point(from, y), point(to, y));
+		REQUIRE(f.app.waitUntil([&] { return spans().first != 0; }));
+		const auto moved = spans();
+		CHECK(moved.first > 0);
+		CHECK(moved.first < g_bar - length);
+		CHECK(moved.second - moved.first == length);
+		CHECK(near(static_cast<double>(moved.first),
+			(std::lround(to) - std::lround(from)) / track.at("width").get<double>() * g_bar, 2.0));
+		const auto [left, width] = thumbFractions();
+		CHECK(near(left, static_cast<double>(moved.first) / static_cast<double>(g_bar), 0.02));
+		CHECK(near(width, static_cast<double>(length) / static_cast<double>(g_bar), 0.02));
+		REQUIRE(f.app.waitUntil(aligned));
+		// A click at the moved position draws at the time under the mouse.
+		const ui::Target target = gridTarget(0.53, 60);
+		const Json grid = f.box(".key-editor-grid");
+		const double fraction =
+			(target.point.value_or(ui::Point{}).x - grid.at("x").get<double>()) / grid.at("width").get<double>();
+		const double raw =
+			static_cast<double>(moved.first) + (fraction * static_cast<double>(moved.second - moved.first));
+		const auto snapped = static_cast<int64_t>(std::floor(raw / g_sixteenth)) * g_sixteenth;
+		f.tool("draw");
+		f.click(target);
+		REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 5; }));
+		int64_t drawn = -1;
+		for (const Json& note : f.partNotes())
+			if (note.at("pitch") == 60 && note.at("id") != ids[0])
+				drawn = note.at("position").get<int64_t>();
+		CHECK(drawn == snapped);
+		CHECK(f.app.call("history.get").at("steps").size() == history + 1);
+		f.tool("objectSelection");
+	}
+	{
+		const Json track = f.box(".key-editor-hscroll-track");
+		const Json thumb = f.box(".key-editor-hscroll-thumb");
+		const double y = thumb.at("y").get<double>() + (thumb.at("height").get<double>() / 2.0);
+		const double from = thumb.at("x").get<double>() + (thumb.at("width").get<double>() / 2.0);
+		f.app.ui().drag(f.window, point(from, y), point(from + track.at("width").get<double>(), y));
+	}
+	REQUIRE(f.app.waitUntil([&] { return spans().second == g_bar; }));
+	CHECK(spans().first == g_bar - length);
+	{
+		const Json track = f.box(".key-editor-hscroll-track");
+		const Json thumb = f.box(".key-editor-hscroll-thumb");
+		const double y = thumb.at("y").get<double>() + (thumb.at("height").get<double>() / 2.0);
+		const double from = thumb.at("x").get<double>() + (thumb.at("width").get<double>() / 2.0);
+		f.app.ui().drag(f.window, point(from, y), point(from - track.at("width").get<double>(), y));
+	}
+	REQUIRE(f.app.waitUntil([&] { return spans().first == 0; }));
+	CHECK(spans().second == length);
+	// Scrolling changed none of the history: it is view state, no undo step.
+	CHECK(f.app.call("history.get").at("steps").size() == history + 1);
+}
+
+TEST_CASE("the key editor's horizontal zoom and scroll are independent per editor and undo nothing", "[ui]")
+{
+	Fixture f({1024, 768});
+	f.app.setDpRatio(1.0F);
+	f.add({{0, 60, g_quarter}, {g_quarter, 64, g_quarter}, {2 * g_quarter, 67, g_quarter}});
+	f.settle();
+	const size_t history = f.app.call("history.get").at("steps").size();
+	const ui::WindowId window = f.app.appUi().editorWindowId();
+	f.app.appUi().showProject();
+	const ui::WindowId main = f.app.main().id();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	const auto query = [&](ui::WindowId which, const std::string& selector)
+	{ return f.app.ui().dom(which, selector, 0).at("elements"); };
+	REQUIRE(f.app.waitUntil([&] { return query(main, ".key-editor .editor-part").size() == 1; }));
+	const auto spanOf = [&](ui::WindowId which) -> std::pair<int64_t, int64_t>
+	{
+		const Json found = query(which, ".key-editor-hscroll");
+		if (found.empty())
+			return {-1, -1};
+		const Json& attributes = found.at(0).at("attributes");
+		return {std::stoll(attributes.value("start", "0")), std::stoll(attributes.value("end", "0"))};
+	};
+	const std::pair<int64_t, int64_t> whole{0, g_bar};
+	REQUIRE(f.app.waitUntil([&] { return spanOf(window) == whole; }));
+	REQUIRE(f.app.waitUntil([&] { return spanOf(main) == whole; }));
+	const auto center = [&](ui::WindowId which, const std::string& selector)
+	{
+		const Json box = query(which, selector).at(0).at("box");
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(std::lround(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0))),
+				static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0)))}};
+	};
+
+	// The editor window zooms and scrolls on its own.
+	f.tool("zoom");
+	f.click(f.at(8, 60));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto [from, to] = spanOf(window);
+			return to - from == g_bar / 2;
+		}));
+	CHECK(spanOf(main) == whole);
+	const auto zoomed = spanOf(window);
+	f.app.ui().wheel(window, center(window, ".key-editor-body"), 0.0F, 2.0F, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return spanOf(window).first > zoomed.first; }));
+	CHECK(spanOf(window).second - spanOf(window).first == zoomed.second - zoomed.first);
+	CHECK(spanOf(main) == whole);
+	const auto windowView = spanOf(window);
+
+	// The lower zone's editor zooms and scrolls on its own too.
+	f.app.ui().click(main, of(".key-tool[key-tool=zoom]"), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().click(main, center(main, ".key-editor-body"), ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto [from, to] = spanOf(main);
+			return to - from == g_bar / 2;
+		}));
+	CHECK(spanOf(window) == windowView);
+	const auto lowerZoomed = spanOf(main);
+	f.app.ui().wheel(main, center(main, ".key-editor-body"), 0.0F, 2.0F, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return spanOf(main).first > lowerZoomed.first; }));
+	CHECK(spanOf(window) == windowView);
+	CHECK(f.app.call("history.get").at("steps").size() == history);
+}
+
+TEST_CASE("the in-place editor keeps the project window's timeline and does not scroll horizontally", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.app.setDpRatio(1.0F);
+	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}, {g_quarter, 64, g_quarter}});
+	f.settle();
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	ui::EventDisplay& display = f.app.appUi().showProject();
+	f.window = f.app.main().id();
+	f.app.call("editor.inPlace", {{"tracks", Json::array({f.track})}, {"open", true}});
+	const std::string editor = ".in-place-editor[track=\"" + std::to_string(f.track) + "\"]";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(editor + " .key-editor-body").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(editor + " .key-note").size() == 2; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.has(editor + " .key-editor-hscroll", "off"));
+	const std::string note = editor + " .key-note[note=\"" + std::to_string(ids[0]) + "\"]";
+	const auto timelineX = [&](int64_t ticks)
+	{
+		const double seconds = display.time().tempo.toSecondsExact(static_cast<double>(ticks));
+		const ui::TimelineView& shown = display.view();
+		return f.box(".event-area").at("x").get<double>() + ((seconds - shown.start) / shown.scale);
+	};
+	const Json body = f.box(editor + " .key-editor-body");
+	const Json grid = f.box(editor + " .key-editor-grid");
+	const ui::Target over{"", 0,
+		ui::Point{static_cast<int>(std::lround(grid.at("x").get<double>() + (grid.at("width").get<double>() / 2.0))),
+			static_cast<int>(std::lround(body.at("y").get<double>() + (body.at("height").get<double>() / 2.0)))}};
+	// Horizontal scrolling over the in-place editor is the project window's: the note stays at its time there.
+	const double before = display.view().start;
+	f.app.ui().wheel(f.window, over, 0.0F, 5.0F, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return display.view().start != before; }));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(f.box(note).at("x").get<double>() - timelineX(0)) <= 1.5; }));
+	CHECK(f.has(editor + " .key-editor-hscroll", "off"));
+	const double scrolled = display.view().start;
+	f.app.ui().wheel(f.window, over, 5.0F, 0.0F, {});
+	REQUIRE(f.app.waitUntil([&] { return display.view().start != scrolled; }));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(f.box(note).at("x").get<double>() - timelineX(0)) <= 1.5; }));
+	CHECK(f.has(editor + " .key-editor-hscroll", "off"));
+}
+
 TEST_CASE("the time warp tool adjusts a musical position to the time the mouse is released at", "[ui]")
 {
 	// Reference manual pp. 1193, 1465-1466: a drag with the time warp tool makes the musical position pressed play at

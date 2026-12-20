@@ -97,6 +97,11 @@ first of them. Without either selected, Open/Close Editor closes it.
   .toolbar.sample-editor-toolbar
     button.se-tool[se-tool]       the tools; .checked for the current one
     #se-zero-crossing             Snap to Zero Crossing (the project's snap setting); .checked while on
+    #se-snap, #se-show-grid       Snap On/Off (the project's snap setting) and Show/Hide Grid (this window's);
+                                  .checked while on
+    #se-grid-type                 Grid Type: the button shows the project's grid type; menu#se-grid-type-menu has a
+                                  menuitem[grid-type] for each grid type of the snap settings' time format (the project
+                                  window's ruler, `snap.format`; [checked] for the one in use)
     #toolbar-quantize             the quantize functions (p. 367) on the event it edits: ui::QuantizePanel's toolbar
                                   section, as in the project window ([audio-quantize.md](audio-quantize.md))
     button.se-layout[layout]      Set up Window Layout: info, overview, regions; .checked while shown
@@ -108,7 +113,8 @@ first of them. Without either selected, Open/Close Editor closes it.
                                   Process: #se-basic-commands, #se-process-message, #se-range-region
     .se-main
       .se-canvas                  .se-timeline with #se-level-menu and ruler.se-ruler; .se-wave-area with .se-level
-        .se-display               waveform.se-wave, .se-outside (.se-before, .se-after the event), .se-region-shown,
+        .se-display               .se-grid with a .se-half-axis.se-grid-line per grid line, waveform.se-wave,
+                                  .se-outside (.se-before, .se-after the event), .se-region-shown,
                                   .se-selection (.off without one), .se-snap-point
       .se-regions                 #se-add-region, #se-remove-region, #se-select-region, #se-play-region and
                                   .se-region-list with a .se-region[region] per region (.selected): .se-region-name,
@@ -124,7 +130,7 @@ frames per pixel they show the samples in each column, including when zoomed in 
 
 | Tool | Gesture | Reference |
 |---|---|---|
-| Range Selection | A drag selects a range, with Snap to Zero Crossing at zero crossings; Shift and a click moves its nearer end; a click deselects | p. 635 |
+| Range Selection | A drag selects a range, on the grid with Snap On and at zero crossings with Snap to Zero Crossing; Shift and a click moves its nearer end; a click deselects | p. 635 |
 | Draw | At coarse zoom, edits the event volume curve; at one sample per pixel or closer, draws replacement samples in the pressed channel, interpolating between pointer positions | pp. 399-400 (volume curves), 634-635 (samples) |
 | Zoom | A click zooms in around the frame clicked, with Alt out, at most to the whole clip | p. 630 |
 | Play | Auditions the clip with its fades from the frame pressed until the release, also outside the event and past its end (`audition.start` with the `clip`, [audition.md](audition.md)) | p. 630 |
@@ -197,14 +203,37 @@ Escape, a removed region, a release inside the editor, or a drop outside audio l
 
 `resources/styles/sampleeditor.rcss` lays it out; the themes color it (`tools/skin/generate.py`).
 
+## Grid and snapping
+
+The toolbar has Snap On/Off, Show/Hide Grid and a Grid Type menu (reference manual pp. 630-631). Snap On/Off and the grid
+type are the project's snap settings (`snap.get`, `snap.set`, [snap.md](snap.md)), like the project window's toolbar; the
+menu lists the grid types of the snap settings' time format (`snap.format`, the project window's ruler) and its button
+shows the one in use. That can differ from the project setup's time format (`timeFormat`), which this editor's own
+ruler shows. Show/Hide Grid is this window's own, on at first, and isn't saved.
+
+The grid is a vertical line at every grid line of the grid type that lies in the clip, drawn behind the waveform at the
+event's clip-to-project mapping (`clipStart + frame * ratio`, `sampleEditor.get`), so a clip at another sample rate than
+the project's has the lines of the project's time. They are found as the project window's grid lines are, with
+`engine::nearestGridLine` and `engine::gridStep`: the musical grids from the signature map, Use Quantize from the
+project's quantize settings, Adapt to Zoom from the display's zoom, and none where the lines would be closer than 4 dp.
+The lines take the color of the half level axes (`.se-half-axis`), which the themes give.
+
+With Snap On, `engine::snap` puts these positions on the grid lines: the edges of a range selection (a drag, and Shift
+and a click moving its nearer end), a region's edges dragged by their handles, and the snap point dragged. The other
+events, the markers and the cursor don't attract here, and Grid Relative has no earlier position to keep a distance
+from, so every snap type with a grid snaps to the nearest line. Snap to Zero Crossing still follows: the range's edges
+are moved from the grid line to the nearest zero crossing. Typed region positions, hitpoints and warp markers are
+exact. With Snap On, a press on the snap point without a drag leaves it where it is, and a click that doesn't drag a
+region's handle changes nothing. With Snap Off the positions go where the mouse is.
+
 ## Not yet
 
 The editor in the lower zone and its inspector in the left zone; Keep Editor Contents and following the project window's
-selection; several events at once (Clip Editing Mode, Clip Display Mode, Activate Clip for Editing); the grid and
-snapping to it; Solo Editor, Audition, auto-scroll, the independent track loop, the toolbar's context menu and the
-waveform display's context menu; positions in the project's time format on the info line, and typing them; the clip's
-snap point when opened from the pool. Hooks for other tickets: offline processing (#141) and making a sampler track of
-the range; what warping doesn't have yet is in [warp.md](warp.md).
+selection; several events at once (Clip Editing Mode, Clip Display Mode, Activate Clip for Editing); Solo Editor,
+Audition, auto-scroll, the independent track loop, the toolbar's context menu and the waveform display's context menu;
+positions in the project's time format on the info line, and typing them; the clip's snap point when opened from the
+pool. Hooks for other tickets: offline processing (#141) and making a sampler track of the range; what warping doesn't
+have yet is in [warp.md](warp.md).
 
 ## Checks
 
@@ -263,6 +292,10 @@ within its visible range instead of repeating cached block peaks.
   the overview, the play and scrub tools auditioning the clip past the event's end, `audition.changed` naming the clip
   and its media file, the cursor following the scrub, Play Region and the window layout's switches; Open/Close
   Editor without a selection closing it.
+- `tests/sampleeditor_ui_tests.cpp`: the grid's lines at their clip frames and at another sample rate than the
+  project's, Show/Hide Grid, the Grid Type menu and Snap On/Off changing `snap.set`; with Snap On a range, a region's
+  handles and the snap point landing on the grid lines, and on zero crossings with Snap to Zero Crossing, and off
+  where the mouse is.
 - `tests/sampleeditor_ui_tests.cpp`: the toolbox on a right click in the waveform display, by the setting and modifiers,
   choosing a tool without changing the selection range.
 - `tests/playback_tests.cpp`: auditioning and scrubbing a media file and a clip with its fades

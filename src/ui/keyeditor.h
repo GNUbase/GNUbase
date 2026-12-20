@@ -193,15 +193,16 @@ namespace gnubase::ui
 			ResizeStart,
 			ResizeEnd,
 			Draw,
-			Erase,      // the drumstick's press on a note
-			ZoomScroll, // the press on the keyboard's left part (p. 1261)
-			Expression, // the draw or erase tool in the expression editor (pp. 1310-1311)
-			Select,     // the object selection tool's rectangle, from a press off the notes
-			Trim,       // the trim tool's click on a note or drag across several (p. 1215)
-			Line,       // the line tool's drag (p. 1213)
-			Range,      // the range selection tool's drag, a time range across the note display (pp. 285-289)
-			TimeWarp,   // the time warp tool's drag (pp. 1193, 1465-1466)
-			SoundOrder, // the press on a drum sound's pitch moves the sound in the list's order (p. 1234)
+			Erase,            // the drumstick's press on a note
+			ZoomScroll,       // the press on the keyboard's left part (p. 1261)
+			HorizontalScroll, // the press on the note display's horizontal scrollbar
+			Expression,       // the draw or erase tool in the expression editor (pp. 1310-1311)
+			Select,           // the object selection tool's rectangle, from a press off the notes
+			Trim,             // the trim tool's click on a note or drag across several (p. 1215)
+			Line,             // the line tool's drag (p. 1213)
+			Range,            // the range selection tool's drag, a time range across the note display (pp. 285-289)
+			TimeWarp,         // the time warp tool's drag (pp. 1193, 1465-1466)
+			SoundOrder,       // the press on a drum sound's pitch moves the sound in the list's order (p. 1234)
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -219,6 +220,15 @@ namespace gnubase::ui
 		// The drag on the keyboard's left part (p. 1261): to the right or left it zooms the pitches vertically, up or
 		// down it scrolls the note display.
 		void zoomScroll(Rml::Event& event);
+		// The mouse wheel over the note display scrolls the zoomed stretch horizontally: Shift turns a vertical wheel
+		// into one across, a horizontal wheel works without Shift, and the plain vertical wheel scrolls the pitches.
+		void wheel(Rml::Event& event);
+		// The drag of the horizontal scrollbar's thumb or track moves the zoomed stretch across the parts' range.
+		void dragScroll(const Rml::Event& event);
+		// Shows and places the horizontal scrollbar: its thumb at the shown stretch's place and size while the view
+		// is zoomed in, .off while the whole base range shows and in the in-place editor. Its start and end
+		// attributes are the ticks the note display shows.
+		void placeScroll();
 		// Scales the pitch rows' height that the style sheet gives them by the zoom, and with them the keyboard; at 1
 		// the rows have the style sheet's height itself. Without a length to scale the zoom stays 1.
 		void setPitchZoom(float zoom);
@@ -532,6 +542,7 @@ namespace gnubase::ui
 		float m_zoomStart = 1.0F;   // m_pitchZoom at the press
 		float m_scrollStart = 0.0F; // the note display's scroll top at the press, in pixels
 		bool m_zoomDrag = false;    // the drag went past the threshold
+		int64_t m_hscrollFrom = 0;  // the shown ticks when a drag of the horizontal scrollbar started
 		Rml::ObserverPtr<Rml::Element> m_drawn; // the note a draw drags out
 		// The drawn note taken out of the grid, kept until the next one goes: the mouse event that ends the draw may
 		// have it as its target, which the listeners after this one still read.
