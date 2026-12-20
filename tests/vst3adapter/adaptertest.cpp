@@ -425,6 +425,16 @@ namespace
 				if (event.type == sv::Event::kNoteExpressionValueEvent &&
 					event.noteExpressionValue.typeId == sv::kTuningTypeID)
 					output(data, LastTuning, event.sampleOffset, event.noteExpressionValue.value);
+				if (event.type == sv::Event::kNoteExpressionIntValueEvent &&
+					event.noteExpressionIntValue.typeId >= sv::kMidi2NoteOnAttributeStart &&
+					event.noteExpressionIntValue.typeId <= sv::kMidi2NoteOnAttributeEnd)
+				{
+					output(data, LastAttributeType, event.sampleOffset,
+						static_cast<double>(event.noteExpressionIntValue.typeId - sv::kMidi2NoteOnAttributeStart) /
+							32.0);
+					output(data, LastAttributeData, event.sampleOffset,
+						static_cast<double>(event.noteExpressionIntValue.value & 0xFFFFU) / 65535.0);
+				}
 				// Every event comes back on the output bus, as it came in.
 				if (data.outputEvents != nullptr)
 				{
@@ -503,7 +513,8 @@ namespace
 					"Program", "Note count", "Last tuning", "Tempo", "Edit trigger", "Layout", "Audio edit",
 					"Process mode", "", "Bend", "Pressure", "Bank MSB", "Bank LSB", "Host supported",
 					"Host unsupported", "Menu", "Menu result", "Context state", "Context music", "Context bar",
-					"Context continuous", "Context time signature", "Host context requirements"};
+					"Context continuous", "Context time signature", "Host context requirements", "Last attribute type",
+					"Last attribute data"};
 				copy(info.title, titles[static_cast<size_t>(i)]);
 				switch (i)
 				{
@@ -552,6 +563,8 @@ namespace
 				case ContextContinuous:
 				case ContextTimeSig:
 				case HostContextRequirements:
+				case LastAttributeType:
+				case LastAttributeData:
 					info.flags = sv::ParameterInfo::kIsReadOnly;
 					break;
 				case Bend:

@@ -1829,20 +1829,22 @@ namespace gnubase::engine
 		return std::tie(a.name, a.type, a.group) == std::tie(b.name, b.type, b.group);
 	}
 
-	// What an output mapping sends: a note (a key switch), a control change or a program change.
+	// What an output mapping sends: a note (a key switch), a control change, a program change or a MIDI 2.0 note-on
+	// attribute (#1862).
 	enum class OutputStatus : uint8_t
 	{
 		Note,
 		Controller,
 		Program,
+		Attribute,
 	};
 
 	struct OutputEvent
 	{
 		OutputStatus status = OutputStatus::Note;
-		uint8_t data1 = 0; // the pitch, the controller number or the program
-		uint8_t data2 = 0; // the velocity or the controller value
-		bool off = false;  // sent when the slot ends instead of when it starts
+		uint8_t data1 = 0;  // the pitch, the controller number, the program or an attribute's type (0x10-0x1F)
+		uint16_t data2 = 0; // the velocity, the controller value or an attribute's 16-bit data
+		bool off = false;   // sent when the slot ends instead of when it starts
 	};
 
 	inline bool operator==(const OutputEvent& a, const OutputEvent& b)

@@ -349,6 +349,8 @@ namespace gnubase::engine
 			Json playedControllers = entry.value("controllers", Json::array());
 			if (const ArticulationMap* map = midi::articulationMapOf(project, track.id))
 				midi::applyRemoteTriggers(*map, played, playedControllers);
+			for (Json& note : played)
+				note.erase("midi2Attribute");
 			distribute(played, &MidiTake::notes);
 			distribute(playedControllers, &MidiTake::controllers);
 			if (takes.size() < 2)
@@ -427,6 +429,11 @@ namespace gnubase::engine
 			{"properties",
 				{{"position", integer}, {"length", integer}, {"pitch", integer}, {"velocity", number},
 					{"releaseVelocity", number}, {"channel", integer}, {"take", takeIndex},
+					{"midi2Attribute",
+						{{"type", "object"}, {"additionalProperties", false}, {"required", {"type", "data"}},
+							{"properties",
+								{{"type", {{"type", "integer"}, {"minimum", 16}, {"maximum", 31}}},
+									{"data", {{"type", "integer"}, {"minimum", 0}, {"maximum", 65535}}}}}}},
 					{"expressions", expressionsSchema()}}},
 			{"required", {"position", "length", "pitch", "velocity"}}};
 		const Json controller = {{"type", "object"}, {"properties", {{"take", takeIndex}}}, {"required", {"position"}}};
@@ -480,6 +487,9 @@ namespace gnubase::engine
 				"program changes whose program is one (programChange) select their slot instead, as directions "
 				"(articulation controller events) where they come and as the slot's attributes on the notes that "
 				"start while it is selected; without latch the default slot comes back where the key is released. "
+				"A note with a MIDI 2.0 note-on attribute (midi2Attribute: {type, data}, as a MIDI 2.0 input sends "
+				"it) selects the slot whose attribute output sends it: the slot's attribute articulations become the "
+				"note's articulations, and its direction articulations directions from its start to its end. "
 				"With the chord track record-enabled (chord.setTrack recordEnable, reference manual p. 1345), the "
 				"chords that each take's notes make replace the chord events over that take, take after take; a MIDI "
 				"or instrument track with chordsOnly only monitored while the chord track recorded: its notes make "
