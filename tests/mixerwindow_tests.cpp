@@ -531,13 +531,16 @@ TEST_CASE("a mixer window opens with F3 and follows the track list live", "[ui]"
 	CHECK(element(app, window, strip(guitar.channel) + " .mixer-channel-name").at("text") == "Guitar");
 	CHECK(element(app, window, strip(guitar.channel)).at("attributes").at("type") == "audio");
 	CHECK(element(app, window, strip(keys.channel)).at("attributes").at("type") == "midi");
-	// MIDI channels have mute and solo but no fader; busses have faders and no channel state buttons.
+	// MIDI channels have mute and solo but no fader; busses have faders and no channel state buttons, only R and W
+	// (#2339).
 	CHECK(elements(app, window, strip(keys.channel) + " fader").empty());
 	CHECK(elements(app, window, strip(keys.channel) + " button[control=mute]").size() == 1);
 	for (const uint64_t id : {input, output})
 	{
 		CHECK(elements(app, window, strip(id) + " fader").size() == 1);
-		CHECK(elements(app, window, strip(id) + " button[control]").empty());
+		CHECK(elements(app, window, strip(id) + " button[control]").size() == 2);
+		CHECK(elements(app, window, strip(id) + " button[control=read]").size() == 1);
+		CHECK(elements(app, window, strip(id) + " button[control=write]").size() == 1);
 	}
 
 	// Tracks that come, change, move and go show at once, whichever client changes them.
@@ -587,6 +590,75 @@ TEST_CASE("a mixer window opens with F3 and follows the track list live", "[ui]"
 	CHECK(app.shell().find(*window) == nullptr);
 }
 
+// #2339: a bus strip's R and W buttons, for the lanes of its section parameters.
+TEST_CASE("bus strips switch and show their lanes' read and the bus's write", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 2; }));
+	const std::string read = strip(output) + " button[control=read]";
+	const std::string write = strip(output) + " button[control=write]";
+	const auto shows = [&app, window](const std::string& selector, const char* state)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && has(found.at(0), state);
+	};
+	const auto busLanes = [&app, output] { return app.call("automationLane.list", {{"bus", output}}).at("lanes"); };
+	const auto writes = [&app, output]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& each : project.at("busses"))
+			if (each.at("id") == output)
+				return each.value("writeAutomation", false);
+		return false;
+	};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, window, read).size() == 1 &&
+				elements(app, window, read).at(0).at("attributes").contains("disabled");
+		}));
+
+	// Read switches the bus's lanes in one undo step.
+	app.call(
+		"automationLane.add", {{"bus", output}, {"target", {{"type", "strip"}, {"parameter", 0}}}, {"read", false}});
+	app.call(
+		"automationLane.add", {{"bus", output}, {"target", {{"type", "strip"}, {"parameter", 1}}}, {"read", false}});
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, read).at(0).at("attributes").contains("disabled"); }));
+	click(app, window, read);
+	REQUIRE(app.waitUntil([&] { return busLanes().at(0).at("read") == true && busLanes().at(1).at("read") == true; }));
+	REQUIRE(app.waitUntil([&] { return shows(read, "checked"); }));
+	app.call("history.undo");
+	REQUIRE(
+		app.waitUntil([&] { return busLanes().at(0).at("read") == false && busLanes().at(1).at("read") == false; }));
+	REQUIRE(app.waitUntil([&] { return !shows(read, "checked"); }));
+
+	// W switches the bus's write enable, which turns reading on for its lanes.
+	click(app, window, write);
+	REQUIRE(app.waitUntil([&] { return writes(); }));
+	REQUIRE(app.waitUntil([&] { return shows(write, "checked") && shows(read, "checked"); }));
+	CHECK(busLanes().at(0).at("read") == true);
+
+	// A change of a section parameter during playback writes a pass, and a click on W punches it out.
+	app.call("transport.play");
+	app.call("bus.set", {{"bus", output}, {"pre", {{"gain", 3.0}}}});
+	REQUIRE(app.waitUntil([&] { return shows(write, "writing"); }));
+	click(app, window, write);
+	REQUIRE(app.waitUntil([&] { return !shows(write, "writing"); }));
+	CHECK(shows(write, "checked"));
+	CHECK(writes());
+	app.call("transport.stop");
+
+	// Not writing, a click turns the bus's writing off; another client's change shows too.
+	click(app, window, write);
+	REQUIRE(app.waitUntil([&] { return !writes(); }));
+	REQUIRE(app.waitUntil([&] { return !shows(write, "checked"); }));
+	app.call("bus.set", {{"bus", output}, {"writeAutomation", true}});
+	REQUIRE(app.waitUntil([&] { return shows(write, "checked"); }));
+}
+
 // #122: the mixer's R and W buttons, from track.set's writeAutomation, the lanes' read flags and
 // automation.writing, with the writing colors (reference manual pp. 870-871).
 TEST_CASE("mixer strips switch and show their track's automation read and write, and its write status", "[ui]")
@@ -612,9 +684,10 @@ TEST_CASE("mixer strips switch and show their track's automation read and write,
 		const Json found = elements(app, window, selector);
 		return found.size() == 1 && found.at(0).at("attributes").contains("disabled");
 	};
-	// Busses have no automation buttons; track channels do, and R is disabled without lanes.
-	CHECK(elements(app, window, strip(input) + " button[control=read]").empty());
-	CHECK(elements(app, window, strip(output) + " button[control=write]").empty());
+	// Busses have R and W without trim (#2339); track channels do, and R is disabled without lanes.
+	CHECK(elements(app, window, strip(input) + " button[control=read]").size() == 1);
+	CHECK(elements(app, window, strip(output) + " button[control=write]").size() == 1);
+	CHECK(elements(app, window, strip(output) + " button[control=trim]").empty());
 	CHECK(elements(app, window, strip(midi.channel) + " button[control=read]").size() == 1);
 	CHECK(elements(app, window, strip(midi.channel) + " button[control=write]").size() == 1);
 	CHECK(disabled(read));

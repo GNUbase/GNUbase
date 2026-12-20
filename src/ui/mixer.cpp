@@ -724,6 +724,16 @@ namespace gnubase::ui
 		return m_button.get() == &button && Rml::GetSystemInterface()->GetElapsedTime() - m_at >= g_seconds;
 	}
 
+	namespace
+	{
+		// Whether an automation lane (project.get's JSON) is the channel's track's, or the bus's (#2339).
+		bool ownsLane(const MixerChannel& channel, const Json& lane)
+		{
+			return channel.bus != nullptr ? lane.value("bus", uint64_t{0}) == channel.id
+										  : lane.value("track", uint64_t{0}) == channel.track;
+		}
+	}
+
 	std::vector<MixerChannel> mixerChannels(const Json& project)
 	{
 		std::vector<MixerChannel> result;
@@ -731,8 +741,9 @@ namespace gnubase::ui
 		{
 			for (const Json& bus : project.at("busses"))
 				if (bus.at("direction") == direction && bus.at("parent") == 0)
-					result.push_back({bus.at("id").get<uint64_t>(), 0, direction, bus.at("name").get<std::string>(),
-						nullptr, {}, {}, bus.value("volume", 0.0), false, false, false, &bus});
+					result.push_back(
+						{bus.at("id").get<uint64_t>(), 0, direction, bus.at("name").get<std::string>(), nullptr, {}, {},
+							bus.value("volume", 0.0), false, bus.value("writeAutomation", false), false, &bus});
 		};
 		busses("input");
 		std::map<uint64_t, const Json*> channels;
@@ -1022,7 +1033,10 @@ namespace gnubase::ui
 								const auto shown = std::find_if(m_channels.begin(), m_channels.end(),
 									[id](const MixerChannel& c) { return c.id == id; });
 								if (shown != m_channels.end())
+								{
 									shown->volume = bus->value("volume", 0.0);
+									shown->writeAutomation = bus->value("writeAutomation", false);
+								}
 								m_projectRead = m_binding.handed();
 								showChannel(id);
 							}
@@ -2400,9 +2414,10 @@ namespace gnubase::ui
 							  R"(title="Channel Configuration">2</button>)"
 							: "") +
 					"</div>";
-			if (channel->track != 0)
+			if (channel->track != 0 || channel->bus != nullptr)
 			{
 				const auto title = [this](const char* id) { return encode(m_strings.text(id)); };
+				// An input or output bus has Read and Write for its section parameters' lanes, no trim (#2339).
 				rml += R"(<div class="mixer-automation">)"
 					   R"(<button class="toggle read" control="read" title=")" +
 					title("automation.read") +
@@ -2410,9 +2425,12 @@ namespace gnubase::ui
 					R"(<button class="toggle write" control="write" title=")" +
 					title("automation.write") +
 					R"("><svg class="icon" src="../icons/track-write-automation.svg"/></button>)" +
-					R"(<button class="toggle trim)" + std::string(m_showTrimAutomation ? "" : " hidden") +
-					R"(" control="trim" title=")" + title("automation.trim") +
-					R"("><svg class="icon" src="../icons/track-trim-automation.svg"/></button></div>)";
+					(channel->bus != nullptr
+							? std::string()
+							: R"(<button class="toggle trim)" + std::string(m_showTrimAutomation ? "" : " hidden") +
+								R"(" control="trim" title=")" + title("automation.trim") +
+								R"("><svg class="icon" src="../icons/track-trim-automation.svg"/></button>)") +
+					"</div>";
 			}
 			// Edit Channel Settings (reference manual p. 500).
 			if (channel->channel != nullptr && m_kind != MixerKind::ChannelSettings && m_actions.editChannel)
@@ -2913,7 +2931,7 @@ namespace gnubase::ui
 
 	void Mixer::showAutomation(Rml::Element& strip, const MixerChannel& channel)
 	{
-		if (channel.track == 0)
+		if (channel.track == 0 && channel.bus == nullptr)
 			return;
 		const Json automation = m_project.value("automation", Json::array());
 		bool any = false;
@@ -2921,7 +2939,7 @@ namespace gnubase::ui
 		bool writing = false;
 		bool plugins = true;
 		for (const Json& lane : automation)
-			if (lane.value("track", uint64_t{0}) == channel.track)
+			if (ownsLane(channel, lane))
 			{
 				any = true;
 				allRead = allRead && lane.value("read", false);
@@ -4594,20 +4612,23 @@ namespace gnubase::ui
 			}
 			else if (Rml::Element* controlElement = controlOf(target, m_root.get()))
 			{
-				if (const MixerChannel* channel = channelOf(controlElement);
-					channel != nullptr && channel->channel != nullptr)
+				const MixerChannel* channel = channelOf(controlElement);
+				const std::string control = channel != nullptr ? attribute(*controlElement, "control") : "";
+				// An input or output bus has Read and Write for its section parameters' lanes (#2339).
+				const bool busAutomation =
+					channel != nullptr && channel->bus != nullptr && (control == "read" || control == "write");
+				if (channel != nullptr && (channel->channel != nullptr || busAutomation))
 				{
-					const std::string control = attribute(*controlElement, "control");
 					if (control.rfind("inserts-", 0) == 0)
 						break; // the shared insert rack handles its own controls
-					if (control == "read" && channel->track != 0)
+					if (control == "read" && (channel->track != 0 || busAutomation))
 					{
 						// Every lane of the track reads, or none does, in one undo step (reference manual p. 870).
 						const Json automation = m_project.value("automation", Json::array());
 						bool any = false;
 						bool allRead = true;
 						for (const Json& lane : automation)
-							if (lane.value("track", uint64_t{0}) == channel->track)
+							if (ownsLane(*channel, lane))
 							{
 								any = true;
 								allRead = allRead && lane.value("read", false);
@@ -4616,7 +4637,7 @@ namespace gnubase::ui
 						{
 							Json commands = Json::array();
 							for (const Json& lane : automation)
-								if (lane.value("track", uint64_t{0}) == channel->track)
+								if (ownsLane(*channel, lane))
 									commands.push_back({{"command", "automationLane.set"},
 										{"parameters", {{"lane", lane.at("id")}, {"read", !allRead}}}});
 							m_binding.send("history.transaction",
@@ -4624,11 +4645,16 @@ namespace gnubase::ui
 						}
 					}
 					// Write Automation (reference manual pp. 870-872): a click while a pass runs punches it out;
-					// otherwise W switches the track's write enable, which turns reading on for its lanes (p. 871).
-					else if (control == "write" && channel->track != 0)
+					// otherwise W switches the track's or the bus's write enable, which turns reading on for its lanes
+					// (p. 871).
+					else if (control == "write" && (channel->track != 0 || busAutomation))
 					{
 						if (controlElement->IsClassSet("writing"))
-							m_binding.send("automation.punchOut", {{"track", channel->track}});
+							m_binding.send("automation.punchOut",
+								channel->bus != nullptr ? Json{{"bus", channel->id}} : Json{{"track", channel->track}});
+						else if (channel->bus != nullptr)
+							m_binding.send(
+								"bus.set", {{"bus", channel->id}, {"writeAutomation", !channel->writeAutomation}});
 						else
 							m_binding.send("track.set",
 								{{"track", channel->track}, {"writeAutomation", !channel->writeAutomation}});

@@ -652,6 +652,11 @@ namespace gnubase::engine
 		// sections: the channel's strip sections before the command, for its pre, eq and strip keys.
 		void writeChangedChannelAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
+		// The same for bus.set's pre, eq and strip keys (#2339): sections is the bus's before the command.
+		void writeChangedBusAutomation(
+			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
+		// Releases the lanes of the sections bus.set names, as releaseChangedChannelAutomation does.
+		void releaseChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters);
 		// Writes the controller input that waited on the audio thread onto the controllers' automation tracks, at the
 		// positions playback played them (automation.writeInput, reference manual p. 1184). transport is the state to
 		// punch a pass out by; returns whether any lane changed. Does nothing and returns false without new input.

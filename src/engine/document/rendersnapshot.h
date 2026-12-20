@@ -19,6 +19,31 @@
 
 namespace gnubase::engine
 {
+	struct RenderAutomationPoint
+	{
+		time::Samples position = 0;
+		double value = 0.0; // in the target's unit; volume as a linear gain
+		AutomationShape shape = AutomationShape::Linear;
+		double curve = 0.0;
+		// A gap from here to the next point (virgin territory, or after a terminator): the lane's static value, which
+		// channelAutomation() gives it; a mute lane's has the mute button's value already. A MIDI lane without a static
+		// value of the channel sends nothing there.
+		bool gap = false;
+
+		bool operator==(const RenderAutomationPoint& other) const
+		{
+			return position == other.position && value == other.value && shape == other.shape && curve == other.curve &&
+				gap == other.gap;
+		}
+	};
+
+	// A lane that plays: read-enabled and with points, and with gap points where it has gaps.
+	struct RenderAutomationLane
+	{
+		AutomationTarget target;
+		std::vector<RenderAutomationPoint> points; // sorted by position; points at one position in the order added
+	};
+
 	struct RenderBus
 	{
 		ObjectId id = 0;
@@ -32,6 +57,8 @@ namespace gnubase::engine
 		ObjectId parentChannel = 0; // a group/effect parent's id; stays an id when a mixdown drops downstream channels
 		ChannelSections sections = {};
 		HardwareRouting directRouting = {};
+		// The strip parameters its lanes play: read-enabled and with points (#2339).
+		std::vector<RenderAutomationLane> automation;
 	};
 
 	struct RenderMedia
@@ -163,31 +190,6 @@ namespace gnubase::engine
 	{
 		time::Samples start = 0;
 		time::Samples end = 0;
-	};
-
-	struct RenderAutomationPoint
-	{
-		time::Samples position = 0;
-		double value = 0.0; // in the target's unit; volume as a linear gain
-		AutomationShape shape = AutomationShape::Linear;
-		double curve = 0.0;
-		// A gap from here to the next point (virgin territory, or after a terminator): the lane's static value, which
-		// channelAutomation() gives it; a mute lane's has the mute button's value already. A MIDI lane without a static
-		// value of the channel sends nothing there.
-		bool gap = false;
-
-		bool operator==(const RenderAutomationPoint& other) const
-		{
-			return position == other.position && value == other.value && shape == other.shape && curve == other.curve &&
-				gap == other.gap;
-		}
-	};
-
-	// A lane that plays: read-enabled and with points, and with gap points where it has gaps.
-	struct RenderAutomationLane
-	{
-		AutomationTarget target;
-		std::vector<RenderAutomationPoint> points; // sorted by position; points at one position in the order added
 	};
 
 	// A parameter a slot's plugin reported when the engine made it (document.h, PluginParameter), for the lanes the

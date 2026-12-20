@@ -795,8 +795,38 @@ namespace gnubase::engine
 		// What a track's automation tracks can show (reference manual p. 880): its channel's parameters, a MIDI track's
 		// instrument's, and on MIDI and instrument tracks pitch bend, channel pressure, the controllers and each
 		// pitch's poly pressure, each with the lane the track has for it.
+		// What an input or output bus's lanes can automate (#2339): the parameters of its pre, equalizer and strip
+		// sections, each with the lane the bus has for it.
+		Json listBusAutomationTargets(const Project& project, ObjectId id)
+		{
+			const auto bus = std::find_if(
+				project.busses.begin(), project.busses.end(), [id](const Bus& each) { return each.id == id; });
+			require(bus != project.busses.end(), "no bus " + idText(id));
+			Json targets = Json::array();
+			for (const processors::ParameterInfo& info : stripParameters())
+			{
+				const AutomationTarget target{AutomationTargetType::Strip, info.id, 0, 0, 0};
+				ObjectId lane = 0;
+				for (const auto& [laneId, other] : project.automation)
+					if (other.bus == id && other.target == target)
+						lane = laneId;
+				const double current = stripValue(bus->sections, info.id);
+				targets.push_back({{"target", toJson(target)}, {"name", info.name}, {"module", ""},
+					{"minimum", info.minimum}, {"maximum", info.maximum}, {"default", info.defaultValue},
+					{"unit", info.unit}, {"stepped", info.stepped}, {"options", info.options}, {"value", current},
+					{"text", processors::valueToText(info, current)}, {"group", sectionName(info.id)}, {"lane", lane}});
+			}
+			return {{"targets", std::move(targets)}};
+		}
+
 		Json listAutomationTargets(const ProjectModel& model, Project& project, CommandContext& context)
 		{
+			if (context.parameters().contains("bus"))
+			{
+				require(!context.parameters().contains("track"), "give a track or a bus, not both");
+				return listBusAutomationTargets(project, context.parameters().at("bus").get<ObjectId>());
+			}
+			require(context.parameters().contains("track"), "give a track or a bus");
 			const auto id = context.parameters().at("track").get<ObjectId>();
 			const auto track = project.trackById.find(id);
 			require(track != project.trackById.end(), "no track " + idText(id));
@@ -1631,8 +1661,10 @@ namespace gnubase::engine
 				"track whose midiChannel is set, channel.set, plays them on that channel). "
 				"Each also has group (Channel, the instrument's or plugin's name, a plugin parameter's module path "
 				"when it has one, Pre, Equalizer or Strip for the channel strip's sections, or MIDI) and lane, the "
-				"id of the track's automation lane for it, or 0. Tracks without a channel have none.",
-				objectSchema({{"track", idSchema}}, {"track"}),
+				"id of the track's automation lane for it, or 0. Tracks without a channel have none. With bus instead "
+				"of track (an input or output bus, #2339), the parameters of its pre, equalizer and strip "
+				"sections, with the bus's lanes.",
+				objectSchema({{"track", idSchema}, {"bus", idSchema}}),
 				objectSchema({{"targets", {{"type", "array"}, {"items", targetItem}}}}, {"targets"}), true},
 			[this](Project& project, CommandContext& context)
 			{ return listAutomationTargets(*this, project, context); });
