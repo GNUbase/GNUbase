@@ -88,16 +88,17 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   <channel name>` for several channels, joined by `separator` (default ` - `): `name` (the export's `name`), `freeText`
   (its `text`, which only this attribute has), `channelNumber` (the bus's position among the busses, or the track's
   among the tracks with a channel, from 1), `channelType` (the track's type, or `bus`), `channelName`, `projectName`
-  and `counter`, which counts the files of the export, from `counterStart` (default 1), padded with zeros to `digits`
-  (default 1). Empty parts, such as an empty free text or a project without a name, are left out, and a scheme that
+  and `counter`, which counts the channels of the export, from `counterStart` (default 1), padded with zeros to
+  `digits` (default 1); all files of a channel, such as the speakers of a split export, share its number. Empty parts, such as an empty free text or a project without a name, are left out, and a scheme that
   gives no name is refused before a folder is made. A split file's speaker suffix, the extension and the unique-name
-  numbers come after it. `mixdown.namingPreview` takes `name`, `channels` and `namingScheme` and returns each
+  numbers come after it, so the preview names the channel and a split file adds its suffix (`x_1-L`). `mixdown.namingPreview` takes `name`, `channels` and `namingScheme` and returns each
   channel's `{channel, name}`, without the extension, as the files will be called; it changes nothing. Saved export
   queue definitions keep their scheme. Naming scheme presets, and the cycle marker attributes, wait for those ranges.
 - **Real-time export** (p. 1485). `realTime` renders as slowly as playback would: a block is ready when its last frame
   would have played, so an export takes at least as long as its range, the tail and the latency it skips, and the
-  private plugins are in real-time mode instead of offline mode, for plugins that need time to settle. The audio is
-  that of an offline export. Cancelling ends the wait at once. Quick export stays offline. No external devices are
+  private plugins are in real-time mode instead of offline mode, for plugins that need time to settle. Their out-of-process
+  blocks wait as long as an offline render's do, so a slow block is never written as a silent gap. The audio is that
+  of an offline export. Cancelling ends the wait at once. Quick export stays offline. No external devices are
   involved in the private render yet, so nothing else changes.
 - **Two passes per file.** As it renders, each file is written at 32-bit float, after the sample rate conversion, into a
   part file next to it (`<file>.part`), which measures its peak and where its last audible sample is. Then the part file
@@ -283,7 +284,7 @@ through the automation API.
 The naming scheme cases in `tests/mixdown_tests.cpp` compare the preview with the exported files for every attribute,
 the counter's start and padding, characters that file systems refuse, empty parts and busses, and check what a scheme
 may not be before a folder is made. The real-time cases check that an export takes at least as long as its range and
-writes the audio of an offline one, that cancelling it ends it, and, in `tests/renderinplace_tests.cpp`, that its plugins
+writes the audio of an offline one, that a plugin whose blocks are later than the real-time deadline still gives that audio, that cancelling it ends it, and, in `tests/renderinplace_tests.cpp`, that its plugins
 are activated and process in real-time mode. A small-window case in `tests/mixdown_ui_tests.cpp` builds a scheme in the
 dialog, checks its preview, saves and restores it with Real Time Export in the queue and exports the named file.
 

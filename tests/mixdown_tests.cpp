@@ -1142,6 +1142,30 @@ TEST_CASE("a mixdown names its files by a naming scheme", "[integration]")
 		EndsWith("Bass (2).wav"));
 }
 
+TEST_CASE("a split mixdown's files share their channel's counter, as the preview names it", "[integration]")
+{
+	Session project;
+	const auto first = project.addFormatTrack("stereo");
+	const auto second = project.addFormatTrack("stereo");
+	const Json scheme = {{"attributes", {{{"type", "channelName"}}, {{"type", "counter"}}}}, {"separator", "_"},
+		{"counterStart", 3}, {"digits", 2}};
+	const Json preview = run(project.client, "mixdown.namingPreview",
+		{{"name", "x"}, {"channels", {first.first, second.first}}, {"namingScheme", scheme}});
+	REQUIRE(preview.at("names").size() == 2);
+	const Json files = project
+						   .exportMixdown({{"channels", {first.first, second.first}}, {"namingScheme", scheme},
+							   {"start", 0}, {"end", 1000}, {"channelMode", "split"}})
+						   .at("files");
+	REQUIRE(files.size() == 4);
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		const std::string expected =
+			preview.at("names").at(i / 2).at("name").get<std::string>() + (i % 2 == 0 ? "-L.wav" : "-R.wav");
+		CHECK_THAT(files.at(i).at("path").get<std::string>(), EndsWith(expected));
+	}
+	CHECK(preview.at("names").at(0).at("name") != preview.at("names").at(1).at("name"));
+}
+
 TEST_CASE("a mixdown's naming scheme counts busses and refuses what gives no name", "[integration]")
 {
 	Session project;
@@ -1169,7 +1193,11 @@ TEST_CASE("a mixdown's naming scheme counts busses and refuses what gives no nam
 	CHECK_THAT(reject(project.client, "mixdown.namingPreview",
 				   {{"name", "mix"}, {"channels", {main}},
 					   {"namingScheme", {{"attributes", {{{"type", "name"}, {"text", "x"}}}}}}}),
-		ContainsSubstring("only freeText"));
+		ContainsSubstring("only they have it"));
+	CHECK_THAT(
+		reject(project.client, "mixdown.namingPreview",
+			{{"name", "mix"}, {"channels", {main}}, {"namingScheme", {{"attributes", {{{"type", "freeText"}}}}}}}),
+		ContainsSubstring("freeText naming attributes need text"));
 	CHECK(!reject(project.client, "mixdown.namingPreview",
 		{{"name", "mix"}, {"channels", {main}}, {"namingScheme", {{"attributes", Json::array()}}}})
 			.empty());

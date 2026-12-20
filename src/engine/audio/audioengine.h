@@ -610,7 +610,8 @@ namespace gnubase::engine
 		void attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc);
 		// Makes the plugins of instrument slots that only a host process can run (#73): an id the plugin manager knows
 		// gets its file and vendor, another is passed to the host by id.
-		plugins::SlotInstances::RemoteFactory remoteFactory();
+		// patient: the plugins' blocks wait as long as offline ones, for a real-time export (#2430).
+		plugins::SlotInstances::RemoteFactory remoteFactory(bool patient = false);
 		// Emits plugin.changed for the slots whose plugin's status changed since the last call, e.g. to or from
 		// noDevice when the device closed or opened. Without a context, as for a failed command, every client gets it
 		// at once.

@@ -448,12 +448,16 @@ namespace gnubase::engine
 				for (const Json& attribute : scheme->at("attributes"))
 				{
 					const std::string type = attribute.at("type").get<std::string>();
-					const auto* const found = std::find_if(g_namingAttributes.begin(), g_namingAttributes.end(),
-						[&type](const auto& candidate) { return type == candidate.first; });
-					require(found != g_namingAttributes.end(), "the naming attribute " + type + " is unknown");
-					const bool text = found->second == NamingScheme::Attribute::FreeText;
-					require(text == attribute.contains("text"), "only freeText naming attributes have text");
-					naming.attributes.emplace_back(found->second, attribute.value("text", std::string()));
+					const auto found =
+						static_cast<size_t>(std::find_if(g_namingAttributes.begin(), g_namingAttributes.end(),
+												[&type](const auto& candidate) { return type == candidate.first; }) -
+							g_namingAttributes.begin());
+					require(found < g_namingAttributes.size(), "the naming attribute " + type + " is unknown");
+					const NamingScheme::Attribute kind = g_namingAttributes[found].second;
+					const bool text = kind == NamingScheme::Attribute::FreeText;
+					require(text == attribute.contains("text"),
+						"freeText naming attributes need text, and only they have it");
+					naming.attributes.emplace_back(kind, attribute.value("text", std::string()));
 				}
 				naming.separator = scheme->value("separator", naming.separator);
 				naming.counterStart = scheme->value("counterStart", naming.counterStart);
@@ -1083,6 +1087,7 @@ namespace gnubase::engine
 			const std::string from = parameters.value("point", std::string("output"));
 			std::vector<Target> targets;
 			std::set<fs::path> taken;
+			int64_t position = 0; // a channel's files share its counter, as in mixdown.namingPreview
 			for (const ObjectId object : objects)
 			{
 				const std::optional<std::string> found = nameOf(project, object);
@@ -1097,8 +1102,8 @@ namespace gnubase::engine
 					target.name = *found;
 					std::string stem = objects.size() == 1 ? name : name + " - " + target.name;
 					if (format.naming)
-						stem = schemeStem(*format.naming, project, object, name, target.name,
-							format.naming->counterStart + static_cast<int64_t>(targets.size()));
+						stem = schemeStem(
+							*format.naming, project, object, name, target.name, format.naming->counterStart + position);
 					if (format.channelMode == "split")
 					{
 						target.firstChannel = static_cast<int>(c);
@@ -1111,6 +1116,7 @@ namespace gnubase::engine
 					taken.insert(target.path);
 					targets.push_back(std::move(target));
 				}
+				++position;
 			}
 			std::optional<RenderPoint> point;
 			if (from == "source")
@@ -1252,7 +1258,8 @@ namespace gnubase::engine
 		const auto sampleWait = m_offlineSampleWait.load();
 		const auto warpStretch = m_warps.stretch();
 		const auto factory = m_renderPluginFactory;
-		const auto remote = remoteFactory();
+		// A real-time export runs the plugins in real-time mode but never writes a late block as silence.
+		const auto remote = remoteFactory(request.value("realTime", false));
 		const MidiChase chase = m_chase;
 		const uint32_t blockSize = m_device->format().blockSize;
 		plugins::HostManager* hosts = &m_engine->pluginHosts();
@@ -1372,8 +1379,8 @@ namespace gnubase::engine
 				"renders as slowly as playback would take, with the plugins in real-time mode instead of offline "
 				"mode, for plugins that need time to settle (reference manual p. 1485). The transport and its "
 				"settings are as before afterwards; a device "
-				"continues running, and separate plugin instances render in offline mode. Refused while the device "
-				"runs at "
+				"continues running, and separate plugin instances render in offline mode (or in real-time mode with "
+				"realTime). Refused while the device runs at "
 				"another sample rate than the project. Returns the files written, each with its channel, name, "
 				"absolute path and frames in the job result. Returns a cancellable job immediately; progress and "
 				"completion "
@@ -1394,8 +1401,9 @@ namespace gnubase::engine
 				"and namingScheme. namingScheme joins its attributes with the separator (default \" - \"), skipping "
 				"empty ones: name, freeText (with its text), channelNumber (the position of the bus among the "
 				"busses or of the track among those with a channel, from 1), channelType (the track's type, or bus), "
-				"channelName, projectName, and counter, which counts the files from counterStart (default 1) padded "
-				"with zeros to digits (default 1). Changes nothing.",
+				"channelName, projectName, and counter, which counts the channels from counterStart (default 1) padded "
+				"with zeros to digits (default 1). With channelMode split, mixdown.export gives all files of a channel "
+				"its name and counter and adds the speaker's suffix (-L). Changes nothing.",
 				[]
 				{
 					Json schema = Json::parse(R"({"type": "object", "additionalProperties": false,
