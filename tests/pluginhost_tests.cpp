@@ -1674,6 +1674,20 @@ TEST_CASE("a plugin's editor requests resize, show, hide and close its editor", 
 				{"value", value}});
 	};
 	const auto render = [&] { run("audio.render", {{"frames", 100}}); };
+	// Whether no event named name for slot arrives within timeout, draining the messages up to it.
+	const auto noEvent = [&client](const std::string& name, ObjectId onlySlot, std::chrono::milliseconds timeout)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			const std::optional<Message> message = client.wait(std::chrono::milliseconds(10));
+			const auto* event = message ? std::get_if<Event>(&*message) : nullptr;
+			if (event != nullptr && event->name == name && event->data.contains("slot") &&
+				event->data.at("slot") == onlySlot)
+				return false;
+		}
+		return true;
+	};
 	const auto matchesSlot = [slot](const Json& data) { return data.contains("slot") && data.at("slot") == slot; };
 	const auto waitEditorEvent = [&](const std::string& name)
 	{
@@ -1804,12 +1818,13 @@ TEST_CASE("a plugin's editor requests resize, show, hide and close its editor", 
 		setParameter(g_editorRequest, 0.0);
 		render();
 
-		// A key of a closed editor is ignored: the next mode's first plugin.editorKey is its own key, not this one.
+		// A key of a closed editor is ignored: no plugin.editorKey is announced for it.
 		setParameter(g_editorScancode, 99.0);
 		setParameter(g_editorKeyFlags, 0.0);
 		render();
 		setParameter(g_editorRequest, 5.0);
 		render();
+		CHECK(noEvent("plugin.editorKey", slot, std::chrono::milliseconds(100)));
 		setParameter(g_editorRequest, 0.0);
 		render();
 		setParameter(g_editorScancode, 44.0);

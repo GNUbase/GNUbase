@@ -26,7 +26,8 @@ until then MCP clients and scripts see the events.
   values`): `packKey` and `unpackKey` keep the modifiers, `down`, `repeat` and the largest Unicode character.
 - `tests/pluginhost_tests.cpp` (`a plugin's editor requests resize, show, hide and close its editor`): the test
   format's editor plug-in sends a key press and a key release with `repeat` in every hosting mode, and the engine
-  announces `plugin.editorKey` with every field; a key sent while the editor is closed announces nothing.
+  announces `plugin.editorKey` with every field; a key sent while the editor is closed announces no
+  `plugin.editorKey` within 100 ms.
 
 ## Not yet
 
