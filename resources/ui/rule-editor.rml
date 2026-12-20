@@ -72,56 +72,171 @@
 		-- The dialog's state, in the UI's Lua.
 		RuleEditor = {}
 		local editor = RuleEditor
+		local fixedFailure = false
 
-		local targets = {{"position", "Position"}, {"length", "Length"}, {"subtype", "Subtype"},
-			{"mainValue", "Main Value"}, {"channel", "Channel"}, {"type", "Type"}, {"secondaryValue", "Secondary Value"}}
-		local conditions = {{"equal", "Equal"}, {"unequal", "Unequal"}, {"bigger", "Bigger"},
-			{"biggerOrEqual", "Bigger or Equal"}, {"less", "Less"}, {"lessOrEqual", "Less or Equal"},
-			{"insideRange", "Inside Range"}, {"outsideRange", "Outside Range"}, {"noteIsEqualTo", "Note is Equal to"}}
-		local types = {{"note", "Note"}, {"polyPressure", "Poly Pressure"}, {"controller", "Controller"},
-			{"program", "Program Change"}, {"aftertouch", "Aftertouch"}, {"pitchBend", "Pitchbend"},
-			{"registered", "Registered (RPN)"}, {"assignable", "Assignable (NRPN)"}}
-		local operations = {{"add", "Add"}, {"subtract", "Subtract"}, {"multiplyBy", "Multiply by"},
-			{"divideBy", "Divide by"}, {"roundBy", "Round by"}, {"setRandom", "Set Random Values Between"},
-			{"setFixed", "Set to Fixed Value"}, {"setRelativeRandom", "Set Relative Random Values Between"},
-			{"useSubtype", "Use Subtype"}, {"useMainValue", "Use Main Value"}, {"mirror", "Mirror"},
-			{"transposeToScale", "Transpose to Scale"}, {"addLength", "Add Length"}}
-		local scales = {{"major", "Major"}, {"minor", "Minor"}, {"harmonicMinor", "Harmonic Minor"},
-			{"melodicMinor", "Melodic Minor"}, {"dorian", "Dorian"}, {"phrygian", "Phrygian"}, {"lydian", "Lydian"},
-			{"mixolydian", "Mixolydian"}, {"locrian", "Locrian"}, {"majorPentatonic", "Major Pentatonic"},
-			{"minorPentatonic", "Minor Pentatonic"}, {"blues", "Blues"}, {"wholeTone", "Whole Tone"}}
-		local opens = {{"0", ""}, {"1", "("}, {"2", "(("}, {"3", "((("}}
-		local closes = {{"0", ""}, {"1", ")"}, {"2", "))"}, {"3", ")))"}}
-		local joins = {{"and", "And"}, {"or", "Or"}}
+		local targets = {
+			{"position", gnubase.ui.translate{id="ruleEditor.position"}},
+			{"length", gnubase.ui.translate{id="ruleEditor.length"}},
+			{"subtype", gnubase.ui.translate{id="ruleEditor.subtype"}},
+			{"mainValue", gnubase.ui.translate{id="ruleEditor.mainValue"}},
+			{"channel", gnubase.ui.translate{id="ruleEditor.channel"}},
+			{"type", gnubase.ui.translate{id="ruleEditor.type"}},
+			{"secondaryValue", gnubase.ui.translate{id="ruleEditor.secondaryValue"}}
+		}
+		local conditions = {
+			{"equal", gnubase.ui.translate{id="ruleEditor.equal"}},
+			{"unequal", gnubase.ui.translate{id="ruleEditor.unequal"}},
+			{"bigger", gnubase.ui.translate{id="ruleEditor.bigger"}},
+			{"biggerOrEqual", gnubase.ui.translate{id="ruleEditor.biggerOrEqual"}},
+			{"less", gnubase.ui.translate{id="ruleEditor.less"}},
+			{"lessOrEqual", gnubase.ui.translate{id="ruleEditor.lessOrEqual"}},
+			{"insideRange", gnubase.ui.translate{id="ruleEditor.insideRange"}},
+			{"outsideRange", gnubase.ui.translate{id="ruleEditor.outsideRange"}},
+			{"noteIsEqualTo", gnubase.ui.translate{id="ruleEditor.noteIsEqualTo"}}
+		}
+		local types = {
+			{"note", gnubase.ui.translate{id="ruleEditor.note"}},
+			{"polyPressure", gnubase.ui.translate{id="ruleEditor.polyPressure"}},
+			{"controller", gnubase.ui.translate{id="ruleEditor.controller"}},
+			{"program", gnubase.ui.translate{id="ruleEditor.programChange"}},
+			{"aftertouch", gnubase.ui.translate{id="ruleEditor.aftertouch"}},
+			{"pitchBend", gnubase.ui.translate{id="ruleEditor.pitchbend"}},
+			{"registered", gnubase.ui.translate{id="ruleEditor.registered"}},
+			{"assignable", gnubase.ui.translate{id="ruleEditor.assignable"}}
+		}
+		local operations = {
+			{"add", gnubase.ui.translate{id="ruleEditor.add"}},
+			{"subtract", gnubase.ui.translate{id="ruleEditor.subtract"}},
+			{"multiplyBy", gnubase.ui.translate{id="ruleEditor.multiplyBy"}},
+			{"divideBy", gnubase.ui.translate{id="ruleEditor.divideBy"}},
+			{"roundBy", gnubase.ui.translate{id="ruleEditor.roundBy"}},
+			{"setRandom", gnubase.ui.translate{id="ruleEditor.setRandom"}},
+			{"setFixed", gnubase.ui.translate{id="ruleEditor.setFixed"}},
+			{"setRelativeRandom", gnubase.ui.translate{id="ruleEditor.setRelativeRandom"}},
+			{"useSubtype", gnubase.ui.translate{id="ruleEditor.useSubtype"}},
+			{"useMainValue", gnubase.ui.translate{id="ruleEditor.useMainValue"}},
+			{"mirror", gnubase.ui.translate{id="ruleEditor.mirror"}},
+			{"transposeToScale", gnubase.ui.translate{id="ruleEditor.transposeToScale"}},
+			{"addLength", gnubase.ui.translate{id="ruleEditor.addLength"}}
+		}
+		local scales = {
+			{"major", gnubase.ui.translate{id="ruleEditor.major"}},
+			{"minor", gnubase.ui.translate{id="ruleEditor.minor"}},
+			{"harmonicMinor", gnubase.ui.translate{id="ruleEditor.harmonicMinor"}},
+			{"melodicMinor", gnubase.ui.translate{id="ruleEditor.melodicMinor"}},
+			{"dorian", gnubase.ui.translate{id="ruleEditor.dorian"}},
+			{"phrygian", gnubase.ui.translate{id="ruleEditor.phrygian"}},
+			{"lydian", gnubase.ui.translate{id="ruleEditor.lydian"}},
+			{"mixolydian", gnubase.ui.translate{id="ruleEditor.mixolydian"}},
+			{"locrian", gnubase.ui.translate{id="ruleEditor.locrian"}},
+			{"majorPentatonic", gnubase.ui.translate{id="ruleEditor.majorPentatonic"}},
+			{"minorPentatonic", gnubase.ui.translate{id="ruleEditor.minorPentatonic"}},
+			{"blues", gnubase.ui.translate{id="ruleEditor.blues"}},
+			{"wholeTone", gnubase.ui.translate{id="ruleEditor.wholeTone"}}
+		}
+		local opens = {{"0", "", true}, {"1", "("}, {"2", "(("}, {"3", "((("}}
+		local closes = {{"0", "", true}, {"1", ")"}, {"2", "))"}, {"3", ")))"}}
+		local joins = {
+			{"and", gnubase.ui.translate{id="ruleEditor.and"}},
+			{"or", gnubase.ui.translate{id="ruleEditor.or"}}
+		}
 		-- The project rule editor's.
-		local projectTargets = {{"mediaType", "Media Type"}, {"containerType", "Container Type"}, {"name", "Name"},
-			{"position", "Position"}, {"length", "Length"}, {"colorName", "Color Name"}, {"property", "Property"}}
-		local projectConditions = {{"equal", "Equal"}, {"unequal", "Unequal"}, {"bigger", "Bigger"},
-			{"biggerOrEqual", "Bigger or Equal"}, {"less", "Less"}, {"lessOrEqual", "Less or Equal"},
-			{"insideRange", "Inside Range"}, {"outsideRange", "Outside Range"}, {"allTypes", "All Types"},
-			{"propertyIsSet", "Property is Set"}, {"propertyIsNotSet", "Property is Not Set"},
-			{"contains", "Contains"}, {"containsNot", "Contains Not"}}
-		local mediaTypes = {{"audio", "Audio"}, {"midi", "MIDI"}, {"marker", "Marker"}, {"tempo", "Tempo"},
-			{"signature", "Signature"}, {"arranger", "Arranger"}, {"transpose", "Transpose"}, {"chord", "Chord"},
-			{"group", "Group"}, {"effect", "Effect"}, {"vca", "VCA"}}
-		local containerTypes = {{"folder", "Folder Track"}, {"track", "Track"}, {"part", "Part"}, {"event", "Event"}}
-		local properties = {{"isMuted", "Is Muted"}, {"isSelected", "Is Selected"}, {"isEmpty", "Is Empty"},
-			{"isHidden", "Is Hidden"}, {"hasTrackVersion", "Has Track Version"},
-			{"followsChordTrack", "Follows Chord Track"}, {"isDisabled", "Is Disabled"},
-			{"parentIsSelected", "Parent Object Is Selected"}}
-		local actionTargets = {{"position", "Position"}, {"length", "Length"},
-			{"trackOperation", "Track Operation"}, {"name", "Name"}, {"color", "Set Color"}}
-		local projectOperations = {{"add", "Add"}, {"subtract", "Subtract"}, {"multiplyBy", "Multiply by"},
-			{"divideBy", "Divide by"}, {"roundBy", "Round by"}, {"setRandom", "Set Random Values Between"},
-			{"setRelativeRandom", "Set Relative Random Values Between"}, {"setFixed", "Set to Fixed Value"},
-			{"replace", "Replace"}, {"append", "Append"}, {"prepend", "Prepend"}, {"generateName", "Generate Name"},
-			{"replaceSearchString", "Replace Search String"}, {"eraseBefore", "Erase Before"},
-			{"eraseAfter", "Erase After"}, {"eraseFrontCharacter", "Erase Front Character"},
-			{"eraseEndCharacter", "Erase End Character"}, {"mute", "Mute"}, {"solo", "Solo"}, {"record", "Record"},
-			{"monitor", "Monitor"}, {"timeDomain", "Time Domain"}, {"increment", "Increment"},
-			{"decrement", "Decrement"}}
-		local switches = {{"on", "On"}, {"off", "Off"}, {"toggle", "Toggle"}}
-		local timeDomains = {{"musical", "Musical"}, {"linear", "Linear"}, {"toggle", "Toggle"}}
+		local projectTargets = {
+			{"mediaType", gnubase.ui.translate{id="ruleEditor.mediaType"}},
+			{"containerType", gnubase.ui.translate{id="ruleEditor.containerType"}},
+			{"name", gnubase.ui.translate{id="ruleEditor.name"}},
+			{"position", gnubase.ui.translate{id="ruleEditor.position"}},
+			{"length", gnubase.ui.translate{id="ruleEditor.length"}},
+			{"colorName", gnubase.ui.translate{id="ruleEditor.colorName"}},
+			{"property", gnubase.ui.translate{id="ruleEditor.property"}}
+		}
+		local projectConditions = {
+			{"equal", gnubase.ui.translate{id="ruleEditor.equal"}},
+			{"unequal", gnubase.ui.translate{id="ruleEditor.unequal"}},
+			{"bigger", gnubase.ui.translate{id="ruleEditor.bigger"}},
+			{"biggerOrEqual", gnubase.ui.translate{id="ruleEditor.biggerOrEqual"}},
+			{"less", gnubase.ui.translate{id="ruleEditor.less"}},
+			{"lessOrEqual", gnubase.ui.translate{id="ruleEditor.lessOrEqual"}},
+			{"insideRange", gnubase.ui.translate{id="ruleEditor.insideRange"}},
+			{"outsideRange", gnubase.ui.translate{id="ruleEditor.outsideRange"}},
+			{"allTypes", gnubase.ui.translate{id="ruleEditor.allTypes"}},
+			{"propertyIsSet", gnubase.ui.translate{id="ruleEditor.propertyIsSet"}},
+			{"propertyIsNotSet", gnubase.ui.translate{id="ruleEditor.propertyIsNotSet"}},
+			{"contains", gnubase.ui.translate{id="ruleEditor.contains"}},
+			{"containsNot", gnubase.ui.translate{id="ruleEditor.containsNot"}}
+		}
+		local mediaTypes = {
+			{"audio", gnubase.ui.translate{id="ruleEditor.audio"}},
+			{"midi", gnubase.ui.translate{id="ruleEditor.midi"}},
+			{"marker", gnubase.ui.translate{id="ruleEditor.marker"}},
+			{"tempo", gnubase.ui.translate{id="ruleEditor.tempo"}},
+			{"signature", gnubase.ui.translate{id="ruleEditor.signature"}},
+			{"arranger", gnubase.ui.translate{id="ruleEditor.arranger"}},
+			{"transpose", gnubase.ui.translate{id="ruleEditor.transpose"}},
+			{"chord", gnubase.ui.translate{id="ruleEditor.chord"}},
+			{"group", gnubase.ui.translate{id="ruleEditor.group"}},
+			{"effect", gnubase.ui.translate{id="ruleEditor.effect"}},
+			{"vca", gnubase.ui.translate{id="ruleEditor.vca"}}
+		}
+		local containerTypes = {
+			{"folder", gnubase.ui.translate{id="ruleEditor.folderTrack"}},
+			{"track", gnubase.ui.translate{id="ruleEditor.track"}},
+			{"part", gnubase.ui.translate{id="ruleEditor.part"}},
+			{"event", gnubase.ui.translate{id="ruleEditor.event"}}
+		}
+		local properties = {
+			{"isMuted", gnubase.ui.translate{id="ruleEditor.isMuted"}},
+			{"isSelected", gnubase.ui.translate{id="ruleEditor.isSelected"}},
+			{"isEmpty", gnubase.ui.translate{id="ruleEditor.isEmpty"}},
+			{"isHidden", gnubase.ui.translate{id="ruleEditor.isHidden"}},
+			{"hasTrackVersion", gnubase.ui.translate{id="ruleEditor.hasTrackVersion"}},
+			{"followsChordTrack", gnubase.ui.translate{id="ruleEditor.followsChordTrack"}},
+			{"isDisabled", gnubase.ui.translate{id="ruleEditor.isDisabled"}},
+			{"parentIsSelected", gnubase.ui.translate{id="ruleEditor.parentIsSelected"}}
+		}
+		local actionTargets = {
+			{"position", gnubase.ui.translate{id="ruleEditor.position"}},
+			{"length", gnubase.ui.translate{id="ruleEditor.length"}},
+			{"trackOperation", gnubase.ui.translate{id="ruleEditor.trackOperation"}},
+			{"name", gnubase.ui.translate{id="ruleEditor.name"}},
+			{"color", gnubase.ui.translate{id="ruleEditor.setColor"}}
+		}
+		local projectOperations = {
+			{"add", gnubase.ui.translate{id="ruleEditor.add"}},
+			{"subtract", gnubase.ui.translate{id="ruleEditor.subtract"}},
+			{"multiplyBy", gnubase.ui.translate{id="ruleEditor.multiplyBy"}},
+			{"divideBy", gnubase.ui.translate{id="ruleEditor.divideBy"}},
+			{"roundBy", gnubase.ui.translate{id="ruleEditor.roundBy"}},
+			{"setRandom", gnubase.ui.translate{id="ruleEditor.setRandom"}},
+			{"setRelativeRandom", gnubase.ui.translate{id="ruleEditor.setRelativeRandom"}},
+			{"setFixed", gnubase.ui.translate{id="ruleEditor.setFixed"}},
+			{"replace", gnubase.ui.translate{id="ruleEditor.replace"}},
+			{"append", gnubase.ui.translate{id="ruleEditor.append"}},
+			{"prepend", gnubase.ui.translate{id="ruleEditor.prepend"}},
+			{"generateName", gnubase.ui.translate{id="ruleEditor.generateName"}},
+			{"replaceSearchString", gnubase.ui.translate{id="ruleEditor.replaceSearchString"}},
+			{"eraseBefore", gnubase.ui.translate{id="ruleEditor.eraseBefore"}},
+			{"eraseAfter", gnubase.ui.translate{id="ruleEditor.eraseAfter"}},
+			{"eraseFrontCharacter", gnubase.ui.translate{id="ruleEditor.eraseFrontCharacter"}},
+			{"eraseEndCharacter", gnubase.ui.translate{id="ruleEditor.eraseEndCharacter"}},
+			{"mute", gnubase.ui.translate{id="ruleEditor.mute"}},
+			{"solo", gnubase.ui.translate{id="ruleEditor.solo"}},
+			{"record", gnubase.ui.translate{id="ruleEditor.record"}},
+			{"monitor", gnubase.ui.translate{id="ruleEditor.monitor"}},
+			{"timeDomain", gnubase.ui.translate{id="ruleEditor.timeDomain"}},
+			{"increment", gnubase.ui.translate{id="ruleEditor.increment"}},
+			{"decrement", gnubase.ui.translate{id="ruleEditor.decrement"}}
+		}
+		local switches = {
+			{"on", gnubase.ui.translate{id="ruleEditor.on"}},
+			{"off", gnubase.ui.translate{id="ruleEditor.off"}},
+			{"toggle", gnubase.ui.translate{id="ruleEditor.toggle"}}
+		}
+		local timeDomains = {
+			{"musical", gnubase.ui.translate{id="ruleEditor.musical"}},
+			{"linear", gnubase.ui.translate{id="ruleEditor.linear"}},
+			{"toggle", gnubase.ui.translate{id="ruleEditor.toggle"}}
+		}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -132,7 +247,7 @@
 			for index, choice in ipairs(choices) do
 				local on = tostring(value) == choice[1] or (value == nil and index == 1)
 				options[#options + 1] = '<option value="' .. escape(choice[1]) .. '"' .. (on and " selected" or "") ..
-					">" .. escape(choice[2]) .. "</option>"
+					(choice[3] and ' data-i18n-user=""' or "") .. ">" .. escape(choice[2]) .. "</option>"
 			end
 			return '<select id="rule-editor-' .. id .. '"' .. (class and (' class="' .. class .. '"') or "") ..
 				(onchange and (' onchange="' .. onchange .. '"') or "") .. ">" .. table.concat(options) ..
@@ -164,7 +279,8 @@
 			local value = tonumber(valueOf(document, id))
 			if value == nil then
 				if strict then
-					error(name .. " must be a number", 0)
+					fixedFailure = true
+					error(gnubase.ui.translate{id="ruleEditor.mustBeNumber", arguments={name=name}}, 0)
 				end
 				return 0
 			end
@@ -180,16 +296,22 @@
 		end
 
 		local function functionsFor()
+			local delete = gnubase.ui.translate{id="common.delete"}
+			local transform = gnubase.ui.translate{id="ruleEditor.transform"}
+			local insert = gnubase.ui.translate{id="ruleEditor.insert"}
 			if editor.project then
-				return {{"delete", "Delete"}, {"transform", "Transform"}, {"select", "Select"},
-					{"deselect", "Deselect"}}
+				return {{"delete", delete}, {"transform", transform},
+					{"select", gnubase.ui.translate{id="ruleEditor.select"}},
+					{"deselect", gnubase.ui.translate{id="ruleEditor.deselect"}}}
 			end
 			if editor.input then
-				return {{"delete", "Filter"}, {"transform", "Transform"}, {"insert", "Insert"},
-					{"insertExclusive", "Insert Exclusive"}}
+				return {{"delete", gnubase.ui.translate{id="ruleEditor.filter"}}, {"transform", transform},
+					{"insert", insert},
+					{"insertExclusive", gnubase.ui.translate{id="ruleEditor.insertExclusive"}}}
 			end
-			return {{"delete", "Delete"}, {"transform", "Transform"}, {"insert", "Insert"},
-				{"insertExclusive", "Insert Exclusive"}, {"select", "Select"}}
+			return {{"delete", delete}, {"transform", transform}, {"insert", insert},
+				{"insertExclusive", gnubase.ui.translate{id="ruleEditor.insertExclusive"}},
+				{"select", gnubase.ui.translate{id="ruleEditor.select"}}}
 		end
 
 		-- Live events have no position or length, so the input transformer leaves them out, unless a preset's line
@@ -322,7 +444,9 @@
 			if editor.project then
 				rows = {}
 				for _, list in ipairs({"pre", "post"}) do
-					local fields = {'<span class="label">' .. (list == "pre" and "Pre" or "Post") .. "</span>"}
+					local label = list == "pre" and gnubase.ui.translate{id="ruleEditor.pre"} or
+						gnubase.ui.translate{id="ruleEditor.post"}
+					local fields = {'<span class="label">' .. escape(label) .. "</span>"}
 					for index = 1, 4 do
 						local command = (editor.rules[list] or {})[index]
 						fields[#fields + 1] = textField(list .. "-" .. index, command and command.command or "")
@@ -366,7 +490,9 @@
 				pre = readCommands(document, "pre"), post = readCommands(document, "post")}
 			for index = 1, #editor.rules.filters do
 				local prefix = "filter-" .. index .. "-"
-				local name = "Filter line " .. index
+				local name = gnubase.ui.translate{id="ruleEditor.filterLine", arguments={index=tostring(index)}}
+				local parameter1 = gnubase.ui.translate{id="ruleEditor.parameter1", arguments={name=name}}
+				local parameter2 = gnubase.ui.translate{id="ruleEditor.parameter2", arguments={name=name}}
 				local line = {open = number(document, prefix .. "open", name, false),
 					target = valueOf(document, prefix .. "target"),
 					condition = valueOf(document, prefix .. "condition"),
@@ -379,25 +505,27 @@
 				elseif isTextTarget(line.target) then
 					line.parameter1 = valueOf(document, prefix .. "p1")
 				else
-					line.parameter1 = number(document, prefix .. "p1", name .. ": Parameter 1", strict)
-					line.parameter2 = number(document, prefix .. "p2", name .. ": Parameter 2", strict)
+					line.parameter1 = number(document, prefix .. "p1", parameter1, strict)
+					line.parameter2 = number(document, prefix .. "p2", parameter2, strict)
 				end
 				rules.filters[index] = line
 			end
 			for index = 1, #editor.rules.actions do
 				local prefix = "action-" .. index .. "-"
-				local name = "Action line " .. index
+				local name = gnubase.ui.translate{id="ruleEditor.actionLine", arguments={index=tostring(index)}}
+				local parameter1 = gnubase.ui.translate{id="ruleEditor.parameter1", arguments={name=name}}
+				local parameter2 = gnubase.ui.translate{id="ruleEditor.parameter2", arguments={name=name}}
 				local line = {target = valueOf(document, prefix .. "target"),
 					operation = valueOf(document, prefix .. "operation"), parameter1 = "", parameter2 = 0}
 				if line.target == "position" or line.target == "length" then
-					line.parameter1 = number(document, prefix .. "p1", name .. ": Parameter 1", strict)
-					line.parameter2 = number(document, prefix .. "p2", name .. ": Parameter 2", strict)
+					line.parameter1 = number(document, prefix .. "p1", parameter1, strict)
+					line.parameter2 = number(document, prefix .. "p2", parameter2, strict)
 				else
 					line.parameter1 = valueOf(document, prefix .. "p1")
 					if line.operation == "replaceSearchString" then
 						line.parameter2 = valueOf(document, prefix .. "p2")
 					elseif line.operation == "generateName" then
-						line.parameter2 = number(document, prefix .. "p2", name .. ": Parameter 2", strict)
+						line.parameter2 = number(document, prefix .. "p2", parameter2, strict)
 					end
 				end
 				rules.actions[index] = line
@@ -413,29 +541,33 @@
 			local rules = {filters = {}, actions = {}, ["function"] = valueOf(document, "function")}
 			for index = 1, #editor.rules.filters do
 				local prefix = "filter-" .. index .. "-"
-				local name = "Filter line " .. index
+				local name = gnubase.ui.translate{id="ruleEditor.filterLine", arguments={index=tostring(index)}}
+				local parameter1 = gnubase.ui.translate{id="ruleEditor.parameter1", arguments={name=name}}
+				local parameter2 = gnubase.ui.translate{id="ruleEditor.parameter2", arguments={name=name}}
 				local line = {open = number(document, prefix .. "open", name, false),
 					target = valueOf(document, prefix .. "target"),
 					condition = valueOf(document, prefix .. "condition"),
 					close = number(document, prefix .. "close", name, false), join = valueOf(document, prefix .. "join")}
 				local isType = line.target == "type"
-				line.parameter1 = parameter(document, prefix .. "p1", name .. ": Parameter 1", isType and types or nil,
+				line.parameter1 = parameter(document, prefix .. "p1", parameter1, isType and types or nil,
 					"note", strict)
-				line.parameter2 = parameter(document, prefix .. "p2", name .. ": Parameter 2", nil, 0,
+				line.parameter2 = parameter(document, prefix .. "p2", parameter2, nil, 0,
 					strict and not isType)
 				rules.filters[index] = line
 			end
 			for index = 1, #editor.rules.actions do
 				local prefix = "action-" .. index .. "-"
-				local name = "Action line " .. index
+				local name = gnubase.ui.translate{id="ruleEditor.actionLine", arguments={index=tostring(index)}}
+				local parameter1 = gnubase.ui.translate{id="ruleEditor.parameter1", arguments={name=name}}
+				local parameter2 = gnubase.ui.translate{id="ruleEditor.parameter2", arguments={name=name}}
 				local line = {target = valueOf(document, prefix .. "target"),
 					operation = valueOf(document, prefix .. "operation")}
 				if line.target == "type" then
 					line.operation = "setFixed"
 				end
-				line.parameter1 = parameter(document, prefix .. "p1", name .. ": Parameter 1",
+				line.parameter1 = parameter(document, prefix .. "p1", parameter1,
 					line.target == "type" and types or nil, "note", strict)
-				line.parameter2 = parameter(document, prefix .. "p2", name .. ": Parameter 2",
+				line.parameter2 = parameter(document, prefix .. "p2", parameter2,
 					line.operation == "transposeToScale" and scales or nil, "major", strict)
 				rules.actions[index] = line
 			end
@@ -486,9 +618,9 @@
 					editor.presets[#editor.presets + 1] = preset
 				end
 			end
-			local choices = {{"", ""}}
+			local choices = {{"", "", true}}
 			for _, preset in ipairs(editor.presets) do
-				choices[#choices + 1] = {preset.name, preset.name}
+				choices[#choices + 1] = {preset.name, preset.name, true}
 			end
 			editor.building = true
 			element(document, "preset-field").inner_rml =
@@ -545,7 +677,8 @@
 					end
 				end
 			end
-			error("The track has no input transformer", 0)
+			fixedFailure = true
+			error(gnubase.ui.translate{id="ruleEditor.noInputTransformer"}, 0)
 		end
 
 		-- A module as the dialog shows it, with the edits made to it before another module was shown.
@@ -559,7 +692,8 @@
 				editor.rules = copy(module.rules or {})
 			end
 			element(document, "on-field").inner_rml = '<input type="checkbox" id="rule-editor-on"' ..
-				(edit.on and " checked" or "") .. '/><span class="label">On</span>'
+				(edit.on and " checked" or "") .. '/><span class="label">' ..
+				escape(gnubase.ui.translate{id="ruleEditor.on"}) .. '</span>'
 			showPresets(document, edit.preset)
 			element(document, "name"):SetAttribute("value", edit.preset or "")
 			render(document)
@@ -577,15 +711,25 @@
 			editor.rules = copy({})
 			editor.edits = {}
 			editor.baseline = nil
-			element(document, "title").inner_rml = editor.track and "Track Input Transformer" or
-				(editor.input and "Project Input Transformer" or
-					(editor.project and "Project Rule Editor" or "Rule Editor"))
-			element(document, "apply").inner_rml = editor.input and "OK" or "Apply"
+			local title
+			if editor.track then
+				title = gnubase.ui.translate{id="ruleEditor.trackInputTitle"}
+			elseif editor.input then
+				title = gnubase.ui.translate{id="ruleEditor.projectInputTitle"}
+			elseif editor.project then
+				title = gnubase.ui.translate{id="ruleEditor.projectTitle"}
+			else
+				title = gnubase.ui.translate{id="ruleEditor.title"}
+			end
+			element(document, "title").inner_rml = escape(title)
+			element(document, "apply").inner_rml = escape(editor.input and
+				gnubase.ui.translate{id="common.ok"} or gnubase.ui.translate{id="ruleEditor.apply"})
 			showPresets(document, nil)
 			if editor.input then
 				editor.module = 1
 				editor.building = true
-				element(document, "module-field").inner_rml = '<span class="label">Module</span>' ..
+				element(document, "module-field").inner_rml = '<span class="label">' ..
+					escape(gnubase.ui.translate{id="ruleEditor.module"}) .. '</span>' ..
 					dropDown("module", {{"1", "1"}, {"2", "2"}, {"3", "3"}, {"4", "4"}}, "1", nil,
 						"RuleEditor.chooseModule(document)") .. '<span id="rule-editor-on-field"/>'
 				editor.building = false
@@ -659,16 +803,21 @@
 			end
 		end
 
-		local function message(document, text)
-			element(document, "message").inner_rml = escape(text)
+		local function message(document, text, userData)
+			local rml = escape(text or "")
+			if userData and rml ~= "" then
+				rml = '<span data-i18n-user="">' .. rml .. "</span>"
+			end
+			element(document, "message").inner_rml = rml
 		end
 
 		-- Keeps the edits of the module shown while another one shows; a value that isn't a number keeps it shown
 		-- with the message.
 		local function keepModule(document)
+			fixedFailure = false
 			local ok, rules = pcall(read, document, true)
 			if not ok then
-				message(document, rules)
+				message(document, tostring(rules))
 				return false
 			end
 			editor.edits[editor.module] = {on = element(document, "on"):HasAttribute("checked"), rules = rules,
@@ -692,6 +841,7 @@
 		end
 
 		function editor.save(document)
+			fixedFailure = false
 			local ok, failure = pcall(function()
 				local name = valueOf(document, "name")
 				local presets = editor.project and gnubase.projectRules or gnubase.midiRules
@@ -699,7 +849,11 @@
 				showPresets(document, name)
 				remember(document)
 			end)
-			message(document, ok and "Preset saved" or failure)
+			if ok then
+				message(document, gnubase.ui.translate{id="ruleEditor.presetSaved"})
+			else
+				message(document, tostring(failure), not fixedFailure)
+			end
 		end
 
 		-- Key commands in order: an engine command through its Lua function, which returns once it ran, a UI command
@@ -792,7 +946,8 @@
 			end
 			if rules["function"] == "select" then
 				local found = gnubase.midi.findByRules(parameters)
-				message(document, (#found.notes + #found.controllers) .. " events found")
+				message(document, gnubase.ui.translate{id="ruleEditor.eventsFound",
+					count=#found.notes + #found.controllers})
 				return false
 			end
 			gnubase.midi.applyRules(parameters)
@@ -801,47 +956,54 @@
 
 		-- Apply (OK for the input transformer): runs the rules and closes, unless the engine refuses them.
 		function editor.apply(document)
+			fixedFailure = false
 			local ok, result = pcall(apply, document)
 			if not ok then
-				message(document, result)
+				message(document, tostring(result), not fixedFailure)
 			elseif result then
 				document:Close()
 			end
 		end
 	</script>
 </head>
-<body onshow="RuleEditor.load(document)">
+<body onshow="RuleEditor.load(document)" data-i18n-document-title="ruleEditor.title">
 	<dialog id="rule-editor" onchange="RuleEditor.changed(document)">
-		<div class="dialog-titlebar" id="rule-editor-title">Rule Editor</div>
+		<div class="dialog-titlebar" id="rule-editor-title" data-i18n="ruleEditor.title">Rule Editor</div>
 		<div class="rule-row" id="rule-editor-module-field"/>
 		<div class="rule-row">
-			<span class="label">Preset</span>
+			<span class="label" data-i18n="ruleEditor.preset">Preset</span>
 			<span id="rule-editor-preset-field"/>
 			<span id="rule-editor-modified"/>
 			<input type="text" class="text" id="rule-editor-name" value=""/>
-			<button id="rule-editor-save" onclick="RuleEditor.save(document)">Save Preset</button>
+			<button id="rule-editor-save" onclick="RuleEditor.save(document)"
+				data-i18n="ruleEditor.savePreset">Save Preset</button>
 		</div>
-		<div class="rule-heading">Event Target Filters</div>
+		<div class="rule-heading" data-i18n="ruleEditor.eventTargetFilters">Event Target Filters</div>
 		<div id="rule-editor-filters"/>
 		<div class="rule-row">
-			<button id="rule-editor-insert-filter" onclick="RuleEditor.insert(document, 'filters')">Insert</button>
-			<button id="rule-editor-remove-filter" onclick="RuleEditor.remove(document, 'filters')">Remove</button>
+			<button id="rule-editor-insert-filter" onclick="RuleEditor.insert(document, 'filters')"
+				data-i18n="ruleEditor.insert">Insert</button>
+			<button id="rule-editor-remove-filter" onclick="RuleEditor.remove(document, 'filters')"
+				data-i18n="common.remove">Remove</button>
 		</div>
 		<div class="rule-row">
-			<span class="label">Function</span>
+			<span class="label" data-i18n="ruleEditor.function">Function</span>
 			<span id="rule-editor-function-field"/>
 		</div>
-		<div class="rule-heading">Event Transform Actions</div>
+		<div class="rule-heading" data-i18n="ruleEditor.eventTransformActions">Event Transform Actions</div>
 		<div id="rule-editor-actions"/>
 		<div class="rule-row">
-			<button id="rule-editor-insert-action" onclick="RuleEditor.insert(document, 'actions')">Insert</button>
-			<button id="rule-editor-remove-action" onclick="RuleEditor.remove(document, 'actions')">Remove</button>
+			<button id="rule-editor-insert-action" onclick="RuleEditor.insert(document, 'actions')"
+				data-i18n="ruleEditor.insert">Insert</button>
+			<button id="rule-editor-remove-action" onclick="RuleEditor.remove(document, 'actions')"
+				data-i18n="common.remove">Remove</button>
 		</div>
 		<div id="rule-editor-commands"/>
 		<div class="rule-row">
 			<div id="rule-editor-message"/>
-			<button id="rule-editor-cancel" result="cancel">Cancel</button>
-			<button id="rule-editor-apply" class="primary" onclick="RuleEditor.apply(document)">Apply</button>
+			<button id="rule-editor-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="rule-editor-apply" class="primary" onclick="RuleEditor.apply(document)"
+				data-i18n="ruleEditor.apply">Apply</button>
 		</div>
 	</dialog>
 </body>

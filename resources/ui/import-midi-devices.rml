@@ -64,7 +64,7 @@
 			local rows = {}
 			for i, device in ipairs(result.devices) do
 				names[i] = device.name
-				rows[i] = '<label><input type="checkbox" class="checkbox" device="' .. i .. '"' ..
+				rows[i] = '<label data-i18n-user=""><input type="checkbox" class="checkbox" device="' .. i .. '"' ..
 					(installed[device.name] == nil and " checked" or "") .. "/>" .. escape(device.name) .. "</label>"
 			end
 			document:GetElementById("import-devices").inner_rml = table.concat(rows)
@@ -90,14 +90,15 @@
 		end
 	</script>
 </head>
-<body onshow="ImportMidiDevices.load(document)">
+<body onshow="ImportMidiDevices.load(document)" data-i18n-document-title="importMidiDevices.title">
 	<dialog id="import-midi-devices">
-		<div class="dialog-titlebar">Import MIDI Devices</div>
+		<div class="dialog-titlebar" data-i18n="importMidiDevices.title">Import MIDI Devices</div>
 		<div class="row" id="import-devices"/>
 		<div class="row buttons">
-			<div id="import-devices-message"/>
-			<button result="cancel">Cancel</button>
-			<button id="import-devices-ok" class="primary" onclick="ImportMidiDevices.import(document)">OK</button>
+			<div id="import-devices-message" data-i18n-user=""/>
+			<button result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="import-devices-ok" class="primary" onclick="ImportMidiDevices.import(document)"
+				data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

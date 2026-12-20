@@ -129,27 +129,41 @@
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
 
-		local function report(document, message)
-			document:GetElementById("midi-devices-message").inner_rml = escape(message or "")
+		local function fail(id, arguments)
+			error({problem = gnubase.ui.translate{id=id, arguments=arguments}}, 0)
+		end
+
+		local function report(document, message, user)
+			local element = document:GetElementById("midi-devices-message")
+			if message == nil or message == "" then
+				element.inner_rml = ""
+			elseif user then
+				element.inner_rml = '<span data-i18n-user="">' .. escape(message) .. "</span>"
+			else
+				element.inner_rml = escape(message)
+			end
 		end
 
 		local function showOutput(document)
 			local device = manager.devices[selectedName(document)]
 			local selected = device and device.output or ""
-			local choices = {{"", "Not Connected"}}
+			local choices = {{value = "", text = gnubase.ui.translate{id="midiDevices.notConnected"}}}
 			for _, port in ipairs(manager.outputs or {}) do
-				choices[#choices + 1] = port
+				choices[#choices + 1] = {value = port[1], text = port[2], user = true}
 			end
 			local options, found = {}, false
 			for _, choice in ipairs(choices) do
-				local on = choice[1] == selected
+				local on = choice.value == selected
 				found = found or on
-				options[#options + 1] = '<option value="' .. escape(choice[1]) .. '"' ..
-					(on and ' selected=""' or '') .. '>' .. escape(choice[2]) .. '</option>'
+				options[#options + 1] = '<option value="' .. escape(choice.value) .. '"' ..
+					(on and ' selected=""' or '') .. (choice.user and ' data-i18n-user=""' or '') .. '>' ..
+					escape(choice.text) .. '</option>'
 			end
 			if not found then
-				options[#options + 1] = '<option value="' .. escape(selected) .. '" selected="">' ..
-					escape(selected) .. ' (unavailable)</option>'
+				options[#options + 1] = '<option value="' .. escape(selected) ..
+					'" selected="" data-i18n-user="">' ..
+					escape(gnubase.ui.translate{id="midiDevices.unavailable", arguments={name=selected}}) ..
+					'</option>'
 			end
 			local output = document:GetElementById("device-output")
 			local wasBusy = busy
@@ -187,16 +201,17 @@
 			busy = false
 			if ok then manager.devices[name] = result.device end
 			showOutput(document)
-			report(document, ok and "" or tostring(result))
+			report(document, ok and "" or tostring(result), not ok)
 		end
 
 		-- A patch's program and bank as the reference shows them, from 1.
 		local function numbers(patch)
-			local text = "Program " .. (patch.program + 1)
+			local program = tostring(patch.program + 1)
 			if patch.bank ~= nil then
-				text = text .. ", Bank " .. (patch.bank + 1)
+				return gnubase.ui.translate{id="midiDevices.programBank", arguments={
+					program = program, bank = tostring(patch.bank + 1)}}
 			end
-			return text
+			return gnubase.ui.translate{id="midiDevices.program", arguments={program = program}}
 		end
 
 		-- A folder's path, with / between nested folders, without empty parts; "" is the bank itself.
@@ -255,27 +270,29 @@
 		local function showPatches(document)
 			local device = manager.devices[selectedName(document)]
 			local rows = {}
-			local function row(level, value, text, class)
+			local function row(level, value, text, class, user)
 				rows[#rows + 1] = '<listitem level="' .. level .. '" value="' .. value .. '" expanded=""' ..
-					(class and ' class="' .. class .. '"' or "") .. ">" .. text .. "</listitem>"
+					(class and ' class="' .. class .. '"' or "") .. (user and ' data-i18n-user=""' or "") .. ">" ..
+					text .. "</listitem>"
 			end
 			local function folder(b, bank, node, level)
 				for _, entry in ipairs(node.entries) do
 					if entry.path ~= nil then
-						row(level, "folder" .. b .. "-" .. entry.index, escape(entry.name))
+						row(level, "folder" .. b .. "-" .. entry.index, escape(entry.name), nil, true)
 						folder(b, bank, entry, level + 1)
 					else
 						for _, p in ipairs(entry) do
 							local patch = bank.patches[p]
-							row(level, "patch" .. b .. "-" .. p, '<span class="patch-name">' .. escape(patch.name) ..
-								'</span><span class="patch-program">' .. numbers(patch) .. "</span>", "preset")
+							row(level, "patch" .. b .. "-" .. p,
+								'<span class="patch-name" data-i18n-user="">' .. escape(patch.name) ..
+								'</span><span class="patch-program">' .. escape(numbers(patch)) .. "</span>", "preset")
 						end
 					end
 				end
 			end
 			manager.folders = {}
 			for b, bank in ipairs(device and device.banks or {}) do
-				row(0, "bank" .. b, escape(bank.name))
+				row(0, "bank" .. b, escape(bank.name), nil, true)
 				local root
 				root, manager.folders[b] = tree(bank)
 				folder(b, bank, root, 1)
@@ -293,12 +310,14 @@
 		local function showAssignment(document)
 			local device, _, assigned = assignment(document)
 			document:GetElementById("bank-assignment"):SetClass("unavailable", device == nil or #device.banks < 2)
-			local options = {'<option value="">All Banks</option>'}
+			local options = {'<option value="">' ..
+				escape(gnubase.ui.translate{id="midiDevices.allBanks"}) .. '</option>'}
 			for b, bank in ipairs(device and device.banks or {}) do
 				options[#options + 1] = '<option value="' .. (b - 1) .. '"' .. (assigned == b - 1 and " selected" or "") ..
-					">" .. escape(bank.name) .. "</option>"
+					' data-i18n-user="">' .. escape(bank.name) .. "</option>"
 			end
-			document:GetElementById("assign-banks").inner_rml = '<select id="assign-bank" title="Bank Assignment" ' ..
+			document:GetElementById("assign-banks").inner_rml = '<select id="assign-bank" title="' ..
+				escape(gnubase.ui.translate{id="midiDevices.bankAssignment"}) .. '" ' ..
 				'onchange="MidiDevices.assign(document)">' .. table.concat(options) .. "</select>"
 		end
 		manager.showAssignment = showAssignment
@@ -315,7 +334,8 @@
 			local items = {}
 			local index = 1
 			for i, name in ipairs(manager.names) do
-				items[#items + 1] = '<listitem value="' .. i .. '">' .. escape(name) .. "</listitem>"
+				items[#items + 1] = '<listitem value="' .. i .. '" data-i18n-user="">' .. escape(name) ..
+					"</listitem>"
 				if name == selected then
 					index = i
 				end
@@ -348,9 +368,12 @@
 			readOutputs(gnubase.midi.ports())
 			local channels = {}
 			for channel = 1, 16 do
-				channels[channel] = '<option value="' .. channel .. '">Channel ' .. channel .. "</option>"
+				channels[channel] = '<option value="' .. channel .. '">' ..
+					escape(gnubase.ui.translate{id="midiDevices.channel", arguments={number=tostring(channel)}}) ..
+					"</option>"
 			end
-			document:GetElementById("assign-channels").inner_rml = '<select id="assign-channel" title="MIDI Channel" ' ..
+			document:GetElementById("assign-channels").inner_rml = '<select id="assign-channel" title="' ..
+				escape(gnubase.ui.translate{id="midiDevices.midiChannel"}) .. '" ' ..
 				'onchange="MidiDevices.showAssignment(document)">' .. table.concat(channels) .. "</select>"
 			manager.load(document)
 			gnubase.on("settings.changed", manager.follow)
@@ -390,7 +413,7 @@
 			local ok, result = pcall(gnubase.midiDevice.set,
 				{name = selectedName(document), banks = device.banks, bankAssignment = assigned})
 			busy = false
-			report(document, ok and "" or tostring(result))
+			report(document, ok and "" or tostring(result), not ok)
 			if ok then
 				device.bankAssignment = result.device.bankAssignment
 			end
@@ -460,14 +483,19 @@
 			busy = true -- Engine events arrive during the call; reload once the edit has completed.
 			local ok, result, made = pcall(function()
 				local device = gnubase.settings.get{key = "midi.devices"}.value[name]
-				assert(device ~= nil, "Select an installed device")
+				if device == nil then
+					fail("midiDevices.selectDevice")
+				end
 				local bank = device.banks[b]
 				local key, made = "", nil -- made: a folder to select once the device is shown again
 				if action == "bank" then
-					device.banks[#device.banks + 1] = {name = "New Bank", patches = {}}
+					device.banks[#device.banks + 1] = {
+						name = gnubase.ui.translate{id="midiDevices.newBank"}, patches = {}}
 					key = "bank" .. #device.banks
 				else
-					assert(bank ~= nil, "Select a bank")
+					if bank == nil then
+						fail("midiDevices.selectBank")
+					end
 					local patch = kind == "patch" and bank.patches[p] or nil
 					if action == "folder" then
 						-- New Folder (p. 1111): in the selected bank or folder, or in the selected preset's folder.
@@ -475,8 +503,9 @@
 						for _, path in ipairs(manager.folders[b] or {}) do
 							taken[path] = true
 						end
+						local base = gnubase.ui.translate{id="midiDevices.newFolder"}
 						local function path(number)
-							return (folder ~= "" and folder .. "/" or "") .. "New Folder" ..
+							return (folder ~= "" and folder .. "/" or "") .. base ..
 								(number > 1 and " " .. number or "")
 						end
 						local number = 1
@@ -489,9 +518,13 @@
 					elseif action == "move" then
 						-- Drag and drop (p. 1111): a preset into the bank or folder dropped on, or before the preset
 						-- dropped on, in its folder.
-						assert(patch ~= nil, "Drag a preset")
+						if patch == nil then
+							fail("midiDevices.dragPreset")
+						end
 						local _, to, before, toKind, toB, toP, toFolder = item(device, target)
-						assert(to ~= nil, "Drop the preset on a bank, folder or preset")
+						if to == nil then
+							fail("midiDevices.dropPreset")
+						end
 						key = "patch" .. b .. "-" .. p
 						if before ~= patch then
 							local from = normal(patch.folder)
@@ -522,12 +555,16 @@
 							count = tonumber(value("preset-count"))
 						end
 						local first = action == "multiple" and patch and patch.program or 0
-						assert(count and count % 1 == 0 and count >= 1 and first + count <= 128,
-							"Preset count must be a positive integer whose range fits programs 1 to 128")
+						if not (count and count % 1 == 0 and count >= 1 and first + count <= 128) then
+							fail("midiDevices.presetCountInvalid")
+						end
 						for i = 1, count do
+							local name = action == "multiple" and
+								((patch and patch.name or gnubase.ui.translate{id="midiDevices.preset"}) .. " " .. i) or
+								gnubase.ui.translate{id="midiDevices.newPreset"}
 							bank.patches[#bank.patches + 1] = {
-								name = action == "multiple" and (patch and patch.name or "Preset") .. " " .. i or "New Preset",
-								program = first + i - 1, bank = action == "multiple" and patch and patch.bank or nil,
+								name = name, program = first + i - 1,
+								bank = action == "multiple" and patch and patch.bank or nil,
 								folder = folder ~= "" and folder or nil}
 						end
 						key = "patch" .. b .. "-" .. #bank.patches
@@ -559,22 +596,30 @@
 						if kind == "folder" and folder ~= "" then
 							selected = {}
 						end
-						assert(selected ~= nil, "Select a bank or preset")
-						assert(value("patch-name"):find("%S"), "Enter a name")
+						if selected == nil then
+							fail("midiDevices.selectBankOrPreset")
+						end
+						if not value("patch-name"):find("%S") then
+							fail("midiDevices.enterName")
+						end
 						selected.name = value("patch-name")
 						if kind == "patch" then
 							local program, number = tonumber(value("patch-program")), tonumber(value("patch-bank"))
-							assert(program and program % 1 == 0 and program >= 1 and program <= 128,
-								"Program must be an integer from 1 to 128")
-							assert(value("patch-bank") == "" or
-								(number and number % 1 == 0 and number >= 1 and number <= 16384),
-								"Bank must be blank or an integer from 1 to 16384")
+							if not (program and program % 1 == 0 and program >= 1 and program <= 128) then
+								fail("midiDevices.programInvalid")
+							end
+							if not (value("patch-bank") == "" or
+								(number and number % 1 == 0 and number >= 1 and number <= 16384)) then
+								fail("midiDevices.bankInvalid")
+							end
 							patch.program, patch.bank = program - 1, number and number - 1 or nil
 							patch.folder = value("patch-folder") ~= "" and value("patch-folder") or nil
 						end
 						key = kind == "patch" and "patch" .. b .. "-" .. p or "bank" .. b
 						if kind == "folder" then -- renamed: the folders and presets inside it move along
-							assert(not selected.name:find("/"), "A folder's name can't contain /")
+							if selected.name:find("/") then
+								fail("midiDevices.folderSlash")
+							end
 							made = (parent(folder) ~= "" and parent(folder) .. "/" or "") .. selected.name
 							local function renamed(path)
 								path = normal(path)
@@ -593,7 +638,13 @@
 				return key, made
 			end)
 			busy = false
-			report(document, ok and "" or tostring(result))
+			if ok then
+				report(document, "")
+			elseif type(result) == "table" and result.problem ~= nil then
+				report(document, result.problem)
+			else
+				report(document, tostring(result), true)
+			end
 			if ok then
 				manager.load(document, name)
 				for index, path in ipairs(made and manager.folders[b] or {}) do
@@ -638,7 +689,7 @@
 			local name = document:GetElementById("device-name"):GetAttribute("value") or ""
 			local template = document:GetElementById("device-template"):GetAttribute("value") or "gm"
 			local ok, result = pcall(gnubase.midiDevice.install, {name = tostring(name), template = tostring(template)})
-			report(document, ok and "" or tostring(result))
+			report(document, ok and "" or tostring(result), not ok)
 			if ok then
 				document:GetElementById("device-name"):SetAttribute("value", "")
 				manager.load(document, tostring(name))
@@ -652,76 +703,101 @@
 				return
 			end
 			local ok, result = pcall(gnubase.midiDevice.remove, {name = name})
-			report(document, ok and "" or tostring(result))
+			report(document, ok and "" or tostring(result), not ok)
 			manager.load(document)
 		end
 	</script>
 </head>
-<body onload="MidiDevices.open(document)" onunload="MidiDevices.close()">
+<body onload="MidiDevices.open(document)" onunload="MidiDevices.close()"
+	data-i18n-document-title="midiDevices.title">
 	<dialog id="midi-devices">
-		<div class="dialog-titlebar">MIDI Device Manager</div>
+		<div class="dialog-titlebar" data-i18n="midiDevices.title">MIDI Device Manager</div>
 		<div class="content">
 			<div class="devices">
-				<listview id="installed-devices" title="Installed Devices" onchange="MidiDevices.select(document)"/>
-				<div class="row">Output<select id="device-output" title="Output Routing"
+				<listview id="installed-devices" title="Installed Devices"
+					data-i18n-title="midiDevices.installedDevices" onchange="MidiDevices.select(document)"/>
+				<div class="row"><span data-i18n="midiDevices.output">Output</span><select id="device-output"
+					title="Output Routing" data-i18n-title="midiDevices.outputRouting"
 					onchange="MidiDevices.changeOutput(document)"/></div>
 				<div class="row">
-					<select id="device-template" title="Device">
-						<option value="gm" selected>GM Device</option>
-						<option value="empty">Define New</option>
+					<select id="device-template" title="Device" data-i18n-title="midiDevices.device">
+						<option value="gm" selected data-i18n="midiDevices.gmDevice">GM Device</option>
+						<option value="empty" data-i18n="midiDevices.defineNew">Define New</option>
 					</select>
 				</div>
 				<div class="row">
-					<input type="text" class="text" id="device-name" title="Device Name"/>
+					<input type="text" class="text" id="device-name" title="Device Name"
+						data-i18n-title="midiDevices.deviceName"/>
 				</div>
 				<div class="row">
-					<button id="install-device" onclick="MidiDevices.install(document)">Install Device</button>
-					<button id="remove-device" onclick="MidiDevices.remove(document)">Remove Device</button>
+					<button id="install-device" onclick="MidiDevices.install(document)"
+						data-i18n="midiDevices.installDevice">Install Device</button>
+					<button id="remove-device" onclick="MidiDevices.remove(document)"
+						data-i18n="midiDevices.removeDevice">Remove Device</button>
 				</div>
 				<div class="row">
-					<button id="open-device" onclick="MidiDevices.openDevice(document)">Open Device</button>
+					<button id="open-device" onclick="MidiDevices.openDevice(document)"
+						data-i18n="midiDevices.openDevice">Open Device</button>
 				</div>
 				<div class="row">
-					<button id="export-setup" onclick="gnubase.ui.command{command = 'midiDevice.exportSetup'}">Export Setup</button>
-					<button id="import-setup" onclick="gnubase.ui.command{command = 'midiDevice.importSetup'}">Import Setup</button>
+					<button id="export-setup" onclick="gnubase.ui.command{command = 'midiDevice.exportSetup'}"
+						data-i18n="midiDevices.exportSetup">Export Setup</button>
+					<button id="import-setup" onclick="gnubase.ui.command{command = 'midiDevice.importSetup'}"
+						data-i18n="midiDevices.importSetup">Import Setup</button>
 				</div>
-				<div class="row" id="bank-assignment">Bank Assignment<span id="assign-channels"/><span id="assign-banks"/></div>
+				<div class="row" id="bank-assignment"><span data-i18n="midiDevices.bankAssignment">Bank Assignment</span><span
+					id="assign-channels"/><span id="assign-banks"/></div>
 			</div>
 			<div class="patches">
-				<listview id="patch-banks" title="Patch Banks" onchange="MidiDevices.edit(document)"
-					onkeydown="MidiDevices.key(document, event)" ondragstart="MidiDevices.drag(event)"
-					ondragdrop="MidiDevices.drop(document, event)"/>
+				<listview id="patch-banks" title="Patch Banks" data-i18n-title="midiDevices.patchBanks"
+					onchange="MidiDevices.edit(document)" onkeydown="MidiDevices.key(document, event)"
+					ondragstart="MidiDevices.drag(event)" ondragdrop="MidiDevices.drop(document, event)"/>
 				<div class="row">
 					<label><input type="checkbox" class="checkbox" id="enable-edit"
-						onchange="MidiDevices.edit(document)"/>Enable Edit</label>
+						onchange="MidiDevices.edit(document)"/><span data-i18n="midiDevices.enableEdit">Enable
+						Edit</span></label>
 				</div>
 				<div class="row">
-					<button id="create-bank" disabled onclick="MidiDevices.change(document, 'bank')">Create Bank</button>
-					<button id="new-folder" disabled onclick="MidiDevices.change(document, 'folder')">New Folder</button>
-					<button id="new-preset" disabled onclick="MidiDevices.change(document, 'preset')">New Preset</button>
-					<button id="remove-patch" disabled onclick="MidiDevices.change(document, 'remove')">Remove</button>
+					<button id="create-bank" disabled onclick="MidiDevices.change(document, 'bank')"
+						data-i18n="midiDevices.createBank">Create Bank</button>
+					<button id="new-folder" disabled onclick="MidiDevices.change(document, 'folder')"
+						data-i18n="midiDevices.newFolder">New Folder</button>
+					<button id="new-preset" disabled onclick="MidiDevices.change(document, 'preset')"
+						data-i18n="midiDevices.newPreset">New Preset</button>
+					<button id="remove-patch" disabled onclick="MidiDevices.change(document, 'remove')"
+						data-i18n="common.remove">Remove</button>
 				</div>
 				<div class="row">
-					<input type="text" class="text" id="preset-count" title="Preset count" value="1" disabled/>
+					<input type="text" class="text" id="preset-count" title="Preset count"
+						data-i18n-title="midiDevices.presetCount" value="1" disabled/>
 					<button id="multiple-presets" disabled onclick="MidiDevices.change(document, 'multiple')"
-						title="Add a range from the selected preset's name, program, bank and folder">Add Multiple Presets</button>
+						title="Add a range from the selected preset's name, program, bank and folder"
+						data-i18n-title="midiDevices.addMultipleTip"
+						data-i18n="midiDevices.addMultiplePresets">Add Multiple Presets</button>
 				</div>
 				<div id="patch-editor" class="unavailable">
-					<div class="row">Name <input type="text" class="text" id="patch-name" title="Name"/></div>
+					<div class="row"><span data-i18n="common.name">Name</span> <input type="text" class="text"
+						id="patch-name" title="Name" data-i18n-title="common.name"/></div>
 					<div id="preset-fields">
-						<div class="row">Folder <input type="text" class="text" id="patch-folder" title="Folder"/></div>
+						<div class="row"><span data-i18n="midiDevices.folder">Folder</span> <input type="text"
+							class="text" id="patch-folder" title="Folder" data-i18n-title="midiDevices.folder"/></div>
 						<div class="row">
-							Program <input type="text" class="text" id="patch-program" title="Program (1-128)"/>
-							Bank <input type="text" class="text" id="patch-bank" title="Bank (blank or 1-16384)"/>
+							<span data-i18n="midiDevices.programField">Program</span> <input type="text" class="text"
+								id="patch-program" title="Program (1-128)"
+								data-i18n-title="midiDevices.programTitle"/>
+							<span data-i18n="midiDevices.bankLabel">Bank</span> <input type="text" class="text"
+								id="patch-bank" title="Bank (blank or 1-16384)"
+								data-i18n-title="midiDevices.bankTitle"/>
 						</div>
 					</div>
-					<div class="row"><button id="apply-patch" onclick="MidiDevices.change(document, 'apply')">Apply</button></div>
+					<div class="row"><button id="apply-patch" onclick="MidiDevices.change(document, 'apply')"
+						data-i18n="midiDevices.apply">Apply</button></div>
 				</div>
 			</div>
 		</div>
 		<div class="row buttons">
 			<div id="midi-devices-message"/>
-			<button id="close" class="primary" result="ok">Close</button>
+			<button id="close" class="primary" result="ok" data-i18n="common.close">Close</button>
 		</div>
 	</dialog>
 </body>

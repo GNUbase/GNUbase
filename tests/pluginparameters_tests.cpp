@@ -118,6 +118,8 @@ namespace
 
 		std::array<Received, 128> received{};
 		std::atomic<size_t> receivedCount{0};
+		uint32_t emitParam = g_bellGain; // the parameter its own gesture changes, and to which value
+		double emitValue = 6.0;
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
 		bool init() override { return true; }
@@ -143,12 +145,12 @@ namespace
 			{
 				m_emitted = true;
 				gnubase::plugin::Event event;
-				event.param = g_bellGain;
+				event.param = emitParam;
 				event.offset = 0;
 				event.type = gnubase::plugin::EventType::ParamGestureBegin;
 				process.eventsOut.push(event);
 				event.offset = process.frames / 4;
-				event.value = 6.0;
+				event.value = emitValue;
 				event.type = gnubase::plugin::EventType::ParamValue;
 				process.eventsOut.push(event);
 				event.offset = process.frames / 2;
@@ -195,6 +197,7 @@ namespace
 		{
 			return false;
 		}
+		bool paramChangesInterpolated() const override { return false; }
 		void flushParams(
 			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
 		{
@@ -380,6 +383,7 @@ namespace
 				return false;
 			return true;
 		}
+		bool paramChangesInterpolated() const override { return false; }
 		void flushParams(
 			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
 		{
@@ -555,6 +559,7 @@ namespace
 		{
 			return false;
 		}
+		bool paramChangesInterpolated() const override { return false; }
 		void flushParams(
 			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
 		{
@@ -702,6 +707,31 @@ TEST_CASE("a plugin's gesture writes touch automation at the sample it processed
 			std::abs(touch->received[i].value - 6.0) < 1e-9)
 			atSample = true;
 	CHECK(atSample);
+}
+
+TEST_CASE("a plugin's own changes with no lane in write mode add no history step", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	auto made = std::make_shared<std::unique_ptr<gnubase::plugin::Plugin>>(std::make_unique<TouchPlugin>());
+	auto* touch = static_cast<TouchPlugin*>(made->get());
+	touch->emitParam = TouchPlugin::g_reported;
+	touch->emitValue = 0.5;
+	engine.setRenderPluginFactory([made](const std::string& /*plugin*/, uint32_t /*channels*/,
+									  gnubase::plugin::Host& /*host*/) { return std::move(*made); });
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const Json slot = insert(client, channel, "builtin:eq");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Reported").is_null(); }));
+
+	// The plugin's gesture sets its reported parameter, which the document follows, but nothing writes automation.
+	const size_t steps = historySteps(client);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	REQUIRE(until([&] { return parameterOf(client, channel, "Reported").at("value").get<double>() == 0.5; }));
+	CHECK(historySteps(client) == steps);
 }
 
 TEST_CASE("a plugin's parameters reach the document, and its automation plays at their samples", "[integration]")

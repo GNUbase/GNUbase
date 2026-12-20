@@ -109,6 +109,8 @@ namespace gnubase::pluginhost::vst3
 		bool paramValue(uint32_t param, double& value) const override;
 		bool paramValueToText(uint32_t param, double value, std::string& text) const override;
 		bool paramTextToValue(uint32_t param, std::string_view text, double& value) const override;
+		// VST3 parameter queues are linear segments between their points.
+		bool paramChangesInterpolated() const override { return true; }
 		void flushParams(const plugin::EventList& in, plugin::EventList& out) noexcept override;
 
 		// State
