@@ -5865,6 +5865,32 @@ TEST_CASE("an arranger jump while playing is a transport jump for a write pass (
 	}
 }
 
+TEST_CASE(
+	"automation.syncLaps ends a pass after the chain's own arranger turn without a next write (#2461)", "[integration]")
+{
+	// A 0..9600, B 19200..28800: the chain turns at 9600 and playback goes on at 19200.
+	OfflineArranger song(9600, 19200, 28800, "none");
+	song.render(2400);
+	song.write(-3.0);
+	CHECK(writing(song.client, song.lane));
+	song.render(8000); // the turn: the cursor at 20000
+	CHECK(song.arrangerJumps() == 1);
+	CHECK(writing(song.client, song.lane)); // nobody told the engine yet
+	run(song.client, "automation.syncLaps");
+	CHECK(!writing(song.client, song.lane));
+	const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane);
+	REQUIRE(points.size() == 2);
+	CHECK(points[1].position == 9600); // where playback was: the event's end the chain turned at
+	CHECK(points[1].value == -3.0);
+	// The control is held: the lane stays blocked until it is released.
+	song.write(-12.0);
+	CHECK(!writing(song.client, song.lane));
+	CHECK(writtenPoints(song.client, song.track, song.lane).size() == 2);
+	song.release();
+	song.write(-9.0);
+	CHECK(writing(song.client, song.lane));
+}
+
 TEST_CASE("a chain turn that doesn't move playback is no transport jump for a write pass (p. 894)", "[integration]")
 {
 	const bool continues = GENERATE(false, true);

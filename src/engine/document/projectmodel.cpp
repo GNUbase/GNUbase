@@ -1215,17 +1215,9 @@ namespace gnubase::engine
 		void freezeTrim(Project& project, AutomationLane& lane, const std::map<ObjectId, AutomationPoint>& before,
 			const std::map<ObjectId, AutomationPoint>& trim)
 		{
-			const std::pair<double, double> range = automationRange(project, lane);
-			std::vector<AutomationPoint> trimmed =
-				trimmedCurve(before, trim, project.virginTerritory, range.first, range.second);
-			lane.points.clear();
-			lane.trim.clear();
-			for (AutomationPoint& point : trimmed)
-			{
-				if (point.id == 0) // trimmedCurve keeps the ids of the points it leaves as they are
-					point.id = project.newId();
-				lane.points[point.id] = point;
-			}
+			lane.points = before;
+			lane.trim = trim;
+			freezeLaneTrim(project, lane);
 		}
 
 		// What a write pass in trim mode wrote, its trim curve over the curve it started with (before): kept apart
@@ -5610,8 +5602,7 @@ namespace gnubase::engine
 			if (lane.trim.empty() || !which(lane))
 				continue;
 			endPassOfLane(project, context, id);
-			const std::map<ObjectId, AutomationPoint> points = lane.points;
-			freezeTrim(project, lane, points, lane.trim);
+			freezeLaneTrim(project, lane);
 			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 			frozen.push_back(id);
 		}

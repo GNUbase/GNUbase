@@ -2225,6 +2225,14 @@ namespace gnubase::engine
 			return edge;
 		}
 
+		// Freezes a lane's trim curve into its points before an edit cuts or moves them (#2485), and announces the lane
+		// if it froze, as the edit may find nothing to change in it.
+		void freezeTrimBeforeEdit(Project& project, AutomationLane& lane, CommandContext& context)
+		{
+			if (freezeLaneTrim(project, lane))
+				context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+		}
+
 		// The automation in a range, as the clipboard keeps it: of each lane with points on its tracks.
 		std::vector<AutomationLane> automationIn(const Project& project, const Range& range)
 		{
@@ -2245,7 +2253,7 @@ namespace gnubase::engine
 				if (contains(range.tracks, lane.track))
 				{
 					const time::TimeBase base = project.trackById.at(lane.track).timeBase;
-					freezeLaneTrim(project, lane); // the trim curve is automation of the range too (#2485)
+					freezeTrimBeforeEdit(project, lane, context); // the trim curve is automation of the range too
 					cutAutomation(project, lane, automationEdge(project, lane, range.start),
 						automationEdge(project, lane, range.end), close.has_value(), close ? close->in(base) : 0,
 						context);
@@ -2473,7 +2481,12 @@ namespace gnubase::engine
 					clipboard.midiParts.push_back(*item.part);
 				}
 			}
-			clipboard.automation = automationIn(project, range);
+			// What the lanes play, trim curves frozen into the points: a trim curve is automation of the range too
+			// (#2485).
+			for (auto& [id, lane] : scratch.automation)
+				if (contains(range.tracks, lane.track))
+					freezeLaneTrim(scratch, lane);
+			clipboard.automation = automationIn(scratch, range);
 			// In stack order: pasted copies stack in the order they are added, and a split moves no piece in the stack.
 			std::stable_sort(clipboard.audioEvents.begin(), clipboard.audioEvents.end(),
 				[](const AudioEvent& a, const AudioEvent& b) { return stackKey(a) < stackKey(b); });
@@ -2742,7 +2755,7 @@ namespace gnubase::engine
 				if (contains(tracks, lane.track))
 				{
 					const time::TimeBase base = project.trackById.at(lane.track).timeBase;
-					freezeLaneTrim(project, lane); // its trim curve moves with the points (#2485)
+					freezeTrimBeforeEdit(project, lane, context); // its trim curve moves with the points
 					openAutomation(project, lane, automationEdge(project, lane, at), gap.in(base), context);
 				}
 		}
@@ -3035,6 +3048,9 @@ namespace gnubase::engine
 				const auto index = std::find(range.tracks.begin(), range.tracks.end(), track) - range.tracks.begin();
 				return onto.at(static_cast<size_t>(index));
 			};
+			for (auto& [id, lane] : project.automation)
+				if (contains(range.tracks, lane.track))
+					freezeTrimBeforeEdit(project, lane, context); // before the copy, so that the trim moves with it
 			const std::vector<AutomationLane> automation = automationIn(project, range);
 			splitTracks(project, range.tracks, range.start, range.splitNotes, false, context);
 			splitTracks(project, range.tracks, range.end, range.splitNotes, false, context);

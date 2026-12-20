@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -1097,6 +1098,78 @@ TEST_CASE("edits that cut or move a lane's points freeze its trim curve first", 
 		CHECK(std::abs(valueAt(moved, 108000).value_or(0.0) + 9.0) < 1e-9); // the trimmed value moved with the part
 		CHECK(!valueAt(moved, 60000));
 	}
+}
+
+// Edits that copy automation before they cut it take the curve the lane plays: what lands, pasted or moved, has the
+// trim in it, and the lane's own trim curve is frozen where the range was cut (#2485).
+TEST_CASE("range edits that copy automation keep the trim in what they paste", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto made = volumeLane(client); // -6 dB, and -18 dB from 960000
+	const ObjectId track = made.first;
+	const ObjectId lane = made.second;
+	setTrim(client, lane, 48000, -4.5); // -10.5 dB from 48000
+	const auto played = [&](int64_t position) { return valueAt(laneJson(client, lane), position); };
+	const auto at = [&](int64_t position, double value)
+	{
+		const std::optional<double> found = played(position);
+		return found && std::abs(*found - value) < 1e-9;
+	};
+	const Json range = {{"start", 96000}, {"end", 192000}, {"tracks", {track}}};
+
+	SECTION("range.move within the track lands the trimmed values, and the lane's trim is frozen")
+	{
+		Json parameters = range;
+		parameters["position"] = 480000;
+		run(client, "range.move", parameters);
+		CHECK(laneJson(client, lane).at("trim").empty());
+		CHECK(at(480000, -10.5)); // not -6: the trim moved with the points
+		CHECK(at(48000, -10.5));
+		CHECK(at(960000, -22.5));
+	}
+
+	SECTION("range.cut and range.paste keep the values the lane played")
+	{
+		run(client, "range.cut", range);
+		CHECK(laneJson(client, lane).at("trim").empty());
+		run(client, "range.paste", {{"position", 480000}});
+		CHECK(at(480000, -10.5));
+		CHECK(at(48000, -10.5));
+	}
+
+	SECTION("range.copy and range.paste take the trim along and leave the lane's trim curve apart")
+	{
+		run(client, "range.copy", range);
+		CHECK(laneJson(client, lane).at("trim").size() == 1);
+		run(client, "range.paste", {{"position", 480000}});
+		CHECK(at(480000, -10.5));
+	}
+}
+
+// A lane that froze is announced even where the edit then changes nothing else (#2485).
+TEST_CASE("a freeze is announced where the edit finds nothing to change", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto [track, lane] = volumeLane(client); // its last point is at 960000
+	setTrim(client, lane, 48000, -4.5);
+	std::mutex mutex;
+	std::vector<Json> changed;
+	const Listener listener{engine, [&](const Event& event)
+		{
+			if (event.name == "automationLane.changed")
+			{
+				const std::scoped_lock lock(mutex);
+				changed.push_back(event.data.at("lane"));
+			}
+		}};
+	run(client, "range.insertSilence", {{"start", 2400000}, {"end", 2448000}, {"tracks", {track}}});
+	CHECK(laneJson(client, lane).at("trim").empty());
+	const std::scoped_lock lock(mutex);
+	REQUIRE(!changed.empty());
+	CHECK(changed.back().at("id") == lane);
+	CHECK(changed.back().at("trim").empty());
 }
 
 TEST_CASE("importing tracks at another position or a range freezes their trim curves (#2485)", "[unit]")

@@ -84,9 +84,9 @@ instrument.
   reading on for the track's existing lanes (p. 871) in the same undo step, passing it on to linked channels' lanes as
   `automationLane.set` does, and turning it off punches out the passes of the track's lanes that don't write themselves.
   The lane's own `write` stays as it was, so turning it off while the track writes punches nothing out.
-  `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with `write` is the write status
-  a W button shows: off, enabled, or writing; the event `automation.writing` announces the list whenever it changes, so
-  that the track list's and mixer's W buttons follow it ([track-list.md](track-list.md),
+  `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with `write` is the write
+  status a W button shows: off, enabled, or writing; the event `automation.writing` announces the list whenever it or a
+  delta changes, so that the track list's and mixer's W buttons follow it ([track-list.md](track-list.md),
   [mixer-window.md](mixer-window.md)). `writingDeltas` (in `automation.get` and the event) gives for each of those lanes
   how far the value its pass wrote last is from the one the lane's previous curve had there (in the target's unit; in
   trim mode from the previous curve with its trim curve), none for a lane that had no automation there: the delta
@@ -94,12 +94,12 @@ instrument.
   starts where the control is first touched, replaces the lane's points from there on as it writes them ("if you draw
   over existing events, a new curve is created", p. 872), and brings back the points past its end. It ends at a punch
   out: the control released in touch mode (`channel.set` and `parameter.set` say the control was released with
-  `released`, the mouse button up; in latch and cross-over mode a release doesn't end
-  the pass, it only lets go of the control), `automation.punchOut` (Write clicked while automation is written), write
-  turned off or the lane's `suspendWrite` set (`automationLane.set`), playback stopped (every transport command ends the
-  running passes when it leaves the transport stopped), or in cross-over mode when a written value crosses the previous
-  curve, which the pass's first write never does. `suspendRead` suspends the reading: the lane doesn't play while it is
-  set, whatever `read` says.
+  `released`, the mouse button up; in latch and cross-over mode a release doesn't end the pass, it only lets go of the
+  control), `automation.punchOut` (Write clicked while automation is written), write turned off or the lane's
+  `suspendWrite` set (`automationLane.set`), playback stopped (every transport command ends the running passes when it
+  leaves the transport stopped), or in cross-over mode when a written value crosses the previous curve, which the pass's
+  first write never does. `suspendRead` suspends the reading: the lane doesn't play while it is set, whatever `read`
+  says.
 
 - **The other punch outs** (p. 885): forward and rewind (`transport.locate` by seconds) and a locate while playing (to a
 position or target) punch the running passes out where playback was, not where it went; so does a stop, also with return
@@ -114,22 +114,22 @@ passes out where playback was, and the chain's own turns that move playback are 
 cycle's laps (`transport.get`'s `arrangerJumps`, with `arrangerJumpFrom` where each turn jumped from), so the next
 write, or `automation.syncLaps` when the cue thread sees it, that finds the count changed ends them there. A turn to
 where playback already is (the next event directly follows, or the chain's end) counts none, and a step chosen with a
-jump mode other than none waits for its jump point,
-where the turn punches the passes out, not at the click. `transport.get`'s `locates` counts the locates the user or a
-command makes, also an arranger jump that applies at once, which locates; the chain's own turns are no locates and don't
-make writes stale, because the pass keeps the turn in its stamp and punches out where it jumped from (#2520, #2541).
-After such a punch out the lane writes nothing until the control is released (`channel.set`'s or `parameter.set`'s
-`released`, or `automation.punchOut`) or playback stops, as the Settings page's Continue Writing on Transport Jump
-describes (p. 894), but only while the control is held across the jump: a pass records whether its control is held
-(every write holds it; a release in latch or cross-over mode lets go without punching the pass out), and a jump blocks
-only a held pass, so a control released in one cycle lap and touched again in the next, or released before a ruler click
-and touched again after it, writes there. With `automation.set`'s `continueOnTransportJump` a locate or an arranger jump
-ends the pass where playback was keeping the last value, without the fill options, and the lane writes on at the new
-position, so that every lap of a cycle or step of a chain can be a pass of its own; forward and rewind still punch out.
-A plugin's parameter change or controller input queued just before a locate is stamped with the transport's `locates` at
-that frame; if it reaches the automation writer after the count moved on, it is dropped before it opens or extends a
-pass, so it can't erase the lane's points at its old position. A gesture's end is never dropped: a stale end still
-releases the lane, as of now, where the locate ended the pass, not at its old sample (#2541).
+jump mode other than none waits for its jump point, where the turn punches the passes out, not at the click.
+`transport.get`'s `locates` counts the locates the user or a command makes, also an arranger jump that applies at once,
+which locates; the chain's own turns are no locates and don't make writes stale, because the pass keeps the turn in its
+stamp and punches out where it jumped from (#2520, #2541). After such a punch out the lane writes nothing until the
+control is released (`channel.set`'s or `parameter.set`'s `released`, or `automation.punchOut`) or playback stops, as
+the Settings page's Continue Writing on Transport Jump describes (p. 894), but only while the control is held across the
+jump: a pass records whether its control is held (every write holds it; a release in latch or cross-over mode lets go
+without punching the pass out), and a jump blocks only a held pass, so a control released in one cycle lap and touched
+again in the next, or released before a ruler click and touched again after it, writes there. With `automation.set`'s
+`continueOnTransportJump` a locate or an arranger jump ends the pass where playback was keeping the last value, without
+the fill options, and the lane writes on at the new position, so that every lap of a cycle or step of a chain can be a
+pass of its own; forward and rewind still punch out. A plugin's parameter change or controller input queued just before
+a locate is stamped with the transport's `locates` at that frame; if it reaches the automation writer after the count
+moved on, it is dropped before it opens or extends a pass, so it can't erase the lane's points at its old position. A
+gesture's end is never dropped: a stale end still releases the lane, as of now, where the locate ended the pass, not at
+its old sample (#2541).
 
 - **Write modes** (`automation.set`'s `writeMode`, a setting like `followsEvents`, default latch; reference manual pp.
   885-887) say how a pass ends at a punch out: touch returns the parameter to the previously set value (a point at the
@@ -172,10 +172,10 @@ releases the lane, as of now, where the locate ended the pass, not at its old sa
   p. 894): a track is in trim mode while it or `automation.set`'s `trim` is on, and a pass on its volume lanes then
   trims them.
 
-  The lane keeps the trim curve apart from its points (`AutomationLane::trim`, `automationLane.list`'s `trim`, saved
-  with the project) until it is frozen ("this renders all trim data into a single automation curve", p. 889): a pass in
-  trim mode replaces the trim curve from its punch in, and the trim curve's points past its punch out come back, as a
-  pass replaces a curve's points. `automationLane.set`'s `trim` replaces a volume lane's trim curve, which is how it is
+The lane keeps the trim curve apart from its points (`AutomationLane::trim`, `automationLane.list`'s `trim`, saved with
+  the project) until it is frozen ("this renders all trim data into a single automation curve", p. 889): a pass in trim
+  mode replaces the trim curve from its punch in, and the trim curve's points past its punch out come back, as a pass
+  replaces a curve's points. `automationLane.set`'s `trim` replaces a volume lane's trim curve, which is how it is
   edited in stop mode (p. 888). The automation panel's Freeze Trim setting (`automation.set`'s `freezeTrim`, pp. 889,
   894) says when it freezes: `manually` (the default) with `automation.freezeTrim`, for a lane, the lanes of tracks
   (Freeze Trim Automation of Selected Tracks) or the whole project (Freeze All Trim Automation in Project); `onPassEnd`
@@ -189,22 +189,25 @@ releases the lane, as of now, where the locate ended the pass, not at its old sa
   lower `maxVolume` limits its changes to the smaller range. With Trim on for the lane's track (`automation.set`'s
   `trim` or the track's `trimAutomation`) all editing affects the trim curve of a volume lane (p. 888):
   `automationPoint.add`, `automationPoint.set` and `automationPoint.remove` edit it instead of the points, as
-  `automationLane.set`'s `trim` takes it (values are changes in dB, at most the whole range either way), and their `trim`
-  parameter says it either way (`false` edits the points with Trim on, `true` the trim curve with it off). The automation
-  tracks send `trim` false until they edit the trim curve themselves; the range commands and `automation.paste` still
-  change the points only (#2485). Edits that cut or move a lane's points freeze its trim curve first, so that what they
-  cut or move is the curve the lane plays, and the trim curve leaves the lane: Delete Automation in Range
-  (`automation.delete` with a range, p. 889), Delete Time and Insert Silence (`range.delete` with `time`,
-  `range.insertSilence`) on the lanes of their tracks, automation following events that move points (`followsEvents`),
-  and `track.import` at another position or with a range (the file's lanes). Other edits of a lane's points (copying,
-  other range commands) leave its trim curve as it is. While a lane keeps a trim curve, its automation track shows the
-  points lighter (the lane's `.trimmed`) and the curve it plays, with the trim, darker over them (`curve.trimmed-curve`,
-  p. 888); the points stay what its tools edit. The automation panel's Automation Functions menu freezes the trim curves
-  of every track, or of the selected ones ([automation-panel.md](automation-panel.md)), and a parameter's automation
-  track menu has Freeze Trim for its lane ([automation-tracks.md](automation-tracks.md)). The track list's `trim`
-  control (not in the default controls) and the mixer's Trim Automation button (shown with the user setting
-  `mixer.showTrimAutomation`, off by default) switch a track's trim mode ([track-list.md](track-list.md),
-  [mixer-window.md](mixer-window.md)); trimming the cue send levels comes later.
+  `automationLane.set`'s `trim` takes it (values are changes in dB, at most the whole range either way), and their
+  `trim` parameter says it either way (`false` edits the points with Trim on, `true` the trim curve with it off). The
+  automation tracks send `trim` false until they edit the trim curve themselves; the range commands and
+  `automation.paste` still change the points only (#2485). Edits that cut or move a lane's points freeze its trim curve
+  first, so that what they cut or move is the curve the lane plays, and the trim curve leaves the lane: Delete
+  Automation in Range (`automation.delete` with a range, p. 889), `range.delete` (also without `time`, so `range.cut`
+  too, Flatten Chain and what a range move cuts out), `range.move` without `copy` and `range.insertSilence` on the lanes
+  of their tracks, automation following events that move points (`followsEvents`), and `track.import` at another
+  position or with a range (the file's lanes). A lane that froze is announced (`automationLane.changed`) even where the
+  edit then finds nothing to change. Copying leaves the trim curve in the lane and takes the curve it plays:
+  `range.copy`, `range.cut`, `range.move` with `copy` and Flatten Chain keep the trim in what they paste. While a lane
+  keeps a trim curve, its automation track shows the points lighter (the lane's `.trimmed`) and the curve it plays, with
+  the trim, darker over them (`curve.trimmed-curve`, p. 888); the points stay what its tools edit. The automation
+  panel's Automation Functions menu freezes the trim curves of every track, or of the selected ones
+  ([automation-panel.md](automation-panel.md)), and a parameter's automation track menu has Freeze Trim for its lane
+  ([automation-tracks.md](automation-tracks.md)). The track list's `trim` control (not in the default controls) and the
+  mixer's Trim Automation button (shown with the user setting `mixer.showTrimAutomation`, off by default) switch a
+  track's trim mode ([track-list.md](track-list.md), [mixer-window.md](mixer-window.md)); trimming the cue send levels
+  comes later.
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is
@@ -407,14 +410,14 @@ Nothing of the CC automation input (#2502, #2542) is left open.
   suspended lane not reading, and the lane's flags round-tripping through the project file; a locate punching out where
   playback was and the lane writing again only after the release, which `channel.set`'s and `parameter.set`'s `released`
   sends: in latch and cross-over mode it lifts the block without punching a running pass out, in touch mode it is the
-  punch out, and a control released before the jump — in one cycle lap, or before a ruler click — lets the next touch
-  write, in latch and in cross-over mode; an arranger jump while playing (`arranger.goToStep` and the chain's own turn)
-  is a transport jump like a locate: with `continueOnTransportJump` off the pass punches out where playback was and a
-  held control is blocked until its release, with it on the pass ends keeping the last value and writing goes on at the
-  new position; a chain turn that doesn't move playback (the next event directly follows, or the chain's end) is no jump
-  and the pass keeps writing across it, and a step chosen with a jump mode other than none punches the pass out at the
-  jump point, not at the click; with `continueOnTransportJump` writing on at the new position after a locate, rewind
-  punching out per the write mode, the right locator in cycle mode punching out there with and without it, touch
+  punch out, and a control released before the jump — in one cycle lap, or before a ruler click — lets the next
+  touch write, in latch and in cross-over mode; an arranger jump while playing (`arranger.goToStep` and the chain's own
+  turn) is a transport jump like a locate: with `continueOnTransportJump` off the pass punches out where playback was
+  and a held control is blocked until its release, with it on the pass ends keeping the last value and writing goes on
+  at the new position; a chain turn that doesn't move playback (the next event directly follows, or the chain's end) is
+  no jump and the pass keeps writing across it, and a step chosen with a jump mode other than none punches the pass out
+  at the jump point, not at the click; with `continueOnTransportJump` writing on at the new position after a locate,
+  rewind punching out per the write mode, the right locator in cycle mode punching out there with and without it, touch
   returning over the return time, and punching out leaving out a repeated point; `parameter.set` writing a channel strip
   parameter and the volume; `removeSpikes` and `reducePoints` on their own. - - `tests/automationtrim_tests.cpp`: write
   passes in trim mode with the dummy device running: in latch mode a ramp keeps its shape, moved by the change from the
@@ -437,11 +440,13 @@ Nothing of the CC automation input (#2502, #2542) is left open.
   track leaving its own trim mode while trim is on freezes nothing; `trimAutomation` is saved with the project and
   refused on tracks without a channel. The track list's and mixer's trim switches are checked in
   `tests/tracklist_tests.cpp` and `tests/mixerwindow_tests.cpp`. `tests/automationtrim_tests.cpp` also checks that
-  automationPoint.add, set and remove edit the trim curve while Trim is on for a track or for all, with `trim` either way,
-  on volume lanes only and within the range, and that Delete Automation in Range, Delete Time, Insert Silence, automation
-  following a moved part and a track import at the cursor or with a range freeze the trim curve first, leaving other
-  tracks' lanes alone. `tests/automationwrite_tests.cpp` checks `writingDeltas` (the deviation from the previous curve, in
-  trim mode and without automation) and that `automation.syncLaps` ends a lapped pass without a next write;
+  automationPoint.add, set and remove edit the trim curve while Trim is on for a track or for all, with `trim` either
+  way, on volume lanes only and within the range, and that Delete Automation in Range, Delete Time, Insert Silence,
+  automation following a moved part and a track import at the cursor or with a range freeze the trim curve first,
+  leaving other tracks' lanes alone. `range.move` within a track and `range.cut` with `range.paste` keep the values the
+  lane played, and a freeze is announced where the edit changes nothing else. `tests/automationwrite_tests.cpp` checks
+  `writingDeltas` (the deviation from the previous curve, in trim mode and without automation) and that
+  `automation.syncLaps` ends a pass after a cycle lap and after the chain's own arranger turn without a next write;
   `tests/automation_tests.cpp` that a live cycle ends it by itself.
 
 - `tests/automation_tests.cpp`: mute lanes as step curves that override the button; switching between the button and

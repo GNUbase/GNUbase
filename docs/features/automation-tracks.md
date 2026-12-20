@@ -112,9 +112,9 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
   auditions and scrubs an audio track from its automation tracks too. A press with the range selection, split, glue,
   mute, comp, time warp or color tool does nothing there.
 - **Writing** (p. 872): while a write pass runs on a lane (`automation.writing`), its automation track turns red (the
-  row in the track list and the lane's `.writing` class) and the row's delta indicator (`.automation-delta`) shows how far
-  the value last written is from the previously automated one (`writingDeltas`, in dB on volume and send level lanes),
-  hidden where the lane had no automation. Both end with the pass ([automation.md](automation.md)).
+  row in the track list and the lane's `.writing` class) and the row's delta indicator (`.automation-delta`) shows how
+  far the value last written is from the previously automated one (`writingDeltas`, in dB on volume and send level
+  lanes), hidden where the lane had no automation. Both end with the pass ([automation.md](automation.md)).
 - **Delete** (`edit.delete`, Backspace) removes the selected points (p. 878). Selecting events or a range deselects
   the points, and the other way round for events; points and selected markers or time signature events deselect each
   other too (`AppUi`, #2011), so that Delete deletes what was selected last. The selection is the display's
