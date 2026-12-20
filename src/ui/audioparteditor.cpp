@@ -6,6 +6,7 @@
 #include "platform/log.h"
 #include "ui/colormenu.h"
 #include "ui/localization.h"
+#include "ui/quantizepanel.h"
 #include "ui/timeformat.h"
 #include "ui/toolbox.h"
 #include "ui/widgets.h"
@@ -21,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <tuple>
 #include <utility>
@@ -177,15 +179,15 @@ namespace gnubase::ui
 		return std::nullopt;
 	}
 
-	AudioPartEditor::AudioPartEditor(
-		EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view)
+	AudioPartEditor::AudioPartEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
+		std::string view, std::function<void(const std::string&, Rml::Element*)> runCommand)
 		: m_binding(binding), m_strings(strings), m_userFrames(binding,
 													  [this](int)
 													  {
 														  if (!m_view.empty())
 															  render();
 													  }),
-		  m_root(root.GetObserverPtr()), m_name(std::move(view))
+		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_runCommand(std::move(runCommand))
 	{
 		root.SetId("audio-part-editor-" + m_name);
 		root.SetAttribute("focuszone", "audioPartEditor"); // the nudge key commands act on the focused one
@@ -217,6 +219,8 @@ namespace gnubase::ui
 			R"(<svg class="icon" src="../icons/general-zero-crossing.svg"/></button>)"
 			R"(<button class="ape-snap-type" data-i18n-title="toolbar.snapType" data-i18n="snapType.grid">Grid</button>)"
 			R"(<button class="ape-grid-type" data-i18n-title="toolbar.gridType" data-i18n="gridType.bar">Bar</button>)"
+			R"(<button class="ape-part-borders-toggle" title="Show Part Borders">Part Borders</button>)"
+			R"(<div class="ape-quantize toolbar-quantize"/>)"
 			R"(<button class="ape-audition icon-only" ape-audition="" title="Audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
 			R"(<slider class="ape-audition-volume" title="Audition Volume" min="-40" max="0" default="0" step="0.5" value="0"/>)"
 			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info">Info</button>)"
@@ -224,11 +228,25 @@ namespace gnubase::ui
 			nudges + R"(</div>)" +
 			R"(<div class="info-line ape-info empty"><span class="info-empty">No Object Selected</span>)" + info +
 			R"(</div><div class="editor-parts"/><div class="ape-timeline"><ruler class="ape-ruler"/>)"
+			R"(<div class="ape-part-borders"><div class="ape-part-border" edge="start"/>)"
+			R"(<div class="ape-part-border" edge="end"/></div>)"
 			R"(<button class="ape-ruler-format ruler-format icon-only" title="Ruler Time Format">)"
 			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			R"(<div class="ape-body"><div class="ape-display"><div class="ape-lanes"/>)"
 			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="ape-rectangle"/></div></div>)");
 		localize(root, m_strings);
+		// The toolbar's Quantize section (p. 697): Apply Quantize, Quantize Presets, Soft Quantize, Warp Quantize
+		// and Open Quantize Panel, which ui::QuantizePanel fills, with ids of its own in this document. Apply Quantize
+		// quantizes what the editor's zone says (the editor's selected events).
+		if (Rml::Element* quantize = root.QuerySelector(".ape-quantize"))
+			m_quantizePanel = std::make_unique<QuantizePanel>(
+				m_binding, *quantize, QuantizePanel::Layout::Toolbar,
+				[this](const std::string& command)
+				{
+					if (m_runCommand)
+						m_runCommand(command, m_root.get());
+				},
+				std::function<void(const std::string&, engine::Json)>(), std::function<void(int)>(), "ape-quantize");
 		if (Rml::Element* waves = root.QuerySelector(".ape-waveforms"))
 			m_waveforms = std::make_unique<EventWaveforms>(m_binding, *waves);
 		std::vector<ToolboxItem> toolboxItems;
@@ -775,9 +793,63 @@ namespace gnubase::ui
 		return true;
 	}
 
+	// A zoom: one step of the zoom history, which scrolling isn't (as the project window's, p. 101).
+	void AudioPartEditor::zoomStep(double at, double fraction, double length)
+	{
+		const std::pair<double, double> before{m_zoom.from(), m_zoom.length()};
+		if (!showRange(at, fraction, length))
+			return;
+		m_zoomUndo.push_back(before);
+		m_zoomRedo.clear();
+	}
+
 	void AudioPartEditor::zoomAround(double factor, double at, double fraction)
 	{
-		showRange(at, fraction, m_zoom.length() * factor);
+		zoomStep(at, fraction, m_zoom.length() * factor);
+	}
+
+	std::optional<std::string> AudioPartEditor::zoomAction(const std::string& command)
+	{
+		// The Zoom category's key commands (p. 1573), which the project window has too.
+		for (const char* action : {"in", "out", "full", "undo", "redo"})
+			if (command == std::string("zoom.") + action)
+				return action;
+		return std::nullopt;
+	}
+
+	bool AudioPartEditor::canZoom(const std::string& action) const
+	{
+		if (action == "undo")
+			return !m_zoomUndo.empty();
+		if (action == "redo")
+			return !m_zoomRedo.empty();
+		return !m_view.empty();
+	}
+
+	// Zoom In and Out around the middle of what shows (the editor has no cursor of its own), Zoom Full, and Undo and
+	// Redo Zoom through the zoom history.
+	void AudioPartEditor::zoom(const std::string& action)
+	{
+		if (!canZoom(action))
+			return;
+		if (action == "undo" || action == "redo")
+		{
+			auto& from = action == "undo" ? m_zoomUndo : m_zoomRedo;
+			auto& to = action == "undo" ? m_zoomRedo : m_zoomUndo;
+			const std::pair<double, double> now{m_zoom.from(), m_zoom.length()};
+			const std::pair<double, double> shown = from.back();
+			from.pop_back();
+			to.push_back(now);
+			showRange(shown.first, 0.0, shown.second);
+		}
+		else if (action == "full")
+		{
+			zoomStep(m_zoom.from(), 0.0, std::numeric_limits<double>::max()); // clamped to the whole range
+		}
+		else
+		{
+			zoomAround(action == "in" ? 0.5 : 2.0, m_zoom.from() + (m_zoom.length() / 2.0), 0.5);
+		}
 	}
 
 	void AudioPartEditor::wheel(Rml::Event& event)
@@ -846,6 +918,8 @@ namespace gnubase::ui
 					setClass(events->GetChild(i), "muted", found->mute);
 					setClass(events->GetChild(i), "outside", found->outside);
 					setClass(events->GetChild(i), "locked", found->locked);
+					const bool otherPart = found->part != m_view.value("activePart", uint64_t{0});
+					setClass(events->GetChild(i), "other-part", otherPart);
 					setClass(events->GetChild(i), "clipped-start", found->shownStart > found->start);
 					setClass(events->GetChild(i), "clipped-end", found->shownEnd < found->end);
 					Rml::Element* element = events->GetChild(i);
@@ -856,7 +930,7 @@ namespace gnubase::ui
 					// Event colors are user data. Selection and dimmed states keep the theme's look, as in the
 					// other editors; the attribute still reports the effective color in those states.
 					if (!found->color.empty() && !selected(*found) && !found->mute && found->editable &&
-						!found->outside)
+						!found->outside && (!m_partBorders || !otherPart))
 						element->SetProperty("background-color", found->color);
 					else
 						element->RemoveProperty("background-color");
@@ -1087,7 +1161,7 @@ namespace gnubase::ui
 		const double start = at(from).first;
 		const double end = at(to).first;
 		if (end > start)
-			showRange(start, 0.0, end - start);
+			zoomStep(start, 0.0, end - start);
 	}
 
 	void AudioPartEditor::releaseRectangle(Rml::Event& event)
@@ -1739,6 +1813,42 @@ namespace gnubase::ui
 		ruler->SetProperty(Rml::PropertyId::Right, dp(right / dpRatio()));
 		if (Rml::Element* button = root->QuerySelector(".ape-ruler-format"))
 			button->SetProperty(Rml::PropertyId::Right, dp(right / dpRatio()));
+		if (Rml::Element* borders = root->QuerySelector(".ape-part-borders"))
+		{
+			borders->SetProperty(Rml::PropertyId::Left, dp(left / dpRatio()));
+			borders->SetProperty(Rml::PropertyId::Right, dp(right / dpRatio()));
+		}
+		renderPartBorders();
+	}
+
+	// Show Part Borders (p. 695): the other parts' events grayed out (the .part-borders class, with each event's
+	// .other-part), and the active part's start and end in the ruler with its name.
+	void AudioPartEditor::renderPartBorders()
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		root->SetClass("part-borders", m_partBorders);
+		setClass(root->QuerySelector(".ape-part-borders-toggle"), "checked", m_partBorders);
+		const uint64_t active = m_view.value("activePart", uint64_t{0});
+		const auto part = m_parts.find(active);
+		std::string name;
+		if (part != m_parts.end())
+			for (const Json& each : m_project.value("audioParts", Json::array()))
+				if (each.at("id") == active)
+					name = each.at("name").get<std::string>();
+		for (const char* edge : {"start", "end"})
+		{
+			Rml::Element* border = root->QuerySelector(std::string(".ape-part-border[edge=") + edge + "]");
+			if (border == nullptr)
+				continue;
+			double at = 0.0;
+			if (part != m_parts.end())
+				at = edge[0] == 's' ? part->second.start : part->second.end;
+			setClass(border, "hidden", part == m_parts.end() || at < m_zoom.from() || at > m_zoom.to());
+			border->SetInnerRML(Rml::StringUtilities::EncodeRml(name));
+			border->SetProperty(Rml::PropertyId::Left, percent((at - m_zoom.from()) / m_zoom.length() * 100.0));
+		}
 	}
 
 	const AudioPartEditor::Event* AudioPartEditor::eventOf(Rml::Element* element) const
@@ -2029,6 +2139,11 @@ namespace gnubase::ui
 			if (event.GetCurrentElement() == m_soloMenu.get() && target->HasAttribute("ape-solo-mode"))
 				m_binding.send(
 					"editor.set", {{"editor", m_name}, {"soloEditorMode", attribute(*target, "ape-solo-mode")}});
+			if (target->IsClassSet("ape-part-borders-toggle"))
+			{
+				m_partBorders = !m_partBorders;
+				render();
+			}
 			if (target->IsClassSet("ape-info-toggle"))
 			{
 				Rml::Element* root = m_root.get();
@@ -2159,6 +2274,7 @@ namespace gnubase::ui
 				m_zoom.from() + (((event.GetParameter("mouse_x", 0.0F) - m_zoomLeft) / m_zoomWidth) * m_zoom.length());
 			m_zoomPressY = y;
 			m_zoomLength = m_zoom.length();
+			m_zoomBefore = {m_zoom.from(), m_zoom.length()};
 			return;
 		}
 		if (!inside(target, root->QuerySelector(".ape-display")))
@@ -2404,7 +2520,17 @@ namespace gnubase::ui
 		}
 		listen(false);
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
-		if (gesture == Gesture::None || gesture == Gesture::Zoom)
+		if (gesture == Gesture::Zoom)
+		{
+			// The drag in the ruler is one step of the zoom history.
+			if (m_zoomBefore != std::pair<double, double>{m_zoom.from(), m_zoom.length()})
+			{
+				m_zoomUndo.push_back(m_zoomBefore);
+				m_zoomRedo.clear();
+			}
+			return;
+		}
+		if (gesture == Gesture::None)
 			return;
 		if (gesture == Gesture::Audition)
 		{
