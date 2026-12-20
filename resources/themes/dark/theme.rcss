@@ -1263,6 +1263,11 @@
 	{
 		background-color: #5ea7b3;
 	}
+	.key-editor-marker-line, .lane-marker-line
+	{
+		width: 1dp;
+		background-color: #46566a;
+	}
 	.key-expression-step
 	{
 		height: 1px;
