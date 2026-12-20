@@ -14,19 +14,39 @@ Standard MIDI files (SMF) are exported and imported in `src/engine/midifile` (#1
   carries the release velocity, and a program change with a bank is preceded by bank select (controllers 0 and 32).
   Registered and assignable controllers are written as parameter number and data entry control changes, as they play
   ([controller-lanes.md](controller-lanes.md), #177). Text, lyrics and SMF events ([list-editor.md](list-editor.md),
-  #719) are written as their meta events, with the events of their tick, so that a type 0 file has them too. Tempo ramps
-  become a jump per sixteenth note, each taking as long as the ramp does there. At one tick, meta events come first,
-  then note-offs, controllers and note-ons, as the sequencer plays them. A note ends where the next note of its pitch
-  and channel starts: a note-off ends the oldest sounding note of its key, so overlapping notes of one key would
-  otherwise be read back paired differently. A range exports what starts in it, moved to the file's start, with the
-  tempo and signature in effect at its start. The export options (reference manual pp. 207-208, #2765) add each track's
-  Inspector program and bank as bank select and program change events and its MIDI volume and pan as CC 7 and CC 10
-  events at the file's start (`inspectorPatch`, `inspectorVolumePan`), the tracks' reading MIDI automation lanes as
-  their controller events (`automation`), and what the tracks' MIDI modifiers and inserts (`inserts`) and sends
-  (`sends`) make of their events, as playback plays them; export includes Delay waits for a track's MIDI delay setting.
-  File > Export > MIDI File shows these options over the user settings `midi.export*`
-  ([file-import.md](file-import.md)).
-- **Import** (`midiFile.import`) gives a MIDI or instrument track per file track with events, or per MIDI channel for type 0, with one part from the bar of its first event to the end of the bar of its last. The first note-on of a pitch and channel is the first one a note-off ends; notes without one end with their track. Bank select at the tick of a program change becomes its bank. Parameter number and data entry control changes become registered and assignable controllers ([controller-lanes.md](controller-lanes.md), #737). Text and lyrics meta events become text and lyrics events of the track's part, their text read as names are; every other meta event with a type below 128, except the track name, the end of track, the tempo, the time signature and the marker, becomes an SMF event of the track's part, its type as `number` and its bytes as `data`; a type 1 file's first track, the conductor track, makes no track of nothing but such events and text. A type 0 file read by channel gives its text to channel 1's track, or to the next channel's where channel 1 has nothing else. The file's tempo and time signatures replace the project's unless `tempo` is false: tempo is kept to 1-999 BPM, signatures move to the next bar start and those with a beat the project can't hold are left out. Markers are added unless `markers` is false: to the active marker track, except that a type 1 file's tracks of nothing but a name and markers become marker tracks of their own while the project has room for them. The tracks of a type 2 file are independent sequences: they are laid out one after another, each from the first bar start after the previous one's end and at 120 BPM in 4/4 unless it sets its own. Track and marker names stay as they are if they are valid UTF-8 and are otherwise read as Windows-1252, the superset of Latin-1 most such files use. The import options (position, dissolving type 0 files, one part, the first patch and volume and pan as track settings, controllers as automation, #478) are in [file-import.md](file-import.md). The import is one undo step, made of the same `track.add`, `midiPart.add`, `note.add`, `controller.add`, `channel.set` and `midi.extractAutomation` a client would send, so it emits their events.
+  #719) are written as their meta events, with the events of their tick, so that a type 0 file has them too. A note's
+  syllable ([lyrics.md](lyrics.md), #1860) is written as a lyrics event at the note's start. Tempo ramps become a jump
+  per sixteenth note, each taking as long as the ramp does there. At one tick, meta events come first, then note-offs,
+  controllers and note-ons, as the sequencer plays them. A note ends where the next note of its pitch and channel
+  starts: a note-off ends the oldest sounding note of its key, so overlapping notes of one key would otherwise be read
+  back paired differently. A range exports what starts in it, moved to the file's start, with the tempo and signature in
+  effect at its start. The export options (reference manual pp. 207-208, #2765) add each track's Inspector program and
+  bank as bank select and program change events and its MIDI volume and pan as CC 7 and CC 10 events at the file's start
+  (`inspectorPatch`, `inspectorVolumePan`), the tracks' reading MIDI automation lanes as their controller events
+  (`automation`), and what the tracks' MIDI modifiers and inserts (`inserts`) and sends (`sends`) make of their events,
+  as playback plays them; export includes Delay waits for a track's MIDI delay setting. File > Export > MIDI File shows
+  these options over the user settings `midi.export*` ([file-import.md](file-import.md)).
+- **Import** (`midiFile.import`) gives a MIDI or instrument track per file track with events, or per MIDI channel for
+  type 0, with one part from the bar of its first event to the end of the bar of its last. The first note-on of a pitch
+  and channel is the first one a note-off ends; notes without one end with their track. Bank select at the tick of a
+  program change becomes its bank. Parameter number and data entry control changes become registered and assignable
+  controllers ([controller-lanes.md](controller-lanes.md), #737). Text and lyrics meta events become text and lyrics
+  events of the track's part, their text read as names are, except that a lyrics event at the start of a note that has
+  no syllable yet becomes the note's syllable ([lyrics.md](lyrics.md), #1860); every other meta event with a type below
+  128, except the track name, the end of track, the tempo, the time signature and the marker, becomes an SMF event of
+  the track's part, its type as `number` and its bytes as `data`; a type 1 file's first track, the conductor track,
+  makes no track of nothing but such events and text. A type 0 file read by channel gives its text to channel 1's track,
+  or to the next channel's where channel 1 has nothing else. The file's tempo and time signatures replace the project's
+  unless `tempo` is false: tempo is kept to 1-999 BPM, signatures move to the next bar start and those with a beat the
+  project can't hold are left out. Markers are added unless `markers` is false: to the active marker track, except that
+  a type 1 file's tracks of nothing but a name and markers become marker tracks of their own while the project has room
+  for them. The tracks of a type 2 file are independent sequences: they are laid out one after another, each from the
+  first bar start after the previous one's end and at 120 BPM in 4/4 unless it sets its own. Track and marker names stay
+  as they are if they are valid UTF-8 and are otherwise read as Windows-1252, the superset of Latin-1 most such files
+  use. The import options (position, dissolving type 0 files, one part, the first patch and volume and pan as track
+  settings, controllers as automation, #478) are in [file-import.md](file-import.md). The import is one undo step, made
+  of the same `track.add`, `midiPart.add`, `note.add`, `controller.add`, `channel.set` and `midi.extractAutomation` a
+  client would send, so it emits their events.
 - MIDI 1.0 data survives a round trip unchanged: export and import give back the notes, controllers, tempo, time signatures and markers, and importing a file GNUbase wrote and exporting it again gives the same bytes, except for SMF events the import does not read back: the tempo, the time signature, the marker and the end of track, which become tempo, signatures, markers and track ends instead, and any event of a type 128 or above, which the import leaves out.
 - Controller ramps ([controller-lanes.md](controller-lanes.md), #737): a controller event that ramps is written with a
   point every sixteenth note where its MIDI 1.0 value changes, as playback interpolates it, and import gives its events

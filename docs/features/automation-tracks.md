@@ -111,6 +111,10 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 - **Other tools.** The zoom and play tools work on automation tracks as on the track's own lane: the play tool
   auditions and scrubs an audio track from its automation tracks too. A press with the range selection, split, glue,
   mute, comp, time warp or color tool does nothing there.
+- **Writing** (p. 872): while a write pass runs on a lane (`automation.writing`), its automation track turns red (the
+  row in the track list and the lane's `.writing` class) and the row's delta indicator (`.automation-delta`) shows how
+  far the value last written is from the previously automated one (`writingDeltas`, in dB on volume and send level
+  lanes), hidden where the lane had no automation. Both end with the pass ([automation.md](automation.md)).
 - **Delete** (`edit.delete`, Backspace) removes the selected points (p. 878). Selecting events or a range deselects
   the points, and the other way round for events; points and selected markers or time signature events deselect each
   other too (`AppUi`, #2011), so that Delete deletes what was selected last. The selection is the display's
@@ -118,12 +122,13 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 
 ## Not yet
 
-The automation track's color and delta indicator while it writes (#2461), automation track heights of their own, the
-automation panel's write modes, fill and suspend options (#122, [automation-panel.md](automation-panel.md)), bézier
-handles and quick vertical scaling of one segment (pp. 874, 877), the editor's compress, relative and absolute centre
-scaling, Range Selection on automation tracks with its added points, Alt with the object selection tool to draw, a
-selection with unselected points in it that can't move past other points (p. 878), Shift to set the line tool's period,
-Open Plugin Editor, and automation of the channel strip's sections (#658).
+Automation track heights of their own, editing the trim curve on automation tracks while Trim is on (they edit the
+points, #2485), the automation panel's write modes, fill and suspend options (#122,
+[automation-panel.md](automation-panel.md)), bézier handles and quick vertical scaling of one segment (pp. 874, 877),
+the editor's compress, relative and absolute centre scaling, Range Selection on automation tracks with its added points,
+Alt with the object selection tool to draw, a selection with unselected points in it that can't move past other points
+(p. 878), Shift to set the line tool's period, Open Plugin Editor, and automation of the channel strip's sections
+(#658).
 
 ## Checks
 
@@ -154,5 +159,7 @@ Open Plugin Editor, and automation of the channel strip's sections (#658).
   project without the old one's open automation tracks and selected points; the curve's terminators and virgin territory
   following `automation.set`; a volume lane's trimmed curve over its points while it keeps a trim curve, gone once it is
   frozen.
+- `tests/tracklist_tests.cpp`: a written automation track turning red in the track list and the lane, its delta
+  indicator showing the deviation from the previous curve and following the value, both gone when playback stops.
 - `tests/canvas_tests.cpp`: a curve's lines with a terminator in the middle and at the end, with virgin territory,
   and scrolled to start after a terminator.

@@ -253,6 +253,7 @@ namespace gnubase::engine
 		m_touchedParameters.clear();   // and the last touched parameters' ids
 		m_automationPasses.clear();    // and its write passes
 		m_announcedWriting.clear();    // which the reset ends without an announcement
+		m_announcedDeltas = Json::array();
 		m_selectionSoloActive = false; // and a selection solo playback's saved states
 		m_selectionSoloBefore.clear();
 		m_pendingDefaultQuickControls.clear();
