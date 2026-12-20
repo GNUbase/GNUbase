@@ -254,7 +254,7 @@ namespace gnubase::engine
 			std::tie(b.destination, b.on, b.level, b.preFader, b.pan, b.panLeft, b.panRight, b.panner, b.linkPan);
 	}
 
-	// An audio channel has this many sends (reference manual p. 542).
+	// An audio channel has this many sends: the reference has eight (reference manual p. 542), GNUbase sixteen (#1864).
 	inline constexpr size_t g_maxSends = 16;
 
 	// An audio channel has this many direct routing slots (reference manual p. 492).

@@ -8,7 +8,7 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 ## In the engine
 
 - **Sends** (pp. 552–557). Every audio channel (audio, instrument, group and effect channels, folders' group
-  channels) has sixteen sends (the reference manual has eight, #1864), `Channel::sends` in
+  channels) has sixteen sends (the reference manual has eight, p. 542; GNUbase has sixteen, #1864), `Channel::sends` in
   `src/engine/document/document.h`, in `project.get` as its `sends` array; MIDI channels have none
   (an empty array). Each has a `destination` (a group or effect channel, 0 for none), `on`, a `level` in dB
   from -144 (silence) to the project's maximum volume, and `preFader`. A send starts off, at 0 dB, after the fader

@@ -2756,6 +2756,46 @@ namespace
 	}
 }
 
+TEST_CASE(
+	"the sixteen sends scroll inside the strip and leave the fader its room, and a strip without sends has no gap",
+	"[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added keys = addTrack(app, "midi", "Keys");
+	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1024, 600});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, window, strip(guitar.channel)).size() == 1 &&
+				elements(app, window, strip(keys.channel)).size() == 1;
+		}));
+	showSends(app, window, guitar.channel);
+	const auto height = [&](const std::string& selector)
+	{ return element(app, window, selector).at("box").at("height").get<int>(); };
+	const auto bottom = [&](const std::string& selector)
+	{
+		const Json box = element(app, window, selector).at("box");
+		return box.at("y").get<int>() + box.at("height").get<int>();
+	};
+	const std::string sends = strip(guitar.channel) + " [section=sends]";
+
+	// The section is at most as tall as eight sends were and scrolls the rest, and the fader stays inside its strip.
+	REQUIRE(app.waitUntil([&] { return height(sends) > 0; }));
+	CHECK(height(sends) <= 432);
+	const Rml::Element* section = findElement(app, window, sends);
+	REQUIRE(section != nullptr);
+	CHECK(section->GetScrollHeight() > section->GetClientHeight());
+	const int fader = height(strip(guitar.channel) + " fader");
+	CHECK(fader > 0);
+	CHECK(bottom(strip(guitar.channel) + " fader") <= bottom(strip(guitar.channel)));
+
+	// A MIDI strip has no sends: its empty Sends section takes no height.
+	CHECK(height(strip(keys.channel) + " [section=sends]") == 0);
+}
+
 TEST_CASE("mixer controls changed while the engine answers late follow the mouse, as one undo step", "[ui]")
 {
 	test::UiApp app({1024, 600});

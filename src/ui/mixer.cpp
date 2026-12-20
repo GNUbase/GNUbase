@@ -340,9 +340,10 @@ namespace gnubase::ui
 			{ return R"(<select param=")" + param + R"(" title=")" + title + R"("/>)"; };
 			const auto section = [audio, shown](const char* id, const std::string& label, const std::string& controls)
 			{
-				return std::string(R"(<div class="mixer-section mixer-)") + id + R"(" section=")" + id +
-					R"(" label=")" + label + (shown ? R"(">)" : R"(" default="hidden">)") + (audio ? controls : "") +
-					"</div>";
+				return std::string(R"(<div class="mixer-section mixer-)") + id +
+					// Only a section with controls gets the state class its minimum height hangs on.
+					(audio && !controls.empty() ? " filled" : "") + R"(" section=")" + id + R"(" label=")" + label +
+					(shown ? R"(">)" : R"(" default="hidden">)") + (audio ? controls : "") + "</div>";
 			};
 
 			std::string eq = toggle("eq.bypass", "Equalizers Bypass", "Bypass");

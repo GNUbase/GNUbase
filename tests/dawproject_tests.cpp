@@ -2702,4 +2702,20 @@ TEST_CASE("sixteen sends round trip, and a project from before them loads unchan
 	CHECK(loaded[0] == before.at("channels")[0].at("sends")[0]);
 	for (size_t s = 8; s < 16; ++s)
 		CHECK(loaded[s].at("destination") == 0);
+
+	// With all 8 panners linked to the channel's, the 8 new ones are too, so the Link button stays lit; one panner of
+	// its own keeps the new ones of their own.
+	for (const bool allLinked : {true, false})
+	{
+		for (Json& channel : old.at("project").at("channels"))
+			if (channel.contains("sends") && channel.at("sends").size() == 8)
+				for (size_t s = 0; s < 8; ++s)
+					channel["sends"][s]["linkPan"] = allLinked || s != 3;
+		entries["gnubase.json"] = old.dump();
+		writeZip(file, entries);
+		run(client, "project.load", {{"path", file}});
+		const Json sends = run(client, "project.get").at("channels")[0].at("sends");
+		for (size_t s = 0; s < 16; ++s)
+			CHECK(sends[s].at("linkPan") == (s < 8 ? allLinked || s != 3 : allLinked));
+	}
 }

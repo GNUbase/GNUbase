@@ -2220,6 +2220,7 @@ namespace gnubase::engine
 							sends[s].value("preFader", false)};
 						readSendPanning(saved.sends[s], sends[s]);
 					}
+					linkSendPannersLikeTheFile(saved.sends, sends.size());
 					for (const Json& slot : entry.value("slots", Json::array()))
 						saved.slots.push_back(slotFromJson(slot));
 					if (saved.slots.size() > g_maxSlots)
@@ -2594,6 +2595,17 @@ namespace gnubase::engine
 		const bool hasPan =
 			json.contains("pan") || json.contains("panLeft") || json.contains("panRight") || json.contains("panner");
 		send.linkPan = json.value("linkPan", !hasPan && !send.preFader);
+	}
+
+	void linkSendPannersLikeTheFile(std::array<Send, g_maxSends>& sends, size_t count)
+	{
+		count = std::min(count, g_maxSends);
+		if (count == 0 ||
+			!std::all_of(sends.begin(), sends.begin() + static_cast<std::ptrdiff_t>(count),
+				[](const Send& send) { return send.linkPan; }))
+			return;
+		for (size_t s = count; s < g_maxSends; ++s)
+			sends[s].linkPan = true;
 	}
 
 	Json toJson(const ChannelSections& sections)
@@ -3464,6 +3476,7 @@ namespace gnubase::engine
 					send.value("preFader", false)};
 				readSendPanning(channel.sends[s], send);
 			}
+			linkSendPannersLikeTheFile(channel.sends, sends.size());
 			// Files from before direct routing have the main output alone.
 			if (channel.format != ChannelFormat::None && item.contains("directRouting") &&
 				item.at("directRouting").is_object())

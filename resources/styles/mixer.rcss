@@ -252,9 +252,14 @@ menu input.mixer-find-search
 .mixer-sends
 {
 	flex-shrink: 1;
-	min-height: 100dp;
 	max-height: 432dp;
 	overflow-y: auto;
+}
+
+/* Only the strips that have sends: the others leave the section empty and it takes no height. */
+.mixer-sends.filled
+{
+	min-height: 100dp;
 }
 
 .mixer-row
