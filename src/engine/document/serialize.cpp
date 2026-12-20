@@ -1136,7 +1136,8 @@ namespace gnubase::engine
 		}
 		const HitpointFilter& filter = clip.hitpointFilter;
 		return {{"id", clip.id}, {"name", clip.name}, {"media", clip.media}, {"fadeIn", toJson(clip.fadeIn)},
-			{"fadeOut", toJson(clip.fadeOut)}, {"folder", clip.folder}, {"regions", std::move(regions)},
+			{"fadeOut", toJson(clip.fadeOut)}, {"folder", clip.folder},
+			{"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)}, {"regions", std::move(regions)},
 			{"hitpoints", std::move(hitpoints)},
 			{"hitpointFilter",
 				{{"threshold", filter.threshold}, {"intensity", filter.intensity},
@@ -3643,9 +3644,16 @@ namespace gnubase::engine
 				std::clamp(filter.value("intensity", 0.0), 0.0, 1.0),
 				std::max<time::Samples>(0, filter.value("minimumLength", time::Samples{0})), beats,
 				std::clamp(filter.value("beatsTolerance", 25.0), 1.0, 50.0)};
+			std::optional<time::Samples> snapPoint;
+			if (const Json snap = item.value("snapPoint", Json()); !snap.is_null())
+			{
+				const time::Samples point = snap.get<time::Samples>();
+				if (point >= 0 && point < length)
+					snapPoint = point;
+			}
 			project.clips[id] = {id, item.at("name").get<std::string>(), item.at("media").get<ObjectId>(),
 				fadeFromJson(item.value("fadeIn", Json::object())), fadeFromJson(item.value("fadeOut", Json::object())),
-				item.value("folder", ObjectId{0}), std::move(regions), std::move(hitpoints), hitpointFilter,
+				item.value("folder", ObjectId{0}), snapPoint, std::move(regions), std::move(hitpoints), hitpointFilter,
 				clipWarpFromJson(item.value("warp", Json::object()))};
 		}
 		// A sampler or a drum pad whose clip isn't in the pool plays nothing.
