@@ -647,10 +647,23 @@ namespace gnubase::engine
 			std::vector<bool> heard(count, true);
 			std::vector<size_t> soloed;
 			std::vector<size_t> defeated;
+			// Whether a folder around a track has the state: folders without a group channel mute and solo the tracks
+			// inside them, nested folders included (#2726).
+			const auto inFolder = [&project](ObjectId track, bool Track::* state)
+			{
+				for (ObjectId folder = project.trackById.at(track).parent; folder != 0;)
+				{
+					const Track& around = project.trackById.at(folder);
+					if (around.*state)
+						return true;
+					folder = around.parent;
+				}
+				return false;
+			};
 			for (size_t i = 0; i < count; ++i)
 			{
 				const Channel& channel = project.channels.at(snapshot.channels[i].id);
-				if (channel.solo)
+				if (channel.solo || inFolder(snapshot.channels[i].track, &Track::solo))
 					soloed.push_back(i);
 				else if (channel.soloDefeat)
 					defeated.push_back(i);
@@ -688,7 +701,8 @@ namespace gnubase::engine
 			for (size_t i = 0; i < count; ++i)
 			{
 				RenderChannel& channel = snapshot.channels[i];
-				const bool muted = project.channels.at(channel.id).mute && automated.count(channel.track) == 0;
+				const bool muted = (project.channels.at(channel.id).mute || inFolder(channel.track, &Track::mute)) &&
+					automated.count(channel.track) == 0;
 				const bool quiet = !heard[i] || !project.trackById.at(channel.track).enabled;
 				channel.silent = quiet || muted;
 				channel.quiet = quiet;

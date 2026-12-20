@@ -1186,6 +1186,93 @@ TEST_CASE("solo reaches through nested groups and effect channels; solo defeat k
 	CHECK_THAT(reject(client, "channel.deactivateAll", {{"state", "monitor"}}), ContainsSubstring("state"));
 }
 
+TEST_CASE("a folder without a group channel mutes and solos the tracks inside it (#2726)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId folder = addTrack(client, {{"type", "folder"}});
+	const ObjectId inside = addTrack(client, {{"type", "audio"}, {"parent", folder}});
+	const ObjectId nested = addTrack(client, {{"type", "folder"}, {"parent", folder}, {"groupChannel", true}});
+	const ObjectId deep = addTrack(client, {{"type", "audio"}, {"parent", nested}});
+	const ObjectId outside = addTrack(client, {{"type", "audio"}});
+	const ObjectId other = addTrack(client, {{"type", "audio"}});
+	const std::vector<ObjectId> all = {inside, nested, deep, outside, other};
+	const auto silentOnes = [&engine, &all]
+	{
+		const RenderSnapshot& snapshot = engine.renderSnapshots().acquire();
+		std::vector<ObjectId> result;
+		for (const ObjectId id : all)
+			if (renderChannel(snapshot, id).silent)
+				result.push_back(id);
+		return result;
+	};
+	const auto steps = [&client] { return run(client, "history.get").at("steps").size(); };
+	CHECK(track(client, folder).at("mute") == false);
+	CHECK(track(client, folder).at("solo") == false);
+
+	// Mute: everything inside, nested folders too, and the tracks' own buttons stay as they are, in one undo step.
+	size_t before = steps();
+	CHECK(run(client, "track.set", {{"track", folder}, {"mute", true}}).at("track").at("mute") == true);
+	CHECK(steps() == before + 1);
+	CHECK(silentOnes() == std::vector<ObjectId>{inside, nested, deep});
+	CHECK(channelOf(client, inside).at("mute") == false);
+	CHECK(channelOf(client, deep).at("mute") == false);
+	run(client, "track.set", {{"track", folder}, {"mute", false}});
+	CHECK(silentOnes().empty());
+	CHECK(channelOf(client, inside).at("mute") == false);
+
+	// Solo: the tracks inside stay heard and the others are silent; another track can be soloed too, and a track
+	// with solo defeat stays heard.
+	before = steps();
+	CHECK(run(client, "track.set", {{"track", folder}, {"solo", true}}).at("track").at("solo") == true);
+	CHECK(steps() == before + 1);
+	CHECK(silentOnes() == std::vector<ObjectId>{outside, other});
+	run(client, "channel.set", {{"channel", channelOf(client, other).at("id")}, {"solo", true}});
+	CHECK(silentOnes() == std::vector<ObjectId>{outside});
+	run(client, "channel.set", {{"channel", channelOf(client, other).at("id")}, {"solo", false}});
+	run(client, "channel.set", {{"channel", channelOf(client, outside).at("id")}, {"soloDefeat", true}});
+	CHECK(silentOnes() == std::vector<ObjectId>{other});
+	run(client, "channel.set", {{"channel", channelOf(client, outside).at("id")}, {"soloDefeat", false}});
+	// A track inside that is muted stays silent.
+	run(client, "channel.set", {{"channel", channelOf(client, inside).at("id")}, {"mute", true}});
+	CHECK(silentOnes() == std::vector<ObjectId>{inside, outside, other});
+	run(client, "channel.set", {{"channel", channelOf(client, inside).at("id")}, {"mute", false}});
+
+	// Exclusive solo and Deactivate All Solo States turn the folder's solo off too.
+	run(client, "channel.set", {{"channel", channelOf(client, other).at("id")}, {"solo", true}, {"exclusive", true}});
+	CHECK(track(client, folder).at("solo") == false);
+	CHECK(silentOnes() == std::vector<ObjectId>{inside, nested, deep, outside});
+	run(client, "track.set", {{"track", folder}, {"solo", true}});
+	run(client, "track.set", {{"track", folder}, {"mute", true}});
+	run(client, "channel.deactivateAll", {{"state", "solo"}});
+	CHECK(track(client, folder).at("solo") == false);
+	CHECK(track(client, folder).at("mute") == true);
+	run(client, "channel.deactivateAll", {{"state", "mute"}});
+	CHECK(track(client, folder).at("mute") == false);
+	CHECK(silentOnes().empty());
+	run(client, "history.undo");
+	CHECK(track(client, folder).at("mute") == true);
+
+	// The state goes to the group channel when the folder gets one, and back when it loses it.
+	run(client, "track.set", {{"track", folder}, {"groupChannel", true}});
+	CHECK(track(client, folder).at("mute") == false);
+	const Json group = channelOf(client, folder);
+	CHECK(group.at("mute") == true);
+	run(client, "track.set", {{"track", folder}, {"groupChannel", false}});
+	CHECK(track(client, folder).at("mute") == true);
+
+	// Only folders without a group channel have their own buttons.
+	CHECK_THAT(reject(client, "track.set", {{"track", inside}, {"mute", true}}), ContainsSubstring("folder"));
+	CHECK_THAT(reject(client, "track.set", {{"track", nested}, {"solo", true}}), ContainsSubstring("group channel"));
+
+	// Undone and redone.
+	run(client, "track.set", {{"track", folder}, {"solo", true}});
+	run(client, "history.undo");
+	CHECK(track(client, folder).at("solo") == false);
+	run(client, "history.redo");
+	CHECK(track(client, folder).at("solo") == true);
+}
+
 TEST_CASE("listening channels feed the listen bus; MIDI channels can't listen", "[unit]")
 {
 	Engine engine;

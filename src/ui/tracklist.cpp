@@ -295,7 +295,12 @@ namespace gnubase::ui
 			if (type == "signature" || signatureControl)
 				return type == "signature" && signatureControl;
 			if (!hasChannel)
+			{
+				// A folder without a group channel has Mute and Solo of its own (#2726).
+				if (control == "mute" || control == "solo")
+					return type == "folder";
 				return control == "timeBase" && type != "folder" && type != "ruler" && type != "signature";
+			}
 			if (control == "record" || control == "monitor")
 				return type == "audio" || type == "instrument" || type == "midi";
 			// Channel Configuration (reference manual p. 209): the audio, group and effect channels.
@@ -1530,9 +1535,9 @@ namespace gnubase::ui
 		std::vector<std::string> shown;
 		const bool hasChannel = row.channel != 0;
 		const Json chosen = m_controls.value(row.type, Json::array());
-		// Mute and solo are always there (reference manual p. 191).
+		// Mute and solo are always there (reference manual p. 191), on folders without a channel too (#2726).
 		for (const char* always : {"mute", "solo"})
-			if (hasChannel && std::find(chosen.begin(), chosen.end(), always) == chosen.end())
+			if ((hasChannel || row.type == "folder") && std::find(chosen.begin(), chosen.end(), always) == chosen.end())
 				shown.emplace_back(always);
 		for (const Json& control : chosen)
 			if (control.is_string() && applies(control.get<std::string>(), row.type, hasChannel))
@@ -1904,6 +1909,8 @@ namespace gnubase::ui
 					on = track.value("trimAutomation", false);
 				else if (name == "editInPlace")
 					on = m_display.inPlaceTracks().count(row.id) != 0;
+				else if (channel == nullptr && (name == "mute" || name == "solo"))
+					on = track.value(name, false); // a folder without a group channel (#2726)
 				else
 					on = channel != nullptr && channel->value(name, false);
 				bool defeated = channel != nullptr && channel->value("soloDefeat", false);
@@ -2902,7 +2909,11 @@ namespace gnubase::ui
 			return;
 		}
 		if (channelOf(row) == nullptr)
+		{
+			if (row.type == "folder" && (name == "mute" || name == "solo"))
+				m_binding.send("track.set", {{"track", row.id}, {name, !on}}, showClick(button, row.id, name, !on));
 			return;
+		}
 		if (name == "solo")
 		{
 			const bool defeated = button.IsClassSet("defeated");
