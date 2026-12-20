@@ -9,6 +9,7 @@
 
 #include "engine/graph/graph.h"
 #include "engine/midi/midivalues.h"
+#include "plugin/events.h"
 
 #include <algorithm>
 #include <array>
@@ -98,6 +99,12 @@ namespace gnubase::engine
 		using Points = std::vector<RenderAutomationPoint>;
 		using Kind = PlayedLane::Kind;
 
+		// A lane of a parameter that a plugin plays, in a slot or of a hosted plugin instrument.
+		bool pluginLane(const PlayedLane& lane) noexcept
+		{
+			return lane.kind == Kind::Plugin || lane.hostedInstrument;
+		}
+
 		// Where a block's automation events go: see AutomationPlayer::play.
 		struct Outputs
 		{
@@ -162,6 +169,35 @@ namespace gnubase::engine
 			return from.value;
 		}
 
+		// The value between two points for a plugin's parameter, up to position: like between(), but curved segments
+		// are broken into straight pieces every plugin::g_minParameterSubBlock frames (32), matching the minimum
+		// automation sub-block.
+		double betweenPlugin(const RenderAutomationPoint& from, const RenderAutomationPoint& to, int64_t position)
+		{
+			if (position >= to.position)
+				return to.value;
+			switch (from.shape)
+			{
+			case AutomationShape::Step:
+				return from.value;
+			case AutomationShape::Linear:
+				return from.value +
+					((to.value - from.value) *
+						(static_cast<double>(position - from.position) /
+							static_cast<double>(to.position - from.position)));
+			case AutomationShape::Curve:
+			{
+				constexpr int64_t interval = plugin::g_minParameterSubBlock;
+				const int64_t start = from.position + (((position - from.position) / interval) * interval);
+				const int64_t end = std::min<int64_t>(start + interval, to.position);
+				const double a = bent(from, to, start);
+				const double b = end == to.position ? to.value : bent(from, to, end);
+				return a + ((b - a) * (static_cast<double>(position - start) / static_cast<double>(end - start)));
+			}
+			}
+			return from.value;
+		}
+
 		// The first point after position.
 		size_t after(const Points& points, int64_t position)
 		{
@@ -177,6 +213,19 @@ namespace gnubase::engine
 		{
 			const size_t next = after(points, position);
 			return points[next == 0 ? 0 : next - 1].gap;
+		}
+
+		// The value of a plugin lane's points at a position, like automationValue() for plugin lanes.
+		double pluginValue(const Points& points, int64_t position)
+		{
+			if (points.empty())
+				return 0.0;
+			const size_t next = after(points, position);
+			if (next == 0)
+				return points.front().value;
+			if (next == points.size())
+				return points.back().value;
+			return betweenPlugin(points[next - 1], points[next], position);
 		}
 
 		uint32_t midiValue(double value)
@@ -306,6 +355,8 @@ namespace gnubase::engine
 
 		std::optional<double> chasedValue(const PlayedLane& lane, int64_t position)
 		{
+			if (pluginLane(lane) && !inGap(lane.points, position))
+				return pluginValue(lane.points, position);
 			return chasedValue(lane.points, lane.shared, position);
 		}
 
@@ -349,12 +400,16 @@ namespace gnubase::engine
 		bool stepsAt(const PlayedLane& lane, const RenderAutomationPoint& from, const RenderAutomationPoint& to,
 			int64_t position)
 		{
-			if (from.shape == AutomationShape::Step || position <= from.position ||
-				(position - from.position) % g_automationInterval != 0)
+			if (from.shape == AutomationShape::Step || position <= from.position)
+				return false;
+			const int64_t interval = pluginLane(lane) && from.shape == AutomationShape::Curve
+				? plugin::g_minParameterSubBlock
+				: g_automationInterval;
+			if ((position - from.position) % interval != 0)
 				return false;
 			return lane.kind != Kind::Midi ||
 				midi1Value(lane, between(from, to, position)) !=
-				midi1Value(lane, between(from, to, position - g_automationInterval));
+				midi1Value(lane, between(from, to, position - interval));
 		}
 
 		// Whether a lane's ramp has a step at position (stepsAt).
@@ -363,6 +418,76 @@ namespace gnubase::engine
 			const size_t next = after(lane.points, position);
 			return next > 0 && next < lane.points.size() &&
 				stepsAt(lane, lane.points[next - 1], lane.points[next], position);
+		}
+
+		// Plays an interpolating plugin lane's curves over one transport segment as breakpoints: the segment's start
+		// and end samples, with curved segments broken every plugin::g_minParameterSubBlock frames while half of the
+		// buffer stays free for notes. The plugin interpolates between the points (VST3's parameter queues), so a
+		// linear segment is exact and a step is a hold point at the sample before the jump. True for a lane whose
+		// plugin interpolates between changes.
+		bool playsBreakpoints(const PlayedLane& lane) noexcept
+		{
+			return pluginLane(lane) && lane.interpolates;
+		}
+
+		void playBreakpointLane(const PlayedLane& lane, const graph::TransportSegment& segment, bool jump, bool chased,
+			const Outputs& out) noexcept
+		{
+			const Points& points = lane.points;
+			const int64_t begin = segment.position;
+			const int64_t end = begin + segment.frames;
+			const auto offset = [&](int64_t at) { return segment.offset + static_cast<uint32_t>(at - begin); };
+			const auto point = [&](int64_t at, double value) { emit(lane, offset(at), value, 0, out); };
+			if (points.empty())
+			{
+				// A reported static value is the plugin's own: it must not be sent back (#70).
+				if (jump && chased && !lane.reported)
+					point(begin, lane.staticValue);
+				return;
+			}
+			if (jump && chased)
+				if (const std::optional<double> value = chasedValue(lane, begin))
+					point(begin, *value);
+			int64_t at = begin;
+			for (;;)
+			{
+				const size_t next = after(points, at);
+				if (at < end && (at > begin || !jump))
+					if (const std::optional<double> value = arriving(points, at, false, lane.shared))
+					{
+						// Hold the value before a jump or step, so the plugin's linear segments don't ramp into it.
+						if (at > begin)
+						{
+							const double before = pluginValue(points, at - 1);
+							if (before != *value)
+								point(at - 1, before);
+						}
+						point(at, *value);
+					}
+				if (at >= end || next == points.size())
+					break;
+				if (next == 0)
+				{
+					at = std::min(end, points[0].position);
+					continue;
+				}
+				const RenderAutomationPoint& from = points[next - 1];
+				const RenderAutomationPoint& to = points[next];
+				const int64_t until = std::min(end, to.position);
+				if (from.shape != AutomationShape::Step && at < until)
+				{
+					point(at, betweenPlugin(from, to, at));
+					if (from.shape == AutomationShape::Curve)
+					{
+						const int64_t interval = plugin::g_minParameterSubBlock;
+						const int64_t first = from.position + ((((at - from.position) / interval) + 1) * interval);
+						for (int64_t grid = first; grid < until && roomForRamp(out.of(lane)); grid += interval)
+							point(grid, betweenPlugin(from, to, grid));
+					}
+					point(until - 1, betweenPlugin(from, to, until - 1));
+				}
+				at = until;
+			}
 		}
 
 		// Plays a lane's curve over one transport segment. With jump, playback didn't arrive here from the frame
@@ -415,14 +540,16 @@ namespace gnubase::engine
 				{
 					// Only what glides follows a straight ramp exactly; everything else goes in pieces.
 					const bool pieces = !glides || from.shape == AutomationShape::Curve;
+					const int64_t grid = pluginLane(lane) && from.shape == AutomationShape::Curve
+						? plugin::g_minParameterSubBlock
+						: g_automationInterval;
 					for (int64_t piece = at; piece < until;)
 					{
 						int64_t pieceEnd = until;
 						if (pieces)
 						{
-							const int64_t grid = from.position +
-								((((piece - from.position) / g_automationInterval) + 1) * g_automationInterval);
-							pieceEnd = std::min(pieceEnd, grid);
+							const int64_t nextGrid = from.position + ((((piece - from.position) / grid) + 1) * grid);
+							pieceEnd = std::min(pieceEnd, nextGrid);
 						}
 						if (glides)
 						{
@@ -432,7 +559,9 @@ namespace gnubase::engine
 						else if ((piece > begin || !jump) && roomForRamp(out.of(lane)) &&
 							stepsAt(lane, from, to, piece))
 						{
-							emit(lane, offset(piece), between(from, to, piece), 0, out);
+							const double value =
+								pluginLane(lane) ? betweenPlugin(from, to, piece) : between(from, to, piece);
+							emit(lane, offset(piece), value, 0, out);
 						}
 						piece = pieceEnd;
 					}
@@ -515,6 +644,8 @@ namespace gnubase::engine
 				PlayedLane lane{{AutomationTargetType::Instrument, parameter.id, 0, 0, 0}, Kind::Instrument,
 					parameter.id, reported ? parameter.value : set->second, parameter.minimum, parameter.maximum, {}};
 				lane.reported = reported;
+				lane.interpolates = parameter.interpolates;
+				lane.hostedInstrument = true;
 				lanes.push_back(std::move(lane));
 			}
 		// The parameters of the MIDI effects in its MIDI insert and send slots, for its sequencer.
@@ -568,6 +699,7 @@ namespace gnubase::engine
 				PlayedLane lane{{AutomationTargetType::Plugin, parameter.id, 0, 0, slot.id}, Kind::Plugin, parameter.id,
 					reported ? parameter.value : set->second, parameter.minimum, parameter.maximum, {}};
 				lane.reported = reported;
+				lane.interpolates = parameter.interpolates;
 				lanes.push_back(std::move(lane));
 			}
 		}
@@ -669,7 +801,8 @@ namespace gnubase::engine
 		if (std::tie(target, kind, parameter, minimum, maximum, points) !=
 			std::tie(other.target, other.kind, other.parameter, other.minimum, other.maximum, other.points))
 			return false;
-		if (reported != other.reported)
+		if (reported != other.reported || interpolates != other.interpolates ||
+			hostedInstrument != other.hostedInstrument)
 			return false;
 		// A reported static value is the plugin's own: its changes must not make the channel send its lanes again
 		// (#70). A value set by the host does, so that it reaches the plugin.
@@ -907,9 +1040,15 @@ namespace gnubase::engine
 			const bool moved = m_jumps.plays(segment);
 			for (const PlayedLane& lane : automation.lanes)
 				if (const std::optional<Outputs> out = outputs(lane); out && !(silent && midi(lane)))
-					playLane(lane, segment, moved || (first && again(lane)),
-						chases(automation.lanes, lane, segment.position), *out, first && changed ? glide(lane) : 0,
-						first && renewed(lane, segment.position));
+				{
+					if (playsBreakpoints(lane))
+						playBreakpointLane(lane, segment, moved || (first && again(lane)),
+							chases(automation.lanes, lane, segment.position), *out);
+					else
+						playLane(lane, segment, moved || (first && again(lane)),
+							chases(automation.lanes, lane, segment.position), *out, first && changed ? glide(lane) : 0,
+							first && renewed(lane, segment.position));
+				}
 			first = false;
 			// Playback that runs while it is soloed out or disabled passes events of its parts that aren't in the
 			// snapshot: they are chased once it is heard again, as after a move.

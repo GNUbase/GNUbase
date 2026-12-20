@@ -212,6 +212,8 @@ namespace gnubase::engine
 		plugins::ParameterText slotParameterValueToText(ObjectId slot, uint32_t parameter, double value) const;
 		plugins::ParameterNumber slotParameterTextToValue(
 			ObjectId slot, uint32_t parameter, const std::string& text) const;
+		// Command thread: the slot plugin's remote control pages, empty for no plugin or without the extension.
+		std::vector<plugin::RemoteControlsPage> slotRemoteControls(ObjectId slot) const;
 		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
 		// starts a background job.
 		struct PluginPresetList
@@ -230,9 +232,9 @@ namespace gnubase::engine
 		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
 		// Command thread: identifies the slot's current plugin instance.
 		uint64_t slotGeneration(ObjectId slot) const;
-		// Command thread: the slots whose editors closed since the last call, e.g. because their plugin was removed,
-		// replaced, failed or reloaded.
-		std::vector<ObjectId> takeClosedSlotEditors();
+		// Command thread: the editor changes since the last call, e.g. a plugin that closed, resized, hid or showed its
+		// editor, or a slot whose plugin was removed, replaced, failed or reloaded.
+		std::vector<plugins::SlotInstances::EditorEvent> takeSlotEditorEvents();
 		// Command thread: the slot's plugin has this state now, so it needn't be made again.
 		void adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state);
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
@@ -245,6 +247,10 @@ namespace gnubase::engine
 		// the project; the audio engine adds the device inputs of each track's input bus and the transport's audio
 		// record mode (docs/features/recording.md).
 		void setRecordSetup(std::function<RecordSetup()> setup) { m_describeRecording = std::move(setup); }
+		// Command thread: where the peaks of recordings in progress go (Recorder::setPeakCache).
+		void setPeakCache(peaks::PeakCache* peaks) { m_recorder.setPeakCache(peaks); }
+		// Command thread: the recording in progress, for recording.get.
+		Json recordingState() const { return m_recorder.state(); }
 
 		// Command thread: the controller data that record-enabled tracks that write automation received from their
 		// MIDI input since the last call, oldest first (reference manual pp. 1183-1185). The audio thread queues it

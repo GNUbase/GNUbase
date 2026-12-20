@@ -87,6 +87,7 @@ namespace gnubase::engine::processors
 		bool paramValue(uint32_t param, double& value) const override;
 		bool paramValueToText(uint32_t param, double value, std::string& text) const override;
 		bool paramTextToValue(uint32_t param, std::string_view text, double& value) const override;
+		bool paramChangesInterpolated() const override { return false; }
 		void flushParams(const plugin::EventList& in, plugin::EventList& out) noexcept override;
 
 		// State: the parameter values, as pairs of id and value. Loading clamps them to their parameters' ranges,

@@ -2,6 +2,7 @@
 # The VST3 adapter (vst3/vst3format.h): the only code that talks to VST3 plugins, with the VST3 SDK's interfaces and
 # module loader.
 add_library(gnubase-pluginhost-vst3 STATIC
+	vst3/contextmenu.cpp
 	vst3/hostobjects.cpp vst3/hostobjects.h
 	vst3/presetfile.cpp vst3/presetfile.h
 	vst3/vst3format.cpp vst3/vst3format.h

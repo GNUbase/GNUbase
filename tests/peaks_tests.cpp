@@ -991,6 +991,49 @@ TEST_CASE("a recording's peaks grow with every append and are written when it fi
 	CHECK(ready.at("generated") == false);
 }
 
+TEST_CASE("a recording answers media.peaks under its temporary media id", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "recording.wav";
+	peaks::CacheSettings settings;
+	settings.fallbackFolder = dir.path() / "cache";
+	Announcements events;
+	peaks::PeakCache cache(events.notify(), settings);
+
+	const std::vector<float> samples = testSignal(1, 6000, 41);
+	WriteOptions options;
+	options.channels = 1;
+	options.sampleFormat = SampleFormat::Float32;
+	auto writer = AudioFileWriter::create(file.u8string(), options);
+	const std::unique_ptr<peaks::PeakRecorder> recorder = cache.record(9, file.u8string(), 1, 48000.0);
+	size_t done = 0;
+	for (const size_t frames : {1000, 3000, 2000})
+	{
+		writer->write(samples.data() + done, frames);
+		recorder->append(samples.data() + done, frames);
+		done += frames;
+		const peaks::PeakCache::Query query = queryOf(cache, 9, 0, done, 100);
+		CHECK(query.status.state == peaks::State::Recording);
+		CHECK(query.status.frames == done);
+		const std::vector<float> prefix(samples.begin(), samples.begin() + static_cast<std::ptrdiff_t>(done));
+		checkColumns(query.columns, build(prefix, 1, peaks::defaultLevels()));
+	}
+	const Json progress = events.waitFor("media.peaksProgress");
+	REQUIRE_FALSE(progress.is_null());
+	CHECK(progress.at("media") == 9);
+	CHECK(progress.at("frames") == 4000);
+	writer->close();
+	writer.reset();
+	recorder->finish();
+	CHECK(statusOf(cache, 9).state == peaks::State::Ready);
+	const Json ready = events.waitFor("media.peaksReady");
+	REQUIRE_FALSE(ready.is_null());
+	CHECK(ready == Json{{"media", 9}, {"frames", 6000}, {"generated", true}});
+	REQUIRE(cache.waitIdle(std::chrono::seconds(10)));
+	cache.sync({});
+	CHECK_FALSE(cache.status(9));
+}
+
 TEST_CASE("finishing a recording returns at once; the worker writes its peak file", "[integration]")
 {
 	const test::TempDir dir;

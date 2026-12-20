@@ -304,7 +304,13 @@ the plugin before the values set. The native project entry saves it as base64, a
 instrument device's state file under `plugins/`; a file without GNUbase's entry reads the id and state from the device.
 Automation lanes can target the reported parameters as `instrument` targets and play into the plugin. Loading another
 instrument clears its state and values, and the hosted instrument's parameter changes survive undo, redo and a project
-round trip ([plugin-slots.md](plugin-slots.md#instrument-slots-73)).
+round trip ([plugin-slots.md](plugin-slots.md#instrument-slots-73)). A hosted instrument's presets are listed, stepped,
+saved and loaded through the plugin preset commands with the channel's id as the slot, in GNUbase's `Plugin Presets`
+folder and the plugin's format-native presets; loading one replaces the sound in one undo step named Load plugin preset.
+The rack's and panel's preset browser opens for hosted instruments too: it lists the plugin's factory presets once
+background discovery finishes and GNUbase user presets, saves the live state and attributes with `plugin.savePreset`,
+loads a chosen preset with `plugin.loadPreset` on a background job, removes a user preset with `plugin.removePreset` and
+follows `plugin.presetsChanged`; Rename and Default are disabled, and Remove only enables on user presets.
 
 ## Remaining work
 
@@ -315,7 +321,7 @@ this slice; #122, #123 and #195 remain open with partial work merged.
 
 Third-party instruments are offered in the instrument selector and the add track and Add Rack Instrument dialogs, and
 the engine hosts plugin instruments in `channel.set`, `track.add` and `instrument.createRack` (#73), with their
-parameters, state and automation wired. Native editors, generic control panels and presets for third-party instruments
+parameters, state, presets and automation wired. Native editors and generic control panels for third-party instruments
 are still to come, as are the conditional Activate Outputs and Side-Chaining controls (reference manual pp. 987–988)
 for instruments with extra outputs or side-chain inputs; built-in instruments expose one output and no side-chain input,
 while a hosted instrument's side-chain sources are set with `instrument.setSideChain` through the engine API
@@ -433,9 +439,14 @@ hides, shows and closes two panels through the menu commands and checks their ch
 The third-party instrument tests in `tests/instrumentrack_ui_tests.cpp` scan the test plugins and check that the
 selector lists the scanned instrument while leaving the scanned effect out, searches it by name, loads it through
 `channel.set`, follows hiding and the active collection, and checks that Add Rack Instrument lists it and creates a
-return with it. `tests/instrumenthosting_tests.cpp` checks that `instrument.createRack` accepts an offered plugin
-instrument and refuses an effect, an unknown plugin and a hidden one, that a hosted instrument's parameters and state
-survive a project save and load and render the same in process and every hosting mode, and that its state is saved as
-the instrument device's state file in the container; `tests/pluginparameters_tests.cpp` checks that a hosted
-instrument's reported parameters are listed, set, undone and redone, survive a project round trip, and take the
-plugin's fresh values on a rescan.
+return with it. Its hosted preset browser test scans the test synth with factory presets, waits for background discovery
+in the open browser, loads factory and saved user presets with attributes, removes a user preset, follows presets saved
+and removed by another client, and checks the disabled Rename, Default and factory Remove buttons.
+`tests/instrumenthosting_tests.cpp` checks that `instrument.createRack` accepts an offered plugin instrument and refuses
+an effect, an unknown plugin and a hidden one, that a hosted instrument's parameters and state survive a project save
+and load and render the same in process and every hosting mode, and that its state is saved as the instrument device's
+state file in the container; `tests/pluginparameters_tests.cpp` checks that a hosted instrument's reported parameters
+are listed, set, undone and redone, survive a project round trip, and take the plugin's fresh values on a rescan.
+`tests/mcptools_tests.cpp` scans the test synth through MCP, sets a hosted instrument's Volume through `parameter.set`,
+plays a part's note and injected MIDI into it and receives what it played and its rendered audio, and loads a project
+file with a hosted instrument's state and reads the state's parameter values back.

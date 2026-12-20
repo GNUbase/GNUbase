@@ -12,8 +12,9 @@ GNUbase's own minimal plugins for testing plugin hosting (#63). They are small, 
 | crash | `org.gnubase.test.crash` | Crashes with an access violation as soon as Crash is set to On, on whichever thread sets it, or when it loads a state saved with Crash on load On (see below). | Crash, Crash on load (Off, On) |
 | hang | `org.gnubase.test.hang` | Stops responding forever as soon as Hang is set to On, on whichever thread sets it, or when it loads a state saved with Hang on load On. | Hang, Hang on load (Off, On) |
 | stateblob | `org.gnubase.test.stateblob` | Saves "Size" bytes of pseudo-random data generated from "Seed", with a header and a checksum, and refuses to load a state whose length or checksum is wrong. | Seed, Size (0 to 16 MiB, default 64 KiB) |
-| sidechain | `org.gnubase.test.sidechain` | Adds its side-chain input to its main input; the test format gives it a side-chain input port. | none |
-| sidechaininstrument | `org.gnubase.test.sidechaininstrument` | Instrument: outputs its side-chain input; the test format gives it one side-chain input port and no other audio input. | none |
+| sidechain | `org.gnubase.test.sidechain` | Adds its side-chain input to its main input; the CLAP and test format wrappers give it a side-chain input port. | none |
+| sidechaininstrument | `org.gnubase.test.sidechaininstrument` | Instrument: outputs its side-chain input; the CLAP and test format wrappers give it one side-chain input port and no other audio input. | none |
+| editor | `org.gnubase.test.editor` | Only in the test format: asks its host through `HostGui` to resize, show, hide or close its editor. | Request (resize, show, hide, closed), Width, Height, Destroyed |
 
 Every plugin has a stereo output port; all but the synth have a stereo input port. Every plugin has parameters and state; the state of all but stateblob is the list of parameter values. Gain also has three factory presets (Unity, Loud and Quiet), which the CLAP wrapper offers through a preset discovery provider and preset-load, and the test format offers through `plugin::Presets`.
 
@@ -31,10 +32,11 @@ Setting Crash on load or Hang on load does nothing by itself, so a host can save
 - `common/testplugin.h`, `common/testplugin.cpp`: the format-independent plugin interface (parameters, events, process, state, latency) and its defaults.
 - `common/<name>.cpp`: one file per plugin, each defining `pluginDescriptor()` and `createPlugin()`.
 - `clap/wrapper.cpp`: turns a test plugin into a CLAP plugin: `clap_entry`, a factory with one plugin, a preset
-  discovery provider for its factory presets, and the audio-ports, note-ports, note-name (instruments only),
-  remote-controls, params, state, preset-load, latency, tail, render and gui extensions (the synth's longest release,
-  0 for the others; none of them requires hard real time; the fake editor reports sizes, resizing and host requests
-  such as resize and close without an OS window).
+  discovery provider for its factory presets, and the audio-ports, configurable-audio-ports, audio-ports-activation,
+  note-ports, note-name (instruments only), remote-controls, params, state, preset-load, latency, tail, render and gui
+  extensions (the synth's longest release, 0 for the others; none of them requires hard real time; the side-chain test
+  plugins get a side-chain input port; the layouts are mono or stereo; the fake editor reports sizes, resizing and
+  host requests such as resize and close without an OS window).
 - `vst3/wrapper.cpp`: turns a test plugin into a VST3 plugin: the module entry points and `GetPluginFactory`, a factory with one class, and a single component that is processor and edit controller at once (see below).
 - `common/Info.plist.in`: the Info.plist of the macOS bundles of both formats.
 
@@ -45,7 +47,7 @@ Each plugin is built from its own file plus the shared code into a plugin of its
 The VST3 wrapper uses only the interface headers of the VST3 SDK (`ext/vst3sdk/pluginterfaces`) and implements the interfaces itself. It refers to the SDK's namespace through the `vst` alias from `src/pluginhost/vst3/vst3ns.h` ([docs/dependencies.md](../../docs/dependencies.md#vst3-sdk)). What differs from CLAP:
 
 - **One object.** Each plugin's component (`IComponent`, `IAudioProcessor`) is also its edit controller (`IEditController`): `getControllerClassId` returns `kNotImplemented`, and hosts query the controller from the component. The class isn't distributable (`classFlags` 0). The factory implements `IPluginFactory3`; the class id is hashed from the plugin's id, so it is stable across builds.
-- **Normalized parameters.** Hosts see values from 0 to 1, mapped linearly onto each parameter's range. Stepped parameters have `stepCount` set and follow VST3's rule for discrete values: of n steps, step k is k/n, and a normalized value v is step min(n, floor(v·(n+1))). Parameters with value names are lists. Parameter changes from the host's queues are applied as steps at their sample offsets, not as ramps; the points of all queues and the note events are sorted by time, those at the same time in the order the host sent them.
+- **Normalized parameters.** Hosts see values from 0 to 1, mapped linearly onto each parameter's range. Stepped parameters have `stepCount` set and follow VST3's rule for discrete values: of n steps, step k is k/n, and a normalized value v is step min(n, floor(v·(n+1))). Parameters with value names are lists. Parameter changes from the host's queues are linear segments as VST3 defines them: the first point sets the value, and each later point ramps linearly from the previous point's offset to its own; the points of all queues and the note events are sorted by time, those at the same time in the order the host sent them.
 - **Who sets values.** While the plugin is active, the processor owns the values: `setParamNormalized` on the controller doesn't change them then, because the host sends the same change to the processor. While inactive, `setParamNormalized` sets the value on the main thread, like CLAP's parameter flush, so it is the main-thread trigger of crash and hang.
 - **Restart.** The latency plugin asks for a restart on the audio thread. VST3 only allows `restartComponent` on the main thread, so the wrapper passes it on with `kLatencyChanged` the next time the host calls `setParamNormalized`, which hosts do for every change they send to the processor. `setState` calls `restartComponent` with `kParamValuesChanged`, plus `kLatencyChanged` when the loaded state changed the latency of an active plugin.
 - **Reset.** `setActive(true)` and `setProcessing(false)` reset the plugin's state, like CLAP's `reset`: no synth voice survives a restart, e.g. for a new latency or sample rate.
@@ -83,6 +85,7 @@ extensions in process and through a host process. The tests' host, `gnubase-test
 plus that format; the tests also create the plugins in the test process through it, to compare the hosted output with
 the in-process one. `tests/clap_adapter_tests.cpp` loads the CLAP files through the CLAP adapter (#67), in the test
 process and in a plugin host process, and compares each with the same plugin through the test format, bit for bit; the
-hosted comparison also checks note ports, remote controls and the render extension.
+hosted comparison also checks note ports, remote controls and the render extension, and the side-chain test plugins'
+ports and output, configurable layouts and port activation match the test format and pass through host processes.
 
 `tests/vst3_adapter_tests.cpp` loads the VST3 builds through the VST3 adapter (#68): every plugin in the test process, gain compared bit for bit with the same plugin in a plugin host process, the synth's notes, the latency restart, the 1024 parameters and their automation, the state blob through the adapter's `.vstpreset`, crash and hang in a host process, which fails while the test process runs on, and the adapter test plugin's note ports and note names in process and through a host process. The adapter's own VST3 plugin, which covers what these don't (a separate controller, units, programs, MIDI mapping, note expressions, output events), is in `tests/vst3adapter`.
