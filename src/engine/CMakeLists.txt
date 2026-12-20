@@ -213,6 +213,7 @@ add_library(gnubase-engine STATIC
 	midi/articulationmaps.cpp midi/articulationmaps.h
 	midi/chords.cpp midi/chords.h
 	midi/controllerlanes.cpp midi/controllerlanes.h
+	midi/controllernames.cpp midi/controllernames.h
 	midi/devices.cpp midi/devices.h
 	midi/drummaps.cpp midi/drummaps.h
 	midi/effects.h

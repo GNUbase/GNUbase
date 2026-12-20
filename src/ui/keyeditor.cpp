@@ -2235,7 +2235,7 @@ namespace gnubase::ui
 				controllerValue = std::to_string(parameterValueMidi1(value));
 			else
 				controllerValue = std::to_string(controllerValueMidi1(value));
-			const std::map<std::string, std::string> texts = {{"controllerType", laneDisplayName(type, number)},
+			const std::map<std::string, std::string> texts = {{"controllerType", m_lanes->displayName(type, number)},
 				{"controllerStart", formatTime(format, start, time)}, {"controllerValue", std::move(controllerValue)},
 				{"controllerChannel", std::to_string(event->value("channel", 0) + 1)}};
 			for (const auto& [field, text] : texts)
