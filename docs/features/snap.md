@@ -5,7 +5,8 @@ points, shuffle and snap to zero crossing, and the nudge grid of its own that th
 258, 267). The engine's part is `src/engine/document/snap.h` with the `snap.*` commands and
 `src/engine/document/nudge.h` with the `nudge.*` ones, plus `event.setSnapPoint`, `event.shuffle` and the
 `zeroCrossing` flag of `event.split` and `event.resize` in `eventedits.cpp`; the event display's is in
-`src/ui/eventediting.cpp` and `eventdisplaymenus.cpp`.
+`src/ui/eventediting.cpp` and `eventdisplaymenus.cpp`. The sample editor draws the grid and snaps its range, region edges and snap point to it
+([sample-editor.md](sample-editor.md)).
 
 ## Settings
 
