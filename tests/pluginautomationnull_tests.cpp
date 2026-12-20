@@ -2,6 +2,7 @@
 // Plugin automation interpolation (#70): a linear automation segment reaches a VST3 plugin as breakpoints, which the
 // plugin interpolates linearly, while other formats get sampled values; both render the same ramp within tolerance.
 #include "engine/audio/automation.h"
+#include "engine/document/document.h"
 #include "engine/graph/graph.h"
 #include "engine/plugins/pluginslot.h"
 #include "plugin/extensions.h"
@@ -187,6 +188,104 @@ TEST_CASE("many curved lanes in one interpolating slot leave half of the event b
 	// go past it, so the notes keep their room.
 	CHECK(plugins.size() <= (plugins.capacity() / 2) + (laneCount * 3));
 	CHECK(plugins.size() < plugins.capacity());
+}
+
+TEST_CASE("a hosted plugin instrument's parameters carry interpolation into automation", "[unit]")
+{
+	Project project = newProject();
+	const ObjectId trackId = project.newId();
+	const ObjectId channelId = project.newId();
+	Track track;
+	track.id = trackId;
+	track.type = TrackType::Instrument;
+	track.name = "Instrument";
+	track.channel = channelId;
+	project.trackById[trackId] = track;
+	project.tracks.push_back(trackId);
+	Channel channel;
+	channel.id = channelId;
+	channel.track = trackId;
+	channel.format = ChannelFormat::Stereo;
+	channel.instrument = "vst3:synth";
+	project.channels[channelId] = channel;
+	PluginParameter reported;
+	reported.id = 5;
+	reported.name = "Volume";
+	reported.minimum = -60.0;
+	reported.maximum = 0.0;
+	reported.defaultValue = -12.0;
+	reported.value = -12.0;
+	reported.interpolates = true;
+	project.pluginParameters[channelId].push_back(reported);
+
+	const std::unique_ptr<const RenderSnapshot> snapshot = compile(project, 1);
+	REQUIRE(snapshot != nullptr);
+	REQUIRE(snapshot->channels.size() == 1);
+	const RenderChannel& rendered = snapshot->channels.at(0);
+	if (!rendered.instrumentSlot.has_value())
+	{
+		FAIL("the rendered instrument slot is missing");
+		return;
+	}
+	const RenderSlot& instrumentSlot = *rendered.instrumentSlot;
+	REQUIRE(instrumentSlot.parameterInfos.size() == 1);
+	CHECK(instrumentSlot.parameterInfos.front().interpolates);
+
+	const std::unique_ptr<ChannelAutomation> automation = channelAutomation(rendered, 6.0);
+	const auto found = std::find_if(automation->lanes.begin(), automation->lanes.end(), [](const PlayedLane& lane)
+		{ return lane.target == AutomationTarget{AutomationTargetType::Instrument, 5, 0, 0, 0}; });
+	REQUIRE(found != automation->lanes.end());
+	CHECK(found->kind == PlayedLane::Kind::Instrument);
+	CHECK(found->interpolates);
+	CHECK(found->hostedInstrument);
+}
+
+TEST_CASE("a hosted plugin instrument's lanes break ramps into breakpoints and curves every 32 frames", "[unit]")
+{
+	using Shape = AutomationShape;
+	const auto play = [](bool interpolates, std::vector<RenderAutomationPoint> points)
+	{
+		RenderChannel channel;
+		channel.format = ChannelFormat::Stereo;
+		RenderSlot instrumentSlot;
+		instrumentSlot.id = 9;
+		instrumentSlot.plugin = "vst3:synth";
+		RenderPluginParameter parameter;
+		parameter.id = 5;
+		parameter.interpolates = interpolates;
+		instrumentSlot.parameterInfos.push_back(parameter);
+		channel.instrumentSlot = instrumentSlot;
+		RenderAutomationLane lane;
+		lane.target = {AutomationTargetType::Instrument, 5, 0, 0, 0};
+		lane.points = std::move(points);
+		channel.automation.push_back(std::move(lane));
+
+		AutomationPlayer player;
+		player.setAutomation(channelAutomation(channel, 6.0));
+		graph::EventBuffer source(graph::g_maxEventsPerBlock);
+		graph::EventBuffer fader(graph::g_maxEventsPerBlock);
+		graph::EventBuffer plugins(graph::g_maxEventsPerBlock);
+		const graph::TransportSegment segment{0, 100, 0};
+		const int processor = 0;
+		player.play({true, 0, &segment, 1}, {&processor}, {}, source, fader, plugins);
+		std::vector<uint32_t> offsets;
+		for (const graph::ProcessEvent& event : source)
+			if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter == 5)
+				offsets.push_back(event.offset);
+		return offsets;
+	};
+	const std::vector<RenderAutomationPoint> line{{0, 0.0, Shape::Linear, 0.0}, {1000, 1.0, Shape::Linear, 0.0}};
+	const auto breakpoints = play(true, line);
+	CHECK(std::find(breakpoints.begin(), breakpoints.end(), uint32_t{64}) == breakpoints.end());
+	CHECK(std::find(breakpoints.begin(), breakpoints.end(), uint32_t{99}) != breakpoints.end());
+	const auto sampled = play(false, line);
+	CHECK(std::find(sampled.begin(), sampled.end(), uint32_t{64}) != sampled.end());
+	CHECK(std::find(sampled.begin(), sampled.end(), uint32_t{99}) == sampled.end());
+
+	const std::vector<RenderAutomationPoint> curve{{0, 0.0, Shape::Curve, 0.5}, {1024, 1.0, Shape::Curve, 0.5}};
+	const auto curved = play(false, curve);
+	for (const uint32_t offset : {uint32_t{32}, uint32_t{64}, uint32_t{96}})
+		CHECK(std::find(curved.begin(), curved.end(), offset) != curved.end());
 }
 
 TEST_CASE("a linear automation segment rendered through VST3 and CLAP test plugins nulls", "[integration]")

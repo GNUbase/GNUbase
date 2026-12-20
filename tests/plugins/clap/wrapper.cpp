@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Turns a test plugin (common/testplugin.h) into a CLAP plugin: the entry point, a factory with one plugin, and the
-// audio-ports, note-ports, note-name, remote-controls, params, state, latency, tail and render extensions. Linked into
-// every .clap test plugin.
+// audio-ports, configurable-audio-ports, audio-ports-activation, note-ports, note-name, remote-controls, params, state,
+// latency, tail, render, voice-info and gui extensions. Linked into every .clap test plugin.
 #include "../common/testplugin.h"
 
 #include <clap/clap.h>
@@ -257,10 +257,28 @@ namespace gnubase::testplugins
 				const ClapEventInput in(process.in_events);
 				ClapEventOutput out(process.out_events);
 				ProcessBlock block;
+				const bool instrument = pluginDescriptor().instrument;
+				const bool sidechain = pluginDescriptor().sidechain;
 				if (process.audio_inputs_count > 0)
 				{
-					block.inputs = process.audio_inputs[0].data32;
-					block.inputChannels = process.audio_inputs[0].channel_count;
+					if (instrument)
+					{
+						if (sidechain)
+						{
+							block.sidechain = process.audio_inputs[0].data32;
+							block.sidechainChannels = process.audio_inputs[0].channel_count;
+						}
+					}
+					else
+					{
+						block.inputs = process.audio_inputs[0].data32;
+						block.inputChannels = process.audio_inputs[0].channel_count;
+						if (sidechain && process.audio_inputs_count > 1)
+						{
+							block.sidechain = process.audio_inputs[1].data32;
+							block.sidechainChannels = process.audio_inputs[1].channel_count;
+						}
+					}
 				}
 				if (process.audio_outputs_count > 0)
 				{
@@ -280,20 +298,95 @@ namespace gnubase::testplugins
 		public: // callbacks of the extensions below
 			static uint32_t audioPortCount(const clap_plugin_t* /*plugin*/, bool isInput)
 			{
-				return isInput && pluginDescriptor().instrument ? 0 : 1;
+				const bool instrument = pluginDescriptor().instrument;
+				if (!isInput)
+					return 1;
+				if (instrument)
+					return pluginDescriptor().sidechain ? 1 : 0;
+				return pluginDescriptor().sidechain ? 2 : 1;
 			}
 
 			static bool audioPortInfo(
-				const clap_plugin_t* /*plugin*/, uint32_t index, bool isInput, clap_audio_port_info_t* info)
+				const clap_plugin_t* plugin, uint32_t index, bool isInput, clap_audio_port_info_t* info)
 			{
-				if (index != 0 || (isInput && pluginDescriptor().instrument))
+				const ClapPlugin* self = ClapPlugin::self(plugin);
+				const bool instrument = pluginDescriptor().instrument;
+				if (index >= audioPortCount(plugin, isInput))
 					return false;
-				info->id = 0;
-				copyName(info->name, sizeof(info->name), isInput ? "Main In" : "Main Out");
-				info->flags = CLAP_AUDIO_PORT_IS_MAIN;
-				info->channel_count = g_channels;
-				info->port_type = CLAP_PORT_STEREO;
+				const bool side = isInput && (instrument || index == 1);
+				const uint32_t channels = isInput ? self->m_inputChannels : self->m_outputChannels;
+				const char* name = "Main Out";
+				if (side)
+					name = "Side-chain In";
+				else if (isInput)
+					name = "Main In";
+				info->id = index;
+				copyName(info->name, sizeof(info->name), name);
+				info->flags = side ? 0 : CLAP_AUDIO_PORT_IS_MAIN;
+				info->channel_count = channels;
+				info->port_type = channels == 1 ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
 				info->in_place_pair = CLAP_INVALID_ID;
+				return true;
+			}
+
+			// ConfigurableAudioPorts: the main ports only, mono or stereo, all requests or none, as the test format.
+			static uint32_t inputPortCount()
+			{
+				const bool instrument = pluginDescriptor().instrument;
+				if (instrument)
+					return pluginDescriptor().sidechain ? 1 : 0;
+				return pluginDescriptor().sidechain ? 2 : 1;
+			}
+
+			static bool validConfiguration(
+				const clap_plugin_t* plugin, const clap_audio_port_configuration_request_t* requests, uint32_t count)
+			{
+				if (plugin == nullptr || (requests == nullptr && count > 0))
+					return false;
+				const uint32_t inputs = inputPortCount();
+				for (uint32_t i = 0; i < count; ++i)
+				{
+					const clap_audio_port_configuration_request_t& request = requests[i];
+					const uint32_t ports = request.is_input ? inputs : 1;
+					if (request.port_index >= ports || request.channel_count == 0 || request.channel_count > 2 ||
+						request.port_type == nullptr)
+						return false;
+					const char* expected = request.channel_count == 1 ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
+					if (std::strcmp(request.port_type, expected) != 0)
+						return false;
+				}
+				return true;
+			}
+
+			static bool canApplyConfiguration(
+				const clap_plugin_t* plugin, const clap_audio_port_configuration_request_t* requests, uint32_t count)
+			{
+				return validConfiguration(plugin, requests, count);
+			}
+
+			static bool applyConfiguration(
+				const clap_plugin_t* plugin, const clap_audio_port_configuration_request_t* requests, uint32_t count)
+			{
+				if (!validConfiguration(plugin, requests, count))
+					return false;
+				ClapPlugin* self = ClapPlugin::self(plugin);
+				for (uint32_t i = 0; i < count; ++i)
+				{
+					const clap_audio_port_configuration_request_t& request = requests[i];
+					if (request.is_input)
+						self->m_inputChannels = request.channel_count;
+					else
+						self->m_outputChannels = request.channel_count;
+				}
+				return true;
+			}
+
+			// AudioPortsActivation: the test plugins switch ports only while inactive.
+			static bool canActivateWhileProcessing(const clap_plugin_t* /*plugin*/) { return false; }
+
+			static bool setActive(const clap_plugin_t* /*plugin*/, bool /*input*/, uint32_t /*index*/, bool /*active*/,
+				uint32_t /*sampleSize*/)
+			{
 				return true;
 			}
 
@@ -451,6 +544,17 @@ namespace gnubase::testplugins
 			{
 				const double seconds = self(plugin)->m_core->tailSeconds();
 				return static_cast<uint32_t>(std::ceil(seconds * self(plugin)->m_sampleRate));
+			}
+
+			// Voices: every test plugin reports the same 16 of 32 voices the test format does.
+			static bool voiceInfo(const clap_plugin_t* /*plugin*/, clap_voice_info_t* info)
+			{
+				if (info == nullptr)
+					return false;
+				*info = clap_voice_info_t{};
+				info->voice_count = 16;
+				info->voice_capacity = 32;
+				return true;
 			}
 
 			// The render extension: the test plugins don't depend on real time, and take every mode.
@@ -621,9 +725,15 @@ namespace gnubase::testplugins
 			std::string m_guiTitle;
 			uint32_t m_guiWidth = 640;
 			uint32_t m_guiHeight = 480;
+			uint32_t m_inputChannels = g_channels;
+			uint32_t m_outputChannels = g_channels;
 		};
 
 		const clap_plugin_audio_ports_t g_audioPorts = {ClapPlugin::audioPortCount, ClapPlugin::audioPortInfo};
+		const clap_plugin_configurable_audio_ports_t g_configurableAudioPorts = {
+			ClapPlugin::canApplyConfiguration, ClapPlugin::applyConfiguration};
+		const clap_plugin_audio_ports_activation_t g_audioPortsActivation = {
+			ClapPlugin::canActivateWhileProcessing, ClapPlugin::setActive};
 		const clap_plugin_note_ports_t g_notePorts = {ClapPlugin::notePortCount, ClapPlugin::notePortInfo};
 		const clap_plugin_note_name_t g_noteNames = {ClapPlugin::noteNameCount, ClapPlugin::noteName};
 		const clap_plugin_remote_controls_t g_remoteControls = {
@@ -634,6 +744,7 @@ namespace gnubase::testplugins
 		const clap_plugin_preset_load_t g_presetLoad = {ClapPlugin::fromLocation};
 		const clap_plugin_latency_t g_latency = {ClapPlugin::latency};
 		const clap_plugin_tail_t g_tail = {ClapPlugin::tail};
+		const clap_plugin_voice_info_t g_voiceInfo = {ClapPlugin::voiceInfo};
 		const clap_plugin_render_t g_render = {ClapPlugin::hasHardRealtimeRequirement, ClapPlugin::setRenderMode};
 		const clap_plugin_gui_t g_gui = {ClapPlugin::guiIsApiSupported, ClapPlugin::guiGetPreferredApi,
 			ClapPlugin::guiCreate, ClapPlugin::guiDestroy, ClapPlugin::guiSetScale, ClapPlugin::guiGetSize,
@@ -645,6 +756,12 @@ namespace gnubase::testplugins
 		{
 			if (std::strcmp(id, CLAP_EXT_AUDIO_PORTS) == 0)
 				return &g_audioPorts;
+			if (std::strcmp(id, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS) == 0 ||
+				std::strcmp(id, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT) == 0)
+				return &g_configurableAudioPorts;
+			if (std::strcmp(id, CLAP_EXT_AUDIO_PORTS_ACTIVATION) == 0 ||
+				std::strcmp(id, CLAP_EXT_AUDIO_PORTS_ACTIVATION_COMPAT) == 0)
+				return &g_audioPortsActivation;
 			if (std::strcmp(id, CLAP_EXT_NOTE_PORTS) == 0 && pluginDescriptor().instrument)
 				return &g_notePorts;
 			if (std::strcmp(id, CLAP_EXT_NOTE_NAME) == 0 && pluginDescriptor().instrument)
@@ -663,6 +780,8 @@ namespace gnubase::testplugins
 				return &g_tail;
 			if (std::strcmp(id, CLAP_EXT_RENDER) == 0)
 				return &g_render;
+			if (std::strcmp(id, CLAP_EXT_VOICE_INFO) == 0)
+				return &g_voiceInfo;
 			if (std::strcmp(id, CLAP_EXT_GUI) == 0)
 				return &g_gui;
 			return nullptr;

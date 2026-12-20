@@ -77,6 +77,17 @@ namespace gnubase::ui
 				static_cast<int>(std::lround(size.x)), static_cast<int>(std::lround(size.y))};
 		}
 
+		// The pixels RmlUi's hit test gives the element: those whose centre is in its box, so a pixel whose centre is
+		// on an edge belongs to the box that starts there.
+		Rect hitBox(Rml::Element& element)
+		{
+			const Rml::Vector2f offset = element.GetAbsoluteOffset(Rml::BoxArea::Border);
+			const Rml::Vector2f size = element.GetBox().GetSize(Rml::BoxArea::Border);
+			const auto first = [](float edge) { return static_cast<int>(std::ceil(edge - 0.5F)); };
+			return {first(offset.x), first(offset.y), first(offset.x + size.x) - first(offset.x),
+				first(offset.y + size.y) - first(offset.y)};
+		}
+
 		Json node(Rml::Element& element, int depth)
 		{
 			if (const auto* text = rmlui_dynamic_cast<Rml::ElementText*>(&element))
@@ -239,12 +250,14 @@ namespace gnubase::ui
 
 		bool pointInView(Window& window, Rml::Element& element, const Point& point)
 		{
-			// RmlUi's hit test includes the boundary, which a rounded centre can lie on, e.g. an end marker.
+			// RmlUi's hit test takes a pixel whose centre is in a box, so the far edges of the window and of a clipping
+			// region are outside.
 			const Size size = window.pixelSize();
-			if (point.x < 0 || point.y < 0 || point.x > size.width || point.y > size.height)
+			if (point.x < 0 || point.y < 0 || point.x >= size.width || point.y >= size.height)
 				return false;
 			Rml::Rectanglei clip;
-			return !Rml::ElementUtilities::GetClippingRegion(&element, clip) || clip.Contains({point.x, point.y});
+			return !Rml::ElementUtilities::GetClippingRegion(&element, clip) ||
+				(point.x >= clip.Left() && point.x < clip.Right() && point.y >= clip.Top() && point.y < clip.Bottom());
 		}
 
 		// The target's point, or the centre of its element as it is now. As a user would, an element whose centre its
@@ -261,7 +274,7 @@ namespace gnubase::ui
 			if (target.selector.empty())
 				throw std::invalid_argument("needs a selector or x and y");
 			Rml::Element& element = targetElement(window, target);
-			Rect bounds = box(element);
+			Rect bounds = hitBox(element);
 			Point point{bounds.x + (bounds.width / 2), bounds.y + (bounds.height / 2)};
 			if (!pointInView(window, element, point))
 			{
@@ -270,7 +283,7 @@ namespace gnubase::ui
 						target.selector + " and the other end of the drag can't both be in view");
 				element.ScrollIntoView({Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest,
 					Rml::ScrollBehavior::Instant, Rml::ScrollParentage::All});
-				bounds = box(element);
+				bounds = hitBox(element);
 				point = {bounds.x + (bounds.width / 2), bounds.y + (bounds.height / 2)};
 				if (!pointInView(window, element, point))
 					throw std::invalid_argument(target.selector + " has its centre hidden after scrolling");
@@ -506,8 +519,8 @@ namespace gnubase::ui
 		const Rml::Context& context = updated(shown);
 		const Point at = targetPoint(shown, target);
 		// Read before the drop, whose handlers may change the element or remove it.
-		Json result = {
-			{"element", nodeOrNull(context.GetElementAtPoint({static_cast<float>(at.x), static_cast<float>(at.y)}))}};
+		Json result = {{"element",
+			nodeOrNull(context.GetElementAtPoint({static_cast<float>(at.x) + 0.5F, static_cast<float>(at.y) + 0.5F}))}};
 		dropFiles(shown, at, files);
 		m_shell.inputHandled();
 		shown.requestRender();

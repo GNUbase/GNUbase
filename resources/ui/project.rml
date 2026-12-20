@@ -242,6 +242,9 @@
 	<menu id="file-menu">
 		<menuitem command="file.new" data-i18n="menu.file.newProject">New Project</menuitem>
 		<menuitem command="file.open" data-i18n="menu.file.open">Open...</menuitem>
+		<menuitem id="recent-projects-submenu" disabled><span data-i18n="menu.file.recentProjects">Recent Projects</span>
+			<menu id="recent-projects-menu"/>
+		</menuitem>
 		<menuseparator/>
 		<menuitem command="file.save" data-i18n="menu.file.save">Save</menuitem>
 		<menuitem command="file.saveAs" data-i18n="menu.file.saveAs">Save As...</menuitem>

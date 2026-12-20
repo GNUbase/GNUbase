@@ -99,6 +99,12 @@ namespace gnubase::engine
 		using Points = std::vector<RenderAutomationPoint>;
 		using Kind = PlayedLane::Kind;
 
+		// A lane of a parameter that a plugin plays, in a slot or of a hosted plugin instrument.
+		bool pluginLane(const PlayedLane& lane) noexcept
+		{
+			return lane.kind == Kind::Plugin || lane.hostedInstrument;
+		}
+
 		// Where a block's automation events go: see AutomationPlayer::play.
 		struct Outputs
 		{
@@ -349,7 +355,7 @@ namespace gnubase::engine
 
 		std::optional<double> chasedValue(const PlayedLane& lane, int64_t position)
 		{
-			if (lane.kind == Kind::Plugin && !inGap(lane.points, position))
+			if (pluginLane(lane) && !inGap(lane.points, position))
 				return pluginValue(lane.points, position);
 			return chasedValue(lane.points, lane.shared, position);
 		}
@@ -396,7 +402,7 @@ namespace gnubase::engine
 		{
 			if (from.shape == AutomationShape::Step || position <= from.position)
 				return false;
-			const int64_t interval = lane.kind == Kind::Plugin && from.shape == AutomationShape::Curve
+			const int64_t interval = pluginLane(lane) && from.shape == AutomationShape::Curve
 				? plugin::g_minParameterSubBlock
 				: g_automationInterval;
 			if ((position - from.position) % interval != 0)
@@ -421,7 +427,7 @@ namespace gnubase::engine
 		// plugin interpolates between changes.
 		bool playsBreakpoints(const PlayedLane& lane) noexcept
 		{
-			return lane.kind == Kind::Plugin && lane.interpolates;
+			return pluginLane(lane) && lane.interpolates;
 		}
 
 		void playBreakpointLane(const PlayedLane& lane, const graph::TransportSegment& segment, bool jump, bool chased,
@@ -534,7 +540,7 @@ namespace gnubase::engine
 				{
 					// Only what glides follows a straight ramp exactly; everything else goes in pieces.
 					const bool pieces = !glides || from.shape == AutomationShape::Curve;
-					const int64_t grid = lane.kind == Kind::Plugin && from.shape == AutomationShape::Curve
+					const int64_t grid = pluginLane(lane) && from.shape == AutomationShape::Curve
 						? plugin::g_minParameterSubBlock
 						: g_automationInterval;
 					for (int64_t piece = at; piece < until;)
@@ -554,7 +560,7 @@ namespace gnubase::engine
 							stepsAt(lane, from, to, piece))
 						{
 							const double value =
-								lane.kind == Kind::Plugin ? betweenPlugin(from, to, piece) : between(from, to, piece);
+								pluginLane(lane) ? betweenPlugin(from, to, piece) : between(from, to, piece);
 							emit(lane, offset(piece), value, 0, out);
 						}
 						piece = pieceEnd;
@@ -638,6 +644,8 @@ namespace gnubase::engine
 				PlayedLane lane{{AutomationTargetType::Instrument, parameter.id, 0, 0, 0}, Kind::Instrument,
 					parameter.id, reported ? parameter.value : set->second, parameter.minimum, parameter.maximum, {}};
 				lane.reported = reported;
+				lane.interpolates = parameter.interpolates;
+				lane.hostedInstrument = true;
 				lanes.push_back(std::move(lane));
 			}
 		// The parameters of the MIDI effects in its MIDI insert and send slots, for its sequencer.
@@ -793,7 +801,8 @@ namespace gnubase::engine
 		if (std::tie(target, kind, parameter, minimum, maximum, points) !=
 			std::tie(other.target, other.kind, other.parameter, other.minimum, other.maximum, other.points))
 			return false;
-		if (reported != other.reported || interpolates != other.interpolates)
+		if (reported != other.reported || interpolates != other.interpolates ||
+			hostedInstrument != other.hostedInstrument)
 			return false;
 		// A reported static value is the plugin's own: its changes must not make the channel send its lanes again
 		// (#70). A value set by the host does, so that it reaches the plugin.

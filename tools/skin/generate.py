@@ -1131,15 +1131,19 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".editor-visibility-check.partial", {"decorator": skin("checkbox-mixed")}),
         # Tracks that can't show in the editor, hidden in the project window or holding locked events, dimmed
         (".editor-visibility-track.unavailable", {"color": c["textMuted"]}),
-        # The key editor (docs/features/key-editor.md): the keyboard's white and black keys, the keys of selected
-        # notes lit, the grid's rows of black keys darker, the notes, selected ones in the second accent, those
-        # outside the part editing mode dimmed, the note being drawn with its velocity, and the step input cursor
+        # The key editor (docs/features/key-editor.md): the keyboard's white and black keys, the key at the mouse's
+        # pitch in the note display highlighted, the keys of selected notes lit, the grid's rows of black keys darker,
+        # the notes, selected ones in the second accent, those outside the part editing mode dimmed, the note being
+        # drawn with its velocity, and the step input cursor
         (".key-editor-key", {"background-color": mix(c["surfaceRaised"], ivory, .8), "color": ebony,
                              "border-bottom-width": f"{widths['hairline']}px",
                              "border-bottom-color": c["textMuted"], "font-size": f"{sizes['micro']}dp"}),
         (".key-editor-key.black", {"background-color": ebony, "color": ivory, "border-bottom-color": ebony}),
+        (".key-editor-key.mouse-pitch",
+         {"background-color": mix(mix(c["surfaceRaised"], ivory, .8), c["accent"], .45)}),
+        (".key-editor-key.black.mouse-pitch", {"background-color": mix(ebony, c["accent"], .45)}),
         (".key-editor-key.selected", {"background-color": c["accent"]}),
-        (".key-editor-key.black.selected", {"border-bottom-color": c["accent"]}),
+        (".key-editor-key.black.selected", {"background-color": c["accent"], "border-bottom-color": c["accent"]}),
         (".key-editor-grid", {"background-color": c["surface"]}),
         (".key-editor-row", {"border-bottom-width": f"{widths['hairline']}px",
                              "border-bottom-color": mix(c["surface"], c["border"], .5)}),
@@ -1261,8 +1265,12 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                         "border-width": f"{widths['hairline']}px", "border-color": c["accent"]}),
         (".ape-event.selected", {"background-color": mix(c["surfaceRaised"], c["accent2"], .5),
                                  "border-color": c["text"]}),
-        (".ape-event.muted, .ape-event.inactive, .ape-event.outside",
+        (".ape-event.muted, .ape-event.inactive, .ape-event.outside, .audio-part-editor.part-borders .ape-event.other-part",
          {"background-color": mix(c["surface"], c["textMuted"], .3), "border-color": c["textMuted"]}),
+        (".ape-part-border", {"color": c["accent"], "border-left-width": f"{widths['focus']}dp",
+                              "border-left-color": c["accent"]}),
+        (".ape-part-border[edge=end]", {"border-left-width": "0dp", "border-right-width": f"{widths['focus']}dp",
+                                        "border-right-color": c["accent"]}),
         (".audio-part-editor .editor-part", {"color": c["textMuted"], "border-width": f"{widths['hairline']}dp",
                                              "border-color": c["border"],
                                              "background-color": mix(c["surface"], c["surfaceRaised"], .5)}),

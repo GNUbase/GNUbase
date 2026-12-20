@@ -256,13 +256,16 @@ namespace gnubase::app
 		};
 
 		constexpr std::array<ProjectCommand, 108> g_projectCommands{{
-			{"zoom.in", "Zooms the project window in.", "H"},
-			{"zoom.out", "Zooms the project window out.", "G"},
+			{"zoom.in", "Zooms the project window, or the focused audio part editor, in.", "H"},
+			{"zoom.out", "Zooms the project window, or the focused audio part editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
 			{"zoom.outVertically", "Makes the project window's tracks lower.", "Shift+G"},
-			{"zoom.full", "Shows the whole project in the project window.", "Shift+F"},
-			{"zoom.undo", "Undoes the project window's last zoom.", nullptr},
-			{"zoom.redo", "Redoes the project window's last undone zoom.", nullptr},
+			{"zoom.full",
+				"Shows the whole project in the project window, or the whole range of the focused audio part editor.",
+				"Shift+F"},
+			{"zoom.undo", "Undoes the last zoom of the project window or the focused audio part editor.", nullptr},
+			{"zoom.redo", "Redoes the last undone zoom of the project window or the focused audio part editor.",
+				nullptr},
 			{"view.autoScroll", "Switches the project window's auto-scroll on or off.", "F"},
 			// Nudge Cursor Left and Right (reference manual p. 300), bound everywhere with the transport's keys.
 			{"locate.nudgeCursorLeft", "Moves the project cursor left by a grid step.", nullptr},
@@ -1694,7 +1697,8 @@ namespace gnubase::app
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "keyEditor"});
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
-				if (ui::AudioPartEditor::nudgeAction(command.id) || std::string(command.id) == "edit.snap")
+				if (ui::AudioPartEditor::nudgeAction(command.id) || ui::AudioPartEditor::zoomAction(command.id) ||
+					std::string(command.id) == "edit.snap")
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
 				if (ui::SampleEditor::isProcessCommand(command.id))
 				{
@@ -2738,6 +2742,7 @@ namespace gnubase::app
 		m_toolbarQuantize.reset();
 		m_statusLine.reset();
 		m_workspacesMenu.reset();
+		m_recentProjectsMenu.reset();
 		m_menu.reset();
 		m_eventDisplay.reset();
 		m_transportBar.reset();
@@ -2866,6 +2871,9 @@ namespace gnubase::app
 		applyKeySettings(); // Edit > Macros
 		if (Rml::Element* workspaces = document.GetElementById("workspaces-menu"))
 			m_workspacesMenu = std::make_unique<ui::WorkspacesMenu>(m_binding, m_strings, *workspaces);
+		if (Rml::Element* recent = document.GetElementById("recent-projects-menu"))
+			m_recentProjectsMenu = std::make_unique<ui::RecentProjectsMenu>(
+				m_binding, *recent, [this](const std::string& file) { m_files.openFile(m_main, file); });
 		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
 		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding, m_strings);
@@ -3287,6 +3295,17 @@ namespace gnubase::app
 		actions.choosePicture = [this](const Rml::Element& from, uint64_t track) { choosePicture(from, track); };
 		// Later in the step: the click may be in the channel settings window, which opening it would rebuild.
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
+		// Show Automated QC Assignments (reference manual pp. 1012-1013): opens the automation tracks in the project
+		// window, later in the step.
+		actions.showAutomation = [this](uint64_t track, const std::vector<engine::Json>& targets)
+		{
+			m_shell.post(
+				[this, track, targets]
+				{
+					if (m_eventDisplay)
+						m_eventDisplay->showAutomationTargets(track, targets);
+				});
+		};
 		// Add Effect Track to Send (p. 554): the add track dialog's effect page, in the mixer's window, later in the
 		// step, outside the drop-down list's event. The new track goes below the track whose send it is.
 		actions.addEffectTrack = [this](Rml::Element& from, uint64_t track, int send)
@@ -4584,6 +4603,13 @@ namespace gnubase::app
 				audio->nudge(*action);
 				return;
 			}
+		// The zoom commands zoom the focused audio part editor's time axis.
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
+			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+			{
+				audio->zoom(*action);
+				return;
+			}
 		if (m_eventDisplay)
 			m_eventDisplay->actions().at(id)();
 	}
@@ -4606,6 +4632,9 @@ namespace gnubase::app
 		if (ui::AudioPartEditor::nudgeAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canNudge();
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
+			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+				return audio->canZoom(*action);
 		return m_eventDisplay != nullptr && m_eventDisplay->canRun(id);
 	}
 

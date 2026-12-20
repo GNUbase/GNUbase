@@ -165,7 +165,8 @@ and undo.
   device's output (a dummy loopback), the panel saying so and sending nothing once the device has no output, another
   panel chosen, and none once the device's panels are gone.
 - `tests/midioutput_tests.cpp`: `midiDevice.sendControl` sending a panel's controls to the device's output on the
-  panel's channel, nothing without an output, refusing values outside the range, a switch's values between its two,
-  and panels and controls the device doesn't have; `midiDevice.set` keeping panels when left out, removing them with
-  an empty list, and refusing two panels or controls of one name, a default outside the range and a switch's default
-  between its min and its max.
+  panel's channel, nothing without an output, refusing values outside the range, a switch's values between its two, and
+  panels and controls the device doesn't have; `midiDevice.set` keeping panels when left out, removing them with an
+  empty list, and refusing two panels or controls of one name, a default outside the range and a switch's default
+  between its min and its max. `tests/localizeddialogs_ui_tests.cpp` audits the MIDI device manager, Import MIDI Devices
+  and Device Panel in pseudo mode, with device, bank, patch, port and panel names as user data.
