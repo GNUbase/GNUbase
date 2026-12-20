@@ -1343,7 +1343,7 @@ TEST_CASE("a new group or effect track for selected tracks takes their outputs o
 	CHECK_THAT(reject(client, "track.add", {{"type", "group"}, {"tracks", ids}, {"send", 1}}),
 		ContainsSubstring("only effect tracks"));
 	CHECK_THAT(
-		reject(client, "track.add", {{"type", "effect"}, {"tracks", ids}, {"send", 9}}), ContainsSubstring("send"));
+		reject(client, "track.add", {{"type", "effect"}, {"tracks", ids}, {"send", 17}}), ContainsSubstring("send"));
 	CHECK_THAT(reject(client, "track.add", {{"type", "effect"}, {"send", 1}}), ContainsSubstring("send needs tracks"));
 }
 
