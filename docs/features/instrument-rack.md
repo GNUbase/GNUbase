@@ -449,5 +449,6 @@ and load and render the same in process and every hosting mode, and that its sta
 state file in the container; `tests/pluginparameters_tests.cpp` checks that a hosted instrument's reported parameters
 are listed, set, undone and redone, survive a project round trip, and take the plugin's fresh values on a rescan.
 `tests/mcptools_tests.cpp` scans the test synth through MCP, sets a hosted instrument's Volume through `parameter.set`,
-plays a part's note and injected MIDI into it and receives what it played and its rendered audio, and loads a project
-file with a hosted instrument's state and reads the state's parameter values back.
+plays a part's note and injected MIDI into it and receives what it played and its rendered audio, loads a project file
+with a hosted instrument's state and reads the state's parameter values back, and lists, saves, loads, steps and
+removes its presets through its channel id.

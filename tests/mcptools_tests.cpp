@@ -1246,6 +1246,148 @@ TEST_CASE("MCP clients save and load a hosted instrument's parameters and state"
 	CHECK(channelJson.at("instrumentState") == encoded);
 }
 
+TEST_CASE("MCP clients list, load, save, step and remove a hosted instrument's presets", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	useTestPluginHost(engine);
+	McpClient mcp(engine);
+	mcp.call("project_new");
+	mcp.call(
+		"audio_setDevice", {{"sampleRate", 48000.0}, {"blockSize", 128}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "synth.test") == "test:synth");
+
+	const Json track = mcp.call("track_add", {{"type", "instrument"}});
+	const int64_t channel = idOf(track.at("channel"));
+	mcp.call("channel_set", {{"channel", channel}, {"instrument", "test:synth"}});
+	const Json volume = waitInstrumentParameter(mcp, channel, "Volume");
+	const Json release = waitInstrumentParameter(mcp, channel, "Release");
+	REQUIRE(!volume.is_null());
+	REQUIRE(!release.is_null());
+	const int64_t volumeId = volume.at("target").at("parameter").get<int64_t>();
+	const int64_t releaseId = release.at("target").at("parameter").get<int64_t>();
+	CHECK(volume.at("value") == -12.0);
+	CHECK(release.at("value") == 20.0);
+	const auto waitValue = [&mcp, channel](int64_t parameter, double expected)
+	{
+		const Json target = {{"type", "instrument"}, {"parameter", parameter}};
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			mcp.call("audio_updatePlugins");
+			const Json parameters = mcp.call("parameter_list", {{"channel", channel}}).at("parameters");
+			for (const Json& each : parameters)
+				if (each.at("target") == target && each.at("value") == expected)
+					return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		return false;
+	};
+
+	// The test synth's two factory presets, discovered in the background; the hosted instrument slot is its channel.
+	Json listed = mcp.call("plugin_presets", {{"slot", channel}});
+	while (listed.at("pending") == true)
+	{
+		mcp.waitEvent("plugin.presetsChanged",
+			[](const Json& data) { return data.value("plugin", std::string()) == "test:synth"; });
+		listed = mcp.call("plugin_presets", {{"slot", channel}});
+	}
+	const Json factory = listed.at("presets");
+	REQUIRE(factory.size() == 2);
+	CHECK(factory.at(0).at("name") == "Bright");
+	CHECK(factory.at(0).at("key") == "bright");
+	CHECK(factory.at(0).at("category") == "Synth");
+	CHECK(factory.at(0).at("source") == "plugin");
+	CHECK(factory.at(0).at("factory") == true);
+	CHECK(factory.at(1).at("name") == "Soft");
+	CHECK(factory.at(1).at("source") == "plugin");
+
+	// Loading a factory preset through a job updates the reported values in one undo step that undoes and redoes.
+	const Json loading = mcp.call("plugin_loadPreset", {{"slot", channel}, {"name", "Soft"}, {"source", "plugin"}});
+	const Json loadedJob = mcp.waitJob(loading.at("job").at("id").get<uint64_t>());
+	REQUIRE(loadedJob.at("state") == "done");
+	CHECK(loadedJob.at("result").at("channel").at("id") == channel);
+	REQUIRE(waitValue(volumeId, -24.0));
+	REQUIRE(waitValue(releaseId, 400.0));
+	CHECK(mcp.call("history_get").at("steps").back().at("action") == "Load plugin preset");
+	mcp.call("history_undo");
+	REQUIRE(waitValue(volumeId, -12.0));
+	REQUIRE(waitValue(releaseId, 20.0));
+	mcp.call("history_redo");
+	REQUIRE(waitValue(volumeId, -24.0));
+	REQUIRE(waitValue(releaseId, 400.0));
+
+	// Saving the live state as a user preset with an attribute, then finding it in the list.
+	const Json saving = mcp.call(
+		"plugin_savePreset", {{"slot", channel}, {"name", "MCP Soft"}, {"attributes", {{"category", "Synth"}}}});
+	const Json savedJob = mcp.waitJob(saving.at("job").at("id").get<uint64_t>());
+	REQUIRE(savedJob.at("state") == "done");
+	CHECK(savedJob.at("result").at("name") == "MCP Soft");
+	const std::string presetFile = savedJob.at("result").at("file").get<std::string>();
+	CHECK((std::filesystem::path(presetFile).extension() == ".state"));
+	REQUIRE(std::filesystem::is_regular_file(presetFile));
+	const Json savedEvent = mcp.waitEvent("plugin.presetsChanged",
+		[channel](const Json& data)
+		{
+			return data.contains("slot") && data.at("slot") == channel &&
+				data.value("name", std::string()) == "MCP Soft";
+		});
+	CHECK(savedEvent.at("data").at("slot") == channel);
+	listed = mcp.call("plugin_presets", {{"slot", channel}});
+	REQUIRE(listed.at("pending") == false);
+	const Json withUser = listed.at("presets");
+	REQUIRE(withUser.size() == 3);
+	CHECK(withUser.at(2).at("name") == "MCP Soft");
+	CHECK(withUser.at(2).at("source") == "user");
+	CHECK(withUser.at(2).at("factory") == false);
+	CHECK(withUser.at(2).at("user") == true);
+	CHECK(withUser.at(2).at("attributes") == Json{{"category", "Synth"}});
+
+	// Loading the factory preset Bright, then the user preset by name, and undoing and redoing the user load.
+	const Json loadingBright =
+		mcp.call("plugin_loadPreset", {{"slot", channel}, {"name", "Bright"}, {"source", "plugin"}});
+	REQUIRE(mcp.waitJob(loadingBright.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	REQUIRE(waitValue(volumeId, -6.0));
+	REQUIRE(waitValue(releaseId, 20.0));
+	const Json loadingUser =
+		mcp.call("plugin_loadPreset", {{"slot", channel}, {"name", "MCP Soft"}, {"source", "user"}});
+	const Json userJob = mcp.waitJob(loadingUser.at("job").at("id").get<uint64_t>());
+	REQUIRE(userJob.at("state") == "done");
+	CHECK(userJob.at("result").at("channel").at("id") == channel);
+	REQUIRE(waitValue(volumeId, -24.0));
+	REQUIRE(waitValue(releaseId, 400.0));
+	CHECK(mcp.call("history_get").at("steps").back().at("action") == "Load plugin preset");
+	mcp.call("history_undo");
+	REQUIRE(waitValue(volumeId, -6.0));
+	REQUIRE(waitValue(releaseId, 20.0));
+	mcp.call("history_redo");
+	REQUIRE(waitValue(volumeId, -24.0));
+	REQUIRE(waitValue(releaseId, 400.0));
+
+	// Stepping from the last preset in the list wraps round to the first factory preset.
+	const Json stepping = mcp.call("plugin_stepPreset", {{"slot", channel}, {"direction", 1}});
+	const Json stepJob = mcp.waitJob(stepping.at("job").at("id").get<uint64_t>());
+	REQUIRE(stepJob.at("state") == "done");
+	CHECK(stepJob.at("result").at("channel").at("id") == channel);
+	REQUIRE(waitValue(volumeId, -6.0));
+	REQUIRE(waitValue(releaseId, 20.0));
+
+	// Removing the user preset deletes its file, announces it and leaves the factory presets.
+	const Json removed = mcp.call("plugin_removePreset", {{"slot", channel}, {"name", "MCP Soft"}});
+	CHECK(removed.at("name") == "MCP Soft");
+	CHECK(!std::filesystem::exists(presetFile));
+	const Json removedEvent = mcp.waitEvent("plugin.presetsChanged",
+		[channel](const Json& data)
+		{
+			return data.contains("slot") && data.at("slot") == channel &&
+				data.value("name", std::string()) == "MCP Soft";
+		});
+	CHECK(removedEvent.at("data").at("slot") == channel);
+	CHECK(mcp.call("plugin_presets", {{"slot", channel}}).at("presets").size() == 2);
+	CHECK_THAT(mcp.fails("plugin_removePreset", {{"slot", channel}, {"name", "MCP Soft"}}),
+		ContainsSubstring("no plugin preset"));
+}
+
 TEST_CASE("MCP clients drive hosted effect and instrument editors and follow editor state", "[integration]")
 {
 	const gnubase::test::TempDir dir;
