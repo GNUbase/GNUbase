@@ -721,6 +721,24 @@ namespace
 		return value;
 	}
 
+	// What a lane of step points plays at a position: its last point at or before it plus its trim curve's (dB).
+	double playedAt(const Json& lane, int64_t position)
+	{
+		const auto stepAt = [position](const Json& points)
+		{
+			double value = 0.0;
+			int64_t last = -1;
+			for (const Json& point : points)
+				if (point.at("position").get<int64_t>() <= position && point.at("position").get<int64_t>() >= last)
+				{
+					last = point.at("position").get<int64_t>();
+					value = point.at("value").get<double>();
+				}
+			return value;
+		};
+		return stepAt(lane.at("points")) + (lane.at("trim").empty() ? 0.0 : stepAt(lane.at("trim")));
+	}
+
 	void setTrim(Client& client, ObjectId lane, int64_t position, double value)
 	{
 		run(client, "automationLane.set",
@@ -1138,12 +1156,39 @@ TEST_CASE("range edits that copy automation keep the trim in what they paste", "
 		CHECK(at(48000, -10.5));
 	}
 
-	SECTION("range.copy and range.paste take the trim along and leave the lane's trim curve apart")
+	SECTION("range.copy and range.paste play what was copied: the landing lane's trim curve is frozen first")
 	{
 		run(client, "range.copy", range);
 		CHECK(laneJson(client, lane).at("trim").size() == 1);
 		run(client, "range.paste", {{"position", 480000}});
-		CHECK(at(480000, -10.5));
+		CHECK(laneJson(client, lane).at("trim").empty());
+		CHECK(std::abs(playedAt(laneJson(client, lane), 480000) + 10.5) < 1e-9);
+		CHECK(std::abs(playedAt(laneJson(client, lane), 48000) + 10.5) < 1e-9);
+		CHECK(std::abs(playedAt(laneJson(client, lane), 960000) + 22.5) < 1e-9);
+	}
+
+	SECTION("range.move with copy within the track plays what was copied")
+	{
+		Json parameters = range;
+		parameters["position"] = 480000;
+		parameters["copy"] = true;
+		run(client, "range.move", parameters);
+		CHECK(std::abs(playedAt(laneJson(client, lane), 480000) + 10.5) < 1e-9);
+		CHECK(std::abs(playedAt(laneJson(client, lane), 96000) + 10.5) < 1e-9);
+	}
+
+	SECTION("range.paste onto another track's lane freezes that lane's trim curve and plays what was copied")
+	{
+		const auto [other, otherLane] = volumeLane(client); // -6 dB, and -18 dB from 960000
+		setTrim(client, otherLane, 48000, 3.0);             // -3 dB from 48000
+		run(client, "range.copy", range);
+		run(client, "range.paste", {{"position", 480000}, {"track", other}});
+		const Json pasted = laneJson(client, otherLane);
+		CHECK(pasted.at("trim").empty());
+		CHECK(std::abs(playedAt(pasted, 480000) + 10.5) < 1e-9);
+		CHECK(std::abs(playedAt(pasted, 48000) + 3.0) < 1e-9); // what the lane played there stays
+		CHECK(std::abs(playedAt(pasted, 960000) + 15.0) < 1e-9);
+		CHECK(laneJson(client, lane).at("trim").size() == 1);
 	}
 }
 

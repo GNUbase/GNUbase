@@ -172,10 +172,10 @@ its old sample (#2541).
   p. 894): a track is in trim mode while it or `automation.set`'s `trim` is on, and a pass on its volume lanes then
   trims them.
 
-The lane keeps the trim curve apart from its points (`AutomationLane::trim`, `automationLane.list`'s `trim`, saved with
-  the project) until it is frozen ("this renders all trim data into a single automation curve", p. 889): a pass in trim
-  mode replaces the trim curve from its punch in, and the trim curve's points past its punch out come back, as a pass
-  replaces a curve's points. `automationLane.set`'s `trim` replaces a volume lane's trim curve, which is how it is
+  The lane keeps the trim curve apart from its points (`AutomationLane::trim`, `automationLane.list`'s `trim`, saved
+  with the project) until it is frozen ("this renders all trim data into a single automation curve", p. 889): a pass in
+  trim mode replaces the trim curve from its punch in, and the trim curve's points past its punch out come back, as a
+  pass replaces a curve's points. `automationLane.set`'s `trim` replaces a volume lane's trim curve, which is how it is
   edited in stop mode (p. 888). The automation panel's Freeze Trim setting (`automation.set`'s `freezeTrim`, pp. 889,
   894) says when it freezes: `manually` (the default) with `automation.freezeTrim`, for a lane, the lanes of tracks
   (Freeze Trim Automation of Selected Tracks) or the whole project (Freeze All Trim Automation in Project); `onPassEnd`
@@ -198,8 +198,9 @@ The lane keeps the trim curve apart from its points (`AutomationLane::trim`, `au
   too, Flatten Chain and what a range move cuts out), `range.move` without `copy` and `range.insertSilence` on the lanes
   of their tracks, automation following events that move points (`followsEvents`), and `track.import` at another
   position or with a range (the file's lanes). A lane that froze is announced (`automationLane.changed`) even where the
-  edit then finds nothing to change. Copying leaves the trim curve in the lane and takes the curve it plays:
-  `range.copy`, `range.cut`, `range.move` with `copy` and Flatten Chain keep the trim in what they paste. While a lane
+  edit then finds nothing to change. Copying leaves the trim curve in the source lane and takes the curve it plays:
+  `range.copy`, `range.cut`, `range.move` with `copy` and Flatten Chain keep the trim in what they paste, and a paste or
+  move first freezes the trim curve of the lanes the automation lands in, so that it plays what was copied. While a lane
   keeps a trim curve, its automation track shows the points lighter (the lane's `.trimmed`) and the curve it plays, with
   the trim, darker over them (`curve.trimmed-curve`, p. 888); the points stay what its tools edit. The automation
   panel's Automation Functions menu freezes the trim curves of every track, or of the selected ones

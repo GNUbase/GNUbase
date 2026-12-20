@@ -2989,7 +2989,10 @@ namespace gnubase::engine
 				const ObjectId track = onto(copied.track);
 				for (auto& [id, lane] : project.automation)
 					if (lane.track == track && lane.target == copied.target)
+					{
+						freezeTrimBeforeEdit(project, lane, context); // the copy plays what it was, not trimmed again
 						pasteAutomation(project, lane, copied, landed, context);
+					}
 			}
 			return added;
 		}
@@ -3098,7 +3101,10 @@ namespace gnubase::engine
 			for (const AutomationLane& copied : automation)
 				for (auto& [id, lane] : project.automation)
 					if (lane.track == target(copied.track) && lane.target == copied.target)
+					{
+						freezeTrimBeforeEdit(project, lane, context); // the moved points play what they did
 						pasteAutomation(project, lane, copied, landed, context);
+					}
 			return {{"events", idsOf(items)}};
 		}
 
