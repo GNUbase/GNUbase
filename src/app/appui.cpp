@@ -1358,8 +1358,8 @@ namespace gnubase::app
 				return engine::Json{{"themes", std::move(themes)}};
 			});
 		// For the track controls settings dialog's preview: a track control as the track list draws it.
-		m_lua.addFunction("ui.trackControlRml", [](const engine::Json& parameters)
-			{ return engine::Json(ui::trackControlRml(parameters.at("control").get<std::string>())); });
+		m_lua.addFunction("ui.trackControlRml", [this](const engine::Json& parameters)
+			{ return engine::Json(ui::trackControlRml(m_strings, parameters.at("control").get<std::string>())); });
 		// For the Metering - Appearance preferences' Scale list and its meter: the Peak Program Meter scales with
 		// their range at the alignment level, as the meters draw them (ui/meterpanel.h).
 		m_lua.addFunction("ui.meterScales",

@@ -4,8 +4,9 @@ lookup, named arguments, plural selection and pseudo-localized lookup. The UI lo
 Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the track and
 bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs, the project and event
 color setup dialogs, the start screen, the transport controls and time display, the Windows dialog, the preferences and
-key commands dialogs, the channel settings window's title and the project window's File, Edit, Media, Project, Audio and
-MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI follows in later slices of #52.
+key commands dialogs, the channel settings window's title, the track controls settings dialog and the project window's
+File, Edit, Media, Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI
+follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -187,6 +188,13 @@ document title is `channelSettings.title`; its strip content is the mixer's and 
 `tests/localizeddialogs_ui_tests.cpp` audits every preferences page, its tool modifiers question and messages, the key
 commands dialog with selected commands, assigned keys, Press Key, Remove and Defaults questions and macros in pseudo
 mode, and checks the channel settings window's title.
+- **Track controls settings.** The Track Controls Settings dialog takes its title, track types, labels, buttons,
+  drop-down entries, preset names list and Lua-built control names and group numbers from the table (`trackControls.*`,
+  `addTrack.type*` and `common.*`), and the control tooltips and shortcut letters of the track list and the dialog's
+  preview come from the same `trackControls.control.*` and `trackControls.*Short` entries. Preset names in the preset
+  drop-down stay user data, marked option by option; the preview's controls, including the tempo type's choices, are
+  translated in C++. `tests/tracklist_tests.cpp` audits the dialog with a preset and every track type's controls in
+  pseudo mode.
 - **Markers window, Statistics and small dialogs.** The Markers window takes its toolbar labels, tooltips, menu items,
   column headers and marker types from the table (`markers.*`), and its marker track drop-down marks track names as
   user data. Statistics takes its title, Close button and all table labels, units, channel names and note names from
