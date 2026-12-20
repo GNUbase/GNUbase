@@ -787,6 +787,9 @@ namespace gnubase::ui
 		void areaUp(Rml::Event& event);
 		// A drag dx and dy dp from the press, across or up and down only when restricted.
 		static std::pair<double, double> restricted(double dx, double dy, bool constrained);
+		// Where a move of events shows an event that it moves, in seconds: shifted as far as the pressed one, by ticks
+		// for a musical move, in which an audio event keeps its length in seconds; where it is without a move.
+		TimeSpan movedSpan(const Shown& shown) const;
 		// How many lanes a drag dy dp down moves the selection: none unless every selected event lands on a lane of
 		// a track of its type.
 		int laneShift(double dy) const;
@@ -799,6 +802,12 @@ namespace gnubase::ui
 		void endResize(); // drops the preview and the answers still on their way
 		void resizeUp(engine::Json parameters);
 		bool cancelResize();
+		// Escape cancels a move or copy of events once it shows (the Escape of a drag of edges): the events stay, the
+		// release sends nothing.
+		bool cancelMove();
+		// .drag-info at the mouse while events are moved or resized (#799, reference manual pp. 69, 256, 265): the
+		// pressed event's start, end and length as the drag shows them, in the ruler's time format.
+		void showDragInfo();
 		void resizeProjectChanged(); // a project.get answer came in
 		void resizeKeysChanged();    // the modifier keys held changed
 		// Sends the move or copy of the selection: the shift's parameters (event.move's delta or ticks), lanes down.
@@ -1280,6 +1289,7 @@ namespace gnubase::ui
 		Rml::Element* m_hitpoints = nullptr; // the selected audio events' .hitpoint markers
 		std::string m_hitpointRows;          // what m_hitpoints holds
 		Rml::Element* m_volumeReadout = nullptr;
+		Rml::Element* m_dragInfo = nullptr;
 		std::vector<int64_t> m_cuttingPositions;
 		size_t m_cutsShown = 0;                 // lines in m_cuts
 		std::map<uint64_t, AudioFades> m_fades; // by audio event
@@ -1374,7 +1384,8 @@ namespace gnubase::ui
 		RangeEdge m_rangeEdge = RangeEdge::None;   // the edge a RangeEdge drag moves
 		double m_pressX = 0.0;                     // dp in the event lanes
 		double m_pressY = 0.0;
-		std::string m_pressed; // the modifiers held at the press: ctrl, alt and shift joined with +
+		std::pair<double, double> m_dragMouse; // where a drag of events or edges has the mouse, dp in the lanes
+		std::string m_pressed;                 // the modifiers held at the press: ctrl, alt and shift joined with +
 		std::map<std::string, std::string> m_toolModifiers;
 		bool m_modifiersKnown = false; // changed since they were asked for
 		Rml::Element* m_rangeElement = nullptr;
