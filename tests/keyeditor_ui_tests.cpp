@@ -3510,6 +3510,39 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 	}
 }
 
+TEST_CASE("a drag of the divider in a low lower-zone key editor keeps the controller lanes' footer inside it", "[ui]")
+{
+	// The lower zone at its default 240 dp and a dp ratio of 2 has no room for the note display's minimum and the
+	// footer (#2169): a drag of the divider sizes the lanes, and the note display gives way (#2459).
+	Fixture f({1024, 768});
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	f.app.setDpRatio(2.0F);
+	f.app.appUi().showProject();
+	f.window = f.app.main().id();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#lower-zone .controller-lane").size() == 1; }));
+	const auto box = [&f](const std::string& selector) { return f.box("#lower-zone " + selector); };
+	const auto bottom = [&box](const std::string& selector)
+	{
+		const Json found = box(selector);
+		return found.at("y").get<double>() + found.at("height").get<double>();
+	};
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(bottom(".controller-lanes-footer") <= bottom(".key-editor") + 0.5);
+	const Json divider = box(".controller-lanes-divider");
+	const int x = divider.at("x").get<int>() + (divider.at("width").get<int>() / 2);
+	const int y = divider.at("y").get<int>() + (divider.at("height").get<int>() / 2);
+	f.drag({"", 0, ui::Point{x, y}}, {"", 0, ui::Point{x, y - 100}});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.call("editor.get", {{"editor", "lower"}}).at("lanesHeight").get<int>() > 0; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(box(".controller-lanes-footer").at("height").get<double>() >= 44 - 0.5);
+	CHECK(bottom(".controller-lanes-footer") <= bottom(".key-editor") + 0.5);
+}
+
 TEST_CASE("the editor window's key editor and the in-place editor keep their controller lanes' height", "[ui]")
 {
 	// The lanes give way only in a low editor (#1775): in the editor window of 1200 x 800 dp the note display has its

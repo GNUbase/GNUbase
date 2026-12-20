@@ -12,7 +12,6 @@
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
 
-#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -153,8 +152,8 @@ namespace gnubase::ui
 
 		// The most editor.set takes for lanesHeight, dp.
 		constexpr int g_maxLanesHeight = 4000;
-		// The note display's minimum height while the lanes are sized, dp: the .lanes-sized rule's min-height in
-		// controllerlanes.rcss, which the layout isn't updated with yet while a drag moves.
+		// The note display's minimum height that a drag of the divider leaves, dp. Not in the stylesheet, so that in a
+		// low editor the note display gives way and the lanes' footer stays inside the editor.
 		constexpr int g_minNoteDisplay = 80;
 
 		void setClass(Rml::Element* element, const char* name, bool set)
@@ -1171,7 +1170,7 @@ namespace gnubase::ui
 		if (list == nullptr)
 			return;
 		// .sized lifts the stylesheet's maximum height; .lanes-sized on the editor lets the list take the room it asks
-		// for, down to the note display's minimum.
+		// for.
 		setClass(list, "sized", height > 0);
 		setClass(root->GetParentNode(), "lanes-sized", height > 0);
 		if (height > 0)
@@ -1993,7 +1992,6 @@ namespace gnubase::ui
 			m_dividerFrom = {
 				event.GetParameter("mouse_y", 0.0F), list->GetBox().GetSize(Rml::BoxArea::Border).y / ratio};
 			m_gesture = Gesture::Divider;
-			setClass(m_root.get()->GetParentNode(), "lanes-sized", true); // the note display's minimum, for the drag
 			return;
 		}
 		// A press on a curve handle of a ramp starts bending it (p. 1182); on a step's, it changes nothing, and a
