@@ -91,6 +91,7 @@ namespace gnubase::engine::peaks
 		PeakCache& m_cache;
 		std::shared_ptr<detail::Entry> m_entry;
 		bool m_finished = false;
+		uint64_t m_announcedFrames = 0; // the frames of the last media.peaksProgress
 	};
 
 	// The waveform overviews of the project's media files. A background worker loads each file's peaks from its peak
@@ -131,7 +132,9 @@ namespace gnubase::engine::peaks
 			const std::vector<int>& channels = {});
 
 		// Starts a recording's peaks: the audio file at path is written while the recorder receives its frames.
+		// media is the temporary id media.peaks answers under while the recording runs, or 0 for none.
 		std::unique_ptr<PeakRecorder> record(const std::string& path, int channels, double sampleRate);
+		std::unique_ptr<PeakRecorder> record(ObjectId media, const std::string& path, int channels, double sampleRate);
 
 		// Tests: waits until the worker has nothing left to do.
 		bool waitIdle(std::chrono::milliseconds timeout);
@@ -176,6 +179,7 @@ namespace gnubase::engine::peaks
 		CacheSettings m_settings;
 		mutable std::mutex m_mutex; // guards everything below except the thread
 		std::map<ObjectId, Media> m_media;
+		std::map<ObjectId, std::shared_ptr<Entry>> m_recordings; // temporary ids of recordings in progress
 		std::map<std::string, std::shared_ptr<Entry>> m_entries; // by audio file path
 		std::deque<Job> m_queue;
 		// Entries whose fine queries' audio file reader is open; the worker closes it once it goes unused.

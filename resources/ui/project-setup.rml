@@ -75,18 +75,50 @@
 
 		-- The choices of each setting: the engine's name (see project.set) and the text shown.
 		local sampleRates = {22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000, 384000}
-		local frameRates = {{"23.976", "23.976 fps"}, {"24", "24 fps"}, {"24.975", "24.975 fps"}, {"25", "25 fps"},
-			{"29.97", "29.97 fps"}, {"29.97dfps", "29.97 dfps"}, {"30", "30 fps"}, {"30dfps", "30 dfps"},
-			{"50", "50 fps"}, {"59.94", "59.94 fps"}, {"60", "60 fps"}}
-		local timeFormats = {{"barsBeats", "Bars+Beats"}, {"seconds", "Seconds"}, {"timecode", "Timecode"},
-			{"samples", "Samples"}, {"userFrames", "fps (User)"}}
-		local bitDepths = {{"int16", "16 Bit"}, {"int24", "24 Bit"}, {"int32", "32 Bit"}, {"float32", "32 Bit Float"},
-			{"float64", "64 Bit Float"}}
-		local fileTypes = {{"wav", "Wave File"}, {"broadcastWav", "Broadcast Wave File"}, {"aiff", "AIFF File"},
-			{"flac", "FLAC File"}}
-		local panLaws = {{"0dB", "0 dB"}, {"-3dB", "-3 dB"}, {"-4.5dB", "-4.5 dB"}, {"-6dB", "-6 dB"},
-			{"equalPower", "Equal Power"}}
-		local maxVolumes = {{"6", "+6 dB"}, {"12", "+12 dB"}}
+		local frameRates = {
+			{"23.976", gnubase.ui.translate{id="projectSetup.fps", arguments={rate="23.976"}}},
+			{"24", gnubase.ui.translate{id="projectSetup.fps", arguments={rate="24"}}},
+			{"24.975", gnubase.ui.translate{id="projectSetup.fps", arguments={rate="24.975"}}},
+			{"25", gnubase.ui.translate{id="projectSetup.fps", arguments={rate="25"}}},
+			{"29.97", gnubase.ui.translate{id="projectSetup.fps", arguments={rate="29.97"}}},
+			{"29.97dfps", gnubase.ui.translate{id="projectSetup.dfps", arguments={rate="29.97"}}},
+			{"30", gnubase.ui.translate{id="projectSetup.fps", arguments={rate="30"}}},
+			{"30dfps", gnubase.ui.translate{id="projectSetup.dfps", arguments={rate="30"}}},
+			{"50", gnubase.ui.translate{id="projectSetup.fps", arguments={rate="50"}}},
+			{"59.94", gnubase.ui.translate{id="projectSetup.fps", arguments={rate="59.94"}}},
+			{"60", gnubase.ui.translate{id="projectSetup.fps", arguments={rate="60"}}}
+		}
+		local timeFormats = {
+			{"barsBeats", gnubase.ui.translate{id="projectSetup.timeBarsBeats"}},
+			{"seconds", gnubase.ui.translate{id="projectSetup.timeSeconds"}},
+			{"timecode", gnubase.ui.translate{id="projectSetup.timeTimecode"}},
+			{"samples", gnubase.ui.translate{id="projectSetup.timeSamples"}},
+			{"userFrames", gnubase.ui.translate{id="projectSetup.timeUserFrames"}}
+		}
+		local bitDepths = {
+			{"int16", gnubase.ui.translate{id="bitDepth.int16"}},
+			{"int24", gnubase.ui.translate{id="bitDepth.int24"}},
+			{"int32", gnubase.ui.translate{id="bitDepth.int32"}},
+			{"float32", gnubase.ui.translate{id="bitDepth.float32"}},
+			{"float64", gnubase.ui.translate{id="bitDepth.float64"}}
+		}
+		local fileTypes = {
+			{"wav", gnubase.ui.translate{id="projectSetup.fileTypeWav"}},
+			{"broadcastWav", gnubase.ui.translate{id="projectSetup.fileTypeBroadcastWav"}},
+			{"aiff", gnubase.ui.translate{id="projectSetup.fileTypeAiff"}},
+			{"flac", gnubase.ui.translate{id="projectSetup.fileTypeFlac"}}
+		}
+		local panLaws = {
+			{"0dB", gnubase.ui.translate{id="projectSetup.panLaw0"}},
+			{"-3dB", gnubase.ui.translate{id="projectSetup.panLawMinus3"}},
+			{"-4.5dB", gnubase.ui.translate{id="projectSetup.panLawMinus45"}},
+			{"-6dB", gnubase.ui.translate{id="projectSetup.panLawMinus6"}},
+			{"equalPower", gnubase.ui.translate{id="projectSetup.panLawEqualPower"}}
+		}
+		local maxVolumes = {
+			{"6", gnubase.ui.translate{id="projectSetup.maxVolume6"}},
+			{"12", gnubase.ui.translate{id="projectSetup.maxVolume12"}}
+		}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -144,26 +176,36 @@
 			setup.length = timecode(project.length, project.frameRate)
 			local rates = {}
 			for _, rate in ipairs(sampleRates) do
-				rates[#rates + 1] = {numberText(rate), numberText(rate) .. " Hz"}
+				rates[#rates + 1] = {numberText(rate),
+					gnubase.ui.translate{id="projectSetup.hertz", arguments={rate=numberText(rate)}}}
 			end
 			document:GetElementById("setup-left").inner_rml =
-				section("Project Duration") ..
-				field("Start", text("setup-start", setup.start)) ..
-				field("Length", text("setup-length", setup.length)) ..
-				section("Project Frame Rate") ..
-				field("Frame Rate", dropDown("setup-frame-rate", frameRates, project.frameRate)) ..
-				section("Project Time Displays") ..
-				field("Time Format", dropDown("setup-time-format", timeFormats, project.timeFormat)) ..
-				field("Bar Offset", text("setup-bar-offset", numberText(project.barOffset)))
+				section(gnubase.ui.translate{id="projectSetup.projectDuration"}) ..
+				field(gnubase.ui.translate{id="projectSetup.start"}, text("setup-start", setup.start)) ..
+				field(gnubase.ui.translate{id="projectSetup.length"}, text("setup-length", setup.length)) ..
+				section(gnubase.ui.translate{id="projectSetup.projectFrameRate"}) ..
+				field(gnubase.ui.translate{id="projectSetup.frameRate"},
+					dropDown("setup-frame-rate", frameRates, project.frameRate)) ..
+				section(gnubase.ui.translate{id="projectSetup.projectTimeDisplays"}) ..
+				field(gnubase.ui.translate{id="projectSetup.timeFormat"},
+					dropDown("setup-time-format", timeFormats, project.timeFormat)) ..
+				field(gnubase.ui.translate{id="projectSetup.barOffset"},
+					text("setup-bar-offset", numberText(project.barOffset)))
 			document:GetElementById("setup-right").inner_rml =
-				section("Record File Format") ..
-				field("Sample Rate", dropDown("setup-sample-rate", rates, numberText(project.sampleRate))) ..
-				field("Conform Audio Files", '<input type="checkbox" id="setup-conform" checked/>') ..
-				field("Bit Depth", dropDown("setup-bit-depth", bitDepths, project.recordBitDepth)) ..
-				field("Record File Type", dropDown("setup-file-type", fileTypes, project.recordFileType)) ..
-				section("Other Project Settings") ..
-				field("Stereo Pan Law", dropDown("setup-pan-law", panLaws, project.panLaw)) ..
-				field("Volume Max", dropDown("setup-max-volume", maxVolumes, numberText(project.maxVolume)))
+				section(gnubase.ui.translate{id="projectSetup.recordFileFormat"}) ..
+				field(gnubase.ui.translate{id="projectSetup.sampleRate"},
+					dropDown("setup-sample-rate", rates, numberText(project.sampleRate))) ..
+				field(gnubase.ui.translate{id="projectSetup.conformAudioFiles"},
+					'<input type="checkbox" id="setup-conform" checked/>') ..
+				field(gnubase.ui.translate{id="projectSetup.bitDepth"},
+					dropDown("setup-bit-depth", bitDepths, project.recordBitDepth)) ..
+				field(gnubase.ui.translate{id="projectSetup.fileType"},
+					dropDown("setup-file-type", fileTypes, project.recordFileType)) ..
+				section(gnubase.ui.translate{id="projectSetup.otherSettings"}) ..
+				field(gnubase.ui.translate{id="projectSetup.panLaw"},
+					dropDown("setup-pan-law", panLaws, project.panLaw)) ..
+				field(gnubase.ui.translate{id="projectSetup.volumeMax"},
+					dropDown("setup-max-volume", maxVolumes, numberText(project.maxVolume)))
 		end
 
 		-- What changed, as project.set's parameters, and the errors of fields that can't be read.
@@ -187,13 +229,16 @@
 			end
 			-- Timecodes at the frame rate chosen; unchanged text keeps the time it showed.
 			local frameRate = valueOf(document, "setup-frame-rate")
-			for _, entry in ipairs{{"setup-start", "startTime", "Start", setup.start},
-				{"setup-length", "length", "Length", setup.length}} do
+			local startLabel = gnubase.ui.translate{id="projectSetup.start"}
+			local lengthLabel = gnubase.ui.translate{id="projectSetup.length"}
+			for _, entry in ipairs{{"setup-start", "startTime", startLabel, setup.start},
+				{"setup-length", "length", lengthLabel, setup.length}} do
 				local typed = valueOf(document, entry[1])
 				if typed ~= entry[4] then
 					local seconds = gnubase.ui.parseTimecode{text = typed, frameRate = frameRate}.seconds
 					if seconds == nil then
-						errors[#errors + 1] = entry[3] .. " must be a timecode, such as " .. entry[4]
+						errors[#errors + 1] = gnubase.ui.translate{id="projectSetup.timecodeInvalid",
+							arguments={field = entry[3], example = entry[4]}}
 					else
 						changed[entry[2]] = seconds
 					end
@@ -201,7 +246,7 @@
 			end
 			local barOffset = math.tointeger(tonumber(valueOf(document, "setup-bar-offset")))
 			if barOffset == nil then
-				errors[#errors + 1] = "Bar Offset must be a whole number of bars"
+				errors[#errors + 1] = gnubase.ui.translate{id="projectSetup.barOffsetInvalid"}
 			elseif barOffset ~= project.barOffset then
 				changed.barOffset = barOffset
 			end
@@ -232,7 +277,7 @@
 			local conform = changed.sampleRate ~= nil and
 				document:GetElementById("setup-conform"):HasAttribute("checked") and otherRates(changed.sampleRate)
 			if conform and gnubase.project.location().file == nil then
-				errors[#errors + 1] = "save the project first: files are conformed into the folder of its project file"
+				errors[#errors + 1] = gnubase.ui.translate{id="projectSetup.saveFirst"}
 			end
 			if #errors == 0 and next(changed) ~= nil then
 				local merge = "Project Setup " .. gnubase.project.revision().revision
@@ -252,17 +297,17 @@
 		end
 	</script>
 </head>
-<body onload="ProjectSetup.load(document)">
+<body onload="ProjectSetup.load(document)" data-i18n-document-title="projectSetup.title">
 	<dialog id="project-setup">
-		<div class="dialog-titlebar">Project Setup</div>
+		<div class="dialog-titlebar" data-i18n="projectSetup.title">Project Setup</div>
 		<div class="content">
 			<div class="column" id="setup-left"/>
 			<div class="column" id="setup-right"/>
 		</div>
 		<div class="row">
 			<div id="project-setup-message"/>
-			<button id="setup-cancel" result="cancel">Cancel</button>
-			<button id="setup-ok" class="primary" onclick="ProjectSetup.ok(document)">OK</button>
+			<button id="setup-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="setup-ok" class="primary" onclick="ProjectSetup.ok(document)" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

@@ -330,8 +330,8 @@ menu input.mixer-find-search
 
 .mixer-inserts .insert-panel .insert-presets
 {
-	display: block;
-	width: 100%;
+	flex: 1 1 0;
+	min-width: 0;
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;

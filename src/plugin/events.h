@@ -76,7 +76,7 @@ namespace gnubase::plugin
 		enum Flags : uint8_t
 		{
 			Live = 1,       // played live, not from the timeline
-			DontRecord = 2, // an output the host must not record, e.g. a parameter the plugin changes itself
+			DontRecord = 2, // an output the host keeps in its value mirror but must not record as automation
 			// Notes: the key is a drum sound's pitch, not an I-note (graph::ProcessEvent::drumSound). GNUbase's
 			// built-in MIDI effects keep it on the notes they play for such a note; other plugins ignore it.
 			DrumSound = 4,

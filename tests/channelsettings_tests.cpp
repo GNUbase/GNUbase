@@ -389,6 +389,24 @@ TEST_CASE("the channel settings window shows a channel with its sections, goes t
 	click(app, window, "[param=\"eq.bands.1.on\"]");
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("eq").at("bands")[0].at("on") == true; }));
 
+	// The Direct Routing section (pp. 492-494) is there for an audio channel, hidden until Set up Window Layout shows
+	// it, and its slot switches send channel.set.
+	CHECK(has(element(app, window, "[section=directRouting]"), "hidden"));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=directRouting]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, "[section=directRouting]"), "hidden"); }));
+	app.ui().key(window, "Escape");
+	app.call("channel.set",
+		{{"channel", guitar.channel},
+			{"directRouting", {{"routes", {{{"slot", 2}, {"destination", drums.channel}}}}}}});
+	click(app, window, "[param=\"directRouting.routes.2.active\"]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return channelJson(app, guitar.channel).at("directRouting").at("routes")[1].at("active") == true &&
+				channelJson(app, guitar.channel).at("directRouting").at("routes")[0].at("active") == false;
+		}));
+
 	// The previous and the next mixer channel, which the track list selects too.
 	click(app, window, "#settings-next");
 	REQUIRE(app.waitUntil([&] { return strips(app, window) == std::vector<uint64_t>{keys.channel}; }));
