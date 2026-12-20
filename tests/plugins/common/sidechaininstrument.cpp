@@ -34,7 +34,7 @@ namespace gnubase::testplugins
 	const Descriptor& pluginDescriptor()
 	{
 		static const Descriptor descriptor{"org.gnubase.test.sidechaininstrument", "GNUbase Test Side-chain Instrument",
-			"Outputs its side-chain input", true};
+			"Outputs its side-chain input", true, false, true};
 		return descriptor;
 	}
 

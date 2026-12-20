@@ -338,6 +338,8 @@ namespace gnubase::pluginhost::vst3
 		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
 		m_hostState = plugin::extension<plugin::HostState>(m_host);
 		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
+		m_hostContextMenu = plugin::extension<plugin::HostContextMenu>(m_host);
+		m_handler.setHostContextMenu(m_hostContextMenu);
 
 		vst::FUnknown* context = static_cast<vst::Vst::IHostApplication*>(&m_application);
 		const VST3::Hosting::PluginFactory& factory = m_module->getFactory();
@@ -471,6 +473,7 @@ namespace gnubase::pluginhost::vst3
 			out.id = info.id;
 			out.name = toUtf8(info.title);
 			out.module = unitPath(info.unitId);
+			out.unit = toUtf8(info.units);
 			out.minimum = 0.0;
 			out.maximum = 1.0;
 			out.stepCount = static_cast<uint32_t>(param.stepCount);
@@ -1855,6 +1858,7 @@ namespace gnubase::pluginhost::vst3
 					{
 						param.info.name = toUtf8(info.title);
 						param.info.module = unitPath(info.unitId);
+						param.info.unit = toUtf8(info.units);
 						break;
 					}
 				}

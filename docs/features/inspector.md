@@ -177,8 +177,8 @@ no editor is displayed in the lower zone.
                                    button[control=inserts-0-active], button.insert-edit,
                                    .insert-split with button[control=inserts-0-split] and
                                    select[control=inserts-0-split-left] and [control=inserts-0-split-right] (disabled
-                                   while the split is off), and .insert-panel with .insert-presets at its top and
-                                   [control=inserts-0-parameter-0] etc.; a slot's context menu
+                                   while the split is off), and .insert-panel with .insert-presets and .insert-ab at its
+                                   top and [control=inserts-0-parameter-0] etc.; a slot's context menu
                                    #inspector-insert-menu (.insert-menu-select, .insert-menu-last-pre,
                                    .insert-menu-remove), the preset menu #inspector-preset-menu with
                                    menuitem.insert-preset[preset-source][preset-name], .insert-preset-save and
@@ -317,10 +317,11 @@ no editor is displayed in the lower zone.
   the switch sends `plugin.set` `split` with the two mono tracks the lists show (the first two of the offered ones while
   the split was off) or `split: null` to turn it off, and a list sends `plugin.set` `split` for its side, keeping the
   other; the lists are disabled while the split is off and offer the project's mono tracks except the slot's own channel
-  and the ones whose audio comes back to it, which would close a loop. The Preset Management pop-up (`.insert-presets`)
-  at the top of a loaded slot's control panel lists its plugin presets and saves, loads and removes them through
+  and the ones whose audio comes back to it, which would close a loop. At the top of a loaded slot's control panel, the
+  Preset Management pop-up (`.insert-presets`) lists its plugin presets and saves, loads and removes them through
   `plugin.presets`, `plugin.loadPreset`, `plugin.savePreset` and `plugin.removePreset`
-  ([plugin-slots.md](plugin-slots.md)).
+  ([plugin-slots.md](plugin-slots.md)), and the A/B settings switch (`.insert-ab`) shows the active bank (A or B) and
+  sends `plugin.compare` to switch, one undo step each (pp. 565–566).
 - **Pre-/post-fader insert slots** (pp. 477, 544, [plugin-slots.md](plugin-slots.md)): the rack divides the channel's
   slots at `preFaderSlots` with a line (.insert-divider.at at the gap it is at). Dragging the divider, or a loaded
   pre-fader slot's context menu Set as Last Pre-Fader Slot (.insert-menu-last-pre, disabled on a post-fader slot), sends
@@ -407,6 +408,8 @@ document, doesn't open, waits for #517.
   in the command log, leaves no undo step and shows the engine's value again. While a dragged note's last velocity step
   is out, another note selected in an in-place editor shows its own velocity and the dragged one the drag's; wheel turns
   on the velocity of one note, then of the next with the mouse still over the field, are two undo steps.
+- `tests/inserts_ui_tests.cpp`: the insert rack's effect control panel switches a slot between its A and B settings
+  with `plugin.compare`, shows the active bank on its A/B switch, keeps each bank's parameter values, and follows undo.
 - `tests/rangeinfoline_ui_tests.cpp`: the info line of a selection range, its labels and fields and the others
   unavailable; Range Start, Range Length and Range End setting the range with no undo step, a start past the end and an
   end before the start changing nothing; Top Track and Bottom Track taking tracks in and out, not past the other edge;

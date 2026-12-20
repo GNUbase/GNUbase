@@ -583,7 +583,7 @@ namespace gnubase::engine
 					{"playing", each.stamp.playing}, {"lap", each.stamp.lap},
 					{"arrangerJumps", each.stamp.arrangerJumps}, {"locates", each.stamp.locates},
 					{"lapFrom", each.stamp.lapFrom}, {"arrangerJumpFrom", each.stamp.arrangerJumpFrom},
-					{"gesture", each.gesture}});
+					{"gesture", each.gesture}, {"record", each.record}});
 			}
 			const std::string merge = session != 0 ? "plugin gestures " + std::to_string(session) : std::string();
 			commands.push_back(
@@ -1519,6 +1519,11 @@ namespace gnubase::engine
 		ObjectId slot, uint32_t parameter, const std::string& text) const
 	{
 		return m_slots ? m_slots->parameterTextToValue(slot, parameter, text) : plugins::ParameterNumber{};
+	}
+
+	std::vector<plugin::RemoteControlsPage> AudioEngine::slotRemoteControls(ObjectId slot) const
+	{
+		return m_slots ? m_slots->remoteControls(slot) : std::vector<plugin::RemoteControlsPage>{};
 	}
 
 	Json AudioEngine::slotLatency(ObjectId slot) const
@@ -2522,15 +2527,15 @@ namespace gnubase::engine
 		{
 			Json list = Json::array();
 			for (const plugins::PluginParameter& parameter : parameters)
-				list.push_back(
-					{{"id", parameter.info.id}, {"name", parameter.info.name}, {"module", parameter.info.module},
-						{"minimum", parameter.info.minimum}, {"maximum", parameter.info.maximum},
-						{"default", parameter.info.defaultValue}, {"stepCount", parameter.info.stepCount},
-						{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
-						{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
-						{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
-						{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
-						{"value", parameter.value}, {"interpolated", parameter.interpolates}});
+				list.push_back({{"id", parameter.info.id}, {"name", parameter.info.name},
+					{"module", parameter.info.module}, {"unit", parameter.info.unit},
+					{"minimum", parameter.info.minimum}, {"maximum", parameter.info.maximum},
+					{"default", parameter.info.defaultValue}, {"stepCount", parameter.info.stepCount},
+					{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
+					{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
+					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
+					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0}, {"value", parameter.value},
+					{"interpolated", parameter.interpolates}});
 			return list;
 		}
 	}

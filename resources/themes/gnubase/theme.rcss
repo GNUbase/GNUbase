@@ -1180,12 +1180,21 @@
 		color: #f1f4ff;
 		border-bottom-color: #090b18;
 	}
+	.key-editor-key.mouse-pitch
+	{
+		background-color: #74d3e3;
+	}
+	.key-editor-key.black.mouse-pitch
+	{
+		background-color: #0c6a7a;
+	}
 	.key-editor-key.selected
 	{
 		background-color: #10dff2;
 	}
 	.key-editor-key.black.selected
 	{
+		background-color: #10dff2;
 		border-bottom-color: #10dff2;
 	}
 	.key-editor-grid
@@ -1496,10 +1505,22 @@
 		background-color: #7c2385;
 		border-color: #f1f4ff;
 	}
-	.ape-event.muted, .ape-event.inactive, .ape-event.outside
+	.ape-event.muted, .ape-event.inactive, .ape-event.outside, .audio-part-editor.part-borders .ape-event.other-part
 	{
 		background-color: #3f4559;
 		border-color: #aeb7d0;
+	}
+	.ape-part-border
+	{
+		color: #10dff2;
+		border-left-width: 2dp;
+		border-left-color: #10dff2;
+	}
+	.ape-part-border[edge=end]
+	{
+		border-left-width: 0dp;
+		border-right-width: 2dp;
+		border-right-color: #10dff2;
 	}
 	.audio-part-editor .editor-part
 	{

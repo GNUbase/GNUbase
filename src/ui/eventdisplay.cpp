@@ -135,6 +135,9 @@ namespace gnubase::ui
 		m_cuts = &add(*m_area, "div", "cutting-positions");
 		m_hitpoints = &add(*m_area, "div", "hitpoints");
 		m_volumeReadout = &add(*m_area, "div", "volume-readout tooltip");
+		m_dragInfo = &add(*m_area, "div", "drag-info tooltip");
+		for (const char* row : {"start", "end", "length"})
+			add(*m_dragInfo, "div", row);
 		m_automationArea = &add(*m_area, "div", "automation-lanes");
 		m_editor = &add(*m_area, "div", "automation-editor");
 		m_curveEditor = &add(*m_area, "div", "volume-curve-editor");
@@ -228,6 +231,23 @@ namespace gnubase::ui
 			m_binding.on("bus.sections.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		m_subscriptions.push_back(
 			m_binding.on("job.finished", [this](const engine::Event& event) { importJobEnded(event.data.at("job")); }));
+		m_subscriptions.push_back(m_binding.on("recording.changed",
+			[this](const engine::Event& event)
+			{
+				m_recordingFresh = true;
+				m_recording = event.data;
+				showProject();
+			}));
+		const auto recordingEnded = [this](const engine::Event&)
+		{
+			m_recordingFresh = true;
+			m_recording = engine::Json{{"tracks", engine::Json::array()}};
+			m_recordingEventIds.clear();
+			m_nextRecordingEventId = uint64_t{1} << 62;
+			showProject();
+		};
+		m_subscriptions.push_back(m_binding.on("recording.added", recordingEnded));
+		m_subscriptions.push_back(m_binding.on("recording.failed", recordingEnded));
 		// A dialog for the old project's events or parts closes: OK would act on whatever has those ids in the new
 		// project (#1586).
 		m_subscriptions.push_back(m_binding.on("project.reset",
@@ -244,6 +264,9 @@ namespace gnubase::ui
 				m_targets.clear();
 				m_targetsKeys.clear();
 				m_importJobs.clear(); // an import of the old project has nothing to say any more
+				m_recording = engine::Json{{"tracks", engine::Json::array()}};
+				m_recordingEventIds.clear();
+				m_nextRecordingEventId = uint64_t{1} << 62;
 			}));
 		m_subscriptions.push_back(
 			m_binding.on("rangeClipboard.changed", [this](const engine::Event&) { m_copied = true; }));
@@ -360,6 +383,15 @@ namespace gnubase::ui
 			}));
 		const std::weak_ptr<bool> alive = m_alive;
 		requestProject();
+		m_binding.send("recording.get", Json::object(),
+			[this, alive](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_recordingFresh)
+				{
+					m_recording = result.value;
+					showProject();
+				}
+			});
 		m_binding.send("transport.get", Json::object(),
 			[this, alive](const engine::Result& result)
 			{
@@ -949,6 +981,47 @@ namespace gnubase::ui
 				wave.time = piece.span;
 				waves.push_back(wave);
 			}
+		// The takes being recorded, over their tracks' lanes, until recording.added or recording.failed ends them.
+		if (m_recording.is_object() && m_recording.value("tracks", Json::array()).is_array())
+			for (const Json& recorded : m_recording.at("tracks"))
+			{
+				const auto track = recorded.at("track").get<uint64_t>();
+				const auto lane = lanes.find(track);
+				if (lane == lanes.end())
+					continue;
+				const uint32_t color = colors[track];
+				for (const Json& file : recorded.at("files"))
+				{
+					const auto recordingMedia = file.at("media").get<uint64_t>();
+					const double rate = file.at("sampleRate").get<double>();
+					const int channels = file.at("channels").get<int>();
+					size_t index = 0;
+					for (const Json& take : file.at("takes"))
+					{
+						const size_t ordinal = index++;
+						const auto length = take.at("length").get<int64_t>();
+						if (length <= 0)
+							continue;
+						uint64_t& id = m_recordingEventIds[{recordingMedia, ordinal}];
+						if (id == 0)
+							id = m_nextRecordingEventId++;
+						const double start =
+							static_cast<double>(take.at("position").get<int64_t>()) / m_time.sampleRate;
+						const TimeSpan span{start, static_cast<double>(length) / rate, color};
+						m_tracks[lane->second].events.push_back(span);
+						m_end = std::max(m_end, start + span.length);
+						EventWaveforms::Event wave;
+						wave.id = id;
+						wave.lane = lane->second;
+						wave.time = span;
+						wave.media = recordingMedia;
+						wave.sampleRate = rate;
+						wave.channels = channels;
+						wave.offset = take.at("offset").get<int64_t>();
+						waves.push_back(wave);
+					}
+				}
+			}
 		m_waveforms->setEvents(waves);
 		for (const auto& [id, part] : audioParts)
 			if (part.independent)
@@ -1072,7 +1145,6 @@ namespace gnubase::ui
 		for (const auto& [lane, piece] : m_mutedPieces)
 			if (lane < muted.size())
 				muted[lane].events.push_back({piece.start, piece.length});
-		const double shift = m_drag == Drag::Events && m_dragMoved ? m_dragDx * m_view.scale : 0.0;
 		const std::optional<TimeSpan> repeated = m_drag == Drag::Repeat ? selectionBlock() : std::nullopt;
 		for (const Shown& shown : m_events)
 		{
@@ -1085,18 +1157,12 @@ namespace gnubase::ui
 			if (std::binary_search(m_selection.begin(), m_selection.end(), shown.id) && lane >= 0 &&
 				lane < static_cast<int64_t>(selected.size()))
 			{
-				double start = shown.start + shift;
-				double length = shown.end - shown.start;
-				if (m_drag == Drag::Events && m_dragMoved && m_dragTicks)
-				{
-					start = m_time.tempo.toSeconds(m_time.tempo.toTicks(shown.start) + *m_dragTicks);
-					if (!shown.audio)
-						length = m_time.tempo.toSeconds(m_time.tempo.toTicks(shown.end) + *m_dragTicks) - start;
-				}
-				selected[static_cast<size_t>(lane)].events.push_back({start, length});
+				const TimeSpan moved = movedSpan(shown);
+				selected[static_cast<size_t>(lane)].events.push_back({moved.start, moved.length});
 				// A repeat drag shows its copies after the selection, back to back.
 				for (int copy = 1; repeated && copy <= m_repeatCount; ++copy)
-					selected[static_cast<size_t>(lane)].events.push_back({start + (copy * repeated->length), length});
+					selected[static_cast<size_t>(lane)].events.push_back(
+						{moved.start + (copy * repeated->length), moved.length});
 			}
 		}
 		for (std::vector<EventLanes::Lane>* overlay : {&muted, &selected, &snapPoints})
@@ -1117,6 +1183,19 @@ namespace gnubase::ui
 		showAutomationLanes();
 		showPointer();
 		placeHitpoints();
+		showDragInfo();
+	}
+
+	TimeSpan EventDisplay::movedSpan(const Shown& shown) const
+	{
+		const double length = shown.end - shown.start;
+		if (m_drag != Drag::Events || !m_dragMoved)
+			return {shown.start, length};
+		if (!m_dragTicks)
+			return {shown.start + (m_dragDx * m_view.scale), length};
+		const double start = m_time.tempo.toSeconds(m_time.tempo.toTicks(shown.start) + *m_dragTicks);
+		return {start,
+			shown.audio ? length : m_time.tempo.toSeconds(m_time.tempo.toTicks(shown.end) + *m_dragTicks) - start};
 	}
 
 	void EventDisplay::followTransport(const Json& status, engine::RequestId request)
@@ -2042,7 +2121,7 @@ namespace gnubase::ui
 		m_names = nullptr;
 		m_mutedLanes = m_selectedLanes = m_folderLanes = nullptr;
 		m_fadeLines = nullptr;
-		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = nullptr;
+		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = m_dragInfo = nullptr;
 		m_automationArea = m_editor = m_curveEditor = nullptr;
 		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
 		m_toolbars.clear(); // the project window's toolbar goes with its document
@@ -2138,9 +2217,9 @@ namespace gnubase::ui
 				m_mouse.reset();
 			break;
 		case Rml::EventId::Keydown:
-			// Escape cancels a drag of edges (#732), and does nothing else then.
+			// Escape cancels a drag of edges (#732) or a move of events (#799), and does nothing else then.
 			if (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_ESCAPE &&
-				cancelResize())
+				(cancelResize() || cancelMove()))
 			{
 				event.StopPropagation();
 				break;

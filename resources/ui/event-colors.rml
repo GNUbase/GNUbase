@@ -47,11 +47,36 @@
 		EventColors = {}
 		local dialog = EventColors
 
-		local titles = {velocity = "Velocity Colors Setup", pitch = "Pitch Colors Setup", channel = "Channel Colors Setup",
-			gridMatch = "Grid Colors Setup", voice = "Voice Colors Setup", scaleChords = "Chord and Scale Colors Setup"}
-		local pitches = {"C", "C#/Db", "D", "D#/Eb", "E", "F", "F#/Gb", "G", "G#/Ab", "A", "A#/Bb", "B"}
-		local voices = {"Soprano", "Alto", "Tenor", "Bass"} -- midi::voiceNames, the highest voice first
-		local scaleChords = {"In Chord and Scale", "In Chord Only", "In Scale Only", "In Neither"}
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+		local titles = {
+			velocity = gnubase.ui.translate{id="eventColors.velocityTitle"},
+			pitch = gnubase.ui.translate{id="eventColors.pitchTitle"},
+			channel = gnubase.ui.translate{id="eventColors.channelTitle"},
+			gridMatch = gnubase.ui.translate{id="eventColors.gridTitle"},
+			voice = gnubase.ui.translate{id="eventColors.voiceTitle"},
+			scaleChords = gnubase.ui.translate{id="eventColors.scaleChordsTitle"},
+		}
+		local pitches = {
+			gnubase.ui.translate{id="eventColors.pitchC"}, gnubase.ui.translate{id="eventColors.pitchCSharp"},
+			gnubase.ui.translate{id="eventColors.pitchD"}, gnubase.ui.translate{id="eventColors.pitchDSharp"},
+			gnubase.ui.translate{id="eventColors.pitchE"}, gnubase.ui.translate{id="eventColors.pitchF"},
+			gnubase.ui.translate{id="eventColors.pitchFSharp"}, gnubase.ui.translate{id="eventColors.pitchG"},
+			gnubase.ui.translate{id="eventColors.pitchGSharp"}, gnubase.ui.translate{id="eventColors.pitchA"},
+			gnubase.ui.translate{id="eventColors.pitchASharp"}, gnubase.ui.translate{id="eventColors.pitchB"},
+		}
+		-- midi::voiceNames, the highest voice first
+		local voices = {
+			gnubase.ui.translate{id="eventColors.voiceSoprano"}, gnubase.ui.translate{id="eventColors.voiceAlto"},
+			gnubase.ui.translate{id="eventColors.voiceTenor"}, gnubase.ui.translate{id="eventColors.voiceBass"},
+		}
+		local scaleChords = {
+			gnubase.ui.translate{id="eventColors.inChordAndScale"},
+			gnubase.ui.translate{id="eventColors.inChordOnly"},
+			gnubase.ui.translate{id="eventColors.inScaleOnly"},
+			gnubase.ui.translate{id="eventColors.inNeither"},
+		}
 		local all = {} -- ui.eventColors as the dialog edits it
 		local scheme = "velocity"
 		local selected = 1
@@ -59,27 +84,29 @@
 		-- What the scheme's color at index is for.
 		local function describe(index)
 			if scheme == "velocity" then
-				return "Velocity " .. ((index - 1) * 16) .. "-" .. (index * 16 - 1)
+				return gnubase.ui.translate{id="eventColors.velocityRange",
+					arguments={from=tostring((index - 1) * 16), to=tostring(index * 16 - 1)}}
 			elseif scheme == "pitch" then
 				return pitches[index]
 			elseif scheme == "gridMatch" then
 				if index == #all[scheme] then
-					return "Off the grid"
+					return gnubase.ui.translate{id="eventColors.offGrid"}
 				end
-				return "Grid position " .. index .. " of " .. (#all[scheme] - 1) .. " in the bar"
+				return gnubase.ui.translate{id="eventColors.gridPosition",
+					arguments={index=tostring(index), count=tostring(#all[scheme] - 1)}}
 			elseif scheme == "voice" then
 				return voices[index]
 			elseif scheme == "scaleChords" then
 				return scaleChords[index]
 			end
-			return "Channel " .. index
+			return gnubase.ui.translate{id="eventColors.channel", arguments={number=tostring(index)}}
 		end
 
 		function dialog.show(document)
 			local colors = all[scheme]
 			local rml = {}
 			for index in ipairs(colors) do
-				rml[index] = '<listitem value="' .. index .. '"><span class="color-swatch"/>' .. describe(index)
+				rml[index] = '<listitem value="' .. index .. '"><span class="color-swatch"/>' .. escape(describe(index))
 					.. "</listitem>"
 			end
 			local list = document:GetElementById("event-colors-list")
@@ -102,7 +129,7 @@
 			end
 			all = gnubase.settings.get{key = "ui.eventColors"}.value
 			selected = 1
-			document:GetElementById("event-colors-title").inner_rml = titles[scheme]
+			document:GetElementById("event-colors-title").inner_rml = escape(titles[scheme])
 			dialog.show(document)
 		end
 		function dialog.select(document)
@@ -129,17 +156,18 @@
 		end
 	</script>
 </head>
-<body onshow="EventColors.load(document)">
+<body onshow="EventColors.load(document)" data-i18n-document-title="eventColors.title">
 	<dialog id="event-colors-dialog">
-		<div class="dialog-titlebar" id="event-colors-title">Event Colors Setup</div>
+		<div class="dialog-titlebar" id="event-colors-title" data-i18n="eventColors.title">Event Colors Setup</div>
 		<div class="content">
 			<listview id="event-colors-list" onchange="EventColors.select(document)"/>
 			<colorpicker id="event-colors-picker" onchange="EventColors.recolor(document, event)"/>
 		</div>
 		<div class="row">
 			<div class="spacer"/>
-			<button id="event-colors-cancel" result="cancel">Cancel</button>
-			<button id="event-colors-ok" class="primary" onclick="EventColors.ok(document)">OK</button>
+			<button id="event-colors-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="event-colors-ok" class="primary" onclick="EventColors.ok(document)"
+				data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>
