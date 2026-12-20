@@ -219,7 +219,7 @@ namespace
 		const Added effect = addTrack(app, "effect", "Existing Effect");
 		app.call("channel.set",
 			{{"channel", source.channel},
-				{"sends", {{{"send", 8}, {"destination", effect.channel}, {"level", -12.0}}}}});
+				{"sends", {{{"send", 16}, {"destination", effect.channel}, {"level", -12.0}}}}});
 		const Json original = channelJson(app, source.channel).at("sends");
 		if (view != "settings")
 			// Keep all four send controls on one row without asking for a window wider than CI's screens.
@@ -269,23 +269,23 @@ namespace
 		}
 		app.ui().key(window, "Escape");
 		const auto control = [&](const char* field)
-		{ return strip(source.channel) + " [param=\"sends.8." + field + "\"]"; };
+		{ return strip(source.channel) + " [param=\"sends.16." + field + "\"]"; };
 		const auto openMenu = [&](const char* field)
 		{
-			const bool pre = channelJson(app, source.channel).at("sends")[7].at("preFader").get<bool>();
+			const bool pre = channelJson(app, source.channel).at("sends")[15].at("preFader").get<bool>();
 			REQUIRE(app.waitUntil(
 				[&] { return element(app, window, control("preFader")).at("attributes").contains("checked") == pre; }));
-			// Automation scrolls the eighth send into view, including in the shorter project lower zone.
+			// Automation scrolls the last send into view, including in the shorter project lower zone.
 			app.ui().click(window, {control(field), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
 			INFO(test::readText(logFile));
 			REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-send-slot-menu.open").size() == 1; }));
 		};
-		const auto send = [&] { return channelJson(app, source.channel).at("sends")[7]; };
+		const auto send = [&] { return channelJson(app, source.channel).at("sends")[15]; };
 		const auto history = [&] { return app.call("history.get").at("position").get<int64_t>(); };
 		openMenu("destination");
 		CHECK(element(app, window, "#mixer-send-position").at("text") == "Move to Pre-Fader");
 		// The named position stays explicit when another client changes the send while the menu is open.
-		app.call("channel.set", {{"channel", source.channel}, {"sends", {{{"send", 8}, {"preFader", true}}}}});
+		app.call("channel.set", {{"channel", source.channel}, {"sends", {{{"send", 16}, {"preFader", true}}}}});
 		REQUIRE(app.waitUntil(
 			[&] { return element(app, window, control("preFader")).at("attributes").contains("checked"); }));
 		const int64_t before = history();
@@ -314,7 +314,7 @@ namespace
 		CHECK(send().at("destination") != 0);
 		CHECK(send().at("on") == true);
 		CHECK(channelJson(app, source.channel).at("sends")[0] == original[0]);
-		CHECK(channelJson(app, other.channel).at("sends")[7].at("destination") == 0);
+		CHECK(channelJson(app, other.channel).at("sends")[15].at("destination") == 0);
 		const std::string added = std::to_string(send().at("destination").get<uint64_t>());
 		REQUIRE(app.waitUntil(
 			[&] { return element(app, window, control("destination")).at("attributes").value("value", "") == added; }));
@@ -354,7 +354,7 @@ namespace
 		const int64_t removed = history();
 		click(app, window, "#mixer-send-position");
 		CHECK(history() == removed);
-		CHECK(channelJson(app, other.channel).at("sends")[7].at("preFader") == false);
+		CHECK(channelJson(app, other.channel).at("sends")[15].at("preFader") == false);
 		if (window)
 		{
 			if (view == "floating")

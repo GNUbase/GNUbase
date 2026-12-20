@@ -247,6 +247,16 @@ menu input.mixer-find-search
 	margin-bottom: 4dp;
 }
 
+/* Sixteen sends (#1864) don't fit in a strip: the Sends section stays at most as tall as eight sends were, so that
+   the fader keeps its room, gives way to it in a short window, down to a few sends, and scrolls inside. */
+.mixer-sends
+{
+	flex-shrink: 1;
+	min-height: 100dp;
+	max-height: 432dp;
+	overflow-y: auto;
+}
+
 .mixer-row
 {
 	display: flex;

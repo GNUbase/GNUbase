@@ -172,20 +172,21 @@ the full stereo spread. The controls use the engine API and cached channel event
 project.
 
 The mixer's strips have a Sends section (`.mixer-sends`, docking set `channel`, hidden by default and shown with Set
-up Window Layout), with a row per send: its on switch, its destination (a drop-down list of No Destination and the
-other group and effect channels, without those whose audio comes back to the channel, which the engine would refuse as
-a loop: `ui::routesTo`), Pre for a pre-fader send and a knob for its level, whose drag is one undo step
-(#716). They send `channel.set` and show the engine's values after every undo step, as the strip's other sections do
-([channel-strip.md](channel-strip.md)). Ctrl-click on a send's knob sets the default send level, also one below the
-knob's range, so it gives a send the level `track.add` gives it. The knob goes from -60 dB to the project's maximum
-volume, as the fader does, whatever the default send level is, so a drag changes the level as fast; a knob whose send
-is below -60 dB stands at its lowest level, and a drag or the wheel takes it on from there. The destination list
-ends with Add Effect Track to Send (p. 554), which opens the add track dialog's effect page for that send, as in the
-channel settings window ([channel-settings.md](channel-settings.md)). Output lists in the inspector and the add track
-dialog offer effect channels too; the inspector's leaves out the channels that would close a loop, as the destination
-lists do. The Routing section's Input list offers an audio track an input bus, an output bus or a group or effect
-channel, and leaves out those whose audio would come back to the track (`ui::routesTo`), so that the engine never
-refuses a choice the list makes; the inspector's Input Routing is the same list.
+up Window Layout), with a row per send (sixteen, #1864; the section is at most 432 dp tall, as tall as eight sends
+were, and gives way to the fader in a short window down to 100 dp, scrolling inside): its on switch, its destination
+(a drop-down list of No Destination and the other group and effect channels, without those whose audio comes back to
+the channel, which the engine would refuse as a loop: `ui::routesTo`), Pre for a pre-fader send and a knob for its
+level, whose drag is one undo step (#716). They send `channel.set` and show the engine's values after every undo step,
+as the strip's other sections do ([channel-strip.md](channel-strip.md)). Ctrl-click on a send's knob sets the default
+send level, also one below the knob's range, so it gives a send the level `track.add` gives it. The knob goes from -60
+dB to the project's maximum volume, as the fader does, whatever the default send level is, so a drag changes the level
+as fast; a knob whose send is below -60 dB stands at its lowest level, and a drag or the wheel takes it on from there.
+The destination list ends with Add Effect Track to Send (p. 554), which opens the add track dialog's effect page for
+that send, as in the channel settings window ([channel-settings.md](channel-settings.md)). Output lists in the
+inspector and the add track dialog offer effect channels too; the inspector's leaves out the channels that would close
+a loop, as the destination lists do. The Routing section's Input list offers an audio track an input bus, an output
+bus or a group or effect channel, and leaves out those whose audio would come back to the track (`ui::routesTo`), so
+that the engine never refuses a choice the list makes; the inspector's Input Routing is the same list.
 
 Right-clicking a send row or any of its controls opens its slot menu in the lower-zone mixer, docked or in a window of
 its own, separate mixer windows and channel settings. Move to Pre-Fader or Move to Post-Fader names the position that
@@ -361,7 +362,8 @@ destinations are hardware ports), live automated send-control readback and contr
 - `tests/routing_tests.cpp` (#1864): all sixteen sends, each to its own effect channel at its own level, are heard
   at those levels pre- and post-fader and render bit-identically on 1, 2 and 4 threads; send 16 is automated and the
   numbers 0 and 17 are refused. `tests/dawproject_tests.cpp` round-trips sends 1, 9 and 16 through the entry and
-  through `project.xml` alone, and loads an entry that has eight sends.
+  through `project.xml` alone, and loads an entry that has eight sends. `tests/mixerwindow_tests.cpp`: the send
+  menus of send 16 in the mixer, the lower zone and channel settings.
 
 - `tests/routing_tests.cpp`: send-level parameter discovery and validation, native save/load, pre/post-fader automation
   with and without inserts at two block sizes, independent sends, unread lanes, virgin territory, Off, locate chase,
