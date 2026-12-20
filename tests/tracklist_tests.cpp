@@ -2050,6 +2050,159 @@ TEST_CASE("the track controls settings dialog offers Programs for MIDI and instr
 			[&] { return elements(tracks.app, row(track) + " select[control=program]").size() == 1; }));
 }
 
+TEST_CASE("the track controls settings dialog offers Volume and Pan for audio and MIDI tracks", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	const uint64_t marker = tracks.add({{"type", "marker"}});
+	tracks.rows(3);
+
+	// Reference manual pp. 192-193: Volume and Pan are track controls of audio and MIDI tracks.
+	const auto open = [&tracks] { return !elements(tracks.app, "#track-controls-dialog").empty(); };
+	tracks.click("#track-controls-settings");
+	REQUIRE(tracks.app.waitUntil(open));
+	for (const char* control : {"volume", "pan"})
+	{
+		INFO(control);
+		tracks.click(std::string("#hidden-controls > [value=") + control + "]");
+		tracks.click("#controls-add");
+		CHECK(elements(tracks.app, std::string("#visible-controls > [value=") + control + "]").size() == 1);
+	}
+	tracks.click("#controls-types > [value=midi]");
+	for (const char* control : {"volume", "pan"})
+	{
+		INFO(control);
+		tracks.click(std::string("#hidden-controls > [value=") + control + "]");
+		tracks.click("#controls-add");
+		CHECK(elements(tracks.app, std::string("#visible-controls > [value=") + control + "]").size() == 1);
+	}
+	tracks.click("#controls-types > [value=marker]");
+	for (const char* control : {"volume", "pan"})
+		CHECK(elements(tracks.app, std::string("#hidden-controls > [value=") + control + "]").empty());
+	tracks.click("#controls-ok");
+	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
+
+	const Json controls = tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	CHECK(controls.at("audio").back() == "pan");
+	CHECK(controls.at("midi").back() == "pan");
+	for (const uint64_t track : {audio, midi})
+	{
+		CHECK(tracks.app.waitUntil(
+			[&]
+			{
+				return elements(tracks.app, row(track) + " slider[control=volume]").size() == 1 &&
+					elements(tracks.app, row(track) + " slider[control=pan]").size() == 1;
+			}));
+	}
+	CHECK(elements(tracks.app, row(marker) + " slider[control=volume]").empty());
+	CHECK(elements(tracks.app, row(marker) + " slider[control=pan]").empty());
+
+	// The audio channel's sliders show its volume and pan, and the MIDI channel's its MIDI volume and pan.
+	tracks.app.call("channel.set", {{"channel", tracks.channel(audio).at("id")}, {"volume", -6.5}, {"pan", -0.25}});
+	tracks.app.call("channel.set", {{"channel", tracks.channel(midi).at("id")}, {"midiVolume", 90}, {"midiPan", 20}});
+	const auto sliderValue = [&tracks](uint64_t track, const char* control) -> std::optional<double>
+	{
+		const Json found = elements(tracks.app, row(track) + " slider[control=" + control + "]");
+		if (found.size() != 1)
+			return std::nullopt;
+		const std::string text = found[0].at("attributes").value("value", "");
+		if (text.empty())
+			return std::nullopt;
+		try
+		{
+			return std::stod(text);
+		}
+		catch (const std::exception&)
+		{
+			return std::nullopt;
+		}
+	};
+	REQUIRE(tracks.app.waitUntil(
+		[&]
+		{
+			const std::optional<double> volume = sliderValue(audio, "volume");
+			const std::optional<double> pan = sliderValue(audio, "pan");
+			const std::optional<double> midiVolume = sliderValue(midi, "volume");
+			const std::optional<double> midiPan = sliderValue(midi, "pan");
+			return volume.has_value() && pan.has_value() && midiVolume.has_value() && midiPan.has_value() &&
+				std::abs(*volume + 6.5) < 0.001 && std::abs(*pan + 0.25) < 0.001 && *midiVolume == 90.0 &&
+				*midiPan == 20.0;
+		}));
+}
+
+TEST_CASE("the track list's Volume and Pan sliders edit the channels in one undo step per drag", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControls"},
+			{"value",
+				{{"audio", Json::array({"mute", "solo", "volume", "pan"})},
+					{"midi", Json::array({"mute", "solo", "volume", "pan"})}}}});
+	tracks.app.call("channel.set", {{"channel", tracks.channel(audio).at("id")}, {"volume", -6.0}, {"pan", 0.0}});
+	tracks.app.call("channel.set", {{"channel", tracks.channel(midi).at("id")}, {"midiVolume", 90}, {"midiPan", 64}});
+	REQUIRE(tracks.app.waitUntil(
+		[&]
+		{
+			return elements(tracks.app, row(audio) + " slider[control=volume]").size() == 1 &&
+				elements(tracks.app, row(midi) + " slider[control=volume]").size() == 1;
+		}));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+
+	const auto sliderValue = [&tracks](uint64_t track, const char* control) -> double
+	{
+		const Json found = elements(tracks.app, row(track) + " slider[control=" + control + "]");
+		REQUIRE(found.size() == 1);
+		return std::stod(found[0].at("attributes").value("value", "nan"));
+	};
+	const auto drag = [&tracks](uint64_t track, const char* control, int dx)
+	{
+		const Json box = tracks.box(row(track) + " slider[control=" + control + "]");
+		const int y = static_cast<int>(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0));
+		const int x = static_cast<int>(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0));
+		tracks.app.ui().drag(std::nullopt, {"", 0, ui::Point{x, y}}, {"", 0, ui::Point{std::max(1, x + dx), y}});
+	};
+	const auto position = [&tracks] { return tracks.app.call("history.get").at("position").get<int64_t>(); };
+	const auto lastAction = [&tracks]
+	{
+		const Json history = tracks.app.call("history.get");
+		return history.at("steps").at(history.at("position").get<size_t>() - 1).at("action");
+	};
+
+	// Volume: a drag to the left end is -60 dB and one undo step.
+	int64_t before = position();
+	drag(audio, "volume", -400);
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return std::abs(tracks.channel(audio).at("volume").get<double>() + 60.0) < 0.001; }));
+	REQUIRE(tracks.app.waitUntil([&] { return position() == before + 1; }));
+	CHECK(lastAction() == "Change Volume");
+	tracks.app.call("history.undo");
+	REQUIRE(
+		tracks.app.waitUntil([&] { return std::abs(tracks.channel(audio).at("volume").get<double>() + 6.0) < 0.001; }));
+	REQUIRE(tracks.app.waitUntil([&] { return std::abs(sliderValue(audio, "volume") + 6.0) < 0.001; }));
+
+	// Pan: a drag to the right end is 1, one undo step.
+	before = position();
+	drag(audio, "pan", 400);
+	REQUIRE(
+		tracks.app.waitUntil([&] { return std::abs(tracks.channel(audio).at("pan").get<double>() - 1.0) < 0.001; }));
+	REQUIRE(tracks.app.waitUntil([&] { return position() == before + 1; }));
+	CHECK(lastAction() == "Change Pan");
+
+	// MIDI channel: Volume is midiVolume 0 to 127, a drag to the right end is 127.
+	before = position();
+	drag(midi, "volume", 400);
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(midi).at("midiVolume") == 127; }));
+	REQUIRE(tracks.app.waitUntil([&] { return position() == before + 1; }));
+	CHECK(lastAction() == "Change Volume");
+
+	// Another client's change shows in the sliders.
+	tracks.app.call("channel.set", {{"channel", tracks.channel(midi).at("id")}, {"midiPan", 33}});
+	REQUIRE(tracks.app.waitUntil([&] { return std::abs(sliderValue(midi, "pan") - 33.0) < 0.001; }));
+}
+
 TEST_CASE("the track controls settings dialog keeps the tempo track's controls and chooses them", "[ui]")
 {
 	Tracks tracks;
@@ -3925,4 +4078,161 @@ TEST_CASE("the track controls settings dialog resets everything and saves preset
 	CHECK(presets().at("None").at("controls").at("tempo") == Json::array());
 	odd.ok();
 	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("tempo") == Json::array());
+}
+
+TEST_CASE("the track list's footer has room of its own: the last track scrolls above it", "[ui]")
+{
+	Tracks tracks;
+	uint64_t last = 0;
+	for (int i = 0; i < 30; ++i)
+		last = tracks.add({{"type", "audio"}});
+	tracks.rows(30);
+	tracks.display.scrollVertically(1.0e6);
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	const Json button = tracks.box("#switch-track-presets");
+	const Json controls = tracks.box(row(last) + " .track-controls");
+	const Json lastRow = tracks.box(row(last));
+	CHECK(controls.at("y").get<int>() + controls.at("height").get<int>() <= button.at("y").get<int>());
+	CHECK(lastRow.at("y").get<int>() + lastRow.at("height").get<int>() <=
+		tracks.box("#track-list .track-list-footer").at("y").get<int>());
+	// The event display's lanes end level with the rows.
+	CHECK(tracks.box("event-lanes.events").at("y").get<int>() +
+			tracks.box("event-lanes.events").at("height").get<int>() ==
+		tracks.box("#track-list .track-rows").at("y").get<int>() +
+			tracks.box("#track-list .track-rows").at("height").get<int>());
+}
+
+TEST_CASE("the track list keeps a group's controls side by side when the controls area wraps them", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	tracks.rows(1);
+	const auto top = [&tracks, audio](const std::string& control)
+	{ return tracks.box(row(audio) + " [control=" + control + "]").at("y").get<int>(); };
+	// 120 dp hold five of the 24 dp buttons per line: Read ends the first line and Write starts the second.
+	CHECK(top("read") == top("monitor"));
+	CHECK(top("write") > top("read"));
+	CHECK(elements(tracks.app, row(audio) + " .control-group").empty());
+
+	// Read and Write as a group wrap together.
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControlGroups"}, {"value", {{"audio", Json::array({Json::array({"read", "write"})})}}}});
+	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, row(audio) + " .control-group").empty(); }));
+	CHECK(top("read") == top("write"));
+	CHECK(top("read") > top("monitor"));
+	CHECK(elements(tracks.app, row(audio) + " .control-group [control]").size() == 2);
+	CHECK(elements(tracks.app, row(audio) + " [control]").size() == 7);
+
+	// Members that aren't shown or aren't next to each other leave the rest as it is: no group of one.
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControlGroups"},
+			{"value", {{"audio", Json::array({Json::array({"read", "trim"}), Json::array({"solo", "write"})})}}}});
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(audio) + " .control-group").empty(); }));
+	CHECK(elements(tracks.app, row(audio) + " [control]").size() == 7);
+}
+
+TEST_CASE("Switch Presets in the track list recalls a track controls preset and shows its name", "[ui]")
+{
+	Tracks tracks;
+	tracks.add({{"type", "audio"}});
+	tracks.rows(1);
+	const auto setting = [&tracks](const char* key)
+	{ return tracks.app.call("settings.get", {{"key", key}}).at("value"); };
+	const auto shown = [&tracks]
+	{ return elements(tracks.app, "#track-preset-name").at(0).value("text", std::string()); };
+	CHECK(shown().empty());
+	// Without presets the menu says so.
+	tracks.click("#switch-track-presets");
+	CHECK(elements(tracks.app, "#track-presets-menu menuitem[preset]").empty());
+	CHECK(elements(tracks.app, "#track-presets-menu menuitem[disabled]").size() == 1);
+	tracks.app.ui().key(std::nullopt, "Escape");
+
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControlPresets"},
+			{"value",
+				{{"Slim",
+					 {{"controls", {{"audio", Json::array({"mute", "solo"})}}},
+						 {"widths", {{"name", 130}, {"controls", {{"audio", 60}}}}}}},
+					{"Wide",
+						{{"controls", {{"audio", Json::array({"mute", "solo", "record", "read"})}}},
+							{"groups", {{"audio", Json::array({Json::array({"record", "read"})})}}},
+							{"widths", {{"name", 100}, {"controls", {{"audio", 200}}}}}}}}}});
+	tracks.click("#switch-track-presets");
+	REQUIRE(
+		tracks.app.waitUntil([&] { return elements(tracks.app, "#track-presets-menu menuitem[preset]").size() == 2; }));
+	CHECK(elements(tracks.app, "#track-presets-menu menuitem[preset=Slim]").size() == 1);
+	tracks.click("#track-presets-menu menuitem[preset=Slim]");
+	REQUIRE(tracks.app.waitUntil([&] { return shown() == "Slim"; }));
+	CHECK(setting("ui.trackControls").at("audio") == Json{"mute", "solo"});
+	CHECK(setting("ui.trackControlGroups") == Json::object());
+	CHECK(setting("ui.trackWidths").at("name") == 130);
+	CHECK(setting("ui.trackWidths").at("controls").at("audio") == 60);
+	CHECK(tracks.app.waitUntil([&] { return tracks.box(".track-list .track-controls").at("width") == 60; }));
+
+	// The chosen preset's items are checked; another one replaces all three settings.
+	tracks.click("#switch-track-presets");
+	CHECK(elements(tracks.app, "#track-presets-menu menuitem[preset=Slim][checked]").size() == 1);
+	tracks.click("#track-presets-menu menuitem[preset=Wide]");
+	REQUIRE(tracks.app.waitUntil([&] { return shown() == "Wide"; }));
+	CHECK(setting("ui.trackControlGroups") == Json{{"audio", Json::array({Json::array({"record", "read"})})}});
+	CHECK(setting("ui.trackWidths").at("name") == 100);
+
+	// A change the preset doesn't hold, such as one from the settings dialog, leaves the corner empty.
+	tracks.app.call("settings.set", {{"key", "ui.trackControlGroups"}, {"value", Json::object()}});
+	REQUIRE(tracks.app.waitUntil([&] { return shown().empty(); }));
+}
+
+TEST_CASE("the MIDI tracks' Output Group and Channel Width sets the width of the output and channel controls", "[ui]")
+{
+	Tracks tracks;
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControls"}, {"value", {{"midi", Json::array({"mute", "solo", "output", "midiChannel"})}}}});
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	tracks.rows(1);
+	const auto width = [&tracks, midi](const char* control)
+	{ return tracks.box(row(midi) + " [control=" + control + "]").at("width").get<int>(); };
+	// A controls area wide enough for the unit and the buttons before it (a unit wider than the area shrinks to it).
+	tracks.app.call(
+		"settings.set", {{"key", "ui.trackWidths"}, {"value", {{"name", 120}, {"controls", {{"midi", 200}}}}}});
+	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, row(midi) + " .output-group").empty(); }));
+	// The default is as wide as the two controls always were: 96 and 44 dp, and 2 dp between them.
+	REQUIRE(tracks.app.waitUntil([&] { return width("output") == 96; }));
+	CHECK(width("midiChannel") == 44);
+
+	// The width is for both: the channel keeps its width and the output takes the rest.
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackWidths"}, {"value", {{"name", 120}, {"controls", {{"midi", 200}}}, {"output", 180}}}});
+	REQUIRE(tracks.app.waitUntil([&] { return width("output") == 134; }));
+	CHECK(width("midiChannel") == 44);
+
+	// The unit of the two has the width, and the output control fills what the channel control leaves of it.
+	CHECK(tracks.box(row(midi) + " .output-group").at("width") == 180);
+	// Apart, the output control has the width alone and the channel control keeps the width its style sheet gives it.
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControls"}, {"value", {{"midi", Json::array({"output", "mute", "midiChannel"})}}}});
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(midi) + " .output-group").empty(); }));
+	REQUIRE(tracks.app.waitUntil([&] { return width("output") == 180; }));
+	CHECK(width("midiChannel") == 44);
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControls"}, {"value", {{"midi", Json::array({"mute", "solo", "output", "midiChannel"})}}}});
+	REQUIRE(tracks.app.waitUntil([&] { return width("output") == 134; }));
+
+	// Alone, the output control has all of it.
+	tracks.app.call(
+		"settings.set", {{"key", "ui.trackControls"}, {"value", {{"midi", Json::array({"mute", "solo", "output"})}}}});
+	REQUIRE(tracks.app.waitUntil([&] { return width("output") == 180; }));
+
+	// The settings dialog has the field, global like the track name's, and Reset All sets its default.
+	const ControlsDialog dialog(tracks);
+	CHECK(dialog.value("#output-width") == "180");
+	dialog.type("#output-width", "150");
+	tracks.click("#controls-ok");
+	REQUIRE(tracks.app.waitUntil([&] { return !ControlsDialog::isOpen(tracks.app); }));
+	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackWidths"}}).at("value").at("output") == 150);
+	REQUIRE(tracks.app.waitUntil([&] { return width("output") == 150; }));
+	const ControlsDialog again(tracks);
+	tracks.click("#controls-reset-all");
+	CHECK(again.value("#output-width") == "142");
+	again.ok();
+	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackWidths"}}).at("value").at("output") == 142);
 }

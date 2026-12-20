@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -29,6 +30,8 @@ namespace Rml
 namespace gnubase::ui
 {
 	class ColorMenu;
+	class QuantizePanel;
+	class StringTable;
 	class Toolbox;
 
 	// The audio part editor's tools (pp. 694-695), in the toolbar's order.
@@ -53,7 +56,10 @@ namespace gnubase::ui
 	class AudioPartEditor final : private Rml::EventListener
 	{
 	public:
-		AudioPartEditor(EngineBinding& binding, Rml::Element& root, std::string view);
+		// runCommand runs a UI command of the toolbar's Quantize section (edit.quantize, window.quantizePanel) with the
+		// editor's zone as the command's, so that Apply Quantize takes the editor's selected events (p. 697).
+		AudioPartEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view,
+			std::function<void(const std::string&, Rml::Element*)> runCommand = {});
 		~AudioPartEditor() override;
 		AudioPartEditor(const AudioPartEditor&) = delete;
 		AudioPartEditor& operator=(const AudioPartEditor&) = delete;
@@ -74,6 +80,11 @@ namespace gnubase::ui
 		static std::optional<std::string> nudgeAction(const std::string& command);
 		bool canNudge() const; // an editable event is selected
 		void nudge(const std::string& action);
+		// The Zoom category's key command (zoom.in, zoom.out, zoom.full, zoom.undo, zoom.redo) as an action of zoom(),
+		// or none; zoom() zooms the editor's time axis, canZoom() is false for an undo or redo with no step to take.
+		static std::optional<std::string> zoomAction(const std::string& command);
+		bool canZoom(const std::string& action) const;
+		void zoom(const std::string& action);
 
 	private:
 		struct Event
@@ -95,11 +106,12 @@ namespace gnubase::ui
 			int64_t length = 0;
 			double rate = 0.0; // the clip's samples per second
 			bool locked = false;
-			std::string color;            // own color, or the track color when there is no override
-			time::Position position;      // in its track's time base
-			double mediaLength = 0.0;     // the clip's media frames
-			engine::ClipWarp warp;        // its clip's
-			double definitionTempo = 0.0; // its clip's definition tempo, from project.get
+			std::string color;               // own color, or the track color when there is no override
+			time::Position position;         // in its track's time base
+			double mediaLength = 0.0;        // the clip's media frames
+			engine::ClipWarp warp;           // its clip's
+			double definitionTempo = 0.0;    // its clip's definition tempo, from project.get
+			std::optional<double> snapPoint; // where its clip's snap point plays, when inside the event
 		};
 
 		// A part the editor shows: its time in seconds and track, and whether the editing mode reaches it.
@@ -178,18 +190,25 @@ namespace gnubase::ui
 		// least a sixteenth note, with the time at fraction of the width.
 		bool showRange(double at, double fraction, double length);
 		void zoomAround(double factor, double at, double fraction);
+		void zoomStep(double at, double fraction, double length);
 		// Ctrl (Cmd) and the wheel over the display or the ruler zoom, Shift and the wheel scroll (p. 101).
 		void wheel(Rml::Event& event);
 		TimeFormat rulerFormat() const;
 		void makeNudgeMenu();
+		void makeSnapMenus();
 		// Solo Editor and its mode (p. 693): editor.set soloEditor and soloEditorMode.
 		void makeSoloMenu();
+		void renderPartBorders();
 		void renderSolo();
 		void renderNudge();
+		void renderSnap();
+		void rebuildGridTypeMenu(engine::GridFormat format);
 		engine::GridFormat nudgeFormat() const;
 		void takeGridSettings(bool nudge, const engine::Json& settings);
 		void changeGridSettings(bool nudge, const engine::Json& settings);
 		void nudgeSetting(Rml::Element& item);
+		void snapSetting(Rml::Element& item);
+		void followTransport(const engine::Json& status);
 		void audition();
 		void startAudition(uint64_t track, int64_t position, int64_t end);
 		void renderAudition();
@@ -204,8 +223,8 @@ namespace gnubase::ui
 		std::pair<double, int> at(Rml::Vector2f mouse) const;
 		// The seconds and lane a move reads under the mouse, with the press on its event's lane.
 		std::pair<double, int> movedAt(Rml::Vector2f mouse) const;
-		// To the project's quantize grid.
-		double snap(double seconds) const;
+		// To the project's snap settings (snap.set), from where it was for Grid Relative.
+		double snap(double seconds, std::optional<double> from = std::nullopt) const;
 		// Whether the mouse has moved past the drag threshold since the press: until then a press is a click.
 		bool dragged(const Rml::Event& event);
 		int64_t samples(double seconds) const;
@@ -221,6 +240,7 @@ namespace gnubase::ui
 		void editInfo(const std::string& field, const std::string& text);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		UserFramesSetting m_userFrames;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::string m_name;
@@ -241,16 +261,22 @@ namespace gnubase::ui
 		std::optional<Subscription> m_projectChanged;
 		Rml::ObserverPtr<Rml::Element> m_formatMenu; // in the document, outside the editor's clipped zone
 		Rml::ObserverPtr<Rml::Element> m_nudgeMenu;
+		Rml::ObserverPtr<Rml::Element> m_snapTypeMenu;
+		Rml::ObserverPtr<Rml::Element> m_gridTypeMenu;
+		std::optional<engine::GridFormat> m_gridMenuFormat; // the grid type menu's format
 		Rml::ObserverPtr<Rml::Element> m_soloMenu;
 		double m_auditionLevel = 1.0; // Audition Volume (p. 694), linear: the next auditions play at it
 		std::optional<engine::NudgeSettings> m_nudge;
 		std::optional<engine::SnapSettings> m_nudgeSnap;
+		int64_t m_cursor = 0; // the project cursor, in samples
 		std::array<int, 2>
 			m_gridSettingsPending{}; // snap.set and nudge.set: keep the latest local choice until answered
 		std::array<uint64_t, 2>
 			m_gridHanded{}; // EngineBinding::handed() when the last snap.changed, nudge.changed came
 		std::vector<Subscription> m_gridSubscriptions;
+		std::optional<Subscription> m_transportSubscription;
 		std::optional<Subscription> m_auditionSubscription;
+		bool m_partBorders = false;   // Show Part Borders
 		bool m_auditioning = false;   // the Audition button's audition goes on
 		uint64_t m_auditionTrack = 0; // the track it auditions
 
@@ -264,7 +290,10 @@ namespace gnubase::ui
 		float m_zoomPressY = 0.0F;
 		double m_zoomAnchor = 0.0; // seconds at the ruler drag's press, which stays at the fraction of the width
 		double m_zoomLength = 1.0; // seconds the display showed at the press
-		float m_intoEvent = 0.0F;  // px that bring the press into its event's element (movedAt())
+		std::pair<double, double> m_zoomBefore;            // from and length before a drag in the ruler
+		std::vector<std::pair<double, double>> m_zoomUndo; // the zoom history: from and length of each step
+		std::vector<std::pair<double, double>> m_zoomRedo;
+		float m_intoEvent = 0.0F; // px that bring the press into its event's element (movedAt())
 		// Seconds and lanes the pressed event's element shows on from the event in the project shown, by a move the
 		// editor sent and doesn't show the engine's answer to yet; none once it does (updateMove()).
 		std::pair<double, int> m_pressedAhead;
@@ -296,6 +325,8 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_colorPalette; // belongs to the document, outside the editor's clipped zone
 		std::unique_ptr<ColorMenu> m_colorMenu;
 		std::unique_ptr<Toolbox> m_toolbox;
+		std::unique_ptr<QuantizePanel> m_quantizePanel; // the toolbar's Quantize section
+		std::function<void(const std::string&, Rml::Element*)> m_runCommand;
 	};
 
 	const char* audioPartToolName(AudioPartTool tool);

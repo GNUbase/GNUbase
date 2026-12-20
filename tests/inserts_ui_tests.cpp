@@ -129,6 +129,8 @@ TEST_CASE("the mixer's insert rack selects, bypasses and removes effects in a ch
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
 	const std::string gain = first + " valuefield[control=inserts-0-parameter-0]";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, gain).size() == 1; }));
+	CHECK(elements(app, window, first + " .inspector-row button.insert-presets").empty());
+	REQUIRE(elements(app, window, first + " .insert-panel .insert-presets").size() == 1);
 	type(app, window, gain, "-6");
 	REQUIRE(app.waitUntil(
 		[&]
@@ -199,6 +201,75 @@ TEST_CASE("the channel settings window shows the insert rack and edits the chann
 				slotsOf(app, guitar.channel)[0].at("plugin") == "builtin:gainPan";
 		}));
 	CHECK(app.call("history.get").at("position").get<int64_t>() == position - 1);
+}
+
+TEST_CASE("the insert rack's effect control panel switches a slot between its A and B settings", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:gainPan"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+	const std::string first = rack + " .insert[slot=0]";
+	const auto settingsB = [&]
+	{ return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("settingsB").get<bool>(); };
+	const Json target = {{"type", "plugin"}, {"slot", slotId}, {"parameter", 0}};
+	const auto value = [&]
+	{
+		return app.call("parameter.get", {{"channel", guitar.channel}, {"target", target}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const auto setValue = [&](double setting)
+	{
+		app.call("parameter.set", {{"channel", guitar.channel}, {"target", target}, {"value", setting}});
+		app.call("audio.render", {{"frames", 64}});
+	};
+
+	// The switch sits at the top of a loaded slot's control panel, not in the slot row, and shows the active bank.
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-panel .insert-ab").size() == 1; }));
+	CHECK(elements(app, window, first + " .inspector-row .insert-ab").empty());
+	CHECK(element(app, window, first + " .insert-ab").at("text") == "A");
+	CHECK(element(app, window, first + " .insert-ab").at("attributes").at("title") == "Switch between A/B Settings");
+
+	// The first switch copies the live settings into both banks and makes B active, in one undo step.
+	setValue(-6.0);
+	REQUIRE(app.waitUntil([&] { return value() == -6.0; }));
+	const int64_t position = app.call("history.get").at("position").get<int64_t>();
+	click(app, window, first + " .insert-ab");
+	REQUIRE(app.waitUntil([&] { return settingsB(); }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-ab").at("text") == "B"; }));
+	CHECK(value() == -6.0);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position + 1);
+	CHECK(app.call("history.get").at("steps").back().at("action") == "Switch plugin A/B settings");
+
+	// Edits change only the active bank; switching restores the other bank and switches back again.
+	setValue(3.0);
+	REQUIRE(app.waitUntil([&] { return value() == 3.0; }));
+	click(app, window, first + " .insert-ab");
+	REQUIRE(app.waitUntil([&] { return !settingsB(); }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-ab").at("text") == "A"; }));
+	REQUIRE(app.waitUntil([&] { return value() == -6.0; }));
+	click(app, window, first + " .insert-ab");
+	REQUIRE(app.waitUntil([&] { return settingsB(); }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-ab").at("text") == "B"; }));
+	REQUIRE(app.waitUntil([&] { return value() == 3.0; }));
+
+	// Undo switches back to the other bank and the panel shows it.
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return !settingsB(); }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-ab").at("text") == "A"; }));
+	REQUIRE(app.waitUntil([&] { return value() == -6.0; }));
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
@@ -285,6 +356,151 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Default"}});
 	REQUIRE(app.waitUntil(
 		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").size() == 1; }));
+}
+#endif
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE(
+	"the insert rack's Preset Management pop-up lists, loads, saves and removes a slot's presets and follows another "
+	"client",
+	"[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "gain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Json slot = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:gain"}}).at("slot");
+	const uint64_t slotId = slot.at("id").get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	app.call("audio.updatePlugins");
+	Json gainTarget;
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json parameters = app.call("parameter.list", {{"channel", guitar.channel}}).at("parameters");
+			const auto found = std::find_if(parameters.begin(), parameters.end(),
+				[&](const Json& parameter)
+				{
+					const Json& target = parameter.at("target");
+					return target.at("type") == "plugin" && target.at("slot") == slotId &&
+						parameter.at("name") == "Gain";
+				});
+			if (found == parameters.end())
+				return false;
+			gainTarget = found->at("target");
+			return true;
+		},
+		std::chrono::seconds(30)));
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+
+	const std::string first = rack + " .insert[slot=0]";
+	const std::string menu = "#mixer-preset-menu";
+	const std::string saveItem = menu + " .insert-preset-save";
+	const std::string deleteItem = menu + " .insert-preset-delete";
+	const auto item = [&menu](const char* source, const std::string& name)
+	{ return menu + " menuitem.insert-preset[preset-source=\"" + source + "\"][preset-name=\"" + name + "\"]"; };
+	const auto removeItem = [&menu](const std::string& name)
+	{ return menu + " menuitem.insert-preset-remove[preset-name=\"" + name + "\"]"; };
+	const auto presets = [&] { return app.call("plugin.presets", {{"slot", slotId}}).at("presets"); };
+	const auto hasPreset = [&](const char* source, const std::string& name)
+	{
+		const Json list = presets();
+		return std::any_of(list.begin(), list.end(),
+			[&](const Json& preset) { return preset.at("source") == source && preset.at("name") == name; });
+	};
+	const auto parameterValue = [&]
+	{
+		return app.call("parameter.get", {{"channel", guitar.channel}, {"target", gainTarget}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const auto openPresets = [&]
+	{
+		click(app, window, first + " .insert-panel .insert-presets");
+		REQUIRE(app.waitUntil([&] { return elements(app, window, menu + ".open").size() == 1; }));
+	};
+	const auto visible = [&](const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && found[0].value("visible", false);
+	};
+
+	// A loaded slot's control panel has the Preset Management pop-up at its top; the slot row has no presets button,
+	// and an empty slot has none. The pop-up lists the plugin's factory presets once the background discovery finishes.
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-panel .insert-presets").size() == 1; }));
+	CHECK(elements(app, window, first + " .inspector-row button.insert-presets").empty());
+	CHECK(elements(app, window, rack + " .insert[slot=1] .insert-presets").empty());
+	openPresets();
+	REQUIRE(app.waitUntil([&] { return elements(app, window, menu + " menuitem.insert-preset").size() == 3; }));
+	CHECK(elements(app, window, item("plugin", "Unity")).size() == 1);
+	CHECK(elements(app, window, item("plugin", "Loud")).size() == 1);
+	CHECK(elements(app, window, item("plugin", "Quiet")).size() == 1);
+	CHECK(element(app, window, deleteItem).at("attributes").contains("disabled"));
+
+	// Choosing a preset loads it into the slot's plugin.
+	click(app, window, item("plugin", "Loud"));
+	REQUIRE(app.waitUntil([&] { return parameterValue() == 6.0; }));
+
+	// Save Preset... asks for a name and saves the live state as a user preset.
+	openPresets();
+	REQUIRE(app.waitUntil([&] { return elements(app, window, saveItem).size() == 1; }));
+	click(app, window, saveItem);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#insert-preset-dialog").size() == 1; }));
+	CHECK(element(app, window, "#insert-preset-ok").at("attributes").contains("disabled"));
+	click(app, window, "#insert-preset-name");
+	app.ui().text(window, "Stage");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, window, "#insert-preset-ok").size() == 1 &&
+				!element(app, window, "#insert-preset-ok").at("attributes").contains("disabled");
+		}));
+	click(app, window, "#insert-preset-ok");
+	REQUIRE(app.waitUntil([&] { return hasPreset("user", "Stage"); }));
+
+	// The user preset loads back, of the two kinds the menu lists.
+	openPresets();
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item("plugin", "Unity")).size() == 1; }));
+	click(app, window, item("plugin", "Unity"));
+	REQUIRE(app.waitUntil([&] { return parameterValue() == 0.0; }));
+	openPresets();
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item("user", "Stage")).size() == 1; }));
+	click(app, window, item("user", "Stage"));
+	REQUIRE(app.waitUntil([&] { return parameterValue() == 6.0; }));
+
+	// The open list follows a user preset that another client saves and removes.
+	openPresets();
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item("user", "Stage")).size() == 1; }));
+	app.call("plugin.savePreset", {{"slot", slotId}, {"name", "Remote"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item("user", "Remote")).size() == 1; }));
+	app.call("plugin.removePreset", {{"slot", slotId}, {"name", "Remote"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item("user", "Remote")).empty(); }));
+
+	// Delete Preset's submenu removes a user preset through plugin.removePreset, and the list drops it.
+	REQUIRE(app.waitUntil([&] { return elements(app, window, removeItem("Stage")).size() == 1; }));
+	app.ui().move(window, {deleteItem, 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return visible(removeItem("Stage")); }));
+	click(app, window, removeItem("Stage"));
+	REQUIRE(app.waitUntil([&] { return !hasPreset("user", "Stage"); }));
+	openPresets();
+	REQUIRE(app.waitUntil([&] { return elements(app, window, menu + " menuitem.insert-preset").size() == 3; }));
+	CHECK(elements(app, window, item("user", "Stage")).empty());
+	CHECK(element(app, window, deleteItem).at("attributes").contains("disabled"));
 }
 #endif
 
@@ -396,4 +612,16 @@ TEST_CASE("the insert rack in the mixer and channel settings window has no untra
 	click(app, window, first + " valuefield[control=inserts-0-parameter-0]", ui::MouseButton::Right);
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").size() == 1; }));
 	audit("#mixer-insert-menu");
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").empty(); }));
+	REQUIRE(elements(app, window, first + " .insert-panel .insert-presets").size() == 1);
+	click(app, window, first + " .insert-panel .insert-presets");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-preset-menu.open").size() == 1; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	audit("#mixer-preset-menu");
+	click(app, window, "#mixer-preset-menu .insert-preset-save");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#insert-preset-dialog").size() == 1; }));
+	audit("#insert-preset-dialog");
+	click(app, window, "#insert-preset-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#insert-preset-dialog").empty(); }));
 }

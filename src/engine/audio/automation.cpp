@@ -9,6 +9,7 @@
 
 #include "engine/graph/graph.h"
 #include "engine/midi/midivalues.h"
+#include "plugin/events.h"
 
 #include <algorithm>
 #include <array>
@@ -98,6 +99,12 @@ namespace gnubase::engine
 		using Points = std::vector<RenderAutomationPoint>;
 		using Kind = PlayedLane::Kind;
 
+		// A lane of a parameter that a plugin plays, in a slot or of a hosted plugin instrument.
+		bool pluginLane(const PlayedLane& lane) noexcept
+		{
+			return lane.kind == Kind::Plugin || lane.hostedInstrument;
+		}
+
 		// Where a block's automation events go: see AutomationPlayer::play.
 		struct Outputs
 		{
@@ -162,6 +169,35 @@ namespace gnubase::engine
 			return from.value;
 		}
 
+		// The value between two points for a plugin's parameter, up to position: like between(), but curved segments
+		// are broken into straight pieces every plugin::g_minParameterSubBlock frames (32), matching the minimum
+		// automation sub-block.
+		double betweenPlugin(const RenderAutomationPoint& from, const RenderAutomationPoint& to, int64_t position)
+		{
+			if (position >= to.position)
+				return to.value;
+			switch (from.shape)
+			{
+			case AutomationShape::Step:
+				return from.value;
+			case AutomationShape::Linear:
+				return from.value +
+					((to.value - from.value) *
+						(static_cast<double>(position - from.position) /
+							static_cast<double>(to.position - from.position)));
+			case AutomationShape::Curve:
+			{
+				constexpr int64_t interval = plugin::g_minParameterSubBlock;
+				const int64_t start = from.position + (((position - from.position) / interval) * interval);
+				const int64_t end = std::min<int64_t>(start + interval, to.position);
+				const double a = bent(from, to, start);
+				const double b = end == to.position ? to.value : bent(from, to, end);
+				return a + ((b - a) * (static_cast<double>(position - start) / static_cast<double>(end - start)));
+			}
+			}
+			return from.value;
+		}
+
 		// The first point after position.
 		size_t after(const Points& points, int64_t position)
 		{
@@ -177,6 +213,19 @@ namespace gnubase::engine
 		{
 			const size_t next = after(points, position);
 			return points[next == 0 ? 0 : next - 1].gap;
+		}
+
+		// The value of a plugin lane's points at a position, like automationValue() for plugin lanes.
+		double pluginValue(const Points& points, int64_t position)
+		{
+			if (points.empty())
+				return 0.0;
+			const size_t next = after(points, position);
+			if (next == 0)
+				return points.front().value;
+			if (next == points.size())
+				return points.back().value;
+			return betweenPlugin(points[next - 1], points[next], position);
 		}
 
 		uint32_t midiValue(double value)
@@ -213,7 +262,11 @@ namespace gnubase::engine
 				event.type = Type::Parameter;
 				event.parameter = lane.parameter;
 				event.parameterValue = value;
-				event.ramp = lane.target.type == AutomationTargetType::Mute ? std::max(ramp, out.declick) : ramp;
+				event.ramp = (lane.target.type == AutomationTargetType::Mute ||
+								 lane.target.type == AutomationTargetType::SendOn ||
+								 lane.target.type == AutomationTargetType::SendPreFader)
+					? std::max(ramp, out.declick)
+					: ramp;
 				event.key = out.key;
 				out.add(lane, event, again);
 				return;
@@ -302,6 +355,8 @@ namespace gnubase::engine
 
 		std::optional<double> chasedValue(const PlayedLane& lane, int64_t position)
 		{
+			if (pluginLane(lane) && !inGap(lane.points, position))
+				return pluginValue(lane.points, position);
 			return chasedValue(lane.points, lane.shared, position);
 		}
 
@@ -345,12 +400,16 @@ namespace gnubase::engine
 		bool stepsAt(const PlayedLane& lane, const RenderAutomationPoint& from, const RenderAutomationPoint& to,
 			int64_t position)
 		{
-			if (from.shape == AutomationShape::Step || position <= from.position ||
-				(position - from.position) % g_automationInterval != 0)
+			if (from.shape == AutomationShape::Step || position <= from.position)
+				return false;
+			const int64_t interval = pluginLane(lane) && from.shape == AutomationShape::Curve
+				? plugin::g_minParameterSubBlock
+				: g_automationInterval;
+			if ((position - from.position) % interval != 0)
 				return false;
 			return lane.kind != Kind::Midi ||
 				midi1Value(lane, between(from, to, position)) !=
-				midi1Value(lane, between(from, to, position - g_automationInterval));
+				midi1Value(lane, between(from, to, position - interval));
 		}
 
 		// Whether a lane's ramp has a step at position (stepsAt).
@@ -359,6 +418,76 @@ namespace gnubase::engine
 			const size_t next = after(lane.points, position);
 			return next > 0 && next < lane.points.size() &&
 				stepsAt(lane, lane.points[next - 1], lane.points[next], position);
+		}
+
+		// Plays an interpolating plugin lane's curves over one transport segment as breakpoints: the segment's start
+		// and end samples, with curved segments broken every plugin::g_minParameterSubBlock frames while half of the
+		// buffer stays free for notes. The plugin interpolates between the points (VST3's parameter queues), so a
+		// linear segment is exact and a step is a hold point at the sample before the jump. True for a lane whose
+		// plugin interpolates between changes.
+		bool playsBreakpoints(const PlayedLane& lane) noexcept
+		{
+			return pluginLane(lane) && lane.interpolates;
+		}
+
+		void playBreakpointLane(const PlayedLane& lane, const graph::TransportSegment& segment, bool jump, bool chased,
+			const Outputs& out) noexcept
+		{
+			const Points& points = lane.points;
+			const int64_t begin = segment.position;
+			const int64_t end = begin + segment.frames;
+			const auto offset = [&](int64_t at) { return segment.offset + static_cast<uint32_t>(at - begin); };
+			const auto point = [&](int64_t at, double value) { emit(lane, offset(at), value, 0, out); };
+			if (points.empty())
+			{
+				// A reported static value is the plugin's own: it must not be sent back (#70).
+				if (jump && chased && !lane.reported)
+					point(begin, lane.staticValue);
+				return;
+			}
+			if (jump && chased)
+				if (const std::optional<double> value = chasedValue(lane, begin))
+					point(begin, *value);
+			int64_t at = begin;
+			for (;;)
+			{
+				const size_t next = after(points, at);
+				if (at < end && (at > begin || !jump))
+					if (const std::optional<double> value = arriving(points, at, false, lane.shared))
+					{
+						// Hold the value before a jump or step, so the plugin's linear segments don't ramp into it.
+						if (at > begin)
+						{
+							const double before = pluginValue(points, at - 1);
+							if (before != *value)
+								point(at - 1, before);
+						}
+						point(at, *value);
+					}
+				if (at >= end || next == points.size())
+					break;
+				if (next == 0)
+				{
+					at = std::min(end, points[0].position);
+					continue;
+				}
+				const RenderAutomationPoint& from = points[next - 1];
+				const RenderAutomationPoint& to = points[next];
+				const int64_t until = std::min(end, to.position);
+				if (from.shape != AutomationShape::Step && at < until)
+				{
+					point(at, betweenPlugin(from, to, at));
+					if (from.shape == AutomationShape::Curve)
+					{
+						const int64_t interval = plugin::g_minParameterSubBlock;
+						const int64_t first = from.position + ((((at - from.position) / interval) + 1) * interval);
+						for (int64_t grid = first; grid < until && roomForRamp(out.of(lane)); grid += interval)
+							point(grid, betweenPlugin(from, to, grid));
+					}
+					point(until - 1, betweenPlugin(from, to, until - 1));
+				}
+				at = until;
+			}
 		}
 
 		// Plays a lane's curve over one transport segment. With jump, playback didn't arrive here from the frame
@@ -411,14 +540,16 @@ namespace gnubase::engine
 				{
 					// Only what glides follows a straight ramp exactly; everything else goes in pieces.
 					const bool pieces = !glides || from.shape == AutomationShape::Curve;
+					const int64_t grid = pluginLane(lane) && from.shape == AutomationShape::Curve
+						? plugin::g_minParameterSubBlock
+						: g_automationInterval;
 					for (int64_t piece = at; piece < until;)
 					{
 						int64_t pieceEnd = until;
 						if (pieces)
 						{
-							const int64_t grid = from.position +
-								((((piece - from.position) / g_automationInterval) + 1) * g_automationInterval);
-							pieceEnd = std::min(pieceEnd, grid);
+							const int64_t nextGrid = from.position + ((((piece - from.position) / grid) + 1) * grid);
+							pieceEnd = std::min(pieceEnd, nextGrid);
 						}
 						if (glides)
 						{
@@ -428,7 +559,9 @@ namespace gnubase::engine
 						else if ((piece > begin || !jump) && roomForRamp(out.of(lane)) &&
 							stepsAt(lane, from, to, piece))
 						{
-							emit(lane, offset(piece), between(from, to, piece), 0, out);
+							const double value =
+								pluginLane(lane) ? betweenPlugin(from, to, piece) : between(from, to, piece);
+							emit(lane, offset(piece), value, 0, out);
 						}
 						piece = pieceEnd;
 					}
@@ -502,6 +635,19 @@ namespace gnubase::engine
 				lanes.push_back({{AutomationTargetType::Instrument, parameter.id, 0, 0, 0}, Kind::Instrument,
 					parameter.id, value, parameter.minimum, parameter.maximum, {}});
 			}
+		// The hosted plugin instrument's reported parameters (#73), for its slot.
+		if (channel.instrumentSlot)
+			for (const RenderPluginParameter& parameter : channel.instrumentSlot->parameterInfos)
+			{
+				const auto set = channel.instrumentSlot->parameters.find(parameter.id);
+				const bool reported = parameter.fromPlugin || set == channel.instrumentSlot->parameters.end();
+				PlayedLane lane{{AutomationTargetType::Instrument, parameter.id, 0, 0, 0}, Kind::Instrument,
+					parameter.id, reported ? parameter.value : set->second, parameter.minimum, parameter.maximum, {}};
+				lane.reported = reported;
+				lane.interpolates = parameter.interpolates;
+				lane.hostedInstrument = true;
+				lanes.push_back(std::move(lane));
+			}
 		// The parameters of the MIDI effects in its MIDI insert and send slots, for its sequencer.
 		if (channel.type == TrackType::Midi || channel.type == TrackType::Instrument)
 			for (uint8_t number = 0; number < 2 * midi::g_effectSlots; ++number)
@@ -553,17 +699,37 @@ namespace gnubase::engine
 				PlayedLane lane{{AutomationTargetType::Plugin, parameter.id, 0, 0, slot.id}, Kind::Plugin, parameter.id,
 					reported ? parameter.value : set->second, parameter.minimum, parameter.maximum, {}};
 				lane.reported = reported;
+				lane.interpolates = parameter.interpolates;
 				lanes.push_back(std::move(lane));
 			}
 		}
 		const bool midi = channel.type == TrackType::Midi || channel.type == TrackType::Instrument;
-		// Only reading send curves need sample gains; ordinary sends keep their block-long static fades.
-		for (const RenderAutomationLane& lane : channel.automation)
-			if (lane.target.type == AutomationTargetType::SendLevel)
-				for (const RenderSend& send : channel.sends)
-					if (send.number + 1 == lane.target.number)
-						lanes.push_back({lane.target, Kind::Fader, g_sendEvents + static_cast<uint32_t>(send.number),
-							send.level, 0.0, volumeGain(maxVolume), {}});
+		// Static controls seed both taps too: automation may reach the old graph before the new one.
+		for (const RenderSend& send : channel.sends)
+		{
+			const auto number = static_cast<uint8_t>(send.number + 1);
+			for (const auto type :
+				{AutomationTargetType::SendLevel, AutomationTargetType::SendOn, AutomationTargetType::SendPreFader})
+			{
+				size_t index = 0;
+				if (type == AutomationTargetType::SendOn)
+					index = g_maxSends;
+				if (type == AutomationTargetType::SendPreFader)
+					index = 2 * g_maxSends;
+				double value = send.level;
+				if (type == AutomationTargetType::SendOn)
+					value = send.on ? 1.0 : 0.0;
+				if (type == AutomationTargetType::SendPreFader)
+					value = send.preFader ? 1.0 : 0.0;
+				lanes.push_back(
+					{{type, 0, number, 0, 0}, Kind::Fader, g_sendEvents + static_cast<uint32_t>(index + send.number),
+						value, 0.0, type == AutomationTargetType::SendLevel ? volumeGain(maxVolume) : 1.0, {}});
+				if (std::any_of(channel.automation.begin(), channel.automation.end(),
+						[type, number](const RenderAutomationLane& lane)
+						{ return lane.target.type == type && lane.target.number == number; }))
+					automation->readingSends[index + send.number] = true;
+			}
+		}
 		// Lanes of one target play side by side, each its own points: lanes of one controller on several MIDI
 		// channels, which a MIDI track set to a channel plays on its own (rendersnapshot.cpp), as it plays the parts'
 		// events of several channels. The first takes the static value; a lane added below has none.
@@ -635,7 +801,8 @@ namespace gnubase::engine
 		if (std::tie(target, kind, parameter, minimum, maximum, points) !=
 			std::tie(other.target, other.kind, other.parameter, other.minimum, other.maximum, other.points))
 			return false;
-		if (reported != other.reported)
+		if (reported != other.reported || interpolates != other.interpolates ||
+			hostedInstrument != other.hostedInstrument)
 			return false;
 		// A reported static value is the plugin's own: its changes must not make the channel send its lanes again
 		// (#70). A value set by the host does, so that it reaches the plugin.
@@ -680,7 +847,7 @@ namespace gnubase::engine
 			if (other != nullptr && (other->silent || other->revision <= heard))
 				other = nullptr;
 		automation->content = automation->instrument == old.instrument && automation->lanes == old.lanes &&
-				automation->silent == old.silent
+				automation->silent == old.silent && automation->readingSends == old.readingSends
 			? old.content
 			: automation->revision;
 		const auto revisioned = [](const PlayedLane& lane)
@@ -746,6 +913,7 @@ namespace gnubase::engine
 	{
 		const ChannelAutomation& automation = m_automation.acquire();
 		m_quiet = automation.quiet;
+		m_readingSends = automation.readingSends;
 		if (sentAgain != nullptr)
 			sentAgain->clear();
 		// The first values of a new channel don't glide, not even mute's.
@@ -788,7 +956,7 @@ namespace gnubase::engine
 				return programChanged;
 			if (lane.kind == Kind::Midi && lane.points.empty())
 				return programChanged || lane.revision > heard;
-			return changed || (chaseSendLevels && lane.target.type == AutomationTargetType::SendLevel);
+			return changed || (chaseSendLevels && isSendAutomation(lane.target.type));
 		};
 		// Not heard: a silent MIDI track, or an instrument track that is soloed out or disabled, whose sequencer may
 		// miss its parts' events too.
@@ -872,9 +1040,15 @@ namespace gnubase::engine
 			const bool moved = m_jumps.plays(segment);
 			for (const PlayedLane& lane : automation.lanes)
 				if (const std::optional<Outputs> out = outputs(lane); out && !(silent && midi(lane)))
-					playLane(lane, segment, moved || (first && again(lane)),
-						chases(automation.lanes, lane, segment.position), *out, first && changed ? glide(lane) : 0,
-						first && renewed(lane, segment.position));
+				{
+					if (playsBreakpoints(lane))
+						playBreakpointLane(lane, segment, moved || (first && again(lane)),
+							chases(automation.lanes, lane, segment.position), *out);
+					else
+						playLane(lane, segment, moved || (first && again(lane)),
+							chases(automation.lanes, lane, segment.position), *out, first && changed ? glide(lane) : 0,
+							first && renewed(lane, segment.position));
+				}
 			first = false;
 			// Playback that runs while it is soloed out or disabled passes events of its parts that aren't in the
 			// snapshot: they are chased once it is heard again, as after a move.
@@ -1112,11 +1286,48 @@ namespace gnubase::engine
 
 	void SendStrip::process(const graph::ProcessContext& context) noexcept
 	{
+		const bool automatedOn = m_controls && m_state->automation.readsSend(g_maxSends + m_number);
+		const bool automated = m_controls && !m_fading &&
+			(automatedOn || m_state->automation.readsSend(m_number) ||
+				m_state->automation.readsSend((2 * g_maxSends) + m_number));
+		const bool automatedPre = m_controls && m_state->automation.readsSend((2 * g_maxSends) + m_number);
+		auto& sendState = m_state->sends[m_number][m_slot];
+		const float quietTo = m_audible ? 1.0f : 0.0f;
+		float quietFrom = sendState.quiet ? 0.0f : 1.0f;
+		if (sendState.gain.load(std::memory_order_relaxed) < 0.0f)
+			quietFrom = quietTo;
+		const auto quietGain = [&](uint32_t frame) noexcept
+		{
+			return quietFrom +
+				((quietTo - quietFrom) * static_cast<float>(frame + 1) / static_cast<float>(context.frames));
+		};
 		if (m_tap)
 			for (int c = 0; c < std::min(context.channels, m_tap->channels()); ++c)
-				std::memcpy(context.audio[c], m_tap->channel(c), context.frames * sizeof(float));
+			{
+				if ((!automatedPre && !(automated && m_tap == m_pre)) || m_fading)
+				{
+					const PreFaderTap* tap = m_tap.get();
+					if (m_controls && m_fading)
+						tap = sendState.preTap ? m_pre.get() : m_post.get();
+					std::memcpy(context.audio[c], tap->channel(c), context.frames * sizeof(float));
+					continue;
+				}
+				for (uint32_t frame = 0; frame < context.frames; ++frame)
+				{
+					const float blend =
+						automatedPre ? m_controls->channel(static_cast<int>((2 * g_maxSends) + m_number))[frame] : 1.0f;
+					// The post tap already carries the channel's solo/disable fade; only the pre tap needs it here.
+					context.audio[c][frame] = (m_pre->channel(c)[frame] * blend * quietGain(frame)) +
+						(m_post->channel(c)[frame] * (1.0f - blend));
+				}
+			}
 		if (context.frames == 0)
 			return;
+		sendState.quiet = !m_audible;
+		if (m_controls && !m_fading)
+			sendState.preTap = automatedPre
+				? m_controls->channel(static_cast<int>((2 * g_maxSends) + m_number))[context.frames - 1] >= 0.5f
+				: m_settings.preFader;
 		std::atomic<float>& stored = m_state->sends[m_number][m_slot].gain;
 		auto& ramps = m_state->sendPanners[m_number][m_slot].ramps;
 		const std::array<double, 3> targets{m_settings.pan, m_settings.panLeft, m_settings.panRight};
@@ -1146,17 +1357,21 @@ namespace gnubase::engine
 			applyGains(raw, m_panning, frame, until, 1.0, ramps[0].next(), ramps[1].next(), ramps[2].next());
 			frame = until;
 		}
-		const bool fadeIn =
-			m_fromSilence || (!m_state->sends[m_number][m_slot].on && stored.load(std::memory_order_relaxed) >= 0.0f);
+		const bool fadeIn = m_fromSilence ||
+			(!automatedOn && !m_state->sends[m_number][m_slot].on && stored.load(std::memory_order_relaxed) >= 0.0f);
 		m_state->sends[m_number][m_slot].on = m_on;
-		if (m_levels)
+		if ((automated || m_levels) && (!m_controls || automatedOn || m_on))
 		{
-			const float* levels = m_levels->channel(static_cast<int>(m_number));
+			const PreFaderTap& values = automated ? *m_controls : *m_levels;
+			const float* enabled = automatedOn ? m_controls->channel(static_cast<int>(g_maxSends + m_number)) : nullptr;
+			const float* levels = values.channel(static_cast<int>(m_number));
 			for (int c = 0; c < context.channels; ++c)
 				for (uint32_t frame = 0; frame < context.frames; ++frame)
-					context.audio[c][frame] *= levels[frame] *
+					context.audio[c][frame] *= levels[frame] * (enabled != nullptr ? enabled[frame] : 1.0f) *
 						(fadeIn ? static_cast<float>(frame + 1) / static_cast<float>(context.frames) : 1.0f);
-			stored.store(levels[context.frames - 1], std::memory_order_relaxed);
+			stored.store(
+				levels[context.frames - 1] * quietTo * (enabled != nullptr ? enabled[context.frames - 1] : 1.0f),
+				std::memory_order_relaxed);
 			m_fromSilence = false;
 			return;
 		}
@@ -1224,17 +1439,31 @@ namespace gnubase::engine
 		if (m_sendLevels)
 		{
 			// The source runs before every send node, including when inserts separate it from the fader.
-			const auto* event = m_faderEvents.begin();
-			for (uint32_t frame = 0; frame < context.frames; ++frame)
+			uint32_t frame = 0;
+			const auto fill = [&](uint32_t until) noexcept
 			{
-				for (; event != m_faderEvents.end() && event->offset <= frame; ++event)
-					if (event->type == graph::ProcessEvent::Type::Parameter && event->parameter >= g_sendEvents &&
-						event->parameter < g_sendEvents + g_maxSends)
-						m_state->sendLevels[event->parameter - g_sendEvents].set(event->parameterValue, event->ramp);
-				for (size_t number = 0; number < g_maxSends; ++number)
-					m_sendLevels->channel(static_cast<int>(number))[frame] =
-						static_cast<float>(m_state->sendLevels[number].next());
-			}
+				until = std::min(until, context.frames);
+				if (until <= frame)
+					return;
+				for (size_t number = 0; number < static_cast<size_t>(m_sendLevels->channels()); ++number)
+				{
+					ParameterRamp& ramp = m_state->sendLevels[number];
+					float* values = m_sendLevels->channel(static_cast<int>(number));
+					uint32_t at = frame;
+					while (at < until && ramp.length != 0)
+						values[at++] = static_cast<float>(ramp.next());
+					std::fill(values + at, values + until, static_cast<float>(ramp.value));
+				}
+				frame = until;
+			};
+			for (const graph::ProcessEvent& event : m_faderEvents)
+				if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter >= g_sendEvents &&
+					event.parameter < g_sendEvents + g_sendControls && event.offset < context.frames)
+				{
+					fill(event.offset);
+					m_state->sendLevels[event.parameter - g_sendEvents].set(event.parameterValue, event.ramp);
+				}
+			fill(context.frames);
 		}
 
 		if (m_monitoring && context.frames > 0)

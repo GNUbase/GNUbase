@@ -26,8 +26,9 @@
 	z-index: 1;
 	left: 0;
 	right: 0;
-	/* A dp above the lanes, as hit tests take an element's lower edge in, and below the middle of the note display's
-	   bottom row (5dp above its edge), so that a click on a note there still reaches the note. */
+	/* A dp above the lanes, so that it doesn't reach into the first row of the lanes at any UI scale, and below the
+	   middle of the note display's bottom row (5dp above its edge), so that a click on a note there still reaches the
+	   note. */
 	top: -4dp;
 	height: 3dp;
 	cursor: ns-resize;

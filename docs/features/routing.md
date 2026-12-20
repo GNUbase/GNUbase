@@ -20,13 +20,17 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   panRight (-1 to 1, initially -1 and 1) and linkPan (initially false). channel.set sends changes these fields. A linked
   send follows the channel pan values and stereo panner mode, including its pan automation and bypass; its own settings
   are retained for unlinking. Setting pan, panLeft, panRight or panner while the send remains linked fails with a clear
-  error: unlink first. Send pan edits never change the dry channel. Native projects, frozen channel state and mixer
-  snapshots preserve the settings; standard XML exports normalized send Pan with the effective channel pan when linked,
-  centered when that panner is bypassed. XML imports send Pan unlinked, or centered if absent; link state and combined
-  left/right settings stay in the native entry. The Audio preferences page exposes Activate Link Panners for New Tracks
-  (audio.linkSendPanners, initially false): it defaults all eight links of new audio, instrument, group and effect
-  tracks without changing existing tracks. Older native files without send pan fields load post-fader sends linked,
-  retaining their channel pan, and pre-fader sends unlinked.
+  error: unlink first. A link group that links the sends passes a send's pan, panLeft and panRight on by as much as they
+  moved, stopping at -1 and 1, or with `absolute` as they are now (p. 460), and its panner and linkPan as they are (a
+  send that follows its channel's pan, as the command leaves it, takes no pan edit and keeps its settings); the send's
+  level, On and position keep going on as before ([link-groups.md](link-groups.md)). Send pan edits never change the dry
+  channel. Native projects, frozen channel state and mixer snapshots preserve the settings; standard XML exports
+  normalized send Pan with the effective channel pan when linked, centered when that panner is bypassed. XML imports
+  send Pan unlinked, or centered if absent; link state and combined left/right settings stay in the native entry. The
+  Audio preferences page exposes Activate Link Panners for New Tracks (audio.linkSendPanners, initially false): it
+  defaults all eight links of new audio, instrument, group and effect tracks without changing existing tracks. Older
+  native files without send pan fields load post-fader sends linked, retaining their channel pan, and pre-fader sends
+  unlinked.
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
@@ -44,7 +48,11 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   goes is cleared from the routes of the channels that played or sent to it; duplicating a track copies the routes to
   the copies of their destinations. Standard DAWproject XML carries the main output; GNUbase's entry keeps the routes
   exactly. A project read from a file keeps the first slot that uses a destination and drops the later ones with a
-  warning.
+  warning. **Several channels at once** (pp. 492-493): `channel.set` `directRouting` goes on to the channels of
+  `quickLink` and, unless `linked` is false, to the channels of a link group that links the routing (p. 458), exactly as
+  it is given: Summing Mode, destinations, activations. Each channel takes it as `channel.set` would, in the same undo
+  step; one that can't, such as a MIDI channel, one without a destination in the slot to activate, or one where the
+  destination would loop or repeat another slot's, keeps its own routing.
 - **Output-bus direct routing** (pp. 492–494). An output bus ends project routing: its slots select hardware port
   mappings, never other project busses or channels. Slot 1 mirrors its existing `ports` and format and defines its
   channel width. Slots 2–8 carry that signal after the bus's processing and fader, converted to each slot's hardware
@@ -219,12 +227,19 @@ pre- or post-fader (p. 556) or opens Add Effect Track to Send for the selected t
 list also offers that action. MIDI and VCA tracks have no audio Sends section.
 
 The mixer strips have a Direct Routing section (`.mixer-direct-routing`, docking set `channel`, hidden by default and
-shown with Set up Window Layout), with eight rows: a slot button that activates the slot and a destination list with the
-channel's output choices, without the channels whose audio comes back (`ui::routesTo`) and without the destinations
-another slot of the same channel already uses, slot 1 mirroring the channel's `output`. The section's context menu has
-Summing Mode, which lets several slots play together. Each control sends `channel.set` `directRouting` and follows the
-engine's values after undo steps and other clients' changes; slot 1's destination is also the Routing section's output.
-The Channel Settings window doesn't show this section yet ([channel-settings.md](channel-settings.md)).
+shown with Set up Window Layout, also in the Channel Settings window), with eight rows: a slot button that activates the
+slot and a destination list with the channel's output choices, without the channels whose audio comes back
+(`ui::routesTo`) and without the destinations another slot of the same channel already uses, slot 1 mirroring the
+channel's `output`. The section's context menu has Summing Mode, which lets several slots play together. Each control
+sends `channel.set` `directRouting` and follows the engine's values after undo steps and other clients' changes; slot
+1's destination is also the Routing section's output. With several channels selected, a slot's destination list or
+activation button changed with Shift+Alt held (also picking the destination the list already shows) and Summing Mode in
+the section's menu go on to the other selected channels (`quickLink`, one undo step), and to a link group's channels
+that link the routing, which is how Summing Mode is set for all channels at once (p. 494); Alt or Sus change one channel
+alone. The mixer's Functions menu has Direct Routing: Summing Mode, a toggle that sets it for every selected audio
+channel and output bus with direct routing in one undo step; it is enabled while one is selected and checked while all
+of them sum. The Channel Settings window has the section for its channel too
+([channel-settings.md](channel-settings.md)).
 
 Output-bus strips show the same Direct Routing section and Summing Mode context menu. Their rows choose hardware formats
 and individual device ports, using Show As names and retaining hidden or missing assignments. Slot 1 follows the bus's
@@ -281,28 +296,41 @@ selected top-level busses, channel by channel. Shift+Alt/Opt starts each bus at 
 mapping. Channels beyond the available ports become Not Connected; children keep their inherited mappings. The changes
 are one transaction and one undo step. The connection and Add Bus styles are scoped to their dialog ids.
 
-Audio send levels are automation targets (`sendLevel`, `number` 1-8) on tracks with audio channels, including group and
-effect tracks. They appear in `parameter.list` and the automation parameter chooser's Sends group. A reading lane plays
-its level sample accurately before or after the fader, follows ramps and curves as linear gains, chases starts and
-locates, and returns to the static send level when reading is disabled or in virgin territory. Switching a send off
-still silences it; changing its destination preserves the fade out of the old route and the fade into the new one.
-`parameter.set` and the inspector's and mixer's `channel.set` level edits record write passes through the existing
-Touch, Auto-Latch and Cross-Over modes (reference manual pp. 870-872). Send level lanes round-trip in the native project
-entry; configured sends also export and import their Volume automation in DAWproject XML. XML packs configured sends
-into consecutive slots, and their curves follow those slots. A new send-level tap chases the curve again even if the old
-graph already consumed its first value, including while stopped and on flat curves with an unchanged instrument or a
-group/effect channel without a source. Only the send-level lanes are chased for a new tap; an unchanged instrument keeps
-its program and MIDI controllers, including the static MIDI volume and pan.
+Audio sends expose sendLevel (dB), sendOn (0 off, 1 on) and sendPreFader (0 post, 1 pre), each with number 1-8, in
+parameter.list and the automation parameter chooser's Sends group. On and pre/post lanes are stepped curves. On
+transitions and pre/post crossfades run over 5 ms to avoid clicks, starting at the point's sample without rebuilding the
+graph. Pre/post playback mixes the two unpanned taps with the ramp's complementary weights. Pre-fader taps stay before
+the fader; post-fader taps stay immediately after volume and mute, before the channel panner and post-fader inserts
+(reference manual p. 556). Each send still applies its own panner. A send with only level automation keeps its static On
+switch and its one-block On/off fade. Solo/disable changes also fade over one block: the post tap already carries that
+fade, and the send applies it to the pre tap. Reading disabled and virgin-territory gaps restore each control's static
+value. Changing destinations preserves the old route's fade out and the new route's fade in.
+
+parameter.set and the inspector's and mixer's channel.set edits of level, On and pre/post record write passes through
+the existing Touch, Auto-Latch and Cross-Over modes (reference manual pp. 870-872). All three lane kinds round-trip in
+the native project entry. Configured sends export and import Volume and Enable automation through standard DAWproject
+XML; pre/post automation stays in the native entry because the standard send position is an attribute, without an
+automatable parameter. XML packs configured sends into consecutive slots, and their curves follow those slots. Both
+audio taps and the control buffer are prepared even before automation is enabled, so new curves can play on the old
+graph immediately. A replacement tap chases only send controls, including while stopped and on flat curves; an unchanged
+instrument keeps its program and MIDI controllers.
 
 ## Not yet
 
-Automating destination switches on channels and output busses (p. 493), setting or activating direct routing for several
-selected channels at once and the Functions menu's Summing Mode item (pp. 492, 494), direct routing in the Channel
-Settings window and link groups passing direct routes on; send panners passing through channel link groups, automation
-of send On and pre/post controls, live automated level readback in the send controls and control-release punch-out.
-External devices (#1867) and Control Room (#191) are outside the first release and belong to milestone M19.
+Automating destination switches on channels and output busses (p. 493), bulk direct routing of output busses (their
+destinations are hardware ports), live automated send-control readback and control-release punch-out. External devices
+(#1867) and Control Room (#191) are outside the first release and belong to milestone M19.
 
 ## Checks
+
+- `tests/routing_tests.cpp`: send On/pre-post target discovery, stepped points, bounds, native persistence, Touch, Auto-
+  Latch and Cross-Over recording via parameter and channel edits, and sample-accurate playback at block sizes 64 and
+  127; one-block send-off fades and solo-out/restore fades on pre/post sends for all three send lane kinds.
+  `tests/automation_tests.cpp` extends tap handover and instrument MIDI-preservation checks to both switches, including
+  newly enabled curves on existing taps and retaining the last tap while a removed destination fades.
+  `tests/dawproject_tests.cpp` checks send Enable automation through standard XML alone.
+  `tests/automationtracks_tests.cpp` picks level, On and pre/post in the parameter selector at 1024x600 and 1024x684, in
+  Debug and Release.
 
 - `tests/graph_tests.cpp` installs real fader tap writers and send processors when checking send delay-line identity
   across a rebuild. It checks the audible send before the swap, both stereo channels, pre/post sends and blocks of 4,
@@ -411,3 +439,14 @@ External devices (#1867) and Control Room (#191) are outside the first release a
   again when cleared, slot 1's destination changes the output, and another client's change shows.
 - `tests/addtrack_tests.cpp`: Group and Effect Track to Selected Tracks through the dialog, Group Track to Selected
   Tracks with a Count of 2 and Keep Dialog Open, and Effect Track to Selected Tracks with a Count of 2.
+- `tests/routing_tests.cpp` also checks `directRouting` going on to `quickLink` channels and to a link group's channels
+  that link the routing: destination and activation, Summing Mode, a MIDI channel, a channel with the destination in
+  another slot and a channel without a destination in the slot kept as they are, one undo step, and `linked` false and
+  the group's routing off passing nothing. `tests/mixerwindow_tests.cpp`: Shift+Alt on a direct routing slot's list
+  and activation button for two selected channels, a plain click changing one, and Summing Mode from the section's menu
+  reaching a linked channel. `tests/mixerfunctions_ui_tests.cpp`: the Functions menu's Summing Mode, disabled without a
+  selection, for one and two selected channels, in one undo step. `tests/channelsettings_tests.cpp`: the section in the
+  Channel Settings window switching a slot.
+- `tests/linkgroups_tests.cpp`: send panner settings going on to a linked channel, the pans by as much as they moved,
+  stopping at 1, or as they are with `absolute`, a linked send panner keeping its settings until the command unlinks it,
+  one undo step and `linked` false.

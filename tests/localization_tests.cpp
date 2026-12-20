@@ -32,7 +32,7 @@ TEST_CASE("localization coverage finds every literal id in UI sources and featur
 	const std::filesystem::path root = std::filesystem::path(GNUBASE_RESOURCES_DIR).parent_path();
 	const ui::StringTable strings(root / "resources/strings/en.json");
 	const std::regex uses(
-		R"re(data-i18n(?:-title|-document-title|-label)?=["']([^"']+)["']|\.(?:text|plural)\(\s*"([^"]+)"|\btranslate\s*\{\s*id\s*=\s*["']([^"']+)["']|\blocalizedRml\(\s*\w+,\s*"([^"]+)")re");
+		R"re(data-i18n(?:-title|-document-title|-label)?=["']([^"']+)["']|\.(?:text|plural)\(\s*"([^"]+)"|\btranslate\s*\{\s*id\s*=\s*["']([^"']+)["']|\blocalizedRml\(\s*\w+,\s*"([^"]+)"|"(notices\.[\w.]+)")re");
 	size_t found = 0;
 	for (const char* folder : {"src/ui", "src/app", "resources/ui", "docs/features"})
 		for (const auto& file : std::filesystem::recursive_directory_iterator(root / folder))

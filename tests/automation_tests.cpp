@@ -1380,6 +1380,13 @@ TEST_CASE("a new source processor gets every automation value again", "[unit]")
 TEST_CASE("a new send levels tap chases automation consumed by the old strip", "[unit][send-automation]")
 {
 	const TrackType type = GENERATE(TrackType::Instrument, TrackType::Group, TrackType::Effect);
+	const auto control =
+		GENERATE(AutomationTargetType::SendLevel, AutomationTargetType::SendOn, AutomationTargetType::SendPreFader);
+	size_t index = 7;
+	if (control == AutomationTargetType::SendOn)
+		index += g_maxSends;
+	if (control == AutomationTargetType::SendPreFader)
+		index += 2 * g_maxSends;
 	const bool playing = GENERATE(false, true);
 	const bool inserts = GENERATE(false, true);
 	CAPTURE(type, playing, inserts);
@@ -1417,20 +1424,24 @@ TEST_CASE("a new send levels tap chases automation consumed by the old strip", "
 			position += frames;
 	};
 	// First attachment starts at zero; a later Read enable or destination assignment can leave stale ramps.
-	for (const double level : {0.25, 0.5})
+	for (const double level : {0.0, 1.0})
 	{
-		state->sendLevels[7].set(level == 0.25 ? 0.0 : 0.75, 0);
-		channel.automation = {
-			{{AutomationTargetType::SendLevel, 0, 8, 0, 0}, {{0, level, AutomationShape::Step, 0.0}}}};
+		state->sendLevels[index].set(level == 0.0 ? 1.0 : 0.0, 0);
+		channel.automation = {{{control, 0, 8, 0, 0}, {{0, level, AutomationShape::Step, 0.0}}}};
 		state->automation.setAutomation(channelAutomation(channel, 6.0));
 		process(oldStrip); // new automation is already played, but this graph has nowhere to keep its send events
-		auto levels = std::make_shared<PreFaderTap>(static_cast<int>(g_maxSends));
+		auto levels = std::make_shared<PreFaderTap>(static_cast<int>(g_sendControls));
 		ChannelStrip newStrip(state, instrument, {}, std::nullopt, false, StripPart::Source, false, plugins, slots);
 		newStrip.tapSendLevels(levels);
 		newStrip.prepareFor(48000.0, frames);
 		process(newStrip); // same instrument (or no source), no start or locate, and no new curve points
 		for (uint32_t frame = 0; frame < frames; ++frame)
-			CHECK(levels->channel(7)[frame] == static_cast<float>(level));
+		{
+			const double expected = control != AutomationTargetType::SendLevel
+				? (1.0 - level) + (((2.0 * level) - 1.0) * static_cast<double>(frame) / 240.0)
+				: level;
+			CHECK(levels->channel(static_cast<int>(index))[frame] == static_cast<float>(expected));
+		}
 	}
 }
 
@@ -1445,6 +1456,13 @@ TEST_CASE("new send levels taps preserve an instrument's program and pointless c
 				context.eventsOut.add(event);
 		}
 	};
+	const auto control =
+		GENERATE(AutomationTargetType::SendLevel, AutomationTargetType::SendOn, AutomationTargetType::SendPreFader);
+	size_t index = 7;
+	if (control == AutomationTargetType::SendOn)
+		index += g_maxSends;
+	if (control == AutomationTargetType::SendPreFader)
+		index += 2 * g_maxSends;
 	const bool playing = GENERATE(false, true);
 	const bool initiallyTapped = GENERATE(false, true);
 	const bool emptyBlock = GENERATE(false, true);
@@ -1459,13 +1477,13 @@ TEST_CASE("new send levels taps preserve an instrument's program and pointless c
 	channel.midiVolume = 90;
 	channel.midiPan = 20;
 	channel.sends.push_back({7, 0, 1.0f, false, -1, 1.0, true});
-	channel.automation = {{{AutomationTargetType::SendLevel, 0, 8, 0, 0}, {{0, 0.25, AutomationShape::Step, 0.0}}}};
+	channel.automation = {{{control, 0, 8, 0, 0}, {{0, 0.25, AutomationShape::Step, 0.0}}}};
 	auto state = std::make_shared<ChannelState>();
 	state->automation.setAutomation(channelAutomation(channel, 6.0));
 	const auto instrument = std::make_shared<InstrumentEvents>();
 	ChannelStrip first(state, instrument, {}, std::nullopt, false, StripPart::Source);
 	if (initiallyTapped)
-		first.tapSendLevels(std::make_shared<PreFaderTap>(static_cast<int>(g_maxSends)));
+		first.tapSendLevels(std::make_shared<PreFaderTap>(static_cast<int>(g_sendControls)));
 	first.prepareFor(48000.0, frames);
 	std::array<std::array<float, frames>, 2> samples{};
 	float* const audio[] = {samples[0].data(), samples[1].data()};
@@ -1480,7 +1498,7 @@ TEST_CASE("new send levels taps preserve an instrument's program and pointless c
 	};
 	REQUIRE(count(graph::ProcessEvent::Type::Program) == 1);
 	REQUIRE(count(graph::ProcessEvent::Type::Controller) == 2);
-	auto levels = std::make_shared<PreFaderTap>(static_cast<int>(g_maxSends));
+	auto levels = std::make_shared<PreFaderTap>(static_cast<int>(g_sendControls));
 	ChannelStrip second(state, instrument, {}, std::nullopt, false, StripPart::Source);
 	second.tapSendLevels(levels);
 	second.prepareFor(48000.0, frames);
@@ -1498,7 +1516,71 @@ TEST_CASE("new send levels taps preserve an instrument's program and pointless c
 	CHECK(count(graph::ProcessEvent::Type::Program) == 0);
 	CHECK(count(graph::ProcessEvent::Type::Controller) == 0);
 	for (uint32_t frame = 0; frame < frames; ++frame)
-		CHECK(levels->channel(7)[frame] == 0.25f);
+	{
+		const double expected = control != AutomationTargetType::SendLevel && !initiallyTapped
+			? 0.25 * static_cast<double>(frame) / 240.0
+			: 0.25;
+		CHECK(levels->channel(static_cast<int>(index))[frame] == static_cast<float>(expected));
+	}
+}
+
+TEST_CASE("new send switch curves play on the already prepared strip", "[unit][send-switch-automation]")
+{
+	constexpr uint32_t frames = 300;
+	RenderChannel channel;
+	channel.type = TrackType::Group;
+	channel.format = ChannelFormat::Stereo;
+	channel.sends.push_back({0, 0, 0.0f, false, -1, 1.0, false});
+	auto state = std::make_shared<ChannelState>();
+	auto controls = std::make_shared<PreFaderTap>(static_cast<int>(g_sendControls));
+	auto pre = std::make_shared<PreFaderTap>(2);
+	auto post = std::make_shared<PreFaderTap>(2);
+	pre->prepare(frames);
+	post->prepare(frames);
+	for (int c = 0; c < 2; ++c)
+	{
+		std::fill_n(pre->channel(c), frames, 2.0f);
+		std::fill_n(post->channel(c), frames, 1.0f);
+	}
+	ChannelStrip source(state, nullptr, {}, std::nullopt, false, StripPart::Source);
+	source.tapSendLevels(controls);
+	source.prepareFor(48000.0, frames);
+	SendStrip send(state, 0, 0, 0.0f, post, false);
+	send.controls(pre, post, controls, true, false);
+	send.prepareFor(48000.0, frames);
+	std::array<std::array<float, frames>, 2> samples{};
+	float* const audio[] = {samples[0].data(), samples[1].data()};
+	const graph::EventBuffer in(graph::g_maxEventsPerBlock);
+	graph::EventBuffer out(graph::g_maxEventsPerBlock);
+	const graph::ProcessContext context{audio, 2, frames, in, out, {false, 0, nullptr, 0}};
+	state->automation.setAutomation(channelAutomation(channel, 6.0));
+	source.process(context);
+	send.process(context);
+	CHECK(samples[0][frames - 1] == 0.0f);
+	channel.automation = {{{AutomationTargetType::SendOn, 0, 1, 0, 0}, {{0, 1.0, AutomationShape::Step, 0.0}}},
+		{{AutomationTargetType::SendPreFader, 0, 1, 0, 0}, {{0, 1.0, AutomationShape::Step, 0.0}}}};
+	state->automation.setAutomation(channelAutomation(channel, 6.0));
+	out.clear();
+	source.process(context); // no graph rebuild: the same taps were prepared before either lane existed
+	send.process(context);
+	for (uint32_t frame = 0; frame < frames; ++frame)
+	{
+		const float blend = std::min(1.0f, static_cast<float>(frame) / 240.0f);
+		const float expected = (1.0f + blend) * blend;
+		CHECK(std::abs(samples[0][frame] - expected) < 1e-6f);
+		CHECK(std::abs(samples[1][frame] - expected) < 1e-6f);
+	}
+	// Clearing the destination fades what was audible, including its automated pre-fader position.
+	channel.sends.clear();
+	state->automation.setAutomation(channelAutomation(channel, 6.0));
+	SendStrip fading(state, 0, 0, 0.0f, post, false);
+	fading.controls(pre, post, controls, true, true);
+	fading.prepareFor(48000.0, frames);
+	out.clear();
+	source.process(context);
+	fading.process(context);
+	CHECK(samples[0][0] > 1.9f);
+	CHECK(samples[0][frames - 1] == 0.0f);
 }
 
 TEST_CASE("MIDI controller ramps send only changes and leave room for notes", "[unit]")
@@ -1803,6 +1885,59 @@ TEST_CASE("plugin parameters in slots have automation lanes that go with the plu
 	CHECK(run(client, "automationLane.list", {{"track", track}}).at("lanes").size() == 1);
 	run(client, "history.undo");
 	CHECK(laneIds(client) == before);
+}
+
+TEST_CASE("a plugin change marked DontRecord updates the document's value without writing automation", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const ObjectId track = idOf(run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}), "track");
+	const ObjectId channel = channelOf(client, track);
+	const Json slot = insertPlugin(client, channel, "builtin:eq");
+	gnubase::test::waitForPlugin(client, slot);
+	constexpr uint32_t reported = 1234;
+	run(client, "plugin.parameters",
+		{{"slots",
+			{{{"slot", slot},
+				{"parameters",
+					{{{"id", reported}, {"name", "Reported"}, {"module", ""}, {"minimum", 0.0}, {"maximum", 1.0},
+						{"default", 0.0}, {"stepCount", 0}, {"stepped", false}, {"automatable", true},
+						{"hidden", false}, {"readOnly", false}, {"value", 0.25}}}}}}}});
+	const Json target = pluginTarget(slot, reported);
+	const ObjectId lane =
+		idOf(run(client, "automationLane.add", {{"track", track}, {"target", target}, {"write", true}}), "lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.25}, {"shape", "step"}}}}});
+	run(client, "transport.play");
+	const auto points = [&]
+	{ return run(client, "automationLane.list", {{"track", track}}).at("lanes").at(0).at("points"); };
+	const auto value = [&]
+	{
+		return run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	// A change the plugin marked DontRecord, e.g. a mapped controller or a value its processor reported: the
+	// document's value follows the plugin, but no point is written.
+	run(client, "automation.pluginChanges",
+		{{"slot", slot}, {"parameter", reported},
+			{"changes",
+				{{{"kind", "value"}, {"value", 0.75}, {"position", 50}, {"playing", true}, {"record", false},
+					{"locates", 0}}}}});
+	CHECK(value() == 0.75);
+	REQUIRE(points().size() == 1);
+	CHECK(points().at(0).at("value") == 0.25);
+	// A change the plugin made in its editor writes its point.
+	run(client, "automation.pluginChanges",
+		{{"slot", slot}, {"parameter", reported},
+			{"changes", {{{"kind", "value"}, {"value", 0.5}, {"position", 100}, {"playing", true}, {"locates", 0}}}}});
+	CHECK(value() == 0.5);
+	const Json written = points();
+	REQUIRE(written.size() == 2);
+	CHECK(written.at(1).at("position") == 100);
+	CHECK(written.at(1).at("value") == 0.5);
 }
 
 TEST_CASE("plugin parameter automation plays sample-accurately in its slot", "[integration]")

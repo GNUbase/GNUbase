@@ -22,7 +22,7 @@ namespace gnubase::plugin::remote
 {
 	// The version of these messages. Hosts refuse an engine with another version in the handshake; the IPC transport
 	// checks its own version when the host opens the connection.
-	inline constexpr uint32_t g_protocolVersion = 8;
+	inline constexpr uint32_t g_protocolVersion = 9;
 	inline constexpr uint16_t g_messageVersion = 1;
 
 	// Control messages. Every one starts with a ControlHeader.
@@ -267,9 +267,10 @@ namespace gnubase::plugin::remote
 		std::vector<double> values; // per parameter, in the order of params
 		uint32_t latency = 0;
 		uint32_t tail = 0;
-		bool hardRealtime = false;          // Render::hasHardRealtimeRequirement
-		bool audioPortsActivatable = false; // AudioPortsActivation::audioPortsActivatableWhileProcessing
-		bool hasVoices = false;             // Voices::voiceInfo, only while active
+		bool hardRealtime = false;             // Render::hasHardRealtimeRequirement
+		bool audioPortsActivatable = false;    // AudioPortsActivation::audioPortsActivatableWhileProcessing
+		bool paramChangesInterpolated = false; // Params::paramChangesInterpolated
+		bool hasVoices = false;                // Voices::voiceInfo, only while active
 		VoiceInfo voices;
 		bool lowLatency = false; // LowLatency::lowLatency
 	};

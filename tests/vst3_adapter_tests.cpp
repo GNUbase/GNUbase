@@ -464,11 +464,13 @@ TEST_CASE("a VST3 plugin's buses, parameters and units become ports and paramete
 	CHECK(info.id == Gain);
 	CHECK(info.name == "Gain");
 	CHECK(info.module == "Amp");
+	CHECK(info.unit == "dB");
 	CHECK(info.flags == plugin::ParamInfo::Automatable);
 	CHECK(info.minimum == 0.0);
 	CHECK(info.maximum == 1.0);
 	CHECK(info.defaultValue == 0.5);
 	REQUIRE(params.paramInfo(Bypass, info));
+	CHECK(info.unit.empty());
 	CHECK(info.flags == (plugin::ParamInfo::Automatable | plugin::ParamInfo::Bypass | plugin::ParamInfo::Stepped));
 	CHECK(info.maximum == 1.0);
 	CHECK(info.stepCount == 1);
@@ -1227,6 +1229,10 @@ TEST_CASE("a VST3 plugin processes in the plugin host process as it does in-proc
 	REQUIRE(remote->init());
 	CHECK(remote->descriptor().name == "Adapter Test");
 	CHECK(remote->paramCount() == g_paramCount);
+	plugin::ParamInfo hostedInfo;
+	REQUIRE(remote->paramInfo(Gain, hostedInfo));
+	CHECK(hostedInfo.module == "Amp");
+	CHECK(hostedInfo.unit == "dB");
 	std::string text;
 	REQUIRE(remote->paramValueToText(Gain, 0.25, text));
 	CHECK(text == "0.50");

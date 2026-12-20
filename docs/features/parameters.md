@@ -18,8 +18,10 @@ then its defaults.
   `automationLane.add` takes (`{"type": "volume"}`, `{"type": "instrument", "parameter": 1}`). Each comes with its
   range, default, unit, whether it is stepped, the names of a stepped parameter's values, its `module` (the group path a
   plugin reported for the parameter, empty for the others), its static value and its display text. For a parameter a
-  plugin reported, the text comes from the plugin's `Params::paramValueToText` when it converts the value, and from the
-  generic number text otherwise.
+  plugin reported, its `unit` is the unit the plugin reports (VST3's `ParameterInfo::units`, e.g. `dB`; empty when the
+  plugin gives none) and is metadata only, since the value stays 0 to 1: the text comes from the plugin's
+  `Params::paramValueToText` when it converts the value, and from the generic number text, without the unit,
+  otherwise.
 - `parameter.set` takes a `value` or a `text`, one undo step, and `linked` (true by default). Text is the name of one of
   the parameter's options, or a number optionally followed by the unit, in any case and with any spacing (`"-6 dB"`,
   `"2.5s"`, `"rms"`); for a parameter a plugin reported, the plugin's own `Params::paramTextToValue` is tried first,
@@ -49,9 +51,32 @@ then its defaults.
   gets no answer to one conversion query, the rest of that command's parameters of that plugin use the generic texts
   too, without asking the plugin again, so a hung host stalls `parameter.list`, `parameter.get`,
   `automationLane.targets` and the quick control lists for at most one query deadline per command.
-- **Values.** The fader's parameters are the channel's `volume`, `pan`, `panLeft` and `panRight`, so `parameter.set` and `channel.set` change the same values and glide over 5 ms. An instrument's values are in the channel's `instrumentParameters`, only those that were set; the others are at their defaults. A channel that gets another instrument starts with none. Playback takes them as the static values of the instrument's automation lanes ([automation.md](automation.md)): the strip sends them as parameter events when they change, the processors glide to them like to any parameter change ([processors.md](processors.md)), and a lane that reads overrides them while it plays.
-- **Programs** (reference manual p. 194). `instrument.loadProgram` loads a program of an instrument track's built-in instrument by name, as `processor.list` lists them with the values they give some parameters: the instrument loads it through the plugin wrapper's presets extension (`plugin::Presets`, [plugin-api.md](../plugin-api.md)), and the channel's `instrumentParameters` get its values, those at their defaults left out, replacing the values set before, in one undo step "Load program". The channel keeps no program name: the track list's Programs shows the program whose values the parameters have, and No Program once one of them changes (GNUbase's choice, so undo and files need nothing of their own). Only the test synth has programs so far (Pluck and Pad, for tests); instrument plugins' programs and presets come with them (#73, #72).
-- **Files.** `instrumentParameters` is saved in GNUbase's entry of the project file, as a list of `{parameter, value}`. Files from before it have none. Values beyond the parameter's range, e.g. from a build that widened it, stop at its ends, and stepped ones round; values that aren't finite numbers, or given twice, refuse the file. Values of parameters the instrument doesn't have, e.g. from a newer build, and of instruments this build doesn't have are left out. DAWproject itself has no built-in instruments, so other applications don't see them.
+- **Values.** The fader's parameters are the channel's `volume`, `pan`, `panLeft` and `panRight`, so `parameter.set` and
+  `channel.set` change the same values and glide over 5 ms. An instrument's values are in the channel's
+  `instrumentParameters`, only those that were set; the others are at their defaults. A hosted plugin instrument's
+  reported parameters use the same `instrument` targets, with the plugin's own texts and module groups;
+  `plugin.parameters` names its slot by the channel's id, and its state is the channel's `instrumentState`, saved in
+  GNUbase's entry and as a DAWproject instrument device's state file
+  ([plugin-slots.md](plugin-slots.md#instrument-slots-73)). A channel that gets another instrument starts with none.
+  Playback takes them as the static values of the instrument's automation lanes ([automation.md](automation.md)): the
+  strip sends them as parameter events when they change, the processors glide to them like to any parameter change
+  ([processors.md](processors.md)), and a lane that reads overrides them while it plays.
+- **Programs** (reference manual p. 194). `instrument.loadProgram` loads a program of an instrument track's built-in
+  instrument by name, as `processor.list` lists them with the values they give some parameters: the instrument loads it
+  through the plugin wrapper's presets extension (`plugin::Presets`, [plugin-api.md](../plugin-api.md)), and the
+  channel's `instrumentParameters` get its values, those at their defaults left out, replacing the values set before, in
+  one undo step "Load program". The channel keeps no program name: the track list's Programs shows the program whose
+  values the parameters have, and No Program once one of them changes (GNUbase's choice, so undo and files need nothing
+  of their own). Only the test synth has programs so far (Pluck and Pad, for tests); instrument plugins' programs and
+  presets come with them (#73, #72).
+- **Files.** `instrumentParameters` is saved in GNUbase's entry of the project file, as a list of `{parameter, value}`.
+  Files from before it have none. Values beyond the parameter's range, e.g. from a build that widened it, stop at its
+  ends, and stepped ones round; values that aren't finite numbers, or given twice, refuse the file. Values of parameters
+  the instrument doesn't have, e.g. from a newer build, and of instruments this build doesn't have are left out; a
+  hosted plugin instrument's values are kept as they are, as a plugin slot's are. A hosted instrument's
+  `instrumentState` is base64 in GNUbase's entry and an instrument device's state file in DAWproject files
+  ([plugin-slots.md](plugin-slots.md#instrument-slots-73)). DAWproject itself has no built-in instruments, so other
+  applications don't see them.
 
 ## Checks
 
@@ -61,11 +86,13 @@ then its defaults.
   `automationLane.targets` groups, values and lanes.
 - `tests/pluginparameters_tests.cpp`: a plugin's gestures write touch automation at their samples, its reported
   parameters use its own value and text conversion with the generic fallback, its `module` groups them in
-  `parameter.list`, quick controls and `automationLane.targets` (else the plugin's slot name), and the same texts reach
-  the engine through a plugin host process; a failed slot's parameters use the generic texts without asking its plugin,
-  and a hung host stalls `parameter.list`, `automationLane.targets` and `quickControl.list` for at most one query
-  deadline each, with generic texts; `quickControl.loadDefaults` taking a hosted plug-in's first automatable,
-  non-hidden, writable parameters in its reported order, skipping read-only, hidden and non-automatable ones, in one
-  undo step; and a plugin's `rescanParams` updating its names, texts and values transiently in the document,
-  taking the plugin's value for a parameter set with `parameter.set` without sending values back, and adding a
-  parameter while inactive, in process and through a host process.
+  `parameter.list`, quick controls and `automationLane.targets` (else the plugin's slot name), its `unit` reaches
+  `parameter.list` and quick controls in process and through a plugin host process (including an Info rescan that
+  changes it), and the same texts reach the engine through a plugin host process; a failed slot's parameters use the
+  generic texts without asking its plugin, and a hung host stalls `parameter.list`, `automationLane.targets` and
+  `quickControl.list` for at most one query deadline each, with generic texts; `quickControl.loadDefaults` taking a
+  hosted plug-in's first automatable, non-hidden, writable parameters in its reported order, skipping read-only, hidden
+  and non-automatable ones, in one undo step; and a plugin's `rescanParams` updating its names, texts and values
+  transiently in the document, taking the plugin's value for a parameter set with `parameter.set` without sending values
+  back, adding a parameter while inactive, in process and through a host process, and a hosted instrument's values
+  rescan taking the plugin's fresh values.

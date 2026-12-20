@@ -190,6 +190,7 @@ namespace gnubase::plugin
 		uint32_t flags = 0;
 		std::string name;
 		std::string module; // the group the parameter belongs to, as a path: "Oscillators/Osc 1"
+		std::string unit;   // the unit of its values, e.g. "dB"; empty for plain numbers
 		double minimum = 0.0;
 		double maximum = 1.0;
 		double defaultValue = 0.0;
@@ -212,6 +213,10 @@ namespace gnubase::plugin
 		virtual bool paramValue(uint32_t param, double& value) const = 0;
 		virtual bool paramValueToText(uint32_t param, double value, std::string& text) const = 0;
 		virtual bool paramTextToValue(uint32_t param, std::string_view text, double& value) const = 0;
+		// [main] Whether consecutive ParamValue events of one parameter are linear segments that the plugin
+		// interpolates between, as VST3's parameter queues are. The host then sends automation ramps as breakpoints
+		// (the segment's start and end) instead of sampled values; other formats get sampled values.
+		virtual bool paramChangesInterpolated() const = 0;
 
 		// [main while not processing, audio while processing] Applies parameter events without processing audio,
 		// and reports the plugin's own changes and gestures, like process() does.

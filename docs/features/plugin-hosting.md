@@ -82,9 +82,9 @@ from the plugin name. CLAP allows resizing (`can_resize`, `get_resize_hints`, `a
 embedded windows, so the adapter does not call it and reports that floating editors cannot be resized. `clap_host_gui`
 requests (`request_resize`, `request_show`, `request_hide`, `closed`) go to the host's `HostGui` extension, deferred to
 the main thread when the plugin calls them on another, and cross host processes as notifications to the engine's
-`HostGui`. Embedded editors and parenting, host-driven resizing, key forwarding (`guiKeyUnhandled`), resize hints
-through the wrapper, Wayland transient handles, real editor windows and frames, and the engine UI's receiver of
-`HostGui` wait for the editor windows of #69.
+`HostGui`, which updates the slot's tracked editor state and announces the change. Embedded editors and parenting,
+host-driven resizing, key forwarding (`guiKeyUnhandled`), resize hints through the wrapper, Wayland transient handles,
+real editor windows and frames, and the UI's receiver of `HostGui` wait for the editor windows of #69.
 
 ## Default hosting mode
 
@@ -120,12 +120,13 @@ vendor's plugins while the number of processes stays small.
   proxy's cache after the host process is gone.
 - `tests/pluginhost_tests.cpp` ("the gui extension reaches a plugin in every hosting mode", "plugin.openEditor,
   plugin.resizeEditor and plugin.closeEditor drive an editor in every hosting mode", "plugin editors follow their slot's
-  plugin in every hosting mode", "a checked plugin checks the gui extension"): compares every `Gui` call in process and
-  through the test plugin host in every hosting mode, drives the test format's fake editor with `plugin.openEditor`,
-  `plugin.resizeEditor` and `plugin.closeEditor` and checks their events, checks that opening again after a resize
-  answers the resized size and that resizing a closed editor fails, checks that a host crash along with removal,
-  replacement and reload closes an open editor once, and checks that a host crash while an editor is open leaves
-  GNUbase running.
+  plugin in every hosting mode", "a plugin's editor requests resize, show, hide and close its editor", "a checked plugin
+  checks the gui extension"): compares every `Gui` call in process and through the test plugin host in every hosting
+  mode, drives the test format's fake editor with `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor`
+  and checks their events, checks that opening again after a resize answers the resized size and that resizing a
+  closed editor fails, checks that a host crash along with removal, replacement and reload closes an open editor once,
+  checks that a host crash while an editor is open leaves GNUbase running, and checks that a plugin's `HostGui`
+  requests update the editor's tracked size and shown state and announce their events.
 - `tests/pluginhost_tests.cpp` ("low-latency mode passes through a host process in every hosting mode"): compares
   the low-latency mode in process and through a host process in every hosting mode, checks that it moves with a
   plugin to another host process, and checks the `CheckedPlugin` rules.
@@ -153,3 +154,22 @@ The tests in `tests/vst3_adapter_tests.cpp` ("a VST3 plugin's channel context re
 changes", "a VST3 plugin without IInfoListener is unaffected by the host's channel context" and the plugin host process
 variant) cover the values after initialization and after a change, and check that a plugin without the interface is
 unaffected.
+
+## VST3 context menu
+
+The adapter's component handler implements `IComponentHandler3`. A controller that queries it creates a context menu
+with `createContextMenu`; the returned `IContextMenu` holds GNUbase's entries for the parameter (or for the whole
+plugin, when the parameter id is null) from the host's `HostContextMenu` extension. Entries, check marks, disabled
+entries, separators and submenus map to VST3's item flags, and each entry's target runs the host's action for the
+parameter. `popup` asks GNUbase to show its own menu at the click (`hostContextMenuCanPopup`, `hostContextMenuPopup`),
+as the host's menu in [plugin-api.md](../plugin-api.md) covers. A plugin adds, reads and removes its own entries through
+the menu with its own target; while the menu holds plugin entries, `popup` fails, so the plugin reads the host's entries
+with `getItem` and builds and shows its own menu. Calls off the adapter's main thread fail, and a host without
+`HostContextMenu` gets no menu (null from `createContextMenu`). The host's menu does not cross plugin host processes
+yet, as with the CLAP adapter's host context menu.
+
+The tests in `tests/vst3_contextmenu_tests.cpp` ("a VST3 component handler offers the host's context menu through
+IComponentHandler3", "a VST3 context menu refuses popup while it holds plugin items" and "a VST3 plugin's context menu
+request reaches the host's HostContextMenu through the adapter") cover the item mapping, actions, popup, plugin entries,
+popup refusal with plugin entries, failures and the main-thread refusals, the last through the adapter test plugin and
+its parameter trigger.

@@ -157,10 +157,16 @@
 		ArrangerEditor = ArrangerEditor or {}
 		local editor = ArrangerEditor
 
-		local modeNames = {normal = "Normal", repeatForever = "Repeat Forever", pauseAfterRepeats = "Pause After Repeats"}
+		local modeNames = {normal = gnubase.ui.translate{id="arrangerEditor.modeNormal"},
+			repeatForever = gnubase.ui.translate{id="arrangerEditor.modeRepeatForever"},
+			pauseAfterRepeats = gnubase.ui.translate{id="arrangerEditor.modePauseAfterRepeats"}}
 		local modes = {"normal", "repeatForever", "pauseAfterRepeats"}
-		local jumpNames = {none = "None", ["4bars"] = "4 Bars", ["2bars"] = "2 Bars", ["1bar"] = "1 Bar",
-			["1beat"] = "1 Beat", ["end"] = "End"}
+		local jumpNames = {none = gnubase.ui.translate{id="arrangerEditor.jumpNone"},
+			["4bars"] = gnubase.ui.translate{id="arrangerEditor.jump4Bars"},
+			["2bars"] = gnubase.ui.translate{id="arrangerEditor.jump2Bars"},
+			["1bar"] = gnubase.ui.translate{id="arrangerEditor.jump1Bar"},
+			["1beat"] = gnubase.ui.translate{id="arrangerEditor.jump1Beat"},
+			["end"] = gnubase.ui.translate{id="arrangerEditor.jumpEnd"}}
 		local jumps = {"none", "4bars", "2bars", "1bar", "1beat", "end"}
 
 		local function escape(text)
@@ -178,12 +184,13 @@
 
 		-- Fills a drop-down list: a select's inner_rml would add the options to those it has. The changes that filling
 		-- it sends aren't the user's.
-		local function fill(element, values, names, selected)
+		local function fill(element, values, names, selected, user)
 			local select = Element.As.ElementFormControlSelect(element)
 			editor.filling = true
 			select:RemoveAll()
 			for index, value in ipairs(values) do
-				select:Add(escape(names[value]), value)
+				local added = select:Add(escape(names[value]), value)
+				if user then select.options[added + 1].element:SetAttribute("data-i18n-user", "") end
 				if value == selected then select.selection = index end
 			end
 			editor.filling = false
@@ -222,7 +229,7 @@
 				chains[#chains + 1] = tostring(chain.id)
 				chainNames[tostring(chain.id)] = chain.name
 			end
-			fill(document:GetElementById("arranger-chain"), chains, chainNames, tostring(arranger.chain))
+			fill(document:GetElementById("arranger-chain"), chains, chainNames, tostring(arranger.chain), true)
 			-- Rename Arranger Chain (p. 406): the active chain's name, unless it is being typed.
 			local nameField = document:GetElementById("chain-name")
 			local active = activeChain(arranger)
@@ -231,13 +238,18 @@
 
 			local names = {}
 			local rows = {}
+			local triggerTip = escape(gnubase.ui.translate{id="arrangerEditor.triggerTip"})
+			local append = escape(gnubase.ui.translate{id="arrangerEditor.append"})
+			local goToTip = escape(gnubase.ui.translate{id="arrangerEditor.goToTip"})
+			local remove = escape(gnubase.ui.translate{id="common.remove"})
 			for _, event in ipairs(arranger.events) do
 				names[event.id] = event.name
 				rows[#rows + 1] = '<div class="arranger-row' .. (playing.event == event.id and " current" or "") ..
-					'" id="event-' .. event.id .. '"><button class="trigger" title="Trigger" onclick="ArrangerEditor.trigger(' ..
-					event.id .. ')">&gt;</button><span class="name">' .. escape(event.name) ..
-					'</span><button class="append" onclick="ArrangerEditor.append(' .. event.id ..
-					')">Append</button></div>'
+					'" id="event-' .. event.id .. '"><button class="trigger" title="' .. triggerTip ..
+					'" onclick="ArrangerEditor.trigger(' .. event.id ..
+					')">&gt;</button><span class="name" data-i18n-user="">' .. escape(event.name) ..
+					'</span><button class="append" onclick="ArrangerEditor.append(' .. event.id .. ')">' .. append ..
+					'</button></div>'
 			end
 			document:GetElementById("arranger-events").inner_rml = table.concat(rows)
 
@@ -259,7 +271,7 @@
 				local s = index - 1
 				rows[#rows + 1] = '<div class="arranger-row' .. (playing.step == s and " current" or "") ..
 					(editor.selected[s] and " selected" or "") .. '" id="step-' ..
-					s .. '"><button class="locate" title="Go to step"' .. off .. ' onclick="ArrangerEditor.goTo(' .. s ..
+					s .. '"><button class="locate" title="' .. goToTip .. '"' .. off .. ' onclick="ArrangerEditor.goTo(' .. s ..
 					')"><span class="locate-arrow">&gt;</span></button><textdisplay class="name" value="' ..
 					escape(names[step.event] or "") .. '" event="' .. step.event .. '" disabled=""/><span class="repeats">' ..
 					step.repeats ..
@@ -267,8 +279,8 @@
 					', -1)">-</button><button class="more" onclick="ArrangerEditor.repeats(' .. index ..
 					', 1)">+</button><select class="mode" onchange="ArrangerEditor.mode(' .. index ..
 					", element:GetAttribute('value'))\">" .. options(modes, modeNames, step.mode) ..
-					'</select><button class="remove" onclick="ArrangerEditor.removeStep(' .. index ..
-					')">Remove</button></div>'
+					'</select><button class="remove" onclick="ArrangerEditor.removeStep(' .. index .. ')">' .. remove ..
+					'</button></div>'
 			end
 			-- A name being typed stays: the list is built again once that is done.
 			if document:GetElementById("chain-steps"):QuerySelector(".editing") == nil then
@@ -602,7 +614,7 @@
 					local checked = options.chains[chain.id] and ' checked=""' or ""
 					rows[#rows + 1] = '<div class="flatten-row"><input type="checkbox" id="flatten-chain-' .. chain.id ..
 						'"' .. checked .. ' onchange="ArrangerEditor.setFlattenChain(' .. chain.id ..
-						', element)"/><label for="flatten-chain-' .. chain.id .. '">' .. escape(chain.name) ..
+						', element)"/><label for="flatten-chain-' .. chain.id .. '" data-i18n-user="">' .. escape(chain.name) ..
 						'</label></div>'
 				end
 				document:GetElementById("flatten-chains").inner_rml = table.concat(rows)
@@ -658,51 +670,52 @@
 		end
 	</script>
 </head>
-<body onload="ArrangerEditor.load(document)" onunload="ArrangerEditor.document = nil" onmouseup="ArrangerEditor.release(event)">
+<body onload="ArrangerEditor.load(document)" onunload="ArrangerEditor.document = nil" onmouseup="ArrangerEditor.release(event)"
+	data-i18n-document-title="arrangerEditor.title">
 	<div id="toolbar" class="toolbar">
-		<button id="arranger-mode" class="toggle" title="Activate Arranger Mode" onclick="ArrangerEditor.toggleMode()">Arranger Mode</button>
-		<button id="first-step" title="First Chain Step" onclick="ArrangerEditor.stepBy(-1000000)">|&lt;</button>
-		<button id="previous-step" title="Previous Chain Step" onclick="ArrangerEditor.stepBy(-1)">&lt;</button>
-		<button id="next-step" title="Next Chain Step" onclick="ArrangerEditor.stepBy(1)">&gt;</button>
-		<button id="first-repeat" title="First Repeat of Current Chain Step" onclick="ArrangerEditor.repeatOf(false)">First Repeat</button>
-		<button id="last-repeat" title="Last Repeat of Current Chain Step" onclick="ArrangerEditor.repeatOf(true)">Last Repeat</button>
-		<select id="arranger-chain" title="Select Active Chain" onchange="ArrangerEditor.setChain(element:GetAttribute('value'))"/>
-		<input type="text" id="chain-name" title="Rename Arranger Chain" onchange="ArrangerEditor.renameChain(event)" onfocus="ArrangerEditor.typing = true" onblur="ArrangerEditor.typing = false; ArrangerEditor.refresh()"/>
-		<button id="new-chain" title="Create New Chain" onclick="gnubase.arranger.addChain{}">New</button>
-		<button id="duplicate-chain" title="Duplicate Current Chain" onclick="gnubase.arranger.addChain{duplicate = true}">Duplicate</button>
-		<button id="remove-chain" title="Remove Current Chain" onclick="gnubase.arranger.removeChain{}">Remove</button>
-		<select id="jump-mode" title="Jump Mode" onchange="ArrangerEditor.setJumpMode(element:GetAttribute('value'))"/>
-		<button id="flatten-chain" title="Flatten Chain" onclick="ArrangerEditor.flatten()">Flatten</button>
-		<button id="flatten-with-options" title="Flatten (with Options &amp; Preferences)" onclick="ArrangerEditor.showOptions(true)">Flatten Options</button>
+		<button id="arranger-mode" class="toggle" title="Activate Arranger Mode" data-i18n-title="arrangerEditor.modeTip" data-i18n="arrangerEditor.mode" onclick="ArrangerEditor.toggleMode()">Arranger Mode</button>
+		<button id="first-step" title="First Chain Step" data-i18n-title="arrangerEditor.firstStepTip" onclick="ArrangerEditor.stepBy(-1000000)">|&lt;</button>
+		<button id="previous-step" title="Previous Chain Step" data-i18n-title="arrangerEditor.previousStepTip" onclick="ArrangerEditor.stepBy(-1)">&lt;</button>
+		<button id="next-step" title="Next Chain Step" data-i18n-title="arrangerEditor.nextStepTip" onclick="ArrangerEditor.stepBy(1)">&gt;</button>
+		<button id="first-repeat" title="First Repeat of Current Chain Step" data-i18n-title="arrangerEditor.firstRepeatTip" data-i18n="arrangerEditor.firstRepeat" onclick="ArrangerEditor.repeatOf(false)">First Repeat</button>
+		<button id="last-repeat" title="Last Repeat of Current Chain Step" data-i18n-title="arrangerEditor.lastRepeatTip" data-i18n="arrangerEditor.lastRepeat" onclick="ArrangerEditor.repeatOf(true)">Last Repeat</button>
+		<select id="arranger-chain" title="Select Active Chain" data-i18n-title="arrangerEditor.selectChainTip" onchange="ArrangerEditor.setChain(element:GetAttribute('value'))"/>
+		<input type="text" id="chain-name" title="Rename Arranger Chain" data-i18n-title="arrangerEditor.renameChainTip" onchange="ArrangerEditor.renameChain(event)" onfocus="ArrangerEditor.typing = true" onblur="ArrangerEditor.typing = false; ArrangerEditor.refresh()"/>
+		<button id="new-chain" title="Create New Chain" data-i18n-title="arrangerEditor.newChainTip" data-i18n="arrangerEditor.newChain" onclick="gnubase.arranger.addChain{}">New</button>
+		<button id="duplicate-chain" title="Duplicate Current Chain" data-i18n-title="arrangerEditor.duplicateChainTip" data-i18n="arrangerEditor.duplicateChain" onclick="gnubase.arranger.addChain{duplicate = true}">Duplicate</button>
+		<button id="remove-chain" title="Remove Current Chain" data-i18n-title="arrangerEditor.removeChainTip" data-i18n="common.remove" onclick="gnubase.arranger.removeChain{}">Remove</button>
+		<select id="jump-mode" title="Jump Mode" data-i18n-title="arrangerEditor.jumpModeTip" onchange="ArrangerEditor.setJumpMode(element:GetAttribute('value'))"/>
+		<button id="flatten-chain" title="Flatten Chain" data-i18n-title="arrangerEditor.flattenTip" data-i18n="arrangerEditor.flatten" onclick="ArrangerEditor.flatten()">Flatten</button>
+		<button id="flatten-with-options" title="Flatten (with Options &amp; Preferences)" data-i18n-title="arrangerEditor.flattenOptionsTip" data-i18n="arrangerEditor.flattenOptions" onclick="ArrangerEditor.showOptions(true)">Flatten Options</button>
 	</div>
 	<div id="arranger-lists">
 		<div id="chain-steps" class="arranger-list" contextmenu="chain-step-menu" onmousedown="ArrangerEditor.select(event)" ondblclick="ArrangerEditor.allowRename(event)" onchange="ArrangerEditor.renameEvent(event)" onarrangerdrop="ArrangerEditor.dropEvents(event)"/>
 		<div id="arranger-events" class="arranger-list" onmousedown="ArrangerEditor.pressEvent(event)"/>
 	</div>
 	<div id="flatten-options">
-		<div class="flatten-section">Source</div>
-		<div class="flatten-row"><input type="radio" name="flatten-source" id="flatten-source-current" value="current" onchange="ArrangerEditor.setFlattenSource('current')"/><label for="flatten-source-current">Current Chain</label></div>
-		<div class="flatten-row"><input type="radio" name="flatten-source" id="flatten-source-checked" value="checked" onchange="ArrangerEditor.setFlattenSource('checked')"/><label for="flatten-source-checked">Checked Chains</label></div>
-		<div class="flatten-row"><input type="radio" name="flatten-source" id="flatten-source-all" value="all" onchange="ArrangerEditor.setFlattenSource('all')"/><label for="flatten-source-all">All Chains</label></div>
+		<div class="flatten-section" data-i18n="arrangerEditor.source">Source</div>
+		<div class="flatten-row"><input type="radio" name="flatten-source" id="flatten-source-current" value="current" onchange="ArrangerEditor.setFlattenSource('current')"/><label for="flatten-source-current" data-i18n="arrangerEditor.sourceCurrent">Current Chain</label></div>
+		<div class="flatten-row"><input type="radio" name="flatten-source" id="flatten-source-checked" value="checked" onchange="ArrangerEditor.setFlattenSource('checked')"/><label for="flatten-source-checked" data-i18n="arrangerEditor.sourceChecked">Checked Chains</label></div>
+		<div class="flatten-row"><input type="radio" name="flatten-source" id="flatten-source-all" value="all" onchange="ArrangerEditor.setFlattenSource('all')"/><label for="flatten-source-all" data-i18n="arrangerEditor.sourceAll">All Chains</label></div>
 		<div id="flatten-chains"></div>
-		<div class="flatten-section">Destination</div>
-		<div class="flatten-row"><input type="radio" name="flatten-destination" id="flatten-destination-current" value="current" onchange="ArrangerEditor.setFlattenDestination('current')"/><label for="flatten-destination-current">Current Project</label></div>
-		<div class="flatten-row"><input type="radio" name="flatten-destination" id="flatten-destination-new" value="newProject" onchange="ArrangerEditor.setFlattenDestination('newProject')"/><label for="flatten-destination-new">New Project</label></div>
+		<div class="flatten-section" data-i18n="arrangerEditor.destination">Destination</div>
+		<div class="flatten-row"><input type="radio" name="flatten-destination" id="flatten-destination-current" value="current" onchange="ArrangerEditor.setFlattenDestination('current')"/><label for="flatten-destination-current" data-i18n="arrangerEditor.destinationCurrent">Current Project</label></div>
+		<div class="flatten-row"><input type="radio" name="flatten-destination" id="flatten-destination-new" value="newProject" onchange="ArrangerEditor.setFlattenDestination('newProject')"/><label for="flatten-destination-new" data-i18n="arrangerEditor.destinationNew">New Project</label></div>
 		<div id="flatten-naming">
-			<div class="flatten-row"><input type="checkbox" id="flatten-append-name" onchange="ArrangerEditor.setFlattenOption('appendChainName', element)"/><label for="flatten-append-name">Append Chain Name</label></div>
-			<div class="flatten-row"><input type="checkbox" id="flatten-use-name" onchange="ArrangerEditor.setFlattenOption('useChainName', element)"/><label for="flatten-use-name">Use Chain Name</label></div>
-			<div class="flatten-row"><input type="checkbox" id="flatten-add-number" onchange="ArrangerEditor.setFlattenOption('addNumber', element)"/><label for="flatten-add-number">Add Number</label></div>
-			<div class="flatten-row"><input type="checkbox" id="flatten-open-projects" onchange="ArrangerEditor.setFlattenOption('openNewProjects', element)"/><label for="flatten-open-projects">Open New Projects</label></div>
+			<div class="flatten-row"><input type="checkbox" id="flatten-append-name" onchange="ArrangerEditor.setFlattenOption('appendChainName', element)"/><label for="flatten-append-name" data-i18n="arrangerEditor.appendChainName">Append Chain Name</label></div>
+			<div class="flatten-row"><input type="checkbox" id="flatten-use-name" onchange="ArrangerEditor.setFlattenOption('useChainName', element)"/><label for="flatten-use-name" data-i18n="arrangerEditor.useChainName">Use Chain Name</label></div>
+			<div class="flatten-row"><input type="checkbox" id="flatten-add-number" onchange="ArrangerEditor.setFlattenOption('addNumber', element)"/><label for="flatten-add-number" data-i18n="arrangerEditor.addNumber">Add Number</label></div>
+			<div class="flatten-row"><input type="checkbox" id="flatten-open-projects" onchange="ArrangerEditor.setFlattenOption('openNewProjects', element)"/><label for="flatten-open-projects" data-i18n="arrangerEditor.openNewProjects">Open New Projects</label></div>
 		</div>
-		<div class="flatten-section">Options</div>
-		<div class="flatten-row"><input type="checkbox" id="flatten-keep-track" onchange="ArrangerEditor.setFlattenOption('keepTrack', element)"/><label for="flatten-keep-track">Keep Arranger Track</label></div>
-		<div class="flatten-row"><input type="checkbox" id="flatten-rename" onchange="ArrangerEditor.setFlattenOption('renameEvents', element)"/><label for="flatten-rename">Rename Arranger Events</label></div>
-		<div class="flatten-row"><input type="checkbox" id="flatten-real-copies" onchange="ArrangerEditor.setFlattenOption('realCopies', element)"/><label for="flatten-real-copies">Make Real Event Copies</label></div>
-		<div class="flatten-row"><input type="checkbox" id="flatten-dont-split" onchange="ArrangerEditor.setFlattenOption('dontSplit', element)"/><label for="flatten-dont-split">Don't Split Events</label></div>
-		<div class="flatten-row"><button id="flatten-back" onclick="ArrangerEditor.showOptions(false)">Go Back</button><button id="flatten-now" class="primary" onclick="ArrangerEditor.flatten()">Flatten</button></div>
+		<div class="flatten-section" data-i18n="arrangerEditor.options">Options</div>
+		<div class="flatten-row"><input type="checkbox" id="flatten-keep-track" onchange="ArrangerEditor.setFlattenOption('keepTrack', element)"/><label for="flatten-keep-track" data-i18n="arrangerEditor.keepTrack">Keep Arranger Track</label></div>
+		<div class="flatten-row"><input type="checkbox" id="flatten-rename" onchange="ArrangerEditor.setFlattenOption('renameEvents', element)"/><label for="flatten-rename" data-i18n="arrangerEditor.renameEvents">Rename Arranger Events</label></div>
+		<div class="flatten-row"><input type="checkbox" id="flatten-real-copies" onchange="ArrangerEditor.setFlattenOption('realCopies', element)"/><label for="flatten-real-copies" data-i18n="arrangerEditor.realCopies">Make Real Event Copies</label></div>
+		<div class="flatten-row"><input type="checkbox" id="flatten-dont-split" onchange="ArrangerEditor.setFlattenOption('dontSplit', element)"/><label for="flatten-dont-split" data-i18n="arrangerEditor.dontSplit">Don't Split Events</label></div>
+		<div class="flatten-row"><button id="flatten-back" onclick="ArrangerEditor.showOptions(false)" data-i18n="arrangerEditor.goBack">Go Back</button><button id="flatten-now" class="primary" onclick="ArrangerEditor.flatten()" data-i18n="arrangerEditor.flatten">Flatten</button></div>
 	</div>
 	<menu id="chain-step-menu">
-		<menuitem class="remove-selected" onclick="ArrangerEditor.removeSelected()">Remove Selected</menuitem>
+		<menuitem class="remove-selected" onclick="ArrangerEditor.removeSelected()" data-i18n="arrangerEditor.removeSelected">Remove Selected</menuitem>
 	</menu>
 </body>
 </rml>

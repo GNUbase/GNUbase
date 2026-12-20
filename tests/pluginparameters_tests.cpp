@@ -5,11 +5,16 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginslot.h"
 #include "platform/rt/mpmcqueue.h"
 #include "plugin/remote/proxy.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -113,6 +118,8 @@ namespace
 
 		std::array<Received, 128> received{};
 		std::atomic<size_t> receivedCount{0};
+		uint32_t emitParam = g_bellGain; // the parameter its own gesture changes, and to which value
+		double emitValue = 6.0;
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
 		bool init() override { return true; }
@@ -138,12 +145,12 @@ namespace
 			{
 				m_emitted = true;
 				gnubase::plugin::Event event;
-				event.param = g_bellGain;
+				event.param = emitParam;
 				event.offset = 0;
 				event.type = gnubase::plugin::EventType::ParamGestureBegin;
 				process.eventsOut.push(event);
 				event.offset = process.frames / 4;
-				event.value = 6.0;
+				event.value = emitValue;
 				event.type = gnubase::plugin::EventType::ParamValue;
 				process.eventsOut.push(event);
 				event.offset = process.frames / 2;
@@ -190,6 +197,7 @@ namespace
 		{
 			return false;
 		}
+		bool paramChangesInterpolated() const override { return false; }
 		void flushParams(
 			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
 		{
@@ -299,6 +307,7 @@ namespace
 				info.name = "Reported";
 				info.id = g_reported;
 				info.module = "Oscillators/Osc 1";
+				info.unit = "dB";
 			}
 			else if (index == 1)
 			{
@@ -375,6 +384,7 @@ namespace
 				return false;
 			return true;
 		}
+		bool paramChangesInterpolated() const override { return false; }
 		void flushParams(
 			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
 		{
@@ -418,6 +428,7 @@ namespace
 			reported.id = g_reported;
 			reported.name = "Reported";
 			reported.module = "Old";
+			reported.unit = "Old unit";
 			reported.flags = gnubase::plugin::ParamInfo::Automatable;
 			gnubase::plugin::ParamInfo kept;
 			kept.id = g_static;
@@ -437,6 +448,7 @@ namespace
 			Parameter& parameter = find(g_reported);
 			parameter.info.name = "Renamed";
 			parameter.info.module = "New";
+			parameter.info.unit = "New unit";
 			m_hostParams->rescanParams(gnubase::plugin::HostParams::Info);
 		}
 
@@ -550,6 +562,7 @@ namespace
 		{
 			return false;
 		}
+		bool paramChangesInterpolated() const override { return false; }
 		void flushParams(
 			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
 		{
@@ -697,6 +710,31 @@ TEST_CASE("a plugin's gesture writes touch automation at the sample it processed
 			std::abs(touch->received[i].value - 6.0) < 1e-9)
 			atSample = true;
 	CHECK(atSample);
+}
+
+TEST_CASE("a plugin's own changes with no lane in write mode add no history step", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	auto made = std::make_shared<std::unique_ptr<gnubase::plugin::Plugin>>(std::make_unique<TouchPlugin>());
+	auto* touch = static_cast<TouchPlugin*>(made->get());
+	touch->emitParam = TouchPlugin::g_reported;
+	touch->emitValue = 0.5;
+	engine.setRenderPluginFactory([made](const std::string& /*plugin*/, uint32_t /*channels*/,
+									  gnubase::plugin::Host& /*host*/) { return std::move(*made); });
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const Json slot = insert(client, channel, "builtin:eq");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Reported").is_null(); }));
+
+	// The plugin's gesture sets its reported parameter, which the document follows, but nothing writes automation.
+	const size_t steps = historySteps(client);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	REQUIRE(until([&] { return parameterOf(client, channel, "Reported").at("value").get<double>() == 0.5; }));
+	CHECK(historySteps(client) == steps);
 }
 
 TEST_CASE("a plugin's parameters reach the document, and its automation plays at their samples", "[integration]")
@@ -1086,9 +1124,9 @@ TEST_CASE("a re-posted parameter list keeps the value the plugin reported", "[in
 		{{"slots",
 			{{{"slot", setup.slot},
 				{"parameters",
-					{{{"id", ScriptedPlugin::g_reported}, {"name", "Reported"}, {"module", ""}, {"minimum", 0.0},
-						{"maximum", 1.0}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false}, {"automatable", true},
-						{"hidden", false}, {"readOnly", false}, {"value", 0.0}}}}}}}});
+					{{{"id", ScriptedPlugin::g_reported}, {"name", "Reported"}, {"module", ""}, {"unit", ""},
+						{"minimum", 0.0}, {"maximum", 1.0}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false},
+						{"automatable", true}, {"hidden", false}, {"readOnly", false}, {"value", 0.0}}}}}}}});
 	const Json kept = parameterOf(client, setup.channel, "Reported");
 	REQUIRE(!kept.is_null());
 	CHECK_THAT(kept.at("value").get<double>(), WithinAbs(0.5, 1e-9));
@@ -1132,13 +1170,13 @@ TEST_CASE("a plugin.parameters batch skips a removed slot and keeps the others",
 		{{"slots",
 			{{{"slot", goneSlot},
 				 {"parameters",
-					 {{{"id", ScriptedPlugin::g_reported}, {"name", "Gone"}, {"module", ""}, {"minimum", 0.0},
-						 {"maximum", 1.0}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false},
+					 {{{"id", ScriptedPlugin::g_reported}, {"name", "Gone"}, {"module", ""}, {"unit", ""},
+						 {"minimum", 0.0}, {"maximum", 1.0}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false},
 						 {"automatable", true}, {"hidden", false}, {"readOnly", false}, {"value", 0.0}}}}},
 				{{"slot", otherSlot},
 					{"parameters",
-						{{{"id", ScriptedPlugin::g_reported}, {"name", "Reported"}, {"module", ""}, {"minimum", 0.0},
-							{"maximum", 2.0}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false},
+						{{{"id", ScriptedPlugin::g_reported}, {"name", "Reported"}, {"module", ""}, {"unit", ""},
+							{"minimum", 0.0}, {"maximum", 2.0}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false},
 							{"automatable", true}, {"hidden", false}, {"readOnly", false}, {"value", 0.0}}}}}}}});
 	const Json updated = parameterOf(client, otherChannel, "Reported");
 	REQUIRE(!updated.is_null());
@@ -1155,9 +1193,10 @@ TEST_CASE("a reported plugin parameter outside its range is rejected", "[integra
 		return Json{{"slots",
 			{{{"slot", setup.slot},
 				{"parameters",
-					{{{"id", ScriptedPlugin::g_reported}, {"name", "Reported"}, {"module", ""}, {"minimum", minimum},
-						{"maximum", maximum}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false},
-						{"automatable", true}, {"hidden", false}, {"readOnly", false}, {"value", 0.0}}}}}}}};
+					{{{"id", ScriptedPlugin::g_reported}, {"name", "Reported"}, {"module", ""}, {"unit", ""},
+						{"minimum", minimum}, {"maximum", maximum}, {"default", 0.0}, {"stepCount", 0},
+						{"stepped", false}, {"automatable", true}, {"hidden", false}, {"readOnly", false},
+						{"value", 0.0}}}}}}}};
 	};
 	const Result bad = client.call("plugin.parameters", listed(1.0, 0.0));
 	CHECK(!bad.ok());
@@ -1269,11 +1308,13 @@ TEST_CASE("a plugin's reported parameters use its own texts and module group", "
 	const Json reported = parameterOf(client, setup.channel, "Reported");
 	CHECK(reported.at("text") == "Silent");
 	CHECK(reported.at("module") == "Oscillators/Osc 1");
-	// A parameter the plugin doesn't convert keeps the generic number text; its module stays empty.
+	CHECK(reported.at("unit") == "dB");
+	// A parameter the plugin doesn't convert keeps the generic number text; its module and unit stay empty.
 	const Json bell = parameterOf(client, setup.channel, "Bell");
 	REQUIRE(!bell.is_null());
 	CHECK(bell.at("text") == "0.00");
 	CHECK(bell.at("module") == "");
+	CHECK(bell.at("unit") == "");
 
 	// Text the plugin parses sets its value, and the result is the plugin's own text again.
 	const Json half = run(client, "parameter.set", {{"channel", setup.channel}, {"target", target}, {"text", "Half"}})
@@ -1306,6 +1347,7 @@ TEST_CASE("a plugin's reported parameters use its own texts and module group", "
 	const Json quick = run(client, "quickControl.list", {{"track", setup.track}}).at("quickControls").at(0);
 	CHECK(quick.at("text") == "Other");
 	CHECK(quick.at("module") == "Oscillators/Osc 1");
+	CHECK(quick.at("unit") == "dB");
 }
 
 TEST_CASE("quickControl.loadDefaults assigns a hosted effect plug-in's first automatable parameters in its order",
@@ -1373,6 +1415,11 @@ TEST_CASE("a failed slot's parameter texts fall back to generic texts without as
 		{
 			found = true;
 			CHECK(each.at("text") == "0.00");
+			CHECK(each.at("unit") == "dB");
+			// The unit describes the plugin's plain values, not GNUbase's 0 to 1: typed text with it is refused.
+			const Result typed = client.call(
+				"parameter.set", {{"channel", setup.channel}, {"target", each.at("target")}, {"text", "-6 dB"}});
+			CHECK(!typed.ok());
 		}
 	CHECK(found);
 }
@@ -1412,6 +1459,7 @@ TEST_CASE("a plugin's texts reach the engine through a host process", "[integrat
 	const Json gain = parameterOf(client, channel, "Gain");
 	const Json& target = gain.at("target");
 	CHECK(gain.at("module") == "");
+	CHECK(gain.at("unit") == "dB");
 	CHECK(gain.at("text") == "0.000 dB");
 
 	// The value reaches the plugin and its own text comes back through the host process.
@@ -1542,6 +1590,148 @@ TEST_CASE("a plugin's reported parameters are grouped by module in automation ta
 	CHECK(stepped->at("module") == "");
 }
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("a hosted instrument's parameters are listed, set, undone and saved", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.setRenderPluginFactory(
+		[](const std::string& plugin, uint32_t /*channels*/,
+			gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			if (plugin != "test:synth")
+				return nullptr;
+			return gnubase::testformat::createTestPlugin(plugin, host);
+		});
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:synth";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.synth";
+	descriptor.name = "GNUbase Test synth";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
+	descriptor.features = {"instrument"};
+	engine.pluginManager().noteLoaded({"test:synth", "", "GNUbase"}, descriptor);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json track = run(client, "track.add", {{"type", "instrument"}});
+	const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	const auto instrumentParameter = [&](const std::string& name)
+	{
+		const Json listed = run(client, "parameter.list", {{"channel", channel}}).at("parameters");
+		for (const Json& each : listed)
+			if (each.at("name") == name && each.at("target").at("type") == "instrument")
+				return each;
+		return Json();
+	};
+	REQUIRE(until([&] { return !instrumentParameter("Volume").is_null(); }));
+
+	const Json volume = instrumentParameter("Volume");
+	const Json& target = volume.at("target");
+	CHECK(target == Json{{"type", "instrument"}, {"parameter", 1}});
+	CHECK(volume.at("minimum").get<double>() == -60.0);
+	CHECK(volume.at("maximum").get<double>() == 0.0);
+	CHECK(volume.at("default").get<double>() == -12.0);
+	CHECK(volume.at("value").get<double>() == -12.0);
+	CHECK(volume.at("text") == "-12.000 dB");
+
+	const Json set =
+		run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"value", -24.0}}).at("parameter");
+	CHECK(set.at("value").get<double>() == -24.0);
+	CHECK(set.at("text") == "-24.000 dB");
+	CHECK(run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+			  .at("parameter")
+			  .at("value")
+			  .get<double>() == -24.0);
+
+	run(client, "history.undo");
+	CHECK(run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+			  .at("parameter")
+			  .at("value")
+			  .get<double>() == -12.0);
+	run(client, "history.redo");
+	CHECK(run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+			  .at("parameter")
+			  .at("value")
+			  .get<double>() == -24.0);
+
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "instrument-parameters.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	REQUIRE(until([&] { return !instrumentParameter("Volume").is_null(); }));
+	const Json loaded = instrumentParameter("Volume");
+	CHECK(loaded.at("target") == target);
+	CHECK(loaded.at("value").get<double>() == -24.0);
+	const Json project = run(client, "project.get");
+	bool kept = false;
+	for (const Json& each : project.at("channels"))
+		if (each.at("id") == channel)
+			kept = each.at("instrumentParameters") == Json::array({{{"parameter", 1}, {"value", -24.0}}});
+	CHECK(kept);
+}
+#endif
+
+TEST_CASE("a hosted instrument's parameter rescan takes the plugin's fresh values", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	auto made = std::make_shared<std::atomic<RescanPlugin*>>(nullptr);
+	engine.setRenderPluginFactory(
+		[made](const std::string& plugin, uint32_t /*channels*/,
+			gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			if (plugin != "test:rescan")
+				return nullptr;
+			auto rescan = std::make_unique<RescanPlugin>(host);
+			made->store(rescan.get());
+			return std::unique_ptr<gnubase::plugin::Plugin>(rescan.release());
+		});
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:rescan";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.rescan";
+	descriptor.name = "GNUbase Test rescan";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
+	descriptor.features = {"instrument"};
+	engine.pluginManager().noteLoaded({"test:rescan", "", "GNUbase"}, descriptor);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json track = run(client, "track.add", {{"type", "instrument"}});
+	const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "test:rescan"}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Reported").is_null(); }));
+	RescanPlugin* plugin = made->load();
+	REQUIRE(plugin != nullptr);
+	const Json reported = parameterOf(client, channel, "Reported");
+	CHECK(reported.at("target") == Json{{"type", "instrument"}, {"parameter", RescanPlugin::g_reported}});
+	CHECK(reported.at("value").get<double>() == 0.0);
+
+	const size_t steps = historySteps(client);
+	plugin->changeValuesAndRescan(0.25, 0.2);
+	REQUIRE(until(
+		[&]
+		{
+			const Json fresh = parameterOf(client, channel, "Reported");
+			const Json kept = parameterOf(client, channel, "Static");
+			return !fresh.is_null() && !kept.is_null() && std::abs(fresh.at("value").get<double>() - 0.25) < 1e-9 &&
+				std::abs(kept.at("value").get<double>() - 0.2) < 1e-9;
+		}));
+	CHECK(historySteps(client) == steps);
+}
+
 TEST_CASE("a plugin's parameter rescans update the document in process", "[integration]")
 {
 	Engine engine;
@@ -1570,8 +1760,9 @@ TEST_CASE("a plugin's parameter rescans update the document in process", "[integ
 	RescanPlugin* plugin = made->load();
 	REQUIRE(plugin != nullptr);
 	CHECK(parameterOf(client, channel, "Reported").at("module") == "Old");
+	CHECK(parameterOf(client, channel, "Reported").at("unit") == "Old unit");
 
-	// An Info rescan renames the parameter and its module group, transiently.
+	// An Info rescan renames the parameter and its module group and unit, transiently.
 	const size_t steps = historySteps(client);
 	plugin->renameAndRescan();
 	REQUIRE(until(
@@ -1581,6 +1772,7 @@ TEST_CASE("a plugin's parameter rescans update the document in process", "[integ
 				parameterOf(client, channel, "Reported").is_null();
 		}));
 	CHECK(parameterOf(client, channel, "Renamed").at("module") == "New");
+	CHECK(parameterOf(client, channel, "Renamed").at("unit") == "New unit");
 	CHECK(historySteps(client) == steps);
 
 	// A Text rescan leaves the parameters as they are; the new text is read from the plugin.
@@ -1661,6 +1853,7 @@ TEST_CASE("a plugin's parameter rescans update the document through a host proce
 	waitForPlugin(client, slot, "active");
 	REQUIRE(until([&] { return !parameterOf(client, channel, "Before").is_null(); }));
 	CHECK(parameterOf(client, channel, "Before").at("module") == "Old");
+	CHECK(parameterOf(client, channel, "Before").at("unit") == "Old unit");
 	const Json command = {{"type", "plugin"}, {"slot", slot}, {"parameter", 1}};
 
 	// Command 1 renames the target parameter and asks for an Info rescan.
@@ -1674,6 +1867,7 @@ TEST_CASE("a plugin's parameter rescans update the document through a host proce
 			return !parameterOf(client, channel, "After").is_null() && parameterOf(client, channel, "Before").is_null();
 		}));
 	CHECK(parameterOf(client, channel, "After").at("module") == "New");
+	CHECK(parameterOf(client, channel, "After").at("unit") == "New unit");
 	CHECK(historySteps(client) == stepsAfterRename);
 
 	// Command 2 changes the target's value and asks for a Values rescan.

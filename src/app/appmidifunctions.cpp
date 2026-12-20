@@ -445,7 +445,7 @@ namespace gnubase::app
 								if (message != nullptr)
 									message->SetInnerRML(Rml::StringUtilities::EncodeRml(exported.error));
 								else
-									m_files.showNotice(id, "Export Setup", exported.error);
+									m_files.showNotice(id, "notices.exportSetup", exported.error);
 							});
 					});
 			}});

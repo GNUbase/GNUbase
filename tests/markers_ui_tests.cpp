@@ -339,7 +339,7 @@ TEST_CASE("one undo step with the event display, the marker lines and the marker
 		f.window.context().LoadDocument(std::string(GNUBASE_RESOURCES_DIR) + "/ui/markers.rml");
 	REQUIRE(loaded != nullptr);
 	loaded->Show();
-	ui::MarkersWindow markersWindow(f.engine, f.binding, f.reads, *loaded);
+	ui::MarkersWindow markersWindow(f.engine, f.binding, f.reads, f.strings, *loaded);
 	REQUIRE(f.waitUntil([&markersWindow] { return markersWindow.markers().size() == 1; }));
 	REQUIRE(f.waitUntil([&f] { return f.binding.waiting("project.get") == 0; }));
 

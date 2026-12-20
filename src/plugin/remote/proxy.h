@@ -183,6 +183,7 @@ namespace gnubase::plugin::remote
 		bool paramValue(uint32_t param, double& value) const override;
 		bool paramValueToText(uint32_t param, double value, std::string& text) const override;
 		bool paramTextToValue(uint32_t param, std::string_view text, double& value) const override;
+		bool paramChangesInterpolated() const override;
 
 		// ParamTextQuery
 		bool paramTextUnanswered() const noexcept override;

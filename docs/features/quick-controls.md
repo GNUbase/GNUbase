@@ -17,25 +17,28 @@ Assignments are saved with the project.
   link group pass-on; one undo step, and refused while the slot is empty. `quickControl.clear` removes all assignments
   (Remove All QC Assignments, p. 1010); one undo step.
 - **Default quick controls** (pp. 1007-1008, 1010). A track that plays a built-in instrument from the start — an
-  instrument track or rack return added with its instrument (`track.add` `instrument`, `sampler.create`,
-  `drum.create`, `instrument.createRack`), or a MIDI track added with such a channel as its output — gets the
-  instrument's default quick controls in the same undo step (`processors::defaultQuickControls`): the sampler's sound
-  parameters (Coarse, Fine, Cutoff, Resonance, Attack, Decay, Sustain, Release), the drum machine's global ones (Level,
-  the delay's time, feedback and level, the reverb's room size, time, damping and level), and any other instrument's
-  first 8, such as the test synth's Level, Attack and Release; the other slots stay empty. A MIDI track's are the
-  instrument track's parameters, with that track in the targets, as its own channel has no instrument parameters. The
-  manual doesn't say which of its own instruments' parameters these are, so these are GNUbase's choice. A MIDI track
-  routed to an instrument by hand (`channel.set` `output`) gets none (p. 1010). An instrument loaded later
-  (`channel.set` `instrument`) assigns nothing either: p. 1007 doesn't tie the defaults to creation, but the ticket
-  limits them to new tracks, so this is GNUbase's choice. `quickControl.loadDefaults` (Get Default QCs from Plug-in,
-  p. 1010) then replaces all 8 slots with the defaults of the instrument the track plays, one undo step. The instrument
-  decides first: a built-in one gives its defaults, a hosted one gives none until its parameters are wired (#73). A
+  instrument track or rack return added with its instrument (`track.add` `instrument`, `sampler.create`, `drum.create`,
+  `instrument.createRack`), or a MIDI track added with such a channel as its output — gets the instrument's default
+  quick controls in the same undo step (`processors::defaultQuickControls`): the sampler's sound parameters (Coarse,
+  Fine, Cutoff, Resonance, Attack, Decay, Sustain, Release), the drum machine's global ones (Level, the delay's time,
+  feedback and level, the reverb's room size, time, damping and level), and any other instrument's first 8, such as the
+  test synth's Level, Attack and Release; the other slots stay empty. A MIDI track's are the instrument track's
+  parameters, with that track in the targets, as its own channel has no instrument parameters. The manual doesn't say
+  which of its own instruments' parameters these are, so these are GNUbase's choice. A MIDI track routed to an
+  instrument by hand (`channel.set` `output`) gets none (p. 1010). An instrument loaded later (`channel.set`
+  `instrument`) assigns nothing either: p. 1007 doesn't tie the defaults to creation, but the ticket limits them to new
+  tracks, so this is GNUbase's choice. `quickControl.loadDefaults` (Get Default QCs from Plug-in, p. 1010) then replaces
+  all 8 slots with the defaults of the instrument the track plays, one undo step. The instrument decides first: a
+  built-in one gives its defaults, a hosted one its global quick controls (below): its first device remote controls
+  page's parameters or, without one, its first 8 automatable, non-hidden, writable parameters in the order it reported
+  them. A new track that plays a hosted instrument gets those once the audio engine's plugin reports its parameters
+  (`plugin.parameters`), without an undo step of their own; an assignment the user makes to the track cancels them. A
   track that plays no instrument gets, instead, the defaults of its channel's first hosted (non-built-in) effect insert
-  that has parameters: that plug-in's first 8 automatable, non-hidden, writable parameters in the order it reported
-  them (`plugin.parameters`), each a `plugin` target of the insert's slot, the slots past them empty; later inserts
-  add nothing. Defaults for effect inserts are GNUbase's own choice; only instrument and MIDI tracks have defaults
-  from their plug-in. A track with neither is refused. Inserting the plug-in keeps the track's existing assignments,
-  and such assignments are saved with the project like any other.
+  that has parameters: that plug-in's first 8 automatable, non-hidden, writable parameters in the order it reported them
+  (`plugin.parameters`), each a `plugin` target of the insert's slot, the slots past them empty; later inserts add
+  nothing. Defaults for effect inserts are GNUbase's own choice; only instrument and MIDI tracks have defaults from
+  their plug-in. A track with neither is refused. Inserting the plug-in keeps the track's existing assignments, and such
+  assignments are saved with the project like any other.
 - **Other tracks' parameters** (p. 1012). With `track` in its target, `quickControl.assign` assigns a parameter of that
   track's channel instead (`Track::quickControlTracks` keeps the track, 0 for the track's own), which the slot lists
   with its target and `quickControl.set` changes. A target with the track's own id is its own channel's. Quick control
@@ -86,30 +89,32 @@ Assignments are saved with the project.
   section is unavailable on tracks without a channel. The slots and the parameter list are read with `quickControl.list`
   and `parameter.list` whenever the track shown or the project read changes, so another client's changes show.
 - **Mixer** (p. 495). Each strip of a track's channel has the Quick Controls section (`[section=quickControls]`, label
-  Quick Controls), hidden by default and shown with Set up Window Layout above the fader section; busses have none,
-  and the channel settings window doesn't show it, as the reference has the section in the mixer only. It shows the
-  track's 8 slots as the inspector does: a drop-down list of the track's channel's parameters (No Parameter first),
-  and below it the assigned parameter's value, a drop-down list of the options for a stepped parameter or a value
-  field for the others; a slot with another track's parameter shows that track's name before the parameter's. A
-  choice in a list sends `quickControl.assign` and a gesture on the value sends `quickControl.set`, one undo step per
-  gesture, and the strips read `quickControl.list` and their channel's `parameter.list` while the section is shown —
-  after a project read, when a step changes the slots, and when the value of an assigned parameter changes — so
-  another client's assignments and values show. The section's header (`.mixer-quick-controls-header`) opens its
-  context menu, `Show Quick Controls as` (`#mixer-quickcontrols-menu`, pp. 495–496): Combined Destination & Value puts
-  each slot's destination list and value on one row, and Separate Destination & Value stacks them, which is the
-  default. The choice applies to the mixer's strips and is view state without an undo step, local to that mixer. The
-  manual doesn't say which view is the default or whether the choice is saved; GNUbase keeps Separate Destination &
-  Value and the choice per mixer window. Remove All QC Assignments stays in the inspector (p. 1010).
+  Quick Controls), hidden by default and shown with Set up Window Layout above the fader section; busses have none, and
+  the channel settings window doesn't show it, as the reference has the section in the mixer only. It shows the track's
+  8 slots as the inspector does: a drop-down list of the track's channel's parameters (No Parameter first), and below it
+  the assigned parameter's value, a drop-down list of the options for a stepped parameter or a value field for the
+  others; a slot with another track's parameter shows that track's name before the parameter's. A choice in a list sends
+  `quickControl.assign` and a gesture on the value sends `quickControl.set`, one undo step per gesture, and the strips
+  read `quickControl.list` and their channel's `parameter.list` while the section is shown — after a project read, when
+  a step changes the slots, and when the value of an assigned parameter changes — so another client's assignments and
+  values show. The section's header (`.mixer-quick-controls-header`) opens its context menu
+  (`#mixer-quickcontrols-menu`, pp. 495–496, 1012–1013), `Show Quick Controls as`: Combined Destination & Value puts
+  each slot's destination list and value on one row, and Separate Destination & Value stacks them, which is the default.
+  The choice applies to the mixer's strips and is view state without an undo step, local to that mixer. The manual
+  doesn't say which view is the default or whether the choice is saved; GNUbase keeps Separate Destination & Value and
+  the choice per mixer window. The menu also has Show Automated QC Assignments (pp. 1012-1013), which opens the
+  automation tracks of the strip's track's assigned parameters as the inspector's does. Remove All QC Assignments stays
+  in the inspector (p. 1010).
 - **Read and Write** (p. 1007). R and W above the slots (`[control=quickControls-read]`,
   `[control=quickControls-write]`) switch the automation of the assigned parameters, another track's on that track's
   lane: R makes their lanes read or stop reading, W write or stop writing, each click one undo step
   (`history.transaction` of `automationLane.set`). W adds the lane a parameter lacks, writing (`automationLane.add`),
   since only a lane can take the points a write pass records. R is lit while the assigned parameters have lanes and all
   of them read, W while every assigned parameter's lane writes.
-- **Show Automated QC Assignments** (pp. 1012-1013), on the section header's context menu, opens the automation tracks
-  of the assigned parameters whose lanes have points, and of volume whether or not it has a lane ("it is always shown
-  as automated", unadded without one), below those already shown (`EventDisplay::showAutomationTargets`). It is view
-  state and no undo step.
+- **Show Automated QC Assignments** (pp. 1012-1013), on the section header's context menu in the inspector and in a
+  mixer strip, opens the automation tracks of the assigned parameters whose lanes have points, and of volume whether or
+  not it has a lane ("it is always shown as automated", unadded without one), below those already shown
+  (`EventDisplay::showAutomationTargets`). It is view state and no undo step.
 - **Effect parameters** (p. 1009). A right click on a parameter in an insert slot's control panel in the inspector opens
   the slot's context menu with Add "x" to Quick Controls, which assigns the parameter to the first empty slot (nothing
   while all 8 are taken), and Add "x" to Quick Controls Slot, whose submenu has the 8 slots, x being the parameter's
@@ -154,24 +159,26 @@ Assignments are saved with the project.
   Learn and the 8 slots' Control Name, MIDI Status, Channel and Address; choosing a slot with Learn on sends
   `quickControl.learnRemote`, a learned control shows in its row, Apply and OK send the MIDI Input and Pick-up Mode with
   `quickControl.setRemote`, and closing the dialog stops learning.
-- **Global (VST) quick controls** (pp. 243–244, 985–986, 1089–1090). A track that plays an instrument — an
-  instrument track or a rack return — has the instrument's global quick controls: up to 8 (`g_maxQuickControls`) of
-  the instrument's own parameters, which the rack shows for each loaded instrument ("up to 8 quick controls for each
-  added instrument"). They are not a track's own quick controls above, and the user doesn't assign them: the instrument
+- **Global (VST) quick controls** (pp. 243–244, 985–986, 1089–1090). A track that plays an instrument — an instrument
+  track or a rack return — has the instrument's global quick controls: up to 8 (`g_maxQuickControls`) of the
+  instrument's own parameters, which the rack shows for each loaded instrument ("up to 8 quick controls for each added
+  instrument"). They are not a track's own quick controls above, and the user doesn't assign them: the instrument
   provides them. A built-in instrument keeps the defaults `processors::defaultQuickControls` gives it — the same a new
-  track's quick controls default to (p. 243) — and a plugin instrument provides its own, its remote controls page or
-  its first 8 automatable parameters when it has none, once this build can host one (#283). `quickControl.globalList`
-  returns them as `quickControl.list` returns a track's, each slot's target an `instrument` target of the track's
-  channel; values change through `parameter.set` with that target, the only write path. A MIDI track that plays another
-  track's instrument has none: they belong to the instrument that plays. They aren't saved with the project, since they
-  come from the instrument, and nothing about them is undoable. In the rack (pp. 985–986, 1089–1090), each loaded
-  instrument has a focus button (`.instrument-global-focus`), a Show/Hide global quick controls button
-  (`.instrument-global-toggle`) and up to 8 rows (`.instrument-global-controls`) with the parameter's name, or No
-  Parameter for an empty slot, and a value field or options list. A value gesture sends `parameter.set` with the slot's
-  target in one undo step. The toolbar has Show All/Hide All global quick controls (`#instrument-global-all`), Previous
-  and Next focus buttons (`#instrument-focus-prev`, `#instrument-focus-next`) wrapping among loaded instruments, and
-  Settings (`#instrument-global-settings`, menu `#instrument-global-settings-menu`) with Show global quick controls for
-  One Slot Only (`#instrument-global-one`) and Remote-Control Focus for global quick controls follows track selection
+  track's quick controls default to (p. 243) — and a plugin instrument provides its own: its first remote controls page
+  for the device (not for a preset) that names automatable parameters, each in its slot, or its first 8 automatable,
+  non-hidden, writable parameters in the order it reported them when it has no such page; which page to use is GNUbase's
+  choice, as the manual doesn't say. `quickControl.globalList` returns them as `quickControl.list` returns a track's,
+  each slot's target an `instrument` target of the track's channel; values change through `parameter.set` with that
+  target, the only write path. A MIDI track that plays another track's instrument has none: they belong to the
+  instrument that plays. They aren't saved with the project, since they come from the instrument, and nothing about them
+  is undoable. In the rack (pp. 985–986, 1089–1090), each loaded instrument has a focus button
+  (`.instrument-global-focus`), a Show/Hide global quick controls button (`.instrument-global-toggle`) and up to 8 rows
+  (`.instrument-global-controls`) with the parameter's name, or No Parameter for an empty slot, and a value field or
+  options list. A value gesture sends `parameter.set` with the slot's target in one undo step. The toolbar has Show
+  All/Hide All global quick controls (`#instrument-global-all`), Previous and Next focus buttons
+  (`#instrument-focus-prev`, `#instrument-focus-next`) wrapping among loaded instruments, and Settings
+  (`#instrument-global-settings`, menu `#instrument-global-settings-menu`) with Show global quick controls for One Slot
+  Only (`#instrument-global-one`) and Remote-Control Focus for global quick controls follows track selection
   (`#instrument-focus-follow`). The focus follows a selected instrument track or rack return, or the instrument a
   selected MIDI track plays into. The modes, focus and expansions are local to each rack window and add no undo step.
   Unloaded returns have no global quick controls. The slots follow the instrument a track plays, and channel-only steps
@@ -181,13 +188,12 @@ Assignments are saved with the project.
 
 Factory quick control presets and resetting them to the default assignments (pp. 243–244), which the maintainers left
 out until someone specifies them, as the manual doesn't say what they contain; assigning the parameters of plugins other
-than the built-in ones (#283) and of hosted plugin instruments from their panels' right click (p. 1009, #73); the
-default quick controls of hosted plugin instruments, which are the plugin's own (#73, #283); MIDI Channel follows track
-selection in the rack (p. 986), which has no MIDI channel selector yet; saving the mixer quick controls view choice and
-the rack's global quick control modes and focus across sessions, which the manual doesn't specify; remote control of the
-VST (global) quick controls (p. 1090), and the other remote devices (#194); MIDI output and control feedback, learning
-control changes other than controllers (pitch bend, pressure, relative encoders), and writing automation with the remote
-controls (p. 1081).
+than the built-in ones (#283) and of hosted plugin instruments from their panels' right click (p. 1009, #73); MIDI
+Channel follows track selection in the rack (p. 986), which has no MIDI channel selector yet; saving the mixer quick
+controls view choice and the rack's global quick control modes and focus across sessions, which the manual doesn't
+specify; remote control of the VST (global) quick controls (p. 1090), and the other remote devices (#194); MIDI output
+and control feedback, learning control changes other than controllers (pitch bend, pressure, relative encoders), and
+writing automation with the remote controls (p. 1081).
 
 ## Checks
 
@@ -220,13 +226,17 @@ controls (p. 1081).
   order (the test gain's one parameter with the other slots empty, the parameter stress plug-in's first 8 in order),
   only the first insert with parameters supplying them, existing assignments kept until `loadDefaults` replaces them in
   one undo step, the assignments saved and reloaded with the project, and a track with a hosted instrument and a hosted
-  effect insert getting none.
-  The global (VST) quick controls: `quickControl.globalList`'s 8 slots of a test synth track, a new instrument
-  track's, a sampler's, a rack return's, and the defaults a track gets after `channel.set` loads another instrument;
-  a value changed through `parameter.set`, shown in the slot and taken back by undo; the refusals (a MIDI track that
-  plays the instrument, an audio track, an unknown track); the user's assign, set, clear and load-default commands
-  gone; and no `globalQuickControls` in `project.get`, the file or a project made from it, with the slots back after
-  `project.save` and `project.load`.
+  effect insert taking the instrument's remote controls page; and a hosted instrument's global quick controls from its
+  remote controls page's slots (gaps kept) or, without the extension, its first 8 automatable parameters in reported
+  order, a value changed through `parameter.set`, a MIDI track routed to it getting them through `loadDefaults` with
+  that track in the targets, and a new instrument track, rack return and its MIDI track getting them once the plugin
+  reports its parameters while an instrument loaded later gets none.
+  The global (VST) quick controls: `quickControl.globalList`'s 8 slots of a test synth track, a new instrument track's,
+  a sampler's, a rack return's, and the defaults a track gets after `channel.set` loads another instrument; a hosted
+  instrument's remote controls page and its parameter fallback; a value changed through `parameter.set`, shown in the
+  slot and taken back by undo; the refusals (a MIDI track that plays the instrument, an audio track, an unknown track);
+  the user's assign, set, clear and load-default commands gone; and no `globalQuickControls` in `project.get`, the file
+  or a project made from it, with the slots back after `project.save` and `project.load`.
   The remote control: `quickControl.remote`'s defaults, `quickControl.setRemote` saving the input, pick-up mode and
   controls globally and refusing out-of-range controls or a wrong slot count, `quickControl.remoteFocus` keeping a track
   or none and refusing an unknown one, `quickControl.learnRemote` binding the next control change, moving it from
@@ -256,13 +266,15 @@ controls (p. 1081).
 - `tests/studiosetup_tests.cpp`: the Track Quick Controls remote page picks the MIDI input and Pick-up Mode and sends
   them with Apply, learns Control Change on a slot from the keyboard's control change and shows its status, channel
   and address, stops learning when the dialog closes, and shows the setup again when it opens.
-- `tests/mixerwindow_tests.cpp`: a mixer window's Quick Controls section is hidden until Set up Window Layout shows
-  it, and only a track's strip has it; its slots assign Volume and Mute from their drop-down lists and change them
-  from the value field and the options list (one undo step, undo takes it back), No Parameter clears a slot, another
-  client's assignment and value show, and `quickControl.clear` empties every slot. The section header's Show Quick
-  Controls as menu starts in Separate Destination & Value with the destination above the value, switches every strip
-  to Combined Destination & Value with them on one row and back, checks the chosen item, and adds no undo step; its
-  header and menu are translated in pseudo mode.
+- `tests/mixerwindow_tests.cpp`: a mixer window's Quick Controls section is hidden until Set up Window Layout shows it,
+  and only a track's strip has it; its slots assign Volume and Mute from their drop-down lists and change them from the
+  value field and the options list (one undo step, undo takes it back), No Parameter clears a slot, another client's
+  assignment and value show, and `quickControl.clear` empties every slot. The section header's Show Quick Controls as
+  menu starts in Separate Destination & Value with the destination above the value, switches every strip to Combined
+  Destination & Value with them on one row and back, checks the chosen item, and adds no undo step; Show Automated QC
+  Assignments from a strip's header opens the automation tracks of the assigned parameters with points and of volume
+  without a lane, another track's on that track, without an undo step; its header and menu are translated in pseudo
+  mode.
 - `tests/instrumentrack_ui_tests.cpp`: each loaded instrument's global quick controls expand and collapse from its
   button, show the instrument's 8 slots from `quickControl.globalList`, change a value through `parameter.set` in one
   undo step with no project read, follow an external `parameter.set` and a `channel.set` to another instrument; Show

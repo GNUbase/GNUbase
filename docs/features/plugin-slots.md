@@ -59,6 +59,23 @@ stays a failed slot, which isn't retried until the instrument changes.
 
 If the channel's track is frozen, the freeze file replaces the instrument too, as for a built-in instrument.
 
+The parameters a hosted instrument reported when the engine made it are in `plugin.parameters`, whose slot is the
+channel's id, and `parameter.list` lists them as `instrument` targets with the plugin's own texts and module groups.
+`parameter.set` sets their static values in the channel's `instrumentParameters`, in one undo step, and undo and redo
+restore them; the render snapshot carries them in the instrument slot's `parameters`, with its reported
+`parameterInfos`, and sends them to the plugin on top of its state. The channel's `instrumentState` is the plugin's own
+state blob from a file: the render snapshot passes it as the slot's state, so `SlotInstances` loads it into a new plugin
+before the set values and makes a new instance when it changes. GNUbase's entry saves the blob as base64 and, for the
+formats DAWproject names, the channel's instrument is a device with `deviceRole="instrument"` in its `Devices`, its
+`State` the file under `plugins/` named after the channel's id (its slot id); a file without GNUbase's entry reads an
+instrument track's instrument id and state back from there, and other applications can still open the file, while an
+instrument-role device on a track that doesn't play instruments is ignored. Automation lanes may target the instrument's
+reported parameters as `instrument` targets, and they play into the plugin. Loading another instrument clears its state
+and values. The plugin preset commands (`plugin.presets`, `plugin.loadPreset`, `plugin.stepPreset`, `plugin.savePreset`,
+`plugin.removePreset`, `plugin.copySettings` and `plugin.pasteSettings`) take the channel's id as the slot for a hosted
+instrument; loading a preset replaces the channel's `instrumentState` and `instrumentParameters` in one undo step named
+Load plugin preset, emits `channel.changed`, and the job's result has the `channel`.
+
 ## Stereo outputs as two mono ones (#638)
 
 Some plugins offer a stereo output only. `plugin.set` `split` treats such a pair as two mono outputs: `split` gives
@@ -156,34 +173,84 @@ copied state to another slot whose plugin is the same plugin, with the duplicate
 `plugin.finishPresetLoad`'s path: one undo step named Load plugin preset. It refuses a missing or empty slot, a
 different plugin and an empty clipboard. Copying and pasting settings keeps no project or undo data of its own.
 
+## Default presets and A/B settings (#72)
+
+`plugin.setDefaultPreset` makes a GNUbase user preset (`plugin.savePreset`) the default preset of a plugin id, and
+`plugin.clearDefaultPreset` clears it; `plugin.defaultPresets` lists every plugin that has one with its `plugin`, `name`
+and `file`. `plugin.setDefaultPreset` refuses a preset that doesn't exist. The defaults are the user setting
+`plugins.defaultPresets`, an object from plugin id to user preset name, not project data. `plugin.insert` starts a new
+slot of a plugin that has a default preset with the preset's state in the same undo step as the creation; a missing or
+unreadable preset file leaves the slot at the plugin's defaults. `plugin.removePreset` also clears the default when it
+removed that plugin's default, and the commands announce `plugin.presetsChanged` with the plugin id.
+
+`plugin.compare` (`slot`) switches a slot between its A and B settings (reference manual pp. 565-566) as a background
+job and returns its job. It saves the live plugin's state with the duplicate state context: on the first switch into
+both banks, with the copy in B made active so edits after it change B, and on later switches into the bank being left;
+it then loads the other bank's state into the running plugin and makes its parameter values active. A slot's `settingsB`
+says which bank is active, and once there are two banks, the inactive bank's `otherParameters` lists the parameter
+values it has on top of its state. The completion is one undo step named Switch plugin A/B settings that emits
+`plugin.changed` and returns the slot; the job fails if the plugin cannot save or load its state, and an empty slot is
+refused. Both banks' state and parameters are saved in native project data and in GNUbase's entry in DAWproject files,
+with the reported parameter values the inactive bank had; a file's state from which a plugin is made again loads the
+active bank's parameters as before. `plugin.compare` keeps a bank's parameters set with `parameter.set`, loaded with
+`plugin.loadPreset` or changed by the host alike, and captures changes the plugin makes in its own editor through its
+live state, so switching plays the settings of the bank it shows.
+
 Tests: `tests/pluginpresets_tests.cpp` steps through a plugin's factory presets in `plugin.presets`' order and both
 wraps, follows a preset loaded with `plugin.loadPreset`, steps into user presets after the factory ones, undoes a step
 in one undo step, and refuses a missing slot and a direction other than 1 or -1; `plugin.copySettings` and
 `plugin.pasteSettings` copy a slot plugin's state into the clipboard and paste it into another slot of the same plugin
-in one undo step that undoes and redoes, and refuse an empty clipboard, missing slots and a different plugin.
+in one undo step that undoes and redoes, and refuse an empty clipboard, missing slots and a different plugin;
+`plugin.setDefaultPreset`, `plugin.clearDefaultPreset` and `plugin.defaultPresets` store the default in
+`plugins.defaultPresets`, apply it to a new slot in its creation's undo step that undoes and redoes, list the file,
+refuse a missing preset, leave a cleared slot at the plugin's defaults, and drop the default when its user preset is
+removed; `plugin.compare` switches a slot's parameter bank and its preset-loaded state bank between A and B in one undo
+step each, restores both values and the active bank from a DAWproject file's GNUbase entry, and switches them again
+after loading; a plugin that changes its own settings keeps the other bank's settings in the running plugin when
+switching, with each bank's state loaded into the plugin.
+
+## FX chain presets (#72)
+
+`channel.saveFxChainPreset` (`channel`, `name`) saves the inserts of a channel with audio as a GNUbase FX chain preset
+(Save FX Chain Preset, reference manual pp. 570-571), in `FX Chain Presets/<name>.json` in the settings folder, as a
+background job whose result has `name` and `file`. It keeps the insert effects from top to bottom with their plugin ids,
+names, bypass and active switches, the values set on their parameters and their live plugin states saved with the
+preset state context, and the channel's `preFaderSlots` divider; not split outputs, side-chain connections or A/B banks.
+`channel.fxChainPresets` lists the readable presets with name, file and plugin ids, and `channel.removeFxChainPreset`
+removes one. `channel.loadFxChainPreset` (`channel`, `name`) replaces a channel's inserts with the preset's in one undo
+step named Load FX chain preset, sets its `preFaderSlots`, leaves split outputs and side-chain connections off and
+removes the automation of the slots it replaces; it refuses a missing or unreadable preset, an instrument in a slot
+and a third-party plugin in the safe mode. It emits `channel.changed`, `automationLane.removed`, `plugin.removed` and
+`plugin.added`, and returns the channel and its new slots.
 
 ## Editors (#69)
 
 `plugin.openEditor` opens a slot's plugin editor as a background job and returns its job. The slot's plugin provides
 its editor through the `Gui` extension; the proxy forwards each call over the control connection to the plugin in its
 host process. `floating` asks for a floating window and `scale` (1 by default) is the UI scale. On success the job's
-result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height` and `canResize`. The engine
-tracks the open editor of each slot: opening a slot whose editor is already open is a no-op that calls neither create
-nor emits `plugin.editorOpened`, and its job's result is the current editor. `plugin.closeEditor` hides and destroys
-the editor the same way, its job's result has the slot, and it announces `plugin.editorClosed` with the slot; closing
-a slot with no editor open is a no-op without an event. Both commands take effect, and announce their events, in the
-order they are sent, also when a client sends them without waiting between: a slot's editor jobs finish one after the
-other. When a slot's plugin goes away (removal, replacement, a host crash or a reload), the engine closes its editor
-and announces `plugin.editorClosed` once. Both commands require the same plugin instance that made the request, as
-their internal completion commands check by plugin id and generation.
+result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height`, `canResize` and `shown` (false
+while the plugin hid its editor). The engine tracks the open editor of each slot: opening a slot whose editor is
+already open is a no-op that calls neither create nor emits `plugin.editorOpened`, and its job's result is the current
+editor. `plugin.closeEditor` hides and destroys the editor the same way, its job's result has the slot, and it
+announces `plugin.editorClosed` with the slot; closing a slot with no editor open is a no-op without an event. Both
+commands take effect, and announce their events, in the order they are sent, also when a client sends them without
+waiting between: a slot's editor jobs finish one after the other. When a slot's plugin goes away (removal,
+replacement, a host crash or a reload), the engine closes its editor and announces `plugin.editorClosed` once. Both
+commands require the same plugin instance that made the request, as their internal completion commands check by plugin
+id and generation.
 `plugin.resizeEditor` resizes an open editor as a job on the plugin job thread: the plugin's `Gui` extension adjusts the
 requested `width` and `height` to the nearest size it takes (`guiAdjustSize`), sets them (`guiSetSize`) and reports the
 editor's size (`guiSize`) in its host process; the slot's tracked editor size follows what `guiSize` returned. It
 requires the same plugin instance as its internal completion command checks, and fails when the slot has no plugin, its
 plugin failed, its editor isn't open, the plugin has no editor, the editor cannot be resized or the plugin refuses the
 size. The job's result and a `plugin.editorResized` event carry the slot and the resulting `width` and `height`.
-Real OS windows, editor frames and embedding are not in this slice; the test format's fake editor records the `Gui`
-calls and its size so tests run without a window.
+A plugin can ask its host for the same through `HostGui`: `guiRequestResize` updates an open editor's tracked `width`
+and `height` and announces `plugin.editorResized` when they change, `guiRequestShow` and `guiRequestHide` change
+`shown` and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor
+and announces `plugin.editorClosed`; it always destroys the GUI and hides it only when the plugin didn't report
+destroying it itself. Requests for a slot without an open editor are ignored. Real OS windows, editor frames and
+embedding are not in this slice; the test format's fake editor records the `Gui` calls and its size so tests run
+without a window.
 
 ## Status and events
 
@@ -223,6 +290,13 @@ button opens its control panel, whose parameter controls send `parameter.set`. B
 text come from the string table (`inserts.*`), with plugin, parameter and track names as user data
 ([localization.md](localization.md)).
 
+A loaded slot's control panel has the Preset Management pop-up (`.insert-presets`) at its top; it opens
+`#<prefix>-preset-menu`, which lists the slot's plugin presets with `plugin.presets` and refreshes itself on
+`plugin.presetsChanged`: choosing a preset loads it with `plugin.loadPreset`, Save Preset... asks for a name in
+`insert-preset.rml` (OK waits for a nonempty name) and saves the live state with `plugin.savePreset`, and Delete
+Preset's submenu removes a user preset with `plugin.removePreset`. Preset names are user data, and the Delete Preset
+entry is disabled while the slot has no user preset; the open menu follows user presets another client saves or removes.
+
 A loaded slot's split row sends `plugin.set` `split` (#638): its Split switch turns the split on with the two mono
 tracks the L and R lists show — the first two of the offered ones while it was off, and the lists show them disabled
 then — and off with `split: null`, and a list changes its side and keeps the other. The lists offer the project's mono
@@ -239,11 +313,12 @@ the divider is after every slot.
 
 ## Checks
 
-- `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from
-  `project.xml` alone, with their states as `State` files that come back byte for byte after a save and load, also
-  from a file without GNUbase's entry; the state of the state blob test plugin saved in this process and through a
-  host process in every hosting mode, and a plugin this build doesn't have keeping its slot and state; an external
-  state file is read only from inside the project's folder, not by an absolute path or through `..`.
+- `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from `project.xml`
+  alone, with their states as `State` files that come back byte for byte after a save and load, also from a file without
+  GNUbase's entry; the state of the state blob test plugin saved in this process and through a host process in every
+  hosting mode, and a plugin this build doesn't have keeping its slot and state; an external state file is read only
+  from inside the project's folder, not by an absolute path or through `..`; an instrument-role device on an audio,
+  group or effect track is ignored, while an instrument track takes it.
 - `tests/plugincommands_tests.cpp`: `plugin.set` `split` sets, announces (`plugin.changed` as `plugin.get` describes
   the slot), undoes and redoes it, and turns off with null; both sides to one channel; refused destinations (unknown,
   stereo, MIDI, the slot's own channel, a loop through the destination's audio or another slot's split, whichever end
@@ -259,10 +334,11 @@ the divider is after every slot.
   hidden in the mixer until Set up Window Layout shows it, the sixteen rows, the effect selector with its favorites and
   search, the effect chosen into a slot with its control panel open, a parameter typed into it, bypass, deactivate, the
   split row and the slot's context menu removing it; in the channel settings window the section shown by default and a
-  loaded slot's effect replaced in one undo step; and a pseudo-localization audit of the rack, its effect selector and
-  its slot context menu. It also scans test plugins and checks that the effect selector lists the scanned
-  third-party effect and not the scanned instrument, searches it, marks it as a favorite, inserts it, leaves it out
-  while hidden or outside the active effect collection, and lists it again.
+  loaded slot's effect replaced in one undo step; and a pseudo-localization audit of the rack, its effect selector, its
+  Preset Management pop-up, its preset menu, its preset save dialog and its slot context menu. It also scans test
+  plugins and checks that the effect selector lists the scanned third-party effect and not the scanned instrument,
+  searches it, marks it as a favorite, inserts it, leaves it out while hidden or outside the active effect collection,
+  and lists it again.
 - `tests/plugincommands_tests.cpp` (`channel.set divides a channel's insert slots between pre-fader and post-fader`):
   `preFaderSlots` starts at 16, `channel.set` changes it and announces `channel.changed`, slots report their `preFader`
   by index and new slots take the position of theirs, undo and redo restore it, values outside 0 to 16 and MIDI channels
@@ -271,6 +347,12 @@ the divider is after every slot.
   the channel node`): a limiter before the fader limits the signal and then the fader lowers it, while after the fader
   the fader lowers the signal below the ceiling first, and `graph.get` has the pre-fader slot before the channel node
   and the post-fader slot after it.
+- `tests/inserts_ui_tests.cpp` (`the insert rack's Preset Management pop-up lists, loads, saves and removes a slot's
+  presets and follows another client`): a loaded slot's control panel has the Preset Management pop-up at its top while
+  the slot row has no presets button and an empty slot has none; the pop-up lists the scanned test effect's factory
+  presets once discovery finishes, loads one into the slot, saves the state as a user preset through the name dialog and
+  loads it back, and follows another client's save and removal while the menu is open; Delete Preset's submenu removes a
+  user preset with `plugin.removePreset`, and the menu disables it again when none is left.
 -  `tests/inserts_ui_tests.cpp` (`the insert rack divides pre-fader and post-fader slots, and its divider moves from a
   slot's menu and by drag`): the rack starts with the divider after slot 16, a pre-fader slot's context menu sets it as
   the last pre-fader slot (disabled on post-fader slots), the divider moves by drag in one undo step, and the rows
@@ -294,13 +376,16 @@ the divider is after every slot.
 - `tests/instrumenthosting_tests.cpp`: renders a MIDI phrase of the test synth on an instrument track offline, in the
   tests' plugin factory (in process) and through the test plugin host in every hosting mode (shared, per vendor, per
   plugin and per instance), at 1 and 8 processing threads; all renders are bit-identical and match
-  `tests/golden/instrument-hosted-synth.wav`. It also plays a MIDI track into a standalone rack return with a plugin
-  instrument through the test plugin host, and checks that an instrument channel reports its instrument's latency, that
-  a hosted instrument is initialized once, that `channel.set` and `track.add` refuse an unknown, effect or hidden plugin
-  instrument, that a project save and load round trip keeps a plugin instrument id, and that exporting and freezing a
-  hosted instrument track render its audio through the remote factory, and that freezing unloads its instrument slot;
-  `instrument.createRack` accepts an offered plugin instrument, names the return after it, and refuses an effect, an
-  unknown plugin and a hidden one.
+  `tests/golden/instrument-hosted-synth.wav`. It also checks that a hosted instrument's parameter set through
+  `parameter.set` survives a project save and load and renders the same output in process and every hosting mode, that
+  its `instrumentState` blob is saved, loaded and renders the same, and that save writes it as an instrument device's
+  state file under `plugins/` which a file without GNUbase's entry reads back. It also plays a MIDI track into a
+  standalone rack return with a plugin instrument through the test plugin host, and checks that an instrument channel
+  reports its instrument's latency, that a hosted instrument is initialized once, that `channel.set` and `track.add`
+  refuse an unknown, effect or hidden plugin instrument, that a project save and load round trip keeps a plugin
+  instrument id, and that exporting and freezing a hosted instrument track render its audio through the remote factory,
+  and that freezing unloads its instrument slot; `instrument.createRack` accepts an offered plugin instrument, names the
+  return after it, and refuses an effect, an unknown plugin and a hidden one.
 - `tests/plugincommands_tests.cpp` (`plugin.insert accepts a scanned effect plugin and follows its kind and
   selectors`): a scanned test effect is inserted with its name and undone; a scanned instrument, a hidden effect and
   every third-party effect in the safe mode are refused.
@@ -349,6 +434,14 @@ the divider is after every slot.
   `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
   refused. User presets keep the attributes they were saved with across sessions, leave empty values out, refuse an
   unknown attribute or a value that isn't text, replace the attributes when saved again and drop them when removed.
+  `plugin.compare` switches A/B settings banks through a job in one undo step each, restores them from a DAWproject
+  file, and loads the other bank into a plugin whose settings changed in its own editor. `plugin.presets`,
+  `plugin.loadPreset`, `plugin.stepPreset`, `plugin.savePreset`, `plugin.removePreset`, `plugin.copySettings` and
+  `plugin.pasteSettings` work on a hosted instrument slot whose channel id is the slot, loading and undoing its state
+  and reported values in one undo step each; `channel.saveFxChainPreset`, `channel.fxChainPresets`,
+  `channel.loadFxChainPreset` and `channel.removeFxChainPreset` save a channel's insert effects with their live states
+  and settings in a JSON preset, list and remove it, apply it to another channel with its `preFaderSlots` in one undo
+  step that undoes and redoes, and refuse invalid names, missing presets and MIDI channels.
 - `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
@@ -364,29 +457,41 @@ the divider is after every slot.
   opening an open editor answers the current state without an event and closing a closed one is a no-op without an
   event, that open then close and close then open sent without waiting take effect in that order, and that removing
   or replacing the slot's plugin, a host crash or a reload closes the editor once, in every hosting mode.
+- `tests/pluginhost_tests.cpp` (`a plugin's editor requests resize, show, hide and close its editor`): the test
+  format's editor plugin asks its host through `HostGui` to resize, show, hide and close its editor in every hosting
+  mode; the engine tracks the resized size and shown state, announces `plugin.editorResized`, `plugin.editorHidden`,
+  `plugin.editorShown` and `plugin.editorClosed`, ignores requests for a closed editor, destroys the GUI whether or
+  not the plugin reported destroying it itself, and lets it open again afterwards.
+- `tests/pluginslots_tests.cpp` (`a plugin reporting its editor destroyed still gets the GUI destroyed without a
+  hide`): `guiClosed(true)` reaches the plugin as a destroy without a hide, and reopening the editor works.
 - `tests/pluginhost_tests.cpp` (`a checked plugin checks the gui extension`): `CheckedPlugin` allows `Gui` calls on the
   main thread after `init` and refuses and reports every call on the audio thread.
 
 ## Not yet
 
-- Real plugin editor windows, frames, embedding, editor screenshots and input are still #69's; `plugin.openEditor`,
-  `plugin.resizeEditor` and `plugin.closeEditor` reach a plugin's `Gui` extension in its host process, but there is no
-  OS window yet, and the MCP UI tools reach them later.
+- Real plugin editor windows, frames, embedding, editor screenshots, editor input and key forwarding are still #69's;
+  `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` reach a plugin's `Gui` extension in its host
+  process and `HostGui` requests update the engine's editor state, but there is no OS window yet, and the MCP UI tools
+  reach them later.
 - `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address insert slots; instrument slots and editor
   headers are follow-ups in #69.
-- An instrument slot hosts a plugin instrument already (#73), but its parameters, state, automation and extra outputs
-  are not wired yet.
+- An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets and automation
+  wired; its extra outputs (Activate Outputs) and its A/B settings are not in this slice.
 - The Side-Chain Routing panel and the instrument control panel's side-chain controls (reference manual pp. 560-561,
   987-988) are not in this slice; side-chain sources are set through the engine API (`plugin.set` and
   `instrument.setSideChain`). Routing a channel's output or an existing send directly to a side-chain input (reference
   manual pp. 996-997), and side-chains of built-in instruments, are not in this slice either.
 - The effect control panel reads the parameters of built-in effects from `processor.list`; a slot holding a
-  third-party effect has no parameter controls in its panel yet.
+  third-party effect has no parameter controls in its panel yet, only its Preset Management pop-up.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
-- FX chain presets, default effect presets, copying and pasting presets between effects and the preset browser UI are
-  not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
-  `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
+- Renaming and favorites of plugin presets, and a full preset browser UI including the Inserts section header's FX
+  chain preset controls and hosted instrument preset controls, are not in this slice; FX chain presets and hosted
+  instrument presets work through the engine API, and the insert rack offers each insert slot's presets in its control
+  panel's Preset Management pop-up. The A/B settings' and default preset's UI controls (the effect control panel's A/B
+  button, Apply current settings to A and B, and Default Preset menu item) and key commands are not in this slice
+  either. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`, `instrument.savePreset` and
+  `instrument.loadPreset` for their programs and sounds.
 
 ## Files
 
@@ -401,8 +506,11 @@ state is always embedded, as DAWproject requires, and a plugin this build doesn'
 saving the project again doesn't lose it (#72). An external state that another application wrote is read only from the
 project's folder, by a relative path without `..`, so that a project can't copy a file from elsewhere into its next
 save. GNUbase user presets are the same format files, in `Plugin Presets` in the settings folder rather than the
-project container.
+project container. FX chain presets are JSON files in `FX Chain Presets` in the settings folder: `version`,
+`preFaderSlots` and `slots` as the project's GNUbase entry stores a slot without its id, split, side-chain connections
+or A/B banks, each with its live plugin state in base64.
 
 The pre-/post-fader divider of a channel's inserts is in GNUbase's entry only, as `preFaderSlots` on its channel;
 DAWproject's `project.xml` has no property for it, so a file read from `project.xml` alone has every slot before the
-fader.
+fader. A hosted plugin instrument is a device of its channel with `deviceRole="instrument"` and the same state file
+under `plugins/`, named after the channel's id, which is its slot id.

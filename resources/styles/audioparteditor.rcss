@@ -19,6 +19,14 @@
 	min-height: 32dp;
 }
 
+/* The toolbar's buttons take the width of their labels, so that the Snap Type and Grid Type menus, which show the
+   chosen type's name, fit beside the tools at the lower zone's width without a second row. */
+.audio-part-editor-toolbar button
+{
+	min-width: 0;
+	padding: 4dp 6dp;
+}
+
 .ape-info
 {
 	flex-shrink: 0;
@@ -51,6 +59,45 @@
 	position: relative;
 	flex-shrink: 0;
 	height: 24dp;
+}
+
+/* Show Part Borders: the active part's start and end in the ruler with its name (code places the strip over the ruler
+   and the borders in percent of it). */
+.ape-part-borders
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+	display: none;
+}
+
+.audio-part-editor.part-borders .ape-part-borders
+{
+	display: block;
+}
+
+.ape-part-border
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 80dp;
+	box-sizing: border-box;
+	white-space: nowrap;
+	overflow: hidden;
+	padding: 0 3dp;
+}
+
+.ape-part-border[edge=end]
+{
+	margin-left: -80dp;
+	text-align: right;
+}
+
+.ape-part-border.hidden
+{
+	display: none;
 }
 
 /* Code aligns the ruler and its menu button with the display's padding box, beside any lane scrollbar. */

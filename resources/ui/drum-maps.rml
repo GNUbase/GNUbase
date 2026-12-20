@@ -171,8 +171,15 @@
 			return pitch
 		end
 
-		local function message(document, text)
-			document:GetElementById("drum-maps-message").inner_rml = escape(text or "")
+		local function message(document, text, user)
+			if text == nil or text == "" then
+				document:GetElementById("drum-maps-message").inner_rml = ""
+			elseif user then
+				document:GetElementById("drum-maps-message").inner_rml =
+					'<span data-i18n-user="">' .. escape(text) .. "</span>"
+			else
+				document:GetElementById("drum-maps-message").inner_rml = escape(text)
+			end
 		end
 
 		local function current()
@@ -184,7 +191,8 @@
 			if key == "iNote" or key == "oNote" then
 				return pitchName(sound[key])
 			elseif key == "channel" then
-				return sound.channel == nil and "Any" or tostring(sound.channel + 1)
+				return sound.channel == nil and gnubase.ui.translate{id="drumMaps.anyChannel"}
+					or tostring(sound.channel + 1)
 			end
 			return tostring(sound[key])
 		end
@@ -198,21 +206,22 @@
 		-- The sound's Output as a pop-up of the outputs (p. 1238): Default for the track's, the instrument tracks and
 		-- the MIDI output ports, and one that isn't there now last, as unavailable.
 		local function outputSelect(pitch, value)
-			local options = {'<option value=""' .. (value == "" and " selected" or "") .. ">Default</option>"}
+			local options = {'<option value=""' .. (value == "" and " selected" or "") .. ">" ..
+				escape(gnubase.ui.translate{id="drumMaps.defaultOutput"}) .. "</option>"}
 			local found = value == ""
 			for _, instrument in ipairs(instruments) do
-				options[#options + 1] = '<option value="' .. escape(instrument[1]) .. '"' ..
+				options[#options + 1] = '<option value="' .. escape(instrument[1]) .. '" data-i18n-user=""' ..
 					(instrument[1] == value and " selected" or "") .. ">" .. escape(instrument[2]) .. "</option>"
 				found = found or instrument[1] == value
 			end
 			for _, port in ipairs(outputPorts) do
-				options[#options + 1] = '<option value="' .. escape(port[1]) .. '"' ..
+				options[#options + 1] = '<option value="' .. escape(port[1]) .. '" data-i18n-user=""' ..
 					(port[1] == value and " selected" or "") .. ">" .. escape(port[2]) .. "</option>"
 				found = found or port[1] == value
 			end
 			if not found and value ~= "" then
-				options[#options + 1] = '<option value="' .. escape(value) .. '" selected>' .. escape(value) ..
-					" (unavailable)</option>"
+				options[#options + 1] = '<option value="' .. escape(value) .. '" selected data-i18n-user="">' ..
+					escape(gnubase.ui.translate{id="drumMaps.unavailable", arguments={name=value}}) .. "</option>"
 			end
 			return '<select class="output" pitch="' .. pitch ..
 				'" key="output" onchange="DrumMaps.change(document, event)">' .. table.concat(options) .. "</select>"
@@ -246,7 +255,7 @@
 			end
 			local options = {}
 			for _, port in ipairs(outputPorts) do
-				options[#options + 1] = '<option value="' .. escape(port[1]) .. '"' ..
+				options[#options + 1] = '<option value="' .. escape(port[1]) .. '" data-i18n-user=""' ..
 					(port[1] == auditionOutput and " selected" or "") .. ">" .. escape(port[2]) .. "</option>"
 			end
 			select.inner_rml = table.concat(options)
@@ -259,7 +268,8 @@
 		function dialog.show(document)
 			local list = {}
 			for index, map in ipairs(maps) do
-				list[#list + 1] = '<listitem value="' .. index .. '">' .. escape(map.name) .. "</listitem>"
+				list[#list + 1] = '<listitem value="' .. index .. '" data-i18n-user="">' .. escape(map.name) ..
+					"</listitem>"
 			end
 			local view = document:GetElementById("drum-maps")
 			view.inner_rml = table.concat(list)
@@ -277,7 +287,8 @@
 				local sound = map.sounds[pitch + 1]
 				rows[#rows + 1] = '<div class="map-row sound-row" pitch="' .. pitch ..
 					'"><span class="pitch" pitch="' .. pitch ..
-					'" title="Audition" onclick="DrumMaps.audition(document, event)">' ..
+					'" title="' .. escape(gnubase.ui.translate{id="drumMaps.audition"}) ..
+					'" data-i18n-user="" onclick="DrumMaps.audition(document, event)">' ..
 					pitchName(pitch) .. "</span>" .. field(pitch, "name", sound.name, "name") ..
 					field(pitch, "snap", sound.snap, "note") ..
 					'<input type="checkbox" class="checkbox mute" pitch="' .. pitch .. '" key="mute"' ..
@@ -323,7 +334,7 @@
 			busy = true
 			local ok, failure = pcall(call)
 			busy = false
-			message(document, ok and "" or failure)
+			message(document, ok and "" or failure, not ok)
 			reload()
 			return ok
 		end
@@ -437,7 +448,9 @@
 			elseif key == "iNote" or key == "oNote" then
 				return parsePitch(text)
 			elseif key == "channel" then
-				if text:lower():match("^%s*any%s*$") then
+				local any = gnubase.ui.translate{id="drumMaps.anyChannel"}:lower()
+				local lower = text:lower()
+				if lower:match("^%s*any%s*$") or lower:match("^%s*" .. any:gsub("(%W)", "%%%1") .. "%s*$") then
 					return -1
 				end
 				local channel = math.tointeger(tonumber(text))
@@ -478,7 +491,25 @@
 			local ok = value ~= nil and
 				run(document, function() gnubase.drumMap.set{map = map.id, sounds = {{pitch = pitch, [key] = value}}} end)
 			if value == nil then
-				message(document, key .. " can't be " .. text)
+				local field
+				if key == "name" then
+					field = gnubase.ui.translate{id="common.name"}
+				elseif key == "snap" then
+					field = gnubase.ui.translate{id="drumMaps.snap"}
+				elseif key == "iNote" then
+					field = gnubase.ui.translate{id="drumMaps.iNote"}
+				elseif key == "oNote" then
+					field = gnubase.ui.translate{id="drumMaps.oNote"}
+				else
+					field = gnubase.ui.translate{id="drumMaps.channel"}
+				end
+				local marker = "\1"
+				local textShown = gnubase.ui.translate{id="drumMaps.invalidValue",
+					arguments={field=field, value=marker}}
+				document:GetElementById("drum-maps-message").inner_rml =
+					escape(textShown):gsub(marker, function()
+						return '<span data-i18n-user="">' .. escape(text) .. "</span>"
+					end)
 			end
 			if select then
 				-- The chooser shows what the map has now. Setting its value fires another change, and rebuilding
@@ -513,7 +544,7 @@
 			if ok then
 				sounding = result -- the {port, channel, note} the note-on sent
 			else
-				message(document, result)
+				message(document, result, true)
 			end
 		end
 
@@ -568,40 +599,48 @@
 		end
 	</script>
 </head>
-<body onshow="DrumMaps.open(document)" onunload="DrumMaps.unload(document)">
+<body onshow="DrumMaps.open(document)" onunload="DrumMaps.unload(document)"
+	data-i18n-document-title="drumMaps.title">
 	<dialog id="drum-maps-dialog">
-		<div class="dialog-titlebar">Drum Map Setup</div>
+		<div class="dialog-titlebar" data-i18n="drumMaps.title">Drum Map Setup</div>
 		<div class="content">
 			<div class="maps">
 				<listview id="drum-maps" onchange="DrumMaps.select(document)"/>
 				<div class="map-row">
-					<span class="label">Output</span>
+					<span class="label" data-i18n="drumMaps.output">Output</span>
 					<select id="drum-map-output" title="Output for auditioning Default sounds"
+						data-i18n-title="drumMaps.outputTip"
 						onchange="DrumMaps.auditionOutput(document, event)"/>
 				</div>
 			</div>
 			<div class="map" id="drum-map">
 				<div class="map-row">
-					<span class="label">Name</span>
+					<span class="label" data-i18n="common.name">Name</span>
 					<input type="text" class="text" id="drum-map-name" onchange="DrumMaps.rename(document, event)"
 						onblur="DrumMaps.rename(document, event)"/>
 				</div>
 				<div class="map-row sound-row">
-					<span class="pitch">Pitch</span><span class="name">Drum Sound</span><span class="note">Snap</span>
-					<span class="mute">Mute</span><span class="note">I-Note</span><span class="note">O-Note</span>
-					<span class="note">Channel</span><span class="output">Output</span>
+					<span class="pitch" data-i18n="drumMaps.pitch">Pitch</span><span class="name"
+						data-i18n="drumMaps.drumSound">Drum Sound</span><span class="note"
+						data-i18n="drumMaps.snap">Snap</span>
+					<span class="mute" data-i18n="drumMaps.mute">Mute</span><span class="note"
+						data-i18n="drumMaps.iNote">I-Note</span><span class="note" data-i18n="drumMaps.oNote">O-Note</span>
+					<span class="note" data-i18n="drumMaps.channel">Channel</span><span class="output"
+						data-i18n="drumMaps.output">Output</span>
 				</div>
 				<div id="drum-map-sounds"/>
 			</div>
 		</div>
 		<div class="row">
-			<button id="drum-map-new" onclick="DrumMaps.add(document, false)">New Map</button>
-			<button id="drum-map-copy" onclick="DrumMaps.add(document, true)">New Copy</button>
-			<button id="drum-map-remove" onclick="DrumMaps.remove(document)">Remove</button>
-			<button id="drum-map-save" onclick="DrumMaps.save(document)">Save...</button>
-			<button id="drum-map-load" onclick="DrumMaps.load(document)">Load...</button>
+			<button id="drum-map-new" onclick="DrumMaps.add(document, false)" data-i18n="drumMaps.newMap">New Map</button>
+			<button id="drum-map-copy" onclick="DrumMaps.add(document, true)"
+				data-i18n="drumMaps.newCopy">New Copy</button>
+			<button id="drum-map-remove" onclick="DrumMaps.remove(document)"
+				data-i18n="common.remove">Remove</button>
+			<button id="drum-map-save" onclick="DrumMaps.save(document)" data-i18n="drumMaps.save">Save...</button>
+			<button id="drum-map-load" onclick="DrumMaps.load(document)" data-i18n="drumMaps.load">Load...</button>
 			<div class="spacer" id="drum-maps-message"/>
-			<button id="drum-maps-close" result="cancel">Close</button>
+			<button id="drum-maps-close" result="cancel" data-i18n="common.close">Close</button>
 		</div>
 	</dialog>
 </body>

@@ -328,6 +328,15 @@ menu input.mixer-find-search
 	padding-left: 4dp;
 }
 
+.mixer-inserts .insert-panel .insert-presets
+{
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
 .mixer-inserts .insert-panel .inspector-label
 {
 	width: 100%;

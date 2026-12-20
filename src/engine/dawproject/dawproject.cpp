@@ -97,7 +97,8 @@ namespace gnubase::engine
 		{
 			return target.type != AutomationTargetType::Instrument && target.type != AutomationTargetType::Plugin &&
 				target.type != AutomationTargetType::Strip && target.type != AutomationTargetType::PanLeft &&
-				target.type != AutomationTargetType::PanRight && target.type != AutomationTargetType::MidiEffect;
+				target.type != AutomationTargetType::PanRight && target.type != AutomationTargetType::MidiEffect &&
+				target.type != AutomationTargetType::SendPreFader;
 		}
 
 		// The built-in effect a slot's plugin id names, or nullptr.
@@ -985,6 +986,35 @@ namespace gnubase::engine
 			void writeDevices(pugi::xml_node channelNode, const Channel& channel)
 			{
 				pugi::xml_node devices;
+				// A hosted plugin instrument (#73) is a device with the instrument role, its state a file in plugins/.
+				if (!channel.instrument.empty() && processors::findBuiltin(channel.instrument) == nullptr &&
+					isPluginId(channel.instrument))
+				{
+					if (const char* element = deviceElement(channel.instrument))
+					{
+						devices = channelNode.prepend_child("Devices");
+						pugi::xml_node device = devices.append_child(element);
+						const std::string_view format = pluginFormat(channel.instrument);
+						const std::string deviceId =
+							format.empty() ? channel.instrument : channel.instrument.substr(format.size() + 1);
+						device.append_attribute("id") = xmlId("di", channel.id).c_str();
+						device.append_attribute("name") = channel.instrument.c_str();
+						device.append_attribute("deviceID") = deviceId.c_str();
+						device.append_attribute("deviceName") = channel.instrument.c_str();
+						device.append_attribute("deviceRole") = "instrument";
+						device.append_attribute("loaded") = channel.instrumentActive;
+						pugi::xml_node enabled = device.append_child("Enabled");
+						enabled.append_attribute("id") = (xmlId("di", channel.id) + "e").c_str();
+						enabled.append_attribute("name") = "On/Off";
+						enabled.append_attribute("value") = true;
+						if (channel.instrumentState && !channel.instrumentState->empty())
+						{
+							const std::string path = "plugins/" + std::to_string(channel.id) + stateExtension(format);
+							device.append_child("State").append_attribute("path") = path.c_str();
+							m_stateFiles[path] = channel.instrumentState;
+						}
+					}
+				}
 				for (const ObjectId id : channel.slots)
 				{
 					const Slot& slot = m_project.slots.at(id);
@@ -1053,7 +1083,7 @@ namespace gnubase::engine
 				std::vector<const AutomationLane*> automation;
 				for (const auto& [id, lane] : m_project.automation)
 					if (lane.track == track.id && exportable(lane.target) &&
-						(lane.target.type != AutomationTargetType::SendLevel ||
+						(!isSendAutomation(lane.target.type) ||
 							m_project.channels.at(track.channel).sends[lane.target.number - 1].destination != 0))
 						automation.push_back(&lane);
 				if (!events && automation.empty())
@@ -1086,7 +1116,8 @@ namespace gnubase::engine
 			void writeAutomation(pugi::xml_node trackLanes, const Track& track, const AutomationLane& lane) const
 			{
 				const AutomationTarget& target = lane.target;
-				const bool mute = target.type == AutomationTargetType::Mute;
+				const bool mute =
+					target.type == AutomationTargetType::Mute || target.type == AutomationTargetType::SendOn;
 				pugi::xml_node points = trackLanes.append_child("Points");
 				points.append_attribute("id") = xmlId("al", lane.id).c_str();
 				const char* unit = "normalized";
@@ -1098,6 +1129,10 @@ namespace gnubase::engine
 				const ObjectId channel = track.channel;
 				switch (target.type)
 				{
+				case AutomationTargetType::SendOn:
+					element.append_attribute("parameter") =
+						(xmlId("cs", channel) + "_" + std::to_string(target.number) + "e").c_str();
+					break;
 				case AutomationTargetType::SendLevel:
 					element.append_attribute("parameter") =
 						(xmlId("cs", channel) + "_" + std::to_string(target.number) + "v").c_str();
@@ -1134,6 +1169,7 @@ namespace gnubase::engine
 				case AutomationTargetType::Strip:
 				case AutomationTargetType::PanLeft:
 				case AutomationTargetType::PanRight:
+				case AutomationTargetType::SendPreFader:
 				case AutomationTargetType::MidiEffect:
 					break;
 				}
@@ -1690,7 +1726,7 @@ namespace gnubase::engine
 					channel.solo = channelNode.attribute("solo").as_bool(false);
 					channel.notes = channelNode.attribute("comment").as_string();
 					if (audio)
-						readDevices(channelNode.child("Devices"), channel);
+						readDevices(channelNode.child("Devices"), channel, type);
 					track.channel = channel.id;
 					m_project.channels[channel.id] = channel;
 					m_channels[channelNode.attribute("id").as_string()] = channel.id;
@@ -1711,21 +1747,21 @@ namespace gnubase::engine
 			// project's folder. Either way only a plain relative path inside it is read, so that a project can't copy
 			// a file from elsewhere into its next save. A missing or unsafe one leaves the plugin with no state; the
 			// slot stays, so saving the project again keeps what the file had (#72).
-			void readState(pugi::xml_node device, Slot& slot)
+			std::shared_ptr<const std::vector<uint8_t>> readState(pugi::xml_node device)
 			{
 				const pugi::xml_node state = device.child("State");
 				if (!state)
-					return;
+					return nullptr;
 				const std::filesystem::path inside = pathOf(state.attribute("path").as_string("")).lexically_normal();
 				if (inside.empty() || inside.has_root_path() || *inside.begin() == std::filesystem::path(".."))
-					return;
+					return nullptr;
 				std::vector<uint8_t> bytes;
 				if (state.attribute("external").as_bool(false))
 				{
 					const std::filesystem::path file = m_fileFolder / inside;
 					std::error_code error;
 					if (!std::filesystem::is_regular_file(file, error) || error)
-						return;
+						return nullptr;
 					try
 					{
 						const std::vector<char> read = readBytes(file.u8string());
@@ -1733,26 +1769,27 @@ namespace gnubase::engine
 					}
 					catch (const DawProjectError&)
 					{
-						return;
+						return nullptr;
 					}
 				}
 				else
 				{
 					const std::string name = inside.generic_u8string();
 					if (!m_zip.contains(name))
-						return;
+						return nullptr;
 					const std::string data = m_zip.text(name);
 					bytes.assign(data.begin(), data.end());
 				}
-				if (!bytes.empty())
-					slot.state = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+				if (bytes.empty())
+					return nullptr;
+				return std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
 			}
 
 			// A channel's devices into its slots: built-in ones, which another application may have kept, with their
 			// parameters as far as the plugin has them and within their ranges, and plugins of other formats with
 			// their state. A plugin this build doesn't have stays too, so that saving the project again keeps its
 			// state (#72).
-			void readDevices(pugi::xml_node devices, Channel& channel)
+			void readDevices(pugi::xml_node devices, Channel& channel, TrackType type)
 			{
 				for (const pugi::xml_node device : devices.children())
 				{
@@ -1763,7 +1800,24 @@ namespace gnubase::engine
 					// A channel's Devices of an instrument or a note effect of another application aren't slots;
 					// instruments of other formats come later (#73).
 					const std::string_view role = device.attribute("deviceRole").as_string("");
-					if (role == "instrument" || role == "noteFX")
+					if (role == "instrument")
+					{
+						// A hosted plugin instrument (#73): its id and state file, which other applications keep in
+						// the channel's Devices with the instrument role. Only a track that plays instruments takes
+						// it; elsewhere it is ignored, like any instrument of another format.
+						if (hostsInstrument(type))
+						{
+							const char* prefix = element == "BuiltinDevice" ? nullptr : pluginPrefix(element);
+							if (prefix != nullptr && channel.instrument.empty())
+							{
+								channel.instrument = std::string(prefix) + deviceId;
+								if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
+									channel.instrumentState = state;
+							}
+						}
+						continue;
+					}
+					if (role == "noteFX")
 						continue;
 					Slot slot;
 					const processors::BuiltinInfo* info = nullptr;
@@ -1801,7 +1855,8 @@ namespace gnubase::engine
 								value = std::round(value);
 							slot.parameters[found->id] = value;
 						}
-					readState(device, slot);
+					if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
+						slot.state = state;
 					channel.slots.push_back(slot.id);
 					m_project.slots[slot.id] = std::move(slot);
 				}
@@ -1822,7 +1877,11 @@ namespace gnubase::engine
 					send.linkPan = false;
 					const pugi::xml_node volume = node.child("Volume");
 					if (const pugi::xml_attribute id = volume.attribute("id"))
-						m_sendParameters[id.as_string()] = {channel.track, static_cast<uint8_t>(index + 1)};
+						m_sendParameters[id.as_string()] = {
+							channel.track, {AutomationTargetType::SendLevel, 0, static_cast<uint8_t>(index + 1), 0, 0}};
+					if (const pugi::xml_attribute id = node.child("Enable").attribute("id"))
+						m_sendParameters[id.as_string()] = {
+							channel.track, {AutomationTargetType::SendOn, 0, static_cast<uint8_t>(index + 1), 0, 0}};
 					const double value = finiteNumber(volume.attribute("value"), 1.0);
 					send.level = std::string(volume.attribute("unit").as_string("linear")) == "decibel"
 						? std::clamp(value, g_minChannelVolume, m_project.maxVolume)
@@ -1912,8 +1971,7 @@ namespace gnubase::engine
 						send != m_sendParameters.end())
 					{
 						track = send->second.first;
-						automated.type = AutomationTargetType::SendLevel;
-						automated.number = send->second.second;
+						automated = send->second.second;
 					}
 					else
 					{
@@ -1959,7 +2017,9 @@ namespace gnubase::engine
 				for (const pugi::xml_node element : points.children("BoolPoint"))
 				{
 					const double at = element.attribute("time").as_double(0.0);
-					if (automated.type != AutomationTargetType::Mute || !std::isfinite(at))
+					if ((automated.type != AutomationTargetType::Mute &&
+							automated.type != AutomationTargetType::SendOn) ||
+						!std::isfinite(at))
 						continue;
 					AutomationPoint point;
 					point.id = m_project.newId();
@@ -1993,6 +2053,8 @@ namespace gnubase::engine
 					case AutomationTargetType::Instrument:
 					case AutomationTargetType::Plugin:
 					case AutomationTargetType::Strip:
+					case AutomationTargetType::SendOn:
+					case AutomationTargetType::SendPreFader:
 					case AutomationTargetType::Mute:
 					case AutomationTargetType::Controller:
 					case AutomationTargetType::PitchBend:
@@ -2005,7 +2067,7 @@ namespace gnubase::engine
 					point.shape = std::string(element.attribute("interpolation").as_string("linear")) == "hold"
 						? AutomationShape::Step
 						: AutomationShape::Linear;
-					if (automated.type == AutomationTargetType::Mute) // a step curve
+					if (automated.type == AutomationTargetType::Mute || automated.type == AutomationTargetType::SendOn)
 					{
 						point.shape = AutomationShape::Step;
 						point.value = std::round(point.value);
@@ -2517,7 +2579,7 @@ namespace gnubase::engine
 			std::map<ObjectId, std::vector<ObjectId>> m_warpedCopies; // a file's clip -> the copies readWarps made
 			// project.xml parameter id -> the track whose channel has it, and which one it is
 			std::map<std::string, std::pair<ObjectId, AutomationTargetType>> m_parameters;
-			std::map<std::string, std::pair<ObjectId, uint8_t>> m_sendParameters;
+			std::map<std::string, std::pair<ObjectId, AutomationTarget>> m_sendParameters;
 			std::map<std::string, std::string> m_resolved; // media path in project.xml -> path on disk
 			std::set<files::FileIdentity> m_extracted;     // the files this load extracted, for freeTarget
 		};
