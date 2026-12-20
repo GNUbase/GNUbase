@@ -1901,8 +1901,8 @@ TEST_CASE("a plugin change marked DontRecord updates the document's value withou
 		{{"slots",
 			{{{"slot", slot},
 				{"parameters",
-					{{{"id", reported}, {"name", "Reported"}, {"module", ""}, {"minimum", 0.0}, {"maximum", 1.0},
-						{"default", 0.0}, {"stepCount", 0}, {"stepped", false}, {"automatable", true},
+					{{{"id", reported}, {"name", "Reported"}, {"module", ""}, {"unit", ""}, {"minimum", 0.0},
+						{"maximum", 1.0}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false}, {"automatable", true},
 						{"hidden", false}, {"readOnly", false}, {"value", 0.25}}}}}}}});
 	const Json target = pluginTarget(slot, reported);
 	const ObjectId lane =
