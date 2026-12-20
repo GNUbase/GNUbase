@@ -2385,16 +2385,17 @@ namespace gnubase::ui
 					channel->channel->at("format") == "stereo" ? R"( contextmenu="mixer-panner-menu")" : "";
 				rml += R"(<div class="mixer-panner"><button type="toggle" class="toggle" param="panBypass" )"
 					   R"(title="Pan Bypass">B</button>)"
-					   R"(<knob class="mixer-pan" param="pan" title="Pan" min="-1" max="1" default="0" step="0.01")" +
-					pannerMenu +
-					R"(/>)"
-					R"(<knob class="mixer-pan mixer-pan-side" param="panLeft" title="Pan Left" min="-1" max="1" )"
-					R"(default="-1" step="0.01")" +
-					pannerMenu +
-					R"(/>)"
-					R"(<knob class="mixer-pan mixer-pan-side" param="panRight" title="Pan Right" min="-1" max="1" )"
-					R"(default="1" step="0.01")" +
-					pannerMenu + R"(/></div>)";
+					   R"(<knob class="mixer-pan" param="pan" title="Pan" min="-1" max="1" default="0" step="0.01")";
+				rml += pannerMenu;
+				rml += R"(/>)"
+					   R"(<knob class="mixer-pan mixer-pan-side" param="panLeft" title="Pan Left" min="-1" max="1" )"
+					   R"(default="-1" step="0.01")";
+				rml += pannerMenu;
+				rml += R"(/>)"
+					   R"(<knob class="mixer-pan mixer-pan-side" param="panRight" title="Pan Right" min="-1" max="1" )"
+					   R"(default="1" step="0.01")";
+				rml += pannerMenu;
+				rml += R"(/></div>)";
 			}
 			if (vca) // instead of the panner, the link group it controls, and its pop-up menu (p. 516)
 				rml += R"(<div class="mixer-row mixer-vca"><select class="mixer-vca-group" )"
@@ -3161,7 +3162,7 @@ namespace gnubase::ui
 	void Mixer::showPannerMenu(Rml::Element& control)
 	{
 		m_pannerSource.reset();
-		Rml::Element* pannerMenu = menu("mixer-panner-menu");
+		const Rml::Element* pannerMenu = menu("mixer-panner-menu");
 		const MixerChannel* channel = channelOf(&control);
 		if (pannerMenu == nullptr || channel == nullptr || channel->channel == nullptr ||
 			channel->channel->at("format") != "stereo")
