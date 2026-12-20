@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -242,6 +244,45 @@ TEST_CASE("the project files of every generation parse", "[unit][cpr]")
 		for (const auto& section : document.sections)
 			CHECK_FALSE(section.records.empty());
 	}
+}
+
+TEST_CASE("every project file of a corpus parses", "[.][cpr][corpus]")
+{
+	// Opt in with a folder of project files, such as the demos the reference application ships with:
+	//   GNUBASE_CPR_CORPUS=/path/to/projects gnubase-tests "[corpus]"
+	const char* folder = std::getenv("GNUBASE_CPR_CORPUS");
+	if (folder == nullptr || *folder == '\0')
+		SKIP("set GNUBASE_CPR_CORPUS to a folder of project files");
+
+	std::size_t found = 0;
+	std::vector<std::string> failures;
+	for (const auto& entry : std::filesystem::recursive_directory_iterator(folder))
+	{
+		if (!entry.is_regular_file())
+			continue;
+		const std::string path = entry.path().u8string();
+		const std::string extension = entry.path().extension().u8string();
+		// macOS leaves a resource fork behind for every file it copies, which is not a project.
+		if (extension != ".cpr" && extension != ".bak")
+			continue;
+		if (path.find("__MACOSX") != std::string::npos)
+			continue;
+		++found;
+		try
+		{
+			gnubase::engine::cpr::readFile(path);
+		}
+		catch (const std::exception& error)
+		{
+			failures.push_back(entry.path().filename().u8string() + ": " + error.what());
+		}
+	}
+
+	WARN(found << " project files in " << folder);
+	for (const std::string& failure : failures)
+		WARN(failure);
+	CHECK(found > 0);
+	CHECK(failures.empty());
 }
 
 TEST_CASE("a file that is not a project is reported", "[unit][cpr]")
