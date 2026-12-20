@@ -109,8 +109,8 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
       .mixer-direct-routing[section=directRouting]   Direct Routing (audio channels), hidden by default (routing.md)
       .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md):
-        .mixer-quick-controls-header, contextmenu #mixer-quickcontrols-menu (combined or separate view),
-        .mixer-quick-control
+        .mixer-quick-controls-header, contextmenu #mixer-quickcontrols-menu (combined or separate view, Show Automated
+        QC Assignments), .mixer-quick-control
       .mixer-notes[section=notes]       Notepad, hidden by default: textarea.mixer-notes-field
       .mixer-fader[section=fader]       Fader: the panner (.mixer-pan), M, S and L (button[control], solo-mute-listen.md), the fader and .mixer-volume
         .mixer-automation              R, W and T (button[control=read], [control=write], [control=trim], automation.md)
@@ -424,7 +424,8 @@ workspaces ([workspaces.md](workspaces.md)).
   Channels on the selection or on every channel, Save and Load Selected Channels through the file dialog in the mixer's
   window, and EQ/Filter Transition, whose Quick item saves the user setting `audio.eqTransition` and whose checks follow
   it when the engine changes it. The Quick Controls section header's Show Quick Controls as menu switches its strips
-  between combined and separate layouts and is translated in pseudo mode.
+  between combined and separate layouts, its Show Automated QC Assignments opens the strip's automated parameters'
+  automation tracks without an undo step, and the header and menu are translated in pseudo mode.
 - `tests/mixerwindow_tests.cpp`: Shift+Alt routing with the mouse and the keyboard, including a bus already selected, No
   Bus, plain choices after modified ones, mixed channel selections, MIDI outputs, one-step undo and redo, routing to a
   selected group while it keeps its output, and skipping a selected audio input whose own list excludes the source.
