@@ -2785,12 +2785,12 @@ TEST_CASE(
 	// The section is at most as tall as eight sends were and scrolls the rest, and the fader stays inside its strip.
 	REQUIRE(app.waitUntil([&] { return height(sends) > 0; }));
 	CHECK(height(sends) <= 432);
-	const Rml::Element* section = findElement(app, window, sends);
+	Rml::Element* section = findElement(app, window, sends);
 	REQUIRE(section != nullptr);
 	CHECK(section->GetScrollHeight() > section->GetClientHeight());
-	const int fader = height(strip(guitar.channel) + " fader");
-	CHECK(fader > 0);
-	CHECK(bottom(strip(guitar.channel) + " fader") <= bottom(strip(guitar.channel)));
+	const std::string fader = strip(guitar.channel) + " .mixer-fader";
+	CHECK(height(fader) >= 100);
+	CHECK(bottom(fader) <= bottom(strip(guitar.channel)));
 
 	// A MIDI strip has no sends: its empty Sends section takes no height.
 	CHECK(height(strip(keys.channel) + " [section=sends]") == 0);
