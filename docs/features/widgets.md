@@ -154,12 +154,12 @@ attributes, through a data model or directly.
   one of its menus is open. Alt with another key, a modifier, a mouse button or the wheel doesn't, nor in a modal
   document, nor when the window loses or gets the keyboard while Alt is held: SDL then releases the keys held (Alt+Tab)
   or, on Linux, presses them right after the focus event (a window manager's Alt+J), and the window system drops that
-  Alt. Nor does AltGr (the right Alt on a Windows layout that has it, as native menu bars have it) or an Alt that a
-  window manager's shortcut used: the window system calls `ui::cancelMenuBarAlt` when the window moves, resizes or
-  changes its state while Alt is held, as for Alt and a mouse drag that moves it. A shortcut that leaves the window as
-  it is, such as xmonad's Alt+Space (X11 reports its focus grab, which SDL ignores) or any on Wayland (the compositor
-  sends no key), still opens the menu, and on Linux AltGr counts as Alt (#574). On macOS Alt does nothing, since the
-  system menu bar takes the keys there.
+  Alt. Nor does AltGr (the right Alt on a Windows layout that has it, as native menu bars have it; on X11 and Wayland
+  SDL makes it its own key, the level 3 shift, when the layout has it, which is no Alt) or an Alt that a window
+  manager's shortcut used: the window system calls `ui::cancelMenuBarAlt` when the window moves, resizes or changes
+  its state while Alt is held, as for Alt and a mouse drag that moves it. A shortcut that leaves the window as it is,
+  such as xmonad's Alt+Space (X11 reports its focus grab, which SDL ignores) or any on Wayland (the compositor sends
+  no key), still opens the menu (#574). On macOS Alt does nothing, since the system menu bar takes the keys there.
 
 ## Tooltips
 

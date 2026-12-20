@@ -81,6 +81,12 @@ namespace gnubase::ui
 		Off,
 	};
 
+	// The user setting ui.markerLines as a mode: anything but "all" and "off" is the active marker track's.
+	MarkerLineMode markerLineMode(const engine::Json& value);
+	// The times in seconds that the marker lines of a mode are at, in timeline order: the markers' positions and the
+	// start and end of cycle markers. The key editor draws its marker lines at them too (ui/keyeditor.h).
+	std::vector<double> markerLineTimes(const ProjectMarkers& markers, MarkerLineMode mode);
+
 	// Draws the markers into an event display (ui/eventdisplay.h) and follows the project through the binding, reading
 	// it after every change through reads, shared with the other views that read the whole project (#378): marker
 	// lines behind the events of every track (<event-lanes class="marker-lines">), the marker events on the marker

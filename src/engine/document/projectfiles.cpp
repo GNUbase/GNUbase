@@ -254,6 +254,8 @@ namespace gnubase::engine
 		m_automationPasses.clear();    // and its write passes
 		m_announcedWriting.clear();    // which the reset ends without an announcement
 		m_announcedDeltas = Json::array();
+		m_selectionSoloActive = false; // and a selection solo playback's saved states
+		m_selectionSoloBefore.clear();
 		m_pendingDefaultQuickControls.clear();
 		// With where the project is now, as project.location has it, so that a listener knows it with the reset.
 		context.emit("project.reset",

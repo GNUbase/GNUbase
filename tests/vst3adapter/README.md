@@ -12,6 +12,7 @@
 - **edits in the controller**: setting "Edit trigger" makes the controller edit Gain with `beginEdit`, `performEdit` and `endEdit`, as an editor would, and mark the controller's state dirty (`IComponentHandler2::setDirty`); "Audio edit" makes the component make the same kind of edit from the audio thread, through the handler the controller sent it, as many plugins do;
 - **restarts**: a Latency change in the controller calls `restartComponent(kLatencyChanged)`, a program change `kParamValuesChanged`, and "Layout" `kIoChanged`: the component switches its main buses to mono when it is deactivated;
 - **process modes**: a read-only parameter reports the mode `setupProcessing` got and whether each process call has the same one;
+- **process context requirements** (`IProcessContextRequirements`): the component asks for the tempo, the transport state and the musical position, and read-only parameters report the process context's state flags and those fields (plus the bar position, time signature and continuous time it did not ask for), so the tests check that the host fills only what the plug-in asks for; another read-only parameter checks that the host's `IPlugInterfaceSupport` lists `IProcessContextRequirements`;
 - **text limits**: one parameter title fills all 128 characters of `String128` without a terminator and starts with an unpaired UTF-16 surrogate;
 - **both states**: the component's state holds the values, the controller's counts the edits.
 

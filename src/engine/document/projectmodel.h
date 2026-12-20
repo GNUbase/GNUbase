@@ -256,6 +256,9 @@ namespace gnubase::engine
 		void recordTouchedParameter(const Project& project, ObjectId channel, const Json& target);
 		// {"touched": [...]}, the last touched parameters, most recent first, as automation.touched returns them.
 		Json touchedParametersJson() const { return {{"touched", m_touchedParameters}}; }
+		// Sets the history's maximum number of undo steps from the user setting editing.maxUndoSteps (reference manual
+		// p. 112): trims the history, drops the files of unfreezes it drops, and with context emits history.changed.
+		void setMaxUndoSteps(size_t maxSteps, CommandContext* context = nullptr);
 		// Sets Project::quantizePreset, for the quantize preset commands, which change presets, not the project's
 		// content, so they aren't edits. The project file saves the name, though: a new one advances the revision, so
 		// that the project counts as modified and is auto saved. Only on the command thread.
@@ -456,6 +459,11 @@ namespace gnubase::engine
 		// while playing (reference manual p. 885). Only on the command thread, as part of that transport command.
 		void transportCommandRan(
 			CommandContext& context, const std::string& command, const Json& before, const Json& transport);
+		// Play Selection Solo and Loop Selection Solo: solos the channels of the selected tracks for playback, keeping
+		// the channels' solo states, and restores them when playback stops. Temporary view state, not an undo step: the
+		// project stays as saved and auto saved. Only on the command thread.
+		void beginSelectionSolo(const std::vector<ObjectId>& tracks, CommandContext& context);
+		void restoreSelectionSolo(CommandContext& context);
 
 	private:
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
@@ -486,7 +494,8 @@ namespace gnubase::engine
 		void registerRenderCommands(Engine& engine); // renderinplace.cpp: track.freeze, track.renderInPlace
 		Json addRecording(Project& project, CommandContext& context, Jobs& jobs);
 		void registerPoolCommands(Engine& engine, Jobs& jobs); // pool.cpp: pool.*, poolFolder.*, clip.set, media (#93)
-		void registerFadeCommands(Engine& engine);             // fadeedits.cpp: fades, crossfades and auto fades
+		Json insertClips(Project& project, CommandContext& context); // pool.insert (#2721)
+		void registerFadeCommands(Engine& engine);                   // fadeedits.cpp: fades, crossfades and auto fades
 		void registerWarpCommands(Engine& engine);      // warp.cpp: musical mode, definition grid, warp markers (#144)
 		void registerParameterCommands(Engine& engine); // parameters.cpp: parameter.list, parameter.get, parameter.set
 		void registerQuickControlCommands(Engine& engine); // parameters.cpp: quickControl.* (#195)
@@ -747,6 +756,9 @@ namespace gnubase::engine
 		std::optional<AutomationClipboard> m_automationClipboard;
 		std::function<std::vector<std::pair<ObjectId, ObjectId>>()> m_soloNotesSource;
 		std::function<std::optional<std::vector<ObjectId>>()> m_soloPartsSource;
+		// The channels' solo states before Play Selection Solo or Loop Selection Solo, while it runs; empty otherwise.
+		std::map<ObjectId, bool> m_selectionSoloBefore;
+		bool m_selectionSoloActive = false;
 		std::function<void(CommandContext& context)> m_changeFollower;
 		rt::SnapshotPublisher<RenderSnapshot> m_snapshots;
 	};

@@ -73,10 +73,12 @@ namespace
 								public plugin::HostState,
 								public plugin::HostAudioPorts,
 								public plugin::HostNotePorts,
+								public plugin::HostContextMenu,
 								public plugin::HostVoices,
 								public plugin::HostGui,
 								public plugin::HostTimers,
-								public plugin::HostFileDescriptors
+								public plugin::HostFileDescriptors,
+								public plugin::HostTrackInfo
 	{
 	public:
 		void requestRestart() override { ++restarts; }
@@ -84,9 +86,11 @@ namespace
 		void requestCallback() override { ++callbacks; }
 		void* extension(std::string_view id) override
 		{
+			if (!offerHostContextMenu && id == plugin::HostContextMenu::extensionId())
+				return nullptr;
 			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostState,
-				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostVoices, plugin::HostGui, plugin::HostTimers,
-				plugin::HostFileDescriptors>(this, id);
+				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostVoices, plugin::HostContextMenu,
+				plugin::HostGui, plugin::HostTimers, plugin::HostFileDescriptors, plugin::HostTrackInfo>(this, id);
 		}
 
 		void rescanParams(uint32_t what) override { rescans |= what; }
@@ -120,6 +124,44 @@ namespace
 			++guiClosedCalls;
 		}
 		void guiKeyUnhandled(const plugin::KeyEvent& /*key*/) override {}
+		bool populateHostContextMenu(uint32_t param, std::vector<plugin::MenuItem>& items) override
+		{
+			items.clear();
+			++contextPopulates;
+			lastPopulateParam = param;
+			if (!populateHostMenu)
+				return false;
+			using Kind = plugin::MenuItem::Kind;
+			if (param != plugin::g_noParam)
+			{
+				items = {{Kind::Entry, 24, "Host Param", true, false}};
+				return true;
+			}
+			items = {{Kind::Entry, 21, "Host Entry", false, false}, {Kind::Entry, 22, "Host Checked", true, true},
+				{Kind::Separator, 0, "", true, false}, {Kind::BeginSubmenu, 0, "Host Submenu", true, false},
+				{Kind::Entry, 23, "Host Child", true, false}, {Kind::EndSubmenu, 0, "", true, false}};
+			return true;
+		}
+		bool performHostContextMenuAction(uint32_t param, uint32_t action) override
+		{
+			++contextPerforms;
+			lastPerformParam = param;
+			lastPerformAction = action;
+			return action != 99;
+		}
+		bool hostContextMenuCanPopup() const override
+		{
+			++contextCanPopups;
+			return allowContextPopup;
+		}
+		bool hostContextMenuPopup(uint32_t param, int32_t x, int32_t y) override
+		{
+			++contextPopups;
+			lastPopupParam = param;
+			lastPopupX = x;
+			lastPopupY = y;
+			return allowContextPopup;
+		}
 		uint32_t registerTimer(uint32_t periodMs) override
 		{
 			timerPeriod = periodMs;
@@ -147,6 +189,13 @@ namespace
 			unregisteredFileDescriptor = fd;
 			return fd >= 0;
 		}
+		bool trackInfo(plugin::TrackInfo& info) const override
+		{
+			if (!hasTrackInfo)
+				return false;
+			info = track;
+			return true;
+		}
 
 		std::atomic<int> restarts{0};
 		std::atomic<int> processRequests{0};
@@ -167,12 +216,27 @@ namespace
 		std::atomic<int> guiClosedCalls{0};
 		std::atomic<bool> guiClosedDestroyed{false};
 		std::atomic<bool> allowGuiRequests{true};
+		std::atomic<bool> offerHostContextMenu{true};
+		std::atomic<bool> populateHostMenu{true};
+		mutable std::atomic<bool> allowContextPopup{true};
+		mutable std::atomic<int> contextCanPopups{0};
+		std::atomic<int> contextPopulates{0};
+		std::atomic<int> contextPerforms{0};
+		std::atomic<int> contextPopups{0};
+		std::atomic<uint32_t> lastPopulateParam{0};
+		std::atomic<uint32_t> lastPerformParam{0};
+		std::atomic<uint32_t> lastPerformAction{0};
+		std::atomic<uint32_t> lastPopupParam{0};
+		std::atomic<int32_t> lastPopupX{0};
+		std::atomic<int32_t> lastPopupY{0};
 		std::atomic<uint32_t> timerPeriod{0};
 		std::atomic<uint32_t> registeredTimer{0};
 		std::atomic<uint32_t> unregisteredTimer{0};
 		std::atomic<int> fileDescriptor{-1};
 		std::atomic<uint32_t> fileDescriptorFlags{0};
 		std::atomic<int> unregisteredFileDescriptor{-1};
+		plugin::TrackInfo track;
+		bool hasTrackInfo = false;
 		uint32_t nextTimer = 41;
 	};
 
@@ -517,6 +581,16 @@ namespace
 			std::vector<uint8_t> sysex;
 		};
 
+		// One item of the host's context menu as the plugin's builder got it.
+		struct ClapMenuItem
+		{
+			uint32_t kind = 0;
+			std::string label;
+			bool enabled = true;
+			bool checked = false;
+			uint32_t action = 0;
+		};
+
 		// What the plugin saw, for the test to check. Guarded by a mutex: a block may run on another thread.
 		struct Record
 		{
@@ -551,6 +625,23 @@ namespace
 			int fdCallbacks = 0;
 			int lastFd = -1;
 			uint32_t lastFdFlags = 0;
+			// Context menus.
+			bool contextMenuPopulateFails = false;
+			bool contextMenuTargetNull = true;
+			uint32_t contextMenuTargetKind = 0;
+			uint32_t contextMenuTargetId = 0;
+			uint32_t contextMenuPerformParam = 0;
+			uint32_t contextMenuPerformAction = 0;
+			bool contextMenuSupportsTitle = true;
+			bool contextMenuAddsTitle = true;
+			// Host context menu calls the plugin makes.
+			bool hostContextMenuOffer = false;
+			bool hostContextMenuCanPopup = false;
+			bool hostContextMenuPopup = false;
+			bool hostContextMenuPopulated = false;
+			bool hostContextMenuPerform = false;
+			bool hostContextMenuPerformUnknown = true;
+			std::vector<ClapMenuItem> hostMenuItems;
 			// Configurable audio ports and activation.
 			struct ConfigRequest
 			{
@@ -607,10 +698,14 @@ namespace
 			int guiSetParentCalls = 0;
 			bool guiResizeResult = false;  // what the plugin's request_resize got
 			bool guiOpenAtDestroy = false; // the plugin was destroyed while its editor was still open
+			int trackInfoChanges = 0;
+			bool trackInfoOnMain = false;
 		};
 
 		Record g_record;
 		bool g_offerGui = true;
+		bool g_offerContextMenu = true;
+		bool g_trackInfoCompat = false;
 
 		const clap_host_t* g_host = nullptr;
 
@@ -717,6 +812,133 @@ namespace
 				static_cast<void>(hostGui->request_hide(g_host));
 				hostGui->closed(g_host, true);
 			}
+		}
+
+		// ---- Context menus: the plugin's entries for the host, and the host's menu for the plugin ----
+
+		bool contextMenuPopulate(const clap_plugin_t* /*plugin*/, const clap_context_menu_target_t* target,
+			const clap_context_menu_builder_t* builder)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			g_record.contextMenuTargetNull = target == nullptr;
+			g_record.contextMenuTargetKind = target != nullptr ? target->kind : 0;
+			g_record.contextMenuTargetId = target != nullptr ? target->id : 0;
+			if (builder == nullptr || builder->add_item == nullptr)
+				return false;
+			if (target != nullptr && target->kind == CLAP_CONTEXT_MENU_TARGET_KIND_PARAM)
+			{
+				const clap_context_menu_check_entry_t check{"Param Checked", true, false, 14};
+				return builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY, &check);
+			}
+			if (target != nullptr && target->kind != CLAP_CONTEXT_MENU_TARGET_KIND_GLOBAL)
+				return false;
+			g_record.contextMenuSupportsTitle =
+				builder->supports != nullptr && builder->supports(builder, CLAP_CONTEXT_MENU_ITEM_TITLE);
+			const clap_context_menu_entry_t entry{"Entry", true, 11};
+			if (!builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_ENTRY, &entry))
+				return false;
+			if (g_record.contextMenuPopulateFails)
+				return false;
+			const clap_context_menu_check_entry_t checked{"Checked", false, true, 12};
+			if (!builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY, &checked))
+				return false;
+			if (!builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_SEPARATOR, nullptr))
+				return false;
+			const clap_context_menu_submenu_t submenu{"Submenu", true};
+			if (!builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU, &submenu))
+				return false;
+			const clap_context_menu_entry_t child{"Child", true, 13};
+			if (!builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_ENTRY, &child))
+				return false;
+			if (!builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_END_SUBMENU, nullptr))
+				return false;
+			const clap_context_menu_item_title_t title{"Title", true};
+			g_record.contextMenuAddsTitle = builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_TITLE, &title);
+			return true;
+		}
+
+		bool contextMenuPerform(
+			const clap_plugin_t* /*plugin*/, const clap_context_menu_target_t* target, clap_id actionId)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			g_record.contextMenuTargetNull = target == nullptr;
+			g_record.contextMenuTargetKind = target != nullptr ? target->kind : 0;
+			g_record.contextMenuTargetId = target != nullptr ? target->id : 0;
+			g_record.contextMenuPerformParam = target != nullptr ? target->id : plugin::g_noParam;
+			g_record.contextMenuPerformAction = actionId;
+			return actionId != 99;
+		}
+
+		bool hostMenuSupports(const clap_context_menu_builder_t* /*builder*/, clap_context_menu_item_kind_t kind)
+		{
+			return kind == CLAP_CONTEXT_MENU_ITEM_ENTRY || kind == CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY ||
+				kind == CLAP_CONTEXT_MENU_ITEM_SEPARATOR || kind == CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU ||
+				kind == CLAP_CONTEXT_MENU_ITEM_END_SUBMENU;
+		}
+
+		bool hostMenuAddItem(
+			const clap_context_menu_builder_t* builder, clap_context_menu_item_kind_t kind, const void* data)
+		{
+			auto& items = *static_cast<std::vector<ClapMenuItem>*>(builder->ctx);
+			ClapMenuItem item;
+			item.kind = kind;
+			if (kind == CLAP_CONTEXT_MENU_ITEM_ENTRY)
+			{
+				if (data == nullptr)
+					return false;
+				const auto& entry = *static_cast<const clap_context_menu_entry_t*>(data);
+				item.label = entry.label != nullptr ? entry.label : "";
+				item.enabled = entry.is_enabled;
+				item.action = entry.action_id;
+			}
+			else if (kind == CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY)
+			{
+				if (data == nullptr)
+					return false;
+				const auto& entry = *static_cast<const clap_context_menu_check_entry_t*>(data);
+				item.label = entry.label != nullptr ? entry.label : "";
+				item.enabled = entry.is_enabled;
+				item.checked = entry.is_checked;
+				item.action = entry.action_id;
+			}
+			else if (kind == CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU)
+			{
+				if (data == nullptr)
+					return false;
+				const auto& submenu = *static_cast<const clap_context_menu_submenu_t*>(data);
+				item.label = submenu.label != nullptr ? submenu.label : "";
+				item.enabled = submenu.is_enabled;
+			}
+			else if (kind != CLAP_CONTEXT_MENU_ITEM_SEPARATOR && kind != CLAP_CONTEXT_MENU_ITEM_END_SUBMENU)
+			{
+				return false;
+			}
+			items.push_back(std::move(item));
+			return true;
+		}
+
+		void askHostContextMenu()
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			g_record.hostMenuItems.clear();
+			const auto* menu = hostExtension<clap_host_context_menu_t>(CLAP_EXT_CONTEXT_MENU);
+			g_record.hostContextMenuOffer = menu != nullptr;
+			if (menu == nullptr)
+				return;
+			g_record.hostContextMenuCanPopup = menu->can_popup != nullptr && menu->can_popup(g_host);
+			clap_context_menu_target_t param{};
+			param.kind = CLAP_CONTEXT_MENU_TARGET_KIND_PARAM;
+			param.id = g_cutoff;
+			g_record.hostContextMenuPopup = menu->popup != nullptr && menu->popup(g_host, &param, 2, -5, 12);
+			clap_context_menu_builder_t clapBuilder{};
+			clapBuilder.ctx = &g_record.hostMenuItems;
+			clapBuilder.add_item = hostMenuAddItem;
+			clapBuilder.supports = hostMenuSupports;
+			g_record.hostContextMenuPopulated =
+				menu->populate != nullptr && menu->populate(g_host, nullptr, &clapBuilder);
+			g_record.hostContextMenuPerform = menu->perform != nullptr && menu->perform(g_host, &param, 24);
+			g_record.hostContextMenuPerformUnknown =
+				menu->perform != nullptr ? menu->perform(g_host, nullptr, 99) : true;
 		}
 
 		clap_process_status process(const clap_plugin_t* /*plugin*/, const clap_process_t* process)
@@ -1212,6 +1434,7 @@ namespace
 		const clap_plugin_note_ports_t g_notePorts = {
 			[](const clap_plugin_t*, bool) -> uint32_t { return 1; }, notePortInfo};
 		const clap_plugin_note_name_t g_noteNames = {noteNameCount, noteName};
+		const clap_plugin_context_menu_t g_contextMenu = {contextMenuPopulate, contextMenuPerform};
 		const clap_plugin_remote_controls_t g_remoteControls = {remoteControlsCount, remoteControlsPage};
 		const clap_plugin_timer_support_t g_timerSupport = {onTimer};
 #ifndef _WIN32
@@ -1250,6 +1473,14 @@ namespace
 		const clap_plugin_gui_t g_gui = {guiIsApiSupported, [](const clap_plugin_t*, const char**, bool*)
 			{ return false; }, guiCreate, guiDestroy, guiSetScale, guiGetSize, guiCanResize, guiGetResizeHints,
 			guiAdjustSize, guiSetSize, guiSetParent, guiSetTransient, guiSuggestTitle, guiShow, guiHide};
+		void trackInfoChanged(const clap_plugin_t* /*plugin*/)
+		{
+			const bool main = isMain();
+			const std::scoped_lock lock(g_record.mutex);
+			++g_record.trackInfoChanges;
+			g_record.trackInfoOnMain = main;
+		}
+		const clap_plugin_track_info_t g_trackInfo = {trackInfoChanged};
 
 		bool fromLocation(const clap_plugin_t* /*plugin*/, uint32_t kind, const char* location, const char* loadKey)
 		{
@@ -1266,6 +1497,12 @@ namespace
 		{
 			if (std::strcmp(id, CLAP_EXT_GUI) == 0)
 				return g_offerGui ? &g_gui : nullptr;
+			if (std::strcmp(id, CLAP_EXT_CONTEXT_MENU) == 0 || std::strcmp(id, CLAP_EXT_CONTEXT_MENU_COMPAT) == 0)
+				return g_offerContextMenu ? &g_contextMenu : nullptr;
+			if (std::strcmp(id, CLAP_EXT_TRACK_INFO) == 0)
+				return g_trackInfoCompat ? nullptr : &g_trackInfo;
+			if (std::strcmp(id, CLAP_EXT_TRACK_INFO_COMPAT) == 0)
+				return &g_trackInfo;
 			const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_AUDIO_PORTS, &g_audioPorts},
 				{CLAP_EXT_CONFIGURABLE_AUDIO_PORTS, &g_configurableAudioPorts},
 				{CLAP_EXT_AUDIO_PORTS_ACTIVATION, &g_audioPortsActivation}, {CLAP_EXT_SURROUND, &g_surround},
@@ -1651,6 +1888,27 @@ TEST_CASE("each CLAP test plugin sounds the same in the shipped host's CLAP form
 				CHECK(hostedPages[i].forPreset == directPages[i].forPreset);
 				CHECK(hostedPages[i].params == directPages[i].params);
 			}
+
+			auto* hostedMenu = plugin::extension<plugin::ContextMenu>(*remote);
+			auto* directMenu = plugin::extension<plugin::ContextMenu>(*direct.clap);
+			REQUIRE(hostedMenu != nullptr);
+			REQUIRE(directMenu != nullptr);
+			for (const uint32_t param : {plugin::g_noParam, uint32_t{1}})
+			{
+				std::vector<plugin::MenuItem> hostedItems;
+				std::vector<plugin::MenuItem> directItems;
+				CHECK(hostedMenu->populateContextMenu(param, hostedItems) ==
+					directMenu->populateContextMenu(param, directItems));
+				REQUIRE(hostedItems.size() == directItems.size());
+				for (size_t i = 0; i < hostedItems.size(); ++i)
+				{
+					CHECK(hostedItems[i].kind == directItems[i].kind);
+					CHECK(hostedItems[i].action == directItems[i].action);
+					CHECK(hostedItems[i].label == directItems[i].label);
+					CHECK(hostedItems[i].enabled == directItems[i].enabled);
+					CHECK(hostedItems[i].checked == directItems[i].checked);
+				}
+			}
 		};
 		checkExtensions(); // per vendor, the default
 		for (const engine::plugins::HostingMode mode :
@@ -1694,6 +1952,84 @@ TEST_CASE("each CLAP test plugin sounds the same in the shipped host's CLAP form
 		CHECK(!hosted.slot().failed());
 		CHECK(valueOf(hosted.slot().plugin(), first.id) == valueOf(inProcess.slot().plugin(), first.id));
 	}
+}
+
+namespace
+{
+	// Makes the recorder offer only the draft track-info extension for a test.
+	struct TrackInfoCompat
+	{
+		TrackInfoCompat() { recorder::g_trackInfoCompat = true; }
+		~TrackInfoCompat() { recorder::g_trackInfoCompat = false; }
+		TrackInfoCompat(const TrackInfoCompat&) = delete;
+		TrackInfoCompat& operator=(const TrackInfoCompat&) = delete;
+	};
+}
+
+TEST_CASE("a CLAP plugin's track info passes the adapter both ways", "[integration]")
+{
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	host.track = plugin::TrackInfo{"Lead", 0x123456, 6, false};
+	host.hasTrackInfo = true;
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		recorder::g_record.trackInfoChanges = 0;
+		recorder::g_record.trackInfoOnMain = false;
+	}
+	std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	auto* listener = plugin::extension<plugin::TrackInfoListener>(*plugin);
+	REQUIRE(listener != nullptr);
+
+	const auto* trackInfo = recorder::hostExtension<clap_host_track_info_t>(CLAP_EXT_TRACK_INFO);
+	REQUIRE(trackInfo != nullptr);
+	CHECK(recorder::hostExtension<clap_host_track_info_t>(CLAP_EXT_TRACK_INFO_COMPAT) == trackInfo);
+	clap_track_info_t info{};
+	REQUIRE(trackInfo->get(recorder::g_host, &info));
+	CHECK(info.flags ==
+		(CLAP_TRACK_INFO_HAS_TRACK_NAME | CLAP_TRACK_INFO_HAS_TRACK_COLOR | CLAP_TRACK_INFO_HAS_AUDIO_CHANNEL));
+	CHECK(std::strcmp(info.name, "Lead") == 0);
+	CHECK(info.color.alpha == 255);
+	CHECK(info.color.red == 0x12);
+	CHECK(info.color.green == 0x34);
+	CHECK(info.color.blue == 0x56);
+	CHECK(info.audio_channel_count == 6);
+	CHECK(info.audio_port_type == nullptr);
+
+	host.track.bus = true;
+	info = clap_track_info_t{};
+	REQUIRE(trackInfo->get(recorder::g_host, &info));
+	CHECK(info.flags ==
+		(CLAP_TRACK_INFO_HAS_TRACK_NAME | CLAP_TRACK_INFO_HAS_TRACK_COLOR | CLAP_TRACK_INFO_HAS_AUDIO_CHANNEL |
+			CLAP_TRACK_INFO_IS_FOR_BUS));
+
+	host.hasTrackInfo = false;
+	CHECK(!trackInfo->get(recorder::g_host, &info));
+	host.hasTrackInfo = true;
+	CHECK(!trackInfo->get(recorder::g_host, nullptr));
+
+	listener->trackInfoChanged();
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.trackInfoChanges == 1);
+		CHECK(recorder::g_record.trackInfoOnMain);
+	}
+
+	// The draft extension id alone also maps to the wrapper's TrackInfoListener.
+	plugin = nullptr;
+	{
+		const TrackInfoCompat compat;
+		plugin = factory->create("clap:org.gnubase.test.recorder", host);
+		REQUIRE(plugin != nullptr);
+		REQUIRE(plugin->init());
+		CHECK(plugin::extension<plugin::TrackInfoListener>(*plugin) != nullptr);
+	}
+	plugin = nullptr;
+
+	// A plugin without clap.track-info has no TrackInfoListener through the adapter.
+	Pair gain("gain");
+	CHECK(plugin::extension<plugin::TrackInfoListener>(*gain.clap) == nullptr);
 }
 
 TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the host", "[integration]")
@@ -2509,6 +2845,211 @@ TEST_CASE("the CLAP test plugins' note names and remote controls pass the adapte
 	CHECK(plugin::extension<plugin::NoteNames>(*gain.clap) == nullptr);
 	CHECK(plugin::extension<plugin::RemoteControls>(*gain.clap) != nullptr);
 	CHECK(ext<plugin::RemoteControls>(*gain.clap).remoteControlsPages()[0].params[0] == 1);
+}
+
+TEST_CASE("the CLAP test plugins' context menus pass the adapter", "[integration]")
+{
+	Pair gain("gain");
+	auto* clapMenu = plugin::extension<plugin::ContextMenu>(*gain.clap);
+	auto* testMenu = plugin::extension<plugin::ContextMenu>(*gain.test);
+	REQUIRE(clapMenu != nullptr);
+	REQUIRE(testMenu != nullptr);
+	std::vector<plugin::MenuItem> clapItems;
+	std::vector<plugin::MenuItem> testItems;
+	REQUIRE(clapMenu->populateContextMenu(plugin::g_noParam, clapItems));
+	REQUIRE(testMenu->populateContextMenu(plugin::g_noParam, testItems));
+	REQUIRE(clapItems.size() == testItems.size());
+	REQUIRE(clapItems.size() == 3);
+	for (size_t i = 0; i < clapItems.size(); ++i)
+	{
+		CHECK(clapItems[i].kind == testItems[i].kind);
+		CHECK(clapItems[i].action == testItems[i].action);
+		CHECK(clapItems[i].label == testItems[i].label);
+		CHECK(clapItems[i].enabled == testItems[i].enabled);
+		CHECK(clapItems[i].checked == testItems[i].checked);
+	}
+	clapItems.clear();
+	testItems.clear();
+	CHECK(clapMenu->populateContextMenu(1, clapItems) == testMenu->populateContextMenu(1, testItems));
+	CHECK(clapItems.empty());
+	CHECK(!clapMenu->performContextMenuAction(plugin::g_noParam, 1));
+	CHECK(!testMenu->performContextMenuAction(plugin::g_noParam, 1));
+}
+
+TEST_CASE("a CLAP plugin's context menu maps its entries and actions", "[integration]")
+{
+	recorder::g_record.contextMenuPopulateFails = false;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	auto* menu = plugin::extension<plugin::ContextMenu>(*plugin);
+	REQUIRE(menu != nullptr);
+
+	std::vector<plugin::MenuItem> items;
+	REQUIRE(menu->populateContextMenu(plugin::g_noParam, items));
+	const plugin::MenuItem expected[] = {{plugin::MenuItem::Kind::Entry, 11, "Entry", true, false},
+		{plugin::MenuItem::Kind::Entry, 12, "Checked", false, true},
+		{plugin::MenuItem::Kind::Separator, 0, "", true, false},
+		{plugin::MenuItem::Kind::BeginSubmenu, 0, "Submenu", true, false},
+		{plugin::MenuItem::Kind::Entry, 13, "Child", true, false},
+		{plugin::MenuItem::Kind::EndSubmenu, 0, "", true, false}};
+	REQUIRE(items.size() == std::size(expected));
+	for (size_t i = 0; i < items.size(); ++i)
+	{
+		CHECK(items[i].kind == expected[i].kind);
+		CHECK(items[i].action == expected[i].action);
+		CHECK(items[i].label == expected[i].label);
+		CHECK(items[i].enabled == expected[i].enabled);
+		CHECK(items[i].checked == expected[i].checked);
+	}
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.contextMenuTargetNull);
+		CHECK(!recorder::g_record.contextMenuSupportsTitle);
+		CHECK(!recorder::g_record.contextMenuAddsTitle);
+	}
+
+	items.clear();
+	REQUIRE(menu->populateContextMenu(7, items));
+	REQUIRE(items.size() == 1);
+	CHECK(items[0].kind == plugin::MenuItem::Kind::Entry);
+	CHECK(items[0].action == 14);
+	CHECK(items[0].label == "Param Checked");
+	CHECK(items[0].enabled);
+	CHECK(!items[0].checked);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(!recorder::g_record.contextMenuTargetNull);
+		CHECK(recorder::g_record.contextMenuTargetKind == CLAP_CONTEXT_MENU_TARGET_KIND_PARAM);
+		CHECK(recorder::g_record.contextMenuTargetId == 7);
+	}
+
+	recorder::g_record.contextMenuPopulateFails = true;
+	CHECK(!menu->populateContextMenu(plugin::g_noParam, items));
+	CHECK(items.empty());
+	recorder::g_record.contextMenuPopulateFails = false;
+
+	CHECK(menu->performContextMenuAction(plugin::g_noParam, 11));
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.contextMenuTargetNull);
+		CHECK(recorder::g_record.contextMenuPerformParam == plugin::g_noParam);
+		CHECK(recorder::g_record.contextMenuPerformAction == 11);
+	}
+	CHECK(menu->performContextMenuAction(7, 14));
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(!recorder::g_record.contextMenuTargetNull);
+		CHECK(recorder::g_record.contextMenuTargetKind == CLAP_CONTEXT_MENU_TARGET_KIND_PARAM);
+		CHECK(recorder::g_record.contextMenuTargetId == 7);
+		CHECK(recorder::g_record.contextMenuPerformParam == 7);
+		CHECK(recorder::g_record.contextMenuPerformAction == 14);
+	}
+	CHECK(!menu->performContextMenuAction(plugin::g_noParam, 99));
+
+	// A plugin without the extension has no ContextMenu through the adapter.
+	plugin = nullptr;
+	struct NoContextMenu
+	{
+		NoContextMenu() { recorder::g_offerContextMenu = false; }
+		~NoContextMenu() { recorder::g_offerContextMenu = true; }
+		NoContextMenu(const NoContextMenu&) = delete;
+		NoContextMenu& operator=(const NoContextMenu&) = delete;
+	};
+	const NoContextMenu noContextMenu;
+	plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	CHECK(plugin::extension<plugin::ContextMenu>(*plugin) == nullptr);
+}
+
+TEST_CASE("a CLAP plugin's host context menu callbacks reach the host's HostContextMenu", "[integration]")
+{
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	recorder::askHostContextMenu();
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		REQUIRE(recorder::g_record.hostContextMenuOffer);
+		CHECK(recorder::g_record.hostContextMenuCanPopup);
+		CHECK(recorder::g_record.hostContextMenuPopup);
+		CHECK(recorder::g_record.hostContextMenuPopulated);
+		CHECK(recorder::g_record.hostContextMenuPerform);
+		CHECK(!recorder::g_record.hostContextMenuPerformUnknown);
+		const std::vector<recorder::ClapMenuItem>& items = recorder::g_record.hostMenuItems;
+		const uint32_t kinds[] = {CLAP_CONTEXT_MENU_ITEM_ENTRY, CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY,
+			CLAP_CONTEXT_MENU_ITEM_SEPARATOR, CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU, CLAP_CONTEXT_MENU_ITEM_ENTRY,
+			CLAP_CONTEXT_MENU_ITEM_END_SUBMENU};
+		const char* const labels[] = {"Host Entry", "Host Checked", "", "Host Submenu", "Host Child", ""};
+		const bool enabled[] = {false, true, true, true, true, true};
+		const bool checked[] = {false, true, false, false, false, false};
+		const uint32_t actions[] = {21, 22, 0, 0, 23, 0};
+		REQUIRE(items.size() == std::size(kinds));
+		for (size_t i = 0; i < items.size(); ++i)
+		{
+			CHECK(items[i].kind == kinds[i]);
+			CHECK(items[i].label == labels[i]);
+			CHECK(items[i].enabled == enabled[i]);
+			CHECK(items[i].checked == checked[i]);
+			CHECK(items[i].action == actions[i]);
+		}
+	}
+	CHECK(host.contextPopulates == 1);
+	CHECK(host.lastPopulateParam == plugin::g_noParam);
+	CHECK(host.contextCanPopups == 1);
+	CHECK(host.contextPopups == 1);
+	CHECK(host.lastPopupParam == 7);
+	CHECK(host.lastPopupX == -5);
+	CHECK(host.lastPopupY == 12);
+	CHECK(host.contextPerforms == 2);
+	CHECK(host.lastPerformParam == plugin::g_noParam);
+	CHECK(host.lastPerformAction == 99);
+
+	// A host that refuses leaves the plugin's menu empty.
+	host.populateHostMenu = false;
+	recorder::askHostContextMenu();
+	CHECK(!recorder::g_record.hostContextMenuPopulated);
+	CHECK(recorder::g_record.hostMenuItems.empty());
+	host.populateHostMenu = true;
+
+	// Off the main thread the callbacks refuse without reaching the host.
+	host.contextPopulates = 0;
+	host.contextPerforms = 0;
+	host.contextCanPopups = 0;
+	host.contextPopups = 0;
+	std::thread other([&] { recorder::askHostContextMenu(); });
+	other.join();
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.hostContextMenuOffer);
+		CHECK(!recorder::g_record.hostContextMenuCanPopup);
+		CHECK(!recorder::g_record.hostContextMenuPopup);
+		CHECK(!recorder::g_record.hostContextMenuPopulated);
+		CHECK(!recorder::g_record.hostContextMenuPerform);
+		CHECK(!recorder::g_record.hostContextMenuPerformUnknown);
+		CHECK(recorder::g_record.hostMenuItems.empty());
+	}
+	CHECK(host.contextPopulates == 0);
+	CHECK(host.contextPerforms == 0);
+	CHECK(host.contextCanPopups == 0);
+	CHECK(host.contextPopups == 0);
+
+	// A host without HostContextMenu is not offered the extension.
+	plugin = nullptr;
+	host.offerHostContextMenu = false;
+	plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	recorder::askHostContextMenu();
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(!recorder::g_record.hostContextMenuOffer);
+	}
 }
 
 namespace

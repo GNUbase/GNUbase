@@ -3,6 +3,7 @@
 // UI tools drive it: every control changes the engine's project, every change from elsewhere shows, and tracks are
 // selected, renamed, moved, sized, folded, duplicated, disabled and removed.
 #include "testutils/commandholds.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "uiapp.h"
 
@@ -2655,12 +2656,14 @@ TEST_CASE("folder tracks: new folders for the selected tracks, group channels an
 	menu(folder, "track.disableSelectedGroupChannels", "track.enableSelectedGroupChannels");
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(folder).at("channel") == 0; }));
 	CHECK(tracks.channel(audio).at("output") == main);
-	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(folder) + " button.mute").empty(); }));
+	// Without the group channel the folder has its own Mute and Solo (#2726), but no Read.
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(folder) + " button.read").empty(); }));
+	CHECK(elements(tracks.app, row(folder) + " button.mute").size() == 1);
 	menu(folder, "track.enableSelectedGroupChannels", "track.disableSelectedGroupChannels");
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(folder).at("channel") != 0; }));
 	CHECK(tracks.channel(other).at("output") == tracks.track(folder).at("channel"));
 	// The list shows the group channel too: its rows are built again for it, before the next click on one.
-	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(folder) + " button.mute").size() == 1; }));
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(folder) + " button.read").size() == 1; }));
 
 	// Move Selected Tracks to New Folder puts one into a folder inside it, without a group channel.
 	tracks.click(row(other) + " .track-name");
@@ -3864,6 +3867,50 @@ TEST_CASE("Select Channel/Track on Solo selects the track on a click on Solo onl
 	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
 }
 
+// #2726, reference manual p. 221: a folder without a group channel has Mute and Solo of its own.
+TEST_CASE("a folder without a group channel has Mute and Solo buttons that mute and solo the tracks inside it", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	const uint64_t plain = tracks.add({{"type", "folder"}});
+	const uint64_t inside = tracks.add({{"type", "audio"}, {"parent", plain}});
+	const uint64_t withChannel = tracks.add({{"type", "folder"}, {"groupChannel", true}});
+	tracks.rows(3);
+	const auto checked = [&app](uint64_t track, const char* control)
+	{
+		const Json found = elements(app, row(track) + " button." + control);
+		return found.size() == 1 && hasClass(found.at(0), "checked");
+	};
+	for (const char* control : {"mute", "solo"})
+	{
+		CHECK(elements(app, row(plain) + " button." + control).size() == 1);
+		CHECK(elements(app, row(withChannel) + " button." + control).size() == 1);
+	}
+
+	tracks.click(row(plain) + " button.mute");
+	REQUIRE(app.waitUntil([&] { return tracks.track(plain).at("mute") == true; }));
+	REQUIRE(app.waitUntil([&] { return checked(plain, "mute"); }));
+	CHECK(tracks.channel(inside).at("mute") == false);
+	CHECK(!checked(inside, "mute"));
+	tracks.click(row(plain) + " button.mute");
+	REQUIRE(app.waitUntil([&] { return tracks.track(plain).at("mute") == false; }));
+	REQUIRE(app.waitUntil([&] { return !checked(plain, "mute"); }));
+
+	tracks.click(row(plain) + " button.solo");
+	REQUIRE(app.waitUntil([&] { return tracks.track(plain).at("solo") == true; }));
+	REQUIRE(app.waitUntil([&] { return checked(plain, "solo"); }));
+	CHECK(tracks.channel(inside).at("solo") == false);
+	// Another change to the engine shows too.
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return !checked(plain, "solo"); }));
+	CHECK(tracks.track(plain).at("solo") == false);
+
+	// A folder with a group channel still has its channel's buttons.
+	tracks.click(row(withChannel) + " button.mute");
+	REQUIRE(app.waitUntil([&] { return tracks.channel(withChannel).at("mute") == true; }));
+	CHECK(tracks.track(withChannel).at("mute") == false);
+}
+
 namespace
 {
 	// The track controls settings dialog's open, with the values of a list's rows and what the lists and the preview
@@ -4120,6 +4167,67 @@ TEST_CASE("the track controls settings dialog resets everything and saves preset
 	CHECK(presets().at("None").at("controls").at("tempo") == Json::array());
 	odd.ok();
 	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("tempo") == Json::array());
+}
+
+TEST_CASE("the track controls settings dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json all = {
+		{"audio",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "channelConfiguration"})},
+		{"instrument",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "program", "editInPlace"})},
+		{"midi",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "midiChannel", "output",
+				"program", "editInPlace"})},
+		{"group", Json::array({"mute", "solo", "read", "write", "timeBase", "channelConfiguration"})},
+		{"effect", Json::array({"mute", "solo", "read", "write", "timeBase", "channelConfiguration"})},
+		{"folder", Json::array({"mute", "solo", "read", "write", "groupEditing"})},
+		{"tempo", Json::array({"tempoTrack", "currentTempo", "tempoType"})},
+		{"marker",
+			Json::array({"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
+				"markerZoom"})},
+		{"ruler", Json::array({"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"})}};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", all}});
+	app.call("settings.set", {{"key", "ui.trackControlPresets"}, {"value", {{"Mine", Json::object()}}}});
+	app.ui().click(std::nullopt, {"#track-controls-settings", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, "#track-controls-dialog", 0).at("elements").empty(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	bool titleChecked = false;
+	const Json windows = app.ui().windows().at("windows");
+	for (const Json& window : windows)
+		for (const Json& document : window.at("documents"))
+			if (document.at("visible") == true &&
+				std::filesystem::path(document.at("source").get<std::string>()).filename() == "track-controls.rml")
+			{
+				INFO(document.at("title").get<std::string>());
+				CHECK(test::translated(document.at("title").get<std::string>()));
+				titleChecked = true;
+			}
+	CHECK(titleChecked);
+
+	const auto audit = [&app]
+	{
+		const Json elements = app.ui().dom(std::nullopt, "#track-controls-dialog", 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements.dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	audit();
+	for (const char* type : {"audio", "instrument", "midi", "group", "effect", "folder", "tempo", "marker", "ruler"})
+	{
+		INFO(type);
+		app.ui().click(std::nullopt, {std::string("#controls-types > [value=") + type + "]", 0, std::nullopt},
+			ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		audit();
+	}
+	app.ui().click(std::nullopt, {"#controls-cancel", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app] { return app.ui().dom(std::nullopt, "#track-controls-dialog", 0).at("elements").empty(); }));
 }
 
 TEST_CASE("the track list's footer has room of its own: the last track scrolls above it", "[ui]")

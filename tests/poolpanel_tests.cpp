@@ -7,6 +7,7 @@
 #include "ui/eventdisplay.h"
 #include "ui/poolpanel.h"
 #include "ui/stringtable.h"
+#include "ui/tracklist.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
@@ -786,4 +787,215 @@ TEST_CASE("the pool panel asks how a job ended that ended before its command's r
 	panel.report("media.locate",
 		{0, {{"relinked", Json::array({1})}, {"missing", Json::array()}, {"changed", Json::array({2, 3})}}, {}});
 	CHECK(line() == "Found 1 of 3 missing files.");
+}
+
+TEST_CASE("Media > Insert into Project inserts the selected pool clips at the cursor", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t a = addClip(app, writeAudio(dir.path() / "a.wav", 4800));
+	const uint64_t b = addClip(app, writeAudio(dir.path() / "b.wav", 9600));
+	const Json absent = app.call("media.add",
+		{{"path", (dir.path() / "gone.wav").u8string()}, {"sampleRate", 48000.0}, {"channels", 1}, {"length", 480}});
+	const uint64_t gone =
+		app.call("clip.add", {{"media", absent.at("media").at("id")}}).at("clip").at("id").get<uint64_t>();
+	app.call("clip.set", {{"clip", a}, {"snapPoint", 1000}});
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	app.call("settings.set", {{"key", "editing.defaultTimeBase"}, {"value", "linear"}});
+	app.call("transport.locate", {{"position", 48000}});
+	REQUIRE(app.waitUntil([&display] { return display.cursor() == 1.0; }));
+	openPool(app, 4);
+	const std::string ca = "c" + std::to_string(a);
+	const std::string cb = "c" + std::to_string(b);
+	const std::string cg = "c" + std::to_string(gone);
+
+	CHECK(elements(app, "#media-menu menuitem[command=\"pool.insertOneTrack\"]").size() == 1);
+	CHECK(elements(app, "#media-menu menuitem[command=\"pool.insertSeparateTracks\"]").size() == 1);
+	CHECK(!app.keys().canRun("pool.insertOneTrack", app.main(), nullptr));
+	CHECK(!app.keys().canRun("pool.insertSeparateTracks", app.main(), nullptr));
+	const auto selectClips = [&](const std::vector<std::string>& values)
+	{
+		for (size_t i = 0; i < values.size(); ++i)
+			app.ui().click(std::nullopt, {"#pool listitem span.used", rowIndex(app, values[i]), std::nullopt},
+				ui::MouseButton::Left, 1, i == 0 ? std::vector<std::string>{} : std::vector<std::string>{"ctrl"});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto insert = [&](const char* command)
+	{
+		click(app, "#menu-bar button[menu=media-menu]");
+		app.ui().move(std::nullopt, {"#insert-into-project-submenu", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+		click(app, std::string("#media-menu menuitem[command=\"") + command + "\"]");
+	};
+	const auto events = [&app] { return app.call("project.get").at("audioEvents"); };
+
+	// On one track: all at the cursor, aligned by their snap points, also the missing clip.
+	selectClips({ca, cb, cg});
+	REQUIRE(app.waitUntil([&app] { return app.keys().canRun("pool.insertOneTrack", app.main(), nullptr); }));
+	REQUIRE(app.keys().canRun("pool.insertSeparateTracks", app.main(), nullptr));
+	app.appUi().trackList()->select({track});
+	REQUIRE(
+		app.waitUntil([&app, track] { return app.appUi().trackList()->selection() == std::vector<uint64_t>{track}; }));
+	insert("pool.insertOneTrack");
+	REQUIRE(app.waitUntil([&events] { return events().size() == 3; }));
+	Json project = app.call("project.get");
+	CHECK(project.at("tracks").size() == 1);
+	for (const Json& event : events())
+		CHECK(event.at("track") == track);
+	const auto eventOf = [&events](uint64_t clip)
+	{
+		for (const Json& event : events())
+			if (event.at("clip") == clip)
+				return event;
+		FAIL_CHECK("no event plays clip " << clip);
+		return Json();
+	};
+	CHECK(eventOf(a).at("position") == 47000);
+	CHECK(eventOf(a).at("snapPoint") == 1000);
+	CHECK(eventOf(b).at("position") == 48000);
+	CHECK(eventOf(gone).at("position") == 48000);
+	REQUIRE(app.waitUntil(
+		[&] { return cell(app, ca, "used") == "1" && cell(app, cb, "used") == "1" && cell(app, cg, "used") == "1"; }));
+	// One undo step takes them all back, and the Used column follows.
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&events] { return events().empty(); }));
+	REQUIRE(app.waitUntil([&] { return cell(app, ca, "used").empty() && cell(app, cb, "used").empty(); }));
+
+	// Each on a track of its own: the first on the selected track, the second on a new audio track.
+	selectClips({ca, cb});
+	app.appUi().trackList()->select({track});
+	REQUIRE(
+		app.waitUntil([&app, track] { return app.appUi().trackList()->selection() == std::vector<uint64_t>{track}; }));
+	insert("pool.insertSeparateTracks");
+	REQUIRE(app.waitUntil([&events] { return events().size() == 2; }));
+	project = app.call("project.get");
+	REQUIRE(project.at("tracks").size() == 2);
+	CHECK(eventOf(a).at("track") == track);
+	CHECK(eventOf(a).at("position") == 47000);
+	CHECK(eventOf(b).at("track") != track);
+	CHECK(eventOf(b).at("position") == 48000);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&events] { return events().empty(); }));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
+
+	// Without a selected track, one track holds them all.
+	selectClips({ca, cb});
+	app.appUi().trackList()->select({});
+	REQUIRE(app.waitUntil([&app] { return app.appUi().trackList()->selection().empty(); }));
+	insert("pool.insertOneTrack");
+	REQUIRE(app.waitUntil([&events] { return events().size() == 2; }));
+	project = app.call("project.get");
+	REQUIRE(project.at("tracks").size() == 2);
+	const uint64_t added = project.at("tracks")[1].at("id").get<uint64_t>();
+	CHECK(added != track);
+	CHECK(eventOf(a).at("track") == added);
+	CHECK(eventOf(b).at("track") == added);
+	CHECK(eventOf(a).at("position") == 47000);
+	CHECK(eventOf(b).at("position") == 48000);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&events] { return events().empty(); }));
+}
+
+TEST_CASE("pool clips drag into audio lanes, below the tracks and onto events with Shift", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t a = addClip(app, writeAudio(dir.path() / "a.wav", 48000));
+	const uint64_t b = addClip(app, writeAudio(dir.path() / "b.wav", 24000));
+	app.call("clip.set", {{"clip", a}, {"snapPoint", 1000}});
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	app.call("settings.set", {{"key", "editing.defaultTimeBase"}, {"value", "linear"}});
+	app.call("transport.locate", {{"position", 0}});
+	app.call("snap.set", {{"on", true}, {"type", "grid"}, {"format", "barsBeats"}, {"grid", "beat"}});
+	REQUIRE(app.waitUntil([&display] { return display.snap().on; }));
+	openPool(app, 3);
+	REQUIRE(app.waitUntil([&display] { return !display.laneTracks().empty(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	const std::string ca = "c" + std::to_string(a);
+	const std::string cb = "c" + std::to_string(b);
+	const Json lanes = elements(app, "event-lanes.events").at(0).at("box");
+	const float ratio = app.main().context().GetDensityIndependentPixelRatio();
+	const auto drag = [&](const std::string& row, double xDp, double yDp, const std::vector<std::string>& modifiers)
+	{
+		const ui::Point at{lanes.at("x").get<int>() + static_cast<int>(std::lround(xDp * ratio)),
+			lanes.at("y").get<int>() + static_cast<int>(std::lround(yDp * ratio))};
+		app.ui().drag(
+			std::nullopt, {"#pool listitem span.used", rowIndex(app, row), std::nullopt}, {"", 0, at}, modifiers);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto events = [&app] { return app.call("project.get").at("audioEvents"); };
+	const auto expectedAt = [&](double xDp)
+	{
+		const int pixel = lanes.at("x").get<int>() + static_cast<int>(std::lround(xDp * ratio));
+		const double across = (pixel - lanes.at("x").get<double>()) / ratio;
+		const double seconds = display.view().start + (across * display.view().scale);
+		return static_cast<int64_t>(std::llround(display.snapped(seconds) * 48000.0));
+	};
+
+	// Into the audio lane at 2.1 seconds with snap on: the clip's snap point lands on the beat grid.
+	const double x = (2.1 - display.view().start) / display.view().scale;
+	const int64_t at = expectedAt(x);
+	drag(ca, x, 20.0, {});
+	REQUIRE(app.waitUntil([&events] { return events().size() == 1; }));
+	Json event = events()[0];
+	CHECK(event.at("track") == track);
+	CHECK(event.at("clip") == a);
+	CHECK(event.at("snapPoint") == 1000);
+	CHECK(event.at("position") == at - 1000);
+	CHECK(at % 24000 == 0);
+	REQUIRE(app.waitUntil([&] { return cell(app, ca, "used") == "1"; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&events] { return events().empty(); }));
+	REQUIRE(app.waitUntil([&] { return cell(app, ca, "used").empty(); }));
+
+	// Below the tracks: a new audio track takes the clip.
+	const double below = display.laneTops().back() + 20.0;
+	const int64_t belowAt = expectedAt(x);
+	drag(cb, x, below, {});
+	REQUIRE(app.waitUntil([&events] { return events().size() == 1; }));
+	Json project = app.call("project.get");
+	REQUIRE(project.at("tracks").size() == 2);
+	event = events()[0];
+	CHECK(event.at("track") == project.at("tracks")[1].at("id"));
+	CHECK(event.at("clip") == b);
+	CHECK(event.at("position") == belowAt);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&events] { return events().empty(); }));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").empty(); }));
+
+	// Shift onto an event replaces its clip and keeps its edits; the shorter clip trims its length.
+	app.call("audioEvent.add", {{"track", track}, {"clip", a}, {"position", 0}, {"length", 48000}, {"volume", -3.0}});
+	REQUIRE(app.waitUntil(
+		[&display, a]
+		{
+			return display.project().at("audioEvents").size() == 1 &&
+				display.project().at("audioEvents")[0].at("clip") == a;
+		}));
+	const double hit = (0.5 - display.view().start) / display.view().scale;
+	drag(cb, hit, 20.0, {"shift"});
+	REQUIRE(app.waitUntil(
+		[&display, b]
+		{
+			return display.project().at("audioEvents").size() == 1 &&
+				display.project().at("audioEvents")[0].at("clip") == b;
+		}));
+	REQUIRE(events().size() == 1);
+	event = events()[0];
+	CHECK(event.at("clip") == b);
+	CHECK(event.at("position") == 0);
+	CHECK(event.at("length") == 24000);
+	CHECK(event.at("volume") == -3.0);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil(
+		[&display, a]
+		{
+			return display.project().at("audioEvents").size() == 1 &&
+				display.project().at("audioEvents")[0].at("clip") == a;
+		}));
+	CHECK(events()[0].at("length") == 48000);
 }

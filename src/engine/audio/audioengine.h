@@ -173,6 +173,14 @@ namespace gnubase::engine
 		using TransportHook = std::function<void(
 			CommandContext& context, const std::string& command, const Json& before, const Json& status)>;
 		void setTransportHook(TransportHook hook) { m_transportHook = std::move(hook); }
+		// Temporarily solos the tracks of a selection for Play Selection Solo and restores the solo state when playback
+		// stops: the project document's, wired in Engine.
+		using SelectionSolo = std::function<void(CommandContext& context, const std::vector<ObjectId>& tracks)>;
+		void setSelectionSolo(SelectionSolo begin, std::function<void(CommandContext&)> restore)
+		{
+			m_selectionSoloBegin = std::move(begin);
+			m_selectionSoloRestore = std::move(restore);
+		}
 
 		// Command thread, after a command changed the user settings audio.portSettings (audioPorts) or
 		// midi.portSettings (midiPorts): emits the audio ports as audio.portsChanged, and the MIDI ports follow their
@@ -507,11 +515,16 @@ namespace gnubase::engine
 		void registerQueueCommands(Engine& engine);    // exportqueue.cpp
 		void registerMidiTapCommands(Engine& engine);  // miditap.cpp
 		void registerAuditionCommands(Engine& engine); // audition.cpp
+		// Any thread but the audio thread: has the command thread end an audition whose end the audio thread reached
+		// (audition.update), once per audition.
+		void postAuditionEnd();
 		void setTransport(const Json& parameters);
+		Json setSelection(const Json& parameters);
+		Json playProjectRange(const std::string& action, CommandContext& context);
 		void locate(const Json& parameters);
-		void sent(bool accepted); // after a transport request
-		bool syncTransport();     // Transport::sync, and the cue thread's copy; whether anything changed
-		void play();
+		void sent(bool accepted);                              // after a transport request
+		bool syncTransport(CommandContext* context = nullptr); // Transport::sync; whether anything changed
+		void play(time::Samples from = -1, time::Samples stopAt = -1);
 		void record(bool on);
 		// Cues where a recording from stop starts playback and returns its count-in (length 0 for none).
 		graph::CountIn cueCountIn();
@@ -600,7 +613,8 @@ namespace gnubase::engine
 		void attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc);
 		// Makes the plugins of instrument slots that only a host process can run (#73): an id the plugin manager knows
 		// gets its file and vendor, another is passed to the host by id.
-		plugins::SlotInstances::RemoteFactory remoteFactory();
+		// patient: the plugins' blocks wait as long as offline ones, for a real-time export (#2430).
+		plugins::SlotInstances::RemoteFactory remoteFactory(bool patient = false);
 		// Emits plugin.changed for the slots whose plugin's status changed since the last call, e.g. to or from
 		// noDevice when the device closed or opened. Without a context, as for a failed command, every client gets it
 		// at once.
@@ -739,6 +753,7 @@ namespace gnubase::engine
 		std::function<RecordSetup()> m_describeRecording; // setRecordSetup
 		Playback m_playback;                              // before m_programs: their track players use it
 		Audition m_audition;
+		std::atomic<uint64_t> m_auditionEndPosted{0}; // the serial of the audition postAuditionEnd last had ended
 		std::map<ObjectId, Playback::Track> m_auditionTracks; // rebuild: each audio track's channel and playlist
 		std::map<ObjectId, std::string> m_mediaPaths;         // rebuild: by media
 
@@ -970,7 +985,13 @@ namespace gnubase::engine
 		std::function<void()> m_cueStartHook;
 		std::mutex m_locateCuedHookMutex; // guards m_locateCuedHook
 		std::function<void()> m_locateCuedHook;
-		TransportHook m_transportHook; // setTransportHook
+		TransportHook m_transportHook;      // setTransportHook
+		SelectionSolo m_selectionSoloBegin; // setSelectionSolo
+		std::function<void(CommandContext&)> m_selectionSoloRestore;
+		// The project window's current selection, for the selection start modes and Play Project Range; -1 without one.
+		time::Samples m_selectionStart = -1;
+		time::Samples m_selectionEnd = -1;
+		std::vector<ObjectId> m_selectionTracks;
 
 		// The dummy device's input generator, if any; runs on the audio thread.
 		std::shared_ptr<graph::Processor> m_generator;

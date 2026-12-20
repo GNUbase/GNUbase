@@ -3571,6 +3571,64 @@ TEST_CASE("the Audition button plays the selected events' section or the active 
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-audition", "checked"); }));
 }
 
+TEST_CASE("the Audition button unchecks by itself when its section has played", "[ui]")
+{
+	Fixture f;
+	f.app.call("audio.setDevice", {{"blockSize", 128}, {"inputChannels", 0}});
+	f.open();
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 1 && f.has(".ape-audition", "checked"); }));
+	const size_t stops = f.ran("audition.stop").size();
+	// Played to the end of the event, offline: half a second is 24000 frames.
+	f.app.call("audio.render", {{"frames", 20000}});
+	f.app.call("transport.get");
+	CHECK(f.has(".ape-audition", "checked"));
+	f.app.call("audio.render", {{"frames", 8000}});
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-audition", "checked"); }));
+	CHECK(f.ran("audition.stop").size() == stops); // the engine ended it, not a click
+	// The next click plays it again at once, not stops a silent audition.
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 2 && f.has(".ape-audition", "checked"); }));
+	CHECK(f.ran("audition.stop").size() == stops);
+}
+
+TEST_CASE("the Audition button plays the tracks of all selected events", "[ui]")
+{
+	Fixture f;
+	f.app.call("audio.setDevice", {{"blockSize", 128}, {"inputChannels", 0}});
+	const uint64_t guitar =
+		f.app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t bridgeEvent = f.app
+									 .call("audioEvent.add",
+										 {{"track", guitar}, {"clip", f.clip}, {"position", g_second / 4},
+											 {"offset", 0}, {"length", g_second / 4}})
+									 .at("event")
+									 .at("id")
+									 .get<uint64_t>();
+	const uint64_t bridge = f.app.call("event.toPart", {{"events", {bridgeEvent}}}).at("events").at(0).get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("audioParts").size() == 2; }));
+	f.openParts({f.part, bridge});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("parts").size() == 2; }));
+	f.app.call("editor.set", {{"editor", "window"}, {"eventSelection", {f.second, bridgeEvent}}});
+	f.selects({f.second, bridgeEvent});
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 1; }));
+	const Json started = f.ran("audition.start").at(0).at("parameters");
+	// From the first selected event's start to the last one's end, on both tracks.
+	CHECK(started.at("position") == g_second / 4);
+	CHECK(started.at("end") == g_second * 3 / 2);
+	CHECK_FALSE(started.contains("track"));
+	std::vector<uint64_t> tracks = started.at("tracks").get<std::vector<uint64_t>>();
+	std::sort(tracks.begin(), tracks.end());
+	CHECK(tracks == std::vector<uint64_t>{f.track, guitar});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-audition", "checked"); }));
+	// It plays both and ends with its section.
+	f.app.call("audio.render", {{"frames", 70000}});
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-audition", "checked"); }));
+}
+
 TEST_CASE("the nudge key commands act on the audio part editor's selected events", "[ui]")
 {
 	Fixture f;
@@ -3967,7 +4025,8 @@ TEST_CASE("Create Groove Quantize Preset acts on the selected event of the audio
 	CHECK(!f.app.keys().canRun("edit.createGrooveQuantize", *window, editorZone));
 	f.click(of(eventSelector(f.second)));
 	f.selects({f.second});
-	CHECK(f.app.keys().canRun("edit.createGrooveQuantize", *window, editorZone));
+	// The app's own selection follows the editor's a step later.
+	REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("edit.createGrooveQuantize", *window, editorZone); }));
 	f.app.keys().run("edit.createGrooveQuantize", Json::object(), *window, editorZone);
 	// The sine has no hitpoints, so the engine refuses the preset; what counts is the event it was asked about.
 	REQUIRE(f.app.waitUntil([&] { return f.ran("quantize.extractGroove").size() == 1; }));

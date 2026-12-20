@@ -470,6 +470,9 @@ namespace gnubase::app
 		bool projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone);
 		void addSamplerKeys();
 		void dropSampleRegion(const engine::Json& region, float x, float y);
+		// Pool clips dragged from the pool panel and dropped outside its window (#2721): x and y are in the pool
+		// window's pixels, or the project window's while the pool is docked; shift replaces the event's clip.
+		void dropPoolClips(const std::vector<uint64_t>& clips, float x, float y, bool shift);
 		// An audio event dragged from the event display and dropped on the sampler panel in a window of its own
 		// (EventDisplay::onDropEventElsewhere, p. 710): x and y are in the project window's pixels.
 		void dropAudioEventElsewhere(uint64_t event, float x, float y);

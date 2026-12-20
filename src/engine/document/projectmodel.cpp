@@ -2002,11 +2002,17 @@ namespace gnubase::engine
 					folderOutput(project, folder.parent), {}, 0.0, 0.0};
 				project.channels[channel.id] = channel;
 				folder.channel = channel.id;
-				context.emit("channel.added", {{"channel", toJson(channel)}});
+				// The folder's own mute and solo (#2726) become its channel's.
+				Channel& added = project.channels.at(channel.id);
+				added.mute = std::exchange(folder.mute, false);
+				added.solo = std::exchange(folder.solo, false);
+				context.emit("channel.added", {{"channel", toJson(added)}});
 				reroute(project, outputs, context);
 				return;
 			}
 			const ObjectId gone = std::exchange(folder.channel, 0);
+			folder.mute = project.channels.at(gone).mute;
+			folder.solo = project.channels.at(gone).solo;
 			project.channels.erase(gone);
 			context.emit("channel.removed", {{"channel", gone}});
 			for (auto lane = project.automation.begin(); lane != project.automation.end();)
@@ -2120,6 +2126,13 @@ namespace gnubase::engine
 			setTimeOffset(project, track, parameters, context); // in the new time base
 			if (parameters.contains("groupChannel"))
 				setGroupChannel(project, track, parameters.at("groupChannel").get<bool>(), context);
+			if (parameters.contains("mute") || parameters.contains("solo"))
+			{
+				require(track.type == TrackType::Folder, "only folder tracks have their own mute and solo");
+				require(track.channel == 0, "a folder with a group channel mutes and solos with the channel");
+				track.mute = parameters.value("mute", track.mute);
+				track.solo = parameters.value("solo", track.solo);
+			}
 			if (parameters.contains("groupEditing"))
 			{
 				require(track.type == TrackType::Folder, "only folder tracks have group editing");
@@ -3165,6 +3178,13 @@ namespace gnubase::engine
 						other.solo = false;
 						context.emit("channel.changed", {{"channel", toJson(other)}});
 					}
+			if (parameters.value("exclusive", false) && parameters.value("solo", false))
+				for (auto& [id, folder] : project.trackById)
+					if (folder.solo)
+					{
+						folder.solo = false;
+						context.emit("track.changed", {{"track", toJson(folder)}});
+					}
 			Json result = {{"channel", toJson(channel)}};
 			context.emit("channel.changed", result);
 			return result;
@@ -3190,7 +3210,21 @@ namespace gnubase::engine
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 				channels.push_back(id);
 			}
-			return {{"channels", std::move(channels)}};
+			// The folders' own buttons (#2726).
+			Json tracks = Json::array();
+			for (auto& [id, track] : project.trackById)
+			{
+				const Track before = track;
+				if (state == "mute")
+					track.mute = false;
+				else if (state == "solo")
+					track.solo = false;
+				if (track == before)
+					continue;
+				context.emit("track.changed", {{"track", toJson(track)}});
+				tracks.push_back(id);
+			}
+			return {{"channels", std::move(channels)}, {"tracks", std::move(tracks)}};
 		}
 
 		BusDirection busDirection(const Json& name)
@@ -4048,6 +4082,12 @@ namespace gnubase::engine
 			event.lane = parameters.value("lane", 0);
 			require(!parameters.contains("length") || event.length > 0, "length must be positive");
 			checkAudioEvent(project, event);
+			if (parameters.contains("snapPoint") && !parameters.at("snapPoint").is_null())
+			{
+				event.snapPoint = parameters.at("snapPoint").get<time::Samples>();
+				require(*event.snapPoint >= event.offset && *event.snapPoint < event.offset + event.length,
+					"snapPoint must be inside the event");
+			}
 			event.id = project.newId();
 			project.audioEvents[event.id] = event;
 			Json result = {{"event", toJson(event)}};
@@ -5609,10 +5649,78 @@ namespace gnubase::engine
 		return frozen;
 	}
 
+	void ProjectModel::beginSelectionSolo(const std::vector<ObjectId>& tracks, CommandContext& context)
+	{
+		if (m_selectionSoloActive)
+			restoreSelectionSolo(context);
+		std::set<ObjectId> targets;
+		for (const ObjectId track : tracks)
+		{
+			const auto found = m_project.trackById.find(track);
+			if (found == m_project.trackById.end() || found->second.channel == 0 ||
+				m_project.channels.count(found->second.channel) == 0)
+				continue;
+			targets.insert(found->second.channel);
+		}
+		if (targets.empty())
+			return;
+		m_selectionSoloBefore.clear();
+		bool changed = false;
+		for (auto& [id, channel] : m_project.channels)
+		{
+			m_selectionSoloBefore.emplace(id, channel.solo);
+			const bool solo = targets.count(id) != 0;
+			if (channel.solo == solo)
+				continue;
+			channel.solo = solo;
+			context.emit("channel.changed", {{"channel", toJson(channel)}});
+			changed = true;
+		}
+		m_selectionSoloActive = true;
+		if (!changed)
+			return;
+		const bool saved = m_savedRevision == m_revision;
+		const bool autoSaved = m_autoSavedRevision == m_revision;
+		publish();
+		if (saved)
+			m_savedRevision = m_revision;
+		if (autoSaved)
+			m_autoSavedRevision = m_revision;
+	}
+
+	void ProjectModel::restoreSelectionSolo(CommandContext& context)
+	{
+		if (!m_selectionSoloActive)
+			return;
+		m_selectionSoloActive = false;
+		bool changed = false;
+		for (auto& [id, channel] : m_project.channels)
+		{
+			const auto found = m_selectionSoloBefore.find(id);
+			if (found == m_selectionSoloBefore.end() || channel.solo == found->second)
+				continue;
+			channel.solo = found->second;
+			context.emit("channel.changed", {{"channel", toJson(channel)}});
+			changed = true;
+		}
+		m_selectionSoloBefore.clear();
+		if (!changed)
+			return;
+		const bool saved = m_savedRevision == m_revision;
+		const bool autoSaved = m_autoSavedRevision == m_revision;
+		publish();
+		if (saved)
+			m_savedRevision = m_revision;
+		if (autoSaved)
+			m_autoSavedRevision = m_revision;
+	}
+
 	void ProjectModel::transportCommandRan(
 		CommandContext& context, const std::string& command, const Json& before, const Json& transport)
 	{
 		const bool stopped = !transport.at("playing").get<bool>();
+		if (stopped)
+			restoreSelectionSolo(context);
 		// A locate while playing, and an arranger jump while playing (arranger.goToStep, arranger.trigger), are
 		// transport jumps for write passes (reference manual p. 894 names the arranger functions next to cycle mode).
 		const bool arrangerJump = command == "arranger.goToStep" || command == "arranger.trigger";
@@ -5879,6 +5987,16 @@ namespace gnubase::engine
 			return;
 		m_project.workspaces = std::move(workspaces);
 		publish();
+	}
+
+	void ProjectModel::setMaxUndoSteps(size_t maxSteps, CommandContext* context)
+	{
+		if (m_history.maxSteps() == maxSteps)
+			return;
+		m_history.setMaxSteps(maxSteps);
+		deleteUnfrozenFiles(false);
+		if (context != nullptr)
+			announceHistory(*context);
 	}
 
 	void ProjectModel::markDefaultQuickControlsPending(ObjectId track)
@@ -6365,16 +6483,19 @@ namespace gnubase::engine
 			[this](CommandContext& context) { return undoOrRedo(context, Direction::Redo, Only::Sampler); });
 		addControl(engine,
 			{"history.set", 1,
-				"Sets the maximum number of undo steps (0: no limit). The oldest steps beyond it are dropped. A "
-				"setting, so it stays when a new project starts.",
-				objectSchema({{"maxSteps", {{"type", "integer"}}}}, {"maxSteps"}), Json::object(), false},
-			[this](CommandContext& context)
+				"Sets the maximum number of undo steps (0: no limit), the user setting editing.maxUndoSteps and the "
+				"preferences dialog's Maximum Undo Steps (reference manual p. 112). The oldest steps beyond it are "
+				"dropped. A setting, so it stays when a new project starts.",
+				objectSchema({{"maxSteps", {{"type", "integer"}, {"minimum", 0}, {"maximum", 100000}}}}, {"maxSteps"}),
+				Json::object(), false},
+			[this, &engine](CommandContext& context)
 			{
 				const auto maxSteps = context.parameters().at("maxSteps").get<int64_t>();
 				require(maxSteps >= 0, "maxSteps must not be negative");
-				m_history.setMaxSteps(static_cast<size_t>(maxSteps));
-				deleteUnfrozenFiles(false);
-				announceHistory(context);
+				if (engine.setting("editing.maxUndoSteps").get<int64_t>() != maxSteps)
+					engine.setSettings(context, {{"editing.maxUndoSteps", maxSteps}});
+				else
+					announceHistory(context);
 				return Json::object();
 			});
 		addControl(engine,
@@ -7070,12 +7191,18 @@ namespace gnubase::engine
 				"its own (reference manual pp. 888, 894), saved with the project: while it or automation.set's trim "
 				"is on, write passes on the track's volume lanes trim them; with automation.set's freezeTrim "
 				"onLeavingTrimMode, the track leaving trim mode (its trimAutomation off while trim is off) freezes "
-				"its trim curves in this undo step.",
+				"its trim curves in this undo step. mute and solo, for a folder without a group channel, are its own "
+				"buttons (reference manual p. 221), saved with the project: while mute is on, every track inside it, "
+				"nested folders included, is silent as if its own mute button were on, and while solo is on, they "
+				"are heard as if each were soloed, with the other soloed channels (channel.set); the tracks' own "
+				"buttons don't change. A folder that gets a group channel gives them to the channel, and takes "
+				"them back from it.",
 				objectSchema(
-					{{"track", idSchema}, {"name", stringSchema}, {"color", color}, {"timeBase", timeBases},
-						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
-						{"enabled", booleanSchema}, {"groupChannel", booleanSchema}, {"groupEditing", booleanSchema},
-						{"picture", stringSchema}, {"drumMap", idSchema}, {"articulationMap", idSchema},
+					{{"track", idSchema}, {"name", stringSchema}, {"mute", booleanSchema}, {"solo", booleanSchema},
+						{"color", color}, {"timeBase", timeBases}, {"timeFormat", timeFormats},
+						{"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema}, {"enabled", booleanSchema},
+						{"groupChannel", booleanSchema}, {"groupEditing", booleanSchema}, {"picture", stringSchema},
+						{"drumMap", idSchema}, {"articulationMap", idSchema},
 						{"nameList", enumSchema({"none", "gm", "pads", "device"})},
 						{"pitchbendGrid",
 							objectSchema({{"show", booleanSchema}, {"snap", booleanSchema},
@@ -7211,8 +7338,7 @@ namespace gnubase::engine
 				"while any channel is "
 				"soloed (solo), only the soloed ones, the channels they play through (groups, instruments) and the "
 				"channels that play into them are heard; exclusive with solo true turns every other channel's solo "
-				"off, "
-				"and does nothing without it; "
+				"off, and every folder's own solo (track.set), and does nothing without it; "
 				"soloDefeat keeps a channel and the channels it plays through heard while others are soloed. listen "
 				"(not MIDI channels) also plays the channel after its fader on the monitoring bus, the main mix, which "
 				"is turned down to the user setting audio.listenDim while any channel listens; the listening channels "
@@ -7406,10 +7532,14 @@ namespace gnubase::engine
 			{"channel.deactivateAll", 1,
 				"Turns a state off on every channel, as the mixer toolbar's Deactivate All Mute, Solo and Listen "
 				"States buttons do: mute, solo (with solo defeat) or listen. One undo step. Returns the channels "
-				"that changed.",
+				"that changed, and the folders without a group channel whose own mute or solo (track.set) it turned "
+				"off.",
 				objectSchema({{"state", enumSchema({"mute", "solo", "listen"})}}, {"state"}),
-				Json{{"type", "object"}, {"properties", {{"channels", {{"type", "array"}, {"items", idSchema}}}}},
-					{"required", {"channels"}}},
+				Json{{"type", "object"},
+					{"properties",
+						{{"channels", {{"type", "array"}, {"items", idSchema}}},
+							{"tracks", {{"type", "array"}, {"items", idSchema}}}}},
+					{"required", {"channels", "tracks"}}},
 				false},
 			deactivateAll);
 
@@ -7529,11 +7659,13 @@ namespace gnubase::engine
 				"lasts at the tempo. offset and length are in the clip's sample frames, length defaulting to the rest "
 				"of the clip. volume is in dB, from -144 to 6 (default 0); a muted event doesn't play. A track plays "
 				"one event at a time: where events overlap, the one added last plays, unless they crossfade; "
-				"event.toFront brings another one to the front. lane puts it on that lane of the track, from 0 "
-				"(default), as event.set does.",
-				objectSchema({{"track", idSchema}, {"clip", idSchema}, {"position", integerSchema},
-								 {"offset", integerSchema}, {"length", integerSchema}, {"volume", numberSchema},
-								 {"mute", booleanSchema}, {"lane", laneSchema}},
+				"event.toFront brings another one to the front. snapPoint is where in the clip (its sample frames) "
+				"the event snaps, inside it; null or left out: its start. lane puts it on that lane of the track, "
+				"from 0 (default), as event.set does.",
+				objectSchema(
+					{{"track", idSchema}, {"clip", idSchema}, {"position", integerSchema}, {"offset", integerSchema},
+						{"length", integerSchema}, {"volume", numberSchema}, {"mute", booleanSchema},
+						{"snapPoint", Json{{"type", {"integer", "null"}}}}, {"lane", laneSchema}},
 					{"track", "clip", "position"}),
 				resultSchema({"event"}), false},
 			addAudioEvent);

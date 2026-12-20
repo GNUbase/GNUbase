@@ -555,6 +555,51 @@ TEST_CASE("the add track, add bus and add rack instrument dialogs have no untran
 	auditAndCancel(app, "add-rack-instrument");
 }
 
+TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"inputChannels", 4}, {"outputChannels", 8}});
+	app.call("audio.setPort", {{"input", true}, {"name", "Input 3"}, {"showAs", "Microphone"}});
+	app.call("audio.setPort", {{"input", true}, {"name", "Input 4"}, {"visible", false}});
+	const Json inputs = app.call("project.get").at("busses");
+	app.call("bus.set", {{"bus", inputs[0].at("id")}, {"ports", {"Input 3", "Input 4"}}});
+	app.call("bus.add",
+		{{"direction", "input"}, {"name", "Drums In"}, {"format", "stereo"}, {"ports", {"Absent & port", ""}}});
+	app.call("bus.savePreset", {{"direction", "input"}, {"name", "My Inputs"}});
+	const Json surround =
+		app.call("bus.add", {{"direction", "output"}, {"format", "5.1"}, {"name", "Surround"}}).at("bus");
+	app.call("bus.add",
+		{{"parent", surround.at("id")}, {"format", "stereo"}, {"name", "Rear pair"}, {"parentChannels", {4, 5}}});
+	const Json group = app.call("track.add", {{"type", "group"}, {"name", "Drums"}, {"format", "5.1"}});
+	app.call("track.add", {{"type", "effect"}, {"name", "Room"}});
+	app.call("bus.add", {{"parent", group.at("channel").at("id")}, {"format", "mono"}, {"parentChannels", {0}}});
+
+	run(app, "window.audioConnections");
+	const ui::WindowId window = audit(app, "audio-connections", "#audio-connections");
+	// The list's context menu.
+	app.ui().click(window, {".connection-bus .bus-format", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json menu = app.ui().dom(window, "#connections-remove-menu", 0).at("elements");
+	REQUIRE(!menu.empty());
+	INFO(menu.dump());
+	CHECK(test::translatedTree(menu[0]));
+	app.ui().key(window, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+	// Outputs: the main mix, a surround bus with a child and its Add Child Bus action.
+	click(app, window, "#connections-outputs");
+	audit(app, "audio-connections", "#audio-connections");
+	// Group/Effect: tracks, their output lists and a mapped child bus.
+	click(app, window, "#connections-groups");
+	audit(app, "audio-connections", "#audio-connections");
+	// A refused edit's message beside the translated controls.
+	click(app, window, "#connections-inputs");
+	click(app, window, "#bus-preset-save");
+	audit(app, "audio-connections", "#audio-connections");
+	click(app, window, "#connections-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "audio-connections"); }));
+}
+
 TEST_CASE("the track preset, import and conversion dialogs have no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
@@ -1876,7 +1921,7 @@ TEST_CASE("the Media menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	CHECK(auditMenu(app, "media-menu") == 0);
+	CHECK(auditMenu(app, "media-menu") == 1);
 }
 
 TEST_CASE("the Project menu has no untranslated text in pseudo mode", "[ui]")

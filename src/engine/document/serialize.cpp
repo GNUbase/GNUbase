@@ -959,8 +959,8 @@ namespace gnubase::engine
 				{{"show", track.pitchbendGrid.show}, {"snap", track.pitchbendGrid.snap}, {"up", track.pitchbendGrid.up},
 					{"down", track.pitchbendGrid.down}, {"link", track.pitchbendGrid.link}}},
 			{"groupEditing", track.groupEditing}, {"lock", track.lock}, {"showClickPatterns", track.showClickPatterns},
-			{"writeAutomation", track.writeAutomation}, {"trimAutomation", track.trimAutomation},
-			{"eventType", track.patternEvents ? "pattern" : "midiPart"}};
+			{"writeAutomation", track.writeAutomation}, {"trimAutomation", track.trimAutomation}, {"mute", track.mute},
+			{"solo", track.solo}, {"eventType", track.patternEvents ? "pattern" : "midiPart"}};
 		Json quickControls = Json::array();
 		for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
 		{
@@ -1136,7 +1136,8 @@ namespace gnubase::engine
 		}
 		const HitpointFilter& filter = clip.hitpointFilter;
 		return {{"id", clip.id}, {"name", clip.name}, {"media", clip.media}, {"fadeIn", toJson(clip.fadeIn)},
-			{"fadeOut", toJson(clip.fadeOut)}, {"folder", clip.folder}, {"regions", std::move(regions)},
+			{"fadeOut", toJson(clip.fadeOut)}, {"folder", clip.folder},
+			{"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)}, {"regions", std::move(regions)},
 			{"hitpoints", std::move(hitpoints)},
 			{"hitpointFilter",
 				{{"threshold", filter.threshold}, {"intensity", filter.intensity},
@@ -3193,6 +3194,9 @@ namespace gnubase::engine
 				track.type == TrackType::Signature && item.value("showClickPatterns", false);   // #101
 			track.writeAutomation = track.channel != 0 && item.value("writeAutomation", false); // #122
 			track.trimAutomation = track.channel != 0 && item.value("trimAutomation", false);
+			// Folders without a group channel (#2726).
+			track.mute = track.type == TrackType::Folder && track.channel == 0 && item.value("mute", false);
+			track.solo = track.type == TrackType::Folder && track.channel == 0 && item.value("solo", false);
 			track.patternEvents = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
 				item.value("eventType", std::string("midiPart")) == "pattern"; // and #1122 MIDI parts
 			// Files from before #195 have no quick controls.
@@ -3643,9 +3647,16 @@ namespace gnubase::engine
 				std::clamp(filter.value("intensity", 0.0), 0.0, 1.0),
 				std::max<time::Samples>(0, filter.value("minimumLength", time::Samples{0})), beats,
 				std::clamp(filter.value("beatsTolerance", 25.0), 1.0, 50.0)};
+			std::optional<time::Samples> snapPoint;
+			if (const Json snap = item.value("snapPoint", Json()); !snap.is_null())
+			{
+				const time::Samples point = snap.get<time::Samples>();
+				if (point >= 0 && point < length)
+					snapPoint = point;
+			}
 			project.clips[id] = {id, item.at("name").get<std::string>(), item.at("media").get<ObjectId>(),
 				fadeFromJson(item.value("fadeIn", Json::object())), fadeFromJson(item.value("fadeOut", Json::object())),
-				item.value("folder", ObjectId{0}), std::move(regions), std::move(hitpoints), hitpointFilter,
+				item.value("folder", ObjectId{0}), snapPoint, std::move(regions), std::move(hitpoints), hitpointFilter,
 				clipWarpFromJson(item.value("warp", Json::object()))};
 		}
 		// A sampler or a drum pad whose clip isn't in the pool plays nothing.

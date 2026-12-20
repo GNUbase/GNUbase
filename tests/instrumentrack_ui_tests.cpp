@@ -2159,3 +2159,79 @@ TEST_CASE("the rack's global quick controls are translated in pseudo mode", "[ui
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-global-settings-menu.open").size() == 1; }));
 	audit("#instrument-global-settings-menu");
 }
+
+TEST_CASE("the instrument panel and its sound preset browser are translated in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	open(app);
+	const ui::WindowId window = edit(app, synth);
+	REQUIRE(app.waitUntil([&] { return elements(app, "valuefield[parameter=0]", window).size() == 1; }));
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+	const auto documentTitle = [&](const std::string& file)
+	{
+		const Json windows = app.ui().windows().at("windows");
+		for (const Json& openWindow : windows)
+			if (openWindow.at("id") == window)
+				for (const Json& document : openWindow.at("documents"))
+					if (std::filesystem::u8path(document.at("source").get<std::string>()).filename().u8string() == file)
+						return document.at("title").get<std::string>();
+		return std::string();
+	};
+	audit("#instrument-panel");
+	CHECK(documentTitle("instrument-panel.rml") == ui::pseudoLocalize("Instrument"));
+
+	// The panel's Functions menu.
+	rightClick(app, "#instrument-title", window);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#instrument-settings-menu.open", window).empty(); }));
+	audit("#instrument-settings-menu");
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-settings-menu.open", window).empty(); }));
+
+	// The preset browser from Default Preset: empty at first, then saving, setting and clearing the default, renaming,
+	// a refused name and removing.
+	click(app, "#instrument-functions", window);
+	click(app, "#instrument-preset-menu-default", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog", window).size() == 1; }));
+	audit("#instrument-presets-dialog");
+	CHECK(documentTitle("instrument-presets.rml") == ui::pseudoLocalize("Instrument Presets"));
+	const auto message = [&]
+	{ return elements(app, "#instrument-preset-message", window)[0].value("text", std::string()); };
+	click(app, "#instrument-preset-show-attributes", window);
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, "#instrument-preset-attributes", window)[0].at("visible") == true; }));
+	audit("#instrument-presets-dialog");
+	click(app, "#instrument-preset-name", window);
+	app.ui().text(window, "Pad");
+	click(app, "#instrument-preset-save", window);
+	REQUIRE(app.waitUntil([&] { return message() == ui::pseudoLocalize("Saved"); }));
+	audit("#instrument-presets-dialog");
+	click(app, "#instrument-preset-default", window);
+	REQUIRE(app.waitUntil([&] { return message() == ui::pseudoLocalize("Default preset set"); }));
+	audit("#instrument-presets-dialog");
+	click(app, "#instrument-preset-default", window);
+	REQUIRE(app.waitUntil([&] { return message() == ui::pseudoLocalize("No default preset"); }));
+	click(app, "#instrument-preset-name", window);
+	app.ui().key(window, "Mod+A");
+	app.ui().text(window, "Stage");
+	click(app, "#instrument-preset-rename", window);
+	REQUIRE(app.waitUntil([&] { return message() == ui::pseudoLocalize("Renamed"); }));
+	audit("#instrument-presets-dialog");
+	click(app, "#instrument-preset-name", window);
+	app.ui().key(window, "Mod+A");
+	app.ui().text(window, "../bad");
+	click(app, "#instrument-preset-save", window);
+	REQUIRE(app.waitUntil([&] { return !message().empty() && message() != ui::pseudoLocalize("Saved"); }));
+	audit("#instrument-presets-dialog");
+	click(app, "#instrument-preset-remove", window);
+	REQUIRE(app.waitUntil([&] { return message() == ui::pseudoLocalize("Removed"); }));
+	audit("#instrument-presets-dialog");
+	click(app, "#instrument-presets-dialog button[result=cancel]", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog", window).empty(); }));
+}

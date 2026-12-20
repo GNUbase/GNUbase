@@ -103,12 +103,12 @@ namespace gnubase::plugin::remote
 		void tailChanged() override { notify(Notification::TailChanged); }
 		void voiceInfoChanged() override { notify(Notification::VoicesChanged); }
 		// The host process acknowledges these and passes them on as notifications; the engine's HostGui gets them in
-		// RemotePlugin::refresh. Editor windows and their keys wait for #69.
+		// RemotePlugin::refresh. Editor windows wait for #69.
 		bool guiRequestResize(uint32_t width, uint32_t height) override;
 		bool guiRequestShow() override;
 		bool guiRequestHide() override;
 		void guiClosed(bool destroyed) override;
-		void guiKeyUnhandled(const KeyEvent& /*key*/) override {}
+		void guiKeyUnhandled(const KeyEvent& key) override;
 		// The engine pushed the channel's info with Message::Create or Message::TrackInfo.
 		void setTrackInfo(TrackInfo info)
 		{
@@ -177,6 +177,8 @@ namespace gnubase::plugin::remote
 		// meaning none; the closed state is 0 none, 1 closed, 2 closed and destroyed.
 		std::atomic<uint64_t> m_guiResize{0};
 		std::atomic<uint8_t> m_guiClosed{0};
+		std::mutex m_keysMutex; // guards m_keys: keys the editor didn't handle, in order, until idle() sends them
+		std::vector<KeyEvent> m_keys;
 		std::atomic<uint32_t> m_resultFlags{0}; // ResultFlags for the next block's result
 
 		// While active: the audio connection, the ports, and what the audio thread works with, allocated here.

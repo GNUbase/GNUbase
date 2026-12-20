@@ -38,15 +38,42 @@ namespace gnubase::tests::vst3adapter
 		Pressure = 14,    // controlled by channel pressure, through the MIDI mapping
 		BankMsb = 15,     // controlled by controller 0, bank select, through the MIDI mapping
 		BankLsb = 16,     // controlled by controller 32, bank select's LSB, through the MIDI mapping
-		HostSupported = 17,   // read only: 1 if the host context's IPlugInterfaceSupport says IMidiMapping is
-							  // supported, otherwise 0
-		HostUnsupported = 18, // read only: 1 if it says IMidiLearn is not supported, otherwise 0
-		Menu = 19,            // hidden: setting it to 1 makes the controller ask its component handler for
-							  // IComponentHandler3, take the host's menu for Gain with createContextMenu, run the
-							  // first entry's target and pop it up; MenuResult reports what it saw
-		MenuResult = 20,      // read only: the items and results of the last Menu trigger, as text
-		ParamCount = 21,
+		HostSupported = 17,     // read only: 1 if the host context's IPlugInterfaceSupport says IMidiMapping is
+								// supported, otherwise 0
+		HostUnsupported = 18,   // read only: 1 if it says IMidiLearn is not supported, otherwise 0
+		Menu = 19,              // hidden: setting it to 1 makes the controller ask its component handler for
+								// IComponentHandler3, take the host's menu for Gain with createContextMenu, run the
+								// first entry's target and pop it up; MenuResult reports what it saw
+		MenuResult = 20,        // read only: the items and results of the last Menu trigger, as text
+		ContextState = 21,      // read only: the process context's state flags / 2^19 at the start of each process call
+		ContextMusic = 22,      // read only: projectTimeMusic
+		ContextBar = 23,        // read only: barPositionMusic
+		ContextContinuous = 24, // read only: continousTimeSamples / 2^20
+		ContextTimeSig = 25,    // read only: time signature numerator / 16
+		HostContextRequirements = 26, // read only: 1 if IPlugInterfaceSupport says IProcessContextRequirements is
+									  // supported, otherwise 0
+		ParamCount = 27,
+
 	};
+
+	// ProcessContext state flag bits, and the scale ContextState reports them with, as bit values for the tests.
+	enum ContextStateFlag : uint32_t
+	{
+		ContextPlaying = 1u << 1,
+		ContextCycleActive = 1u << 2,
+		ContextRecording = 1u << 3,
+		ContextSystemTimeValid = 1u << 8,
+		ContextProjectTimeMusicValid = 1u << 9,
+		ContextTempoValid = 1u << 10,
+		ContextBarPositionValid = 1u << 11,
+		ContextCycleValid = 1u << 12,
+		ContextTimeSigValid = 1u << 13,
+		ContextSmpteValid = 1u << 14,
+		ContextClockValid = 1u << 15,
+		ContextContinuousTimeValid = 1u << 17,
+		ContextChordValid = 1u << 18,
+	};
+	inline constexpr double g_contextStateScale = 524288.0; // 2^19, above the highest flag bit
 
 	// Channel context facts the controller received through IInfoListener, reported as read-only parameter texts. The
 	// ids start above the parameters above so the two groups can grow separately.

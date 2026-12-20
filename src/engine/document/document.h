@@ -782,7 +782,9 @@ namespace gnubase::engine
 		ObjectId media = 0;
 		Fade fadeIn;
 		Fade fadeOut;
-		ObjectId folder = 0;             // the pool folder it is in; 0: the pool's Audio folder itself
+		ObjectId folder = 0; // the pool folder it is in; 0: the pool's Audio folder itself
+		// Where in the clip (its sample frames) it snaps when inserted (reference manual p. 627); none: its start.
+		std::optional<time::Samples> snapPoint;
 		std::vector<ClipRegion> regions; // by start, then id
 		std::vector<Hitpoint> hitpoints; // by position, one at most at each
 		HitpointFilter hitpointFilter;
@@ -1340,6 +1342,11 @@ namespace gnubase::engine
 		// MIDI and instrument tracks: their Event Type (reference manual pp. 142-149, 173-178, #1122) is Pattern
 		// Event, so the parts drawn on them are pattern events (midiPart.add byEventType), rather than MIDI Part.
 		bool patternEvents = false;
+		// Folders without a group channel (#2726, reference manual p. 221): their own mute and solo buttons, which
+		// mute and solo every track inside them as the tracks' own buttons would, without changing those. A folder
+		// with a group channel uses the channel's buttons instead.
+		bool mute = false;
+		bool solo = false;
 	};
 
 	// Whether tracks of a type have versions: audio, instrument and MIDI tracks.
@@ -2622,10 +2629,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const Clip& a, const Clip& b)
 	{
-		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.regions, a.hitpoints, a.hitpointFilter,
-				   a.warp) ==
-			std::tie(
-				b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.regions, b.hitpoints, b.hitpointFilter, b.warp);
+		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.snapPoint, a.regions, a.hitpoints,
+				   a.hitpointFilter, a.warp) ==
+			std::tie(b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.snapPoint, b.regions, b.hitpoints,
+				b.hitpointFilter, b.warp);
 	}
 
 	inline bool operator==(const PoolFolder& a, const PoolFolder& b)
@@ -2845,12 +2852,12 @@ namespace gnubase::engine
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
 				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents, a.writeAutomation,
-				   a.trimAutomation) ==
+				   a.trimAutomation, a.mute, a.solo) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
 				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents, b.writeAutomation,
-				b.trimAutomation);
+				b.trimAutomation, b.mute, b.solo);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan
