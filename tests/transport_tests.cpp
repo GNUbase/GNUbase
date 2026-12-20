@@ -1597,7 +1597,8 @@ TEST_CASE("selection start modes start playback at the selection or the left loc
 	CHECK_THAT(reject(client, "transport.setSelection", {{"start", 2000}, {"end", 1000}}), ContainsSubstring("end"));
 	CHECK_THAT(reject(client, "transport.setSelection", {{"start", 10}, {"end", 20}, {"tracks", {0}}}),
 		ContainsSubstring("tracks"));
-	CHECK_THAT(reject(client, "transport.setSelection", {{"start", 10}}), ContainsSubstring("start and end"));
+	CHECK_THAT(reject(client, "transport.setSelection", {{"start", 10}, {"end", nullptr}}),
+		ContainsSubstring("start and end"));
 }
 
 TEST_CASE("Play Project Range plays from the selection and stops at its bounds", "[integration]")

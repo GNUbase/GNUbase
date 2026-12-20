@@ -5614,17 +5614,18 @@ namespace gnubase::engine
 				"Sets the project window's current selection, which the selection start modes (transport.set "
 				"startMode) and transport.playProjectRange use: start and end in project samples, end at least start, "
 				"or both null for nothing selected; tracks are the selected tracks, by id, that Play Selection Solo "
-				"and "
-				"Loop Selection Solo solo. Returns the selection as set.",
+				"and Loop Selection Solo solo. Returns the selection as set. It changes the transport's selection, not "
+				"the "
+				"project, so it counts as a query: it neither ends nor waits behind a user's gesture steps.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 				"start": {"type": ["integer", "null"], "minimum": 0, "maximum": 281474976710656},
 				"end": {"type": ["integer", "null"], "minimum": 0, "maximum": 281474976710656},
-				"tracks": {"type": "array", "items": {"type": "integer", "minimum": 1}}}})"),
+				"tracks": {"type": "array", "items": {"type": "integer", "minimum": 1}}}, "required": ["start", "end"]})"),
 				Json::parse(R"({"type": "object", "properties": {
 				"start": {"type": ["integer", "null"]}, "end": {"type": ["integer", "null"]},
 				"tracks": {"type": "array", "items": {"type": "integer"}}},
 				"required": ["start", "end", "tracks"]})"),
-				false},
+				true},
 			[this](CommandContext& context) { return setSelection(context.parameters()); });
 		engine.registerCommand(
 			{"transport.playProjectRange", 1,

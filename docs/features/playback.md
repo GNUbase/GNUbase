@@ -22,7 +22,7 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   unchanged without one) or `selectionOrCycleStart` (the selection start, else the left locator); return to start
   position on stop is `returnToStart`. The UI keeps the project window's selection current with
   `transport.setSelection`: the selection range's start and end in project samples, else the selected events' earliest
-  start and latest end, and the tracks they are on. `transport.play` starts from the selected start mode less `preRoll`,
+  start and latest end, and the tracks they are on; it is a query (it changes no project), so the binding sends it without first sending a gesture's waiting steps. `transport.play` starts from the selected start mode less `preRoll`,
   and a play request can stop at a position, at its exact sample and through cycle mode. `transport.playProjectRange`
   runs Transport menu's Play Project Range commands for that selection: start at or stop at the selection bounds, play
   two seconds up to the selection start or end, play the selection, loop the selection (setting the locators and cycle),
