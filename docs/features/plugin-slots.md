@@ -382,6 +382,19 @@ the divider is after every slot.
   `plugin.editorHidden`, `plugin.editorShown` and `plugin.editorClosed`, sees that opening a hidden editor and closing a
   closed one are no-ops without events, and does the same for a hosted instrument slot by its channel id, whose editor
   closes once when another instrument loads.
+- `tests/mcptools_tests.cpp` (`MCP clients list, load, save, step and remove a hosted instrument's presets`): an MCP
+  client scans the test synth, discovers its factory presets through `plugin.presets` and `plugin.presetsChanged`, loads
+  Soft through a job and reads its Volume and Release, undoes and redoes the load, saves and loads a user preset through
+  jobs, steps back before it, and removes it, checking the channel's `instrumentState` and `instrumentParameters` across
+  undo and redo.
+- `tests/mcptools_tests.cpp` (`MCP clients create a standalone rack instrument with a hosted instrument and play MIDI
+  into it`): an MCP client creates a rack return with `instrument.createRack`, checks its folder, name, instrument and
+  that its MIDI track routes to the return's channel, plays a note on that MIDI track and gets the synth's pitch back in
+  the audio and `midi.capture`, and adds another standalone return with `track.add`.
+- `tests/mcptools_tests.cpp` (`MCP clients compensate a hosted instrument's reported latency`): the test format's
+  latency tone and plain tone instruments play a steady tone on two instrument tracks panned apart; the client renders
+  them through the dummy device and checks that both tones start and end at the same frames, the plain path delayed by
+  the other instrument's 128 samples.
 - `tests/instrumenthosting_tests.cpp`: renders a MIDI phrase of the test synth on an instrument track offline, in the
   tests' plugin factory (in process) and through the test plugin host in every hosting mode (shared, per vendor, per
   plugin and per instance), at 1 and 8 processing threads; all renders are bit-identical and match
