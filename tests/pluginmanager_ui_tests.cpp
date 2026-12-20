@@ -119,6 +119,7 @@ namespace
 		app.ui().text(std::nullopt, value);
 	}
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
 	std::string lower(std::string text)
 	{
 		std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
@@ -189,7 +190,6 @@ namespace
 		return nullptr;
 	}
 
-#ifndef GNUBASE_NO_TEST_PLUGINS
 	using Loaded = std::vector<std::unique_ptr<plugin::remote::RemotePlugin>>;
 
 	// Loads the test gain effect and the test synth through the tests' plugin host, while the window is open, and
