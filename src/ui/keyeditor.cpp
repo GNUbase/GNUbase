@@ -14,6 +14,7 @@
 #include "ui/controllerlanes.h"
 #include "ui/cursors.h"
 #include "ui/docking.h"
+#include "ui/markers.h"
 #include "ui/mixer.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
@@ -535,7 +536,8 @@ namespace gnubase::ui
 			R"("><span class="info-empty">No Object Selected</span>)" + info +
 			R"(</div><div class="editor-parts"/><div class="key-editor-body">)" + keysBeside +
 			R"(<div class="key-editor-grid"><div class="key-editor-rows">)" + rows +
-			R"(</div><div class="key-editor-notes"/><div class="key-editor-step-cursor off"/>)"
+			R"(</div><div class="key-editor-marker-lines"/><div class="key-editor-notes"/>)"
+			R"(<div class="key-editor-step-cursor off"/>)"
 			R"(<div class="key-editor-velocity off"/><div class="tool-rectangle"/><div class="key-editor-range"/><div class="key-editor-trim-line"/>)" +
 			(drum ? std::string()
 				  : R"(<div class="key-expression-editor off"><button class="key-expression-type" menu="key-expression-menu)" +
@@ -656,6 +658,12 @@ namespace gnubase::ui
 					showSchemeColors(*colors);
 				if (const auto curve = values.find("editing.stretchCurve"); curve != values.end())
 					m_stretchCurve = curve->get<double>();
+				if (const auto mode = values.find("ui.markerLines"); mode != values.end())
+				{
+					m_markerMode = markerLineMode(*mode);
+					m_markerModeKnown = true;
+					updateMarkers();
+				}
 				if (const auto rate = values.find(g_userFramesPerSecondKey);
 					rate != values.end() && rate->is_number_integer())
 				{
@@ -674,6 +682,14 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok())
 					m_stretchCurve = result.value.at("value").get<double>();
+			});
+		m_binding.send("settings.get", {{"key", "ui.markerLines"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_markerModeKnown) // newer changes win
+					return;
+				m_markerMode = markerLineMode(result.value.at("value"));
+				updateMarkers();
 			});
 		m_binding.send("settings.get", {{"key", "ui.eventColors"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -933,6 +949,7 @@ namespace gnubase::ui
 		}
 		fitView(); // the horizontal zoom on top of the base range
 		updateOrder();
+		updateMarkers();
 		render();
 		showLanes();
 	}
@@ -1712,6 +1729,48 @@ namespace gnubase::ui
 		placeLine();
 		placeExpression();
 		placeRange();
+		placeMarkers();
+	}
+
+	// The marker lines (#2727): the positions of the markers that ui.markerLines shows, from the project, as project
+	// ticks, which the note display and the controller lanes put lines at. Without the project there are none yet.
+	void KeyEditor::updateMarkers()
+	{
+		m_markerTicks.clear();
+		if (m_project.contains("markers") && m_project.contains("tracks"))
+		{
+			const ProjectMarkers markers = readMarkers(m_project, m_userFramesPerSecond);
+			for (const double seconds : markerLineTimes(markers, m_markerMode))
+				m_markerTicks.push_back(markers.time.tempo.toTicks(seconds));
+		}
+		if (m_lanes)
+			m_lanes->setMarkers(m_markerTicks);
+		if (m_to > m_from)
+			placeMarkers();
+	}
+
+	void KeyEditor::placeMarkers()
+	{
+		Rml::Element* layer =
+			m_root.get() != nullptr ? m_root.get()->QuerySelector(".key-editor-marker-lines") : nullptr;
+		if (layer == nullptr)
+			return;
+		const auto wanted = static_cast<int>(m_markerTicks.size());
+		while (layer->GetNumChildren() < wanted)
+		{
+			Rml::ElementPtr line = layer->GetOwnerDocument()->CreateElement("div");
+			line->SetClassNames("key-editor-marker-line");
+			layer->AppendChild(std::move(line));
+		}
+		while (layer->GetNumChildren() > wanted)
+			layer->RemoveChild(layer->GetChild(layer->GetNumChildren() - 1));
+		for (int i = 0; i < wanted; ++i)
+		{
+			const double left = fraction(m_markerTicks[static_cast<size_t>(i)]);
+			// Lines outside the time axis, of the in-place editor's range or a zoomed note display, don't show.
+			setClass(layer->GetChild(i), "off", left < 0.0 || left > 1.0);
+			layer->GetChild(i)->SetProperty(Rml::PropertyId::Left, percent(left * 100.0));
+		}
 	}
 
 	bool KeyEditor::fitLines(const Rml::Context& updated)

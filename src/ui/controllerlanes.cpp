@@ -138,6 +138,22 @@ namespace gnubase::ui
 			return {static_cast<float>(value), Rml::Unit::PERCENT};
 		}
 
+		// The first child of every lane's area: the layer of the key editor's marker lines (#2727), which placeMarkers
+		// fills.
+		constexpr const char* g_markerLines = R"(<div class="lane-marker-lines"/>)";
+
+		// How many of the area's first children are overlays that no item of the lane is: the marker lines' layer and
+		// the pitch bend lane's semitones grid.
+		int overlays(const Rml::Element& area)
+		{
+			int count = 0;
+			while (count < area.GetNumChildren() &&
+				(area.GetChild(count)->IsClassSet("lane-marker-lines") ||
+					area.GetChild(count)->IsClassSet("semitone-grid")))
+				++count;
+			return count;
+		}
+
 		Rml::Property dp(double value)
 		{
 			return {static_cast<float>(value), Rml::Unit::DP};
@@ -929,7 +945,7 @@ namespace gnubase::ui
 				header += "</div></div>";
 				rml += header;
 				headers += header;
-				rml += R"(<div class="controller-lane-area" lane=")" + index + R"(">)";
+				rml += R"(<div class="controller-lane-area" lane=")" + index + R"(">)" + g_markerLines;
 				m_items.emplace_back();
 				rml += articulationArea(m_items.back());
 				// The frame the themes draw while the lane has the keyboard focus, over the lane without taking room
@@ -942,6 +958,7 @@ namespace gnubase::ui
 			rml += R"(<div class="controller-lane-area" lane=")";
 			rml += index;
 			rml += R"(">)";
+			rml += g_markerLines;
 			// The semitones grid the track shows (pp. 1174-1175): a line at each semitone of its range, with the value
 			// beside it, under the steps; code places the lines in percent of the area's height in placeItems.
 			if (lane.type == "pitchBend" && m_pitchbendGrid.value("show", false))
@@ -1171,12 +1188,45 @@ namespace gnubase::ui
 			list->RemoveProperty(Rml::PropertyId::Height);
 	}
 
+	void ControllerLanes::setMarkers(std::vector<int64_t> ticks)
+	{
+		if (ticks == m_markers)
+			return;
+		m_markers = std::move(ticks);
+		placeItems();
+	}
+
 	void ControllerLanes::setRange(int64_t from, int64_t to, const time::TempoMap* tempo)
 	{
 		m_tempo = tempo;
 		m_from = from;
 		m_to = std::max(to, from + 1);
 		placeItems();
+	}
+
+	// The marker lines across a lane (#2727): a line in the area's layer for each of m_markers, in percent of its width
+	// as the items are.
+	void ControllerLanes::placeMarkers(Rml::Element& area) const
+	{
+		Rml::Element* layer = area.GetNumChildren() > 0 ? area.GetChild(0) : nullptr;
+		if (layer == nullptr || !layer->IsClassSet("lane-marker-lines"))
+			return;
+		const auto wanted = static_cast<int>(m_markers.size());
+		while (layer->GetNumChildren() < wanted)
+		{
+			Rml::ElementPtr line = layer->GetOwnerDocument()->CreateElement("div");
+			line->SetClassNames("lane-marker-line");
+			layer->AppendChild(std::move(line));
+		}
+		while (layer->GetNumChildren() > wanted)
+			layer->RemoveChild(layer->GetChild(layer->GetNumChildren() - 1));
+		for (int i = 0; i < wanted; ++i)
+		{
+			const double left =
+				axisFraction(static_cast<double>(m_markers[static_cast<size_t>(i)]), m_from, m_to, m_tempo);
+			setClass(layer->GetChild(i), "off", left < 0.0 || left > 1.0);
+			layer->GetChild(i)->SetProperty(Rml::PropertyId::Left, percent(left * 100.0));
+		}
 	}
 
 	void ControllerLanes::placeItems()
@@ -1187,11 +1237,13 @@ namespace gnubase::ui
 		for (size_t i = 0; list != nullptr && i < m_items.size(); ++i)
 		{
 			Rml::Element* area = list->QuerySelector(".controller-lane-area[lane=\"" + std::to_string(i) + "\"]");
+			if (area != nullptr)
+				placeMarkers(*area);
 			if (area != nullptr && i < m_lanes.size() && m_lanes[i].type == "articulations")
 			{
 				// The items row by row, from the start to the end; a reset has the width its style gives it (p. 1290).
 				size_t next = 0;
-				for (int row = 0; row < area->GetNumChildren(); ++row)
+				for (int row = overlays(*area); row < area->GetNumChildren(); ++row)
 					for (int child = 0; child < area->GetChild(row)->GetNumChildren() && next < m_items[i].size();
 						++child, ++next)
 					{
@@ -1211,9 +1263,9 @@ namespace gnubase::ui
 					}
 				continue;
 			}
-			// The semitones grid (#737) is the area's first child, before the bars and steps.
-			const int gridSkip =
-				area != nullptr && area->GetNumChildren() > 0 && area->GetChild(0)->IsClassSet("semitone-grid") ? 1 : 0;
+			// The marker lines (#2727) and the semitones grid (#737) are the area's first children, before the bars and
+			// steps.
+			const int gridSkip = area != nullptr ? overlays(*area) : 0;
 			for (int child = 0; area != nullptr && child + gridSkip < area->GetNumChildren() &&
 				static_cast<size_t>(child) < m_items[i].size();
 				++child)

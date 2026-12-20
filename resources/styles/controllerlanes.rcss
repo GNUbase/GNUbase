@@ -119,6 +119,31 @@ menuitem.has-events > svg.lane-events
 	flex: 1 1 0;
 }
 
+/* The marker lines across the lane (docs/features/key-editor.md), behind the bars and steps: as in the note display, a
+   layer with a line at each marker, which code places in percent of the area; they take no pointer events. */
+.lane-marker-lines
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.lane-marker-line
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.lane-marker-line.off
+{
+	display: none;
+}
+
 .controller-bar, .controller-step
 {
 	position: absolute;
