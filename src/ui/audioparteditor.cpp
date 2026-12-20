@@ -1680,9 +1680,9 @@ namespace gnubase::ui
 		setClass(m_root ? m_root->QuerySelector(".ape-audition") : nullptr, "checked", m_auditioning);
 	}
 
-	// The Audition button (p. 700): the section from the first to the last selected event, on the first one's track;
-	// with no event selected, from the project cursor to the end of the active part. A second click, or the stop of the
-	// audition, ends it; an audition goes on to its end otherwise, as the engine plays nothing after it.
+	// The Audition button (p. 700): the section from the first to the last selected event, on every track that has a
+	// selected event; with no event selected, from the project cursor to the end of the active part. A second click
+	// ends it, and so does the engine at the section's end (audition.changed), which unchecks the button.
 	void AudioPartEditor::audition()
 	{
 		if (m_auditioning)
@@ -1693,11 +1693,17 @@ namespace gnubase::ui
 		const std::vector<const Event*> events = selectedEvents();
 		if (!events.empty())
 		{
-			double end = 0.0;
+			double start = events.front()->start;
+			double end = events.front()->end;
+			std::vector<uint64_t> tracks;
 			for (const Event* each : events)
-				if (each->track == events.front()->track)
-					end = std::max(end, each->end);
-			startAudition(events.front()->track, samples(events.front()->start), samples(end));
+			{
+				start = std::min(start, each->start);
+				end = std::max(end, each->end);
+				if (std::find(tracks.begin(), tracks.end(), each->track) == tracks.end())
+					tracks.push_back(each->track);
+			}
+			startAudition(tracks, samples(start), samples(end));
 			return;
 		}
 		const auto part = m_parts.find(m_view.value("activePart", uint64_t{0}));
@@ -1709,16 +1715,20 @@ namespace gnubase::ui
 			{
 				const int64_t position = result.ok() ? result.value.value("position", int64_t{0}) : 0;
 				if (!alive.expired() && result.ok() && position < end)
-					startAudition(track, std::max<int64_t>(0, position), end);
+					startAudition({track}, std::max<int64_t>(0, position), end);
 			});
 	}
 
-	void AudioPartEditor::startAudition(uint64_t track, int64_t position, int64_t end)
+	void AudioPartEditor::startAudition(const std::vector<uint64_t>& tracks, int64_t position, int64_t end)
 	{
 		m_auditioning = true;
-		m_auditionTrack = track;
+		m_auditionTrack = tracks.front(); // the result names the first of several
 		renderAudition();
-		Json parameters = {{"track", track}, {"position", position}, {"end", end}};
+		Json parameters = {{"position", position}, {"end", end}};
+		if (tracks.size() == 1)
+			parameters["track"] = tracks.front();
+		else
+			parameters["tracks"] = tracks;
 		if (m_auditionLevel < 1.0)
 			parameters["level"] = m_auditionLevel;
 		m_binding.send("audition.start", std::move(parameters),

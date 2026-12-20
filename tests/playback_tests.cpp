@@ -852,6 +852,122 @@ TEST_CASE("auditioning up to an end plays the track to there and then nothing", 
 	}
 }
 
+TEST_CASE("an audition up to its end ends there and says so, once", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song(64);
+	const TestTrack track = song.addTrack(2);
+	const ObjectId clip = song.addClip(writeRamp(dir, "stereo", 2, 4000));
+	song.add({track.id, 0, 0, 4000, 2}, clip);
+	// The modes of audition.changed that arrived since the last call.
+	const auto announced = [&song]
+	{
+		std::vector<std::string> modes;
+		while (const auto message = song.client.poll())
+			if (const auto* event = std::get_if<gnubase::engine::Event>(&*message);
+				event != nullptr && event->name == "audition.changed")
+				modes.push_back(event->data.at("mode").get<std::string>());
+		return modes;
+	};
+
+	// Without an end it plays on, and so does one that hasn't got there.
+	run(song.client, "audition.start", {{"track", track.id}, {"position", 0}});
+	run(song.client, "audio.render", {{"frames", 1000}});
+	run(song.client, "audition.update");
+	CHECK(announced() == std::vector<std::string>{"play"});
+	run(song.client, "audition.start", {{"track", track.id}, {"position", 100}, {"end", 2000}});
+	run(song.client, "audio.render", {{"frames", 1000}});
+	run(song.client, "audition.update");
+	CHECK(announced() == std::vector<std::string>{"play"});
+
+	// At its end, in the middle of a block of 64, the engine ends it itself, and the streams are closed.
+	run(song.client, "audio.render", {{"frames", 1000}});
+	run(song.client, "transport.get"); // after the update the engine posted
+	CHECK(announced() == std::vector<std::string>{"off"});
+	CHECK(run(song.client, "audition.update") == Json{{"track", 0}, {"media", 0}, {"clip", 0}, {"mode", "off"}});
+	CHECK(announced().empty());
+	// The next click plays it again, and a stop after the end still works.
+	run(song.client, "audition.start", {{"track", track.id}, {"position", 100}, {"end", 500}});
+	run(song.client, "audio.render", {{"frames", 1000}});
+	run(song.client, "transport.get"); // after the update the engine posted
+	CHECK(announced() == std::vector<std::string>{"play", "off"});
+	CHECK(run(song.client, "audition.stop") == Json{{"track", 0}, {"media", 0}, {"clip", 0}, {"mode", "off"}});
+}
+
+TEST_CASE("an audition that another replaced before its end is not ended by the first one's end", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	PlaylistEntry entry;
+	entry.end = 4000;
+	entry.media = 1;
+	Playlist playlist;
+	playlist.layers.push_back({entry});
+	const Playback::Track track{2, std::make_shared<const Playlist>(std::move(playlist))};
+	const std::map<ObjectId, std::string> paths{{1, writeRamp(dir, "mono", 1, 4000)}};
+	Audition audition;
+	std::vector<float> output(size_t{2} * 64);
+	const std::array<float*, 2> outputs{output.data(), output.data() + 64};
+	const std::vector<int> ports{0, 1};
+	const auto block = [&] { audition.process(outputs.data(), 2, ports, 64); };
+
+	audition.play({3, 0, 0}, track, paths, 48000.0, 0, 100, 2, 64);
+	block();
+	CHECK_FALSE(audition.ended());
+	block(); // 128 frames, past the end of 100
+	CHECK(audition.endedSerial() != 0);
+	// A new audition has its own end, though the audio thread has not played a block of it yet.
+	audition.play({3, 0, 0}, track, paths, 48000.0, 0, 1000, 2, 64);
+	CHECK_FALSE(audition.ended());
+	for (int i = 0; i < 15; ++i)
+		block();
+	CHECK_FALSE(audition.ended()); // 960 frames
+	block();
+	CHECK(audition.ended());
+	audition.stop();
+	CHECK_FALSE(audition.ended());
+}
+
+TEST_CASE("auditioning several tracks plays them together", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song(64);
+	const TestTrack first = song.addTrack(2);
+	const TestTrack second = song.addTrack(2);
+	const TestTrack silent = song.addTrack(2);
+	const ObjectId clip = song.addClip(writeRamp(dir, "stereo", 2, 4000));
+	song.add({first.id, 0, 0, 4000, 2}, clip);
+	song.add({second.id, 0, 1000, 3000, 2}, clip);
+	song.add({silent.id, 0, 0, 4000, 2}, clip);
+
+	CHECK(run(song.client, "audition.start", {{"tracks", {first.id, second.id}}, {"position", 100}, {"end", 900}}) ==
+		Json{{"track", first.id}, {"media", 0}, {"clip", 0}, {"mode", "play"}});
+	run(song.client, "audio.render", {{"frames", 1000}});
+	for (int channel = 0; channel < 2; ++channel)
+	{
+		const std::vector<float> output = song.capture(channel, 1000);
+		size_t wrong = 0;
+		for (int64_t i = 0; i < 1000; ++i)
+		{
+			const int64_t position = 100 + i;
+			// The silent track is not among them; each of the two plays from its own event.
+			const float expected = position < 900 ? ramp(position, channel) + ramp(position + 1000, channel) : 0.0f;
+			if (output[static_cast<size_t>(i)] != expected && wrong++ == 0)
+				UNSCOPED_INFO("channel " << channel << ", frame " << i << ": " << output[static_cast<size_t>(i)]
+										 << " instead of " << expected);
+		}
+		CHECK(wrong == 0);
+	}
+
+	CHECK_THAT(song.client.call("audition.start", {{"tracks", {first.id, first.id}}, {"position", 0}}).error,
+		ContainsSubstring("given twice"));
+	CHECK_THAT(song.client.call("audition.start", {{"tracks", {first.id, 99999}}, {"position", 0}}).error,
+		ContainsSubstring("no audio track 99999"));
+	CHECK_THAT(song.client.call("audition.start", {{"tracks", {first.id}}, {"track", first.id}, {"position", 0}}).error,
+		ContainsSubstring("give either"));
+	CHECK_THAT(song.client.call("audition.start", {{"tracks", Json::array()}, {"position", 0}}).error,
+		ContainsSubstring("tracks"));
+}
+
 TEST_CASE("audition preview keeps section timing and applies its level", "[integration]")
 {
 	const gnubase::test::TempDir dir;
