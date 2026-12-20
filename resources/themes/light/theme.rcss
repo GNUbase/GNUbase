@@ -1178,12 +1178,21 @@
 		color: #eef1f5;
 		border-bottom-color: #17202d;
 	}
+	.key-editor-key.mouse-pitch
+	{
+		background-color: #88b5e9;
+	}
+	.key-editor-key.black.mouse-pitch
+	{
+		background-color: #11417b;
+	}
 	.key-editor-key.selected
 	{
 		background-color: #0969da;
 	}
 	.key-editor-key.black.selected
 	{
+		background-color: #0969da;
 		border-bottom-color: #0969da;
 	}
 	.key-editor-grid

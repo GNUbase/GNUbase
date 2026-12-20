@@ -8,7 +8,13 @@ Waveforms draw from cached **peaks**, with sample columns at fine zoom (#83, #21
 - A peak file is valid only for the audio file it was made from: its **stamp** is the file's size, its modification time (nanoseconds since 1970 on every system, so a folder shared between systems keeps its peak files) and an FNV-1a hash of its first 64 KiB. Loading compares all three. Every `media.peaks` query compares the size and time (one `stat`), so a file changed while the project is open gets new peaks.
 - The **peak cache** (`PeakCache`) belongs to the engine. After every command, once the command's own events are sent (so `media.added` comes before `media.peaksReady`), it compares the render snapshot's media files with its own: for a new file, its background worker loads the peak file, or generates the peaks from the audio file in chunks and writes the peak file. A removed file's generation stops at the next chunk. It reports `media.peaksProgress` (at most every 5 %), `media.peaksReady` and `media.peaksFailed` to every client (`Engine::broadcast`). A file that failed is tried again once it changes or appears: one that exists but can't be read keeps its size and time, so it isn't tried on every query.
 - `media.peaks {media, start, frames, pixels, channels}` returns min and max columns from the coarsest level that still has a peak per column, so a view costs a few peaks per column at any zoom and any length: a few milliseconds for a one-hour file (`[slow]` test in `tests/peaks_tests.cpp`). Positions are in the file's sample frames, like audio event offsets. `frames` defaults to the rest of the file from `start`, `channels` to all of them; pixels times channels is at most 262144, so a file with many channels can't make a huge result. The query copies only the peaks its columns read while it holds the peaks' lock, and computes the columns after, so a recorder's `append` never waits for it. While peaks are generated, the frames done so far have columns. `media.peakStatus` reports each file's state.
-- **Recording** appends to peaks as the file grows: `PeakCache::record` returns a `PeakRecorder`, whose `append` the disk thread calls with each block it writes, and whose `finish`, once the file is closed, makes the peaks ready and leaves hashing the file and writing its peak file to the cache's worker. Queries read the growing peaks meanwhile. Peaks never touch audio threads.
+- **Recording** appends to peaks as the file grows: `PeakCache::record` takes the file's temporary media id and returns
+a `PeakRecorder`, whose `append` the disk thread calls with each block it writes, announcing `media.peaksProgress` as it
+grows, and whose `finish`, once the file is closed, makes the peaks ready and leaves hashing the file and writing its
+peak file to the cache's worker. `media.peaks` and `media.peakStatus` answer under that id while the recording runs, and
+the cache drops it once the recording lands in the project or fails. Queries read the growing peaks meanwhile. Peaks
+never touch audio threads. `Recorder` makes the recorders for each track's files and feeds them what it writes,
+including files a 4 GB split starts (`tests/recording_tests.cpp`).
 
 ## Drawing
 
@@ -23,13 +29,21 @@ file that was just written or copied), which would stall the command thread at e
 showed such stalls every second or two for many seconds after writing 345 MB.
 
 `tests/peaks_tests.cpp` compares fine columns with direct sample scans, including subsample zoom, partial cached blocks,
-channel selection and the file end. `tests/sampler_ui_tests.cpp` and `tests/sampleeditor_ui_tests.cpp` check waveform
-variation below the finest cached level in the real views.
+channel selection and the file end. It also checks that a recording's peaks grow with every append, announce
+`media.peaksProgress`, and answer under the recording's temporary media id until the recording lands or fails.
+`tests/sampler_ui_tests.cpp` and `tests/sampleeditor_ui_tests.cpp` check waveform variation below the finest cached
+level in the real views.
 
 The event display ([event-display.md](event-display.md)) draws each audio event's waveform from `media.peaks`, as one more client of the engine API (`ui::EventWaveforms`, `src/ui/eventwaveforms.h`):
 
 - A container `.waveforms` over the event lanes holds a `<waveform>` ([canvas.md](canvas.md)) per audio event around the view: the view and one view's width and height on each side, as the canvas elements build. Events further away have no element, so a project's thousands of events cost only those near the view. Each element lies over its event's lane, spans the event area with the lanes' `start` and `scale`, and has the attribute `media`, so MCP's `ui_dom` shows which file it draws.
-- It asks `media.peaks` for the part of the event around the view, one column per pixel, and asks again when the zoom or the dp ratio changes (a window moved to a monitor with another scale, or another UI scale), when the view leaves that part, and on `media.peaksProgress` and `media.peaksReady` for the event's file, so a waveform fills in while its peaks are generated (and, with #96, while recording). View updates that show the same, such as auto-scroll's while playing, ask nothing: the asked part's ends are kept as computed, so rounding can't make them miss the event's end. A waveform keeps its columns until the next ones arrive, and keeps them across project changes that don't move its event.
+- It asks `media.peaks` for the part of the event around the view, one column per pixel, and asks again when the zoom or
+the dp ratio changes (a window moved to a monitor with another scale, or another UI scale), when the view leaves that
+part, and on `media.peaksProgress` and `media.peaksReady` for the event's file, so a waveform fills in while its peaks
+are generated (and, with #2709, while recording under the take's temporary media id). View updates that show the same,
+such as auto-scroll's while playing, ask nothing: the asked part's ends are kept as computed, so rounding can't make
+them miss the event's end. A waveform keeps its columns until the next ones arrive, and keeps them across project
+changes that don't move its event.
 - Each waveform has at most one `media.peaks` in flight (#390). What the view needs meanwhile, such as the scale of every mouse move of a zoom drag, is asked once the answer is in; the answer is shown only if the view still shows what it was asked for, at that zoom. So a fast zoom drag over many audio events queues one query per waveform on the engine's command thread, not one per mouse move.
 - Once a file's peak file exists, a one-hour event draws at once: the `[slow]` test in `tests/eventdisplay_tests.cpp` adds one and waits for its whole waveform, which took about 30 ms in a local Debug build, loading the peak file included.
 

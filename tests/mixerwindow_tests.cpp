@@ -2104,10 +2104,13 @@ namespace
 	}
 
 	void pickRoute(test::UiApp& app, Window window, uint64_t channel, const char* param, uint64_t destination,
-		const std::vector<std::string>& modifiers)
+		const std::vector<std::string>& modifiers, bool openWithModifiers = false)
 	{
 		const std::string select = strip(channel) + " select[param=" + param + "]";
-		click(app, window, select);
+		if (openWithModifiers)
+			app.ui().click(window, {select, 0, std::nullopt}, ui::MouseButton::Left, 1, modifiers);
+		else
+			click(app, window, select);
 		// An open drop-down lays its options out when drawn, also in a hidden test window.
 		app.ui().screenshot(window, {});
 		auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, select));
@@ -5167,6 +5170,77 @@ TEST_CASE("the Direct Routing section picks destinations, switches and sums them
 	REQUIRE(
 		app.waitUntil([&] { return !has(element(app, window, control("directRouting.routes.2.active")), "checked"); }));
 	CHECK(select("directRouting.routes.1.active") == nullptr);
+}
+
+TEST_CASE("Shift-Alt direct routing sets and activates a slot on the selected channels, and a link group passes "
+		  "Summing Mode on",
+	"[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added reverb = addTrack(app, "effect", "Reverb");
+	const Added delay = addTrack(app, "effect", "Delay");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=directRouting]");
+	REQUIRE(app.waitUntil(
+		[&] { return !has(element(app, window, strip(a.channel) + " [section=directRouting]"), "hidden"); }));
+	app.ui().key(window, "Escape");
+	const auto control = [&](uint64_t channel, const std::string& param)
+	{ return strip(channel) + " [param=\"" + param + "\"]"; };
+	const auto route = [&](uint64_t channel, int slot)
+	{ return channelJson(app, channel).at("directRouting").at("routes").at(slot - 1); };
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(b.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(
+		app.waitUntil([&] { return selectedChannels(app, window) == std::vector<uint64_t>{a.channel, b.channel}; }));
+	const int64_t before = app.call("history.get").at("position").get<int64_t>();
+
+	// The destination picked in one selected channel's slot goes to the other one, in one undo step (p. 493).
+	pickRoute(app, window, a.channel, "directRouting.routes.2.destination", reverb.channel, {"shift", "alt"}, true);
+	REQUIRE(app.waitUntil([&] { return route(b.channel, 2).at("destination") == reverb.channel; }));
+	CHECK(route(a.channel, 2).at("destination") == reverb.channel);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 1);
+
+	// Clicking the slot with Shift+Alt activates it for both; a plain click switches only its own channel back.
+	app.ui().click(window, {control(a.channel, "directRouting.routes.2.active"), 0, std::nullopt},
+		ui::MouseButton::Left, 1, {"shift", "alt"});
+	REQUIRE(app.waitUntil(
+		[&] { return route(a.channel, 2).at("active") == true && route(b.channel, 2).at("active") == true; }));
+	REQUIRE(app.waitUntil(
+		[&] { return !has(element(app, window, control(b.channel, "directRouting.routes.1.active")), "checked"); }));
+	click(app, window, control(b.channel, "directRouting.routes.1.active"));
+	REQUIRE(app.waitUntil([&] { return route(b.channel, 1).at("active") == true; }));
+	CHECK(route(a.channel, 2).at("active") == true);
+	CHECK(route(b.channel, 2).at("active") == false);
+
+	// Picking the destination a slot's list already shows goes on to the other selected channel too.
+	app.call("channel.set",
+		{{"channel", a.channel}, {"directRouting", {{"routes", {{{"slot", 3}, {"destination", delay.channel}}}}}}});
+	const std::string list = strip(a.channel) + " select[param=\"directRouting.routes.3.destination\"]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, list));
+			return select != nullptr && select->GetValue() == std::to_string(delay.channel);
+		}));
+	CHECK(route(b.channel, 3).at("destination") == 0);
+	pickRoute(app, window, a.channel, "directRouting.routes.3.destination", delay.channel, {"shift", "alt"}, true);
+	REQUIRE(app.waitUntil([&] { return route(b.channel, 3).at("destination") == delay.channel; }));
+	CHECK(route(a.channel, 3).at("destination") == delay.channel);
+
+	// Summing Mode in the section's menu goes on to the channels of a link group with Routing (p. 494).
+	app.call("linkGroup.add", {{"channels", {a.channel, b.channel}}});
+	app.ui().click(
+		window, {strip(a.channel) + " [section=directRouting]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&] { return findElement(app, window, "#mixer-direct-routing-menu")->IsClassSet("open"); }));
+	click(app, window, "#mixer-direct-routing-menu [direct-routing=summing]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, b.channel).at("directRouting").at("summing") == true; }));
+	CHECK(channelJson(app, a.channel).at("directRouting").at("summing") == true);
 }
 
 TEST_CASE("send pan controls unlink without moving the dry pan and reset to center", "[ui]")
