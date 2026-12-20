@@ -30,11 +30,13 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -3826,11 +3828,16 @@ TEST_CASE("a strip made again while its fader's step is in flight shows the engi
 	// A slow query, sent just before the shell step: the engine runs everything the UI sends after it only once it is
 	// through, so the step hands on just what is queued already, the wheel turns' steps and the visibility changes,
 	// and none of the project reads they bring on their way. What the rebuilt strip shows can be checked then.
+	// It is through when the test says so, not after a time that a slow machine, or more to draw in the rebuilt strips,
+	// could outlast.
+	const auto through = std::make_shared<std::atomic<bool>>(false);
 	app.engine().registerCommand(
 		{"test.slowRead", 1, "Reads slowly.", engine::CommandInfo{}.parameters, Json::object(), true},
-		[](engine::CommandContext&)
+		[through](engine::CommandContext&)
 		{
-			std::this_thread::sleep_for(std::chrono::milliseconds(500));
+			const auto limit = std::chrono::steady_clock::now() + test::g_waitTimeout;
+			while (!through->load() && std::chrono::steady_clock::now() < limit)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			return Json::object();
 		});
 
@@ -3853,6 +3860,7 @@ TEST_CASE("a strip made again while its fader's step is in flight shows the engi
 	CHECK(valueOf(app, window, fader) == Catch::Approx(-12.1).margin(1e-4));
 
 	// Once the slow query is through, the fader follows the answered step and the engine and the control agree.
+	through->store(true);
 	REQUIRE(app.waitUntil([&] { return valueOf(app, window, fader) == Catch::Approx(-12.2).margin(1e-4); }));
 	CHECK(channelJson(app, guitar.channel).at("volume").get<double>() == Catch::Approx(-12.2).margin(1e-4));
 	CHECK(historyPosition(app) == position + 1); // the gesture's one undo step; visibility isn't one
