@@ -3852,7 +3852,9 @@ TEST_CASE("Quantize and Reset Quantize act on the selected events of the audio p
 	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == off; }));
 	f.click(of(eventSelector(f.first)));
 	f.selects({f.first});
-	CHECK(f.app.keys().canRun("edit.quantize", *window, editorZone));
+	// The command's target is the selection of the view the app took from the engine, which follows the editor's and
+	// the engine's selection a step later: a command run before it has no events to act on.
+	REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("edit.quantize", *window, editorZone); }));
 	CHECK(f.app.keys().canRun("edit.resetQuantize", *window, editorZone));
 	const size_t before = f.steps();
 	f.app.keys().run("edit.quantize", Json::object(), *window, editorZone);
