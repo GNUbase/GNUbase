@@ -1415,7 +1415,64 @@ namespace gnubase::app
 				chooseMidiImport(callingWindow(), parameters.value("newProject", false));
 				return engine::Json::object();
 			});
-		for (const char* command : {"file.importAudio", "file.importMidi", "pool.import"})
+		// File > Export > MIDI File (reference manual pp. 207-208, #2765): the file chosen in the OS's save dialog,
+		// then the MIDI Export Options dialog, which runs this with its options and sends midiFile.export.
+		m_keys.add({"file.exportMidi", "Exports MIDI and instrument tracks as a standard MIDI file.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{
+				ui::FileDialog dialog;
+				dialog.kind = ui::FileDialogKind::Save;
+				dialog.title = "Export MIDI File";
+				dialog.filters = {{"MIDI files", "mid;midi;smf"}, {"All files", "*"}};
+				dialog.location = "Export.mid";
+				dialog.parent = window.id();
+				m_shell.showFileDialog(dialog,
+					[this, id = window.id()](const ui::FileDialogResult& chosen)
+					{
+						if (!chosen.error.empty())
+							logging::warning("The file dialog failed: {}", chosen.error);
+						if (chosen.files.empty())
+							return;
+						ui::Window* found = m_shell.find(id);
+						if (found == nullptr)
+							return;
+						std::filesystem::path file = chosen.files.front();
+						if (file.extension().empty())
+							file += ".mid";
+						openDialog(*found, "midi-export-options.rml", {{"path", file.u8string()}});
+					});
+			}});
+		m_lua.addFunction("ui.midiExport",
+			[this](const engine::Json& parameters)
+			{
+				if (m_eventDisplay == nullptr)
+					return engine::Json::object();
+				engine::Json command = {{"path", parameters.at("path")},
+					{"type", parameters.value("type0", false) ? 0 : 1},
+					{"ppq", static_cast<int>(parameters.at("resolution").get<double>())},
+					{"markers", parameters.value("markers", true)},
+					{"inspectorPatch", parameters.value("inspectorPatch", false)},
+					{"inspectorVolumePan", parameters.value("inspectorVolumePan", false)},
+					{"automation", parameters.value("automation", false)},
+					{"inserts", parameters.value("inserts", false)}, {"sends", parameters.value("sends", false)}};
+				if (parameters.value("locatorRange", false))
+				{
+					const auto left = static_cast<int64_t>(parameters.at("left").get<double>());
+					const auto right = static_cast<int64_t>(parameters.at("right").get<double>());
+					const ui::TimeContext& time = m_eventDisplay->time();
+					command["range"] = {{"start", time.tempo.toTicks(left, time.sampleRate)},
+						{"end", time.tempo.toTicks(right, time.sampleRate)}};
+				}
+				const ui::WindowId window = callingWindow().id();
+				m_binding.send("midiFile.export", std::move(command),
+					[this, window](const engine::Result& result)
+					{
+						if (!result.ok())
+							m_files.showError(window, result.error);
+					});
+				return engine::Json::object();
+			});
+		for (const char* command : {"file.importAudio", "file.importMidi", "file.exportMidi", "pool.import"})
 			m_keys.enableWhen(command, [this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr; });
 		// File > Export (docs/features/mixdown.md): the Export Audio Mixdown dialog, and Quick Audio Export into a WAV
 		// file chosen in the OS's file dialog.
