@@ -40,11 +40,12 @@ manual pp. 160–161, 221–226). Adding, nesting, moving and folding folders is
   inside the folder, nested folders and their group channels included, as muted while the folder is, and as soloed
   while it is, so the usual solo rules apply: the tracks inside and what they play through stay heard, other soloed
   channels are heard too, solo defeat keeps a channel heard, and a muted track inside stays silent. The tracks' own
-  buttons don't change, and a mute lane that plays on a track still overrides the mute, as it does the track's own
-  button. A soloed folder with no track inside it solos nothing. Turning the group channel on gives the folder's mute
-  and solo to the channel, turning it off takes them back. `channel.set` with `solo` and `exclusive` and
-  `channel.deactivateAll` (state `mute` or `solo`, which also returns the `tracks` it changed) reset the folders' too.
-  Renders in place take what plays without solo, folders' solo included.
+  buttons don't change, and a muted folder wins over the mute lanes of the tracks inside it, a nested folder's group
+  channel's too: they are left out of the render snapshot, since a folder without a group channel has no automation
+  that could override its button. A soloed folder with no track inside it solos nothing. Turning the group channel on
+  gives the folder's mute and solo to the channel, turning it off takes them back. `channel.set` with `solo` and
+  `exclusive` and `channel.deactivateAll` (state `mute` or `solo`, which also returns the `tracks` it changed) reset
+  the folders' too. Renders in place take what plays without solo, folders' solo included.
 - **Events:** `channel.added` and `channel.removed` for the group channel, `channel.changed` for each rerouted
   channel, `track.changed` for recolored tracks, besides `track.moved` and `track.changed`.
 - **DAWproject:** a folder is a track with child tracks; one with a group channel has a channel that the tracks
@@ -85,8 +86,9 @@ manual pp. 160–161, 221–226). Adding, nesting, moving and folding folders is
 ## Not yet
 
 Event details instead of data blocks on folders, and automation instead of data on folders with a group channel
-(p. 222); the mixer's Deactivate All buttons lighting for a folder's mute or solo; phase-coherent warping of the edit group (p. 196); the
-modified folder icon; the folder's channel in the mixer, and moving channels into folders there; Deep Track Folding;
+(p. 222); the Deactivate All buttons of the project window toolbar and the mixer lighting for a folder's mute or
+solo, and the project rule editor seeing them (#2745); phase-coherent warping of the edit group (p. 196); the modified
+folder icon; the folder's channel in the mixer, and moving channels into folders there; Deep Track Folding;
 and a folder's data blocks following an event drag (they move on the drop).
 
 ## Checks

@@ -1192,11 +1192,12 @@ TEST_CASE("a folder without a group channel mutes and solos the tracks inside it
 	Client client(engine);
 	const ObjectId folder = addTrack(client, {{"type", "folder"}});
 	const ObjectId inside = addTrack(client, {{"type", "audio"}, {"parent", folder}});
+	const ObjectId midi = addTrack(client, {{"type", "midi"}, {"parent", folder}});
 	const ObjectId nested = addTrack(client, {{"type", "folder"}, {"parent", folder}, {"groupChannel", true}});
 	const ObjectId deep = addTrack(client, {{"type", "audio"}, {"parent", nested}});
 	const ObjectId outside = addTrack(client, {{"type", "audio"}});
 	const ObjectId other = addTrack(client, {{"type", "audio"}});
-	const std::vector<ObjectId> all = {inside, nested, deep, outside, other};
+	const std::vector<ObjectId> all = {inside, midi, nested, deep, outside, other};
 	const auto silentOnes = [&engine, &all]
 	{
 		const RenderSnapshot& snapshot = engine.renderSnapshots().acquire();
@@ -1214,7 +1215,7 @@ TEST_CASE("a folder without a group channel mutes and solos the tracks inside it
 	size_t before = steps();
 	CHECK(run(client, "track.set", {{"track", folder}, {"mute", true}}).at("track").at("mute") == true);
 	CHECK(steps() == before + 1);
-	CHECK(silentOnes() == std::vector<ObjectId>{inside, nested, deep});
+	CHECK(silentOnes() == std::vector<ObjectId>{inside, midi, nested, deep});
 	CHECK(channelOf(client, inside).at("mute") == false);
 	CHECK(channelOf(client, deep).at("mute") == false);
 	run(client, "track.set", {{"track", folder}, {"mute", false}});
@@ -1237,17 +1238,26 @@ TEST_CASE("a folder without a group channel mutes and solos the tracks inside it
 	run(client, "channel.set", {{"channel", channelOf(client, inside).at("id")}, {"mute", true}});
 	CHECK(silentOnes() == std::vector<ObjectId>{inside, outside, other});
 	run(client, "channel.set", {{"channel", channelOf(client, inside).at("id")}, {"mute", false}});
+	// With the folder not soloed, a track inside with solo defeat stays heard while another track is soloed.
+	run(client, "track.set", {{"track", folder}, {"solo", false}});
+	run(client, "channel.set", {{"channel", channelOf(client, other).at("id")}, {"solo", true}});
+	CHECK(silentOnes() == std::vector<ObjectId>{inside, midi, nested, deep, outside});
+	run(client, "channel.set", {{"channel", channelOf(client, inside).at("id")}, {"soloDefeat", true}});
+	CHECK(silentOnes() == std::vector<ObjectId>{midi, nested, deep, outside});
+	run(client, "channel.set", {{"channel", channelOf(client, inside).at("id")}, {"soloDefeat", false}});
+	run(client, "channel.set", {{"channel", channelOf(client, other).at("id")}, {"solo", false}});
+	run(client, "track.set", {{"track", folder}, {"solo", true}});
 
 	// Exclusive solo and Deactivate All Solo States turn the folder's solo off too.
 	run(client, "channel.set", {{"channel", channelOf(client, other).at("id")}, {"solo", true}, {"exclusive", true}});
 	CHECK(track(client, folder).at("solo") == false);
-	CHECK(silentOnes() == std::vector<ObjectId>{inside, nested, deep, outside});
+	CHECK(silentOnes() == std::vector<ObjectId>{inside, midi, nested, deep, outside});
 	run(client, "track.set", {{"track", folder}, {"solo", true}});
 	run(client, "track.set", {{"track", folder}, {"mute", true}});
-	run(client, "channel.deactivateAll", {{"state", "solo"}});
+	CHECK(run(client, "channel.deactivateAll", {{"state", "solo"}}).at("tracks") == Json::array({folder}));
 	CHECK(track(client, folder).at("solo") == false);
 	CHECK(track(client, folder).at("mute") == true);
-	run(client, "channel.deactivateAll", {{"state", "mute"}});
+	CHECK(run(client, "channel.deactivateAll", {{"state", "mute"}}).at("tracks") == Json::array({folder}));
 	CHECK(track(client, folder).at("mute") == false);
 	CHECK(silentOnes().empty());
 	run(client, "history.undo");
@@ -1271,6 +1281,25 @@ TEST_CASE("a folder without a group channel mutes and solos the tracks inside it
 	CHECK(track(client, folder).at("solo") == false);
 	run(client, "history.redo");
 	CHECK(track(client, folder).at("solo") == true);
+
+	// A muted folder wins over the mute lanes of the tracks inside it, a nested folder's group channel's too; an
+	// unmuted folder leaves them playing.
+	run(client, "track.set", {{"track", folder}, {"solo", false}, {"mute", false}});
+	for (const ObjectId id : {inside, nested})
+	{
+		const ObjectId lane = run(client, "automationLane.add", {{"track", id}, {"target", {{"type", "mute"}}}})
+								  .at("lane")
+								  .at("id")
+								  .get<ObjectId>();
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.0}}}}});
+	}
+	CHECK(silentOnes().empty());
+	run(client, "track.set", {{"track", folder}, {"mute", true}});
+	CHECK(silentOnes() == std::vector<ObjectId>{inside, midi, nested, deep});
+	for (const RenderAutomationLane& lane : renderChannel(engine.renderSnapshots().acquire(), inside).automation)
+		CHECK(lane.target.type != AutomationTargetType::Mute);
+	run(client, "track.set", {{"track", folder}, {"mute", false}});
+	CHECK(silentOnes().empty());
 }
 
 TEST_CASE("listening channels feed the listen bus; MIDI channels can't listen", "[unit]")
