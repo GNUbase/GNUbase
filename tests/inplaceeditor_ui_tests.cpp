@@ -189,6 +189,28 @@ namespace
 	};
 }
 
+TEST_CASE("the in-place editor lights the row keyboard's key at the mouse's pitch in its note display", "[ui]")
+{
+	// Reference manual p. 1204: the keyboard beside the grid in the track's row.
+	Fixture f;
+	f.app.call("editor.inPlace", {{"tracks", {f.track}}, {"open", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(f.editor() + " .key-note").size() == 2; }));
+	f.scroll(64);
+	f.app.ui().move(std::nullopt, f.at(g_bar + g_quarter, 64));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const std::string first = f.keys() + " .key-editor-key[pitch=\"64\"]";
+	REQUIRE(f.app.waitUntil([&] { return f.has(first, "mouse-pitch"); }));
+	f.app.ui().move(std::nullopt, f.at(g_bar + g_quarter, 65));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const std::string second = f.keys() + " .key-editor-key[pitch=\"65\"]";
+	REQUIRE(f.app.waitUntil([&] { return f.has(second, "mouse-pitch"); }));
+	CHECK_FALSE(f.has(first, "mouse-pitch"));
+	// Off the note display, over the track list's Add Track button, the highlight goes.
+	f.app.ui().move(std::nullopt, ui::Target{"#add-track", 0, std::nullopt});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(second, "mouse-pitch"); }));
+}
+
 TEST_CASE("the in-place editor opens over its track's lane with the notes on the timeline", "[ui]")
 {
 	Fixture f;

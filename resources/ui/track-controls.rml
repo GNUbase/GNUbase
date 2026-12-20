@@ -146,16 +146,18 @@
 
 		-- The controls each type can show (ui/tracklist.h applies the same), and how the dialog names them.
 		local available = {
-			audio = {"mute", "solo", "record", "monitor", "read", "write", "timeBase", "channelConfiguration"},
+			-- Volume and Pan: reference manual p. 192.
+			audio = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
+				"channelConfiguration"},
 			-- Edit In-Place and Programs: reference manual p. 194
-			instrument = {"mute", "solo", "record", "monitor", "read", "write", "timeBase", "program",
-				"editInPlace"},
-			-- MIDI Channel: reference manual p. 349; Programs: p. 195
-			midi = {"mute", "solo", "record", "monitor", "read", "write", "timeBase", "midiChannel", "output",
+			instrument = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
 				"program", "editInPlace"},
-			group = {"mute", "solo", "read", "write", "timeBase", "channelConfiguration"},
-			effect = {"mute", "solo", "read", "write", "timeBase", "channelConfiguration"},
-			folder = {"mute", "solo", "read", "write", "groupEditing"}, -- reference manual p. 196
+			-- MIDI Channel: reference manual p. 349; Programs: p. 195; Volume and MIDI Pan: p. 193
+			midi = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
+				"midiChannel", "output", "program", "editInPlace"},
+			group = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "channelConfiguration"},
+			effect = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "channelConfiguration"},
+			folder = {"mute", "solo", "read", "write", "volume", "pan", "groupEditing"}, -- reference manual p. 196
 			tempo = {"tempoTrack", "currentTempo", "tempoType"},
 			-- reference manual pp. 422-423
 			marker = {"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
@@ -167,6 +169,8 @@
 			record = gnubase.ui.translate{id="trackControls.control.record"},
 			monitor = gnubase.ui.translate{id="trackControls.control.monitor"},
 			read = gnubase.ui.translate{id="trackControls.control.read"},
+			volume = gnubase.ui.translate{id="trackControls.control.volume"},
+			pan = gnubase.ui.translate{id="trackControls.control.pan"},
 			write = gnubase.ui.translate{id="trackControls.control.write"},
 			timeBase = gnubase.ui.translate{id="trackControls.control.timeBase"},
 			tempoTrack = gnubase.ui.translate{id="trackControls.control.tempoTrack"},
@@ -235,12 +239,16 @@
 			end
 		end
 
-		-- The rows of controls; the visible list's (type given) show the number of the group a control is in.
-		local function rows(controls, type)
+		-- The rows of controls; numbered shows the visible list's group numbers for the type.
+		local function rows(controls, type, numbered)
 			local rml = {}
 			for _, control in ipairs(controls) do
-				local group = type and groupIndex(type, control)
-				rml[#rml + 1] = '<listitem value="' .. control .. '">' .. escape(names[control]) ..
+				local group = numbered and groupIndex(type, control)
+				local name = names[control]
+				if type == "midi" and control == "pan" then
+					name = gnubase.ui.translate{id="trackControls.control.midiPan"}
+				end
+				rml[#rml + 1] = '<listitem value="' .. control .. '">' .. escape(name) ..
 					(group and '<span class="group-number text-muted">' .. group .. "</span>" or "") .. "</listitem>"
 			end
 			return table.concat(rml)
@@ -402,7 +410,7 @@
 				end
 			end
 			local function pick(list, id)
-				document:GetElementById(id).inner_rml = rows(list, id == "visible-controls" and type or nil)
+				document:GetElementById(id).inner_rml = rows(list, type, id == "visible-controls")
 				local picked = {}
 				for _, control in ipairs(selected or {}) do
 					if contains(list, control) then

@@ -246,6 +246,11 @@ namespace gnubase::ui
 		// The note display's pointer for where the mouse is (docs/features/pointers.md), over the element at the x in
 		// the window, with the modifiers held: resize where a press resizes a note, else the tool's.
 		void showPointer(Rml::Element& target, float mouseX, HeldModifiers keys);
+		// The pitch row under the mouse in the note display (pp. 1203-1204), or -1 outside it or in the drum editor.
+		int pitchUnder(const Rml::Element* target, float mouseX, float mouseY) const;
+		// The key at the mouse's pitch in the piano keyboard is highlighted (.mouse-pitch), p. 1204.
+		void showMousePitch(int pitch);
+		void applyMousePitch();
 		// Starts drawing a note at the snapped position under the press, as the draw tool's press does.
 		void startDraw(double ticks);
 		// Takes the drawn note out of the grid, into m_removedDrawn.
@@ -549,8 +554,9 @@ namespace gnubase::ui
 		bool m_stretch = false;          // the object selection tool's Sizing Applies Time Stretch (#1856)
 		double m_stretchCurve = 0.0;     // its accelerando (below 0) or ritardando, editing.stretchCurve
 		std::unique_ptr<ControllerLanes> m_lanes;
-		float m_mouseX = 0.0F;         // the last mouse move's x in the window, for showPointer while the mouse rests
-		bool m_expressionOpen = false; // the expression editor (p. 1308)
+		float m_mouseX = 0.0F; // the last mouse move's x in the window, for showPointer while the mouse rests
+		int m_mousePitch = -1; // the note display's pitch under the mouse, for the keyboard's highlight (p. 1204)
+		bool m_expressionOpen = false;                  // the expression editor (p. 1308)
 		std::pair<uint64_t, uint64_t> m_expressionNote; // the note double-clicked to open it: part, id
 		float m_expressionWide = 0.0F;       // the grid's width placeExpression placed it for, which fitLines follows
 		std::map<int64_t, double> m_painted; // the draw tool's points in it, project ticks

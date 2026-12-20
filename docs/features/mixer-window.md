@@ -109,8 +109,8 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
       .mixer-direct-routing[section=directRouting]   Direct Routing (audio channels), hidden by default (routing.md)
       .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md):
-        .mixer-quick-controls-header, contextmenu #mixer-quickcontrols-menu (combined or separate view),
-        .mixer-quick-control
+        .mixer-quick-controls-header, contextmenu #mixer-quickcontrols-menu (combined or separate view, Show Automated
+        QC Assignments), .mixer-quick-control
       .mixer-notes[section=notes]       Notepad, hidden by default: textarea.mixer-notes-field
       .mixer-fader[section=fader]       Fader: the panner (.mixer-pan), M, S and L (button[control], solo-mute-listen.md), the fader and .mixer-volume
         .mixer-automation              R, W and T (button[control=read], [control=write], [control=trim], automation.md)
@@ -218,13 +218,15 @@ control's last step answered, its strip shows the engine's value; a refused one 
   Constrain Delay Compensation ([latency-and-monitoring.md](latency-and-monitoring.md)), the user setting
   `audio.constrainLatency`; and EQ/Filter Transition, a submenu whose Soft and Quick items set the user setting
   `audio.eqTransition` and are checked as it says: there the strips' cut filters and equalizers take their changes at
-  once instead of gliding ([channel-strip.md](channel-strip.md)). Save Selected Channels and Load Selected Channels open
-  the file dialog in the mixer's window and then send `mixer.saveChannels` or `mixer.loadChannels` with the selected
-  channels in the mixer's order, disabled while no such channel is selected; Reset Mixer Channels sends
-  `mixer.resetChannels` with the selected channels, or without any when none is selected; Link Mixer Windows (p. 462)
-  sends `mixer.set` `linked` and is checked while the window is linked, and is not in the lower zone's menu. Global
-  Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter position and Reset Meters,
-  p. 467), which follow the meter settings in both menus.
+  once instead of gliding ([channel-strip.md](channel-strip.md)). Direct Routing: Summing Mode (pp. 492, 494), a toggle
+  that sets Summing Mode for every selected audio channel and output bus with direct routing in one undo step, enabled
+  while one is selected and checked while all of them sum ([routing.md](routing.md)). Save Selected Channels and Load
+  Selected Channels open the file dialog in the mixer's window and then send `mixer.saveChannels` or
+  `mixer.loadChannels` with the selected channels in the mixer's order, disabled while no such channel is selected;
+  Reset Mixer Channels sends `mixer.resetChannels` with the selected channels, or without any when none is selected;
+  Link Mixer Windows (p. 462) sends `mixer.set` `linked` and is checked while the window is linked, and is not in the
+  lower zone's menu. Global Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter
+  position and Reset Meters, p. 467), which follow the meter settings in both menus.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
   window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Quick Controls, Notepad and Fader,
   and reorders them, with Show All, Reset All and presets ([docking.md](docking.md)). Its Trim Automation toggle sets
@@ -342,8 +344,8 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 The right zone; the channel overview and the meter bridge; channel visibility configurations, the transport buttons of
 the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the
-Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels, the Functions
-menu's Direct Routing Summing Mode item and After Fader Listen Mode. The windows' places are kept in `ui.layout` and
+Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels and After Fader
+Listen Mode. The windows' places are kept in `ui.layout` and
 workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks
@@ -422,7 +424,8 @@ workspaces ([workspaces.md](workspaces.md)).
   Channels on the selection or on every channel, Save and Load Selected Channels through the file dialog in the mixer's
   window, and EQ/Filter Transition, whose Quick item saves the user setting `audio.eqTransition` and whose checks follow
   it when the engine changes it. The Quick Controls section header's Show Quick Controls as menu switches its strips
-  between combined and separate layouts and is translated in pseudo mode.
+  between combined and separate layouts, its Show Automated QC Assignments opens the strip's automated parameters'
+  automation tracks without an undo step, and the header and menu are translated in pseudo mode.
 - `tests/mixerwindow_tests.cpp`: Shift+Alt routing with the mouse and the keyboard, including a bus already selected, No
   Bus, plain choices after modified ones, mixed channel selections, MIDI outputs, one-step undo and redo, routing to a
   selected group while it keeps its output, and skipping a selected audio input whose own list excludes the source.

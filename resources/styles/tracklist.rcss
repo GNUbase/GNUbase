@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The track list's Volume and Pan controls (docs/features/track-list.md, reference manual pp. 192-193): compact
+   horizontal sliders, so a row's controls area holds the two side by side on one line under the buttons. */
+
+.track-list .track-controls slider
+{
+	width: 56dp;
+	margin-left: 2dp;
+}
