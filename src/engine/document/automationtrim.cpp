@@ -307,4 +307,19 @@ namespace gnubase::engine
 			points.push_back(*point);
 		return points;
 	}
+
+	void freezeLaneTrim(Project& project, AutomationLane& lane)
+	{
+		if (lane.trim.empty())
+			return;
+		std::vector<AutomationPoint> played = playedCurve(project, lane);
+		lane.points.clear();
+		lane.trim.clear();
+		for (AutomationPoint& point : played)
+		{
+			if (point.id == 0) // trimmedCurve keeps the ids of the points it leaves as they are
+				point.id = project.newId();
+			lane.points[point.id] = point;
+		}
+	}
 }

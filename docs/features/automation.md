@@ -186,8 +186,18 @@ releases the lane, as of now, where the locate ended the pass, not at its old sa
   freeze, neither freeze changes the project. DAWproject's automation gets the curve as it plays, with the trim, and so
   does Combine Automation (`linkGroup.combineAutomation`), which leaves the lanes it rewrites without a trim curve. The
   trim curve's positions change with the points' when the track's time base or the project's sample rate changes, and a
-  lower `maxVolume` limits its changes to the smaller range. Edits of a lane's points (moving, copying, automation
-  following events) leave its trim curve as it is. While a lane keeps a trim curve, its automation track shows the
+  lower `maxVolume` limits its changes to the smaller range. With Trim on for the lane's track (`automation.set`'s
+  `trim` or the track's `trimAutomation`) all editing affects the trim curve of a volume lane (p. 888):
+  `automationPoint.add`, `automationPoint.set` and `automationPoint.remove` edit it instead of the points, as
+  `automationLane.set`'s `trim` takes it (values are changes in dB, at most the whole range either way), and their `trim`
+  parameter says it either way (`false` edits the points with Trim on, `true` the trim curve with it off). The automation
+  tracks send `trim` false until they edit the trim curve themselves; the range commands and `automation.paste` still
+  change the points only (#2485). Edits that cut or move a lane's points freeze its trim curve first, so that what they
+  cut or move is the curve the lane plays, and the trim curve leaves the lane: Delete Automation in Range
+  (`automation.delete` with a range, p. 889), Delete Time and Insert Silence (`range.delete` with `time`,
+  `range.insertSilence`) on the lanes of their tracks, automation following events that move points (`followsEvents`),
+  and `track.import` at another position or with a range (the file's lanes). Other edits of a lane's points (copying,
+  other range commands) leave its trim curve as it is. While a lane keeps a trim curve, its automation track shows the
   points lighter (the lane's `.trimmed`) and the curve it plays, with the trim, darker over them (`curve.trimmed-curve`,
   p. 888); the points stay what its tools edit. The automation panel's Automation Functions menu freezes the trim curves
   of every track, or of the selected ones ([automation-panel.md](automation-panel.md)), and a parameter's automation
@@ -426,7 +436,13 @@ Nothing of the CC automation input (#2502, #2542) is left open.
   undone with the `track.set`; switching trim off leaves the trim curves of a track with a trim mode of its own, and a
   track leaving its own trim mode while trim is on freezes nothing; `trimAutomation` is saved with the project and
   refused on tracks without a channel. The track list's and mixer's trim switches are checked in
-  `tests/tracklist_tests.cpp` and `tests/mixerwindow_tests.cpp`.
+  `tests/tracklist_tests.cpp` and `tests/mixerwindow_tests.cpp`. `tests/automationtrim_tests.cpp` also checks that
+  automationPoint.add, set and remove edit the trim curve while Trim is on for a track or for all, with `trim` either way,
+  on volume lanes only and within the range, and that Delete Automation in Range, Delete Time, Insert Silence, automation
+  following a moved part and a track import at the cursor or with a range freeze the trim curve first, leaving other
+  tracks' lanes alone. `tests/automationwrite_tests.cpp` checks `writingDeltas` (the deviation from the previous curve, in
+  trim mode and without automation) and that `automation.syncLaps` ends a lapped pass without a next write;
+  `tests/automation_tests.cpp` that a live cycle ends it by itself.
 
 - `tests/automation_tests.cpp`: mute lanes as step curves that override the button; switching between the button and
 mute automation lets no audio through at block sizes 64 and 512, and the channel is heard afterwards; a MIDI track's

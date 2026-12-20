@@ -1358,16 +1358,39 @@ namespace gnubase::engine
 			return {{"lanes", std::move(lanes)}};
 		}
 
-		Json addAutomationPoints(Project& project, CommandContext& context)
+		// The range of a trim curve's values: its changes, at most the whole range of the target either way.
+		std::pair<double, double> trimRange(const Project& project, const AutomationLane& lane)
+		{
+			const std::pair<double, double> range = automationRange(project, lane);
+			return {range.first - range.second, range.second - range.first};
+		}
+
+		// The points an automationPoint command edits: the lane's, or with trim its trim curve (#2485).
+		std::map<ObjectId, AutomationPoint>& editedPoints(AutomationLane& lane, bool trim)
+		{
+			return trim ? lane.trim : lane.points;
+		}
+
+		void announcePoints(
+			AutomationLane& lane, bool trim, const char* event, const Json& points, CommandContext& context)
+		{
+			if (trim) // the lane carries its trim curve
+				context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+			else
+				context.emit(event, {{"lane", lane.id}, {"points", points}});
+		}
+
+		Json addAutomationPoints(Project& project, CommandContext& context, bool trim)
 		{
 			const Json& parameters = context.parameters();
 			AutomationLane& lane = find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
 			const Json& items = parameters.at("points");
-			const std::pair<double, double> range = automationRange(project, lane);
-			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
-			const bool stepped = lane.target.type == AutomationTargetType::Mute ||
-				lane.target.type == AutomationTargetType::SendOn ||
-				lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped);
+			const std::pair<double, double> range = trim ? trimRange(project, lane) : automationRange(project, lane);
+			const std::optional<processors::ParameterInfo> parameter =
+				trim ? std::nullopt : automatedParameter(project, lane);
+			const bool stepped = !trim &&
+				(lane.target.type == AutomationTargetType::Mute || lane.target.type == AutomationTargetType::SendOn ||
+					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
 			const Track& track = project.trackById.at(lane.track);
 			std::vector<AutomationPoint> points;
 			for (size_t i = 0; i < items.size(); ++i)
@@ -1381,54 +1404,59 @@ namespace gnubase::engine
 			for (AutomationPoint& point : points)
 			{
 				point.id = project.newId();
-				lane.points[point.id] = point;
+				editedPoints(lane, trim)[point.id] = point;
 			}
 			Json added = pointsJson(points);
-			context.emit("automationPoint.added", {{"lane", lane.id}, {"points", added}});
+			announcePoints(lane, trim, "automationPoint.added", added, context);
 			return {{"points", added}};
 		}
 
-		Json setAutomationPoints(Project& project, CommandContext& context)
+		Json setAutomationPoints(Project& project, CommandContext& context, bool trim)
 		{
 			const Json& parameters = context.parameters();
 			AutomationLane& lane = find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
 			const Json& items = parameters.at("points");
-			const std::pair<double, double> range = automationRange(project, lane);
-			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
-			const bool stepped = lane.target.type == AutomationTargetType::Mute ||
-				lane.target.type == AutomationTargetType::SendOn ||
-				lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped);
+			const std::pair<double, double> range = trim ? trimRange(project, lane) : automationRange(project, lane);
+			const std::optional<processors::ParameterInfo> parameter =
+				trim ? std::nullopt : automatedParameter(project, lane);
+			const bool stepped = !trim &&
+				(lane.target.type == AutomationTargetType::Mute || lane.target.type == AutomationTargetType::SendOn ||
+					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
 			const Track& track = project.trackById.at(lane.track);
+			std::map<ObjectId, AutomationPoint>& edited = editedPoints(lane, trim);
 			std::vector<AutomationPoint> points;
 			for (size_t i = 0; i < items.size(); ++i)
 			{
 				const auto id = items[i].at("id").get<ObjectId>();
-				const auto found = lane.points.find(id);
-				require(found != lane.points.end(),
-					"no automation point " + idText(id) + " in automation lane " + idText(lane.id));
+				const auto found = edited.find(id);
+				require(found != edited.end(),
+					"no " + std::string(trim ? "trim " : "automation ") + "point " + idText(id) +
+						" in automation lane " + idText(lane.id));
 				AutomationPoint point = found->second;
 				changePoint(
 					project, point, items[i], "points[" + std::to_string(i) + "]", track, range, parameter, stepped);
 				points.push_back(point);
 			}
 			for (const AutomationPoint& point : points)
-				lane.points[point.id] = point;
+				edited[point.id] = point;
 			Json changed = pointsJson(points);
-			context.emit("automationPoint.changed", {{"lane", lane.id}, {"points", changed}});
+			announcePoints(lane, trim, "automationPoint.changed", changed, context);
 			return {{"points", changed}};
 		}
 
-		Json removeAutomationPoints(Project& project, CommandContext& context)
+		Json removeAutomationPoints(Project& project, CommandContext& context, bool trim)
 		{
 			const Json& parameters = context.parameters();
 			AutomationLane& lane = find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
 			const auto ids = parameters.at("points").get<std::vector<ObjectId>>();
+			std::map<ObjectId, AutomationPoint>& edited = editedPoints(lane, trim);
 			for (const ObjectId id : ids)
-				require(lane.points.count(id) != 0,
-					"no automation point " + idText(id) + " in automation lane " + idText(lane.id));
+				require(edited.count(id) != 0,
+					"no " + std::string(trim ? "trim " : "automation ") + "point " + idText(id) +
+						" in automation lane " + idText(lane.id));
 			for (const ObjectId id : ids)
-				lane.points.erase(id);
-			context.emit("automationPoint.removed", {{"lane", lane.id}, {"points", ids}});
+				edited.erase(id);
+			announcePoints(lane, trim, "automationPoint.removed", ids, context);
 			return Json::object();
 		}
 
@@ -1451,6 +1479,15 @@ namespace gnubase::engine
 			{
 				if (lane.track != track)
 					continue;
+				// The trim curve moves with the points that move: frozen into them first (#2485).
+				if (const auto within =
+						[from, end](const auto& points)
+					{
+						return std::any_of(points.begin(), points.end(), [from, end](const auto& entry)
+							{ return entry.second.position.value >= from && entry.second.position.value < end; });
+					};
+					within(lane.points) || within(lane.trim))
+					freezeLaneTrim(project, lane);
 				std::vector<AutomationPoint> moving;
 				for (const auto& [pointId, point] : lane.points)
 					if (point.position.value >= from && point.position.value < end)
@@ -7832,6 +7869,19 @@ namespace gnubase::engine
 				{{"type", "object"}, {"properties", {{"lanes", {{"type", "array"}}}}}, {"required", {"lanes"}}}, true},
 			[](Project& project, CommandContext& context) { return listAutomationLanes(project, context); });
 
+		// Whether an automationPoint command edits the lane's trim curve instead of its points: with Trim on for the
+		// lane's track, as automation.set's trim or the track's own say, all editing affects the trim curve of a volume
+		// lane (reference manual p. 888); trim in the parameters says it either way (#2485).
+		const auto editsTrim = [this](const Project& project, const Json& parameters)
+		{
+			const AutomationLane& lane =
+				find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
+			const bool volume = lane.target.type == AutomationTargetType::Volume;
+			const bool trim = parameters.contains("trim") ? parameters.at("trim").get<bool>()
+														  : volume && inTrimMode(project.trackById.at(lane.track));
+			require(!trim || volume, "only volume lanes have a trim curve");
+			return trim;
+		};
 		const Json point = objectSchema({{"position", idSchema}, {"value", numberSchema}, {"shape", shape},
 											{"curve", numberSchema}, {"terminator", booleanSchema}},
 			{"position", "value"});
@@ -7846,25 +7896,36 @@ namespace gnubase::engine
 				"after the last point the last one's; points at one position make a jump. A ramp of volume moves the "
 				"gain in a straight line. terminator (default false) ends the curve at the point: up to the next point "
 				"the parameter has its static value, a gap. With virgin territory (automation.set) there are gaps "
-				"before the first and after the last point too.",
-				objectSchema({{"lane", idSchema}, {"points", arraySchema(point)}}, {"lane", "points"}), pointsResult,
-				false},
-			addAutomationPoints);
+				"before the first and after the last point too. With trim on (default while Trim is on for the lane's "
+				"track, automation.set and track.set; only volume lanes have a trim curve), the points are the trim "
+				"curve's instead, whose values are changes in dB as automationLane.set's trim takes them, and the "
+				"lane's own points stay as they are (reference manual p. 888). The commands below work on the trim "
+				"curve the same way.",
+				objectSchema(
+					{{"lane", idSchema}, {"points", arraySchema(point)}, {"trim", booleanSchema}}, {"lane", "points"}),
+				pointsResult, false},
+			[editsTrim](Project& project, CommandContext& context)
+			{ return addAutomationPoints(project, context, editsTrim(project, context.parameters())); });
 		const Json change = objectSchema({{"id", idSchema}, {"position", idSchema}, {"value", numberSchema},
 											 {"shape", shape}, {"curve", numberSchema}, {"terminator", booleanSchema}},
 			{"id"});
 		add(engine,
 			{"automationPoint.set", 1,
 				"Changes points of an automation lane: their position, at most the longest project's end (see "
-				"audioEvent.add), value, shape, curve or terminator (see automationPoint.add).",
-				objectSchema({{"lane", idSchema}, {"points", arraySchema(change)}}, {"lane", "points"}), pointsResult,
-				false},
-			setAutomationPoints);
+				"audioEvent.add), value, shape, curve or terminator (see automationPoint.add, also for trim).",
+				objectSchema(
+					{{"lane", idSchema}, {"points", arraySchema(change)}, {"trim", booleanSchema}}, {"lane", "points"}),
+				pointsResult, false},
+			[editsTrim](Project& project, CommandContext& context)
+			{ return setAutomationPoints(project, context, editsTrim(project, context.parameters())); });
 		add(engine,
-			{"automationPoint.remove", 1, "Removes points from an automation lane.",
-				objectSchema({{"lane", idSchema}, {"points", arraySchema(idSchema)}}, {"lane", "points"}), noResult,
-				false},
-			removeAutomationPoints);
+			{"automationPoint.remove", 1,
+				"Removes points from an automation lane, or with trim from its trim curve (see automationPoint.add).",
+				objectSchema({{"lane", idSchema}, {"points", arraySchema(idSchema)}, {"trim", booleanSchema}},
+					{"lane", "points"}),
+				noResult, false},
+			[editsTrim](Project& project, CommandContext& context)
+			{ return removeAutomationPoints(project, context, editsTrim(project, context.parameters())); });
 
 		// The automation settings (automation.get and automation.set). followsEvents, the write mode, trim and the
 		// fill options of the Operations page (#122, reference manual pp. 884-891) are the user's, kept across

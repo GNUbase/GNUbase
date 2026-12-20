@@ -7,6 +7,7 @@
 
 #include "engine/audiofile/file.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/automationtrim.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
 #include "engine/document/drumtrack.h"
@@ -899,7 +900,13 @@ namespace gnubase::engine
 					return true;
 				});
 			for (auto& [id, lane] : file.automation)
+			{
+				// The trim curve is kept apart from the points, so another position or a range would trim another
+				// part of the curve than the one it was written over: freeze it into the points first (#2485).
+				if (offset != 0 || range)
+					freezeLaneTrim(file, lane);
 				keepIf(lane.points, [&](AutomationPoint& point) { return keep(point.position); });
+			}
 		}
 
 		// The end of what the tracks hold, in samples from the project start: their events, parts, markers and

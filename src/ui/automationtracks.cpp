@@ -195,7 +195,8 @@ namespace gnubase::ui
 				if (!points.empty())
 					commands.push_back({{"command", "automationPoint.remove"},
 						{"parameters",
-							{{"lane", lane}, {"points", std::vector<uint64_t>(points.begin(), points.end())}}}});
+							{{"lane", lane}, {"points", std::vector<uint64_t>(points.begin(), points.end())},
+								{"trim", false}}}});
 			selectPoints({});
 			m_binding.send("history.transaction",
 				{{"description", "Delete Automation Points"}, {"commands", std::move(commands)}});
@@ -1161,8 +1162,8 @@ namespace gnubase::ui
 			if (lane.points[i].position >= start && lane.points[i].position <= end)
 				removed.push_back(lane.ids[i]);
 		if (!removed.empty())
-			commands.push_back(
-				{{"command", "automationPoint.remove"}, {"parameters", {{"lane", lane.id}, {"points", removed}}}});
+			commands.push_back({{"command", "automationPoint.remove"},
+				{"parameters", {{"lane", lane.id}, {"points", removed}, {"trim", false}}}});
 		Json added = Json::array();
 		for (const CurvePoint& point : points)
 		{
@@ -1174,7 +1175,7 @@ namespace gnubase::ui
 		}
 		if (!added.empty())
 			commands.push_back({{"command", "automationPoint.add"},
-				{"parameters", {{"lane", lane.id}, {"points", std::move(added)}}}});
+				{"parameters", {{"lane", lane.id}, {"points", std::move(added)}, {"trim", false}}}});
 		automationEdit("Draw Automation", lane, std::move(commands));
 	}
 
@@ -1388,20 +1389,21 @@ namespace gnubase::ui
 			Json commands = Json::array();
 			if (const std::set<uint64_t> replaced = covered(*lane, moved); !replaced.empty())
 				commands.push_back({{"command", "automationPoint.remove"},
-					{"parameters", {{"lane", lane->id}, {"points", replaced}}}});
+					{"parameters", {{"lane", lane->id}, {"points", replaced}, {"trim", false}}}});
 			Json changes = Json::array();
 			for (const auto& [id, point] : moved)
 				changes.push_back({{"id", id}, {"position", pointPosition(*lane, point.position)},
 					{"value", targetValue(lane->info, point.value)}});
-			commands.push_back(
-				{{"command", "automationPoint.set"}, {"parameters", {{"lane", lane->id}, {"points", changes}}}});
+			commands.push_back({{"command", "automationPoint.set"},
+				{"parameters", {{"lane", lane->id}, {"points", changes}, {"trim", false}}}});
 			automationEdit(gesture == AutomationGesture::Move ? "Move Automation Points" : "Edit Automation Points",
 				*lane, std::move(commands));
 			break;
 		}
 		case AutomationGesture::Erase:
 			if (const std::optional<size_t> point = pointAt(*lane, m_gestureLane, x, y))
-				m_binding.send("automationPoint.remove", {{"lane", lane->id}, {"points", {lane->ids[*point]}}});
+				m_binding.send(
+					"automationPoint.remove", {{"lane", lane->id}, {"points", {lane->ids[*point]}}, {"trim", false}});
 			break;
 		case AutomationGesture::None:
 			break;

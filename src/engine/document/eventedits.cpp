@@ -7,6 +7,7 @@
 #include "engine/audio/automation.h"
 #include "engine/audio/fades.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/automationtrim.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
@@ -2244,6 +2245,7 @@ namespace gnubase::engine
 				if (contains(range.tracks, lane.track))
 				{
 					const time::TimeBase base = project.trackById.at(lane.track).timeBase;
+					freezeLaneTrim(project, lane); // the trim curve is automation of the range too (#2485)
 					cutAutomation(project, lane, automationEdge(project, lane, range.start),
 						automationEdge(project, lane, range.end), close.has_value(), close ? close->in(base) : 0,
 						context);
@@ -2740,6 +2742,7 @@ namespace gnubase::engine
 				if (contains(tracks, lane.track))
 				{
 					const time::TimeBase base = project.trackById.at(lane.track).timeBase;
+					freezeLaneTrim(project, lane); // its trim curve moves with the points (#2485)
 					openAutomation(project, lane, automationEdge(project, lane, at), gap.in(base), context);
 				}
 		}
