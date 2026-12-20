@@ -21,10 +21,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -118,6 +120,8 @@ namespace gnubase::engine
 				note.mute = item.value("mute", note.mute);
 				note.articulations = item.value("articulations", note.articulations);
 				note.mutedArticulations = mutedArticulationsFrom(item, note, name);
+				if (item.contains("lyric"))
+					note.lyric = lyricFromJson(item.at("lyric"), name + ".lyric");
 				if (item.contains("expressions"))
 					note.expressions = expressionsFromJson(item.at("expressions"), name + ".expressions", longest);
 				notes.push_back(note);
@@ -667,6 +671,180 @@ namespace gnubase::engine
 			return {{"controllers", result}};
 		}
 
+		// The part's notes in the order lyrics run over them (#1860): by start, then pitch, then id.
+		std::vector<Note*> inLyricOrder(MidiPart& part)
+		{
+			std::vector<Note*> notes;
+			notes.reserve(part.notes.size());
+			for (auto& [id, note] : part.notes)
+				notes.push_back(&note);
+			std::sort(notes.begin(), notes.end(), [](const Note* a, const Note* b)
+				{ return std::tie(a->position, a->pitch, a->id) < std::tie(b->position, b->pitch, b->id); });
+			return notes;
+		}
+
+		// The syllables of typed text, one per whitespace separated word or, inside a word, up to each hyphen: "a-b c
+		// _" is "a-", "b", "c" and "_".
+		std::vector<std::string> syllablesOf(const std::string& text)
+		{
+			std::vector<std::string> syllables;
+			std::string word;
+			const auto end = [&syllables, &word]
+			{
+				if (!word.empty())
+					syllables.push_back(word);
+				word.clear();
+			};
+			for (size_t i = 0; i < text.size(); ++i)
+			{
+				const char c = text[i];
+				if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+				{
+					end();
+					continue;
+				}
+				word += c;
+				const bool joins = c == '-' && word.size() > 1 && i + 1 < text.size() && text[i + 1] != ' ' &&
+					text[i + 1] != '\t' && text[i + 1] != '\n' && text[i + 1] != '\r';
+				if (joins)
+					end();
+			}
+			end();
+			return syllables;
+		}
+
+		// Announces the notes whose lyric changed, or marks the command unchanged.
+		Json lyricsChanged(MidiPart& part, const std::vector<Note*>& changed, CommandContext& context)
+		{
+			Json result = Json::array();
+			for (const Note* note : changed)
+				result.push_back(toJson(*note));
+			if (changed.empty())
+				context.markUnchanged();
+			else
+				context.emit("note.changed", {{"part", part.id}, {"notes", result}});
+			return {{"notes", result}};
+		}
+
+		// lyrics.set: each item names a note and types its syllable.
+		Json setLyrics(Project& project, CommandContext& context)
+		{
+			MidiPart& part = findPart(project, context.parameters());
+			const Json& items = context.parameters().at("lyrics");
+			std::vector<std::pair<Note*, NoteLyric>> changes;
+			for (size_t i = 0; i < items.size(); ++i)
+			{
+				const Json& item = items[i];
+				const std::string name = "lyrics[" + std::to_string(i) + "]";
+				const auto found = part.notes.find(item.at("note").get<ObjectId>());
+				require(found != part.notes.end(), name + ": the part has no note " + item.at("note").dump());
+				NoteLyric lyric = found->second.lyric;
+				if (item.contains("text"))
+					lyric = lyricFromTyped(item.at("text").get<std::string>(), lyric);
+				if (item.contains("language"))
+					lyric.language = item.at("language").get<std::string>();
+				if (item.contains("phonemes"))
+					lyric.phonemes = item.at("phonemes").get<std::string>();
+				lyric = lyricFromJson(toJson(lyric), name); // within the limits
+				changes.emplace_back(&found->second, lyric);
+			}
+			std::vector<Note*> changed;
+			for (auto& [note, lyric] : changes)
+				if (!(note->lyric == lyric))
+				{
+					note->lyric = lyric;
+					changed.push_back(note);
+				}
+			return lyricsChanged(part, changed, context);
+		}
+
+		// lyrics.enter: typed text over the notes from one on, a syllable each, in the order of lyric entry.
+		Json enterLyrics(Project& project, CommandContext& context)
+		{
+			MidiPart& part = findPart(project, context.parameters());
+			const auto from = context.parameters().at("from").get<ObjectId>();
+			require(part.notes.count(from) != 0, "the part has no note " + std::to_string(from));
+			const std::vector<Note*> notes = inLyricOrder(part);
+			const auto first =
+				std::find_if(notes.begin(), notes.end(), [from](const Note* note) { return note->id == from; });
+			const std::vector<std::string> syllables = syllablesOf(context.parameters().at("text").get<std::string>());
+			require(!syllables.empty(), "text has no syllable");
+			require(syllables.size() <= static_cast<size_t>(notes.end() - first),
+				"the text has " + std::to_string(syllables.size()) + " syllables, but the part has only " +
+					std::to_string(notes.end() - first) + " notes from the first one on");
+			std::vector<Note*> changed;
+			for (size_t i = 0; i < syllables.size(); ++i)
+			{
+				Note* note = *(first + static_cast<std::ptrdiff_t>(i));
+				NoteLyric before;
+				before.language = note->lyric.language; // a pronunciation belongs to its syllable
+				NoteLyric lyric = lyricFromTyped(syllables[i], before);
+				if (lyric.text.size() > 256)
+					throw CommandError("a syllable must be at most 256 bytes");
+				if (!(note->lyric == lyric))
+				{
+					note->lyric = lyric;
+					changed.push_back(note);
+				}
+			}
+			Json result = lyricsChanged(part, changed, context);
+			const auto after = first + static_cast<std::ptrdiff_t>(syllables.size());
+			result["next"] = after == notes.end() ? Json() : Json((*after)->id);
+			return result;
+		}
+
+		// The notes lyrics.clear and lyrics.get take: the ones named, else those that start from from up to to (the
+		// part's start and end by default), in the order of lyric entry.
+		std::vector<Note*> lyricRange(MidiPart& part, const Json& parameters)
+		{
+			std::vector<Note*> notes;
+			if (parameters.contains("notes"))
+			{
+				for (const Json& id : parameters.at("notes"))
+				{
+					const auto found = part.notes.find(id.get<ObjectId>());
+					require(found != part.notes.end(), "the part has no note " + id.dump());
+					notes.push_back(&found->second);
+				}
+				return notes;
+			}
+			const auto from = parameters.value("from", std::numeric_limits<time::Ticks>::min());
+			const auto to = parameters.value("to", std::numeric_limits<time::Ticks>::max());
+			for (Note* note : inLyricOrder(part))
+				if (note->position >= from && note->position < to)
+					notes.push_back(note);
+			return notes;
+		}
+
+		Json clearLyrics(Project& project, CommandContext& context)
+		{
+			MidiPart& part = findPart(project, context.parameters());
+			std::vector<Note*> changed;
+			for (Note* note : lyricRange(part, context.parameters()))
+				if (!note->lyric.empty())
+				{
+					note->lyric = {};
+					changed.push_back(note);
+				}
+			return lyricsChanged(part, changed, context);
+		}
+
+		Json getLyrics(Project& project, CommandContext& context)
+		{
+			MidiPart& part = findPart(project, context.parameters());
+			Json lyrics = Json::array();
+			for (const Note* note : lyricRange(part, context.parameters()))
+				if (!note->lyric.empty())
+				{
+					Json item = toJson(note->lyric);
+					item["note"] = note->id;
+					item["position"] = note->position;
+					item["typed"] = lyricTyped(note->lyric);
+					lyrics.push_back(std::move(item));
+				}
+			return {{"lyrics", lyrics}};
+		}
+
 		// {"part": id, key: [changes]}, each change {"id": id, and what changes}.
 		Json changesSchema(const char* key, const Json& properties)
 		{
@@ -694,7 +872,8 @@ namespace gnubase::engine
 				"0-1, release velocity 0-1, MIDI channel 0-15, play probability 0-1, velocity variance -1 to 1, "
 				"voice -1 (none) to 3 (bass), mute "
 				"(a muted note doesn't play), articulations, the attributes it has, mutedArticulations, those of them "
-				"that are muted (an attribute that goes is no longer muted), or expressions, which replace its "
+				"that are muted (an attribute that goes is no longer muted), lyric, which replaces its syllable (see "
+				"note.add; lyrics.set types it), or expressions, which replace its "
 				"expression points (see note.add). "
 				"The points move with the note's start, but for a start that moves while the end stays: then they stay "
 				"where they are, and the values at the new start become its initial ones. Returns the changed notes.",
@@ -704,7 +883,7 @@ namespace gnubase::engine
 						{"velocityVariance", number}, {"voice", integer}, {"mute", {{"type", "boolean"}}},
 						{"articulations", {{"type", "array"}, {"items", {{"type", "string"}}}}},
 						{"mutedArticulations", {{"type", "array"}, {"items", {{"type", "string"}}}}},
-						{"expressions", expressionsSchema()}}),
+						{"lyric", lyricSchema()}, {"expressions", expressionsSchema()}}),
 				resultSchema("notes"), false},
 			setNotes);
 		const Json span = {{"type", "object"}, {"additionalProperties", false},
@@ -953,5 +1132,53 @@ namespace gnubase::engine
 				"notes down an octave. Give chord or voicing. Returns the notes that changed.",
 				voicingSchema, resultSchema("notes"), false},
 			voiceNotes);
+
+		const Json rangeProperties = {
+			{"part", integer}, {"notes", {{"type", "array"}, {"items", integer}}}, {"from", integer}, {"to", integer}};
+		const Json lyricItem = {{"type", "object"}, {"additionalProperties", false}, {"required", {"note"}},
+			{"properties",
+				{{"note", integer}, {"text", {{"type", "string"}}}, {"language", {{"type", "string"}}},
+					{"phonemes", {{"type", "string"}}}}}};
+		add(engine,
+			{"lyrics.set", 1,
+				"Types the lyrics of notes of a MIDI part (#1860): each item names a note and gives text, its syllable "
+				"as it is typed (a trailing \"-\" joins it to the next syllable of the word, \"_\" alone holds an "
+				"earlier syllable over the note, empty text takes the syllable away), and optionally language (such "
+				"as \"en\") and phonemes, its pronunciation for a vocal synthesis instrument. What an item leaves out "
+				"stays. Returns the notes that changed.",
+				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "lyrics"}},
+					{"properties", {{"part", integer}, {"lyrics", {{"type", "array"}, {"items", lyricItem}}}}}},
+				resultSchema("notes"), false},
+			setLyrics);
+		add(engine,
+			{"lyrics.enter", 1,
+				"Types lyrics over notes of a MIDI part, one syllable per note from the note from on, in the order of "
+				"their starts (then pitches): text is split at spaces and after hyphens inside a word, so that "
+				"\"hel-lo world _\" is \"hel-\", \"lo\", \"world\" and an extender. It fails if the text has more "
+				"syllables than the part has notes from there on. A note's language stays, its pronunciation goes. "
+				"Returns the notes that changed and next, the note after the last that got a syllable, or null.",
+				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "from", "text"}},
+					{"properties", {{"part", integer}, {"from", integer}, {"text", {{"type", "string"}}}}}},
+				{{"type", "object"}, {"required", {"notes", "next"}},
+					{"properties", {{"notes", {{"type", "array"}}}, {"next", {{"type", {"integer", "null"}}}}}}},
+				false},
+			enterLyrics);
+		Json clearSchema = {{"type", "object"}, {"additionalProperties", false}, {"required", {"part"}},
+			{"properties", rangeProperties}};
+		add(engine,
+			{"lyrics.clear", 1,
+				"Takes the lyrics away from notes of a MIDI part: the notes named, else those that start from from "
+				"(ticks from the part's start, default the start) up to but not including to (default the end). "
+				"Returns the notes that changed.",
+				clearSchema, resultSchema("notes"), false},
+			clearLyrics);
+		add(engine,
+			{"lyrics.get", 1,
+				"The lyrics of notes of a MIDI part, in the order of their starts: the notes named, else those that "
+				"start from from (ticks from the part's start, default the start) up to but not including to "
+				"(default the end). Each is {note, position, typed, text, hyphen, extender, language, phonemes}, "
+				"typed the syllable as lyrics.set takes it; notes without lyrics are left out.",
+				clearSchema, resultSchema("lyrics"), true},
+			getLyrics);
 	}
 }

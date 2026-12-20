@@ -111,10 +111,35 @@ namespace gnubase::engine
 		{
 			Json result = Json::array();
 			for (const Note& note : notes)
-				result.push_back({{"position", note.position - partStart}, {"length", note.length},
-					{"pitch", note.pitch}, {"velocity", note.velocity / g_maxVelocity},
-					{"releaseVelocity", note.releaseVelocity / g_maxVelocity}, {"channel", note.channel}});
+			{
+				Json item = {{"position", note.position - partStart}, {"length", note.length}, {"pitch", note.pitch},
+					{"velocity", note.velocity / g_maxVelocity},
+					{"releaseVelocity", note.releaseVelocity / g_maxVelocity}, {"channel", note.channel}};
+				if (!note.lyric.empty())
+					item["lyric"] = toJson(note.lyric);
+				result.push_back(std::move(item));
+			}
 			return result;
+		}
+
+		// A lyric event at the start of a note is the note's syllable (#1860), as the export writes it: the first
+		// note there without one takes it, and the event is gone. Other lyric events stay controller events.
+		void lyricsToNotes(midifile::ImportedTrack& track)
+		{
+			const auto taken = [&track](const Controller& event)
+			{
+				if (event.type != ControllerType::Lyrics)
+					return false;
+				const auto note = std::find_if(track.notes.begin(), track.notes.end(),
+					[&event](const Note& each) { return each.position == event.position && each.lyric.empty(); });
+				const std::string text(event.data.begin(), event.data.end());
+				if (note == track.notes.end() || text.empty() || text.size() > 256)
+					return false;
+				note->lyric = lyricFromTyped(text);
+				return true;
+			};
+			track.controllers.erase(
+				std::remove_if(track.controllers.begin(), track.controllers.end(), taken), track.controllers.end());
 		}
 
 		// The MIDI channel of a file track's notes and channel events if they all have the same, else none (Any).
@@ -482,6 +507,7 @@ namespace gnubase::engine
 				}
 			}
 
+			lyricsToNotes(track);
 			// A track the extraction left empty keeps its settings but gets no part.
 			if (track.notes.empty() && track.controllers.empty())
 				continue;

@@ -388,6 +388,10 @@ namespace gnubase::engine::midifile
 							midi::noteOnVelocityToMidi1(midi::playedVelocity(*note, part.id)),
 							midi::velocityToMidi1(note->releaseVelocity)});
 					held.push_back({at, ends, note->pitch, static_cast<uint8_t>(note->channel & 0x0FU)});
+					// A note's syllable is a lyric event at its start (#1860), as the import reads one back.
+					if (const std::string typed = lyricTyped(note->lyric); !typed.empty())
+						content.events.push_back(
+							{Rank::Other, metaEvent(on, g_metaLyric, {typed.begin(), typed.end()})});
 				}
 				const auto heldAt = [&held](const Controller& controller, Ticks at)
 				{

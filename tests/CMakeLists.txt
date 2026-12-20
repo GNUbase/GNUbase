@@ -130,6 +130,7 @@ add_executable(gnubase-tests
 	localizeddialogs_ui_tests.cpp
 	log_tests.cpp
 	logical_tests.cpp
+	lyrics_tests.cpp
 	mainmenu_tests.cpp
 	marker_tests.cpp
 	markers_ui_tests.cpp
