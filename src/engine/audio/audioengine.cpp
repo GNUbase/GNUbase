@@ -364,15 +364,6 @@ namespace gnubase::engine
 						changes = now;
 						m_engine->post("transport.update");
 					}
-					// A cycle lap or an arranger turn ends the write passes that ran before it: the command thread
-					// punches them out, instead of waiting for the lane's next write (#2461).
-					if (const uint64_t lapped = m_transport.laps(), turned = m_transport.arrangerJumps();
-						(lapped != laps || turned != turns) && m_engine != nullptr)
-					{
-						laps = lapped;
-						turns = turned;
-						m_engine->post("automation.syncLaps");
-					}
 					// What the chord pads' remote keys did goes to the command thread, which applies it (#1089).
 					if (Json events = padEvents(); !events.is_null() && m_engine != nullptr)
 						m_engine->post("chordPads.remoteInput", {{"events", std::move(events)}});
@@ -394,6 +385,16 @@ namespace gnubase::engine
 					// here keeps one command per batch; a message that arrives meanwhile sets it again.
 					if (m_engine != nullptr && m_controllerInputPending.exchange(false, std::memory_order_acq_rel))
 						m_engine->post("automation.writeInput");
+					// A cycle lap or an arranger turn ends the write passes that ran before it: the command thread
+					// punches them out, instead of waiting for the lane's next write (#2461). Posted after the changes
+					// that happened before the lap, so that the pass keeps them and the lap ends it after them.
+					if (const uint64_t lapped = m_transport.laps(), turned = m_transport.arrangerJumps();
+						(lapped != laps || turned != turns) && m_engine != nullptr)
+					{
+						laps = lapped;
+						turns = turned;
+						m_engine->post("automation.syncLaps");
+					}
 					Playback::Cue cue;
 					cue.window = static_cast<time::Samples>(g_cueSeconds * m_device->format().sampleRate);
 					std::pair<uint64_t, time::Samples> chaseAnswer{

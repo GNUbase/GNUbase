@@ -1472,20 +1472,25 @@ namespace gnubase::engine
 				if (lane.track != track)
 					continue;
 				// The trim curve moves with the points that move: frozen into them first (#2485).
-				if (const auto within =
-						[from, end](const auto& points)
+				const bool froze = [&]
+				{
+					const auto within = [from, end](const auto& points)
 					{
 						return std::any_of(points.begin(), points.end(), [from, end](const auto& entry)
 							{ return entry.second.position.value >= from && entry.second.position.value < end; });
 					};
-					within(lane.points) || within(lane.trim))
-					freezeLaneTrim(project, lane);
+					return (within(lane.points) || within(lane.trim)) && freezeLaneTrim(project, lane);
+				}();
 				std::vector<AutomationPoint> moving;
 				for (const auto& [pointId, point] : lane.points)
 					if (point.position.value >= from && point.position.value < end)
 						moving.push_back(point);
 				if (moving.empty())
+				{
+					if (froze)
+						context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 					continue;
+				}
 				for (auto point = lane.points.begin(); point != lane.points.end();)
 				{
 					const int64_t at = point->second.position.value;

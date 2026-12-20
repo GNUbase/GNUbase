@@ -9,6 +9,8 @@
 #include "engine/plugins/pluginslot.h"
 #include "platform/rt/mpmcqueue.h"
 #include "plugin/remote/proxy.h"
+#include "testutils/commandholds.h"
+#include "testutils/heldcuethread.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -241,6 +243,14 @@ namespace
 		ScriptedPlugin() { m_descriptor.id = "test:scripted"; }
 		void script(std::vector<Emission> emissions) { m_emissions = std::move(emissions); }
 		void failProcess() { m_failProcess.store(true, std::memory_order_relaxed); }
+		// Any thread: in the next block the plugin starts a gesture on param and moves it to value, without ending it.
+		void emitGestureOnNextBlock(uint32_t param, double value)
+		{
+			m_triggerParam.store(param, std::memory_order_relaxed);
+			m_triggerValue.store(value, std::memory_order_relaxed);
+			m_trigger.store(true, std::memory_order_release);
+		}
+		bool gestureEmitted() const { return m_gestureEmitted.load(std::memory_order_acquire); }
 
 		std::array<Received, 256> received{};
 		std::atomic<size_t> receivedCount{0};
@@ -275,6 +285,19 @@ namespace
 					event.type = emission.type;
 					process.eventsOut.push(event);
 				}
+			if (m_trigger.exchange(false, std::memory_order_acq_rel))
+			{
+				gnubase::plugin::Event event;
+				event.param = m_triggerParam.load(std::memory_order_relaxed);
+				event.offset = 0;
+				event.type = gnubase::plugin::EventType::ParamGestureBegin;
+				process.eventsOut.push(event);
+				event.offset = process.frames / 2;
+				event.value = m_triggerValue.load(std::memory_order_relaxed);
+				event.type = gnubase::plugin::EventType::ParamValue;
+				process.eventsOut.push(event);
+				m_gestureEmitted.store(true, std::memory_order_release);
+			}
 			++m_block;
 			return m_failProcess.load(std::memory_order_relaxed) ? gnubase::plugin::ProcessStatus::Error
 																 : gnubase::plugin::ProcessStatus::Continue;
@@ -394,6 +417,10 @@ namespace
 		gnubase::plugin::Descriptor m_descriptor;
 		std::vector<Emission> m_emissions;
 		std::atomic<bool> m_failProcess{false};
+		std::atomic<uint32_t> m_triggerParam{0};
+		std::atomic<double> m_triggerValue{0.0};
+		std::atomic<bool> m_trigger{false};
+		std::atomic<bool> m_gestureEmitted{false};
 		size_t m_block = 0; // audio thread
 	};
 
@@ -923,6 +950,72 @@ TEST_CASE("a plugin gesture that crosses a cycle lap punches out at the right lo
 	const Json* written = pointAt(points, 50);
 	REQUIRE(written != nullptr);
 	CHECK_THAT(written->at("value").get<double>(), WithinAbs(3.0, 1e-9));
+}
+
+TEST_CASE(
+	"a cycle lap doesn't end a write pass before the plugin changes stamped with that lap (#2461)", "[integration]")
+{
+	gnubase::test::CommandHolds holds; // declared before the engine: its command thread waits in hold()
+	Engine engine;
+	Client client(engine);
+	const gnubase::test::ReleaseHolds releaseHolds{holds};
+	engine.registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", CommandInfo{}.parameters, Json::object(), false},
+		[&holds](CommandContext&) { return holds.hold(); });
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_bellGain}}},
+			{"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "transport.set", {{"left", 0}, {"right", 24000}, {"cycle", true}});
+	run(client, "transport.locate", {{"position", 0}});
+	gnubase::test::HeldCueThread held(engine);
+	run(client, "audio.start");
+	REQUIRE(held.waitUntilHeld());
+	run(client, "transport.play");
+	setup.plugin->emitGestureOnNextBlock(g_bellGain, 3.0);
+	const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+	while (!setup.plugin->gestureEmitted() && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	REQUIRE(setup.plugin->gestureEmitted());
+	// The gesture played into the audio queue, stamped with the lap it happened in. Wait until the cycle has jumped
+	// past that lap, so the lap signal posted after the changes ends the pass the changes wrote.
+	const uint64_t lap = run(client, "transport.get").at("laps").get<uint64_t>();
+	while (
+		run(client, "transport.get").at("laps").get<uint64_t>() <= lap && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	REQUIRE(std::chrono::steady_clock::now() < deadline);
+	// Hold the command thread so the cue thread queues both the lap signal and the plugin changes before either runs.
+	Client holder(engine, "holder");
+	Client probe(engine, "probe");
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	const RequestId base = probe.send("transport.get");
+	REQUIRE(held.release());
+	size_t probes = 0;
+	while (std::chrono::steady_clock::now() < deadline)
+	{
+		const RequestId id = probe.send("transport.get");
+		++probes;
+		if (id >= base + probes + 3) // transport.update, automation.pluginChanges and automation.syncLaps queued
+			break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	REQUIRE(std::chrono::steady_clock::now() < deadline);
+	holds.release(1);
+	run(client, "transport.get"); // drains the queue behind the hold
+	const Json points = lanePoints(client, setup.track, lane);
+	INFO(points.dump());
+	// The gesture's value wrote in its lap and the lap punched the pass out at the right locator.
+	const Json* punched = pointAt(points, 24000);
+	REQUIRE(punched != nullptr);
+	CHECK_THAT(punched->at("value").get<double>(), WithinAbs(3.0, 1e-9));
+	CHECK(points.size() == 2);
+	CHECK(run(client, "automation.get").at("writingLanes") == Json::array());
+	run(client, "transport.stop");
+	run(client, "audio.stop");
 }
 
 TEST_CASE("a queued plugin change judged by its own stamp is written after a stop, and ends its pass", "[integration]")

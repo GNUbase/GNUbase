@@ -1217,6 +1217,55 @@ TEST_CASE("a freeze is announced where the edit finds nothing to change", "[unit
 	CHECK(changed.back().at("trim").empty());
 }
 
+TEST_CASE(
+	"a freeze that follows a moved part is announced even when the lane has no point in the range (#2485)", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	run(client, "automation.set", {{"followsEvents", true}});
+	const ObjectId track =
+		run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>();
+	const ObjectId lane = run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", -6.0}, {"shape", "step"}},
+					{{"position", 48000}, {"value", -6.0}, {"shape", "step"}}}}});
+	run(client, "automationLane.set",
+		{{"lane", lane},
+			{"trim",
+				Json::array({{{"position", 0}, {"value", -3.0}, {"shape", "step"}},
+					{{"position", 20000}, {"value", -3.0}, {"shape", "step"}},
+					{{"position", 40000}, {"value", -3.0}, {"shape", "step"}}})}});
+	const ObjectId part = run(client, "midiPart.add", {{"track", track}, {"position", 15000}, {"length", 10000}})
+							  .at("part")
+							  .at("id")
+							  .get<ObjectId>();
+	std::mutex mutex;
+	std::vector<Json> changed;
+	const Listener listener{engine, [&](const Event& event)
+		{
+			if (event.name == "automationLane.changed")
+			{
+				const std::scoped_lock lock(mutex);
+				changed.push_back(event.data.at("lane"));
+			}
+		}};
+	run(client, "midiPart.set", {{"part", part}, {"position", 96000}});
+	const Json frozen = laneJson(client, lane);
+	CHECK(frozen.at("trim").empty());
+	// The frozen curve has no point in the range the part covered, 15000 to 25000.
+	for (const Json& point : frozen.at("points"))
+		CHECK((point.at("position").get<int64_t>() < 15000 || point.at("position").get<int64_t>() >= 25000));
+	const std::scoped_lock lock(mutex);
+	REQUIRE(!changed.empty());
+	CHECK(changed.back().at("id") == lane);
+	CHECK(changed.back().at("trim").empty());
+}
+
 TEST_CASE("importing tracks at another position or a range freezes their trim curves (#2485)", "[unit]")
 {
 	Engine engine;

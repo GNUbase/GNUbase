@@ -191,24 +191,23 @@ its old sample (#2541).
   `automationPoint.add`, `automationPoint.set` and `automationPoint.remove` edit it instead of the points, as
   `automationLane.set`'s `trim` takes it (values are changes in dB, at most the whole range either way), and their
   `trim` parameter says it either way (`false` edits the points with Trim on, `true` the trim curve with it off). The
-  automation tracks send `trim` false until they edit the trim curve themselves; the range commands and
-  `automation.paste` still change the points only (#2485). Edits that cut or move a lane's points freeze its trim curve
-  first, so that what they cut or move is the curve the lane plays, and the trim curve leaves the lane: Delete
-  Automation in Range (`automation.delete` with a range, p. 889), `range.delete` (also without `time`, so `range.cut`
-  too, Flatten Chain and what a range move cuts out), `range.move` without `copy` and `range.insertSilence` on the lanes
-  of their tracks, automation following events that move points (`followsEvents`), and `track.import` at another
-  position or with a range (the file's lanes). A lane that froze is announced (`automationLane.changed`) even where the
-  edit then finds nothing to change. Copying leaves the trim curve in the source lane and takes the curve it plays:
-  `range.copy`, `range.cut`, `range.move` with `copy` and Flatten Chain keep the trim in what they paste, and a paste or
-  move first freezes the trim curve of the lanes the automation lands in, so that it plays what was copied. While a lane
-  keeps a trim curve, its automation track shows the points lighter (the lane's `.trimmed`) and the curve it plays, with
-  the trim, darker over them (`curve.trimmed-curve`, p. 888); the points stay what its tools edit. The automation
-  panel's Automation Functions menu freezes the trim curves of every track, or of the selected ones
-  ([automation-panel.md](automation-panel.md)), and a parameter's automation track menu has Freeze Trim for its lane
-  ([automation-tracks.md](automation-tracks.md)). The track list's `trim` control (not in the default controls) and the
-  mixer's Trim Automation button (shown with the user setting `mixer.showTrimAutomation`, off by default) switch a
-  track's trim mode ([track-list.md](track-list.md), [mixer-window.md](mixer-window.md)); trimming the cue send levels
-  comes later.
+  automation tracks send `trim` false until they edit the trim curve themselves; only `automation.paste` still changes
+  the points only (#2485). Edits that cut or move a lane's points freeze its trim curve first, so that what they cut or
+  move is the curve the lane plays, and the trim curve leaves the lane: Delete Automation in Range (`automation.delete`
+  with a range, p. 889), `range.delete` (also without `time`, so `range.cut` too, Flatten Chain and what a range move
+  cuts out), `range.move` without `copy` and `range.insertSilence` on the lanes of their tracks, automation following
+  events that move points (`followsEvents`), and `track.import` at another position or with a range (the file's lanes).
+  A lane that froze is announced (`automationLane.changed`) even where the edit then finds nothing to change. Copying
+  leaves the trim curve in the source lane and takes the curve it plays: `range.copy`, `range.cut`, `range.move` with
+  `copy` and Flatten Chain keep the trim in what they paste, and a paste or move first freezes the trim curve of the
+  lanes the automation lands in, so that it plays what was copied. While a lane keeps a trim curve, its automation track
+  shows the points lighter (the lane's `.trimmed`) and the curve it plays, with the trim, darker over them
+  (`curve.trimmed-curve`, p. 888); the points stay what its tools edit. The automation panel's Automation Functions menu
+  freezes the trim curves of every track, or of the selected ones ([automation-panel.md](automation-panel.md)), and a
+  parameter's automation track menu has Freeze Trim for its lane ([automation-tracks.md](automation-tracks.md)). The
+  track list's `trim` control (not in the default controls) and the mixer's Trim Automation button (shown with the user
+  setting `mixer.showTrimAutomation`, off by default) switch a track's trim mode ([track-list.md](track-list.md),
+  [mixer-window.md](mixer-window.md)); trimming the cue send levels comes later.
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is
