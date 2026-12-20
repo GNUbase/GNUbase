@@ -100,8 +100,8 @@ first of them. Without either selected, Open/Close Editor closes it.
     #se-snap, #se-show-grid       Snap On/Off (the project's snap setting) and Show/Hide Grid (this window's);
                                   .checked while on
     #se-grid-type                 Grid Type: the button shows the project's grid type; menu#se-grid-type-menu has a
-                                  menuitem[grid-type] for each grid type of the ruler's time format ([checked] for the
-                                  one in use)
+                                  menuitem[grid-type] for each grid type of the snap settings' time format (the project
+                                  window's ruler, `snap.format`; [checked] for the one in use)
     #toolbar-quantize             the quantize functions (p. 367) on the event it edits: ui::QuantizePanel's toolbar
                                   section, as in the project window ([audio-quantize.md](audio-quantize.md))
     button.se-layout[layout]      Set up Window Layout: info, overview, regions; .checked while shown
@@ -207,8 +207,9 @@ Escape, a removed region, a release inside the editor, or a drop outside audio l
 
 The toolbar has Snap On/Off, Show/Hide Grid and a Grid Type menu (reference manual pp. 630-631). Snap On/Off and the grid
 type are the project's snap settings (`snap.get`, `snap.set`, [snap.md](snap.md)), like the project window's toolbar; the
-menu lists the grid types of the snap settings' time format (the ruler's) and its button shows the one in use. Show/Hide
-Grid is this window's own, on at first, and isn't saved.
+menu lists the grid types of the snap settings' time format (`snap.format`, the project window's ruler) and its button
+shows the one in use. That can differ from the project setup's time format (`timeFormat`), which this editor's own
+ruler shows. Show/Hide Grid is this window's own, on at first, and isn't saved.
 
 The grid is a vertical line at every grid line of the grid type that lies in the clip, drawn behind the waveform at the
 event's clip-to-project mapping (`clipStart + frame * ratio`, `sampleEditor.get`), so a clip at another sample rate than

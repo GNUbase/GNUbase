@@ -353,7 +353,7 @@ namespace gnubase::ui
 			root.AddEventListener(event, this, true);
 		setTool(SampleTool::Range);
 
-		for (const char* event : {"history.changed", "project.reset", "snap.changed"})
+		for (const char* event : {"history.changed", "project.reset", "quantize.changed", "snap.changed"})
 			m_subscriptions.push_back(m_binding.on(event,
 				[this, reset = std::string(event) == "project.reset"](const engine::Event& changed)
 				{

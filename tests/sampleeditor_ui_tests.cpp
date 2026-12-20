@@ -1449,6 +1449,13 @@ TEST_CASE("with Snap On the sample editor's range, region edges and snap point l
 	f.drag(f.at(2000), f.at(3000));
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionStart") == gridFrame(4); }));
 	CHECK(f.view().at("selectionEnd") == gridFrame(6));
+	// Shift and a click moves the nearer end of the range, here the end, to the line nearest to the mouse: 3400, not
+	// 3200.
+	f.click(f.at(3200), {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionEnd") == gridFrame(7); }));
+	CHECK(f.view().at("selectionStart") == gridFrame(4));
+	f.drag(f.at(2000), f.at(3000));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionEnd") == gridFrame(6); }));
 	// A click without a drag still selects nothing.
 	f.click(f.at(3000));
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionEnd") == 0; }));
@@ -1467,7 +1474,10 @@ TEST_CASE("with Snap On the sample editor's range, region edges and snap point l
 		REQUIRE(f.app.waitUntil([&] { return f.regions().at(0).at(edge) == expected; }));
 	}
 	// The snap point: a press on its handle without a drag leaves it where it is.
+	const size_t steps = f.app.call("history.get").at("steps").size();
 	f.click(of(".se-snap-point"));
+	CHECK(f.app.call("history.get").at("steps").size() == steps);
+	CHECK(f.app.call("project.get").at("audioEvents").at(0).at("snapPoint").is_null());
 	f.drag(of(".se-snap-point"), f.at(3000));
 	REQUIRE(f.app.waitUntil(
 		[&]
@@ -1475,6 +1485,20 @@ TEST_CASE("with Snap On the sample editor's range, region edges and snap point l
 			const Json point = f.app.call("project.get").at("audioEvents").at(0).at("snapPoint");
 			return !point.is_null() && point.get<int64_t>() == gridFrame(6);
 		}));
+}
+
+TEST_CASE("the sample editor's Use Quantize grid follows the project's quantize settings", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.app.call("quantize.set", {{"settings", {{"grid", "1/16"}}}});
+	f.app.call("snap.set", {{"format", "barsBeats"}, {"grid", "quantize"}, {"type", "grid"}});
+	// A sixteenth is 6000 samples at 120 bpm: lines at project samples 48000 and 54000, clip frames 1000 and 7000.
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").size() == 2; }));
+	// quantize.set makes no undo step, so the grid comes with quantize.changed: a 64th is 1500 samples, six lines.
+	f.app.call("quantize.set", {{"settings", {{"grid", "1/64"}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").size() == 6; }));
+	CHECK(f.near(f.elements(".se-grid-line").at(1).at("box").at("x").get<double>(), f.x(2500), 2.0));
 }
 
 TEST_CASE("the sample editor's grid and snapping follow the event's clip-to-project mapping", "[ui]")
