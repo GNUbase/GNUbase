@@ -60,7 +60,7 @@ namespace gnubase::engine
 		// A file naming scheme (reference manual pp. 1486-1488): attributes joined by the separator.
 		struct NamingScheme
 		{
-			enum class Attribute
+			enum class Attribute : uint8_t
 			{
 				Name,
 				FreeText,
@@ -448,7 +448,7 @@ namespace gnubase::engine
 				for (const Json& attribute : scheme->at("attributes"))
 				{
 					const std::string type = attribute.at("type").get<std::string>();
-					const auto found = std::find_if(g_namingAttributes.begin(), g_namingAttributes.end(),
+					const auto* const found = std::find_if(g_namingAttributes.begin(), g_namingAttributes.end(),
 						[&type](const auto& candidate) { return type == candidate.first; });
 					require(found != g_namingAttributes.end(), "the naming attribute " + type + " is unknown");
 					const bool text = found->second == NamingScheme::Attribute::FreeText;
