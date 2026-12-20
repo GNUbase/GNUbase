@@ -134,6 +134,9 @@ namespace gnubase::ui
 		// when the dialog was cancelled or failed.
 		std::function<void(const Rml::Element& from, bool save, std::function<void(const std::string& path)> done)>
 			chooseChannelsFile;
+		// Show Automated QC Assignments on the Quick Controls section's header menu (reference manual pp. 1012-1013):
+		// shows the automation tracks of the targets on the track in the project window.
+		std::function<void(uint64_t track, const std::vector<engine::Json>& targets)> showAutomation;
 		// The channel settings window went to another track's channel by itself (previous, next, Go to Output).
 		std::function<void(uint64_t track)> wentTo;
 		// The snapshots' recall settings, which every mixer shares (MixerSnapshots); null: the mixer keeps settings of
@@ -353,6 +356,10 @@ namespace gnubase::ui
 			Combined,
 		};
 		void showQuickControlsView();
+		// Show Automated QC Assignments (reference manual pp. 1012-1013), from the section header's menu: shows the
+		// automation tracks of the track's assigned parameters that have points, and of volume whether or not it has
+		// a lane.
+		void showAutomatedQuickControls(uint64_t track);
 		// The meters' values, per channel in m_metered: each audio channel's peak and its peak mark, held as the
 		// Global Meter Settings say (empty without Hold Peaks), then the peak level.
 		std::vector<std::vector<std::string>> readMeters();
@@ -427,6 +434,7 @@ namespace gnubase::ui
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // in the document's body
 		Rml::ObserverPtr<Rml::Element> m_sendSource;         // the send row whose menu opened, while it still exists
 		Rml::ObserverPtr<Rml::Element> m_directSource;       // the Direct Routing section whose menu opened
+		Rml::ObserverPtr<Rml::Element> m_quickSource;        // the Quick Controls header whose menu opened
 		int m_sendNumber = 0;
 		bool m_sendPre = false; // the position named when the menu opened, even if another client changes the send
 		std::string m_view;
