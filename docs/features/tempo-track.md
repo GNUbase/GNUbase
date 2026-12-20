@@ -141,7 +141,8 @@ failed export, and files that aren't tempo track files. `tests/transport_tests.c
 `transport.get`.
 `tests/tempotrack_ui_tests.cpp`: the visible tempos, the tapped tempo, the curve on the tempo track's lane with clicks
 that add, drag and erase events, the lane and the tempo track editor snapping new and moved tempo events to the
-project's grid and falling back when snap is off, the tempo track editor with Mod+T, its toolbar, info line and tools,
+project's grid and falling back when snap is off, the lane snapping to other tempo events and to the cursor with those
+snap types, the tempo track editor with Mod+T, its toolbar, info line and tools,
 its Current Tempo following the cursor again after a tempo was typed in it, and its rectangle selecting events,
 Shift-click taking a selected one out, Activate Tempo Track in the track list and the transport bar, Tap Tempo, also at
 a selected part, and File > Export and File > Import > Tempo Track through the file dialog. `tests/tracklist_tests.cpp`:
