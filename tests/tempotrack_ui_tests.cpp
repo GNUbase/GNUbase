@@ -282,7 +282,7 @@ TEST_CASE("the tempo track's lane snaps new and moved tempo events to the projec
 	REQUIRE(fixture.waitUntil(
 		[&fixture]
 		{
-			return std::abs(fixture.tempoTrack()[1].at("position").get<int64_t>() - (4.0 + (1.0 / 3.0)) * g_quarter) <
+			return std::abs(fixture.tempoTrack()[1].at("position").get<int64_t>() - ((4.0 + (1.0 / 3.0)) * g_quarter)) <
 				g_quarter / 10.0;
 		}));
 }
