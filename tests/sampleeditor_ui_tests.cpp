@@ -1405,7 +1405,7 @@ TEST_CASE("the sample editor draws the project's grid, shows and hides it and ch
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-grid-line").size() == 20; }));
 	// Each line is at its clip frame in the display (p. 630).
 	const Json lines = f.elements(".se-grid-line");
-	for (int index : {0, 7, 19})
+	for (const int index : {0, 7, 19})
 		CHECK(f.near(lines.at(static_cast<size_t>(index)).at("box").at("x").get<double>(),
 			f.x(static_cast<double>(gridFrame(index))), 2.0));
 	CHECK(f.text("#se-grid-type") == "10ms");
@@ -1460,11 +1460,10 @@ TEST_CASE("with Snap On the sample editor's range, region edges and snap point l
 	CHECK(f.view().at("selectionEnd") == 2900);
 	// A region's edges, dragged by their handles.
 	f.click(of(f.row(0)));
-	const std::pair<const char*, int> edges[] = {{"start", 2500}, {"end", 4500}};
-	for (const auto& [edge, frame] : edges)
+	for (const std::string edge : {"start", "end"})
 	{
-		f.drag(of(std::string(".se-region-handle[edge=") + edge + "]"), f.at(frame));
-		const int64_t expected = std::string(edge) == "start" ? gridFrame(5) : gridFrame(9);
+		f.drag(of(".se-region-handle[edge=" + edge + "]"), f.at(edge == "start" ? 2500 : 4500));
+		const int64_t expected = edge == "start" ? gridFrame(5) : gridFrame(9);
 		REQUIRE(f.app.waitUntil([&] { return f.regions().at(0).at(edge) == expected; }));
 	}
 	// The snap point: a press on its handle without a drag leaves it where it is.
