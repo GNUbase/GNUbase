@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/cpr/cpr.h"
+#include "testutils/cprfile.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+using Catch::Matchers::ContainsSubstring;
+using gnubase::engine::cpr::Container;
+using gnubase::engine::cpr::Document;
+using gnubase::engine::cpr::Error;
+using gnubase::engine::cpr::Record;
+using gnubase::test::cprfixture::Spec;
+
+namespace
+{
+	Document read(const Spec& spec)
+	{
+		return gnubase::engine::cpr::readBytes(gnubase::test::cprfixture::build(spec), "fixture");
+	}
+
+	std::vector<std::string> sectionNames(const Document& document)
+	{
+		std::vector<std::string> names;
+		for (const auto& section : document.sections)
+			names.push_back(section.name);
+		return names;
+	}
+}
+
+TEST_CASE("a 64-bit project file walks its chunks", "[unit][cpr]")
+{
+	Spec spec;
+	spec.wide = true;
+	spec.guidSection = true;
+	const Document document = read(spec);
+
+	CHECK(document.container == Container::Rif2);
+	CHECK(document.kind == "NUND");
+	// Every section is a ROOT chunk naming it and an ARCH chunk holding its records, so twice as many chunks.
+	CHECK(document.chunks.size() == 14);
+	CHECK(sectionNames(document) ==
+		std::vector<std::string>{
+			"Version", "Arrangement1", "ComputerGuid", "Devices", "WindowLayouts", "ProjectLayouts", "Metadata"});
+	CHECK(document.findSection("Arrangement1") != nullptr);
+	CHECK(document.findSection("Arrangement2") == nullptr);
+	CHECK(document.findSection("Arrangement1")->rootClass == "PArrangement");
+}
+
+TEST_CASE("a 32-bit project file has the same sections with narrower fields", "[unit][cpr]")
+{
+	Spec spec;
+	spec.wide = false;
+	spec.guidSection = true;
+	const Document document = read(spec);
+
+	CHECK(document.container == Container::Riff);
+	CHECK(document.chunks.size() == 14);
+	CHECK(sectionNames(document) ==
+		std::vector<std::string>{
+			"Version", "Arrangement1", "ComputerGuid", "Devices", "WindowLayouts", "ProjectLayouts", "Metadata"});
+	// The same content in both containers, only wider.
+	Spec wide;
+	wide.guidSection = true;
+	CHECK(read(wide).sections.size() == document.sections.size());
+}
+
+TEST_CASE("the pre-5 layout puts the arrangement first and the version block last", "[unit][cpr]")
+{
+	Spec spec;
+	spec.wide = false;
+	spec.oldLayout = true;
+	spec.projectLayouts = true;
+	const Document document = read(spec);
+
+	CHECK(sectionNames(document) ==
+		std::vector<std::string>{"Arrangement1", "Devices", "WindowLayouts", "ProjectLayouts", "Version"});
+	// Before 5.x the devices are one opaque stream, not an attribute tree.
+	const auto* devices = document.findSection("Devices");
+	REQUIRE(devices != nullptr);
+	CHECK(devices->rootClass == "FMemoryStream");
+
+	Spec early;
+	early.wide = false;
+	early.oldLayout = true;
+	early.projectLayouts = false;
+	CHECK(sectionNames(read(early)) == std::vector<std::string>{"Arrangement1", "Devices", "WindowLayouts", "Version"});
+}
+
+TEST_CASE("a chunk size of zero runs to the end of the file", "[unit][cpr]")
+{
+	Spec spec;
+	spec.wide = true;
+	spec.zeroSizeLastChunk = true;
+	const Document document = read(spec);
+
+	REQUIRE(!document.sections.empty());
+	CHECK(document.sections.back().name == "Metadata");
+	// The last section's records still parse, so its size came from the end of the file.
+	CHECK_FALSE(document.sections.back().records.empty());
+}
+
+TEST_CASE("the version block has eight fields from 5.x on", "[unit][cpr]")
+{
+	Spec spec;
+	spec.wide = true;
+	spec.version = "Version 11.0.41";
+	spec.buildDate = "Sep 27 2021";
+	spec.build = 400;
+	spec.platform = "WIN64";
+	spec.locale = "us";
+	const Document document = read(spec);
+
+	REQUIRE(document.version.has_value());
+	CHECK(document.version->application == "Fixture");
+	CHECK(document.version->version == "Version 11.0.41");
+	CHECK(document.version->buildDate == "Sep 27 2021");
+	CHECK(document.version->build == 400);
+	REQUIRE(document.version->platform.has_value());
+	CHECK(*document.version->platform == "WIN64");
+	REQUIRE(document.version->encoding.has_value());
+	CHECK(*document.version->encoding == "UTF-8");
+	REQUIRE(document.version->locale.has_value());
+	CHECK(*document.version->locale == "us");
+}
+
+TEST_CASE("the version block has four fields before 5.x", "[unit][cpr]")
+{
+	Spec spec;
+	spec.wide = false;
+	spec.oldLayout = true;
+	spec.version = "Version 2.2.0";
+	spec.buildDate = "Apr 13 2004";
+	spec.build = 220;
+	const Document document = read(spec);
+
+	REQUIRE(document.version.has_value());
+	CHECK(document.version->version == "Version 2.2.0");
+	CHECK(document.version->buildDate == "Apr 13 2004");
+	CHECK(document.version->build == 220);
+	// The platform, encoding and locale fields do not exist in this generation.
+	CHECK_FALSE(document.version->platform.has_value());
+	CHECK_FALSE(document.version->encoding.has_value());
+	CHECK_FALSE(document.version->locale.has_value());
+}
+
+TEST_CASE("a record chain tells definitions, base classes and instances apart", "[unit][cpr]")
+{
+	const Document document = read(Spec{});
+	const auto* arrangement = document.findSection("Arrangement1");
+	REQUIRE(arrangement != nullptr);
+	const std::vector<Record>& records = arrangement->records;
+	REQUIRE(records.size() == 5);
+
+	CHECK(records[0].kind == Record::Kind::BaseClass);
+	CHECK(records[0].className == "GDocument");
+	CHECK(records[1].kind == Record::Kind::BaseClass);
+	CHECK(records[1].className == "CmObject");
+
+	CHECK(records[2].kind == Record::Kind::Definition);
+	CHECK(records[2].className == "PArrangement");
+	CHECK(records[2].classVersion == 4);
+	CHECK(records[2].bodySize == 0);
+	CHECK(records[3].kind == Record::Kind::Definition);
+	CHECK(records[3].className == "MRoot");
+	CHECK(records[3].classVersion == 7);
+
+	// The instance refers to the definition by its offset in the same ARCH payload, and the class is resolved.
+	CHECK(records[4].kind == Record::Kind::Instance);
+	CHECK(records[4].definition == records[3].offset);
+	CHECK(records[4].className == "MRoot");
+	CHECK(records[4].bodySize > 0);
+	CHECK(records[4].bodyOffset > records[4].offset);
+}
+
+TEST_CASE("a body string drops its NUL and the BOM that may follow it", "[unit][cpr]")
+{
+	for (const bool bom : {true, false})
+	{
+		Spec spec;
+		spec.bom = bom;
+		const Document document = read(spec);
+		const auto* version = document.findSection("Version");
+		REQUIRE(version != nullptr);
+		REQUIRE(!version->records.empty());
+
+		std::size_t offset = version->records.back().bodyOffset;
+		std::size_t end = 0;
+		CHECK(document.readString(offset, &end) == "Fixture");
+		CHECK(end > offset);
+		CHECK(document.readString(end) == "Version 14.0.5");
+	}
+}
+
+TEST_CASE("the project files of every generation parse", "[unit][cpr]")
+{
+	struct Fixture
+	{
+		const char* name;
+		Container container;
+		const char* version;
+		std::size_t sections;
+		bool platformFields;
+	};
+
+	// Real files, one per generation and container: what the builder above cannot prove, that we read what the
+	// reference actually writes. See tests/data/cpr/README.md.
+	const Fixture fixtures[] = {
+		{"cpr-2.2-midi.cpr", Container::Riff, "Version 2.2.0", 4, false},
+		{"cpr-3.1-midi.cpr", Container::Riff, "Version 3.1.1", 5, false},
+		{"cpr-5.1.cpr", Container::Riff, "Version 5.1.0", 6, true},
+		{"cpr-11-arrangement.cpr", Container::Riff, "Version 11.0.41", 7, true},
+		{"cpr-14-64.cpr", Container::Rif2, "Version 14.0.5", 7, true},
+	};
+
+	for (const Fixture& fixture : fixtures)
+	{
+		INFO(fixture.name);
+		const auto path = std::filesystem::path(GNUBASE_TEST_DATA_DIR) / "cpr" / fixture.name;
+		REQUIRE(std::filesystem::exists(path));
+		const Document document = gnubase::engine::cpr::readFile(path.u8string());
+
+		CHECK(document.container == fixture.container);
+		CHECK(document.sections.size() == fixture.sections);
+		REQUIRE(document.version.has_value());
+		CHECK(document.version->version == fixture.version);
+		// The four-field version block is what tells the two older generations apart.
+		CHECK(document.version->platform.has_value() == fixture.platformFields);
+
+		const auto* arrangement = document.findSection("Arrangement1");
+		REQUIRE(arrangement != nullptr);
+		CHECK_FALSE(arrangement->records.empty());
+		CHECK_FALSE(arrangement->records.front().className.empty());
+		// Every section walks to its last byte, or readFile would have thrown.
+		for (const auto& section : document.sections)
+			CHECK_FALSE(section.records.empty());
+	}
+}
+
+TEST_CASE("a file that is not a project is reported", "[unit][cpr]")
+{
+	CHECK_THROWS_AS(gnubase::engine::cpr::readBytes({}, "empty"), Error);
+	CHECK_THROWS_WITH(gnubase::engine::cpr::readBytes({}, "empty"), ContainsSubstring("too short"));
+	CHECK_THROWS_WITH(
+		gnubase::engine::cpr::readBytes({'n', 'o', 'p', 'e', 0, 0, 0, 8}, "nope"), ContainsSubstring("neither"));
+	CHECK_THROWS_AS(gnubase::engine::cpr::readFile("no-such-file.cpr"), Error);
+}
+
+TEST_CASE("a truncated project file is reported, not guessed at", "[unit][cpr]")
+{
+	Spec spec;
+	spec.wide = true;
+	std::vector<std::uint8_t> bytes = gnubase::test::cprfixture::build(spec);
+	REQUIRE_NOTHROW(gnubase::engine::cpr::readBytes(bytes));
+
+	for (const std::size_t cut : {bytes.size() - 8, bytes.size() / 2, bytes.size() / 8})
+	{
+		std::vector<std::uint8_t> truncated(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(cut));
+		INFO("truncated to " << cut << " of " << bytes.size() << " bytes");
+		CHECK_THROWS_AS(gnubase::engine::cpr::readBytes(std::move(truncated), "truncated"), Error);
+	}
+}
+
+TEST_CASE("a chunk name that is not text is reported", "[unit][cpr]")
+{
+	Spec spec;
+	spec.wide = false;
+	std::vector<std::uint8_t> bytes = gnubase::test::cprfixture::build(spec);
+	// The first chunk of a 32-bit file starts right after the 12-byte header.
+	REQUIRE(bytes.size() > 16);
+	bytes[12] = 0x00;
+	CHECK_THROWS_WITH(gnubase::engine::cpr::readBytes(bytes, "bad name"), ContainsSubstring("printable"));
+}
+
+TEST_CASE("a record whose body runs past its section is reported", "[unit][cpr]")
+{
+	Spec spec;
+	spec.wide = true;
+	gnubase::test::cprfixture::Section section;
+	section.name = "Arrangement1";
+	section.rootClass = "PArrangement";
+	gnubase::test::cprfixture::Record record;
+	record.name = "PArrangement";
+	record.body = gnubase::test::cprfixture::string("short", spec.bom);
+	record.bodySizeDelta = 64; // a damaged file: the length announces more than the section holds
+	section.records.push_back(record);
+	spec.sections.push_back(section);
+
+	CHECK_THROWS_WITH(read(spec), ContainsSubstring("runs past its section"));
+}
+
+TEST_CASE("a tag that is neither a definition nor an instance is reported", "[unit][cpr]")
+{
+	Spec spec;
+	spec.wide = false;
+	gnubase::test::cprfixture::Section section;
+	section.name = "Arrangement1";
+	section.rootClass = "PArrangement";
+	gnubase::test::cprfixture::Record record;
+	record.kind = gnubase::test::cprfixture::Record::Kind::Definition;
+	record.name = "PArrangement";
+	section.records.push_back(record);
+	spec.sections.push_back(section);
+
+	std::vector<std::uint8_t> bytes = gnubase::test::cprfixture::build(spec);
+	// The ARCH payload of the only section: find it and clear the tag's high bit, which an instance needs.
+	const std::string marker = "ARCH";
+	const auto found = std::search(bytes.begin(), bytes.end(), marker.begin(), marker.end());
+	REQUIRE(found != bytes.end());
+	const std::size_t arch = static_cast<std::size_t>(found - bytes.begin());
+	REQUIRE(bytes.size() > arch + 4 + 4 + 4);
+	// 0x0FFFFFF0: the high bit an instance would need is clear, and it is neither -1 nor -2.
+	bytes[arch + 8] = 0x0F;
+	bytes[arch + 9] = 0xFF;
+	bytes[arch + 10] = 0xFF;
+	bytes[arch + 11] = 0xF0;
+
+	CHECK_THROWS_WITH(gnubase::engine::cpr::readBytes(bytes, "bad tag"), ContainsSubstring("neither"));
+}

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(gnubase-testutils STATIC
 	testutils/commandholds.h
+	testutils/cprfile.cpp testutils/cprfile.h
 	testutils/fakeui.cpp testutils/fakeui.h
 	testutils/goldenimage.cpp testutils/goldenimage.h
 	testutils/heldcuethread.cpp testutils/heldcuethread.h
@@ -77,6 +78,7 @@ add_executable(gnubase-tests
 	controllerlanes_ui_tests.cpp
 	converttracks_ui_tests.cpp
 	coverage_tests.cpp
+	cpr_tests.cpp
 	dawproject_tests.cpp
 	debugreports.cpp
 	delaycompensation_tests.cpp
