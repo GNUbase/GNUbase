@@ -167,6 +167,161 @@ namespace gnubase::pluginhost::clap
 			return false;
 		}
 
+		// ---- Context menus: the plugin's entries for the host, and the host's menu for the plugin ----
+
+		static_assert(CLAP_INVALID_ID == plugin::g_noParam);
+
+		const clap_context_menu_target_t* menuTarget(uint32_t param, clap_context_menu_target_t& storage) noexcept
+		{
+			if (param == plugin::g_noParam)
+				return nullptr;
+			storage.kind = CLAP_CONTEXT_MENU_TARGET_KIND_PARAM;
+			storage.id = param;
+			return &storage;
+		}
+
+		bool menuTargetParam(const clap_context_menu_target_t* target, uint32_t& param) noexcept
+		{
+			if (target == nullptr || target->kind == CLAP_CONTEXT_MENU_TARGET_KIND_GLOBAL)
+			{
+				param = plugin::g_noParam;
+				return true;
+			}
+			if (target->kind == CLAP_CONTEXT_MENU_TARGET_KIND_PARAM)
+			{
+				param = target->id;
+				return true;
+			}
+			return false;
+		}
+
+		bool contextMenuSupports(
+			const clap_context_menu_builder_t* /*builder*/, clap_context_menu_item_kind_t kind) noexcept
+		{
+			switch (kind)
+			{
+			case CLAP_CONTEXT_MENU_ITEM_ENTRY:
+			case CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY:
+			case CLAP_CONTEXT_MENU_ITEM_SEPARATOR:
+			case CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU:
+			case CLAP_CONTEXT_MENU_ITEM_END_SUBMENU:
+				return true;
+			default:
+				return false;
+			}
+		}
+
+		bool contextMenuAddItem(
+			const clap_context_menu_builder_t* builder, clap_context_menu_item_kind_t kind, const void* data) noexcept
+		{
+			if (builder == nullptr || builder->ctx == nullptr)
+				return false;
+			auto& items = *static_cast<std::vector<plugin::MenuItem>*>(builder->ctx);
+			try
+			{
+				plugin::MenuItem item;
+				switch (kind)
+				{
+				case CLAP_CONTEXT_MENU_ITEM_ENTRY:
+				{
+					if (data == nullptr)
+						return false;
+					const auto& entry = *static_cast<const clap_context_menu_entry_t*>(data);
+					item.kind = plugin::MenuItem::Kind::Entry;
+					item.action = entry.action_id;
+					item.label = entry.label != nullptr ? entry.label : "";
+					item.enabled = entry.is_enabled;
+					break;
+				}
+				case CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY:
+				{
+					if (data == nullptr)
+						return false;
+					const auto& entry = *static_cast<const clap_context_menu_check_entry_t*>(data);
+					item.kind = plugin::MenuItem::Kind::Entry;
+					item.action = entry.action_id;
+					item.label = entry.label != nullptr ? entry.label : "";
+					item.enabled = entry.is_enabled;
+					item.checked = entry.is_checked;
+					break;
+				}
+				case CLAP_CONTEXT_MENU_ITEM_SEPARATOR:
+					item.kind = plugin::MenuItem::Kind::Separator;
+					break;
+				case CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU:
+				{
+					if (data == nullptr)
+						return false;
+					const auto& submenu = *static_cast<const clap_context_menu_submenu_t*>(data);
+					item.kind = plugin::MenuItem::Kind::BeginSubmenu;
+					item.label = submenu.label != nullptr ? submenu.label : "";
+					item.enabled = submenu.is_enabled;
+					break;
+				}
+				case CLAP_CONTEXT_MENU_ITEM_END_SUBMENU:
+					item.kind = plugin::MenuItem::Kind::EndSubmenu;
+					break;
+				default:
+					return false;
+				}
+				items.push_back(std::move(item));
+			}
+			catch (const std::exception&)
+			{
+				return false;
+			}
+			return true;
+		}
+
+		bool builderSupports(const clap_context_menu_builder_t* builder, clap_context_menu_item_kind_t kind) noexcept
+		{
+			return builder->supports == nullptr || builder->supports(builder, kind);
+		}
+
+		bool addHostMenuItem(const clap_context_menu_builder_t* builder, const plugin::MenuItem& item) noexcept
+		{
+			switch (item.kind)
+			{
+			case plugin::MenuItem::Kind::Entry:
+			{
+				if (item.checked)
+				{
+					if (!builderSupports(builder, CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY))
+						return false;
+					clap_context_menu_check_entry_t check{};
+					check.label = item.label.c_str();
+					check.is_enabled = item.enabled;
+					check.is_checked = true;
+					check.action_id = item.action;
+					return builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY, &check);
+				}
+				if (!builderSupports(builder, CLAP_CONTEXT_MENU_ITEM_ENTRY))
+					return false;
+				clap_context_menu_entry_t entry{};
+				entry.label = item.label.c_str();
+				entry.is_enabled = item.enabled;
+				entry.action_id = item.action;
+				return builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_ENTRY, &entry);
+			}
+			case plugin::MenuItem::Kind::Separator:
+				return builderSupports(builder, CLAP_CONTEXT_MENU_ITEM_SEPARATOR) &&
+					builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_SEPARATOR, nullptr);
+			case plugin::MenuItem::Kind::BeginSubmenu:
+			{
+				if (!builderSupports(builder, CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU))
+					return false;
+				clap_context_menu_submenu_t submenu{};
+				submenu.label = item.label.c_str();
+				submenu.is_enabled = item.enabled;
+				return builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU, &submenu);
+			}
+			case plugin::MenuItem::Kind::EndSubmenu:
+				return builderSupports(builder, CLAP_CONTEXT_MENU_ITEM_END_SUBMENU) &&
+					builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_END_SUBMENU, nullptr);
+			}
+			return false;
+		}
+
 		clap_event_header_t header(uint32_t size, uint32_t time, uint16_t type, uint32_t flags) noexcept
 		{
 			return {size, time, CLAP_CORE_EVENT_SPACE_ID, type, flags};
@@ -354,6 +509,29 @@ namespace gnubase::pluginhost::clap
 			ClapPlugin::host(host).guiClosed(wasDestroyed);
 		}
 
+		bool hostContextMenuPopulate(const clap_host_t* host, const clap_context_menu_target_t* target,
+			const clap_context_menu_builder_t* builder) noexcept
+		{
+			return ClapPlugin::host(host).hostMenuPopulate(target, builder);
+		}
+
+		bool hostContextMenuPerform(
+			const clap_host_t* host, const clap_context_menu_target_t* target, clap_id actionId) noexcept
+		{
+			return ClapPlugin::host(host).hostMenuPerform(target, actionId);
+		}
+
+		bool hostContextMenuCanPopup(const clap_host_t* host) noexcept
+		{
+			return ClapPlugin::host(host).hostMenuCanPopup();
+		}
+
+		bool hostContextMenuPopup(const clap_host_t* host, const clap_context_menu_target_t* target,
+			int32_t /*screenIndex*/, int32_t x, int32_t y) noexcept
+		{
+			return ClapPlugin::host(host).hostMenuPopup(target, x, y);
+		}
+
 		bool trackInfo(const clap_host_t* host, clap_track_info_t* info) noexcept
 		{
 			return info != nullptr && ClapPlugin::host(host).trackInfo(*info);
@@ -371,6 +549,8 @@ namespace gnubase::pluginhost::clap
 		const clap_host_note_ports_t g_hostNotePorts = {supportedDialects, rescanNotePorts};
 		const clap_host_gui_t g_hostGui = {
 			guiResizeHintsChanged, guiRequestResize, guiRequestShow, guiRequestHide, hostGuiClosed};
+		const clap_host_context_menu_t g_hostContextMenu = {
+			hostContextMenuPopulate, hostContextMenuPerform, hostContextMenuCanPopup, hostContextMenuPopup};
 		void hostPresetError(const clap_host_t* host, uint32_t /*locationKind*/, const char* /*location*/,
 			const char* /*loadKey*/, int32_t /*osError*/, const char* /*message*/) noexcept
 		{
@@ -455,7 +635,8 @@ namespace gnubase::pluginhost::clap
 		m_clapHost.vendor = "GNUbase";
 		m_clapHost.url = "https://github.com/GNUbase/GNUbase";
 		m_clapHost.version = GNUBASE_VERSION;
-		m_clapHost.get_extension = [](const clap_host_t* /*clapHost*/, const char* id) { return hostExtension(id); };
+		m_clapHost.get_extension = [](const clap_host_t* clapHost, const char* id)
+		{ return ClapPlugin::host(clapHost).hostExtension(id); };
 		m_clapHost.request_restart = [](const clap_host_t* clapHost) { ClapPlugin::host(clapHost).requestRestart(); };
 		m_clapHost.request_process = [](const clap_host_t* clapHost) { ClapPlugin::host(clapHost).requestProcess(); };
 		m_clapHost.request_callback = [](const clap_host_t* clapHost) { ClapPlugin::host(clapHost).requestCallback(); };
@@ -500,6 +681,7 @@ namespace gnubase::pluginhost::clap
 		m_hostAudioPorts = plugin::extension<plugin::HostAudioPorts>(m_host);
 		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
 		m_hostGui = plugin::extension<plugin::HostGui>(m_host);
+		m_hostContextMenu = plugin::extension<plugin::HostContextMenu>(m_host);
 		m_hostTimers = plugin::extension<plugin::HostTimers>(m_host);
 		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
 #ifndef _WIN32
@@ -540,6 +722,9 @@ namespace gnubase::pluginhost::clap
 		m_remoteControls = static_cast<const clap_plugin_remote_controls_t*>(find(CLAP_EXT_REMOTE_CONTROLS));
 		if (m_remoteControls == nullptr) // the draft id, before the extension's name was final
 			m_remoteControls = static_cast<const clap_plugin_remote_controls_t*>(find(CLAP_EXT_REMOTE_CONTROLS_COMPAT));
+		m_contextMenu = static_cast<const clap_plugin_context_menu_t*>(find(CLAP_EXT_CONTEXT_MENU));
+		if (m_contextMenu == nullptr)
+			m_contextMenu = static_cast<const clap_plugin_context_menu_t*>(find(CLAP_EXT_CONTEXT_MENU_COMPAT));
 		m_gui = static_cast<const clap_plugin_gui_t*>(find(CLAP_EXT_GUI));
 		m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO));
 		if (m_trackInfo == nullptr)
@@ -641,6 +826,9 @@ namespace gnubase::pluginhost::clap
 			(id == plugin::Render::extensionId() && m_render == nullptr) ||
 			(id == plugin::NoteNames::extensionId() && m_noteNames == nullptr) ||
 			(id == plugin::RemoteControls::extensionId() && m_remoteControls == nullptr) ||
+			(id == plugin::ContextMenu::extensionId() &&
+				(m_contextMenu == nullptr || m_contextMenu->populate == nullptr ||
+					m_contextMenu->perform == nullptr)) ||
 			(id == plugin::Gui::extensionId() && m_gui == nullptr) ||
 			(id == plugin::Timers::extensionId() && m_timerSupport == nullptr) ||
 			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr) ||
@@ -650,8 +838,8 @@ namespace gnubase::pluginhost::clap
 			return nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
-			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::Gui, plugin::Timers,
-			plugin::FileDescriptors, plugin::TrackInfoListener>(this, id);
+			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::ContextMenu, plugin::Gui,
+			plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener>(this, id);
 	}
 
 	void ClapPlugin::onMainThread()
@@ -1641,7 +1829,7 @@ namespace gnubase::pluginhost::clap
 
 	// ---- What the plugin asks of its host ----
 
-	const void* ClapPlugin::hostExtension(const char* id)
+	const void* ClapPlugin::hostExtension(const char* id) const
 	{
 		if (id == nullptr)
 			return nullptr;
@@ -1659,6 +1847,9 @@ namespace gnubase::pluginhost::clap
 			if (std::strcmp(id, name) == 0)
 				return extension;
 		}
+		if (m_hostContextMenu != nullptr &&
+			(std::strcmp(id, CLAP_EXT_CONTEXT_MENU) == 0 || std::strcmp(id, CLAP_EXT_CONTEXT_MENU_COMPAT) == 0))
+			return &g_hostContextMenu;
 #ifndef _WIN32
 		if (std::strcmp(id, CLAP_EXT_POSIX_FD_SUPPORT) == 0)
 			return &g_hostFileDescriptors;
@@ -1854,6 +2045,34 @@ namespace gnubase::pluginhost::clap
 			pages.push_back(std::move(each));
 		}
 		return pages;
+	}
+
+	bool ClapPlugin::populateContextMenu(uint32_t param, std::vector<plugin::MenuItem>& items)
+	{
+		items.clear();
+		if (m_contextMenu == nullptr || m_contextMenu->populate == nullptr)
+			return false;
+		clap_context_menu_target_t storage{};
+		const clap_context_menu_target_t* target = menuTarget(param, storage);
+		clap_context_menu_builder_t builder{};
+		builder.ctx = &items;
+		builder.add_item = contextMenuAddItem;
+		builder.supports = contextMenuSupports;
+		if (!m_contextMenu->populate(m_plugin, target, &builder))
+		{
+			items.clear();
+			return false;
+		}
+		return true;
+	}
+
+	bool ClapPlugin::performContextMenuAction(uint32_t param, uint32_t action)
+	{
+		if (m_contextMenu == nullptr || m_contextMenu->perform == nullptr)
+			return false;
+		clap_context_menu_target_t storage{};
+		const clap_context_menu_target_t* target = menuTarget(param, storage);
+		return m_contextMenu->perform(m_plugin, target, action);
 	}
 
 	// ---- Editors ----
@@ -2054,6 +2273,55 @@ namespace gnubase::pluginhost::clap
 			return;
 		}
 		m_hostGui->guiClosed(destroyed);
+	}
+
+	bool ClapPlugin::hostMenuPopulate(
+		const clap_context_menu_target_t* target, const clap_context_menu_builder_t* builder) noexcept
+	{
+		if (!isMainThread() || m_hostContextMenu == nullptr || builder == nullptr || builder->add_item == nullptr)
+			return false;
+		uint32_t param = plugin::g_noParam;
+		if (!menuTargetParam(target, param))
+			return false;
+		try
+		{
+			std::vector<plugin::MenuItem> items;
+			if (!m_hostContextMenu->populateHostContextMenu(param, items))
+				return false;
+			for (const plugin::MenuItem& item : items)
+				if (!addHostMenuItem(builder, item))
+					return false;
+		}
+		catch (const std::exception&)
+		{
+			return false;
+		}
+		return true;
+	}
+
+	bool ClapPlugin::hostMenuPerform(const clap_context_menu_target_t* target, uint32_t action) noexcept
+	{
+		if (!isMainThread() || m_hostContextMenu == nullptr)
+			return false;
+		uint32_t param = plugin::g_noParam;
+		if (!menuTargetParam(target, param))
+			return false;
+		return m_hostContextMenu->performHostContextMenuAction(param, action);
+	}
+
+	bool ClapPlugin::hostMenuCanPopup() const noexcept
+	{
+		return isMainThread() && m_hostContextMenu != nullptr && m_hostContextMenu->hostContextMenuCanPopup();
+	}
+
+	bool ClapPlugin::hostMenuPopup(const clap_context_menu_target_t* target, int32_t x, int32_t y) noexcept
+	{
+		if (!isMainThread() || m_hostContextMenu == nullptr)
+			return false;
+		uint32_t param = plugin::g_noParam;
+		if (!menuTargetParam(target, param))
+			return false;
+		return m_hostContextMenu->hostContextMenuPopup(param, x, y);
 	}
 
 	bool ClapPlugin::registerFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept
