@@ -5,6 +5,7 @@
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/controllernames.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/mpeinput.h"
 #include "platform/files.h"
@@ -1221,6 +1222,14 @@ namespace gnubase::engine::settings
 					"Where playback starts or jumps, or the cursor moves while stopped, MIDI tracks send each "
 					"channel's last program change before that position.",
 					Json{{"type", "boolean"}}, true, true},
+				{"midi.controllerNames",
+					"The names of MIDI controllers (#1870, docs/features/controller-names.md), which controller lanes, "
+					"the controller menus, the list editor, the inspector and MIDI learn show instead of the "
+					"standard ones: for each kind, controller (CC, 0 to 127), registered (RPN) or assignable (NRPN, "
+					"0 to 16383, bank * 128 + index), the names by number as a decimal string. A MIDI device's own "
+					"controllerNames (midi.devices) go before these. midiController.setName and "
+					"midiController.resetName change them.",
+					midi::controllerNamesSchema(), Json::object()},
 				{"midi.devices",
 					"The installed MIDI devices (midiDevice.install), by name: each has banks, an optional "
 					"bankAssignment and an optional output, the MIDI output port it is connected to. Each bank has a "
@@ -1230,7 +1239,10 @@ namespace gnubase::engine::settings
 					"while they are empty. bankAssignment gives MIDI channels \"1\" to \"16\" a bank by its index "
 					"(midiDevice.set). A "
 					"MIDI track that names a device (channel.set device) chooses its program and bank by patch, and "
-					"plays to the device's output when it plays to neither an instrument nor a port of its own.",
+					"plays to the device's output when it plays to neither an instrument nor a port of its own. A "
+					"device's optional controllerNames are the names it gives MIDI controllers, as "
+					"midi.controllerNames "
+					"has them (midiController.setName).",
 					midi::devicesSchema(), Json::object()},
 				{"midi.importAutomation",
 					"Import Controller as Automation Tracks (reference manual p. 365): importing a MIDI file in the "
