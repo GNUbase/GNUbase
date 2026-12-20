@@ -506,6 +506,8 @@
 				{key = "midi.latencyCompensationDefault",
 					label = gnubase.ui.translate{id="preferences.latencyCompensationDefault"}}}},
 			{id = "transport", name = gnubase.ui.translate{id="preferences.pageTransport"}, items = {
+				{key = "transport.playbackToggleLocalPreview",
+					label = gnubase.ui.translate{id="preferences.playbackToggleLocalPreview"}},
 				{key = "transport.userFramesPerSecond",
 					label = gnubase.ui.translate{id="preferences.userFramesPerSecond"},
 					unit = gnubase.ui.translate{id="preferences.unitFps"}}}},

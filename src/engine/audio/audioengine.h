@@ -143,6 +143,8 @@ namespace gnubase::engine
 		// Command thread: the MIDI input port (key backend/in/id) whose control changes go to the quick controls'
 		// remote control, or "" for none (#195).
 		void setQuickControlRemoteInput(const std::string& key) { m_midi.setRemoteControlInput(key); }
+		// Command thread: the same for the global (VST) quick controls' remote control.
+		void setQuickControlGlobalRemoteInput(const std::string& key) { m_midi.setGlobalRemoteControlInput(key); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		// Any thread: stretches the samplers' warped samples asked for from now on with stretch

@@ -45,6 +45,10 @@ MCP and Lua scripts can do all it does.
     `remoteChanged`); choosing a slot with Learn on sends `quickControl.learnRemote`, a learned control shows in its
     row, Apply and OK send the MIDI Input and Pick-up Mode with `quickControl.setRemote`, and closing the dialog stops
     learning.
+  - *Global Quick Controls* (#195, reference manual p. 1090): the same page for the global (VST) quick controls
+    ([quick-controls.md](quick-controls.md)), with `quickControl.globalRemote`, `setGlobalRemote`, `learnGlobalRemote`
+    and `globalRemoteChanged`; its MIDI Input and Pick-up Mode are sent with `quickControl.setGlobalRemote`, and
+    closing the dialog stops its learning too.
 - **Apply, OK, Cancel.** The pages keep what the user changes until Apply or OK sends it; Cancel and Escape drop it.
   Only what changed is sent: another driver with `audio.setDevice` (the old device's page doesn't apply to the new
   one, so the reference's "Switch" is this Apply) with `remember`, so the app opens it again when it starts, and

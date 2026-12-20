@@ -1253,6 +1253,58 @@ namespace gnubase::engine
 			{"lane", part.lane}, {"shared", part.shared}};
 	}
 
+	Json toJson(const NoteLyric& lyric)
+	{
+		Json json = Json::object();
+		if (!lyric.text.empty())
+			json["text"] = lyric.text;
+		if (lyric.hyphen)
+			json["hyphen"] = true;
+		if (lyric.extender)
+			json["extender"] = true;
+		if (!lyric.language.empty())
+			json["language"] = lyric.language;
+		if (!lyric.phonemes.empty())
+			json["phonemes"] = lyric.phonemes;
+		return json;
+	}
+
+	NoteLyric lyricFromJson(const Json& json, const std::string& name)
+	{
+		if (!json.is_object())
+			throw std::invalid_argument(name + " must be an object");
+		NoteLyric lyric;
+		const auto text = [&json, &name](const char* key)
+		{
+			const std::string value = json.value(key, std::string());
+			if (value.size() > 256)
+				throw std::invalid_argument(name + "." + key + " must be at most 256 bytes");
+			return value;
+		};
+		try
+		{
+			lyric.text = text("text");
+			lyric.language = text("language");
+			lyric.phonemes = text("phonemes");
+			lyric.hyphen = json.value("hyphen", false);
+			lyric.extender = json.value("extender", false);
+		}
+		catch (const Json::type_error&)
+		{
+			throw std::invalid_argument(name + " has a value of the wrong type");
+		}
+		return lyric;
+	}
+
+	Json lyricSchema()
+	{
+		const Json text = {{"type", "string"}};
+		const Json flag = {{"type", "boolean"}};
+		return {{"type", "object"}, {"additionalProperties", false},
+			{"properties",
+				{{"text", text}, {"hyphen", flag}, {"extender", flag}, {"language", text}, {"phonemes", text}}}};
+	}
+
 	Json toJson(const Note& note)
 	{
 		Json json = {{"id", note.id}, {"position", note.position}, {"length", note.length}, {"pitch", note.pitch},
@@ -1273,6 +1325,8 @@ namespace gnubase::engine
 			json["articulations"] = note.articulations;
 		if (!note.mutedArticulations.empty())
 			json["mutedArticulations"] = note.mutedArticulations;
+		if (!note.lyric.empty())
+			json["lyric"] = toJson(note.lyric);
 		if (!note.expressions.empty())
 		{
 			Json& points = json["expressions"] = Json::array();
@@ -3149,6 +3203,8 @@ namespace gnubase::engine
 			note.mutedArticulations = mutedArticulationsFrom(Json::object(), note, noteName);
 			note.expressions = expressionsFromJson(n.value("expressions", Json::array()), noteName + " expressions",
 				std::numeric_limits<time::Ticks>::max(), true);
+			if (n.contains("lyric")) // projects from before #1860 have none
+				note.lyric = lyricFromJson(n.at("lyric"), noteName + " lyric");
 			return note;
 		}
 

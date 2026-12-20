@@ -37,6 +37,9 @@ Crossfade and Play Fade In buttons audition the crossfade's parts on its track t
   fades at its start and end, as the sample editor's play and scrub tools and its Play back Slice play it. The
   result's `clip` is the clip and its `media` the clip's media file, so that a client tells a clip with its fades
   from its media file without them.
+- **Auditioning.** The pool panel's Audition button and Space local preview play the selected clip with
+  `audition.start` (`clip`, `position` 0 and `end` at its length) and stop it with `audition.stop` ([pool.md](pool.md),
+  reference manual pp. 743, 753, 1616).
 
 Each returns and announces `audition.changed`: the auditioned `track`, `media` and `clip` (0 for none) and the
 `mode`, `off`, `play` or `scrub`. Starting one ends what ran before. They need an audio device, and an audio track,
@@ -121,5 +124,8 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
   `audition.start` while another plays starting at its position without a frame left out (the cue thread held off,
   the audition before keeping its voices).
 - `tests/renderinplace_tests.cpp`: a frozen channel's freeze file is no media file to audition.
+- `tests/poolpanel_tests.cpp`: the pool's Audition button and Space local preview with
+  `transport.playbackToggleLocalPreview`, the button following `audition.changed`, and an audition failure in the
+  message line.
 - `tests/eventediting_tests.cpp` and `tests/uiapp_tests.cpp`: the play tool on an audio lane, on a MIDI lane, and
   scrubbing ([tools.md](tools.md)).

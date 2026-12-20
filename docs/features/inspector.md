@@ -310,16 +310,18 @@ no editor is displayed in the lower zone.
   Effect at its top, which removes the slot's effect (`plugin.remove`). The new effect's control panel opens (p. 563). A
   loaded slot's name or its edit button opens and closes its control panel below it: a drop-down list for each parameter
   with options, a value field for the others, sent with `parameter.set` (a drag, wheel turns or a held arrow key on a
-  value are one undo step). Bypass and Activate per slot are `plugin.set` `bypass` and `active`; bypassed and
-  deactivated slots are dimmed. A slot's context menu `#inspector-insert-menu` selects an effect for the slot (the same
-  selector, with No Effect when it is loaded) or removes it (`plugin.remove`); on a parameter of the control panel it
-  also adds that parameter to the track's quick controls (p. 1009, [quick-controls.md](quick-controls.md)). A loaded
-  slot's split row (#638, [plugin-slots.md](plugin-slots.md)) has the Split switch and the L and R destination lists:
-  the switch sends `plugin.set` `split` with the two mono tracks the lists show (the first two of the offered ones while
-  the split was off) or `split: null` to turn it off, and a list sends `plugin.set` `split` for its side, keeping the
-  other; the lists are disabled while the split is off and offer the project's mono tracks except the slot's own channel
-  and the ones whose audio comes back to it, which would close a loop. At the top of a loaded slot's control panel, the
-  Preset Management pop-up (`.insert-presets`) lists its plugin presets and saves, loads and removes them through
+  value are one undo step); a slot holding a third-party effect shows the parameters `parameter.list` reports for it,
+  with the plugin's unit, once its plugin is ready and again after a preset load or A/B switch (p. 563). Bypass and
+  Activate per slot are `plugin.set` `bypass` and `active`; bypassed and deactivated slots are dimmed. A slot's context
+  menu `#inspector-insert-menu` selects an effect for the slot (the same selector, with No Effect when it is loaded) or
+  removes it (`plugin.remove`); on a parameter of the control panel it also adds that parameter to the track's quick
+  controls (p. 1009, [quick-controls.md](quick-controls.md)). A loaded slot's split row (#638,
+  [plugin-slots.md](plugin-slots.md)) has the Split switch and the L and R destination lists: the switch sends
+  `plugin.set` `split` with the two mono tracks the lists show (the first two of the offered ones while the split was
+  off) or `split: null` to turn it off, and a list sends `plugin.set` `split` for its side, keeping the other; the lists
+  are disabled while the split is off and offer the project's mono tracks except the slot's own channel and the ones
+  whose audio comes back to it, which would close a loop. At the top of a loaded slot's control panel, the Preset
+  Management pop-up (`.insert-presets`) lists its plugin presets and saves, loads and removes them through
   `plugin.presets`, `plugin.loadPreset`, `plugin.savePreset` and `plugin.removePreset`
   ([plugin-slots.md](plugin-slots.md)), and the A/B settings switch (`.insert-ab`) shows the active bank (A or B) and
   sends `plugin.compare` to switch, one undo step each (pp. 565–566).
@@ -409,8 +411,11 @@ document, doesn't open, waits for #517.
   in the command log, leaves no undo step and shows the engine's value again. While a dragged note's last velocity step
   is out, another note selected in an in-place editor shows its own velocity and the dragged one the drag's; wheel turns
   on the velocity of one note, then of the next with the mouse still over the field, are two undo steps.
-- `tests/inserts_ui_tests.cpp`: the insert rack's effect control panel switches a slot between its A and B settings
-  with `plugin.compare`, shows the active bank on its A/B switch, keeps each bank's parameter values, and follows undo.
+- `tests/inserts_ui_tests.cpp`: the insert rack's effect control panel switches a slot between its A and B settings with
+  `plugin.compare`, shows the active bank on its A/B switch, keeps each bank's parameter values, and follows undo; a
+  slot holding a scanned third-party effect shows and edits its reported Gain through `parameter.set`, follows another
+  client's change and undo, names the parameter for Quick Controls in its context menu, and shows the value a loaded
+  preset brings.
 - `tests/rangeinfoline_ui_tests.cpp`: the info line of a selection range, its labels and fields and the others
   unavailable; Range Start, Range Length and Range End setting the range with no undo step, a start past the end and an
   end before the start changing nothing; Top Track and Bottom Track taking tracks in and out, not past the other edge;

@@ -9,6 +9,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
@@ -185,6 +186,17 @@ namespace gnubase::ui
 				  const Json& values = event.data.at("values");
 				  if (const auto columns = values.find("ui.poolColumns"); columns != values.end())
 					  showColumns(*columns);
+				  if (const auto local = values.find("transport.playbackToggleLocalPreview");
+					  local != values.end() && local->is_boolean())
+					  m_localPreview = local->get<bool>();
+			  })),
+		  m_audition(binding.on("audition.changed",
+			  [this](const engine::Event& event)
+			  {
+				  const Json& data = event.data;
+				  m_auditioning = data.value("mode", std::string()) == "play";
+				  m_auditionClip = m_auditioning ? data.value("clip", uint64_t{0}) : 0;
+				  showAudition();
 			  })),
 		  m_jobProgress(binding.on("job.progress",
 			  [this](const engine::Event& event)
@@ -202,7 +214,10 @@ namespace gnubase::ui
 			  binding.on("job.finished", [this](const engine::Event& event) { jobEnded(event.data.at("job")); }))
 	{
 		std::string rml = R"(<div class="pool"><div class="toolbar pool-toolbar">)"
-						  R"(<button id="pool-attributes" menu="pool-attributes-menu">View/Attributes</button>)";
+						  R"(<button id="pool-audition" class="toggle">)" +
+			encode(m_strings.text("pool.audition")) +
+			R"(</button>)"
+			R"(<button id="pool-attributes" menu="pool-attributes-menu">View/Attributes</button>)";
 		for (const Button& button : g_buttons)
 			rml += std::string(R"(<button id=")") + button.id + R"(">)" + button.label + "</button>";
 		rml += R"(</div><div class="pool-status"><div id="pool-message" class="pool-message"/>)"
@@ -216,7 +231,7 @@ namespace gnubase::ui
 		m_root = root->GetObserverPtr();
 		m_view = root->GetElementById("pool")->GetObserverPtr();
 		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mousedown,
-				 Rml::EventId::Mouseup, Rml::EventId::Dragstart, Rml::EventId::Dragend})
+				 Rml::EventId::Mouseup, Rml::EventId::Dragstart, Rml::EventId::Dragend, Rml::EventId::Keydown})
 			root->AddEventListener(id, this);
 		root->AddEventListener(Rml::EventId::Blur, this, true); // blur and focus don't bubble
 		root->AddEventListener(Rml::EventId::Focus, this, true);
@@ -235,11 +250,21 @@ namespace gnubase::ui
 			m_attributes = menu->GetObserverPtr();
 		}
 		showColumns(Json::object());
+		showAudition();
 		m_binding.send("settings.get", {{"key", "ui.poolColumns"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (!alive.expired() && result.ok())
 					showColumns(result.value.at("value"));
+			});
+		m_binding.send("settings.get", {{"key", "transport.playbackToggleLocalPreview"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				const Json& value = result.value.at("value");
+				if (value.is_boolean())
+					m_localPreview = value.get<bool>();
 			});
 		update();
 	}
@@ -257,7 +282,7 @@ namespace gnubase::ui
 		if (!m_root)
 			return;
 		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mousedown,
-				 Rml::EventId::Mouseup, Rml::EventId::Dragstart, Rml::EventId::Dragend})
+				 Rml::EventId::Mouseup, Rml::EventId::Dragstart, Rml::EventId::Dragend, Rml::EventId::Keydown})
 			m_root->RemoveEventListener(id, this);
 		m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Focus, this, true);
@@ -392,11 +417,28 @@ namespace gnubase::ui
 		if (target == nullptr)
 			return;
 		const bool field = target->GetTagName() == "input";
+		if (event == Rml::EventId::Keydown)
+		{
+			const auto key = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
+			const bool ctrl = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			const bool modified =
+				ctrl || event.GetParameter("alt_key", 0) != 0 || event.GetParameter("shift_key", 0) != 0;
+			const std::string tag = target->GetTagName();
+			if (key == Rml::Input::KI_SPACE && m_localPreview && !modified && tag != "input" && tag != "select" &&
+				tag != "button" && !selectedClips().empty())
+			{
+				event.StopPropagation();
+				toggleAudition();
+			}
+			return;
+		}
 		if (event == Rml::EventId::Click && target->GetTagName() == "button")
 		{
 			const std::string id = target->GetId();
 			if (id == "pool-stop")
 				stop();
+			else if (id == "pool-audition")
+				toggleAudition();
 			for (const Button& button : g_buttons)
 				if (id == button.id)
 				{
@@ -848,6 +890,50 @@ namespace gnubase::ui
 				widgets::fill(list,
 					keyOptions(clip.value("rootKey", std::string()), clip.value("rootKeysDiffer", false), true),
 					keyValue(clip));
+	}
+
+	void PoolPanel::toggleAudition()
+	{
+		const std::vector<uint64_t> clips = selectedClips();
+		if (clips.empty())
+			return;
+		const uint64_t clip = clips.front();
+		if (m_auditioning && m_auditionClip == clip)
+		{
+			m_binding.send("audition.stop", Json::object(),
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired() && !result.ok())
+						showMessage(m_strings.text("pool.auditionFailed", {{"error", result.error}}), true);
+				});
+			return;
+		}
+		int64_t length = 0;
+		bool found = false;
+		for (const Json& each : m_pool.value("clips", Json::array()))
+			if (each.at("id").get<uint64_t>() == clip)
+			{
+				length = each.value("length", int64_t{0});
+				found = true;
+				break;
+			}
+		if (!found)
+			return;
+		Json parameters = {{"clip", clip}, {"position", 0}};
+		if (length > 0)
+			parameters["end"] = length;
+		m_binding.send("audition.start", std::move(parameters),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && !result.ok())
+					showMessage(m_strings.text("pool.auditionFailed", {{"error", result.error}}), true);
+			});
+	}
+
+	void PoolPanel::showAudition()
+	{
+		if (Rml::Element* button = m_root ? m_root->GetElementById("pool-audition") : nullptr)
+			button->SetClass("checked", m_auditioning);
 	}
 
 	void PoolPanel::showColumns(const Json& columns)
