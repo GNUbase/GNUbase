@@ -1529,8 +1529,9 @@ TEST_CASE(
 	run(client, "audio.stop");
 }
 
-TEST_CASE("quickControl.globalRemote saves a global quick controls remote setup globally, learns controls and focuses an "
-		  "instrument",
+TEST_CASE(
+	"quickControl.globalRemote saves a global quick controls remote setup globally, learns controls and focuses an "
+	"instrument",
 	"[unit]")
 {
 	const gnubase::test::TempDir dir;

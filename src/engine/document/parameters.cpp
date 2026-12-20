@@ -1907,10 +1907,10 @@ namespace gnubase::engine
 				{
 					const auto slot = static_cast<size_t>(remote.learn);
 					const QuickControlRemoteBinding binding{channel, controller};
-					if (controls.at(slot).has_value() && *controls.at(slot) == binding)
+					if (controls.at(slot) == binding)
 						continue;
 					for (size_t other = 0; other < g_maxQuickControls; ++other)
-						if (other != slot && controls.at(other).has_value() && *controls.at(other) == binding)
+						if (other != slot && controls.at(other) == binding)
 							controls.at(other).reset();
 					controls.at(slot) = binding;
 					learned = true;
@@ -2153,7 +2153,7 @@ namespace gnubase::engine
 							{"channel", "controller", "value"})}}}},
 			{"events"});
 		const auto registerRemote = [this, &engine, remoteResult, remoteSetSchema, remoteEventsSchema](
-										std::shared_ptr<QuickControlRemote> remote, bool global)
+										const std::shared_ptr<QuickControlRemote>& remote, bool global)
 		{
 			const std::string prefix = global ? "quickControl.globalRemote" : "quickControl.remote";
 			const std::string setter = global ? "quickControl.setGlobalRemote" : "quickControl.setRemote";
@@ -2205,7 +2205,7 @@ namespace gnubase::engine
 						" take the control's value over the parameter's range, in one undo step per " + input +
 						" call.",
 					remoteSetSchema, remoteResult, false},
-				[this, remote, changed, setInput](CommandContext& context)
+				[remote, changed, setInput](CommandContext& context)
 				{
 					const Json& parameters = context.parameters();
 					std::string port = remote->input;
