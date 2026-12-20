@@ -4,15 +4,15 @@
 	<title>Shared Copies</title>
 	<link type="text/rcss" href="../styles/sampleeditor.rcss"/>
 </head>
-<body>
+<body data-i18n-document-title="sampleEditor.sharedCopiesTitle">
 	<dialog id="se-shared-copy-dialog">
-		<div class="dialog-titlebar">Shared Copies</div>
-		<div class="se-question-message">Another event or instrument uses this clip. Create a new version for this
-			event, or continue to edit all shared copies?</div>
+		<div class="dialog-titlebar" data-i18n="sampleEditor.sharedCopiesTitle">Shared Copies</div>
+		<div class="se-question-message" data-i18n="sampleEditor.sharedCopiesQuestion">Another event or instrument uses this
+			clip. Create a new version for this event, or continue to edit all shared copies?</div>
 		<div class="se-question-buttons">
-			<button result="cancel">Cancel</button>
-			<button result="newVersion">New Version</button>
-			<button result="all">Continue</button>
+			<button result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button result="newVersion" data-i18n="sampleEditor.newVersion">New Version</button>
+			<button result="all" data-i18n="sampleEditor.continue">Continue</button>
 		</div>
 	</dialog>
 </body>

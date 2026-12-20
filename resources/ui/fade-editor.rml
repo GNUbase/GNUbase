@@ -84,9 +84,17 @@
 		FadeEditor = {}
 		local dialog = FadeEditor
 
-		local shapes = {{"linear", "Linear"}, {"exponential", "Exponential"}, {"logarithmic", "Logarithmic"},
-			{"sCurve", "S-Curve"}, {"equalPower", "Equal Power"}}
-		local interpolations = {{"spline", "Spline"}, {"dampedSpline", "Damped Spline"}, {"linear", "Linear"}}
+		local function text(id, arguments)
+			return gnubase.ui.translate{id = id, arguments = arguments}
+		end
+
+		local shapes = {{"linear", text("fadeEditor.shapeLinear")},
+			{"exponential", text("fadeEditor.shapeExponential")},
+			{"logarithmic", text("fadeEditor.shapeLogarithmic")}, {"sCurve", text("fadeEditor.shapeSCurve")},
+			{"equalPower", text("fadeEditor.shapeEqualPower")}}
+		local interpolations = {{"spline", text("fadeEditor.interpolationSpline")},
+			{"dampedSpline", text("fadeEditor.interpolationDampedSpline")},
+			{"linear", text("fadeEditor.interpolationLinear")}}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -177,20 +185,22 @@
 				dialog.curves[prefix] = {shape = fade.shape, points = fade.points,
 					interpolation = fade.interpolation or "spline"}
 			end
-			local function curveFields(prefix, label)
+			local function curveFields(prefix, labelId)
+				local label = text(labelId)
 				local onchange = "FadeEditor.chooseCurve(document, '" .. prefix .. "')"
 				return field(label, dropDown(prefix .. "-shape", shapes, dialog.curves[prefix].shape, onchange)) ..
-					field(label .. " Curve Type", dropDown(prefix .. "-interpolation", interpolations,
-						dialog.curves[prefix].interpolation, onchange))
+					field(text("fadeEditor.curveType", {fade = label}),
+						dropDown(prefix .. "-interpolation", interpolations,
+							dialog.curves[prefix].interpolation, onchange))
 			end
 			document:GetElementById("fade-editor-fields").inner_rml =
-				curveFields("fade-in", "Fade In") ..
-				field("Fade In Length (ms)", '<input type="text" id="fade-in-length" value="' ..
+				curveFields("fade-in", "fadeEditor.fadeIn") ..
+				field(text("fadeEditor.fadeInLength"), '<input type="text" id="fade-in-length" value="' ..
 					ms(first.event.fadeIn) .. '" onchange="FadeEditor.showWaves(document)"/>') ..
-				curveFields("fade-out", "Fade Out") ..
-				field("Fade Out Length (ms)", '<input type="text" id="fade-out-length" value="' ..
+				curveFields("fade-out", "fadeEditor.fadeOut") ..
+				field(text("fadeEditor.fadeOutLength"), '<input type="text" id="fade-out-length" value="' ..
 					ms(first.event.fadeOut) .. '" onchange="FadeEditor.showWaves(document)"/>') ..
-				field("Apply Length", '<input type="checkbox" id="fade-apply-length"/>')
+				field(text("fadeEditor.applyLength"), '<input type="checkbox" id="fade-apply-length"/>')
 			dialog.showCurve(document, "fade-in")
 			dialog.showCurve(document, "fade-out")
 			dialog.showWaves(document)
@@ -284,7 +294,7 @@
 		local function shownFades(document)
 			local inMs, outMs = lengths(document)
 			if inMs == nil or outMs == nil then
-				problem(document, "Lengths must be milliseconds, 0 or more")
+				problem(document, text("fadeEditor.lengthsError"))
 				return nil
 			end
 			local fadeIn, fadeOut = curve("fade-in"), curve("fade-out")
@@ -305,14 +315,17 @@
 
 		-- The Presets menu with the user's fade presets (fade.presets), the one named chosen ("": none).
 		function dialog.showPresets(document, chosen)
-			local choices = {{"", ""}}
+			local options = {'<option value=""' .. (chosen == "" and " selected" or "") .. ' data-i18n-user=""></option>'}
 			dialog.presets = {}
 			for _, preset in ipairs(gnubase.fade.presets().presets) do
-				choices[#choices + 1] = {preset.name, preset.name}
+				options[#options + 1] = '<option value="' .. escape(preset.name) .. '"' ..
+					(preset.name == chosen and " selected" or "") .. ' data-i18n-user="">' .. escape(preset.name) ..
+					"</option>"
 				dialog.presets[preset.name] = preset.fades
 			end
 			document:GetElementById("fade-preset-field").inner_rml =
-				dropDown("fade-preset", choices, chosen, "FadeEditor.choosePreset(document)")
+				'<select id="fade-preset" onchange="FadeEditor.choosePreset(document)">' .. table.concat(options) ..
+				"</select>"
 		end
 
 		-- Shows the fades of the preset chosen, their curves with their points, each length standing for the preset's
@@ -364,7 +377,7 @@
 			local applyLength = document:GetElementById("fade-apply-length"):HasAttribute("checked")
 			local inMs, outMs = lengths(document)
 			if applyLength and (inMs == nil or outMs == nil) then
-				problem(document, "Lengths must be milliseconds, 0 or more")
+				problem(document, text("fadeEditor.lengthsError"))
 				return false
 			end
 			local commands = {}
@@ -416,19 +429,19 @@
 	</script>
 	<script src="fade-waves.lua"/>
 </head>
-<body onshow="FadeEditor.load(document)" onunload="FadeEditor.close()">
+<body onshow="FadeEditor.load(document)" onunload="FadeEditor.close()" data-i18n-document-title="fadeEditor.title">
 	<dialog id="fade-editor">
-		<div class="dialog-titlebar">Fades</div>
+		<div class="dialog-titlebar" data-i18n="fadeEditor.title">Fades</div>
 		<div id="fade-editor-presets">
 			<div class="field">
-				<span class="label">Preset</span>
+				<span class="label" data-i18n="fadeEditor.preset">Preset</span>
 				<span id="fade-preset-field"/>
-				<button id="fade-preset-remove" onclick="FadeEditor.removePreset(document)">Remove Preset</button>
+				<button id="fade-preset-remove" onclick="FadeEditor.removePreset(document)" data-i18n="fadeEditor.removePreset">Remove Preset</button>
 			</div>
 			<div class="field">
-				<span class="label">Preset Name</span>
+				<span class="label" data-i18n="fadeEditor.presetName">Preset Name</span>
 				<input type="text" id="fade-preset-name" value=""/>
-				<button id="fade-preset-save" onclick="FadeEditor.savePreset(document)">Save Preset</button>
+				<button id="fade-preset-save" onclick="FadeEditor.savePreset(document)" data-i18n="fadeEditor.savePreset">Save Preset</button>
 			</div>
 		</div>
 		<div id="fade-editor-displays">
@@ -438,11 +451,11 @@
 		<div id="fade-editor-fields"/>
 		<div class="row">
 			<div id="fade-editor-message"/>
-			<button id="fade-editor-restore" onclick="FadeEditor.restore(document)">Restore</button>
-			<button id="fade-editor-default" onclick="FadeEditor.asDefault(document)">As Default</button>
-			<button id="fade-editor-cancel" result="cancel">Cancel</button>
-			<button id="fade-editor-apply" onclick="FadeEditor.apply(document)">Apply</button>
-			<button id="fade-editor-ok" class="primary" onclick="FadeEditor.ok(document)">OK</button>
+			<button id="fade-editor-restore" onclick="FadeEditor.restore(document)" data-i18n="fadeEditor.restore">Restore</button>
+			<button id="fade-editor-default" onclick="FadeEditor.asDefault(document)" data-i18n="fadeEditor.asDefault">As Default</button>
+			<button id="fade-editor-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="fade-editor-apply" onclick="FadeEditor.apply(document)" data-i18n="fadeEditor.apply">Apply</button>
+			<button id="fade-editor-ok" class="primary" onclick="FadeEditor.ok(document)" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>
