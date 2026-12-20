@@ -300,24 +300,25 @@ TEST_CASE("the tempo track's lane snaps to other tempo events and to the cursor 
 	REQUIRE(fixture.waitUntil([&fixture] { return fixture.points().size() == 3; }));
 	const double near = 3.0 * fixture.display.view().scale; // seconds: 3 dp, within the 8 dp that magnets pull from
 
-	// Events: a click 3 dp from the event at 2 s, but away from it in tempo, adds an event on it, which tempo.add
-	// changes to the clicked tempo, instead of one at the mouse.
+	// A dragged event doesn't snap back to where it was, only to other events: the last one goes where the mouse is,
+	// 3 dp to the right of its old place. This comes first, while all events still play 120 BPM and the old place of
+	// the last one really is at 5 s, 3 dp from the drop (within the magnet range, but the event itself is no magnet).
 	fixture.call("snap.set", {{"on", true}, {"type", "events"}});
 	REQUIRE(fixture.waitUntil([&fixture] { return fixture.display.snap().type == engine::SnapType::Events; }));
-	fixture.click(fixture.at(2.0 + near, 0.0));
-	REQUIRE(fixture.waitUntil([&fixture] { return fixture.tempoTrack()[1].at("bpm").get<double>() > 125.0; }));
-	CHECK(fixture.tempoTrack().size() == 3);
-	CHECK(fixture.tempoTrack()[1].at("position").get<int64_t>() == 4 * g_quarter);
-
-	// A dragged event doesn't snap back to where it was, only to other events: the last one goes where the mouse is,
-	// 3 dp to the right of its old place.
-	REQUIRE(fixture.waitUntil([&fixture] { return fixture.points().size() == 3; }));
 	const ui::Target last = centre(*fixture.points()[2]);
 	fixture.automation.drag(std::nullopt, last, fixture.at(5.0 + near, curve.GetOffsetHeight() / 2.0));
 	fixture.step();
 	REQUIRE(fixture.waitUntil(
 		[&fixture] { return fixture.tempoTrack()[2].at("position").get<int64_t>() > 10 * g_quarter; }));
 	CHECK(fixture.tempoTrack().size() == 3);
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.points().size() == 3; }));
+
+	// Events: a click 3 dp from the event at 2 s, but away from it in tempo, adds an event on it, which tempo.add
+	// changes to the clicked tempo, instead of one at the mouse.
+	fixture.click(fixture.at(2.0 + near, 0.0));
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.tempoTrack()[1].at("bpm").get<double>() > 125.0; }));
+	CHECK(fixture.tempoTrack().size() == 3);
+	CHECK(fixture.tempoTrack()[1].at("position").get<int64_t>() == 4 * g_quarter);
 
 	// Cursor: with the cursor at 3.5 s, a click 3 dp from it adds an event at the cursor. The event at 2 s plays 140
 	// BPM now, so the 1.5 s after it are 3.5 quarters.
