@@ -778,7 +778,7 @@ namespace gnubase::engine
 				Note* note = *(first + static_cast<std::ptrdiff_t>(i));
 				NoteLyric before;
 				before.language = note->lyric.language; // a pronunciation belongs to its syllable
-				NoteLyric lyric = lyricFromTyped(syllables[i], before);
+				const NoteLyric lyric = lyricFromTyped(syllables[i], before);
 				if (lyric.text.size() > 256)
 					throw CommandError("a syllable must be at most 256 bytes");
 				if (!(note->lyric == lyric))
@@ -810,9 +810,10 @@ namespace gnubase::engine
 			}
 			const auto from = parameters.value("from", std::numeric_limits<time::Ticks>::min());
 			const auto to = parameters.value("to", std::numeric_limits<time::Ticks>::max());
-			for (Note* note : inLyricOrder(part))
-				if (note->position >= from && note->position < to)
-					notes.push_back(note);
+			notes = inLyricOrder(part);
+			notes.erase(std::remove_if(notes.begin(), notes.end(),
+							[from, to](const Note* note) { return note->position < from || note->position >= to; }),
+				notes.end());
 			return notes;
 		}
 
@@ -1163,7 +1164,7 @@ namespace gnubase::engine
 					{"properties", {{"notes", {{"type", "array"}}}, {"next", {{"type", {"integer", "null"}}}}}}},
 				false},
 			enterLyrics);
-		Json clearSchema = {{"type", "object"}, {"additionalProperties", false}, {"required", {"part"}},
+		const Json clearSchema = {{"type", "object"}, {"additionalProperties", false}, {"required", {"part"}},
 			{"properties", rangeProperties}};
 		add(engine,
 			{"lyrics.clear", 1,

@@ -78,7 +78,7 @@ namespace
 			for (const Json& each : project.at("midiParts").at(0).at("notes"))
 				if (each.at("id") == id)
 					return each;
-			return Json();
+			return {};
 		}
 
 		std::vector<std::string> typed()
