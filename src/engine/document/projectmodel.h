@@ -630,6 +630,9 @@ namespace gnubase::engine
 			std::map<ObjectId, AutomationPoint> trimCurve;
 			std::map<ObjectId, AutomationPoint> trimBefore;
 			double lastTrim = 0.0; // the last change written
+			// How far the last value written is from the one the previous curve had there (what the automation track's
+			// delta indicator shows, reference manual p. 872), none where there was no automation.
+			std::optional<double> delta;
 			// Punched out by a jump of playback while the control was held (p. 894): the lane writes nothing until
 			// it is released (channel.set's or parameter.set's released, or automation.punchOut) or playback stops.
 			// Not active then.
@@ -640,6 +643,13 @@ namespace gnubase::engine
 		// since the last announcement: the W buttons show which lanes write (reference manual p. 871).
 		void announceWriting(CommandContext& context);
 		std::vector<ObjectId> m_announcedWriting;
+		// The writing lanes' deviations from their previous curves, as automation.get's writingDeltas, which the same
+		// announcement carries.
+		Json writingDeltas() const;
+		Json m_announcedDeltas = Json::array();
+		// Punches out the passes that a cycle lap or an arranger turn ended since their last write, as their next
+		// write would (automation.syncLaps); returns whether a lane changed.
+		bool endLappedPasses(Project& project, CommandContext& context, const Json& transport);
 		// Whether a write can happen: a lane or a track writes, or a pass runs or is blocked.
 		bool writesAutomation(const Project& project) const;
 		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write;

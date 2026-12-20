@@ -84,13 +84,17 @@ instrument.
   reading on for the track's existing lanes (p. 871) in the same undo step, passing it on to linked channels' lanes as
   `automationLane.set` does, and turning it off punches out the passes of the track's lanes that don't write themselves.
   The lane's own `write` stays as it was, so turning it off while the track writes punches nothing out.
-  `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with `write` is the write
-  status a W button shows: off, enabled, or writing; the event `automation.writing` announces the list whenever it
-  changes, so that the track list's and mixer's W buttons follow it ([track-list.md](track-list.md),
-  [mixer-window.md](mixer-window.md)). The pass starts where the control is first touched, replaces the lane's points
-  from there on as it writes them ("if you draw over existing events, a new curve is created", p. 872), and brings back
-  the points past its end. It ends at a punch out: the control released in touch mode (`channel.set` and `parameter.set`
-  say the control was released with `released`, the mouse button up; in latch and cross-over mode a release doesn't end
+  `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with `write` is the write status
+  a W button shows: off, enabled, or writing; the event `automation.writing` announces the list whenever it changes, so
+  that the track list's and mixer's W buttons follow it ([track-list.md](track-list.md),
+  [mixer-window.md](mixer-window.md)). `writingDeltas` (in `automation.get` and the event) gives for each of those lanes
+  how far the value its pass wrote last is from the one the lane's previous curve had there (in the target's unit; in
+  trim mode from the previous curve with its trim curve), none for a lane that had no automation there: the delta
+  indicator of the automation track while it writes (p. 872, [automation-tracks.md](automation-tracks.md)). The pass
+  starts where the control is first touched, replaces the lane's points from there on as it writes them ("if you draw
+  over existing events, a new curve is created", p. 872), and brings back the points past its end. It ends at a punch
+  out: the control released in touch mode (`channel.set` and `parameter.set` say the control was released with
+  `released`, the mouse button up; in latch and cross-over mode a release doesn't end
   the pass, it only lets go of the control), `automation.punchOut` (Write clicked while automation is written), write
   turned off or the lane's `suspendWrite` set (`automationLane.set`), playback stopped (every transport command ends the
   running passes when it leaves the transport stopped), or in cross-over mode when a written value crosses the previous
@@ -102,12 +106,15 @@ position or target) punch the running passes out where playback was, not where i
 to start. The cursor reaching the right locator in cycle mode punches a pass out at the right locator: the audio thread
 counts the cycle's jumps (`transport.get`'s `laps`), a pass keeps the count of its last write, and its next write, punch
 out or transport command that finds the count changed ends it at the right locator, in whatever lap the cursor is by
-then. A jump of the arranger chain while playing is a transport jump the same way (p. 894 names the arranger functions
-next to cycle mode): `arranger.goToStep` and `arranger.trigger` with the jump mode none apply at once and punch the
-running passes out where playback was, and the chain's own turns that move playback are counted by the audio thread like
-the cycle's laps (`transport.get`'s `arrangerJumps`, with `arrangerJumpFrom` where each turn jumped from), so the next
-write that finds the count changed ends them there. A turn to where playback already is (the next event directly
-follows, or the chain's end) counts none, and a step chosen with a jump mode other than none waits for its jump point,
+then; the engine doesn't wait for that write: when the cue thread sees the count change it posts `automation.syncLaps`,
+which punches the passes out (blocking the lanes whose controls are held, as the write would) and announces it (#2461).
+A jump of the arranger chain while playing is a transport jump the same way (p. 894 names the arranger functions next to
+cycle mode): `arranger.goToStep` and `arranger.trigger` with the jump mode none apply at once and punch the running
+passes out where playback was, and the chain's own turns that move playback are counted by the audio thread like the
+cycle's laps (`transport.get`'s `arrangerJumps`, with `arrangerJumpFrom` where each turn jumped from), so the next
+write, or `automation.syncLaps` when the cue thread sees it, that finds the count changed ends them there. A turn to
+where playback already is (the next event directly follows, or the chain's end) counts none, and a step chosen with a
+jump mode other than none waits for its jump point,
 where the turn punches the passes out, not at the click. `transport.get`'s `locates` counts the locates the user or a
 command makes, also an arranger jump that applies at once, which locates; the chain's own turns are no locates and don't
 make writes stale, because the pass keeps the turn in its stamp and punches out where it jumped from (#2520, #2541).

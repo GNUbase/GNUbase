@@ -350,8 +350,9 @@ namespace gnubase::ui
 		std::set<uint64_t> m_selectedLanes;      // the selected automation tracks' lanes
 		bool m_automationCopied = false;
 		std::set<uint64_t>
-			m_writing;             // the automation lanes write passes run on (automation.writing), for the W buttons
-		std::vector<Row> m_tracks; // every track in the project's order
+			m_writing; // the automation lanes write passes run on (automation.writing), for the W buttons
+		std::map<uint64_t, double> m_writingDeltas; // and their writing lanes' deviation from the previous curve
+		std::vector<Row> m_tracks;                  // every track in the project's order
 		std::map<uint64_t, size_t> m_index;
 		std::set<uint64_t> m_folded;
 		std::set<uint64_t> m_filtered;                    // what the track visibility hides (#166)

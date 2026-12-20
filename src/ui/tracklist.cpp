@@ -27,6 +27,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -1105,6 +1106,9 @@ namespace gnubase::ui
 				m_writing.clear();
 				for (const Json& lane : event.data.at("writingLanes"))
 					m_writing.insert(lane.get<uint64_t>());
+				m_writingDeltas.clear();
+				for (const Json& each : event.data.at("writingDeltas"))
+					m_writingDeltas[each.at("lane").get<uint64_t>()] = each.at("delta").get<double>();
 				showState();
 				place();
 			}));
@@ -1144,6 +1148,7 @@ namespace gnubase::ui
 				m_automationCopied = false; // the engine's automation clipboard is empty again
 				m_pendingClicks.clear(); // the old project's tracks' clicks, whose ids the new one's may have (#1852)
 				m_writing.clear();       // and the lanes its write passes ran on
+				m_writingDeltas.clear();
 				// A height drag under way was the old project's: its release sends nothing to the new one.
 				if (m_drag == Drag::Height)
 					m_drag = Drag::None;
@@ -2310,7 +2315,8 @@ namespace gnubase::ui
 				R"(<button class="toggle automation-write" automation-control="write" title="Write Automation">)"
 				R"(<svg class="icon" src="../icons/track-write-automation.svg"/></button>)"
 				R"(<button class="automation-append icon-only" automation-control="append" )"
-				R"(title="Append Automation Track"><svg class="icon" src="../icons/general-add.svg"/></button></div>)";
+				R"(title="Append Automation Track"><svg class="icon" src="../icons/general-add.svg"/></button>)"
+				R"(<span class="automation-delta" title="Deviation from the automated value"></span></div>)";
 		}
 		if (rows->GetAttribute<Rml::String>("rows", "") != rml)
 		{
@@ -2334,6 +2340,25 @@ namespace gnubase::ui
 				const PendingClick* pending = pendingClick(automation[at], "laneWrite");
 				setClass(*write, "checked", pending != nullptr ? pending->checked : json->value("write", false));
 				setClass(*write, "writing", m_writing.count(automation[at]) != 0);
+			}
+			// The automation track turns red while it is written, and its delta indicator shows how far the new value
+			// is from the previously automated one (reference manual p. 872).
+			const bool writing = m_writing.count(automation[at]) != 0;
+			setClass(*element, "writing", writing);
+			if (Rml::Element* delta = element->QuerySelector(".automation-delta"))
+			{
+				const auto found = m_writingDeltas.find(automation[at]);
+				const bool shown = writing && found != m_writingDeltas.end() && json != nullptr;
+				setClass(*delta, "hidden", !shown);
+				if (shown)
+				{
+					const std::string type = json->at("target").value("type", std::string());
+					char text[32];
+					std::snprintf(text, sizeof(text), type == "volume" || type == "sendLevel" ? "%+.1f dB" : "%+.2f",
+						found->second);
+					if (delta->GetInnerRML() != text)
+						delta->SetInnerRML(text);
+				}
 			}
 		}
 	}

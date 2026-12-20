@@ -253,6 +253,7 @@ namespace gnubase::engine
 		m_touchedParameters.clear();   // and the last touched parameters' ids
 		m_automationPasses.clear();    // and its write passes
 		m_announcedWriting.clear();    // which the reset ends without an announcement
+		m_announcedDeltas = Json::array();
 		m_pendingDefaultQuickControls.clear();
 		// With where the project is now, as project.location has it, so that a listener knows it with the reset.
 		context.emit("project.reset",

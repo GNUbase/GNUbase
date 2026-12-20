@@ -4672,6 +4672,7 @@ namespace gnubase::engine
 			{"automation.delete", "Delete automation"},
 			{"automation.punchOut", "Punch out automation write"},
 			{"automation.writeInput", "Write controller automation"},
+			{"automation.syncLaps", "Punch out automation write"},
 			{"automation.freezeTrim", "Freeze trim automation"},
 			{"midiFile.import", "Import MIDI file"},
 			{"audioFile.import", "Import audio files"},
@@ -5246,6 +5247,12 @@ namespace gnubase::engine
 		point.value = pass.trim ? written - original.value_or(written) : written;
 		point.shape = stepped ? AutomationShape::Step : AutomationShape::Linear;
 		curve[point.id] = point;
+		// The value the lane played there before: in trim mode the curve trimmed by the trim curve the pass started
+		// with.
+		const std::optional<double> previous = original
+			? std::optional<double>{pass.trim ? *original + trimValueAt(pass.trimBefore, at) : *original}
+			: std::nullopt;
+		pass.delta = previous ? std::optional<double>{written - *previous} : std::nullopt;
 		if (pass.trim)
 		{
 			pass.lastTrim = point.value;
@@ -5257,12 +5264,10 @@ namespace gnubase::engine
 			? AutomationWriteMode::Latch
 			: m_automationSettings.writeMode;
 		bool crossed = false;
-		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at && original)
+		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at && previous)
 		{
-			// In trim mode the previous curve is the one trimmed by the trim curve the pass started with.
-			const double previous = pass.trim ? *original + trimValueAt(pass.trimBefore, at) : *original;
 			crossed = written != pass.lastValue &&
-				((pass.lastValue - previous) * (written - previous) < 0.0 || written == previous);
+				((pass.lastValue - *previous) * (written - *previous) < 0.0 || written == *previous);
 		}
 		pass.lastAt = at;
 		pass.lastValue = written;
@@ -5640,10 +5645,43 @@ namespace gnubase::engine
 		for (const auto& [id, pass] : m_automationPasses)
 			if (pass.active)
 				writing.push_back(id);
-		if (writing == m_announcedWriting)
+		Json deltas = writingDeltas();
+		if (writing == m_announcedWriting && deltas == m_announcedDeltas)
 			return;
 		m_announcedWriting = writing;
-		context.emit("automation.writing", {{"writingLanes", std::move(writing)}});
+		m_announcedDeltas = deltas;
+		context.emit(
+			"automation.writing", {{"writingLanes", std::move(writing)}, {"writingDeltas", std::move(deltas)}});
+	}
+
+	Json ProjectModel::writingDeltas() const
+	{
+		Json deltas = Json::array();
+		for (const auto& [id, pass] : m_automationPasses)
+			if (pass.active && pass.delta)
+				deltas.push_back({{"lane", id}, {"delta", *pass.delta}});
+		return deltas;
+	}
+
+	bool ProjectModel::endLappedPasses(Project& project, CommandContext& context, const Json& transport)
+	{
+		// A pass whose lane saw the cycle lap or the arranger turn since its last write punches out where playback was,
+		// and a held control blocks the lane until it is released, as the lane's next write would (p. 894).
+		std::vector<ObjectId> lapped;
+		for (const auto& [id, pass] : m_automationPasses)
+			if (pass.active &&
+				(pass.lap != transport.at("laps").get<uint64_t>() ||
+					pass.arrangerJumps != transport.at("arrangerJumps").get<uint64_t>()))
+				lapped.push_back(id);
+		for (const ObjectId id : lapped)
+		{
+			AutomationPass& pass = m_automationPasses.at(id);
+			const bool held = pass.held;
+			punchOutLane(project, context, project.automation.at(id), pass, transport, false);
+			if (!project.automationSettings.continueOnTransportJump && held)
+				m_automationPasses[id].blocked = true;
+		}
+		return !lapped.empty();
 	}
 
 	namespace
@@ -7856,12 +7894,15 @@ namespace gnubase::engine
 					{"lastTouchedParameter", enumSchema({"off", "atTop", "nextAutomationTrack"})},
 					{"returnTime", {{"type", "number"}}}, {"reductionLevel", {{"type", "number"}}},
 					{"spikeDetectionRange", {{"type", "number"}}}, {"freezeTrim", {{"type", "string"}}},
-					{"writingLanes", {{"type", "array"}, {"items", idSchema}}}}},
+					{"writingLanes", {{"type", "array"}, {"items", idSchema}}},
+					{"writingDeltas",
+						arraySchema(
+							objectSchema({{"lane", idSchema}, {"delta", {{"type", "number"}}}}, {"lane", "delta"}))}}},
 			{"required",
 				{"followsEvents", "virginTerritory", "writeMode", "trim", "fillToPunch", "fillToStart", "fillToEnd",
 					"fillLoop", "fillGaps", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite",
 					"lastTouchedParameter", "returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim",
-					"writingLanes"}}};
+					"writingLanes", "writingDeltas"}}};
 		const auto settingsJson = [this]()
 		{
 			const AutomationUserSettings& settings = m_automationSettings;
@@ -7875,6 +7916,7 @@ namespace gnubase::engine
 				if (pass.active)
 					writing.push_back(id);
 			result["writingLanes"] = std::move(writing);
+			result["writingDeltas"] = writingDeltas();
 			return result;
 		};
 		addControl(engine,
@@ -8230,6 +8272,32 @@ namespace gnubase::engine
 			{
 				if (!writeControllerAutomation(project, context))
 					context.markUnchanged(); // nothing written: no modified project without an undo step
+				return Json::object();
+			});
+
+		// A write pass that the cycle's lap or an arranger turn ended is punched out when the audio thread plays it,
+		// not only at the lane's next write (#2461).
+		add(engine,
+			{"automation.syncLaps", 1,
+				"Punches out the write passes that playback's cycle lap (the right locator reached in cycle mode, "
+				"reference manual p. 885) or an arranger turn (p. 894) ended since their last write, where playback "
+				"was, and blocks the lane of one whose control is still held until it is released, as the lane's next "
+				"write would. Until then automation.get's writingLanes, the event automation.writing and the W buttons "
+				"showed the lane as writing. The engine posts this command itself when the audio thread played a lap "
+				"or turn, so clients need not call it. One undo step, and none when no pass ended.",
+				objectSchema({}), noResult, false},
+			[this](Project& project, CommandContext& context)
+			{
+				// What the lane's queued writes carry comes first, so that the take keeps them (#70).
+				const Json transport = context.call("transport.get");
+				bool wrote = writeControllerAutomation(project, context, transport);
+				wrote = flushPluginChanges(project, context, transport) || wrote;
+				wrote = endLappedPasses(project, context, transport) || wrote;
+				if (!wrote)
+				{
+					context.markUnchanged(); // nothing ended: no modified project without an undo step
+					context.leaveOutOfLog(); // the engine's own run that changed nothing
+				}
 				return Json::object();
 			});
 

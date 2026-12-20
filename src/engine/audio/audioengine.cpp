@@ -331,7 +331,8 @@ namespace gnubase::engine
 		// Taken before the device starts, not when the thread first runs, which may be after the audio thread changed
 		// them: such a change would never be announced (#1886).
 		m_cueThread = std::thread(
-			[this, changes = m_transport.changes(), activity = m_midi.activity(), hook = std::move(hook)]() mutable
+			[this, changes = m_transport.changes(), activity = m_midi.activity(), laps = m_transport.laps(),
+				turns = m_transport.arrangerJumps(), hook = std::move(hook)]() mutable
 			{
 				// For tests, before the thread reads anything: one that holds it back here lets the audio thread change
 				// what the counts above count first, however the threads are scheduled (#1889).
@@ -345,6 +346,15 @@ namespace gnubase::engine
 					{
 						changes = now;
 						m_engine->post("transport.update");
+					}
+					// A cycle lap or an arranger turn ends the write passes that ran before it: the command thread
+					// punches them out, instead of waiting for the lane's next write (#2461).
+					if (const uint64_t lapped = m_transport.laps(), turned = m_transport.arrangerJumps();
+						(lapped != laps || turned != turns) && m_engine != nullptr)
+					{
+						laps = lapped;
+						turns = turned;
+						m_engine->post("automation.syncLaps");
 					}
 					// What the chord pads' remote keys did goes to the command thread, which applies it (#1089).
 					if (Json events = padEvents(); !events.is_null() && m_engine != nullptr)
