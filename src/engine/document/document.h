@@ -462,6 +462,9 @@ namespace gnubase::engine
 		// the chord pads, reference manual p. 1367), "none", or a single MIDI input port, by its midi.portSettings key
 		// such as "dummy/in/Keys" (p. 348, #641).
 		std::string midiInput = "all";
+		// MIDI and instrument tracks: move recorded notes and controllers later by the live playback latency
+		// (docs/features/midi-recording.md).
+		bool latencyCompensation = false;
 		// The mute and solo buttons (docs/features/solo-mute-listen.md): a muted channel is silent, unless mute
 		// automation plays (docs/features/automation.md); while any channel is soloed, only soloed ones, where they
 		// play through and what plays into them are heard, and channels with solo defeat, with where they play through.
@@ -2532,14 +2535,14 @@ namespace gnubase::engine
 				a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
 				a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections,
-				a.sends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
+				a.midiInput, a.latencyCompensation, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots,
+				a.notes, a.sections, a.sends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
-				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots, b.notes, b.sections,
-				b.sends, b.directRouting, b.instrumentActive, b.instrumentSideChain);
+				b.midiInput, b.latencyCompensation, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots,
+				b.notes, b.sections, b.sends, b.directRouting, b.instrumentActive, b.instrumentSideChain);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)

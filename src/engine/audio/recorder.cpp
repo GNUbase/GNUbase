@@ -480,7 +480,7 @@ namespace gnubase::engine
 	void Recorder::process(const audio::DeviceBlock& block, const PlayedPositions& played, int64_t offset,
 		const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, const float* const* graph,
 		size_t graphSources, const std::bitset<g_graphChannels>& graphInputs,
-		const std::array<uint32_t, g_graphChannels>* graphLatencies) noexcept
+		const std::array<uint32_t, g_graphChannels>* graphLatencies, int64_t midiLatency) noexcept
 	{
 		if (!m_filled)
 			return;
@@ -493,8 +493,8 @@ namespace gnubase::engine
 		else
 			m_graphLatencies.fill(0);
 		keepGraph(block.position, block.frames, graph, graphSources);
-		processMidi(
-			block, played, sequencers, allInputs); // first: a MIDI recording ends before the audio one it goes with
+		processMidi(block, played, sequencers, allInputs,
+			midiLatency); // first: a MIDI recording ends before the audio one it goes with
 		if (!m_armed.load(std::memory_order_acquire))
 		{
 			// Disarmed while recording: the disk thread ends the recording on a chunk that isn't recorded.
@@ -574,7 +574,7 @@ namespace gnubase::engine
 	}
 
 	void Recorder::processMidi(const audio::DeviceBlock& block, const PlayedPositions& played,
-		const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs) noexcept
+		const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, int64_t midiLatency) noexcept
 	{
 		// Runs of frames recorded at consecutive positions, or not recorded, as for audio but without the record
 		// offset: MIDI input belongs where the transport plays as it comes. A run is sent only for its input, where
@@ -605,7 +605,7 @@ namespace gnubase::engine
 			const bool needed = first >= 0 ? !goesOn : m_midiSending;
 			if (needed || hasInput(start, i))
 			{
-				if (sendMidi(block, played, sequencers, allInputs, start, i - start, first))
+				if (sendMidi(block, played, sequencers, allInputs, start, i - start, first, midiLatency))
 					m_midiSending = first >= 0;
 				else if (needed)
 					m_midiSending = false; // the next recorded run is sent as a start
@@ -619,7 +619,7 @@ namespace gnubase::engine
 
 	bool Recorder::sendMidi(const audio::DeviceBlock& block, const PlayedPositions& played,
 		const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, uint32_t offset, uint32_t frames,
-		time::Samples position) noexcept
+		time::Samples position, int64_t midiLatency) noexcept
 	{
 		// Drum sounds auditioned in the drum editor (midi.inject drumSounds) play but are no MIDI input: neither
 		// recorded nor kept for retrospective recording.
@@ -645,6 +645,7 @@ namespace gnubase::engine
 			chunk->deviceFrame = block.position + offset;
 			chunk->position = position;
 			chunk->frames = frames;
+			chunk->midiLatency = midiLatency;
 			chunk->setup = m_latestSetup.load(std::memory_order_relaxed);
 			chunk->eventCount = 0;
 			chunk->stops = played.stops();
@@ -1030,15 +1031,16 @@ namespace gnubase::engine
 		else if (const Take& take = m_midiTakes.back(); chunk.position != take.position + (frame - take.offset))
 		{
 			// Playback jumped, at the end of a cycle lap or a locate: the notes that sound end with the take before.
+			const time::Samples lapEnd = take.position + take.length;
 			for (auto& [channel, builder] : m_midiBuilders)
-				builder.endNotes(take.position + take.length);
-			m_midiCycled = m_midiCycled || startsLap(take.position + take.length, chunk.position);
+				builder.endNotes(lapEnd + latencyShift(channel, take.latency));
+			m_midiCycled = m_midiCycled || startsLap(lapEnd, chunk.position);
 			// A take that got no frames is left out of recording.add, and nothing was recorded in it: the next one
 			// takes its place, so the takes' indices stay those recording.add gets.
 			if (take.length == 0)
-				m_midiTakes.back() = {chunk.position, frame, 0};
+				m_midiTakes.back() = {chunk.position, frame, 0, chunk.midiLatency};
 			else
-				m_midiTakes.push_back({chunk.position, frame, 0});
+				m_midiTakes.push_back({chunk.position, frame, 0, chunk.midiLatency});
 			for (auto& [channel, builder] : m_midiBuilders)
 				builder.setTake(m_midiTakes.size() - 1);
 		}
@@ -1074,7 +1076,8 @@ namespace gnubase::engine
 				if (const auto kept = m_retrospective.find(input.channel); kept != m_retrospective.end())
 					kept->second.recorded = kept->second.events.size();
 			if (builder != m_midiBuilders.end() && !toAutomation && m_midiCurrent.midiFilter.records(input.event))
-				builder->second.add(chunk.position + input.offset, input.event);
+				builder->second.add(
+					chunk.position + input.offset + latencyShift(input.channel, chunk.midiLatency), input.event);
 		}
 	}
 
@@ -1082,7 +1085,7 @@ namespace gnubase::engine
 	{
 		m_midiCurrent = m_next;
 		m_midiRecording = true;
-		m_midiTakes.assign(1, {chunk.position, static_cast<time::Samples>(chunk.deviceFrame), 0});
+		m_midiTakes.assign(1, {chunk.position, static_cast<time::Samples>(chunk.deviceFrame), 0, chunk.midiLatency});
 		m_midiCycled = false;
 		m_midiBuilders.clear();
 		for (const MidiRecordTrack& track : m_midiCurrent.midiTracks)
@@ -1105,7 +1108,8 @@ namespace gnubase::engine
 						m_midiCurrent.midiFilter.records(kept->event))
 						// Controllers that go to an automation track are caught too: the audio thread only queues
 						// them while the transport records, so the part keeps the input from before the start.
-						m_midiBuilders[track.channel].add(chunk.position, kept->event);
+						m_midiBuilders[track.channel].add(
+							chunk.position + latencyShift(track.channel, chunk.midiLatency), kept->event);
 			buffer.recorded = buffer.events.size();
 		}
 	}
@@ -1114,18 +1118,21 @@ namespace gnubase::engine
 	{
 		m_midiRecording = false;
 		const Take& last = m_midiTakes.back();
-		Json takes = Json::array();
-		for (const Take& take : m_midiTakes)
-			if (take.length > 0)
-				takes.push_back({{"position", take.position}, {"length", take.length}});
 		Json tracks = Json::array();
 		for (const MidiRecordTrack& track : m_midiCurrent.midiTracks)
 		{
 			MidiTakeBuilder& builder = m_midiBuilders[track.channel];
-			builder.endNotes(last.position + last.length);
-			if (builder.empty() || takes.empty())
+			builder.endNotes(last.position + last.length + latencyShift(track.channel, last.latency));
+			if (builder.empty())
 				continue;
-			tracks.push_back({{"track", track.track}, {"takes", takes}, {"notes", builder.notes()},
+			Json takes = Json::array();
+			for (const Take& take : m_midiTakes)
+				if (take.length > 0)
+					takes.push_back({{"position", take.position + latencyShift(track.channel, take.latency)},
+						{"length", take.length}});
+			if (takes.empty())
+				continue;
+			tracks.push_back({{"track", track.track}, {"takes", std::move(takes)}, {"notes", builder.notes()},
 				{"controllers", builder.controllers()}});
 			if (track.chordsOnly)
 				tracks.back()["chordsOnly"] = true;
@@ -1153,6 +1160,12 @@ namespace gnubase::engine
 	bool Recorder::startsLap(time::Samples end, time::Samples start) const
 	{
 		return m_next.cycleLeft >= 0 && start == m_next.cycleLeft && end == m_next.cycleRight;
+	}
+
+	int64_t Recorder::latencyShift(ObjectId channel, int64_t latency) const noexcept
+	{
+		const auto found = m_next.midiLatencyCompensation.find(channel);
+		return found != m_next.midiLatencyCompensation.end() && found->second ? latency : 0;
 	}
 
 	void Recorder::keepRetrospective(const MidiInput& input, const Chunk& chunk)
@@ -1203,7 +1216,22 @@ namespace gnubase::engine
 				std::remove_if(buffer.events.begin(), buffer.events.end(), earlier), buffer.events.end());
 			buffer.stoppedBefore = 0;
 		}
+		const int64_t shift = latencyShift(input.channel, chunk.midiLatency);
+		time::Samples played = input.played;
+		if (played >= 0)
+			played += shift;
 		PlayedLap lap = input.lap;
+		if (shift != 0)
+		{
+			if (lap.left >= 0)
+				lap.left += shift;
+			if (lap.right >= 0)
+				lap.right += shift;
+			if (lap.stopped >= 0)
+				lap.stopped += shift;
+			if (lap.stoppedRight >= 0)
+				lap.stoppedRight += shift;
+		}
 		// Passes without input in between, e.g. one played just to listen: the insert ends the input before where its
 		// own pass stopped, or at that input if it is no longer known (#2157).
 		const auto before = std::find_if(buffer.events.rbegin(), buffer.events.rend(),
@@ -1212,11 +1240,11 @@ namespace gnubase::engine
 		{
 			const PassStop& stop = chunk.stops[before->lap.pass % chunk.stops.size()];
 			const bool known = stop.pass == before->lap.pass;
-			lap.stopped = known ? stop.position : -1;
+			lap.stopped = known ? stop.position + (stop.position >= 0 ? shift : 0) : -1;
 			lap.stoppedLap = known ? stop.lap : before->lap.lap;
-			lap.stoppedRight = known ? stop.right : -1;
+			lap.stoppedRight = known ? stop.right + (stop.right >= 0 ? shift : 0) : -1;
 		}
-		buffer.events.push_back({frame, input.played, input.event, lap});
+		buffer.events.push_back({frame, played, input.event, lap});
 		const auto full = [&]
 		{
 			return m_next.retrospective > 0

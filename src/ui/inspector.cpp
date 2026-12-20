@@ -79,6 +79,8 @@ namespace gnubase::ui
 			R"(<button type="toggle" class="toggle timeBase" control="timeBase" title="Switch Time Base">L</button>)"
 			R"(<button type="toggle" class="toggle editInPlace" control="editInPlace" title="Edit In-Place">)"
 			R"(<svg class="icon" src="../icons/tool-draw.svg"/></button>)"
+			R"(<button type="toggle" class="toggle latencyCompensation" control="latencyCompensation" )"
+			R"(title="ASIO Latency Compensation">C</button>)"
 			R"(<button class="inspector-retrospective" title="Retrospective Recording">)"
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
 			R"(</div>)"
@@ -1424,7 +1426,7 @@ namespace gnubase::ui
 			// preserves null choices (Any or Off) through the binding's JSON merge patch.
 			const std::string id = channel->at("id").dump();
 			for (const char* name : {"input", "midiInput", "midiOutput", "output", "midiChannel", "device", "patch",
-					 "mute", "recordEnable", "monitor"})
+					 "mute", "recordEnable", "monitor", "latencyCompensation"})
 			{
 				const bool midiRouting = std::string(name) == "midiInput" || std::string(name) == "midiOutput";
 				const std::string key = midiRouting
@@ -1506,6 +1508,8 @@ namespace gnubase::ui
 		available("[section=quickControls]", channel != nullptr);
 		// Edit In-Place (p. 1259), checked while the track's in-place editor is open.
 		available("button[control=editInPlace]", noteTrack);
+		// ASIO Latency Compensation (reference manual pp. 193, 350).
+		available("button[control=latencyCompensation]", noteTrack);
 		if (Rml::Element* button = element("button[control=editInPlace]"))
 		{
 			if (m_inPlace.count(m_track) != 0)
@@ -1654,16 +1658,19 @@ namespace gnubase::ui
 			showVersions(*track);
 		if (channel != nullptr)
 		{
-			for (const auto& [control, key] :
-				{std::pair{"mute", "mute"}, std::pair{"record", "recordEnable"}, std::pair{"monitor", "monitor"}})
+			for (const auto& [control, key] : {std::pair{"mute", "mute"}, std::pair{"record", "recordEnable"},
+					 std::pair{"monitor", "monitor"}, std::pair{"latencyCompensation", "latencyCompensation"}})
 				if (Rml::Element* button = element("button[control=" + std::string(control) + "]"))
 				{
 					if (channel->value(key, false))
 						button->SetAttribute("checked", "");
 					else
 						button->RemoveAttribute("checked");
-					const bool disabled = frozenLocked &&
-						(std::string_view(control) == "record" || std::string_view(control) == "monitor");
+					const bool disabled =
+						(frozenLocked &&
+							(std::string_view(control) == "record" || std::string_view(control) == "monitor" ||
+								std::string_view(control) == "latencyCompensation")) ||
+						(std::string_view(control) == "latencyCompensation" && !noteTrack);
 					if (disabled != button->HasAttribute("disabled"))
 					{
 						if (disabled)
@@ -3490,7 +3497,7 @@ namespace gnubase::ui
 		}
 		std::string key = name;
 		Json value;
-		if (name == "mute" || name == "monitor" || name == "record")
+		if (name == "mute" || name == "monitor" || name == "record" || name == "latencyCompensation")
 		{
 			if (control.HasAttribute("disabled"))
 			{

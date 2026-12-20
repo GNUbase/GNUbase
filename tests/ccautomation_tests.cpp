@@ -14,6 +14,7 @@
 #include "testutils/ticks.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -508,6 +509,27 @@ TEST_CASE("controller input goes to an automation track while the track records 
 	CHECK(lane.at("points")[1].at("value").get<double>() == 0.0);
 	// The controller didn't also go into a MIDI part.
 	CHECK(setup.parts().empty());
+}
+
+TEST_CASE("latency compensation moves controller input written to an automation track later", "[integration]")
+{
+	const bool on = GENERATE(true, false);
+	INFO("latency compensation " << on);
+	Setup setup(true);
+	Client& client = setup.client;
+	run(client, "audio.updateLatency", {{"outputLatency", 128}});
+	if (!on)
+		run(client, "channel.set", {{"channel", setup.channel}, {"latencyCompensation", false}});
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	run(client, "transport.record");
+	setup.inject({message(1000, {0xB0, 1, 127})});
+	run(client, "audio.render", {{"frames", 2000}});
+	run(client, "automation.writeInput");
+	setup.stop();
+	const Json lane = controllerLane(client, setup.track, 1);
+	REQUIRE(lane.is_object());
+	REQUIRE(!lane.at("points").empty());
+	CHECK(lane.at("points")[0].at("position") == 1000 + (on ? 128 : 0));
 }
 
 TEST_CASE("controller input goes into the MIDI part when the record destination says so", "[integration]")

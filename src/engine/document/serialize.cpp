@@ -1024,9 +1024,10 @@ namespace gnubase::engine
 			{"bank", channel.bank ? Json(*channel.bank) : Json(nullptr)},
 			{"midiChannel", channel.midiChannel ? Json(*channel.midiChannel) : Json(nullptr)},
 			{"device", channel.device}, {"midiPort", channel.midiPort}, {"monitor", channel.monitor},
-			{"recordEnable", channel.recordEnable}, {"midiInput", channel.midiInput}, {"mute", channel.mute},
-			{"solo", channel.solo}, {"soloDefeat", channel.soloDefeat}, {"listen", channel.listen},
-			{"slots", channel.slots}, {"preFaderSlots", channel.preFaderSlots}, {"notes", channel.notes},
+			{"recordEnable", channel.recordEnable}, {"midiInput", channel.midiInput},
+			{"latencyCompensation", channel.latencyCompensation}, {"mute", channel.mute}, {"solo", channel.solo},
+			{"soloDefeat", channel.soloDefeat}, {"listen", channel.listen}, {"slots", channel.slots},
+			{"preFaderSlots", channel.preFaderSlots}, {"notes", channel.notes},
 			{"modifiers", toJson(channel.modifiers)}, {"midiInserts", toJson(channel.midiInserts, false)},
 			{"midiSends", toJson(channel.midiSends, true)},
 			{"inputTransformer", midi::toJson(channel.inputTransformer)},
@@ -3419,6 +3420,7 @@ namespace gnubase::engine
 				midi && (midiInput == "none" || midiInput == "chordPads" || midiInput.find("/in/") != std::string::npos)
 				? midiInput
 				: "all";
+			channel.latencyCompensation = midi && item.value("latencyCompensation", true);
 			channel.mute = item.value("mute", false); // files from before mute and solo have neither
 			channel.solo = item.value("solo", false);
 			channel.soloDefeat = item.value("soloDefeat", false); // files from before #109 have neither

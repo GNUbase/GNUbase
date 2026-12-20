@@ -1615,6 +1615,7 @@ namespace gnubase::engine
 						render.inputTransformer.push_back(module.rules);
 			render.monitor = channel.monitor;
 			render.recordEnable = channel.recordEnable;
+			render.latencyCompensation = channel.latencyCompensation;
 			if (render.recordEnable && track.writeAutomation &&
 				(track.type == TrackType::Midi || track.type == TrackType::Instrument))
 				for (size_t controller = 0; controller < 128; ++controller)

@@ -3079,6 +3079,7 @@ splitter.column .splitter-grip-horizontal
 .inspector-buttons
 {
 	display: flex;
+	flex-wrap: wrap;
 	margin-bottom: 4dp;
 }
 
