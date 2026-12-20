@@ -139,18 +139,21 @@ Functions that edit MIDI parts as a whole (#133, #838).
   ticks of 480 to a quarter note), `editing.strumDirection` (up from the lowest note of each chord, down from the
   highest, or alternating per chord) and `editing.strumRandom` (up to this part of the spacing added to each note's
   offset at random); Stretch (`midi.functionsStretch`) stretches the notes from their start by `editing.stretchFactor`
-  (default 2) and `editing.stretchCurve` (default 0, linear); the parts' controllers move with the notes when no
-  note is selected, an editor's selected controller events only with the key editor's gesture; Velocity... (Type with Amount, Ratio in percent, Lower and Upper, or Variance in percent;
-  velocities in MIDI 1.0 values, which it converts as playback does (`velocityFromMidi1`), so 64 less 1 is 63;
-  out-of-range values are refused in the dialog's units), Delete Notes... (Minimum Length in ticks of 480 to a quarter
-  note, Minimum Velocity, Remove when under with both; p. 1140) and Restrict Polyphony... ask first. Transpose Setup...
-  asks for the semitones, Scale Correction from a current to a new scale and Keep Notes in Range with the highest and
-  lowest note. Merge MIDI in Loop... (MIDI Merge Options: Include Inserts and Include Sends, on by default, Erase
-  Destination, Include Chase) merges between the locators the tracks that play onto the first selected MIDI or
-  instrument track, or a new one. Dissolve Part... separates the project window's selected parts by channel or by pitch,
-  onto tracks with Optimized Display or onto lanes; Bounce MIDI bounces the selected parts of each track, one undo step
-  for several tracks. The dialogs are one document, `resources/ui/midi-function.rml`, whose Lua runs the engine's
-  command and shows its error if it refuses, and it enables the fields the chosen settings use.
+  (default 2) and `editing.stretchCurve` (default 0, linear); the parts' controllers move with the notes when no note is
+  selected, an editor's selected controller events only with the key editor's gesture; Velocity... (Type with Amount,
+  Ratio in percent, Lower and Upper, or Variance in percent; velocities in MIDI 1.0 values, which it converts as
+  playback does (`velocityFromMidi1`), so 64 less 1 is 63; out-of-range values are refused in the dialog's units),
+  Delete Notes... (Minimum Length in ticks of 480 to a quarter note, Minimum Velocity, Remove when under with both; p.
+  1140) and Restrict Polyphony... ask first. Transpose Setup... asks for the semitones, Scale Correction from a current
+  to a new scale and Keep Notes in Range with the highest and lowest note. Merge MIDI in Loop... (MIDI Merge Options:
+  Include Inserts and Include Sends, on by default, Erase Destination, Include Chase) merges between the locators the
+  tracks that play onto the first selected MIDI or instrument track, or a new one. Dissolve Part... separates the
+  project window's selected parts by channel or by pitch, onto tracks with Optimized Display or onto lanes; Bounce MIDI
+  bounces the selected parts of each track, one undo step for several tracks. The dialogs are one document,
+  `resources/ui/midi-function.rml`, whose Lua runs the engine's command and shows its error if it refuses, and it
+  enables the fields the chosen settings use. Their titles, field labels, note names, scales, options and validation
+  messages come from the string table (`midiFunctions.*`, [localization.md](localization.md)); an engine error stays in
+  a `data-i18n-user` span.
 - **One dialog at a time.** Dialogs whose Lua keeps its state in a global table open with `AppUi::openOnce`, which takes the document's attributes: while one is open, opening it again, from another window or through MCP, brings it to the front as it is. The MIDI menu's dialogs, Add Track and Auto Fades work this way; the fade and crossfade editors already open one at a time through `EventDisplay::openFadeDialog`.
 - **Not done yet:** an articulation map's transpose, velocity, channel and output events in merged and bounced notes; the MIDI effects' automation in merged notes (they play with their slots' values), and the dialog's Convert VST3. The notes that the arpeggiator and the chord generator play get no attributes in merged notes, except a chord's root: those effects don't pass the event that tells which note played them on with their own notes, while playback applies the sound slot before them; this lasts until they move the notes' expression (#1516). Chase options beyond controllers; note names in Transpose Setup's range fields.
 ## Checks
@@ -217,4 +220,5 @@ engine refuses, Velocity (Add/Subtract by 1 from 64, values out of range, Compre
 Limit), Delete Notes (by length, and by velocity, keeping a note exactly at Minimum Velocity), Restrict Polyphony,
 Dissolve Part by channel, by pitch and to lanes, Merge MIDI in Loop onto a new track, refused with no track playing and
 onto the selected one with Erase Destination and Include Inserts, Bounce MIDI, and that a second dialog brings the open
-one to the front.
+one to the front. The pseudo-mode audit opens all six dialogs and checks their titles, labels, options and the Restrict
+Polyphony validation message.

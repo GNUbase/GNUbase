@@ -256,6 +256,12 @@ mode, and checks the channel settings window's title.
   voices, grid positions and channel labels come from the table, the last with their numbers as named arguments. The
   color picker's labels come from `colorPicker.*`. `tests/color_tests.cpp` audits the project colors setup dialog on
   all three tabs with an inserted color and the event colors setup dialog for all six schemes in pseudo mode.
+- **MIDI function dialogs.** Transpose Setup, MIDI Merge Options, Dissolve Part, Velocity, Delete Notes and Restrict
+  Polyphony take their titles, field labels, note names, scales, velocity types, options and validation messages from
+  the table (`midiFunctions.*` and `common.*`), including the title bar Lua sets for the chosen function and the OK or
+  Process button. Engine errors stay as the engine words them in a `data-i18n-user` span.
+  `tests/midifunctions_ui_tests.cpp` opens all six dialogs in pseudo mode, audits their titles, text and options, and
+  checks the translated validation message in Restrict Polyphony.
 - **Editor windows and dialogs.** The tempo track editor, the Tempo Detection and Grid Settings dialogs, the Fade
   editor, Detect Silence and the sample editor's Shared Copies dialog take their labels, tooltips, options and messages
   from the table (`tempoEditor.*`, `tempoDetection.*`, `gridSettings.*`, `fadeEditor.*`, `detectSilence.*`, `analysis.*`
@@ -281,15 +287,17 @@ mode, and checks the channel settings window's title.
   option by option for a list's options, and negative tests verify that it detects failures. `tests/app_tests.cpp`
   checks startup mode parsing and help. `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar,
   project file, pool, CC Automation Setup, export, render, track, link group, snapshot, channel latency, workspace, zoom
-  preset, lock record, Max. Record Time, click pattern, metronome setup, Audio Connections, preferences and key commands dialog and window
-  in pseudo mode as a user would, at 1024 by 640 (1200 by 700 for the mixer dialogs), and audits its document title,
-  text, tooltips and drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The export test covers
-  the format options, a saved preset, a recent path, queue details and progress at several stages; the render tests
-  cover Render Tracks and Render Selection; the mixer test covers the VCA fader list, the VCA Fader Automation question,
-  the snapshot warning and the latency overview's rows and title with the channel's name; the recording and click test
-  covers both Lock Record questions, the remaining time, the click pattern heading, stored message, count error and user
-  data in its list, and every Metronome Setup tab with an output bus, instrument track, unavailable port, saved pattern
-  and validation message. The Audio Connections test covers its three pages with assigned, hidden and missing ports, a saved preset, a surround bus, its child and a group child, the list's context menu and an engine error. The MIDI device test covers the manager's installed devices, output and template options,
+  preset, lock record, Max. Record Time, click pattern, metronome setup, Audio Connections, preferences and key commands
+  dialog and window in pseudo mode as a user would, at 1024 by 640 (1200 by 700 for the mixer dialogs), and audits its
+  document title, text, tooltips and drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The
+  export test covers the format options, a saved preset, a recent path, queue details and progress at several stages;
+  the render tests cover Render Tracks and Render Selection; the mixer test covers the VCA fader list, the VCA Fader
+  Automation question, the snapshot warning and the latency overview's rows and title with the channel's name; the
+  recording and click test covers both Lock Record questions, the remaining time, the click pattern heading, stored
+  message, count error and user data in its list, and every Metronome Setup tab with an output bus, instrument track,
+  unavailable port, saved pattern and validation message. The Audio Connections test covers its three pages with
+  assigned, hidden and missing ports, a saved preset, a surround bus, its child and a group child, the list's context
+  menu and an engine error. The MIDI device test covers the manager's installed devices, output and template options,
   patch tree, assignment select, patch editor and validation message, Import MIDI Devices' device list and Device
   Panel's controls, no-output message and empty-panel placeholder. The preferences test covers every page with a saved
   preset, the tool modifiers question, a validation message and the preset name message; the key commands test covers a
@@ -308,4 +316,5 @@ mode, and checks the channel settings window's title.
   audits its three tabs with an inserted color, and opens the event colors setup dialog for all six schemes at 1024 by
   640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
   remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
-  `tests/lua/ui/scripts.lua`.
+  `tests/lua/ui/scripts.lua`. The MIDI function pseudo audit is in `tests/midifunctions_ui_tests.cpp` and covers all six
+  MIDI menu dialogs and their validation message.
