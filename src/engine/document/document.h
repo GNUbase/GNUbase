@@ -553,6 +553,7 @@ namespace gnubase::engine
 		uint32_t id = 0;
 		std::string name;
 		std::string module; // the group it belongs to, as a path: "Oscillators/Osc 1"
+		std::string unit;   // the unit of its values, e.g. "dB"; empty for plain numbers
 		double minimum = 0.0;
 		double maximum = 1.0;
 		double defaultValue = 0.0;

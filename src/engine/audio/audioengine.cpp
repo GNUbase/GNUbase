@@ -2522,15 +2522,15 @@ namespace gnubase::engine
 		{
 			Json list = Json::array();
 			for (const plugins::PluginParameter& parameter : parameters)
-				list.push_back(
-					{{"id", parameter.info.id}, {"name", parameter.info.name}, {"module", parameter.info.module},
-						{"minimum", parameter.info.minimum}, {"maximum", parameter.info.maximum},
-						{"default", parameter.info.defaultValue}, {"stepCount", parameter.info.stepCount},
-						{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
-						{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
-						{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
-						{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
-						{"value", parameter.value}, {"interpolated", parameter.interpolates}});
+				list.push_back({{"id", parameter.info.id}, {"name", parameter.info.name},
+					{"module", parameter.info.module}, {"unit", parameter.info.unit},
+					{"minimum", parameter.info.minimum}, {"maximum", parameter.info.maximum},
+					{"default", parameter.info.defaultValue}, {"stepCount", parameter.info.stepCount},
+					{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
+					{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
+					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
+					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0}, {"value", parameter.value},
+					{"interpolated", parameter.interpolates}});
 			return list;
 		}
 	}

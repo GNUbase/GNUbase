@@ -602,7 +602,7 @@ namespace gnubase::engine
 			for (const plugins::PluginParameter& parameter : parameters)
 			{
 				const plugin::ParamInfo& info = parameter.info;
-				list.push_back({{"id", info.id}, {"name", info.name}, {"module", info.module},
+				list.push_back({{"id", info.id}, {"name", info.name}, {"module", info.module}, {"unit", info.unit},
 					{"minimum", info.minimum}, {"maximum", info.maximum}, {"default", info.defaultValue},
 					{"stepCount", info.stepCount}, {"stepped", (info.flags & plugin::ParamInfo::Stepped) != 0},
 					{"automatable", (info.flags & plugin::ParamInfo::Automatable) != 0},
@@ -619,6 +619,7 @@ namespace gnubase::engine
 			parameter.id = item.at("id").get<uint32_t>();
 			parameter.name = item.at("name").get<std::string>();
 			parameter.module = item.at("module").get<std::string>();
+			parameter.unit = item.at("unit").get<std::string>();
 			parameter.minimum = item.at("minimum").get<double>();
 			parameter.maximum = item.at("maximum").get<double>();
 			parameter.defaultValue = item.at("default").get<double>();
@@ -1418,13 +1419,13 @@ namespace gnubase::engine
 			});
 		const Json pluginParameter = objectSchema(
 			{{"id", {{"type", "integer"}}}, {"name", {{"type", "string"}}}, {"module", {{"type", "string"}}},
-				{"minimum", {{"type", "number"}}}, {"maximum", {{"type", "number"}}}, {"default", {{"type", "number"}}},
-				{"stepCount", {{"type", "integer"}}}, {"stepped", {{"type", "boolean"}}},
-				{"automatable", {{"type", "boolean"}}}, {"hidden", {{"type", "boolean"}}},
-				{"readOnly", {{"type", "boolean"}}}, {"value", {{"type", "number"}}},
+				{"unit", {{"type", "string"}}}, {"minimum", {{"type", "number"}}}, {"maximum", {{"type", "number"}}},
+				{"default", {{"type", "number"}}}, {"stepCount", {{"type", "integer"}}},
+				{"stepped", {{"type", "boolean"}}}, {"automatable", {{"type", "boolean"}}},
+				{"hidden", {{"type", "boolean"}}}, {"readOnly", {{"type", "boolean"}}}, {"value", {{"type", "number"}}},
 				{"interpolated", {{"type", "boolean"}}}},
-			{"id", "name", "module", "minimum", "maximum", "default", "stepCount", "stepped", "automatable", "hidden",
-				"readOnly", "value"});
+			{"id", "name", "module", "unit", "minimum", "maximum", "default", "stepCount", "stepped", "automatable",
+				"hidden", "readOnly", "value"});
 		addEdit(engine,
 			{"plugin.finishCompare", 1,
 				"Internal A/B settings compare job completion: stores the live plugin state the job saved in the bank "

@@ -492,6 +492,7 @@ namespace
 				case Gain:
 					info.defaultNormalizedValue = 0.5;
 					info.unitId = 1;
+					copy(info.units, "dB");
 					break;
 				case Bypass:
 					info.stepCount = 1;

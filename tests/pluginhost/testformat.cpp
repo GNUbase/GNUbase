@@ -239,6 +239,7 @@ namespace gnubase::testformat
 						{
 							info.name = "After";
 							info.module = "New";
+							info.unit = "New unit";
 						}
 					m_host.requestInfoRescan();
 				}
@@ -272,6 +273,7 @@ namespace gnubase::testformat
 				target.id = g_rescanTargetId;
 				target.name = "Before";
 				target.module = "Old";
+				target.unit = "Old unit";
 				target.maxValue = 1.0;
 				return {command, target};
 			}
@@ -886,6 +888,7 @@ namespace gnubase::testformat
 					info.flags |= ParamInfo::Enum;
 				info.name = param.name;
 				info.module = param.module;
+				info.unit = param.unit;
 				info.minimum = param.minValue;
 				info.maximum = param.maxValue;
 				info.defaultValue = param.defaultValue;

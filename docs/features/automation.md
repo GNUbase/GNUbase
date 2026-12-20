@@ -456,12 +456,13 @@ undo step, and a stepped parameter with fractional steps keeps them in `paramete
 plugin's reported parameters appear in `parameter.list` and a lane's points reach the plugin at their samples; a
 plugin's reported parameters use its own `paramValueToText` and `paramTextToValue` for `parameter.list`,
 `parameter.get`, `parameter.set` and quick controls, carry their module path in `module` and as
-`automationLane.targets`' group (else the plugin's name), and round text input by their step count, in the engine and
-through a host process; a plugin's `rescanParams` updates its names, texts and values transiently, takes the plugin's
-value for a parameter set with `parameter.set` without sending anything back, and adds a parameter while inactive, in
-process and through a host process; a failed slot's parameters use generic texts without asking its plugin, and a hung
-host's unanswered query stops the rest of a command's queries; the parameter stress plugin's gestures through a plugin
-host process arrive as `ParameterChange` records with their sample offsets and one gesture id per begin, change and end.
+`automationLane.targets`' group (else the plugin's name) and their unit in `unit`, and round text input by their step
+count, in the engine and through a host process; a plugin's `rescanParams` updates its names, texts and values
+transiently, takes the plugin's value for a parameter set with `parameter.set` without sending anything back, and adds a
+parameter while inactive, in process and through a host process; a failed slot's parameters use generic texts without
+asking its plugin, and a hung host's unanswered query stops the rest of a command's queries; the parameter stress
+plugin's gestures through a plugin host process arrive as `ParameterChange` records with their sample offsets and one
+gesture id per begin, change and end.
 `tests/pluginhost_tests.cpp`: a remote plugin's `rescanParams` reaches the engine host with the Info and Values flags
 after the proxy has read the changed parameter info and values.
 `tests/plugin_api_tests.cpp`: a built-in plugin's state values and the values set are clamped, stepped ones rounded, and
