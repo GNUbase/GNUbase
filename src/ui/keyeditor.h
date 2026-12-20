@@ -193,15 +193,16 @@ namespace gnubase::ui
 			ResizeStart,
 			ResizeEnd,
 			Draw,
-			Erase,      // the drumstick's press on a note
-			ZoomScroll, // the press on the keyboard's left part (p. 1261)
-			Expression, // the draw or erase tool in the expression editor (pp. 1310-1311)
-			Select,     // the object selection tool's rectangle, from a press off the notes
-			Trim,       // the trim tool's click on a note or drag across several (p. 1215)
-			Line,       // the line tool's drag (p. 1213)
-			Range,      // the range selection tool's drag, a time range across the note display (pp. 285-289)
-			TimeWarp,   // the time warp tool's drag (pp. 1193, 1465-1466)
-			SoundOrder, // the press on a drum sound's pitch moves the sound in the list's order (p. 1234)
+			Erase,            // the drumstick's press on a note
+			ZoomScroll,       // the press on the keyboard's left part (p. 1261)
+			HorizontalScroll, // the press on the note display's horizontal scrollbar
+			Expression,       // the draw or erase tool in the expression editor (pp. 1310-1311)
+			Select,           // the object selection tool's rectangle, from a press off the notes
+			Trim,             // the trim tool's click on a note or drag across several (p. 1215)
+			Line,             // the line tool's drag (p. 1213)
+			Range,            // the range selection tool's drag, a time range across the note display (pp. 285-289)
+			TimeWarp,         // the time warp tool's drag (pp. 1193, 1465-1466)
+			SoundOrder,       // the press on a drum sound's pitch moves the sound in the list's order (p. 1234)
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -219,6 +220,15 @@ namespace gnubase::ui
 		// The drag on the keyboard's left part (p. 1261): to the right or left it zooms the pitches vertically, up or
 		// down it scrolls the note display.
 		void zoomScroll(Rml::Event& event);
+		// The mouse wheel over the note display scrolls the zoomed stretch horizontally: Shift turns a vertical wheel
+		// into one across, a horizontal wheel works without Shift, and the plain vertical wheel scrolls the pitches.
+		void wheel(Rml::Event& event);
+		// The drag of the horizontal scrollbar's thumb or track moves the zoomed stretch across the parts' range.
+		void dragScroll(const Rml::Event& event);
+		// Shows and places the horizontal scrollbar: its thumb at the shown stretch's place and size while the view
+		// is zoomed in, .off while the whole base range shows and in the in-place editor. Its start and end
+		// attributes are the ticks the note display shows.
+		void placeScroll();
 		// Scales the pitch rows' height that the style sheet gives them by the zoom, and with them the keyboard; at 1
 		// the rows have the style sheet's height itself. Without a length to scale the zoom stays 1.
 		void setPitchZoom(float zoom);
@@ -246,6 +256,11 @@ namespace gnubase::ui
 		// The note display's pointer for where the mouse is (docs/features/pointers.md), over the element at the x in
 		// the window, with the modifiers held: resize where a press resizes a note, else the tool's.
 		void showPointer(Rml::Element& target, float mouseX, HeldModifiers keys);
+		// The pitch row under the mouse in the note display (pp. 1203-1204), or -1 outside it or in the drum editor.
+		int pitchUnder(const Rml::Element* target, float mouseX, float mouseY) const;
+		// The key at the mouse's pitch in the piano keyboard is highlighted (.mouse-pitch), p. 1204.
+		void showMousePitch(int pitch);
+		void applyMousePitch();
 		// Starts drawing a note at the snapped position under the press, as the draw tool's press does.
 		void startDraw(double ticks);
 		// Takes the drawn note out of the grid, into m_removedDrawn.
@@ -527,6 +542,7 @@ namespace gnubase::ui
 		float m_zoomStart = 1.0F;   // m_pitchZoom at the press
 		float m_scrollStart = 0.0F; // the note display's scroll top at the press, in pixels
 		bool m_zoomDrag = false;    // the drag went past the threshold
+		int64_t m_hscrollFrom = 0;  // the shown ticks when a drag of the horizontal scrollbar started
 		Rml::ObserverPtr<Rml::Element> m_drawn; // the note a draw drags out
 		// The drawn note taken out of the grid, kept until the next one goes: the mouse event that ends the draw may
 		// have it as its target, which the listeners after this one still read.
@@ -549,8 +565,9 @@ namespace gnubase::ui
 		bool m_stretch = false;          // the object selection tool's Sizing Applies Time Stretch (#1856)
 		double m_stretchCurve = 0.0;     // its accelerando (below 0) or ritardando, editing.stretchCurve
 		std::unique_ptr<ControllerLanes> m_lanes;
-		float m_mouseX = 0.0F;         // the last mouse move's x in the window, for showPointer while the mouse rests
-		bool m_expressionOpen = false; // the expression editor (p. 1308)
+		float m_mouseX = 0.0F; // the last mouse move's x in the window, for showPointer while the mouse rests
+		int m_mousePitch = -1; // the note display's pitch under the mouse, for the keyboard's highlight (p. 1204)
+		bool m_expressionOpen = false;                  // the expression editor (p. 1308)
 		std::pair<uint64_t, uint64_t> m_expressionNote; // the note double-clicked to open it: part, id
 		float m_expressionWide = 0.0F;       // the grid's width placeExpression placed it for, which fitLines follows
 		std::map<int64_t, double> m_painted; // the draw tool's points in it, project ticks

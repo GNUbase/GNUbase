@@ -139,18 +139,21 @@ namespace gnubase::ui
 		}
 
 		// The name of a marker track's Locate, Cycle or Zoom list.
-		std::string markerMenuName(const std::string& control)
+		std::string markerMenuName(const StringTable& strings, const std::string& control)
 		{
 			if (control == "markerLocate")
-				return "Locate";
-			return control == "markerCycle" ? "Cycle" : "Zoom";
+				return strings.text("trackControls.control.markerLocate");
+			if (control == "markerCycle")
+				return strings.text("trackControls.control.markerCycle");
+			return strings.text("trackControls.control.markerZoom");
 		}
 
 		// A marker track's Locate list has its markers and Cycle its cycle markers, after the list's name; every
 		// marker track's Zoom list has the active marker track's cycle markers (reference manual p. 424).
-		widgets::Options markerOptions(const ProjectMarkers& markers, uint64_t track, const std::string& control)
+		widgets::Options markerOptions(
+			const StringTable& strings, const ProjectMarkers& markers, uint64_t track, const std::string& control)
 		{
-			widgets::Options options = {{"", markerMenuName(control)}};
+			widgets::Options options = {{"", markerMenuName(strings, control)}};
 			for (const MarkerItem& marker : markers.of(control == "markerZoom" ? markers.active : track))
 				if (marker.cycle || control == "markerLocate")
 					options.emplace_back(std::to_string(marker.id),
@@ -295,7 +298,18 @@ namespace gnubase::ui
 			if (type == "signature" || signatureControl)
 				return type == "signature" && signatureControl;
 			if (!hasChannel)
+			{
+				// A folder without a group channel has Mute and Solo of its own (#2726).
+				if (control == "mute" || control == "solo")
+					return type == "folder";
 				return control == "timeBase" && type != "folder" && type != "ruler" && type != "signature";
+			}
+			// Volume and Pan (reference manual pp. 192-193): the channel's fader and panner, or a MIDI channel's MIDI
+			// volume and pan. A VCA channel has a volume only.
+			if (control == "volume")
+				return true;
+			if (control == "pan")
+				return type != "vca";
 			if (control == "record" || control == "monitor")
 				return type == "audio" || type == "instrument" || type == "midi";
 			// Channel Configuration (reference manual p. 209): the audio, group and effect channels.
@@ -345,62 +359,177 @@ namespace gnubase::ui
 			return result;
 		}
 
-		// How a control looks in its button, its field, or the ruler tracks' drop-down list and display.
-		std::string buttonRml(const std::string& control)
+		// The tooltip of a control that isn't one of the simple buttons in buttonRml.
+		std::string controlTitle(const StringTable& strings, const std::string& control)
 		{
+			if (control == "mute")
+				return strings.text("trackControls.control.mute");
+			if (control == "solo")
+				return strings.text("trackControls.control.solo");
+			if (control == "record" || control == "chordRecord")
+				return strings.text("trackControls.control.record");
+			if (control == "monitor")
+				return strings.text("trackControls.control.monitor");
+			if (control == "read")
+				return strings.text("trackControls.control.read");
+			if (control == "write")
+				return strings.text("trackControls.control.write");
+			if (control == "trim")
+				return strings.text("trackControls.control.trim");
+			if (control == "timeBase")
+				return strings.text("trackControls.control.timeBase");
+			if (control == "tempoTrack")
+				return strings.text("trackControls.control.tempoTrack");
+			if (control == "timeOffsetOn")
+				return strings.text("trackControls.control.timeOffsetOn");
+			if (control == "transposeMute")
+				return strings.text("trackControls.control.transposeMute");
+			if (control == "keepInOctave")
+				return strings.text("trackControls.control.keepInOctave");
+			if (control == "transposeLock")
+				return strings.text("trackControls.control.transposeLock");
+			if (control == "signatureLock")
+				return strings.text("trackControls.control.signatureLock");
+			if (control == "chordMute")
+				return strings.text("trackControls.control.chordMute");
+			if (control == "showScales")
+				return strings.text("trackControls.control.showScales");
+			if (control == "arrangerMode")
+				return strings.text("trackControls.control.arrangerMode");
+			if (control == "arrangerEditor")
+				return strings.text("trackControls.control.arrangerEditor");
+			if (control == "addPositionMarker")
+				return strings.text("trackControls.control.addPositionMarker");
+			if (control == "addCycleMarker")
+				return strings.text("trackControls.control.addCycleMarker");
+			if (control == "activateMarkerTrack")
+				return strings.text("trackControls.control.activateMarkerTrack");
+			if (control == "groupEditing")
+				return strings.text("trackControls.control.groupEditing");
+			if (control == "channelConfiguration")
+				return strings.text("trackControls.control.channelConfiguration");
+			if (control == "editInPlace")
+				return strings.text("trackControls.control.editInPlace");
+			throw std::out_of_range("no track control " + control);
+		}
+
+		// The letter on a control's button.
+		std::string controlShort(const StringTable& strings, const std::string& control)
+		{
+			if (control == "mute")
+				return strings.text("trackControls.muteShort");
+			if (control == "solo")
+				return strings.text("trackControls.soloShort");
+			if (control == "timeBase")
+				return strings.text("trackControls.timeBaseShort");
+			if (control == "tempoTrack")
+				return strings.text("trackControls.tempoTrackShort");
+			if (control == "timeOffsetOn")
+				return strings.text("trackControls.timeOffsetOnShort");
+			if (control == "transposeMute")
+				return strings.text("trackControls.transposeMuteShort");
+			if (control == "keepInOctave")
+				return strings.text("trackControls.keepInOctaveShort");
+			if (control == "transposeLock")
+				return strings.text("trackControls.transposeLockShort");
+			if (control == "signatureLock")
+				return strings.text("trackControls.signatureLockShort");
+			if (control == "chordMute")
+				return strings.text("trackControls.chordMuteShort");
+			if (control == "showScales")
+				return strings.text("trackControls.showScalesShort");
+			if (control == "arrangerMode")
+				return strings.text("trackControls.arrangerModeShort");
+			if (control == "arrangerEditor")
+				return strings.text("trackControls.arrangerEditorShort");
+			if (control == "activateMarkerTrack")
+				return strings.text("trackControls.activateMarkerTrackShort");
+			if (control == "groupEditing")
+				return strings.text("trackControls.groupEditingShort");
+			throw std::out_of_range("no track control " + control);
+		}
+
+		// How a control looks in its button, its field, or the ruler tracks' drop-down list and display.
+		std::string buttonRml(const StringTable& strings, const std::string& control)
+		{
+			const auto encode = [](const std::string& text) { return Rml::StringUtilities::EncodeRml(text); };
 			if (control == "currentTempo")
-				return R"(<input type="text" class="current-tempo" control="currentTempo" title="Current Tempo"/>)";
+				return R"(<input type="text" class="current-tempo" control="currentTempo" title=")" +
+					encode(strings.text("trackControls.control.currentTempo")) + R"("/>)";
 			if (control == "tempoType")
-				return R"(<select class="tempo-type" control="tempoType" title="Type of New Tempo Points">)"
-					   R"(<option value="ramp">Ramp</option><option value="step">Step</option>)"
-					   R"(<option value="auto">Auto</option></select>)";
+				return R"(<select class="tempo-type" control="tempoType" title=")" +
+					encode(strings.text("trackControls.control.tempoType")) + R"("><option value="ramp">)" +
+					encode(strings.text("trackControls.tempoRamp")) + R"(</option><option value="step">)" +
+					encode(strings.text("trackControls.tempoStep")) + R"(</option><option value="auto">)" +
+					encode(strings.text("trackControls.tempoAuto")) + R"(</option></select>)";
 			if (control == "timeFormat")
-				return R"(<select class="time-format" control="timeFormat" title="Time Format"/>)";
+				return R"(<select class="time-format" control="timeFormat" title=")" +
+					encode(strings.text("trackControls.control.timeFormat")) + R"("/>)";
 			if (control == "chordAudition")
-				return R"(<select class="chord-audition" control="chordAudition" title="Select Track for Auditioning"/>)";
+				return R"(<select class="chord-audition" control="chordAudition" title=")" +
+					encode(strings.text("trackControls.control.chordAudition")) + R"("/>)";
 			if (control == "arrangerChain")
-				return R"(<select class="arranger-chain" control="arrangerChain" title="Select Active Arranger Chain"/>)";
-			if (control == "arrangerItem" || control == "arrangerRepeat")
-				return R"(<textdisplay class="display )" +
-					std::string(control == "arrangerItem" ? "arranger-item" : "arranger-repeat") + R"(" control=")" +
-					control + R"(" title=")" + (control == "arrangerItem" ? "Current Item" : "Current Repeat") +
-					R"(" disabled/>)";
+				return R"(<select class="arranger-chain" control="arrangerChain" title=")" +
+					encode(strings.text("trackControls.control.arrangerChain")) + R"("/>)";
+			if (control == "arrangerItem")
+				return R"(<textdisplay class="display arranger-item" control="arrangerItem" title=")" +
+					encode(strings.text("trackControls.control.arrangerItem")) + R"(" disabled/>)";
+			if (control == "arrangerRepeat")
+				return R"(<textdisplay class="display arranger-repeat" control="arrangerRepeat" title=")" +
+					encode(strings.text("trackControls.control.arrangerRepeat")) + R"(" disabled/>)";
 			if (control == "output")
-				return R"(<select class="midi-output" control="output" title="Output Routing"/>)";
+				return R"(<select class="midi-output" control="output" title=")" +
+					encode(strings.text("trackControls.control.output")) + R"("/>)";
 			if (control == "midiChannel")
-				return R"(<select class="midi-channel" control="midiChannel" title="MIDI Channel"/>)";
+				return R"(<select class="midi-channel" control="midiChannel" title=")" +
+					encode(strings.text("trackControls.control.midiChannel")) + R"("/>)";
 			if (control == "program")
-				return R"(<select class="program" control="program" title="Programs"/>)";
+				return R"(<select class="program" control="program" title=")" +
+					encode(strings.text("trackControls.control.program")) + R"("/>)";
+			if (control == "volume")
+				return R"(<slider class="volume" control="volume" title=")" +
+					encode(strings.text("trackControls.control.volume")) +
+					R"(" min="-60" max="6" default="0" step="0.1"/>)";
+			if (control == "pan")
+				return R"(<slider class="pan" control="pan" title=")" +
+					encode(strings.text("trackControls.control.pan")) +
+					R"(" min="-1" max="1" default="0" step="0.01"/>)";
 			if (control == "timeOffset")
-				return R"(<textdisplay class="display time-offset" control="timeOffset" title="Time Offset"/>)";
+				return R"(<textdisplay class="display time-offset" control="timeOffset" title=")" +
+					encode(strings.text("trackControls.control.timeOffset")) + R"("/>)";
 			if (control == "setTimeOffset")
-				return R"(<button class="set-time-offset" control="setTimeOffset" keepselection="" )"
-					   R"(title="Set Time Offset to Project Cursor Position">C</button>)";
+				return R"(<button class="set-time-offset" control="setTimeOffset" keepselection="" title=")" +
+					encode(strings.text("trackControls.control.setTimeOffset")) + R"(">)" +
+					encode(strings.text("trackControls.setTimeOffsetShort")) + "</button>";
 			if (control == "signatureOptions")
-				return R"(<select class="signature-options" control="signatureOptions" )"
-					   R"(title="Signature Track Options"/>)";
+				return R"(<select class="signature-options" control="signatureOptions" title=")" +
+					encode(strings.text("trackControls.control.signatureOptions")) + R"("/>)";
 			if (markerMenu(control))
-				return R"(<select class="marker-menu" control=")" + control + R"(" title=")" + markerMenuName(control) +
-					R"("/>)";
-			static const std::map<std::string, std::pair<const char*, const char*>> looks = {{"mute", {"Mute", "M"}},
-				{"solo", {"Solo", "S"}},
-				{"record", {"Record Enable", R"(<svg class="icon" src="../icons/track-record-arm.svg"/>)"}},
-				{"monitor", {"Monitor", R"(<svg class="icon" src="../icons/track-monitor.svg"/>)"}},
-				{"read", {"Read Automation", R"(<svg class="icon" src="../icons/track-read-automation.svg"/>)"}},
-				{"write", {"Write Automation", R"(<svg class="icon" src="../icons/track-write-automation.svg"/>)"}},
-				{"trim", {"Trim Automation", R"(<svg class="icon" src="../icons/track-trim-automation.svg"/>)"}},
-				{"timeBase", {"Switch Time Base", "L"}}, {"tempoTrack", {"Activate Tempo Track", "T"}},
-				{"timeOffsetOn", {"Time Offset On/Off", "O"}}, {"transposeMute", {"Mute Transpose Events", "M"}},
-				{"keepInOctave", {"Keep Transpose in Octave Range", "O"}}, {"transposeLock", {"Lock", "L"}},
-				{"signatureLock", {"Lock", "L"}},
-				{"chordRecord", {"Record Enable", R"(<svg class="icon" src="../icons/track-record-arm.svg"/>)"}},
-				{"chordMute", {"Mute Chord Track", "M"}}, {"showScales", {"Show Scales", "S"}},
-				{"arrangerMode", {"Activate Arranger Mode", "A"}}, {"arrangerEditor", {"Open Arranger Editor", "E"}},
-				{"addPositionMarker", {"Add Position Marker", "+"}}, {"addCycleMarker", {"Add Cycle Marker", "[+]"}},
-				{"activateMarkerTrack", {"Activate Track", "A"}}, {"groupEditing", {"Group Editing", "G"}},
-				{"channelConfiguration", {"Channel Configuration", "2"}},
-				{"editInPlace", {"Edit In-Place", R"(<svg class="icon" src="../icons/tool-draw.svg"/>)"}}};
-			const auto& [title, content] = looks.at(control);
+				return R"(<select class="marker-menu" control=")" + control + R"(" title=")" +
+					encode(markerMenuName(strings, control)) + R"("/>)";
+			struct Look
+			{
+				const char* content;
+				bool letter;
+			};
+			static const std::map<std::string, Look> looks = {{"mute", {"", true}}, {"solo", {"", true}},
+				{"record", {R"(<svg class="icon" src="../icons/track-record-arm.svg"/>)", false}},
+				{"monitor", {R"(<svg class="icon" src="../icons/track-monitor.svg"/>)", false}},
+				{"read", {R"(<svg class="icon" src="../icons/track-read-automation.svg"/>)", false}},
+				{"write", {R"(<svg class="icon" src="../icons/track-write-automation.svg"/>)", false}},
+				{"trim", {R"(<svg class="icon" src="../icons/track-trim-automation.svg"/>)", false}},
+				{"timeBase", {"", true}}, {"tempoTrack", {"", true}}, {"timeOffsetOn", {"", true}},
+				{"transposeMute", {"", true}}, {"keepInOctave", {"", true}}, {"transposeLock", {"", true}},
+				{"signatureLock", {"", true}},
+				{"chordRecord", {R"(<svg class="icon" src="../icons/track-record-arm.svg"/>)", false}},
+				{"chordMute", {"", true}}, {"showScales", {"", true}}, {"arrangerMode", {"", true}},
+				{"arrangerEditor", {"", true}}, {"addPositionMarker", {"+", false}}, {"addCycleMarker", {"[+]", false}},
+				{"activateMarkerTrack", {"", true}}, {"groupEditing", {"", true}},
+				{"channelConfiguration", {"2", false}},
+				{"editInPlace", {R"(<svg class="icon" src="../icons/tool-draw.svg"/>)", false}}};
+			const Look& look = looks.at(control);
+			const std::string title = encode(controlTitle(strings, control));
+			const std::string content = look.letter ? encode(controlShort(strings, control)) : look.content;
 			// A click on one leaves the track selection as it is (#1852); showState takes keepselection off Solo while
 			// ui.selectOnSolo is on (reference manual p. 1600).
 			return R"(<button class="toggle )" + control + R"(" control=")" + control +
@@ -443,11 +572,18 @@ namespace gnubase::ui
 			return found != widths.end() && found->is_number() ? std::optional<double>(found->get<double>())
 															   : std::nullopt;
 		}
+
+		// What a track control's gesture changes, as EngineBinding::sendStep names it: the track list's step owner,
+		// then e.g. "channel 5 volume".
+		std::string stepKey(const std::string& owner, uint64_t channel, const std::string& param)
+		{
+			return owner + "channel " + std::to_string(channel) + " " + param;
+		}
 	}
 
-	std::string trackControlRml(const std::string& control)
+	std::string trackControlRml(const StringTable& strings, const std::string& control)
 	{
-		return buttonRml(control);
+		return buttonRml(strings, control);
 	}
 
 	namespace
@@ -471,8 +607,8 @@ namespace gnubase::ui
 																			  if (alive())
 																				  showState();
 																		  }),
-		  m_outputStep(binding.stepOwner("track list output")), m_root(root.GetObserverPtr()),
-		  m_document(root.GetOwnerDocument())
+		  m_stepOwner(binding.stepOwner("track list")), m_outputStep(binding.stepOwner("track list output")),
+		  m_root(root.GetObserverPtr()), m_document(root.GetOwnerDocument())
 	{
 		Rml::ElementPtr rows = root.GetOwnerDocument()->CreateElement("div");
 		rows->SetClass("track-rows", true);
@@ -1093,6 +1229,32 @@ namespace gnubase::ui
 			}));
 		m_subscriptions.push_back(m_binding.on("automation.copied",
 			[this](const engine::Event& event) { m_automationCopied = event.data.value("lanes", 0) > 0; }));
+		// Volume and Pan follow channel.changed directly: a step that changes only levels needs no project read
+		// (#1881).
+		m_subscriptions.push_back(m_binding.on("channel.changed",
+			[this](const engine::Event& event)
+			{
+				if (!alive())
+					return;
+				const auto channel = event.data.find("channel");
+				if (channel == event.data.end() || !channel->is_object())
+					return;
+				const uint64_t id = channel->value("id", uint64_t{0});
+				const Json& state = m_display.project();
+				const Json empty = Json::object();
+				const Json& project = state.is_object() ? state : empty;
+				for (int i = 0; i < m_view->GetNumChildren() && static_cast<size_t>(i) < m_tracks.size(); ++i)
+				{
+					const Row& row = m_tracks[static_cast<size_t>(i)];
+					if (row.channel != id)
+						continue;
+					Rml::Element* element = m_view->GetChild(i);
+					for (const char* control : {"volume", "pan"})
+						if (Rml::Element* slider =
+								element->QuerySelector(std::string("slider[control=") + control + "]"))
+							showLevel(*slider, row, &*channel, project);
+				}
+			}));
 		m_subscriptions.push_back(m_binding.on("project.reset",
 			[this, readVisibility](const engine::Event&)
 			{
@@ -1530,9 +1692,9 @@ namespace gnubase::ui
 		std::vector<std::string> shown;
 		const bool hasChannel = row.channel != 0;
 		const Json chosen = m_controls.value(row.type, Json::array());
-		// Mute and solo are always there (reference manual p. 191).
+		// Mute and solo are always there (reference manual p. 191), on folders without a channel too (#2726).
 		for (const char* always : {"mute", "solo"})
-			if (hasChannel && std::find(chosen.begin(), chosen.end(), always) == chosen.end())
+			if ((hasChannel || row.type == "folder") && std::find(chosen.begin(), chosen.end(), always) == chosen.end())
 				shown.emplace_back(always);
 		for (const Json& control : chosen)
 			if (control.is_string() && applies(control.get<std::string>(), row.type, hasChannel))
@@ -1669,10 +1831,10 @@ namespace gnubase::ui
 					((shown[index] == "output" && shown[index + 1] == "midiChannel") ||
 						(shown[index] == "midiChannel" && shown[index + 1] == "output"));
 			};
-			const auto pairRml = [&shown](size_t index)
+			const auto pairRml = [this, &shown](size_t index)
 			{
-				return R"(<span class="output-group">)" + buttonRml(shown[index]) + buttonRml(shown[index + 1]) +
-					"</span>";
+				return R"(<span class="output-group">)" + buttonRml(m_strings, shown[index]) +
+					buttonRml(m_strings, shown[index + 1]) + "</span>";
 			};
 			for (size_t next = 0; next < shown.size();)
 			{
@@ -1693,7 +1855,7 @@ namespace gnubase::ui
 				while (next < end)
 				{
 					const bool pair = next + 1 < end && pairAt(next);
-					rml += pair ? pairRml(next) : buttonRml(shown[next]);
+					rml += pair ? pairRml(next) : buttonRml(m_strings, shown[next]);
 					next += pair ? 2 : 1;
 				}
 				if (together)
@@ -1726,6 +1888,11 @@ namespace gnubase::ui
 				{
 					Rml::Element* parent = button->GetParentNode();
 					setWidth(parent != nullptr && parent->IsClassSet("output-group") ? parent : button, *outputWidth);
+				}
+				if (name == "volume" || name == "pan")
+				{
+					showLevel(*button, row, channel, project);
+					continue;
 				}
 				if (name == "currentTempo" || name == "tempoType")
 				{
@@ -1773,7 +1940,7 @@ namespace gnubase::ui
 				}
 				if (markerMenu(name))
 				{
-					widgets::fill(*button, markerOptions(markers, row.id, name), "");
+					widgets::fill(*button, markerOptions(m_strings, markers, row.id, name), "");
 					continue;
 				}
 				if (name == "signatureOptions")
@@ -1904,6 +2071,8 @@ namespace gnubase::ui
 					on = track.value("trimAutomation", false);
 				else if (name == "editInPlace")
 					on = m_display.inPlaceTracks().count(row.id) != 0;
+				else if (channel == nullptr && (name == "mute" || name == "solo"))
+					on = track.value(name, false); // a folder without a group channel (#2726)
 				else
 					on = channel != nullptr && channel->value(name, false);
 				bool defeated = channel != nullptr && channel->value("soloDefeat", false);
@@ -1959,6 +2128,72 @@ namespace gnubase::ui
 		showTempo();
 		if (Rml::Context* context = m_view->GetContext())
 			context->RequestNextUpdate(0);
+	}
+
+	void TrackList::showLevel(Rml::Element& slider, const Row& row, const Json* channel, const Json& project)
+	{
+		const auto name = slider.GetAttribute<Rml::String>("control", "");
+		const bool midi = row.type == "midi";
+		const bool isVolume = name == "volume";
+		std::string param;
+		if (midi)
+			param = isVolume ? "midiVolume" : "midiPan";
+		else
+			param = isVolume ? "volume" : "pan";
+		std::string low;
+		std::string high;
+		std::string fallback;
+		std::string step;
+		if (midi)
+		{
+			low = "0";
+			high = "127";
+			fallback = isVolume ? "127" : "64";
+			step = "1";
+		}
+		else if (isVolume)
+		{
+			low = "-60";
+			high = widgets::format(project.value("maxVolume", 6.0F));
+			fallback = "0";
+			step = "0.1";
+		}
+		else
+		{
+			low = "-1";
+			high = "1";
+			fallback = "0";
+			step = "0.01";
+		}
+		const auto set = [&slider](const char* key, const std::string& value)
+		{
+			if (slider.GetAttribute<Rml::String>(key, "") != value)
+				slider.SetAttribute(key, value);
+		};
+		set("min", low);
+		set("max", high);
+		set("default", fallback);
+		set("step", step);
+		const bool disabled = channel == nullptr;
+		if (disabled != slider.HasAttribute("disabled"))
+		{
+			if (disabled)
+				slider.SetAttribute("disabled", "");
+			else
+				slider.RemoveAttribute("disabled");
+		}
+		if (channel == nullptr)
+			return;
+		const Json given = channel->value(param, Json());
+		double number = 0.0;
+		if (given.is_number())
+			number = given.get<double>();
+		else if (midi)
+			number = isVolume ? 127.0 : 64.0;
+		const std::string value = widgets::format(static_cast<float>(number));
+		if (slider.GetAttribute<Rml::String>("value", "") != value &&
+			!(slider.HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, row.channel, param))))
+			slider.SetAttribute("value", value);
 	}
 
 	void TrackList::showInPlace()
@@ -2699,6 +2934,7 @@ namespace gnubase::ui
 			{
 				if (!m_showingTempo)
 					tempoChanged(*target, event);
+				sliderChange(*target, event);
 				rulerChange(*target, event.GetParameter<Rml::String>("value", ""));
 				midiChannelChange(*target, event.GetParameter<Rml::String>("value", ""));
 				outputChange(*target, event.GetParameter<Rml::String>("value", ""));
@@ -2902,7 +3138,11 @@ namespace gnubase::ui
 			return;
 		}
 		if (channelOf(row) == nullptr)
+		{
+			if (row.type == "folder" && (name == "mute" || name == "solo"))
+				m_binding.send("track.set", {{"track", row.id}, {name, !on}}, showClick(button, row.id, name, !on));
 			return;
+		}
 		if (name == "solo")
 		{
 			const bool defeated = button.IsClassSet("defeated");
@@ -3089,6 +3329,41 @@ namespace gnubase::ui
 			},
 			Json::array({shown}));
 		showState();
+	}
+
+	void TrackList::sliderChange(Rml::Element& control, const Rml::Event& event)
+	{
+		const auto name = control.GetAttribute<Rml::String>("control", "");
+		if (name != "volume" && name != "pan")
+			return;
+		const Row* row = rowOf(&control);
+		if (row == nullptr || row->channel == 0)
+			return;
+		const Json* channel = channelOf(*row);
+		if (channel == nullptr)
+			return;
+		const bool midi = row->type == "midi";
+		std::string param;
+		if (midi)
+			param = name == "volume" ? "midiVolume" : "midiPan";
+		else
+			param = name == "volume" ? "volume" : "pan";
+		const double raw = event.GetParameter<float>("value", 0.0F);
+		const Json value = midi ? Json(std::lround(raw)) : Json(raw);
+		Json parameters = {{"channel", row->channel}, {param, value}};
+		const std::string what = stepKey(m_stepOwner, row->channel, param);
+		m_binding.sendStep(event.GetParameter<int>("gesture", 0), what,
+			name == "volume" ? "Change Volume" : "Change Pan",
+			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}),
+			[this, alive = std::weak_ptr<bool>(m_alive), what, param](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (!result.ok())
+					logging::warning("Changing a track's {} failed: {}", param, result.error);
+				if (!result.ok() || !m_binding.sending(what))
+					showState();
+			});
 	}
 
 	void TrackList::midiChannelChange(Rml::Element& control, const std::string& value)

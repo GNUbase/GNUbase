@@ -3,6 +3,7 @@
 // UI tools drive it: every control changes the engine's project, every change from elsewhere shows, and tracks are
 // selected, renamed, moved, sized, folded, duplicated, disabled and removed.
 #include "testutils/commandholds.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "uiapp.h"
 
@@ -2050,6 +2051,159 @@ TEST_CASE("the track controls settings dialog offers Programs for MIDI and instr
 			[&] { return elements(tracks.app, row(track) + " select[control=program]").size() == 1; }));
 }
 
+TEST_CASE("the track controls settings dialog offers Volume and Pan for audio and MIDI tracks", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	const uint64_t marker = tracks.add({{"type", "marker"}});
+	tracks.rows(3);
+
+	// Reference manual pp. 192-193: Volume and Pan are track controls of audio and MIDI tracks.
+	const auto open = [&tracks] { return !elements(tracks.app, "#track-controls-dialog").empty(); };
+	tracks.click("#track-controls-settings");
+	REQUIRE(tracks.app.waitUntil(open));
+	for (const char* control : {"volume", "pan"})
+	{
+		INFO(control);
+		tracks.click(std::string("#hidden-controls > [value=") + control + "]");
+		tracks.click("#controls-add");
+		CHECK(elements(tracks.app, std::string("#visible-controls > [value=") + control + "]").size() == 1);
+	}
+	tracks.click("#controls-types > [value=midi]");
+	for (const char* control : {"volume", "pan"})
+	{
+		INFO(control);
+		tracks.click(std::string("#hidden-controls > [value=") + control + "]");
+		tracks.click("#controls-add");
+		CHECK(elements(tracks.app, std::string("#visible-controls > [value=") + control + "]").size() == 1);
+	}
+	tracks.click("#controls-types > [value=marker]");
+	for (const char* control : {"volume", "pan"})
+		CHECK(elements(tracks.app, std::string("#hidden-controls > [value=") + control + "]").empty());
+	tracks.click("#controls-ok");
+	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
+
+	const Json controls = tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	CHECK(controls.at("audio").back() == "pan");
+	CHECK(controls.at("midi").back() == "pan");
+	for (const uint64_t track : {audio, midi})
+	{
+		CHECK(tracks.app.waitUntil(
+			[&]
+			{
+				return elements(tracks.app, row(track) + " slider[control=volume]").size() == 1 &&
+					elements(tracks.app, row(track) + " slider[control=pan]").size() == 1;
+			}));
+	}
+	CHECK(elements(tracks.app, row(marker) + " slider[control=volume]").empty());
+	CHECK(elements(tracks.app, row(marker) + " slider[control=pan]").empty());
+
+	// The audio channel's sliders show its volume and pan, and the MIDI channel's its MIDI volume and pan.
+	tracks.app.call("channel.set", {{"channel", tracks.channel(audio).at("id")}, {"volume", -6.5}, {"pan", -0.25}});
+	tracks.app.call("channel.set", {{"channel", tracks.channel(midi).at("id")}, {"midiVolume", 90}, {"midiPan", 20}});
+	const auto sliderValue = [&tracks](uint64_t track, const char* control) -> std::optional<double>
+	{
+		const Json found = elements(tracks.app, row(track) + " slider[control=" + control + "]");
+		if (found.size() != 1)
+			return std::nullopt;
+		const std::string text = found[0].at("attributes").value("value", "");
+		if (text.empty())
+			return std::nullopt;
+		try
+		{
+			return std::stod(text);
+		}
+		catch (const std::exception&)
+		{
+			return std::nullopt;
+		}
+	};
+	REQUIRE(tracks.app.waitUntil(
+		[&]
+		{
+			const std::optional<double> volume = sliderValue(audio, "volume");
+			const std::optional<double> pan = sliderValue(audio, "pan");
+			const std::optional<double> midiVolume = sliderValue(midi, "volume");
+			const std::optional<double> midiPan = sliderValue(midi, "pan");
+			return volume.has_value() && pan.has_value() && midiVolume.has_value() && midiPan.has_value() &&
+				std::abs(*volume + 6.5) < 0.001 && std::abs(*pan + 0.25) < 0.001 && *midiVolume == 90.0 &&
+				*midiPan == 20.0;
+		}));
+}
+
+TEST_CASE("the track list's Volume and Pan sliders edit the channels in one undo step per drag", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControls"},
+			{"value",
+				{{"audio", Json::array({"mute", "solo", "volume", "pan"})},
+					{"midi", Json::array({"mute", "solo", "volume", "pan"})}}}});
+	tracks.app.call("channel.set", {{"channel", tracks.channel(audio).at("id")}, {"volume", -6.0}, {"pan", 0.0}});
+	tracks.app.call("channel.set", {{"channel", tracks.channel(midi).at("id")}, {"midiVolume", 90}, {"midiPan", 64}});
+	REQUIRE(tracks.app.waitUntil(
+		[&]
+		{
+			return elements(tracks.app, row(audio) + " slider[control=volume]").size() == 1 &&
+				elements(tracks.app, row(midi) + " slider[control=volume]").size() == 1;
+		}));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+
+	const auto sliderValue = [&tracks](uint64_t track, const char* control) -> double
+	{
+		const Json found = elements(tracks.app, row(track) + " slider[control=" + control + "]");
+		REQUIRE(found.size() == 1);
+		return std::stod(found[0].at("attributes").value("value", "nan"));
+	};
+	const auto drag = [&tracks](uint64_t track, const char* control, int dx)
+	{
+		const Json box = tracks.box(row(track) + " slider[control=" + control + "]");
+		const int y = static_cast<int>(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0));
+		const int x = static_cast<int>(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0));
+		tracks.app.ui().drag(std::nullopt, {"", 0, ui::Point{x, y}}, {"", 0, ui::Point{std::max(1, x + dx), y}});
+	};
+	const auto position = [&tracks] { return tracks.app.call("history.get").at("position").get<int64_t>(); };
+	const auto lastAction = [&tracks]
+	{
+		const Json history = tracks.app.call("history.get");
+		return history.at("steps").at(history.at("position").get<size_t>() - 1).at("action");
+	};
+
+	// Volume: a drag to the left end is -60 dB and one undo step.
+	int64_t before = position();
+	drag(audio, "volume", -400);
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return std::abs(tracks.channel(audio).at("volume").get<double>() + 60.0) < 0.001; }));
+	REQUIRE(tracks.app.waitUntil([&] { return position() == before + 1; }));
+	CHECK(lastAction() == "Change Volume");
+	tracks.app.call("history.undo");
+	REQUIRE(
+		tracks.app.waitUntil([&] { return std::abs(tracks.channel(audio).at("volume").get<double>() + 6.0) < 0.001; }));
+	REQUIRE(tracks.app.waitUntil([&] { return std::abs(sliderValue(audio, "volume") + 6.0) < 0.001; }));
+
+	// Pan: a drag to the right end is 1, one undo step.
+	before = position();
+	drag(audio, "pan", 400);
+	REQUIRE(
+		tracks.app.waitUntil([&] { return std::abs(tracks.channel(audio).at("pan").get<double>() - 1.0) < 0.001; }));
+	REQUIRE(tracks.app.waitUntil([&] { return position() == before + 1; }));
+	CHECK(lastAction() == "Change Pan");
+
+	// MIDI channel: Volume is midiVolume 0 to 127, a drag to the right end is 127.
+	before = position();
+	drag(midi, "volume", 400);
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(midi).at("midiVolume") == 127; }));
+	REQUIRE(tracks.app.waitUntil([&] { return position() == before + 1; }));
+	CHECK(lastAction() == "Change Volume");
+
+	// Another client's change shows in the sliders.
+	tracks.app.call("channel.set", {{"channel", tracks.channel(midi).at("id")}, {"midiPan", 33}});
+	REQUIRE(tracks.app.waitUntil([&] { return std::abs(sliderValue(midi, "pan") - 33.0) < 0.001; }));
+}
+
 TEST_CASE("the track controls settings dialog keeps the tempo track's controls and chooses them", "[ui]")
 {
 	Tracks tracks;
@@ -2502,12 +2656,14 @@ TEST_CASE("folder tracks: new folders for the selected tracks, group channels an
 	menu(folder, "track.disableSelectedGroupChannels", "track.enableSelectedGroupChannels");
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(folder).at("channel") == 0; }));
 	CHECK(tracks.channel(audio).at("output") == main);
-	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(folder) + " button.mute").empty(); }));
+	// Without the group channel the folder has its own Mute and Solo (#2726), but no Read.
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(folder) + " button.read").empty(); }));
+	CHECK(elements(tracks.app, row(folder) + " button.mute").size() == 1);
 	menu(folder, "track.enableSelectedGroupChannels", "track.disableSelectedGroupChannels");
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(folder).at("channel") != 0; }));
 	CHECK(tracks.channel(other).at("output") == tracks.track(folder).at("channel"));
 	// The list shows the group channel too: its rows are built again for it, before the next click on one.
-	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(folder) + " button.mute").size() == 1; }));
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(folder) + " button.read").size() == 1; }));
 
 	// Move Selected Tracks to New Folder puts one into a folder inside it, without a group channel.
 	tracks.click(row(other) + " .track-name");
@@ -3669,6 +3825,50 @@ TEST_CASE("Select Channel/Track on Solo selects the track on a click on Solo onl
 	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
 }
 
+// #2726, reference manual p. 221: a folder without a group channel has Mute and Solo of its own.
+TEST_CASE("a folder without a group channel has Mute and Solo buttons that mute and solo the tracks inside it", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	const uint64_t plain = tracks.add({{"type", "folder"}});
+	const uint64_t inside = tracks.add({{"type", "audio"}, {"parent", plain}});
+	const uint64_t withChannel = tracks.add({{"type", "folder"}, {"groupChannel", true}});
+	tracks.rows(3);
+	const auto checked = [&app](uint64_t track, const char* control)
+	{
+		const Json found = elements(app, row(track) + " button." + control);
+		return found.size() == 1 && hasClass(found.at(0), "checked");
+	};
+	for (const char* control : {"mute", "solo"})
+	{
+		CHECK(elements(app, row(plain) + " button." + control).size() == 1);
+		CHECK(elements(app, row(withChannel) + " button." + control).size() == 1);
+	}
+
+	tracks.click(row(plain) + " button.mute");
+	REQUIRE(app.waitUntil([&] { return tracks.track(plain).at("mute") == true; }));
+	REQUIRE(app.waitUntil([&] { return checked(plain, "mute"); }));
+	CHECK(tracks.channel(inside).at("mute") == false);
+	CHECK(!checked(inside, "mute"));
+	tracks.click(row(plain) + " button.mute");
+	REQUIRE(app.waitUntil([&] { return tracks.track(plain).at("mute") == false; }));
+	REQUIRE(app.waitUntil([&] { return !checked(plain, "mute"); }));
+
+	tracks.click(row(plain) + " button.solo");
+	REQUIRE(app.waitUntil([&] { return tracks.track(plain).at("solo") == true; }));
+	REQUIRE(app.waitUntil([&] { return checked(plain, "solo"); }));
+	CHECK(tracks.channel(inside).at("solo") == false);
+	// Another change to the engine shows too.
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return !checked(plain, "solo"); }));
+	CHECK(tracks.track(plain).at("solo") == false);
+
+	// A folder with a group channel still has its channel's buttons.
+	tracks.click(row(withChannel) + " button.mute");
+	REQUIRE(app.waitUntil([&] { return tracks.channel(withChannel).at("mute") == true; }));
+	CHECK(tracks.track(withChannel).at("mute") == false);
+}
+
 namespace
 {
 	// The track controls settings dialog's open, with the values of a list's rows and what the lists and the preview
@@ -3925,6 +4125,67 @@ TEST_CASE("the track controls settings dialog resets everything and saves preset
 	CHECK(presets().at("None").at("controls").at("tempo") == Json::array());
 	odd.ok();
 	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("tempo") == Json::array());
+}
+
+TEST_CASE("the track controls settings dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json all = {
+		{"audio",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "channelConfiguration"})},
+		{"instrument",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "program", "editInPlace"})},
+		{"midi",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "midiChannel", "output",
+				"program", "editInPlace"})},
+		{"group", Json::array({"mute", "solo", "read", "write", "timeBase", "channelConfiguration"})},
+		{"effect", Json::array({"mute", "solo", "read", "write", "timeBase", "channelConfiguration"})},
+		{"folder", Json::array({"mute", "solo", "read", "write", "groupEditing"})},
+		{"tempo", Json::array({"tempoTrack", "currentTempo", "tempoType"})},
+		{"marker",
+			Json::array({"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
+				"markerZoom"})},
+		{"ruler", Json::array({"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"})}};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", all}});
+	app.call("settings.set", {{"key", "ui.trackControlPresets"}, {"value", {{"Mine", Json::object()}}}});
+	app.ui().click(std::nullopt, {"#track-controls-settings", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, "#track-controls-dialog", 0).at("elements").empty(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	bool titleChecked = false;
+	const Json windows = app.ui().windows().at("windows");
+	for (const Json& window : windows)
+		for (const Json& document : window.at("documents"))
+			if (document.at("visible") == true &&
+				std::filesystem::path(document.at("source").get<std::string>()).filename() == "track-controls.rml")
+			{
+				INFO(document.at("title").get<std::string>());
+				CHECK(test::translated(document.at("title").get<std::string>()));
+				titleChecked = true;
+			}
+	CHECK(titleChecked);
+
+	const auto audit = [&app]
+	{
+		const Json elements = app.ui().dom(std::nullopt, "#track-controls-dialog", 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements.dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	audit();
+	for (const char* type : {"audio", "instrument", "midi", "group", "effect", "folder", "tempo", "marker", "ruler"})
+	{
+		INFO(type);
+		app.ui().click(std::nullopt, {std::string("#controls-types > [value=") + type + "]", 0, std::nullopt},
+			ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		audit();
+	}
+	app.ui().click(std::nullopt, {"#controls-cancel", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app] { return app.ui().dom(std::nullopt, "#track-controls-dialog", 0).at("elements").empty(); }));
 }
 
 TEST_CASE("the track list's footer has room of its own: the last track scrolls above it", "[ui]")

@@ -210,6 +210,28 @@
 	height: 1dp;
 }
 
+/* The grid (reference manual p. 630): vertical lines behind the waveform, in the half level axes' color; code gives each
+   line its left. */
+.se-grid
+{
+	pointer-events: none;
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+}
+
+.se-grid-line
+{
+	left: auto;
+	right: auto;
+	top: 0;
+	bottom: 0;
+	width: 1dp;
+	height: auto;
+}
+
 .sample-editor[tool=draw] .se-display
 {
 	cursor: tool-draw;

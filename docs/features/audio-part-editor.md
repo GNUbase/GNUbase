@@ -49,6 +49,8 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
     button.ape-snap-zero            Snap to Zero Crossing; .checked while it is on
     button.ape-snap-type            the Snap Type menu; shows the chosen snap type
     button.ape-grid-type            the Grid Type menu; shows the chosen grid type
+    button.ape-part-borders-toggle  Show Part Borders; .checked while on
+    .ape-quantize                   the Quantize section (ui::QuantizePanel, ids #ape-quantize-*)
     button.ape-audition             Audition; .checked while its audition goes on
   .toolbar.ape-nudge-buttons        .hidden until the points show them; button.ape-nudge[ape-nudge]
   .info-line.ape-info               the first selected event: textdisplay[field=start|end|length|volume]; .empty
@@ -57,6 +59,7 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
   .ape-timeline
     ruler.ape-ruler[format][start][end]  the display's range in seconds, labelled in the chosen time format
     button.ape-ruler-format         the ruler's time format menu, also opened by a right click on the ruler
+    .ape-part-borders > .ape-part-border[edge=start|end]  the active part's borders, over the ruler
   .ape-body                         scrolls vertically
     .ape-display
       .ape-lanes                    an .ape-lane[lane] per lane the events are on, and one more below
@@ -103,10 +106,9 @@ The other selected events go by as many lanes as the pressed one, none above lan
 still shows a move the editor hasn't shown the engine's answer to goes from where the element shows, in time and lane,
 also when it ends before that answer: its preview and its own move start from there, and a drag with Ctrl keeps the
 element's time. The mouse is read in the display's padding box, where RmlUi places the lanes and the events, so a border
-a theme gives the display doesn't shift them. A press on the pixel row at an event's bottom edge, which RmlUi's hit test
-gives the event and the display's lanes the next lane, or on its top row, which at a scale whose pixels aren't whole dp
-may read as the lane above, counts as on the lane the event shows on: a drag along that row leaves the event there, with
-and without Ctrl. While a move drags, the events it moves show where it takes them, also after the editor shows the
+a theme gives the display doesn't shift them. A press on an event's top pixel row, which at a scale whose pixels
+aren't whole dp may read as the lane above, counts as on the lane the event shows on: a drag along that row leaves the
+event there, with and without Ctrl. While a move drags, the events it moves show where it takes them, also after the editor shows the
 project again (as when the selection of the press comes back, or after a change of snap, which shows at once) and after
 the display is laid out again: a window that changes its size, a wheel scroll of the lanes and the scrollbar that a new
 lane brings change which time and lane are under the mouse, and the move is worked out again then, before the mouse
@@ -137,6 +139,15 @@ it, which may be older than it, leaves that selection as it is.
   without a modifier key; off, a right click with one. A click on a tool chooses it. The other right click opens nothing
   yet, as the audio part editor has no context menu: the display's `contextmenu` or `modifiercontextmenu` is empty. A
   right click doesn't change the selection.
+- **Quantize** (p. 697): the toolbar's Quantize section is the project window's (`ui::QuantizePanel`,
+  [audio-quantize.md](audio-quantize.md), ids `#ape-quantize-apply`, `-presets`, `-soft`, `-warp` and `-panel`): Apply
+  Quantize, the Quantize Presets menu, Soft Quantize, Warp Quantize On/Off and Open Quantize Panel. Apply runs
+  `edit.quantize` from the editor's zone, so it quantizes the editor's selected events, as the key and the Edit menu do.
+- **Show Part Borders** (p. 695, `.ape-part-borders-toggle`; a setting of this editor, not saved): the editor gets
+  `.part-borders`, the events of the parts other than the active one are grayed out (`.other-part`, dimmed like the
+  events outside the part editing mode, and without their own colors), and the ruler shows the active part's start and
+  end as `.ape-part-border[edge=start|end]`, each with the part's name, while they are in the shown range. The manual
+  lets the borders be moved to resize the part (p. 1143): not yet.
 - **Info line** (p. 698): start, end and length in the ruler's time format, and the volume in dB. A start typed moves
   every selected event by as much as the first one's changes, an end or length resizes their ends, a volume changes
   theirs by as much. Show/Hide Info on the toolbar hides or shows the line without changing the selection. Its on/off
@@ -159,6 +170,12 @@ it, which may be older than it, leaves that selection as it is.
   waveforms, and sets the ruler; the elements stay. The zoom and scroll are each editor's own: no engine state, and the
   MCP UI tools reach them with the mouse. A rectangle dragged with the Zoom tool zooms to its time as Zoom Tool
   Standard Mode: Horizontal Zooming Only does (the click's zoom comes at the release; Escape drops the rectangle).
+  **Zoom key commands and history** (pp. 101, 1573): while the focus is in the editor (its `audioPartEditor` focus
+  zone), the Zoom category's `zoom.in` and `zoom.out` (H, G) zoom by 2 around the middle of what shows, as the editor
+  has no cursor of its own, `zoom.full` (Shift+F) shows the parts' whole range, and `zoom.undo` and `zoom.redo` go
+  through the zoom history, which is each editor's own like the zoom. Every zoom, and a drag in the ruler as a whole,
+  is a step; scrolling isn't, and a new zoom drops the steps that could be redone. The project window's zoom is left
+  alone.
 - **Solo Editor** (p. 693): the toolbar's Solo Editor button and Solo Editor Mode menu are the view's `soloEditor`
   and `soloEditorMode` (`editor.set`, `editor.get`, `editor.changed`): Solo All Parts (`allParts`) or Solo follows
   'Part Editing Mode' (`editingMode`). While an audio part editor is open with it on, of the audio tracks only the
@@ -210,12 +227,12 @@ it, which may be older than it, leaves that selection as it is.
   buttons' resizes (and the previews of those) send `zeroCrossing` while it is on: the cut or the edge goes to the
   nearest crossing of the audio, as in the project window.
 - **Audition** (pp. 700-701): the toolbar's Audition button plays the section from the first to the last selected
-  event, on the first one's track; with no event selected it plays the active part's track from the project cursor to
-  the part's end, and nothing when the cursor is past it (`audition.start`, [audition.md](audition.md)). The button
-  stays `.checked` until a second click stops it (`audition.stop`) or another audition replaces it: the play tool's, or
-  one of another track, a media file or a clip (`audition.changed` names it). An audition that reached its end plays
-  silence until then. It plays one track: a selection on several tracks plays the first one's. Closing the editor stops
-  it.
+  event on every track that has a selected event (`audition.start` with `tracks`; with one track, `track`); with no
+  event selected it plays the active part's track from the project cursor to the part's end, and nothing when the
+  cursor is past it ([audition.md](audition.md)). The button stays `.checked` until a second click stops it
+  (`audition.stop`), another audition replaces it (the play tool's, or one of another track, a media file or a clip:
+  `audition.changed` names it) or the section has played: the engine then ends the audition and announces
+  `audition.changed` with the mode `off`, so the next click plays it again. Closing the editor stops it.
 - **Mouse resizing** (p. 699, reference manual p. 265): the Object Selection tool resizes an editable event from either
   lower corner. Its upper edge and centre still move it. A click on the active tool opens Normal Sizing and Sizing Moves
   Contents; the window and lower-zone editor keep separate choices. The selected editable events resize together, or a
@@ -260,13 +277,12 @@ it, which may be older than it, leaves that selection as it is.
 The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
 change a playing audition's level). The setup panes of the toolbar and the info line (p. 1575), which only the project
 window and the key, drum and in-place editors have so far ([docking.md](docking.md)); Solo Editor following the editor's
-focus (p. 1222; it soloes while it is on), Audition Loop (the engine's audition has no loop), auto-scroll and Link
-Project and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time Warp
-tools; Show Part Borders; the toolbar's quantize section, the quantize panel's audio sections (Slice, Create Warp
-Markers, Crossfade and the hitpoint tracks) on the editor's selection, and the independent track loop; the toolbar's
+focus (p. 1222; it soloes while it is on), Audition Loop (the engine's audition has no loop yet), auto-scroll and
+Link Project and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time
+Warp tools; moving the part borders to resize the part; the quantize panel's audio sections (Slice, Create Warp Markers,
+Crossfade and the hitpoint tracks) on the editor's selection, and the independent track loop; the toolbar's
 context menu and the part display's context menu (the manual describes neither); the zoom tool's rectangle zooming
-vertically too (p. 101: with Zoom Tool Standard Mode off; the editor has no vertical zoom), zoom history, zoom key
-commands and zoom presets; shared copies of audio parts (audio parts have none yet). The waveforms follow a change of
+vertically too (p. 101: with Zoom Tool Standard Mode off; the editor has no vertical zoom) and zoom presets; shared copies of audio parts (audio parts have none yet). The waveforms follow a change of
 the window's size, not yet one of the lower zone's.
 
 ## Checks
@@ -279,7 +295,11 @@ the window's size, not yet one of the lower zone's.
   them, leaving with the part editing mode and with removed events, no undo step, cleared by closing; notes and
   controller events of audio parts refused, and `showTracks` showing the parts of a `content` given with it; Events
   to Part and Dissolve Part keeping the events' lanes.
-- `tests/audioparteditor_ui_tests.cpp` drives the app with `ui::Automation`: the Solo Editor button and its mode menu
+- `tests/audioparteditor_ui_tests.cpp` drives the app with `ui::Automation`: the toolbar's Quantize section applying
+  quantize to the selected event only, choosing a preset, switching Soft Quantize and Warp Quantize and opening the
+  panel; Show Part Borders graying out the other parts' events, placing the borders at the active part's start and end
+  with its name, hiding a border outside the stretch shown, following the active part and switching off; the Solo
+  Editor button and its mode menu
   following the engine, the Audition Volume slider's `level` on the Audition button and the play tool, the zoom tool's
   rectangle and Escape dropping it; Open Audio Part Editor with an audio part
   selected, the events at their time and lane, the extra lane, a waveform each, the part row and the Visibility tab's
@@ -348,7 +368,10 @@ the window's size, not yet one of the lower zone's.
   palette when the lower zone changes content. `tests/color_tests.cpp` checks the shared color menu's project-window
   behavior; `tests/stylerules_tests.cpp` allows only user-data background colors in the audio part editor.
 
-- `tests/audioparteditor_ui_tests.cpp` checks the ruler's stretch with the Zoom tool zooming in by 2 around a click and
+- `tests/audioparteditor_ui_tests.cpp` checks the zoom key commands (H, G, Shift+F) and the zoom history through
+  undo and redo, a ruler drag as one step, Shift and the wheel scrolling without a step, and a new zoom dropping the
+  redo steps; it checks the ruler's stretch with
+  the Zoom tool zooming in by 2 around a click and
   with Alt out, no further than the parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel
   scrolling as far as the parts' end, the plain wheel leaving it, the same over the ruler, a drag in the ruler's lower
   half zooming in and out around where it started and one in its upper half not, zooming in at the least stretch keeping
@@ -368,8 +391,9 @@ the window's size, not yet one of the lower zone's.
 focus in the editor; the Snap Type and Grid Type menus setting `snap.set`, a move following the chosen grid, and both
   buttons and menus following `snap.changed` from MCP; Snap to Zero Crossing sending `zeroCrossing` with a split and a
   nudge resize, which then land on the sine's crossings; the Audition button's section of the selected events, from
-  the cursor to the part's end without a selection, its second click, the play tool and an audition of another track
-  replacing it, and the editor closing it; the nudge keys moving and resizing the selected events, and nothing without
+  the cursor to the part's end without a selection and on two tracks with events selected on both, its second click, the
+  button unchecking itself when the section has played, the play tool and an audition of another track replacing it,
+  and the editor closing it; the nudge keys moving and resizing the selected events, and nothing without
   a selection, in the editor window and the lower zone; keys the user gives the nudge commands in both.
 
 - `tests/audioparteditor_ui_tests.cpp`: Quantize and Reset Quantize from the editor window's zone moving only the

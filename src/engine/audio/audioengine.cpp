@@ -103,13 +103,30 @@ namespace gnubase::engine
 			return std::find(info.sampleRates.begin(), info.sampleRates.end(), sampleRate) != info.sampleRates.end();
 		}
 
+		const char* startModeName(StartMode mode)
+		{
+			switch (mode)
+			{
+			case StartMode::Cursor:
+				return "cursor";
+			case StartMode::CycleStart:
+				return "cycleStart";
+			case StartMode::Selection:
+				return "selection";
+			case StartMode::SelectionOrCycleStart:
+				return "selectionOrCycleStart";
+			}
+			return "cursor";
+		}
+
 		Json transportSchema()
 		{
 			return Json::parse(R"({"type": "object",
 			"properties": {"playing": {"type": "boolean"}, "recording": {"type": "boolean"},
 				"countingIn": {"type": "boolean"}, "position": {"type": "integer"}, "start": {"type": "integer"},
 				"left": {"type": "integer"}, "right": {"type": "integer"}, "cycle": {"type": "boolean"},
-				"startMode": {"type": "string", "enum": ["cursor", "cycleStart"]},
+				"startMode": {"type": "string",
+					"enum": ["cursor", "cycleStart", "selection", "selectionOrCycleStart"]},
 				"returnToStart": {"type": "boolean"}, "punchIn": {"type": "boolean"},
 				"punchOut": {"type": "boolean"}, "preRoll": {"type": "boolean"}, "preRollAmount": {"type": "integer"},
 				"postRoll": {"type": "boolean"}, "postRollAmount": {"type": "integer"},
@@ -448,6 +465,7 @@ namespace gnubase::engine
 						m_sync.acknowledgeCue(chaseAnswer.first, chaseAnswer.second);
 					}
 					m_audition.cue(cue.window, true);
+					postAuditionEnd();
 					std::this_thread::sleep_for(g_cueInterval);
 				}
 			});
@@ -583,7 +601,7 @@ namespace gnubase::engine
 					{"playing", each.stamp.playing}, {"lap", each.stamp.lap},
 					{"arrangerJumps", each.stamp.arrangerJumps}, {"locates", each.stamp.locates},
 					{"lapFrom", each.stamp.lapFrom}, {"arrangerJumpFrom", each.stamp.arrangerJumpFrom},
-					{"gesture", each.gesture}});
+					{"gesture", each.gesture}, {"record", each.record}});
 			}
 			const std::string merge = session != 0 ? "plugin gestures " + std::to_string(session) : std::string();
 			commands.push_back(
@@ -741,6 +759,7 @@ namespace gnubase::engine
 				position += block;
 			}
 			done += block;
+			postAuditionEnd(); // runs when the render is done
 			if (rendered)
 				rendered(block);
 		}
@@ -1519,6 +1538,11 @@ namespace gnubase::engine
 		ObjectId slot, uint32_t parameter, const std::string& text) const
 	{
 		return m_slots ? m_slots->parameterTextToValue(slot, parameter, text) : plugins::ParameterNumber{};
+	}
+
+	std::vector<plugin::RemoteControlsPage> AudioEngine::slotRemoteControls(ObjectId slot) const
+	{
+		return m_slots ? m_slots->remoteControls(slot) : std::vector<plugin::RemoteControlsPage>{};
 	}
 
 	Json AudioEngine::slotLatency(ObjectId slot) const
@@ -2522,15 +2546,15 @@ namespace gnubase::engine
 		{
 			Json list = Json::array();
 			for (const plugins::PluginParameter& parameter : parameters)
-				list.push_back(
-					{{"id", parameter.info.id}, {"name", parameter.info.name}, {"module", parameter.info.module},
-						{"minimum", parameter.info.minimum}, {"maximum", parameter.info.maximum},
-						{"default", parameter.info.defaultValue}, {"stepCount", parameter.info.stepCount},
-						{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
-						{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
-						{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
-						{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
-						{"value", parameter.value}, {"interpolated", parameter.interpolates}});
+				list.push_back({{"id", parameter.info.id}, {"name", parameter.info.name},
+					{"module", parameter.info.module}, {"unit", parameter.info.unit},
+					{"minimum", parameter.info.minimum}, {"maximum", parameter.info.maximum},
+					{"default", parameter.info.defaultValue}, {"stepCount", parameter.info.stepCount},
+					{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
+					{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
+					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
+					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0}, {"value", parameter.value},
+					{"interpolated", parameter.interpolates}});
 			return list;
 		}
 	}
@@ -4503,7 +4527,7 @@ namespace gnubase::engine
 				const audio::DummyDevice& device = requireDummy();
 				require(!device.running(), "the audio device is running");
 				render(static_cast<uint64_t>(frames));
-				if (syncTransport()) // punched in or out, or stopped after a punch out
+				if (syncTransport(&context)) // punched in or out, or stopped after a punch out
 					context.emit("transport.changed", transportStatus());
 				// No cue thread runs offline: what the chord pads' remote keys did applies now.
 				if (Json events = padEvents(); !events.is_null())
@@ -4563,7 +4587,7 @@ namespace gnubase::engine
 				{
 					stopDevice();
 					// What the audio thread changed since the cue thread last looked: it ends without a last look.
-					if (syncTransport())
+					if (syncTransport(&context))
 						context.emit("transport.changed", transportStatus());
 					if (m_lost)
 						m_lost->restart = false;
@@ -4663,7 +4687,7 @@ namespace gnubase::engine
 		require(accepted, "the transport is busy; try again");
 	}
 
-	bool AudioEngine::syncTransport()
+	bool AudioEngine::syncTransport(CommandContext* context)
 	{
 		const ArrangerState arranger = m_transport.arranger(); // a new step or repeat is announced too
 		const bool moved = !samePlace(arranger, m_announcedArranger);
@@ -4674,16 +4698,22 @@ namespace gnubase::engine
 			const std::scoped_lock lock(m_cueMutex);
 			m_cueState.playing = m_transport.playing();
 		}
+		// Play Selection Solo restored when playback stopped on its own or when the device stopped.
+		if (!m_transport.playing() && m_selectionSoloRestore && context != nullptr)
+			m_selectionSoloRestore(*context);
 		if (m_device && m_directMonitoring) // as after a transport command
 			routeDirectly(m_snapshots.latest(), devicePorts(m_snapshots.latest().busses, m_inputPorts, m_outputPorts));
 		return true;
 	}
 
-	void AudioEngine::play()
+	void AudioEngine::play(time::Samples from, time::Samples stopAt)
 	{
 		const ArrangerPlan& plan = *m_snapshots.latest().arranger;
 		// While playing, Play ends a Repeat Forever loop (reference manual p. 407): playback goes on with the next
 		// step, or past the chain if the looping step is the last one.
+		if (from < 0 && !m_transport.playing() && m_transport.settings().startMode == StartMode::Selection &&
+			m_selectionStart < 0)
+			throw CommandError("startMode selection needs a selection");
 		if (plan.plays() && m_transport.playing())
 		{
 			const ArrangerState state = m_transport.arranger();
@@ -4704,12 +4734,12 @@ namespace gnubase::engine
 			}
 		}
 		// In arranger mode playback outside the chain's events starts at the chain's start: where play starts (the
-		// cursor, or the left locator with startMode cycleStart), and a triggered event that loops there counts as
-		// inside too, so Play keeps it instead of the chain's first step (#880).
-		time::Samples from = -1; // with a start outside the chain: the chain's first step's start
+		// cursor, the left locator, the selection start per startMode), and a triggered event that loops there counts
+		// as inside too, so Play keeps it instead of the chain's first step (#880).
+		time::Samples chainFrom = -1; // with a start outside the chain: the chain's first step's start
 		if (plan.plays() && !m_transport.playing())
 		{
-			const time::Samples at = m_transport.playStart();
+			const time::Samples at = m_transport.playStart(from);
 			const ArrangerState state = m_transport.arranger();
 			const auto section = static_cast<size_t>(state.section);
 			const bool inLoop = state.step < 0 && state.section >= 0 && section < plan.sections.size() &&
@@ -4722,12 +4752,14 @@ namespace gnubase::engine
 				});
 			if (!inLoop && !inStep)
 			{
-				from = plan.sections.at(static_cast<size_t>(plan.steps.at(0).section)).start;
+				chainFrom = plan.sections.at(static_cast<size_t>(plan.steps.at(0).section)).start;
 				ArrangerState first;
 				first.step = 0;
 				arrange(first);
 			}
 		}
+		if (chainFrom >= 0)
+			from = chainFrom;
 		if (m_device && !m_transport.playing())
 		{
 			const time::Samples on = playsOn(); // until the audio thread applies a stop sent just now
@@ -4737,7 +4769,7 @@ namespace gnubase::engine
 			// Only starting playback waits for the samplers' samples, not locating or a count-in (#1180).
 			waitForSamples(g_startWait);
 		}
-		sent(m_transport.play(from));
+		sent(m_transport.play(from, stopAt));
 	}
 
 	graph::CountIn AudioEngine::countInFrom(time::Samples start, time::Samples recordStart) const
@@ -4791,9 +4823,7 @@ namespace gnubase::engine
 	graph::CountIn AudioEngine::countInAt(time::Samples from) const
 	{
 		const TransportSettings& settings = m_transport.settings();
-		const time::Samples start =
-			settings.startMode == StartMode::CycleStart ? settings.left : m_transport.position();
-		return countInFrom(from, Transport::recordStart(settings, start, from));
+		return countInFrom(from, Transport::recordStart(settings, m_transport.playStart(), from));
 	}
 
 	void AudioEngine::restartCountIn()
@@ -4808,6 +4838,9 @@ namespace gnubase::engine
 	{
 		if (on && m_transport.countingIn())
 			return; // already on its way
+		if (on && !m_transport.playing() && m_transport.settings().startMode == StartMode::Selection &&
+			m_selectionStart < 0)
+			throw CommandError("startMode selection needs a selection");
 		graph::CountIn countIn;
 		if (on && !m_transport.playing())
 		{
@@ -4833,8 +4866,7 @@ namespace gnubase::engine
 		return {{"playing", m_transport.playing()}, {"recording", m_transport.recording()},
 			{"countingIn", m_transport.countingIn()}, {"position", m_transport.position()},
 			{"start", m_transport.playbackStart()}, {"left", settings.left}, {"right", settings.right},
-			{"cycle", settings.cycle},
-			{"startMode", settings.startMode == StartMode::CycleStart ? "cycleStart" : "cursor"},
+			{"cycle", settings.cycle}, {"startMode", startModeName(settings.startMode)},
 			{"returnToStart", settings.returnToStart}, {"punchIn", settings.punchIn}, {"punchOut", settings.punchOut},
 			{"preRoll", settings.preRoll}, {"preRollAmount", settings.preRollAmount}, {"postRoll", settings.postRoll},
 			{"postRollAmount", settings.postRollAmount}, {"metronome", settings.metronome},
@@ -5238,8 +5270,27 @@ namespace gnubase::engine
 		if (const auto mode = parameters.find("startMode"); mode != parameters.end())
 		{
 			const auto name = mode->get<std::string>();
-			require(name == "cursor" || name == "cycleStart", "startMode must be cursor or cycleStart");
-			settings.startMode = name == "cycleStart" ? StartMode::CycleStart : StartMode::Cursor;
+			if (name == "cursor")
+			{
+				settings.startMode = StartMode::Cursor;
+			}
+			else if (name == "cycleStart")
+			{
+				settings.startMode = StartMode::CycleStart;
+			}
+			else if (name == "selection")
+			{
+				require(m_selectionStart >= 0, "startMode selection needs a selection");
+				settings.startMode = StartMode::Selection;
+			}
+			else if (name == "selectionOrCycleStart")
+			{
+				settings.startMode = StartMode::SelectionOrCycleStart;
+			}
+			else
+			{
+				throw CommandError("startMode must be cursor, cycleStart, selection or selectionOrCycleStart");
+			}
 		}
 		if (const auto mode = parameters.find("audioRecordMode"); mode != parameters.end())
 		{
@@ -5271,6 +5322,117 @@ namespace gnubase::engine
 		setTransportSettings(settings);
 	}
 
+	Json AudioEngine::setSelection(const Json& parameters)
+	{
+		const auto startIt = parameters.find("start");
+		const auto endIt = parameters.find("end");
+		const bool hasStart = startIt != parameters.end() && !startIt->is_null();
+		const bool hasEnd = endIt != parameters.end() && !endIt->is_null();
+		require(hasStart == hasEnd, "start and end must both be given or null");
+		time::Samples start = -1;
+		time::Samples end = -1;
+		if (hasStart)
+		{
+			start = startIt->get<time::Samples>();
+			end = endIt->get<time::Samples>();
+			require(start >= 0 && start <= g_maxPosition,
+				"start must be 0 to " + std::to_string(g_maxPosition) + " samples");
+			require(end >= start && end <= g_maxPosition,
+				"end must be start to " + std::to_string(g_maxPosition) + " samples");
+		}
+		std::vector<ObjectId> tracks;
+		if (const auto found = parameters.find("tracks"); found != parameters.end())
+		{
+			require(found->is_array(), "tracks must be an array of track ids");
+			for (const Json& each : *found)
+			{
+				require(each.is_number_integer() && each.get<ObjectId>() != 0, "tracks must be track ids");
+				tracks.push_back(each.get<ObjectId>());
+			}
+		}
+		if (!hasStart)
+			tracks.clear();
+		m_selectionStart = start;
+		m_selectionEnd = end;
+		m_selectionTracks = std::move(tracks);
+		m_transport.setSelection(start);
+		return {{"start", start >= 0 ? Json(start) : Json(nullptr)}, {"end", end >= 0 ? Json(end) : Json(nullptr)},
+			{"tracks", m_selectionTracks}};
+	}
+
+	Json AudioEngine::playProjectRange(const std::string& action, CommandContext& context)
+	{
+		require(m_selectionStart >= 0 && m_selectionEnd >= 0, "there is no selection");
+		const time::Samples start = m_selectionStart;
+		const time::Samples end = m_selectionEnd;
+		const auto twoSeconds = static_cast<time::Samples>(std::llround(2.0 * m_snapshots.latest().sampleRate));
+		bool loop = false;
+		bool solo = false;
+		time::Samples from = -1;
+		time::Samples stopAt = -1;
+		if (action == "fromSelectionStart")
+		{
+			from = start;
+		}
+		else if (action == "fromSelectionEnd")
+		{
+			from = end;
+		}
+		else if (action == "untilSelectionStart")
+		{
+			stopAt = start;
+			from = std::max<time::Samples>(0, start - twoSeconds);
+		}
+		else if (action == "untilSelectionEnd")
+		{
+			stopAt = end;
+			from = std::max<time::Samples>(0, end - twoSeconds);
+		}
+		else if (action == "selection" || action == "selectionSolo")
+		{
+			from = start;
+			stopAt = end;
+			solo = action == "selectionSolo";
+		}
+		else if (action == "loopSelection" || action == "loopSelectionSolo")
+		{
+			from = start;
+			loop = true;
+			solo = action == "loopSelectionSolo";
+		}
+		else
+		{
+			throw CommandError("unknown action " + action);
+		}
+		// A solo applies to playback the command starts; while already playing, playback and its solo state stay.
+		const bool started = !m_transport.playing();
+		bool soloed = false;
+		if (solo && started && m_selectionSoloBegin)
+		{
+			m_selectionSoloBegin(context, m_selectionTracks);
+			soloed = true;
+		}
+		try
+		{
+			if (loop)
+			{
+				TransportSettings settings = m_transport.settings();
+				settings.left = start;
+				settings.right = end;
+				settings.cycle = true;
+				setTransportSettings(settings);
+			}
+			play(from, stopAt);
+		}
+		catch (...)
+		{
+			if (soloed && m_selectionSoloRestore)
+				m_selectionSoloRestore(context);
+			throw;
+		}
+		return transportStatus();
+	}
+
 	void AudioEngine::registerTransportCommands(Engine& engine)
 	{
 		// Every transport command returns the transport's state and announces it with transport.changed. While the
@@ -5297,11 +5459,12 @@ namespace gnubase::engine
 				});
 		};
 		command("transport.play",
-			"Starts playback from the project cursor, or from the left locator if startMode is cycleStart, less the "
-			"pre-roll if preRoll is on (not before the project start); in arranger mode a start outside the chain's "
-			"events starts at the chain's first step instead. While playing it does nothing, except that it ends a "
-			"Repeat Forever loop: playback then goes on with the next chain step, or past the chain if the looping "
-			"step is the last one.",
+			"Starts playback from the project cursor, or per startMode from the left locator (cycleStart), the current "
+			"selection's start (selection) or the selection's start or the left locator without one "
+			"(selectionOrCycleStart), less the pre-roll if preRoll is on (not before the project start); in arranger "
+			"mode a start outside the chain's events starts at the chain's first step instead. While playing it does "
+			"nothing, except that it ends a Repeat Forever loop: playback then goes on with the next chain step, or "
+			"past the chain if the looping step is the last one.",
 			nullptr, [this](const Json&) { play(); });
 		// Lock Record: a recording doesn't stop or punch out by these commands unless that is confirmed. Also one that
 		// the audio thread punched in on its own and the command thread hasn't taken over yet (recordingNow).
@@ -5410,7 +5573,9 @@ namespace gnubase::engine
 			"Changes the given settings and keeps the rest. left and right: the locators, in samples (0 to 2^48), or "
 			"\"cursor\" for the cursor position. cycle: cycle playback between the locators; with the right locator "
 			"before the "
-			"left one, playback skips the range instead. startMode: cursor or cycleStart (the left locator). "
+			"left one, playback skips the range instead. startMode: cursor, cycleStart (the left locator), selection "
+			"(the selection's start, refused without one) or selectionOrCycleStart (the selection's start, or the left "
+			"locator without one; see transport.setSelection). "
 			"returnToStart: on stop, return to where playback started. punchIn: playback that reaches the left "
 			"locator starts recording there. punchOut: recording that reaches the right locator ends there and "
 			"playback goes on, or stops with the user setting audio.stopAfterPunchOut, unless it cycles. preRoll and "
@@ -5449,6 +5614,51 @@ namespace gnubase::engine
 				sent(m_transport.set(settings));
 			});
 		engine.registerCommand(
+			{"transport.setSelection", 1,
+				"Sets the project window's current selection, which the selection start modes (transport.set "
+				"startMode) and transport.playProjectRange use: start and end in project samples, end at least start, "
+				"or both null for nothing selected; tracks are the selected tracks, by id, that Play Selection Solo "
+				"and Loop Selection Solo solo. Returns the selection as set. It changes the transport's selection, not "
+				"the "
+				"project, so it counts as a query: it neither ends nor waits behind a user's gesture steps.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
+				"start": {"type": ["integer", "null"], "minimum": 0, "maximum": 281474976710656},
+				"end": {"type": ["integer", "null"], "minimum": 0, "maximum": 281474976710656},
+				"tracks": {"type": "array", "items": {"type": "integer", "minimum": 1}}}, "required": ["start", "end"]})"),
+				Json::parse(R"({"type": "object", "properties": {
+				"start": {"type": ["integer", "null"]}, "end": {"type": ["integer", "null"]},
+				"tracks": {"type": "array", "items": {"type": "integer"}}},
+				"required": ["start", "end", "tracks"]})"),
+				true},
+			[this](CommandContext& context) { return setSelection(context.parameters()); });
+		engine.registerCommand(
+			{"transport.playProjectRange", 1,
+				"Plays the current selection (transport.setSelection) as the Transport menu's Play Project Range items "
+				"do (reference manual pp. 302-303). fromSelectionStart starts playback at the selection's start; "
+				"fromSelectionEnd at its end; untilSelectionStart starts two seconds before the selection's start and "
+				"stops there; untilSelectionEnd starts two seconds before its end and stops there; selection starts at "
+				"the selection's start and stops at its end; loopSelection sets the locators to the selection, turns "
+				"cycle on and plays from its start; selectionSolo and loopSelectionSolo do the same, soloing the "
+				"selection's tracks during playback and restoring the solo state when playback stops. A playback that "
+				"stops at a position plays through to it, also with cycle on. Refused without a selection.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
+				"action": {"type": "string", "enum": ["fromSelectionStart", "fromSelectionEnd", "untilSelectionStart",
+					"untilSelectionEnd", "selection", "loopSelection", "selectionSolo", "loopSelectionSolo"]}},
+				"required": ["action"]})"),
+				transportSchema(), false},
+			[this](CommandContext& context)
+			{
+				const Json before = m_transportHook ? transportStatus() : Json();
+				Json result = playProjectRange(context.parameters().at("action").get<std::string>(), context);
+				if (m_device && m_directMonitoring)
+					routeDirectly(
+						m_snapshots.latest(), devicePorts(m_snapshots.latest().busses, m_inputPorts, m_outputPorts));
+				context.emit("transport.changed", result);
+				if (m_transportHook)
+					m_transportHook(context, "transport.playProjectRange", before, result);
+				return result;
+			});
+		engine.registerCommand(
 			{"transport.update", 1,
 				"Takes over what the audio thread changed on its own: recording that punched in or out at the "
 				"locators, and playback that stopped after a punch out, and announces it with transport.changed. The "
@@ -5458,7 +5668,7 @@ namespace gnubase::engine
 			[this](CommandContext& context)
 			{
 				const Json before = m_transportHook ? transportStatus() : Json();
-				if (!syncTransport())
+				if (!syncTransport(&context))
 				{
 					context.leaveOutOfLog(); // the engine's own run that changed nothing
 					return transportStatus();

@@ -174,6 +174,11 @@ namespace gnubase::engine
 				m_unrecorded = true;
 		}
 		bool unrecorded() const { return m_unrecorded; }
+		// For a command registered with ProjectModel::addEdit that only follows what a plugin reported, such as the
+		// values a plugin's own changes set in the document's parameter list: those are no part of the undo step, so a
+		// plugin's own changes don't record a step of their own, and undo doesn't set them back.
+		void ignorePluginParameters() { m_ignorePluginParameters = true; }
+		bool ignoresPluginParameters() const { return m_ignorePluginParameters; }
 		// For a command registered with ProjectModel::addEdit that replaced the project with a new one, opening it
 		// as project.new does: the new project publishes and clears the undo history itself, so the command records
 		// no undo step of its own. Inside another command, the outer one decides.
@@ -217,11 +222,12 @@ namespace gnubase::engine
 		std::vector<Event> m_events;
 		std::vector<std::function<void()>> m_failureCleanup;
 		bool m_internal = false;
-		bool m_unchanged = false;    // markUnchanged
-		bool m_unrecorded = false;   // markUnrecorded
-		bool m_opened = false;       // markProjectOpened
-		bool m_unlogged = false;     // leaveOutOfLog
-		bool m_quietFailure = false; // failQuietly
+		bool m_unchanged = false;              // markUnchanged
+		bool m_unrecorded = false;             // markUnrecorded
+		bool m_ignorePluginParameters = false; // ignorePluginParameters
+		bool m_opened = false;                 // markProjectOpened
+		bool m_unlogged = false;               // leaveOutOfLog
+		bool m_quietFailure = false;           // failQuietly
 	};
 
 	using CommandHandler = std::function<Json(CommandContext& context)>;
@@ -394,7 +400,9 @@ namespace gnubase::engine
 		void execute(Request& request);
 		std::shared_ptr<const Command> find(const std::string& name) const; // throws CommandError if unknown
 		Json runInside(const std::string& command, const Json& parameters, CommandContext& outer);
-		void applySettings(); // hands the user settings to the parts of the engine that use them
+		// Hands the user settings to the parts of the engine that use them; with context, announces the events they
+		// cause.
+		void applySettings(CommandContext* context = nullptr);
 		// After a command changed the user settings with these keys: applies them and emits the events that follow.
 		void settingsChanged(CommandContext& context, const std::vector<std::string>& keys);
 

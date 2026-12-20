@@ -50,6 +50,17 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
   throw `std::invalid_argument`, and so does a command or parameters that `KeyCommands::check` refuses, which `AppUi`
   passes in. A window whose controls are refused closes again with an error logged, as one whose document doesn't
   load.
+- **Transport menu**: the Start Mode items (Start from Project Cursor Position, Start from Cycle Start, Start from
+  Selection and Start from Selection or Cycle Start) are `transport.set` `startMode`; their radio check follows
+  `transport.get` and `transport.changed`, and Start from Selection without a selection is refused, leaving the mode as
+  it was. The Play Project Range items (`transport.playProjectRange` with `fromSelectionStart`, `fromSelectionEnd`,
+  `untilSelectionStart`, `untilSelectionEnd`, `selection`, `loopSelection`, `selectionSolo` and `loopSelectionSolo`) act
+  on the project window's selection, which the event display sends to the engine as `transport.setSelection` when its
+  range, selected events or their tracks change ([playback.md](playback.md)); without a selection they are disabled and
+  the command is refused. They start at the selection's bounds or two seconds before them, stop at the selection start
+  or end at its exact sample, loop the selection by setting the locators and cycle, and the solo variants solo the
+  selection's tracks while playing and restore the previous solo state when playback stops. The selection pre-roll and
+  post-roll items (p. 303) are not there yet.
 - **Winding** (pp. 297, 300): Rewind and Forward, and Fast Rewind and Fast Forward on the keys, move the cursor by a
   step at once (1 second, 4 for the fast ones), as a click or a key pressed and released does, and while their button
   or key stays down wind on after 0.3 seconds at four steps a second until it goes up (`ui::Winding`, which sends
@@ -206,7 +217,8 @@ transport pop-up window.
 
 The sections that come with their features: the record modes (#96, #97), retrospective record, the punch positions apart
 from the locators (p. 319) and the Transport menu's Pre-roll & Post-roll items that play around the selection (p. 303),
-external sync, the markers section (#91), input and output activity and the audio performance meter. Also: Start from selection; the time display window's transparency (a studio setup page, p. 313).
+external sync, the markers section (#91), input and output activity and the audio performance meter. Also: the time
+display window's transparency (a studio setup page, p. 313).
 
 ## Checks
 
@@ -215,7 +227,10 @@ Project Setup format edits remain undoable. `tests/projectsetup_tests.cpp` check
 following, revision, persistence, validation and lack of an undo step.
 
 `tests/transport_tests.cpp`: `transport.toggle` with each setting, `transport.locate` `by`, also huge amounts both ways
-and from the largest position, and `project.set` `tempo` and `signature` with undo and refused values.
+and from the largest position, `project.set` `tempo` and `signature` with undo and refused values, the selection start
+modes with the selection present and missing, pre-roll and refusal, Play Project Range starting and stopping at the
+selection bounds also over cycle and tempo changes, the solo variants restoring the previous solo state without an undo
+step, and a play stop position stopping at its exact sample.
 `tests/timeformat_tests.cpp`: positions typed in every format read back as the engine converts them, partial and invalid
 text, timecode hours past 2147483647, lengths in bars and beats across a tempo change, and the time context from
 `project.get`. `tests/transportbar_tests.cpp` drives the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)): every
@@ -238,8 +253,10 @@ wheel turns on the tempo field as one undo step each, in fixed tempo mode and in
 decimals than the field shows, kept when the field is left untouched and set when its number is typed; the position
 typed back into the primary display during playback; Show Beat Count Only and the window sizes, kept for the window
 opened again; the time display window's bounds scaled from the UI scale they were saved at, when it opens after a
-restart and when another layout places it open; and the setup panes of the transport bar and the panel, each with its
-own sections, and Show All. A button or menu item with a command that doesn't exist, parameters it doesn't take or
+restart and when another layout places it open; the Start Mode menu items and their state, and the Play Project Range
+menu items from the selected events with their positions, locators, transport state, solo state and stopping position,
+also without a selection; and the setup panes of the transport bar and the panel, each with its own sections, and Show
+All. A button or menu item with a command that doesn't exist, parameters it doesn't take or
 parameters that aren't JSON makes `TransportControls` throw; without a check, only the last. `tests/mainmenu_tests.cpp`
 opens the transport panel and the time display window from a copy of the resources with a control that is refused: the
 window closes again, also when it is opened a second time, `transportPanel()` or `timeDisplay()` stays null, and the

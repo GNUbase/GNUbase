@@ -32,6 +32,8 @@
 // through the commands in projectmodel.cpp; the audio thread gets a compiled RenderSnapshot instead.
 namespace gnubase::engine
 {
+	class ProjectModel;
+
 	// Identifies an object in a project. Ids are never reused within a project; 0 means none.
 	using ObjectId = uint64_t;
 
@@ -553,6 +555,7 @@ namespace gnubase::engine
 		uint32_t id = 0;
 		std::string name;
 		std::string module; // the group it belongs to, as a path: "Oscillators/Osc 1"
+		std::string unit;   // the unit of its values, e.g. "dB"; empty for plain numbers
 		double minimum = 0.0;
 		double maximum = 1.0;
 		double defaultValue = 0.0;
@@ -568,6 +571,19 @@ namespace gnubase::engine
 		// Whether the plugin interpolates between consecutive parameter changes (Params::paramChangesInterpolated).
 		bool interpolates = false;
 	};
+
+	inline bool operator==(const PluginParameter& a, const PluginParameter& b)
+	{
+		return std::tie(a.id, a.name, a.module, a.minimum, a.maximum, a.defaultValue, a.stepCount, a.stepped,
+				   a.automatable, a.hidden, a.readOnly, a.value, a.fromPlugin) ==
+			std::tie(b.id, b.name, b.module, b.minimum, b.maximum, b.defaultValue, b.stepCount, b.stepped,
+				b.automatable, b.hidden, b.readOnly, b.value, b.fromPlugin);
+	}
+
+	inline bool operator!=(const PluginParameter& a, const PluginParameter& b)
+	{
+		return !(a == b);
+	}
 
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.
 	inline constexpr double g_minChannelVolume = -144.0;
@@ -766,7 +782,9 @@ namespace gnubase::engine
 		ObjectId media = 0;
 		Fade fadeIn;
 		Fade fadeOut;
-		ObjectId folder = 0;             // the pool folder it is in; 0: the pool's Audio folder itself
+		ObjectId folder = 0; // the pool folder it is in; 0: the pool's Audio folder itself
+		// Where in the clip (its sample frames) it snaps when inserted (reference manual p. 627); none: its start.
+		std::optional<time::Samples> snapPoint;
 		std::vector<ClipRegion> regions; // by start, then id
 		std::vector<Hitpoint> hitpoints; // by position, one at most at each
 		HitpointFilter hitpointFilter;
@@ -1324,6 +1342,11 @@ namespace gnubase::engine
 		// MIDI and instrument tracks: their Event Type (reference manual pp. 142-149, 173-178, #1122) is Pattern
 		// Event, so the parts drawn on them are pattern events (midiPart.add byEventType), rather than MIDI Part.
 		bool patternEvents = false;
+		// Folders without a group channel (#2726, reference manual p. 221): their own mute and solo buttons, which
+		// mute and solo every track inside them as the tracks' own buttons would, without changing those. A folder
+		// with a group channel uses the channel's buttons instead.
+		bool mute = false;
+		bool solo = false;
 	};
 
 	// Whether tracks of a type have versions: audio, instrument and MIDI tracks.
@@ -2229,7 +2252,8 @@ namespace gnubase::engine
 		ObjectId activeMarkerTrack = 0; // the marker track that marker commands use by default, or 0
 		std::map<ObjectId, AutomationLane> automation;
 		// The parameters the plugins in the slots reported, by slot. Filled by the engine as plugins are made and as
-		// they change values (plugin.parameters, automation.pluginChanges); not part of the file or of undo.
+		// they change values (plugin.parameters, automation.pluginChanges); not part of the file, while undo of the
+		// commands that change them puts them back.
 		std::map<ObjectId, std::vector<PluginParameter>> pluginParameters;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
@@ -2358,11 +2382,12 @@ namespace gnubase::engine
 
 	// Gives a track the default quick controls of the instrument it plays in place of its assignments (reference manual
 	// pp. 1007-1010, processors::defaultQuickControls): an instrument track's or rack return's own instrument's
-	// parameters, a MIDI track's those of the instrument track it plays, with that track; a hosted instrument's are
-	// none yet (#73). A track that plays no instrument gets its channel's first hosted effect insert's first 8
-	// automatable, non-hidden, writable parameters. False, and nothing changed, for a track that has neither. Defined
-	// with the quickControl.* commands.
-	bool assignDefaultQuickControls(const Project& project, Track& track);
+	// parameters, a MIDI track's those of the instrument track it plays, with that track; a built-in instrument gives
+	// its defaults, a hosted one the remote controls page model gives it, or its first 8 automatable parameters. A
+	// track that plays no instrument gets its channel's first hosted effect insert's first 8 automatable, non-hidden,
+	// writable parameters. False, and nothing changed, for a track that has neither. Defined with the quickControl.*
+	// commands.
+	bool assignDefaultQuickControls(const ProjectModel& model, const Project& project, Track& track);
 
 	// The VCA faders that control a channel, nearest first: the one of its link group, the one of that VCA fader's
 	// group, and so on (nested VCA faders, reference manual p. 518). Stops before a VCA fader it has met, so a loop
@@ -2604,10 +2629,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const Clip& a, const Clip& b)
 	{
-		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.regions, a.hitpoints, a.hitpointFilter,
-				   a.warp) ==
-			std::tie(
-				b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.regions, b.hitpoints, b.hitpointFilter, b.warp);
+		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.snapPoint, a.regions, a.hitpoints,
+				   a.hitpointFilter, a.warp) ==
+			std::tie(b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.snapPoint, b.regions, b.hitpoints,
+				b.hitpointFilter, b.warp);
 	}
 
 	inline bool operator==(const PoolFolder& a, const PoolFolder& b)
@@ -2827,12 +2852,12 @@ namespace gnubase::engine
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
 				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents, a.writeAutomation,
-				   a.trimAutomation) ==
+				   a.trimAutomation, a.mute, a.solo) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
 				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents, b.writeAutomation,
-				b.trimAutomation);
+				b.trimAutomation, b.mute, b.solo);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

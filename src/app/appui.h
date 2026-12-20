@@ -24,6 +24,7 @@
 #include "ui/poolpanel.h"
 #include "ui/projectfiles.h"
 #include "ui/quantizepanel.h"
+#include "ui/recentprojectsmenu.h"
 #include "ui/rmlui.h"
 #include "ui/rulertracks.h"
 #include "ui/sampleeditor.h"
@@ -469,6 +470,9 @@ namespace gnubase::app
 		bool projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone);
 		void addSamplerKeys();
 		void dropSampleRegion(const engine::Json& region, float x, float y);
+		// Pool clips dragged from the pool panel and dropped outside its window (#2721): x and y are in the pool
+		// window's pixels, or the project window's while the pool is docked; shift replaces the event's clip.
+		void dropPoolClips(const std::vector<uint64_t>& clips, float x, float y, bool shift);
 		// An audio event dragged from the event display and dropped on the sampler panel in a window of its own
 		// (EventDisplay::onDropEventElsewhere, p. 710): x and y are in the project window's pixels.
 		void dropAudioEventElsewhere(uint64_t event, float x, float y);
@@ -707,10 +711,11 @@ namespace gnubase::app
 		// Workspaces (#163, appworkspaces.cpp): the windows that ui.layout keeps, and the Workspaces menu's commands
 		// and dialogs.
 		void addWorkspaces();
-		std::unique_ptr<ui::WorkspacesMenu> m_workspacesMenu; // the project window's Workspaces menu
-		Rml::ObserverPtr<Rml::Element> m_workspaces;          // the open workspaces organizer's document
-		Rml::ObserverPtr<Rml::Element> m_profiles;            // the open profile manager's document
-		Rml::ObserverPtr<Rml::Element> m_windowsDialog;       // the open Windows dialog's document
+		std::unique_ptr<ui::WorkspacesMenu> m_workspacesMenu;         // the project window's Workspaces menu
+		Rml::ObserverPtr<Rml::Element> m_workspaces;                  // the open workspaces organizer's document
+		std::unique_ptr<ui::RecentProjectsMenu> m_recentProjectsMenu; // the project window's Recent Projects submenu
+		Rml::ObserverPtr<Rml::Element> m_profiles;                    // the open profile manager's document
+		Rml::ObserverPtr<Rml::Element> m_windowsDialog;               // the open Windows dialog's document
 		// The constructor's setup steps, in the order it runs them.
 		void setupShellHooks();
 		void setupTempoKeys();

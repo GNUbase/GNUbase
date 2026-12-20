@@ -468,6 +468,68 @@ TEST_CASE("audio events show their waveforms from the engine's waveform overview
 	REQUIRE(fixture.waitUntil([&] { return waveforms(fixture.document).empty(); }));
 }
 
+TEST_CASE("the event display shows a growing take and its waveform while recording", "[unit]")
+{
+	const test::TempDir dir;
+	Fixture fixture;
+	fixture.call("settings.set", {{"key", "audio.autoMonitoring"}, {"value", "manual"}});
+	fixture.call("audio.setDevice",
+		{{"blockSize", 64},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 440.0}, {"Level", 0.5}}}}}});
+	fixture.call("project.save", {{"path", (dir.path() / "take.dawproject").u8string()}});
+	const Json added = fixture.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	fixture.call("channel.set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+	fixture.call("transport.record");
+	fixture.call("audio.render", {{"frames", 4800}});
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			const std::vector<ui::EventLanes::Lane>& lanes = fixture.lanes();
+			const std::vector<ui::Waveform*> waves = waveforms(fixture.document);
+			return lanes.size() == 1 && !lanes[0].events.empty() && waves.size() == 1 && !waves[0]->channels().empty();
+		}));
+	const double first = fixture.lanes()[0].events[0].length;
+	CHECK(first > 0.0);
+	const auto media = waveforms(fixture.document)[0]->GetAttribute<int64_t>("media", 0);
+	CHECK(media != 0);
+
+	// The take and its waveform grow while the rest of the recording is written.
+	fixture.call("audio.render", {{"frames", 4800}});
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			const std::vector<ui::EventLanes::Lane>& lanes = fixture.lanes();
+			const std::vector<ui::Waveform*> waves = waveforms(fixture.document);
+			return lanes.size() == 1 && lanes[0].events.size() == 1 && lanes[0].events[0].length > first &&
+				waves.size() == 1 && waves[0]->GetAttribute<int64_t>("media", 0) == media;
+		}));
+
+	// Stopping adds the recording to the project: one event and one waveform, no leftover of the growing take.
+	fixture.call("transport.stop");
+	fixture.call("audio.render", {{"frames", 640}});
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			const std::vector<ui::EventLanes::Lane>& lanes = fixture.lanes();
+			const std::vector<ui::Waveform*> waves = waveforms(fixture.document);
+			return lanes.size() == 1 && lanes[0].events.size() == 1 && waves.size() == 1 &&
+				waves[0]->GetAttribute<int64_t>("media", 0) != media;
+		}));
+	const Json project = fixture.call("project.get");
+	const auto clip = project.at("audioEvents").at(0).at("clip").get<uint64_t>();
+	uint64_t recorded = 0;
+	for (const Json& item : project.at("clips"))
+		if (item.at("id") == clip)
+			recorded = item.at("media").get<uint64_t>();
+	REQUIRE(recorded != 0);
+	CHECK(waveforms(fixture.document)[0]->GetAttribute<int64_t>("media", 0) == static_cast<int64_t>(recorded));
+	engine::Client client(fixture.engine);
+	const Json peaks =
+		client.call("media.peaks", {{"media", recorded}, {"start", 0}, {"frames", 9600}, {"pixels", 20}}).value;
+	REQUIRE(peaks.at("status") == "ready");
+	REQUIRE(fixture.waitUntil([&] { return same(waveforms(fixture.document)[0]->channels(), columnsOf(peaks)); }));
+}
+
 TEST_CASE("audio events' waveforms are in their events' colors, or else their tracks'", "[unit]")
 {
 	// #1312: the event display gives each waveform the color its event shows in.

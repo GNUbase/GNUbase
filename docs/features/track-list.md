@@ -219,6 +219,16 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   with a group channel can add write and trim); all three on the tempo track; all four on ruler tracks; all six on
   marker tracks. A track a freeze locks has Record Enable and Monitor disabled, also a MIDI track that plays into a
   frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
+- **Volume and Pan** (pp. 192–193). `volume` and `pan` are track controls of tracks with a channel: audio, instrument,
+  group, effect and folder tracks with a group channel use `channel.set` `volume` (dB, from -60 at the slider's left
+  end to the project's `maxVolume` on the right, 0.1 dB steps) and `pan` (-1 to 1, 0.01 steps); MIDI tracks use
+  `midiVolume` (0 to 127, 127 while none is set) and `midiPan` (0 to 127, 64 while none is set). The rows show the
+  sliders `slider[control=volume]` and `slider[control=pan]`, compact and side by side
+  (`resources/styles/tracklist.rcss`), and follow `channel.changed` directly, so a drag's latest value shows without a
+  project read (#1881). A drag, wheel turn or held arrow key sends one `history.transaction` per gesture
+  (`EngineBinding::sendStep`, description "Change Volume" or "Change Pan"); a refused step shows the engine's value
+  again. The track controls settings dialog offers them as Volume and Pan, MIDI Pan on MIDI tracks, for each applicable
+  type, and `ui.trackControls`' schema accepts them.
 - **Selection** (pp. 218–219) is the list view's: a click selects a track, Ctrl-click adds or removes one,
   Shift-click selects a range, and Shift-click on a selected track deselects it (the list view's `shiftdeselects`,
   [widgets.md](widgets.md)). Up and Down step through the shown tracks, in the list and wherever the project window
@@ -351,14 +361,19 @@ and Escape drop the changes.
 - **Reset All** (p. 191) sets the controls, groups and widths of every type, and the global name and output
   widths, to the defaults.
 
+The dialog's static text, its Lua-built control names and preset entries and the tooltips and shortcut letters of the
+controls the track list and the preview draw come from the string table ([localization.md](localization.md))
+(`trackControls.*`). `tests/tracklist_tests.cpp` audits the dialog with a saved preset, user preset names marked as user
+data and every track type in pseudo mode.
+
 ## Not yet
 
 The Show Lanes control and the lanes' headers ([comping.md](comping.md)), dividing the track list, track visibility
-agents and the track type filter, track presets, track pictures, the lock control, edit channel settings, volume and pan
-in the track list, the programs and presets of instrument plugins for Programs (#73, #72), the track height presets
-menu, snap track heights, the preferences dialog's page for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly`
-(#162). Folders' group channels, data blocks and Move Selected Tracks to New Folder are in
-[folder-tracks.md](folder-tracks.md). The mixer's R and W are in [mixer-window.md](mixer-window.md).
+agents and the track type filter, track presets, track pictures, the lock control, edit channel settings, the programs
+and presets of instrument plugins for Programs (#73, #72), the track height presets menu, snap track heights, the
+preferences dialog's page for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group
+channels, data blocks and Move Selected Tracks to New Folder are in [folder-tracks.md](folder-tracks.md). The mixer's
+R and W are in [mixer-window.md](mixer-window.md).
 
 The optional MIDI Output Routing control uses cached port names and the shared project state. An unavailable selected
 port or missing device remains listed. A device choice updates Programs to its patches; Not Connected clears the direct
@@ -471,3 +486,6 @@ events refresh the choices, without adding project reads on level changes. The c
   checks that it is a preference, off by default.
 - `tests/settings_tests.cpp`: track widths from a later GNUbase outside the limits are held at the limits when the
   settings file is read, and the held values are written back once the setting changes.
+- `tests/tracklist_tests.cpp`: Volume and Pan are offered by the track controls settings dialog for audio and MIDI
+  tracks and not for marker tracks; the rows show the channels' values and another client's changes, and a drag edits
+  the audio channel's volume and pan and the MIDI channel's midiVolume in one undo step each.

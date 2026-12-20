@@ -114,6 +114,8 @@ add_library(gnubase-ui STATIC
 	pseudolocale.h
 	quantizepanel.cpp
 	quantizepanel.h
+	recentprojectsmenu.cpp
+	recentprojectsmenu.h
 	renderer.h
 	rmlui.cpp
 	rmlui.h
