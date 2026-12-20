@@ -32,15 +32,21 @@ namespace gnubase::pluginhost::vst3
 			return true;
 		}
 
-		// A menu label as a String128: UTF-16 when it fits, otherwise as much ASCII as fits, always terminated.
+		// A menu label as a String128: UTF-16, cut at a character boundary when it is too long, always terminated.
+		// Invalid UTF-8 becomes '?' for every byte from 0x80.
 		void copyLabel(vst::Vst::String128 out, const std::string& text) noexcept
 		{
 			for (size_t i = 0; i < 128; ++i)
 				out[i] = 0;
+			// A UTF-8 byte gives at most one UTF-16 unit, so 127 bytes always fit.
+			size_t length = std::min<size_t>(text.size(), 127);
+			while (length > 0 && length < text.size() && (static_cast<unsigned char>(text[length]) & 0xc0) == 0x80)
+				--length;
+			const std::string cut = text.substr(0, length);
 			bool converted = false;
 			try
 			{
-				converted = vst::Vst::StringConvert::convert(text, out);
+				converted = vst::Vst::StringConvert::convert(cut, out);
 			}
 			catch (const std::exception&)
 			{
@@ -48,9 +54,12 @@ namespace gnubase::pluginhost::vst3
 			}
 			if (converted)
 				return;
-			for (size_t i = 0; i < 127 && i < text.size(); ++i)
-				out[i] = static_cast<vst::Vst::TChar>(static_cast<unsigned char>(text[i]));
-			out[std::min<size_t>(text.size(), 127)] = 0;
+			for (size_t i = 0; i < 127 && i < cut.size(); ++i)
+			{
+				const auto c = static_cast<unsigned char>(cut[i]);
+				out[i] = c < 0x80 ? static_cast<vst::Vst::TChar>(c) : static_cast<vst::Vst::TChar>('?');
+			}
+			out[std::min<size_t>(cut.size(), 127)] = 0;
 		}
 
 		// The target of GNUbase's own entries: runs the host's action for the parameter.

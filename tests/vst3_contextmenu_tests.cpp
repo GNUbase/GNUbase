@@ -52,6 +52,8 @@ namespace
 			items.push_back({plugin::MenuItem::Kind::Entry, 11, "Off", false, false});
 			items.push_back({plugin::MenuItem::Kind::EndSubmenu, 0, "", true, false});
 			items.push_back({plugin::MenuItem::Kind::Entry, 12, "Remote", true, false});
+			if (!longLabel.empty())
+				items.push_back({plugin::MenuItem::Kind::Entry, 13, longLabel, true, false});
 			return true;
 		}
 
@@ -76,6 +78,7 @@ namespace
 
 		uint32_t populated = 0xfffffffeu;
 		bool failPopulate = false;
+		std::string longLabel;
 		bool canPopup = true;
 		bool popupResult = true;
 		uint32_t performedParam = 0xfffffffeu;
@@ -336,6 +339,54 @@ TEST_CASE("a VST3 component handler offers the host's context menu through IComp
 	popupThread.join();
 	CHECK(threadResult == vst::kResultFalse);
 	CHECK(hostMenu.popups == 2);
+}
+
+TEST_CASE("a VST3 context menu cuts a long host label at a character boundary", "[unit]")
+{
+	TestListener listener;
+	TestHostMenu hostMenu;
+	pluginhost::vst3::ComponentHandler handler(listener);
+	handler.setHostContextMenu(&hostMenu);
+
+	vst::Vst::IComponentHandler3* handler3 = nullptr;
+	REQUIRE(handler.queryInterface(vst::Vst::IComponentHandler3::iid, reinterpret_cast<void**>(&handler3)) ==
+		vst::kResultOk);
+	const vst::Vst::ParamID param = 7;
+
+	const auto lastLabel = [&](const std::string& label)
+	{
+		hostMenu.longLabel = label;
+		const vst::IPtr<vst::Vst::IContextMenu> menu =
+			vst::IPtr<vst::Vst::IContextMenu>::adopt(handler3->createContextMenu(nullptr, &param));
+		REQUIRE(menu.get() != nullptr);
+		REQUIRE(menu->getItemCount() == 7);
+		vst::Vst::IContextMenuItem item{};
+		REQUIRE(menu->getItem(6, item, nullptr) == vst::kResultOk);
+		std::basic_string<vst::Vst::TChar> units;
+		for (size_t i = 0; i < 128 && item.name[i] != 0; ++i)
+			units += item.name[i];
+		return units;
+	};
+
+	// "u umlaut" then 149 letters: 127 bytes fit, the umlaut stays one character.
+	const std::string umlaut = "\xc3\xbc";
+	const auto first = lastLabel(umlaut + std::string(149, 'a'));
+	REQUIRE(first.size() == 126);
+	CHECK(first[0] == 0x00fc);
+	CHECK(first[1] == 'a');
+	CHECK(first[125] == 'a');
+
+	// The cut would fall inside the umlaut: it moves back before it instead of writing half of it.
+	const auto second = lastLabel(std::string(126, 'a') + umlaut + "bc");
+	REQUIRE(second.size() == 126);
+	CHECK(second[125] == 'a');
+
+	// Invalid UTF-8 gives '?' for the bytes from 0x80.
+	const auto invalid = lastLabel("a\xffz");
+	REQUIRE(invalid.size() == 3);
+	CHECK(invalid[0] == 'a');
+	CHECK(invalid[1] == '?');
+	CHECK(invalid[2] == 'z');
 }
 
 TEST_CASE("a VST3 context menu refuses popup while it holds plugin items", "[unit]")
