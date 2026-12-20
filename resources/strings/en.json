@@ -1008,6 +1008,7 @@
 	"quickControls.separate": "Separate Destination & Value",
 	"quickControls.settings": "Settings",
 	"quickControls.showAs": "Show Quick Controls as",
+	"quickControls.showAutomated": "Show Automated QC Assignments",
 	"quickControls.title": "Quick Controls",
 	"rack.addTitle": "Add Rack Instrument",
 	"rack.createMidiTrack": "Create MIDI Track",

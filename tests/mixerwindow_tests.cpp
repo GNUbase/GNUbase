@@ -1872,6 +1872,83 @@ TEST_CASE("the mixer's Quick Controls header menu shows the slots combined or se
 	CHECK(app.call("history.get").at("position").get<int64_t>() == history);
 }
 
+TEST_CASE("the mixer's Quick Controls header menu shows the automated assignments", "[ui]")
+{
+	// Reference manual pp. 1012-1013: Show Automated QC Assignments opens the automation tracks of the assigned
+	// parameters with points, and of volume whether or not it has a lane, also from the mixer's section.
+	test::UiApp app({1200, 900});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Added keys = addTrack(app, "audio", "Keys");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	const std::string section = strip(keys.channel) + " [section=quickControls]";
+	const std::string header = section + " .mixer-quick-controls-header";
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=quickControls]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, header).size() == 1; }));
+
+	const Json volume = {{"type", "volume"}};
+	const Json pan = {{"type", "pan"}};
+	const Json mute = {{"type", "mute"}};
+	const Json bassPan = {{"type", "pan"}, {"track", bass.track}};
+	app.call("quickControl.assign", {{"track", keys.track}, {"slot", 0}, {"target", volume}});
+	app.call("quickControl.assign", {{"track", keys.track}, {"slot", 1}, {"target", pan}});
+	app.call("quickControl.assign", {{"track", keys.track}, {"slot", 2}, {"target", mute}});
+	app.call("quickControl.assign", {{"track", keys.track}, {"slot", 3}, {"target", bassPan}});
+	const uint64_t panLane =
+		app.call("automationLane.add", {{"track", keys.track}, {"target", pan}}).at("lane").at("id").get<uint64_t>();
+	app.call("automationPoint.add", {{"lane", panLane}, {"points", {{{"position", 0}, {"value", 0.5}}}}});
+	const uint64_t muteLane =
+		app.call("automationLane.add", {{"track", keys.track}, {"target", mute}}).at("lane").at("id").get<uint64_t>();
+	const uint64_t bassLane =
+		app.call("automationLane.add", {{"track", bass.track}, {"target", pan}}).at("lane").at("id").get<uint64_t>();
+	app.call("automationPoint.add", {{"lane", bassLane}, {"points", {{{"position", 0}, {"value", -0.5}}}}});
+	REQUIRE(app.waitUntil([&] { return !display.automationShown(keys.track); }));
+	REQUIRE(app.waitUntil([&] { return !display.automationShown(bass.track); }));
+	const auto select = [&](const std::string& selector)
+	{ return dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, selector)); };
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Rml::ElementFormControlSelect* list = select(section + " select[control=quickControl-3]");
+			return list != nullptr && list->GetValue() == bassPan.dump();
+		}));
+
+	const std::string items = "#mixer-quickcontrols-menu ";
+	app.ui().click(window, {header, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-quickcontrols-menu"), "open"); }));
+	CHECK(element(app, window, items + "menuitem[quick-controls-show-automated]").at("text") ==
+		"Show Automated QC Assignments");
+	const int64_t history = app.call("history.get").at("position").get<int64_t>();
+	click(app, window, items + "menuitem[quick-controls-show-automated]");
+
+	// The pan lane with its point and volume without a lane (unadded), not the mute lane without points; the other
+	// track's parameter opens on that track's lane.
+	const auto lanesOn = [&](uint64_t track)
+	{
+		std::vector<uint64_t> found;
+		const auto& automation = display.laneAutomation();
+		for (size_t i = 0; i < automation.size(); ++i)
+			if (automation[i] != 0 && display.laneTracks().at(i) == track)
+				found.push_back(automation[i]);
+		return found;
+	};
+	REQUIRE(app.waitUntil([&] { return lanesOn(keys.track).size() == 2 && lanesOn(bass.track).size() == 1; }));
+	const std::vector<uint64_t> lanes = lanesOn(keys.track);
+	CHECK(std::count(lanes.begin(), lanes.end(), panLane) == 1);
+	CHECK(std::count(lanes.begin(), lanes.end(), muteLane) == 0);
+	const auto unadded =
+		std::find_if(lanes.begin(), lanes.end(), [&](uint64_t lane) { return display.unaddedLane(lane) != nullptr; });
+	REQUIRE(unadded != lanes.end());
+	CHECK(display.unaddedLane(*unadded)->at("target") == volume);
+	CHECK(lanesOn(bass.track) == std::vector<uint64_t>{bassLane});
+	CHECK(app.call("history.get").at("position").get<int64_t>() == history);
+}
+
 TEST_CASE("the mixer's Quick Controls header and menu are translated in pseudo mode", "[ui]")
 {
 	test::UiApp app({1200, 900}, true);
