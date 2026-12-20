@@ -101,13 +101,13 @@ namespace gnubase::plugin::remote
 
 	// A KeyEvent's character and flags in one value: the character in the low 21 bits (Unicode ends at 0x10FFFF), then
 	// the modifiers (4 bits), down and repeat. The scancode travels as the notification's detail.
-	inline constexpr uint32_t packKey(const KeyEvent& key) noexcept
+	constexpr uint32_t packKey(const KeyEvent& key) noexcept
 	{
 		return (key.character & 0x1FFFFFu) | ((key.modifiers & 0xFu) << 21) | (key.down ? uint32_t{1} << 25 : 0u) |
 			(key.repeat ? uint32_t{1} << 26 : 0u);
 	}
 
-	inline constexpr KeyEvent unpackKey(uint32_t scancode, uint32_t packed) noexcept
+	constexpr KeyEvent unpackKey(uint32_t scancode, uint32_t packed) noexcept
 	{
 		KeyEvent key;
 		key.scancode = scancode;
