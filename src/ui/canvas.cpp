@@ -84,16 +84,16 @@ namespace gnubase::ui
 		// A filled ellipse around (x, y) with radii rx and ry, as a twelve-sided polygon.
 		void ellipse(Rml::Mesh& mesh, float x, float y, float rx, float ry, Colour colour)
 		{
-			constexpr int g_segments = 12;
+			constexpr int segments = 12;
 			const auto base = static_cast<int>(mesh.vertices.size());
-			for (int i = 0; i < g_segments; ++i)
+			for (int i = 0; i < segments; ++i)
 			{
-				const double angle = (2.0 * 3.14159265358979323846 * i) / g_segments;
+				const double angle = (2.0 * 3.14159265358979323846 * i) / segments;
 				mesh.vertices.push_back({Rml::Vector2f{static_cast<float>(x + (rx * std::cos(angle))),
 											 static_cast<float>(y + (ry * std::sin(angle)))},
 					colour, {}});
 			}
-			for (int i = 1; i < g_segments - 1; ++i)
+			for (int i = 1; i < segments - 1; ++i)
 				mesh.indices.insert(mesh.indices.end(), {base, base + i, base + i + 1});
 		}
 
@@ -109,9 +109,9 @@ namespace gnubase::ui
 		// A MIDI note's diatonic step, C-1 at -7: C4 (pitch 60) is 35, E4 37 and G4 39.
 		int diatonicStep(int pitch)
 		{
-			constexpr std::array<int, 12> g_letterSteps = {0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6};
+			constexpr std::array<int, 12> letterSteps = {0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6};
 			const int clamped = std::clamp(pitch, 0, 127);
-			return ((clamped / 12) * 7) + g_letterSteps.at(static_cast<size_t>(clamped % 12));
+			return ((clamped / 12) * 7) + letterSteps.at(static_cast<size_t>(clamped % 12));
 		}
 
 		// A line of the given width from a to b, with square ends, so that lines meeting at an angle leave no gap.

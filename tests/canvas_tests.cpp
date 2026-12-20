@@ -1001,8 +1001,8 @@ TEST_CASE("part contents show a part's notes as notation in Scores mode", "[unit
 	contents.setLanes({{60.0F, {part}}});
 	std::vector<Rml::Vertex> vertices = fixture.draw();
 	// Three noteheads of 12 vertices and three stems of 4, in red; five staff lines and the controller's bar in blue.
-	CHECK(count(vertices, red()) == 3 * 12 + 3 * 4);
-	CHECK(count(vertices, blue()) == 5 * 4 + 4);
+	CHECK(count(vertices, red()) == (3 * 12) + (3 * 4));
+	CHECK(count(vertices, blue()) == (5 * 4) + 4);
 	// Staff lines span the part, the highest pitch's notehead on the top line at 118, the lowest on the bottom at 142:
 	// the first notehead is kept inside the part at 500 to 514 by 137 to 147, the last at 593 to 607 by 113 to 123.
 	CHECK(extent(vertices, red()) == std::vector<float>{500.0F, 106.0F, 607.0F, 147.0F});
@@ -1021,8 +1021,8 @@ TEST_CASE("part contents show a part's notes as notation in Scores mode", "[unit
 	wide.scores = true;
 	contents.setLanes({{60.0F, {wide}}});
 	vertices = fixture.draw();
-	CHECK(count(vertices, red()) == 2 * 12 + 2 * 4);
-	CHECK(count(vertices, blue()) == 5 * 4 + 2 * 4); // the staff and a ledger line above and below
+	CHECK(count(vertices, red()) == (2 * 12) + (2 * 4));
+	CHECK(count(vertices, blue()) == (5 * 4) + (2 * 4)); // the staff and a ledger line above and below
 	CHECK(extent(vertices, blue()) == std::vector<float>{500.0F, 112.0F, 700.0F, 149.0F});
 	CHECK(corner(595.0F, 112.0F, blue())); // the upper ledger line
 	CHECK(corner(500.0F, 148.0F, blue())); // the lower one, kept inside the part
