@@ -215,6 +215,14 @@ mode, and checks the channel settings window's title.
   manager's validation messages come from the table. `tests/localizeddialogs_ui_tests.cpp` audits the manager with
   its patch tree, assignment and output options and validation message, Import MIDI Devices and Device Panel with
   its controls, no-output message and empty-panel placeholder in pseudo mode.
+- **Instrument panel and sound presets.** The built-in instrument panel's window and document title, toolbar buttons,
+  tooltips, program list, Functions menu and parameter context menu take their text from the table (`instrumentPanel.*`,
+  `inserts.*` and `common.*`). Track, instrument, parameter, program and option names come from the engine and stay as
+  supplied, marked `data-i18n-user` on their own elements and options. Instrument Sound Presets takes its document
+  title, heading, labels, buttons, tooltips, empty-list text and messages from the table (`instrumentPresets.*` and
+  `common.*`); preset names are user data marked option by option, missing sample files sit in a `data-i18n-user` span,
+  and engine errors in another. `tests/instrumentrack_ui_tests.cpp` audits the panel, its Functions menu and the
+  browser, saving, setting and clearing the default, renaming, a refused name and removing in pseudo mode.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
@@ -249,5 +257,7 @@ mode, and checks the channel settings window's title.
   Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through the id of the item
   that holds each submenu, checking the count, with a user macro, the example scripts and two track versions so that
   user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the Windows dialog is
-  audited with the script console open. Existing font tests remain in `tests/fonts_tests.cpp`, and console behavior in
+  audited with the script console open. `tests/instrumentrack_ui_tests.cpp` audits the instrument panel, its Functions
+  menu and the sound preset browser in pseudo mode, including the empty library, saving, the default preset messages,
+  renaming, a refused name and removing. Existing font tests remain in `tests/fonts_tests.cpp`, and console behavior in
   `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.

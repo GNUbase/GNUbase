@@ -723,7 +723,7 @@ namespace gnubase::app
 				return;
 			}
 		ui::WindowSpec spec;
-		spec.title = "Instrument";
+		spec.title = m_strings.text("instrumentPanel.title");
 		spec.size = {440, 360};
 		spec.hidden = m_hidden;
 		const ui::Window& window = m_shell.open(spec);

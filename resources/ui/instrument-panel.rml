@@ -55,7 +55,9 @@
 		local function values(st)
 			st.updating = true
 			checked(st.document:GetElementById("instrument-active"), st.channel.instrumentActive)
-			st.document:GetElementById("instrument-ab").inner_rml = st.channel.settingsB and "B" or "A"
+			st.document:GetElementById("instrument-ab").inner_rml = escape(st.channel.settingsB
+				and gnubase.ui.translate{id="instrumentPanel.settingsB"}
+				or gnubase.ui.translate{id="instrumentPanel.settingsA"})
 			local current = {}
 			for _, parameter in ipairs(st.parameters) do current[parameter.target.parameter] = parameter.default end
 			for _, parameter in ipairs(st.channel.instrumentParameters) do current[parameter.parameter] = parameter.value end
@@ -101,19 +103,20 @@
 					if #parameter.options > 0 then
 						local options = {}
 						for index, option in ipairs(parameter.options) do
-							options[#options + 1] = '<option value="' .. (parameter.minimum + index - 1) .. '">' ..
-								escape(option) .. '</option>'
+							options[#options + 1] = '<option value="' .. (parameter.minimum + index - 1) ..
+								'" data-i18n-user="">' .. escape(option) .. '</option>'
 						end
 						field = '<select' .. attributes .. '>' .. table.concat(options) .. '</select>'
 					else
 						field = '<valuefield' .. attributes .. ' min="' .. parameter.minimum .. '" max="' .. parameter.maximum ..
 							'" default="' .. parameter.default .. '" step="' .. (parameter.stepped and 1 or 0.01) ..
-							'" decimals="' .. (parameter.stepped and 0 or 3) .. '" unit="' .. escape(parameter.unit) .. '"/>'
+							'" decimals="' .. (parameter.stepped and 0 or 3) .. '" unit="' .. escape(parameter.unit) ..
+							'" data-i18n-user=""/>'
 					end
 					controls[#controls + 1] = '<div class="parameter-row" parameter="' .. id ..
 						'" contextmenu="instrument-parameter-menu" ' ..
-						'onmousedown="InstrumentPanels.pressParameter(document, element, event)"><label>' ..
-						escape(parameter.name) .. '</label>' .. field .. '</div>'
+						'onmousedown="InstrumentPanels.pressParameter(document, element, event)">' ..
+						'<label data-i18n-user="">' .. escape(parameter.name) .. '</label>' .. field .. '</div>'
 				end
 			end
 			st.document:GetElementById("instrument-parameters").inner_rml = table.concat(controls)
@@ -121,8 +124,11 @@
 			local programs = Element.As.ElementFormControlSelect(st.document:GetElementById("instrument-program"))
 			st.updating = true
 			programs:RemoveAll()
-			programs:Add("No Program", "")
-			for _, program in ipairs(st.instrument.programs or {}) do programs:Add(escape(program.name), program.name) end
+			programs:Add(escape(gnubase.ui.translate{id="instrumentPanel.noProgram"}), "")
+			for _, program in ipairs(st.instrument.programs or {}) do
+				local added = programs:Add(escape(program.name), program.name)
+				programs.options[added + 1].element:SetAttribute("data-i18n-user", "")
+			end
 			st.updating = false
 			for _, id in ipairs({"instrument-program-previous", "instrument-program-next"}) do
 				local button = st.document:GetElementById(id)
@@ -303,26 +309,29 @@
 	</script>
 </head>
 <body id="instrument-panel" contextmenu="instrument-settings-menu" onshow="InstrumentPanels.open(document)"
-	onunload="InstrumentPanels.close(document)">
-	<h3 id="instrument-title"/>
+	onunload="InstrumentPanels.close(document)" data-i18n-document-title="instrumentPanel.title">
+	<h3 id="instrument-title" data-i18n-user=""/>
 	<div class="toolbar">
-		<button id="instrument-active" onclick="InstrumentPanels.activate(document)">Active</button>
-		<span id="instrument-received" class="event-indicator instrument-received" title="Event Received Indicator"/>
-		<button id="instrument-ab" title="Switch between A/B settings"
-			onclick="InstrumentPanels.switchSettings(document)">A</button>
-		<button id="instrument-read" onclick="InstrumentPanels.automation(document, 'read')">Read</button>
-		<button id="instrument-write" disabled title="Write enable for existing instrument automation lanes"
-			onclick="InstrumentPanels.automation(document, 'write')">Write</button>
-		<button id="instrument-preset-browser" onclick="InstrumentPanels.presets(document)">Presets</button>
-		<button id="instrument-functions" menu="instrument-settings-menu">Functions</button>
-		<button id="instrument-program-previous" title="Load previous program"
+		<button id="instrument-active" data-i18n="instrumentPanel.active" onclick="InstrumentPanels.activate(document)"/>
+		<span id="instrument-received" class="event-indicator instrument-received"
+			data-i18n-title="instrumentPanel.receivedTip"/>
+		<button id="instrument-ab" data-i18n-title="instrumentPanel.abTip" data-i18n="instrumentPanel.settingsA"
+			onclick="InstrumentPanels.switchSettings(document)"/>
+		<button id="instrument-read" data-i18n="instrumentPanel.read"
+			onclick="InstrumentPanels.automation(document, 'read')"/>
+		<button id="instrument-write" disabled data-i18n-title="instrumentPanel.writeTip"
+			data-i18n="instrumentPanel.write" onclick="InstrumentPanels.automation(document, 'write')"/>
+		<button id="instrument-preset-browser" data-i18n="instrumentPanel.presets"
+			onclick="InstrumentPanels.presets(document)"/>
+		<button id="instrument-functions" menu="instrument-settings-menu" data-i18n="instrumentPanel.functions"/>
+		<button id="instrument-program-previous" data-i18n-title="instrumentPanel.previousProgramTip"
 			onclick="InstrumentPanels.step(document, -1)">&lt;</button>
 		<select id="instrument-program" onchange="InstrumentPanels.program(document, element)"/>
-		<button id="instrument-program-next" title="Load next program"
+		<button id="instrument-program-next" data-i18n-title="instrumentPanel.nextProgramTip"
 			onclick="InstrumentPanels.step(document, 1)">&gt;</button>
 	</div>
 	<div id="instrument-parameters"/>
-	<p id="instrument-message"/>
+	<p id="instrument-message" data-i18n-user=""/>
 	<menu id="instrument-parameter-menu">
 		<menuitem class="insert-menu-add-qc" onclick="InstrumentPanels.assignQuickControl(document, -1)">
 			<span class="qc-label"/></menuitem>
@@ -330,15 +339,18 @@
 			<menu id="instrument-parameter-slots"/></menuitem>
 	</menu>
 	<menu id="instrument-settings-menu">
-		<menuitem id="instrument-preset-menu-load" onclick="InstrumentPanels.presets(document)">Load Preset</menuitem>
-		<menuitem id="instrument-preset-menu-save" onclick="InstrumentPanels.presets(document)">Save Preset</menuitem>
-		<menuitem id="instrument-preset-menu-default" onclick="InstrumentPanels.presets(document)">
-			Default Preset</menuitem>
-		<menuitem id="instrument-copy-ab" onclick="InstrumentPanels.copyBanks(document)">
-			Apply Current Settings to A and B</menuitem>
-		<menuitem id="instrument-copy" onclick="InstrumentPanels.copy(document)">Copy Parameter Settings</menuitem>
-		<menuitem id="instrument-paste" disabled onclick="InstrumentPanels.paste(document)">
-			Paste Parameter Settings</menuitem>
+		<menuitem id="instrument-preset-menu-load" data-i18n="instrumentPanel.loadPreset"
+			onclick="InstrumentPanels.presets(document)"/>
+		<menuitem id="instrument-preset-menu-save" data-i18n="instrumentPanel.savePreset"
+			onclick="InstrumentPanels.presets(document)"/>
+		<menuitem id="instrument-preset-menu-default" data-i18n="instrumentPanel.defaultPreset"
+			onclick="InstrumentPanels.presets(document)"/>
+		<menuitem id="instrument-copy-ab" data-i18n="instrumentPanel.copyBanks"
+			onclick="InstrumentPanels.copyBanks(document)"/>
+		<menuitem id="instrument-copy" data-i18n="instrumentPanel.copySettings"
+			onclick="InstrumentPanels.copy(document)"/>
+		<menuitem id="instrument-paste" disabled data-i18n="instrumentPanel.pasteSettings"
+			onclick="InstrumentPanels.paste(document)"/>
 	</menu>
 </body>
 </rml>
