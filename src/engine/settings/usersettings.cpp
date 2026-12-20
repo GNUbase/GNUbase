@@ -959,6 +959,10 @@ namespace gnubase::engine::settings
 					"Drag Delay (reference manual p. 256): how long a press on events and parts in the project window "
 					"is held before dragging them moves them, in milliseconds, 0 to 1000; 0 moves them at once.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}, 200, true},
+				{"editing.maxUndoSteps",
+					"Maximum Undo Steps (reference manual p. 112): how many undo steps the history keeps, 0 to 100000; "
+					"the oldest steps beyond it are dropped, and 0 keeps them all.",
+					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100000}}, 0, true},
 				{"editing.importAudioConvert",
 					"Use Settings imports audio files with Convert to Project Sample Rate (audioFile.import convert; "
 					"see editing.onImportAudio).",

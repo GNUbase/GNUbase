@@ -37,6 +37,7 @@ namespace gnubase::engine::settings
 	inline constexpr Key<bool> g_audioMutePreSends{"audio.mutePreSends"};
 	// An editing preference the audio engine reads to build the playlists (makePlaylist).
 	inline constexpr Key<bool> g_editingTreatMutedAudioLikeDeleted{"editing.treatMutedAudioLikeDeleted"};
+	inline constexpr Key<int64_t> g_editingMaxUndoSteps{"editing.maxUndoSteps"};
 	inline constexpr Key<bool> g_meterHoldOnStop{"meter.holdOnStop"};
 	inline constexpr Key<bool> g_meterMeasureLoudness{"meter.measureLoudness"};
 	inline constexpr Key<std::string> g_meterPosition{"meter.position"};
