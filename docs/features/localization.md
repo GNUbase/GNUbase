@@ -255,8 +255,8 @@ mode, and checks the channel settings window's title.
   Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through the id of the item
   that holds each submenu, checking the count, with a user macro, the example scripts and two track versions so that
   user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the Windows dialog is
-  audited with the script console open. `tests/color_tests.cpp` opens the project colors setup dialog at   1024 by
-  640, audits its three tabs with an inserted color, and opens the event colors setup dialog for all six   schemes at
-  1024 by 640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing
-  font tests remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
+  audited with the script console open. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640,
+  audits its three tabs with an inserted color, and opens the event colors setup dialog for all six schemes at 1024 by
+  640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
+  remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
   `tests/lua/ui/scripts.lua`.
