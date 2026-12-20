@@ -88,8 +88,8 @@ namespace
 			if (!offerHostContextMenu && id == plugin::HostContextMenu::extensionId())
 				return nullptr;
 			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostState,
-				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostVoices, plugin::HostContextMenu, plugin::HostGui,
-				plugin::HostTimers, plugin::HostFileDescriptors>(this, id);
+				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostVoices, plugin::HostContextMenu,
+				plugin::HostGui, plugin::HostTimers, plugin::HostFileDescriptors>(this, id);
 		}
 
 		void rescanParams(uint32_t what) override { rescans |= what; }

@@ -827,7 +827,6 @@ namespace gnubase::pluginhost::clap
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
 			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::ContextMenu, plugin::Gui,
 			plugin::Timers, plugin::FileDescriptors>(this, id);
-			plugin::FileDescriptors>(this, id);
 	}
 
 	void ClapPlugin::onMainThread()
