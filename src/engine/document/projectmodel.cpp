@@ -4294,6 +4294,8 @@ namespace gnubase::engine
 				note.mute = item.value("mute", false);
 				note.articulations = item.value("articulations", std::vector<std::string>());
 				note.mutedArticulations = mutedArticulationsFrom(item, note, name);
+				if (item.contains("lyric"))
+					note.lyric = lyricFromJson(item.at("lyric"), name + ".lyric");
 				note.expressions = expressionsFromJson(
 					item.value("expressions", Json::array()), name + ".expressions", longestProjectTicks(project));
 				notes.push_back(note);
@@ -4678,6 +4680,9 @@ namespace gnubase::engine
 			{"note.replaceExpression", "Change note expression"},
 			{"note.split", "Split notes"},
 			{"note.glue", "Glue notes"},
+			{"lyrics.set", "Change lyrics"},
+			{"lyrics.enter", "Enter lyrics"},
+			{"lyrics.clear", "Clear lyrics"},
 			{"note.voicing", "Change chord"},
 			{"controller.add", "Add controllers"},
 			{"controller.remove", "Remove controllers"},
@@ -7772,7 +7777,8 @@ namespace gnubase::engine
 				{"velocity", numberSchema}, {"releaseVelocity", numberSchema}, {"channel", integerSchema},
 				{"probability", numberSchema}, {"velocityVariance", numberSchema}, {"voice", integerSchema},
 				{"mute", booleanSchema}, {"articulations", arraySchema(stringSchema)},
-				{"mutedArticulations", arraySchema(stringSchema)}, {"expressions", expressionsSchema()}},
+				{"mutedArticulations", arraySchema(stringSchema)}, {"lyric", lyricSchema()},
+				{"expressions", expressionsSchema()}},
 			{"position", "length", "pitch", "velocity"});
 		add(engine,
 			{"note.add", 1,
@@ -7785,7 +7791,9 @@ namespace gnubase::engine
 				"mute, true for a note that doesn't play (the mute "
 				"tool's, default false). articulations are the attributes of the track's articulation map "
 				"(articulationMap.add) that the note has, by name, and mutedArticulations those of them that are "
-				"muted, as the mute tool mutes them: they select no sound slot. expressions are its per-note "
+				"muted, as the mute tool mutes them: they select no sound slot. lyric is its syllable {text, hyphen, "
+				"extender, language, phonemes} (#1860; lyrics.set types it): hyphen joins it to the next syllable of "
+				"the word, extender holds an earlier syllable over the note. expressions are its per-note "
 				"expression: points {type, position, value}, position in ticks from the note's start (at most "
 				"the longest project's end, also past the note's end), type "
 				"volume (a linear gain 0-4), pan (0-1, 0.5 the center), tuning (semitones, -120 to 120), vibrato, "
