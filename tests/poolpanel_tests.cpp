@@ -340,7 +340,7 @@ TEST_CASE("the pool panel shows why auditioning failed", "[ui]")
 	ui::EngineBinding binding{engine};
 	Rml::ElementDocument& document = app.show("other.rml");
 	const ui::StringTable strings(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
-	ui::PoolPanel panel(
+	const ui::PoolPanel panel(
 		binding, strings, *document.GetElementById("box"), [](const std::string&) {}, [] { return true; });
 	REQUIRE(app.waitUntil(
 		[&]
