@@ -41,6 +41,15 @@ namespace gnubase::plugin::remote
 		// states, rescans, destroy.
 		std::chrono::milliseconds job{std::chrono::seconds(30)};
 
+		// These deadlines with a real-time block as patient as an offline one: a render that runs the plugins in
+		// real-time mode but must not write a late block as silence (mixdown.export with realTime).
+		Deadlines patient() const noexcept
+		{
+			Deadlines result = *this;
+			result.realtimeMinimum = result.realtimeMaximum = result.hang = offline;
+			return result;
+		}
+
 		// The deadline of a block of `frames` frames.
 		std::chrono::nanoseconds forBlock(uint32_t frames, double sampleRate, bool offline) const noexcept;
 	};
@@ -394,6 +403,7 @@ namespace gnubase::plugin::remote
 		// meaning none; the closed state is 0 none, 1 closed, 2 closed and destroyed.
 		std::atomic<uint64_t> m_guiResize{0};
 		std::atomic<uint8_t> m_guiClosed{0};
+		std::vector<KeyEvent> m_keys; // keys the editor didn't handle, in order, until refresh; guarded by m_mutex
 
 		// The binding the audio thread uses: m_busy is set while it does, so the main thread knows when an old
 		// binding is free. m_idled counts the blocks that ended, so a wait can't miss the short pause between two.

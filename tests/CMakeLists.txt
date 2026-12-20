@@ -120,6 +120,7 @@ add_executable(gnubase-tests
 	keycommandsdialog_tests.cpp
 	keyeditor_tests.cpp
 	keyeditor_ui_tests.cpp
+	keyeditormarkers_ui_tests.cpp
 	latency_tests.cpp
 	linkgroups_tests.cpp
 	listeditor_tests.cpp
@@ -180,6 +181,7 @@ add_executable(gnubase-tests
 	patterns_tests.cpp
 	plugincommands_tests.cpp
 	pluginmanager_tests.cpp
+	pluginmanager_ui_tests.cpp
 	pluginpresets_tests.cpp
 	pluginscan_tests.cpp
 	pluginslots_tests.cpp

@@ -465,6 +465,7 @@ namespace gnubase::engine
 						m_sync.acknowledgeCue(chaseAnswer.first, chaseAnswer.second);
 					}
 					m_audition.cue(cue.window, true);
+					postAuditionEnd();
 					std::this_thread::sleep_for(g_cueInterval);
 				}
 			});
@@ -758,6 +759,7 @@ namespace gnubase::engine
 				position += block;
 			}
 			done += block;
+			postAuditionEnd(); // runs when the render is done
 			if (rendered)
 				rendered(block);
 		}
@@ -1555,16 +1557,16 @@ namespace gnubase::engine
 			{"hasLowLatency", m_slots && m_slots->hasLowLatency(slot)}};
 	}
 
-	plugins::SlotInstances::RemoteFactory AudioEngine::remoteFactory()
+	plugins::SlotInstances::RemoteFactory AudioEngine::remoteFactory(bool patient)
 	{
 		if (m_engine == nullptr)
 			return {};
 		Engine* engine = m_engine;
-		return [engine](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		return [engine, patient](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
 		{
 			const std::optional<plugins::PluginRef> known = engine->pluginManager().ref(plugin);
 			const plugins::PluginRef ref{plugin, std::string(), std::string()};
-			return engine->pluginHosts().loadHere(known.value_or(ref), &host);
+			return engine->pluginHosts().loadHere(known.value_or(ref), &host, patient);
 		};
 	}
 

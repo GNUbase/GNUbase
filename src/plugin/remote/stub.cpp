@@ -103,6 +103,19 @@ namespace gnubase::plugin::remote
 			pending.detail = closed == uint8_t{2} ? uint32_t{1} : uint32_t{0};
 			notifications.push_back(pending);
 		}
+		std::vector<KeyEvent> keys;
+		{
+			const std::scoped_lock lock(m_keysMutex);
+			keys.swap(m_keys);
+		}
+		for (const KeyEvent& key : keys)
+		{
+			PluginNotification pending;
+			pending.notification = Notification::GuiKeyUnhandled;
+			pending.detail = key.scancode;
+			pending.extra = packKey(key);
+			notifications.push_back(pending);
+		}
 		return notifications;
 	}
 
@@ -127,6 +140,13 @@ namespace gnubase::plugin::remote
 	void PluginStub::guiClosed(bool destroyed)
 	{
 		m_guiClosed.store(static_cast<uint8_t>(destroyed ? 2 : 1), std::memory_order_release);
+	}
+
+	void PluginStub::guiKeyUnhandled(const KeyEvent& key)
+	{
+		const std::scoped_lock lock(m_keysMutex);
+		if (m_keys.size() < g_maxPendingKeys)
+			m_keys.push_back(key);
 	}
 
 	// ---- Timers and file descriptor watches ----

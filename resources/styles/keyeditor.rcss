@@ -324,6 +324,32 @@
 	box-sizing: border-box;
 }
 
+/* The marker lines (docs/features/key-editor.md, reference manual pp. 422, 425-426) behind the notes: a layer over the
+   whole note display with a line at each marker, which code places in percent of the grid (.off while it lies outside
+   the time axis); the themes color them. They take no pointer events. */
+.key-editor-marker-lines
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.key-editor-marker-line
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.key-editor-marker-line.off
+{
+	display: none;
+}
+
 .key-editor-step-cursor
 {
 	position: absolute;

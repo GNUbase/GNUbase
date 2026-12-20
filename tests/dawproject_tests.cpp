@@ -455,6 +455,24 @@ TEST_CASE("a GNUbase project comes back exactly from its DAWproject file", "[int
 	}
 }
 
+TEST_CASE("a folder's mute and solo come back from its DAWproject file (#2726)", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const ObjectId folder = idOf(run(client, "track.add", {{"type", "folder"}}), "track");
+	run(client, "track.add", {{"type", "audio"}, {"parent", folder}});
+	run(client, "track.set", {{"track", folder}, {"mute", true}, {"solo", true}});
+	const std::string file = utf8(dir.path() / "folder.dawproject");
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	const Json tracks = run(client, "project.get").at("tracks");
+	CHECK(tracks.at(0).at("mute") == true);
+	CHECK(tracks.at(0).at("solo") == true);
+	CHECK(tracks.at(1).at("mute") == false);
+}
+
 TEST_CASE("a missing media file is referred to by its path, and loading extracts over no file with other content",
 	"[integration]")
 {

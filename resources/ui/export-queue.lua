@@ -56,6 +56,8 @@ function mixdown.parameters(document)
 		parameters[key] = fileSettings[key]
 	end
 	parameters.conflicts = valueOf(document, "mixdown-conflicts")
+	parameters.namingScheme = mixdown.namingScheme(document)
+	parameters.realTime = checked(document, "mixdown-realtime") or nil
 	parameters.channels = {}
 	for _, id in ipairs(st.channels) do
 		if checked(document, "mixdown-channel-" .. id) then parameters.channels[#parameters.channels + 1] = id end
@@ -122,10 +124,11 @@ local function showQueue(document)
 end
 
 function mixdown.changed(document, event)
+	if event and mixdown.refreshScheme then mixdown.refreshScheme(document) end
 	if event then
 		local id = event.target_element.id
 		if id == "mixdown-queue-list" or id == "mixdown-channel-search" or id == "mixdown-keep-open" or
-			id == "mixdown-recent-paths" then return end
+			id == "mixdown-recent-paths" or id == "mixdown-scheme-attribute" or id == "mixdown-scheme-text" then return end
 	end
 	local st = state(document)
 	if not st or st.busy or st.formatFilling or st.locationFilling then return end
@@ -153,6 +156,7 @@ function mixdown.selectJob(document)
 	check(document, "mixdown-normalize", settings.normalize ~= nil)
 	set(document, "mixdown-peak", settings.normalize or -0.3)
 	mixdown.bitDepthChanged(document)
+	mixdown.applyScheme(document, settings)
 	local wanted = {}
 	for _, id in ipairs(settings.channels) do wanted[id] = true end
 	-- Keep stale references visible and checked so Update cannot silently discard a missing channel.
@@ -176,6 +180,7 @@ function mixdown.selectJob(document)
 	end
 	st.busy = false
 	mixdown.filterChannels(document)
+	mixdown.refreshScheme(document)
 	for _, id in ipairs({"update", "remove"}) do enable(document, "mixdown-queue-" .. id, true) end
 	document:GetElementById("mixdown-queue-update"):SetClass("primary", false)
 	message(document, "")
@@ -225,6 +230,7 @@ function mixdown.loadQueue(document, project, channels)
 	mixdown.useLocators(document)
 	mixdown.loadFormatOptions(document)
 	mixdown.loadGeneral(document)
+	mixdown.loadNaming(document)
 	st.follow = function(event)
 		if event.name == "project.reset" then document:Close()
 		elseif event.name == "mixdown.queueChanged" then

@@ -29,11 +29,11 @@
 		}
 	</style>
 </head>
-<body class="docking">
+<body class="docking" data-i18n-document-title="editor.window">
 	<menubar id="menu-bar" strip="menuBar" default="title-bar">
-		<button menu="file-menu">File</button>
-		<button menu="edit-menu">Edit</button>
-		<button menu="window-menu">Window</button>
+		<button menu="file-menu" data-i18n="menu.file">File</button>
+		<button menu="edit-menu" data-i18n="menu.edit">Edit</button>
+		<button menu="window-menu" data-i18n="menu.window">Window</button>
 	</menubar>
 	<div class="zones">
 		<div id="left-zone" zone="left" focuszone="left" size="200"/>
@@ -44,29 +44,29 @@
 	</div>
 
 	<menu id="file-menu">
-		<menuitem command="file.save">Save</menuitem>
-		<menuitem command="file.saveAs">Save As...</menuitem>
+		<menuitem command="file.save" data-i18n="menu.file.save">Save</menuitem>
+		<menuitem command="file.saveAs" data-i18n="menu.file.saveAs">Save As...</menuitem>
 		<menuseparator/>
-		<menuitem command="file.quit">Quit</menuitem>
+		<menuitem command="file.quit" data-i18n="menu.file.quit">Quit</menuitem>
 	</menu>
 	<menu id="edit-menu">
-		<menuitem command="history.undo">Undo</menuitem>
-		<menuitem command="history.redo">Redo</menuitem>
+		<menuitem command="history.undo" data-i18n="menu.edit.undo">Undo</menuitem>
+		<menuitem command="history.redo" data-i18n="menu.edit.redo">Redo</menuitem>
 		<menuseparator/>
-		<menuitem command="edit.cut">Cut</menuitem>
-		<menuitem command="edit.copy">Copy</menuitem>
-		<menuitem command="edit.paste">Paste</menuitem>
-		<menuitem command="edit.delete">Delete</menuitem>
-		<menuitem command="edit.mute">Mute</menuitem>
-		<menuitem command="edit.unmute">Unmute</menuitem>
+		<menuitem command="edit.cut" data-i18n="menu.edit.cut">Cut</menuitem>
+		<menuitem command="edit.copy" data-i18n="menu.edit.copy">Copy</menuitem>
+		<menuitem command="edit.paste" data-i18n="menu.edit.paste">Paste</menuitem>
+		<menuitem command="edit.delete" data-i18n="menu.edit.delete">Delete</menuitem>
+		<menuitem command="edit.mute" data-i18n="menu.edit.mute">Mute</menuitem>
+		<menuitem command="edit.unmute" data-i18n="menu.edit.unmute">Unmute</menuitem>
 		<menuseparator/>
-		<menuitem command="edit.selectAll">Select All</menuitem>
-		<menuitem command="edit.selectNone">Select None</menuitem>
+		<menuitem command="edit.selectAll" data-i18n="menu.edit.selectAll">Select All</menuitem>
+		<menuitem command="edit.selectNone" data-i18n="menu.edit.selectNone">Select None</menuitem>
 		<menuseparator/>
-		<menuitem command="edit.quantize">Quantize</menuitem>
+		<menuitem command="edit.quantize" data-i18n="menu.edit.quantize">Quantize</menuitem>
 	</menu>
 	<menu id="window-menu">
-		<menuitem command="window.windows">Windows...</menuitem>
+		<menuitem command="window.windows" data-i18n="windowMenu.windows">Windows...</menuitem>
 	</menu>
 </body>
 </rml>

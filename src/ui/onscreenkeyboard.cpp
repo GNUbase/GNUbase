@@ -93,7 +93,7 @@ namespace gnubase::ui
 		const auto keyRml = [](int key)
 		{
 			return R"(<div class=")" + std::string(black(key) ? "black-key" : "white-key") + R"(" note=")" +
-				std::to_string(key) + R"("><span class="key-label"></span></div>)";
+				std::to_string(key) + R"("><span class="key-label" data-i18n-user=""></span></div>)";
 		};
 		// A row of the keys from first to before end: the white keys side by side, and over them a slot as wide as a
 		// white key for each, with the black key between it and the next white key, if there is one.

@@ -123,6 +123,10 @@ marker lines, the markers window, the MIDI editors) share one `project.get` per 
 The marker lines and marker events ignore pointer events, so the event lanes beneath them remain the mouse targets.
 `MarkerLines` handles marker input on their shared event area.
 
+The key editor, the drum editor and the in-place editor draw marker lines too, from the same setting and the same
+markers (`markerLineTimes`), behind their notes and across their controller lanes ([key-editor.md](key-editor.md),
+#2727, pp. 422, 425-426); they have no marker events, labels or mouse input on markers.
+
 ## Marker track controls
 
 The track list's controls for marker tracks (pp. 422-423, the user setting `ui.trackControls` for `marker`, all six
@@ -242,7 +246,7 @@ of 10 marker tracks; `tests/markers_ui_tests.cpp` the File menu's items through 
 edits send no project reads for it, and reopening lists the current markers. A mouse target test places both marker
 overlays above ordinary event lanes and checks that mouse input reaches those lanes.
 
-Not yet: marker lines in the key editor; locking marker tracks; importing markers from wave files.
+Not yet: locking marker tracks; importing markers from wave files.
 
 CSV files preserve empty marker tracks with a Type Track row: Track Number, Track and Time Base identify the track, and all marker fields are empty. Such rows do not add to the returned marker count. The importer also detects semicolon-separated headers and accepts decimal commas for Position and End in those sheets; comma-separated files retain decimal points. Quoting, embedded separators, quotes and line ends keep their usual CSV meaning.
 

@@ -19,6 +19,8 @@ modes, solo defeat, the Deactivate All buttons and listen.
   same graph: a soloed track keeps the effect channels it sends to ([routing.md](routing.md)), and so are a MIDI
   track's MIDI sends, as its output is. An instrument track's MIDI send isn't: soloing the instrument it sends to
   silences the sender's audio, not the notes it sends.
+- **Folders without a group channel** have mute and solo of their own, which act on every track inside them as if
+  each track's button were on ([folder-tracks.md](folder-tracks.md), #2726).
 - **Exclusive solo** (p. 466): `channel.set` with `solo: true` and `exclusive: true` turns every other channel's
   solo off in the same undo step, announcing each with `channel.changed`; `exclusive` without `solo: true` changes
   nothing.

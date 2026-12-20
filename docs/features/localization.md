@@ -4,9 +4,9 @@ lookup, named arguments, plural selection and pseudo-localized lookup. The UI lo
 Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the track and
 bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs, the project and event
 color setup dialogs, the start screen, the transport controls and time display, the Windows dialog, the preferences and
-key commands dialogs, the channel settings window's title, the track controls settings dialog and the project window's
-File, Edit, Media, Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI
-follows in later slices of #52.
+key commands dialogs, the channel settings window's title, the Audio Connections dialog, the track controls settings
+dialog and the project window's File, Edit, Media, Project, Audio and MIDI menus, menu bar, toolbar and layout menus are
+migrated. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -223,6 +223,15 @@ mode, and checks the channel settings window's title.
   values as user data. `tests/localizeddialogs_ui_tests.cpp` audits the crossfade editor's fields and options, the
   arranger editor's toolbar, lists, context menu and flatten options, the Drum Map Setup with an instrument output
   option and the MIDI SysEx Editor in pseudo mode. The articulation map setup still uses English.
+- **Audio Connections.** `resources/ui/audio-connections.rml` takes its titles, page tabs, toolbar buttons, column
+  headings, tooltips, row actions and preset choices from the table (`audioConnections.*`, `common.*`, `bus.*` and
+  `format.*`); the Group/Effect output lists take their fixed No Bus entry from it too, through
+  `gnubase.ui.connectionOutputs`. Bus, track, device, port and preset names stay user data: the options that carry them
+  are marked `data-i18n-user` option by option, with the fixed Not Connected, Select Preset and No Bus entries still
+  audited, and the port labels keep the port name in translated Hidden and Missing templates. Bus formats use the shared
+  format labels and an engine error shows in a `data-i18n-user` element. `tests/localizeddialogs_ui_tests.cpp` audits
+  the dialog's Inputs, Outputs and Group/Effect pages, a user preset, hidden, missing and assigned ports, a child bus
+  and its mapped group child and the list's context menu in pseudo mode.
 - **MIDI device manager and device panels.** The MIDI device manager, Import MIDI Devices and Device Panel take
   their titles, labels, buttons, tooltips, options and Lua messages from the table (`midiDevices.*`,
   `importMidiDevices.*`, `devicePanel.*` and `common.*`). Device, bank, folder, patch, port and panel names stay
@@ -247,6 +256,18 @@ mode, and checks the channel settings window's title.
   voices, grid positions and channel labels come from the table, the last with their numbers as named arguments. The
   color picker's labels come from `colorPicker.*`. `tests/color_tests.cpp` audits the project colors setup dialog on
   all three tabs with an inserted color and the event colors setup dialog for all six schemes in pseudo mode.
+- **Editor windows and dialogs.** The tempo track editor, the Tempo Detection and Grid Settings dialogs, the Fade
+  editor, Detect Silence and the sample editor's Shared Copies dialog take their labels, tooltips, options and messages
+  from the table (`tempoEditor.*`, `tempoDetection.*`, `gridSettings.*`, `fadeEditor.*`, `detectSilence.*`, `analysis.*`
+  and `sampleEditor.*`); the on-screen keyboard and the sample editor give their documents translated titles, and the
+  on-screen keyboard marks the computer key labels as `data-i18n-user`. The editor window's reduced File, Edit and
+  Window menus take their labels from `menu.*`, `menu.edit.selectAll`, `menu.edit.selectNone` and `windowMenu.windows`.
+  The analysis job translates its progress and cancelled messages before the job starts, since a call into the engine
+  from a progress handler can take the job's end event, which its outer update would then overwrite. The key, drum, list
+  and audio part editors' C++-built toolbar and menu text, the editor windows' native titles, undo step names and engine
+  errors still use English; `tests/localizeddialogs_ui_tests.cpp` audits the migrated editor windows and dialogs in
+  pseudo mode, including a selected tempo event, a signature event, a user preset, the length error message and a Detect
+  Silence analysis.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
@@ -260,7 +281,7 @@ mode, and checks the channel settings window's title.
   option by option for a list's options, and negative tests verify that it detects failures. `tests/app_tests.cpp`
   checks startup mode parsing and help. `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar,
   project file, pool, CC Automation Setup, export, render, track, link group, snapshot, channel latency, workspace, zoom
-  preset, lock record, Max. Record Time, click pattern, metronome setup, preferences and key commands dialog and window
+  preset, lock record, Max. Record Time, click pattern, metronome setup, Audio Connections, preferences and key commands dialog and window
   in pseudo mode as a user would, at 1024 by 640 (1200 by 700 for the mixer dialogs), and audits its document title,
   text, tooltips and drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The export test covers
   the format options, a saved preset, a recent path, queue details and progress at several stages; the render tests
@@ -268,7 +289,7 @@ mode, and checks the channel settings window's title.
   the snapshot warning and the latency overview's rows and title with the channel's name; the recording and click test
   covers both Lock Record questions, the remaining time, the click pattern heading, stored message, count error and user
   data in its list, and every Metronome Setup tab with an output bus, instrument track, unavailable port, saved pattern
-  and validation message. The MIDI device test covers the manager's installed devices, output and template options,
+  and validation message. The Audio Connections test covers its three pages with assigned, hidden and missing ports, a saved preset, a surround bus, its child and a group child, the list's context menu and an engine error. The MIDI device test covers the manager's installed devices, output and template options,
   patch tree, assignment select, patch editor and validation message, Import MIDI Devices' device list and Device
   Panel's controls, no-output message and empty-panel placeholder. The preferences test covers every page with a saved
   preset, the tool modifiers question, a validation message and the preset name message; the key commands test covers a

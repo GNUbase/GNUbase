@@ -1314,6 +1314,12 @@ namespace gnubase::app
 		addAudioConnections();
 		m_keys.add({"window.studioSetup", "Opens the studio setup dialog for the audio and MIDI devices.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openStudioSetup(window); }});
+		// Studio > Plug-in Manager (#117, docs/features/plugin-manager.md, reference manual pp. 999-1006).
+		m_keys.add({"window.pluginManager",
+			"Opens the plug-in manager, which lists the known plugins, hides them, reactivates blocklisted ones and "
+			"edits the plug-in collections.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{ openOnce(window, "plugin-manager.rml", m_pluginManager); }});
 		m_keys.add({"window.midiDeviceManager",
 			"Opens the MIDI device manager, which installs and removes MIDI devices and shows their patch banks.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
@@ -4410,7 +4416,7 @@ namespace gnubase::app
 				return engine::Json::object();
 			});
 		m_lua.addFunction("ui.connectionOutputs",
-			[](const engine::Json& project)
+			[this](const engine::Json& project)
 			{
 				engine::Json choices = engine::Json::object();
 				for (const auto& track : project.at("tracks"))
@@ -4420,7 +4426,12 @@ namespace gnubase::app
 						engine::Json options = engine::Json::array();
 						for (const auto& [value, text] : ui::outputChoices(project, "group", channel))
 							if (!ui::routesTo(project, std::stoull(value), channel))
-								options.push_back({{"value", value}, {"text", text}});
+							{
+								const bool fixed = value == "0";
+								options.push_back({{"value", value},
+									{"text", fixed ? m_strings.text("audioConnections.noBus") : text},
+									{"userData", !fixed}});
+							}
 						choices[std::to_string(channel)] = std::move(options);
 					}
 				return choices;

@@ -378,8 +378,28 @@ namespace gnubase::engine::plugins
 			m_shared->changed();
 		}
 
-		// A key the editor didn't handle waits for the UI's key commands and the host's event loop.
-		void guiKeyUnhandled(const plugin::KeyEvent& /*key*/) override {}
+		// A key the editor didn't handle: announced as an editor event, so the UI runs the key command bound to it.
+		void guiKeyUnhandled(const plugin::KeyEvent& key) override
+		{
+			if (rt::isRealtimeContext() || m_shared->closing)
+				return;
+			const std::shared_ptr<Instance> instance = m_instance.lock();
+			if (!instance)
+				return;
+			{
+				const std::scoped_lock lock(instance->mutex);
+				if (!instance->editor || !instance->guiOpen)
+					return;
+			}
+			EditorEvent event{EditorEvent::Kind::Key, instance->slot};
+			event.scancode = key.scancode;
+			event.character = key.character;
+			event.modifiers = key.modifiers;
+			event.down = key.down;
+			event.repeat = key.repeat;
+			m_shared->recordEditorEvent(event);
+			m_shared->changed();
+		}
 
 	private:
 		bool setEditorShown(bool shown)
