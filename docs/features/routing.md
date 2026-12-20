@@ -376,16 +376,16 @@ destinations are hardware ports), live automated send-control readback and contr
   Volume automation on XML-only load.
 
 - `tests/mixerwindow_tests.cpp`: send-slot menus on the lower-zone mixer, separate mixer and channel settings at
-  1024x600 and 1024x684, including the eighth send, explicit pre/post positions after another client's change, undo,
+  1024x600 and 1024x684, including send 16, explicit pre/post positions after another client's change, undo,
   effect creation in the source window, preserving other sends and channels, cancelling a removed source or a menu from
   the previous project with reused ids, listener cleanup on closing a window, and no malformed RML. These mouse-driven
   cases run in Debug and Release.
 - `tests/mixerwindow_tests.cpp` also hosts a mixer without document scripts or menu declarations, operates the send menu
   and checks its removal with the component, at 1024x600 and 1024x684 in Debug and Release.
 - `tests/mixerwindow_tests.cpp` covers the lower-zone mixer's floating panel in the send-menu cases, including the
-  eighth send and the source-window effect dialog. Its section setup test covers Show All, Reset All, keyboard reorder,
-  saving and recalling a preset, new channels, live reload, redocking and saved layout, with separate F3 layout
-  unchanged. The tests use 1024x600 and 1024x684 in Debug and Release.
+  sixteenth send and the source-window effect dialog. Its section setup test covers Show All, Reset All, keyboard
+  reorder, saving and recalling a preset, new channels, live reload, redocking and saved layout, with separate F3
+  layout unchanged. The tests use 1024x600 and 1024x684 in Debug and Release.
 - `tests/inspector_tests.cpp`: audio sends, child destination labels and feedback exclusion, On and pre/post edits with
   undo, the configured default send level, delayed level gestures with no project reads, selected-track effect creation
   and the section unavailable on MIDI tracks.

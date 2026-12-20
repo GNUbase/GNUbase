@@ -1397,7 +1397,7 @@ TEST_CASE(
 	const Json grouped = run(client, "track.add", {{"type", "folder"}, {"groupChannel", true}});
 	const ObjectId old = channelOf(run(client, "track.add", {{"type", "effect"}}));
 	Json all = Json::array();
-	for (int send = 1; send <= 8; ++send)
+	for (int send = 1; send <= static_cast<int>(g_maxSends); ++send)
 		all.push_back({{"send", send}, {"destination", old}});
 	run(client, "channel.set", sends(channelOf(full), all));
 	const Json selection = {
