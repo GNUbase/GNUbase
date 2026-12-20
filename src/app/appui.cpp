@@ -1314,6 +1314,12 @@ namespace gnubase::app
 		addAudioConnections();
 		m_keys.add({"window.studioSetup", "Opens the studio setup dialog for the audio and MIDI devices.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openStudioSetup(window); }});
+		// Studio > Plug-in Manager (#117, docs/features/plugin-manager.md, reference manual pp. 999-1006).
+		m_keys.add({"window.pluginManager",
+			"Opens the plug-in manager, which lists the known plugins, hides them, reactivates blocklisted ones and "
+			"edits the plug-in collections.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{ openOnce(window, "plugin-manager.rml", m_pluginManager); }});
 		m_keys.add({"window.midiDeviceManager",
 			"Opens the MIDI device manager, which installs and removes MIDI devices and shows their patch banks.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)

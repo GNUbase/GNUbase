@@ -622,6 +622,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_studioSetup;         // the open studio setup dialog's document
 		uint64_t m_quickControlRemoteFocus = 0;               // the track last sent to quickControl.remoteFocus
 		Rml::ObserverPtr<Rml::Element> m_midiDevices;         // the open MIDI device manager's document
+		Rml::ObserverPtr<Rml::Element> m_pluginManager;       // the open plug-in manager's document
 		Rml::ObserverPtr<Rml::Element> m_projectSetup;        // the open project setup dialog's document
 		Rml::ObserverPtr<Rml::Element> m_metronomeSetup;      // the open metronome setup dialog's document
 		Rml::ObserverPtr<Rml::Element> m_preferences;         // the open preferences dialog's document
