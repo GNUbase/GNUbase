@@ -2808,6 +2808,41 @@ TEST_CASE("a drag of the divider between the note display and the lanes sizes th
 	REQUIRE(f.app.waitUntil([&] { return std::abs(height() - before) <= 0.5; }));
 }
 
+TEST_CASE(
+	"a drag of the divider up gives the lanes more than 60 % of the editor, down to a minimum for the notes", "[ui]")
+{
+	Fixture f;
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto top = [&f](const std::string& selector) { return f.box(selector).at("y").get<double>(); };
+	const auto bottom = [&f](const std::string& selector)
+	{ return f.box(selector).at("y").get<double>() + f.box(selector).at("height").get<double>(); };
+	const auto height = [&f](const std::string& selector) { return f.box(selector).at("height").get<double>(); };
+	const double editor = height(".key-editor");
+	const double notesBefore = height(".key-editor-body");
+	const Json divider = f.box(".controller-lanes-divider");
+	const int x = divider.at("x").get<int>() + (divider.at("width").get<int>() / 2);
+	const int y = divider.at("y").get<int>() + (divider.at("height").get<int>() / 2);
+	// A drag far past what the editor can give: the lanes take the room, down to the note display's minimum.
+	f.drag({"", 0, ui::Point{x, y}}, {"", 0, ui::Point{x, 2}});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("lanesHeight").get<int>() > 0; }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(height(".controller-lane-list") - f.view().at("lanesHeight").get<double>()) <= 1; }));
+	const double lanes = f.view().at("lanesHeight").get<double>();
+	// The notes keep a minimum, well under the 40 % they start from, and nothing runs out of the editor.
+	CHECK(height(".key-editor-body") < 0.75 * notesBefore);
+	const double notesMin = height(".key-editor-body");
+	CHECK(notesMin >= 60);
+	CHECK(height(".controller-lanes") > 0.6 * editor);
+	CHECK(bottom(".controller-lanes") <= bottom(".key-editor") + 1);
+	CHECK(top(".controller-lanes") >= bottom(".key-editor-body") - 1);
+	// Back down, the lanes get lower again and the notes get their room.
+	const Json moved = f.box(".controller-lanes-divider");
+	const int movedY = moved.at("y").get<int>() + (moved.at("height").get<int>() / 2);
+	f.drag({"", 0, ui::Point{x, movedY}}, {"", 0, ui::Point{x, movedY + 100}});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("lanesHeight").get<double>() < lanes; }));
+	REQUIRE(f.app.waitUntil([&] { return height(".key-editor-body") > notesMin + 50; }));
+}
+
 TEST_CASE("each lane's value at the project cursor follows the playback position", "[ui]")
 {
 	Fixture f;
