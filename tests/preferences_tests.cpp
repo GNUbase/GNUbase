@@ -213,6 +213,22 @@ TEST_CASE("the drag delay and Constraint Direction are preferences", "[unit]")
 	CHECK(entryOf(list, "ui.toolModifiers").at("preference") == true);
 }
 
+TEST_CASE("Playback Toggle Triggers Local Preview is a preference, on by default", "[unit]")
+{
+	const test::TempDir dir;
+	engine::Engine engine(audio::makeBackends(), dir.path());
+	engine::Client client(engine);
+	const Json list = run(client, "settings.list");
+	CHECK(entryOf(list, "transport.playbackToggleLocalPreview").at("preference") == true);
+	CHECK(entryOf(list, "transport.playbackToggleLocalPreview").at("schema").at("type") == "boolean");
+	CHECK(entryOf(list, "transport.playbackToggleLocalPreview").at("default") == true);
+	CHECK(setting(client, "transport.playbackToggleLocalPreview") == true);
+	CHECK(
+		run(client, "settings.set", {{"key", "transport.playbackToggleLocalPreview"}, {"value", false}}).at("value") ==
+		false);
+	CHECK(setting(client, "transport.playbackToggleLocalPreview") == false);
+}
+
 TEST_CASE("Select Channel/Track on Solo is a preference, off by default", "[unit]")
 {
 	const test::TempDir dir;
