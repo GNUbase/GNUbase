@@ -76,7 +76,8 @@ namespace
 								public plugin::HostVoices,
 								public plugin::HostGui,
 								public plugin::HostTimers,
-								public plugin::HostFileDescriptors
+								public plugin::HostFileDescriptors,
+								public plugin::HostTrackInfo
 	{
 	public:
 		void requestRestart() override { ++restarts; }
@@ -86,7 +87,7 @@ namespace
 		{
 			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostState,
 				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostVoices, plugin::HostGui, plugin::HostTimers,
-				plugin::HostFileDescriptors>(this, id);
+				plugin::HostFileDescriptors, plugin::HostTrackInfo>(this, id);
 		}
 
 		void rescanParams(uint32_t what) override { rescans |= what; }
@@ -147,6 +148,13 @@ namespace
 			unregisteredFileDescriptor = fd;
 			return fd >= 0;
 		}
+		bool trackInfo(plugin::TrackInfo& info) const override
+		{
+			if (!hasTrackInfo)
+				return false;
+			info = track;
+			return true;
+		}
 
 		std::atomic<int> restarts{0};
 		std::atomic<int> processRequests{0};
@@ -173,6 +181,8 @@ namespace
 		std::atomic<int> fileDescriptor{-1};
 		std::atomic<uint32_t> fileDescriptorFlags{0};
 		std::atomic<int> unregisteredFileDescriptor{-1};
+		plugin::TrackInfo track;
+		bool hasTrackInfo = false;
 		uint32_t nextTimer = 41;
 	};
 
@@ -607,10 +617,13 @@ namespace
 			int guiSetParentCalls = 0;
 			bool guiResizeResult = false;  // what the plugin's request_resize got
 			bool guiOpenAtDestroy = false; // the plugin was destroyed while its editor was still open
+			int trackInfoChanges = 0;
+			bool trackInfoOnMain = false;
 		};
 
 		Record g_record;
 		bool g_offerGui = true;
+		bool g_trackInfoCompat = false;
 
 		const clap_host_t* g_host = nullptr;
 
@@ -1250,6 +1263,14 @@ namespace
 		const clap_plugin_gui_t g_gui = {guiIsApiSupported, [](const clap_plugin_t*, const char**, bool*)
 			{ return false; }, guiCreate, guiDestroy, guiSetScale, guiGetSize, guiCanResize, guiGetResizeHints,
 			guiAdjustSize, guiSetSize, guiSetParent, guiSetTransient, guiSuggestTitle, guiShow, guiHide};
+		void trackInfoChanged(const clap_plugin_t* /*plugin*/)
+		{
+			const bool main = isMain();
+			const std::scoped_lock lock(g_record.mutex);
+			++g_record.trackInfoChanges;
+			g_record.trackInfoOnMain = main;
+		}
+		const clap_plugin_track_info_t g_trackInfo = {trackInfoChanged};
 
 		bool fromLocation(const clap_plugin_t* /*plugin*/, uint32_t kind, const char* location, const char* loadKey)
 		{
@@ -1266,6 +1287,10 @@ namespace
 		{
 			if (std::strcmp(id, CLAP_EXT_GUI) == 0)
 				return g_offerGui ? &g_gui : nullptr;
+			if (std::strcmp(id, CLAP_EXT_TRACK_INFO) == 0)
+				return g_trackInfoCompat ? nullptr : &g_trackInfo;
+			if (std::strcmp(id, CLAP_EXT_TRACK_INFO_COMPAT) == 0)
+				return &g_trackInfo;
 			const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_AUDIO_PORTS, &g_audioPorts},
 				{CLAP_EXT_CONFIGURABLE_AUDIO_PORTS, &g_configurableAudioPorts},
 				{CLAP_EXT_AUDIO_PORTS_ACTIVATION, &g_audioPortsActivation}, {CLAP_EXT_SURROUND, &g_surround},
@@ -1694,6 +1719,84 @@ TEST_CASE("each CLAP test plugin sounds the same in the shipped host's CLAP form
 		CHECK(!hosted.slot().failed());
 		CHECK(valueOf(hosted.slot().plugin(), first.id) == valueOf(inProcess.slot().plugin(), first.id));
 	}
+}
+
+namespace
+{
+	// Makes the recorder offer only the draft track-info extension for a test.
+	struct TrackInfoCompat
+	{
+		TrackInfoCompat() { recorder::g_trackInfoCompat = true; }
+		~TrackInfoCompat() { recorder::g_trackInfoCompat = false; }
+		TrackInfoCompat(const TrackInfoCompat&) = delete;
+		TrackInfoCompat& operator=(const TrackInfoCompat&) = delete;
+	};
+}
+
+TEST_CASE("a CLAP plugin's track info passes the adapter both ways", "[integration]")
+{
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	host.track = plugin::TrackInfo{"Lead", 0x123456, 6, false};
+	host.hasTrackInfo = true;
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		recorder::g_record.trackInfoChanges = 0;
+		recorder::g_record.trackInfoOnMain = false;
+	}
+	std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	auto* listener = plugin::extension<plugin::TrackInfoListener>(*plugin);
+	REQUIRE(listener != nullptr);
+
+	const auto* trackInfo = recorder::hostExtension<clap_host_track_info_t>(CLAP_EXT_TRACK_INFO);
+	REQUIRE(trackInfo != nullptr);
+	CHECK(recorder::hostExtension<clap_host_track_info_t>(CLAP_EXT_TRACK_INFO_COMPAT) == trackInfo);
+	clap_track_info_t info{};
+	REQUIRE(trackInfo->get(recorder::g_host, &info));
+	CHECK(info.flags ==
+		(CLAP_TRACK_INFO_HAS_TRACK_NAME | CLAP_TRACK_INFO_HAS_TRACK_COLOR | CLAP_TRACK_INFO_HAS_AUDIO_CHANNEL));
+	CHECK(std::strcmp(info.name, "Lead") == 0);
+	CHECK(info.color.alpha == 255);
+	CHECK(info.color.red == 0x12);
+	CHECK(info.color.green == 0x34);
+	CHECK(info.color.blue == 0x56);
+	CHECK(info.audio_channel_count == 6);
+	CHECK(info.audio_port_type == nullptr);
+
+	host.track.bus = true;
+	info = clap_track_info_t{};
+	REQUIRE(trackInfo->get(recorder::g_host, &info));
+	CHECK(info.flags ==
+		(CLAP_TRACK_INFO_HAS_TRACK_NAME | CLAP_TRACK_INFO_HAS_TRACK_COLOR | CLAP_TRACK_INFO_HAS_AUDIO_CHANNEL |
+			CLAP_TRACK_INFO_IS_FOR_BUS));
+
+	host.hasTrackInfo = false;
+	CHECK(!trackInfo->get(recorder::g_host, &info));
+	host.hasTrackInfo = true;
+	CHECK(!trackInfo->get(recorder::g_host, nullptr));
+
+	listener->trackInfoChanged();
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.trackInfoChanges == 1);
+		CHECK(recorder::g_record.trackInfoOnMain);
+	}
+
+	// The draft extension id alone also maps to the wrapper's TrackInfoListener.
+	plugin = nullptr;
+	{
+		const TrackInfoCompat compat;
+		plugin = factory->create("clap:org.gnubase.test.recorder", host);
+		REQUIRE(plugin != nullptr);
+		REQUIRE(plugin->init());
+		CHECK(plugin::extension<plugin::TrackInfoListener>(*plugin) != nullptr);
+	}
+	plugin = nullptr;
+
+	// A plugin without clap.track-info has no TrackInfoListener through the adapter.
+	Pair gain("gain");
+	CHECK(plugin::extension<plugin::TrackInfoListener>(*gain.clap) == nullptr);
 }
 
 TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the host", "[integration]")
