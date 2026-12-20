@@ -3651,6 +3651,48 @@ TEST_CASE("Write Automation on tracks and automation tracks shows whether it is 
 	CHECK(has(laneWrite, "checked"));
 }
 
+// #2461: the automation track turns red while it is written, and its delta indicator shows how far the new value is
+// from the previously automated one (reference manual p. 872).
+TEST_CASE("an automation track that is written turns red and shows the delta to the previous curve", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	tracks.rows(1);
+	const auto channel = tracks.channel(audio).at("id");
+	const Json lane = app.call("automationLane.add", {{"track", audio}, {"target", {{"type", "volume"}}}});
+	app.call("automationPoint.add",
+		{{"lane", lane.at("lane").at("id")}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	app.call("track.set", {{"track", audio}, {"writeAutomation", true}});
+	tracks.click(row(audio) + " .automation-toggle");
+	const std::string automationRow = row(audio) + " .automation-row";
+	const std::string delta = automationRow + " .automation-delta";
+	const auto has = [&app](const std::string& selector, const char* state)
+	{
+		const Json found = elements(app, selector);
+		return found.size() == 1 && hasClass(found.at(0), state);
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, delta).size() == 1; }));
+	CHECK(!has(automationRow, "writing"));
+	CHECK(has(delta, "hidden"));
+
+	app.call("transport.play");
+	app.call("channel.set", {{"channel", channel}, {"volume", -3.0}});
+	REQUIRE(app.waitUntil([&] { return has(automationRow, "writing"); }));
+	REQUIRE(app.waitUntil([&] { return !has(delta, "hidden"); }));
+	CHECK(elements(app, delta).at(0).value("text", "") == "+3.0 dB");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".event-display .automation-lane.writing").size() == 1; }));
+
+	// The deviation follows the value written.
+	app.call("channel.set", {{"channel", channel}, {"volume", -9.0}});
+	REQUIRE(app.waitUntil([&] { return elements(app, delta).at(0).value("text", "") == "-3.0 dB"; }));
+
+	// Stopped, the track is no longer red, and the indicator is gone.
+	app.call("transport.stop");
+	REQUIRE(app.waitUntil([&] { return !has(automationRow, "writing") && has(delta, "hidden"); }));
+	CHECK(elements(app, ".event-display .automation-lane.writing").empty());
+}
+
 // #122: enabling Write Automation turns reading on for the track's existing lanes (reference manual p. 871), in one
 // undo step.
 TEST_CASE("Write Automation enables reading for the track's existing lanes", "[ui]")

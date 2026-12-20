@@ -1046,6 +1046,18 @@
 	{
 		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
 	}
+	.track-list .automation-row.writing
+	{
+		background-color: #ff527040;
+	}
+	.event-display .automation-lane.writing
+	{
+		background-color: #ff527026;
+	}
+	.event-display .automation-lane.writing .automation-curve
+	{
+		stroke-color: #ff5270;
+	}
 	.event-display .automation-lane
 	{
 		background-color: #10142680;
