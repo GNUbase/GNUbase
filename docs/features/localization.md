@@ -229,7 +229,7 @@ mode, and checks the channel settings window's title.
   errors as user data and translates its invalid-value message; the MIDI SysEx Editor marks its message and byte
   values as user data. `tests/localizeddialogs_ui_tests.cpp` audits the crossfade editor's fields and options, the
   arranger editor's toolbar, lists, context menu and flatten options, the Drum Map Setup with an instrument output
-  option and the MIDI SysEx Editor in pseudo mode. The articulation map setup still uses English.
+  option and the MIDI SysEx Editor in pseudo mode.
 - **Audio Connections.** `resources/ui/audio-connections.rml` takes its titles, page tabs, toolbar buttons, column
   headings, tooltips, row actions and preset choices from the table (`audioConnections.*`, `common.*`, `bus.*` and
   `format.*`); the Group/Effect output lists take their fixed No Bus entry from it too, through
