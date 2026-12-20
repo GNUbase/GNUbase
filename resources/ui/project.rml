@@ -277,6 +277,13 @@
 	</menu>
 	<menu id="media-menu">
 		<menuitem command="window.pool" data-i18n="menu.media.openPoolWindow">Open Pool Window</menuitem>
+		<!-- Inserting the pool's selected clips into the project (#2721, reference manual pp. 745-746) -->
+		<menuitem id="insert-into-project-submenu"><span data-i18n="menu.media.insertIntoProject">Insert into Project</span>
+			<menu>
+				<menuitem command="pool.insertOneTrack" data-i18n="menu.media.insertOneTrack">On One Track</menuitem>
+				<menuitem command="pool.insertSeparateTracks" data-i18n="menu.media.insertSeparateTracks">Each on Its Own Track</menuitem>
+			</menu>
+		</menuitem>
 		<menuseparator/>
 		<menuitem command="pool.import" data-i18n="menu.media.importMedium">Import Medium...</menuitem>
 		<menuitem command="poolFolder.add" data-i18n="menu.media.createFolder">Create Folder</menuitem>

@@ -1255,6 +1255,39 @@ namespace gnubase::app
 				chooseImport(window, "Import Medium",
 					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"}, {"All files", "*"}}, true, true);
 			}});
+		const auto insertPoolClips = [this](bool oneTrack)
+		{
+			const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
+			if (!pool)
+				return;
+			const std::vector<uint64_t> clips = pool->selectedClips();
+			if (clips.empty())
+				return;
+			uint64_t track = 0;
+			if (m_trackList && m_eventDisplay && !m_trackList->selection().empty())
+			{
+				const uint64_t first = m_trackList->selection().front();
+				for (const engine::Json& item : m_eventDisplay->project().value("tracks", engine::Json::array()))
+					if (item.at("id") == first && item.at("type") == "audio")
+						track = first;
+			}
+			engine::Json parameters = {{"clips", clips}, {"oneTrack", oneTrack}};
+			if (track != 0)
+				parameters["track"] = track;
+			m_binding.send("pool.insert", parameters);
+		};
+		m_keys.add({"pool.insertOneTrack", "Inserts the selected pool clips into the project on one track.",
+			[insertPoolClips](ui::Window&, Rml::Element*) { insertPoolClips(true); }});
+		m_keys.add(
+			{"pool.insertSeparateTracks", "Inserts each selected pool clip into the project on a track of its own.",
+				[insertPoolClips](ui::Window&, Rml::Element*) { insertPoolClips(false); }});
+		const auto hasPoolSelection = [this](ui::Window&, Rml::Element*)
+		{
+			const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
+			return pool != nullptr && !pool->selectedClips().empty();
+		};
+		m_keys.enableWhen("pool.insertOneTrack", hasPoolSelection);
+		m_keys.enableWhen("pool.insertSeparateTracks", hasPoolSelection);
 		m_keys.add({"pool.findMissing", "Chooses a folder to look for the pool's missing files in.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { chooseMissingFolder(window); }});
 		m_keys.add({"pool.prepareArchive",
@@ -1992,6 +2025,8 @@ namespace gnubase::app
 						m_keys.run(command, engine::Json::object(), window != nullptr ? *window : m_main, nullptr);
 					},
 					[this] { return m_docking.showing("pool"); });
+				pool->onClipDrop([this](const std::vector<uint64_t>& clips, float x, float y, bool shift)
+					{ dropPoolClips(clips, x, y, shift); });
 				m_pool = pool;
 				return pool;
 			}});
@@ -4823,6 +4858,34 @@ namespace gnubase::app
 			point->y >= static_cast<float>(pixels.height))
 			return;
 		m_eventDisplay->dropPhrase(track, point->x, point->y);
+	}
+
+	void AppUi::dropPoolClips(const std::vector<uint64_t>& clips, float x, float y, bool shift)
+	{
+		if (!m_eventDisplay)
+			return;
+		const ui::Window* floating = m_docking.windowOf("pool");
+		float targetX = x;
+		float targetY = y;
+		if (floating != nullptr)
+		{
+			const ui::Size pixels = floating->pixelSize();
+			if (pixels.width <= 0 || pixels.height <= 0 ||
+				(x >= 0.0F && y >= 0.0F && x < static_cast<float>(pixels.width) &&
+					y < static_cast<float>(pixels.height)))
+				return;
+			const std::optional<Rml::Vector2f> point =
+				inWindow(m_shell.bounds(floating->id()), pixels, m_shell.bounds(m_main.id()), m_main.pixelSize(), x, y);
+			if (!point)
+				return;
+			targetX = point->x;
+			targetY = point->y;
+		}
+		const ui::Size pixels = m_main.pixelSize();
+		if (targetX < 0.0F || targetY < 0.0F || targetX >= static_cast<float>(pixels.width) ||
+			targetY >= static_cast<float>(pixels.height))
+			return;
+		m_eventDisplay->dropPoolClips(clips, targetX, targetY, shift);
 	}
 
 	void AppUi::dropSampleRegion(const engine::Json& region, float x, float y)

@@ -435,6 +435,8 @@ namespace gnubase::engine
 			const time::Samples oldLength = project.media.at(project.clips.at(original).media).length;
 			clip.fadeIn.length = range.move(clip.fadeIn.length);
 			clip.fadeOut.length = media.length - range.move(oldLength - clip.fadeOut.length);
+			if (clip.snapPoint.has_value())
+				clip.snapPoint = std::min(range.move(*clip.snapPoint), std::max<time::Samples>(0, media.length - 1));
 			project.clips[clip.id] = clip;
 			context.emit(all ? "clip.changed" : "clip.added", {{"clip", toJson(project, clip)}});
 			std::vector<ObjectId> removed;

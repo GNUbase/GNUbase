@@ -4019,6 +4019,12 @@ namespace gnubase::engine
 			event.lane = parameters.value("lane", 0);
 			require(!parameters.contains("length") || event.length > 0, "length must be positive");
 			checkAudioEvent(project, event);
+			if (parameters.contains("snapPoint") && !parameters.at("snapPoint").is_null())
+			{
+				event.snapPoint = parameters.at("snapPoint").get<time::Samples>();
+				require(*event.snapPoint >= event.offset && *event.snapPoint < event.offset + event.length,
+					"snapPoint must be inside the event");
+			}
 			event.id = project.newId();
 			project.audioEvents[event.id] = event;
 			Json result = {{"event", toJson(event)}};
@@ -7531,11 +7537,13 @@ namespace gnubase::engine
 				"lasts at the tempo. offset and length are in the clip's sample frames, length defaulting to the rest "
 				"of the clip. volume is in dB, from -144 to 6 (default 0); a muted event doesn't play. A track plays "
 				"one event at a time: where events overlap, the one added last plays, unless they crossfade; "
-				"event.toFront brings another one to the front. lane puts it on that lane of the track, from 0 "
-				"(default), as event.set does.",
-				objectSchema({{"track", idSchema}, {"clip", idSchema}, {"position", integerSchema},
-								 {"offset", integerSchema}, {"length", integerSchema}, {"volume", numberSchema},
-								 {"mute", booleanSchema}, {"lane", laneSchema}},
+				"event.toFront brings another one to the front. snapPoint is where in the clip (its sample frames) "
+				"the event snaps, inside it; null or left out: its start. lane puts it on that lane of the track, "
+				"from 0 (default), as event.set does.",
+				objectSchema(
+					{{"track", idSchema}, {"clip", idSchema}, {"position", integerSchema}, {"offset", integerSchema},
+						{"length", integerSchema}, {"volume", numberSchema}, {"mute", booleanSchema},
+						{"snapPoint", Json{{"type", {"integer", "null"}}}}, {"lane", laneSchema}},
 					{"track", "clip", "position"}),
 				resultSchema({"event"}), false},
 			addAudioEvent);

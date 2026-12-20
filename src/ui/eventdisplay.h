@@ -231,6 +231,11 @@ namespace gnubase::ui
 		std::optional<std::pair<uint64_t, int64_t>> trackAt(float x, float y) const;
 		// Creates an event of a sample-editor region on the audio lane under the release, in window pixels.
 		void dropRegion(const engine::Json& region, float x, float y);
+		// Pool clips dragged from the pool panel and dropped at a point of the project window (pixels, #2721,
+		// reference manual pp. 745-746): events on the audio lane there, following its time base and the project's
+		// snap setting, or new audio tracks below the tracks. With shift, an audio event under the point has its
+		// clip replaced by the first clip.
+		void dropPoolClips(const std::vector<uint64_t>& clips, float x, float y, bool shift);
 		// The sampler panel's Drag MIDI Phrase to Project (reference manual pp. 720, 735-736): the slices' part of
 		// track where a point of the project window (pixels) is, onto the track's lane there, with sampler.slicePhrase;
 		// whether a lane took it.
