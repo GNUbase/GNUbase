@@ -1521,6 +1521,11 @@ namespace gnubase::engine
 		return m_slots ? m_slots->parameterTextToValue(slot, parameter, text) : plugins::ParameterNumber{};
 	}
 
+	std::vector<plugin::RemoteControlsPage> AudioEngine::slotRemoteControls(ObjectId slot) const
+	{
+		return m_slots ? m_slots->remoteControls(slot) : std::vector<plugin::RemoteControlsPage>{};
+	}
+
 	Json AudioEngine::slotLatency(ObjectId slot) const
 	{
 		// A slot latency constraining turned off adds none: its node passes the audio unchanged.
