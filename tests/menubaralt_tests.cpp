@@ -177,7 +177,7 @@ TEST_CASE("AltGr that the keymap makes the level 3 shift key isn't Alt", "[ui]")
 	// On X11 and Wayland, SDL turns the keysym ISO_Level3_Shift, which a layout with AltGr puts on the right Alt key,
 	// into SDLK_MODE for that key (SDL_GetKeyCodeFromKeySym), not SDLK_RALT: the key is no Alt there (#568).
 	pressAlt(app, SDLK_MODE);
-	releaseAlt(app, Rml::Input::KI_UNKNOWN);
+	push(app, SDL_EVENT_KEY_UP, SDLK_MODE, SDL_SCANCODE_RALT); // the window system drops only Alt's key-ups
 	CHECK(!visible(app, "#file"));
 
 	pressAlt(app);
