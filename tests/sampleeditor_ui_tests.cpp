@@ -936,12 +936,14 @@ TEST_CASE("the snap point, the zoom, play and scrub tools, the overview and the 
 	f.app.call("clip.addRegion", {{"clip", f.clip}, {"start", 7000}, {"end", 8000}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-region").size() == 1; }));
 	f.click(of(f.row(0)));
+	const size_t before = modes.size();
 	f.click(of("#se-play-region"));
+	// The region's thousand frames play on the running device and end the audition within a few milliseconds.
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
 			binding.update();
-			return modes.back() == "play";
+			return modes.size() > before && modes[before] == "play";
 		}));
 	played = f.lastParameters("audition.start");
 	CHECK(played == Json{{"clip", f.clip}, {"position", 7000}, {"end", 8000}});

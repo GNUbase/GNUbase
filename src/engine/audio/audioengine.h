@@ -507,6 +507,9 @@ namespace gnubase::engine
 		void registerQueueCommands(Engine& engine);    // exportqueue.cpp
 		void registerMidiTapCommands(Engine& engine);  // miditap.cpp
 		void registerAuditionCommands(Engine& engine); // audition.cpp
+		// Any thread but the audio thread: has the command thread end an audition whose end the audio thread reached
+		// (audition.update), once per audition.
+		void postAuditionEnd();
 		void setTransport(const Json& parameters);
 		void locate(const Json& parameters);
 		void sent(bool accepted); // after a transport request
@@ -739,6 +742,7 @@ namespace gnubase::engine
 		std::function<RecordSetup()> m_describeRecording; // setRecordSetup
 		Playback m_playback;                              // before m_programs: their track players use it
 		Audition m_audition;
+		std::atomic<uint64_t> m_auditionEndPosted{0}; // the serial of the audition postAuditionEnd last had ended
 		std::map<ObjectId, Playback::Track> m_auditionTracks; // rebuild: each audio track's channel and playlist
 		std::map<ObjectId, std::string> m_mediaPaths;         // rebuild: by media
 

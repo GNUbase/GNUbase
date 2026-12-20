@@ -7,6 +7,7 @@
 #include "platform/rt/seqlockpair.h"
 #include "platform/rt/snapshotpublisher.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -49,11 +50,12 @@ namespace gnubase::engine
 
 		// Command thread: plays the subject from position on, streamed from its clips, up to end (exclusive, a
 		// position of source's playlist), then nothing until stop. channels: the main mix's; maxFrames: the device's
-		// block size.
+		// block size. together: further tracks that play with source, each from its own playlist.
 		void play(const Subject& subject, const Playback::Track& source, std::map<ObjectId, std::string> mediaPaths,
 			double sampleRate, time::Samples position, time::Samples end, int channels, uint32_t maxFrames,
 			float level = 1.0f,
-			std::optional<std::vector<std::pair<time::Samples, time::Samples>>> sections = std::nullopt);
+			std::optional<std::vector<std::pair<time::Samples, time::Samples>>> sections = std::nullopt,
+			const std::vector<Playback::Track>& together = {});
 
 		// Command thread: plays the subject from where the audio thread got to in the last scrub of it (where that
 		// one starts if it hasn't played yet), to position, forwards or backwards, in seconds (default: the time since
@@ -69,6 +71,15 @@ namespace gnubase::engine
 
 		// Command thread: the disk streams open for playing.
 		size_t voices() const { return m_playback.voices(); }
+
+		// Any thread: the serial of the last state that played up to its end, 0 for none; the audio thread sets it
+		// (a relaxed store), so that the cue thread notices it without a lock and has the command thread end the
+		// audition (audition.update).
+		uint64_t endedSerial() const { return m_ended.load(std::memory_order_relaxed); }
+
+		// Command thread: whether the state that plays now reached its end and that wasn't taken yet; it is then
+		// stopped by the caller.
+		bool takeEnded();
 
 		// Command thread: what is auditioned (both 0 for nothing), and whether it scrubs.
 		const Subject& subject() const { return m_subject; }
@@ -101,8 +112,8 @@ namespace gnubase::engine
 		{
 			uint64_t serial = 0; // counts up with each new state
 			int channels = 0;
-			// Playing: the track's player from start to end, and its output, channels blocks of maxFrames frames.
-			std::shared_ptr<TrackPlayer> player;
+			// Playing: the tracks' players from start to end, and their output, channels blocks of maxFrames frames.
+			std::vector<std::shared_ptr<TrackPlayer>> players;
 			time::Samples start = 0;
 			time::Samples end = 0;
 			uint32_t maxFrames = 0;
@@ -149,5 +160,6 @@ namespace gnubase::engine
 		// Written by the audio thread after each block: the state's serial and the position it plays next, or while it
 		// scrubs, the frames of the scrub it played.
 		rt::SeqLockPair<uint64_t, time::Samples> m_played;
+		std::atomic<uint64_t> m_ended{0}; // the serial of the last state whose end the audio thread reached
 	};
 }

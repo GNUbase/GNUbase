@@ -448,6 +448,7 @@ namespace gnubase::engine
 						m_sync.acknowledgeCue(chaseAnswer.first, chaseAnswer.second);
 					}
 					m_audition.cue(cue.window, true);
+					postAuditionEnd();
 					std::this_thread::sleep_for(g_cueInterval);
 				}
 			});
@@ -741,6 +742,7 @@ namespace gnubase::engine
 				position += block;
 			}
 			done += block;
+			postAuditionEnd(); // runs when the render is done
 			if (rendered)
 				rendered(block);
 		}
