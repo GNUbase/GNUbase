@@ -20,7 +20,7 @@
 
 namespace gnubase::engine
 {
-	// Auditions one audio track (#470, reference manual pp. 252-253), or one media file on its own or with a clip's
+	// Auditions audio tracks (#470, reference manual pp. 252-253), or one media file on its own or with a clip's
 	// fades, as the sample editor plays its clip (#730, #860, p. 630): plays its events, or the file, from a
 	// position, as the play tool does while the mouse is pressed, or scrubs them forwards and backwards at the speed
 	// new positions come in, as the scrub tool does. Either goes straight to the main mix's device ports, past the
@@ -77,15 +77,14 @@ namespace gnubase::engine
 		// audition (audition.update).
 		uint64_t endedSerial() const { return m_ended.load(std::memory_order_relaxed); }
 
-		// Command thread: whether the state that plays now reached its end and that wasn't taken yet; it is then
-		// stopped by the caller.
-		bool takeEnded();
+		// Command thread: whether the state that plays now reached its end; the caller then stops it.
+		bool ended() const;
 
 		// Command thread: what is auditioned (both 0 for nothing), and whether it scrubs.
 		const Subject& subject() const { return m_subject; }
 		bool scrubbing() const { return m_scrubbing; }
 
-		// Any thread but the audio thread: positions the disk streams of the track that plays, ahead of the audio
+		// Any thread but the audio thread: positions the disk streams of the tracks that play, ahead of the audio
 		// thread while it reads them (reading), else exactly where it plays next (offline rendering, between blocks).
 		void cue(time::Samples window, bool reading);
 		bool waitUntilBuffered(std::chrono::milliseconds timeout) { return m_playback.waitUntilBuffered(timeout); }

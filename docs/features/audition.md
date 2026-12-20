@@ -1,6 +1,6 @@
 # Auditioning and scrubbing
 
-Listening to one audio track without the transport (#470, reference manual pp. 252-253): the play tool's two modes
+Listening to audio tracks without the transport (#470, reference manual pp. 252-253): the play tool's two modes
 in the project window ([tools.md](tools.md)), and the commands behind them, which MCP and Lua have too. The code is
 `Audition` in `src/engine/audio/audition.h`; the audio engine owns one. The crossfade editor's Play Fade Out, Play
 Crossfade and Play Fade In buttons audition the crossfade's parts on its track the same way
@@ -63,7 +63,7 @@ and posts `audition.update` to the command thread, and offline rendering posts i
 render is done). `audition.update` is what `audition.stop` does for an audition that played to its end: it closes the
 streams and announces `audition.changed` with the mode `off`. It leaves an audition that has not got there, one that
 another replaced, and scrubbing alone, and such runs stay out of `engine.commandLog`. Without `end` it plays on until
-`audition.stop`, as before.
+`audition.stop`.
 
 ## How it plays
 
@@ -90,14 +90,13 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
   the audio thread, which plays it once. A scrub that comes while the last one still plays replaces it. One scrub
   reads at most 4 seconds of the track. Crossfaded layers behind the front, the reference's high quality scrub mode
   and its scrub volume are not there yet.
-- Audio thread side: an `rt::SnapshotPublisher` hands it the player or the scrub's audio; it adds them to the device
+- Audio thread side: an `rt::SnapshotPublisher` hands it the players or the scrub's audio; it adds them to the device
   outputs after the busses, and reports where it plays through an `rt::SeqLockPair` for cueing.
 
 ## Checks
 
 - `tests/playback_tests.cpp`: preview gain and section edges within blocks, preserved gap timing, invalid and empty
   masks, with nonzero stereo audio in the muted gaps.
-
 - `tests/playback_tests.cpp`: an audition with an end announcing mode `off` once when it has played to there, also in
   the middle of a block, and not before or without an end; an audition that replaced one before its end not ended by
   the first's end; several tracks played together, sample by sample, and the errors of `tracks`.

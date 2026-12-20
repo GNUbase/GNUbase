@@ -277,9 +277,9 @@ it, which may be older than it, leaves that selection as it is.
 The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
 change a playing audition's level). The setup panes of the toolbar and the info line (p. 1575), which only the project
 window and the key, drum and in-place editors have so far ([docking.md](docking.md)); Solo Editor following the editor's
-focus (p. 1222; it soloes while it is on), Audition Loop (the engine's audition has no loop; it needs the end that now ends an audition), auto-scroll and Link
-Project and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time Warp
-tools; moving the part borders to resize the part; the quantize panel's audio sections (Slice, Create Warp Markers,
+focus (p. 1222; it soloes while it is on), Audition Loop (the engine's audition has no loop yet), auto-scroll and
+Link Project and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time
+Warp tools; moving the part borders to resize the part; the quantize panel's audio sections (Slice, Create Warp Markers,
 Crossfade and the hitpoint tracks) on the editor's selection, and the independent track loop; the toolbar's
 context menu and the part display's context menu (the manual describes neither); the zoom tool's rectangle zooming
 vertically too (p. 101: with Zoom Tool Standard Mode off; the editor has no vertical zoom) and zoom presets; shared copies of audio parts (audio parts have none yet). The waveforms follow a change of

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Auditioning and scrubbing one audio track (#470, docs/features/audition.md) or one media file (#730), and the
-// commands audition.start, audition.scrub and audition.stop.
+// Auditioning and scrubbing the audio tracks of a section (#470, docs/features/audition.md) or one media file (#730),
+// and the commands audition.start, audition.scrub, audition.update and audition.stop.
 #include "engine/audio/audition.h"
 
 #include "engine/audio/audioengine.h"
@@ -172,7 +172,7 @@ namespace gnubase::engine
 		m_scrubSerial = m_serial;
 	}
 
-	bool Audition::takeEnded()
+	bool Audition::ended() const
 	{
 		const uint64_t ended = m_ended.load(std::memory_order_relaxed);
 		return ended != 0 && ended == m_serial && !m_scrubbing && m_subject != Subject();
@@ -650,7 +650,7 @@ namespace gnubase::engine
 				Json{{"type", "object"}, {"additionalProperties", false}}, status, false},
 			[this, report, current](CommandContext& context)
 			{
-				if (!m_audition.takeEnded())
+				if (!m_audition.ended())
 				{
 					context.leaveOutOfLog(); // the engine's own run that changed nothing
 					return current();

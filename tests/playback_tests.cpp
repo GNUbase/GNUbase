@@ -912,19 +912,19 @@ TEST_CASE("an audition that another replaced before its end is not ended by the 
 
 	audition.play({3, 0, 0}, track, paths, 48000.0, 0, 100, 2, 64);
 	block();
-	CHECK_FALSE(audition.takeEnded());
+	CHECK_FALSE(audition.ended());
 	block(); // 128 frames, past the end of 100
 	CHECK(audition.endedSerial() != 0);
 	// A new audition has its own end, though the audio thread has not played a block of it yet.
 	audition.play({3, 0, 0}, track, paths, 48000.0, 0, 1000, 2, 64);
-	CHECK_FALSE(audition.takeEnded());
+	CHECK_FALSE(audition.ended());
 	for (int i = 0; i < 15; ++i)
 		block();
-	CHECK_FALSE(audition.takeEnded()); // 960 frames
+	CHECK_FALSE(audition.ended()); // 960 frames
 	block();
-	CHECK(audition.takeEnded());
+	CHECK(audition.ended());
 	audition.stop();
-	CHECK_FALSE(audition.takeEnded());
+	CHECK_FALSE(audition.ended());
 }
 
 TEST_CASE("auditioning several tracks plays them together", "[integration]")
