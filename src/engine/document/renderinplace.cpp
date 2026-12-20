@@ -804,19 +804,20 @@ namespace gnubase::engine
 				"silence, into a 32-bit float WAV file named after the track in the Freeze folder of the project's "
 				"folder (for a project without a file, of the folder its recordings go to, and refused without that "
 				"folder). The track then plays the "
-				"file from the project's start instead of its events, parts, instrument, pre section and slots, which "
-				"stay as they are; the strip's other sections, the fader, pan, mute and sends still play, with their "
-				"automation. Its monitor and record enable buttons go off, and those of the MIDI tracks that play it, "
+				"file from the project's start instead of its events, parts, instrument, pre section and pre-fader "
+				"slots, which stay as they are; the strip's other sections, the fader, pan, mute and sends still play, "
+				"with their automation, and so do its post-fader slots after the fader. Its monitor and record enable "
+				"buttons go off, and those of the MIDI tracks that play it, "
 				"and can't be turned on while it is frozen (see channel.set). The file skips the latency of the path "
 				"it replaces (up to inserts, or the instrument up to source), so the frozen track plays at the same "
 				"project positions as the unfrozen one. Renders as mixdown.export does, and is refused when it is, for "
 				"a frozen or disabled track and for one with nothing to play. One undo step. "
 				"Notes routed through MIDI outputs and sends count for instrument tracks and rack returns. "
 				"includeInserts false (Include Inserts for Instrument Tracks, p. 992; default true) renders a track "
-				"instrument or rack return's instrument only, before its pre section and slots, which then still play "
-				"on the file with their automation (the track's frozen.inserts is false); an audio track's file holds "
-				"them in "
-				"any case. Returns a cancellable background job; its result holds the tracks. Affected tracks are "
+				"instrument or rack return's instrument only, before its pre section and pre-fader slots, which then "
+				"still play on the file with their automation (the track's frozen.inserts is false), as do its "
+				"post-fader slots; an audio track's file holds its pre-fader slots in any case. Returns a cancellable "
+				"background job; its result holds the tracks. Affected tracks are "
 				"locked until the job applies the freeze as one undo step, fails or is cancelled.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties", {{"tracks", ids}, {"tail", tail}, {"includeInserts", {{"type", "boolean"}}}}},
@@ -963,7 +964,8 @@ namespace gnubase::engine
 				"puts it as one event at start on a "
 				"new audio track below the track, named after it with (Rendered), which plays through the same "
 				"output. processing: dry renders what plays on the channel, before its pre section and plugin slots, "
-				"and the new track gets the channel's slots, strip, fader, pan and sends; channelSettings (the "
+				"and the new track gets the channel's slots and their pre-/post-fader divider, strip, fader, pan and "
+				"sends; channelSettings (the "
 				"default) renders after the slots and the strip, before the fader, and the new track gets the fader, "
 				"pan and sends; completeSignalPath renders the output bus that the track's output ends in, through "
 				"groups, as it plays the track alone (soloed), with its groups and effect channels, before the bus's "
@@ -1357,6 +1359,7 @@ namespace gnubase::engine
 					if (mode == "dry")
 					{
 						channel.sections = from.sections;
+						channel.preFaderSlots = from.preFaderSlots;
 						for (const ObjectId id : from.slots)
 						{
 							Slot slot = project.slots.at(id);

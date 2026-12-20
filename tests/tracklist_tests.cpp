@@ -2050,6 +2050,159 @@ TEST_CASE("the track controls settings dialog offers Programs for MIDI and instr
 			[&] { return elements(tracks.app, row(track) + " select[control=program]").size() == 1; }));
 }
 
+TEST_CASE("the track controls settings dialog offers Volume and Pan for audio and MIDI tracks", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	const uint64_t marker = tracks.add({{"type", "marker"}});
+	tracks.rows(3);
+
+	// Reference manual pp. 192-193: Volume and Pan are track controls of audio and MIDI tracks.
+	const auto open = [&tracks] { return !elements(tracks.app, "#track-controls-dialog").empty(); };
+	tracks.click("#track-controls-settings");
+	REQUIRE(tracks.app.waitUntil(open));
+	for (const char* control : {"volume", "pan"})
+	{
+		INFO(control);
+		tracks.click(std::string("#hidden-controls > [value=") + control + "]");
+		tracks.click("#controls-add");
+		CHECK(elements(tracks.app, std::string("#visible-controls > [value=") + control + "]").size() == 1);
+	}
+	tracks.click("#controls-types > [value=midi]");
+	for (const char* control : {"volume", "pan"})
+	{
+		INFO(control);
+		tracks.click(std::string("#hidden-controls > [value=") + control + "]");
+		tracks.click("#controls-add");
+		CHECK(elements(tracks.app, std::string("#visible-controls > [value=") + control + "]").size() == 1);
+	}
+	tracks.click("#controls-types > [value=marker]");
+	for (const char* control : {"volume", "pan"})
+		CHECK(elements(tracks.app, std::string("#hidden-controls > [value=") + control + "]").empty());
+	tracks.click("#controls-ok");
+	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
+
+	const Json controls = tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	CHECK(controls.at("audio").back() == "pan");
+	CHECK(controls.at("midi").back() == "pan");
+	for (const uint64_t track : {audio, midi})
+	{
+		CHECK(tracks.app.waitUntil(
+			[&]
+			{
+				return elements(tracks.app, row(track) + " slider[control=volume]").size() == 1 &&
+					elements(tracks.app, row(track) + " slider[control=pan]").size() == 1;
+			}));
+	}
+	CHECK(elements(tracks.app, row(marker) + " slider[control=volume]").empty());
+	CHECK(elements(tracks.app, row(marker) + " slider[control=pan]").empty());
+
+	// The audio channel's sliders show its volume and pan, and the MIDI channel's its MIDI volume and pan.
+	tracks.app.call("channel.set", {{"channel", tracks.channel(audio).at("id")}, {"volume", -6.5}, {"pan", -0.25}});
+	tracks.app.call("channel.set", {{"channel", tracks.channel(midi).at("id")}, {"midiVolume", 90}, {"midiPan", 20}});
+	const auto sliderValue = [&tracks](uint64_t track, const char* control) -> std::optional<double>
+	{
+		const Json found = elements(tracks.app, row(track) + " slider[control=" + control + "]");
+		if (found.size() != 1)
+			return std::nullopt;
+		const std::string text = found[0].at("attributes").value("value", "");
+		if (text.empty())
+			return std::nullopt;
+		try
+		{
+			return std::stod(text);
+		}
+		catch (const std::exception&)
+		{
+			return std::nullopt;
+		}
+	};
+	REQUIRE(tracks.app.waitUntil(
+		[&]
+		{
+			const std::optional<double> volume = sliderValue(audio, "volume");
+			const std::optional<double> pan = sliderValue(audio, "pan");
+			const std::optional<double> midiVolume = sliderValue(midi, "volume");
+			const std::optional<double> midiPan = sliderValue(midi, "pan");
+			return volume.has_value() && pan.has_value() && midiVolume.has_value() && midiPan.has_value() &&
+				std::abs(*volume + 6.5) < 0.001 && std::abs(*pan + 0.25) < 0.001 && *midiVolume == 90.0 &&
+				*midiPan == 20.0;
+		}));
+}
+
+TEST_CASE("the track list's Volume and Pan sliders edit the channels in one undo step per drag", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	tracks.app.call("settings.set",
+		{{"key", "ui.trackControls"},
+			{"value",
+				{{"audio", Json::array({"mute", "solo", "volume", "pan"})},
+					{"midi", Json::array({"mute", "solo", "volume", "pan"})}}}});
+	tracks.app.call("channel.set", {{"channel", tracks.channel(audio).at("id")}, {"volume", -6.0}, {"pan", 0.0}});
+	tracks.app.call("channel.set", {{"channel", tracks.channel(midi).at("id")}, {"midiVolume", 90}, {"midiPan", 64}});
+	REQUIRE(tracks.app.waitUntil(
+		[&]
+		{
+			return elements(tracks.app, row(audio) + " slider[control=volume]").size() == 1 &&
+				elements(tracks.app, row(midi) + " slider[control=volume]").size() == 1;
+		}));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+
+	const auto sliderValue = [&tracks](uint64_t track, const char* control) -> double
+	{
+		const Json found = elements(tracks.app, row(track) + " slider[control=" + control + "]");
+		REQUIRE(found.size() == 1);
+		return std::stod(found[0].at("attributes").value("value", "nan"));
+	};
+	const auto drag = [&tracks](uint64_t track, const char* control, int dx)
+	{
+		const Json box = tracks.box(row(track) + " slider[control=" + control + "]");
+		const int y = static_cast<int>(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0));
+		const int x = static_cast<int>(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0));
+		tracks.app.ui().drag(std::nullopt, {"", 0, ui::Point{x, y}}, {"", 0, ui::Point{std::max(1, x + dx), y}});
+	};
+	const auto position = [&tracks] { return tracks.app.call("history.get").at("position").get<int64_t>(); };
+	const auto lastAction = [&tracks]
+	{
+		const Json history = tracks.app.call("history.get");
+		return history.at("steps").at(history.at("position").get<size_t>() - 1).at("action");
+	};
+
+	// Volume: a drag to the left end is -60 dB and one undo step.
+	int64_t before = position();
+	drag(audio, "volume", -400);
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return std::abs(tracks.channel(audio).at("volume").get<double>() + 60.0) < 0.001; }));
+	REQUIRE(tracks.app.waitUntil([&] { return position() == before + 1; }));
+	CHECK(lastAction() == "Change Volume");
+	tracks.app.call("history.undo");
+	REQUIRE(
+		tracks.app.waitUntil([&] { return std::abs(tracks.channel(audio).at("volume").get<double>() + 6.0) < 0.001; }));
+	REQUIRE(tracks.app.waitUntil([&] { return std::abs(sliderValue(audio, "volume") + 6.0) < 0.001; }));
+
+	// Pan: a drag to the right end is 1, one undo step.
+	before = position();
+	drag(audio, "pan", 400);
+	REQUIRE(
+		tracks.app.waitUntil([&] { return std::abs(tracks.channel(audio).at("pan").get<double>() - 1.0) < 0.001; }));
+	REQUIRE(tracks.app.waitUntil([&] { return position() == before + 1; }));
+	CHECK(lastAction() == "Change Pan");
+
+	// MIDI channel: Volume is midiVolume 0 to 127, a drag to the right end is 127.
+	before = position();
+	drag(midi, "volume", 400);
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(midi).at("midiVolume") == 127; }));
+	REQUIRE(tracks.app.waitUntil([&] { return position() == before + 1; }));
+	CHECK(lastAction() == "Change Volume");
+
+	// Another client's change shows in the sliders.
+	tracks.app.call("channel.set", {{"channel", tracks.channel(midi).at("id")}, {"midiPan", 33}});
+	REQUIRE(tracks.app.waitUntil([&] { return std::abs(sliderValue(midi, "pan") - 33.0) < 0.001; }));
+}
+
 TEST_CASE("the track controls settings dialog keeps the tempo track's controls and chooses them", "[ui]")
 {
 	Tracks tracks;

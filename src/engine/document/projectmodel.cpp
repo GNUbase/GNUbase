@@ -1576,12 +1576,12 @@ namespace gnubase::engine
 
 		// Commands.
 
-		Json addTrack(Project& project, CommandContext& context);
+		Json addTrack(ProjectModel& model, Project& project, CommandContext& context);
 
 		// The project's Group or FX folder (reference manual pp. 150-152): the first folder named so at the top level,
 		// added at its end if there is none.
 		// ponytail: found by name, so a renamed folder gets a new one; a flag on the track if that matters.
-		ObjectId projectFolder(Project& project, const std::string& name, CommandContext& context)
+		ObjectId projectFolder(ProjectModel& model, Project& project, const std::string& name, CommandContext& context)
 		{
 			for (const ObjectId id : project.tracks)
 				if (const Track& track = project.trackById.at(id);
@@ -1589,7 +1589,7 @@ namespace gnubase::engine
 					return id;
 			const Json parameters = {{"type", "folder"}, {"name", name}};
 			CommandContext inner(parameters, &context);
-			return addTrack(project, inner).at("track").at("id").get<ObjectId>();
+			return addTrack(model, project, inner).at("track").at("id").get<ObjectId>();
 		}
 
 		// Group Track to Selected Tracks and Effect Track to Selected Tracks (reference manual pp. 546, 554): the
@@ -1680,7 +1680,7 @@ namespace gnubase::engine
 				"only MIDI and instrument tracks have pattern events as their event type");
 		}
 
-		Json addTrack(Project& project, CommandContext& context)
+		Json addTrack(ProjectModel& model, Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
 			const TrackType type = trackType(parameters.at("type").get<std::string>());
@@ -1693,7 +1693,7 @@ namespace gnubase::engine
 				require(folder != folders.end(),
 					"only group, effect and VCA tracks go into the project's Group, FX and VCA folders");
 				require(parent == 0, "a track in the project's folder has no other parent");
-				parent = projectFolder(project, folder->second, context);
+				parent = projectFolder(model, project, folder->second, context);
 			}
 			const size_t index = insertIndex(parameters, siblings(project, parent));
 			const bool groupChannel = parameters.value("groupChannel", false);
@@ -1803,8 +1803,10 @@ namespace gnubase::engine
 				route(project, *channel, project.channels.at(channel->id), parameters);
 				channel = project.channels.at(channel->id);
 			}
-			// A track that plays an instrument from the start gets its default quick controls (p. 1007).
-			assignDefaultQuickControls(project, project.trackById.at(track.id));
+			// A track that plays an instrument from the start gets its default quick controls (p. 1007); a hosted
+			// instrument's arrive once its plugin reports its parameters.
+			if (assignDefaultQuickControls(model, project, project.trackById.at(track.id)))
+				model.markDefaultQuickControlsPending(track.id);
 
 			Json result = {{"track", toJson(project.trackById.at(track.id))},
 				{"channel", channel ? toJson(*channel) : Json(nullptr)}};
@@ -1840,8 +1842,8 @@ namespace gnubase::engine
 			return result;
 		}
 
-		Json createRackInstrument(Project& project, CommandContext& context, const plugins::PluginManager& manager,
-			const plugins::HostManager& hosts)
+		Json createRackInstrument(ProjectModel& model, Project& project, CommandContext& context,
+			const plugins::PluginManager& manager, const plugins::HostManager& hosts)
 		{
 			const Json& parameters = context.parameters();
 			const std::string instrument = parameters.at("instrument").get<std::string>();
@@ -1856,9 +1858,9 @@ namespace gnubase::engine
 			const auto make = [&](const Json& arguments)
 			{
 				CommandContext inner(arguments, &context);
-				return addTrack(project, inner);
+				return addTrack(model, project, inner);
 			};
-			const ObjectId root = projectFolder(project, "Rack Instruments", context);
+			const ObjectId root = projectFolder(model, project, "Rack Instruments", context);
 			const ObjectId folder =
 				make({{"type", "folder"}, {"name", title}, {"parent", root}}).at("track").at("id").get<ObjectId>();
 			Json arguments = {
@@ -5847,6 +5849,62 @@ namespace gnubase::engine
 		publish();
 	}
 
+	void ProjectModel::markDefaultQuickControlsPending(ObjectId track)
+	{
+		const auto found = m_project.trackById.find(track);
+		if (found == m_project.trackById.end())
+			return;
+		const Channel* played = instrumentChannelOf(m_project, found->second);
+		if (played == nullptr || played->instrument.empty() || processors::findBuiltin(played->instrument) != nullptr ||
+			!isPluginId(played->instrument) ||
+			m_project.pluginParameters.find(played->id) != m_project.pluginParameters.end())
+			return;
+		m_pendingDefaultQuickControls[track] = {played->id, played->instrument};
+	}
+
+	void ProjectModel::cancelDefaultQuickControls(ObjectId track)
+	{
+		m_pendingDefaultQuickControls.erase(track);
+	}
+
+	bool ProjectModel::resolvePendingDefaultQuickControls(Project& project, CommandContext& context)
+	{
+		if (m_pendingDefaultQuickControls.empty())
+			return false;
+		bool changed = false;
+		for (auto pending = m_pendingDefaultQuickControls.begin(); pending != m_pendingDefaultQuickControls.end();)
+		{
+			const auto track = project.trackById.find(pending->first);
+			const Channel* played =
+				track == project.trackById.end() ? nullptr : instrumentChannelOf(project, track->second);
+			if (played == nullptr || played->id != pending->second.channel ||
+				played->instrument != pending->second.instrument)
+			{
+				pending = m_pendingDefaultQuickControls.erase(pending);
+				continue;
+			}
+			if (project.pluginParameters.find(played->id) == project.pluginParameters.end())
+			{
+				++pending;
+				continue;
+			}
+			const bool empty = std::all_of(track->second.quickControls.begin(), track->second.quickControls.end(),
+				[](const std::optional<AutomationTarget>& slot) { return !slot.has_value(); });
+			if (!empty)
+			{
+				pending = m_pendingDefaultQuickControls.erase(pending);
+				continue;
+			}
+			if (assignDefaultQuickControls(*this, project, track->second))
+			{
+				context.emit("track.changed", {{"track", toJson(track->second)}});
+				changed = true;
+			}
+			pending = m_pendingDefaultQuickControls.erase(pending);
+		}
+		return changed;
+	}
+
 	Json ProjectModel::runEdit(
 		const std::string& command, Project& project, const Json& parameters, CommandContext& context)
 	{
@@ -6855,8 +6913,8 @@ namespace gnubase::engine
 								 {"midiTrack", idSchema}},
 					{"track", "channel", "folder", "midiTrack"}),
 				false},
-			"Add Rack Instrument", [&manager, &hosts](Project& project, CommandContext& context)
-			{ return createRackInstrument(project, context, manager, hosts); });
+			"Add Rack Instrument", [this, &manager, &hosts](Project& project, CommandContext& context)
+			{ return createRackInstrument(*this, project, context, manager, hosts); });
 		add(engine,
 			{"track.add", 1,
 				"Adds a track and its channel. Tracks go into a folder with parent, at index among its tracks "
@@ -6918,14 +6976,14 @@ namespace gnubase::engine
 					{"properties", {{"track", {{"type", "object"}}}, {"channel", {{"type", {"object", "null"}}}}}},
 					{"required", {"track", "channel"}}},
 				false},
-			[&manager, &hosts](Project& project, CommandContext& context)
+			[this, &manager, &hosts](Project& project, CommandContext& context)
 			{
 				// A plugin instrument must be one the selectors offer (#73); a built-in one is checked in route.
 				if (context.parameters().contains("instrument"))
 					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
 						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
 						requireInstrumentPlugin(manager, hosts, instrument);
-				return addTrack(project, context);
+				return addTrack(*this, project, context);
 			});
 		add(engine,
 			{"track.set", 1,
@@ -8068,7 +8126,7 @@ namespace gnubase::engine
 				"is gone is skipped. A hosted instrument's slot has its channel's id (#73).",
 				objectSchema({{"slots", arraySchema(slotParameters)}}, {"slots"}), {{"type", "object"}}, false},
 			"Plugin parameters",
-			[](Project& project, CommandContext& context)
+			[this](Project& project, CommandContext& context)
 			{
 				context.markUnrecorded();
 				const auto same = [](const PluginParameter& a, const PluginParameter& b)
@@ -8155,6 +8213,8 @@ namespace gnubase::engine
 						!std::equal(parameters.begin(), parameters.end(), old->second.begin(), same);
 					stored = std::move(parameters);
 				}
+				if (resolvePendingDefaultQuickControls(project, context))
+					changed = true;
 				if (!changed)
 					context.markUnchanged();
 				return Json::object();

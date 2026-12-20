@@ -306,6 +306,7 @@ namespace gnubase::pluginhost::vst3
 		plugin::HostNotePorts* m_hostNotePorts = nullptr;
 		plugin::HostState* m_hostState = nullptr;
 		plugin::HostTrackInfo* m_hostTrackInfo = nullptr;
+		plugin::HostContextMenu* m_hostContextMenu = nullptr;
 
 		ComponentHandler m_handler{*this};
 		vst::IPtr<vst::Vst::IComponent> m_component;

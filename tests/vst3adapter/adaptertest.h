@@ -41,7 +41,11 @@ namespace gnubase::tests::vst3adapter
 		HostSupported = 17,   // read only: 1 if the host context's IPlugInterfaceSupport says IMidiMapping is
 							  // supported, otherwise 0
 		HostUnsupported = 18, // read only: 1 if it says IMidiLearn is not supported, otherwise 0
-		ParamCount = 19,
+		Menu = 19,            // hidden: setting it to 1 makes the controller ask its component handler for
+							  // IComponentHandler3, take the host's menu for Gain with createContextMenu, run the
+							  // first entry's target and pop it up; MenuResult reports what it saw
+		MenuResult = 20,      // read only: the items and results of the last Menu trigger, as text
+		ParamCount = 21,
 	};
 
 	// Channel context facts the controller received through IInfoListener, reported as read-only parameter texts. The

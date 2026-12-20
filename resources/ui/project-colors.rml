@@ -171,8 +171,8 @@
 			selected = math.max(1, math.min(selected, #colors))
 			local rml = {}
 			for index, item in ipairs(colors) do
-				rml[#rml + 1] = '<listitem value="' .. index .. '"><span class="color-swatch"/>' .. escape(item.name)
-					.. "</listitem>"
+				rml[#rml + 1] = '<listitem value="' .. index .. '" data-i18n-user=""><span class="color-swatch"/>'
+					.. escape(item.name) .. "</listitem>"
 			end
 			local list = document:GetElementById("project-colors")
 			list.inner_rml = table.concat(rml)
@@ -251,7 +251,9 @@
 		function dialog.insert(document, duplicate)
 			local current = colors[selected]
 			local item = duplicate and current and {name = current.name, color = current.color}
-				or {name = "Color " .. (#colors + 1), color = "#808080"}
+				or {name = gnubase.ui.translate{
+						id = "projectColors.newColorName", arguments = {number = tostring(#colors + 1)}},
+					color = "#808080"}
 			table.insert(colors, selected + 1, item)
 			selected = selected + 1
 			dialog.show(document)
@@ -305,11 +307,14 @@
 		end
 
 		-- The tints of each basic color, in order: a name prefix, and the color it's mixed with and how much.
+		local light = gnubase.ui.translate{id = "projectColors.tintLight"} .. " "
+		local dark = gnubase.ui.translate{id = "projectColors.tintDark"} .. " "
+		local pale = gnubase.ui.translate{id = "projectColors.tintPale"} .. " "
 		local tints = {
 			["1"] = {{"", nil, 0}},
-			["2"] = {{"", nil, 0}, {"Light ", "#ffffff", 0.4}},
+			["2"] = {{"", nil, 0}, {light, "#ffffff", 0.4}},
 			["4"] = {
-				{"Dark ", "#000000", 0.35}, {"", nil, 0}, {"Light ", "#ffffff", 0.35}, {"Pale ", "#ffffff", 0.65},
+				{dark, "#000000", 0.35}, {"", nil, 0}, {light, "#ffffff", 0.35}, {pale, "#ffffff", 0.65},
 			},
 		}
 
@@ -400,11 +405,11 @@
 		end
 	</script>
 </head>
-<body onload="ProjectColors.load(document)">
+<body onload="ProjectColors.load(document)" data-i18n-document-title="projectColors.title">
 	<dialog id="project-colors-dialog">
-		<div class="dialog-titlebar">Project Colors Setup</div>
+		<div class="dialog-titlebar" data-i18n="projectColors.title">Project Colors Setup</div>
 		<tabset id="project-colors-tabs">
-			<tab id="colors-set-tab">Color Set</tab>
+			<tab id="colors-set-tab" data-i18n="projectColors.tabColorSet">Color Set</tab>
 			<panel>
 				<div class="content">
 					<div class="colors">
@@ -417,16 +422,20 @@
 					</div>
 				</div>
 				<div class="row">
-					<button id="color-insert" onclick="ProjectColors.insert(document, false)">Insert Color</button>
-					<button id="color-duplicate" onclick="ProjectColors.insert(document, true)">Duplicate Color</button>
-					<button id="color-remove" onclick="ProjectColors.remove(document)">Remove Color</button>
-					<button id="color-reset" onclick="ProjectColors.reset(document)">Reset Color</button>
+					<button id="color-insert" onclick="ProjectColors.insert(document, false)"
+						data-i18n="projectColors.insert">Insert Color</button>
+					<button id="color-duplicate" onclick="ProjectColors.insert(document, true)"
+						data-i18n="projectColors.duplicate">Duplicate Color</button>
+					<button id="color-remove" onclick="ProjectColors.remove(document)"
+						data-i18n="projectColors.remove">Remove Color</button>
+					<button id="color-reset" onclick="ProjectColors.reset(document)"
+						data-i18n="projectColors.reset">Reset Color</button>
 				</div>
 			</panel>
-			<tab id="colors-presets-tab">Presets</tab>
+			<tab id="colors-presets-tab" data-i18n="projectColors.tabPresets">Presets</tab>
 			<panel>
 				<div class="row">
-					<span class="label">Number of Basic Colors</span>
+					<span class="label" data-i18n="projectColors.basicColors">Number of Basic Colors</span>
 					<select id="preset-basic" onchange="ProjectColors.preset(document, 'basic', event)">
 						<option value="8">8</option>
 						<option value="16" selected>16</option>
@@ -435,7 +444,7 @@
 					</select>
 				</div>
 				<div class="row">
-					<span class="label">Number of Color Tints</span>
+					<span class="label" data-i18n="projectColors.colorTints">Number of Color Tints</span>
 					<select id="preset-tints" onchange="ProjectColors.preset(document, 'tints', event)">
 						<option value="1" selected>1</option>
 						<option value="2">2</option>
@@ -443,37 +452,41 @@
 					</select>
 				</div>
 				<div class="row">
-					<span class="label">Sort Colors by</span>
+					<span class="label" data-i18n="projectColors.sortBy">Sort Colors by</span>
 					<select id="preset-sort" onchange="ProjectColors.preset(document, 'sort', event)">
-						<option value="basic" selected>Basic Color</option>
-						<option value="tint">Color Tint</option>
+						<option value="basic" selected data-i18n="projectColors.sortBasic">Basic Color</option>
+						<option value="tint" data-i18n="projectColors.sortTint">Color Tint</option>
 					</select>
 				</div>
-				<div class="row">New Color Set</div>
+				<div class="row" data-i18n="projectColors.newColorSet">New Color Set</div>
 				<div id="preset-colors"/>
-				<div class="row">Missing Current Project Colors</div>
+				<div class="row" data-i18n="projectColors.missingColors">Missing Current Project Colors</div>
 				<div id="missing-colors"/>
 			</panel>
-			<tab id="colors-options-tab">Options</tab>
+			<tab id="colors-options-tab" data-i18n="projectColors.tabOptions">Options</tab>
 			<panel>
-				<div class="row">Color Set Options</div>
+				<div class="row" data-i18n="projectColors.options">Color Set Options</div>
 				<div class="row">
-					<button id="colors-save-default" onclick="ProjectColors.saveDefault()">Save Color Set as Default</button>
+					<button id="colors-save-default" onclick="ProjectColors.saveDefault()"
+						data-i18n="projectColors.saveDefault">Save Color Set as Default</button>
 				</div>
 				<div class="row">
-					<button id="colors-reset-default" onclick="ProjectColors.resetDefault(document)">
-						Reset Color Set to Default</button>
+					<button id="colors-reset-default" onclick="ProjectColors.resetDefault(document)"
+						data-i18n="projectColors.resetDefault">Reset Color Set to Default</button>
 				</div>
 				<div class="row">
-					<input type="checkbox" id="colors-by-name"/><label for="colors-by-name">Select Colors by Name</label>
+					<input type="checkbox" id="colors-by-name"/><label for="colors-by-name"
+						data-i18n="projectColors.selectByName">Select Colors by Name</label>
 				</div>
 			</panel>
 		</tabset>
 		<div class="row">
-			<button id="colors-factory" onclick="ProjectColors.factory(document)">Reset to Factory Settings</button>
+			<button id="colors-factory" onclick="ProjectColors.factory(document)"
+				data-i18n="projectColors.factory">Reset to Factory Settings</button>
 			<div class="spacer"/>
-			<button id="colors-cancel" result="cancel">Cancel</button>
-			<button id="colors-apply" class="primary" onclick="ProjectColors.apply(document)">Apply</button>
+			<button id="colors-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="colors-apply" class="primary" onclick="ProjectColors.apply(document)"
+				data-i18n="projectColors.apply">Apply</button>
 		</div>
 	</dialog>
 </body>

@@ -60,6 +60,9 @@ namespace gnubase::testformat
 			uint32_t sidechainParam = 0;             // AudioPortsActivation: 1 while the side-chain is active
 			bool sideChainInput = false;             // a second input port, a side-chain input
 			uint32_t lowLatencyParam = 0;            // LowLatency: 1 while the low-latency mode is on
+			bool remoteControls = true;              // RemoteControls extension
+			bool customRemotePage = false;           // RemoteControls: remotePage instead of the first 8 parameters
+			std::array<uint32_t, 8> remotePage{};    // the page's parameter ids, 0 for an unused control
 		};
 
 		// test:stall's parameters.
@@ -384,6 +387,41 @@ namespace gnubase::testformat
 			return std::make_unique<EditorRequests>(host);
 		}
 
+		// test:remotepage and test:noremote: instruments with three parameters, the first with a remote controls page
+		// of its own (Gamma, none, Alpha), the second without the extension (its first 8 parameters are used).
+		std::vector<testplugins::ParamInfo> remoteControlParams()
+		{
+			const auto param = [](uint32_t id, const char* name, double defaultValue)
+			{
+				testplugins::ParamInfo info;
+				info.id = id;
+				info.name = name;
+				info.maxValue = 1.0;
+				info.defaultValue = defaultValue;
+				return info;
+			};
+			return {param(1, "Alpha", 0.25), param(2, "Beta", 0.5), param(3, "Gamma", 0.75)};
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createRemotePage(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<testplugins::TestPlugin>(remoteControlParams());
+		}
+
+		const testplugins::Descriptor& remotePageDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.remotepage", "GNUbase Test Remote Page",
+				"An instrument with a remote controls page", true};
+			return descriptor;
+		}
+
+		const testplugins::Descriptor& noRemoteDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.noremote", "GNUbase Test No Remote", "An instrument without remote controls", true};
+			return descriptor;
+		}
+
 		const std::array g_entries{
 			Entry{"analyzer", testplugins::analyzerPluginDescriptor, testplugins::analyzerCreatePlugin},
 			Entry{"gain", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin},
@@ -402,6 +440,9 @@ namespace gnubase::testformat
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
 			Entry{"editor", editorDescriptor, createEditorRequests},
+			Entry{"remotepage", remotePageDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, true, true,
+				{3, 0, 1, 0, 0, 0, 0, 0}},
+			Entry{"noremote", noRemoteDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, false},
 		};
 
 		Descriptor describe(const Entry& entry)
@@ -629,6 +670,8 @@ namespace gnubase::testformat
 			{
 				if (id == Presets::extensionId() && m_core->presets().empty())
 					return nullptr;
+				if (id == RemoteControls::extensionId() && !m_entry.remoteControls)
+					return nullptr;
 				return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params,
 					State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui,
 					TrackInfoListener, LowLatency>(this, id);
@@ -760,14 +803,22 @@ namespace gnubase::testformat
 			}
 
 			// RemoteControls: one page of the plugin's first parameters, as an editor offers them to a hardware
-			// controller.
+			// controller, or the entry's own page.
 			std::vector<RemoteControlsPage> remoteControlsPages() override
 			{
+				if (!m_entry.remoteControls)
+					return {};
 				RemoteControlsPage page;
 				page.section = "Main";
 				page.name = "Macros";
 				page.pageId = 7;
 				page.forPreset = false;
+				if (m_entry.customRemotePage)
+				{
+					for (size_t i = 0; i < page.params.size(); ++i)
+						page.params[i] = m_entry.remotePage[i] == 0 ? g_noParam : m_entry.remotePage[i];
+					return {std::move(page)};
+				}
 				const std::vector<testplugins::ParamInfo>& parameters = m_core->params();
 				for (size_t i = 0; i < page.params.size(); ++i)
 					page.params[i] = i < parameters.size() ? parameters[i].id : g_noParam;

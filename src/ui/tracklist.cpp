@@ -301,6 +301,12 @@ namespace gnubase::ui
 					return type == "folder";
 				return control == "timeBase" && type != "folder" && type != "ruler" && type != "signature";
 			}
+			// Volume and Pan (reference manual pp. 192-193): the channel's fader and panner, or a MIDI channel's MIDI
+			// volume and pan. A VCA channel has a volume only.
+			if (control == "volume")
+				return true;
+			if (control == "pan")
+				return type != "vca";
 			if (control == "record" || control == "monitor")
 				return type == "audio" || type == "instrument" || type == "midi";
 			// Channel Configuration (reference manual p. 209): the audio, group and effect channels.
@@ -376,6 +382,10 @@ namespace gnubase::ui
 				return R"(<select class="midi-channel" control="midiChannel" title="MIDI Channel"/>)";
 			if (control == "program")
 				return R"(<select class="program" control="program" title="Programs"/>)";
+			if (control == "volume")
+				return R"(<slider class="volume" control="volume" title="Volume" min="-60" max="6" default="0" step="0.1"/>)";
+			if (control == "pan")
+				return R"(<slider class="pan" control="pan" title="Pan" min="-1" max="1" default="0" step="0.01"/>)";
 			if (control == "timeOffset")
 				return R"(<textdisplay class="display time-offset" control="timeOffset" title="Time Offset"/>)";
 			if (control == "setTimeOffset")
@@ -448,6 +458,13 @@ namespace gnubase::ui
 			return found != widths.end() && found->is_number() ? std::optional<double>(found->get<double>())
 															   : std::nullopt;
 		}
+
+		// What a track control's gesture changes, as EngineBinding::sendStep names it: the track list's step owner,
+		// then e.g. "channel 5 volume".
+		std::string stepKey(const std::string& owner, uint64_t channel, const std::string& param)
+		{
+			return owner + "channel " + std::to_string(channel) + " " + param;
+		}
 	}
 
 	std::string trackControlRml(const std::string& control)
@@ -476,8 +493,8 @@ namespace gnubase::ui
 																			  if (alive())
 																				  showState();
 																		  }),
-		  m_outputStep(binding.stepOwner("track list output")), m_root(root.GetObserverPtr()),
-		  m_document(root.GetOwnerDocument())
+		  m_stepOwner(binding.stepOwner("track list")), m_outputStep(binding.stepOwner("track list output")),
+		  m_root(root.GetObserverPtr()), m_document(root.GetOwnerDocument())
 	{
 		Rml::ElementPtr rows = root.GetOwnerDocument()->CreateElement("div");
 		rows->SetClass("track-rows", true);
@@ -1098,6 +1115,32 @@ namespace gnubase::ui
 			}));
 		m_subscriptions.push_back(m_binding.on("automation.copied",
 			[this](const engine::Event& event) { m_automationCopied = event.data.value("lanes", 0) > 0; }));
+		// Volume and Pan follow channel.changed directly: a step that changes only levels needs no project read
+		// (#1881).
+		m_subscriptions.push_back(m_binding.on("channel.changed",
+			[this](const engine::Event& event)
+			{
+				if (!alive())
+					return;
+				const auto channel = event.data.find("channel");
+				if (channel == event.data.end() || !channel->is_object())
+					return;
+				const uint64_t id = channel->value("id", uint64_t{0});
+				const Json& state = m_display.project();
+				const Json empty = Json::object();
+				const Json& project = state.is_object() ? state : empty;
+				for (int i = 0; i < m_view->GetNumChildren() && static_cast<size_t>(i) < m_tracks.size(); ++i)
+				{
+					const Row& row = m_tracks[static_cast<size_t>(i)];
+					if (row.channel != id)
+						continue;
+					Rml::Element* element = m_view->GetChild(i);
+					for (const char* control : {"volume", "pan"})
+						if (Rml::Element* slider =
+								element->QuerySelector(std::string("slider[control=") + control + "]"))
+							showLevel(*slider, row, &*channel, project);
+				}
+			}));
 		m_subscriptions.push_back(m_binding.on("project.reset",
 			[this, readVisibility](const engine::Event&)
 			{
@@ -1732,6 +1775,11 @@ namespace gnubase::ui
 					Rml::Element* parent = button->GetParentNode();
 					setWidth(parent != nullptr && parent->IsClassSet("output-group") ? parent : button, *outputWidth);
 				}
+				if (name == "volume" || name == "pan")
+				{
+					showLevel(*button, row, channel, project);
+					continue;
+				}
 				if (name == "currentTempo" || name == "tempoType")
 				{
 					m_tempoFields.emplace_back(button->GetObserverPtr()); // fields, which showTempo fills
@@ -1966,6 +2014,72 @@ namespace gnubase::ui
 		showTempo();
 		if (Rml::Context* context = m_view->GetContext())
 			context->RequestNextUpdate(0);
+	}
+
+	void TrackList::showLevel(Rml::Element& slider, const Row& row, const Json* channel, const Json& project)
+	{
+		const auto name = slider.GetAttribute<Rml::String>("control", "");
+		const bool midi = row.type == "midi";
+		const bool isVolume = name == "volume";
+		std::string param;
+		if (midi)
+			param = isVolume ? "midiVolume" : "midiPan";
+		else
+			param = isVolume ? "volume" : "pan";
+		std::string low;
+		std::string high;
+		std::string fallback;
+		std::string step;
+		if (midi)
+		{
+			low = "0";
+			high = "127";
+			fallback = isVolume ? "127" : "64";
+			step = "1";
+		}
+		else if (isVolume)
+		{
+			low = "-60";
+			high = widgets::format(project.value("maxVolume", 6.0F));
+			fallback = "0";
+			step = "0.1";
+		}
+		else
+		{
+			low = "-1";
+			high = "1";
+			fallback = "0";
+			step = "0.01";
+		}
+		const auto set = [&slider](const char* key, const std::string& value)
+		{
+			if (slider.GetAttribute<Rml::String>(key, "") != value)
+				slider.SetAttribute(key, value);
+		};
+		set("min", low);
+		set("max", high);
+		set("default", fallback);
+		set("step", step);
+		const bool disabled = channel == nullptr;
+		if (disabled != slider.HasAttribute("disabled"))
+		{
+			if (disabled)
+				slider.SetAttribute("disabled", "");
+			else
+				slider.RemoveAttribute("disabled");
+		}
+		if (channel == nullptr)
+			return;
+		const Json given = channel->value(param, Json());
+		double number = 0.0;
+		if (given.is_number())
+			number = given.get<double>();
+		else if (midi)
+			number = isVolume ? 127.0 : 64.0;
+		const std::string value = widgets::format(static_cast<float>(number));
+		if (slider.GetAttribute<Rml::String>("value", "") != value &&
+			!(slider.HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, row.channel, param))))
+			slider.SetAttribute("value", value);
 	}
 
 	void TrackList::showInPlace()
@@ -2706,6 +2820,7 @@ namespace gnubase::ui
 			{
 				if (!m_showingTempo)
 					tempoChanged(*target, event);
+				sliderChange(*target, event);
 				rulerChange(*target, event.GetParameter<Rml::String>("value", ""));
 				midiChannelChange(*target, event.GetParameter<Rml::String>("value", ""));
 				outputChange(*target, event.GetParameter<Rml::String>("value", ""));
@@ -3100,6 +3215,41 @@ namespace gnubase::ui
 			},
 			Json::array({shown}));
 		showState();
+	}
+
+	void TrackList::sliderChange(Rml::Element& control, const Rml::Event& event)
+	{
+		const auto name = control.GetAttribute<Rml::String>("control", "");
+		if (name != "volume" && name != "pan")
+			return;
+		const Row* row = rowOf(&control);
+		if (row == nullptr || row->channel == 0)
+			return;
+		const Json* channel = channelOf(*row);
+		if (channel == nullptr)
+			return;
+		const bool midi = row->type == "midi";
+		std::string param;
+		if (midi)
+			param = name == "volume" ? "midiVolume" : "midiPan";
+		else
+			param = name == "volume" ? "volume" : "pan";
+		const double raw = event.GetParameter<float>("value", 0.0F);
+		const Json value = midi ? Json(std::lround(raw)) : Json(raw);
+		Json parameters = {{"channel", row->channel}, {param, value}};
+		const std::string what = stepKey(m_stepOwner, row->channel, param);
+		m_binding.sendStep(event.GetParameter<int>("gesture", 0), what,
+			name == "volume" ? "Change Volume" : "Change Pan",
+			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}),
+			[this, alive = std::weak_ptr<bool>(m_alive), what, param](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (!result.ok())
+					logging::warning("Changing a track's {} failed: {}", param, result.error);
+				if (!result.ok() || !m_binding.sending(what))
+					showState();
+			});
 	}
 
 	void TrackList::midiChannelChange(Rml::Element& control, const std::string& value)

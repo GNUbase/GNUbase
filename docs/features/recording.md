@@ -114,6 +114,15 @@ transport's record state and the record mode setting.
   (`project.revision`'s `project`, which `recording.add` gets as `project`): if another project was opened meanwhile,
   nothing is added and `recording.failed` says so, and a track removed while it recorded is skipped with
   `recording.failed` while the other tracks' takes are added.
+- **Waveform while recording** (#2709). While a recording runs, the disk thread appends each block it writes to its
+  file's `peaks::PeakRecorder` (`PeakCache::record`), so `media.peaks` answers for the growing file under the temporary
+  media id the recorder reports. `recording.get` returns the recording in progress, and the recorder broadcasts
+  `recording.changed` as the takes grow (at most every 2048 frames) and when a take starts; each track lists its files
+  with that id, path, channels, sample rate and takes, in the same positions and offsets `recording.add` uses. The event
+  display draws those takes on their tracks with their growing waveforms, for normal, punch-in and cycle recordings,
+  without putting events into the project; `recording.added` or `recording.failed` ends them and the project's own
+  events take over. Tests: `tests/recording_tests.cpp` (growing takes and peaks, cycle and punch-in takes) and
+  `tests/eventdisplay_tests.cpp` (the growing take and waveform in the display).
 - **Audio record modes** (p. 345). `transport.set` with `audioRecordMode`, which `transport.get` reports and the
   Transport menu's Audio Record Mode sets, decides what happens to the unlocked events of the track that the takes
   overlap: `keepHistory` (the default) keeps them, and the newest event plays where they overlap; `cycleHistoryReplace`
@@ -157,10 +166,9 @@ transport's record state and the record mode setting.
 ## Not yet
 
 Record folders per track (p. 343); the common record modes (Punch In/Out, Re-Record, starting at the left locator or the
-selection, p. 339); punch points apart from the locators (p. 319); drawing the waveform while recording
-(`peaks::PeakRecorder` is ready for it); adjusting for processing latency on the input, including the bus limiter (#71);
-moving undone recordings' files to the pool's trash; with record folders per track, the remaining record time of the
-fullest disk (p. 356).
+selection, p. 339); punch points apart from the locators (p. 319); adjusting for processing latency on the input,
+including the bus limiter (#71); moving undone recordings' files to the pool's trash; with record folders per track, the
+remaining record time of the fullest disk (p. 356).
 
 ## Checks
 
@@ -168,4 +176,6 @@ Tests in `tests/recording_tests.cpp` check processed input-bus recording with an
 sharing its source, gain ramps when settings return to defaults, processed input/output bus pre-record history, and that
 a recording of an unsaved project stays in `Recordings` when it closes without saving (#611). The capture-limit
 regression arms 24 mono input busses, with lowered faders or changed Pre gain, and checks that every track records
-audio: processing for the 16 sources that fit and raw device input for the rest.
+audio: processing for the 16 sources that fit and raw device input for the rest. They also check that a recording's
+growing takes and peaks can be read through `recording.get` and `media.peaks` while it records, and that
+`recording.changed` reports cycle and punch-in takes.

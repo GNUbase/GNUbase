@@ -7,11 +7,13 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
 #include "ui/docking.h"
 #include "ui/eventdisplay.h"
+#include "ui/pseudolocale.h"
 #include "ui/shell.h"
 #include "ui/tracklist.h"
 
@@ -26,11 +28,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -1406,4 +1410,111 @@ TEST_CASE("the list editor colors its events through its event colors menu", "[u
 	app.call("editor.set", {{"editor", "window"}, {"activePart", part}, {"editingMode", "activePart"}});
 	REQUIRE(app.waitUntil([&] { return color("note", other).empty(); }));
 	CHECK(color("controller", controller) == "#123456");
+}
+
+TEST_CASE("the project colors setup dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	app.keys().run("project.colorsSetup", Json::object(), app.main(), nullptr);
+	const auto dialog = [&] { return app.ui().dom(std::nullopt, "#project-colors-dialog", 0).at("elements"); };
+	REQUIRE(app.waitUntil([&] { return !dialog().empty(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto titleFor = [&]
+	{
+		const Json windows = app.ui().windows();
+		for (const Json& window : windows.at("windows"))
+			for (const Json& document : window.at("documents"))
+				if (std::filesystem::u8path(document.at("source").get<std::string>()).filename() ==
+					"project-colors.rml")
+					return document.at("title").get<std::string>();
+		return std::string();
+	};
+	CHECK(titleFor() == ui::pseudoLocalize("Project Colors Setup"));
+	const auto audit = [&]
+	{
+		const Json elements = app.ui().dom(std::nullopt, "#project-colors-dialog", 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements[0].dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	const auto click = [&](const std::string& selector)
+	{
+		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	audit(); // the Color Set tab, with the colors' names as user data
+	click("#colors-presets-tab");
+	audit();
+	click("#colors-options-tab");
+	audit();
+	click("#colors-set-tab");
+	click("#color-insert"); // a generated color name is user data too
+	audit();
+	click("#colors-cancel");
+	REQUIRE(app.waitUntil([&] { return dialog().empty(); }));
+}
+
+TEST_CASE("the event colors setup dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.setDpRatio(0.7F);
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const auto part = app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 3840}})
+						  .at("part")
+						  .at("id")
+						  .get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return display.project().at("midiParts").size() == 1; }));
+	display.select({part});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.keys().run("editor.openList", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
+	const ui::WindowId editor = app.appUi().editorWindowId();
+	const auto elements = [&](const std::string& selector) { return app.ui().dom(editor, selector, 0).at("elements"); };
+	const auto titleFor = [&]
+	{
+		const Json windows = app.ui().windows();
+		for (const Json& window : windows.at("windows"))
+			for (const Json& document : window.at("documents"))
+				if (std::filesystem::u8path(document.at("source").get<std::string>()).filename() == "event-colors.rml")
+					return document.at("title").get<std::string>();
+		return std::string();
+	};
+	for (const auto& [scheme, heading, rows] :
+		{std::tuple{"velocity", "Velocity Colors Setup", 8}, std::tuple{"pitch", "Pitch Colors Setup", 12},
+			std::tuple{"channel", "Channel Colors Setup", 16}, std::tuple{"gridMatch", "Grid Colors Setup", 17},
+			std::tuple{"voice", "Voice Colors Setup", 4}, std::tuple{"scaleChords", "Chord and Scale Colors Setup", 4}})
+	{
+		INFO(scheme);
+		app.call("editor.set", {{"editor", "window"}, {"eventColors", scheme}});
+		app.shell().step(std::chrono::milliseconds(0));
+		const auto menuOpen = [&]
+		{
+			const Json menu = app.ui().dom(editor, "#list-event-colors-menu", 0).at("elements");
+			return !menu.empty() && menu.at(0).at("visible") == true;
+		};
+		if (!menuOpen())
+		{
+			app.ui().click(editor, {"#list-event-colors", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+		REQUIRE(app.waitUntil(menuOpen));
+		app.ui().click(editor, {"#list-event-colors-menu menuitem[event-colors-setup]", 0, std::nullopt},
+			ui::MouseButton::Left, 1, {});
+		REQUIRE(app.waitUntil([&] { return !elements("#event-colors-dialog").empty(); }));
+		app.shell().step(std::chrono::milliseconds(0));
+		CHECK(titleFor() == ui::pseudoLocalize("Event Colors Setup"));
+		const Json dialog = app.ui().dom(editor, "#event-colors-dialog", 32).at("elements");
+		REQUIRE(dialog.size() == 1);
+		INFO(dialog[0].dump());
+		CHECK(test::translatedTree(dialog[0]));
+		CHECK(elements("#event-colors-list listitem").size() == static_cast<size_t>(rows));
+		CHECK(elements("#event-colors-title").at(0).value("text", "") == ui::pseudoLocalize(heading));
+		app.ui().click(editor, {"#event-colors-cancel", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		REQUIRE(app.waitUntil([&] { return elements("#event-colors-dialog").empty(); }));
+	}
 }
