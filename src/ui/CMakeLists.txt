@@ -121,6 +121,7 @@ add_library(gnubase-ui STATIC
 	rulertracks.h
 	sampleeditor.cpp
 	sampleeditor.h
+	samplerenvelopes.cpp
 	samplerpanel.cpp
 	samplerpanel.h
 	sdlwindowsystem.cpp

@@ -17,6 +17,7 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <pugixml.hpp>
@@ -1670,6 +1671,52 @@ TEST_CASE("instruments this build doesn't have are left out when a project loads
 	CHECK(run(client, "project.get").at("tracks").size() == 4);
 }
 
+TEST_CASE("an instrument device on a track that doesn't play instruments is ignored", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const std::pair<const char*, const char*> tracks[] = {
+		{"audio", "Audio"}, {"group", "Group"}, {"effect", "FX"}, {"instrument", "Instrument"}};
+	for (const auto& [type, name] : tracks)
+		run(client, "track.add", {{"type", type}, {"name", name}});
+	const std::string file = utf8(dir.path() / "other.dawproject");
+	run(client, "project.save", {{"path", file}});
+
+	// Another application's file: an instrument-role device on each track, with GNUbase's entry gone.
+	std::map<std::string, std::string> entries = readZip(file);
+	pugi::xml_document xml;
+	REQUIRE(xml.load_string(entries.at("project.xml").c_str()));
+	const pugi::xml_node structure = xml.child("Project").child("Structure");
+	int index = 0;
+	for (const auto& track : tracks)
+	{
+		pugi::xml_node channel = structure.find_child_by_attribute("Track", "name", track.second).child("Channel");
+		pugi::xml_node device = channel.prepend_child("Devices").append_child("ClapPlugin");
+		device.append_attribute("id") = ("d" + std::to_string(index++)).c_str();
+		device.append_attribute("deviceID") = "com.example.instrument";
+		device.append_attribute("deviceName") = "Instrument";
+		device.append_attribute("deviceRole") = "instrument";
+		device.append_attribute("loaded") = true;
+	}
+	std::ostringstream changed;
+	xml.save(changed);
+	entries["project.xml"] = changed.str();
+	REQUIRE(entries.erase("gnubase.json") == 1);
+	writeZip(file, entries);
+
+	run(client, "project.load", {{"path", file}});
+	const Json loaded = run(client, "project.get");
+	for (const Json& channel : loaded.at("channels"))
+	{
+		const Json track = withId(loaded.at("tracks"), "id", channel.at("track").get<ObjectId>());
+		if (track.at("name") == "Instrument")
+			CHECK(channel.at("instrument") == "clap:com.example.instrument");
+		else
+			CHECK(channel.at("instrument").get<std::string>().empty());
+	}
+}
+
 TEST_CASE("saving keeps the history, loading starts a new one", "[integration]")
 {
 	const test::TempDir dir;
@@ -1885,6 +1932,7 @@ TEST_CASE(
 
 TEST_CASE("sends are saved, with their destination, type, level and on also in project.xml", "[integration]")
 {
+	const bool bypass = GENERATE(false, true);
 	const test::TempDir dir;
 	Engine engine;
 	Client client(engine);
@@ -1892,10 +1940,11 @@ TEST_CASE("sends are saved, with their destination, type, level and on also in p
 	const Json reverb = run(client, "track.add", {{"type", "effect"}, {"name", "Reverb"}});
 	const Json group = run(client, "track.add", {{"type", "group"}, {"name", "Group"}});
 	run(client, "channel.set",
-		{{"channel", idOf(audio, "channel")},
+		{{"channel", idOf(audio, "channel")}, {"pan", -0.5}, {"panBypass", bypass},
 			{"sends",
-				{{{"send", 1}, {"destination", idOf(reverb, "channel")}, {"on", true}, {"level", -6.0}},
-					{{"send", 3}, {"destination", idOf(group, "channel")}, {"preFader", true}, {"level", -144.0}}}}});
+				{{{"send", 1}, {"destination", idOf(reverb, "channel")}, {"on", true}, {"level", -6.0}, {"pan", 0.25}},
+					{{"send", 3}, {"destination", idOf(group, "channel")}, {"preFader", true}, {"level", -144.0},
+						{"linkPan", true}}}}});
 	const Json before = run(client, "project.get");
 	const std::string file = utf8(dir.path() / "song.dawproject");
 	run(client, "project.save", {{"path", file}});
@@ -1918,6 +1967,11 @@ TEST_CASE("sends are saved, with their destination, type, level and on also in p
 	CHECK(std::string(first.attribute("type").as_string()) == "post");
 	CHECK(std::abs(first.child("Volume").attribute("value").as_double() - std::pow(10.0, -6.0 / 20.0)) < 1e-9);
 	CHECK(first.child("Enable").attribute("value").as_bool());
+	CHECK(std::string(first.child("Pan").attribute("unit").as_string()) == "normalized");
+	CHECK(first.child("Pan").attribute("min").as_double() == 0.0);
+	CHECK(first.child("Pan").attribute("max").as_double() == 1.0);
+	CHECK(first.child("Pan").attribute("value").as_double() == 0.625);
+	CHECK(first.next_sibling("Send").child("Pan").attribute("value").as_double() == (bypass ? 0.5 : 0.25));
 	CHECK(std::string(first.next_sibling("Send").attribute("type").as_string()) == "pre");
 
 	// From project.xml alone the sends come one after the other, with the right destinations.
@@ -1932,10 +1986,14 @@ TEST_CASE("sends are saved, with their destination, type, level and on also in p
 	CHECK(loadedSends[0].at("on") == true);
 	CHECK(std::abs(loadedSends[0].at("level").get<double>() + 6.0) < 1e-9);
 	CHECK(loadedSends[0].at("preFader") == false);
+	CHECK(loadedSends[0].at("pan") == 0.25);
+	CHECK(loadedSends[0].at("linkPan") == false);
 	CHECK(loadedSends[1].at("destination") == loaded.at("channels")[2].at("id"));
 	CHECK(loadedSends[1].at("on") == false);
 	CHECK(loadedSends[1].at("level") == -144.0);
 	CHECK(loadedSends[1].at("preFader") == true);
+	CHECK(loadedSends[1].at("pan") == (bypass ? 0.0 : -0.5));
+	CHECK(loadedSends[1].at("linkPan") == false);
 	CHECK(loadedSends[2].at("destination") == 0);
 }
 
@@ -2563,6 +2621,9 @@ TEST_CASE("every built-in plugin parameter is saved with a unit DAWproject allow
 
 TEST_CASE("audio send automation survives the DAWproject XML fallback", "[integration][send-automation]")
 {
+	const std::string type = GENERATE("sendLevel", "sendOn");
+	const double first = type == "sendLevel" ? -12.0 : 0.0;
+	const double last = type == "sendLevel" ? -3.0 : 1.0;
 	Engine engine;
 	Client client(engine);
 	const Json audio = run(client, "track.add", {{"type", "audio"}});
@@ -2570,14 +2631,14 @@ TEST_CASE("audio send automation survives the DAWproject XML fallback", "[integr
 	run(client, "channel.set",
 		{{"channel", audio.at("channel").at("id")}, {"sends", {{{"send", 8}, {"destination", effect}, {"on", true}}}}});
 	const Json lane = run(client, "automationLane.add",
-		{{"track", audio.at("track").at("id")}, {"target", {{"type", "sendLevel"}, {"number", 8}}}})
+		{{"track", audio.at("track").at("id")}, {"target", {{"type", type}, {"number", 8}}}})
 						  .at("lane")
 						  .at("id");
 	run(client, "automationPoint.add",
 		{{"lane", lane},
 			{"points",
-				{{{"position", 0}, {"value", -12.0}, {"shape", "linear"}},
-					{{"position", 960}, {"value", -3.0}, {"shape", "step"}}}}});
+				{{{"position", 0}, {"value", first}, {"shape", "linear"}},
+					{{"position", 960}, {"value", last}, {"shape", "step"}}}}});
 	const test::TempDir dir;
 	const std::string path = (dir.path() / "send-curve.dawproject").u8string();
 	run(client, "project.save", {{"path", path}});
@@ -2588,9 +2649,9 @@ TEST_CASE("audio send automation survives the DAWproject XML fallback", "[integr
 	const Json automation = run(client, "project.get").at("automation");
 	REQUIRE(automation.size() == 1);
 	// XML packs configured sends into consecutive slots; the curve follows the send's Volume parameter.
-	CHECK(automation.at(0).at("target") == Json{{"type", "sendLevel"}, {"number", 1}});
+	CHECK(automation.at(0).at("target") == Json{{"type", type}, {"number", 1}});
 	const Json& points = automation.at(0).at("points");
 	REQUIRE(points.size() == 2);
-	CHECK(std::abs(points.at(0).at("value").get<double>() + 12.0) < 1e-9);
-	CHECK(std::abs(points.at(1).at("value").get<double>() + 3.0) < 1e-9);
+	CHECK(std::abs(points.at(0).at("value").get<double>() - first) < 1e-9);
+	CHECK(std::abs(points.at(1).at("value").get<double>() - last) < 1e-9);
 }

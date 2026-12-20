@@ -842,15 +842,15 @@ TEST_CASE("out-of-range track widths from a later GNUbase are held at their limi
 {
 	const TempDir dir;
 	const fs::path file = dir.path() / "settings.json";
-	const Json widths = {
-		{"name", 500}, {"controls", {{"audio", 900}, {"tempo", -10}, {"chord", 200}}}, {"channel", 60}};
+	const Json widths = {{"name", 500}, {"controls", {{"audio", 900}, {"tempo", -10}, {"chord", 200}}}, {"channel", 60},
+		{"output", 450}};
 	writeText(file, Json{{"version", settings::userFormat().version}, {"values", {{"ui.trackWidths", widths}}}}.dump());
 	{
 		settings::Store store(settings::userFormat(), dir.path());
 		CHECK(store.loadReport().status == settings::LoadStatus::Loaded);
 		CHECK(store.loadReport().problems.empty());
-		const Json held = {
-			{"name", 400}, {"controls", {{"audio", 800}, {"tempo", 0}, {"chord", 200}}}, {"channel", 60}};
+		const Json held = {{"name", 400}, {"controls", {{"audio", 800}, {"tempo", 0}, {"chord", 200}}}, {"channel", 60},
+			{"output", 400}};
 		CHECK(store.value("ui.trackWidths") == held);
 		// The file keeps the later build's value until this one writes the setting, and then writes the held
 		// widths rather than the defaults.
@@ -858,12 +858,43 @@ TEST_CASE("out-of-range track widths from a later GNUbase are held at their limi
 		CHECK(!store.set("ui.trackWidths", held)); // its value already, but the file gets the held widths
 		CHECK(readJson(file).at("values").at("ui.trackWidths") == held);
 	}
+	// The output width is held at its lower limit as well.
+	writeText(file,
+		Json{{"version", settings::userFormat().version}, {"values", {{"ui.trackWidths", {{"output", 10}}}}}}.dump());
+	const settings::Store narrow(settings::userFormat(), dir.path());
+	CHECK(narrow.value("ui.trackWidths").at("output") == 60);
 	// A value of another shape still falls back to the default.
 	writeText(file,
 		Json{{"version", settings::userFormat().version}, {"values", {{"ui.trackWidths", {{"name", "wide"}}}}}}.dump());
 	const settings::Store bad(settings::userFormat(), dir.path());
 	CHECK(bad.value("ui.trackWidths") == settings::Store(settings::userFormat()).value("ui.trackWidths"));
 	CHECK(!bad.loadReport().problems.empty());
+}
+
+TEST_CASE("the track controls groups and presets are settings of their own", "[unit]")
+{
+	settings::Store store(settings::userFormat());
+	CHECK(store.value("ui.trackControlGroups") == Json::object());
+	CHECK(store.value("ui.trackControlPresets") == Json::object());
+	// A group has two controls at least (reference manual p. 190).
+	const Json groups = {{"audio", Json::array({Json::array({"record", "monitor"})})}};
+	CHECK(store.set("ui.trackControlGroups", groups));
+	CHECK(store.value("ui.trackControlGroups") == groups);
+	CHECK_THROWS(store.set("ui.trackControlGroups", Json{{"audio", Json::array({Json::array({"record"})})}}));
+	const Json preset = {{"Slim",
+		{{"controls", {{"audio", Json::array({"mute", "solo"})}}}, {"groups", groups}, {"widths", {{"name", 100}}}}}};
+	CHECK(store.set("ui.trackControlPresets", preset));
+	CHECK_THROWS(store.set("ui.trackControlPresets", Json{{"Slim", 3}}));
+	// A preset's members are as strict as the settings they stand for.
+	CHECK_THROWS(store.set("ui.trackControlPresets", Json{{"P", {{"controls", {{"audio", Json::array({"bogus"})}}}}}}));
+	CHECK_THROWS(store.set("ui.trackControlPresets", Json{{"P", {{"widths", {{"name", "x"}}}}}}));
+	CHECK_THROWS(store.set(
+		"ui.trackControlPresets", Json{{"P", {{"groups", {{"audio", Json::array({Json::array({"record"})})}}}}}}));
+	// Lua sends a type without controls as an empty object: it is an empty list, in the setting and in a preset.
+	CHECK(store.set("ui.trackControls", Json{{"tempo", Json::object()}}));
+	CHECK(store.value("ui.trackControls").at("tempo") == Json::array());
+	CHECK(store.set("ui.trackControlPresets", Json{{"None", {{"controls", {{"tempo", Json::object()}}}}}}));
+	CHECK(store.value("ui.trackControlPresets").at("None").at("controls").at("tempo") == Json::array());
 }
 
 TEST_CASE("the user settings have typed keys with valid defaults", "[unit]")

@@ -14,6 +14,7 @@ GNUbase's own minimal plugins for testing plugin hosting (#63). They are small, 
 | stateblob | `org.gnubase.test.stateblob` | Saves "Size" bytes of pseudo-random data generated from "Seed", with a header and a checksum, and refuses to load a state whose length or checksum is wrong. | Seed, Size (0 to 16 MiB, default 64 KiB) |
 | sidechain | `org.gnubase.test.sidechain` | Adds its side-chain input to its main input; the test format gives it a side-chain input port. | none |
 | sidechaininstrument | `org.gnubase.test.sidechaininstrument` | Instrument: outputs its side-chain input; the test format gives it one side-chain input port and no other audio input. | none |
+| editor | `org.gnubase.test.editor` | Only in the test format: asks its host through `HostGui` to resize, show, hide or close its editor. | Request (resize, show, hide, closed), Width, Height, Destroyed |
 
 Every plugin has a stereo output port; all but the synth have a stereo input port. Every plugin has parameters and state; the state of all but stateblob is the list of parameter values. Gain also has three factory presets (Unity, Loud and Quiet), which the CLAP wrapper offers through a preset discovery provider and preset-load, and the test format offers through `plugin::Presets`.
 
@@ -32,8 +33,9 @@ Setting Crash on load or Hang on load does nothing by itself, so a host can save
 - `common/<name>.cpp`: one file per plugin, each defining `pluginDescriptor()` and `createPlugin()`.
 - `clap/wrapper.cpp`: turns a test plugin into a CLAP plugin: `clap_entry`, a factory with one plugin, a preset
   discovery provider for its factory presets, and the audio-ports, note-ports, note-name (instruments only),
-  remote-controls, params, state, preset-load, latency, tail and render extensions (the synth's longest release, 0 for
-  the others; none of them requires hard real time).
+  remote-controls, params, state, preset-load, latency, tail, render and gui extensions (the synth's longest release,
+  0 for the others; none of them requires hard real time; the fake editor reports sizes, resizing and host requests
+  such as resize and close without an OS window).
 - `vst3/wrapper.cpp`: turns a test plugin into a VST3 plugin: the module entry points and `GetPluginFactory`, a factory with one class, and a single component that is processor and edit controller at once (see below).
 - `common/Info.plist.in`: the Info.plist of the macOS bundles of both formats.
 
@@ -44,7 +46,7 @@ Each plugin is built from its own file plus the shared code into a plugin of its
 The VST3 wrapper uses only the interface headers of the VST3 SDK (`ext/vst3sdk/pluginterfaces`) and implements the interfaces itself. It refers to the SDK's namespace through the `vst` alias from `src/pluginhost/vst3/vst3ns.h` ([docs/dependencies.md](../../docs/dependencies.md#vst3-sdk)). What differs from CLAP:
 
 - **One object.** Each plugin's component (`IComponent`, `IAudioProcessor`) is also its edit controller (`IEditController`): `getControllerClassId` returns `kNotImplemented`, and hosts query the controller from the component. The class isn't distributable (`classFlags` 0). The factory implements `IPluginFactory3`; the class id is hashed from the plugin's id, so it is stable across builds.
-- **Normalized parameters.** Hosts see values from 0 to 1, mapped linearly onto each parameter's range. Stepped parameters have `stepCount` set and follow VST3's rule for discrete values: of n steps, step k is k/n, and a normalized value v is step min(n, floor(v·(n+1))). Parameters with value names are lists. Parameter changes from the host's queues are applied as steps at their sample offsets, not as ramps; the points of all queues and the note events are sorted by time, those at the same time in the order the host sent them.
+- **Normalized parameters.** Hosts see values from 0 to 1, mapped linearly onto each parameter's range. Stepped parameters have `stepCount` set and follow VST3's rule for discrete values: of n steps, step k is k/n, and a normalized value v is step min(n, floor(v·(n+1))). Parameters with value names are lists. Parameter changes from the host's queues are linear segments as VST3 defines them: the first point sets the value, and each later point ramps linearly from the previous point's offset to its own; the points of all queues and the note events are sorted by time, those at the same time in the order the host sent them.
 - **Who sets values.** While the plugin is active, the processor owns the values: `setParamNormalized` on the controller doesn't change them then, because the host sends the same change to the processor. While inactive, `setParamNormalized` sets the value on the main thread, like CLAP's parameter flush, so it is the main-thread trigger of crash and hang.
 - **Restart.** The latency plugin asks for a restart on the audio thread. VST3 only allows `restartComponent` on the main thread, so the wrapper passes it on with `kLatencyChanged` the next time the host calls `setParamNormalized`, which hosts do for every change they send to the processor. `setState` calls `restartComponent` with `kParamValuesChanged`, plus `kLatencyChanged` when the loaded state changed the latency of an active plugin.
 - **Reset.** `setActive(true)` and `setProcessing(false)` reset the plugin's state, like CLAP's `reset`: no synth voice survives a restart, e.g. for a new latency or sample rate.
@@ -55,7 +57,7 @@ The VST3 wrapper uses only the interface headers of the VST3 SDK (`ext/vst3sdk/p
 
 ## Building
 
-The CMake option `GNUBASE_TEST_PLUGINS` (on by default, so on in CI) builds them, with the CLAP SDK in `ext/clap` and the VST3 SDK in `ext/vst3sdk`. With the option off, CMake needs neither SDK. The target `gnubase-test-plugins` builds them all, and `gnubase-tests` depends on it. They go into `<build>/plugins/<config>/clap/` and `<build>/plugins/<config>/vst3/`, with each platform's layout:
+The CMake option `GNUBASE_TEST_PLUGINS` (on by default, so on in CI's other jobs) builds them, with the CLAP SDK in `ext/clap` and the VST3 SDK in `ext/vst3sdk`. With the option off, CMake needs neither SDK. Tests that use the plugins are guarded with `#ifndef GNUBASE_NO_TEST_PLUGINS` (the tests target defines it with the option off), as are the helpers only they use. The CI job `no-test-plugins` builds `gnubase-tests` with the option off on every pull request (Clang, Debug, no tests run), and ui-macos.yml does on main, so an unguarded use fails on the pull request instead of in main's macOS run. The target `gnubase-test-plugins` builds them all, and `gnubase-tests` depends on it. They go into `<build>/plugins/<config>/clap/` and `<build>/plugins/<config>/vst3/`, with each platform's layout:
 
 | Platform | CLAP | VST3 |
 |---|---|---|

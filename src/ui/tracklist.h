@@ -29,6 +29,10 @@ namespace Rml
 // docs/features/track-list.md describes it.
 namespace gnubase::ui
 {
+	// The RML of a control of ui.trackControls as the track list draws it, for the track controls settings dialog's
+	// preview. Throws std::out_of_range for a name that is no control.
+	std::string trackControlRml(const std::string& control);
+
 	// Fills an element of a document with a row per track of the event display's project, at its lanes' heights and
 	// scrolled with them: a <listview multiple> with a tree row (<listitem>) per track, whose value is the track's id,
 	// with its name (.track-name) and its controls (button.toggle with a control attribute) in its controls area
@@ -195,6 +199,14 @@ namespace gnubase::ui
 		// A tempo typed into the tempo track's Current Tempo, or the type chosen in Type of New Tempo Points.
 		void tempoChanged(Rml::Element& field, const Rml::Event& event);
 		void loadWidths(const engine::Json& value);
+		// ui.trackControlGroups and ui.trackControlPresets, for the rows' groups and Switch Presets.
+		void loadGroups(const engine::Json& value);
+		void loadPresets(const engine::Json& value);
+		// The three settings as a preset (a value of ui.trackControlPresets) sets them, by key.
+		std::map<std::string, engine::Json> presetSettings(const engine::Json& preset) const;
+		// Fills the document's #track-presets-menu and #track-preset-name from the presets and the settings.
+		void showPresets();
+		void presetsMenuEvent(Rml::Event& event);
 
 		const Row* rowOf(Rml::Element* element) const;
 		Rml::Element* rowElement(uint64_t track) const;
@@ -327,6 +339,8 @@ namespace gnubase::ui
 		uint64_t m_parameterLane = 0;            // the automation lane it was opened for
 		Rml::Element* m_versionMenu = nullptr;   // the document's #track-versions-list
 		std::string m_versionRml;                // what it shows
+		Rml::Element* m_presetsMenu = nullptr;   // the document's #track-presets-menu
+		Rml::Element* m_presetName = nullptr;    // its #track-preset-name
 		Rml::Element* m_versionsMenu = nullptr;  // the document's #track-versions-menu
 		std::set<uint64_t> m_selectedLanes;      // the selected automation tracks' lanes
 		bool m_automationCopied = false;
@@ -338,6 +352,8 @@ namespace gnubase::ui
 		std::set<uint64_t> m_filtered;                    // what the track visibility hides (#166)
 		engine::Json m_controls = engine::Json::object(); // ui.trackControls
 		engine::Json m_widths = engine::Json::object();   // ui.trackWidths
+		engine::Json m_groups = engine::Json::object();   // ui.trackControlGroups
+		engine::Json m_presets = engine::Json::object();  // ui.trackControlPresets
 		// ui.trackWidths defaults by type, from settings.list; until they arrive the rows keep their style sheet widths
 		engine::Json m_defaultWidths = engine::Json::object();
 		std::string m_tempoType = "auto";                   // editing.tempoType

@@ -161,6 +161,25 @@ namespace gnubase::engine
 		StripLimiter limiter;
 	};
 
+	// An output bus's extra hardware mapping. Slot 1 uses the bus's existing format and ports.
+	struct HardwareRoute
+	{
+		ChannelFormat format = ChannelFormat::Stereo;
+		std::vector<std::string> ports;
+		bool operator==(const HardwareRoute& other) const { return format == other.format && ports == other.ports; }
+	};
+
+	struct HardwareRouting
+	{
+		std::array<HardwareRoute, 7> destinations = {};
+		uint8_t actives = 1;
+		bool summing = false;
+		bool operator==(const HardwareRouting& other) const
+		{
+			return destinations == other.destinations && actives == other.actives && summing == other.summing;
+		}
+	};
+
 	// A connection to the audio hardware, e.g. "Stereo Out" (docs/features/busses.md).
 	struct Bus
 	{
@@ -176,6 +195,7 @@ namespace gnubase::engine
 		bool mainMix = false;            // the default output; exactly one top-level output bus has it
 		double volume = 0.0;             // the fader, in dB from g_minChannelVolume to the project's maximum volume
 		ChannelSections sections = {};
+		HardwareRouting directRouting = {};
 	};
 
 	inline bool operator==(const CutFilter& a, const CutFilter& b)
@@ -219,11 +239,17 @@ namespace gnubase::engine
 		bool on = false;
 		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
 		bool preFader = false; // before the fader, so it doesn't follow the fader or the mute button
+		double pan = 0.0;
+		double panLeft = -1.0;
+		double panRight = 1.0;
+		StereoPanner panner = StereoPanner::Balance;
+		bool linkPan = false; // follows the channel's pan values instead of this send's
 	};
 
 	inline bool operator==(const Send& a, const Send& b)
 	{
-		return std::tie(a.destination, a.on, a.level, a.preFader) == std::tie(b.destination, b.on, b.level, b.preFader);
+		return std::tie(a.destination, a.on, a.level, a.preFader, a.pan, a.panLeft, a.panRight, a.panner, a.linkPan) ==
+			std::tie(b.destination, b.on, b.level, b.preFader, b.pan, b.panLeft, b.panRight, b.panner, b.linkPan);
 	}
 
 	// An audio channel has this many sends (reference manual p. 542).
@@ -410,6 +436,10 @@ namespace gnubase::engine
 		// order.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see above
 		std::vector<SideChainSource> instrumentSideChain = {};
+		// A hosted plugin instrument's own state from a file (#73), loaded before instrumentParameters; none: its
+		// defaults. Shared, since copies of the project (undo, render snapshots) don't change it.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
+		std::shared_ptr<const std::vector<uint8_t>> instrumentState = {};
 		// Sampler tracks, instrument tracks that play the built-in sampler (#180): the pool clip whose media file the
 		// sampler plays, or 0 for none (docs/features/sampler-track.md).
 		ObjectId sample = 0;
@@ -462,6 +492,19 @@ namespace gnubase::engine
 		bool instrumentActive = true;
 	};
 
+	// A reported plugin parameter's value and whether the plugin itself or the host set it, as an inactive A/B bank
+	// keeps them.
+	struct SlotParameterValue
+	{
+		double value = 0.0;
+		bool fromPlugin = true;
+	};
+
+	inline bool operator==(const SlotParameterValue& a, const SlotParameterValue& b)
+	{
+		return std::tie(a.value, a.fromPlugin) == std::tie(b.value, b.fromPlugin);
+	}
+
 	// A plugin in one of a channel's slots (#282). The plugin itself lives in the engine, a built-in one in the
 	// engine's process and any other in a plugin host process; the document keeps what makes it again.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
@@ -489,6 +532,16 @@ namespace gnubase::engine
 		// The sources of its side-chain inputs (#74), each a send from a channel, summed in this order.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::vector<SideChainSource> sideChain = {};
+		// A/B settings (reference manual pp. 565-566): while settingsB, state and parameters are the B settings
+		// and otherState and otherParameters the A ones, else the other way round; none until the first switch,
+		// which starts B as a copy of A.
+		bool settingsB = false;
+		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
+		std::shared_ptr<const std::vector<uint8_t>> otherState = {};
+		std::optional<std::map<uint32_t, double>> otherParameters = std::nullopt;
+		// The inactive bank's reported parameter values, kept so that a switch shows them before the plugin reports
+		// again (not part of the project's meaning, but saved so that a loaded project switches alike).
+		std::map<uint32_t, SlotParameterValue> otherValues;
 	};
 
 	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it (docs/plugin-api.md,
@@ -512,7 +565,22 @@ namespace gnubase::engine
 		// Whether value is the plugin's own report or the host's parameter.set: a reported value must not be sent back
 		// to the plugin it came from (#70).
 		bool fromPlugin = true;
+		// Whether the plugin interpolates between consecutive parameter changes (Params::paramChangesInterpolated).
+		bool interpolates = false;
 	};
+
+	inline bool operator==(const PluginParameter& a, const PluginParameter& b)
+	{
+		return std::tie(a.id, a.name, a.module, a.minimum, a.maximum, a.defaultValue, a.stepCount, a.stepped,
+				   a.automatable, a.hidden, a.readOnly, a.value, a.fromPlugin) ==
+			std::tie(b.id, b.name, b.module, b.minimum, b.maximum, b.defaultValue, b.stepCount, b.stepped,
+				b.automatable, b.hidden, b.readOnly, b.value, b.fromPlugin);
+	}
+
+	inline bool operator!=(const PluginParameter& a, const PluginParameter& b)
+	{
+		return !(a == b);
+	}
 
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.
 	inline constexpr double g_minChannelVolume = -144.0;
@@ -1166,7 +1234,15 @@ namespace gnubase::engine
 						 // parameter
 		PolyPressure,    // number (the pitch) and channel; 0 to 1
 		SendLevel,       // number: audio send 1-8; level in dB
+		SendOn,          // number: audio send 1-8; 0 off, 1 on
+		SendPreFader,    // number: audio send 1-8; 0 post-fader, 1 pre-fader
 	};
+
+	inline bool isSendAutomation(AutomationTargetType type)
+	{
+		return type == AutomationTargetType::SendLevel || type == AutomationTargetType::SendOn ||
+			type == AutomationTargetType::SendPreFader;
+	}
 
 	struct AutomationTarget
 	{
@@ -2166,7 +2242,8 @@ namespace gnubase::engine
 		ObjectId activeMarkerTrack = 0; // the marker track that marker commands use by default, or 0
 		std::map<ObjectId, AutomationLane> automation;
 		// The parameters the plugins in the slots reported, by slot. Filled by the engine as plugins are made and as
-		// they change values (plugin.parameters, automation.pluginChanges); not part of the file or of undo.
+		// they change values (plugin.parameters, automation.pluginChanges); not part of the file, while undo of the
+		// commands that change them puts them back.
 		std::map<ObjectId, std::vector<PluginParameter>> pluginParameters;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
@@ -2215,6 +2292,10 @@ namespace gnubase::engine
 		// tracks with a drum map that these notes are on, only the notes with their pitches play. Set from the editor
 		// views (editors.cpp); not part of undo or the file.
 		std::vector<std::pair<ObjectId, ObjectId>> soloNotes; // each a part and a note of it
+		// Solo Editor (reference manual p. 693): the audio parts of the audio part editors that have it on. Of the
+		// audio tracks, only the events of these parts play; none until an editor soloes. Set from the editor views
+		// (editors.cpp); not part of undo or the file.
+		std::optional<std::vector<ObjectId>> soloParts;
 		// What each mixer hides (#106), by mixer: lower, window1 to window4. Settings, not part of undo.
 		std::map<std::string, MixerView> mixers;
 		// Undo and Redo Visibility Change (reference manual p. 457), by mixer: the views before its last visibility
@@ -2289,10 +2370,12 @@ namespace gnubase::engine
 	// and the instrument channel a MIDI track plays (#639); none for other tracks and a MIDI track routed elsewhere.
 	const Channel* instrumentChannelOf(const Project& project, const Track& track);
 
-	// Gives a track the default quick controls of the built-in instrument it plays (reference manual pp. 1007-1010,
-	// processors::defaultQuickControls) in place of its assignments: an instrument track's or rack return's own
-	// instrument's parameters, a MIDI track's those of the instrument track it plays, with that track. False, and
-	// nothing changed, for a track that plays no instrument. Defined with the quickControl.* commands.
+	// Gives a track the default quick controls of the instrument it plays in place of its assignments (reference manual
+	// pp. 1007-1010, processors::defaultQuickControls): an instrument track's or rack return's own instrument's
+	// parameters, a MIDI track's those of the instrument track it plays, with that track; a hosted instrument's are
+	// none yet (#73). A track that plays no instrument gets its channel's first hosted effect insert's first 8
+	// automatable, non-hidden, writable parameters. False, and nothing changed, for a track that has neither. Defined
+	// with the quickControl.* commands.
 	bool assignDefaultQuickControls(const Project& project, Track& track);
 
 	// The VCA faders that control a channel, nearest first: the one of its link group, the one of that VCA fader's
@@ -2424,19 +2507,22 @@ namespace gnubase::engine
 	inline bool operator==(const Bus& a, const Bus& b)
 	{
 		return std::tie(a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix, a.volume,
-				   a.sections) ==
+				   a.sections, a.directRouting) ==
 			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix, b.volume,
-				b.sections);
+				b.sections, b.directRouting);
 	}
 
 	inline bool operator==(const Channel& a, const Channel& b)
 	{
-		return std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner, a.panLeft,
-				   a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
-				   a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
-				   a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections,
-				   a.sends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
+		const bool sameInstrumentState = a.instrumentState == b.instrumentState ||
+			(a.instrumentState && b.instrumentState && *a.instrumentState == *b.instrumentState);
+		return sameInstrumentState &&
+			std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner, a.panLeft,
+				a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
+				a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
+				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
+				a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections,
+				a.sends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
@@ -2448,11 +2534,13 @@ namespace gnubase::engine
 	inline bool operator==(const Slot& a, const Slot& b)
 	{
 		const bool sameState = a.state == b.state || (a.state && b.state && *a.state == *b.state);
-		return sameState &&
+		const bool sameOtherState =
+			a.otherState == b.otherState || (a.otherState && b.otherState && *a.otherState == *b.otherState);
+		return sameState && sameOtherState &&
 			std::tie(a.id, a.channel, a.plugin, a.name, a.bypass, a.active, a.parameters, a.splitLeft, a.splitRight,
-				a.sideChain) ==
+				a.sideChain, a.settingsB, a.otherParameters, a.otherValues) ==
 			std::tie(b.id, b.channel, b.plugin, b.name, b.bypass, b.active, b.parameters, b.splitLeft, b.splitRight,
-				b.sideChain);
+				b.sideChain, b.settingsB, b.otherParameters, b.otherValues);
 	}
 
 	inline bool operator==(const MediaFile& a, const MediaFile& b)

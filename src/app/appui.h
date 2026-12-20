@@ -14,6 +14,7 @@
 #include "ui/inspector.h"
 #include "ui/instrumentrack.h"
 #include "ui/keycommands.h"
+#include "ui/livereload.h"
 #include "ui/mainmenu.h"
 #include "ui/markers.h"
 #include "ui/meterpanel.h"
@@ -118,7 +119,8 @@ namespace gnubase::app
 		// bar (ui/mainmenu.h) and the track list beside the event display in its main zone, whose commands are key
 		// commands in the focus zone "project". Throws std::runtime_error if the document can't be loaded.
 		// Also displays the project markers and status line, and opens the Profile Manager if a profile switch is
-		// unfinished (profile.list).
+		// unfinished (profile.list). When live reload (Debug builds) loads the document again, the window is filled
+		// again, as it is here.
 		ui::EventDisplay& showProject();
 		// The project window's track list, null before showProject.
 		ui::TrackList* trackList() { return m_trackList.get(); }
@@ -294,6 +296,15 @@ namespace gnubase::app
 
 		// Fills an element with the transport controls (resources/ui/transport.rml) and drives them.
 		std::unique_ptr<ui::TransportControls> transportControls(Rml::Element& root, ui::Window& window, bool fill);
+		// The controls of a transport window's document, made again when live reload loads the document again;
+		// false if they don't fit it: the window closes when it opens, and after a live reload it stays open without
+		// controls. fitTransportPanel makes the panel follow its sections.
+		bool fillTransport(TransportWindow& shown, ui::Window& window, Rml::ElementDocument& document);
+		void fitTransportPanel(TransportWindow& shown, ui::Window& window, Rml::Element& sections, bool centre);
+		// Makes what a window's document holds again when live reload loads it again (ui::ReloadHook), for as long
+		// as the document is there.
+		ui::ReloadHook& hookReload(
+			Rml::ElementDocument& document, ui::ReloadHook::Fill before, ui::ReloadHook::Fill after = {});
 		// name is its window's in ui.layout (ui::Docking::addWindow).
 		void toggle(TransportWindow& shown, const char* name, const char* file, const char* titleId, ui::Size size);
 		// Edits a display of the transport bar, or of the transport panel, which opens if the bar doesn't show.
@@ -492,7 +503,8 @@ namespace gnubase::app
 		// Shows why a key commands file or the assignments list couldn't be exported or imported: in the key commands
 		// dialog's message if it is open, in an error dialog of that title over the window otherwise. An empty error
 		// takes the message away, as a command that worked does.
-		void showKeyCommandsError(ui::WindowId window, const std::string& title, const std::string& error);
+		void showKeyCommandsError(
+			ui::WindowId window, const std::string& title, const std::string& titleId, const std::string& error);
 		// openDialog for a dialog whose Lua keeps its state in a global table, so that there is only one: while open
 		// is open, brings it to the front instead, as it is, and the attributes go unused.
 		Rml::ElementDocument& openOnce(ui::Window& window, const char* name, Rml::ObserverPtr<Rml::Element>& open,
@@ -736,5 +748,14 @@ namespace gnubase::app
 		// Plug-in Windows hid the panels.
 		std::optional<ui::MidiActivityLights> m_panelLights;
 		bool m_pluginWindowsHidden = false;
+		// What fills the project window again when live reload loads its document again: the app lets go of what
+		// filled the old document and makes the transport bar's sections and the track visibility in the new one
+		// before the docking system attaches it, and the rest after.
+		void releaseProject();
+		void prepareProject(Rml::ElementDocument& document);
+		ui::EventDisplay& fillProject(Rml::ElementDocument& document);
+		// Last, so that they come off the documents before anything else goes.
+		std::unique_ptr<ui::ReloadHook> m_projectReload;
+		std::vector<std::unique_ptr<ui::ReloadHook>> m_reloadHooks; // the other windows'
 	};
 }

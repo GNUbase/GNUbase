@@ -216,14 +216,15 @@ namespace gnubase::engine
 		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
 		// Command thread: starts saving the slot's plugin state on the plugin job thread.
 		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
-		// Command thread: starts opening or closing the slot's plugin editor on the plugin job thread.
+		// Command thread: starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, double scale);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
+		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
 		// Command thread: identifies the slot's current plugin instance.
 		uint64_t slotGeneration(ObjectId slot) const;
-		// Command thread: the slots whose editors closed since the last call, e.g. because their plugin was removed,
-		// replaced, failed or reloaded.
-		std::vector<ObjectId> takeClosedSlotEditors();
+		// Command thread: the editor changes since the last call, e.g. a plugin that closed, resized, hid or showed its
+		// editor, or a slot whose plugin was removed, replaced, failed or reloaded.
+		std::vector<plugins::SlotInstances::EditorEvent> takeSlotEditorEvents();
 		// Command thread: the slot's plugin has this state now, so it needn't be made again.
 		void adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state);
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
@@ -266,7 +267,9 @@ namespace gnubase::engine
 		struct BusLink
 		{
 			int node = 0;
-			std::vector<int> ports; // the device channel each channel of the bus uses, or -1
+			std::vector<int> ports;          // the device channel each channel of the bus uses, or -1
+			bool mainMix = false;            // all active hardware destinations of the main mix follow Listen dim
+			std::vector<float> monitorGains; // main-mix-format monitoring audio to this hardware slot's format
 		};
 
 		// A channel of the audio the graph feeds a track's input, which the recorder records (Recorder::g_graphChannels
@@ -372,11 +375,14 @@ namespace gnubase::engine
 			std::vector<PortOutput> midiOutputs;
 			// The channels that left a port, whose notes there end before the first block (MidiPorts::release).
 			std::vector<PortOutput> portReleases;
-			std::vector<int> mainPorts; // the main mix's device channels, for auditioning and listening
-			int mainOutput = -1;        // the main mix's index in outputs, or -1
-			bool stereoMain = false;    // the main mix is a stereo output bus, the only one the test signal plays on
-			int listenNode = -1;        // the listen bus (graph::NodeKind::ListenBus), or -1
-			bool listening = false;     // a channel listens; the listen bus may also have channels gliding out
+			std::vector<int> mainPorts; // the first active main-mix hardware slot, for metering
+			std::vector<float> monitorBuffer;
+			std::vector<float*> monitorAudio;
+			std::vector<int> monitorPorts; // consecutive channels in monitorAudio, in the main bus's format
+			int mainOutput = -1;           // the main mix's index in outputs, or -1
+			bool stereoMain = false;       // the main mix is a stereo output bus, the only one the test signal plays on
+			int listenNode = -1;           // the listen bus (graph::NodeKind::ListenBus), or -1
+			bool listening = false;        // a channel listens; the listen bus may also have channels gliding out
 			ListenGains listen;
 			// The audio the graph feeds the tracks that record a channel or an output bus, per slot of the recorder's
 			// graph channels (Recorder::g_graphChannels), which the audio thread hands it every block.
@@ -600,9 +606,10 @@ namespace gnubase::engine
 		ListenGains listenGains() const;       // the user settings
 		MeterPosition meterPosition() const;   // the user setting
 		bool eqQuick() const;                  // the user setting audio.eqTransition
-		// Audio thread: adds the outputs to the device, the main mix turned down while channels listen, and the
-		// listen bus to the main mix's ports; both glide over the block to new gains.
+		// Audio thread: adds the outputs to the device, the main mix gliding down while channels listen.
 		void output(const audio::DeviceBlock& block, const Program& program) noexcept;
+		// Audio thread: render monitoring once, then convert it to every active main-mix hardware slot.
+		void outputMonitoring(const audio::DeviceBlock& block, const Program& program) noexcept;
 		// Direct monitoring: audio tracks that play into an output bus hear their input bus through the device
 		// instead of the graph. ports: the device channels of each bus (devicePorts).
 		void monitorDirectly(

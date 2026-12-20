@@ -3,11 +3,13 @@
 #include "ui/widgets.h"
 
 #include "ui/rmlui.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
 #include <array>
@@ -24,6 +26,8 @@ namespace gnubase::ui
 		using widgets::appendPart;
 		using widgets::format;
 		using widgets::number;
+
+		const StringTable* g_strings = nullptr;
 
 		// A color as hue (0 to 360), saturation and value (0 to 1).
 		struct Hsv
@@ -125,14 +129,18 @@ namespace gnubase::ui
 				m_old = appendPart(*swatches, "color-old");
 				m_new = appendPart(*swatches, "color-new");
 				Rml::Element* values = appendPart(*this, "color-values");
-				const std::array<std::pair<const char*, int>, 6> fields = {
-					{{"H", 360}, {"S", 100}, {"V", 100}, {"R", 255}, {"G", 255}, {"B", 255}}};
-				for (size_t i = 0; i < fields.size(); ++i)
+				const StringTable& strings = *g_strings;
+				const std::array<std::string, 6> labels = {strings.text("colorPicker.hue"),
+					strings.text("colorPicker.saturation"), strings.text("colorPicker.value"),
+					strings.text("colorPicker.red"), strings.text("colorPicker.green"),
+					strings.text("colorPicker.blue")};
+				const std::array<int, 6> maxima = {360, 100, 100, 255, 255, 255};
+				for (size_t i = 0; i < maxima.size(); ++i)
 				{
 					Rml::Element* row = appendPart(*values, "color-value");
-					appendPart(*row, "color-value-label")->SetInnerRML(fields[i].first);
+					appendPart(*row, "color-value-label")->SetInnerRML(Rml::StringUtilities::EncodeRml(labels[i]));
 					Rml::XMLAttributes attributes;
-					attributes["max"] = fields[i].second;
+					attributes["max"] = maxima[i];
 					attributes["step"] = 1;
 					attributes["decimals"] = 0;
 					m_fields[i] =
@@ -283,8 +291,9 @@ namespace gnubase::ui
 		};
 	}
 
-	void registerColorWidgets(RmlUi& rmlui)
+	void registerColorWidgets(RmlUi& rmlui, const StringTable& strings)
 	{
+		g_strings = &strings;
 		rmlui.registerElement<ColorPicker>("colorpicker");
 	}
 }

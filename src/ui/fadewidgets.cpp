@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The fade display (ui/widgets.h): a fade's curve with the points it is drawn with, which the mouse adds, moves and
-// removes, over the waveform of the fade's stretch (docs/features/fades.md, reference manual pp. 386, 390).
+// removes, over the waveform of the fade's stretch, and the crossfade display with both events and the splice points
+// of their fades (docs/features/fades.md, reference manual pp. 386, 389-393).
 #include "ui/widgets.h"
 
 #include "engine/audio/fades.h"
@@ -37,6 +38,8 @@ namespace gnubase::ui
 		constexpr float g_grabRadius = 6.0F;
 		// How many pieces the curve is drawn with.
 		constexpr int g_curvePieces = 128;
+		// How near the ends of its stretch a splice point can be dragged.
+		constexpr double g_spliceGap = 0.01;
 
 		// Points as the points attribute has them: "position:gain" pairs separated by spaces; nothing if one isn't.
 		std::optional<std::vector<engine::FadePoint>> parsePoints(const std::string& text)
@@ -84,6 +87,127 @@ namespace gnubase::ui
 			return out.str();
 		}
 
+		// Where a fade's curve is at x through its stretch: straight, or with its two halves stretched from its
+		// splice point as the engine plays them (GainRamp::splice); a splice point at 0.5 is straight.
+		double splicedThrough(double x, double splice)
+		{
+			x = std::clamp(x, 0.0, 1.0);
+			if (x < splice)
+				return 0.5 * x / splice;
+			return 0.5 + (0.5 * (x - splice) / (1.0 - splice));
+		}
+
+		// The inverse of splicedThrough: where a curve's position is in the display.
+		double splicedAt(double position, double splice)
+		{
+			position = std::clamp(position, 0.0, 1.0);
+			if (position <= 0.5)
+				return 2.0 * position * splice;
+			return splice + (2.0 * (position - 0.5) * (1.0 - splice));
+		}
+
+		// A splice point attribute, between 0 and 1; none for anything else.
+		std::optional<double> parseSplice(const std::string& text)
+		{
+			std::istringstream in(text);
+			in.imbue(std::locale::classic());
+			double value = 0.0;
+			char extra = 0;
+			if ((in >> value) && !(in >> extra) && value > 0.0 && value < 1.0)
+				return value;
+			return std::nullopt;
+		}
+
+		// The fade the shape, interpolation and points attributes describe; points that aren't valid are none.
+		engine::Fade fadeFromAttributes(
+			const std::string& shape, const std::string& interpolation, const std::string& pointsText)
+		{
+			engine::Json json = {{"shape", shape}, {"interpolation", interpolation}};
+			if (std::optional<std::vector<engine::FadePoint>> points = parsePoints(pointsText))
+			{
+				json["points"] = engine::Json::array();
+				for (const engine::FadePoint& point : *points)
+					json["points"].push_back({{"position", point.position}, {"gain", point.gain}});
+			}
+			try
+			{
+				return engine::fadeFromJson(json);
+			}
+			catch (const std::invalid_argument&)
+			{
+				return engine::Fade{}; // an unknown shape or interpolation
+			}
+		}
+
+		// A canvas element of this tag ("curve" or "waveform", the T it makes) in these classes, the last child of
+		// parent.
+		template <class T> T* appendCanvas(Rml::Element& parent, const char* tag, const char* classes)
+		{
+			Rml::XMLAttributes attributes;
+			attributes["start"] = 0;
+			attributes["end"] = 1;
+			attributes["class"] = classes;
+			return dynamic_cast<T*>(parent.AppendChild(Rml::Factory::InstanceElement(&parent, tag, tag, attributes)));
+		}
+
+		// A fade's line over the stretch from to to of a display, and the volume its faded waveform plays by: the
+		// curve in g_curvePieces steps of g_curvePieces frames.
+		struct FadeShape
+		{
+			std::vector<CurvePoint> line;
+			VolumeLine volume;
+		};
+
+		FadeShape shapeOf(const engine::Fade& fade, double from, double to, double splice, bool in)
+		{
+			FadeShape shape;
+			if (!(to > from))
+				return shape;
+			shape.volume.start = from;
+			shape.volume.end = to;
+			shape.volume.rate = static_cast<double>(g_curvePieces) * g_curvePieces / (to - from);
+			for (int i = 0; i <= g_curvePieces; ++i)
+			{
+				const double t = static_cast<double>(i) / g_curvePieces;
+				const double through = splicedThrough(t, splice);
+				const double gain = engine::fadeGain(fade, in ? through : 1.0 - through);
+				shape.line.push_back(
+					{from + ((to - from) * t), gain, engine::AutomationShape::Linear, 0.0, false, false});
+				shape.volume.points.push_back({static_cast<time::Samples>(i) * g_curvePieces, gain, 0.0});
+			}
+			return shape;
+		}
+
+		// A range attribute, "from:to", in fractions across a display.
+		struct Range
+		{
+			double from = 0.0;
+			double to = 0.0;
+		};
+
+		std::optional<Range> parseRange(const std::string& text)
+		{
+			std::istringstream in(text);
+			in.imbue(std::locale::classic());
+			Range range;
+			char colon = 0;
+			char extra = 0;
+			if (!(in >> range.from >> colon >> range.to) || colon != ':' || (in >> extra))
+				return std::nullopt;
+			return range;
+		}
+
+		// Shows peaks over a range of a display, none without peaks or a range.
+		void showPeaks(Waveform* wave, const std::optional<Range>& range, const PeakColumns& peaks)
+		{
+			if (wave == nullptr)
+				return;
+			if (!range || !(range->to > range->from) || peaks.low.empty())
+				wave->setPeaks({0.0, 0.0}, {});
+			else
+				wave->setPeaks({range->from, range->to - range->from}, {peaks});
+		}
+
 		// <fadedisplay>: the curve of a fade in (fade="in", the default) or out (fade="out") from its shape (shape, a
 		// name as audioEvent.setFades takes it) or its points (points, see parsePoints) and interpolation, the points
 		// as handles. A press on a point grabs it, elsewhere it adds one there; a drag moves it between its neighbours,
@@ -99,11 +223,11 @@ namespace gnubase::ui
 		public:
 			explicit FadeDisplay(const Rml::String& tag) : Rml::Element(tag)
 			{
-				m_unfaded = appendWaveform("unfaded");
-				m_faded = appendWaveform("faded");
-				m_spliceLine = appendCurve("splice");
-				m_line = appendCurve("line");
-				m_handles = appendCurve("handles");
+				m_unfaded = appendCanvas<Waveform>(*this, "waveform", "unfaded");
+				m_faded = appendCanvas<Waveform>(*this, "waveform", "faded");
+				m_spliceLine = appendCanvas<Curve>(*this, "curve", "splice");
+				m_line = appendCanvas<Curve>(*this, "curve", "line");
+				m_handles = appendCanvas<Curve>(*this, "curve", "handles");
 				if (m_handles != nullptr)
 					m_handles->setVirginTerritory(true); // no line from the first handle or after the last one
 				for (const Rml::EventId id : g_events)
@@ -149,26 +273,6 @@ namespace gnubase::ui
 			static constexpr std::array<Rml::EventId, 3> g_events = {
 				Rml::EventId::Mousedown, Rml::EventId::Drag, Rml::EventId::Dragend};
 
-			Curve* appendCurve(const char* name)
-			{
-				Rml::XMLAttributes attributes;
-				attributes["start"] = 0;
-				attributes["end"] = 1;
-				attributes["class"] = name;
-				return dynamic_cast<Curve*>(
-					AppendChild(Rml::Factory::InstanceElement(this, "curve", "curve", attributes)));
-			}
-
-			Waveform* appendWaveform(const char* name)
-			{
-				Rml::XMLAttributes attributes;
-				attributes["start"] = 0;
-				attributes["end"] = 1;
-				attributes["class"] = name;
-				return dynamic_cast<Waveform*>(
-					AppendChild(Rml::Factory::InstanceElement(this, "waveform", "waveform", attributes)));
-			}
-
 			void showPeaks()
 			{
 				const PeakColumns peaks = parsePeaks(GetAttribute<Rml::String>("peaks", ""));
@@ -179,67 +283,26 @@ namespace gnubase::ui
 
 			bool in() const { return GetAttribute<Rml::String>("fade", "in") != "out"; }
 
-			// The splice point from the splice attribute, between 0 and 1; none without it or with another.
+			// The splice point from the splice attribute; none without it or with another.
 			void readSplice()
 			{
 				m_splice.reset();
-				if (!HasAttribute("splice"))
-					return;
-				std::istringstream in(GetAttribute<Rml::String>("splice", ""));
-				in.imbue(std::locale::classic());
-				double value = 0.0;
-				char extra = 0;
-				if ((in >> value) && !(in >> extra) && value > 0.0 && value < 1.0)
-					m_splice = value;
+				if (HasAttribute("splice"))
+					m_splice = parseSplice(GetAttribute<Rml::String>("splice", ""));
 			}
 
-			// The fade from the attributes; points that aren't valid are none.
+			// The fade from the attributes.
 			void read()
 			{
-				engine::Json json = {{"shape", GetAttribute<Rml::String>("shape", "linear")},
-					{"interpolation", GetAttribute<Rml::String>("interpolation", "spline")}};
-				if (std::optional<std::vector<engine::FadePoint>> points =
-						parsePoints(GetAttribute<Rml::String>("points", "")))
-				{
-					json["points"] = engine::Json::array();
-					for (const engine::FadePoint& point : *points)
-						json["points"].push_back({{"position", point.position}, {"gain", point.gain}});
-				}
-				try
-				{
-					m_fade = engine::fadeFromJson(json);
-				}
-				catch (const std::invalid_argument&)
-				{
-					m_fade = engine::Fade{}; // an unknown shape or interpolation
-				}
+				m_fade = fadeFromAttributes(GetAttribute<Rml::String>("shape", "linear"),
+					GetAttribute<Rml::String>("interpolation", "spline"), GetAttribute<Rml::String>("points", ""));
 				m_grabbed.reset();
 			}
 
-			// Where a fade's curve is at x through its stretch: straight, or with its two halves stretched from its
-			// splice point as the engine plays it (GainRamp::splice).
-			double through(double x) const
-			{
-				x = std::clamp(x, 0.0, 1.0);
-				if (!m_splice)
-					return x;
-				const double splice = *m_splice;
-				if (x < splice)
-					return 0.5 * x / splice;
-				return 0.5 + (0.5 * (x - splice) / (1.0 - splice));
-			}
+			double through(double x) const { return splicedThrough(x, m_splice.value_or(0.5)); }
 
 			// The inverse of through: where a curve's position is in the display.
-			double atThrough(double position) const
-			{
-				position = std::clamp(position, 0.0, 1.0);
-				if (!m_splice)
-					return position;
-				const double splice = *m_splice;
-				if (position <= 0.5)
-					return 2.0 * position * splice;
-				return splice + (2.0 * (position - 0.5) * (1.0 - splice));
-			}
+			double atThrough(double position) const { return splicedAt(position, m_splice.value_or(0.5)); }
 
 			// The curve's argument at x through the display, left to right: the fade in's or, backwards, the fade
 			// out's.
@@ -275,21 +338,10 @@ namespace gnubase::ui
 				if (m_line == nullptr || m_handles == nullptr)
 					return;
 				const engine::Fade fade = playing();
-				std::vector<CurvePoint> line;
-				// The faded waveform's volume: the curve in g_curvePieces steps of g_curvePieces frames.
-				VolumeLine volume;
-				volume.end = 1.0;
-				volume.rate = static_cast<double>(g_curvePieces) * g_curvePieces;
-				for (int i = 0; i <= g_curvePieces; ++i)
-				{
-					const double x = static_cast<double>(i) / g_curvePieces;
-					const double gain = engine::fadeGain(fade, argument(x));
-					line.push_back({x, gain, engine::AutomationShape::Linear, 0.0, false, false});
-					volume.points.push_back({static_cast<time::Samples>(i) * g_curvePieces, gain, 0.0});
-				}
-				m_line->setPoints(std::move(line));
+				FadeShape shape = shapeOf(fade, 0.0, 1.0, m_splice.value_or(0.5), in());
+				m_line->setPoints(std::move(shape.line));
 				if (m_faded != nullptr)
-					m_faded->setVolume(std::move(volume));
+					m_faded->setVolume(std::move(shape.volume));
 				if (m_spliceLine != nullptr)
 				{
 					std::vector<CurvePoint> splice;
@@ -425,10 +477,330 @@ namespace gnubase::ui
 			bool m_outside = false;          // the mouse holding it is outside the display: it is removed there
 			bool m_changing = false;         // the widget sets its own points attribute
 		};
+
+		// <crossfadedisplay>: the two events of a crossfade in one display (reference manual pp. 389-393): the event
+		// fading out up to the end of the crossfade area and the event fading in from its start, each as it is in a
+		// <waveform class="unfaded"> and as its fade plays it in a <waveform class="faded">, the fades' curves over
+		// them, and the area where the events overlap shaded in a <div class="area">. Each fade has four handles
+		// (a <curve class="handles out"> or "handles in", the splice point's first): the splice point's (the
+		// Overlap control, at the top of its dashed <curve class="splice">), the middle one on the curve at the
+		// splice point (which moves the fade), the length handle at the far end of the fade's stretch at the top
+		// (which resizes the fade without moving its splice point) and the resize handle at its other end at the
+		// bottom, at the crossfade area's edge (which resizes the area and moves the splice point with it). Everything
+		// is given in fractions across the display, left to right, so that the document can zoom it: area, the
+		// crossfade area; out-span and in-span, the parts of the events shown; out-fade and in-fade, the stretches
+		// the fades play over, each "from:to"; out-splice and in-splice, the splice points through their stretches,
+		// between 0 and 1; out-peaks and in-peaks, the waveforms of the spans as a <fadedisplay> has its peaks; and
+		// the curves, as a <fadedisplay> has them: out-shape, out-interpolation and out-points, in-shape,
+		// in-interpolation and in-points. A drag of a handle sends "change" with its "kind" ("splice", "middle",
+		// "length" or "resize"), the "side" ("in" or "out"), "value", where the handle is across the display, "start",
+		// where the handle was when it was grabbed, and "final", true when the mouse is released. A splice point's drag
+		// also sets its attribute, and its "value" is the new splice point; the middle and resize handles send only
+		// the final change, and show where the mouse holds them until then, while the document makes of the others
+		// what it likes by setting the attributes.
+		class CrossfadeDisplay final : public Rml::Element
+		{
+		public:
+			explicit CrossfadeDisplay(const Rml::String& tag) : Rml::Element(tag)
+			{
+				Rml::XMLAttributes attributes;
+				attributes["class"] = "area";
+				m_area = AppendChild(Rml::Factory::InstanceElement(this, "div", "div", attributes));
+				m_out.in = false;
+				m_in.in = true;
+				for (Side* side : {&m_out, &m_in})
+				{
+					side->unfaded = appendCanvas<Waveform>(*this, "waveform", side->in ? "unfaded in" : "unfaded out");
+					side->faded = appendCanvas<Waveform>(*this, "waveform", side->in ? "faded in" : "faded out");
+				}
+				for (Side* side : {&m_out, &m_in})
+				{
+					side->spliceLine = appendCanvas<Curve>(*this, "curve", side->in ? "splice in" : "splice out");
+					side->line = appendCanvas<Curve>(*this, "curve", side->in ? "line in" : "line out");
+					side->handles = appendCanvas<Curve>(*this, "curve", side->in ? "handles in" : "handles out");
+					if (side->handles != nullptr)
+						side->handles->setVirginTerritory(true);
+				}
+				for (const Rml::EventId id : g_events)
+					AddEventListener(id, &m_listener);
+				show();
+			}
+
+			~CrossfadeDisplay() override
+			{
+				for (const Rml::EventId id : g_events)
+					RemoveEventListener(id, &m_listener);
+			}
+
+			CrossfadeDisplay(const CrossfadeDisplay&) = delete;
+			CrossfadeDisplay& operator=(const CrossfadeDisplay&) = delete;
+			CrossfadeDisplay(CrossfadeDisplay&&) = delete;
+			CrossfadeDisplay& operator=(CrossfadeDisplay&&) = delete;
+
+		protected:
+			void OnAttributeChange(const Rml::ElementAttributes& changed) override
+			{
+				Rml::Element::OnAttributeChange(changed);
+				if (m_changing)
+					return;
+				for (const auto& [name, value] : changed)
+					if (name == "area" || name.rfind("in-", 0) == 0 || name.rfind("out-", 0) == 0)
+					{
+						read();
+						show();
+						return;
+					}
+			}
+
+		private:
+			static constexpr std::array<Rml::EventId, 3> g_events = {
+				Rml::EventId::Mousedown, Rml::EventId::Drag, Rml::EventId::Dragend};
+
+			// One of the two fades and its event.
+			struct Side
+			{
+				bool in = false;
+				engine::Fade fade;
+				Range stretch;
+				std::optional<Range> span;
+				double splice = 0.5;
+				Waveform* unfaded = nullptr;
+				Waveform* faded = nullptr;
+				Curve* spliceLine = nullptr;
+				Curve* line = nullptr;
+				Curve* handles = nullptr;
+
+				const char* name() const { return in ? "in" : "out"; }
+				// Where the splice point is across the display.
+				double spliceAt() const { return stretch.from + (splice * (stretch.to - stretch.from)); }
+			};
+
+			// The four handles of a fade, in the order a press prefers them where they lie on each other.
+			enum class Kind : uint8_t
+			{
+				Splice,
+				Length,
+				Resize,
+				Middle
+			};
+			static constexpr std::array<Kind, 4> g_kinds = {Kind::Splice, Kind::Length, Kind::Resize, Kind::Middle};
+
+			static const char* kindName(Kind kind)
+			{
+				switch (kind)
+				{
+				case Kind::Splice:
+					return "splice";
+				case Kind::Length:
+					return "length";
+				case Kind::Resize:
+					return "resize";
+				case Kind::Middle:
+					return "middle";
+				}
+				return "";
+			}
+
+			// Where a handle is: across the display, and its height from 0 at the bottom to 1 at the top. A fade out's
+			// length handle is at the start of its stretch, its resize handle at the area's end; a fade in's the other
+			// way round.
+			static CurvePoint handleAt(const Side& side, Kind kind, bool grabbed)
+			{
+				double x = side.spliceAt();
+				double y = 1.0;
+				switch (kind)
+				{
+				case Kind::Splice:
+					break;
+				case Kind::Middle:
+					y = engine::fadeGain(side.fade, 0.5);
+					break;
+				case Kind::Length:
+					x = side.in ? side.stretch.to : side.stretch.from;
+					break;
+				case Kind::Resize:
+					x = side.in ? side.stretch.from : side.stretch.to;
+					y = 0.0;
+					break;
+				}
+				return {x, y, engine::AutomationShape::Linear, 0.0, grabbed, false};
+			}
+
+			std::string attribute(const Side& side, const char* what, const char* fallback = "") const
+			{
+				return GetAttribute<Rml::String>(std::string(side.name()) + "-" + what, fallback);
+			}
+
+			void read()
+			{
+				m_areaRange = parseRange(GetAttribute<Rml::String>("area", ""));
+				for (Side* side : {&m_out, &m_in})
+				{
+					side->fade = fadeFromAttributes(attribute(*side, "shape", "linear"),
+						attribute(*side, "interpolation", "spline"), attribute(*side, "points"));
+					side->stretch = parseRange(attribute(*side, "fade")).value_or(Range{});
+					side->span = parseRange(attribute(*side, "span"));
+					side->splice = parseSplice(attribute(*side, "splice")).value_or(0.5);
+					const PeakColumns peaks = parsePeaks(attribute(*side, "peaks"));
+					showPeaks(side->unfaded, side->span, peaks);
+					showPeaks(side->faded, side->span, peaks);
+				}
+			}
+
+			void show()
+			{
+				if (m_area != nullptr)
+				{
+					const Range range = m_areaRange.value_or(Range{});
+					m_area->SetProperty(Rml::PropertyId::Left,
+						Rml::Property(static_cast<float>(range.from * 100.0), Rml::Unit::PERCENT));
+					m_area->SetProperty(Rml::PropertyId::Width,
+						Rml::Property(
+							static_cast<float>(std::max(range.to - range.from, 0.0) * 100.0), Rml::Unit::PERCENT));
+				}
+				for (Side* side : {&m_out, &m_in})
+				{
+					if (side->line == nullptr || side->handles == nullptr || side->spliceLine == nullptr)
+						continue;
+					FadeShape shape = shapeOf(side->fade, side->stretch.from, side->stretch.to, side->splice, side->in);
+					const bool fades = !shape.line.empty();
+					side->line->setPoints(std::move(shape.line));
+					if (side->faded != nullptr)
+						side->faded->setVolume(std::move(shape.volume));
+					std::vector<CurvePoint> splice;
+					std::vector<CurvePoint> handle;
+					if (fades)
+					{
+						const double at = side->spliceAt();
+						splice.push_back({at, 0.0, engine::AutomationShape::Linear, 0.0, false, false});
+						splice.push_back({at, 1.0, engine::AutomationShape::Linear, 0.0, false, false});
+						for (const Kind kind : g_kinds)
+						{
+							const bool grabbed = m_grabbed == side && m_kind == kind;
+							CurvePoint point = handleAt(*side, kind, grabbed);
+							// The mouse holds a handle that only the document's answer to the drop moves.
+							if (grabbed && (kind == Kind::Middle || kind == Kind::Resize))
+								point.position += m_shift;
+							handle.push_back(point);
+						}
+					}
+					side->spliceLine->setPoints(std::move(splice), false, true);
+					side->handles->setPoints(std::move(handle), true);
+				}
+			}
+
+			// Where the mouse is across the display, from 0 to 1 left to right.
+			double mouseX(const Rml::Event& event)
+			{
+				const Rml::Vector2f origin = GetAbsoluteOffset(Rml::BoxArea::Content);
+				const Rml::Vector2f size = GetBox().GetSize(Rml::BoxArea::Content);
+				return (event.GetParameter("mouse_x", 0.0F) - origin.x) / std::max(size.x, 1.0F);
+			}
+
+			void listen(Rml::Event& event)
+			{
+				if (event == Rml::EventId::Mousedown && event.GetParameter("button", 0) == 0)
+				{
+					press(event);
+				}
+				else if (event == Rml::EventId::Drag && m_grabbed != nullptr)
+				{
+					move(event, false);
+				}
+				else if (event == Rml::EventId::Dragend && m_grabbed != nullptr)
+				{
+					move(event, true);
+					m_grabbed = nullptr;
+					m_shift = 0.0;
+					show();
+				}
+			}
+
+			// Grabs the handle nearest to the mouse, if one is near enough.
+			void press(const Rml::Event& event)
+			{
+				const double x = mouseX(event);
+				const Rml::Vector2f size = GetBox().GetSize(Rml::BoxArea::Content);
+				const float scale = GetContext() != nullptr ? GetContext()->GetDensityIndependentPixelRatio() : 1.0F;
+				const double y = 1.0 -
+					((event.GetParameter("mouse_y", 0.0F) - GetAbsoluteOffset(Rml::BoxArea::Content).y) /
+						std::max(size.y, 1.0F));
+				double nearest = g_grabRadius * scale;
+				m_grabbed = nullptr;
+				for (Side* side : {&m_out, &m_in})
+				{
+					if (side->stretch.to <= side->stretch.from)
+						continue;
+					for (const Kind kind : g_kinds)
+					{
+						const CurvePoint handle = handleAt(*side, kind, false);
+						const double distance = std::hypot((x - handle.position) * size.x, (y - handle.value) * size.y);
+						if (distance < nearest)
+						{
+							nearest = distance;
+							m_grabbed = side;
+							m_kind = kind;
+							m_started = handle.position;
+							m_pressed = x;
+						}
+					}
+				}
+				m_shift = 0.0;
+				if (m_grabbed != nullptr)
+					show();
+			}
+
+			// Moves the grabbed handle with the mouse and tells the document: a splice point moves along its stretch,
+			// the others are the document's to move, or only on the final change.
+			void move(const Rml::Event& event, bool last)
+			{
+				Side& side = *m_grabbed;
+				const double x = mouseX(event);
+				Rml::Dictionary parameters;
+				parameters["side"] = Rml::String(side.name());
+				parameters["kind"] = Rml::String(kindName(m_kind));
+				parameters["final"] = last;
+				parameters["start"] = m_started;
+				if (m_kind == Kind::Splice)
+				{
+					const double length = side.stretch.to - side.stretch.from;
+					side.splice = std::clamp((x - side.stretch.from) / length, g_spliceGap, 1.0 - g_spliceGap);
+					std::ostringstream text;
+					text.imbue(std::locale::classic());
+					text.precision(9);
+					text << side.splice;
+					m_changing = true;
+					SetAttribute(std::string(side.name()) + "-splice", text.str());
+					m_changing = false;
+					parameters["value"] = side.splice;
+				}
+				else
+				{
+					m_shift = x - m_pressed;
+					parameters["value"] = m_started + m_shift;
+				}
+				show();
+				if (m_kind == Kind::Splice || m_kind == Kind::Length || last)
+					DispatchEvent(Rml::EventId::Change, parameters);
+			}
+
+			widgets::Listener m_listener{[this](Rml::Event& event) { listen(event); }};
+			Rml::Element* m_area = nullptr;
+			std::optional<Range> m_areaRange;
+			Side m_out;
+			Side m_in;
+			Side* m_grabbed = nullptr;  // the side whose handle the mouse holds
+			Kind m_kind = Kind::Splice; // which of its handles
+			double m_started = 0.0;     // where the handle was across the display when it was grabbed
+			double m_pressed = 0.0;     // where the mouse was then
+			double m_shift = 0.0; // how far the mouse has dragged it since, for handles the document moves on release
+			bool m_changing = false; // the widget sets its own splice attribute
+		};
 	}
 
 	void registerFadeWidgets(RmlUi& rmlui)
 	{
 		rmlui.registerElement<FadeDisplay>("fadedisplay");
+		rmlui.registerElement<CrossfadeDisplay>("crossfadedisplay");
 	}
 }

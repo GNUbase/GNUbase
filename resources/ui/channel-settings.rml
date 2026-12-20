@@ -25,7 +25,7 @@
 		}
 	</style>
 </head>
-<body class="docking">
+<body class="docking" data-i18n-document-title="channelSettings.title">
 	<div class="zones">
 		<div id="main-zone" zone="main" focuszone="mixer">
 			<div id="mixer"/>

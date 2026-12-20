@@ -31,6 +31,7 @@ namespace gnubase::engine
 		double volume = 0.0;        // the fader, in dB
 		ObjectId parentChannel = 0; // a group/effect parent's id; stays an id when a mixdown drops downstream channels
 		ChannelSections sections = {};
+		HardwareRouting directRouting = {};
 	};
 
 	struct RenderMedia
@@ -201,6 +202,8 @@ namespace gnubase::engine
 		bool stepped = false;
 		// Whether value is the plugin's own report; the automation then doesn't send it back (#70).
 		bool fromPlugin = true;
+		// Whether the plugin interpolates between consecutive parameter changes, so automation uses breakpoints.
+		bool interpolates = false;
 	};
 
 	// A side-chain source of a slot (#74): a send from another channel into one of the plugin's side-chain inputs.
@@ -256,6 +259,12 @@ namespace gnubase::engine
 		int bus = -1;       // a group/effect child in RenderSnapshot::busses; destination is its parent channel's index
 		double level = 1.0; // the static level as a linear gain, also while off
 		bool on = false;
+		double pan = 0.0;
+		double panLeft = -1.0;
+		double panRight = 1.0;
+		StereoPanner stereo = StereoPanner::Balance;
+		bool linkPan = false;
+		Panner panner = Panner::None;
 	};
 
 	// A chord or scale of the chord track from start (samples) on, until the next: its pitch classes, bit n for

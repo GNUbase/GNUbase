@@ -163,24 +163,29 @@ namespace gnubase::engine
 		// Before the fader solo doesn't matter (#2287), but solo makes the channels it doesn't hear quiet, and the
 		// compile leaves out the parts of quiet MIDI tracks and turns down the pre-fader sends of quiet channels
 		// (markSilent in rendersnapshot.cpp), which play into the rendered tracks. With a channel soloed, renders take
-		// what plays from the project compiled without solo, and render that project.
+		// what plays from the project compiled without solo, and render that project. The editors' solos (Solo
+		// Instrument's Project::soloNotes, Solo Editor's Project::soloParts) leave out notes and events of the live
+		// snapshot as well, so renders don't follow them either.
 		struct WithoutSolo
 		{
-			std::optional<Json> project; // without solo; none if no channel is soloed
+			std::optional<Json> project; // without solo; none if nothing is soloed
 			std::unique_ptr<const RenderSnapshot> compiled;
-			const RenderSnapshot* snapshot = nullptr; // compiled, or the live one if no channel is soloed
+			const RenderSnapshot* snapshot = nullptr; // compiled, or the live one if nothing is soloed
 		};
 
 		WithoutSolo withoutSolo(const Project& project, const RenderSnapshot& live)
 		{
 			WithoutSolo result;
 			result.snapshot = &live;
-			if (std::none_of(project.channels.begin(), project.channels.end(),
+			if (project.soloNotes.empty() && !project.soloParts &&
+				std::none_of(project.channels.begin(), project.channels.end(),
 					[](const auto& entry) { return entry.second.solo; }))
 				return result;
 			Project unsoloed = project;
 			for (auto& entry : unsoloed.channels)
 				entry.second.solo = false;
+			unsoloed.soloNotes.clear();
+			unsoloed.soloParts.reset();
 			result.compiled = compile(unsoloed, live.revision);
 			result.snapshot = result.compiled.get();
 			result.project = toJson(unsoloed);

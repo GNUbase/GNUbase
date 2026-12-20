@@ -1,9 +1,12 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The track controls settings dialog (#81, docs/features/track-list.md, reference manual pp. 189-191): which
      controls the track list shows for each track type, and in which order, each type's controls area width and the
-     track name width (#493). app::AppUi opens it (the UI command track.controlsSettings, the track list's settings
-     button and context menu). Its Lua edits copies of the user settings ui.trackControls and ui.trackWidths and OK
-     saves them with settings.set, which the track list follows. Mute and solo can't be hidden. -->
+     track name width (#493) and the MIDI tracks' output width. app::AppUi opens it (the UI command
+     track.controlsSettings, the track list's settings button and context menu). Its Lua edits copies of the user
+     settings ui.trackControls and ui.trackWidths and OK saves them with settings.set, which the track list follows.
+     Mute and solo can't be hidden. Group and Ungroup keep controls side by side (ui.trackControlGroups), the preview
+     shows the type's controls area with a frame, Reset All restores every type and presets (ui.trackControlPresets)
+     save and recall all of it (reference manual pp. 190-191). -->
 <rml>
 <head>
 	<title>Track Controls Settings</title>
@@ -16,7 +19,7 @@
 		.content
 		{
 			display: flex;
-			height: 220dp;
+			height: 250dp;
 			margin: 8dp 12dp 0 12dp;
 		}
 
@@ -33,7 +36,66 @@
 
 		.controls-list listview
 		{
-			height: 190dp;
+			height: 220dp;
+		}
+
+		.group-number
+		{
+			float: right;
+			margin-right: 6dp;
+		}
+
+		.preview-host
+		{
+			height: 64dp;
+			margin: 8dp 12dp 0 12dp;
+			overflow: auto;
+		}
+
+		/* The track list's own clipping would pass only its border box up: the host scrolls the wide frame instead. */
+		.preview-host .track-list
+		{
+			overflow: visible;
+		}
+
+		#controls-preview
+		{
+			min-height: 24dp;
+			padding: 2dp;
+		}
+
+		/* The controls are the track list's, drawn by its styles, only to look at. */
+		#controls-preview, #controls-preview *
+		{
+			pointer-events: none;
+			tab-index: none;
+		}
+
+		.preview-group
+		{
+			display: flex;
+			flex-wrap: nowrap;
+		}
+
+		.presets
+		{
+			justify-content: flex-start;
+		}
+
+		.presets label
+		{
+			margin-right: 6dp;
+		}
+
+		#controls-preset-name
+		{
+			width: 120dp;
+			margin-left: 6dp;
+		}
+
+		.spacer
+		{
+			flex: 1;
 		}
 
 		.controls-buttons
@@ -112,12 +174,14 @@
 		local always = {mute = true, solo = true} -- reference manual p. 190
 
 		local settings = {} -- the setting as the dialog edits it, by type
+		local groups = {} -- ui.trackControlGroups as the dialog edits it: by type, lists of controls side by side
 		local defaults = {}
 		-- ui.trackWidths as the dialog edits it, with what it doesn't know, e.g. from a later GNUbase; the defaults
 		-- come from settings.list, so they can't drift from the engine.
 		local widths = {controls = {}}
 		local defaultWidths = {}
 		local shownType = "audio" -- the type whose controls area width the field shows
+		local presetsUpdating = false -- the list of presets is being built, which isn't the user choosing one
 
 		local function copy(list)
 			local result = {}
@@ -136,17 +200,42 @@
 			return false
 		end
 
+		local function escape(text)
+			return (text:gsub("[&<>\"]", {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
 		local function valueOf(document, id)
 			local value = document:GetElementById(id):GetAttribute("value")
 			return value ~= nil and tostring(value) or ""
 		end
 
-		local function rows(controls)
+		-- The index of the type's group that has control, which is the number the visible list shows.
+		local function groupIndex(type, control)
+			for index, group in ipairs(groups[type] or {}) do
+				if contains(group, control) then
+					return index
+				end
+			end
+		end
+
+		-- The rows of controls; the visible list's (type given) show the number of the group a control is in.
+		local function rows(controls, type)
 			local rml = {}
 			for _, control in ipairs(controls) do
-				rml[#rml + 1] = '<listitem value="' .. control .. '">' .. names[control] .. "</listitem>"
+				local group = type and groupIndex(type, control)
+				rml[#rml + 1] = '<listitem value="' .. control .. '">' .. names[control] ..
+					(group and '<span class="group-number text-muted">' .. group .. "</span>" or "") .. "</listitem>"
 			end
 			return table.concat(rml)
+		end
+
+		-- The values of a multiple list's selection.
+		local function selection(document, id)
+			local picked = {}
+			for value in valueOf(document, id):gmatch("[^,]+") do
+				picked[#picked + 1] = value
+			end
+			return picked
 		end
 
 		-- The type's visible controls, with mute and solo, which always show where the type has them.
@@ -160,6 +249,42 @@
 			return shown
 		end
 
+		-- Keeps the type's groups to the controls it shows and next to each other, in their order: a run of fewer than
+		-- two controls is no group.
+		local function tidy(type)
+			local position = {}
+			for index, control in ipairs(visible(type)) do
+				position[control] = index
+			end
+			local kept, used = {}, {}
+			local function close(run)
+				if #run >= 2 then
+					kept[#kept + 1] = run
+				end
+			end
+			for _, group in ipairs(groups[type] or {}) do
+				local members = {}
+				for _, control in ipairs(group) do
+					if position[control] and not used[control] then
+						used[control] = true
+						members[#members + 1] = control
+					end
+				end
+				table.sort(members, function(a, b) return position[a] < position[b] end)
+				local run = {}
+				for _, control in ipairs(members) do
+					if #run > 0 and position[control] ~= position[run[#run]] + 1 then
+						close(run)
+						run = {}
+					end
+					run[#run + 1] = control
+				end
+				close(run)
+			end
+			table.sort(kept, function(a, b) return position[a[1]] < position[b[1]] end)
+			groups[type] = kept
+		end
+
 		-- A type's controls area width in from, a value of ui.trackWidths, or its default.
 		local function areaWidth(from, type)
 			return (from.controls or {})[type] or (defaultWidths.controls or {})[type] or defaultWidths.name
@@ -168,6 +293,12 @@
 		function dialog.load(document)
 			for key, value in pairs(gnubase.settings.get{key = "ui.trackControls"}.value) do
 				settings[key] = copy(value)
+			end
+			for key, value in pairs(gnubase.settings.get{key = "ui.trackControlGroups"}.value) do
+				groups[key] = {}
+				for index, group in ipairs(value) do
+					groups[key][index] = copy(group)
+				end
 			end
 			for _, setting in ipairs(gnubase.settings.list().settings) do
 				if setting.key == "ui.trackControls" then
@@ -188,6 +319,11 @@
 			local nameField = document:GetElementById("track-name-width")
 			nameField:SetAttribute("default", string.format("%g", defaultWidths.name))
 			nameField:SetAttribute("value", string.format("%g", widths.name))
+			widths.output = widths.output or defaultWidths.output
+			local outputField = document:GetElementById("output-width")
+			outputField:SetAttribute("default", string.format("%g", defaultWidths.output))
+			outputField:SetAttribute("value", string.format("%g", widths.output))
+			dialog.showPresets(document, "")
 			dialog.show(document)
 		end
 
@@ -202,13 +338,45 @@
 			widths.name = whole(element) or widths.name
 		end
 
-		function dialog.controlsWidth(element)
-			widths.controls[shownType] = whole(element) or areaWidth(widths, shownType)
+		-- The MIDI tracks' Output Group and Channel Width (reference manual p. 191), global like the name's.
+		function dialog.outputWidth(element)
+			widths.output = whole(element) or widths.output
 		end
 
-		-- Shows the selected type's lists, keeping the selected control selected.
+		function dialog.controlsWidth(element, document)
+			widths.controls[shownType] = whole(element) or areaWidth(widths, shownType)
+			dialog.preview(document, shownType)
+		end
+
+		-- The controls area preview: the type's visible controls in a frame as wide as its controls area, a group's
+		-- controls together.
+		function dialog.preview(document, type)
+			local function button(control)
+				return gnubase.ui.trackControlRml{control = control}
+			end
+			local parts, done = {}, {}
+			for _, control in ipairs(visible(type)) do
+				local index = groupIndex(type, control)
+				if not index then
+					parts[#parts + 1] = button(control)
+				elseif not done[index] then
+					done[index] = true
+					local members = {}
+					for _, member in ipairs(groups[type][index]) do
+						members[#members + 1] = button(member)
+					end
+					parts[#parts + 1] = '<span class="preview-group">' .. table.concat(members) .. "</span>"
+				end
+			end
+			local frame = document:GetElementById("controls-preview")
+			frame.inner_rml = table.concat(parts)
+			frame.style.width = string.format("%gdp", areaWidth(widths, type))
+		end
+
+		-- Shows the selected type's lists and preview, keeping the controls in selected, a list, selected.
 		function dialog.show(document, selected)
 			local type = valueOf(document, "controls-types")
+			tidy(type)
 			local shown = visible(type)
 			local hidden = {}
 			for _, control in ipairs(available[type]) do
@@ -216,16 +384,23 @@
 					hidden[#hidden + 1] = control
 				end
 			end
-			local hiddenList = document:GetElementById("hidden-controls")
-			local visibleList = document:GetElementById("visible-controls")
-			hiddenList.inner_rml = rows(hidden)
-			visibleList.inner_rml = rows(shown)
-			hiddenList:SetAttribute("value", contains(hidden, selected) and selected or "")
-			visibleList:SetAttribute("value", contains(shown, selected) and selected or "")
+			local function pick(list, id)
+				document:GetElementById(id).inner_rml = rows(list, id == "visible-controls" and type or nil)
+				local picked = {}
+				for _, control in ipairs(selected or {}) do
+					if contains(list, control) then
+						picked[#picked + 1] = control
+					end
+				end
+				document:GetElementById(id):SetAttribute("value", table.concat(picked, ","))
+			end
+			pick(hidden, "hidden-controls")
+			pick(shown, "visible-controls")
 			shownType = type
 			local widthField = document:GetElementById("controls-area-width")
 			widthField:SetAttribute("default", string.format("%g", areaWidth(defaultWidths, type)))
 			widthField:SetAttribute("value", string.format("%g", areaWidth(widths, type)))
+			dialog.preview(document, type)
 		end
 
 		function dialog.add(document)
@@ -236,64 +411,245 @@
 			end
 			settings[type] = visible(type)
 			table.insert(settings[type], control)
-			dialog.show(document, control)
+			dialog.show(document, {control})
 		end
 
 		function dialog.remove(document)
 			local type = valueOf(document, "controls-types")
-			local control = valueOf(document, "visible-controls")
-			if control == "" or always[control] then
-				return
-			end
-			local shown = visible(type)
-			for index, item in ipairs(shown) do
-				if item == control then
-					table.remove(shown, index)
+			local picked = selection(document, "visible-controls")
+			local shown = {}
+			for _, control in ipairs(visible(type)) do
+				if always[control] or not contains(picked, control) then
+					shown[#shown + 1] = control
 				end
 			end
 			settings[type] = shown
-			dialog.show(document, control)
+			dialog.show(document, picked)
 		end
 
+		-- Moves the first selected control one place, past a whole group, or the group it is in as a whole.
 		function dialog.move(document, by)
 			local type = valueOf(document, "controls-types")
-			local control = valueOf(document, "visible-controls")
+			local picked = selection(document, "visible-controls")
 			local shown = visible(type)
-			for index, item in ipairs(shown) do
-				local to = index + by
-				if item == control and to >= 1 and to <= #shown then
-					shown[index], shown[to] = shown[to], shown[index]
-					break
+			local units, at = {}, nil
+			local index = 1
+			while index <= #shown do
+				local group = groupIndex(type, shown[index])
+				local unit = {}
+				for member = index, index + (group and #groups[type][group] or 1) - 1 do
+					unit[#unit + 1] = shown[member]
+				end
+				at = contains(unit, picked[1]) and #units + 1 or at
+				units[#units + 1] = unit
+				index = index + #unit
+			end
+			if at and units[at + by] then
+				units[at], units[at + by] = units[at + by], units[at]
+			end
+			settings[type] = {}
+			for _, unit in ipairs(units) do
+				for _, control in ipairs(unit) do
+					table.insert(settings[type], control)
 				end
 			end
-			settings[type] = shown
-			dialog.show(document, control)
+			dialog.show(document, picked)
 		end
 
-		-- The type's defaults: its controls and its controls area width.
+		-- Groups the selected controls, which must be next to each other, and the groups they are in: they stay side by
+		-- side in the track list (reference manual p. 190).
+		function dialog.group(document)
+			local type = valueOf(document, "controls-types")
+			local picked = selection(document, "visible-controls")
+			local together = {}
+			for _, control in ipairs(picked) do
+				local index = groupIndex(type, control)
+				for _, member in ipairs(index and groups[type][index] or {control}) do
+					together[member] = true
+				end
+			end
+			local run, first, last = {}, nil, nil
+			for index, control in ipairs(visible(type)) do
+				if together[control] then
+					run[#run + 1] = control
+					first = first or index
+					last = index
+				end
+			end
+			if #run < 2 or last - first + 1 ~= #run then
+				return
+			end
+			local kept = {}
+			for _, group in ipairs(groups[type]) do
+				if not together[group[1]] then
+					kept[#kept + 1] = group
+				end
+			end
+			kept[#kept + 1] = run
+			groups[type] = kept
+			dialog.show(document, picked)
+		end
+
+		-- Ungroups: the group's first (topmost) control selected takes the whole group apart, another member of it only
+		-- itself out of the group (reference manual p. 191), where tidy keeps what is left side by side as a group.
+		function dialog.ungroup(document)
+			local type = valueOf(document, "controls-types")
+			local picked = selection(document, "visible-controls")
+			for _, control in ipairs(picked) do
+				local index = groupIndex(type, control)
+				if index and groups[type][index][1] == control then
+					table.remove(groups[type], index)
+				elseif index then
+					for place, member in ipairs(groups[type][index]) do
+						if member == control then
+							table.remove(groups[type][index], place)
+							break
+						end
+					end
+				end
+			end
+			dialog.show(document, picked)
+		end
+
+		-- The type's defaults: its controls, no groups and its controls area width.
 		function dialog.reset(document)
 			local type = valueOf(document, "controls-types")
 			settings[type] = copy(defaults[type])
+			groups[type] = {}
 			widths.controls[type] = areaWidth(defaultWidths, type)
 			dialog.show(document)
 		end
 
-		function dialog.apply(document)
-			-- The types the dialog doesn't list, such as the signature track, have a fixed set of controls (reference
-			-- manual, p. 189): they keep theirs as the setting has them.
-			local value = {}
-			for type, controls in pairs(settings) do
+		-- Every type's defaults, and the global name and output widths.
+		function dialog.resetAll(document)
+			for type in pairs(available) do
+				settings[type] = copy(defaults[type])
+				groups[type] = {}
+			end
+			for type, width in pairs(defaultWidths.controls) do
+				widths.controls[type] = width
+			end
+			widths.name = defaultWidths.name
+			document:GetElementById("track-name-width"):SetAttribute("value", string.format("%g", widths.name))
+			widths.output = defaultWidths.output
+			document:GetElementById("output-width"):SetAttribute("value", string.format("%g", widths.output))
+			dialog.showPresets(document, "")
+			dialog.show(document)
+		end
+
+		-- What the dialog shows as the values of the settings. The types it doesn't list, such as the signature track,
+		-- have a fixed set of controls (reference manual p. 189): they keep theirs as the setting has them.
+		local function current()
+			local controls, grouped = {}, {}
+			for type, list in pairs(settings) do
 				if not available[type] then
-					value[type] = copy(controls)
+					controls[type] = copy(list)
+				end
+			end
+			for type, list in pairs(groups) do
+				if not available[type] then
+					grouped[type] = list
 				end
 			end
 			for type in pairs(available) do
-				value[type] = visible(type)
+				controls[type] = visible(type)
+				tidy(type)
+				if #groups[type] > 0 then
+					grouped[type] = groups[type]
+				end
 			end
-			gnubase.settings.set{key = "ui.trackControls", value = value}
 			for type in pairs(defaultWidths.controls) do
 				widths.controls[type] = areaWidth(widths, type)
 			end
+			return controls, grouped
+		end
+
+		-- The preset names, sorted, in the list of presets, with chosen selected.
+		function dialog.showPresets(document, chosen)
+			local names = {}
+			for name in pairs(gnubase.settings.get{key = "ui.trackControlPresets"}.value) do
+				names[#names + 1] = name
+			end
+			table.sort(names)
+			local options = {'<option value=""' .. (chosen == "" and " selected" or "") .. ">No Preset</option>"}
+			for _, name in ipairs(names) do
+				options[#options + 1] = '<option value="' .. escape(name) .. '"' ..
+					(name == chosen and " selected" or "") .. ">" .. escape(name) .. "</option>"
+			end
+			presetsUpdating = true
+			document:GetElementById("controls-presets").inner_rml =
+				'<select id="controls-preset" onchange="TrackControls.choosePreset(document)">' ..
+				table.concat(options) .. "</select>"
+			presetsUpdating = false
+		end
+
+		-- Saves what the dialog shows under the name typed, replacing a preset of that name.
+		function dialog.savePreset(document)
+			local name = valueOf(document, "controls-preset-name")
+			if name == "" then
+				return
+			end
+			local controls, grouped = current()
+			local presets = gnubase.settings.get{key = "ui.trackControlPresets"}.value
+			local areas = {}
+			for type, width in pairs(widths.controls) do
+				areas[type] = width
+			end
+			presets[name] = {controls = controls, groups = grouped,
+				widths = {name = widths.name, output = widths.output, controls = areas}}
+			gnubase.settings.set{key = "ui.trackControlPresets", value = presets}
+			dialog.showPresets(document, name)
+		end
+
+		-- Choosing a preset puts its controls, groups and widths into the dialog: OK applies them.
+		function dialog.choosePreset(document)
+			if presetsUpdating then
+				return
+			end
+			local name = valueOf(document, "controls-preset")
+			document:GetElementById("controls-preset-name"):SetAttribute("value", name)
+			local preset = gnubase.settings.get{key = "ui.trackControlPresets"}.value[name]
+			if preset == nil then
+				return
+			end
+			for type in pairs(available) do
+				-- only the controls the type has: a preset may come from a settings file
+				settings[type] = {}
+				for _, control in ipairs(preset.controls and preset.controls[type] or defaults[type]) do
+					if contains(available[type], control) then
+						table.insert(settings[type], control)
+					end
+				end
+				groups[type] = {}
+				for index, group in ipairs(preset.groups and preset.groups[type] or {}) do
+					groups[type][index] = copy(group)
+				end
+				local width = preset.widths and preset.widths.controls and preset.widths.controls[type]
+				widths.controls[type] = width or areaWidth(defaultWidths, type)
+			end
+			widths.name = preset.widths and preset.widths.name or defaultWidths.name
+			document:GetElementById("track-name-width"):SetAttribute("value", string.format("%g", widths.name))
+			widths.output = preset.widths and preset.widths.output or defaultWidths.output
+			document:GetElementById("output-width"):SetAttribute("value", string.format("%g", widths.output))
+			dialog.show(document)
+		end
+
+		function dialog.deletePreset(document)
+			local name = valueOf(document, "controls-preset")
+			local presets = gnubase.settings.get{key = "ui.trackControlPresets"}.value
+			if presets[name] == nil then
+				return
+			end
+			presets[name] = nil
+			gnubase.settings.set{key = "ui.trackControlPresets", value = presets}
+			document:GetElementById("controls-preset-name"):SetAttribute("value", "")
+			dialog.showPresets(document, "")
+		end
+
+		function dialog.apply(document)
+			local controls, grouped = current()
+			gnubase.settings.set{key = "ui.trackControls", value = controls}
+			gnubase.settings.set{key = "ui.trackControlGroups", value = grouped}
 			gnubase.settings.set{key = "ui.trackWidths", value = widths}
 			document:Close()
 		end
@@ -323,22 +679,43 @@
 				<button id="controls-remove" onclick="TrackControls.remove(document)">Remove</button>
 				<button id="controls-up" onclick="TrackControls.move(document, -1)">Move Up</button>
 				<button id="controls-down" onclick="TrackControls.move(document, 1)">Move Down</button>
+				<button id="controls-group" onclick="TrackControls.group(document)">Group</button>
+				<button id="controls-ungroup" onclick="TrackControls.ungroup(document)">Ungroup</button>
 				<button id="controls-reset" onclick="TrackControls.reset(document)">Reset</button>
 			</div>
 			<div class="controls-list">
 				<div>Visible Controls</div>
-				<listview id="visible-controls"/>
+				<listview id="visible-controls" multiple=""/>
+			</div>
+		</div>
+		<div class="preview-host">
+			<div class="track-list">
+				<div id="controls-preview" class="display track-controls"/>
 			</div>
 		</div>
 		<div class="row widths">
 			<label for="controls-area-width">Controls Area Width</label>
 			<valuefield id="controls-area-width" min="0" max="800" step="1" decimals="0"
-				unit="dp" onchange="TrackControls.controlsWidth(element)"/>
+				unit="dp" onchange="TrackControls.controlsWidth(element, document)"/>
 			<label for="track-name-width">Track Name Width (global)</label>
 			<valuefield id="track-name-width" min="20" max="400" step="1" decimals="0"
 				unit="dp" onchange="TrackControls.nameWidth(element)"/>
 		</div>
+		<div class="row widths">
+			<label for="output-width">Output Group and Channel Width (MIDI)</label>
+			<valuefield id="output-width" min="60" max="400" step="1" decimals="0"
+				unit="dp" onchange="TrackControls.outputWidth(element)"/>
+		</div>
+		<div class="row presets">
+			<label for="controls-preset">Presets</label>
+			<span id="controls-presets"/>
+			<input type="text" id="controls-preset-name" value=""/>
+			<button id="controls-save-preset" onclick="TrackControls.savePreset(document)">Save</button>
+			<button id="controls-delete-preset" onclick="TrackControls.deletePreset(document)">Delete</button>
+		</div>
 		<div class="row">
+			<button id="controls-reset-all" onclick="TrackControls.resetAll(document)">Reset All</button>
+			<span class="spacer"/>
 			<button id="controls-cancel" result="cancel">Cancel</button>
 			<button id="controls-ok" class="primary" onclick="TrackControls.apply(document)">OK</button>
 		</div>

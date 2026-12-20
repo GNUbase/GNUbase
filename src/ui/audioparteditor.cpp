@@ -5,6 +5,7 @@
 #include "engine/midi/quantizesettings.h"
 #include "platform/log.h"
 #include "ui/colormenu.h"
+#include "ui/localization.h"
 #include "ui/timeformat.h"
 #include "ui/toolbox.h"
 #include "ui/widgets.h"
@@ -59,6 +60,44 @@ namespace gnubase::ui
 			{"1000ms", "1000 ms"}, {"subframe", "Subframe"}, {"quarterFrame", "1/4 Frame"}, {"halfFrame", "1/2 Frame"},
 			{"frame", "1 Frame"}, {"twoFrames", "2 Frames"}, {"second", "1 Second"}, {"1sample", "1 Sample"},
 			{"10samples", "10 Samples"}, {"100samples", "100 Samples"}, {"44100samples", "44100 Samples"}}};
+		// The Snap Type menu's items (p. 696), as snap.set's type names them.
+		constexpr std::array<const char*, 8> g_snapTypeItems = {{
+			R"(<menuitem ape-snap-type="grid" data-i18n="snapType.grid">Grid</menuitem>)",
+			R"(<menuitem ape-snap-type="gridRelative" data-i18n="snapType.gridRelative">Grid Relative</menuitem>)",
+			R"(<menuitem ape-snap-type="events" data-i18n="snapType.events">Events</menuitem>)",
+			R"(<menuitem ape-snap-type="shuffle" data-i18n="snapType.shuffle">Shuffle</menuitem>)",
+			R"(<menuitem ape-snap-type="cursor" data-i18n="snapType.cursor">Cursor</menuitem>)",
+			R"(<menuitem ape-snap-type="gridCursor" data-i18n="snapType.gridCursor">Grid + Cursor</menuitem>)",
+			R"(<menuitem ape-snap-type="eventsCursor" data-i18n="snapType.eventsCursor">Events + Cursor</menuitem>)",
+			R"(<menuitem ape-snap-type="eventsGridCursor" data-i18n="snapType.eventsGridCursor">)"
+			R"(Events + Grid + Cursor</menuitem>)",
+		}};
+		// The Grid Type menu's items (pp. 107-108), as snap.set's grid type names them.
+		constexpr std::array<std::pair<const char*, const char*>, 18> g_gridTypeItems = {{
+			{"bar", R"(<menuitem ape-grid-type="bar" data-i18n="gridType.bar">Bar</menuitem>)"},
+			{"beat", R"(<menuitem ape-grid-type="beat" data-i18n="gridType.beat">Beat</menuitem>)"},
+			{"quantize", R"(<menuitem ape-grid-type="quantize" data-i18n="gridType.quantize">Use Quantize</menuitem>)"},
+			{"adaptToZoom",
+				R"(<menuitem ape-grid-type="adaptToZoom" data-i18n="gridType.adaptToZoom">Adapt to Zoom</menuitem>)"},
+			{"1ms", R"(<menuitem ape-grid-type="1ms" data-i18n="gridType.1ms">1ms</menuitem>)"},
+			{"10ms", R"(<menuitem ape-grid-type="10ms" data-i18n="gridType.10ms">10ms</menuitem>)"},
+			{"100ms", R"(<menuitem ape-grid-type="100ms" data-i18n="gridType.100ms">100ms</menuitem>)"},
+			{"1000ms", R"(<menuitem ape-grid-type="1000ms" data-i18n="gridType.1000ms">1000ms</menuitem>)"},
+			{"subframe", R"(<menuitem ape-grid-type="subframe" data-i18n="gridType.subframe">Subframe</menuitem>)"},
+			{"quarterFrame",
+				R"(<menuitem ape-grid-type="quarterFrame" data-i18n="gridType.quarterFrame">1/4 Frame</menuitem>)"},
+			{"halfFrame", R"(<menuitem ape-grid-type="halfFrame" data-i18n="gridType.halfFrame">1/2 Frame</menuitem>)"},
+			{"frame", R"(<menuitem ape-grid-type="frame" data-i18n="gridType.frame">1 Frame</menuitem>)"},
+			{"twoFrames", R"(<menuitem ape-grid-type="twoFrames" data-i18n="gridType.twoFrames">2 Frames</menuitem>)"},
+			{"second", R"(<menuitem ape-grid-type="second" data-i18n="gridType.second">1 Second</menuitem>)"},
+			{"1sample", R"(<menuitem ape-grid-type="1sample" data-i18n="gridType.1sample">1 Sample</menuitem>)"},
+			{"10samples",
+				R"(<menuitem ape-grid-type="10samples" data-i18n="gridType.10samples">10 Samples</menuitem>)"},
+			{"100samples",
+				R"(<menuitem ape-grid-type="100samples" data-i18n="gridType.100samples">100 Samples</menuitem>)"},
+			{"44100samples",
+				R"(<menuitem ape-grid-type="44100samples" data-i18n="gridType.44100samples">44100 Samples</menuitem>)"},
+		}};
 
 		// The root's. What a press that starts a gesture hits is an RmlUi drag element (drag: drag in the style sheet,
 		// by tool): a gesture's mouse moves come as its drag events, and its dragend comes wherever the button goes up,
@@ -92,6 +131,16 @@ namespace gnubase::ui
 		{
 			if (element != nullptr && element->IsClassSet(name) != set)
 				element->SetClass(name, set);
+		}
+
+		void setChecked(Rml::Element* element, bool checked)
+		{
+			if (element == nullptr)
+				return;
+			if (checked)
+				element->SetAttribute("checked", "");
+			else
+				element->RemoveAttribute("checked");
 		}
 
 		void setInner(Rml::Element* element, const std::string& rml)
@@ -128,13 +177,14 @@ namespace gnubase::ui
 		return std::nullopt;
 	}
 
-	AudioPartEditor::AudioPartEditor(EngineBinding& binding, Rml::Element& root, std::string view)
-		: m_binding(binding), m_userFrames(binding,
-								  [this](int)
-								  {
-									  if (!m_view.empty())
-										  render();
-								  }),
+	AudioPartEditor::AudioPartEditor(
+		EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view)
+		: m_binding(binding), m_strings(strings), m_userFrames(binding,
+													  [this](int)
+													  {
+														  if (!m_view.empty())
+															  render();
+													  }),
 		  m_root(root.GetObserverPtr()), m_name(std::move(view))
 	{
 		root.SetId("audio-part-editor-" + m_name);
@@ -153,14 +203,22 @@ namespace gnubase::ui
 				 {"start", "Start"}, {"end", "End"}, {"length", "Length"}, {"volume", "Volume"}})
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"("><span class="info-label">)" +
 				label + R"(</span><textdisplay class="display" field=")" + field + R"("/></div>)";
-		root.SetInnerRML(R"(<div class="toolbar audio-part-editor-toolbar">)" + tools +
+		root.SetInnerRML(
+			R"(<div class="toolbar audio-part-editor-toolbar">)"
+			R"(<button class="ape-solo icon-only" ape-solo="" title="Solo Editor"><svg class="icon" src="../icons/track-solo.svg"/></button>)"
+			R"(<button class="ape-solo-mode icon-only" title="Solo Editor Mode">)"
+			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)" +
+			tools +
 			R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events">Color</button>)"
 			R"(<button class="ape-nudge-settings" title="Nudge Settings">Nudge Settings</button>)"
 			R"(<button class="ape-nudge-toggle" title="Show Nudge Buttons">...</button>)"
 			R"(<button class="ape-snap icon-only" ape-snap="on" title="Snap On/Off"><svg class="icon" src="../icons/general-snap.svg"/></button>)"
 			R"(<button class="ape-snap-zero icon-only" ape-snap="zeroCrossing" title="Snap to Zero Crossing">)"
 			R"(<svg class="icon" src="../icons/general-zero-crossing.svg"/></button>)"
+			R"(<button class="ape-snap-type" data-i18n-title="toolbar.snapType" data-i18n="snapType.grid">Grid</button>)"
+			R"(<button class="ape-grid-type" data-i18n-title="toolbar.gridType" data-i18n="gridType.bar">Bar</button>)"
 			R"(<button class="ape-audition icon-only" ape-audition="" title="Audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
+			R"(<slider class="ape-audition-volume" title="Audition Volume" min="-40" max="0" default="0" step="0.5" value="0"/>)"
 			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info">Info</button>)"
 			R"(</div><div class="toolbar ape-nudge-buttons hidden">)" +
 			nudges + R"(</div>)" +
@@ -170,6 +228,7 @@ namespace gnubase::ui
 			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			R"(<div class="ape-body"><div class="ape-display"><div class="ape-lanes"/>)"
 			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="ape-rectangle"/></div></div>)");
+		localize(root, m_strings);
 		if (Rml::Element* waves = root.QuerySelector(".ape-waveforms"))
 			m_waveforms = std::make_unique<EventWaveforms>(m_binding, *waves);
 		std::vector<ToolboxItem> toolboxItems;
@@ -219,6 +278,8 @@ namespace gnubase::ui
 					render();
 			}));
 		makeNudgeMenu();
+		makeSnapMenus();
+		makeSoloMenu();
 		makeSizingMenu();
 		makeColorMenu();
 		for (const bool nudge : {false, true})
@@ -229,6 +290,14 @@ namespace gnubase::ui
 					if (m_gridSettingsPending.at(static_cast<size_t>(nudge)) == 0)
 						takeGridSettings(nudge, event.data);
 				}));
+		m_transportSubscription.emplace(
+			m_binding.on("transport.changed", [this](const engine::Event& event) { followTransport(event.data); }));
+		m_binding.send("transport.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					followTransport(result.value);
+			});
 		// The Audition button stays on until its audition ends: stopped, or replaced by another, which plays another
 		// track, a media file or a clip.
 		m_auditionSubscription.emplace(m_binding.on("audition.changed",
@@ -268,6 +337,19 @@ namespace gnubase::ui
 				parent->RemoveChild(menu);
 		}
 		if (Rml::Element* menu = m_nudgeMenu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
+		for (const Rml::ObserverPtr<Rml::Element>& menu : {m_snapTypeMenu, m_gridTypeMenu})
+			if (Rml::Element* element = menu.get())
+			{
+				element->RemoveEventListener(Rml::EventId::Click, this);
+				if (Rml::Element* parent = element->GetParentNode())
+					parent->RemoveChild(element);
+			}
+		if (Rml::Element* menu = m_soloMenu.get())
 		{
 			menu->RemoveEventListener(Rml::EventId::Click, this);
 			if (Rml::Element* parent = menu->GetParentNode())
@@ -450,14 +532,22 @@ namespace gnubase::ui
 						   .first;
 			}
 			const double definitionTempo = clipDefinitionTempos.at(clipId);
+			const double waveRate = audio.at("length").get<double>() / length;
+			// The clip's snap point counts while it is inside the event, as in the project window (p. 105).
+			const Json& snapPoint = audio.value("snapPoint", Json());
+			const double intoClip = snapPoint.is_null() || waveRate <= 0.0
+				? -1.0
+				: (snapPoint.get<double>() - audio.at("offset").get<double>()) / waveRate;
+			std::optional<double> snapPointAt;
+			if (intoClip >= 0.0 && intoClip < length)
+				snapPointAt = start + intoClip;
 			const Event event{audio.at("id").get<uint64_t>(), part->first, track, start, start + length, from, to,
 				std::max(audio.value("lane", 0), 0), audio.value("volume", 0.0), audio.value("mute", false),
 				part->second.editable, outside, clipId, audio.at("offset").get<int64_t>(),
 				audio.at("length").get<int64_t>(), rate, audio.value("lock", false),
 				color.is_string() ? color.get<std::string>() : colors[track], eventPosition,
-				file->second->at("length").get<double>(), warp->second, definitionTempo};
+				file->second->at("length").get<double>(), warp->second, definitionTempo, snapPointAt};
 			m_events.push_back(event);
-			const double waveRate = audio.at("length").get<double>() / length;
 			m_waves.push_back({event.id, static_cast<size_t>(event.lane), {from, to - from}, file->first, waveRate,
 				file->second->at("channels").get<int>(),
 				audio.at("offset").get<int64_t>() + static_cast<int64_t>(std::llround((from - start) * waveRate))});
@@ -536,7 +626,7 @@ namespace gnubase::ui
 	// The lanes go the same way: the pressed event to the lane under the mouse (updateMoved(), release()).
 	double AudioPartEditor::movedBy(const Event& pressed, double seconds) const
 	{
-		return snap(seconds - timelineInto(pressed, m_pressedInClip)) - pressed.start;
+		return snap(seconds - timelineInto(pressed, m_pressedInClip), pressed.start) - pressed.start;
 	}
 
 	double AudioPartEditor::clipFrameAt(const Event& event, double secondsIntoEvent) const
@@ -791,6 +881,7 @@ namespace gnubase::ui
 		for (Rml::Element* element : eventElements)
 			setClass(element, "narrow", element->GetBox().GetSize(Rml::BoxArea::Border).x < 18.0F * dpRatio());
 		renderNudge();
+		renderSolo();
 		renderColors();
 		resizeAgain();
 		renderResize();
@@ -920,7 +1011,8 @@ namespace gnubase::ui
 
 	bool AudioPartEditor::rectangleGesture() const
 	{
-		return m_gesture == Gesture::SelectRectangle || m_gesture == Gesture::MuteRectangle;
+		return m_gesture == Gesture::SelectRectangle || m_gesture == Gesture::MuteRectangle ||
+			m_gesture == Gesture::ZoomRectangle;
 	}
 
 	void AudioPartEditor::startRectangle(bool mute, bool add)
@@ -976,6 +1068,26 @@ namespace gnubase::ui
 		rectangle->SetProperty(Rml::PropertyId::Top, dp((from.y - origin.y) / dpRatio()));
 		rectangle->SetProperty(Rml::PropertyId::Width, dp((to.x - from.x) / dpRatio()));
 		rectangle->SetProperty(Rml::PropertyId::Height, dp((to.y - from.y) / dpRatio()));
+	}
+
+	void AudioPartEditor::releaseZoomRectangle(Rml::Event& event)
+	{
+		const bool moved = dragged(event);
+		m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+		const auto [from, to] = rectangleBounds();
+		listen(false);
+		m_gesture = Gesture::None;
+		renderRectangle();
+		if (!moved)
+		{
+			const double seconds = m_rectangleStart.first;
+			zoomAround(m_zoomOut ? 2.0 : 0.5, seconds, (seconds - m_zoom.from()) / m_zoom.length());
+			return;
+		}
+		const double start = at(from).first;
+		const double end = at(to).first;
+		if (end > start)
+			showRange(start, 0.0, end - start);
 	}
 
 	void AudioPartEditor::releaseRectangle(Rml::Event& event)
@@ -1059,7 +1171,7 @@ namespace gnubase::ui
 			return Json::object();
 		const bool start = m_gesture == Gesture::ResizeStart;
 		const double edge = (start ? m_pressed->start : m_pressed->end) + m_pressedAhead.first;
-		const double target = snap(at(mouse).first - m_resizeGrab);
+		const double target = snap(at(mouse).first - m_resizeGrab, edge);
 		return {{"events", ids}, {"edge", start ? "start" : "end"}, {"mode", m_sizingMode},
 			{"delta", samples(target) - samples(edge)}, {"zeroCrossing", zeroCrossing()}};
 	}
@@ -1203,6 +1315,164 @@ namespace gnubase::ui
 		root->QuerySelector(".ape-nudge-settings")->SetAttribute("menu", id);
 	}
 
+	void AudioPartEditor::makeSoloMenu()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::ElementDocument* document = root->GetOwnerDocument();
+		if (document == nullptr)
+			return;
+		const std::string id = "ape-solo-mode-" + m_name;
+		const Rml::ElementPtr holder = document->CreateElement("div");
+		holder->SetInnerRML(R"(<menu id=")" + id +
+			R"(">)"
+			R"(<menuitem ape-solo-mode="allParts" checked="">Solo All Parts</menuitem>)"
+			R"(<menuitem ape-solo-mode="editingMode">Solo follows 'Part Editing Mode'</menuitem></menu>)");
+		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		menu->AddEventListener(Rml::EventId::Click, this);
+		m_soloMenu = menu->GetObserverPtr();
+		root->QuerySelector(".ape-solo-mode")->SetAttribute("menu", id);
+	}
+
+	void AudioPartEditor::renderSolo()
+	{
+		if (!m_root)
+			return;
+		setClass(m_root->QuerySelector(".ape-solo"), "checked", m_view.value("soloEditor", false));
+		if (const Rml::Element* menu = m_soloMenu.get())
+			for (int i = 0; i < menu->GetNumChildren(); ++i)
+			{
+				Rml::Element* item = menu->GetChild(i);
+				if (attribute(*item, "ape-solo-mode") == m_view.value("soloEditorMode", "allParts"))
+					item->SetAttribute("checked", "");
+				else
+					item->RemoveAttribute("checked");
+			}
+	}
+
+	void AudioPartEditor::makeSnapMenus()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::ElementDocument* document = root != nullptr ? root->GetOwnerDocument() : nullptr;
+		if (document == nullptr)
+			return;
+		std::string contents = R"(<menu id="ape-snap-type-)" + m_name + R"(">)";
+		for (const char* item : g_snapTypeItems)
+			contents += item;
+		contents += "</menu>";
+		const Rml::ElementPtr snapHolder = document->CreateElement("div");
+		snapHolder->SetInnerRML(contents);
+		Rml::Element* snapMenu = document->AppendChild(snapHolder->RemoveChild(snapHolder->GetFirstChild()));
+		snapMenu->AddEventListener(Rml::EventId::Click, this);
+		localize(*snapMenu, m_strings);
+		m_snapTypeMenu = snapMenu->GetObserverPtr();
+		if (Rml::Element* button = root->QuerySelector(".ape-snap-type"))
+			button->SetAttribute("menu", snapMenu->GetId());
+		const std::string gridId = "ape-grid-type-" + m_name;
+		const Rml::ElementPtr gridHolder = document->CreateElement("div");
+		gridHolder->SetInnerRML(R"(<menu id=")" + gridId + R"("></menu>)");
+		Rml::Element* gridMenu = document->AppendChild(gridHolder->RemoveChild(gridHolder->GetFirstChild()));
+		gridMenu->AddEventListener(Rml::EventId::Click, this);
+		m_gridTypeMenu = gridMenu->GetObserverPtr();
+		if (Rml::Element* button = root->QuerySelector(".ape-grid-type"))
+			button->SetAttribute("menu", gridId);
+	}
+
+	void AudioPartEditor::rebuildGridTypeMenu(engine::GridFormat format)
+	{
+		Rml::Element* menu = m_gridTypeMenu.get();
+		if (menu == nullptr)
+			return;
+		const std::vector<engine::GridType> types = engine::gridTypes(format);
+		const Rml::ElementDocument* document = menu->GetOwnerDocument();
+		if (document == nullptr)
+			return;
+		std::string contents;
+		for (const engine::GridType type : types)
+			for (const auto& [name, item] : g_gridTypeItems)
+				if (name == engine::gridTypeName(type))
+				{
+					contents += item;
+					break;
+				}
+		menu->SetInnerRML(contents);
+		localize(*menu, m_strings);
+		m_gridMenuFormat = format;
+	}
+
+	void AudioPartEditor::renderSnap()
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr || !m_nudgeSnap)
+			return;
+		const engine::SnapSettings snap = *m_nudgeSnap;
+		Rml::Element* button = root->QuerySelector(".ape-snap-type");
+		if (const Rml::Element* menu = m_snapTypeMenu.get())
+		{
+			const std::string chosen = engine::snapTypeName(snap.type);
+			for (int i = 0; i < menu->GetNumChildren(); ++i)
+			{
+				Rml::Element* item = menu->GetChild(i);
+				const bool is = attribute(*item, "ape-snap-type") == chosen;
+				setChecked(item, is);
+				if (is)
+					setInner(button, item->GetInnerRML());
+			}
+		}
+		// The grid types of the editor's ruler format (p. 697), as the project window's menu lists them.
+		const engine::GridFormat format =
+			engine::gridFormatFromName(timeFormatName(rulerFormat())).value_or(snap.format);
+		if (!m_gridMenuFormat || *m_gridMenuFormat != format)
+			rebuildGridTypeMenu(format);
+		button = root->QuerySelector(".ape-grid-type");
+		if (const Rml::Element* menu = m_gridTypeMenu.get())
+		{
+			const engine::GridType chosen = snap.grid();
+			bool listed = false;
+			for (int i = 0; i < menu->GetNumChildren(); ++i)
+			{
+				Rml::Element* item = menu->GetChild(i);
+				const std::optional<engine::GridType> type =
+					engine::gridTypeFromName(attribute(*item, "ape-grid-type"));
+				const bool is = type && *type == chosen;
+				setChecked(item, is);
+				if (is)
+				{
+					setInner(button, item->GetInnerRML());
+					listed = true;
+				}
+			}
+			// A grid of another format stays on the button, as in the project window.
+			if (!listed && button != nullptr)
+				for (const auto& [name, item] : g_gridTypeItems)
+					if (name == engine::gridTypeName(chosen))
+					{
+						std::string text = item;
+						for (size_t at; (at = text.find("menuitem")) != std::string::npos;)
+							text.replace(at, 8, "span");
+						setInner(button, text);
+						localize(*button, m_strings);
+						break;
+					}
+		}
+	}
+
+	void AudioPartEditor::snapSetting(Rml::Element& item)
+	{
+		if (!m_nudgeSnap)
+			return;
+		if (item.HasAttribute("ape-snap-type"))
+			changeGridSettings(false, {{"type", attribute(item, "ape-snap-type")}});
+		else if (item.HasAttribute("ape-grid-type"))
+			changeGridSettings(false,
+				{{"grid", attribute(item, "ape-grid-type")},
+					{"format", engine::gridFormatName(m_gridMenuFormat.value_or(m_nudgeSnap->format))}});
+	}
+
+	void AudioPartEditor::followTransport(const Json& status)
+	{
+		m_cursor = status.value("position", int64_t{0});
+	}
+
 	engine::GridFormat AudioPartEditor::nudgeFormat() const
 	{
 		const engine::GridFormat primary =
@@ -1214,7 +1484,10 @@ namespace gnubase::ui
 
 	void AudioPartEditor::renderNudge()
 	{
-		if (!m_root || !m_nudge || !m_nudgeSnap)
+		if (!m_root)
+			return;
+		renderSnap();
+		if (!m_nudge || !m_nudgeSnap)
 			return;
 		setClass(m_root->QuerySelector(".ape-snap"), "checked", m_nudgeSnap->on);
 		setClass(m_root->QuerySelector(".ape-snap-zero"), "checked", m_nudgeSnap->zeroCrossing);
@@ -1279,7 +1552,7 @@ namespace gnubase::ui
 				if (--m_gridSettingsPending.at(static_cast<size_t>(nudge)) == 0 && result.ok())
 					takeGridSettings(nudge, result.value);
 				if (!result.ok())
-					logging::warning("The audio part editor can't change the nudge grid: {}", result.error);
+					logging::warning("The audio part editor can't change the grid settings: {}", result.error);
 			});
 	}
 
@@ -1372,7 +1645,10 @@ namespace gnubase::ui
 		m_auditioning = true;
 		m_auditionTrack = track;
 		renderAudition();
-		m_binding.send("audition.start", {{"track", track}, {"position", position}, {"end", end}},
+		Json parameters = {{"track", track}, {"position", position}, {"end", end}};
+		if (m_auditionLevel < 1.0)
+			parameters["level"] = m_auditionLevel;
+		m_binding.send("audition.start", std::move(parameters),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired() || result.ok())
@@ -1522,17 +1798,39 @@ namespace gnubase::ui
 		return m_nudgeSnap && m_nudgeSnap->zeroCrossing;
 	}
 
-	// To the project's quantize grid (quantize.set), from the project start, while the project's snap is on.
-	double AudioPartEditor::snap(double seconds) const
+	// To the project's snap settings (snap.set, pp. 105-109, 696-697): its grid of the format in use, the other
+	// events' edges and snap points, and the cursor when near, as snap.position does.
+	double AudioPartEditor::snap(double seconds, std::optional<double> from) const
 	{
 		if (!m_nudgeSnap || !m_nudgeSnap->on)
 			return seconds;
 		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
-		const std::string grid = m_project.value("quantize", Json::object()).value("grid", std::string("1/16"));
-		const auto step =
-			static_cast<double>(engine::midi::noteValueFromString(grid).value_or(engine::midi::NoteValue{}).ticks());
-		return time.tempo.toSeconds(
-			std::llround(std::round(static_cast<double>(time.tempo.toTicks(seconds)) / step) * step));
+		engine::SnapGrid grid;
+		grid.tempo = time.tempo;
+		grid.signatures = time.signatures;
+		grid.sampleRate = time.sampleRate;
+		grid.quantize = engine::midi::quantizeSettingsFromJson(m_project.value("quantize", Json::object()));
+		grid.frameRate = m_nudgeSnap->format == engine::GridFormat::UserFrames
+			? time::FrameRate{time.userFramesPerSecond, false, false}
+			: time.frameRate;
+		grid.startTime = time.startTime;
+		engine::SnapTarget target;
+		target.position = samples(seconds);
+		if (from)
+			target.from = samples(*from);
+		target.cursor = m_cursor;
+		target.range = std::llround(time.sampleRate / 10.0); // as snap.position's default
+		for (const Event& event : m_events)
+		{
+			if (selected(event) || event.outside)
+				continue;
+			target.magnets.push_back(samples(event.shownStart));
+			target.magnets.push_back(samples(event.shownEnd));
+			if (event.snapPoint)
+				target.magnets.push_back(samples(*event.snapPoint));
+		}
+		const time::Position snapped = engine::snap(*m_nudgeSnap, grid, target);
+		return static_cast<double>(time::toSamples(snapped, time.tempo, time.sampleRate)) / time.sampleRate;
 	}
 
 	bool AudioPartEditor::dragged(const Rml::Event& event)
@@ -1724,6 +2022,13 @@ namespace gnubase::ui
 			}
 			if (event.GetCurrentElement() == m_nudgeMenu.get())
 				nudgeSetting(*event.GetTargetElement());
+			if (event.GetCurrentElement() == m_snapTypeMenu.get() || event.GetCurrentElement() == m_gridTypeMenu.get())
+				snapSetting(*event.GetTargetElement());
+			if (withAttribute(event.GetTargetElement(), "ape-solo", m_root.get()) != nullptr)
+				m_binding.send("editor.set", {{"editor", m_name}, {"soloEditor", !m_view.value("soloEditor", false)}});
+			if (event.GetCurrentElement() == m_soloMenu.get() && target->HasAttribute("ape-solo-mode"))
+				m_binding.send(
+					"editor.set", {{"editor", m_name}, {"soloEditorMode", attribute(*target, "ape-solo-mode")}});
 			if (target->IsClassSet("ape-info-toggle"))
 			{
 				Rml::Element* root = m_root.get();
@@ -1748,6 +2053,8 @@ namespace gnubase::ui
 					setTool(*tool);
 			break;
 		case Rml::EventId::Change:
+			if (target->IsClassSet("ape-audition-volume")) // decibels, 0 at the top
+				m_auditionLevel = std::pow(10.0, event.GetParameter<float>("value", 0.0F) / 20.0);
 			if (target->HasAttribute("field"))
 				editInfo(attribute(*target, "field"), event.GetParameter<Rml::String>("value", ""));
 			break;
@@ -1796,7 +2103,8 @@ namespace gnubase::ui
 	{
 		listen(false);
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
-		const bool rectangle = gesture == Gesture::SelectRectangle || gesture == Gesture::MuteRectangle;
+		const bool rectangle = gesture == Gesture::SelectRectangle || gesture == Gesture::MuteRectangle ||
+			gesture == Gesture::ZoomRectangle;
 		renderRectangle();
 		m_rectangleBase.clear();
 		const bool sized = gesture == Gesture::ResizeStart || gesture == Gesture::ResizeEnd;
@@ -1857,10 +2165,14 @@ namespace gnubase::ui
 			return;
 		if (m_tool == AudioPartTool::Zoom)
 		{
-			// The zoom tool zooms in by 2 around the click, with Alt (Opt) out (p. 101).
-			const double seconds = at(event).first;
-			zoomAround(event.GetParameter("alt_key", 0) != 0 ? 2.0 : 0.5, seconds,
-				(seconds - m_zoom.from()) / m_zoom.length());
+			// The zoom tool zooms in by 2 around the click, with Alt (Opt) out, or to the time of a rectangle dragged
+			// (p. 101; vertically too only with Zoom Tool Standard Mode off, and the editor has no vertical zoom).
+			m_pressed.reset();
+			m_pressedMouse = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+			m_dragged = false;
+			m_zoomOut = event.GetParameter("alt_key", 0) != 0;
+			startRectangle(false, false);
+			m_gesture = Gesture::ZoomRectangle;
 			return;
 		}
 		const bool shift = event.GetParameter("shift_key", 0) != 0;
@@ -1991,6 +2303,8 @@ namespace gnubase::ui
 				if (end <= position)
 					return; // after the part's end
 				parameters["end"] = end;
+				if (m_auditionLevel < 1.0)
+					parameters["level"] = m_auditionLevel;
 			}
 			m_auditioned = part->second.track;
 			m_auditioning = false; // the tool's audition replaces the button's
@@ -2059,6 +2373,11 @@ namespace gnubase::ui
 
 	void AudioPartEditor::release(Rml::Event& event)
 	{
+		if (m_gesture == Gesture::ZoomRectangle)
+		{
+			releaseZoomRectangle(event);
+			return;
+		}
 		if (rectangleGesture())
 		{
 			releaseRectangle(event);

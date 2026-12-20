@@ -22,7 +22,8 @@ namespace Rml
 // The Inserts rack shared by the inspector, the mixer strips and the channel settings window (#113,
 // docs/features/plugin-slots.md): one row per plugin slot with its bypass and activate switches, its name, which opens
 // the effect selector for an empty slot or the control panel for a loaded one, its edit button, the split row, and the
-// slot's context menu, plus the effect selector #<prefix>-effect-menu and slot context menu #<prefix>-insert-menu in
+// slot's context menu; a loaded slot's control panel has the Preset Management pop-up at its top, plus the effect
+// selector #<prefix>-effect-menu, preset menu #<prefix>-preset-menu and slot context menu #<prefix>-insert-menu in
 // the document's body. Use it on the UI thread; the binding, the strings and the root must outlive it.
 namespace gnubase::ui
 {
@@ -62,6 +63,14 @@ namespace gnubase::ui
 		void fillEffectMenu();
 		void openEffectMenu(Rml::Element& name, uint64_t channel, int slot);
 		void effectMenuClick(Rml::Event& event);
+		void openPresetMenu(Rml::Element& anchor, uint64_t slot, const std::string& plugin);
+		void requestPresets(uint64_t slot, const std::string& plugin);
+		void fillPresetMenu();
+		void presetMenuClick(Rml::Element& target);
+		void presetsChanged(const engine::Event& event);
+		void openPresetDialog(uint64_t slot);
+		void closedPresetDialog(Rml::Event& event);
+		std::string presetPlugin(uint64_t slot) const;
 		void insertMenuClick(Rml::Element& target);
 		void changeInsert(Rml::Element& control, const Rml::Event& event);
 		void assignQuickControl(int slot);
@@ -75,7 +84,7 @@ namespace gnubase::ui
 		uint64_t trackOfChannel(uint64_t channel) const;
 		std::string stepKey(uint64_t channel, const std::string& name) const;
 		std::string fieldValue(const std::string& key, const std::string& value, uint64_t read) const;
-		static std::string panelRml(const std::string& slot, const engine::Json& plugin);
+		std::string panelRml(const std::string& slot, const engine::Json* plugin);
 		std::string quickSlotsMenuRml() const;
 
 		EngineBinding& m_binding;
@@ -83,9 +92,12 @@ namespace gnubase::ui
 		std::string m_stepOwner;
 		std::string m_effectMenuId;
 		std::string m_insertMenuId;
+		std::string m_presetMenuId;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_effectMenu;
 		Rml::ObserverPtr<Rml::Element> m_insertMenu;
+		Rml::ObserverPtr<Rml::Element> m_presetMenu;
+		Rml::ObserverPtr<Rml::Element> m_presetDialog;
 		std::function<void()> m_showAgain;
 		engine::Json m_processors = engine::Json::array();
 		engine::Json m_plugins = engine::Json::object();
@@ -95,6 +107,11 @@ namespace gnubase::ui
 		const engine::Json* m_project = nullptr;
 		uint64_t m_effectMenuChannel = 0;
 		int m_effectMenuSlot = -1;
+		uint64_t m_presetSlot = 0;
+		std::string m_presetPlugin;
+		engine::Json m_presets = engine::Json::array();
+		uint64_t m_presetRequest = 0;
+		uint64_t m_presetDialogSlot = 0;
 		uint64_t m_menuChannel = 0;
 		uint64_t m_menuTrack = 0;
 		int m_menuSlot = -1;
@@ -108,6 +125,7 @@ namespace gnubase::ui
 		Subscription m_reset;
 		Subscription m_settingsChanged;
 		Subscription m_pluginsChanged;
+		Subscription m_presetsChanged;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

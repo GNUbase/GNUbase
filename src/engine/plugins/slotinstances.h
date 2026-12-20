@@ -74,9 +74,12 @@ namespace gnubase::engine::plugins
 		void update(const std::vector<Wanted>& slots, double sampleRate, uint32_t maxFrames);
 		// [command thread] The processor for a slot's node, or none while its plugin isn't ready.
 		std::shared_ptr<PluginSlot> processor(uint64_t slot) const;
-		// [command thread] The parameters the slot's plugin reported when it was made, and their values then; empty for
-		// no slot or while its plugin isn't made.
+		// [command thread] The parameters the slot's plugin reported when it was made or it asked for a rescan, and
+		// their values then; empty for no slot or while its plugin isn't made.
 		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;
+		// [command thread] The slots whose plugin asked for a parameter rescan since the last call, with the
+		// HostParams::Rescan flags, and clears them.
+		std::map<uint64_t, uint32_t> takeRescans();
 		// [command thread] The slot plugin's own text for a parameter value, or the value a text names; nullopt for no
 		// slot or plugin, no Params extension, or a plugin that doesn't convert it.
 		ParameterText parameterValueToText(uint64_t slot, uint32_t parameter, double value) const;
@@ -94,8 +97,9 @@ namespace gnubase::engine::plugins
 			bool ok = false;
 			std::vector<uint8_t> data;
 		};
-		// What opening or closing a slot's plugin editor returned. changed says whether it opened or closed an
-		// editor: an open editor asked to open again, or a closed one asked to close, is a no-op with changed false.
+		// What opening, closing or resizing a slot's plugin editor returned. changed says whether it opened or closed
+		// an editor: an open editor asked to open again, or a closed one asked to close, is a no-op with changed false.
+		// shown is false while the plugin hid its editor.
 		struct EditorResult
 		{
 			bool ok = false;
@@ -103,6 +107,7 @@ namespace gnubase::engine::plugins
 			uint32_t width = 0;
 			uint32_t height = 0;
 			bool canResize = false;
+			bool shown = true;
 			bool changed = false;
 			std::string error;
 		};
@@ -127,12 +132,32 @@ namespace gnubase::engine::plugins
 			std::future<StateResult> result;
 		};
 		PendingSave saveState(uint64_t slot, plugin::StateContext context);
-		// [command thread] Starts opening or closing the slot's plugin editor on the plugin job thread.
+		// [command thread] Starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		PendingEditor openEditor(uint64_t slot, bool floating, double scale);
 		PendingEditor closeEditor(uint64_t slot);
+		PendingEditor resizeEditor(uint64_t slot, uint32_t width, uint32_t height);
+
+		// An editor change the plugin asked its host for (HostGui) or that the engine found (removal, failure,
+		// replacement): resized, shown, hidden or closed. Width and height are set for Resized only.
+		struct EditorEvent
+		{
+			enum class Kind : uint8_t
+			{
+				Resized,
+				Shown,
+				Hidden,
+				Closed,
+			};
+
+			Kind kind = Kind::Closed;
+			uint64_t slot = 0;
+			uint32_t width = 0;
+			uint32_t height = 0;
+		};
+
 		// [command thread] Closes the editors of slots whose plugin failed or changed host instance since it opened,
-		// and returns the slots whose editors closed since the last call, also those removed or replaced by update.
-		std::vector<uint64_t> takeClosedEditors();
+		// and returns the editor changes since the last call, also those of slots removed or replaced by update.
+		std::vector<EditorEvent> takeEditorEvents();
 		// [command thread] Identifies the slot's current plugin instance, or 0 without one; it changes whenever the
 		// slot's plugin instance is made again.
 		uint64_t slotGeneration(uint64_t slot) const;
@@ -180,7 +205,7 @@ namespace gnubase::engine::plugins
 		std::shared_ptr<Shared> m_shared;
 		std::map<uint64_t, std::shared_ptr<Instance>> m_instances;
 		std::vector<std::shared_ptr<Instance>> m_leaving; // to retire: they leave or change
-		std::vector<uint64_t> m_closedEditors;            // slots whose editors closed, until takeClosedEditors
+		std::vector<uint64_t> m_closedEditors;            // slots whose editors closed, until takeEditorEvents
 		uint64_t m_nextGeneration = 0;
 		double m_sampleRate = 0.0;
 		uint32_t m_maxFrames = 0;

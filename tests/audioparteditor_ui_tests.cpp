@@ -53,7 +53,7 @@ namespace
 	}
 
 	// An audio part from 0 to 2 seconds on a linear audio track, with the events first (0 to 0.5 seconds) and second
-	// (1 to 1.5 seconds) of a sine, selected in the project window. Snap is on: at 120 BPM the quantize grid's
+	// (1 to 1.5 seconds) of a sine, selected in the project window. Snap is on, on the quantize grid: at 120 BPM its
 	// sixteenths are an eighth of a second.
 	struct Fixture
 	{
@@ -65,7 +65,7 @@ namespace
 					if (command == "event.previewResize")
 						++resizePreviews;
 				});
-			app.call("snap.set", {{"on", true}});
+			app.call("snap.set", {{"on", true}, {"grid", "quantize"}});
 			test::Audio sine;
 			for (int64_t frame = 0; frame < 2 * g_second; ++frame)
 				sine.samples.push_back(static_cast<float>(0.5 * std::sin(static_cast<double>(frame) * 0.01)));
@@ -1709,7 +1709,7 @@ TEST_CASE("an open audio part editor follows the audio parts selected in the pro
 	CHECK(f.view().at("parts") == Json::array({other}));
 }
 
-TEST_CASE("the quantize commands are disabled in the audio part editor as it has no notes", "[ui]")
+TEST_CASE("the quantize commands are disabled in the audio part editor without a selected event", "[ui]")
 {
 	Fixture f;
 	f.open();
@@ -3686,7 +3686,7 @@ TEST_CASE("keys the user gives the nudge commands work in the audio part editor"
 	CHECK(f.app.call("event.get", {{"events", {f.part}}}).at("events").at(0).at("start") == 0);
 }
 
-TEST_CASE("commands bound everywhere quantize nothing from the audio part editor of the lower zone", "[ui]")
+TEST_CASE("commands bound everywhere quantize the selected events of the audio part editor of the lower zone", "[ui]")
 {
 	Fixture f;
 	f.open();
@@ -3694,10 +3694,100 @@ TEST_CASE("commands bound everywhere quantize nothing from the audio part editor
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
 	f.display.select({f.part});
 	focusLowerEditor(f);
+	Rml::Element* lowerZone = f.app.main().context().GetDocument(0)->GetElementById("lower-zone");
+	REQUIRE(lowerZone != nullptr);
+	// The app has the editor's selection once Quantize is enabled.
+	REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("edit.quantize", f.app.main(), lowerZone); }));
 	const size_t applied = f.ran("quantize.apply").size();
 	f.app.ui().key(std::nullopt, "Q");
+	REQUIRE(f.app.waitUntil([&] { return f.ran("quantize.apply").size() == applied + 1; }));
+	// The editor's selected event only: not the part the project window has selected around it.
+	const Json parameters = f.ran("quantize.apply").at(applied).at("parameters");
+	CHECK(parameters.at("events") == Json::array({f.second}));
+	CHECK(parameters.at("audioParts") == Json::array());
+	// With no event selected there is nothing to quantize, and the project window's part stays out of it.
+	f.app.call("editor.set", {{"editor", "lower"}, {"eventSelection", Json::array()}});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.ui().dom(std::nullopt, "#lower-zone .ape-event.selected", 0).at("elements").empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return !f.app.keys().canRun("edit.quantize", f.app.main(), lowerZone); }));
+	f.app.ui().key(std::nullopt, "Q");
 	f.app.call("engine.version");
-	CHECK(f.ran("quantize.apply").size() == applied);
+	CHECK(f.ran("quantize.apply").size() == applied + 1);
+}
+
+TEST_CASE("Quantize and Reset Quantize act on the selected events of the audio part editor", "[ui]")
+{
+	Fixture f;
+	f.open();
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* editorZone = window->context().GetDocument(0)->GetElementById("main-zone");
+	REQUIRE(editorZone != nullptr);
+	// The first event a little off the grid (1/25 s: the sixteenth grid steps an eighth of a second), the second on it.
+	const int64_t off = g_second / 25;
+	f.app.call("event.move", {{"events", {f.first}}, {"delta", off}});
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == off; }));
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	CHECK(f.app.keys().canRun("edit.quantize", *window, editorZone));
+	CHECK(f.app.keys().canRun("edit.resetQuantize", *window, editorZone));
+	const size_t before = f.steps();
+	f.app.keys().run("edit.quantize", Json::object(), *window, editorZone);
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == 0; }));
+	CHECK(f.event(f.second).at("position") == g_second);
+	CHECK(f.steps() == before + 1);
+	f.app.keys().run("edit.resetQuantize", Json::object(), *window, editorZone);
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == off; }));
+	CHECK(f.steps() == before + 2);
+	// An event that is not selected stays where it is.
+	f.app.call("event.move", {{"events", {f.second}}, {"delta", off}});
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("position") == g_second + off; }));
+	f.app.keys().run("edit.quantize", Json::object(), *window, editorZone);
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == 0; }));
+	CHECK(f.event(f.second).at("position") == g_second + off);
+}
+
+TEST_CASE("Create Groove Quantize Preset acts on the selected event of the audio part editor", "[ui]")
+{
+	Fixture f;
+	f.open();
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* editorZone = window->context().GetDocument(0)->GetElementById("main-zone");
+	REQUIRE(editorZone != nullptr);
+	// Without a selected event it is disabled, and the project window's part around the editor does not count.
+	CHECK(!f.app.keys().canRun("edit.createGrooveQuantize", *window, editorZone));
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	CHECK(f.app.keys().canRun("edit.createGrooveQuantize", *window, editorZone));
+	f.app.keys().run("edit.createGrooveQuantize", Json::object(), *window, editorZone);
+	// The sine has no hitpoints, so the engine refuses the preset; what counts is the event it was asked about.
+	REQUIRE(f.app.waitUntil([&] { return f.ran("quantize.extractGroove").size() == 1; }));
+	const Json parameters = f.ran("quantize.extractGroove").at(0).at("parameters");
+	CHECK(parameters.at("event") == f.second);
+	CHECK(!parameters.contains("part"));
+}
+
+TEST_CASE(
+	"Quantize from no zone takes the audio part editor's selected events before the project window's part", "[ui]")
+{
+	Fixture f;
+	f.open();
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* editorZone = window->context().GetDocument(0)->GetElementById("main-zone");
+	REQUIRE(editorZone != nullptr);
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	// The app has the editor's selection once Quantize is enabled in the editor's zone.
+	REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("edit.quantize", *window, editorZone); }));
+	const size_t applied = f.ran("quantize.apply").size();
+	f.app.keys().run("edit.quantize", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.ran("quantize.apply").size() == applied + 1; }));
+	// The editor's selected event only: not the part the project window has selected.
+	const Json parameters = f.ran("quantize.apply").at(applied).at("parameters");
+	CHECK(parameters.at("events") == Json::array({f.second}));
+	CHECK(parameters.at("audioParts") == Json::array());
 }
 
 TEST_CASE("the Audition button clears when another audition replaces it and closing the editor stops it", "[ui]")
@@ -3721,4 +3811,177 @@ TEST_CASE("the Audition button clears when another audition replaces it and clos
 	f.app.call("editor.close", {{"editor", "window"}});
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
 	CHECK(f.ran("audition.stop").size() == stops + 1);
+}
+
+TEST_CASE(
+	"the audio part editor's snap type and grid type menus set the project's snap settings and follow them", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto snap = [&] { return f.app.call("snap.get"); };
+	// The toolbar has both menus, showing the project's snap settings.
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements(".ape-snap-type").size() == 1 && f.elements(".ape-grid-type").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-snap-type").at(0).value("text", "") == "Grid"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-grid-type").at(0).value("text", "") == "Use Quantize"; }));
+	const size_t steps = f.steps();
+
+	// Picking a snap type sends it to the engine, and the button shows it.
+	f.click(of(".ape-snap-type"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("menuitem[ape-snap-type=eventsGridCursor]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-snap-type=eventsGridCursor]"));
+	REQUIRE(f.app.waitUntil([&] { return snap().at("type") == "eventsGridCursor"; }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements(".ape-snap-type").at(0).value("text", "") == "Events + Grid + Cursor"; }));
+	CHECK(f.has("menuitem[ape-snap-type=eventsGridCursor]", "checked"));
+	CHECK(!f.has("menuitem[ape-snap-type=grid]", "checked"));
+	f.app.ui().key(f.window, "Escape");
+
+	// Picking a grid type sends it too; the menu has the format's grid types.
+	f.click(of(".ape-grid-type"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[ape-grid-type=beat]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-grid-type=beat]"));
+	REQUIRE(f.app.waitUntil([&] { return snap().at("grid") == "beat"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-grid-type").at(0).value("text", "") == "Beat"; }));
+	CHECK(f.has("menuitem[ape-grid-type=beat]", "checked"));
+	CHECK(!f.has("menuitem[ape-grid-type=quantize]", "checked"));
+	f.app.ui().key(f.window, "Escape");
+	CHECK(f.steps() == steps);
+
+	// At 120 BPM the beat grid's lines are half a second apart: the first event dragged to 0.37 seconds goes to 0.5
+	// seconds, not to the quantize grid's 0.375.
+	f.drag(f.at(0.25, 0), f.at(0.62, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == g_second / 2; }));
+
+	// The menus follow changes from MCP: another snap type, grid and format.
+	f.app.call("snap.set", {{"type", "cursor"}, {"format", "seconds"}, {"grid", "10ms"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-snap-type").at(0).value("text", "") == "Cursor"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-grid-type").at(0).value("text", "") == "10ms"; }));
+	CHECK(f.has("menuitem[ape-snap-type=cursor]", "checked"));
+	CHECK(!f.has("menuitem[ape-snap-type=eventsGridCursor]", "checked"));
+	// The menu lists the grids of the editor's ruler format (p. 697), here Bars+Beats, not those of the snap
+	// settings' format; the button still shows the chosen grid.
+	CHECK(f.elements("menuitem[ape-grid-type=bar]").size() == 1);
+	CHECK(f.elements("menuitem[ape-grid-type=10ms]").empty());
+	CHECK(f.elements("menuitem[ape-grid-type]").size() == 4);
+
+	// The editor's ruler on Seconds while the project stays on Bars+Beats: the menu lists the time-based grids.
+	f.click(of(".ape-ruler-format"));
+	f.click(of("menuitem[ape-format=seconds]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[ape-grid-type=10ms]").size() == 1; }));
+	CHECK(f.elements("menuitem[ape-grid-type=bar]").empty());
+	CHECK(f.elements("menuitem[ape-grid-type]").size() == 4);
+	CHECK(f.has("menuitem[ape-grid-type=10ms]", "checked"));
+
+	// With the snap settings on Bars+Beats again, the menu keeps the ruler's grids, and a pick sends its format.
+	f.app.call("snap.set", {{"format", "barsBeats"}, {"grid", "beat"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-grid-type").at(0).value("text", "") == "Beat"; }));
+	CHECK(f.elements("menuitem[ape-grid-type=100ms]").size() == 1);
+	f.click(of(".ape-grid-type"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[ape-grid-type=100ms]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-grid-type=100ms]"));
+	REQUIRE(f.app.waitUntil([&] { return snap().at("grid") == "100ms" && snap().at("format") == "seconds"; }));
+}
+
+TEST_CASE("the Solo Editor button and its mode menu follow the editor's solo settings", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto view = [&] { return f.app.call("editor.get", {{"editor", "window"}}); };
+	CHECK_FALSE(f.has(".ape-solo", "checked"));
+	f.click(of(".ape-solo"));
+	REQUIRE(f.app.waitUntil([&] { return view().at("soloEditor") == true && f.has(".ape-solo", "checked"); }));
+	// The mode: Solo All Parts at first, then the one that follows the Part Editing Mode.
+	CHECK(f.elements("menuitem[ape-solo-mode=allParts]").at(0).at("attributes").contains("checked"));
+	f.click(of(".ape-solo-mode"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("menuitem[ape-solo-mode=editingMode]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-solo-mode=editingMode]"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return view().at("soloEditorMode") == "editingMode" &&
+				f.elements("menuitem[ape-solo-mode=editingMode]").at(0).at("attributes").contains("checked") &&
+				!f.elements("menuitem[ape-solo-mode=allParts]").at(0).at("attributes").contains("checked");
+		}));
+	// A change from the engine shows, and a second click turns Solo Editor off.
+	f.app.call("editor.set", {{"editor", "window"}, {"soloEditor", false}});
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-solo", "checked"); }));
+	f.click(of(".ape-solo"));
+	REQUIRE(f.app.waitUntil([&] { return view().at("soloEditor") == true && f.has(".ape-solo", "checked"); }));
+	f.click(of(".ape-solo"));
+	REQUIRE(f.app.waitUntil([&] { return view().at("soloEditor") == false && !f.has(".ape-solo", "checked"); }));
+}
+
+TEST_CASE("the Audition Volume slider sets the level of the Audition button and the play tool", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 1; }));
+	CHECK_FALSE(f.ran("audition.start").at(0).at("parameters").contains("level")); // full volume sends none
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.stop").size() == 1; }));
+	// A drag from the middle of the slider far to the left: its lowest, -40 dB.
+	const Json slider = f.box(".ape-audition-volume");
+	const auto y = static_cast<int>(slider.at("y").get<double>() + (slider.at("height").get<double>() / 2.0));
+	const auto x = static_cast<int>(slider.at("x").get<double>());
+	f.drag({"", 0, ui::Point{x + static_cast<int>(slider.at("width").get<double>() / 2.0), y}},
+		{"", 0, ui::Point{std::max(1, x - 300), y}});
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 2; }));
+	const double level = f.ran("audition.start").at(1).at("parameters").at("level").get<double>();
+	CHECK(level > 0.0);
+	CHECK(level < 0.1);
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.stop").size() == 2; }));
+	// The play tool plays at it too.
+	f.tool("play");
+	f.click(f.at(0.25, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 3; }));
+	CHECK(f.ran("audition.start").at(2).at("parameters").at("level").get<double>() == level);
+}
+
+TEST_CASE("the audio part editor's zoom tool zooms to a rectangle's time, and Escape drops it", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto shows = [&](double start, double end)
+	{
+		const Json found = f.elements(".ape-ruler");
+		if (found.empty())
+			return false;
+		const Json& attributes = found.at(0).at("attributes");
+		return std::abs(std::stod(attributes.value("start", "nan")) - start) < 0.02 &&
+			std::abs(std::stod(attributes.value("end", "nan")) - end) < 0.02;
+	};
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	f.tool("zoom");
+	const size_t before = f.steps();
+	// The rectangle shows while it drags, and the display zooms to its time, dragged in either direction.
+	f.press(f.at(1.0, 0));
+	f.moveTo(f.at(0.5, 1));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	CHECK(shows(0.0, 2.0));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.0); }));
+	CHECK(!f.has(".ape-rectangle", "shown"));
+	// Another rectangle within it: its time again.
+	f.press(f.at(0.0, 0, 0.5));
+	f.moveTo(f.at(0.25, 1, 0.5));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 0.75); }));
+	// Escape ends one without its effect, and the release after it does nothing.
+	f.press(f.at(0.0, 0, 0.25));
+	f.moveTo(f.at(0.125, 1, 0.25));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.app.ui().key(f.window, "Escape");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-rectangle", "shown"); }));
+	f.release();
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shows(0.5, 0.75));
+	CHECK(f.steps() == before);
 }

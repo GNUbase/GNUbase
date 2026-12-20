@@ -334,6 +334,15 @@
 	{
 		image-color: #9a6500;
 	}
+	button.toggle.trim.checked
+	{
+		decorator: svg-ninepatch(toggle-mute.svg, 6 6 6 6);
+		color: #17202d;
+	}
+	button.toggle.trim.checked svg.icon
+	{
+		image-color: #17202d;
+	}
 	input.text, input.password, textarea
 	{
 		decorator: svg-ninepatch(field-normal.svg, 6 6 6 6);
@@ -542,6 +551,14 @@
 	{
 		color: #566273;
 		stroke-color: #566273;
+	}
+	crossfadedisplay .area
+	{
+		background-color: #d3e4f8;
+	}
+	crossfadedisplay waveform.in
+	{
+		color: #0f488c;
 	}
 	ruler
 	{
@@ -1273,6 +1290,11 @@
 		background-color: #0969da;
 		color: #eef1f5;
 	}
+	.key-editor-key.drum-sound.drop-target
+	{
+		background-color: #6554c0;
+		color: #eef1f5;
+	}
 	.drum-sound-mute
 	{
 		font-size: 9dp;
@@ -1588,6 +1610,38 @@
 	.sampler-slice.dragged .sampler-slice-line
 	{
 		background-color: #17202d;
+	}
+	.sampler-envelope-graph
+	{
+		background-color: #ffffff;
+	}
+	.sampler-node-stem
+	{
+		background-color: #566273;
+	}
+	.sampler-node-dot
+	{
+		background-color: #0969da;
+		border-width: 1dp;
+		border-color: #ffffff;
+	}
+	.sampler-node.sustain .sampler-node-dot
+	{
+		background-color: #6554c0;
+	}
+	.sampler-node.selected .sampler-node-dot
+	{
+		border-color: #17202d;
+	}
+	.sampler-node.focused .sampler-node-dot, .sampler-node.dragged .sampler-node-dot
+	{
+		background-color: #17202d;
+	}
+	.sampler-node-rect
+	{
+		background-color: #17202d33;
+		border-width: 1px;
+		border-color: #17202d;
 	}
 	.sampler-bar:hover, .sampler-bar.dragged
 	{
@@ -2119,6 +2173,10 @@
 	button.toggle.write.writing-plugin:focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-off.svg, 6 6 6 6);
+	}
+	button.toggle.trim.checked:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-mute.svg, 6 6 6 6);
 	}
 	input.checkbox:focus-visible
 	{

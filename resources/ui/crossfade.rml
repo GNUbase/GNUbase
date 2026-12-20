@@ -25,7 +25,18 @@
      (pp. 390-392): Symmetric Fades moves both together, and equal gain and equal power always share the fade in's;
      the Splice Point Offset field shows their distance in percent, and each display marks its splice with a dashed
      line, its curve and faded waveform stretched around it. OK sends the splice points (crossfade.set), and As
-     Default, Save Preset, Recall Default and the presets keep them. -->
+     Default, Save Preset, Recall Default and the presets keep them. The crossfade display above them (p. 389) shows
+     both events in one display, the area where they overlap shaded, each event's waveform as it is and as its fade
+     plays it, the fades' curves and, as a handle at the top of each dashed splice line, the Overlap controls: a
+     drag of a handle (p. 392) is an edit of its Overlap field. Zoom In and Zoom Out zoom around the middle of the
+     view, the arrows scroll it, and Zoom to Fade (p. 391) fits it to the crossfade area with half its length of the
+     events around it; Auto Zoom, on at first, fits it again after every nudge, length or preset. The display's
+     handles (pp. 393-395): the length handle of a fade is an edit of its Length field that keeps the splice point where
+     it is, the resize handle resizes the area with the splice point going along and the middle handle moves the fade,
+     both as crossfade.nudge. Previous and Next (Select Crossfade, p. 392) show the track's neighbouring crossfade,
+     and Project Selection Follows Fade selects its events in the project window. The Volume fields are the events'
+     volumes (audioEvent.set, sent with OK in one undo step with the crossfade), the Volume slider the audition's level
+     (audition.start). -->
 <rml>
 <head>
 	<title>Crossfade</title>
@@ -44,7 +55,7 @@
 		{
 			display: flex;
 			align-items: center;
-			height: 28dp;
+			height: 26dp;
 		}
 
 		.field .label
@@ -59,8 +70,18 @@
 
 		.field .label.after
 		{
-			width: 130dp;
+			width: 150dp;
 			margin-left: 12dp;
+		}
+
+		.field input.text.short
+		{
+			width: 80dp;
+		}
+
+		.field button.nudge
+		{
+			min-width: 40dp;
 		}
 
 		.field button
@@ -83,7 +104,7 @@
 		fadedisplay
 		{
 			width: 250dp;
-			height: 80dp;
+			height: 60dp;
 		}
 
 		#crossfade-displays
@@ -91,6 +112,24 @@
 			display: flex;
 			justify-content: space-between;
 			margin: 8dp 12dp 0 12dp;
+		}
+
+		crossfadedisplay
+		{
+			width: 576dp;
+			height: 80dp;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#crossfade-zoom .label, #crossfade-select .label
+		{
+			margin-left: 12dp;
+		}
+
+		#crossfade-select slider
+		{
+			width: 70dp;
+			margin-left: 6dp;
 		}
 
 		#crossfade-message
@@ -108,10 +147,23 @@
 		Crossfade = {}
 		local dialog = Crossfade
 
-		local shapes = {{"linear", "Linear"}, {"exponential", "Exponential"}, {"logarithmic", "Logarithmic"},
-			{"sCurve", "S-Curve"}, {"equalPower", "Equal Power"}}
-		local modes = {{"equalGain", "Equal Gain"}, {"equalPower", "Equal Power"}, {"custom", "Custom"}}
-		local interpolations = {{"spline", "Spline"}, {"dampedSpline", "Damped Spline"}, {"linear", "Linear"}}
+		local shapes = {
+			{"linear", gnubase.ui.translate{id="crossfadeEditor.shapeLinear"}},
+			{"exponential", gnubase.ui.translate{id="crossfadeEditor.shapeExponential"}},
+			{"logarithmic", gnubase.ui.translate{id="crossfadeEditor.shapeLogarithmic"}},
+			{"sCurve", gnubase.ui.translate{id="crossfadeEditor.shapeSCurve"}},
+			{"equalPower", gnubase.ui.translate{id="crossfadeEditor.shapeEqualPower"}}
+		}
+		local modes = {
+			{"equalGain", gnubase.ui.translate{id="crossfadeEditor.modeEqualGain"}},
+			{"equalPower", gnubase.ui.translate{id="crossfadeEditor.modeEqualPower"}},
+			{"custom", gnubase.ui.translate{id="crossfadeEditor.modeCustom"}}
+		}
+		local interpolations = {
+			{"spline", gnubase.ui.translate{id="crossfadeEditor.interpolationSpline"}},
+			{"dampedSpline", gnubase.ui.translate{id="crossfadeEditor.interpolationDampedSpline"}},
+			{"linear", gnubase.ui.translate{id="crossfadeEditor.interpolationLinear"}}
+		}
 		-- The shape an equal gain crossfade's fade out gets for the fade in's (crossfade.set's mirrorShape): a fade
 		-- out plays the fade in's curve backwards. Equal power is no shape such a crossfade can have.
 		local mirroredShapes = {linear = "linear", exponential = "logarithmic", logarithmic = "exponential",
@@ -129,7 +181,8 @@
 			local options = {}
 			for _, choice in ipairs(choices) do
 				options[#options + 1] = '<option value="' .. escape(choice[1]) .. '"' ..
-					(choice[1] == current and " selected" or "") .. ">" .. escape(choice[2]) .. "</option>"
+					(choice[1] == current and " selected" or "") .. (choice[3] and ' data-i18n-user=""' or "") ..
+					">" .. escape(choice[2]) .. "</option>"
 			end
 			return '<select id="' .. id .. '"' .. (onchange and (' onchange="' .. onchange .. '"') or "") ..
 				(attributes or "") .. ">" .. table.concat(options) .. "</select>"
@@ -141,6 +194,10 @@
 		end
 
 		local function milliseconds(value)
+			return string.format("%.1f", value)
+		end
+
+		local function decibels(value)
 			return string.format("%.1f", value)
 		end
 
@@ -201,6 +258,10 @@
 				if display ~= nil then
 					display:SetAttribute("splice", string.format("%.15g", value))
 				end
+				local area = document:GetElementById("crossfade-area-display")
+				if area ~= nil then
+					area:SetAttribute(side .. "-splice", string.format("%.15g", value))
+				end
 				if fields then
 					local text = percent(value)
 					dialog.shownOverlap[side] = {text, value}
@@ -227,7 +288,7 @@
 			local text = valueOf(document, "crossfade-" .. side .. "-overlap")
 			local value = tonumber(text)
 			if value == nil or value <= 0 or value >= 100 then
-				message(document, false, "Overlaps must be percentages above 0 and below 100")
+				message(document, false, gnubase.ui.translate{id="crossfadeEditor.overlapsError"})
 				return
 			end
 			dialog.splices[side] = value / 100
@@ -257,6 +318,10 @@
 			display:SetAttribute("shape", curve.shape)
 			display:SetAttribute("interpolation", curve.interpolation)
 			display:SetAttribute("points", table.concat(points, " "))
+			local area = document:GetElementById("crossfade-area-display")
+			area:SetAttribute(side .. "-shape", curve.shape)
+			area:SetAttribute(side .. "-interpolation", curve.interpolation)
+			area:SetAttribute(side .. "-points", table.concat(points, " "))
 		end
 
 		-- Gives the fade's shape and Curve Type fields the curve shown.
@@ -418,6 +483,8 @@
 			local where = gnubase.event.get{events = {dialog.from, dialog.to}}.events
 			dialog.areaStart = where[2].start
 			dialog.areaEnd = where[1]["end"]
+			dialog.outStart = where[1].start
+			dialog.inEnd = where[2]["end"]
 			dialog.overlap = (dialog.areaEnd - dialog.areaStart) / dialog.rate * 1000
 			return crossfade.length > 0 and crossfade.length / dialog.inRate or dialog.overlap,
 				crossfade.outLength > 0 and crossfade.outLength / dialog.outRate or dialog.overlap
@@ -444,16 +511,22 @@
 			dialog.to = tonumber(document:GetAttribute("to"))
 			local project = gnubase.project.get()
 			local crossfade = nil
+			-- The volumes of the two events as their fields show them (p. 390).
+			dialog.volumes = {}
 			for _, event in ipairs(project.audioEvents) do
 				if event.id == dialog.from then
 					dialog.outRate = framesPerMs(project, event)
+					dialog.volumes.out = decibels(event.volume)
 				elseif event.id == dialog.to then
+					dialog.volumes["in"] = decibels(event.volume)
 					dialog.inRate = framesPerMs(project, event)
 					dialog.track = event.track
 					crossfade = event.crossfade
 				end
 			end
 			dialog.rate = project.sampleRate
+			dialog.viewStart = nil -- fitted to the area by showWaves
+			dialog.holding = false
 			dialog.readSources(project)
 			local inLength, outLength = dialog.readArea(crossfade)
 			-- What the length fields show, and the clip frames they stand for while they show it.
@@ -480,36 +553,52 @@
 					interpolation = crossfade.outInterpolation or "spline"}}
 			local function curveFields(side, label)
 				local onchange = "Crossfade.chooseCurve(document, '" .. side .. "')"
+				local title = escape(gnubase.ui.translate{id="crossfadeEditor.curveType", arguments={fade=label}})
 				-- The shape and, next to it, the Curve Type.
 				return field(label, dropDown("crossfade-" .. side .. "-shape", shapes, curves[side].shape, onchange) ..
 					dropDown("crossfade-" .. side .. "-interpolation", interpolations, curves[side].interpolation,
-						onchange, ' class="curve-type" title="' .. label .. ' Curve Type"'))
+						onchange, ' class="curve-type" title="' .. title .. '"'))
 			end
+			local fadeOut = gnubase.ui.translate{id="crossfadeEditor.fadeOut"}
+			local fadeIn = gnubase.ui.translate{id="crossfadeEditor.fadeIn"}
 			document:GetElementById("crossfade-fields").inner_rml =
-				field("Mode", dropDown("crossfade-mode", modes, crossfade.mode,
+				field(gnubase.ui.translate{id="crossfadeEditor.mode"}, dropDown("crossfade-mode", modes, crossfade.mode,
 					"Crossfade.chooseMode(document)")) ..
-				curveFields("out", "Fade Out") ..
-				field("Fade Out Length (ms)", '<input type="text" id="crossfade-out-length" value="' ..
+				curveFields("out", fadeOut) ..
+				field(gnubase.ui.translate{id="crossfadeEditor.fadeOutLength"},
+					'<input type="text" class="short" id="crossfade-out-length" value="' ..
 					milliseconds(outLength) .. '" onchange="' .. linked("out-length", "in-length") ..
-					' Crossfade.showWaves(document)"/>') ..
-				field("Fade Out Overlap (%)", '<input type="text" id="crossfade-out-overlap" value="' ..
+					' Crossfade.showWaves(document)"/><span class="label after">' ..
+					escape(gnubase.ui.translate{id="crossfadeEditor.fadeOutOverlap"}) ..
+					'</span><input type="text" class="short" id="crossfade-out-overlap" value="' ..
 					percent(outSplice) .. '" onchange="Crossfade.chooseOverlap(document, \'out\')"/>') ..
-				curveFields("in", "Fade In") ..
-				field("Fade In Length (ms)", '<input type="text" id="crossfade-in-length" value="' ..
+				curveFields("in", fadeIn) ..
+				field(gnubase.ui.translate{id="crossfadeEditor.fadeInLength"},
+					'<input type="text" class="short" id="crossfade-in-length" value="' ..
 					milliseconds(inLength) .. '" onchange="' .. linked("in-length", "out-length") ..
-					' Crossfade.showWaves(document)"/>') ..
-				field("Fade In Overlap (%)", '<input type="text" id="crossfade-in-overlap" value="' ..
+					' Crossfade.showWaves(document)"/><span class="label after">' ..
+					escape(gnubase.ui.translate{id="crossfadeEditor.fadeInOverlap"}) ..
+					'</span><input type="text" class="short" id="crossfade-in-overlap" value="' ..
 					percent(inSplice) .. '" onchange="Crossfade.chooseOverlap(document, \'in\')"/>') ..
-				'<div class="field"><span class="label">Splice Point Offset (%)</span>' ..
+				field(gnubase.ui.translate{id="crossfadeEditor.fadeOutVolume"},
+					'<input type="text" class="short" id="crossfade-out-volume" value="' ..
+					dialog.volumes.out .. '"/><span class="label after">' ..
+					escape(gnubase.ui.translate{id="crossfadeEditor.fadeInVolume"}) ..
+					'</span><input type="text" class="short" id="crossfade-in-volume" value="' .. dialog.volumes["in"] ..
+					'"/>') ..
+				'<div class="field"><span class="label">' ..
+				escape(gnubase.ui.translate{id="crossfadeEditor.spliceOffset"}) .. '</span>' ..
 				'<textdisplay id="crossfade-splice-offset" value="' .. percent(outSplice - inSplice) .. '"/>' ..
-				'<span class="label after">Symmetric Fades</span>' ..
-				'<input type="checkbox" id="crossfade-symmetric"/></div>'
+				'<span class="label after">' ..
+				escape(gnubase.ui.translate{id="crossfadeEditor.symmetricFades"}) ..
+				'</span><input type="checkbox" id="crossfade-symmetric"/></div>'
 			dialog.curves = curves
 			dialog.showCurve(document, "in")
 			dialog.showCurve(document, "out")
 			dialog.applyMode(document)
 			dialog.showPresets(document, "")
 			dialog.showWaves(document)
+			dialog.showSelect(document)
 			-- Peaks still being made show when they are.
 			FadeWaves.stop(dialog.following)
 			dialog.following = FadeWaves.follow(function() return {dialog.outSource, dialog.inSource} end,
@@ -577,19 +666,37 @@
 			parameters.length = frames(document, "crossfade-in-length", dialog.inRate)
 			parameters.outLength = frames(document, "crossfade-out-length", dialog.outRate)
 			if parameters.length == nil or parameters.outLength == nil then
-				finish(document, false, "Lengths must be numbers of milliseconds")
+				finish(document, false, gnubase.ui.translate{id="crossfadeEditor.lengthsError"})
 				return
 			end
 			local inOverlap, outOverlap = overlapValues(document)
 			if inOverlap == nil or outOverlap == nil then
-				finish(document, false, "Overlaps must be percentages above 0 and below 100")
+				finish(document, false, gnubase.ui.translate{id="crossfadeEditor.overlapsError"})
 				return
 			end
 			parameters.splicePoint = inOverlap
 			if parameters.mode == "custom" then
 				parameters.outSplicePoint = outOverlap
 			end
-			finish(document, pcall(gnubase.crossfade.set, parameters))
+			-- Volumes (p. 390) are the events' own, as their volume handles change them: only those that were edited.
+			local commands = {{command = "crossfade.set", parameters = parameters}}
+			for _, side in ipairs({"out", "in"}) do
+				local text = valueOf(document, "crossfade-" .. side .. "-volume")
+				if text ~= dialog.volumes[side] then
+					local volume = tonumber(text)
+					if volume == nil or volume < -144 or volume > 6 then
+						finish(document, false, gnubase.ui.translate{id="crossfadeEditor.volumesError"})
+						return
+					end
+					commands[#commands + 1] = {command = "audioEvent.set",
+						parameters = {event = side == "out" and dialog.from or dialog.to, volume = volume}}
+				end
+			end
+			if #commands == 1 then
+				finish(document, pcall(gnubase.crossfade.set, parameters))
+			else
+				finish(document, pcall(gnubase.history.transaction, {description = "Edit Crossfade", commands = commands}))
+			end
 		end
 
 		-- The settings shown as editing.defaultCrossfade and crossfade presets have them, or nil if a length isn't a
@@ -599,12 +706,12 @@
 			local inLength = tonumber(valueOf(document, "crossfade-in-length"))
 			local outLength = tonumber(valueOf(document, "crossfade-out-length"))
 			if inLength == nil or outLength == nil then
-				message(document, false, "Lengths must be numbers of milliseconds")
+				message(document, false, gnubase.ui.translate{id="crossfadeEditor.lengthsError"})
 				return nil
 			end
 			local inOverlap, outOverlap = overlapValues(document)
 			if inOverlap == nil or outOverlap == nil then
-				message(document, false, "Overlaps must be percentages above 0 and below 100")
+				message(document, false, gnubase.ui.translate{id="crossfadeEditor.overlapsError"})
 				return nil
 			end
 			local settings = {mode = valueOf(document, "crossfade-mode"), shape = valueOf(document, "crossfade-in-shape"),
@@ -667,10 +774,10 @@
 
 		-- The Presets menu with the user's crossfade presets (crossfade.presets), the one named chosen ("": none).
 		function dialog.showPresets(document, chosen)
-			local choices = {{"", ""}}
+			local choices = {{"", "", true}}
 			dialog.presets = {}
 			for _, preset in ipairs(gnubase.crossfade.presets().presets) do
-				choices[#choices + 1] = {preset.name, preset.name}
+				choices[#choices + 1] = {preset.name, preset.name, true}
 				dialog.presets[preset.name] = preset.crossfade
 			end
 			-- The select sends change for the option selected here once it has its options; that is no choice.
@@ -725,7 +832,7 @@
 			local parameters = {event = dialog.to, delta = direction * nudgeRange(document)}
 			if valueOf(document, "crossfade-nudge-mode") == "audio" then
 				if side == "out" then
-					message(document, false, "The audio of the fade out event can't move")
+					message(document, false, gnubase.ui.translate{id="crossfadeEditor.fadeOutAudioError"})
 					return
 				end
 				parameters.move = "audio"
@@ -737,10 +844,13 @@
 			end
 			local ok, failure = pcall(gnubase.crossfade.nudge, parameters)
 			message(document, ok, failure)
-			if not ok then
-				return
+			if ok then
+				dialog.refresh(document)
 			end
-			-- The area changed: a length field still showing what it showed shows the crossfade's length now.
+		end
+
+		-- The area changed: a length field still showing what it showed shows the crossfade's length now.
+		function dialog.refresh(document)
 			local crossfade = nil
 			local project = gnubase.project.get()
 			for _, event in ipairs(project.audioEvents) do
@@ -785,17 +895,277 @@
 			local outFrames = math.min(outMs * out.rate, out.frames)
 			FadeWaves.show(document:GetElementById("crossfade-out-display"), out, out.frames - outFrames, outFrames)
 			FadeWaves.show(document:GetElementById("crossfade-in-display"), into, 0, inMs * into.rate)
+			local auto = document:GetElementById("crossfade-auto-zoom")
+			if dialog.viewStart == nil or (not dialog.holding and auto ~= nil and auto:HasAttribute("checked")) then
+				dialog.fitView()
+			end
+			dialog.showArea(document)
+		end
+
+		-- Zoom to Fade (p. 391): the view, in project samples, is the crossfade area with half its length of the events
+		-- around it on each side.
+		function dialog.fitView()
+			local length = math.max(dialog.areaEnd - dialog.areaStart, 1)
+			dialog.viewStart = dialog.areaStart - length / 2
+			dialog.viewEnd = dialog.areaEnd + length / 2
+		end
+
+		-- Shows the crossfade display (p. 389): the view's stretch of the project with the crossfade area in it, the
+		-- stretches the fades play over, and the waveforms of the parts of the events in view, the fading out event's
+		-- up to the area's end and the fading in event's from its start. Fractions across the view, as the display
+		-- takes them.
+		function dialog.showArea(document)
+			local display = document:GetElementById("crossfade-area-display")
+			if display == nil or dialog.viewStart == nil or dialog.outSource == nil then
+				return
+			end
+			local first, width = dialog.viewStart, dialog.viewEnd - dialog.viewStart
+			local function range(from, to)
+				return string.format("%.9g:%.9g", (from - first) / width, (to - first) / width)
+			end
+			local perMs = dialog.rate / 1000
+			local outLength = math.max(0, math.min(shownMs(document, "crossfade-out-length"), dialog.overlap)) * perMs
+			local inLength = math.max(0, math.min(shownMs(document, "crossfade-in-length"), dialog.overlap)) * perMs
+			display:SetAttribute("area", range(dialog.areaStart, dialog.areaEnd))
+			display:SetAttribute("out-fade", range(dialog.areaEnd - outLength, dialog.areaEnd))
+			display:SetAttribute("in-fade", range(dialog.areaStart, dialog.areaStart + inLength))
+			-- An event's visible part from from to to, and its peaks: its fade frames are spread evenly over its length.
+			local function show(side, source, start, finish, from, to)
+				local frames = source.frames / (finish - start)
+				display:SetAttribute(side .. "-span", range(from, to))
+				display:SetAttribute(side .. "-peaks",
+					FadeWaves.peaks(source, (from - start) * frames, (to - from) * frames))
+			end
+			show("out", dialog.outSource, dialog.outStart, dialog.areaEnd, math.max(first, dialog.outStart),
+				math.min(first + width, dialog.areaEnd))
+			show("in", dialog.inSource, dialog.areaStart, dialog.inEnd, math.max(first, dialog.areaStart),
+				math.min(first + width, dialog.inEnd))
+		end
+
+		-- A project sample from a place across the crossfade display.
+		local function sampleAt(value)
+			return dialog.viewStart + value * (dialog.viewEnd - dialog.viewStart)
+		end
+
+		local function symmetric(document)
+			local box = document:GetElementById("crossfade-symmetric")
+			return box ~= nil and box:HasAttribute("checked")
+		end
+
+		-- A handle of the crossfade display moved (pp. 392-395). The splice point's handle is an edit of its Overlap
+		-- field: with Symmetric Fades on, or in equal gain or equal power, the other fade's splice point moves with
+		-- it. The length handle is an edit of its fade's Length field that keeps its splice point where it is in the
+		-- project, with Symmetric Fades both lengths. Both follow the mouse; the view stays where it is until the drop.
+		-- The middle handle and the resize handle send only the drop: the middle one moves the fade (the area, with
+		-- Symmetric Fades or in equal gain and equal power; in custom only that fade's end of it), the resize one
+		-- resizes the area, with its splice point going with it, by moving the end of the event fading out (the fade
+		-- out's) or the start of the one fading in (the fade in's), both opposite ways with Symmetric Fades. Each is
+		-- a crossfade.nudge, which Cancel doesn't take back.
+		function dialog.dragHandle(document, event)
+			if dialog.splices == nil or dialog.viewStart == nil then
+				return
+			end
+			local parameters = event.parameters
+			local side, kind = parameters.side, parameters.kind
+			local together = dialog.mode ~= "custom" or symmetric(document)
+			if kind == "splice" then
+				dialog.splices[side] = tonumber(parameters.value)
+				if together then
+					dialog.splices[side == "in" and "out" or "in"] = dialog.splices[side]
+				end
+				dialog.showSplices(document, true)
+				message(document, true, "")
+			elseif kind == "length" then
+				dialog.dragLength(document, side, sampleAt(parameters.value))
+				if parameters.final then
+					dialog.holding = false
+					local auto = document:GetElementById("crossfade-auto-zoom")
+					if auto ~= nil and auto:HasAttribute("checked") then
+						dialog.fitView()
+					end
+					dialog.showArea(document)
+				end
+			elseif parameters.final then
+				local delta = math.floor(sampleAt(parameters.value) - sampleAt(parameters.start) + 0.5)
+				local nudges = {}
+				if kind == "middle" then
+					nudges[1] = {together and "fade" or (side == "out" and "fadeOut" or "fadeIn"), delta}
+				else
+					nudges[1] = {side == "out" and "fadeOut" or "fadeIn", delta}
+					if symmetric(document) then
+						nudges[2] = {side == "out" and "fadeIn" or "fadeOut", -delta}
+					end
+				end
+				if delta ~= 0 then
+					dialog.runNudges(document, nudges)
+				end
+			end
+		end
+
+		-- The fade's length (side "out" or "in") as its length handle puts it at a project sample, at least 0.1 ms and
+		-- at most the overlap, with its splice point where it was in the project when the drag began.
+		function dialog.dragLength(document, side, at)
+			local perMs = dialog.rate / 1000
+			local id = "crossfade-" .. side .. "-length"
+			local function from(ms)
+				return side == "out" and dialog.areaEnd - ms * perMs or dialog.areaStart
+			end
+			if not dialog.holding then
+				dialog.holding = true
+				local old = math.max(0, math.min(shownMs(document, id), dialog.overlap))
+				dialog.heldSplice = from(old) + dialog.splices[side] * old * perMs
+			end
+			local length = side == "out" and dialog.areaEnd - at or at - dialog.areaStart
+			local ms = math.max(0.1, math.min(length / perMs, dialog.overlap))
+			local splice = math.max(0.01, math.min(0.99, (dialog.heldSplice - from(ms)) / (ms * perMs)))
+			dialog.splices[side] = splice
+			if dialog.mode ~= "custom" or symmetric(document) then
+				dialog.splices[side == "in" and "out" or "in"] = splice
+			end
+			dialog.linking = true
+			document:GetElementById(id):SetAttribute("value", milliseconds(ms))
+			if symmetric(document) then
+				document:GetElementById("crossfade-" .. (side == "in" and "out" or "in") .. "-length"):SetAttribute(
+					"value", milliseconds(ms))
+			end
+			dialog.linking = false
+			dialog.showSplices(document, true)
+			dialog.showWaves(document)
+			message(document, true, "")
+		end
+
+		-- Moves the ends of the crossfade's area with one crossfade.nudge each, {move, delta}, as one undo step.
+		function dialog.runNudges(document, nudges)
+			local commands = {}
+			for i, nudge in ipairs(nudges) do
+				commands[i] = {command = "crossfade.nudge",
+					parameters = {event = dialog.to, delta = nudge[2], move = nudge[1]}}
+			end
+			local ok, failure = pcall(gnubase.history.transaction,
+				{description = "Nudge Crossfade", commands = commands})
+			message(document, ok, failure)
+			-- The handle goes back where the area is, nudged or not.
+			dialog.refresh(document)
+		end
+
+		-- The crossfades that play on the editor's track, by where the event fading in starts: {from, to} ids.
+		local function crossfades()
+			local project = gnubase.project.get()
+			local ids = {}
+			for _, event in ipairs(project.audioEvents) do
+				if event.track == dialog.track then
+					ids[#ids + 1] = event.id
+				end
+			end
+			local info = gnubase.event.get{events = ids}.events
+			local where = {}
+			for i, id in ipairs(ids) do
+				where[id] = info[i]
+			end
+			local found = {}
+			for _, event in ipairs(project.audioEvents) do
+				local out = nil
+				if type(event.crossfade) == "table" then
+					out = where[event.crossfade.from]
+				end
+				local into = where[event.id]
+				if out ~= nil and into ~= nil and out.start < into.start and into.start < out["end"] and
+					out["end"] < into["end"] then
+					found[#found + 1] = {from = event.crossfade.from, to = event.id, start = into.start}
+				end
+			end
+			table.sort(found, function(a, b) return a.start < b.start end)
+			return found
+		end
+
+		-- Enables the Select Crossfade buttons that have a crossfade to go to.
+		function dialog.showSelect(document)
+			local found = crossfades()
+			local index = 0
+			for i, crossfade in ipairs(found) do
+				if crossfade.to == dialog.to then
+					index = i
+				end
+			end
+			for button, to in pairs({previous = index - 1, next = index + 1}) do
+				local control = document:GetElementById("crossfade-select-" .. button)
+				if found[to] == nil then
+					control:SetAttribute("disabled", "")
+				else
+					control:RemoveAttribute("disabled")
+				end
+			end
+		end
+
+		-- Select Crossfade (p. 392): the editor shows the previous (direction -1) or next (1) crossfade of its track,
+		-- as it opens, which drops what its fields changed but not the nudges. With Project Selection Follows Fade on,
+		-- the project window selects the crossfade's two events.
+		function dialog.selectCrossfade(document, direction)
+			local found = crossfades()
+			for i, crossfade in ipairs(found) do
+				if crossfade.to == dialog.to and found[i + direction] ~= nil then
+					local target = found[i + direction]
+					document:SetAttribute("from", tostring(target.from))
+					document:SetAttribute("to", tostring(target.to))
+					dialog.load(document)
+					if document:GetElementById("crossfade-follows"):HasAttribute("checked") then
+						gnubase.ui.selectInProject{events = {target.from, target.to}}
+					end
+					return
+				end
+			end
+		end
+
+		-- The audition level, from the Volume slider (p. 392).
+		local function level(document)
+			return math.max(0, math.min(1, tonumber(valueOf(document, "crossfade-audition-level")) or 1))
+		end
+
+		-- Zoom In and Zoom Out: the view's width times factor around its middle, from a few samples to a few areas.
+		function dialog.zoom(document, factor)
+			if dialog.viewStart == nil then
+				return
+			end
+			local middle = (dialog.viewStart + dialog.viewEnd) / 2
+			local width = (dialog.viewEnd - dialog.viewStart) * factor
+			width = math.max(32, math.min(width, math.max(dialog.areaEnd - dialog.areaStart, 1) * 64))
+			dialog.viewStart, dialog.viewEnd = middle - width / 2, middle + width / 2
+			dialog.showArea(document)
+		end
+
+		-- Scrolls the view a quarter of its width to the left (-1) or the right (1).
+		function dialog.scroll(document, direction)
+			if dialog.viewStart == nil then
+				return
+			end
+			local shift = (dialog.viewEnd - dialog.viewStart) / 4 * direction
+			dialog.viewStart, dialog.viewEnd = dialog.viewStart + shift, dialog.viewEnd + shift
+			dialog.showArea(document)
+		end
+
+		function dialog.zoomToFade(document)
+			dialog.fitView()
+			dialog.showArea(document)
+		end
+
+		-- Auto Zoom turned on fits the view at once.
+		function dialog.chooseAutoZoom(document)
+			-- The box's checked attribute sends change while the document loads, before it has its document.
+			if document ~= nil and document:GetElementById("crossfade-auto-zoom"):HasAttribute("checked") then
+				dialog.zoomToFade(document)
+			end
 		end
 
 		-- Auditions a stretch of the track the crossfade is on (reference manual p. 392): audition.start plays the
 		-- track from position up to to, in project samples, only the given events of it.
 		local function audition(document, position, to, events)
 			if to <= position then
-				document:GetElementById("crossfade-message").inner_rml = "Nothing to audition in that stretch"
+				document:GetElementById("crossfade-message").inner_rml =
+					escape(gnubase.ui.translate{id="crossfadeEditor.nothingToAudition"})
 				return
 			end
 			local ok, failure = pcall(gnubase.audition.start,
-				{track = dialog.track, position = position, ["end"] = to, events = events})
+				{track = dialog.track, position = position, ["end"] = to, events = events, level = level(document)})
 			document:GetElementById("crossfade-message").inner_rml = ok and "" or escape(tostring(failure))
 			dialog.playing = ok
 		end
@@ -824,20 +1194,51 @@
 	</script>
 	<script src="fade-waves.lua"/>
 </head>
-<body onshow="Crossfade.load(document)" onunload="Crossfade.close()">
+<body onshow="Crossfade.load(document)" onunload="Crossfade.close()"
+	data-i18n-document-title="crossfadeEditor.title">
 	<dialog id="crossfade-editor">
-		<div class="dialog-titlebar">Crossfade</div>
+		<div class="dialog-titlebar" data-i18n="crossfadeEditor.title">Crossfade</div>
 		<div id="crossfade-presets">
 			<div class="field">
-				<span class="label">Preset</span>
+				<span class="label" data-i18n="crossfadeEditor.preset">Preset</span>
 				<span id="crossfade-preset-field"/>
-				<button id="crossfade-preset-remove" onclick="Crossfade.removePreset(document)">Remove Preset</button>
+				<button id="crossfade-preset-remove" onclick="Crossfade.removePreset(document)"
+					data-i18n="crossfadeEditor.removePreset">Remove Preset</button>
 			</div>
 			<div class="field">
-				<span class="label">Preset Name</span>
+				<span class="label" data-i18n="crossfadeEditor.presetName">Preset Name</span>
 				<input type="text" id="crossfade-preset-name" value=""/>
-				<button id="crossfade-preset-save" onclick="Crossfade.savePreset(document)">Save Preset</button>
+				<button id="crossfade-preset-save" onclick="Crossfade.savePreset(document)"
+					data-i18n="crossfadeEditor.savePreset">Save Preset</button>
 			</div>
+		</div>
+		<crossfadedisplay id="crossfade-area-display" onchange="Crossfade.dragHandle(document, event)"/>
+		<div id="crossfade-zoom" class="row">
+			<button id="crossfade-zoom-out" onclick="Crossfade.zoom(document, 2)" title="Zoom Out"
+				data-i18n-title="crossfadeEditor.zoomOut" data-i18n="crossfadeEditor.zoomOut">Zoom Out</button>
+			<button id="crossfade-zoom-in" onclick="Crossfade.zoom(document, 0.5)" title="Zoom In"
+				data-i18n-title="crossfadeEditor.zoomIn" data-i18n="crossfadeEditor.zoomIn">Zoom In</button>
+			<button id="crossfade-scroll-left" onclick="Crossfade.scroll(document, -1)" title="Scroll Left"
+				data-i18n-title="crossfadeEditor.scrollLeft">&lt;</button>
+			<button id="crossfade-scroll-right" onclick="Crossfade.scroll(document, 1)" title="Scroll Right"
+				data-i18n-title="crossfadeEditor.scrollRight">&gt;</button>
+			<button id="crossfade-zoom-fade" onclick="Crossfade.zoomToFade(document)" title="Zoom to Fade"
+				data-i18n-title="crossfadeEditor.zoomToFade" data-i18n="crossfadeEditor.zoomToFade">Zoom to Fade</button>
+			<span class="label" data-i18n="crossfadeEditor.autoZoom">Auto Zoom</span>
+			<input type="checkbox" id="crossfade-auto-zoom" checked onchange="Crossfade.chooseAutoZoom(document)"/>
+		</div>
+		<div id="crossfade-select" class="row">
+			<button id="crossfade-select-previous" onclick="Crossfade.selectCrossfade(document, -1)"
+				title="Select Previous Crossfade" data-i18n-title="crossfadeEditor.previousTip"
+				data-i18n="crossfadeEditor.previous">Previous</button>
+			<button id="crossfade-select-next" onclick="Crossfade.selectCrossfade(document, 1)"
+				title="Select Next Crossfade" data-i18n-title="crossfadeEditor.nextTip"
+				data-i18n="crossfadeEditor.next">Next</button>
+			<span class="label" data-i18n="crossfadeEditor.selectionFollows">Project Selection Follows Fade</span>
+			<input type="checkbox" id="crossfade-follows"/>
+			<span class="label" data-i18n="crossfadeEditor.volume">Volume</span>
+			<slider id="crossfade-audition-level" min="0" max="1" value="1" step="0.01" title="Audition Volume"
+				data-i18n-title="crossfadeEditor.auditionVolumeTip"/>
 		</div>
 		<div id="crossfade-displays">
 			<fadedisplay id="crossfade-out-display" fade="out" onchange="Crossfade.draw(document, 'out', event)"/>
@@ -846,51 +1247,63 @@
 		<div id="crossfade-fields"/>
 		<div id="crossfade-nudge">
 			<div class="field">
-				<span class="label">Nudge Range</span>
+				<span class="label" data-i18n="crossfadeEditor.nudgeRange">Nudge Range</span>
 				<select id="crossfade-nudge-range">
-					<option value="1samples">1 Sample</option>
-					<option value="10samples">10 Samples</option>
-					<option value="1ms" selected>1 ms</option>
-					<option value="10ms">10 ms</option>
-					<option value="100ms">100 ms</option>
+					<option value="1samples" data-i18n="crossfadeEditor.nudge1Sample">1 Sample</option>
+					<option value="10samples" data-i18n="crossfadeEditor.nudge10Samples">10 Samples</option>
+					<option value="1ms" selected data-i18n="crossfadeEditor.nudge1ms">1 ms</option>
+					<option value="10ms" data-i18n="crossfadeEditor.nudge10ms">10 ms</option>
+					<option value="100ms" data-i18n="crossfadeEditor.nudge100ms">100 ms</option>
 				</select>
 			</div>
 			<div class="field">
-				<span class="label">Nudge Mode</span>
+				<span class="label" data-i18n="crossfadeEditor.nudgeMode">Nudge Mode</span>
 				<select id="crossfade-nudge-mode">
-					<option value="fade" selected>Move Fade</option>
-					<option value="audio">Move Audio</option>
+					<option value="fade" selected data-i18n="crossfadeEditor.moveFade">Move Fade</option>
+					<option value="audio" data-i18n="crossfadeEditor.moveAudio">Move Audio</option>
 				</select>
 			</div>
 			<div class="field">
-				<span class="label">Chaining Mode</span>
+				<span class="label" data-i18n="crossfadeEditor.chainingMode">Chaining Mode</span>
 				<select id="crossfade-chaining">
-					<option value="none" selected>None</option>
-					<option value="untilGap">Until Gap</option>
-					<option value="untilEnd">Until End</option>
+					<option value="none" selected data-i18n="crossfadeEditor.chainingNone">None</option>
+					<option value="untilGap" data-i18n="crossfadeEditor.untilGap">Until Gap</option>
+					<option value="untilEnd" data-i18n="crossfadeEditor.untilEnd">Until End</option>
 				</select>
 			</div>
 			<div class="field">
-				<span class="label">Nudge Fade Out</span>
-				<button id="crossfade-nudge-out-left" onclick="Crossfade.nudge(document, 'out', -1)" title="Nudge Fade Out Left">&lt;</button>
-				<button id="crossfade-nudge-out-right" onclick="Crossfade.nudge(document, 'out', 1)" title="Nudge Fade Out Right">&gt;</button>
-			</div>
-			<div class="field">
-				<span class="label">Nudge Fade In</span>
-				<button id="crossfade-nudge-in-left" onclick="Crossfade.nudge(document, 'in', -1)" title="Nudge Fade In Left">&lt;</button>
-				<button id="crossfade-nudge-in-right" onclick="Crossfade.nudge(document, 'in', 1)" title="Nudge Fade In Right">&gt;</button>
+				<span class="label" data-i18n="crossfadeEditor.nudgeFadeOut">Nudge Fade Out</span>
+				<button class="nudge" id="crossfade-nudge-out-left" onclick="Crossfade.nudge(document, 'out', -1)"
+					title="Nudge Fade Out Left" data-i18n-title="crossfadeEditor.nudgeFadeOutLeftTip">&lt;</button>
+				<button class="nudge" id="crossfade-nudge-out-right" onclick="Crossfade.nudge(document, 'out', 1)"
+					title="Nudge Fade Out Right" data-i18n-title="crossfadeEditor.nudgeFadeOutRightTip">&gt;</button>
+				<span class="label after" data-i18n="crossfadeEditor.nudgeFadeIn">Nudge Fade In</span>
+				<button class="nudge" id="crossfade-nudge-in-left" onclick="Crossfade.nudge(document, 'in', -1)"
+					title="Nudge Fade In Left" data-i18n-title="crossfadeEditor.nudgeFadeInLeftTip">&lt;</button>
+				<button class="nudge" id="crossfade-nudge-in-right" onclick="Crossfade.nudge(document, 'in', 1)"
+					title="Nudge Fade In Right" data-i18n-title="crossfadeEditor.nudgeFadeInRightTip">&gt;</button>
 			</div>
 		</div>
 		<div class="row">
 			<div id="crossfade-message"/>
-			<button id="crossfade-play-out" onclick="Crossfade.playOut(document)" title="Play Fade Out">Play Fade Out</button>
-			<button id="crossfade-play" onclick="Crossfade.playCrossfade(document)" title="Play Crossfade">Play Crossfade</button>
-			<button id="crossfade-play-in" onclick="Crossfade.playIn(document)" title="Play Fade In">Play Fade In</button>
-			<button id="crossfade-default" onclick="Crossfade.asDefault(document)">As Default</button>
-			<button id="crossfade-recall-default" onclick="Crossfade.recallDefault(document)">Recall Default</button>
-			<button id="crossfade-remove" onclick="Crossfade.remove(document)">Remove</button>
-			<button id="crossfade-cancel" result="cancel">Cancel</button>
-			<button id="crossfade-ok" class="primary" onclick="Crossfade.ok(document)">OK</button>
+			<button id="crossfade-play-out" onclick="Crossfade.playOut(document)" title="Play Fade Out"
+				data-i18n-title="crossfadeEditor.playFadeOut"
+				data-i18n="crossfadeEditor.playFadeOut">Play Fade Out</button>
+			<button id="crossfade-play" onclick="Crossfade.playCrossfade(document)" title="Play Crossfade"
+				data-i18n-title="crossfadeEditor.playCrossfade"
+				data-i18n="crossfadeEditor.playCrossfade">Play Crossfade</button>
+			<button id="crossfade-play-in" onclick="Crossfade.playIn(document)" title="Play Fade In"
+				data-i18n-title="crossfadeEditor.playFadeIn"
+				data-i18n="crossfadeEditor.playFadeIn">Play Fade In</button>
+			<button id="crossfade-default" onclick="Crossfade.asDefault(document)"
+				data-i18n="crossfadeEditor.asDefault">As Default</button>
+			<button id="crossfade-recall-default" onclick="Crossfade.recallDefault(document)"
+				data-i18n="crossfadeEditor.recallDefault">Recall Default</button>
+			<button id="crossfade-remove" onclick="Crossfade.remove(document)"
+				data-i18n="common.remove">Remove</button>
+			<button id="crossfade-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="crossfade-ok" class="primary" onclick="Crossfade.ok(document)"
+				data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

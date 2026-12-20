@@ -432,6 +432,10 @@ namespace gnubase::engine::processors
 				break;
 			case Type::Controller:
 				type = LogicalType::Controller;
+				if (graph::isParameterController(event))
+					type = event.controllerKind == graph::ProcessEvent::ControllerKind::Registered
+						? LogicalType::Registered
+						: LogicalType::Assignable;
 				break;
 			case Type::Program:
 				type = LogicalType::Program;
@@ -447,7 +451,8 @@ namespace gnubase::engine::processors
 			}
 			out = LogicalEvent{};
 			out.channel = (event.channel % 16) + 1;
-			midi::setLogicalValues(type, event.key, event.value, out);
+			midi::setLogicalValues(type,
+				midi::isParameterType(type) ? static_cast<uint16_t>(event.parameter) : event.key, event.value, out);
 			if (type == LogicalType::Note)
 				out.mainValue = midi::noteOnVelocityToMidi1(event.velocity);
 			return true;
@@ -480,6 +485,13 @@ namespace gnubase::engine::processors
 			case LogicalType::Controller:
 				out.type = Type::Controller;
 				break;
+			case LogicalType::Registered:
+			case LogicalType::Assignable:
+				out.type = Type::Controller;
+				out.controllerKind = changed.type == LogicalType::Registered
+					? graph::ProcessEvent::ControllerKind::Registered
+					: graph::ProcessEvent::ControllerKind::Assignable;
+				break;
 			case LogicalType::Program:
 				out.type = Type::Program;
 				break;
@@ -489,13 +501,22 @@ namespace gnubase::engine::processors
 			case LogicalType::PitchBend:
 				out.type = Type::PitchBend;
 				break;
-			case LogicalType::Registered: // not reached: handle() keeps the event as it is
-			case LogicalType::Assignable:
-				return out;
 			}
-			uint16_t number = out.key;
+			if (!midi::isParameterType(changed.type))
+				out.controllerKind = graph::ProcessEvent::ControllerKind::Control;
+			// A registered or assignable controller keeps its number in parameter, the others theirs in key.
+			uint16_t number = midi::isParameterType(original.type) ? static_cast<uint16_t>(source.parameter) : out.key;
 			midi::logicalValues(changed, original, number, out.value);
-			out.key = static_cast<uint8_t>(number);
+			if (midi::isParameterType(changed.type))
+			{
+				out.parameter = number;
+				out.key = 0;
+			}
+			else
+			{
+				out.parameter = 0;
+				out.key = static_cast<uint8_t>(number);
+			}
 			return out;
 		}
 
@@ -607,8 +628,9 @@ namespace gnubase::engine::processors
 		{
 			LogicalEvent result = original;
 			emit = midi::transform(rules.actions, rules.actionCount, result, m_random);
-			// Live input has no registered or assignable controllers: an event a rule would turn into one stays.
-			if (emit && midi::isParameterType(result.type))
+			// Live input has no registered or assignable controllers: an event a rule would turn into one stays, unless
+			// it is one already.
+			if (emit && midi::isParameterType(result.type) && !midi::isParameterType(original.type))
 			{
 				emit = false;
 				pass = true;

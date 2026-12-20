@@ -88,6 +88,12 @@ again.
   system then releases what the panels' functions returned for the old document, before its elements go, and attaches
   the new one in its place: tab groups, tab menus, listeners and the panels' contents made again, with the layout as
   it was. Only another document of the same window takes the old one's place, whatever else the event names.
+  What the app fills outside the panels is made again the same way (`ui::ReloadHook`, `ui/livereload.h`): in the
+  project window the transport bar and its sections and the track visibility, before the docking system attaches the
+  new document, and then the main menu, the event display, the track list, the info and status lines, the global
+  tracks' lanes and the in-place editors; in the mixer, editor and transport panel windows their controls (and the
+  window's menu), and in the time display window its controls. The event display and the lanes start again from the
+  project, not from what they showed (selection, range).
 
 ## Setup panes and sections
 
@@ -335,10 +341,10 @@ Double-click opens Editor in a Window the last two open the editor window instea
 Removing and renaming setup pane presets; the setup panes of the list and audio part editors' toolbars and info lines
 (p. 1575), which have no sections yet; the toolbar's Left and Right Divider (p. 65), sections with `divider` as the
 transport bar has. The Channel zone's contents (p. 73) with the channel strip (#107), shown as its zone's one tab until
-then; dragging a tab out of its zone to open it in a window; and after live reload, what the app fills outside panels
-(the transport bar and its sections, the event display, the mixer, editor and transport panel windows) stays empty
-until GNUbase opens again. Of the movable strips (#1322): dragging a strip out of its window to float it; docking a
-strip inside a zone (left, right, lower).
+then; dragging a tab out of its zone to open it in a window; and after live reload, the windows the app opens and fills
+itself that aren't listed under Live reload (markers, on-screen keyboard, tempo track, sample editor, channel settings,
+Max. Record Time) stay empty until they open again. Of the movable strips (#1322): dragging a strip out of its window to
+float it; docking a strip inside a zone (left, right, lower).
 
 ## Checks
 
@@ -368,7 +374,9 @@ and hidden sections), a panel window without `#panel-content` left empty until a
 the window's Dock button makes the panel again in its zone, and the zone toggles, keys, splitters, tabs, tab menu and
 Dock button working there; and the complete layout, with zone sizes, tab orders, hidden and active tabs, strips and a
 panel's window, back exactly after a restart. `tests/tracklist_tests.cpp` drags the track list's divider, a resizable
-element's splitter. On a test window with sections, the setup pane shows and hides sections in every channel and stays
+element's splitter, and `tests/docking_tests.cpp` drags that of a resizable element in a flex column, which sizes
+its height (`tests/data/ui/resizable-column.rml`): its default from `size`, its minimum and the least the rest of the
+column keeps, a double click that leaves it alone, and `ui.layout` and `Docking::setSize`. On a test window with sections, the setup pane shows and hides sections in every channel and stays
 open, reorders them by drag and drop between the channel's other elements, and shows and hides a strip and a zone;
 `ui.layout` from the engine reorders and hides them too, ignores names that aren't sections, is refused in the wrong
 shape and resets to the defaults; and the order and visibility come back after a restart. A channel added or rebuilt

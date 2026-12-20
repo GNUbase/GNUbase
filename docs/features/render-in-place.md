@@ -198,7 +198,9 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   and turns down the pre-fader sends of quiet channels, which play into the rendered track: so with a channel soloed,
   freezes and renders take what each track plays, and render, from the project compiled without solo
   (`withoutSolo` in `renderinplace.cpp`; tested for MIDI tracks that play an instrument track through their output
-  and through a MIDI send, #2287). If a step fails after rendering, the rendered files are removed.
+  and through a MIDI send, #2287). The editors' solos, which leave notes (Solo Instrument) and audio events (Solo
+  Editor) out of the live snapshot, are left out of that compile too, so a freeze or render doesn't depend on them
+  (tested for Solo Editor, #146). If a step fails after rendering, the rendered files are removed.
 
 ## In the UI
 

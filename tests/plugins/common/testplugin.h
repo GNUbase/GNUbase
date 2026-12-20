@@ -24,6 +24,7 @@ namespace gnubase::testplugins
 		// For stepped parameters: one name per step from minValue up, or nullptr for plain numbers.
 		const char* const* valueNames = nullptr;
 		const char* unit = "";
+		const char* module = "";
 	};
 
 	enum class EventType : uint8_t
@@ -47,6 +48,9 @@ namespace gnubase::testplugins
 		int16_t port = 0;
 		int16_t channel = 0;
 		int16_t key = 0;
+		// ParamValue: frames over which the value moves linearly from the current one to value, starting at time;
+		// 0 jumps to value at time.
+		uint32_t ramp = 0;
 	};
 
 	// The block's input events, sorted by time. Converted on access, so formats need no event buffer.
@@ -80,6 +84,15 @@ namespace gnubase::testplugins
 		virtual void requestNotePortRescan(uint32_t /*what*/) {}
 		// The voice info changed; the host reads Voices again.
 		virtual void requestVoiceInfoChanged() {}
+		// The parameter infos changed; the host reads Params again.
+		virtual void requestInfoRescan() {}
+		// Editor requests, for the test format's editor plugin: the host's window should resize, show, hide or close.
+		virtual void requestEditorResize(uint32_t /*width*/, uint32_t /*height*/) {}
+		virtual void requestEditorShow() {}
+		virtual void requestEditorHide() {}
+		virtual void requestEditorClosed(bool /*destroyed*/) {}
+		// The host calls Plugin::onMainThread soon.
+		virtual void requestCallback() {}
 	};
 
 	struct ProcessBlock
@@ -155,6 +168,8 @@ namespace gnubase::testplugins
 		// Built-in presets: none unless a plugin defines them.
 		virtual std::vector<Preset> presets() const { return {}; }
 		virtual bool loadPreset(std::string_view /*key*/) { return false; }
+		// Main thread: called when the host answered requestCallback. The test format's wrappers call it.
+		virtual void onMainThread() {}
 
 	protected:
 		// Renders frames [from, to) of the block.
@@ -162,11 +177,30 @@ namespace gnubase::testplugins
 		virtual void handleEvent(const Event& event);
 		// Called after a parameter value changed, on the thread that changed it.
 		virtual void paramChanged(uint32_t /*id*/, double /*value*/) {}
+		// The parameter infos, which a plugin may change on its main thread (test format only).
+		std::vector<ParamInfo>& mutableParams() { return m_params; }
 		double sampleRate() const { return m_sampleRate; }
 
 	private:
+		struct ActiveRamp
+		{
+			uint32_t param = 0;
+			double start = 0.0;
+			double target = 0.0;
+			uint32_t startFrame = 0;
+			uint32_t endFrame = 0;
+			bool active = false;
+		};
+
+		void renderWithRamps(const ProcessBlock& block, uint32_t from, uint32_t to);
+		void applyRamps(uint32_t frame);
+		void finishRamps(uint32_t frame);
+		void startRamp(const Event& event);
+
 		std::vector<ParamInfo> m_params;
 		std::vector<std::atomic<double>> m_values;
+		std::vector<ActiveRamp> m_ramps;
+		size_t m_activeRamps = 0;
 		double m_sampleRate = 48000.0;
 	};
 

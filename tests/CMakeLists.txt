@@ -124,6 +124,7 @@ add_executable(gnubase-tests
 	linkgroups_tests.cpp
 	listeditor_tests.cpp
 	listeditor_ui_tests.cpp
+	livereload_ui_tests.cpp
 	lockrecord_tests.cpp
 	localization_tests.cpp
 	localizeddialogs_ui_tests.cpp
@@ -210,6 +211,7 @@ add_executable(gnubase-tests
 	rmlui_tests.cpp
 	routing_tests.cpp
 	rt_tests.cpp
+	ruleeditor_ui_tests.cpp
 	rulertracks_tests.cpp
 	safemode_tests.cpp
 	sampleeditor_tests.cpp
@@ -330,6 +332,7 @@ if(GNUBASE_TEST_PLUGINS)
 	# The plugin notice's window tests (#65) reload test plugins in the tests' plugin host, so they are left out
 	# where the test plugins are, as in ui-macos.yml.
 	target_sources(gnubase-tests PRIVATE pluginrecovery_ui_tests.cpp)
+	target_sources(gnubase-tests PRIVATE pluginautomationnull_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginparameters_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-testformat)
 	# The CLAP adapter's tests: the CLAP test plugins through it and through the test format.
@@ -447,6 +450,7 @@ endfunction()
 gnubase_add_shell_test("the clang-tidy cache reruns clang-tidy only when an input changed" clang_tidy_cache_tests.sh)
 gnubase_add_shell_test("the keyword guard blocks private keywords in commits and pull requests" keyword_guard_tests.sh)
 gnubase_add_shell_test("a failed CI run on main is reported in an issue" report_ci_failure_tests.sh)
+gnubase_add_shell_test("the review agent skips pushes that only merge the base branch cleanly" review_skip_tests.sh)
 gnubase_add_shell_test("the license header check lists files without the SPDX header" spdx_check_tests.sh)
 gnubase_add_shell_test("tidy-changed.sh checks the changed lines and compiles the changed files" tidy_changed_tests.sh)
 

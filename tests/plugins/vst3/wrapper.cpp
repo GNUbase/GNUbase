@@ -556,7 +556,9 @@ namespace gnubase::testplugins
 			}
 
 			// Collects the block's parameter changes and note events into m_events and sorts them by time into
-			// m_order: events at the same time keep the order of the queues, their points and the note list. No
+			// m_order: events at the same time keep the order of the queues, their points and the note list. A queue's
+			// points are linear segments, as VST3 defines them: the first point sets the value, and each next point a
+			// linear ramp from the previous point's offset to its own. Points at one offset keep the last one. No
 			// allocations, and O(n log n) for the thousands of points a block can bring.
 			uint32_t gatherEvents(vst::Vst::ProcessData& data)
 			{
@@ -571,18 +573,43 @@ namespace gnubase::testplugins
 				{
 					vst::Vst::IParamValueQueue* queue = changes->getParameterData(q);
 					const ParamInfo* info = queue != nullptr ? m_core->findParam(queue->getParameterId()) : nullptr;
+					bool havePrevious = false;
+					int32 previousOffset = 0;
 					for (int32 p = 0; info != nullptr && p < queue->getPointCount(); ++p)
 					{
 						int32 offset = 0;
 						ParamValue value = 0.0;
 						if (queue->getPoint(p, offset, value) != vst::kResultOk)
 							continue;
-						Event event;
-						event.type = EventType::ParamValue;
-						event.time = static_cast<uint32_t>(std::max(offset, 0));
-						event.paramId = info->id;
-						event.value = toPlain(*info, value);
-						add(event);
+						// A later point at the same offset replaces this one.
+						int32 nextOffset = 0;
+						ParamValue nextValue = 0.0;
+						if (p + 1 < queue->getPointCount() &&
+							queue->getPoint(p + 1, nextOffset, nextValue) == vst::kResultOk && nextOffset == offset)
+							continue;
+						const int32 time = std::max(offset, 0);
+						const double plain = toPlain(*info, value);
+						if (!havePrevious)
+						{
+							Event event;
+							event.type = EventType::ParamValue;
+							event.time = static_cast<uint32_t>(time);
+							event.paramId = info->id;
+							event.value = plain;
+							add(event);
+							havePrevious = true;
+						}
+						else
+						{
+							Event event;
+							event.type = EventType::ParamValue;
+							event.time = static_cast<uint32_t>(previousOffset);
+							event.paramId = info->id;
+							event.value = plain;
+							event.ramp = static_cast<uint32_t>(std::max(time - previousOffset, 0));
+							add(event);
+						}
+						previousOffset = time;
 					}
 				}
 				vst::Vst::IEventList* notes = data.inputEvents;

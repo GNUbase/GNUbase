@@ -140,9 +140,9 @@ namespace gnubase::engine
 	bool ProjectChange::empty() const
 	{
 		return !settingsBefore && !timeFormatBefore && tracks.empty() && channels.empty() && slots.empty() &&
-			media.empty() && clips.empty() && poolFolders.empty() && audioEvents.empty() && audioParts.empty() &&
-			midiParts.empty() && markers.empty() && automation.empty() && linkGroups.empty() && drumMaps.empty() &&
-			articulationMaps.empty() && patterns.empty();
+			pluginParameters.empty() && media.empty() && clips.empty() && poolFolders.empty() && audioEvents.empty() &&
+			audioParts.empty() && midiParts.empty() && markers.empty() && automation.empty() && linkGroups.empty() &&
+			drumMaps.empty() && articulationMaps.empty() && patterns.empty();
 	}
 
 	ProjectChange difference(const Project& before, const Project& after)
@@ -168,6 +168,7 @@ namespace gnubase::engine
 		change.tracks = differences(before.trackById, after.trackById);
 		change.channels = differences(before.channels, after.channels);
 		change.slots = differences(before.slots, after.slots);
+		change.pluginParameters = differences(before.pluginParameters, after.pluginParameters);
 		change.media = differences(before.media, after.media);
 		change.clips = differences(before.clips, after.clips);
 		change.poolFolders = differences(before.poolFolders, after.poolFolders);
@@ -247,6 +248,7 @@ namespace gnubase::engine
 		applyObjects(project.trackById, change.tracks, direction);
 		applyObjects(project.channels, change.channels, direction);
 		applyObjects(project.slots, change.slots, direction);
+		applyObjects(project.pluginParameters, change.pluginParameters, direction);
 		applyObjects(project.media, change.media, direction);
 		applyObjects(project.clips, change.clips, direction);
 		applyObjects(project.poolFolders, change.poolFolders, direction);
@@ -401,5 +403,30 @@ namespace gnubase::engine
 			return before == after;
 		}
 		return false;
+	}
+
+	ObjectId samplerChange(const ProjectChange& change)
+	{
+		if (change.channels.size() != 1 || change.settingsBefore || change.timeFormatBefore ||
+			change.stepPositionBefore || !change.tracks.empty() || !change.slots.empty() ||
+			!change.audioEvents.empty() || !change.audioParts.empty() || !change.midiParts.empty() ||
+			!change.markers.empty() || !change.automation.empty() || !change.linkGroups.empty() ||
+			!change.drumMaps.empty() || !change.articulationMaps.empty() || !change.patterns.empty())
+			return 0;
+		// Loading a sample into a project without a sampler pool folder adds the folder, which is no other change.
+		for (const ObjectChange<PoolFolder>& each : change.poolFolders)
+			if (each.before || !each.after)
+				return 0;
+		const ObjectChange<Channel>& each = change.channels.front();
+		if (!each.before || !each.after || each.before->instrument != "sampler")
+			return 0;
+		// What the sampler panel sets: the sample, the settings, A or B. The fader, the routing and the rest are the
+		// mixer's.
+		Channel after = *each.after;
+		after.sample = each.before->sample;
+		after.instrumentParameters = each.before->instrumentParameters;
+		after.settingsB = each.before->settingsB;
+		after.otherParameters = each.before->otherParameters;
+		return after == *each.before ? each.before->track : 0;
 	}
 }

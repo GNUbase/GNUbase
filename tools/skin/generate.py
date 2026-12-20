@@ -803,6 +803,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
     # Writing only plugin parameters: the writing color inverted, on the off fill
     rules.append(("button.toggle.write.writing-plugin", {"decorator": skin("toggle-off"), "color": c["warning"]}))
     rules.append(("button.toggle.write.writing-plugin svg.icon", {"image-color": c["warning"]}))
+    # Trim Automation: enabled in the mute button's fill
+    trim_label = on_fill(theme, toggle_fill(theme, "mute"), c["text"])
+    rules.append(("button.toggle.trim.checked", {"decorator": skin("toggle-mute"), "color": trim_label}))
+    rules.append(("button.toggle.trim.checked svg.icon", {"image-color": trim_label}))
     rules += [
         # Text fields
         ("input.text, input.password, textarea", {"decorator": skin("field-normal"), "color": c["text"]}),
@@ -878,6 +882,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # A fade display that takes no edits, as the crossfade editor's equal power mode has it (docs/features/
         # widgets.md), in the muted color.
         ("fadedisplay[disabled] curve", {"color": c["textMuted"], "stroke-color": c["textMuted"]}),
+        # The crossfade display: the area where the two events overlap, and the event fading in in a second color
+        ("crossfadedisplay .area", {"background-color": mix(c["surface"], c["accent"], .18)}),
+        ("crossfadedisplay waveform.in", {"color": mix(c["accent"], c["text"], .45)}),
         ("ruler", {"color": c["textMuted"], "stroke-color": c["border"], "stroke-width": f"{widths['hairline']}dp",
                    "font-size": f"{sizes['small']}dp"}),
         # The event display (docs/features/event-display.md): overview line, ruler, lanes and cursors
@@ -1170,6 +1177,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-editor-key.drum-sound", {"background-color": c["surfaceRaised"], "color": c["text"],
                                        "font-size": f"{sizes['extraSmall']}dp"}),
         (".key-editor-key.drum-sound.selected", {"background-color": c["accent"], "color": c["background"]}),
+        # the row a dragged sound is dropped on
+        (".key-editor-key.drum-sound.drop-target", {"background-color": c["accent2"], "color": c["background"]}),
         (".drum-sound-mute", {"font-size": f"{sizes['tiny']}dp"}),
         ("select.drum-sound-field", {"font-size": f"{sizes['tiny']}dp"}),
         # The controller lanes (docs/features/controller-lanes.md): the lanes' areas like the note display, a line
@@ -1296,6 +1305,18 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # Its manual slice markers, muted and the one dragged lit
         (".sampler-slice-line", {"background-color": c["textMuted"]}),
         (".sampler-slice.dragged .sampler-slice-line", {"background-color": c["text"]}),
+        # Its envelope editors (pp. 722-727): the graph, the nodes as dots on stems, the sustain node in the second accent
+        (".sampler-envelope-graph", {"background-color": c["surface"]}),
+        (".sampler-node-stem", {"background-color": c["textMuted"]}),
+        (".sampler-node-dot", {"background-color": c["accent"], "border-width": f"{widths['control']}dp",
+                               "border-color": c["surface"]}),
+        (".sampler-node.sustain .sampler-node-dot", {"background-color": c["accent2"]}),
+        (".sampler-node.selected .sampler-node-dot", {"border-color": c["text"]}),
+        (".sampler-node.focused .sampler-node-dot, .sampler-node.dragged .sampler-node-dot",
+         {"background-color": c["text"]}),
+        # and the rectangle that a drag on the curve selects with
+        (".sampler-node-rect", {"background-color": c["text"] + "33", "border-width": f"{widths['hairline']}px",
+                                "border-color": c["text"]}),
         (".sampler-bar:hover, .sampler-bar.dragged", {"background-color": c["accent"] + "80"}),
         (".sampler-bar.loop:hover, .sampler-bar.loop.dragged", {"background-color": c["accent2"] + "80"}),
         (".sampler-section-title, .sampler-label", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),

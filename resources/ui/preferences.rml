@@ -266,178 +266,290 @@
 			return "pref-" .. key:gsub("%.", "-")
 		end
 
-		local modifierChoices = {{"", "None"}, {"ctrl", "Ctrl"}, {"alt", "Alt"}, {"shift", "Shift"},
-			{"ctrl+alt", "Ctrl-Alt"}, {"ctrl+shift", "Ctrl-Shift"}, {"alt+shift", "Alt-Shift"},
-			{"ctrl+alt+shift", "Ctrl-Alt-Shift"}}
+		local modifierChoices = {
+			{"", gnubase.ui.translate{id="preferences.modifierNone"}},
+			{"ctrl", gnubase.ui.translate{id="preferences.modifierCtrl"}},
+			{"alt", gnubase.ui.translate{id="preferences.modifierAlt"}},
+			{"shift", gnubase.ui.translate{id="preferences.modifierShift"}},
+			{"ctrl+alt", gnubase.ui.translate{id="preferences.modifierCtrlAlt"}},
+			{"ctrl+shift", gnubase.ui.translate{id="preferences.modifierCtrlShift"}},
+			{"alt+shift", gnubase.ui.translate{id="preferences.modifierAltShift"}},
+			{"ctrl+alt+shift", gnubase.ui.translate{id="preferences.modifierCtrlAltShift"}},
+		}
 		-- The tool modifiers' categories and actions (p. 1601); an action this list lacks shows its name. The names
 		-- are plain text: the page escapes them, and the question that asks before it takes another action's keys too.
+		local toolDragDrop = gnubase.ui.translate{id="preferences.toolDragDrop"}
 		local modifierActions = {
-			["dragDrop.constraintDirection"] = {"Drag & Drop", "Constraint Direction"},
-			["dragDrop.copy"] = {"Drag & Drop", "Copy"},
-			["dragDrop.sharedCopy"] = {"Drag & Drop", "Shared Copy"},
-			["erase.deleteLaterEvents"] = {"Erase Tool", "Delete later events"},
-			["glue.glueAllFollowing"] = {"Glue Tool", "Glue All Following Events"},
+			["dragDrop.constraintDirection"] = {toolDragDrop,
+				gnubase.ui.translate{id="preferences.actionConstraintDirection"}},
+			["dragDrop.copy"] = {toolDragDrop, gnubase.ui.translate{id="preferences.actionCopy"}},
+			["dragDrop.sharedCopy"] = {toolDragDrop, gnubase.ui.translate{id="preferences.actionSharedCopy"}},
+			["erase.deleteLaterEvents"] = {gnubase.ui.translate{id="preferences.toolErase"},
+				gnubase.ui.translate{id="preferences.actionDeleteLaterEvents"}},
+			["glue.glueAllFollowing"] = {gnubase.ui.translate{id="preferences.toolGlue"},
+				gnubase.ui.translate{id="preferences.actionGlueAllFollowing"}},
 			-- Audio Segment Editing is listed under the Trim Tool in the reference (p. 1601), which GNUbase has not
 			-- yet; the Range Selection tool uses it (p. 285).
-			["range.audioSegmentEditing"] = {"Trim Tool", "Audio Segment Editing"},
-			["range.selectFullVertical"] = {"Range Tool", "Select Full Vertical"},
-			["select.setCursorPosition"] = {"Select Tool", "Set Cursor Position"},
-			["select.splitEvent"] = {"Select Tool", "Split Event"},
-			["sizeObjects.disableSnapping"] = {"Size Objects", "Disable Snapping"},
-			["split.splitRepeated"] = {"Split Tool", "Split repeated"},
+			["range.audioSegmentEditing"] = {gnubase.ui.translate{id="preferences.toolTrim"},
+				gnubase.ui.translate{id="preferences.actionAudioSegmentEditing"}},
+			["range.selectFullVertical"] = {gnubase.ui.translate{id="preferences.toolRange"},
+				gnubase.ui.translate{id="preferences.actionSelectFullVertical"}},
+			["select.setCursorPosition"] = {gnubase.ui.translate{id="preferences.toolSelect"},
+				gnubase.ui.translate{id="preferences.actionSetCursorPosition"}},
+			["select.splitEvent"] = {gnubase.ui.translate{id="preferences.toolSelect"},
+				gnubase.ui.translate{id="preferences.actionSplitEvent"}},
+			["sizeObjects.disableSnapping"] = {gnubase.ui.translate{id="preferences.toolSizeObjects"},
+				gnubase.ui.translate{id="preferences.actionDisableSnapping"}},
+			["split.splitRepeated"] = {gnubase.ui.translate{id="preferences.toolSplit"},
+				gnubase.ui.translate{id="preferences.actionSplitRepeated"}},
 		}
 		-- The MIDI filter's Record section (p. 1613): the message types of midi.recordFilter.
-		local filterTypes = {{"notes", "Note"}, {"polyPressure", "Poly Pressure"}, {"controllers", "Controller"},
-			{"programs", "Program Change"}, {"channelPressure", "Aftertouch"}, {"pitchBend", "Pitchbend"}}
+		local filterTypes = {
+			{"notes", gnubase.ui.translate{id="preferences.note"}},
+			{"polyPressure", gnubase.ui.translate{id="preferences.polyPressure"}},
+			{"controllers", gnubase.ui.translate{id="preferences.controller"}},
+			{"programs", gnubase.ui.translate{id="preferences.programChange"}},
+			{"channelPressure", gnubase.ui.translate{id="preferences.aftertouch"}},
+			{"pitchBend", gnubase.ui.translate{id="preferences.pitchbend"}},
+		}
+		local function percentChoice(value)
+			return {value / 100, gnubase.ui.translate{id="preferences.percent", arguments={value=tostring(value)}}}
+		end
 
 		-- The pages, in the reference's order, with the preferences that GNUbase has (pp. 1595-1625). An item is a
 		-- setting with its label, choices for a drop-down list (otherwise a check box for booleans, a number field
 		-- for numbers), or a section's title. A page without items of its own is the title of the pages under it.
+		local pageEditing = gnubase.ui.translate{id="preferences.pageEditing"}
+		local pageMidi = gnubase.ui.translate{id="preferences.pageMidi"}
+		local pageEventDisplay = gnubase.ui.translate{id="preferences.pageEventDisplay"}
+		local pageMetering = gnubase.ui.translate{id="preferences.pageMetering"}
+		local pageRecord = gnubase.ui.translate{id="preferences.pageRecord"}
+		local pageAudio = gnubase.ui.translate{id="preferences.pageAudio"}
+		local pageUserInterface = gnubase.ui.translate{id="preferences.pageUserInterface"}
 		local pages = {
-			{id = "editing", name = "Editing", items = {
-				{key = "ui.removeTracksWarning", label = "Display Warning before Deleting Non-Empty Tracks"},
-				{key = "editing.defaultTimeBase", label = "Default Track Time Type", choices = {
-					{"musical", "Musical"}, {"linear", "Time Linear"},
-					{"followTimeFormat", "Follow Transport Main Display"}}},
-				{key = "editing.rangeToolSplitsPartlySelectedEvents", label = "Range Tool Splits Partly Selected Events"},
+			{id = "editing", name = pageEditing, items = {
+				{key = "ui.removeTracksWarning",
+					label = gnubase.ui.translate{id="preferences.removeTracksWarning"}},
+				{key = "editing.defaultTimeBase",
+					label = gnubase.ui.translate{id="preferences.defaultTimeBase"}, choices = {
+					{"musical", gnubase.ui.translate{id="preferences.timeBaseMusical"}},
+					{"linear", gnubase.ui.translate{id="preferences.timeBaseLinear"}},
+					{"followTimeFormat", gnubase.ui.translate{id="preferences.timeBaseFollow"}}}},
+				{key = "editing.rangeToolSplitsPartlySelectedEvents",
+					label = gnubase.ui.translate{id="preferences.rangeSplits"}},
 				{key = "ui.upDownSelectsTracksOnly",
-					label = "Use Up/Down Navigation Commands for Selecting Tracks only"},
-				{key = "ui.selectOnSolo", label = "Select Channel/Track on Solo"},
-				{key = "editing.dragDelay", label = "Drag Delay", unit = "ms"}}},
-			{id = "editing-audio", parent = "Editing", name = "Audio", items = {
-				{key = "editing.treatMutedAudioLikeDeleted", label = "Treat Muted Audio Events like Deleted"},
-				{key = "editing.wheelEventVolumeAndFades", label = "Use Mouse Wheel for Event Volume and Fades"},
-				{key = "editing.automaticHitpointDetection", label = "Enable Automatic Hitpoint Detection"},
-				{key = "editing.onImportAudio", label = "On Import Audio Files", choices = {
-					{"openOptionsDialog", "Open Options Dialog"}, {"useSettings", "Use Settings"}}},
+					label = gnubase.ui.translate{id="preferences.upDownSelectsTracksOnly"}},
+				{key = "ui.selectOnSolo", label = gnubase.ui.translate{id="preferences.selectOnSolo"}},
+				{key = "editing.dragDelay", label = gnubase.ui.translate{id="preferences.dragDelay"},
+					unit = gnubase.ui.translate{id="preferences.unitMs"}}}},
+			{id = "editing-audio", parent = pageEditing, name = pageAudio, items = {
+				{key = "editing.treatMutedAudioLikeDeleted",
+					label = gnubase.ui.translate{id="preferences.treatMutedAudioLikeDeleted"}},
+				{key = "editing.wheelEventVolumeAndFades",
+					label = gnubase.ui.translate{id="preferences.wheelEventVolumeAndFades"}},
+				{key = "editing.automaticHitpointDetection",
+					label = gnubase.ui.translate{id="preferences.automaticHitpointDetection"}},
+				{key = "editing.onImportAudio", label = gnubase.ui.translate{id="preferences.onImportAudio"},
+					choices = {
+					{"openOptionsDialog", gnubase.ui.translate{id="preferences.importOpenOptions"}},
+					{"useSettings", gnubase.ui.translate{id="preferences.importUseSettings"}}}},
 				-- What Use Settings imports with, and the Import Options dialog starts from (pp. 358-359).
-				{section = "On Import Audio Files Settings"},
-				{key = "editing.importAudioCopy", label = "Copy Files to Project Folder"},
-				{key = "editing.importAudioConvert", label = "Convert to Project Sample Rate"},
-				{key = "editing.importAudioSplitChannels", label = "Split Channels"},
-				{key = "editing.importAudioNameFormat", label = "Name Format", choices = {
-					{"dash", "Name-L"}, {"underscore", "Name_L"}, {"dot", "Name.L"}, {"space", "Name L"}}}}},
-			{id = "editing-midi", parent = "Editing", name = "MIDI", items = {
-				{key = "editing.legatoOverlap", label = "Legato Overlap", unit = "Ticks"},
-				{key = "editing.legatoBetweenSelected", label = "Legato Mode: Between Selected Notes Only"},
-				{key = "editing.strumSpacing", label = "Strum Spacing", unit = "Ticks"},
-				{key = "editing.strumDirection", label = "Strum Direction", choices = {
-					{"up", "Up"}, {"down", "Down"}, {"alternating", "Alternating"}}},
-				{key = "editing.strumRandom", label = "Strum Random Variation"},
-				{key = "editing.stretchFactor", label = "Stretch Factor"},
-				{key = "editing.stretchCurve", label = "Stretch Curve"}}},
-			{id = "editing-tool-modifiers", parent = "Editing", name = "Tool Modifiers", custom = "toolModifiers",
+				{section = gnubase.ui.translate{id="preferences.importSettingsSection"}},
+				{key = "editing.importAudioCopy", label = gnubase.ui.translate{id="preferences.importAudioCopy"}},
+				{key = "editing.importAudioConvert",
+					label = gnubase.ui.translate{id="preferences.importAudioConvert"}},
+				{key = "editing.importAudioSplitChannels",
+					label = gnubase.ui.translate{id="preferences.importAudioSplitChannels"}},
+				{key = "editing.importAudioNameFormat",
+					label = gnubase.ui.translate{id="preferences.importAudioNameFormat"}, choices = {
+					{"dash", gnubase.ui.translate{id="preferences.nameFormatDash"}},
+					{"underscore", gnubase.ui.translate{id="preferences.nameFormatUnderscore"}},
+					{"dot", gnubase.ui.translate{id="preferences.nameFormatDot"}},
+					{"space", gnubase.ui.translate{id="preferences.nameFormatSpace"}}}}}},
+			{id = "editing-midi", parent = pageEditing, name = pageMidi, items = {
+				{key = "editing.legatoOverlap", label = gnubase.ui.translate{id="preferences.legatoOverlap"},
+					unit = gnubase.ui.translate{id="preferences.unitTicks"}},
+				{key = "editing.legatoBetweenSelected",
+					label = gnubase.ui.translate{id="preferences.legatoBetweenSelected"}},
+				{key = "editing.strumSpacing", label = gnubase.ui.translate{id="preferences.strumSpacing"},
+					unit = gnubase.ui.translate{id="preferences.unitTicks"}},
+				{key = "editing.strumDirection",
+					label = gnubase.ui.translate{id="preferences.strumDirection"}, choices = {
+					{"up", gnubase.ui.translate{id="preferences.strumUp"}},
+					{"down", gnubase.ui.translate{id="preferences.strumDown"}},
+					{"alternating", gnubase.ui.translate{id="preferences.strumAlternating"}}}},
+				{key = "editing.strumRandom", label = gnubase.ui.translate{id="preferences.strumRandom"}},
+				{key = "editing.stretchFactor", label = gnubase.ui.translate{id="preferences.stretchFactor"}},
+				{key = "editing.stretchCurve", label = gnubase.ui.translate{id="preferences.stretchCurve"}}}},
+			{id = "editing-tool-modifiers", parent = pageEditing,
+				name = gnubase.ui.translate{id="preferences.pageToolModifiers"}, custom = "toolModifiers",
 				keys = {"ui.toolModifiers"}},
-			{id = "editing-tools", parent = "Editing", name = "Tools", items = {
-				{key = "ui.toolboxOnRightClick", label = "Show Toolbox on Right-Click"},
+			{id = "editing-tools", parent = pageEditing, name = gnubase.ui.translate{id="preferences.pageTools"},
+				items = {
+				{key = "ui.toolboxOnRightClick",
+					label = gnubase.ui.translate{id="preferences.toolboxOnRightClick"}},
 				{key = "ui.toolSwitchNotification",
-					label = "Show Notification when Switching Tool Mode with Key Command"}}},
-			{id = "editing-zoom", parent = "Editing", name = "Zoom", items = {
-				{key = "ui.zoomToolHorizontalOnly", label = "Zoom Tool Standard Mode: Horizontal Zooming Only"}}},
-			{id = "editors", name = "Editors", items = {
-				{key = "editing.useDrumEditor", label = "Use Drum Editor when Drum Map is assigned"},
-				{key = "editing.doubleClickOpensEditorIn", label = "Double-click opens Editor", choices = {
-					{"window", "in a Window"}, {"lowerZone", "in Lower Zone"}}}}},
+					label = gnubase.ui.translate{id="preferences.toolSwitchNotification"}}}},
+			{id = "editing-zoom", parent = pageEditing, name = gnubase.ui.translate{id="preferences.pageZoom"},
+				items = {
+				{key = "ui.zoomToolHorizontalOnly",
+					label = gnubase.ui.translate{id="preferences.zoomToolHorizontalOnly"}}}},
+			{id = "editors", name = gnubase.ui.translate{id="preferences.pageEditors"}, items = {
+				{key = "editing.useDrumEditor", label = gnubase.ui.translate{id="preferences.useDrumEditor"}},
+				{key = "editing.doubleClickOpensEditorIn",
+					label = gnubase.ui.translate{id="preferences.doubleClickOpensEditor"}, choices = {
+					{"window", gnubase.ui.translate{id="preferences.editorInWindow"}},
+					{"lowerZone", gnubase.ui.translate{id="preferences.editorInLowerZone"}}}}}},
 			-- The event display's look (pp. 1603-1604, 1607; #1313).
-			{id = "event-display", name = "Event Display", items = {
-				{key = "ui.showEventNames", label = "Show Event Names"},
-				{key = "ui.hideTruncatedEventNames", label = "Hide Truncated Event Names"},
-				{key = "ui.highlightSelectedEventBorders", label = "Highlight Borders of Selected Events"},
-				{key = "ui.eventOpacity", label = "Event Opacity", unit = "%"},
-				{key = "ui.smallestTrackHeightForData", label = "Smallest Track Height to Show Data", unit = "dp"},
-				{key = "ui.smallestTrackHeightForName", label = "Smallest Track Height to Show Name", unit = "dp"}}},
-			{id = "event-display-audio", parent = "Event Display", name = "Audio", items = {
-				{key = "ui.appendClipName", label = "Append Clip Name to Event Name"},
-				{key = "ui.waveformBrightness", label = "Waveform Brightness", unit = "%"}}},
-			{id = "event-display-folders", parent = "Event Display", name = "Folders", items = {
-				{key = "ui.folderData", label = "Show Data on Folder Tracks", choices = {
-					{"always", "Always Show Data"}, {"never", "Never Show Data"},
-					{"hideWhenExpanded", "Hide Data When Expanded"}}},
-				{key = "editing.applyFolderColor", label = "Apply Color of Folder Track Automatically"}}},
-			{id = "event-display-midi", parent = "Event Display", name = "MIDI", items = {
-				{key = "ui.partDataMode", label = "Part Data Mode", choices = {{"off", "Off"}, {"lines", "Lines"}}},
-				{key = "ui.showControllers", label = "Show Controllers"},
-				{key = "ui.noteBrightness", label = "Note Brightness", unit = "%"},
-				{key = "ui.controllerBrightness", label = "Controller Brightness", unit = "%"}}},
-			{id = "event-display-markers", parent = "Event Display", name = "Markers", items = {
-				{key = "ui.markerLines", label = "Show Marker Lines", choices = {
-					{"off", "Off"}, {"active", "From Active Marker Track"}, {"all", "From All Marker Tracks"}}}}},
-			{id = "general", name = "General", items = {
-				{key = "project.autoSave", label = "Auto Save"},
-				{key = "project.autoSaveInterval", label = "Auto Save Interval", unit = "min"},
-				{key = "project.autoSaveFiles", label = "Maximum Number of Auto Save Files"}}},
-			{id = "midi", name = "MIDI", items = {
-				{key = "midi.resetOnStop", label = "Reset on Stop"},
-				{section = "Chase Events"},
-				{key = "midi.chaseNotes", label = "Note"},
-				{key = "midi.chaseControllers", label = "Controller"},
-				{key = "midi.chasePrograms", label = "Program Change"},
-				{key = "midi.chasePitchBend", label = "Pitchbend"},
-				{key = "midi.chaseBeyondParts", label = "Chase not limited to Part Boundaries"}}},
-			{id = "midi-midi-file", parent = "MIDI", name = "MIDI File", items = {
-				{section = "Import Options"},
-				{key = "midi.importExtractPatch", label = "Extract First Patch"},
-				{key = "midi.importExtractVolumePan", label = "Extract First Volume/Pan"},
-				{key = "midi.importAutomation", label = "Import Controller as Automation Tracks"},
-				{key = "midi.importToLeftLocator", label = "Import to Left Locator"},
-				{key = "midi.importMarkers", label = "Import Markers"},
-				{key = "midi.importSinglePart", label = "Import Dropped File as Single Part"},
-				{key = "midi.importIgnoreTempo", label = "Ignore Master Track Events on Merge"},
-				{key = "midi.importDissolveFormat0", label = "Auto Dissolve Format 0"},
-				{key = "midi.importDestination", label = "Destination", choices = {
-					{"midi", "MIDI Tracks"}, {"instrument", "Instrument Tracks"}}}}},
-			{id = "midi-filter", parent = "MIDI", name = "MIDI Filter", custom = "midiFilter",
-				keys = {"midi.recordFilter"}},
-			{id = "metering", name = "Metering", items = {
-				{key = "meter.peakHoldTime", label = "Meters' Peak Hold Time", unit = "ms"},
-				{key = "meter.fallback", label = "Meters' Fallback", unit = "dB/s"}}},
-			{id = "metering-appearance", parent = "Metering", name = "Appearance", custom = "meterColors",
+			{id = "event-display", name = pageEventDisplay, items = {
+				{key = "ui.showEventNames", label = gnubase.ui.translate{id="preferences.showEventNames"}},
+				{key = "ui.hideTruncatedEventNames",
+					label = gnubase.ui.translate{id="preferences.hideTruncatedEventNames"}},
+				{key = "ui.highlightSelectedEventBorders",
+					label = gnubase.ui.translate{id="preferences.highlightSelectedEventBorders"}},
+				{key = "ui.eventOpacity", label = gnubase.ui.translate{id="preferences.eventOpacity"},
+					unit = gnubase.ui.translate{id="preferences.unitPercent"}},
+				{key = "ui.smallestTrackHeightForData",
+					label = gnubase.ui.translate{id="preferences.smallestTrackHeightData"},
+					unit = gnubase.ui.translate{id="preferences.unitDp"}},
+				{key = "ui.smallestTrackHeightForName",
+					label = gnubase.ui.translate{id="preferences.smallestTrackHeightName"},
+					unit = gnubase.ui.translate{id="preferences.unitDp"}}}},
+			{id = "event-display-audio", parent = pageEventDisplay, name = pageAudio, items = {
+				{key = "ui.appendClipName", label = gnubase.ui.translate{id="preferences.appendClipName"}},
+				{key = "ui.waveformBrightness", label = gnubase.ui.translate{id="preferences.waveformBrightness"},
+					unit = gnubase.ui.translate{id="preferences.unitPercent"}}}},
+			{id = "event-display-folders", parent = pageEventDisplay,
+				name = gnubase.ui.translate{id="preferences.pageFolders"}, items = {
+				{key = "ui.folderData", label = gnubase.ui.translate{id="preferences.folderData"}, choices = {
+					{"always", gnubase.ui.translate{id="preferences.folderAlways"}},
+					{"never", gnubase.ui.translate{id="preferences.folderNever"}},
+					{"hideWhenExpanded", gnubase.ui.translate{id="preferences.folderHideWhenExpanded"}}}},
+				{key = "editing.applyFolderColor",
+					label = gnubase.ui.translate{id="preferences.applyFolderColor"}}}},
+			{id = "event-display-midi", parent = pageEventDisplay, name = pageMidi, items = {
+				{key = "ui.partDataMode", label = gnubase.ui.translate{id="preferences.partDataMode"},
+					choices = {{"off", gnubase.ui.translate{id="preferences.off"}},
+						{"lines", gnubase.ui.translate{id="preferences.lines"}}}},
+				{key = "ui.showControllers", label = gnubase.ui.translate{id="preferences.showControllers"}},
+				{key = "ui.noteBrightness", label = gnubase.ui.translate{id="preferences.noteBrightness"},
+					unit = gnubase.ui.translate{id="preferences.unitPercent"}},
+				{key = "ui.controllerBrightness",
+					label = gnubase.ui.translate{id="preferences.controllerBrightness"},
+					unit = gnubase.ui.translate{id="preferences.unitPercent"}}}},
+			{id = "event-display-markers", parent = pageEventDisplay,
+				name = gnubase.ui.translate{id="preferences.pageMarkers"}, items = {
+				{key = "ui.markerLines", label = gnubase.ui.translate{id="preferences.markerLines"}, choices = {
+					{"off", gnubase.ui.translate{id="preferences.off"}},
+					{"active", gnubase.ui.translate{id="preferences.markerLinesActive"}},
+					{"all", gnubase.ui.translate{id="preferences.markerLinesAll"}}}}}},
+			{id = "general", name = gnubase.ui.translate{id="preferences.pageGeneral"}, items = {
+				{key = "project.autoSave", label = gnubase.ui.translate{id="preferences.autoSave"}},
+				{key = "project.autoSaveInterval", label = gnubase.ui.translate{id="preferences.autoSaveInterval"},
+					unit = gnubase.ui.translate{id="preferences.unitMin"}},
+				{key = "project.autoSaveFiles", label = gnubase.ui.translate{id="preferences.autoSaveFiles"}}}},
+			{id = "midi", name = pageMidi, items = {
+				{key = "midi.resetOnStop", label = gnubase.ui.translate{id="preferences.resetOnStop"}},
+				{section = gnubase.ui.translate{id="preferences.chaseEvents"}},
+				{key = "midi.chaseNotes", label = gnubase.ui.translate{id="preferences.note"}},
+				{key = "midi.chaseControllers", label = gnubase.ui.translate{id="preferences.controller"}},
+				{key = "midi.chasePrograms", label = gnubase.ui.translate{id="preferences.programChange"}},
+				{key = "midi.chasePitchBend", label = gnubase.ui.translate{id="preferences.pitchbend"}},
+				{key = "midi.chaseBeyondParts", label = gnubase.ui.translate{id="preferences.chaseBeyondParts"}}}},
+			{id = "midi-midi-file", parent = pageMidi, name = gnubase.ui.translate{id="preferences.pageMidiFile"},
+				items = {
+				{section = gnubase.ui.translate{id="preferences.importOptionsSection"}},
+				{key = "midi.importExtractPatch", label = gnubase.ui.translate{id="preferences.importExtractPatch"}},
+				{key = "midi.importExtractVolumePan",
+					label = gnubase.ui.translate{id="preferences.importExtractVolumePan"}},
+				{key = "midi.importAutomation", label = gnubase.ui.translate{id="preferences.importAutomation"}},
+				{key = "midi.importToLeftLocator",
+					label = gnubase.ui.translate{id="preferences.importToLeftLocator"}},
+				{key = "midi.importMarkers", label = gnubase.ui.translate{id="preferences.importMarkers"}},
+				{key = "midi.importSinglePart", label = gnubase.ui.translate{id="preferences.importSinglePart"}},
+				{key = "midi.importIgnoreTempo", label = gnubase.ui.translate{id="preferences.importIgnoreTempo"}},
+				{key = "midi.importDissolveFormat0",
+					label = gnubase.ui.translate{id="preferences.importDissolveFormat0"}},
+				{key = "midi.importDestination", label = gnubase.ui.translate{id="preferences.importDestination"},
+					choices = {
+					{"midi", gnubase.ui.translate{id="preferences.importDestinationMidi"}},
+					{"instrument", gnubase.ui.translate{id="preferences.importDestinationInstrument"}}}}}},
+			{id = "midi-filter", parent = pageMidi, name = gnubase.ui.translate{id="preferences.pageMidiFilter"},
+				custom = "midiFilter", keys = {"midi.recordFilter"}},
+			{id = "metering", name = pageMetering, items = {
+				{key = "meter.peakHoldTime", label = gnubase.ui.translate{id="preferences.peakHoldTime"},
+					unit = gnubase.ui.translate{id="preferences.unitMs"}},
+				{key = "meter.fallback", label = gnubase.ui.translate{id="preferences.meterFallback"},
+					unit = gnubase.ui.translate{id="preferences.unitDbSecond"}}}},
+			{id = "metering-appearance", parent = pageMetering,
+				name = gnubase.ui.translate{id="preferences.pageAppearance"}, custom = "meterColors",
 				keys = {"meter.colorHandles"}},
-			{id = "record", name = "Record", items = {
-				{key = "audio.stopAfterPunchOut", label = "Stop after Automatic Punch Out"}}},
-			{id = "record-audio", parent = "Record", name = "Audio", items = {
-				{key = "audio.preRecordSeconds", label = "Audio Pre-Record Seconds"},
-				{key = "audio.waveOver4GB", label = "When Recording Wave Files Larger than 4GB", choices = {
-					{"split", "Split Files"}, {"rf64", "Use RF64 Format"}}},
-				{section = "Broadcast Wave"},
-				{key = "audio.broadcastDescription", label = "Description"},
-				{key = "audio.broadcastAuthor", label = "Author"},
-				{key = "audio.broadcastReference", label = "Reference"}}},
-			{id = "record-midi", parent = "Record", name = "MIDI", items = {
-				{key = "midi.snapPartsToBars", label = "Snap MIDI Parts to Bars"},
-				{key = "midi.recordCatchRange", label = "MIDI Record Catch Range in ms"},
-				{key = "midi.retrospectiveEvents", label = "Retrospective Record Buffer Size in Events"}}},
-			{id = "transport", name = "Transport", items = {
-				{key = "transport.userFramesPerSecond", label = "User-definable Frame Rate", unit = "fps"}}},
-			{id = "user-interface", name = "User Interface", items = {
-				{key = "ui.scale", label = "Application Scaling", number = true, choices = {
-					{0.5, "50%"}, {0.75, "75%"}, {1, "100%"}, {1.25, "125%"}, {1.5, "150%"}, {1.75, "175%"},
-					{2, "200%"}, {2.5, "250%"}, {3, "300%"}, {4, "400%"}}},
-				{key = "ui.theme", label = "Theme", choices = "themes"}}},
-			{id = "user-interface-track-colors", parent = "User Interface", name = "Track & Channel Colors", items = {
-				{key = "editing.autoTrackColor", label = "Auto Track/Channel Color Mode", choices = {
-					{"default", "Use Track's Default Color"}, {"previous", "Use Previous Track Color"},
-					{"previousPlusOne", "Use Previous Track Color +1"}, {"lastApplied", "Use Last Applied Color"},
-					{"random", "Use Random Track Color"}}},
+			{id = "record", name = pageRecord, items = {
+				{key = "audio.stopAfterPunchOut", label = gnubase.ui.translate{id="preferences.stopAfterPunchOut"}}}},
+			{id = "record-audio", parent = pageRecord, name = pageAudio, items = {
+				{key = "audio.preRecordSeconds", label = gnubase.ui.translate{id="preferences.preRecordSeconds"}},
+				{key = "audio.waveOver4GB", label = gnubase.ui.translate{id="preferences.waveOver4GB"}, choices = {
+					{"split", gnubase.ui.translate{id="preferences.waveSplitFiles"}},
+					{"rf64", gnubase.ui.translate{id="preferences.waveRf64"}}}},
+				{section = gnubase.ui.translate{id="preferences.broadcastWaveSection"}},
+				{key = "audio.broadcastDescription",
+					label = gnubase.ui.translate{id="preferences.broadcastDescription"}},
+				{key = "audio.broadcastAuthor", label = gnubase.ui.translate{id="preferences.broadcastAuthor"}},
+				{key = "audio.broadcastReference",
+					label = gnubase.ui.translate{id="preferences.broadcastReference"}}}},
+			{id = "record-midi", parent = pageRecord, name = pageMidi, items = {
+				{key = "midi.snapPartsToBars", label = gnubase.ui.translate{id="preferences.snapPartsToBars"}},
+				{key = "midi.recordCatchRange", label = gnubase.ui.translate{id="preferences.recordCatchRange"}},
+				{key = "midi.retrospectiveEvents",
+					label = gnubase.ui.translate{id="preferences.retrospectiveEvents"}}}},
+			{id = "transport", name = gnubase.ui.translate{id="preferences.pageTransport"}, items = {
+				{key = "transport.userFramesPerSecond",
+					label = gnubase.ui.translate{id="preferences.userFramesPerSecond"},
+					unit = gnubase.ui.translate{id="preferences.unitFps"}}}},
+			{id = "user-interface", name = pageUserInterface, items = {
+				{key = "ui.scale", label = gnubase.ui.translate{id="preferences.applicationScaling"}, number = true,
+					choices = {percentChoice(50), percentChoice(75), percentChoice(100), percentChoice(125),
+						percentChoice(150), percentChoice(175), percentChoice(200), percentChoice(250),
+						percentChoice(300), percentChoice(400)}},
+				{key = "ui.theme", label = gnubase.ui.translate{id="preferences.theme"}, choices = "themes"}}},
+			{id = "user-interface-track-colors", parent = pageUserInterface,
+				name = gnubase.ui.translate{id="preferences.pageTrackColors"}, items = {
+				{key = "editing.autoTrackColor", label = gnubase.ui.translate{id="preferences.autoTrackColor"},
+					choices = {
+					{"default", gnubase.ui.translate{id="preferences.colorDefault"}},
+					{"previous", gnubase.ui.translate{id="preferences.colorPrevious"}},
+					{"previousPlusOne", gnubase.ui.translate{id="preferences.colorPreviousPlusOne"}},
+					{"lastApplied", gnubase.ui.translate{id="preferences.colorLastApplied"}},
+					{"random", gnubase.ui.translate{id="preferences.colorRandom"}}}},
 				-- Colorize Tracks and Channels (pp. 1621-1622, docs/features/colors.md).
-				{section = "Colorize Tracks and Channels"},
-				{key = "ui.selectionBrightness", label = "Selection Brightness", unit = "%"},
-				{key = "ui.colorizeTracks", label = "Tracks"},
-				{key = "ui.colorizeFolderTracks", label = "Folder Tracks"},
-				{key = "ui.colorizeMixerChannels", label = "Mixer Channels"},
-				{key = "ui.colorStrength", label = "Color Strength", unit = "%"},
-				{key = "ui.showSelectedChannelColor", label = "Show Color for Selected Channel"}}},
+				{section = gnubase.ui.translate{id="preferences.colorizeSection"}},
+				{key = "ui.selectionBrightness",
+					label = gnubase.ui.translate{id="preferences.selectionBrightness"},
+					unit = gnubase.ui.translate{id="preferences.unitPercent"}},
+				{key = "ui.colorizeTracks", label = gnubase.ui.translate{id="preferences.tracks"}},
+				{key = "ui.colorizeFolderTracks", label = gnubase.ui.translate{id="preferences.folderTracks"}},
+				{key = "ui.colorizeMixerChannels", label = gnubase.ui.translate{id="preferences.mixerChannels"}},
+				{key = "ui.colorStrength", label = gnubase.ui.translate{id="preferences.colorStrength"},
+					unit = gnubase.ui.translate{id="preferences.unitPercent"}},
+				{key = "ui.showSelectedChannelColor",
+					label = gnubase.ui.translate{id="preferences.showSelectedChannelColor"}}}},
 			-- The VST page (reference manual p. 1622): latency constraining (#119, p. 994).
-			{id = "vst", name = "VST", items = {
-				{key = "audio.constrainLatency", label = "Constrain Delay Compensation"},
-				{key = "audio.constrainLatencyThreshold", label = "Delay Compensation Threshold (for Recording)",
-					unit = "ms"}}},
-			{id = "audio", name = "Audio", items = {
-				{key = "audio.mutePreSends", label = "Mute Pre-Send when Mute"},
-				{key = "audio.defaultSendLevel", label = "Default Send Level", unit = "dB"},
-				{key = "audio.autoMonitoring", label = "Auto Monitoring", choices = {
-					{"manual", "Manual"}, {"whileRecordEnabled", "While Record-Enabled"},
-					{"whileRecording", "While Record Running"}, {"tapeMachine", "Tapemachine Style"}}}}},
+			{id = "vst", name = gnubase.ui.translate{id="preferences.pageVst"}, items = {
+				{key = "audio.constrainLatency", label = gnubase.ui.translate{id="preferences.constrainLatency"}},
+				{key = "audio.constrainLatencyThreshold",
+					label = gnubase.ui.translate{id="preferences.constrainLatencyThreshold"},
+					unit = gnubase.ui.translate{id="preferences.unitMs"}}}},
+			{id = "audio", name = pageAudio, items = {
+				{key = "audio.mutePreSends", label = gnubase.ui.translate{id="preferences.mutePreSends"}},
+				{key = "audio.defaultSendLevel", label = gnubase.ui.translate{id="preferences.defaultSendLevel"},
+					unit = gnubase.ui.translate{id="preferences.unitDb"}},
+				{key = "audio.linkSendPanners", label = gnubase.ui.translate{id="preferences.linkSendPanners"}},
+				{key = "audio.autoMonitoring", label = gnubase.ui.translate{id="preferences.autoMonitoring"},
+					choices = {
+					{"manual", gnubase.ui.translate{id="preferences.monitorManual"}},
+					{"whileRecordEnabled", gnubase.ui.translate{id="preferences.monitorWhileRecordEnabled"}},
+					{"whileRecording", gnubase.ui.translate{id="preferences.monitorWhileRecording"}},
+					{"tapeMachine", gnubase.ui.translate{id="preferences.monitorTapeMachine"}}}}}},
 		}
 
 		-- The settings a page shows.
@@ -454,9 +566,9 @@
 			return keys
 		end
 
-		local function option(value, text, selected)
-			return '<option value="' .. escape(value) .. '"' .. (selected and " selected" or "") .. ">" ..
-				text .. "</option>"
+		local function option(value, text, selected, userData)
+			return '<option value="' .. escape(value) .. '"' .. (selected and " selected" or "") ..
+				(userData and ' data-i18n-user=""' or "") .. ">" .. text .. "</option>"
 		end
 
 		-- A select of choices with current selected; current is added when the choices lack it, so that the select
@@ -468,10 +580,10 @@
 			end
 			local options = {}
 			if not found then
-				options[1] = option(current, escape(current), true)
+				options[1] = option(current, escape(current), true, true)
 			end
 			for _, choice in ipairs(choices) do
-				options[#options + 1] = option(choice[1], escape(choice[2]), choice[1] == current)
+				options[#options + 1] = option(choice[1], escape(choice[2]), choice[1] == current, choice[3])
 			end
 			return "<select " .. attributes .. ">" .. table.concat(options) .. "</select>"
 		end
@@ -499,7 +611,7 @@
 				if choices == "themes" then
 					choices = {}
 					for _, theme in ipairs(prefs.themes) do
-						choices[#choices + 1] = {theme.id, theme.name}
+						choices[#choices + 1] = {theme.id, theme.name, true}
 					end
 				end
 				if item.number then
@@ -580,11 +692,10 @@
 			for _, other in ipairs(others) do
 				names[#names + 1] = actionName(other)
 			end
-			ConfirmDialog = {title = "Tool Modifiers",
-				message = toolOf(action) .. ": " .. table.concat(names, ", ") ..
-					(#others == 1 and " has " or " have ") .. keysText(keys) ..
-					" already. Replace the modifier keys?",
-				ok = "Replace",
+			ConfirmDialog = {title = gnubase.ui.translate{id="preferences.pageToolModifiers"},
+				message = gnubase.ui.translate{id="preferences.replaceModifiers", count=#others,
+					arguments={action=toolOf(action) .. ": " .. table.concat(names, ", "), keys=keysText(keys)}},
+				ok = gnubase.ui.translate{id="common.replace"},
 				onOk = function()
 					-- The action gets the keys, and the actions of its tool that had them are left without any.
 					local controls = modifierControls(document)
@@ -622,9 +733,13 @@
 					dropDown(attributes("pref-tool-" .. id, "ui.toolModifiers") .. ' action="' .. action ..
 						'" onchange="Preferences.modifiers(document, element)"', modifierChoices, keys) ..
 					'</td><td><button id="pref-tool-assign-' .. id .. '" action="' .. action ..
-					'" onclick="Preferences.assignModifiers(document, event, element)">Assign</button></td></tr>'
+					'" onclick="Preferences.assignModifiers(document, event, element)">' ..
+					escape(gnubase.ui.translate{id="preferences.assign"}) .. '</button></td></tr>'
 			end
-			return '<table class="modifiers"><thead><tr><td>Categories</td><td>Action</td><td>Modifiers</td><td/></tr>' ..
+			return '<table class="modifiers"><thead><tr><td>' ..
+				escape(gnubase.ui.translate{id="preferences.categories"}) .. '</td><td>' ..
+				escape(gnubase.ui.translate{id="preferences.action"}) .. '</td><td>' ..
+				escape(gnubase.ui.translate{id="preferences.modifiers"}) .. '</td><td/></tr>' ..
 				"</thead><tbody>" .. table.concat(rows) .. "</tbody></table>"
 		end
 
@@ -720,14 +835,18 @@
 			for number = 0, 127 do
 				numbers[#numbers + 1] = {tostring(number), tostring(number)}
 			end
-			return '<div class="section">Record</div>' .. table.concat(types) ..
-				'<div class="section">Channels</div><div class="channels">' .. table.concat(channels) .. "</div>" ..
-				field("Controller", dropDown('id="preferences-filter-controller"', numbers, "0") ..
-					'<button id="preferences-filter-add" onclick="Preferences.addController(document)">Add</button>') ..
+			return '<div class="section">' .. escape(gnubase.ui.translate{id="preferences.recordSection"}) ..
+				"</div>" .. table.concat(types) ..
+				'<div class="section">' .. escape(gnubase.ui.translate{id="preferences.channelsSection"}) ..
+				'</div><div class="channels">' .. table.concat(channels) .. "</div>" ..
+				field(gnubase.ui.translate{id="preferences.controller"},
+					dropDown('id="preferences-filter-controller"', numbers, "0") ..
+					'<button id="preferences-filter-add" onclick="Preferences.addController(document)">' ..
+					escape(gnubase.ui.translate{id="common.add"}) .. "</button>") ..
 				'<div class="field"><listview id="preferences-filter-controllers">' ..
 				controllerItems(prefs.filterControllers) .. "</listview>" ..
-				'<button id="preferences-filter-remove" onclick="Preferences.removeController(document)">Remove' ..
-				"</button></div>"
+				'<button id="preferences-filter-remove" onclick="Preferences.removeController(document)">' ..
+				escape(gnubase.ui.translate{id="common.remove"}) .. "</button></div>"
 		end
 
 		-- Metering - Appearance (reference manual pp. 467-468 and 1614, #2024): each scale's color handles, each a
@@ -911,7 +1030,7 @@
 			end
 			local choices = {}
 			for _, scale in ipairs(scales) do
-				choices[#choices + 1] = option(scale.id, escape(scale.name), scale.id == range.id)
+				choices[#choices + 1] = option(scale.id, escape(scale.name), scale.id == range.id, true)
 			end
 			local markers = {}
 			for index = 1, g_colorMarkers do
@@ -919,11 +1038,18 @@
 			end
 			local selected = prefs.colorSelected and list[prefs.colorSelected]
 			local defaults = prefs.values["meter.colorHandleColors"] or {}
-			return '<div class="row"><span class="label">Scale</span>' ..
+			local marker = "\x1f"
+			local scaleLabel = escape(gnubase.ui.translate{id="preferences.scaleName", arguments={name=marker}})
+			scaleLabel = scaleLabel:gsub(marker,
+				function() return '<span data-i18n-user="">' .. escape(range.name) .. "</span>" end)
+			return '<div class="row"><span class="label">' ..
+				escape(gnubase.ui.translate{id="preferences.scale"}) .. "</span>" ..
 				'<select id="meter-colors-scale" onchange="Preferences.chooseColorScale(document, element)">' ..
 				table.concat(choices) .. "</select>" ..
-				'<button id="meter-colors-add" onclick="Preferences.addColorHandle(document)">Add</button>' ..
-				'<button id="meter-colors-remove" onclick="Preferences.removeColorHandle(document)">Remove</button>' ..
+				'<button id="meter-colors-add" onclick="Preferences.addColorHandle(document)">' ..
+				escape(gnubase.ui.translate{id="common.add"}) .. "</button>" ..
+				'<button id="meter-colors-remove" onclick="Preferences.removeColorHandle(document)">' ..
+				escape(gnubase.ui.translate{id="common.remove"}) .. "</button>" ..
 				"</div>" ..
 				'<div class="meter-appearance">' ..
 				'<div id="meter-colors-meter" class="meter-appearance-meter" ' ..
@@ -935,14 +1061,18 @@
 				(#list > 0 and ' handles="' .. handlesText(list) .. '"' or "") .. "/>" ..
 				table.concat(markers) .. "</div>" ..
 				'<div class="meter-appearance-side">' ..
-				'<div class="section">' .. escape(range.name) .. " scale</div>" ..
-				field("Level", '<input type="text" ' .. attributes("meter-colors-level", "meter.colorHandles") ..
+				'<div class="section">' .. scaleLabel .. "</div>" ..
+				field(gnubase.ui.translate{id="preferences.level"},
+					'<input type="text" ' .. attributes("meter-colors-level", "meter.colorHandles") ..
 					' value="' .. (selected and levelText(selected.level) or "") ..
-					'" onchange="Preferences.colorLevel(document, element)"/>', "dB") ..
-				field("Upper Color", '<colorpicker id="meter-colors-upper" value="' ..
+					'" onchange="Preferences.colorLevel(document, element)"/>',
+					gnubase.ui.translate{id="preferences.unitDb"}) ..
+				field(gnubase.ui.translate{id="preferences.upperColor"},
+					'<colorpicker id="meter-colors-upper" value="' ..
 					(selected and selected.upper or defaults[1] or "#3fae4f") ..
 					'" onchange="Preferences.colorPick(document, element)"/>') ..
-				field("Lower Color", '<colorpicker id="meter-colors-lower" value="' ..
+				field(gnubase.ui.translate{id="preferences.lowerColor"},
+					'<colorpicker id="meter-colors-lower" value="' ..
 					(selected and selected.lower or defaults[1] or "#3fae4f") ..
 					'" onchange="Preferences.colorPick(document, element)"/>') ..
 				"</div></div>"
@@ -986,9 +1116,9 @@
 				names[#names + 1] = name
 			end
 			table.sort(names)
-			local choices = {{"", "No Preset"}}
+			local choices = {{"", gnubase.ui.translate{id="preferences.noPreset"}}}
 			for _, name in ipairs(names) do
-				choices[#choices + 1] = {name, name}
+				choices[#choices + 1] = {name, name, true}
 			end
 			prefs.updating = true
 			document:GetElementById("preferences-presets").inner_rml =
@@ -1115,8 +1245,13 @@
 								number = number and math.tointeger(number)
 							end
 							if number == nil then
-								errors[#errors + 1] = item.label .. " must be a " ..
-									(schema.type == "integer" and "whole number" or "number")
+								if schema.type == "integer" then
+									errors[#errors + 1] = gnubase.ui.translate{
+										id="preferences.mustBeWholeNumber", arguments={field=item.label}}
+								else
+									errors[#errors + 1] = gnubase.ui.translate{
+										id="preferences.mustBeNumber", arguments={field=item.label}}
+								end
 							else
 								values[item.key] = number
 							end
@@ -1280,7 +1415,7 @@
 			local name = presetName(document)
 			local values, errors = read(document)
 			if name == "" then
-				errors[#errors + 1] = "Enter the preset's name"
+				errors[#errors + 1] = gnubase.ui.translate{id="preferences.enterPresetName"}
 			end
 			if #errors > 0 then
 				report(document, errors)
@@ -1532,29 +1667,30 @@
 	</script>
 </head>
 <body onload="Preferences.open(document)" onunload="Preferences.closed()"
-	onmousemove="Preferences.colorMove(document, event)" onmouseup="Preferences.colorRelease()">
+	onmousemove="Preferences.colorMove(document, event)" onmouseup="Preferences.colorRelease()"
+	data-i18n-document-title="preferences.title">
 	<dialog id="preferences">
-		<div class="dialog-titlebar">Preferences</div>
+		<div class="dialog-titlebar" data-i18n="preferences.title"/>
 		<div class="content">
 			<listview id="preferences-pages" value="editing" onchange="Preferences.show(document, element:GetAttribute('value'))"/>
 			<div id="preferences-page-area"/>
 		</div>
 		<div class="row">
-			<span>Preference Presets</span>
+			<span data-i18n="preferences.presets"/>
 			<span id="preferences-presets"/>
 			<input type="text" id="preferences-preset-name" value=""/>
-			<button id="preferences-save-preset" onclick="Preferences.savePreset(document)">Save</button>
-			<button id="preferences-rename-preset" onclick="Preferences.renamePreset(document)">Rename</button>
-			<button id="preferences-delete-preset" onclick="Preferences.deletePreset(document)">Delete</button>
+			<button id="preferences-save-preset" onclick="Preferences.savePreset(document)" data-i18n="common.save"/>
+			<button id="preferences-rename-preset" onclick="Preferences.renamePreset(document)" data-i18n="preferences.rename"/>
+			<button id="preferences-delete-preset" onclick="Preferences.deletePreset(document)" data-i18n="common.delete"/>
 			<input type="checkbox" id="preferences-marked-only" onchange="Preferences.markedOnly(document)"/>
-			<span>Save marked preferences only</span>
+			<span data-i18n="preferences.markedOnly"/>
 		</div>
 		<div class="row">
 			<div id="preferences-message"/>
-			<button id="preferences-defaults" onclick="Preferences.reset(document)">Defaults</button>
-			<button id="preferences-apply" onclick="Preferences.apply(document)">Apply</button>
-			<button id="preferences-cancel" result="cancel">Cancel</button>
-			<button id="preferences-ok" class="primary" onclick="Preferences.ok(document)">OK</button>
+			<button id="preferences-defaults" onclick="Preferences.reset(document)" data-i18n="preferences.defaults"/>
+			<button id="preferences-apply" onclick="Preferences.apply(document)" data-i18n="preferences.apply"/>
+			<button id="preferences-cancel" result="cancel" data-i18n="common.cancel"/>
+			<button id="preferences-ok" class="primary" onclick="Preferences.ok(document)" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

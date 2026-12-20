@@ -201,13 +201,19 @@ namespace gnubase::app
 			while (zone != nullptr && !zone->HasAttribute("focuszone"))
 				zone = zone->GetParentNode();
 		}
-		// An editor's selected notes, or with selected ones required none, every note of the parts it edits.
+		// An editor's selected notes, or with selected ones required none, every note of the parts it edits. The audio
+		// part editor's parts have no notes: its selected events (#146).
 		const auto ofView = [](const Json& view, bool selected)
 		{
 			QuantizeTarget target;
-			// The audio part editor's parts have no notes to quantize.
-			if (!view.value("open", false) || view.value("content", std::string()) == "audioPart")
+			if (!view.value("open", false))
 				return target;
+			if (view.value("content", std::string()) == "audioPart")
+			{
+				for (const Json& event : view.value("eventSelection", Json::array()))
+					target.events.push_back(event.get<uint64_t>());
+				return target;
+			}
 			std::map<uint64_t, std::vector<uint64_t>> notes;
 			for (const Json& note : view.value("selection", Json::array()))
 				notes[note.at("part").get<uint64_t>()].push_back(note.at("note").get<uint64_t>());
@@ -248,7 +254,7 @@ namespace gnubase::app
 		// From no zone (the quantize panel, Lua, MCP): an open editor's selected notes first.
 		if (zone == nullptr)
 			for (const char* editor : {"window", "lower"})
-				if (QuantizeTarget target = ofEditor(editor, true); !target.parts.empty())
+				if (QuantizeTarget target = ofEditor(editor, true); !target.parts.empty() || !target.events.empty())
 					return target;
 		QuantizeTarget target;
 		for (const uint64_t part : selected("midiParts"))

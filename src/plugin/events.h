@@ -33,6 +33,12 @@ namespace gnubase::plugin
 	// them on as they are, so a new namespace never changes the layout of Event.
 	inline constexpr uint16_t g_coreEventSpace = 0;
 
+	// The smallest sub-block, in frames, of parameter automation: adapters of formats without sample-accurate
+	// parameter changes split blocks at parameter changes but never make a sub-block shorter, and the engine samples
+	// automation curves for plugin parameters at this interval. A constant, not a setting, so that rendering is
+	// bit-identical for any number of threads.
+	inline constexpr uint32_t g_minParameterSubBlock = 32;
+
 	// Per-note expression kinds (#176, #2207). The first seven are the common set of the plugin formats that have
 	// them: their ids are those of NoteExpression events; VST3 uses the same numbers for the first six.
 	enum class NoteExpression : uint8_t

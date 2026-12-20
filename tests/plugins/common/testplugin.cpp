@@ -39,7 +39,8 @@ namespace gnubase::testplugins
 		}
 	}
 
-	TestPlugin::TestPlugin(std::vector<ParamInfo> params) : m_params(std::move(params)), m_values(m_params.size())
+	TestPlugin::TestPlugin(std::vector<ParamInfo> params)
+		: m_params(std::move(params)), m_values(m_params.size()), m_ramps(m_params.size())
 	{
 		for (size_t i = 0; i < m_params.size(); ++i)
 			m_values[i].store(m_params[i].defaultValue);
@@ -124,6 +125,13 @@ namespace gnubase::testplugins
 	{
 		uint32_t from = 0;
 		const uint32_t count = block.events != nullptr ? block.events->size() : 0;
+		const auto renderRange = [this, &block](uint32_t begin, uint32_t end)
+		{
+			if (m_activeRamps == 0)
+				render(block, begin, end);
+			else
+				renderWithRamps(block, begin, end);
+		};
 		for (uint32_t i = 0; i < count; ++i)
 		{
 			Event event;
@@ -132,13 +140,82 @@ namespace gnubase::testplugins
 			const uint32_t time = std::min(event.time, block.frames);
 			if (time > from)
 			{
-				render(block, from, time);
+				renderRange(from, time);
 				from = time;
 			}
 			handleEvent(event);
 		}
 		if (from < block.frames)
-			render(block, from, block.frames);
+			renderRange(from, block.frames);
+		// A ramp whose target lies at the block's end has reached it.
+		for (ActiveRamp& ramp : m_ramps)
+			if (ramp.active && ramp.endFrame <= block.frames)
+			{
+				setParam(ramp.param, ramp.target);
+				ramp.active = false;
+				--m_activeRamps;
+			}
+	}
+
+	void TestPlugin::renderWithRamps(const ProcessBlock& block, uint32_t from, uint32_t to)
+	{
+		for (uint32_t frame = from; frame < to; ++frame)
+		{
+			applyRamps(frame);
+			render(block, frame, frame + 1);
+			finishRamps(frame);
+		}
+	}
+
+	void TestPlugin::applyRamps(uint32_t frame)
+	{
+		for (const ActiveRamp& ramp : m_ramps)
+		{
+			if (!ramp.active)
+				continue;
+			const ParamInfo* info = findParam(ramp.param);
+			if (info == nullptr)
+				continue;
+			const auto span = static_cast<double>(ramp.endFrame - ramp.startFrame);
+			const double t = span > 0.0 ? static_cast<double>(frame - ramp.startFrame) / span : 1.0;
+			const double value = ramp.start + ((ramp.target - ramp.start) * std::min(t, 1.0));
+			m_values[static_cast<size_t>(info - m_params.data())].store(
+				std::clamp(value, info->minValue, info->maxValue));
+		}
+	}
+
+	void TestPlugin::finishRamps(uint32_t frame)
+	{
+		for (ActiveRamp& ramp : m_ramps)
+			if (ramp.active && frame + 1 >= ramp.endFrame)
+			{
+				setParam(ramp.param, ramp.target);
+				ramp.active = false;
+				--m_activeRamps;
+			}
+	}
+
+	void TestPlugin::startRamp(const Event& event)
+	{
+		const ParamInfo* info = findParam(event.paramId);
+		if (info == nullptr || event.ramp == 0)
+			return;
+		const auto index = static_cast<size_t>(info - m_params.data());
+		ActiveRamp& ramp = m_ramps[index];
+		if (!ramp.active)
+		{
+			ramp.param = event.paramId;
+			ramp.start = m_values[index].load();
+			++m_activeRamps;
+		}
+		else
+		{
+			ramp.start = m_values[index].load();
+		}
+		ramp.target = std::clamp(event.value, info->minValue, info->maxValue);
+		ramp.startFrame = event.time;
+		ramp.endFrame = event.time + event.ramp;
+		ramp.active = true;
 	}
 
 	void TestPlugin::render(const ProcessBlock& block, uint32_t from, uint32_t to)
@@ -155,8 +232,12 @@ namespace gnubase::testplugins
 
 	void TestPlugin::handleEvent(const Event& event)
 	{
-		if (event.type == EventType::ParamValue)
+		if (event.type != EventType::ParamValue)
+			return;
+		if (event.ramp == 0)
 			setParam(event.paramId, event.value);
+		else
+			startRamp(event);
 	}
 
 	std::vector<uint8_t> TestPlugin::saveState() const

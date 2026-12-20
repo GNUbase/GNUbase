@@ -88,46 +88,157 @@ namespace gnubase::engine::plugins
 		return {value, false};
 	}
 
+	bool PluginSlot::readParameters(std::vector<PluginParameter>& parameters) const
+	{
+		parameters.clear();
+		const std::scoped_lock lock(m_pluginMutex);
+		if (!m_plugin)
+			return false;
+		auto* params = plugin::extension<plugin::Params>(*m_plugin);
+		if (params == nullptr)
+			return false;
+		const uint32_t count = params->paramCount();
+		const bool interpolates = params->paramChangesInterpolated();
+		parameters.reserve(count);
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			PluginParameter parameter;
+			if (!params->paramInfo(i, parameter.info))
+				continue;
+			params->paramValue(parameter.info.id, parameter.value);
+			parameter.interpolates = interpolates;
+			parameters.push_back(std::move(parameter));
+		}
+		return true;
+	}
+
 	void PluginSlot::captureParameters()
 	{
 		std::vector<PluginParameter> parameters;
-		if (auto* params = plugin::extension<plugin::Params>(*m_plugin))
-		{
-			const uint32_t count = params->paramCount();
-			parameters.reserve(count);
-			for (uint32_t i = 0; i < count; ++i)
-			{
-				PluginParameter parameter;
-				if (!params->paramInfo(i, parameter.info))
-					continue;
-				params->paramValue(parameter.info.id, parameter.value);
-				parameters.push_back(std::move(parameter));
-			}
-		}
+		static_cast<void>(readParameters(parameters));
+		std::vector<uint32_t> ids;
+		std::vector<double> defaults;
 		std::vector<std::pair<uint32_t, uint32_t>> index;
+		ids.reserve(parameters.size());
+		defaults.reserve(parameters.size());
 		index.reserve(parameters.size());
-		m_parameterIds.clear();
-		m_defaults.clear();
 		for (size_t i = 0; i < parameters.size(); ++i)
 		{
-			m_parameterIds.push_back(parameters[i].info.id);
-			m_defaults.push_back(parameters[i].info.defaultValue);
+			ids.push_back(parameters[i].info.id);
+			defaults.push_back(parameters[i].info.defaultValue);
 			index.emplace_back(parameters[i].info.id, static_cast<uint32_t>(i));
 		}
 		std::sort(index.begin(), index.end());
-		m_set.resize(m_parameterIds.size());
-		m_targets = std::make_unique<std::atomic<double>[]>(m_parameterIds.size());
-		m_changed = std::make_unique<std::atomic<bool>[]>(m_parameterIds.size());
-		for (size_t i = 0; i < m_parameterIds.size(); ++i)
+		auto targets = std::make_unique<std::atomic<double>[]>(ids.size());
+		auto changed = std::make_unique<std::atomic<bool>[]>(ids.size());
+		for (size_t i = 0; i < ids.size(); ++i)
 		{
-			m_targets[i].store(0.0, std::memory_order_relaxed);
-			m_changed[i].store(false, std::memory_order_relaxed);
+			targets[i].store(0.0, std::memory_order_relaxed);
+			changed[i].store(false, std::memory_order_relaxed);
+		}
+		{
+			const std::scoped_lock lock(m_parameterDataMutex);
+			m_parameterIds = std::move(ids);
+			m_defaults = std::move(defaults);
+			m_set.assign(m_parameterIds.size(), std::nullopt);
+			m_targets = std::move(targets);
+			m_changed = std::move(changed);
 		}
 		const std::scoped_lock lock(m_parameterMutex);
 		m_parameters = std::move(parameters);
 		m_parameterIndex = std::move(index);
 		if (m_openGestures.size() != m_parameters.size())
 			m_openGestures.assign(m_parameters.size(), 0);
+	}
+
+	bool PluginSlot::refreshParameters(uint32_t what)
+	{
+		rt::assertNotRealtime("PluginSlot::refreshParameters");
+		if (what == 0 || failed())
+			return false;
+		std::vector<PluginParameter> parameters;
+		if (!readParameters(parameters))
+			return false;
+		{
+			const std::scoped_lock dataLock(m_parameterDataMutex);
+			const bool same = parameters.size() == m_parameterIds.size() &&
+				std::equal(parameters.begin(), parameters.end(), m_parameterIds.begin(),
+					[](const PluginParameter& parameter, uint32_t id) { return parameter.info.id == id; });
+			if (same)
+			{
+				bool changed = false;
+				for (size_t i = 0; i < parameters.size(); ++i)
+				{
+					const double defaultValue = parameters[i].info.defaultValue;
+					if (m_defaults[i] == defaultValue)
+						continue;
+					m_defaults[i] = defaultValue;
+					if (!m_active && !m_set[i].has_value())
+					{
+						m_targets[i].store(defaultValue, std::memory_order_relaxed);
+						m_changed[i].store(true, std::memory_order_release);
+						changed = true;
+					}
+				}
+				if (changed)
+					m_changes.fetch_add(1, std::memory_order_release);
+				const std::scoped_lock parameterLock(m_parameterMutex);
+				m_parameters = std::move(parameters);
+				return true;
+			}
+		}
+		if (m_active)
+		{
+			logging::warning(
+				"Plugin slot {}: its plugin changed its parameter list while active; the change is ignored", m_slot);
+			return false;
+		}
+		const std::scoped_lock dataLock(m_parameterDataMutex);
+		const std::scoped_lock parameterLock(m_parameterMutex);
+		const size_t count = parameters.size();
+		std::vector<uint32_t> ids;
+		std::vector<double> defaults;
+		std::vector<std::optional<double>> set(count);
+		std::vector<std::pair<uint32_t, uint32_t>> index;
+		ids.reserve(count);
+		defaults.reserve(count);
+		index.reserve(count);
+		auto targets = std::make_unique<std::atomic<double>[]>(count);
+		auto changed = std::make_unique<std::atomic<bool>[]>(count);
+		bool pending = false;
+		for (size_t i = 0; i < count; ++i)
+		{
+			const PluginParameter& parameter = parameters[i];
+			ids.push_back(parameter.info.id);
+			defaults.push_back(parameter.info.defaultValue);
+			index.emplace_back(parameter.info.id, static_cast<uint32_t>(i));
+			targets[i].store(0.0, std::memory_order_relaxed);
+			changed[i].store(false, std::memory_order_relaxed);
+			const auto old = std::lower_bound(
+				m_parameterIndex.begin(), m_parameterIndex.end(), std::pair<uint32_t, uint32_t>{parameter.info.id, 0});
+			if (old == m_parameterIndex.end() || old->first != parameter.info.id || old->second >= m_set.size())
+				continue;
+			const uint32_t from = old->second;
+			set[i] = m_set[from];
+			if (!set[i].has_value())
+				continue;
+			targets[i].store(m_targets[from].load(std::memory_order_relaxed), std::memory_order_relaxed);
+			const bool wasChanged = m_changed[from].load(std::memory_order_acquire);
+			changed[i].store(wasChanged, std::memory_order_relaxed);
+			pending = pending || wasChanged;
+		}
+		std::sort(index.begin(), index.end());
+		if (pending)
+			m_changes.fetch_add(1, std::memory_order_release);
+		m_parameterIds = std::move(ids);
+		m_defaults = std::move(defaults);
+		m_set = std::move(set);
+		m_targets = std::move(targets);
+		m_changed = std::move(changed);
+		m_parameters = std::move(parameters);
+		m_parameterIndex = std::move(index);
+		m_openGestures.assign(count, 0);
+		return true;
 	}
 
 	PluginSlot::~PluginSlot()
@@ -210,6 +321,7 @@ namespace gnubase::engine::plugins
 
 	void PluginSlot::setParameters(const std::map<uint32_t, double>& values)
 	{
+		const std::scoped_lock lock(m_parameterDataMutex);
 		bool changed = false;
 		for (size_t i = 0; i < m_parameterIds.size(); ++i)
 		{

@@ -705,7 +705,60 @@ TEST_CASE("mixer strips switch and show their track's automation read and write,
 	REQUIRE(app.waitUntil([&] { return shows(read, "checked"); }));
 }
 
-TEST_CASE("the mixer's Read and Write Automation buttons have translated tooltips in pseudo mode", "[ui]")
+// #122: the mixer's Trim Automation button follows track.set's trimAutomation. Off by default, the strip keeps
+// its Read and Write Automation buttons, and the view setting mixer.showTrimAutomation shows it beside them.
+TEST_CASE("the mixer's Trim Automation button switches a track's trim mode", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added audio = addTrack(app, "audio", "Guitar");
+	const Added midi = addTrack(app, "midi", "Keys");
+	const uint64_t input = bus(app, "input");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window) == std::vector<uint64_t>{input, audio.channel, midi.channel, output}; }));
+	const std::string trim = strip(audio.channel) + " button[control=trim]";
+	const auto hidden = [&](const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && has(found.at(0), "hidden");
+	};
+	const auto shows = [&](const std::string& selector, const char* state)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && has(found.at(0), state);
+	};
+	CHECK(app.call("settings.get", {{"key", "mixer.showTrimAutomation"}}).at("value") == false);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, trim).size() == 1; }));
+	CHECK(hidden(trim));
+	CHECK(elements(app, window, strip(input) + " button[control=trim]").empty());
+	CHECK(elements(app, window, strip(output) + " button[control=trim]").empty());
+
+	// Set up Window Layout shows the button, as the view setting does.
+	click(app, window, "#mixer-layout");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-layout-pane [trim-toggle]").size() == 1; }));
+	click(app, window, "#mixer-layout-pane [trim-toggle]");
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("settings.get", {{"key", "mixer.showTrimAutomation"}}).at("value") == true; }));
+	REQUIRE(app.waitUntil([&] { return !hidden(trim) && !hidden(strip(midi.channel) + " button[control=trim]"); }));
+	app.ui().key(window, "Escape");
+
+	// A click switches track.set's trimAutomation, and the button follows the engine's state.
+	CHECK(!shows(trim, "checked"));
+	click(app, window, trim);
+	REQUIRE(app.waitUntil([&] { return projectTrack(app, audio.track).at("trimAutomation") == true; }));
+	REQUIRE(app.waitUntil([&] { return shows(trim, "checked"); }));
+	click(app, window, trim);
+	REQUIRE(app.waitUntil([&] { return projectTrack(app, audio.track).at("trimAutomation") == false; }));
+	REQUIRE(app.waitUntil([&] { return !shows(trim, "checked"); }));
+	app.call("track.set", {{"track", audio.track}, {"trimAutomation", true}});
+	REQUIRE(app.waitUntil([&] { return shows(trim, "checked"); }));
+	app.call("settings.set", {{"key", "mixer.showTrimAutomation"}, {"value", false}});
+	REQUIRE(app.waitUntil([&] { return hidden(trim); }));
+}
+
+TEST_CASE("the mixer's automation buttons have translated tooltips in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
@@ -713,8 +766,16 @@ TEST_CASE("the mixer's Read and Write Automation buttons have translated tooltip
 	const Window window = openMixer(app, 1);
 	const std::string read = strip(audio.channel) + " button[control=read]";
 	const std::string write = strip(audio.channel) + " button[control=write]";
+	const std::string trim = strip(audio.channel) + " button[control=trim]";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, read).size() == 1; }));
-	for (const std::string& selector : {read, write})
+	app.call("settings.set", {{"key", "mixer.showTrimAutomation"}, {"value", true}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, trim);
+			return found.size() == 1 && !has(found.at(0), "hidden");
+		}));
+	for (const std::string& selector : {read, write, trim})
 	{
 		INFO(selector);
 		const Json found = elements(app, window, selector);
@@ -4952,6 +5013,63 @@ TEST_CASE(
 	CHECK(selected() == std::vector<uint64_t>{b.channel});
 }
 
+TEST_CASE("output bus direct routing edits hardware ports and switches and sums slots in the mixer", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.call("audio.setDevice", {{"outputChannels", 6}});
+	const uint64_t out = bus(app, "output");
+	app.call("bus.set",
+		{{"bus", out}, {"directRouting", {{"routes", {{{"slot", 2}, {"ports", {"Output 3", "Output 4"}}}}}}}});
+	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1024, height});
+	const std::string section = strip(out) + " [section=directRouting]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, section).size() == 1; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=directRouting]");
+	for (const char* hidden : {"pre", "eq", "strip"})
+		if (!has(element(app, window, strip(out) + " [section=" + hidden + "]"), "hidden"))
+			click(app, window, std::string("#mixer-layout-pane [setup-section=") + hidden + "]");
+	app.ui().key(window, "Escape");
+	const std::string port = section + " select[hardware-route=2][hardware-port=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, port).size() == 1; }));
+	click(app, window, port);
+	app.ui().screenshot(window, {});
+	auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, port));
+	REQUIRE(list != nullptr);
+	Rml::Element* option = nullptr;
+	for (int i = 0; i < list->GetNumOptions(); ++i)
+		if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == "Output 5")
+			option = list->GetOption(i);
+	REQUIRE(option != nullptr);
+	const Rml::Vector2f at =
+		option->GetAbsoluteOffset(Rml::BoxArea::Border) + (option->GetBox().GetSize(Rml::BoxArea::Border) / 2.0F);
+	app.ui().click(window, {"", 0, ui::Point{static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.y))}},
+		ui::MouseButton::Left, 1, {});
+	const auto routes = [&] { return busJson(app, out).at("directRouting").at("routes"); };
+	REQUIRE(app.waitUntil([&] { return routes()[1].at("ports")[0] == "Output 5"; }));
+	CHECK(routes()[1].at("ports")[1] == "Output 4");
+	const auto active = [&](int slot)
+	{ return section + " [param='directRouting.routes." + std::to_string(slot) + ".active']"; };
+	click(app, window, active(2));
+	REQUIRE(app.waitUntil([&] { return routes()[1].at("active") == true && routes()[0].at("active") == false; }));
+	app.ui().click(window, {section, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&] { return findElement(app, window, "#mixer-direct-routing-menu")->IsClassSet("open"); }));
+	click(app, window, "#mixer-direct-routing-menu [direct-routing=summing]");
+	REQUIRE(app.waitUntil([&] { return busJson(app, out).at("directRouting").at("summing") == true; }));
+	click(app, window, active(1));
+	REQUIRE(app.waitUntil([&] { return routes()[0].at("active") == true && routes()[1].at("active") == true; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, active(1)), "checked"); }));
+	app.call("bus.set", {{"bus", out}, {"ports", {"Output 2", "Output 1"}}});
+	const std::string mainPort = section + " select[hardware-route=1][hardware-port=0]";
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, mainPort).at("attributes").value("value", "") == "Output 2"; }));
+	CHECK(elements(app, window, strip(bus(app, "input")) + " [hardware-route]").empty());
+}
+
 TEST_CASE("the Direct Routing section picks destinations, switches and sums them and omits used ones", "[ui]")
 {
 	test::UiApp app({1200, 900});
@@ -5049,4 +5167,67 @@ TEST_CASE("the Direct Routing section picks destinations, switches and sums them
 	REQUIRE(
 		app.waitUntil([&] { return !has(element(app, window, control("directRouting.routes.2.active")), "checked"); }));
 	CHECK(select("directRouting.routes.1.active") == nullptr);
+}
+
+TEST_CASE("send pan controls unlink without moving the dry pan and reset to center", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.appUi().showProject();
+	const Added source = addTrack(app, "audio", "Source");
+	const Added effect = addTrack(app, "effect", "Effect");
+	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1024, height});
+	showSends(app, window, source.channel);
+	const std::string section = strip(source.channel) + " [section=sends]";
+	click(app, window, section + " [control=sendPanning]");
+	const std::string pan = section + " [param=\"sends.1.pan\"]";
+	const std::string link = section + " [param=\"sends.1.linkPan\"]";
+	app.call("channel.set",
+		{{"channel", source.channel}, {"pan", -0.75},
+			{"sends", {{{"send", 1}, {"pan", 0.5}, {"linkPan", false}, {"destination", effect.channel}}}}});
+	REQUIRE(app.waitUntil([&] { return valueOf(app, window, pan) == 0.5; }));
+	click(app, window, link);
+	REQUIRE(app.waitUntil([&] { return element(app, window, pan).at("attributes").contains("disabled"); }));
+	CHECK(valueOf(app, window, pan) == -0.75);
+	app.call("channel.set", {{"channel", source.channel}, {"pan", 0.75}});
+	REQUIRE(app.waitUntil([&] { return valueOf(app, window, pan) == 0.75; }));
+	click(app, window, link);
+	REQUIRE(app.waitUntil([&] { return !element(app, window, pan).at("attributes").contains("disabled"); }));
+	REQUIRE(app.waitUntil([&] { return valueOf(app, window, pan) == 0.5; }));
+	const Drag moved = drag(app, window, pan, 80);
+	CHECK(moved.value < 0.5);
+	CHECK(moved.reads <= 1);
+	CHECK(channelJson(app, source.channel).at("pan") == 0.75);
+	// The previous press was a drag: click elsewhere before the reset, including in Release.
+	click(app, window, section + " [control=sendPanning]");
+	click(app, window, section + " [control=sendPanning]");
+	app.ui().click(window, {pan, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, source.channel).at("sends")[0].at("pan") == 0.0; }));
+	CHECK(channelJson(app, source.channel).at("pan") == 0.75);
+	click(app, window, section + " [control=linkSendPanners]");
+	REQUIRE(
+		app.waitUntil([&] { return has(element(app, window, section + " [control=linkSendPanners]"), "checked"); }));
+	const Json allLinked = channelJson(app, source.channel).at("sends");
+	for (const Json& send : allLinked)
+		CHECK(send.at("linkPan") == true);
+	app.call("history.undo");
+	REQUIRE(
+		app.waitUntil([&] { return !has(element(app, window, section + " [control=linkSendPanners]"), "checked"); }));
+	app.call("channel.set",
+		{{"channel", source.channel},
+			{"sends", {{{"send", 1}, {"panner", "combined"}, {"panLeft", -0.4}, {"panRight", 0.4}}}}});
+	for (const auto& reset : {std::pair{"panLeft", -1.0}, std::pair{"panRight", 1.0}})
+	{
+		const char* const field = reset.first;
+		const double expected = reset.second;
+		const std::string knob = section + " [param=\"sends.1." + field + "\"]";
+		const double before = expected * 0.4;
+		REQUIRE(app.waitUntil([&] { return valueOf(app, window, knob) == before; }));
+		app.ui().click(window, {knob, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+		REQUIRE(app.waitUntil([&] { return channelJson(app, source.channel).at("sends")[0].at(field) != before; }));
+		CHECK(channelJson(app, source.channel).at("sends")[0].at(field) == expected);
+		CHECK(valueOf(app, window, knob) == expected);
+	}
+	CHECK(channelJson(app, source.channel).at("pan") == 0.75);
 }

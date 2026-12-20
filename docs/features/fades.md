@@ -43,8 +43,7 @@ display stretches the curve and the faded waveform around it as playback plays i
 attribute); the Overlap fields show and edit them as percentages of each fade's stretch, and the Splice Point Offset
 field shows `outSplicePoint` minus `splicePoint` in percent. Symmetric Fades moves both together, and equal gain and
 equal power always give the fade out the fade in's; OK sends them with `crossfade.set`, and As Default, Save Preset,
-Recall Default and the presets keep them too. The advanced crossfade editor's single display of both events is not
-here yet (see below).
+Recall Default and the presets keep them too. The advanced crossfade editor's single display of both events is below.
 
 ## The Fades menu's commands
 
@@ -106,6 +105,40 @@ Reference manual pp. 384-385, 388, 395. Each is one undo step in the engine, so 
   the events can't follow, as far as their clips reach and unlocked, or that would end the crossfade is refused; fades
   longer than the overlap get shorter. A length field that showed the crossfade's length shows the new one. Cancel
   drops what the fields changed, not the nudges: they are edits of their own, which Undo takes back one at a time.
+  The crossfade display above the fade displays (`<crossfadedisplay>`, [widgets.md](widgets.md), p. 389) shows both
+  events in one display: the event fading out up to the end of the crossfade area and the event fading in from its
+  start, each as it is in a lighter shade and as its fade plays it, over the area where they overlap, which is
+  shaded, with the two fades' curves over them (with their points, as the fade displays have them). Each fade's
+  splice point is a dashed line with a handle at its top, the visual Overlap control (p. 392): a drag of a handle
+  along its fade's stretch is an edit of that fade's Overlap field, with the same links (Symmetric Fades, equal gain
+  and equal power move both), the Splice Point Offset and the other displays following. The view is a stretch of the
+  project, in project samples: Zoom In and Zoom Out change its width around its middle (from 32 samples to 64 times
+  the area), the arrows scroll it by a quarter of its width, and Zoom to Fade (p. 391) fits it to the area with half
+  its length of the events on each side, as it does when the editor opens. With Auto Zoom on, which it is at first,
+  every nudge, length change, preset or recalled default fits the view again, so the area stays centered; with it
+  off the view stays where it is. The waveforms are read again for the part in view, so they get finer when zoomed
+  in.
+  Each fade has four handles in the display (pp. 393-395), squares on its curve: the splice point's at the top of its
+  dashed line (above), the length handle at the top at the far end of the fade's stretch (the fade out's start, the
+  fade in's end), the resize handle at the bottom where the area's edge is (the fade out's end, the fade in's start)
+  and the middle handle on the curve at its splice point. A press grabs the nearest within 6 dp. A drag of a length
+  handle is an edit of that fade's Length field, as far as the overlap and down to 0.1 ms, with the splice point
+  staying where it is in the project (its Overlap field follows); with Symmetric Fades both lengths and splice points
+  change, and in equal gain and equal power the splice points are shared as everywhere. The view stays where it is
+  until the drop, where Auto Zoom fits it. The resize and middle handles follow the mouse and act on the drop, as
+  `crossfade.nudge`, which Cancel doesn't take back: the resize handle moves the end of the event fading out (the fade
+  out's) or the start of the event fading in (the fade in's), so the area gets shorter or, as far as the clips reach,
+  longer, and the splice points move with it as fractions of their fades, with Symmetric Fades both ends the same
+  amount opposite ways in one undo step; the middle handle moves the fade, the whole area in equal gain, equal power
+  and with Symmetric Fades, otherwise only that fade's end of it (`fade`, `fadeOut` or `fadeIn`). A move the events
+  can't follow is refused with the reason in the dialog.
+  Previous and Next (Select Crossfade, p. 392) show the track's neighbouring crossfade, by where the event fading in
+  starts, in the editor as it opens, so what the fields changed is dropped but not the nudges, and are disabled at the
+  first and last one. With Project Selection Follows Fade on, the project window selects the new crossfade's two
+  events (`gnubase.ui.selectInProject`). The Fade Out Volume and Fade In Volume fields (p. 390) show the two events'
+  volumes in dB, and OK sets those that were edited with `audioEvent.set`, from -144 to 6, in one undo step with the
+  crossfade, as the volume handles do ([volume-curves.md](volume-curves.md)). The Volume slider next to the Select
+  Crossfade buttons (p. 392) is the audition's level (`audition.start`'s `level`, 0 to 1) for the three Play buttons.
 - **Auto Fades dialog** (`resources/ui/auto-fades.rml`, pp. 396-397): Project > Auto Fades Settings (`project.autoFades`) for the project, the track list's context menu (`track.autoFades`) for the first selected audio track (other selected tracks don't count), with Use Project Settings. One dialog at a time (`AppUi::openOnce`): a second request brings the open one to the front. Auto fade in, fade out and crossfades, the length, the curves and the crossfades' mode, sent with `autoFades.set`.
 
 The dialogs are documents with Lua that reads what they edit when they show (the attributes the display or `app::AppUi`
@@ -117,9 +150,9 @@ the channels in one). The fade dialog shows the first event's, the fade in's str
 up to its end with the lengths the fields show; the crossfade editor the fade out's of the event fading out, up to its
 end, and the fade in's of the event fading in, from its start, up to the overlap, again after a nudge. The stretches are
 in the event's clip frames (a warped event's fade frames scaled by its length over its `fadeRoom`), whatever the file's
-sample rate; peaks still being made show when they are (`media.peaksReady`, until the dialog closes). Not here yet: the
-advanced crossfade editor's single display of both events with its visual Overlap controls over the crossfade area,
-and its zoom, and clip fades through offline processing (#141).
+sample rate; peaks still being made show when they are (`media.peaksReady`, until the dialog closes). Not here yet:
+Auto-Scroll and Use Pre-roll and Use Post-roll with their amounts (p. 392), the Simple Crossfade Editor preference
+(p. 389), and clip fades through offline processing (#141).
 
 ## Presets
 
@@ -156,4 +189,10 @@ still adding up to 1 and equal gain and equal power with a splice point off the 
 drives the fade dialog, the crossfade editor, the auto fades dialog and their As Default buttons through the automation
 API; its crossfade editor splice point tests check the Overlap fields, the Splice Point Offset, the dashed splice lines
 and the curves and faded waveforms stretched around them, exact splice points kept when OK changes nothing, and As
-Default and the presets keeping them.
+Default and the presets keeping them; its crossfade display tests check both events' waveforms, area and curves, the
+zoom buttons, Zoom to Fade and Auto Zoom after nudges, the dialog's height, and the splice point handles' drags
+against the Overlap fields, in equal gain and custom modes. Further crossfade display tests drag the length handles
+(Length and Overlap fields, Symmetric Fades, what OK sends, the limits), the resize and middle handles (the events' ends
+and starts, Symmetric Fades as one undo step, a refused move), and test the Select Crossfade buttons with Project
+Selection Follows Fade, the Volume fields (sent with OK, out of range refused) and the audition level. The pixel under
+the mouse is 20 to 40 samples wide, so they compare positions with a margin of a pixel or two.

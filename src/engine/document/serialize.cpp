@@ -135,6 +135,8 @@ namespace gnubase::engine
 			{AutomationTargetType::MidiEffect, "midiEffect"},
 			{AutomationTargetType::PolyPressure, "polyPressure"},
 			{AutomationTargetType::SendLevel, "sendLevel"},
+			{AutomationTargetType::SendOn, "sendOn"},
+			{AutomationTargetType::SendPreFader, "sendPreFader"},
 		};
 
 		constexpr struct
@@ -866,6 +868,64 @@ namespace gnubase::engine
 		return std::nullopt;
 	}
 
+	void changeHardwareRouting(Bus& bus, const Json& json)
+	{
+		static_assert(std::tuple_size_v<decltype(HardwareRouting::destinations)> + 1 == g_maxDirectRoutes);
+		const auto require = [](bool condition, const char* message)
+		{
+			if (!condition)
+				throw std::invalid_argument(message);
+		};
+		require(
+			bus.parent == 0 && bus.direction == BusDirection::Output, "direct routing needs a top-level output bus");
+		HardwareRouting& routing = bus.directRouting;
+		routing.summing = json.value("summing", routing.summing);
+		for (const Json& item : json.value("routes", Json::array()))
+		{
+			const int slot = item.at("slot").get<int>();
+			require(slot >= 1 && slot <= static_cast<int>(g_maxDirectRoutes), "slot must be 1 to 8");
+			if (slot == 1)
+			{
+				if (item.contains("ports"))
+					bus.ports = item.at("ports").get<std::vector<std::string>>();
+				if (item.contains("format"))
+					require(item.at("format") == formatName(bus.format), "slot 1 has the bus's format");
+			}
+			else
+			{
+				HardwareRoute& route = routing.destinations[static_cast<size_t>(slot - 2)];
+				if (item.contains("format"))
+				{
+					const auto format = formatFromName(item.at("format").get<std::string>());
+					if (!format.has_value() || *format == ChannelFormat::None)
+						throw std::invalid_argument("route needs an audio format");
+					route.format = format.value();
+				}
+				if (item.contains("ports"))
+					route.ports = item.at("ports").get<std::vector<std::string>>();
+				require(route.ports.empty() || route.ports.size() == static_cast<size_t>(channelCount(route.format)),
+					"direct route ports need one name per channel of its format, or [] to clear the mapping");
+				if (route.ports.empty())
+					routing.actives &= static_cast<uint8_t>(~(1u << (slot - 1)));
+			}
+			const auto bit = static_cast<uint8_t>(1u << (slot - 1));
+			if (item.contains("active"))
+			{
+				const bool active = item.at("active").get<bool>();
+				require(!active || slot == 1 || !routing.destinations[static_cast<size_t>(slot - 2)].ports.empty(),
+					"an active route needs a hardware mapping");
+				if (active && !routing.summing)
+					routing.actives = bit;
+				else if (active)
+					routing.actives |= bit;
+				else
+					routing.actives &= static_cast<uint8_t>(~bit);
+			}
+		}
+		if (!routing.summing)
+			routing.actives = routing.actives == 0 ? 1 : static_cast<uint8_t>(routing.actives & -routing.actives);
+	}
+
 	Json toJson(const Bus& bus)
 	{
 		Json json = {{"id", bus.id}, {"name", bus.name}, {"direction", directionName(bus.direction)},
@@ -873,6 +933,18 @@ namespace gnubase::engine
 			{"parent", bus.parent}, {"parentChannels", bus.parentChannels}, {"mainMix", bus.mainMix},
 			{"volume", bus.volume}};
 		json.update(toJson(bus.sections));
+		if (bus.parent == 0 && bus.direction == BusDirection::Output)
+		{
+			Json routes = Json::array({{{"slot", 1}, {"format", formatName(bus.format)}, {"ports", bus.ports},
+				{"active", (bus.directRouting.actives & 1u) != 0}}});
+			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+			{
+				const HardwareRoute& route = bus.directRouting.destinations[slot - 1];
+				routes.push_back({{"slot", slot + 1}, {"format", formatName(route.format)}, {"ports", route.ports},
+					{"active", (bus.directRouting.actives & (1u << slot)) != 0}});
+			}
+			json["directRouting"] = {{"summing", bus.directRouting.summing}, {"routes", std::move(routes)}};
+		}
 		return json;
 	}
 
@@ -920,6 +992,13 @@ namespace gnubase::engine
 		return json;
 	}
 
+	Json toJson(const Send& send)
+	{
+		return {{"destination", send.destination}, {"on", send.on}, {"level", send.level}, {"preFader", send.preFader},
+			{"pan", send.pan}, {"panLeft", send.panLeft}, {"panRight", send.panRight},
+			{"panner", send.panner == StereoPanner::Combined ? "combined" : "balance"}, {"linkPan", send.linkPan}};
+	}
+
 	Json toJson(const Channel& channel)
 	{
 		const auto list = [](const std::map<uint32_t, double>& values)
@@ -956,8 +1035,7 @@ namespace gnubase::engine
 		Json sends = Json::array();
 		if (channel.format != ChannelFormat::None)
 			for (const Send& send : channel.sends)
-				sends.push_back({{"destination", send.destination}, {"on", send.on}, {"level", send.level},
-					{"preFader", send.preFader}});
+				sends.push_back(toJson(send));
 		json["sends"] = std::move(sends);
 		Json routes = Json::array();
 		if (channel.format != ChannelFormat::None)
@@ -982,6 +1060,8 @@ namespace gnubase::engine
 					{"preFader", source.preFader}});
 			json["instrumentSideChain"] = std::move(sideChain);
 		}
+		if (channel.instrumentState)
+			json["instrumentState"] = toBase64(*channel.instrumentState);
 		return json;
 	}
 
@@ -1004,6 +1084,27 @@ namespace gnubase::engine
 		}
 		if (slot.state)
 			json["state"] = toBase64(*slot.state);
+		if (slot.settingsB || slot.otherParameters.has_value() || slot.otherState)
+		{
+			json["settingsB"] = slot.settingsB;
+			if (slot.otherParameters.has_value())
+			{
+				Json other = Json::array();
+				for (const auto& [parameter, value] : *slot.otherParameters)
+					other.push_back({{"parameter", parameter}, {"value", value}});
+				json["otherParameters"] = std::move(other);
+			}
+			if (slot.otherState)
+				json["otherState"] = toBase64(*slot.otherState);
+			if (!slot.otherValues.empty())
+			{
+				Json values = Json::array();
+				for (const auto& [parameter, value] : slot.otherValues)
+					values.push_back(
+						{{"parameter", parameter}, {"value", value.value}, {"fromPlugin", value.fromPlugin}});
+				json["otherValues"] = std::move(values);
+			}
+		}
 		return json;
 	}
 
@@ -1512,6 +1613,8 @@ namespace gnubase::engine
 			json["number"] = target.number;
 			json["parameter"] = target.parameter;
 			break;
+		case AutomationTargetType::SendOn:
+		case AutomationTargetType::SendPreFader:
 		case AutomationTargetType::SendLevel:
 			json["number"] = target.number;
 			break;
@@ -1704,8 +1807,7 @@ namespace gnubase::engine
 				{
 					Json sends = Json::array();
 					for (const Send& send : saved.sends)
-						sends.push_back({{"destination", send.destination}, {"on", send.on}, {"level", send.level},
-							{"preFader", send.preFader}});
+						sends.push_back(toJson(send));
 					Json slots = Json::array();
 					for (const Slot& slot : saved.slots)
 						slots.push_back(toJson(slot));
@@ -1895,7 +1997,8 @@ namespace gnubase::engine
 
 		// The values of a channel's instrument parameters from a file. Like parameter.set, values beyond a parameter's
 		// range stop at its ends and stepped ones round, since a newer build may have widened the range; values of
-		// parameters the instrument doesn't have, e.g. from a newer build, are left out.
+		// parameters the instrument doesn't have, e.g. from a newer build, are left out. A hosted plugin instrument's
+		// values are kept as they are, as a plugin slot's are, since this build may not know the plugin.
 		std::map<uint32_t, double> instrumentParametersFromJson(
 			const Json& json, const std::string& instrument, const std::string& name)
 		{
@@ -1903,6 +2006,7 @@ namespace gnubase::engine
 				throw std::invalid_argument(name + " instrumentParameters must be a list");
 			std::map<uint32_t, double> values;
 			const processors::BuiltinInfo* info = processors::findBuiltin(instrument);
+			const bool plugin = info == nullptr && isPluginId(instrument);
 			for (const Json& item : json)
 			{
 				if (!item.is_object() || !item.contains("parameter") || !isParameterId(item.at("parameter")) ||
@@ -1911,19 +2015,39 @@ namespace gnubase::engine
 				const auto id = item.at("parameter").get<uint32_t>();
 				const processors::ParameterInfo* parameter =
 					info != nullptr ? processors::findParameter(*info, id) : nullptr;
-				if (parameter == nullptr)
+				if (parameter == nullptr && !plugin)
 					continue;
 				const std::string valueName = name + " parameter " + std::to_string(id);
 				double value = item.at("value").get<double>();
 				if (!std::isfinite(value))
 					throw std::invalid_argument(valueName + " must be a finite number");
-				value = std::clamp(value, parameter->minimum, parameter->maximum);
-				if (parameter->stepped)
-					value = std::round(value);
+				if (parameter != nullptr)
+				{
+					value = std::clamp(value, parameter->minimum, parameter->maximum);
+					if (parameter->stepped)
+						value = std::round(value);
+				}
 				if (!values.emplace(id, value).second)
 					throw std::invalid_argument(valueName + " is there twice");
 			}
 			return values;
+		}
+
+		// A hosted plugin instrument's state from a file (#73), base64 like a slot's; a built-in instrument has none.
+		std::shared_ptr<const std::vector<uint8_t>> instrumentStateFromJson(
+			const Json& json, const std::string& instrument, const std::string& name)
+		{
+			if (!isPluginId(instrument) || processors::findBuiltin(instrument) != nullptr)
+				return nullptr;
+			const auto stored = json.find("instrumentState");
+			if (stored == json.end() || stored->is_null())
+				return nullptr;
+			if (!stored->is_string())
+				throw std::invalid_argument(name + " instrumentState must be base64 text");
+			std::optional<std::vector<uint8_t>> state = fromBase64(stored->get<std::string>());
+			if (!state.has_value())
+				throw std::invalid_argument(name + " instrumentState isn't base64");
+			return std::make_shared<const std::vector<uint8_t>>(std::move(*state));
 		}
 
 		// The values of a slot's parameters from a file. A built-in plugin's are checked like instrument parameters;
@@ -2009,6 +2133,41 @@ namespace gnubase::engine
 					throw std::invalid_argument(name + " state isn't base64");
 				slot.state = std::make_shared<const std::vector<uint8_t>>(std::move(*state));
 			}
+			if (item.contains("otherParameters"))
+				slot.otherParameters = slotParametersFromJson(item.at("otherParameters"), slot, name + " other");
+			if (item.contains("otherState"))
+			{
+				std::optional<std::vector<uint8_t>> state = fromBase64(item.at("otherState").get<std::string>());
+				if (!state.has_value())
+					throw std::invalid_argument(name + " otherState isn't base64");
+				slot.otherState = std::make_shared<const std::vector<uint8_t>>(std::move(*state));
+			}
+			if (item.contains("otherValues"))
+			{
+				if (!item.at("otherValues").is_array())
+					throw std::invalid_argument(name + " otherValues must be a list");
+				for (const Json& value : item.at("otherValues"))
+				{
+					const uint32_t parameter = value.at("parameter").get<uint32_t>();
+					const double number = value.at("value").get<double>();
+					if (!std::isfinite(number))
+						throw std::invalid_argument(name + " other value of parameter " + std::to_string(parameter) +
+							" must be a finite number");
+					if (!slot.otherValues
+							.emplace(parameter, SlotParameterValue{number, value.value("fromPlugin", true)})
+							.second)
+						throw std::invalid_argument(
+							name + " has other value of parameter " + std::to_string(parameter) + " twice");
+				}
+			}
+			slot.settingsB = item.value("settingsB", false);
+			if (!slot.otherParameters.has_value() && slot.otherState)
+				slot.otherParameters = std::map<uint32_t, double>{};
+			if (!slot.otherParameters.has_value())
+			{
+				slot.settingsB = false;
+				slot.otherValues.clear();
+			}
 			return slot;
 		}
 
@@ -2053,10 +2212,13 @@ namespace gnubase::engine
 							checkedInteger(entry, "preFaderSlots", static_cast<int64_t>(g_maxSlots), name));
 					const Json sends = entry.value("sends", Json::array());
 					for (size_t s = 0; s < std::min(sends.size(), g_maxSends); ++s)
+					{
 						saved.sends[s] = {sends[s].value("destination", ObjectId{0}), sends[s].value("on", false),
 							checkedNumber(sends[s].value("level", Json(0.0)), g_minChannelVolume, g_maxChannelVolume,
 								name + " send level"),
 							sends[s].value("preFader", false)};
+						readSendPanning(saved.sends[s], sends[s]);
+					}
 					for (const Json& slot : entry.value("slots", Json::array()))
 						saved.slots.push_back(slotFromJson(slot));
 					if (saved.slots.size() > g_maxSlots)
@@ -2104,6 +2266,11 @@ namespace gnubase::engine
 			double maximum = 1.0;
 			switch (lane.target.type)
 			{
+			case AutomationTargetType::SendOn:
+			case AutomationTargetType::SendPreFader:
+				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
+					lane.target.number <= g_maxSends;
+				break;
 			case AutomationTargetType::SendLevel:
 				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
 					lane.target.number <= g_maxSends;
@@ -2411,6 +2578,21 @@ namespace gnubase::engine
 				throw std::invalid_argument(name + ".target must be " + names);
 			target = *found;
 		}
+	}
+
+	void readSendPanning(Send& send, const Json& json)
+	{
+		send.pan = checkedNumber(json.value("pan", Json(0.0)), -1.0, 1.0, "send pan");
+		send.panLeft = checkedNumber(json.value("panLeft", Json(-1.0)), -1.0, 1.0, "send panLeft");
+		send.panRight = checkedNumber(json.value("panRight", Json(1.0)), -1.0, 1.0, "send panRight");
+		const std::string mode = json.value("panner", std::string("balance"));
+		if (mode != "balance" && mode != "combined")
+			throw std::invalid_argument("a send panner must be balance or combined");
+		send.panner = mode == "combined" ? StereoPanner::Combined : StereoPanner::Balance;
+		// Old post-fader sends inherited the channel pan; pre-fader sends did not.
+		const bool hasPan =
+			json.contains("pan") || json.contains("panLeft") || json.contains("panRight") || json.contains("panner");
+		send.linkPan = json.value("linkPan", !hasPan && !send.preFader);
 	}
 
 	Json toJson(const ChannelSections& sections)
@@ -3116,11 +3298,15 @@ namespace gnubase::engine
 
 		// Files from before ports have only the first four.
 		for (const Json& item : json.at("busses"))
+		{
 			project.busses.push_back({item.at("id").get<ObjectId>(), item.at("name").get<std::string>(),
 				item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
 				item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
 				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
 				item.value("volume", 0.0), sectionsFromJson(item)});
+			if (item.contains("directRouting"))
+				changeHardwareRouting(project.busses.back(), item.at("directRouting"));
+		}
 		if (std::count_if(project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
 			throw std::invalid_argument("more than one bus is the main mix");
 		keepMainMix(project);
@@ -3179,6 +3365,7 @@ namespace gnubase::engine
 			if (item.contains("instrumentSideChain"))
 				channel.instrumentSideChain =
 					sideChainFromJson(item.at("instrumentSideChain"), name, "instrumentSideChain");
+			channel.instrumentState = instrumentStateFromJson(item, channel.instrument, name);
 			// Only the sampler plays a sample; files from before sampler tracks have none. Checked once the clips are
 			// read.
 			channel.sample = channel.instrument == "sampler" ? item.value("sample", ObjectId{0}) : 0;
@@ -3274,6 +3461,7 @@ namespace gnubase::engine
 					checkedNumber(
 						send.value("level", Json(0.0)), g_minChannelVolume, project.maxVolume, name + " send level"),
 					send.value("preFader", false)};
+				readSendPanning(channel.sends[s], send);
 			}
 			// Files from before direct routing have the main output alone.
 			if (channel.format != ChannelFormat::None && item.contains("directRouting") &&
