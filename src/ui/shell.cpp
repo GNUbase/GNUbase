@@ -41,7 +41,9 @@ namespace gnubase::ui
 
 	void dropFiles(Window& window, Point at, const std::vector<std::filesystem::path>& files)
 	{
-		Rml::Element* target = window.context().GetElementAtPoint({static_cast<float>(at.x), static_cast<float>(at.y)});
+		// The element under the pixel's centre, as RmlUi's hit test of the mouse takes it.
+		Rml::Element* target =
+			window.context().GetElementAtPoint({static_cast<float>(at.x) + 0.5F, static_cast<float>(at.y) + 0.5F});
 		if (target == nullptr || files.empty())
 			return; // no document there
 		std::string list;

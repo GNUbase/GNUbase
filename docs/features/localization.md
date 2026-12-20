@@ -216,6 +216,14 @@ mode, and checks the channel settings window's title.
   format labels and an engine error shows in a `data-i18n-user` element. `tests/localizeddialogs_ui_tests.cpp` audits
   the dialog's Inputs, Outputs and Group/Effect pages, a user preset, hidden, missing and assigned ports, a child bus
   and its mapped group child and the list's context menu in pseudo mode.
+- **MIDI device manager and device panels.** The MIDI device manager, Import MIDI Devices and Device Panel take
+  their titles, labels, buttons, tooltips, options and Lua messages from the table (`midiDevices.*`,
+  `importMidiDevices.*`, `devicePanel.*` and `common.*`). Device, bank, folder, patch, port and panel names stay
+  user data, marked on their own options, rows or `data-i18n-user` spans, so fixed entries such as Not Connected,
+  All Banks and the template options remain audited; engine errors show in a `data-i18n-user` span and the
+  manager's validation messages come from the table. `tests/localizeddialogs_ui_tests.cpp` audits the manager with
+  its patch tree, assignment and output options and validation message, Import MIDI Devices and Device Panel with
+  its controls, no-output message and empty-panel placeholder in pseudo mode.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
@@ -229,26 +237,26 @@ mode, and checks the channel settings window's title.
   option by option for a list's options, and negative tests verify that it detects failures. `tests/app_tests.cpp`
   checks startup mode parsing and help. `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar,
   project file, pool, CC Automation Setup, export, render, track, link group, snapshot, channel latency, workspace, zoom
-  preset, lock record, Max. Record Time, click pattern, metronome setup, Audio Connections, preferences and key commands
-  dialog and window in pseudo mode as a user would, at 1024 by 640 (1200 by 700 for the mixer dialogs), and audits its
-  document title, text, tooltips and drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The Audio
-  Connections test covers its three pages with assigned, hidden and missing ports, a saved preset, a surround bus, its
-  child and a group child, the list's context menu and an engine error; the export test covers the format options, a
-  saved preset, a recent path, queue details and progress at several stages; the render tests cover Render Tracks and
-  Render Selection; the mixer test covers the VCA fader list, the VCA Fader Automation question, the snapshot warning
-  and the latency overview's rows and title with the channel's name; the recording and click test covers both Lock
-  Record questions, the remaining time, the click pattern heading, stored message, count error and user data in its
-  list, and every Metronome Setup tab with an output bus, instrument track, unavailable port, saved pattern and
-  validation message. The preferences test covers every page with a saved preset, the tool modifiers question, a
-  validation message and the preset name message; the key commands test covers a selected command's keys and
-  description, a conflicting key assignment message, Press Key, the Remove and Defaults questions, and macros with their
-  name conflict message; the channel settings test checks the window's document title. The start screen test opens it
-  with a template, a recent project, a user location and the Project Location fields, and opens each list's context
-  menu; the transport test opens the panel, the time format and Tap Tempo menus, the setup pane and the time display
-  window; the project window test audits the menu bar, the migrated toolbar sections, the status line, the transport bar
-  and the Workspaces, Window, window layout and toolbar setup menus, and the File, Edit, Media, Project, Audio and MIDI
-  menu tests open each menu and all 24 of its submenus in turn through the id of the item that holds each submenu,
-  checking the count, with a user macro, the example scripts and two track versions so that user data sits beside fixed
-  items, skipping `.menu-keys` spans because they show key bindings; the Windows dialog is audited with the script
-  console open. Existing font tests remain in `tests/fonts_tests.cpp`, and console behavior in
+  preset, lock record, Max. Record Time, click pattern, metronome setup, Audio Connections, preferences and key commands dialog and window
+  in pseudo mode as a user would, at 1024 by 640 (1200 by 700 for the mixer dialogs), and audits its document title,
+  text, tooltips and drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The export test covers
+  the format options, a saved preset, a recent path, queue details and progress at several stages; the render tests
+  cover Render Tracks and Render Selection; the mixer test covers the VCA fader list, the VCA Fader Automation question,
+  the snapshot warning and the latency overview's rows and title with the channel's name; the recording and click test
+  covers both Lock Record questions, the remaining time, the click pattern heading, stored message, count error and user
+  data in its list, and every Metronome Setup tab with an output bus, instrument track, unavailable port, saved pattern
+  and validation message. The Audio Connections test covers its three pages with assigned, hidden and missing ports, a saved preset, a surround bus, its child and a group child, the list's context menu and an engine error. The MIDI device test covers the manager's installed devices, output and template options,
+  patch tree, assignment select, patch editor and validation message, Import MIDI Devices' device list and Device
+  Panel's controls, no-output message and empty-panel placeholder. The preferences test covers every page with a saved
+  preset, the tool modifiers question, a validation message and the preset name message; the key commands test covers a
+  selected command's keys and description, a conflicting key assignment message, Press Key, the Remove and Defaults
+  questions, and macros with their name conflict message; the channel settings test checks the window's document title.
+  The start screen test opens it with a template, a recent project, a user location and the Project Location fields, and
+  opens each list's context menu; the transport test opens the panel, the time format and Tap Tempo menus, the setup
+  pane and the time display window; the project window test audits the menu bar, the migrated toolbar sections, the
+  status line, the transport bar and the Workspaces, Window, window layout and toolbar setup menus, and the File, Edit,
+  Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through the id of the item
+  that holds each submenu, checking the count, with a user macro, the example scripts and two track versions so that
+  user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the Windows dialog is
+  audited with the script console open. Existing font tests remain in `tests/fonts_tests.cpp`, and console behavior in
   `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.

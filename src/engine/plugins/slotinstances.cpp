@@ -627,6 +627,15 @@ namespace gnubase::engine::plugins
 		return found->second->processor ? found->second->processor->parameters() : std::vector<PluginParameter>{};
 	}
 
+	std::vector<plugin::RemoteControlsPage> SlotInstances::remoteControls(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return {};
+		const std::shared_ptr<PluginSlot> processor = found->second->currentProcessor();
+		return processor ? processor->remoteControlsPages() : std::vector<plugin::RemoteControlsPage>{};
+	}
+
 	std::map<uint64_t, uint32_t> SlotInstances::takeRescans()
 	{
 		std::map<uint64_t, uint32_t> rescans;

@@ -246,9 +246,20 @@ namespace gnubase::engine::peaks
 	void PeakRecorder::append(const float* samples, size_t frames)
 	{
 		rt::assertNotRealtime("peaks::PeakRecorder::append");
-		const std::scoped_lock lock(m_entry->mutex);
-		if (m_entry->builder)
-			m_entry->builder->append(samples, frames);
+		uint64_t done = 0;
+		{
+			const std::scoped_lock lock(m_entry->mutex);
+			if (m_entry->builder)
+			{
+				m_entry->builder->append(samples, frames);
+				done = m_entry->builder->data().frames;
+			}
+		}
+		if (done - m_announcedFrames >= 2048)
+		{
+			m_announcedFrames = done;
+			m_cache.announce(m_entry, "media.peaksProgress", {{"frames", done}});
+		}
 	}
 
 	void PeakRecorder::finish()
@@ -300,28 +311,41 @@ namespace gnubase::engine::peaks
 		const bool same =
 			std::equal(next.begin(), next.end(), m_media.begin(), m_media.end(), [](const auto& a, const auto& b)
 				{ return a.first == b.first && a.second.path == b.second.path && a.second.length == b.second.length; });
-		if (same)
-			return;
-		m_media = std::move(next);
-
 		std::set<std::string> paths;
-		for (const auto& [id, file] : m_media)
-		{
+		for (const auto& [id, file] : next)
 			paths.insert(file.path);
-			if (m_entries.count(file.path) == 0)
-				restart(file.path);
-		}
-		for (auto it = m_entries.begin(); it != m_entries.end();)
+		if (!same)
 		{
-			if (paths.count(it->first) == 0 && !it->second->recording)
+			m_media = std::move(next);
+			for (const auto& [id, file] : m_media)
+				if (m_entries.count(file.path) == 0)
+					restart(file.path);
+			for (auto it = m_entries.begin(); it != m_entries.end();)
 			{
-				it->second->cancelled = true;
-				it = m_entries.erase(it);
+				if (paths.count(it->first) == 0 && !it->second->recording)
+				{
+					it->second->cancelled = true;
+					it = m_entries.erase(it);
+				}
+				else
+				{
+					++it;
+				}
 			}
+		}
+		for (auto it = m_recordings.begin(); it != m_recordings.end();)
+		{
+			const std::shared_ptr<Entry>& entry = it->second;
+			bool drop = false;
+			{
+				const std::scoped_lock entryLock(entry->mutex);
+				if (entry->state != State::Recording)
+					drop = paths.count(entry->path) != 0 || !entry->recording;
+			}
+			if (drop)
+				it = m_recordings.erase(it);
 			else
-			{
 				++it;
-			}
 		}
 	}
 
@@ -350,10 +374,18 @@ namespace gnubase::engine::peaks
 		std::shared_ptr<Entry> entry;
 		{
 			const std::scoped_lock lock(m_mutex);
-			const auto found = m_media.find(media);
-			if (found == m_media.end())
+			if (const auto found = m_media.find(media); found != m_media.end())
+			{
+				entry = m_entries.at(found->second.path);
+			}
+			else if (const auto recording = m_recordings.find(media); recording != m_recordings.end())
+			{
+				entry = recording->second;
+			}
+			else
+			{
 				return std::nullopt;
-			entry = m_entries.at(found->second.path);
+			}
 		}
 		const std::scoped_lock lock(entry->mutex);
 		return entry->status();
@@ -391,15 +423,23 @@ namespace gnubase::engine::peaks
 		uint64_t length = 0;
 		{
 			const std::scoped_lock lock(m_mutex);
-			const auto found = m_media.find(media);
-			if (found == m_media.end())
-				return std::nullopt;
-			length = found->second.length;
-			entry = m_entries.at(found->second.path);
-			if (stale(entry))
+			if (const auto found = m_media.find(media); found != m_media.end())
 			{
-				restart(entry->path);
+				length = found->second.length;
 				entry = m_entries.at(found->second.path);
+				if (stale(entry))
+				{
+					restart(entry->path);
+					entry = m_entries.at(found->second.path);
+				}
+			}
+			else if (const auto recording = m_recordings.find(media); recording != m_recordings.end())
+			{
+				entry = recording->second;
+			}
+			else
+			{
+				return std::nullopt;
 			}
 		}
 
@@ -459,12 +499,34 @@ namespace gnubase::engine::peaks
 
 	std::unique_ptr<PeakRecorder> PeakCache::record(const std::string& path, int channels, double sampleRate)
 	{
+		return record(0, path, channels, sampleRate);
+	}
+
+	std::unique_ptr<PeakRecorder> PeakCache::record(
+		ObjectId media, const std::string& path, int channels, double sampleRate)
+	{
 		auto entry = std::make_shared<Entry>(path);
 		entry->recording = true;
 		entry->state = State::Recording;
 		entry->builder = std::make_unique<PeakBuilder>(channels, sampleRate);
 		{
 			const std::scoped_lock lock(m_mutex);
+			if (media != 0)
+			{
+				for (auto it = m_recordings.begin(); it != m_recordings.end();)
+				{
+					if (it->first == media || it->second->path == path)
+					{
+						it->second->cancelled = true;
+						it = m_recordings.erase(it);
+					}
+					else
+					{
+						++it;
+					}
+				}
+				m_recordings[media] = entry;
+			}
 			auto& slot = m_entries[path];
 			if (slot)
 				slot->cancelled = true;
@@ -740,6 +802,9 @@ namespace gnubase::engine::peaks
 				return;
 			for (const auto& [id, file] : m_media)
 				if (file.path == entry->path)
+					media.push_back(id);
+			for (const auto& [id, recording] : m_recordings)
+				if (recording == entry)
 					media.push_back(id);
 		}
 		for (const ObjectId id : media)

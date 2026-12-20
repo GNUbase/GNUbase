@@ -228,6 +228,23 @@ namespace gnubase::ui
 			m_binding.on("bus.sections.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		m_subscriptions.push_back(
 			m_binding.on("job.finished", [this](const engine::Event& event) { importJobEnded(event.data.at("job")); }));
+		m_subscriptions.push_back(m_binding.on("recording.changed",
+			[this](const engine::Event& event)
+			{
+				m_recordingFresh = true;
+				m_recording = event.data;
+				showProject();
+			}));
+		const auto recordingEnded = [this](const engine::Event&)
+		{
+			m_recordingFresh = true;
+			m_recording = engine::Json{{"tracks", engine::Json::array()}};
+			m_recordingEventIds.clear();
+			m_nextRecordingEventId = uint64_t{1} << 62;
+			showProject();
+		};
+		m_subscriptions.push_back(m_binding.on("recording.added", recordingEnded));
+		m_subscriptions.push_back(m_binding.on("recording.failed", recordingEnded));
 		// A dialog for the old project's events or parts closes: OK would act on whatever has those ids in the new
 		// project (#1586).
 		m_subscriptions.push_back(m_binding.on("project.reset",
@@ -244,6 +261,9 @@ namespace gnubase::ui
 				m_targets.clear();
 				m_targetsKeys.clear();
 				m_importJobs.clear(); // an import of the old project has nothing to say any more
+				m_recording = engine::Json{{"tracks", engine::Json::array()}};
+				m_recordingEventIds.clear();
+				m_nextRecordingEventId = uint64_t{1} << 62;
 			}));
 		m_subscriptions.push_back(
 			m_binding.on("rangeClipboard.changed", [this](const engine::Event&) { m_copied = true; }));
@@ -360,6 +380,15 @@ namespace gnubase::ui
 			}));
 		const std::weak_ptr<bool> alive = m_alive;
 		requestProject();
+		m_binding.send("recording.get", Json::object(),
+			[this, alive](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_recordingFresh)
+				{
+					m_recording = result.value;
+					showProject();
+				}
+			});
 		m_binding.send("transport.get", Json::object(),
 			[this, alive](const engine::Result& result)
 			{
@@ -948,6 +977,47 @@ namespace gnubase::ui
 				wave.offset += std::llround((piece.span.start - wave.time.start) * wave.sampleRate);
 				wave.time = piece.span;
 				waves.push_back(wave);
+			}
+		// The takes being recorded, over their tracks' lanes, until recording.added or recording.failed ends them.
+		if (m_recording.is_object() && m_recording.value("tracks", Json::array()).is_array())
+			for (const Json& recorded : m_recording.at("tracks"))
+			{
+				const auto track = recorded.at("track").get<uint64_t>();
+				const auto lane = lanes.find(track);
+				if (lane == lanes.end())
+					continue;
+				const uint32_t color = colors[track];
+				for (const Json& file : recorded.at("files"))
+				{
+					const auto recordingMedia = file.at("media").get<uint64_t>();
+					const double rate = file.at("sampleRate").get<double>();
+					const int channels = file.at("channels").get<int>();
+					size_t index = 0;
+					for (const Json& take : file.at("takes"))
+					{
+						const size_t ordinal = index++;
+						const auto length = take.at("length").get<int64_t>();
+						if (length <= 0)
+							continue;
+						uint64_t& id = m_recordingEventIds[{recordingMedia, ordinal}];
+						if (id == 0)
+							id = m_nextRecordingEventId++;
+						const double start =
+							static_cast<double>(take.at("position").get<int64_t>()) / m_time.sampleRate;
+						const TimeSpan span{start, static_cast<double>(length) / rate, color};
+						m_tracks[lane->second].events.push_back(span);
+						m_end = std::max(m_end, start + span.length);
+						EventWaveforms::Event wave;
+						wave.id = id;
+						wave.lane = lane->second;
+						wave.time = span;
+						wave.media = recordingMedia;
+						wave.sampleRate = rate;
+						wave.channels = channels;
+						wave.offset = take.at("offset").get<int64_t>();
+						waves.push_back(wave);
+					}
+				}
 			}
 		m_waveforms->setEvents(waves);
 		for (const auto& [id, part] : audioParts)

@@ -28,30 +28,31 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   channels' faders by as much as one moved, stopping at their ends; `pan` likewise (both through `followLinkedMove` in
   `src/engine/document/document.cpp`, so the rules can't drift apart); `mute` passes mute, solo, solo defeat and listen
   on as they are, `record` record enable and monitor. `eq`, `dynamics` (the strip) and `sends` pass the changes of those
-  sections on by as much as they moved, stopping at the parameters' ends, a switch as it is now (p. 460, without Abs):
-  `channel.set`'s `eq`, `strip` and `sends` and `parameter.set`'s section parameters and send levels alike
-  ([channel-settings.md](channel-settings.md), [parameters.md](parameters.md)); the pre section isn't linked, nor an
-  instrument's or a MIDI effect's. `inserts` passes a slot's settings on to the same slot of the other channels,
-  whatever plugin is in it; the other slots are unaffected (p. 460): `plugin.set` passes only the switches the command
-  was given, and a plugin's parameter through `parameter.set` goes on by as much as it moved, stopping at its ends, a
-  stepped parameter as it is now. `automation` passes an automation lane's read/write state on to the linked channels'
-  lanes for the same target (`automationLane.set` and `automationLane.add`). `routing` passes the input and output on as
-  they are given, to each channel that can take them: the input takes every source an audio track can record, an input
-  bus, an output bus, a group or an effect channel ([routing.md](routing.md), reference manual pp. 472-473); a MIDI
-  channel keeps its own when its output must be an instrument's, and an input or output that would close a loop is left
-  out, as a send to itself is. `selection` is the flag the views read when a channel gets selected (p. 460).
+  sections on by as much as they moved (a send's pan, panLeft and panRight too), stopping at the parameters' ends, a
+  switch as it is now (p. 460, without Abs): `channel.set`'s `eq`, `strip` and `sends` and `parameter.set`'s section
+  parameters and send levels alike ([channel-settings.md](channel-settings.md), [parameters.md](parameters.md)); the pre
+  section isn't linked, nor an instrument's or a MIDI effect's. `inserts` passes a slot's settings on to the same slot
+  of the other channels, whatever plugin is in it; the other slots are unaffected (p. 460): `plugin.set` passes only the
+  switches the command was given, and a plugin's parameter through `parameter.set` goes on by as much as it moved,
+  stopping at its ends, a stepped parameter as it is now. `automation` passes an automation lane's read/write state on
+  to the linked channels' lanes for the same target (`automationLane.set` and `automationLane.add`). `routing` passes
+  the input, the output and the direct routing (Summing Mode, destinations and activations, [routing.md](routing.md)) on
+  as they are given, to each channel that can take them: the input takes every source an audio track can record, an
+  input bus, an output bus, a group or an effect channel ([routing.md](routing.md), reference manual pp. 472-473); a
+  MIDI channel keeps its own when its output must be an instrument's, and an input or output that would close a loop is
+  left out, as a send to itself is. `selection` is the flag the views read when a channel gets selected (p. 460).
   `channel.set`, `parameter.set`, `plugin.set` and `automationLane.set` do it in the same undo step, announcing each
   channel, slot or lane; with `linked` false they change only the channel, as the mixer's Sus does (p. 460). Exclusive
-  solo leaves the channels the solo went to soloed. `channel.set` with `absolute` (the mixer's Abs, p. 460) passes
-  the fader, the pan, the equalizer's and dynamics' values and the send levels on as they are now instead of by as
-  much as they moved; its `quickLink` (Q-Link, p. 461) lists channels that take its changes too, with the channels
-  linked to them, as if one group linked everything, also while `linked` is false. They also take the changes no group
-  links: the pre section's values by as much as they moved and its switches as they are, the combined panner's
-  `panLeft` and `panRight` by as much as they moved and its `panBypass`, and a MIDI channel's `midiPan` by as much as
-  it moved; with `absolute` every value as it is now. `parameter.set` and `quickControl.set` take `absolute` and
-  `quickLink` alike (the plugins' parameters and the quick controls): with `absolute` the linked channels, and a
-  plugin's parameter in the same slot of theirs, take the value as given; the channels of `quickLink` take the change
-  with the channels linked to them, also the pre section's parameters and the combined panner's sides.
+  solo leaves the channels the solo went to soloed. `channel.set` with `absolute` (the mixer's Abs, p. 460) passes the
+  fader, the pan, the equalizer's and dynamics' values and the send levels on as they are now instead of by as much as
+  they moved; its `quickLink` (Q-Link, p. 461) lists channels that take its changes too, with the channels linked to
+  them, as if one group linked everything, also while `linked` is false. They also take the changes no group links: the
+  pre section's values by as much as they moved and its switches as they are, the combined panner's `panLeft` and
+  `panRight` by as much as they moved and its `panBypass`, and a MIDI channel's `midiPan` by as much as it moved; with
+  `absolute` every value as it is now. `parameter.set` and `quickControl.set` take `absolute` and `quickLink` alike (the
+  plugins' parameters and the quick controls): with `absolute` the linked channels, and a plugin's parameter in the same
+  slot of theirs, take the value as given; the channels of `quickLink` take the change with the channels linked to them,
+  also the pre section's parameters and the combined panner's sides.
 - **VCA faders** (pp. 515–519). A group with a VCA fader doesn't link the volume, and only the `sends` and the `routing`
   stay on: giving it one turns the other links the group had off and refuses the ones given in the same call, as the
   volume is (p. 458), taking it away turns `volume` back on (p. 518), and `volume` with a VCA fader is refused. The VCA

@@ -50,6 +50,7 @@ namespace gnubase::engine::plugins
 		double value = 0.0;
 		TransportStamp stamp; // the project position of the event's frame, with its lap and whether it played
 		uint64_t gesture = 0; // 0 for a value that no gesture of the plugin is open for
+		bool record = true;   // false for an event the plugin marked DontRecord: the value follows, automation doesn't
 	};
 
 	// Appends a graph event to a plugin's events, at the offset clamped to the block of `frames`: notes (drumSound as
@@ -132,6 +133,9 @@ namespace gnubase::engine::plugins
 		// [main] The value the plugin's own text names, or nullopt if it has no text conversion or doesn't parse it
 		// (Params::paramTextToValue). A failed plugin is not asked.
 		ParameterNumber paramTextToValue(uint32_t param, std::string_view text) const;
+		// [main] The plugin's remote control pages (RemoteControls::remoteControlsPages), or none without the
+		// extension. A failed plugin is not asked.
+		std::vector<plugin::RemoteControlsPage> remoteControlsPages() const;
 
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
 		// already. Returns whether it is active.

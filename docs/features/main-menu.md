@@ -82,7 +82,7 @@ project window.
 
 | Menu | Items |
 |---|---|
-| File | New Project, Open...; Save, Save As..., Back up Project..., Save as Template..., Save New Version, Revert ([project-files.md](project-files.md)); Import (Audio File... `file.importAudio`, MIDI File... `file.importMidi`, [file-import.md](file-import.md); Tempo Track... `file.importTempo`; Markers... `file.importMarkers`, [markers.md](markers.md); Tracks from Project or Track Archive... `file.importTracks`, [track-presets.md](track-presets.md)); Export (Audio Mixdown... `file.exportMixdown`, Quick Audio Export... `file.quickExport`, [mixdown.md](mixdown.md); Tempo Track... `file.exportTempo`, [tempo-track.md](tempo-track.md); Markers... `file.exportMarkers`; Selected Tracks... `file.exportTracks`, [track-presets.md](track-presets.md); Key Command Assignments... `keyCommands.exportAssignments`, [key-commands.md](key-commands.md)); Quit (`file.quit`, Mod+Q) |
+| File | New Project, Open..., Recent Projects (the recent projects that still exist, [project-files.md](project-files.md)); Save, Save As..., Back up Project..., Save as Template..., Save New Version, Revert ([project-files.md](project-files.md)); Import (Audio File... `file.importAudio`, MIDI File... `file.importMidi`, [file-import.md](file-import.md); Tempo Track... `file.importTempo`; Markers... `file.importMarkers`, [markers.md](markers.md); Tracks from Project or Track Archive... `file.importTracks`, [track-presets.md](track-presets.md)); Export (Audio Mixdown... `file.exportMixdown`, Quick Audio Export... `file.quickExport`, [mixdown.md](mixdown.md); Tempo Track... `file.exportTempo`, [tempo-track.md](tempo-track.md); Markers... `file.exportMarkers`; Selected Tracks... `file.exportTracks`, [track-presets.md](track-presets.md); Key Command Assignments... `keyCommands.exportAssignments`, [key-commands.md](key-commands.md)); Quit (`file.quit`, Mod+Q) |
 | Edit | Undo, Redo; Delete; Functions (Split at Cursor, Split Loop, Duplicate, Repeat..., Fill Loop, Convert to Real Copy); Select (All, None, Invert, In Loop, From Start to Cursor, From Cursor to End, Events under Cursor); Move (Event Start to Cursor, Event End to Cursor); Render in Place (Render (with Current Settings), Render Settings...), Freeze/Unfreeze (Selected Tracks..., Selected Tracks (with Current Settings)) (`track.renderSelected`, `track.renderSettings`, `track.freezeSelectedSettings`, `track.freezeSelected`, [render-in-place.md](render-in-place.md)); Mute, Unmute, Lock, Unlock; Quantize (`edit.quantize`, Q), Reset Quantize, Quantize Panel (`window.quantizePanel`), Advanced Quantize (Quantize MIDI Event Lengths, Quantize MIDI Event Ends, Freeze MIDI Quantize, Create Groove Quantize Preset, [quantize.md](quantize.md)); Open/Close Editor, Open Editor in Lower Zone (`editor.openClose`, `window.lowerZoneEditor`, [midi-editors.md](midi-editors.md)); Load Drum Map..., Save Drum Map... (`drumMap.load`, `drumMap.save`, [drum-editor.md](drum-editor.md)); Macros (the user's macros, `macro.<name>`, and Key Commands...), Key Commands... (`window.keyCommands`, [key-commands.md](key-commands.md)); Profile Manager... (`window.profiles`, [profiles.md](profiles.md)); Preferences... (`window.preferences`, [preferences.md](preferences.md)) |
 | Media | Open Pool Window (`window.pool`, Mod+P); Import Medium... (`pool.import`); Create Folder; Remove Unused Media; Find Missing Files... (`pool.findMissing`); Remove Missing Files; Conform Files ([pool.md](pool.md)); Clean Up Media Folders... (`pool.cleanup`, [pool.md](pool.md)); Prepare Archive ([backup.md](backup.md)) |
 | Transport | Start, Stop, Start/Stop, Record, Lock Record, Unlock Record ([recording.md](recording.md)); Audio Record Mode (Keep History, Cycle History + Replace, Replace, [recording.md](recording.md)); MIDI Record Mode (New Parts, Merge, Replace, [midi-recording.md](midi-recording.md); Mix, Overwrite, Keep Last, Stacked, Mix-Stacked (No Mute), [cycle-recording.md](cycle-recording.md)); Rewind, Forward, Fast Rewind, Fast Forward, Nudge Cursor Left, Nudge Cursor Right ([transport-bar.md](transport-bar.md)); Go to Project Start; Locators (Go to Left/Right Locator Position, Set Left/Right Locator to Project Cursor Position, Exchange Left & Right Locator Positions); Set Project Cursor Position (Locate Next/Previous Marker) |
@@ -107,23 +107,24 @@ A reduced menu for the sample editor's window, which isn't a docking window yet;
 menu; items show their keys per platform; Transport > Locators > Go to Right Locator Position sends `transport.locate`
 with its parameters through the UI's client; Edit > Select > All and Edit > Delete run the event display's commands;
 Transport > Audio Record Mode and MIDI Record Mode set the modes and check the one set, also when another client set it;
-Transport > Rewind, Forward, Fast Rewind, Fast Forward and Nudge Cursor Left and Right step the cursor once;
-Undo and Redo are disabled and enabled as the history changes, and a disabled item ignores clicks; Edit > Select > All
-and None, and a Ctrl-click on a part that takes it out of the selection on the release, enable and disable Quantize
-right after the click; a click listener of the item, or of the document added before the menu, that lets the item's
-command run makes the click run it, and one added to the document after the menu only the next click; every input of
+Transport > Rewind, Forward, Fast Rewind, Fast Forward and Nudge Cursor Left and Right step the cursor once; Undo and
+Redo are disabled and enabled as the history changes, and a disabled item ignores clicks; Edit > Select > All and None,
+and a Ctrl-click on a part that takes it out of the selection on the release, enable and disable Quantize right after
+the click; a click listener of the item, or of the document added before the menu, that lets the item's command run
+makes the click run it, and one added to the document after the menu only the next click; every input of
 `ui::Automation` (move, click, drag, press, release, wheel, key down, up and press, text and drop) runs the shell's
 input handler once, after the input's listeners and the shell's unused key and key release handlers (#1233); `canRun`
-and `enableWhen`; the menu bar hidden from Set up Window Layout and shown with `window.menuBar`; File > Quit quits; and
-the File menu's Import item shows its arrow, the mouse moves from File to Edit, Right and Left move to Media and back,
-and Alt opens and closes the File menu (mouse moves and key presses, as MCP's `ui_move` and `ui_key` do). A menu with an
+and `enableWhen`; the menu bar hidden from Set up Window Layout and shown with `window.menuBar`; File > Quit quits; File
+> Recent Projects lists the recent projects that still exist, newest first, and is disabled with none, opens the chosen
+one after the unsaved changes question, and follows saves, opens, new projects and projects forgotten elsewhere; and the
+File menu's Import item shows its arrow, the mouse moves from File to Edit, Right and Left move to Media and back, and
+Alt opens and closes the File menu (mouse moves and key presses, as MCP's `ui_move` and `ui_key` do). A menu with an
 item whose command doesn't exist or is empty, whose parameters an engine command doesn't take or has of the wrong type,
-that gives a UI command parameters, or whose parameters aren't a JSON object throws and leaves the document as it was;
-a mixer window's and the editor window's menu bars, hidden at first (the editor window's only on Windows, and hidden
-with `window.menuBar` elsewhere, #2092), show, hide and show again from Show Menu Bar in
-their title bar's context menu (on Windows, picked by sending the system menu's `WM_SYSCOMMAND` to the window, which also checks the item's check
-mark; `window.menuBar` elsewhere), Edit > Undo in each takes back the track added last, and the mixer's Set up Window
-Layout pane hides its menu bar while the project window's stays;
-the project window, the transport panel and the time display window open, and every `command` in the documents and
-fragments of `resources/ui` passes `KeyCommands::check`, as does every command their buttons run from Lua with
-`gnubase.ui.command`.
+that gives a UI command parameters, or whose parameters aren't a JSON object throws and leaves the document as it was; a
+mixer window's and the editor window's menu bars, hidden at first (the editor window's only on Windows, and hidden with
+`window.menuBar` elsewhere, #2092), show, hide and show again from Show Menu Bar in their title bar's context menu (on
+Windows, picked by sending the system menu's `WM_SYSCOMMAND` to the window, which also checks the item's check mark;
+`window.menuBar` elsewhere), Edit > Undo in each takes back the track added last, and the mixer's Set up Window Layout
+pane hides its menu bar while the project window's stays; the project window, the transport panel and the time display
+window open, and every `command` in the documents and fragments of `resources/ui` passes `KeyCommands::check`, as does
+every command their buttons run from Lua with `gnubase.ui.command`.

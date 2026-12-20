@@ -47,9 +47,9 @@ namespace gnubase::ui
 		constexpr int g_pitches = 128;
 		constexpr double g_maxVelocity = 127.0;
 		constexpr float g_edge = 6.0F; // dp at a note's ends where the object selection tool resizes it
-		constexpr std::array<Rml::EventId, 8> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
-			Rml::EventId::Mouseup, Rml::EventId::Drag, Rml::EventId::Dragend, Rml::EventId::Click,
-			Rml::EventId::Dblclick, Rml::EventId::Change};
+		constexpr std::array<Rml::EventId, 9> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
+			Rml::EventId::Mouseover, Rml::EventId::Mouseup, Rml::EventId::Drag, Rml::EventId::Dragend,
+			Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Change};
 		// dp the drumstick goes from its press before its release deletes the sound's later notes too (p. 1242)
 		constexpr float g_dragThreshold = 4.0F;
 		// The zoom the keyboard's left part drags (p. 1261): its limits, and the dp a drag goes to the right to double
@@ -1164,6 +1164,7 @@ namespace gnubase::ui
 		for (const Rml::EventId event : g_rootEvents)
 			keys->AddEventListener(event, this);
 		m_keys = keys->GetObserverPtr();
+		applyMousePitch();
 		placeKeys(); // the keys' height and place in the row as the note display is now
 	}
 
@@ -1469,6 +1470,7 @@ namespace gnubase::ui
 			lit[static_cast<size_t>(shownPitch(*note))] = true;
 		for (Rml::Element* key : keys)
 			setClass(key, "selected", lit[static_cast<size_t>(std::stoi(attribute(*key, "pitch")))]);
+		applyMousePitch();
 
 		Rml::ElementList inputs;
 		root->QuerySelectorAll(inputs, ".key-input");
@@ -2669,11 +2671,21 @@ namespace gnubase::ui
 			press(event);
 			dragDuringGesture();
 			break;
+		case Rml::EventId::Mouseover:
+			// RmlUi refreshes the hover chain when elements move under a resting mouse, sending mouseout and mouseover
+			// without a mousemove: the highlight follows the row now under the mouse.
+			showMousePitch(
+				pitchUnder(target, event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)));
+			break;
 		case Rml::EventId::Mousemove:
+		{
 			m_mouseX = event.GetParameter("mouse_x", 0.0F);
+			const float mouseY = event.GetParameter("mouse_y", 0.0F);
+			showMousePitch(pitchUnder(target, m_mouseX, mouseY));
 			showPointer(*target, m_mouseX, heldModifiers(event));
 			drag(event);
 			break;
+		}
 		case Rml::EventId::Keydown:
 		case Rml::EventId::Keyup:
 			// The key's target is the focus; the pointer is for the element under the mouse.
@@ -2714,6 +2726,7 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Mouseout:
+			showMousePitch(-1);
 			// The mouse leaving the window ends the pitch too: the button going up out there sends no mouseup. A
 			// gesture whose drag never started, as when the window lost the focus before the mouse moved (#1191), gets
 			// no dragend either: it ends here without its effect, so that its notes don't follow the mouse back
@@ -2995,6 +3008,45 @@ namespace gnubase::ui
 		if (width > 3 * edge && x <= edge)
 			return Gesture::ResizeStart;
 		return Gesture::Move;
+	}
+
+	int KeyEditor::pitchUnder(const Rml::Element* target, float mouseX, float mouseY) const
+	{
+		Rml::Element* root = m_root.get();
+		if (m_drum || root == nullptr || target == nullptr || m_order.empty())
+			return -1;
+		const Rml::Element* grid = root->QuerySelector(".key-editor-grid");
+		bool inside = false;
+		for (const Rml::Element* element = target; element != nullptr && element != root;
+			element = element->GetParentNode())
+			inside = inside || element == grid;
+		return inside ? at(mouseX, mouseY).second : -1;
+	}
+
+	void KeyEditor::showMousePitch(int pitch)
+	{
+		if (pitch == m_mousePitch)
+			return;
+		m_mousePitch = pitch;
+		applyMousePitch();
+	}
+
+	void KeyEditor::applyMousePitch()
+	{
+		Rml::Element* keys = m_keys.get();
+		if (keys == nullptr)
+			if (Rml::Element* root = m_root.get())
+				keys = root->QuerySelector(".key-editor-keys");
+		if (keys == nullptr)
+			return;
+		Rml::ElementList shown;
+		keys->QuerySelectorAll(shown, ".key-editor-key.mouse-pitch");
+		for (Rml::Element* key : shown)
+			key->SetClass("mouse-pitch", false);
+		if (m_mousePitch < 0 || m_mousePitch >= g_pitches)
+			return;
+		if (Rml::Element* key = keys->QuerySelector(".key-editor-key[pitch=\"" + std::to_string(m_mousePitch) + "\"]"))
+			key->SetClass("mouse-pitch", true);
 	}
 
 	void KeyEditor::showPointer(Rml::Element& target, float mouseX, HeldModifiers keys)
