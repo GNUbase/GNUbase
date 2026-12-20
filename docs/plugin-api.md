@@ -394,7 +394,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | constant masks | `constant_mask` | `silenceFlags` | none: computed by the adapter | none | none |
 | status | `clap_process_status` | always continue | always continue | always continue | `effFlagsNoSoundInStop` hint |
 | `setProcessMode` | `render.set` on the main thread; prefetch maps to realtime | `processMode` in `setupProcessing`: `kRealtime`, `kPrefetch`, `kOffline` | `OfflineRender` property while uninitialized / `isRenderingOffline` | `lv2:freeWheeling` port, set in every `run` from the mode | the answer to `audioMasterGetCurrentProcessLevel` |
-| transport | `clap_event_transport` per segment | `ProcessContext` per sub-block | host callbacks / `musicalContextBlock`, `transportStateBlock` | `time:Position` atom | `audioMasterGetTime` (`VstTimeInfo`) |
+| transport | `clap_event_transport` per segment | `ProcessContext` per sub-block, only the fields the component asks for with `IProcessContextRequirements` (a component without it gets the full context) | host callbacks / `musicalContextBlock`, `transportStateBlock` | `time:Position` atom | `audioMasterGetTime` (`VstTimeInfo`) |
 | steady time | `steady_time` | `continousTimeSamples` | the render timestamp's sample time | none | none |
 | `requestRestart` | `request_restart` | `restartComponent` (`kReloadComponent`, `kIoChanged`, `kLatencyChanged`); after a restart for new buses the adapter reads them again and calls `rescanAudioPorts` | property listeners | none | `audioMasterIOChanged` |
 | `requestCallback` | `request_callback` | none (adapter-internal) | none | none | none |

@@ -524,6 +524,7 @@ TEST_CASE("a VST3 plugin asks its host context which plugin interfaces are suppo
 	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
 	CHECK(valueOf(*plugin, HostSupported) == 1.0);
 	CHECK(valueOf(*plugin, HostUnsupported) == 1.0);
+	CHECK(valueOf(*plugin, HostContextRequirements) == 1.0);
 }
 
 TEST_CASE("a VST3 plugin asks its host context which plugin interfaces are supported in a plugin host process",
@@ -535,6 +536,7 @@ TEST_CASE("a VST3 plugin asks its host context which plugin interfaces are suppo
 	REQUIRE(remote->init());
 	CHECK(valueOf(*remote, HostSupported) == 1.0);
 	CHECK(valueOf(*remote, HostUnsupported) == 1.0);
+	CHECK(valueOf(*remote, HostContextRequirements) == 1.0);
 }
 
 TEST_CASE("a VST3 plugin processes audio with sample-accurate parameter changes and its latency", "[integration]")
@@ -942,6 +944,58 @@ TEST_CASE("transport changes split a block for a VST3 plugin", "[integration]")
 	// The audio is the same as without the split, with the gain change in the second sub-block.
 	for (size_t i = g_defaultLatency; i < output.size(); ++i)
 		REQUIRE(output[i] == input[i - g_defaultLatency]);
+	stop(*plugin);
+}
+
+TEST_CASE("the VST3 adapter fills only the process context fields the plug-in asks for", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	start(*plugin);
+	Runner runner(*plugin);
+	plugin::TransportSegment transport;
+	transport.transport.flags = plugin::Transport::Playing | plugin::Transport::Recording | plugin::Transport::Cycle |
+		plugin::Transport::TempoValid | plugin::Transport::MusicalValid;
+	transport.transport.position = 48000;
+	transport.transport.positionQuarters = 0.25;
+	transport.transport.tempo = 120.0;
+	transport.transport.barStart = 0.5;
+	transport.transport.timeSignatureNumerator = 3;
+	transport.transport.timeSignatureDenominator = 4;
+	transport.transport.cycleStart = 0.1;
+	transport.transport.cycleEnd = 0.2;
+	// Run a block first, so the steady time is beyond zero and a continuous time field would be nonzero.
+	runner.run(ramp(128));
+	const std::vector<float> output = runner.run(ramp(128), {}, {transport});
+	REQUIRE(output.size() == 128);
+	const auto valueOfParam = [&runner](uint32_t param)
+	{
+		const plugin::Event* event = find(runner.out,
+			[param](const plugin::Event& each) { return isParam(each, plugin::EventType::ParamValue, param); });
+		REQUIRE(event != nullptr);
+		return event->value;
+	};
+
+	// Tempo, transport state and the musical position were asked for; the other fields stay empty.
+	const auto state = static_cast<uint32_t>(std::lround(valueOfParam(ContextState) * g_contextStateScale));
+	CHECK((state & ContextPlaying) != 0);
+	CHECK((state & ContextRecording) != 0);
+	CHECK((state & ContextCycleActive) != 0);
+	CHECK((state & ContextTempoValid) != 0);
+	CHECK((state & ContextProjectTimeMusicValid) != 0);
+	CHECK((state & ContextBarPositionValid) == 0);
+	CHECK((state & ContextTimeSigValid) == 0);
+	CHECK((state & ContextCycleValid) == 0);
+	CHECK((state & ContextContinuousTimeValid) == 0);
+	CHECK((state & ContextSystemTimeValid) == 0);
+	CHECK((state & ContextSmpteValid) == 0);
+	CHECK((state & ContextClockValid) == 0);
+	CHECK((state & ContextChordValid) == 0);
+	CHECK(valueOfParam(Tempo) == Approx(0.12));
+	CHECK(valueOfParam(ContextMusic) == Approx(0.25));
+	CHECK(valueOfParam(ContextBar) == Approx(0.0));
+	CHECK(valueOfParam(ContextTimeSig) == Approx(0.0));
+	CHECK(valueOfParam(ContextContinuous) == Approx(0.0));
 	stop(*plugin);
 }
 
