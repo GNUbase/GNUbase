@@ -366,9 +366,12 @@ namespace gnubase::engine
 					// What the chord pads' remote keys did goes to the command thread, which applies it (#1089).
 					if (Json events = padEvents(); !events.is_null() && m_engine != nullptr)
 						m_engine->post("chordPads.remoteInput", {{"events", std::move(events)}});
-					// What came in on the quick controls' remote control input goes there too (#195).
+					// What came in on the quick controls' remote control inputs goes there too (#195).
 					if (Json events = quickControlRemoteEvents(); !events.is_null() && m_engine != nullptr)
-						m_engine->post("quickControl.remoteInput", {{"events", std::move(events)}});
+					{
+						m_engine->post("quickControl.remoteInput", {{"events", events}});
+						m_engine->post("quickControl.globalRemoteInput", {{"events", std::move(events)}});
+					}
 					// What the slots' plugins changed themselves and their gestures, for touch automation (#70).
 					postPluginChanges();
 					// MIDI input arrived: the command thread announces it (midi.activity), at most every
@@ -4532,9 +4535,12 @@ namespace gnubase::engine
 				// No cue thread runs offline: what the chord pads' remote keys did applies now.
 				if (Json events = padEvents(); !events.is_null())
 					context.call("chordPads.remoteInput", {{"events", std::move(events)}});
-				// Nor what came in on the quick controls' remote control input (#195).
+				// Nor what came in on the quick controls' remote control inputs (#195).
 				if (Json events = quickControlRemoteEvents(); !events.is_null())
-					context.call("quickControl.remoteInput", {{"events", std::move(events)}});
+				{
+					context.call("quickControl.remoteInput", {{"events", events}});
+					context.call("quickControl.globalRemoteInput", {{"events", std::move(events)}});
+				}
 				// Nor what the slots' plugins changed themselves, which touch automation writes (#70).
 				for (const Json& change : takePluginChanges())
 					context.call("automation.pluginChanges", change);

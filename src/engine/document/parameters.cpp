@@ -1638,9 +1638,10 @@ namespace gnubase::engine
 			{ return listAutomationTargets(*this, project, context); });
 	}
 
-	// The track quick controls' remote control (#195, reference manual pp. 1088-1089): the MIDI input port and the
-	// control change (MIDI channel and controller) assigned to each of the 8 slots, saved globally in the settings
-	// folder, with pick-up mode. The focused track is session state, not saved.
+	// The quick controls' remote control (#195, reference manual pp. 1088-1090): the MIDI input port and the control
+	// change (MIDI channel and controller) assigned to each of the 8 slots, saved globally in the settings folder, with
+	// pick-up mode. The focused track is session state, not saved. The track quick controls and the global (VST) quick
+	// controls have a setup each.
 	namespace
 	{
 		struct QuickControlRemoteBinding
@@ -1685,9 +1686,15 @@ namespace gnubase::engine
 		{
 			static const settings::Format format{"quick-control-remote", 1,
 				{{"quickControl.remote",
-					"The track quick controls' remote control setup (quickControl.setRemote, reference manual pp. "
-					"1088-1089): the MIDI input port, pick-up mode and the control change of each slot.",
-					remoteControlSchema(), remoteControlDefault()}},
+					 "The track quick controls' remote control setup (quickControl.setRemote, reference manual pp. "
+					 "1088-1089): the MIDI input port, pick-up mode and the control change of each slot.",
+					 remoteControlSchema(), remoteControlDefault()},
+					{"quickControl.globalRemote",
+						"The global (VST) quick controls' remote control setup (quickControl.setGlobalRemote, "
+						"reference "
+						"manual pp. 1089-1090): the MIDI input port, pick-up mode and the control change of each "
+						"slot.",
+						remoteControlSchema(), remoteControlDefault()}},
 				{}};
 			return format;
 		}
@@ -1701,9 +1708,10 @@ namespace gnubase::engine
 				double parameterValue = 0.0;
 			};
 
-			QuickControlRemote(const std::filesystem::path& directory) : store(quickControlRemoteFormat(), directory)
+			QuickControlRemote(const std::filesystem::path& directory, std::string settingKey)
+				: store(quickControlRemoteFormat(), directory), key(std::move(settingKey))
 			{
-				const Json& value = store.value("quickControl.remote");
+				const Json& value = store.value(key);
 				input = value.at("input").get<std::string>();
 				pickup = value.at("pickup").get<bool>();
 				const Json& listed = value.at("controls");
@@ -1714,6 +1722,7 @@ namespace gnubase::engine
 			}
 
 			settings::Store store;
+			std::string key;
 			std::string input;
 			bool pickup = false;
 			std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls> controls{};
@@ -1743,47 +1752,18 @@ namespace gnubase::engine
 		void storeRemote(QuickControlRemote& remote, std::string input, bool pickup,
 			const std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls>& controls)
 		{
-			remote.store.set("quickControl.remote",
-				{{"input", input}, {"pickup", pickup}, {"controls", remoteControlsJson(controls)}});
+			remote.store.set(
+				remote.key, {{"input", input}, {"pickup", pickup}, {"controls", remoteControlsJson(controls)}});
 			remote.input = std::move(input);
 			remote.pickup = pickup;
 			remote.controls = controls;
 		}
 
-		void applyRemoteControlValue(Project& project, CommandContext& context, ProjectModel& model,
-			QuickControlRemote& remote, size_t slot, int hardware)
+		// Applies a hardware control value to a slot's channel parameter, with pick-up mode when on, and touches the
+		// parameter in the command's undo step.
+		void applyRemoteHardwareValue(Project& project, CommandContext& context, ProjectModel& model,
+			QuickControlRemote& remote, size_t slot, Channel& channel, const ChannelParameter& parameter, int hardware)
 		{
-			if (remote.track == 0)
-				return;
-			const auto foundTrack = project.trackById.find(remote.track);
-			if (foundTrack == project.trackById.end())
-				return;
-			const Track& track = foundTrack->second;
-			if (track.channel == 0 || project.channels.count(track.channel) == 0)
-				return;
-			const std::optional<AutomationTarget>& assigned = track.quickControls.at(slot);
-			if (!assigned.has_value())
-			{
-				remote.states.at(slot) = {};
-				return;
-			}
-			const Channel* on = quickControlChannel(project, track, slot);
-			if (on == nullptr)
-			{
-				remote.states.at(slot) = {};
-				return;
-			}
-			Channel& channel = project.channels.at(on->id);
-			ChannelParameter parameter;
-			try
-			{
-				parameter = findParameter(project, channel, *assigned);
-			}
-			catch (const CommandError&)
-			{
-				remote.states.at(slot) = {};
-				return; // the assigned parameter is gone
-			}
 			const processors::ParameterInfo& info = parameter.info;
 			if (!(info.maximum > info.minimum))
 				return;
@@ -1822,6 +1802,137 @@ namespace gnubase::engine
 			state.hardware = hardware;
 			state.parameterValue = result.at("parameter").at("value").get<double>();
 			model.touchParameter(project, channel.id, toJson(parameter.target), context);
+		}
+
+		void applyRemoteControlValue(Project& project, CommandContext& context, ProjectModel& model,
+			QuickControlRemote& remote, size_t slot, int hardware)
+		{
+			if (remote.track == 0)
+				return;
+			const auto foundTrack = project.trackById.find(remote.track);
+			if (foundTrack == project.trackById.end())
+				return;
+			const Track& track = foundTrack->second;
+			if (track.channel == 0 || project.channels.count(track.channel) == 0)
+				return;
+			const std::optional<AutomationTarget>& assigned = track.quickControls.at(slot);
+			if (!assigned.has_value())
+			{
+				remote.states.at(slot) = {};
+				return;
+			}
+			const Channel* on = quickControlChannel(project, track, slot);
+			if (on == nullptr)
+			{
+				remote.states.at(slot) = {};
+				return;
+			}
+			Channel& channel = project.channels.at(on->id);
+			ChannelParameter parameter;
+			try
+			{
+				parameter = findParameter(project, channel, *assigned);
+			}
+			catch (const CommandError&)
+			{
+				remote.states.at(slot) = {};
+				return; // the assigned parameter is gone
+			}
+			applyRemoteHardwareValue(project, context, model, remote, slot, channel, parameter, hardware);
+		}
+
+		void applyGlobalRemoteControlValue(Project& project, CommandContext& context, ProjectModel& model,
+			QuickControlRemote& remote, size_t slot, int hardware)
+		{
+			if (remote.track == 0)
+				return;
+			const auto foundTrack = project.trackById.find(remote.track);
+			if (foundTrack == project.trackById.end())
+			{
+				remote.states.at(slot) = {};
+				return;
+			}
+			const Track& track = foundTrack->second;
+			if (track.channel == 0 || project.channels.count(track.channel) == 0)
+			{
+				remote.states.at(slot) = {};
+				return;
+			}
+			Channel& channel = project.channels.at(track.channel);
+			if (channel.instrument.empty())
+			{
+				remote.states.at(slot) = {};
+				return;
+			}
+			const std::vector<std::optional<AutomationTarget>> targets =
+				globalQuickControlTargets(model, project, channel);
+			if (slot >= targets.size())
+			{
+				remote.states.at(slot) = {};
+				return;
+			}
+			const std::optional<AutomationTarget>& target = targets.at(slot);
+			if (!target.has_value())
+			{
+				remote.states.at(slot) = {};
+				return;
+			}
+			ChannelParameter parameter;
+			try
+			{
+				parameter = findParameter(project, channel, *target);
+			}
+			catch (const CommandError&)
+			{
+				remote.states.at(slot) = {};
+				return; // the instrument parameter is gone
+			}
+			applyRemoteHardwareValue(project, context, model, remote, slot, channel, parameter, hardware);
+		}
+
+		void applyRemoteInput(
+			ProjectModel& model, Project& project, CommandContext& context, QuickControlRemote& remote, bool global)
+		{
+			const uint64_t inputPort = chordPadPortHash(remote.input);
+			auto controls = remote.controls;
+			bool learned = false;
+			for (const Json& event : context.parameters().at("events"))
+			{
+				if (const auto port = event.find("port"); port != event.end() && port->get<uint64_t>() != inputPort)
+					continue;
+				const int channel = event.at("channel").get<int>();
+				const int controller = event.at("controller").get<int>();
+				const int hardware = event.at("value").get<int>();
+				if (remote.learn >= 0)
+				{
+					const auto slot = static_cast<size_t>(remote.learn);
+					const QuickControlRemoteBinding binding{channel, controller};
+					if (controls.at(slot).has_value() && *controls.at(slot) == binding)
+						continue;
+					for (size_t other = 0; other < g_maxQuickControls; ++other)
+						if (other != slot && controls.at(other).has_value() && *controls.at(other) == binding)
+							controls.at(other).reset();
+					controls.at(slot) = binding;
+					learned = true;
+					continue;
+				}
+				for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
+					if (const std::optional<QuickControlRemoteBinding>& binding = remote.controls.at(slot);
+						binding.has_value() && binding->channel == channel && binding->controller == controller)
+					{
+						if (global)
+							applyGlobalRemoteControlValue(project, context, model, remote, slot, hardware);
+						else
+							applyRemoteControlValue(project, context, model, remote, slot, hardware);
+					}
+			}
+			if (learned)
+			{
+				storeRemote(remote, remote.input, remote.pickup, controls);
+				remote.states = {};
+				context.emit(
+					global ? "quickControl.globalRemoteChanged" : "quickControl.remoteChanged", remoteToJson(remote));
+			}
 		}
 	}
 
@@ -2016,9 +2127,8 @@ namespace gnubase::engine
 				return Json::object();
 			});
 
-		// The track quick controls' remote control (reference manual pp. 1088-1089).
-		const auto remote = std::make_shared<QuickControlRemote>(engine.settingsDirectory());
-		setQuickControlRemoteInputKey(remote->input);
+		// The track quick controls' and the global (VST) quick controls' remote control setups (reference manual
+		// pp. 1088-1090).
 		const Json remoteResult =
 			objectSchema({{"input", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
 							 {"controls",
@@ -2026,167 +2136,185 @@ namespace gnubase::engine
 									 {"items", remoteControlBindingSchema()}}},
 							 {"learn", {{"type", {"integer", "null"}}}}, {"track", {{"type", {"integer", "null"}}}}},
 				{"input", "pickup", "controls", "learn", "track"});
-		engine.registerCommand(
-			{"quickControl.remote", 1,
-				"The track quick controls' remote control setup (reference manual pp. 1088-1089): input, the MIDI "
-				"input port its control changes come from (an input key, backend/in/id, or empty for none); pickup, "
-				"whether pick-up mode waits until the control reaches the parameter's value; controls, the control "
-				"change (channel 0 to 15, controller 0 to 127) of each of the 8 quick control slots or null; learn, "
-				"the slot waiting for a control change (quickControl.learnRemote) or null; and track, the track the "
-				"slots' parameters are on (quickControl.remoteFocus) or null. The setup is saved globally in the "
-				"settings folder; the learn slot and focused track are session state.",
-				objectSchema(Json::object()), remoteResult, true},
-			[remote](CommandContext&) { return remoteToJson(*remote); });
-		engine.registerCommand(
-			{"quickControl.setRemote", 1,
-				"Changes the track quick controls' remote control setup (see quickControl.remote) and keeps the "
-				"members the call leaves out: input, the MIDI input port key backend/in/id (empty for none), pickup, "
-				"whether pick-up mode is on, and controls, the 8 slots' control changes (channel 0 to 15, controller "
-				"0 to 127) or nulls. It is saved globally in the settings folder, not in the project; emits "
-				"quickControl.remoteChanged and returns the setup. One control change drives one quick control slot: "
-				"the focused track's slot takes the control's value over its parameter's range, in one undo step per "
-				"quickControl.remoteInput call.",
-				objectSchema({{"input", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
-								 {"controls",
-									 {{"type", "array"}, {"minItems", g_maxQuickControls},
-										 {"maxItems", g_maxQuickControls}, {"items", remoteControlBindingSchema()}}}},
-					{}),
-				remoteResult, false},
-			[this, remote](CommandContext& context)
+		const Json remoteSetSchema =
+			objectSchema({{"input", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
+							 {"controls",
+								 {{"type", "array"}, {"minItems", g_maxQuickControls}, {"maxItems", g_maxQuickControls},
+									 {"items", remoteControlBindingSchema()}}}},
+				{});
+		const Json remoteEventsSchema = objectSchema(
+			{{"events",
+				{{"type", "array"},
+					{"items",
+						objectSchema({{"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
+										 {"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+										 {"value", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+										 {"port", {{"type", "integer"}, {"minimum", 0}}}},
+							{"channel", "controller", "value"})}}}},
+			{"events"});
+		const auto registerRemote = [this, &engine, remoteResult, remoteSetSchema, remoteEventsSchema](
+										std::shared_ptr<QuickControlRemote> remote, bool global)
+		{
+			const std::string prefix = global ? "quickControl.globalRemote" : "quickControl.remote";
+			const std::string setter = global ? "quickControl.setGlobalRemote" : "quickControl.setRemote";
+			const std::string focus = global ? "quickControl.globalRemoteFocus" : "quickControl.remoteFocus";
+			const std::string learn = global ? "quickControl.learnGlobalRemote" : "quickControl.learnRemote";
+			const std::string input = global ? "quickControl.globalRemoteInput" : "quickControl.remoteInput";
+			const std::string changed = global ? "quickControl.globalRemoteChanged" : "quickControl.remoteChanged";
+			const std::string title = global ? "The global (VST) quick controls" : "The track quick controls";
+			const std::string pages =
+				global ? " (reference manual pp. 1089-1090)" : " (reference manual pp. 1088-1089)";
+			const std::string focused = global
+				? "the focused instrument track or rack return whose global quick controls the slots drive"
+				: "the track the slots' parameters are on";
+			const std::string slots =
+				global ? "the focused instrument track's global slots" : "the focused track's slots";
+			const auto setInput = [this, global](const std::string& key)
 			{
-				const Json& parameters = context.parameters();
-				std::string input = remote->input;
-				bool pickup = remote->pickup;
-				auto controls = remote->controls;
-				if (parameters.contains("input"))
-					input = parameters.at("input").get<std::string>();
-				if (parameters.contains("pickup"))
-					pickup = parameters.at("pickup").get<bool>();
-				if (parameters.contains("controls"))
-					for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
-					{
-						const Json& item = parameters.at("controls").at(slot);
-						controls.at(slot) = item.is_null()
-							? std::nullopt
-							: std::optional<QuickControlRemoteBinding>(QuickControlRemoteBinding{
-								  item.at("channel").get<int>(), item.at("controller").get<int>()});
-					}
-				storeRemote(*remote, std::move(input), pickup, controls);
-				remote->states = {};
-				setQuickControlRemoteInputKey(remote->input);
-				const Json state = remoteToJson(*remote);
-				context.emit("quickControl.remoteChanged", state);
-				return state;
-			});
-		engine.registerCommand(
-			{"quickControl.remoteFocus", 1,
-				"Sets the track whose quick control slots the remote control drives (the track selected in the "
-				"project window), or none with track null or left out. Session state, not saved and no undo step. "
-				"Emits quickControl.remoteChanged and returns the setup as quickControl.remote does.",
-				objectSchema({{"track", {{"type", {"integer", "null"}}}}}, {}), remoteResult, false},
-			[this, remote](CommandContext& context)
-			{
-				const Json& parameters = context.parameters();
-				const Json& track = parameters.contains("track") ? parameters.at("track") : Json(nullptr);
-				ObjectId id = 0;
-				if (!track.is_null())
+				if (global)
+					setQuickControlGlobalRemoteInputKey(key);
+				else
+					setQuickControlRemoteInputKey(key);
+			};
+			setInput(remote->input);
+			engine.registerCommand(
+				{prefix, 1,
+					title + "' remote control setup" + pages +
+						": input, the MIDI input port its control changes come from "
+						"(an input key, backend/in/id, or empty for none); pickup, whether pick-up mode waits until "
+						"the "
+						"control reaches the parameter's value; controls, the control change (channel 0 to 15, "
+						"controller 0 "
+						"to 127) of each of the 8 quick control slots or null; learn, the slot waiting for a control "
+						"change (" +
+						learn + ") or null; and track, " + focused + " (" + focus +
+						") or null. The setup is saved "
+						"globally in the settings folder; the learn slot and focused track are session state.",
+					objectSchema(Json::object()), remoteResult, true},
+				[remote](CommandContext&) { return remoteToJson(*remote); });
+			engine.registerCommand(
+				{setter, 1,
+					"Changes " + title + "' remote control setup (see " + prefix +
+						") and keeps the members the call "
+						"leaves out: input, the MIDI input port key backend/in/id (empty for none), pickup, whether "
+						"pick-up "
+						"mode is on, and controls, the 8 slots' control changes (channel 0 to 15, controller 0 to 127) "
+						"or "
+						"nulls. It is saved globally in the settings folder, not in the project; emits " +
+						changed + " and returns the setup. One control change drives one quick control slot: " + slots +
+						" take the control's value over the parameter's range, in one undo step per " + input +
+						" call.",
+					remoteSetSchema, remoteResult, false},
+				[this, remote, changed, setInput](CommandContext& context)
 				{
-					const int64_t given = track.get<int64_t>();
-					require(given > 0, "track must be a track id or null");
-					id = static_cast<ObjectId>(given);
-					require(m_project.trackById.count(id) != 0, "no track " + idText(id));
-				}
-				if (remote->track != id)
-				{
-					remote->track = id;
+					const Json& parameters = context.parameters();
+					std::string port = remote->input;
+					bool pickup = remote->pickup;
+					auto controls = remote->controls;
+					if (parameters.contains("input"))
+						port = parameters.at("input").get<std::string>();
+					if (parameters.contains("pickup"))
+						pickup = parameters.at("pickup").get<bool>();
+					if (parameters.contains("controls"))
+						for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
+						{
+							const Json& item = parameters.at("controls").at(slot);
+							controls.at(slot) = item.is_null()
+								? std::nullopt
+								: std::optional<QuickControlRemoteBinding>(QuickControlRemoteBinding{
+									  item.at("channel").get<int>(), item.at("controller").get<int>()});
+						}
+					storeRemote(*remote, std::move(port), pickup, controls);
 					remote->states = {};
-				}
-				const Json state = remoteToJson(*remote);
-				context.emit("quickControl.remoteChanged", state);
-				return state;
-			});
-		engine.registerCommand(
-			{"quickControl.learnRemote", 1,
-				"Makes slot (0 to 7) the slot that the next control change on the remote control's MIDI input "
-				"assigns, or stops learning with slot null or left out. A control already assigned to another slot "
-				"moves to this one. Emits quickControl.remoteChanged and returns the setup as quickControl.remote "
-				"does.",
-				objectSchema(
-					{{"slot", {{"type", {"integer", "null"}}, {"minimum", 0}, {"maximum", g_maxQuickControls - 1}}}},
-					{}),
-				remoteResult, false},
-			[remote](CommandContext& context)
-			{
-				const Json& parameters = context.parameters();
-				const int learn = parameters.contains("slot") && !parameters.at("slot").is_null()
-					? parameters.at("slot").get<int>()
-					: -1;
-				if (remote->learn != learn)
-					remote->learn = learn;
-				const Json state = remoteToJson(*remote);
-				context.emit("quickControl.remoteChanged", state);
-				return state;
-			});
-		addEdit(engine,
-			{"quickControl.remoteInput", 1,
-				"The control changes that came in on the remote control's MIDI input, as the audio engine reports "
-				"them (#195): each event has its MIDI channel (0 to 15), controller (0 to 127) and value (0 to 127), "
-				"and optionally the port it came from as the audio engine tags it; events tagged with a port other "
-				"than the remote control's current input are ignored. "
-				"While a slot is learning (quickControl.learnRemote), the first event assigns it there and removes "
-				"that control from any other slot; otherwise the focused track's slots bound to it change their "
-				"parameters over their ranges, with pick-up mode waiting until the control reaches the parameter's "
-				"value when it is on. One undo step per call.",
-				objectSchema(
-					{{"events",
-						{{"type", "array"},
-							{"items",
-								objectSchema(
-									{{"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
-										{"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
-										{"value", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
-										{"port", {{"type", "integer"}, {"minimum", 0}}}},
-									{"channel", "controller", "value"})}}}},
-					{"events"}),
-				objectSchema(Json::object()), false},
-			"Remote control",
-			[this, remote](Project& project, CommandContext& context)
-			{
-				const uint64_t inputPort = chordPadPortHash(remote->input);
-				auto controls = remote->controls;
-				bool learned = false;
-				for (const Json& event : context.parameters().at("events"))
+					setInput(remote->input);
+					const Json state = remoteToJson(*remote);
+					context.emit(changed, state);
+					return state;
+				});
+			engine.registerCommand(
+				{focus, 1,
+					"Sets the track whose " + std::string(global ? "global (VST) quick control" : "quick control") +
+						" slots the remote control drives (" +
+						(global ? "the focused instrument track or rack return, which must play an instrument"
+								: "the track selected in the project window") +
+						"), or none with track null or left out. Session state, not saved and no undo step. Emits " +
+						changed + " and returns the setup as " + prefix + " does.",
+					objectSchema({{"track", {{"type", {"integer", "null"}}}}}, {}), remoteResult, false},
+				[this, remote, global, changed](CommandContext& context)
 				{
-					if (const auto port = event.find("port"); port != event.end() && port->get<uint64_t>() != inputPort)
-						continue;
-					const int channel = event.at("channel").get<int>();
-					const int controller = event.at("controller").get<int>();
-					const int hardware = event.at("value").get<int>();
-					if (remote->learn >= 0)
+					const Json& parameters = context.parameters();
+					const Json& track = parameters.contains("track") ? parameters.at("track") : Json(nullptr);
+					ObjectId id = 0;
+					if (!track.is_null())
 					{
-						const auto slot = static_cast<size_t>(remote->learn);
-						const QuickControlRemoteBinding binding{channel, controller};
-						if (controls.at(slot).has_value() && *controls.at(slot) == binding)
-							continue;
-						for (size_t other = 0; other < g_maxQuickControls; ++other)
-							if (other != slot && controls.at(other).has_value() && *controls.at(other) == binding)
-								controls.at(other).reset();
-						controls.at(slot) = binding;
-						learned = true;
-						continue;
+						const int64_t given = track.get<int64_t>();
+						require(given > 0, "track must be a track id or null");
+						id = static_cast<ObjectId>(given);
+						require(m_project.trackById.count(id) != 0, "no track " + idText(id));
+						if (global)
+						{
+							const Track& target = m_project.trackById.at(id);
+							const auto channel = m_project.channels.find(target.channel);
+							require(channel != m_project.channels.end() && !channel->second.instrument.empty(),
+								"track " + idText(id) + " plays no instrument");
+						}
 					}
-					for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
-						if (const std::optional<QuickControlRemoteBinding>& binding = remote->controls.at(slot);
-							binding.has_value() && binding->channel == channel && binding->controller == controller)
-							applyRemoteControlValue(project, context, *this, *remote, slot, hardware);
-				}
-				if (learned)
+					if (remote->track != id)
+					{
+						remote->track = id;
+						remote->states = {};
+					}
+					const Json state = remoteToJson(*remote);
+					context.emit(changed, state);
+					return state;
+				});
+			engine.registerCommand(
+				{learn, 1,
+					"Makes slot (0 to 7) the slot that the next control change on the remote control's MIDI input "
+					"assigns, or stops learning with slot null or left out. A control already assigned to another slot "
+					"moves to this one. Emits " +
+						changed + " and returns the setup as " + prefix + " does.",
+					objectSchema(
+						{{"slot",
+							{{"type", {"integer", "null"}}, {"minimum", 0}, {"maximum", g_maxQuickControls - 1}}}},
+						{}),
+					remoteResult, false},
+				[remote, changed](CommandContext& context)
 				{
-					storeRemote(*remote, remote->input, remote->pickup, controls);
-					remote->states = {};
-					context.emit("quickControl.remoteChanged", remoteToJson(*remote));
-				}
-				return Json::object();
-			});
+					const Json& parameters = context.parameters();
+					const int slot = parameters.contains("slot") && !parameters.at("slot").is_null()
+						? parameters.at("slot").get<int>()
+						: -1;
+					if (remote->learn != slot)
+						remote->learn = slot;
+					const Json state = remoteToJson(*remote);
+					context.emit(changed, state);
+					return state;
+				});
+			addEdit(engine,
+				{input, 1,
+					"The control changes that came in on the remote control's MIDI input, as the audio engine reports "
+					"them (#195): each event has its MIDI channel (0 to 15), controller (0 to 127) and value (0 to "
+					"127), "
+					"and optionally the port it came from as the audio engine tags it; events tagged with a port other "
+					"than the remote control's current input are ignored. While a slot is learning (" +
+						learn +
+						"), the first event assigns it there and removes that control from any other slot; "
+						"otherwise " +
+						slots +
+						" bound to it change their parameters over their ranges, with pick-up mode "
+						"waiting until the control reaches the parameter's value when it is on. One undo step per "
+						"call.",
+					remoteEventsSchema, objectSchema(Json::object()), false},
+				"Remote control",
+				[this, remote, global](Project& project, CommandContext& context)
+				{
+					applyRemoteInput(*this, project, context, *remote, global);
+					return Json::object();
+				});
+		};
+		registerRemote(std::make_shared<QuickControlRemote>(engine.settingsDirectory(), "quickControl.remote"), false);
+		registerRemote(
+			std::make_shared<QuickControlRemote>(engine.settingsDirectory(), "quickControl.globalRemote"), true);
 	}
 }

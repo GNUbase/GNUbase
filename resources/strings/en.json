@@ -1647,6 +1647,7 @@
 	"studioSetup.pageDevice": "Audio Device",
 	"studioSetup.pageMidi": "MIDI Port Setup",
 	"studioSetup.pageMpe": "Note Expression Input",
+	"studioSetup.pageGlobalRemote": "Global Quick Controls",
 	"studioSetup.pageRemote": "Track Quick Controls",
 	"studioSetup.pageSystem": "Audio System",
 	"studioSetup.pickupMode": "Pick-up Mode",
