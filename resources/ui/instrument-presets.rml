@@ -13,6 +13,15 @@
 		local function message(document, text)
 			document:GetElementById("instrument-preset-message").inner_rml = escape(text)
 		end
+		local function userMessage(document, text)
+			document:GetElementById("instrument-preset-message").inner_rml =
+				'<span data-i18n-user="">' .. escape(text) .. "</span>"
+		end
+		local function missingMessage(document, files)
+			local span = '<span data-i18n-user="">' .. escape(table.concat(files, ", ")) .. "</span>"
+			local text = escape(gnubase.ui.translate{id="instrumentPresets.missingSamples", arguments={files="\x1f"}})
+			document:GetElementById("instrument-preset-message").inner_rml = text:gsub("\x1f", function() return span end)
+		end
 		local function chosen(document)
 			return document:GetElementById("instrument-preset-list"):GetAttribute("value") or ""
 		end
@@ -61,7 +70,7 @@
 			local ok, listed = pcall(gnubase.instrument.presets, {channel = channel})
 			if not ok then
 				st.refreshing = false
-				message(document, listed)
+				userMessage(document, listed)
 				return
 			end
 			st.instrument, st.track, st.readOnly = listed.instrument, listed.track, listed.readOnly
@@ -83,13 +92,18 @@
 			select:RemoveAll()
 			for index, preset in ipairs(presets) do
 				local value = presetValue(st, preset, index)
-				select:Add(escape(preset.name), value)
+				local added = select:Add(escape(preset.name), value)
+				select.options[added + 1].element:SetAttribute("data-i18n-user", "")
 				if value == selected then kept = true end
 			end
-			if #presets == 0 then select:Add(st.hosted and "No presets" or "No user presets", "") end
+			if #presets == 0 then
+				select:Add(escape(gnubase.ui.translate{id=st.hosted and "instrumentPresets.noHostedPresets"
+					or "instrumentPresets.noPresets"}), "")
+			end
 			local first = #presets > 0 and presetValue(st, presets[1], 1) or ""
 			element:SetAttribute("value", kept and selected or first)
-			document:GetElementById("instrument-preset-label").inner_rml = st.hosted and "Preset" or "User preset"
+			document:GetElementById("instrument-preset-label").inner_rml =
+				escape(gnubase.ui.translate{id=st.hosted and "instrumentPresets.preset" or "instrumentPresets.userPreset"})
 			st.refreshing = false
 			browser.selected(document)
 			if st.refreshAgain then
@@ -110,7 +124,7 @@
 			if not st or st.job then return end
 			local ok, result = pcall(command, arguments)
 			if not ok then
-				message(document, result)
+				userMessage(document, result)
 				return
 			end
 			st.job, st.onDone = result.job.id, done
@@ -118,13 +132,17 @@
 			finishJob(document, gnubase.job.get{job = st.job}.job)
 		end
 		local function jobFailed(document, job)
-			message(document, job.error or "The plugin could not finish")
+			if job.error then
+				userMessage(document, job.error)
+			else
+				message(document, gnubase.ui.translate{id="instrumentPresets.pluginFailed"})
+			end
 			browser.selected(document)
 		end
 		local function library(document, command, arguments, done)
 			local ok, result = pcall(command, arguments)
 			if not ok then
-				message(document, result)
+				userMessage(document, result)
 				return false
 			end
 			refresh(document)
@@ -136,7 +154,7 @@
 			if st and st.hosted then return end
 			local newName = document:GetElementById("instrument-preset-name"):GetAttribute("value") or ""
 			if library(document, gnubase.instrument.renamePreset, {name = chosen(document), newName = newName},
-				"Renamed") then
+				gnubase.ui.translate{id="instrumentPresets.renamed"}) then
 				document:GetElementById("instrument-preset-list"):SetAttribute("value", newName)
 				browser.selected(document)
 			end
@@ -148,10 +166,10 @@
 			if not preset then return end
 			if st.hosted then
 				library(document, gnubase.plugin.removePreset, {slot = tonumber(document:GetAttribute("channel")),
-					name = preset.name}, "Removed")
+					name = preset.name}, gnubase.ui.translate{id="instrumentPresets.removed"})
 				return
 			end
-			library(document, gnubase.instrument.removePreset, {name = preset.name}, "Removed")
+			library(document, gnubase.instrument.removePreset, {name = preset.name}, gnubase.ui.translate{id="instrumentPresets.removed"})
 		end
 		function browser.default(document)
 			local st = browser.current
@@ -159,7 +177,8 @@
 			local on = document:GetElementById("instrument-preset-default"):HasAttribute("checked")
 			library(document, gnubase.instrument.setDefaultPreset,
 				{instrument = browser.current.instrument, name = on and "" or chosen(document)},
-				on and "No default preset" or "Default preset set")
+				on and gnubase.ui.translate{id="instrumentPresets.noDefault"}
+					or gnubase.ui.translate{id="instrumentPresets.defaultPresetSet"})
 		end
 		function browser.open(document)
 			browser.current = {document = document}
@@ -220,7 +239,7 @@
 					function(doc, job)
 						if job.state == "done" then
 							refresh(doc)
-							message(doc, "Saved")
+							message(doc, gnubase.ui.translate{id="instrumentPresets.saved"})
 						else
 							jobFailed(doc, job)
 						end
@@ -230,12 +249,15 @@
 			local ok, result = pcall(gnubase.instrument.savePreset, {channel = channel, name = name,
 				attributes = attributes})
 			if not ok then
-				message(document, result)
+				userMessage(document, result)
 				return
 			end
 			refresh(document)
-			message(document, #result.missing > 0 and ("Missing sample files: " .. table.concat(result.missing, ", ")) or
-				"Saved")
+			if #result.missing > 0 then
+				missingMessage(document, result.missing)
+			else
+				message(document, gnubase.ui.translate{id="instrumentPresets.saved"})
+			end
 		end
 		function browser.load(document)
 			local st = browser.current
@@ -257,46 +279,50 @@
 			end
 			local ok, result = pcall(gnubase.instrument.loadPreset, {channel = channel, name = chosen(document)})
 			if not ok then
-				message(document, result)
+				userMessage(document, result)
 				return
 			end
 			document:Close()
 		end
 	</script>
 </head>
-<body onshow="InstrumentPresets.open(document)" onunload="InstrumentPresets.close(document)">
+<body onshow="InstrumentPresets.open(document)" onunload="InstrumentPresets.close(document)"
+	data-i18n-document-title="instrumentPresets.title">
 	<dialog id="instrument-presets-dialog">
-		<div class="dialog-titlebar">Instrument Sound Presets</div>
-		<div class="preset-row"><label id="instrument-preset-label" for="instrument-preset-list">User preset</label>
+		<div class="dialog-titlebar" data-i18n="instrumentPresets.dialogTitle"/>
+		<div class="preset-row"><label id="instrument-preset-label" for="instrument-preset-list"/>
 			<select id="instrument-preset-list" onchange="InstrumentPresets.selected(document)"/></div>
 		<div class="preset-buttons">
-			<button id="instrument-preset-rename" disabled title="Rename the preset to the name below"
-				onclick="InstrumentPresets.rename(document)">Rename</button>
-			<button id="instrument-preset-remove" disabled onclick="InstrumentPresets.remove(document)">Remove</button>
-			<button id="instrument-preset-default" disabled title="Load this preset into new instances of the instrument"
-				onclick="InstrumentPresets.default(document)">Default</button></div>
-		<div class="preset-row"><label for="instrument-preset-name">Save as</label><input id="instrument-preset-name" type="text"/></div>
-		<div class="preset-row"><button id="instrument-preset-show-attributes"
-			onclick="InstrumentPresets.attributes(document)">Show Attribute Inspector</button></div>
+			<button id="instrument-preset-rename" disabled data-i18n-title="instrumentPresets.renameTip"
+				data-i18n="instrumentPresets.rename" onclick="InstrumentPresets.rename(document)"/>
+			<button id="instrument-preset-remove" disabled data-i18n="common.remove"
+				onclick="InstrumentPresets.remove(document)"/>
+			<button id="instrument-preset-default" disabled data-i18n-title="instrumentPresets.defaultTip"
+				data-i18n="instrumentPresets.default" onclick="InstrumentPresets.default(document)"/></div>
+		<div class="preset-row"><label for="instrument-preset-name" data-i18n="instrumentPresets.saveAs"/>
+			<input id="instrument-preset-name" type="text"/></div>
+		<div class="preset-row"><button id="instrument-preset-show-attributes" data-i18n="instrumentPresets.showAttributes"
+			onclick="InstrumentPresets.attributes(document)"/></div>
 		<div id="instrument-preset-attributes">
-			<div class="preset-row"><label for="instrument-preset-category">Category</label>
+			<div class="preset-row"><label for="instrument-preset-category" data-i18n="instrumentPresets.category"/>
 				<input id="instrument-preset-category" type="text" attribute="category"/></div>
-			<div class="preset-row"><label for="instrument-preset-subCategory">Sub Category</label>
+			<div class="preset-row"><label for="instrument-preset-subCategory" data-i18n="instrumentPresets.subCategory"/>
 				<input id="instrument-preset-subCategory" type="text" attribute="subCategory"/></div>
-			<div class="preset-row"><label for="instrument-preset-style">Style</label>
+			<div class="preset-row"><label for="instrument-preset-style" data-i18n="instrumentPresets.style"/>
 				<input id="instrument-preset-style" type="text" attribute="style"/></div>
-			<div class="preset-row"><label for="instrument-preset-subStyle">Sub Style</label>
+			<div class="preset-row"><label for="instrument-preset-subStyle" data-i18n="instrumentPresets.subStyle"/>
 				<input id="instrument-preset-subStyle" type="text" attribute="subStyle"/></div>
-			<div class="preset-row"><label for="instrument-preset-character">Character</label>
+			<div class="preset-row"><label for="instrument-preset-character" data-i18n="instrumentPresets.character"/>
 				<input id="instrument-preset-character" type="text" attribute="character"/></div>
-			<div class="preset-row"><label for="instrument-preset-author">Author</label>
+			<div class="preset-row"><label for="instrument-preset-author" data-i18n="instrumentPresets.author"/>
 				<input id="instrument-preset-author" type="text" attribute="author"/></div>
-			<div class="preset-row"><label for="instrument-preset-comment">Comment</label>
+			<div class="preset-row"><label for="instrument-preset-comment" data-i18n="instrumentPresets.comment"/>
 				<input id="instrument-preset-comment" type="text" attribute="comment"/></div></div>
 		<p id="instrument-preset-message"/>
-		<div class="preset-buttons"><button result="cancel">Cancel</button>
-			<button id="instrument-preset-save" onclick="InstrumentPresets.save(document)">Save</button>
-			<button id="instrument-preset-load" disabled class="primary" onclick="InstrumentPresets.load(document)">Load</button></div>
+		<div class="preset-buttons"><button result="cancel" data-i18n="common.cancel"/>
+			<button id="instrument-preset-save" data-i18n="common.save" onclick="InstrumentPresets.save(document)"/>
+			<button id="instrument-preset-load" disabled class="primary" data-i18n="instrumentPresets.load"
+				onclick="InstrumentPresets.load(document)"/></div>
 	</dialog>
 </body>
 </rml>

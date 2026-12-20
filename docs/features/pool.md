@@ -1,21 +1,21 @@
 # Pool
 
 The pool lists every clip and media file of the project and manages them (#93, reference manual pp. 739-760): folders
-that organize clips, which clips are used, missing files and where they went, removing unused media, importing into
-the pool and conforming files to the project's sample rate. The engine commands are in
-`src/engine/document/pool.cpp`; the panel is `ui::PoolPanel` (`src/ui/poolpanel.h`).
+that organize clips, which clips are used, missing files and where they went, removing unused media, importing into the
+pool, inserting clips into the project (#2721) and conforming files to the project's sample rate. The engine commands
+are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPanel` (`src/ui/poolpanel.h`).
 
 ## Engine
 
-- **`pool.get`** (query) returns the pool folders and every clip with its folder, how many audio events use it
-  (`used`), its media file's path, sample rate, channel count and length, `missing` (the file isn't there) and
-  `external` (outside the project folder; every file of a project that has no file yet), `rootKey`, `rootKeysDiffer`
-  and `audioEvents` (see the Key column below), plus the info line's totals: `audioFiles`, `usedFiles` (media files
-  an event plays), `missingFiles`, `externalFiles` and `totalSize` in bytes, plus `missingExternalFiles`, the
-  external files that are missing, which Prepare Archive can't copy, and `missingMedia`, the ids of the missing media
-  files, also those no clip uses.
-  It looks at each media file on disk once (a `std::filesystem::directory_entry` for whether it is there and its
-  size), not once per clip and again per file, since the panel asks after every edit.
+- **`pool.get`** (query) returns the pool folders and every clip with its folder, how many audio events use it (`used`),
+  its media file's path, sample rate, channel count and length, `missing` (the file isn't there) and `external` (outside
+  the project folder; every file of a project that has no file yet), `rootKey`, `rootKeysDiffer` and `audioEvents` (see
+  the Key column below), `snapPoint` (its clip snap point in clip frames, or null, see Clip snap point below), plus the
+  info line's totals: `audioFiles`, `usedFiles` (media files an event plays), `missingFiles`, `externalFiles` and
+  `totalSize` in bytes, plus `missingExternalFiles`, the external files that are missing, which Prepare Archive can't
+  copy, and `missingMedia`, the ids of the missing media files, also those no clip uses. It looks at each media file on
+  disk once (a `std::filesystem::directory_entry` for whether it is there and its size), not once per clip and again per
+  file, since the panel asks after every edit.
 - **Folders.** `poolFolder.add` (name, default New Folder; parent), `poolFolder.set` (rename, or move into another
   folder but not into itself or a folder inside it) and `poolFolder.remove` (what was in it goes into its parent).
   Clips have a `folder` (0: the pool's Audio folder); `clip.set` renames a clip or moves it into a folder. Folders
@@ -28,6 +28,23 @@ the pool and conforming files to the project's sample rate. The engine commands 
   gives each clip `rootKey`, the root key its audio events share (`""` when they have none or differ),
   `rootKeysDiffer` (they differ) and `audioEvents`, how many audio events play it, those in inactive track versions
   too: a clip without any has nowhere to keep a key, so `clip.set` refuses its `rootKey` (#1719).
+- **Clip snap point** (#2721, p. 627). `clip.set` `snapPoint` sets where in the clip (its sample frames, within it) it
+  snaps when inserted into the project, the clip snap point that is the template for its events' snap points; null
+  leaves it at its start. `pool.get` and `project.get` give it, the project file's GNUbase entry keeps it,
+  `media.conform` and `media.relinkResampled` scale it with the file, and the sample editor's Process edits move it with
+  the clip's audio. Inserting a clip gives its events that snap point and positions them so it lands on the insert
+  position; the clip's snap point in the sample editor is not shown yet.
+- **Inserting clips** (`pool.insert`, pp. 745-746, #2721). Inserts pool clips at `position` (project samples, default
+  the project cursor) as audio events that play the existing clips, without copying media, as one undo step: each event
+  covers its whole clip and takes its clip's snap point, starting so that the snap point lands on `position` (the sample
+  rate ratio, and warp in musical mode, included). `track` names an audio track to put them on; `oneTrack` puts all of
+  them on one track, the first on `track` if given and the rest on new audio tracks otherwise, while without it the
+  first clip goes on `track` and every other on a new audio track of its own. New audio tracks go at the end of the
+  project, named after their clips and with the clips' channels; `lane` puts events that go on `track` on that lane.
+  Missing and unused clips insert like any other, and undo removes the events and the new tracks. With `replace`, an
+  audio event, a single clip replaces the clip its event plays (reference manual p. 247): the event keeps its edits,
+  position, volume and fades, and its offset and length are trimmed to a shorter clip. Returns the new tracks and the
+  events added or replaced.
 - **`pool.removeUnused`** removes the clips that no audio event uses, then the media files no clip uses, as one undo
   step. The files stay on disk.
 - **`media.prepareArchive`** gathers external media, freeze files and track pictures into `Audio`, `Freeze` and `Track
@@ -180,6 +197,16 @@ the pool and conforming files to the project's sample rate. The engine commands 
   sends `media.locate` with the folder; from the toolbar, the dialogs belong to the window the pool shows in. Remove
   Unused Media, Remove Missing Files, Conform Files and Create Folder send `pool.removeUnused`,
   `media.removeMissing`, `media.conform` and `poolFolder.add`.
+- **Inserting clips.** Media > Insert into Project inserts the pool's selected clips at the project cursor, on the first
+  selected track if it is an audio track (also inside a folded folder) or on a new audio track when none is: its submenu
+  offers On One Track (`pool.insertOneTrack`) and Each on Its Own Track (`pool.insertSeparateTracks`). The items are
+  disabled without a selected clip; with a non-audio track selected first they start new audio tracks. Clip rows drag
+  out of the panel into the project window (the app converts the release from a floating pool window to the project
+  window's pixels): dragging the selected clips onto an audio lane makes events there at the drop time, snapped by the
+  project's snap setting, following the lane's track, its time base and take lane; below the tracks a new audio track is
+  created for them; and dragging with Shift onto an audio event replaces that event's clip with the first dragged clip.
+  A clip let go elsewhere, or on a lane that isn't audio, creates nothing. Every insert or drop is one undo step and the
+  Used column follows the new events.
 - **Media > Clean Up Media Folders** (`pool.cleanup`, `ui::PoolPanel::cleanup`, #1827) opens the pool and lists the
   files `media.cleanup` finds unused: none says so in the message line; else `resources/ui/cleanup.rml` asks, as
   removing files from the disk can't be undone, with how many there are, their size in all and each file with its size
@@ -193,12 +220,15 @@ removing (Remove from Pool is what GNUbase does); renaming files on disk with th
 the Record folder and Set Pool Record Folder; the Resolve Missing Files dialog when a project with missing files opens,
 Browse for File and the Search for File dialog (`media.relink` and `media.locate` do their work); the search section;
 auditioning; the Musical Mode, Tempo, Sign., Algorithm, Type, Date, Origin Time, Image and Reel Name columns, and with
-them their View/Attributes items; Insert into
-Project and dragging clips into the project window; Minimize File, New Version, Reconstruct, pool files and libraries;
-converting to other bit depths, channels and file formats (only the sample rate is conformed); a theme color for missing
-clips.
+them their View/Attributes items; setting a clip's snap point in the sample editor (`clip.set snapPoint` sets it through
+the API); Minimize File, New Version, Reconstruct, pool files and libraries; converting to other bit depths, channels
+and file formats (only the sample rate is conformed); a theme color for missing clips.
 
 ## Checks
+
+`tests/pool_tests.cpp` also checks `pool.insert` on a given track and on new tracks: one undo step, positions aligned by
+clip snap points in samples and ticks, missing and unused clips, `replace` keeping an event's edits and trimming a
+shorter clip, and `clip.set` setting, clearing and refusing snap points.
 
 `tests/pool_tests.cpp` conforms and shortens clips with warp markers, definition edits, hitpoints and regions,
 preserving stretched event fades within `fadeRoom`, undo/redo and subsequent warp edits. Resampling to fewer frames also
@@ -277,4 +307,8 @@ couldn't remove (`failed`) named with `.error`. `tests/docking_tests.cpp` checks
 `tests/enginebinding_tests.cpp` `EngineBinding::onResult`.
 
 `tests/poolpanel_tests.cpp` checks that `window.pool` and the results of `pool.removeUnused`, `media.locate`,
-`media.removeMissing` and `media.conform` bring the pool's window to the front when it is in one of its own.
+`media.removeMissing` and `media.conform` bring the pool's window to the front when it is in one of its own. It also
+inserts selected clips through Media > Insert into Project on one track, on separate tracks and without a selected track
+on a new track, with a missing clip, snap-point alignment, one-step undo and the Used column following; and drags clips
+into an audio lane with snap on, below the tracks to a new audio track, and with Shift onto an event to replace its
+clip.

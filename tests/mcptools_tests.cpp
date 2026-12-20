@@ -19,6 +19,7 @@
 #include <fstream>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -1243,5 +1244,187 @@ TEST_CASE("MCP clients save and load a hosted instrument's parameters and state"
 	REQUIRE(!channelJson.is_null());
 	CHECK(channelJson.at("instrument") == "test:synth");
 	CHECK(channelJson.at("instrumentState") == encoded);
+}
+
+TEST_CASE("MCP clients drive hosted effect and instrument editors and follow editor state", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	useTestPluginHost(engine);
+	McpClient mcp(engine);
+	mcp.call("project_new");
+	mcp.call("audio_setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.1}}}}}});
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "synth.test") == "test:synth");
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "editor.test") == "test:editor");
+
+	const auto waitActive = [&mcp](int64_t slot)
+	{
+		for (int i = 0; i < 30000; ++i)
+		{
+			if (mcp.call("plugin_get", {{"slot", slot}}).at("slot").at("status") == "active")
+				return;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		FAIL("slot " << slot << " never became active");
+	};
+	const auto pluginParameter = [&mcp](int64_t channel, int64_t slot, const std::string& name)
+	{
+		for (int i = 0; i < 30000; ++i)
+		{
+			const Json parameters = mcp.call("parameter_list", {{"channel", channel}}).at("parameters");
+			const auto found = std::find_if(parameters.begin(), parameters.end(),
+				[slot, &name](const Json& parameter)
+				{
+					const Json& target = parameter.at("target");
+					return target.at("type") == "plugin" && target.at("slot") == slot && parameter.at("name") == name;
+				});
+			if (found != parameters.end())
+				return found->at("target");
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return Json();
+	};
+	const auto waitEditorEvent = [&mcp](const std::string& name, int64_t slot)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			mcp.call("audio_updatePlugins");
+			for (const Json& event : mcp.events({{"names", Json::array({name})}}))
+				if (event.at("data").at("slot") == slot)
+					return event.at("data");
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		throw std::runtime_error(name + " did not arrive");
+	};
+
+	// A hosted effect whose editor asks its host for a new size, visibility and to close itself (test:editor).
+	const Json effectTrack = mcp.call("track_add", {{"type", "audio"}});
+	const int64_t effectChannel = idOf(effectTrack.at("channel"));
+	mcp.call("channel_set", {{"channel", effectChannel}, {"monitor", true}});
+	const int64_t effectSlot =
+		idOf(mcp.call("plugin_insert", {{"channel", effectChannel}, {"plugin", "test:editor"}}).at("slot"));
+	waitActive(effectSlot);
+	mcp.call("audio_updatePlugins");
+
+	const Json opened = mcp.call("plugin_openEditor", {{"slot", effectSlot}, {"floating", true}, {"scale", 1.25}});
+	const Json openedEvent = waitEditorEvent("plugin.editorOpened", effectSlot);
+	CHECK(openedEvent.at("slot") == effectSlot);
+	CHECK(openedEvent.at("floating") == true);
+	CHECK(openedEvent.at("width") == 640);
+	CHECK(openedEvent.at("height") == 480);
+	CHECK(openedEvent.at("canResize") == true);
+	CHECK(openedEvent.at("shown") == true);
+	const Json openJob = mcp.waitJob(opened.at("job").at("id").get<uint64_t>());
+	REQUIRE(openJob.at("state") == "done");
+	CHECK(openJob.at("result") == openedEvent);
+
+	const Json resized = mcp.call("plugin_resizeEditor", {{"slot", effectSlot}, {"width", 801}, {"height", 601}});
+	const Json resizedEvent = waitEditorEvent("plugin.editorResized", effectSlot);
+	CHECK(resizedEvent.at("width") == 816);
+	CHECK(resizedEvent.at("height") == 608);
+	const Json resizeJob = mcp.waitJob(resized.at("job").at("id").get<uint64_t>());
+	REQUIRE(resizeJob.at("state") == "done");
+	CHECK(resizeJob.at("result") == resizedEvent);
+
+	// Editor state the plugin asks its host for through HostGui: resize, hide, show and close.
+	const Json request = pluginParameter(effectChannel, effectSlot, "Request");
+	const Json width = pluginParameter(effectChannel, effectSlot, "Width");
+	const Json height = pluginParameter(effectChannel, effectSlot, "Height");
+	const Json destroyed = pluginParameter(effectChannel, effectSlot, "Destroyed");
+	REQUIRE(!request.is_null());
+	REQUIRE(!width.is_null());
+	REQUIRE(!height.is_null());
+	REQUIRE(!destroyed.is_null());
+	const auto ask = [&mcp, effectChannel](const Json& target, double value)
+	{
+		mcp.call("parameter_set", {{"channel", effectChannel}, {"target", target}, {"value", value}});
+		mcp.call("audio_render", {{"frames", 64}});
+	};
+	ask(width, 801.0);
+	ask(height, 601.0);
+	ask(request, 1.0);
+	const Json hostResized = waitEditorEvent("plugin.editorResized", effectSlot);
+	CHECK(hostResized.at("width") == 801);
+	CHECK(hostResized.at("height") == 601);
+
+	ask(request, 3.0);
+	CHECK(waitEditorEvent("plugin.editorHidden", effectSlot).at("slot") == effectSlot);
+	// Opening an editor the plugin hid is a no-op that answers its current state without an event.
+	const Json reopenedHidden = mcp.call("plugin_openEditor", {{"slot", effectSlot}});
+	const Json hiddenJob = mcp.waitJob(reopenedHidden.at("job").at("id").get<uint64_t>());
+	REQUIRE(hiddenJob.at("state") == "done");
+	CHECK(hiddenJob.at("result").at("width") == 801);
+	CHECK(hiddenJob.at("result").at("height") == 601);
+	CHECK(hiddenJob.at("result").at("shown") == false);
+	CHECK(mcp.events({{"names", Json::array({"plugin.editorOpened"})}}).empty());
+
+	ask(request, 2.0);
+	CHECK(waitEditorEvent("plugin.editorShown", effectSlot).at("slot") == effectSlot);
+
+	// The plugin closes its own editor; closing the closed editor again is a no-op without an event.
+	ask(destroyed, 0.0);
+	ask(request, 4.0);
+	CHECK(waitEditorEvent("plugin.editorClosed", effectSlot).at("slot") == effectSlot);
+	const Json closedAgain = mcp.call("plugin_closeEditor", {{"slot", effectSlot}});
+	const Json closeJob = mcp.waitJob(closedAgain.at("job").at("id").get<uint64_t>());
+	REQUIRE(closeJob.at("state") == "done");
+	CHECK(closeJob.at("result").at("slot") == effectSlot);
+	CHECK(mcp.events({{"names", Json::array({"plugin.editorClosed"})}}).empty());
+
+	// A hosted instrument's slot is its channel's id: open, resize and close its editor through MCP.
+	const Json instrumentTrack = mcp.call("track_add", {{"type", "instrument"}});
+	const int64_t instrumentChannel = idOf(instrumentTrack.at("channel"));
+	mcp.call("channel_set", {{"channel", instrumentChannel}, {"instrument", "test:synth"}});
+	const Json volume = waitInstrumentParameter(mcp, instrumentChannel, "Volume");
+	REQUIRE(!volume.is_null());
+
+	const Json instrumentOpened =
+		mcp.call("plugin_openEditor", {{"slot", instrumentChannel}, {"floating", false}, {"scale", 1.5}});
+	const Json instrumentOpenedEvent = waitEditorEvent("plugin.editorOpened", instrumentChannel);
+	CHECK(instrumentOpenedEvent.at("slot") == instrumentChannel);
+	CHECK(instrumentOpenedEvent.at("floating") == false);
+	CHECK(instrumentOpenedEvent.at("width") == 640);
+	CHECK(instrumentOpenedEvent.at("height") == 480);
+	CHECK(instrumentOpenedEvent.at("canResize") == true);
+	const Json instrumentOpenJob = mcp.waitJob(instrumentOpened.at("job").at("id").get<uint64_t>());
+	REQUIRE(instrumentOpenJob.at("state") == "done");
+	CHECK(instrumentOpenJob.at("result") == instrumentOpenedEvent);
+
+	const Json instrumentResized =
+		mcp.call("plugin_resizeEditor", {{"slot", instrumentChannel}, {"width", 700}, {"height", 500}});
+	const Json instrumentResizedEvent = waitEditorEvent("plugin.editorResized", instrumentChannel);
+	CHECK(instrumentResizedEvent.at("width") == 704);
+	CHECK(instrumentResizedEvent.at("height") == 512);
+	const Json instrumentResizeJob = mcp.waitJob(instrumentResized.at("job").at("id").get<uint64_t>());
+	REQUIRE(instrumentResizeJob.at("state") == "done");
+	CHECK(instrumentResizeJob.at("result") == instrumentResizedEvent);
+
+	const Json instrumentClosed = mcp.call("plugin_closeEditor", {{"slot", instrumentChannel}});
+	const Json instrumentClosedEvent = waitEditorEvent("plugin.editorClosed", instrumentChannel);
+	CHECK(instrumentClosedEvent.at("slot") == instrumentChannel);
+	const Json instrumentCloseJob = mcp.waitJob(instrumentClosed.at("job").at("id").get<uint64_t>());
+	REQUIRE(instrumentCloseJob.at("state") == "done");
+	CHECK(instrumentCloseJob.at("result").at("slot") == instrumentChannel);
+
+	// Resizing its closed editor fails, and a channel without a hosted instrument has no editor slot.
+	const Json refusedResize =
+		mcp.call("plugin_resizeEditor", {{"slot", instrumentChannel}, {"width", 640}, {"height", 480}});
+	const Json refusedJob = mcp.waitJob(refusedResize.at("job").at("id").get<uint64_t>());
+	CHECK(refusedJob.at("state") == "failed");
+	CHECK(refusedJob.at("error") == "the slot's editor isn't open");
+
+	// Opening the instrument's editor again and loading another instrument closes it once.
+	const Json reopenedInstrument =
+		mcp.call("plugin_openEditor", {{"slot", instrumentChannel}, {"floating", true}, {"scale", 1.0}});
+	const Json reopenedEvent = waitEditorEvent("plugin.editorOpened", instrumentChannel);
+	CHECK(reopenedEvent.at("floating") == true);
+	REQUIRE(mcp.waitJob(reopenedInstrument.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	mcp.call("channel_set", {{"channel", instrumentChannel}, {"instrument", "testSynth"}});
+	CHECK(waitEditorEvent("plugin.editorClosed", instrumentChannel).at("slot") == instrumentChannel);
+	CHECK_THAT(mcp.fails("plugin_openEditor", {{"slot", instrumentChannel}}), ContainsSubstring("hosted instrument"));
+	CHECK_THAT(mcp.fails("plugin_openEditor", {{"slot", 999999}}), ContainsSubstring("999999"));
 }
 #endif

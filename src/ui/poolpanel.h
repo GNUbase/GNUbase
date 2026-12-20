@@ -15,6 +15,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gnubase::ui
@@ -46,6 +47,14 @@ namespace gnubase::ui
 		void update();
 		// Selected clip ids for the audio functions, excluding folder rows.
 		std::string analysisClips() const;
+		// The selected clip ids, in the order the rows show them, excluding folders.
+		std::vector<uint64_t> selectedClips() const;
+		// Clips dragged out of the panel, with the release in the panel window's pixels and whether Shift is held
+		// (#2721, reference manual pp. 745-746); the app drops them into the project window.
+		void onClipDrop(std::function<void(const std::vector<uint64_t>&, float, float, bool)> drop)
+		{
+			m_clipDrop = std::move(drop);
+		}
 
 		// Shows in the message line (#pool-message, with the class error for a failure) what a pool command did:
 		// pool.removeUnused, media.locate, media.removeMissing, media.conform or media.prepareArchive, wherever in the
@@ -109,13 +118,15 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_attributes;     // the View/Attributes menu, in the document's body
 		engine::Json m_columns = engine::Json::object(); // which columns show, every one of ui.poolColumns
 		engine::Json m_pool = engine::Json::object();
-		bool m_stale = true;                       // the pool changed since it was last read
-		std::vector<std::string> m_values;         // the rows' values as shown
-		std::set<std::string> m_collapsed;         // folders the user closed
-		std::vector<std::string> m_dragged;        // clips a mouse button went down on, until it goes up
-		Rml::ObserverPtr<Rml::Element> m_pressed;  // what it went down on
-		Rml::ObserverPtr<Rml::Element> m_question; // the dialog of ask while it asks
-		std::function<void()> m_proceed;           // what its ok does
+		bool m_stale = true;                  // the pool changed since it was last read
+		std::vector<std::string> m_values;    // the rows' values as shown
+		std::set<std::string> m_collapsed;    // folders the user closed
+		std::vector<std::string> m_dragged;   // clips a mouse button went down on, until it goes up
+		std::vector<uint64_t> m_draggedClips; // clip ids of a drag out of the panel, until it ends
+		std::function<void(const std::vector<uint64_t>&, float, float, bool)> m_clipDrop;
+		Rml::ObserverPtr<Rml::Element> m_pressed;                     // what it went down on
+		Rml::ObserverPtr<Rml::Element> m_question;                    // the dialog of ask while it asks
+		std::function<void()> m_proceed;                              // what its ok does
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
 		std::map<uint64_t, std::string> m_jobs; // the running jobs of pool commands it reports, with their commands
 		LevelSteps m_levelSteps;                // whether a step changed only channels' levels (#1881)

@@ -1550,3 +1550,261 @@ TEST_CASE("the engine's transport plays the device's blocks sample-exactly, offl
 	run(client, "audio.render", {{"frames", 100}});
 	CHECK(run(client, "transport.get").at("position") == model(cycle(1000, 1500), 900, 5000).back());
 }
+
+TEST_CASE("selection start modes start playback at the selection or the left locator", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	CHECK(run(client, "transport.get").at("startMode") == "cursor");
+
+	// Start from Selection without a selection is refused and leaves the mode as it was.
+	CHECK_THAT(reject(client, "transport.set", {{"startMode", "selection"}}), ContainsSubstring("startMode"));
+	CHECK(run(client, "transport.get").at("startMode") == "cursor");
+
+	// Start from Selection or Cycle Start without a selection starts at the left locator.
+	run(client, "transport.set", {{"left", 12000}, {"right", 24000}, {"startMode", "selectionOrCycleStart"}});
+	CHECK(run(client, "transport.get").at("startMode") == "selectionOrCycleStart");
+	run(client, "transport.locate", {{"position", 6000}});
+	CHECK(run(client, "transport.play").at("position") == 12000);
+	run(client, "transport.stop");
+
+	// With a selection both modes start at its start, less the pre-roll if it is on.
+	CHECK(run(client, "transport.setSelection", {{"start", 48000}, {"end", 96000}, {"tracks", Json::array()}})
+			  .at("start") == 48000);
+	run(client, "transport.set", {{"startMode", "selection"}});
+	CHECK(run(client, "transport.get").at("startMode") == "selection");
+	run(client, "transport.locate", {{"position", 6000}});
+	CHECK(run(client, "transport.play").at("position") == 48000);
+	run(client, "transport.stop");
+	run(client, "transport.set", {{"startMode", "selectionOrCycleStart"}});
+	CHECK(run(client, "transport.play").at("position") == 48000);
+	run(client, "transport.stop");
+	run(client, "transport.set", {{"startMode", "selection"}, {"preRoll", true}, {"preRollAmount", 4800}});
+	CHECK(run(client, "transport.play").at("position") == 43200);
+	run(client, "transport.stop");
+	run(client, "transport.set", {{"preRoll", false}});
+
+	// With nothing selected again, Start from Selection is refused and the other mode falls back to the left locator.
+	run(client, "transport.setSelection", {{"start", nullptr}, {"end", nullptr}, {"tracks", Json::array()}});
+	CHECK_THAT(reject(client, "transport.set", {{"startMode", "selection"}}), ContainsSubstring("startMode"));
+	CHECK(run(client, "transport.set", {{"startMode", "selectionOrCycleStart"}}).at("startMode") ==
+		"selectionOrCycleStart");
+	CHECK(run(client, "transport.play").at("position") == 12000);
+	run(client, "transport.stop");
+
+	// The selection must be ordered and its tracks valid.
+	run(client, "transport.setSelection", {{"start", 1000}, {"end", 1000}});
+	CHECK_THAT(reject(client, "transport.setSelection", {{"start", 2000}, {"end", 1000}}), ContainsSubstring("end"));
+	CHECK_THAT(reject(client, "transport.setSelection", {{"start", 10}, {"end", 20}, {"tracks", {0}}}),
+		ContainsSubstring("tracks"));
+	CHECK_THAT(reject(client, "transport.setSelection", {{"start", 10}, {"end", nullptr}}),
+		ContainsSubstring("start and end"));
+}
+
+TEST_CASE("Play Project Range plays from the selection and stops at its bounds", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	CHECK_THAT(reject(client, "transport.playProjectRange", {{"action", "selection"}}), ContainsSubstring("selection"));
+	const Samples start = 144000;
+	const Samples end = 192000;
+	run(client, "transport.setSelection", {{"start", start}, {"end", end}, {"tracks", Json::array()}});
+
+	const auto action = [&client](const char* name)
+	{
+		run(client, "transport.locate", {{"position", 0}});
+		return run(client, "transport.playProjectRange", {{"action", name}});
+	};
+
+	// Play from Selection Start and Play from Selection End start at the bounds and play on.
+	Json state = action("fromSelectionStart");
+	CHECK(state.at("playing") == true);
+	CHECK(state.at("position") == start);
+	CHECK(state.at("start") == start);
+	run(client, "audio.render", {{"frames", 640}});
+	CHECK(run(client, "transport.get").at("position") == start + 640);
+	run(client, "transport.stop");
+	state = action("fromSelectionEnd");
+	CHECK(state.at("playing") == true);
+	CHECK(state.at("position") == end);
+	run(client, "transport.stop");
+
+	// Play until Selection Start and End start two seconds before the bound and stop there, at its exact sample.
+	state = action("untilSelectionStart");
+	CHECK(state.at("playing") == true);
+	CHECK(state.at("position") == start - 96000);
+	run(client, "audio.render", {{"frames", 100000}});
+	state = run(client, "transport.get");
+	CHECK(state.at("playing") == false);
+	CHECK(state.at("position") == start);
+	state = action("untilSelectionEnd");
+	CHECK(state.at("playing") == true);
+	CHECK(state.at("position") == end - 96000);
+	run(client, "audio.render", {{"frames", 100000}});
+	state = run(client, "transport.get");
+	CHECK(state.at("playing") == false);
+	CHECK(state.at("position") == end);
+
+	// Play Selection starts at the selection's start and stops at its end.
+	state = action("selection");
+	CHECK(state.at("playing") == true);
+	CHECK(state.at("position") == start);
+	run(client, "audio.render", {{"frames", 60000}});
+	state = run(client, "transport.get");
+	CHECK(state.at("playing") == false);
+	CHECK(state.at("position") == end);
+
+	// Stopping at the selection's end plays through to it also with cycle on and over tempo changes.
+	run(client, "transport.set", {{"left", 150000}, {"right", 160000}, {"cycle", true}});
+	run(client, "project.set", {{"tempoTrackActive", true}});
+	run(client, "tempo.add", {{"position", 0}, {"bpm", 60.0}, {"ramp", false}});
+	run(client, "tempo.add", {{"position", 4 * g_ticksPerQuarter}, {"bpm", 180.0}, {"ramp", false}});
+	state = action("selection");
+	CHECK(state.at("playing") == true);
+	CHECK(state.at("position") == start);
+	run(client, "audio.render", {{"frames", 60000}});
+	state = run(client, "transport.get");
+	CHECK(state.at("playing") == false);
+	CHECK(state.at("position") == end);
+	CHECK(state.at("laps") == 0);
+
+	// Loop Selection sets the locators to the selection, turns cycle on and loops from the selection's start.
+	run(client, "transport.set", {{"left", 0}, {"right", 1000}, {"cycle", false}});
+	state = action("loopSelection");
+	CHECK(state.at("playing") == true);
+	CHECK(state.at("cycle") == true);
+	CHECK(state.at("left") == start);
+	CHECK(state.at("right") == end);
+	CHECK(state.at("position") == start);
+	run(client, "audio.render", {{"frames", 60000}});
+	state = run(client, "transport.get");
+	CHECK(state.at("playing") == true);
+	CHECK(state.at("position") == start + (60000 - (end - start)));
+	CHECK(state.at("laps") == 1);
+	run(client, "transport.stop");
+}
+
+TEST_CASE(
+	"Play Selection Solo solos the selection's tracks during playback and restores the solo state", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json first = run(client, "track.add", {{"type", "midi"}});
+	const Json second = run(client, "track.add", {{"type", "midi"}});
+	const ObjectId firstTrack = first.at("track").at("id").get<ObjectId>();
+	const ObjectId firstChannel = first.at("channel").at("id").get<ObjectId>();
+	const ObjectId secondChannel = second.at("channel").at("id").get<ObjectId>();
+	const auto solo = [&client](ObjectId channel)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("channels"))
+			if (each.at("id").get<ObjectId>() == channel)
+				return each.at("solo").get<bool>();
+		return false;
+	};
+	run(client, "channel.set", {{"channel", secondChannel}, {"solo", true}});
+	const size_t steps = run(client, "history.get").at("steps").size();
+	run(client, "transport.setSelection", {{"start", 4800}, {"end", 9600}, {"tracks", {firstTrack}}});
+
+	Json state = run(client, "transport.playProjectRange", {{"action", "selectionSolo"}});
+	CHECK(state.at("playing") == true);
+	CHECK(state.at("position") == 4800);
+	CHECK(solo(firstChannel) == true);
+	CHECK(solo(secondChannel) == false);
+	CHECK(run(client, "history.get").at("steps").size() == steps); // temporary, not an undo step
+	run(client, "audio.render", {{"frames", 6000}});
+	state = run(client, "transport.get");
+	CHECK(state.at("playing") == false);
+	CHECK(state.at("position") == 9600);
+	CHECK(solo(firstChannel) == false);
+	CHECK(solo(secondChannel) == true);
+	CHECK(run(client, "history.get").at("steps").size() == steps);
+
+	// Loop Selection Solo loops the selection with the selected tracks soloed, until stopped.
+	state = run(client, "transport.playProjectRange", {{"action", "loopSelectionSolo"}});
+	CHECK(state.at("playing") == true);
+	CHECK(state.at("cycle") == true);
+	CHECK(state.at("left") == 4800);
+	CHECK(state.at("right") == 9600);
+	CHECK(solo(firstChannel) == true);
+	CHECK(solo(secondChannel) == false);
+	run(client, "audio.render", {{"frames", 6000}});
+	CHECK(run(client, "transport.get").at("laps") == 1);
+	CHECK(solo(firstChannel) == true);
+	run(client, "transport.stop");
+	CHECK(solo(firstChannel) == false);
+	CHECK(solo(secondChannel) == true);
+}
+
+TEST_CASE("a play stop position stops at its exact sample and overrides cycle", "[unit]")
+{
+	Transport transport;
+	REQUIRE(transport.set(cycle(100, 120)));
+	REQUIRE(transport.locate(100));
+	REQUIRE(transport.play(-1, 150));
+	const TransportBlock& firstBlock = transport.advance(32);
+	REQUIRE(firstBlock.segmentCount == 1);
+	CHECK(firstBlock.segments[0].position == 100);
+	CHECK(firstBlock.segments[0].frames == 32);
+	const TransportBlock& secondBlock = transport.advance(32);
+	REQUIRE(secondBlock.segmentCount == 1);
+	CHECK(secondBlock.segments[0].position == 132);
+	CHECK(secondBlock.segments[0].frames == 18);
+	CHECK(transport.playingNow() == false);
+	CHECK(transport.position() == 150);
+	CHECK(transport.laps() == 0);
+	CHECK(transport.advance(16).segmentCount == 0);
+}
+
+TEST_CASE("a locate during playback to a stop position cancels the stop", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u);
+	Transport transport;
+	REQUIRE(transport.locate(100));
+	REQUIRE(transport.play(-1, 5000)); // Play Selection's stop at the selection's end
+	REQUIRE(transport.advance(blockSize).playing);
+	CHECK(transport.position() == 100 + blockSize);
+	REQUIRE(transport.locate(20000)); // past the stop
+	const TransportBlock& block = transport.advance(blockSize);
+	CHECK(block.playing);
+	REQUIRE(block.segmentCount == 1);
+	CHECK(block.segments[0].position == 20000);
+	CHECK(block.segments[0].frames == blockSize);
+	CHECK(transport.playingNow());
+	CHECK(transport.position() == 20000 + blockSize);
+}
+
+TEST_CASE("a locate during the post-roll after an automatic punch out cancels the stop", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u);
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 1000;
+	settings.right = 2000;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	settings.stopAfterPunchOut = true;
+	settings.postRoll = true;
+	settings.postRollAmount = 1000; // stops at 3000
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(0));
+	REQUIRE(transport.play());
+	recordedPositions(transport, 2200, blockSize); // punched out at 2000, in the post-roll
+	CHECK(transport.position() == 2200);
+	CHECK(transport.playingNow());
+	REQUIRE(transport.locate(1500)); // back before the right locator
+	const Samples frames = 3000;
+	for (Samples done = 0; done < frames; done += blockSize)
+	{
+		const auto count = static_cast<uint32_t>(std::min<Samples>(blockSize, frames - done));
+		const TransportBlock& block = transport.advance(count);
+		REQUIRE(block.playing);
+		REQUIRE(block.segmentCount == 1);
+		CHECK(block.segments[0].position == 1500 + done);
+		CHECK(block.segments[0].frames == count);
+	}
+	CHECK(transport.playingNow());
+	CHECK(transport.position() == 1500 + frames);
+}

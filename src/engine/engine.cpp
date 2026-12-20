@@ -252,6 +252,10 @@ namespace gnubase::engine
 		m_audio->setTransportHook(
 			[this](CommandContext& context, const std::string& command, const Json& before, const Json& status)
 			{ m_project->transportCommandRan(context, command, before, status); });
+		// Play Selection Solo solos the selection's tracks for playback and restores the solo state afterwards.
+		m_audio->setSelectionSolo([this](CommandContext& context, const std::vector<ObjectId>& tracks)
+			{ m_project->beginSelectionSolo(tracks, context); },
+			[this](CommandContext& context) { m_project->restoreSelectionSolo(context); });
 		const auto recordSetup = [this, recordings = unsavedMediaFolder(settingsDirectory)]
 		{
 			// Into the project's media folder, or for an unsaved project a folder of the user's.

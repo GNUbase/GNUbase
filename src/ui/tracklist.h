@@ -30,8 +30,9 @@ namespace Rml
 namespace gnubase::ui
 {
 	// The RML of a control of ui.trackControls as the track list draws it, for the track controls settings dialog's
-	// preview. Throws std::out_of_range for a name that is no control.
-	std::string trackControlRml(const std::string& control);
+	// preview, with its tooltip and shortcut from the string table. Throws std::out_of_range for a name that is no
+	// control.
+	std::string trackControlRml(const StringTable& strings, const std::string& control);
 
 	// Fills an element of a document with a row per track of the event display's project, at its lanes' heights and
 	// scrolled with them: a <listview multiple> with a tree row (<listitem>) per track, whose value is the track's id,
