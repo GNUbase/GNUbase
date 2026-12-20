@@ -954,7 +954,7 @@ TEST_CASE("cycle recording keeps latency-compensated notes across laps", "[integ
 		if (played[0] == 0x90)
 			notes.push_back(played);
 	CHECK(notes ==
-		std::vector<std::vector<int64_t>>{{0x90, 60, start + g_beat + 128}, {0x90, 62, start + 2 * g_beat + 128}});
+		std::vector<std::vector<int64_t>>{{0x90, 60, start + g_beat + 128}, {0x90, 62, start + (2 * g_beat) + 128}});
 }
 
 TEST_CASE("dummy loopback latency compensates MIDI by output latency through playback", "[integration]")
@@ -999,10 +999,10 @@ TEST_CASE("retrospective recording keeps latency-compensated MIDI positions", "[
 	run(client, "midi.capture", {{"start", true}});
 	run(client, "transport.locate", {{"position", 0}});
 	run(client, "transport.play");
-	run(client, "audio.render", {{"frames", 10 * g_beat + 512}});
+	run(client, "audio.render", {{"frames", (10 * g_beat) + 512}});
 	CHECK(notesPlayed(client) ==
 		std::vector<std::vector<int64_t>>{
-			{0x90, 60, start + 9 * g_beat + shift}, {0x80, 60, start + 10 * g_beat + shift}});
+			{0x90, 60, start + (9 * g_beat) + shift}, {0x80, 60, start + (10 * g_beat) + shift}});
 }
 
 TEST_CASE("the MIDI record mode is a transport setting", "[unit]")
