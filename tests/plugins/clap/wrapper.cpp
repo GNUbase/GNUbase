@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Turns a test plugin (common/testplugin.h) into a CLAP plugin: the entry point, a factory with one plugin, and the
 // audio-ports, configurable-audio-ports, audio-ports-activation, note-ports, note-name, remote-controls, params, state,
-// latency, tail, render and gui extensions. Linked into every .clap test plugin.
+// latency, tail, render, voice-info and gui extensions. Linked into every .clap test plugin.
 #include "../common/testplugin.h"
 
 #include <clap/clap.h>
@@ -546,6 +546,17 @@ namespace gnubase::testplugins
 				return static_cast<uint32_t>(std::ceil(seconds * self(plugin)->m_sampleRate));
 			}
 
+			// Voices: every test plugin reports the same 16 of 32 voices the test format does.
+			static bool voiceInfo(const clap_plugin_t* /*plugin*/, clap_voice_info_t* info)
+			{
+				if (info == nullptr)
+					return false;
+				*info = clap_voice_info_t{};
+				info->voice_count = 16;
+				info->voice_capacity = 32;
+				return true;
+			}
+
 			// The render extension: the test plugins don't depend on real time, and take every mode.
 			static bool hasHardRealtimeRequirement(const clap_plugin_t* /*plugin*/) { return false; }
 			static bool setRenderMode(const clap_plugin_t* /*plugin*/, clap_plugin_render_mode /*mode*/)
@@ -733,6 +744,7 @@ namespace gnubase::testplugins
 		const clap_plugin_preset_load_t g_presetLoad = {ClapPlugin::fromLocation};
 		const clap_plugin_latency_t g_latency = {ClapPlugin::latency};
 		const clap_plugin_tail_t g_tail = {ClapPlugin::tail};
+		const clap_plugin_voice_info_t g_voiceInfo = {ClapPlugin::voiceInfo};
 		const clap_plugin_render_t g_render = {ClapPlugin::hasHardRealtimeRequirement, ClapPlugin::setRenderMode};
 		const clap_plugin_gui_t g_gui = {ClapPlugin::guiIsApiSupported, ClapPlugin::guiGetPreferredApi,
 			ClapPlugin::guiCreate, ClapPlugin::guiDestroy, ClapPlugin::guiSetScale, ClapPlugin::guiGetSize,
@@ -768,6 +780,8 @@ namespace gnubase::testplugins
 				return &g_tail;
 			if (std::strcmp(id, CLAP_EXT_RENDER) == 0)
 				return &g_render;
+			if (std::strcmp(id, CLAP_EXT_VOICE_INFO) == 0)
+				return &g_voiceInfo;
 			if (std::strcmp(id, CLAP_EXT_GUI) == 0)
 				return &g_gui;
 			return nullptr;

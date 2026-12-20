@@ -261,6 +261,11 @@ namespace gnubase::pluginhost::clap
 			ClapPlugin::host(host).tailChanged();
 		}
 
+		void hostVoiceInfoChanged(const clap_host_t* host) noexcept
+		{
+			ClapPlugin::host(host).voiceInfoChanged();
+		}
+
 		void markStateDirty(const clap_host_t* host) noexcept
 		{
 			ClapPlugin::host(host).markStateDirty();
@@ -352,6 +357,7 @@ namespace gnubase::pluginhost::clap
 		const clap_host_params_t g_hostParams = {rescanParams, clearParam, requestParamFlush};
 		const clap_host_latency_t g_hostLatency = {latencyChanged};
 		const clap_host_tail_t g_hostTail = {tailChanged};
+		const clap_host_voice_info_t g_hostVoiceInfo = {hostVoiceInfoChanged};
 		const clap_host_state_t g_hostState = {markStateDirty};
 		const clap_host_audio_ports_t g_hostAudioPorts = {audioPortsRescanFlagSupported, rescanAudioPorts};
 		const clap_host_surround_t g_hostSurround = {surroundChanged};
@@ -482,6 +488,7 @@ namespace gnubase::pluginhost::clap
 		m_hostParams = plugin::extension<plugin::HostParams>(m_host);
 		m_hostLatency = plugin::extension<plugin::HostLatency>(m_host);
 		m_hostTail = plugin::extension<plugin::HostTail>(m_host);
+		m_hostVoices = plugin::extension<plugin::HostVoices>(m_host);
 		m_hostState = plugin::extension<plugin::HostState>(m_host);
 		m_hostAudioPorts = plugin::extension<plugin::HostAudioPorts>(m_host);
 		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
@@ -519,6 +526,7 @@ namespace gnubase::pluginhost::clap
 			m_presetLoad = static_cast<const clap_plugin_preset_load_t*>(find(CLAP_EXT_PRESET_LOAD_COMPAT));
 		m_latency = static_cast<const clap_plugin_latency_t*>(find(CLAP_EXT_LATENCY));
 		m_tail = static_cast<const clap_plugin_tail_t*>(find(CLAP_EXT_TAIL));
+		m_voiceInfo = static_cast<const clap_plugin_voice_info_t*>(find(CLAP_EXT_VOICE_INFO));
 		m_render = static_cast<const clap_plugin_render_t*>(find(CLAP_EXT_RENDER));
 		m_noteNames = static_cast<const clap_plugin_note_name_t*>(find(CLAP_EXT_NOTE_NAME));
 		m_remoteControls = static_cast<const clap_plugin_remote_controls_t*>(find(CLAP_EXT_REMOTE_CONTROLS));
@@ -618,6 +626,7 @@ namespace gnubase::pluginhost::clap
 				m_presetLoad == nullptr) ||
 			(id == plugin::Latency::extensionId() && m_latency == nullptr) ||
 			(id == plugin::Tail::extensionId() && m_tail == nullptr) ||
+			(id == plugin::Voices::extensionId() && m_voiceInfo == nullptr) ||
 			(id == plugin::Render::extensionId() && m_render == nullptr) ||
 			(id == plugin::NoteNames::extensionId() && m_noteNames == nullptr) ||
 			(id == plugin::RemoteControls::extensionId() && m_remoteControls == nullptr) ||
@@ -628,7 +637,7 @@ namespace gnubase::pluginhost::clap
 			return nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
-			plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::Gui, plugin::Timers,
+			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::Gui, plugin::Timers,
 			plugin::FileDescriptors>(this, id);
 	}
 
@@ -646,6 +655,8 @@ namespace gnubase::pluginhost::clap
 			latencyChanged();
 		if ((deferred & DeferredTail) != 0)
 			tailChanged();
+		if ((deferred & DeferredVoiceInfo) != 0)
+			voiceInfoChanged();
 		if ((deferred & DeferredDirty) != 0)
 			markStateDirty();
 		if (const uint64_t resize = m_guiResize.exchange(0, std::memory_order_acq_rel);
@@ -1589,6 +1600,21 @@ namespace gnubase::pluginhost::clap
 		return frames >= static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ? plugin::g_infiniteTail : frames;
 	}
 
+	bool ClapPlugin::voiceInfo(plugin::VoiceInfo& info) const
+	{
+		if (m_voiceInfo == nullptr || m_voiceInfo->get == nullptr || !m_active)
+			return false;
+		clap_voice_info_t clapInfo{};
+		if (!m_voiceInfo->get(m_plugin, &clapInfo))
+			return false;
+		info = plugin::VoiceInfo{};
+		info.voiceCount = clapInfo.voice_count;
+		info.voiceCapacity = clapInfo.voice_capacity;
+		if ((clapInfo.flags & CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES) != 0)
+			info.flags |= plugin::VoiceInfo::OverlappingNotes;
+		return true;
+	}
+
 	bool ClapPlugin::hasHardRealtimeRequirement() const
 	{
 		return m_render != nullptr && m_render->has_hard_realtime_requirement(m_plugin);
@@ -1602,11 +1628,12 @@ namespace gnubase::pluginhost::clap
 			return nullptr;
 		static const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_THREAD_CHECK, &g_threadCheck},
 			{CLAP_EXT_PARAMS, &g_hostParams}, {CLAP_EXT_LATENCY, &g_hostLatency}, {CLAP_EXT_TAIL, &g_hostTail},
-			{CLAP_EXT_STATE, &g_hostState}, {CLAP_EXT_AUDIO_PORTS, &g_hostAudioPorts},
-			{CLAP_EXT_SURROUND, &g_hostSurround}, {CLAP_EXT_SURROUND_COMPAT, &g_hostSurround},
-			{CLAP_EXT_AMBISONIC, &g_hostAmbisonic}, {CLAP_EXT_AMBISONIC_COMPAT, &g_hostAmbisonic},
-			{CLAP_EXT_NOTE_PORTS, &g_hostNotePorts}, {CLAP_EXT_GUI, &g_hostGui},
-			{CLAP_EXT_TIMER_SUPPORT, &g_hostTimers}, {CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad}};
+			{CLAP_EXT_VOICE_INFO, &g_hostVoiceInfo}, {CLAP_EXT_STATE, &g_hostState},
+			{CLAP_EXT_AUDIO_PORTS, &g_hostAudioPorts}, {CLAP_EXT_SURROUND, &g_hostSurround},
+			{CLAP_EXT_SURROUND_COMPAT, &g_hostSurround}, {CLAP_EXT_AMBISONIC, &g_hostAmbisonic},
+			{CLAP_EXT_AMBISONIC_COMPAT, &g_hostAmbisonic}, {CLAP_EXT_NOTE_PORTS, &g_hostNotePorts},
+			{CLAP_EXT_GUI, &g_hostGui}, {CLAP_EXT_TIMER_SUPPORT, &g_hostTimers},
+			{CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad}};
 		for (const auto& [name, extension] : extensions)
 		{
 			if (std::strcmp(id, name) == 0)
@@ -1698,6 +1725,14 @@ namespace gnubase::pluginhost::clap
 			defer(DeferredTail);
 		else if (m_hostTail != nullptr)
 			m_hostTail->tailChanged();
+	}
+
+	void ClapPlugin::voiceInfoChanged() noexcept
+	{
+		if (!isMainThread())
+			defer(DeferredVoiceInfo);
+		else if (m_hostVoices != nullptr)
+			m_hostVoices->voiceInfoChanged();
 	}
 
 	void ClapPlugin::markStateDirty() noexcept
