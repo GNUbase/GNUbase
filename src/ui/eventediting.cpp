@@ -161,6 +161,63 @@ namespace gnubase::ui
 		return m_time.tempo.toTicks(*start);
 	}
 
+	std::optional<SelectionBounds> EventDisplay::selectionBounds() const
+	{
+		if (m_range)
+			return SelectionBounds{m_range->start, m_range->end, m_range->tracks};
+		std::optional<double> start;
+		double end = 0.0;
+		std::vector<uint64_t> tracks;
+		for (const Shown& shown : m_events)
+		{
+			if (!std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
+				continue;
+			start = std::min(start.value_or(shown.start), shown.start);
+			end = std::max(end, shown.end);
+			if (shown.lane < m_laneTracks.size())
+				tracks.push_back(m_laneTracks[shown.lane]);
+		}
+		if (!start)
+			return std::nullopt;
+		std::sort(tracks.begin(), tracks.end());
+		tracks.erase(std::unique(tracks.begin(), tracks.end()), tracks.end());
+		const auto clampPosition = [](int64_t position)
+		{ return std::clamp<int64_t>(position, 0, time::g_maxPosition); };
+		return SelectionBounds{clampPosition(samples(*start)), clampPosition(samples(end)), std::move(tracks)};
+	}
+
+	void EventDisplay::sendSelection()
+	{
+		if (!alive())
+			return;
+		int64_t start = -1;
+		int64_t end = -1;
+		std::vector<uint64_t> tracks;
+		if (const std::optional<SelectionBounds> bounds = selectionBounds())
+		{
+			start = bounds->start;
+			end = std::max(start, bounds->end);
+			tracks = bounds->tracks;
+		}
+		if (start == m_sentSelectionStart && end == m_sentSelectionEnd && tracks == m_sentSelectionTracks)
+			return;
+		m_sentSelectionStart = start;
+		m_sentSelectionEnd = end;
+		m_sentSelectionTracks = tracks;
+		Json parameters = {{"tracks", std::move(tracks)}};
+		if (start >= 0)
+		{
+			parameters["start"] = start;
+			parameters["end"] = end;
+		}
+		else
+		{
+			parameters["start"] = nullptr;
+			parameters["end"] = nullptr;
+		}
+		m_binding.send("transport.setSelection", std::move(parameters));
+	}
+
 	engine::SnapGrid EventDisplay::snapGrid(std::optional<engine::GridFormat> format) const
 	{
 		const engine::GridFormat of = format.value_or(
@@ -398,6 +455,7 @@ namespace gnubase::ui
 		m_root->SetAttribute("selection", ids);
 		for (const std::function<void()>& listener : m_selectionListeners)
 			listener();
+		sendSelection();
 	}
 
 	void EventDisplay::showRefusal(const std::string& error)

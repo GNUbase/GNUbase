@@ -137,6 +137,44 @@ namespace gnubase::ui
 				{"lane", std::max(m_laneTakes[lane], 0)}});
 	}
 
+	void EventDisplay::dropPoolClips(const std::vector<uint64_t>& clips, float x, float y, bool shift)
+	{
+		if (!alive() || clips.empty() || !m_project.is_object())
+			return;
+		const double across = dpFrom(*m_lanes, x);
+		const double down = (y - m_lanes->GetAbsoluteTop()) / dpRatio();
+		if (across < 0.0 || down < 0.0 || across >= width() || down >= height())
+			return;
+		const size_t lane = laneAt(down + m_view.top);
+		Json parameters = {{"clips", clips}};
+		if (lane < m_laneTracks.size())
+		{
+			if (m_laneTypes[lane] != "audio")
+				return;
+			if (shift)
+			{
+				if (const Shown* shown = eventAt(across, down); shown != nullptr && shown->audio)
+				{
+					parameters["clips"] = Json::array({clips.front()});
+					parameters["replace"] = shown->id;
+					m_binding.send("pool.insert", parameters);
+					return;
+				}
+			}
+			parameters["track"] = m_laneTracks[lane];
+			parameters["oneTrack"] = true;
+			if (const int take = std::max(m_laneTakes[lane], 0); take > 0)
+				parameters["lane"] = take;
+		}
+		else
+		{
+			parameters["oneTrack"] = true;
+		}
+		const double seconds = std::max(0.0, m_view.start + (across * m_view.scale));
+		parameters["position"] = std::max<int64_t>(0, samples(snapped(seconds)));
+		m_binding.send("pool.insert", parameters);
+	}
+
 	void EventDisplay::dropFiles(Rml::Event& event)
 	{
 		// Files dropped on the event display or the track list, not elsewhere in the project window.

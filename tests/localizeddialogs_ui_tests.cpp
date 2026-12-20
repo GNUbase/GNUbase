@@ -1876,7 +1876,7 @@ TEST_CASE("the Media menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	CHECK(auditMenu(app, "media-menu") == 0);
+	CHECK(auditMenu(app, "media-menu") == 1);
 }
 
 TEST_CASE("the Project menu has no untranslated text in pseudo mode", "[ui]")

@@ -3810,6 +3810,17 @@ listview.pool-list
 	padding-top: 1dp;
 }
 
+/* A clip dragged out of the pool into the project window (#2721); its fields and lists keep their own input. */
+.pool-list listitem.clip
+{
+	drag: drag;
+}
+
+.pool-list input, .pool-list select
+{
+	drag: block;
+}
+
 .pool-header span, .pool-list listitem span
 {
 	display: block;

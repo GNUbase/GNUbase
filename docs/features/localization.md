@@ -4,8 +4,9 @@ lookup, named arguments, plural selection and pseudo-localized lookup. The UI lo
 Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the track and
 bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs, the project and event
 color setup dialogs, the start screen, the transport controls and time display, the Windows dialog, the preferences and
-key commands dialogs, the channel settings window's title and the project window's File, Edit, Media, Project, Audio and
-MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI follows in later slices of #52.
+key commands dialogs, the channel settings window's title, the track controls settings dialog and the project window's
+File, Edit, Media, Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI
+follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -187,6 +188,13 @@ document title is `channelSettings.title`; its strip content is the mixer's and 
 `tests/localizeddialogs_ui_tests.cpp` audits every preferences page, its tool modifiers question and messages, the key
 commands dialog with selected commands, assigned keys, Press Key, Remove and Defaults questions and macros in pseudo
 mode, and checks the channel settings window's title.
+- **Track controls settings.** The Track Controls Settings dialog takes its title, track types, labels, buttons,
+  drop-down entries, preset names list and Lua-built control names and group numbers from the table (`trackControls.*`,
+  `addTrack.type*` and `common.*`), and the control tooltips and shortcut letters of the track list and the dialog's
+  preview come from the same `trackControls.control.*` and `trackControls.*Short` entries. Preset names in the preset
+  drop-down stay user data, marked option by option; the preview's controls, including the tempo type's choices, are
+  translated in C++. `tests/tracklist_tests.cpp` audits the dialog with a preset and every track type's controls in
+  pseudo mode.
 - **Markers window, Statistics and small dialogs.** The Markers window takes its toolbar labels, tooltips, menu items,
   column headers and marker types from the table (`markers.*`), and its marker track drop-down marks track names as
   user data. Statistics takes its title, Close button and all table labels, units, channel names and note names from
@@ -223,6 +231,15 @@ mode, and checks the channel settings window's title.
   manager's validation messages come from the table. `tests/localizeddialogs_ui_tests.cpp` audits the manager with
   its patch tree, assignment and output options and validation message, Import MIDI Devices and Device Panel with
   its controls, no-output message and empty-panel placeholder in pseudo mode.
+- **Instrument panel and sound presets.** The built-in instrument panel's window and document title, toolbar buttons,
+  tooltips, program list, Functions menu and parameter context menu take their text from the table (`instrumentPanel.*`,
+  `inserts.*` and `common.*`). Track, instrument, parameter, program and option names come from the engine and stay as
+  supplied, marked `data-i18n-user` on their own elements and options. Instrument Sound Presets takes its document
+  title, heading, labels, buttons, tooltips, empty-list text and messages from the table (`instrumentPresets.*` and
+  `common.*`); preset names are user data marked option by option, hosted plugin presets included, missing sample
+  files sit in a `data-i18n-user` span, and engine errors and a failed plugin job's error in another.
+  `tests/instrumentrack_ui_tests.cpp` audits the panel, its Functions menu and the
+  browser, saving, setting and clearing the default, renaming, a refused name and removing in pseudo mode.
 - **Color setup dialogs.** Project Colors Setup and the Event Colors Setup dialogs take their titles, tab names,
   labels, buttons and options from the table (`projectColors.*`, `eventColors.*` and `common.*`). The project's color
   names in the list are user data, marked `data-i18n-user`, as are the names of inserted, duplicated and preset
@@ -264,7 +281,9 @@ mode, and checks the channel settings window's title.
   Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through the id of the item
   that holds each submenu, checking the count, with a user macro, the example scripts and two track versions so that
   user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the Windows dialog is
-  audited with the script console open. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640,
+  audited with the script console open. `tests/instrumentrack_ui_tests.cpp` audits the instrument panel, its Functions
+  menu and the sound preset browser in pseudo mode, including the empty library, saving, the default preset messages,
+  renaming, a refused name and removing. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640,
   audits its three tabs with an inserted color, and opens the event colors setup dialog for all six schemes at 1024 by
   640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
   remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and

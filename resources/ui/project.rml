@@ -277,6 +277,13 @@
 	</menu>
 	<menu id="media-menu">
 		<menuitem command="window.pool" data-i18n="menu.media.openPoolWindow">Open Pool Window</menuitem>
+		<!-- Inserting the pool's selected clips into the project (#2721, reference manual pp. 745-746) -->
+		<menuitem id="insert-into-project-submenu"><span data-i18n="menu.media.insertIntoProject">Insert into Project</span>
+			<menu>
+				<menuitem command="pool.insertOneTrack" data-i18n="menu.media.insertOneTrack">On One Track</menuitem>
+				<menuitem command="pool.insertSeparateTracks" data-i18n="menu.media.insertSeparateTracks">Each on Its Own Track</menuitem>
+			</menu>
+		</menuitem>
 		<menuseparator/>
 		<menuitem command="pool.import" data-i18n="menu.media.importMedium">Import Medium...</menuitem>
 		<menuitem command="poolFolder.add" data-i18n="menu.media.createFolder">Create Folder</menuitem>
@@ -725,6 +732,14 @@
 		<menuitem command="transport.record">Record</menuitem>
 		<menuitem id="lock-record" command="transport.set" parameters='{"lockRecord": true}'>Lock Record</menuitem>
 		<menuitem id="unlock-record" command="transport.set" parameters='{"lockRecord": false}'>Unlock Record</menuitem>
+		<menuitem id="start-mode-submenu">Start Mode
+			<menu>
+				<menuitem id="start-mode-cursor" command="transport.set" parameters='{"startMode": "cursor"}'>Start from Project Cursor Position</menuitem>
+				<menuitem id="start-mode-cycle" command="transport.set" parameters='{"startMode": "cycleStart"}'>Start from Cycle Start</menuitem>
+				<menuitem id="start-mode-selection" command="transport.set" parameters='{"startMode": "selection"}'>Start from Selection</menuitem>
+				<menuitem id="start-mode-selection-or-cycle" command="transport.set" parameters='{"startMode": "selectionOrCycleStart"}'>Start from Selection or Cycle Start</menuitem>
+			</menu>
+		</menuitem>
 		<menuseparator/>
 		<menuitem id="audio-record-mode-submenu">Audio Record Mode
 			<menu>
@@ -781,6 +796,18 @@
 			<menu>
 				<menuitem command="marker.locateNext">Locate Next Marker</menuitem>
 				<menuitem command="marker.locatePrevious">Locate Previous Marker</menuitem>
+			</menu>
+		</menuitem>
+		<menuitem id="play-project-range-submenu">Play Project Range
+			<menu>
+				<menuitem id="play-from-selection-start" command="transport.playProjectRange" parameters='{"action": "fromSelectionStart"}'>Play from Selection Start</menuitem>
+				<menuitem id="play-from-selection-end" command="transport.playProjectRange" parameters='{"action": "fromSelectionEnd"}'>Play from Selection End</menuitem>
+				<menuitem id="play-until-selection-start" command="transport.playProjectRange" parameters='{"action": "untilSelectionStart"}'>Play until Selection Start</menuitem>
+				<menuitem id="play-until-selection-end" command="transport.playProjectRange" parameters='{"action": "untilSelectionEnd"}'>Play until Selection End</menuitem>
+				<menuitem id="play-selection" command="transport.playProjectRange" parameters='{"action": "selection"}'>Play Selection</menuitem>
+				<menuitem id="loop-selection" command="transport.playProjectRange" parameters='{"action": "loopSelection"}'>Loop Selection</menuitem>
+				<menuitem id="play-selection-solo" command="transport.playProjectRange" parameters='{"action": "selectionSolo"}'>Play Selection Solo</menuitem>
+				<menuitem id="loop-selection-solo" command="transport.playProjectRange" parameters='{"action": "loopSelectionSolo"}'>Loop Selection Solo</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>

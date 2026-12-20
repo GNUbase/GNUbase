@@ -3967,7 +3967,8 @@ TEST_CASE("Create Groove Quantize Preset acts on the selected event of the audio
 	CHECK(!f.app.keys().canRun("edit.createGrooveQuantize", *window, editorZone));
 	f.click(of(eventSelector(f.second)));
 	f.selects({f.second});
-	CHECK(f.app.keys().canRun("edit.createGrooveQuantize", *window, editorZone));
+	// The app's own selection follows the editor's a step later.
+	REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("edit.createGrooveQuantize", *window, editorZone); }));
 	f.app.keys().run("edit.createGrooveQuantize", Json::object(), *window, editorZone);
 	// The sine has no hitpoints, so the engine refuses the preset; what counts is the event it was asked about.
 	REQUIRE(f.app.waitUntil([&] { return f.ran("quantize.extractGroove").size() == 1; }));
