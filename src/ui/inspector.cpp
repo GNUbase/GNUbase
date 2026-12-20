@@ -304,7 +304,7 @@ namespace gnubase::ui
 				rml += R"(<div class="inspector-row list-item" expression=")" + std::to_string(i) +
 					R"("><button type="toggle" class="toggle" control="noteExpression-visible" title="Visibility"/>)"
 					R"(<span class="expression-in"/><span class="expression-name">)" +
-					expressionLabel(i, names, "") + "</span></div>";
+					Rml::StringUtilities::EncodeRml(expressionLabel(i, names, "")) + "</span></div>";
 			}
 			rml += R"(</div><div class="inspector-list-title">Parameter Details</div>)";
 			rml += row("expressionColor", "Color",
@@ -1960,7 +1960,8 @@ namespace gnubase::ui
 				else
 					visible->RemoveAttribute("checked");
 			}
-			const std::string name = (used ? "*" : "") + expressionLabel(index, m_names, device);
+			const std::string name =
+				Rml::StringUtilities::EncodeRml((used ? "*" : "") + expressionLabel(index, m_names, device));
 			if (Rml::Element* label = row->QuerySelector(".expression-name");
 				label != nullptr && label->GetInnerRML() != name)
 				label->SetInnerRML(name);

@@ -137,7 +137,7 @@
 
 		local function row(value, level, text, class, expanded)
 			return '<listitem value="' .. value .. '" level="' .. level .. '"' .. (class and ' class="' .. class .. '"' or "")
-				.. (expanded and " expanded" or "") .. ">" .. text .. "</listitem>"
+				.. (expanded and " expanded" or "") .. ">" .. escape(text) .. "</listitem>"
 		end
 
 		-- A bank's controllers in the hidden or the visible list whose name has the search text, each its value and
@@ -259,7 +259,7 @@
 						item:SetClass(kind.key, true)
 						item:SetAttribute("value", rows[index][1])
 						item:SetAttribute("level", "2")
-						item.inner_rml = rows[index][2]
+						item.inner_rml = escape(rows[index][2])
 					end
 				end
 			end
@@ -288,6 +288,10 @@
 				shown[kind][parameter] = not hide or nil
 				open["kind:" .. kind] = true
 				open["bank:" .. kind .. ":" .. parameter // 128] = true
+			end
+			-- The moved row stays selected, now in the other list, and the Name field keeps editing it.
+			if current ~= nil and current.value == value then
+				current.list = hide and "hidden-controllers" or "visible-controllers"
 			end
 			dialog.show(document, {value = value, hidden = hide})
 		end

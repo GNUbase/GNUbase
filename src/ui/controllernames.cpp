@@ -27,8 +27,9 @@ namespace gnubase::ui
 			binding.send("settings.get", {{"key", key}},
 				[this, key = std::string(key), alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
-					const bool known = key == "midi.devices" ? m_devicesKnown : m_namesKnown;
-					if (!alive.expired() && result.ok() && !known)
+					if (alive.expired() || !result.ok())
+						return;
+					if (!(key == "midi.devices" ? m_devicesKnown : m_namesKnown))
 						take({{key, result.value.at("value")}});
 				});
 	}

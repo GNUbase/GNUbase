@@ -125,6 +125,14 @@ TEST_CASE("a renamed controller shows its name in a controller lane and its menu
 			return f.text(R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="1"])", window) ==
 				"Modulation (CC 1)";
 		}));
+
+	// A project from another machine names a MIDI device that isn't installed here: the global name shows, and
+	// without one the standard name or the number.
+	f.name(74, "Filter Cutoff");
+	f.app.call("channel.set", {{"channel", f.channel}, {"device", "Elsewhere"}});
+	REQUIRE(f.app.waitUntil([&] { return f.text(header, window) == "Filter Cutoff (CC 74)"; }));
+	f.app.call("midiController.resetName", {{"kind", "controller"}, {"number", 74}});
+	REQUIRE(f.app.waitUntil([&] { return f.text(header, window) == "CC 74"; }));
 }
 
 TEST_CASE("the list editor shows the name of a renamed controller, and a project without names shows the standard ones",
@@ -173,6 +181,16 @@ TEST_CASE("the list editor shows the name of a renamed controller, and a project
 	f.app.call("midiController.resetName", {{"kind", "controller"}, {"number", 74}});
 	f.app.call("midiController.resetName", {{"kind", "controller"}, {"number", 74}, {"device", "Synth"}});
 	REQUIRE(f.app.waitUntil([&] { return typeOf(74).first == "Controller"; }));
+
+	// A project from another machine names a MIDI device that isn't installed here: the global name shows, and
+	// without one the standard name or the number.
+	f.name(74, "Filter Cutoff");
+	f.app.call("channel.set", {{"channel", f.channel}, {"device", "Elsewhere"}});
+	REQUIRE(f.app.waitUntil([&] { return typeOf(74).first == "Filter Cutoff"; }));
+	CHECK(typeOf(1) == std::make_pair(std::string("Controller"), std::string("Modulation (CC 1)")));
+	f.app.call("midiController.resetName", {{"kind", "controller"}, {"number", 74}});
+	REQUIRE(
+		f.app.waitUntil([&] { return typeOf(74) == std::make_pair(std::string("Controller"), std::string("CC 74")); }));
 }
 
 TEST_CASE("the inspector's Note Expression, with its Input list, shows a name the user gave a controller", "[ui]")
@@ -265,4 +283,59 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return !open(); }));
 	CHECK(names().empty());
 	CHECK(devices().at("Synth").at("controllerNames") == Json{{"controller", {{"74", "Brightness"}}}});
+}
+
+TEST_CASE("the MIDI Controller Setup keeps naming a controller after Add or Remove moves it to the other list", "[ui]")
+{
+	Fixture f;
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({f.part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() != nullptr; }));
+	const ui::WindowId window = f.app.appUi().editorWindowId();
+	f.app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", Json::array()}});
+	f.click("#controller-lane-setup", window);
+	const std::string item = "#controller-setup-menu #controller-available";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(item, window).at(0).at("visible") == true; }));
+	f.click(item, window);
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#controller-setup-dialog", window).empty(); }));
+
+	f.click("#visible-controllers > [value=\"74\"]", window);
+	f.click("#controllers-remove", window);
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#hidden-controllers > [value=\"74\"]", window).empty(); }));
+	// The moved row is still the one the Name field edits, in the list it moved to.
+	f.click("#controller-name", window);
+	f.app.ui().text(window, "Filter Cutoff");
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.text("#hidden-controllers > [value=\"74\"]", window) == "Filter Cutoff (CC 74)"; }));
+	CHECK(f.elements("#hidden-controllers", window).at(0).at("attributes").value("value", "") == "74");
+	CHECK(f.elements("#visible-controllers > [value=\"74\"]", window).empty());
+}
+
+TEST_CASE("a name with markup characters shows as typed in the MIDI Controller Setup and the inspector", "[ui]")
+{
+	Fixture f;
+	const std::string typed = "Filter <Cutoff> & Mix";
+	f.name(74, typed);
+
+	f.app.appUi().showProject();
+	f.app.appUi().docking().open("inspector");
+	f.app.appUi().trackList()->select({f.track});
+	const std::string row = ".inspector [section=noteExpression] [expression=\"84\"] .expression-name";
+	REQUIRE(f.app.waitUntil([&] { return f.text(row) == typed + " (CC 74)"; }));
+
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({f.part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() != nullptr; }));
+	const ui::WindowId window = f.app.appUi().editorWindowId();
+	f.app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", Json::array()}});
+	f.click("#controller-lane-setup", window);
+	const std::string item = "#controller-setup-menu #controller-available";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(item, window).at(0).at("visible") == true; }));
+	f.click(item, window);
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#controller-setup-dialog", window).empty(); }));
+	CHECK(f.text("#visible-controllers > [value=\"74\"]", window) == typed + " (CC 74)");
+	// The search matches the text as typed.
+	f.click("#controller-search", window);
+	f.app.ui().text(window, "<cutoff>");
+	REQUIRE(
+		f.app.waitUntil([&] { return f.text("#visible-controllers > [value=\"74\"]", window) == typed + " (CC 74)"; }));
+	CHECK(f.elements("#visible-controllers > [value=\"1\"]", window).empty());
 }
