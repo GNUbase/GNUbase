@@ -28,7 +28,7 @@ namespace gnubase::pluginhost::vst3
 		using vst::Vst::MediaTypes;
 
 		constexpr size_t g_extraQueues = 64;  // parameter queues beyond the parameter count, for unknown ids
-		constexpr size_t g_maxInPoints = 64;  // changes of one parameter in one block
+		constexpr size_t g_maxInPoints = 64;  // at least this many changes of one parameter in one block
 		constexpr size_t g_maxOutPoints = 32; // changes of one parameter the plugin reports per block
 		constexpr size_t g_maxEvents = 1024;  // VST3 events per block, in and out
 		constexpr size_t g_maxOutputs = 4096; // GNUbase output events per sub-block
@@ -471,6 +471,7 @@ namespace gnubase::pluginhost::vst3
 			out.id = info.id;
 			out.name = toUtf8(info.title);
 			out.module = unitPath(info.unitId);
+			out.unit = toUtf8(info.units);
 			out.minimum = 0.0;
 			out.maximum = 1.0;
 			out.stepCount = static_cast<uint32_t>(param.stepCount);
@@ -598,8 +599,11 @@ namespace gnubase::pluginhost::vst3
 		};
 		setUp(m_audioInputs, m_inputChannels, m_inputBuffers);
 		setUp(m_audioOutputs, m_outputChannels, m_outputBuffers);
-		// A queue for every parameter, so a block takes a change of each.
-		m_inChanges.resize(m_params.size() + g_extraQueues, g_maxInPoints);
+		// A queue for every parameter, so a block takes a change of each; curves get a breakpoint every
+		// g_minParameterSubBlock frames.
+		const size_t inPoints =
+			std::max(g_maxInPoints, (static_cast<size_t>(maxFrames) / plugin::g_minParameterSubBlock) + 2);
+		m_inChanges.resize(m_params.size() + g_extraQueues, inPoints);
 		m_outChanges.resize(m_params.size() + g_extraQueues, g_maxOutPoints);
 		m_hasPendingValue = false;
 		m_hasPendingEdit = false;
@@ -1852,6 +1856,7 @@ namespace gnubase::pluginhost::vst3
 					{
 						param.info.name = toUtf8(info.title);
 						param.info.module = unitPath(info.unitId);
+						param.info.unit = toUtf8(info.units);
 						break;
 					}
 				}

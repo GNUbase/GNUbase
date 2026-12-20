@@ -313,8 +313,8 @@ namespace gnubase::ui
 		// (pp. 552-557). Every strip has the sections, so that the docking system learns them from the first one; only
 		// audio channels and busses have processing controls, and only audio channels have sends. The mixers hide them
 		// by default, the channel settings window shows them.
-		std::string sectionsRml(bool audio, bool shown, bool hasSends, bool direct, const std::string& insertsLabel,
-			const std::string& insertsControls)
+		std::string sectionsRml(
+			bool audio, bool shown, bool hasSends, const std::string& insertsLabel, const std::string& insertsControls)
 		{
 			const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
 			const auto knob = [&number](
@@ -410,10 +410,9 @@ namespace gnubase::ui
 				directControls += R"(<select param=")" + path + R"(destination" title="Direct Routing Destination )";
 				directControls += label + R"("/></div>)";
 			}
-			if (direct)
-				rml += R"(<div class="mixer-section mixer-direct-routing" section="directRouting" )"
-					   R"(label="Direct Routing" default="hidden" contextmenu="mixer-direct-routing-menu">)" +
-					(hasSends ? directControls : "") + "</div>";
+			rml += R"(<div class="mixer-section mixer-direct-routing" section="directRouting" )"
+				   R"(label="Direct Routing" default="hidden" contextmenu="mixer-direct-routing-menu">)" +
+				(hasSends ? directControls : "") + "</div>";
 			return rml;
 		}
 
@@ -905,6 +904,7 @@ namespace gnubase::ui
 							? R"(<menuitem function="audioConnections">Open Audio Connections</menuitem>)"
 							: "") +
 					R"(<menuitem type="toggle" function="constrain">Constrain Delay Compensation</menuitem>)"
+					R"(<menuitem type="toggle" function="summing">Direct Routing: Summing Mode</menuitem>)"
 					R"(<menuitem submenu="eqTransition">EQ/Filter Transition<menu>)"
 					R"(<menuitem eq-transition="soft" checked="">Soft</menuitem>)"
 					R"(<menuitem eq-transition="quick">Quick</menuitem>)"
@@ -1750,6 +1750,17 @@ namespace gnubase::ui
 		return nullptr;
 	}
 
+	namespace
+	{
+		// An audio channel or an output bus: the strips with a Direct Routing section.
+		bool hasDirectRouting(const MixerChannel& channel)
+		{
+			if (channel.channel != nullptr)
+				return channel.channel->at("format") != "none" && channel.type != "vca";
+			return channel.bus != nullptr && channel.bus->contains("directRouting");
+		}
+	}
+
 	std::vector<uint64_t> Mixer::settingsChannels() const
 	{
 		// MIDI and VCA channels and busses have no settings to copy or paste, which the engine refuses.
@@ -1772,6 +1783,23 @@ namespace gnubase::ui
 					? functions->QuerySelector(std::string("menuitem[function=") + function + "]")
 					: nullptr)
 				setEnabled(*item, any);
+		// Direct Routing: Summing Mode (p. 462): enabled for selected channels and busses with direct routing, checked
+		// while all of them sum.
+		if (Rml::Element* item =
+				functions != nullptr ? functions->QuerySelector("menuitem[function=summing]") : nullptr)
+		{
+			bool some = false;
+			bool all = true;
+			for (const MixerChannel& channel : m_channels)
+				if (m_selected.count(channel.id) != 0 && hasDirectRouting(channel))
+				{
+					const Json& json = channel.channel != nullptr ? *channel.channel : *channel.bus;
+					some = true;
+					all = all && json.value("directRouting", Json::object()).value("summing", false);
+				}
+			setEnabled(*item, some);
+			setChecked(*item, some && all);
+		}
 		// Link Mixer Windows (reference manual p. 462), checked while its mixer is linked.
 		if (Rml::Element* item =
 				functions != nullptr ? functions->QuerySelector("menuitem[function=linkMixers]") : nullptr)
@@ -2291,8 +2319,7 @@ namespace gnubase::ui
 							: "") +
 					"</div>";
 			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio,
-				m_kind != MixerKind::ChannelSettings, m_strings.text("inserts.title"),
-				audio ? m_insertRack->rowsRml() : std::string());
+				m_strings.text("inserts.title"), audio ? m_insertRack->rowsRml() : std::string());
 			// The Quick Controls section of a track's channel (reference manual p. 495); busses have none.
 			if (m_kind != MixerKind::ChannelSettings && channel->track != 0)
 				rml += quickControlsRml(m_strings);
@@ -4104,10 +4131,25 @@ namespace gnubase::ui
 			if ((m_routeAll || m_routeIncrement) && control != nullptr && !option->HasAttribute("disabled"))
 			{
 				const std::string param = attribute(*control, "param");
-				if ((param == "input" || param == "output") &&
-					attribute(*option, "value") == attribute(*control, "value"))
+				const bool same = attribute(*option, "value") == attribute(*control, "value");
+				if ((param == "input" || param == "output") && same)
+				{
 					if (const MixerChannel* channel = channelOf(control))
 						setRouting(*channel, param, idAttribute(*option, "value"));
+				}
+				else if (m_routeAll && same && param.rfind("directRouting.routes.", 0) == 0 &&
+					endsWith(param, ".destination"))
+				{
+					// The same destination again for the selected channels (reference manual p. 493).
+					if (const MixerChannel* channel = channelOf(control);
+						channel != nullptr && channel->channel != nullptr)
+					{
+						Json parameters = paramChange(param, idAttribute(*option, "value"));
+						parameters["channel"] = channel->id;
+						applyLinkModes(parameters);
+						m_binding.send("channel.set", std::move(parameters));
+					}
+				}
 			}
 			return;
 		}
@@ -4133,9 +4175,11 @@ namespace gnubase::ui
 				if (channel == nullptr)
 					break;
 				const bool bus = channel->bus != nullptr;
-				m_binding.send(bus ? "bus.set" : "channel.set",
-					{{bus ? "bus" : "channel", channel->id},
-						{"directRouting", {{"summing", event.GetParameter("value", true)}}}});
+				Json parameters = {{bus ? "bus" : "channel", channel->id},
+					{"directRouting", {{"summing", event.GetParameter("value", true)}}}};
+				if (!bus)
+					applyLinkModes(parameters); // a link group with Routing, or Shift+Alt, takes it along (p. 494)
+				m_binding.send(bus ? "bus.set" : "channel.set", std::move(parameters));
 			}
 			else if (target->GetId() == "mixer-channel-count") // Set Number of Channels (reference manual p. 448)
 			{
@@ -4181,6 +4225,24 @@ namespace gnubase::ui
 			{
 				m_binding.send(
 					"settings.set", {{"key", "audio.constrainLatency"}, {"value", event.GetParameter("value", true)}});
+			}
+			else if (attribute(*target, "function") == "summing") // Direct Routing: Summing Mode On/Off (p. 462)
+			{
+				// The selected channels and output busses with direct routing, in one undo step.
+				Json commands = Json::array();
+				for (const MixerChannel& channel : m_channels)
+					if (m_selected.count(channel.id) != 0 && hasDirectRouting(channel))
+					{
+						const bool bus = channel.channel == nullptr;
+						Json parameters = {{bus ? "bus" : "channel", channel.id},
+							{"directRouting", {{"summing", event.GetParameter("value", true)}}}};
+						if (!bus)
+							parameters["linked"] = false;
+						commands.push_back({{"command", bus ? "bus.set" : "channel.set"}, {"parameters", parameters}});
+					}
+				if (!commands.empty())
+					m_binding.send("history.transaction",
+						{{"description", "Change Summing Mode"}, {"commands", std::move(commands)}});
 			}
 			else if (attribute(*target, "function") == "scrollToSelected") // Scroll to Selected Channel (p. 461)
 			{

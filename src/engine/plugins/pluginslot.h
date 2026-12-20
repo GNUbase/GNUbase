@@ -27,6 +27,9 @@ namespace gnubase::engine::plugins
 	{
 		plugin::ParamInfo info;
 		double value = 0.0;
+		// Whether the plugin interpolates between consecutive parameter changes (Params::paramChangesInterpolated):
+		// automation ramps then reach it as breakpoints instead of sampled values.
+		bool interpolates = false;
 	};
 
 	// A parameter change or gesture the plugin made itself in a block, with what playback had at its frame, for the
@@ -47,6 +50,7 @@ namespace gnubase::engine::plugins
 		double value = 0.0;
 		TransportStamp stamp; // the project position of the event's frame, with its lap and whether it played
 		uint64_t gesture = 0; // 0 for a value that no gesture of the plugin is open for
+		bool record = true;   // false for an event the plugin marked DontRecord: the value follows, automation doesn't
 	};
 
 	// Appends a graph event to a plugin's events, at the offset clamped to the block of `frames`: notes (drumSound as
@@ -65,6 +69,9 @@ namespace gnubase::engine::plugins
 
 	// The transport segments a plugin gets per block at most, as many as a host process passes on.
 	inline constexpr size_t g_maxTransportSegments = 64;
+
+	// The smallest sub-block for parameter automation (plugin::g_minParameterSubBlock).
+	inline constexpr uint32_t g_minParameterSubBlock = plugin::g_minParameterSubBlock;
 
 	// A block's transport as the plugin's segments, as many as fit in segments: a stopped segment while stopped and for
 	// the frames before a count-in ends, then the block's segments, and a new one where a point of the project's
