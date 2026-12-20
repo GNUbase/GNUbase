@@ -634,6 +634,7 @@
 	"menu.file.open": "Open...",
 	"menu.file.quickAudioExport": "Quick Audio Export...",
 	"menu.file.quit": "Quit",
+	"menu.file.recentProjects": "Recent Projects",
 	"menu.file.revert": "Revert",
 	"menu.file.save": "Save",
 	"menu.file.saveAs": "Save As...",
