@@ -75,25 +75,27 @@ instrument.
   `ParamGestureBegin`, `ParamValue` and `ParamGestureEnd` (docs/plugin-api.md); the engine writes each change at the
   sample the plugin processed it, and the gesture's end releases the lane, so in touch mode it punches the pass out at
   the end's sample (#70). The begin, changes and end of one gesture are one undo step, and so are those of gestures open
-  at the same time. `channel.set`'s pre, eq and strip keys write the section parameters whose values they change, and
-  with `released` let go of the lanes of their sections' parameters. A track's `writeAutomation` (`track.set`, its W,
-  saved with the project; pp. 870-871) makes every parameter of its channel write as a lane's `write` does, and a
-  parameter without a lane gets one, reading, at its first write while playback runs (no volume lane in trim mode, which
-  changes only existing curves); turning it on turns reading on for the track's existing lanes (p. 871) in the same undo
-  step, passing it on to linked channels' lanes as `automationLane.set` does, and turning it off punches out the passes
-  of the track's lanes that don't write themselves. The lane's own `write` stays as it was, so turning it off while the
-  track writes punches nothing out. `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now,
-  which with `write` is the write status a W button shows: off, enabled, or writing; the event `automation.writing`
-  announces the list whenever it changes, so that the track list's and mixer's W buttons follow it
-  ([track-list.md](track-list.md), [mixer-window.md](mixer-window.md)). The pass starts where the control is first
-  touched, replaces the lane's points from there on as it writes them ("if you draw over existing events, a new curve is
-  created", p. 872), and brings back the points past its end. It ends at a punch out: the control released in touch mode
-  (`channel.set` and `parameter.set` say the control was released with `released`, the mouse button up; in latch and
-  cross-over mode a release doesn't end the pass, it only lets go of the control), `automation.punchOut` (Write clicked
-  while automation is written), write turned off or the lane's `suspendWrite` set (`automationLane.set`), playback
-  stopped (every transport command ends the running passes when it leaves the transport stopped), or in cross-over mode
-  when a written value crosses the previous curve, which the pass's first write never does. `suspendRead` suspends the
-  reading: the lane doesn't play while it is set, whatever `read` says.
+  at the same time. A change the plugin marks `DontRecord`, such as a controller it mapped to a parameter or a value its
+  processor reported, updates the document's value but writes no automation. `channel.set`'s pre, eq and strip keys
+  write the section parameters whose values they change, and with `released` let go of the lanes of their sections'
+  parameters. A track's `writeAutomation` (`track.set`, its W, saved with the project; pp. 870-871) makes every
+  parameter of its channel write as a lane's `write` does, and a parameter without a lane gets one, reading, at its
+  first write while playback runs (no volume lane in trim mode, which changes only existing curves); turning it on turns
+  reading on for the track's existing lanes (p. 871) in the same undo step, passing it on to linked channels' lanes as
+  `automationLane.set` does, and turning it off punches out the passes of the track's lanes that don't write themselves.
+  The lane's own `write` stays as it was, so turning it off while the track writes punches nothing out.
+  `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with `write` is the write
+  status a W button shows: off, enabled, or writing; the event `automation.writing` announces the list whenever it
+  changes, so that the track list's and mixer's W buttons follow it ([track-list.md](track-list.md),
+  [mixer-window.md](mixer-window.md)). The pass starts where the control is first touched, replaces the lane's points
+  from there on as it writes them ("if you draw over existing events, a new curve is created", p. 872), and brings back
+  the points past its end. It ends at a punch out: the control released in touch mode (`channel.set` and `parameter.set`
+  say the control was released with `released`, the mouse button up; in latch and cross-over mode a release doesn't end
+  the pass, it only lets go of the control), `automation.punchOut` (Write clicked while automation is written), write
+  turned off or the lane's `suspendWrite` set (`automationLane.set`), playback stopped (every transport command ends the
+  running passes when it leaves the transport stopped), or in cross-over mode when a written value crosses the previous
+  curve, which the pass's first write never does. `suspendRead` suspends the reading: the lane doesn't play while it is
+  set, whatever `read` says.
 
 - **The other punch outs** (p. 885): forward and rewind (`transport.locate` by seconds) and a locate while playing (to a
 position or target) punch the running passes out where playback was, not where it went; so does a stop, also with return
@@ -494,4 +496,6 @@ project file and as `BoolPoint`s through `project.xml`; plugin lanes stay out of
 don't; a linear automation segment from -12 dB to 0 dB rendered through the VST3 gain test plugin as breakpoints with
 linear interpolation follows the exact gain at every sample, and the same segment rendered through the CLAP gain test
 plugin with sampled values nulls with it within the sampled grid's tolerance; many curved lanes in one interpolating
-slot stop adding their 32-frame interior breakpoints once half of the event buffer is full.
+slot stop adding their 32-frame interior breakpoints once half of the event buffer is full. `tests/automation_tests.cpp`
+also checks that a change a plugin marks `DontRecord` updates the document's value without writing automation, and
+`tests/pluginslots_tests.cpp` checks that the flag reaches the engine's change queue.

@@ -4994,6 +4994,10 @@ namespace gnubase::engine
 		bool wrote = false;
 		for (const Json& change : parameters.at("changes"))
 		{
+			// A change the plugin marked DontRecord, e.g. a mapped controller or a value its processor reported,
+			// updates the document's value above but the host mustn't record it as automation.
+			if (!change.value("record", true))
+				continue;
 			AutomationWrite write;
 			TransportStamp& stamp = write.stamp.emplace();
 			stamp.playing = change.value("playing", true);
@@ -8111,13 +8115,13 @@ namespace gnubase::engine
 					context.markUnchanged();
 				return Json::object();
 			});
-		const Json pluginChange =
-			objectSchema({{"kind", enumSchema({"value", "begin", "end"})}, {"value", numberSchema},
-							 {"position", {{"type", "integer"}}}, {"playing", booleanSchema},
-							 {"lap", {{"type", "integer"}}}, {"arrangerJumps", {{"type", "integer"}}},
-							 {"locates", {{"type", "integer"}}}, {"lapFrom", {{"type", "integer"}}},
-							 {"arrangerJumpFrom", {{"type", "integer"}}}, {"gesture", {{"type", "integer"}}}},
-				{"kind", "value", "position"});
+		const Json pluginChange = objectSchema(
+			{{"kind", enumSchema({"value", "begin", "end"})}, {"value", numberSchema},
+				{"position", {{"type", "integer"}}}, {"playing", booleanSchema}, {"lap", {{"type", "integer"}}},
+				{"arrangerJumps", {{"type", "integer"}}}, {"locates", {{"type", "integer"}}},
+				{"lapFrom", {{"type", "integer"}}}, {"arrangerJumpFrom", {{"type", "integer"}}},
+				{"gesture", {{"type", "integer"}}}, {"record", booleanSchema}},
+			{"kind", "value", "position"});
 		addEdit(
 			engine,
 			{"automation.pluginChanges", 1,
@@ -8128,9 +8132,11 @@ namespace gnubase::engine
 				"stamp and not by a later transport state, and a gesture's end releases the lane (touch automation, "
 				"reference manual pp. 870-872). A change whose locates is older than the transport's now was queued "
 				"before a locate and is dropped rather than open a pass at its old position; a gesture's end is still "
-				"applied, releasing the lane as of now (#2541). A change to a parameter the document doesn't list, "
-				"such as a read-only meter or a hidden one, is skipped and the result says so. The document's values "
-				"of the slot's parameters follow the plugin's.",
+				"applied, releasing the lane as of now (#2541). A change the plugin marked DontRecord (record false, "
+				"e.g. a mapped controller or a value its processor reported) updates the document's value without "
+				"writing automation. A change to a parameter the document doesn't list, such as a read-only meter or a "
+				"hidden one, is skipped and the result says so. The document's values of the slot's parameters follow "
+				"the plugin's.",
 				objectSchema({{"slot", idSchema}, {"parameter", {{"type", "integer"}}},
 								 {"changes", arraySchema(pluginChange)}, {"merge", {{"type", "string"}}}},
 					{"slot", "parameter", "changes"}),
