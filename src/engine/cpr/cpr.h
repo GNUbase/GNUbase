@@ -53,6 +53,15 @@ namespace gnubase::engine::cpr
 		std::size_t bodyOffset = 0;     // in the file
 		std::size_t bodySize = 0;
 		std::size_t definition = 0; // of an instance, the offset its tag refers to; 0 otherwise
+		// The records found inside this one's body, in file order, and in their own children likewise. A body is a mix
+		// of the class's own fields and nested records, so these are found by scanning for tags, exactly as the format
+		// intends; a class's fields are what lies between them.
+		std::vector<Record> children;
+
+		// The first child of that class, or nullptr. The class names are the format's, so a caller asks for them.
+		const Record* child(const std::string& className) const;
+		// The children of that class, in file order.
+		std::vector<const Record*> childrenOf(const std::string& className) const;
 	};
 
 	// A section: what its ROOT chunk names, and the top-level records of its ARCH payload in file order.
@@ -95,6 +104,83 @@ namespace gnubase::engine::cpr
 		// The section of that name, or nullptr. "Arrangement1" holds the arrangement.
 		const Section* findSection(const std::string& name) const;
 	};
+
+	// The name and the two document ids that open an event list ("MListNode") and a MIDI part ("MMidiPart"). The
+	// master list of a project has no ids, only the name and the count.
+	struct ListHeader
+	{
+		std::string name;
+		bool hasIds = false;
+		std::uint64_t firstId = 0;
+		std::uint64_t secondId = 0;
+		std::uint32_t count = 0;  // child records that follow
+		std::size_t children = 0; // file offset where they begin
+	};
+
+	ListHeader readListHeader(const Document& document, const Record& record);
+
+	// One property of an event: four raw bytes that name it, a type, and a value.
+	struct EventProperty
+	{
+		std::string tag;
+		std::uint16_t type = 0; // 1 integer, 4 double, 8 string
+		std::uint64_t integer = 0;
+		double number = 0;
+		std::string text;
+	};
+
+	struct MidiEvent
+	{
+		std::uint8_t status = 0; // note on 0x90, off 0x80, controller 0xB0, program change 0xC0, ...
+		double position = 0;     // ticks from the part's start
+		std::uint8_t channel = 0;
+		std::uint8_t data1 = 0;  // key, controller or program number
+		std::uint8_t data2 = 0;  // velocity or value
+		std::uint16_t flags = 0; // bit 0x0002 is muted
+		std::vector<EventProperty> properties;
+		double duration = 0;              // notes only
+		std::uint8_t releaseVelocity = 0; // notes only
+		std::vector<std::uint8_t> sysex;  // system exclusive only
+	};
+
+	struct MidiPart
+	{
+		std::string name;
+		std::uint32_t eventCount = 0;
+		std::vector<MidiEvent> events;
+		// False when the stream stopped at an event this reader does not decode: a property of a type it does not know,
+		// or an object where an event should be that is not laid out as the format says. `events` then holds what came
+		// before. Score objects (status 0) are skipped, so they do not stop a part.
+		bool complete = false;
+	};
+
+	MidiPart readMidiPart(const Document& document, const Record& record);
+
+	struct TempoPoint
+	{
+		double secondsPerBeat = 0; // 60 / BPM
+		double seconds = 0;        // when it starts
+		double ticks = 0;          // the same moment on the tick grid
+		std::uint16_t curve = 0;   // 0 step, 1 ramp
+	};
+
+	struct TempoTrack
+	{
+		std::vector<TempoPoint> points;
+		float fixedTempo = 0;   // the inactive fixed tempo, in BPM
+		std::uint16_t mode = 0; // 1: the fixed tempo overrides the points
+	};
+
+	TempoTrack readTempoTrack(const Document& document, const Record& record);
+
+	struct SignaturePoint
+	{
+		std::uint32_t ticks = 0;
+		std::uint16_t numerator = 0;
+		std::uint16_t denominator = 0;
+	};
+
+	std::vector<SignaturePoint> readSignatureTrack(const Document& document, const Record& record);
 
 	// Reads a file, or bytes already in memory (`name` only labels errors). Throws Error on anything that does not add
 	// up: an unknown magic, a chunk or a body that runs past its parent, a record that is not a definition, a base

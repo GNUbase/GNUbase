@@ -27,9 +27,39 @@ namespace gnubase::test
 			std::string name; // the class, and for an instance the class it instantiates
 			std::uint16_t version = 0;
 			std::vector<std::uint8_t> body;
+			// Records nested in this one's body, written after `body`: a parent's fields come first, then its children.
+			// They have to be definitions: an instance's tag refers to an offset in the ARCH payload, which this
+			// builder only knows for the records it writes at the top level.
+			std::vector<Record> children;
 			// Added to the length the builder writes for the body, so that a test can make the one mistake a damaged
 			// file makes: a body that is longer or shorter than the section holds.
 			std::ptrdiff_t bodySizeDelta = 0;
+		};
+
+		struct Note
+		{
+			std::uint8_t key = 60;
+			std::uint8_t velocity = 100;
+			std::uint8_t channel = 0;
+			double position = 0;   // ticks from the start of the part
+			double duration = 120; // ticks
+		};
+
+		struct Part
+		{
+			std::string name;
+			double start = 0; // ticks on the timeline
+			double length = 1920;
+			double offset = 0; // ticks into the part's own content
+			std::vector<Note> notes;
+			// Class names of objects that follow the notes inside the event list, the way 15.x stores score events.
+			std::vector<std::string> objects;
+		};
+
+		struct Track
+		{
+			std::string name;
+			std::vector<Part> parts;
 		};
 
 		// One section: what its ROOT chunk names and the records of its ARCH chunk.
@@ -51,10 +81,16 @@ namespace gnubase::test
 			bool projectLayouts = true;
 			// Whether the strings inside bodies carry the UTF-8 BOM after their NUL. Never true before 5.x.
 			bool bom = true;
+			// Whether that BOM counts towards the length, the way 15.x writes some names, instead of following it.
+			bool bomInLength = false;
 			// A save that broke off: the last chunk gets a size of 0, which means "to the end of the file".
 			bool zeroSizeLastChunk = false;
 			// Empty means the sections of `oldLayout`; a test that needs something specific fills this in.
 			std::vector<Section> sections;
+
+			// Tracks on the timeline, in order, or none: then the arrangement holds no track list and the file is only
+			// as interesting as its sections.
+			std::vector<Track> tracks;
 
 			// The version block. The application name is the vendor's, which the naming rules keep out of this
 			// repository, so a fixture names itself.
@@ -68,7 +104,7 @@ namespace gnubase::test
 		};
 
 		// A string as bodies store them: u32 length including the NUL, the text, the NUL, and with `bom` a UTF-8 BOM.
-		std::vector<std::uint8_t> string(const std::string& text, bool bom);
+		std::vector<std::uint8_t> string(const std::string& text, bool bom, bool bomInLength = false);
 
 		// The whole file. Throws std::logic_error for a spec that cannot be built, such as an instance of a class no
 		// earlier record defines.

@@ -61,13 +61,18 @@ namespace gnubase::test::cprfixture
 				switch (record.kind)
 				{
 				case Record::Kind::Definition:
+				{
+					// A parent's fields come first, its children after them, and the announced length covers both.
+					const Bytes children = archPayload(record.children, width);
 					definitions[record.name] = payload.size();
 					appendNumber(payload, allOnes(width), width);
 					appendName(payload, record.name);
 					appendNumber(payload, record.version, 2);
-					appendNumber(payload, bodySize(record), width);
+					appendNumber(payload, bodySize(record) + children.size(), width);
 					append(payload, record.body);
+					append(payload, children);
 					break;
+				}
 				case Record::Kind::BaseClass:
 					appendNumber(payload, allOnes(width) - 1, width);
 					appendName(payload, record.name);
@@ -161,12 +166,93 @@ namespace gnubase::test::cprfixture
 			record.body = std::move(body);
 			return record;
 		}
+
+		// A big-endian f64, which is how the format stores positions, lengths and durations.
+		void appendReal(Bytes& to, double value)
+		{
+			std::uint64_t bits = 0;
+			std::memcpy(&bits, &value, sizeof bits);
+			for (std::size_t i = 0; i < 8; ++i)
+				to.push_back(static_cast<std::uint8_t>(bits >> (8 * (7 - i))));
+		}
+
+		// The header an event list and a MIDI part share: a zero, the two document ids, and how many entries follow.
+		Bytes listHeader(std::size_t width, std::uint32_t count)
+		{
+			Bytes header;
+			appendNumber(header, 0, 4);
+			appendNumber(header, 610, width);
+			appendNumber(header, 879, width);
+			appendNumber(header, count, 4);
+			return header;
+		}
+
+		// A part: its name, that header, no class declarations, then its notes as event records.
+		Bytes midiPartBody(const Part& part, std::size_t width, bool bom, bool bomInLength)
+		{
+			Bytes body = string(part.name, bom, bomInLength);
+			append(body, listHeader(width, static_cast<std::uint32_t>(part.notes.size() + part.objects.size())));
+			// A part with no events has no declaration byte at all: its body ends after the header.
+			if (!part.notes.empty())
+				body.push_back(0); // no class declarations: this part declares nothing
+			for (const Note& note : part.notes)
+			{
+				body.push_back(0x90); // note on
+				appendReal(body, note.position);
+				body.push_back(note.channel);
+				body.push_back(note.key);
+				body.push_back(note.velocity);
+				appendNumber(body, 0, 2); // flags
+				appendNumber(body, 0, 2); // reserved
+				appendNumber(body, 0, 2); // no properties
+				appendReal(body, note.duration);
+				for (int i = 0; i < 16; ++i)
+					body.push_back(0);
+				body.push_back(0); // release velocity
+			}
+			// An object in the event list: a status byte of 0, then the object with its own body.
+			for (const std::string& object : part.objects)
+			{
+				body.push_back(0);
+				appendNumber(body, width == 8 ? ~std::uint64_t(0) : 0xFFFFFFFF, width); // the -1 tag
+				Bytes name(object.begin(), object.end());
+				name.push_back(0); // this name is NUL-terminated, without a BOM
+				appendNumber(body, static_cast<std::uint32_t>(name.size()), 4);
+				body.insert(body.end(), name.begin(), name.end());
+				appendNumber(body, 1, 2); // version
+				const Bytes payload(8, 0);
+				appendNumber(body, static_cast<std::uint32_t>(payload.size()), width);
+				body.insert(body.end(), payload.begin(), payload.end());
+			}
+			return body;
+		}
+
+		// One track: an event list whose children are its parts, each a timeline event with the part itself inside.
+		Record listNode(const Track& track, std::size_t width, bool bom, bool bomInLength)
+		{
+			Record list = definition("MListNode", 6);
+			list.body = string(track.name, bom, bomInLength);
+			append(list.body, listHeader(width, static_cast<std::uint32_t>(track.parts.size())));
+			for (const Part& part : track.parts)
+			{
+				Record event = definition("MMidiPartEvent", 2);
+				appendNumber(event.body, 0, 2); // the u16 every timeline event starts with
+				appendReal(event.body, part.start);
+				appendReal(event.body, part.length);
+				appendReal(event.body, part.offset);
+				event.children.push_back(definition("MMidiPart", 2, midiPartBody(part, width, bom, bomInLength)));
+				list.children.push_back(std::move(event));
+			}
+			return list;
+		}
 	}
 
-	Bytes string(const std::string& text, bool bom)
+	// `bomInLength` covers the UTF-8 BOM with the length, the way 15.x writes some names; the older form counts the
+	// text and its NUL and puts the BOM after them.
+	Bytes string(const std::string& text, bool bom, bool bomInLength)
 	{
 		Bytes bytes;
-		appendNumber(bytes, text.size() + 1, 4);
+		appendNumber(bytes, text.size() + 1 + (bom && bomInLength ? 3 : 0), 4);
 		append(bytes, text);
 		bytes.push_back(0);
 		if (bom)
@@ -181,11 +267,30 @@ namespace gnubase::test::cprfixture
 	std::vector<Section> defaultSections(const Spec& spec)
 	{
 		std::vector<Section> sections;
-		const Bytes blob = string("fixture", spec.bom);
+		const Bytes blob = string("fixture", spec.bom, spec.bomInLength);
+		const std::size_t width = spec.wide ? 8 : 4;
 
-		Section arrangement = withRecords("Arrangement1", "PArrangement",
-			{baseClass("GDocument"), baseClass("CmObject"), definition("PArrangement", 4), definition("MRoot", 7),
-				instance("MRoot", blob)});
+		// Without tracks the arrangement is flat, which is all the record layer needs. With tracks it nests the way a
+		// real one does: the arrangement holds the root, which holds the track list, which holds one list per track.
+		std::vector<Record> arrangementRecords{baseClass("GDocument"), baseClass("CmObject")};
+		if (spec.tracks.empty())
+		{
+			arrangementRecords.push_back(definition("PArrangement", 4));
+			arrangementRecords.push_back(definition("MRoot", 7));
+			arrangementRecords.push_back(instance("MRoot", blob));
+		}
+		else
+		{
+			Record trackList = definition("MTrackList", 0);
+			for (const Track& track : spec.tracks)
+				trackList.children.push_back(listNode(track, width, spec.bom, spec.bomInLength));
+			Record root = definition("MRoot", 7);
+			root.children.push_back(std::move(trackList));
+			Record arrangement = definition("PArrangement", 4);
+			arrangement.children.push_back(std::move(root));
+			arrangementRecords.push_back(std::move(arrangement));
+		}
+		Section arrangementSection = withRecords("Arrangement1", "PArrangement", std::move(arrangementRecords));
 
 		Section version = withRecords(
 			"Version", "PAppVersion", {baseClass("CmObject"), definition("PAppVersion", 2, appVersionBody(spec))});
@@ -202,7 +307,7 @@ namespace gnubase::test::cprfixture
 
 		if (spec.oldLayout)
 		{
-			sections.push_back(arrangement);
+			sections.push_back(arrangementSection);
 			sections.push_back(devices);
 			sections.push_back(windowLayouts);
 			if (spec.projectLayouts)
@@ -212,7 +317,7 @@ namespace gnubase::test::cprfixture
 		}
 
 		sections.push_back(version);
-		sections.push_back(arrangement);
+		sections.push_back(arrangementSection);
 		if (spec.guidSection)
 			sections.push_back(guid);
 		sections.push_back(devices);

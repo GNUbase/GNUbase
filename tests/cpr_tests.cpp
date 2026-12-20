@@ -18,7 +18,12 @@ using Catch::Matchers::ContainsSubstring;
 using gnubase::engine::cpr::Container;
 using gnubase::engine::cpr::Document;
 using gnubase::engine::cpr::Error;
+using gnubase::engine::cpr::ListHeader;
+using gnubase::engine::cpr::MidiPart;
 using gnubase::engine::cpr::Record;
+using gnubase::engine::cpr::TempoTrack;
+using gnubase::test::cprfixture::Note;
+using gnubase::test::cprfixture::Part;
 using gnubase::test::cprfixture::Spec;
 
 namespace
@@ -34,6 +39,68 @@ namespace
 		for (const auto& section : document.sections)
 			names.push_back(section.name);
 		return names;
+	}
+
+	// The first record of a class anywhere below `record`, depth first.
+	const Record* find(const Record& record, const std::string& className)
+	{
+		for (const Record& child : record.children)
+		{
+			if (child.className == className)
+				return &child;
+		}
+		for (const Record& child : record.children)
+		{
+			if (const Record* found = find(child, className))
+				return found;
+		}
+		return nullptr;
+	}
+
+	void collect(const Record& record, const std::string& className, std::vector<const Record*>& out)
+	{
+		for (const Record& child : record.children)
+		{
+			if (child.className == className)
+				out.push_back(&child);
+			collect(child, className, out);
+		}
+	}
+
+	// The track list of a project, which is the object everything musical hangs from.
+	const Record* trackListOf(const Document& document)
+	{
+		const auto* arrangement = document.findSection("Arrangement1");
+		if (arrangement == nullptr || arrangement->records.empty())
+			return nullptr;
+		const Record* trackList = find(arrangement->records.back(), "MTrackList");
+		return trackList;
+	}
+
+	// Whether any record of `className` below `root` decodes into something `decode` accepts. The tolerant record walk
+	// of the reader also takes a field name in a dense blob for a class definition, so a record may carry a class name
+	// and still not be an instance of it: then its decode throws, which says "not this class", not "broken file".
+	template <typename Decode> bool decodesAny(const Record& root, const std::string& className, Decode decode)
+	{
+		std::vector<const Record*> records;
+		collect(root, className, records);
+		for (const Record* record : records)
+		{
+			try
+			{
+				if (decode(*record))
+					return true;
+			}
+			catch (const Error&)
+			{
+			}
+		}
+		return false;
+	}
+
+	std::string dataFile(const char* name)
+	{
+		return (std::filesystem::path(GNUBASE_TEST_DATA_DIR) / "cpr" / name).u8string();
 	}
 }
 
@@ -246,6 +313,160 @@ TEST_CASE("the project files of every generation parse", "[unit][cpr]")
 	}
 }
 
+TEST_CASE("the records of a body are its children", "[unit][cpr]")
+{
+	Spec spec;
+	spec.tracks.push_back({"Drums", {{"Drum Part", 0, 1920, 0, {{36, 100, 0, 0, 120}}}}});
+	const Document document = read(spec);
+
+	const auto* arrangement = document.findSection("Arrangement1");
+	REQUIRE(arrangement != nullptr);
+	// The arrangement nests the way a real one does: the arrangement holds the root, the root the track list.
+	const Record* root = arrangement->records.back().child("MRoot");
+	REQUIRE(root != nullptr);
+	const Record* trackList = root->child("MTrackList");
+	REQUIRE(trackList != nullptr);
+	REQUIRE(trackList->children.size() == 1);
+
+	const Record& list = trackList->children.front();
+	CHECK(list.className == "MListNode");
+	REQUIRE(list.children.size() == 1);
+	CHECK(list.children.front().className == "MMidiPartEvent");
+	REQUIRE(list.children.front().children.size() == 1);
+	CHECK(list.children.front().children.front().className == "MMidiPart");
+	CHECK(list.childrenOf("MMidiPartEvent").size() == 1);
+	CHECK(list.child("MMidiPart") == nullptr); // it is a grandchild, not a child
+}
+
+TEST_CASE("an event list names a track and counts its parts", "[unit][cpr]")
+{
+	Spec spec;
+	spec.tracks.push_back({"Drums", {Part{"One", 0, 1920, 0, {}}, Part{"Two", 1920, 960, 0, {}}}});
+	const Document document = read(spec);
+
+	const Record* trackList = trackListOf(document);
+	REQUIRE(trackList != nullptr);
+	REQUIRE(!trackList->children.empty());
+	const ListHeader header = gnubase::engine::cpr::readListHeader(document, trackList->children.front());
+
+	CHECK(header.name == "Drums");
+	CHECK(header.hasIds);
+	CHECK(header.count == 2);
+	// The two ids are the same for every list of a document, which is why they are part of the header.
+	CHECK(header.firstId == 610);
+	CHECK(header.secondId == 879);
+}
+
+TEST_CASE("a MIDI part decodes its notes", "[unit][cpr]")
+{
+	Spec spec;
+	spec.tracks.push_back({"Drums", {{"Fill", 0, 1920, 0, {{36, 100, 0, 0, 120}, {38, 90, 0, 480, 240}}}}});
+	const Document document = read(spec);
+
+	const Record* trackList = trackListOf(document);
+	REQUIRE(trackList != nullptr);
+	const Record* part = find(trackList->children.front(), "MMidiPart");
+	REQUIRE(part != nullptr);
+	const MidiPart midi = gnubase::engine::cpr::readMidiPart(document, *part);
+
+	CHECK(midi.name == "Fill");
+	CHECK(midi.eventCount == 2);
+	REQUIRE(midi.events.size() == 2);
+	CHECK(midi.complete);
+	CHECK(midi.events[0].status == 0x90);
+	CHECK(midi.events[0].channel == 0);
+	CHECK(midi.events[0].position == 0.0);
+	CHECK(midi.events[0].data1 == 36);
+	CHECK(midi.events[0].data2 == 100);
+	CHECK(midi.events[0].duration == 120.0);
+	CHECK(midi.events[1].data1 == 38);
+	CHECK(midi.events[1].data2 == 90);
+	CHECK(midi.events[1].position == 480.0);
+	CHECK(midi.events[1].duration == 240.0);
+}
+
+TEST_CASE("a part without events ends after its header", "[unit][cpr]")
+{
+	// The declaration byte is absent in that case, the one place the format breaks its own pattern.
+	Spec spec;
+	spec.tracks.push_back({"Drums", {Part{"Empty", 0, 1920, 0, {}}}});
+	const Document document = read(spec);
+
+	const Record* trackList = trackListOf(document);
+	REQUIRE(trackList != nullptr);
+	const Record* part = find(trackList->children.front(), "MMidiPart");
+	REQUIRE(part != nullptr);
+	const MidiPart midi = gnubase::engine::cpr::readMidiPart(document, *part);
+
+	CHECK(midi.name == "Empty");
+	CHECK(midi.eventCount == 0);
+	CHECK(midi.events.empty());
+	CHECK(midi.complete);
+}
+
+TEST_CASE("a name reads the same with the BOM inside or after its length", "[unit][cpr]")
+{
+	// The older writer counts the text and its NUL and puts the BOM after them; 15.x counts all four.
+	for (const bool bomInLength : {false, true})
+	{
+		Spec spec;
+		spec.bomInLength = bomInLength;
+		spec.tracks.push_back({"Drums", {{"Fill", 0, 1920, 0, {{36, 100, 0, 0, 120}}}}});
+		const Document document = read(spec);
+
+		const Record* trackList = trackListOf(document);
+		REQUIRE(trackList != nullptr);
+		const Record* part = find(trackList->children.front(), "MMidiPart");
+		REQUIRE(part != nullptr);
+		CHECK(gnubase::engine::cpr::readMidiPart(document, *part).name == "Fill");
+	}
+}
+
+TEST_CASE("a part skips an object where an event belongs", "[unit][cpr]")
+{
+	// 15.x stores score events in the same list as the notes, an object with a status byte of 0 before it.
+	Spec spec;
+	spec.tracks.push_back({"Strings", {{"Chorus", 0, 1920, 0, {{60, 100, 0, 0, 480}}, {"MScoreEvent"}}}});
+	const Document document = read(spec);
+
+	const Record* trackList = trackListOf(document);
+	REQUIRE(trackList != nullptr);
+	const Record* part = find(trackList->children.front(), "MMidiPart");
+	REQUIRE(part != nullptr);
+	const MidiPart midi = gnubase::engine::cpr::readMidiPart(document, *part);
+
+	CHECK(midi.eventCount == 2);
+	REQUIRE(midi.events.size() == 1); // the object is not a note
+	CHECK(midi.complete);
+	CHECK(midi.events.front().data1 == 60);
+	CHECK(midi.events.front().duration == 480.0);
+}
+
+TEST_CASE("tempo and time signature come out of a real project", "[unit][cpr]")
+{
+	const Document document = gnubase::engine::cpr::readFile(dataFile("cpr-2.2-midi.cpr"));
+	const auto* arrangement = document.findSection("Arrangement1");
+	REQUIRE(arrangement != nullptr);
+	REQUIRE(!arrangement->records.empty());
+	const Record& root = arrangement->records.back();
+	REQUIRE(root.className == "PArrangement");
+
+	const Record* tempoRecord = find(root, "MTempoTrackEvent");
+	REQUIRE(tempoRecord != nullptr);
+	const TempoTrack tempo = gnubase::engine::cpr::readTempoTrack(document, *tempoRecord);
+	REQUIRE(!tempo.points.empty());
+	CHECK(tempo.points.front().ticks == 0.0);
+	CHECK(std::abs(60.0 / tempo.points.front().secondsPerBeat - 120.0) < 0.001);
+
+	const Record* signatureRecord = find(root, "MSignatureTrackEvent");
+	REQUIRE(signatureRecord != nullptr);
+	const auto signatures = gnubase::engine::cpr::readSignatureTrack(document, *signatureRecord);
+	REQUIRE(!signatures.empty());
+	CHECK(signatures.front().ticks == 0);
+	CHECK(signatures.front().numerator == 4);
+	CHECK(signatures.front().denominator == 4);
+}
+
 TEST_CASE("every project file of a corpus parses", "[.][cpr][corpus]")
 {
 	// Opt in with a folder of project files, such as the demos the reference application ships with:
@@ -255,6 +476,10 @@ TEST_CASE("every project file of a corpus parses", "[.][cpr][corpus]")
 		SKIP("set GNUBASE_CPR_CORPUS to a folder of project files");
 
 	std::size_t found = 0;
+	std::size_t decodedParts = 0;
+	std::size_t partialParts = 0;
+	std::size_t notAPart = 0;
+	std::size_t events = 0;
 	std::vector<std::string> failures;
 	for (const auto& entry : std::filesystem::recursive_directory_iterator(folder))
 	{
@@ -270,7 +495,68 @@ TEST_CASE("every project file of a corpus parses", "[.][cpr][corpus]")
 		++found;
 		try
 		{
-			gnubase::engine::cpr::readFile(path);
+			const Document document = gnubase::engine::cpr::readFile(path);
+			const auto* arrangement = document.findSection("Arrangement1");
+			if (arrangement == nullptr || arrangement->records.empty())
+			{
+				failures.push_back(entry.path().filename().u8string() + ": no arrangement");
+				continue;
+			}
+			const Record& root = arrangement->records.back();
+
+			// Every part of the track list must decode, and must say so when it does not reach its last event.
+			const std::string file = entry.path().filename().u8string();
+			std::size_t decodedHere = 0;
+			std::vector<const Record*> parts;
+			collect(root, "MMidiPart", parts);
+			for (const Record* part : parts)
+			{
+				try
+				{
+					const MidiPart decoded = gnubase::engine::cpr::readMidiPart(document, *part);
+					++decodedHere;
+					++decodedParts;
+					events += decoded.events.size();
+					if (!decoded.complete)
+					{
+						++partialParts;
+						WARN(path << ": part \"" << decoded.name << "\" holds " << decoded.events.size() << " of "
+								  << decoded.eventCount << " events");
+					}
+				}
+				catch (const Error&)
+				{
+					++notAPart;
+				}
+			}
+
+			// The track lists say how many parts they hold, which is the number this walk has to find. An empty
+			// project declares none, so it is not a failure.
+			std::size_t declared = 0;
+			std::vector<const Record*> lists;
+			collect(root, "MListNode", lists);
+			for (const Record* list : lists)
+			{
+				try
+				{
+					const ListHeader header = gnubase::engine::cpr::readListHeader(document, *list);
+					if (header.hasIds) // the master list of the project counts tracks, not parts
+						declared += header.count;
+				}
+				catch (const Error&)
+				{
+				}
+			}
+			if (declared > 0 && decodedHere == 0)
+				failures.push_back(file + ": " + std::to_string(declared) + " parts declared, none decoded");
+
+			// The tempo and time signature tracks of a project are always there and always hold a first point.
+			if (!decodesAny(root, "MTempoTrackEvent", [&](const Record& record)
+					{ return !gnubase::engine::cpr::readTempoTrack(document, record).points.empty(); }))
+				failures.push_back(file + ": no tempo point");
+			if (!decodesAny(root, "MSignatureTrackEvent", [&](const Record& record)
+					{ return !gnubase::engine::cpr::readSignatureTrack(document, record).empty(); }))
+				failures.push_back(file + ": no signature point");
 		}
 		catch (const std::exception& error)
 		{
@@ -278,7 +564,10 @@ TEST_CASE("every project file of a corpus parses", "[.][cpr][corpus]")
 		}
 	}
 
-	WARN(found << " project files in " << folder);
+	WARN(found << " project files in " << folder << ", " << decodedParts << " parts with " << events << " events, "
+			   << partialParts << " of them read only in part, " << notAPart << " named like a part but not one");
+	// The trees of dense blobs produce a few such records per project; a growing share means a real regression.
+	CHECK((notAPart == 0 || notAPart * 10 < decodedParts));
 	for (const std::string& failure : failures)
 		WARN(failure);
 	CHECK(found > 0);

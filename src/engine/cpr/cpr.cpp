@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/cpr/cpr.h"
 
+#include <algorithm>
+#include <array>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -22,9 +25,249 @@ namespace gnubase::engine::cpr
 			return byte >= 0x20 && byte < 0x7f;
 		}
 
+		// The NUL terminator and the UTF-8 BOM that marks a string as UTF-8 come in either order at the end of a
+		// string: both inside the declared length, or the text and its NUL inside it and the BOM after.
+		std::string trimmed(std::string value)
+		{
+			for (bool again = true; again;)
+			{
+				again = false;
+				if (value.size() >= 3 && value.compare(value.size() - 3, 3, "\xEF\xBB\xBF") == 0)
+				{
+					value.resize(value.size() - 3);
+					again = true;
+				}
+				if (!value.empty() && value.back() == '\0')
+				{
+					value.pop_back();
+					again = true;
+				}
+			}
+			return value;
+		}
+
+		// C++17 has no std::endian, so the one place that needs to know asks the machine itself.
+		bool bigEndianHost()
+		{
+			const std::uint16_t one = 1;
+			std::uint8_t first = 0;
+			std::memcpy(&first, &one, 1);
+			return first == 0;
+		}
+
 		[[noreturn]] void fail(const std::string& label, std::size_t offset, const std::string& what)
 		{
 			throw Error((label.empty() ? std::string() : label + ": ") + "at " + hex(offset) + ": " + what);
+		}
+
+		// A read position in one body, with every bound check in one place: big-endian numbers, length-prefixed
+		// strings, and raw bytes where the format has nothing better.
+		class Cursor
+		{
+		public:
+			Cursor(const std::vector<std::uint8_t>& bytes, std::size_t offset, std::size_t end, std::string what)
+				: m_bytes(&bytes), m_offset(offset), m_end(end), m_what(std::move(what))
+			{
+			}
+
+			std::size_t offset() const { return m_offset; }
+			std::size_t left() const { return m_offset < m_end ? m_end - m_offset : 0; }
+			bool done() const { return m_offset >= m_end; }
+
+			std::uint8_t byte()
+			{
+				need(1, "a byte");
+				return (*m_bytes)[m_offset++];
+			}
+
+			std::uint64_t number(std::size_t width, const char* what)
+			{
+				need(width, what);
+				std::uint64_t value = 0;
+				for (std::size_t i = 0; i < width; ++i)
+					value = (value << 8) | (*m_bytes)[m_offset + i];
+				m_offset += width;
+				return value;
+			}
+
+			// A big-endian f64 or f32: the bytes are read in file order and then reversed on a little-endian host, so
+			// that nothing here depends on how the machine lays out a float.
+			double real(const char* what)
+			{
+				need(8, what);
+				std::array<std::uint8_t, 8> raw{};
+				for (std::size_t i = 0; i < raw.size(); ++i)
+					raw[i] = byte();
+				if (!bigEndianHost())
+					std::reverse(raw.begin(), raw.end());
+				double value = 0;
+				std::memcpy(&value, raw.data(), sizeof value);
+				return value;
+			}
+
+			float real32(const char* what)
+			{
+				need(4, what);
+				std::array<std::uint8_t, 4> raw{};
+				for (std::size_t i = 0; i < raw.size(); ++i)
+					raw[i] = byte();
+				if (!bigEndianHost())
+					std::reverse(raw.begin(), raw.end());
+				float value = 0;
+				std::memcpy(&value, raw.data(), sizeof value);
+				return value;
+			}
+
+			std::vector<std::uint8_t> bytes(std::size_t count, const char* what)
+			{
+				need(count, what);
+				std::vector<std::uint8_t> out(m_bytes->begin() + static_cast<std::ptrdiff_t>(m_offset),
+					m_bytes->begin() + static_cast<std::ptrdiff_t>(m_offset + count));
+				m_offset += count;
+				return out;
+			}
+
+			void skip(std::size_t count, const char* what)
+			{
+				need(count, what);
+				m_offset += count;
+			}
+
+			// A string: u32 length that includes its NUL, the text, then optionally the UTF-8 BOM that says the text is
+			// really UTF-8.
+			std::string string(const char* what)
+			{
+				const std::size_t size = static_cast<std::size_t>(number(4, what));
+				need(size, what);
+				std::string value(m_bytes->begin() + static_cast<std::ptrdiff_t>(m_offset),
+					m_bytes->begin() + static_cast<std::ptrdiff_t>(m_offset + size));
+				m_offset += size;
+				value = trimmed(std::move(value));
+				if (m_end - m_offset >= 3 && (*m_bytes)[m_offset] == 0xEF && (*m_bytes)[m_offset + 1] == 0xBB &&
+					(*m_bytes)[m_offset + 2] == 0xBF)
+					m_offset += 3;
+				return value;
+			}
+
+		private:
+			void need(std::size_t count, const char* what)
+			{
+				if (m_offset > m_end || m_end - m_offset < count)
+					throw Error("at " + hex(m_offset) + ": " + m_what + " ends before its " + what);
+			}
+
+			const std::vector<std::uint8_t>* m_bytes;
+			std::size_t m_offset;
+			std::size_t m_end;
+			std::string m_what;
+		};
+
+		// The records inside a body, and inside theirs likewise. A body holds the class's own fields and the records
+		// nested in them, so tags have to be searched for rather than walked from a known start. A definition is
+		// recognised by its tag and a valid name, an instance by its tag and a definition already seen in the same ARCH
+		// payload; anything else is a field, which is what keeps a wrong guess rare.
+		void scanChildren(const std::vector<std::uint8_t>& bytes, std::size_t begin, std::size_t end,
+			std::size_t archStart, std::size_t width, std::map<std::size_t, std::string>& definitions, int depth,
+			std::vector<Record>& out)
+		{
+			if (depth > 24)
+				return;
+			const std::uint64_t allOnes = width == 8 ? ~std::uint64_t(0) : std::uint64_t(0xFFFFFFFF);
+			std::size_t offset = begin;
+			while (offset + width <= end)
+			{
+				std::uint64_t tag = 0;
+				for (std::size_t i = 0; i < width; ++i)
+					tag = (tag << 8) | bytes[offset + i];
+
+				if (tag == allOnes || tag == allOnes - 1)
+				{
+					const std::size_t lengthAt = offset + width;
+					if (lengthAt + 4 <= end)
+					{
+						std::uint64_t nameSize = 0;
+						for (std::size_t i = 0; i < 4; ++i)
+							nameSize = (nameSize << 8) | bytes[lengthAt + i];
+						const std::size_t nameAt = lengthAt + 4;
+						if (nameSize >= 2 && nameSize <= 96 && nameAt + nameSize <= end)
+						{
+							const std::uint8_t* first = bytes.data() + nameAt;
+							bool text = first[nameSize - 1] == 0;
+							for (std::size_t i = 0; text && i + 1 < nameSize; ++i)
+								text = printable(first[i]);
+							const std::size_t versionAt = nameAt + nameSize;
+							if (text && versionAt + 2 <= end)
+							{
+								Record record;
+								record.offset = offset - archStart;
+								record.className.assign(reinterpret_cast<const char*>(first), nameSize - 1);
+								record.classVersion =
+									static_cast<std::uint16_t>((bytes[versionAt] << 8) | bytes[versionAt + 1]);
+								std::size_t after = versionAt + 2;
+								if (tag == allOnes)
+								{
+									std::uint64_t bodySize = 0;
+									if (after + width <= end)
+									{
+										for (std::size_t i = 0; i < width; ++i)
+											bodySize = (bodySize << 8) | bytes[after + i];
+									}
+									after += width;
+									if (after <= end && bodySize <= end - after)
+									{
+										record.kind = Record::Kind::Definition;
+										record.bodyOffset = after;
+										record.bodySize = static_cast<std::size_t>(bodySize);
+										definitions[record.offset] = record.className;
+										scanChildren(bytes, record.bodyOffset, record.bodyOffset + record.bodySize,
+											archStart, width, definitions, depth + 1, record.children);
+										offset = record.bodyOffset + record.bodySize;
+										out.push_back(std::move(record));
+										continue;
+									}
+								}
+								else
+								{
+									record.kind = Record::Kind::BaseClass;
+									record.bodyOffset = after;
+									record.bodySize = 0;
+									offset = after;
+									out.push_back(std::move(record));
+									continue;
+								}
+							}
+						}
+					}
+				}
+				else if ((tag >> (width * 8 - 1)) != 0)
+				{
+					const std::size_t definition = static_cast<std::size_t>(tag & (allOnes >> 1));
+					const auto known = definitions.find(definition);
+					if (known != definitions.end() && offset + 2 * width <= end)
+					{
+						std::uint64_t bodySize = 0;
+						for (std::size_t i = 0; i < width; ++i)
+							bodySize = (bodySize << 8) | bytes[offset + width + i];
+						const std::size_t bodyAt = offset + 2 * width;
+						if (bodySize <= end - bodyAt)
+						{
+							Record record;
+							record.kind = Record::Kind::Instance;
+							record.className = known->second;
+							record.offset = offset - archStart;
+							record.definition = definition;
+							record.bodyOffset = bodyAt;
+							record.bodySize = static_cast<std::size_t>(bodySize);
+							scanChildren(bytes, record.bodyOffset, record.bodyOffset + record.bodySize, archStart,
+								width, definitions, depth + 1, record.children);
+							offset = record.bodyOffset + record.bodySize;
+							out.push_back(std::move(record));
+							continue;
+						}
+					}
+				}
+				++offset;
+			}
 		}
 
 		// A string of this format: u32 length that includes the terminating NUL, then optionally a UTF-8 BOM after it,
@@ -40,10 +283,10 @@ namespace gnubase::engine::cpr
 			offset += 4;
 			if (offset > end || end - offset < size)
 				fail(label, offset, "a string of " + std::to_string(size) + " bytes, which runs past its end");
-			const std::size_t text = size > 0 && bytes[offset + size - 1] == 0 ? size - 1 : size;
 			std::string value(bytes.begin() + static_cast<std::ptrdiff_t>(offset),
-				bytes.begin() + static_cast<std::ptrdiff_t>(offset + text));
+				bytes.begin() + static_cast<std::ptrdiff_t>(offset + size));
 			offset += size;
+			value = trimmed(std::move(value));
 			if (offset + 3 <= end && bytes[offset] == 0xEF && bytes[offset + 1] == 0xBB && bytes[offset + 2] == 0xBF)
 				offset += 3;
 			return value;
@@ -59,6 +302,7 @@ namespace gnubase::engine::cpr
 			{
 				readContainer();
 				readSections();
+				buildTree();
 				readVersion();
 			}
 
@@ -273,6 +517,28 @@ namespace gnubase::engine::cpr
 				}
 			}
 
+			// The records nested in every body, found once, so that a caller walks the object graph and not the bytes:
+			// an importer asks a record for its children, never for an offset.
+			void buildTree()
+			{
+				const std::size_t width = tagWidth();
+				for (Section& section : m_document.sections)
+				{
+					std::map<std::size_t, std::string> definitions;
+					for (const Record& record : section.records)
+					{
+						if (record.kind == Record::Kind::Definition)
+							definitions[record.offset] = record.className;
+					}
+					for (Record& record : section.records)
+					{
+						if (record.bodySize > 0)
+							scanChildren(m_document.bytes, record.bodyOffset, record.bodyOffset + record.bodySize,
+								section.archOffset, width, definitions, 0, record.children);
+					}
+				}
+			}
+
 			// The version block is the one body this layer decodes: it tells a caller which generation of the format
 			// the rest of the file is in.
 			void readVersion()
@@ -316,6 +582,215 @@ namespace gnubase::engine::cpr
 			Document& m_document;
 			const std::string m_label;
 		};
+	}
+
+	const Record* Record::child(const std::string& name) const
+	{
+		for (const Record& candidate : children)
+		{
+			if (candidate.className == name)
+				return &candidate;
+		}
+		return nullptr;
+	}
+
+	std::vector<const Record*> Record::childrenOf(const std::string& name) const
+	{
+		std::vector<const Record*> found;
+		for (const Record& candidate : children)
+		{
+			if (candidate.className == name)
+				found.push_back(&candidate);
+		}
+		return found;
+	}
+
+	ListHeader readListHeader(const Document& document, const Record& record)
+	{
+		const std::size_t width = document.container == Container::Rif2 ? 8 : 4;
+		const std::size_t end = record.bodyOffset + record.bodySize;
+		Cursor cursor(document.bytes, record.bodyOffset, end, "\"" + record.className + "\" body");
+		ListHeader header;
+		header.name = cursor.string("a name");
+
+		// Both forms start with a u32 that is always zero. What follows is either two document ids and a count, or, for
+		// the master list of a project, the children themselves, which begin with an object tag: the high bit of the
+		// next field is what tells the two apart, and it is clear for an id.
+		if (cursor.number(4, "the first field of the header") != 0)
+			throw Error("at " + hex(record.bodyOffset) + ": \"" + record.className + "\" does not start with zero");
+
+		bool ids = false;
+		if (cursor.left() >= width)
+		{
+			Cursor peek = cursor;
+			const std::uint64_t first = peek.number(width, "an id");
+			ids = (first >> (width * 8 - 1)) == 0;
+		}
+		if (ids && cursor.left() >= 2 * width + 4)
+		{
+			Cursor withIds = cursor;
+			header.hasIds = true;
+			header.firstId = withIds.number(width, "an id");
+			header.secondId = withIds.number(width, "an id");
+			header.count = static_cast<std::uint32_t>(withIds.number(4, "a count"));
+			header.children = withIds.offset();
+			return header;
+		}
+		header.hasIds = false;
+		header.count = static_cast<std::uint32_t>(record.children.size());
+		header.children = cursor.offset();
+		return header;
+	}
+
+	MidiPart readMidiPart(const Document& document, const Record& record)
+	{
+		const std::size_t width = document.container == Container::Rif2 ? 8 : 4;
+		const std::size_t end = record.bodyOffset + record.bodySize;
+		const std::uint64_t allOnes = width == 8 ? ~std::uint64_t(0) : std::uint64_t(0xFFFFFFFF);
+		const ListHeader header = readListHeader(document, record);
+
+		MidiPart part;
+		part.name = header.name;
+		part.eventCount = header.count;
+		Cursor cursor(document.bytes, header.children, end, "\"" + record.className + "\" body");
+		if (part.eventCount == 0)
+		{
+			// A part without events has no declaration byte at all: the body ends after the header.
+			part.complete = cursor.done();
+			return part;
+		}
+		if (cursor.done())
+			return part;
+
+		cursor.byte(); // the number of definitions that follow; the tags themselves say where they end
+		for (;;)
+		{
+			if (cursor.left() < width + 4 + 2)
+				break;
+			Cursor next = cursor;
+			const std::uint64_t tag = next.number(width, "an object tag");
+			if (tag != allOnes && tag != allOnes - 1)
+				break;
+			const std::size_t nameSize = static_cast<std::size_t>(next.number(4, "a class name length"));
+			if (nameSize < 2 || nameSize > 96 || next.left() < nameSize + 2)
+				break;
+			next.skip(nameSize + 2, "a class name and its version");
+			if (tag == allOnes)
+			{
+				if (next.left() < width)
+					break;
+				const std::size_t bodySize = static_cast<std::size_t>(next.number(width, "a body size"));
+				if (next.left() < bodySize)
+					break;
+				next.skip(bodySize, "a body");
+			}
+			cursor = next;
+		}
+
+		while (!cursor.done())
+		{
+			MidiEvent event;
+			event.status = cursor.byte();
+			if (event.status == 0)
+			{
+				// An object where an event belongs: 15.x stores score events inside the event list. It is not a
+				// note, so it is skipped, and the events after it still decode.
+				Cursor skip = cursor;
+				if (skip.left() < width + 4 + width)
+					return part;
+				if (skip.number(width, "an object tag") != allOnes)
+					return part;
+				const std::size_t nameSize = static_cast<std::size_t>(skip.number(4, "a class name length"));
+				if (nameSize < 2 || nameSize > 96 || skip.left() < nameSize + 2 + width)
+					return part;
+				skip.skip(nameSize + 2, "a class name and its version");
+				const std::size_t bodySize = static_cast<std::size_t>(skip.number(width, "an object body size"));
+				if (skip.left() < bodySize)
+					return part;
+				skip.skip(bodySize, "an object body");
+				cursor = skip;
+				continue;
+			}
+			event.position = cursor.real("an event position");
+			event.channel = cursor.byte();
+			event.data1 = cursor.byte();
+			event.data2 = cursor.byte();
+			event.flags = static_cast<std::uint16_t>(cursor.number(2, "event flags"));
+			cursor.skip(2, "an event's reserved field");
+			const std::size_t properties = static_cast<std::size_t>(cursor.number(2, "a property count"));
+			for (std::size_t i = 0; i < properties; ++i)
+			{
+				EventProperty property;
+				const std::vector<std::uint8_t> tag = cursor.bytes(4, "a property tag");
+				property.tag.assign(tag.begin(), tag.end());
+				property.type = static_cast<std::uint16_t>(cursor.number(2, "a property type"));
+				if (property.type == 1)
+					property.integer = cursor.number(8, "an integer property");
+				else if (property.type == 4)
+					property.number = cursor.real("a double property");
+				else if (property.type == 8)
+					property.text = cursor.string("a text property");
+				else
+					return part; // a property type this reader does not know
+				event.properties.push_back(std::move(property));
+			}
+			const std::uint8_t kind = event.status & 0xF0;
+			if (kind == 0x80 || kind == 0x90)
+			{
+				event.duration = cursor.real("a note duration");
+				cursor.skip(16, "a note's unused bytes");
+				event.releaseVelocity = cursor.byte();
+			}
+			else if (event.status == 0xF0)
+			{
+				cursor.number(4, "a SysEx length");
+				const std::size_t length = static_cast<std::size_t>(cursor.number(4, "a SysEx length"));
+				event.sysex = cursor.bytes(length, "a SysEx body");
+			}
+			part.events.push_back(std::move(event));
+		}
+		part.complete = true;
+		return part;
+	}
+
+	TempoTrack readTempoTrack(const Document& document, const Record& record)
+	{
+		Cursor cursor(document.bytes, record.bodyOffset, record.bodyOffset + record.bodySize,
+			"\"" + record.className + "\" body");
+		TempoTrack track;
+		const std::size_t count = static_cast<std::size_t>(cursor.number(4, "a tempo count"));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			TempoPoint point;
+			point.secondsPerBeat = cursor.real32("a tempo");
+			point.seconds = cursor.real("a tempo position");
+			point.ticks = cursor.real("a tempo tick");
+			point.curve = static_cast<std::uint16_t>(cursor.number(2, "a tempo curve"));
+			track.points.push_back(point);
+		}
+		if (!cursor.done())
+			track.fixedTempo = cursor.real32("a fixed tempo");
+		if (!cursor.done())
+			track.mode = static_cast<std::uint16_t>(cursor.number(2, "a tempo mode"));
+		return track;
+	}
+
+	std::vector<SignaturePoint> readSignatureTrack(const Document& document, const Record& record)
+	{
+		Cursor cursor(document.bytes, record.bodyOffset, record.bodyOffset + record.bodySize,
+			"\"" + record.className + "\" body");
+		std::vector<SignaturePoint> points;
+		const std::size_t count = static_cast<std::size_t>(cursor.number(4, "a signature count"));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			SignaturePoint point;
+			point.ticks = static_cast<std::uint32_t>(cursor.number(4, "a signature position"));
+			point.numerator = static_cast<std::uint16_t>(cursor.number(2, "a numerator"));
+			point.denominator = static_cast<std::uint16_t>(cursor.number(2, "a denominator"));
+			cursor.skip(8, "a signature's unused bytes");
+			points.push_back(point);
+		}
+		return points;
 	}
 
 	Document readFile(const std::string& path)
