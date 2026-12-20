@@ -2000,11 +2000,14 @@ TEST_CASE("the sample editor's shared copies dialog has no untranslated text in 
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(test::translated(shownDocument(app, "sample-editor").second));
 	app.call("sampleEditor.set", {{"selectionStart", 2000}, {"selectionEnd", 3000}});
+	// The button is always visible but is disabled until the editor has shown the selection, and a click on a
+	// disabled button opens no menu: wait for it to be enabled.
 	REQUIRE(app.waitUntil(
 		[&app, window]
 		{
 			const Json found = app.ui().dom(window, "#se-basic-commands", 0).at("elements");
-			return !found.empty() && found[0].at("visible") == true;
+			return !found.empty() && found[0].at("visible") == true &&
+				!found[0].value("attributes", Json::object()).contains("disabled");
 		}));
 	click(app, window, "#se-basic-commands");
 	REQUIRE(app.waitUntil(
