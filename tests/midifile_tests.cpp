@@ -151,7 +151,7 @@ namespace
 							  uint16_t release, uint8_t channel)
 		{
 			part.notes[id] =
-				Note{id, position, length, pitch, velocity, channel, release, {}, 1.0, 0.0, -1, false, {}, {}, {}};
+				Note{id, position, length, pitch, velocity, channel, release, {}, 1.0, 0.0, -1, false, {}, {}, {}, {}};
 		};
 		note(10, 0, g_quarter, 60, midi::velocityFromMidi1(100), midi::velocityFromMidi1(30), 0);
 		note(11, g_quarter / 2, g_quarter / 2, 64, midi::velocityFromMidi1(80), g_defaultReleaseVelocity, 1);
@@ -736,7 +736,7 @@ TEST_CASE("MIDI file export interpolates ramps of poly pressure and parameter co
 	Project project = midiProject();
 	MidiPart& part = addPart(project, 5, 0, 8 * g_quarter);
 	part.notes[7] = Note{7, 0, 2 * g_quarter, 60, midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 1.0,
-		0.0, -1, false, {}, {}, {}};
+		0.0, -1, false, {}, {}, {}, {}};
 	Controller pressure;
 	pressure.id = 1;
 	pressure.position = 0;
@@ -811,9 +811,9 @@ TEST_CASE("MIDI file export leaves poly pressure ramp values in the gap between 
 	Project project = midiProject();
 	MidiPart& part = addPart(project, 5, 0, 8 * g_quarter);
 	part.notes[1] = Note{1, 0, g_quarter / 2, 60, midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 1.0,
-		0.0, -1, false, {}, {}, {}};
+		0.0, -1, false, {}, {}, {}, {}};
 	part.notes[2] = Note{2, 2 * g_quarter, g_quarter / 2, 60, midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity,
-		{}, 1.0, 0.0, -1, false, {}, {}, {}};
+		{}, 1.0, 0.0, -1, false, {}, {}, {}, {}};
 	Controller from{3, 0, ControllerType::PolyPressure, 60, midi::controllerFromMidi1(0), 0, {}, {}};
 	Controller to{4, (2 * g_quarter) + (g_quarter / 4), ControllerType::PolyPressure, 60,
 		midi::controllerFromMidi1(127), 0, {}, {}, false, ControllerCurve::Ramp};
@@ -932,7 +932,7 @@ TEST_CASE("MIDI file export rescales positions far into the project exactly", "[
 	constexpr Ticks far = Ticks{1} << 34; // quarter notes: far * g_quarter * 480 doesn't fit 64 bits
 	MidiPart& part = addPart(project, 3, far * g_quarter, g_quarter);
 	part.notes[4] = Note{4, 0, g_quarter / 2, 60, midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 1.0,
-		0.0, -1, false, {}, {}, {}};
+		0.0, -1, false, {}, {}, {}, {}};
 	const midifile::File file = midifile::exportProject(project, {});
 	REQUIRE(file.tracks.size() == 2);
 	std::vector<int64_t> noteTicks;
@@ -951,7 +951,7 @@ TEST_CASE("MIDI file export ends a note where the next one of its pitch and chan
 						  MidiPart& part, ObjectId id, Ticks position, Ticks length, uint8_t pitch, uint8_t channel)
 	{
 		part.notes[id] = Note{id, position, length, pitch, velocity, channel, g_defaultReleaseVelocity, {}, 1.0, 0.0,
-			-1, false, {}, {}, {}};
+			-1, false, {}, {}, {}, {}};
 	};
 	MidiPart& first = addPart(project, 3, 0, 8 * g_quarter);
 	note(first, 10, 0, 2 * g_quarter, 60, 0);                     // B inside it: ends where B starts
@@ -992,7 +992,7 @@ TEST_CASE("MIDI file export writes what the notes' play probability and velocity
 	MidiPart& part = addPart(project, 3, 0, 8 * g_quarter);
 	for (ObjectId id = 1; id <= 32; ++id)
 		part.notes[id] = Note{id, static_cast<Ticks>(id - 1) * g_quarter / 4, g_quarter / 8, 60,
-			midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 0.5, -0.5, -1, false, {}, {}, {}};
+			midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 0.5, -0.5, -1, false, {}, {}, {}, {}};
 	std::vector<std::pair<int64_t, int>> expected;
 	for (const auto& [id, note] : part.notes)
 		if (midi::probabilityPlays(note, part.id))
@@ -1020,8 +1020,8 @@ TEST_CASE("MIDI file export leaves out muted parts, muted notes and muted contro
 	const uint16_t velocity = midi::velocityFromMidi1(100);
 	const auto note = [velocity](MidiPart& part, ObjectId id, Ticks position, uint8_t pitch, bool mute)
 	{
-		part.notes[id] = Note{
-			id, position, g_quarter, pitch, velocity, 0, g_defaultReleaseVelocity, {}, 1.0, 0.0, -1, mute, {}, {}, {}};
+		part.notes[id] = Note{id, position, g_quarter, pitch, velocity, 0, g_defaultReleaseVelocity, {}, 1.0, 0.0, -1,
+			mute, {}, {}, {}, {}};
 	};
 	const auto controller = [](MidiPart& part, ObjectId id, Ticks position, uint16_t number, bool muted)
 	{
