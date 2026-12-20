@@ -40,6 +40,30 @@ namespace gnubase::testplugins
 		public:
 			Synth() : TestPlugin({volumeParam(), releaseParam()}) {}
 
+			std::vector<Preset> presets() const override
+			{
+				return {{"Bright", "bright", "Synth", true}, {"Soft", "soft", "Synth", true}};
+			}
+
+			bool loadPreset(std::string_view key) override
+			{
+				if (key == "bright")
+				{
+					setParam(g_volumeId, -6.0);
+					setParam(g_releaseId, 20.0);
+				}
+				else if (key == "soft")
+				{
+					setParam(g_volumeId, -24.0);
+					setParam(g_releaseId, 400.0);
+				}
+				else
+				{
+					return false;
+				}
+				return true;
+			}
+
 			void resetState() override { m_voices = {}; }
 
 			// A released voice fades out within the longest release.

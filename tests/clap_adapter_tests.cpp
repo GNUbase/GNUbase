@@ -73,6 +73,7 @@ namespace
 								public plugin::HostState,
 								public plugin::HostAudioPorts,
 								public plugin::HostNotePorts,
+								public plugin::HostVoices,
 								public plugin::HostGui,
 								public plugin::HostTimers,
 								public plugin::HostFileDescriptors
@@ -84,7 +85,7 @@ namespace
 		void* extension(std::string_view id) override
 		{
 			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostState,
-				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostGui, plugin::HostTimers,
+				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostVoices, plugin::HostGui, plugin::HostTimers,
 				plugin::HostFileDescriptors>(this, id);
 		}
 
@@ -95,6 +96,7 @@ namespace
 		void markStateDirty() override { ++dirty; }
 		void rescanAudioPorts() override { ++audioPortRescans; }
 		void rescanNotePorts(uint32_t what) override { notePortRescans |= what; }
+		void voiceInfoChanged() override { ++voiceChanges; }
 		bool guiRequestResize(uint32_t width, uint32_t height) override
 		{
 			guiResizeWidth = width;
@@ -154,6 +156,7 @@ namespace
 		std::atomic<int> latencyChanges{0};
 		std::atomic<int> tailChanges{0};
 		std::atomic<int> dirty{0};
+		std::atomic<int> voiceChanges{0};
 		std::atomic<int> audioPortRescans{0};
 		std::atomic<uint32_t> notePortRescans{0};
 		std::atomic<int> guiResizeRequests{0};
@@ -531,6 +534,8 @@ namespace
 			bool audioInFlush = true;
 			int mainThreadCalls = 0;
 			int32_t renderMode = -1;
+			int voiceInfoCalls = 0;
+			bool voiceInfoMain = false;
 			uint32_t loadedContext = 0;
 			bool requestFromAudio =
 				false;              // the next block calls the host's main-thread functions from the audio thread
@@ -701,6 +706,9 @@ namespace
 			hostExtension<clap_host_state_t>(CLAP_EXT_STATE)->mark_dirty(g_host);
 			hostExtension<clap_host_audio_ports_t>(CLAP_EXT_AUDIO_PORTS)->rescan(g_host, CLAP_AUDIO_PORTS_RESCAN_NAMES);
 			hostExtension<clap_host_note_ports_t>(CLAP_EXT_NOTE_PORTS)->rescan(g_host, CLAP_NOTE_PORTS_RESCAN_NAMES);
+			if (const auto* hostVoices = hostExtension<clap_host_voice_info_t>(CLAP_EXT_VOICE_INFO);
+				hostVoices != nullptr)
+				hostVoices->changed(g_host);
 			if (const auto* hostGui = hostExtension<clap_host_gui_t>(CLAP_EXT_GUI); hostGui != nullptr)
 			{
 				hostGui->resize_hints_changed(g_host);
@@ -1219,6 +1227,20 @@ namespace
 		const clap_plugin_state_context_t g_stateContext = {saveState, loadState};
 		const clap_plugin_latency_t g_latency = {[](const clap_plugin_t*) -> uint32_t { return 12; }};
 		const clap_plugin_tail_t g_tail = {[](const clap_plugin_t*) -> uint32_t { return 480; }};
+		bool voiceInfo(const clap_plugin_t* /*plugin*/, clap_voice_info_t* info)
+		{
+			++g_record.voiceInfoCalls;
+			g_record.voiceInfoMain = isMain();
+			if (info == nullptr)
+				return false;
+			*info = clap_voice_info_t{};
+			info->voice_count = 4;
+			info->voice_capacity = 8;
+			info->flags = CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES;
+			return true;
+		}
+
+		const clap_plugin_voice_info_t g_voiceInfo = {voiceInfo};
 		const clap_plugin_render_t g_render = {[](const clap_plugin_t*) { return false; },
 			[](const clap_plugin_t*, clap_plugin_render_mode mode)
 			{
@@ -1256,7 +1278,7 @@ namespace
 #endif
 				{CLAP_EXT_PARAMS, &g_params}, {CLAP_EXT_STATE_CONTEXT, &g_stateContext},
 				{CLAP_EXT_PRESET_LOAD, &g_presetLoad}, {CLAP_EXT_LATENCY, &g_latency}, {CLAP_EXT_TAIL, &g_tail},
-				{CLAP_EXT_RENDER, &g_render}};
+				{CLAP_EXT_VOICE_INFO, &g_voiceInfo}, {CLAP_EXT_RENDER, &g_render}};
 			for (const auto& [name, extension] : extensions)
 			{
 				if (std::strcmp(id, name) == 0)
@@ -2354,6 +2376,80 @@ TEST_CASE("the CLAP test plugins' side-chain ports and layouts match the test fo
 	CHECK(testActivation.setAudioPortActive(true, 0, false));
 }
 
+TEST_CASE("a CLAP plugin's voice info passes the adapter", "[integration]")
+{
+	recorder::g_record.voiceInfoCalls = 0;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	auto* voices = plugin::extension<plugin::Voices>(*plugin);
+	REQUIRE(voices != nullptr);
+	plugin::VoiceInfo info;
+	CHECK(!voices->voiceInfo(info)); // CLAP allows it only while the plugin is active
+	CHECK(recorder::g_record.voiceInfoCalls == 0);
+	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
+	REQUIRE(voices->voiceInfo(info));
+	CHECK(recorder::g_record.voiceInfoMain);
+	CHECK(info.voiceCount == 4);
+	CHECK(info.voiceCapacity == 8);
+	CHECK(info.flags == plugin::VoiceInfo::OverlappingNotes);
+	plugin->deactivate();
+	CHECK(!voices->voiceInfo(info));
+}
+
+TEST_CASE("a CLAP plugin's voice info passes through a host process in every hosting mode", "[integration]")
+{
+	Pair pair("synth");
+	auto* clapVoices = plugin::extension<plugin::Voices>(*pair.clap);
+	auto* testVoices = plugin::extension<plugin::Voices>(*pair.test);
+	REQUIRE(clapVoices != nullptr);
+	REQUIRE(testVoices != nullptr);
+	plugin::VoiceInfo clapInfo;
+	CHECK(!clapVoices->voiceInfo(clapInfo)); // only while active
+	REQUIRE(pair.clap->activate(g_sampleRate, 1, g_maxFrames));
+	REQUIRE(pair.test->activate(g_sampleRate, 1, g_maxFrames));
+	plugin::VoiceInfo testInfo;
+	REQUIRE(clapVoices->voiceInfo(clapInfo));
+	REQUIRE(testVoices->voiceInfo(testInfo));
+	CHECK(clapInfo.voiceCount == 16);
+	CHECK(clapInfo.voiceCapacity == 32);
+	CHECK(clapInfo.flags == 0);
+	CHECK(clapInfo.voiceCount == testInfo.voiceCount);
+	CHECK(clapInfo.voiceCapacity == testInfo.voiceCapacity);
+	CHECK(clapInfo.flags == testInfo.flags);
+	pair.clap->deactivate();
+	pair.test->deactivate();
+
+	engine::plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	engine::plugins::HostManager manager(options);
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.create({clapId("synth"), testPlugin("synth"), "GNUbase"});
+	REQUIRE(remote->init());
+	REQUIRE(remote->activate(g_sampleRate, 1, g_maxFrames));
+	const auto check = [&]
+	{
+		auto* hosted = plugin::extension<plugin::Voices>(*remote);
+		REQUIRE(hosted != nullptr);
+		plugin::VoiceInfo info;
+		REQUIRE(hosted->voiceInfo(info));
+		CHECK(info.voiceCount == clapInfo.voiceCount);
+		CHECK(info.voiceCapacity == clapInfo.voiceCapacity);
+		CHECK(info.flags == clapInfo.flags);
+	};
+	check(); // per vendor, the default
+	for (const engine::plugins::HostingMode mode :
+		{engine::plugins::HostingMode::Shared, engine::plugins::HostingMode::PerVendor,
+			engine::plugins::HostingMode::PerPlugin, engine::plugins::HostingMode::PerInstance})
+	{
+		INFO(engine::plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		check();
+	}
+	remote->deactivate();
+}
+
 TEST_CASE("a CLAP plugin's note names and remote controls pass the adapter", "[integration]")
 {
 	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
@@ -2889,6 +2985,7 @@ TEST_CASE("what a CLAP plugin asks of its host on the audio thread reaches the h
 	CHECK(host.latencyChanges == 0);
 	CHECK(host.tailChanges == tailChanges);
 	CHECK(host.dirty == 0);
+	CHECK(host.voiceChanges == 0);
 	CHECK(host.audioPortRescans == 0);
 	CHECK(host.notePortRescans == 0);
 	CHECK(host.guiResizeRequests == 0);
@@ -2900,6 +2997,7 @@ TEST_CASE("what a CLAP plugin asks of its host on the audio thread reaches the h
 	CHECK(host.latencyChanges == 1);
 	CHECK(host.tailChanges == tailChanges + 1);
 	CHECK(host.dirty == 1);
+	CHECK(host.voiceChanges == 1);
 	CHECK(host.audioPortRescans == 1);
 	CHECK(host.notePortRescans == plugin::HostNotePorts::Names);
 	CHECK(host.guiResizeRequests == 1);
@@ -2913,6 +3011,7 @@ TEST_CASE("what a CLAP plugin asks of its host on the audio thread reaches the h
 	plugin->onMainThread();
 	CHECK(recorder::g_record.mainThreadCalls == 1); // and only then
 	CHECK(host.latencyChanges == 1);
+	CHECK(host.voiceChanges == 1);
 	CHECK(host.guiResizeRequests == 1); // a later pass has no resize of its own
 	CHECK(host.guiClosedCalls == 1);
 
@@ -2920,6 +3019,7 @@ TEST_CASE("what a CLAP plugin asks of its host on the audio thread reaches the h
 	recorder::askHost();
 	CHECK(host.latencyChanges == 2);
 	CHECK(host.dirty == 2);
+	CHECK(host.voiceChanges == 2);
 	CHECK(host.audioPortRescans == 2);
 	CHECK(host.guiResizeRequests == 2);
 	CHECK(host.guiShowRequests == 2);
