@@ -518,7 +518,8 @@ namespace gnubase::engine
 				"most 10, kept in the user settings' folder. name is the file's "
 				"name without the .dawproject extension, as versions are named (see project.saveNewVersion), "
 				"exists says whether the file is still there, and preview whether it has a project preview (see "
-				"project.createPreview).",
+				"project.createPreview). project.recentChanged announces each change of the list: a save, an open, "
+				"project.forgetRecent, project.renameFile and project.deleteFile.",
 				objectSchema({}), recentResult, true},
 			[listRecent](CommandContext&) { return listRecent(); });
 		addControl(engine,

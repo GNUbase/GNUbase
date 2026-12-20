@@ -605,12 +605,13 @@ namespace gnubase::app
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_projectDialogs;
 		uint64_t m_resets = 0;
 		ui::Subscription m_projectReset;
-		ui::Subscription m_pluginFailedEvent;       // plugin.failed
-		ui::Subscription m_pluginRecoveredEvent;    // plugin.recovered
-		ui::Subscription m_pluginReloadFailedEvent; // plugin.reloadFailed
-		ui::Subscription m_audioFallbackEvent;      // audio.fallback
-		ui::ProjectFiles m_files;                   // the File menu's project commands
-		std::unique_ptr<ui::MainMenu> m_menu;       // the project window's
+		ui::Subscription m_pluginFailedEvent;                         // plugin.failed
+		ui::Subscription m_pluginRecoveredEvent;                      // plugin.recovered
+		ui::Subscription m_pluginReloadFailedEvent;                   // plugin.reloadFailed
+		ui::Subscription m_audioFallbackEvent;                        // audio.fallback
+		ui::ProjectFiles m_files;                                     // the File menu's project commands
+		std::unique_ptr<ui::MainMenu> m_menu;                         // the project window's
+		std::unique_ptr<ui::RecentProjectsMenu> m_recentProjectsMenu; // the project window's Recent Projects submenu
 		// The mixer and editor windows' reduced menus (#444).
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
@@ -708,11 +709,10 @@ namespace gnubase::app
 		// Workspaces (#163, appworkspaces.cpp): the windows that ui.layout keeps, and the Workspaces menu's commands
 		// and dialogs.
 		void addWorkspaces();
-		std::unique_ptr<ui::WorkspacesMenu> m_workspacesMenu;         // the project window's Workspaces menu
-		Rml::ObserverPtr<Rml::Element> m_workspaces;                  // the open workspaces organizer's document
-		std::unique_ptr<ui::RecentProjectsMenu> m_recentProjectsMenu; // the project window's Recent Projects submenu
-		Rml::ObserverPtr<Rml::Element> m_profiles;                    // the open profile manager's document
-		Rml::ObserverPtr<Rml::Element> m_windowsDialog;               // the open Windows dialog's document
+		std::unique_ptr<ui::WorkspacesMenu> m_workspacesMenu; // the project window's Workspaces menu
+		Rml::ObserverPtr<Rml::Element> m_workspaces;          // the open workspaces organizer's document
+		Rml::ObserverPtr<Rml::Element> m_profiles;            // the open profile manager's document
+		Rml::ObserverPtr<Rml::Element> m_windowsDialog;       // the open Windows dialog's document
 		// The constructor's setup steps, in the order it runs them.
 		void setupShellHooks();
 		void setupTempoKeys();

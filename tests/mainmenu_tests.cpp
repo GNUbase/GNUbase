@@ -394,9 +394,6 @@ TEST_CASE("main menu items are disabled while their command can't run", "[ui]")
 	CHECK(!disabled(app, "menuitem[command=\"history.redo\"]"));
 }
 
-// What a release and an item's own command change shows in the DOM that MCP's UI tools read right after the input,
-// without a step of the shell (#1173): the event display selects when the mouse button is released, and Edit >
-// Select changes what the items for selected events can do.
 TEST_CASE("File > Recent Projects lists recent projects and opens the chosen one after unsaved changes", "[ui]")
 {
 	test::UiApp app({900, 640});
@@ -463,7 +460,8 @@ TEST_CASE("File > Recent Projects lists recent projects and opens the chosen one
 	REQUIRE(app.waitUntil([&] { return recentItems().empty(); }));
 	REQUIRE(app.waitUntil([&app] { return disabled(app, "#recent-projects-submenu"); }));
 
-	// A recent project whose file is gone isn't listed; one whose file is the only one left disables the submenu.
+	// A recent project whose file is gone isn't listed: when the only recent project left is one whose file is gone,
+	// the submenu is empty and disabled.
 	const std::filesystem::path three = dir.path() / "Three.dawproject";
 	const std::filesystem::path four = dir.path() / "Four.dawproject";
 	app.call("project.save", {{"path", three.u8string()}});
@@ -478,6 +476,9 @@ TEST_CASE("File > Recent Projects lists recent projects and opens the chosen one
 	REQUIRE(app.waitUntil([&app] { return disabled(app, "#recent-projects-submenu"); }));
 }
 
+// What a release and an item's own command change shows in the DOM that MCP's UI tools read right after the input,
+// without a step of the shell (#1173): the event display selects when the mouse button is released, and Edit >
+// Select changes what the items for selected events can do.
 TEST_CASE(
 	"the main menu's items follow a release's selection and an item's own command without a step of the shell", "[ui]")
 {

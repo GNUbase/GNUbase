@@ -25,6 +25,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -207,6 +208,32 @@ namespace
 		std::mutex m_mutex;
 		std::vector<std::string> m_names;
 		Json m_last;
+		Listener m_listener; // last, so that it stops before the rest goes
+	};
+
+	// Counts project.recentChanged events.
+	class RecentEvents
+	{
+	public:
+		explicit RecentEvents(Engine& engine)
+			: m_listener(engine,
+				  [this](const Event& event)
+				  {
+					  if (event.name == "project.recentChanged")
+						  m_count.fetch_add(1);
+				  })
+		{
+		}
+
+		// The events so far, once the commands queued before ran.
+		int count(Client& client)
+		{
+			run(client, "engine.commandLog"); // runs after them
+			return m_count.load();
+		}
+
+	private:
+		std::atomic<int> m_count{0};
 		Listener m_listener; // last, so that it stops before the rest goes
 	};
 }
@@ -820,10 +847,13 @@ TEST_CASE("saved and opened projects are recent projects, newest first, until fo
 	{
 		Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
 		Client client(engine);
+		RecentEvents events(engine);
 		CHECK(recent(client).empty());
 		run(client, "project.save", {{"path", utf8(a)}});
 		run(client, "project.save", {{"path", utf8(b)}});
+		CHECK(events.count(client) == 2);
 		run(client, "project.load", {{"path", utf8(a)}});
+		CHECK(events.count(client) == 3); // an open announces it too
 		CHECK(recent(client) == std::vector<std::string>{utf8(fs::absolute(a)), utf8(fs::absolute(b))});
 		run(client, "project.autoSave"); // auto saves and templates aren't recent projects
 		run(client, "project.saveTemplate", {{"name", "Empty"}});
@@ -1130,6 +1160,7 @@ TEST_CASE("project files are renamed and deleted, and the recent projects follow
 	Client client(engine);
 	const fs::path song = dir.path() / "Song.dawproject";
 	const fs::path other = dir.path() / "Other.dawproject";
+	RecentEvents events(engine);
 	run(client, "project.save", {{"path", utf8(other)}});
 	run(client, "project.save", {{"path", utf8(song)}});
 	CHECK_THAT(reject(client, "project.renameFile", {{"file", utf8(song)}, {"name", "Tune"}}),
@@ -1143,7 +1174,9 @@ TEST_CASE("project files are renamed and deleted, and the recent projects follow
 	CHECK_THAT(
 		reject(client, "project.renameFile", {{"file", utf8(song)}, {"name", "a/b"}}), ContainsSubstring("name"));
 	const fs::path tune = dir.path() / "Tune.dawproject";
+	const int beforeRename = events.count(client);
 	CHECK(run(client, "project.renameFile", {{"file", utf8(song)}, {"name", "Tune"}}).at("file") == utf8(tune));
+	CHECK(events.count(client) == beforeRename + 1);
 	CHECK(fs::is_regular_file(tune));
 	CHECK(!fs::exists(song));
 	CHECK(recent(client) == std::vector<std::string>{utf8(tune), utf8(other)});
@@ -1158,7 +1191,9 @@ TEST_CASE("project files are renamed and deleted, and the recent projects follow
 	std::ofstream(dir.path() / "notes.txt") << "x";
 	CHECK_THAT(reject(client, "project.deleteFile", {{"file", utf8(dir.path() / "notes.txt")}}),
 		ContainsSubstring("no project file"));
+	const int beforeDelete = events.count(client);
 	run(client, "project.deleteFile", {{"file", utf8(upper)}});
+	CHECK(events.count(client) == beforeDelete + 1);
 	CHECK(!fs::exists(upper));
 	CHECK(recent(client) == std::vector<std::string>{utf8(other)});
 }
