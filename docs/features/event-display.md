@@ -59,6 +59,10 @@ attributes show the view to MCP's `ui_dom`.
   it ([warp.md](warp.md)). The project cursor follows `transport.changed`, and while playing
   `Engine::playbackPosition` once a frame. Reading the whole project after each change is simple; reading only what
   the events name can come when projects get large.
+- **Recording takes.** While a recording runs (`recording.changed`, or `recording.get` when the display opens), the
+  display draws each track's growing files as events over its lanes with their waveforms in the track's color, from the
+  take positions and file frames the recorder reports. `recording.added` or `recording.failed` ends them, and the
+  project's events show in their place (#2709).
 - **Time axis.** Seconds from the project start, so that the view keeps its time when the sample rate changes. Nothing
   scrolls before the project start.
 - **Live reload** loads `project.rml` again without the display in it; reopen the app.
@@ -203,7 +207,8 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
   brightness and smallest height, an audio event's own name with and without its clip's, and drum symbols on a track
   with a drum map in the map's order; names and notes following a drag, muted ones in the theme's muted layer, pattern
   events' pattern notes, names and contents on a track's lanes while shown, the name at the start of each piece of an
-  audio event partly behind another, and a preference changed before the display's settings.get answers (#1313, #1830).
+  audio event partly behind another, and a preference changed before the display's settings.get answers (#1313, #1830);
+  a take being recorded with its growing waveform and its replacement by the project's events.
 - `tests/settings_tests.cpp`: `zoom.savePreset`, `zoom.renamePreset` and `zoom.removePreset` change one preset of
   `ui.zoomPresets` at a time and keep what another GNUbase process saved; `zoom.applyPresets` applies removals and
   renames together, including a swap, a chain and a refusal that changes nothing.

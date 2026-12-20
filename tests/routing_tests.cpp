@@ -1672,6 +1672,82 @@ TEST_CASE("direct routing refuses a destination another slot already uses", "[un
 	CHECK(channel(client, audio).at("directRouting").at("routes")[1].at("destination") == group);
 }
 
+TEST_CASE("direct routing goes on to the selected channels and to the channels of a routing link group", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = channelOf(run(client, "track.add", {{"type", "audio"}}));
+	const ObjectId b = channelOf(run(client, "track.add", {{"type", "audio"}}));
+	const ObjectId c = channelOf(run(client, "track.add", {{"type", "audio"}}));
+	const ObjectId midi = channelOf(run(client, "track.add", {{"type", "midi"}}));
+	const ObjectId effect = channelOf(run(client, "track.add", {{"type", "effect"}}));
+	const ObjectId group = channelOf(run(client, "track.add", {{"type", "group"}}));
+	const ObjectId other = channelOf(run(client, "track.add", {{"type", "group"}}));
+	const auto routes = [&client](ObjectId id) { return channel(client, id).at("directRouting"); };
+	const auto set = [&client](ObjectId id, const Json& direct, Json more = Json::object())
+	{
+		more["channel"] = id;
+		more["directRouting"] = direct;
+		return client.call("channel.set", std::move(more));
+	};
+
+	// Several selected channels (Shift+Alt, p. 492): destination and activation go on to the channels in quickLink, in
+	// one undo step; a MIDI channel and a channel whose other slot already uses the destination keep their own.
+	run(client, "channel.set",
+		{{"channel", c}, {"directRouting", {{"routes", {{{"slot", 3}, {"destination", effect}}}}}}});
+	const Json slot2 = {{"routes", {{{"slot", 2}, {"destination", effect}, {"active", true}}}}};
+	REQUIRE(set(a, slot2, {{"quickLink", {b, c, midi}}}).ok());
+	CHECK(routes(a).at("routes")[1] == Json({{"destination", effect}, {"active", true}}));
+	CHECK(routes(b).at("routes")[1] == Json({{"destination", effect}, {"active", true}}));
+	CHECK(routes(b).at("routes")[0].at("active") == false);
+	CHECK(routes(c).at("routes")[1] == Json({{"destination", 0}, {"active", false}}));
+	CHECK(routes(c).at("routes")[0].at("active") == true);
+	run(client, "history.undo");
+	CHECK(routes(a).at("routes")[1] == Json({{"destination", 0}, {"active", false}}));
+	CHECK(routes(b).at("routes")[1] == Json({{"destination", 0}, {"active", false}}));
+	CHECK(routes(c).at("routes")[2].at("destination") == effect);
+
+	// A slot the other channel can't switch to (no destination) leaves it as it is; Summing Mode goes on as given.
+	REQUIRE(set(a, {{"routes", {{{"slot", 2}, {"destination", group}, {"active", true}}}}}, {{"quickLink", {b}}}).ok());
+	REQUIRE(set(a, {{"summing", true}, {"routes", {{{"slot", 1}, {"active", true}}}}}, {{"quickLink", {b, c}}}).ok());
+	for (const ObjectId id : {a, b, c})
+		CHECK(routes(id).at("summing") == true);
+	CHECK(routes(b).at("routes")[0].at("active") == true);
+	CHECK(routes(b).at("routes")[1].at("active") == true);
+	CHECK(routes(c).at("routes")[1].at("active") == false);
+	run(client, "history.undo");
+	run(client, "history.undo");
+
+	// Activating a slot alone (as the Shift+Alt slot button sends it) leaves a channel with no destination in that
+	// slot as it is, and a destination that would make a loop for a channel in quickLink, such as the destination
+	// group itself, stays out of that channel.
+	REQUIRE(set(a, {{"routes", {{{"slot", 2}, {"destination", effect}}}}}, {{"quickLink", {b}}}).ok());
+	REQUIRE(set(a, {{"routes", {{{"slot", 2}, {"active", true}}}}}, {{"quickLink", {b, c}}}).ok());
+	CHECK(routes(a).at("routes")[1] == Json({{"destination", effect}, {"active", true}}));
+	CHECK(routes(b).at("routes")[1] == Json({{"destination", effect}, {"active", true}}));
+	CHECK(routes(c).at("routes")[1] == Json({{"destination", 0}, {"active", false}}));
+	REQUIRE(set(a, {{"routes", {{{"slot", 3}, {"destination", other}}}}}, {{"quickLink", {b, other}}}).ok());
+	CHECK(routes(a).at("routes")[2].at("destination") == other);
+	CHECK(routes(b).at("routes")[2].at("destination") == other);
+	CHECK(routes(other).at("routes")[2].at("destination") == 0);
+	for (int i = 0; i < 3; ++i)
+		run(client, "history.undo");
+	CHECK(routes(a).at("routes")[1] == Json({{"destination", 0}, {"active", false}}));
+
+	// A link group that links the routing passes the direct routing on (p. 458), unless linked is false.
+	const ObjectId linkGroup =
+		run(client, "linkGroup.add", {{"channels", {a, b}}}).at("group").at("id").get<ObjectId>();
+	REQUIRE(set(a, {{"summing", true}, {"routes", {{{"slot", 2}, {"destination", effect}, {"active", true}}}}}).ok());
+	CHECK(routes(b).at("summing") == true);
+	CHECK(routes(b).at("routes")[1] == Json({{"destination", effect}, {"active", true}}));
+	CHECK(routes(c).at("summing") == false);
+	REQUIRE(set(a, {{"routes", {{{"slot", 3}, {"destination", group}}}}}, {{"linked", false}}).ok());
+	CHECK(routes(b).at("routes")[2].at("destination") == 0);
+	run(client, "linkGroup.set", {{"group", linkGroup}, {"routing", false}});
+	REQUIRE(set(a, {{"routes", {{{"slot", 4}, {"destination", other}}}}}).ok());
+	CHECK(routes(b).at("routes")[3].at("destination") == 0);
+}
+
 TEST_CASE("project.load drops direct routing slots that repeat an earlier slot's destination", "[integration]")
 {
 	const gnubase::test::TempDir dir;

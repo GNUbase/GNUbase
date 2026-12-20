@@ -124,6 +124,7 @@ namespace
 		std::array<gnubase::plugin::TransportSegment, 4> transport{}; // of the last block
 		uint32_t transportCount = 0;
 		std::atomic<uint32_t> flood{0};
+		uint16_t floodFlags = 0;                                                    // Event::Flags of the played events
 		gnubase::plugin::ProcessMode mode = gnubase::plugin::ProcessMode::Prefetch; // of the last block
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
@@ -146,6 +147,7 @@ namespace
 				}
 			gnubase::plugin::Event played;
 			played.type = gnubase::plugin::EventType::ParamValue;
+			played.flags = floodFlags;
 			for (uint32_t i = 0; i < flood; ++i)
 				process.eventsOut.push(played);
 			return gnubase::plugin::ProcessStatus::Continue;
@@ -179,6 +181,7 @@ namespace
 		{
 			return false;
 		}
+		bool paramChangesInterpolated() const override { return false; }
 		void flushParams(
 			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
 		{
@@ -194,6 +197,8 @@ namespace
 	{
 	public:
 		mutable uint32_t guiCalls = 0;
+		uint32_t hides = 0;
+		uint32_t destroys = 0;
 		bool failProcess = false;
 		bool created = false;
 		uint32_t width = 640;
@@ -231,6 +236,7 @@ namespace
 		void guiDestroy() override
 		{
 			++guiCalls;
+			++destroys;
 			created = false;
 		}
 		bool guiSetScale(double scale) override
@@ -288,6 +294,7 @@ namespace
 		bool guiHide() override
 		{
 			++guiCalls;
+			++hides;
 			return created;
 		}
 
@@ -814,6 +821,28 @@ TEST_CASE("more parameter changes than a block has room for reach the plugin in 
 	CHECK(plugin.values[7] == 0.25);
 }
 
+TEST_CASE("a plugin's output parameter change keeps the DontRecord flag for the engine", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
+	auto made = std::make_unique<CountingPlugin>(1, true);
+	CountingPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	plugin.flood = 1;
+	processBlock(slot, left, right);
+	plugins::ParameterChange change;
+	REQUIRE(changes.tryPop(change));
+	CHECK(change.kind == plugins::ParameterChange::Kind::Value);
+	CHECK(change.record);
+	plugin.floodFlags = gnubase::plugin::Event::DontRecord;
+	processBlock(slot, left, right);
+	REQUIRE(changes.tryPop(change));
+	CHECK(change.kind == plugins::ParameterChange::Kind::Value);
+	CHECK(!change.record);
+}
+
 TEST_CASE(
 	"events that don't fit a plugin's event lists are dropped, and the log says so once while it drops them", "[unit]")
 {
@@ -1050,6 +1079,52 @@ TEST_CASE("resizing a slot's editor updates its tracked size and requires an ope
 	CHECK(!failed.ok);
 	CHECK(failed.error == "the plugin failed");
 	CHECK(made->guiCalls == callsAfterFailure);
+}
+
+TEST_CASE("a plugin reporting its editor destroyed still gets the GUI destroyed without a hide", "[unit]")
+{
+	plugins::HostManager jobs;
+	EditorPlugin* made = nullptr;
+	gnubase::plugin::Host* host = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made, &host](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& pluginHost) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<EditorPlugin>();
+			made = plugin.get();
+			host = &pluginHost;
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:editor";
+	slots.update({{&slot, 2}}, 48000.0, 128);
+	jobs.run([] {}).get();
+	slots.update({{&slot, 2}}, 48000.0, 128); // in the graph now
+	REQUIRE(made != nullptr);
+	REQUIRE(host != nullptr);
+	REQUIRE(slots.status(1) == "active");
+
+	plugins::SlotInstances::PendingEditor opening = slots.openEditor(1, false, 1.0);
+	jobs.run([] {}).get();
+	REQUIRE(opening.result.get().ok);
+	REQUIRE(made->created);
+
+	auto* hostGui = gnubase::plugin::extension<gnubase::plugin::HostGui>(*host);
+	REQUIRE(hostGui != nullptr);
+	hostGui->guiClosed(true);
+	CHECK(!made->created);
+	CHECK(made->hides == 0);
+	CHECK(made->destroys == 1);
+
+	plugins::SlotInstances::PendingEditor reopening = slots.openEditor(1, false, 1.0);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult reopened = reopening.result.get();
+	REQUIRE(reopened.ok);
+	CHECK(reopened.width == 640);
+	CHECK(reopened.height == 480);
+	CHECK(made->created);
 }
 
 TEST_CASE("the engine closes while plugins in slots are made and changed", "[integration]")

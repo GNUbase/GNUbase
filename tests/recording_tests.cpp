@@ -277,6 +277,122 @@ TEST_CASE("recording through the dummy device matches its input sample-exactly",
 	CHECK(eventsOn(client, setup.track).empty());
 }
 
+TEST_CASE("a recording's growing takes and peaks can be read while it records", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+
+	// The disk thread writes blocks off the audio thread: wait until enough frames are in the takes.
+	Json recording = Json{{"tracks", Json::array()}};
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (std::chrono::steady_clock::now() < deadline)
+	{
+		recording = run(client, "recording.get");
+		if (!recording.at("tracks").empty())
+		{
+			const Json& files = recording.at("tracks").at(0).at("files");
+			if (!files.empty() && files.at(0).at("takes").at(0).at("length").get<int64_t>() >= 2048)
+				break;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	REQUIRE(!recording.at("tracks").empty());
+	const Json& track = recording.at("tracks").at(0);
+	CHECK(track.at("track") == setup.track);
+	const Json& file = track.at("files").at(0);
+	const auto media = file.at("media").get<uint64_t>();
+	CHECK(file.at("channels") == 2);
+	CHECK(file.at("sampleRate") == 48000.0);
+	const Json& take = file.at("takes").at(0);
+	const auto length = take.at("length").get<int64_t>();
+	REQUIRE(length >= 2048);
+	CHECK(take.at("position") == 0);
+	CHECK(take.at("offset") == 0);
+
+	const int64_t checked = length - (length % 256); // whole finest peaks, so the prefix matches the finished file
+	REQUIRE(checked > 0);
+	const Json growing =
+		run(client, "media.peaks", {{"media", media}, {"start", 0}, {"frames", checked}, {"pixels", 8}});
+	CHECK(growing.at("status") == "recording");
+	CHECK(growing.at("available").get<int64_t>() >= length);
+	REQUIRE(growing.at("channels").size() == 2);
+	const Json changed = waitFor(client, "recording.changed");
+	REQUIRE(changed.is_object());
+	CHECK(changed.contains("tracks"));
+
+	const Json added = setup.stop();
+	REQUIRE(added.is_object());
+	CHECK(run(client, "recording.get").at("tracks").empty());
+	const Json project = run(client, "project.get");
+	ObjectId clip = 0;
+	const ObjectId eventId = added.at("events").at(0).get<ObjectId>();
+	for (const Json& event : project.at("audioEvents"))
+		if (event.at("id") == eventId)
+			clip = event.at("clip").get<ObjectId>();
+	ObjectId finalMedia = 0;
+	for (const Json& item : project.at("clips"))
+		if (item.at("id") == clip)
+			finalMedia = item.at("media").get<ObjectId>();
+	REQUIRE(finalMedia != 0);
+	const Json stopped =
+		run(client, "media.peaks", {{"media", finalMedia}, {"start", 0}, {"frames", checked}, {"pixels", 8}});
+	CHECK(stopped.at("status") == "ready");
+	CHECK(stopped.at("channels") == growing.at("channels"));
+}
+
+TEST_CASE("recording.changed reports the takes of cycle and punch-in recordings", "[integration]")
+{
+	const std::string mode = GENERATE(std::string("cycle"), std::string("punchIn"));
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	if (mode == "cycle")
+	{
+		run(client, "transport.set", {{"left", 500}, {"right", 2000}, {"cycle", true}});
+		run(client, "transport.locate", {{"position", 500}});
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 3700}});
+	}
+	else
+	{
+		run(client, "transport.set", {{"left", 2400}, {"punchIn", true}});
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 4800}});
+	}
+	Json recording = Json{{"tracks", Json::array()}};
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (std::chrono::steady_clock::now() < deadline)
+	{
+		recording = run(client, "recording.get");
+		const Json& tracks = recording.at("tracks");
+		if (!tracks.empty() && !tracks.at(0).at("files").empty())
+		{
+			const Json& takes = tracks.at(0).at("files").at(0).at("takes");
+			if (!takes.empty() &&
+				(mode == "cycle" ? takes.size() >= 2
+								 : takes.at(0).at("position") == 2400 && takes.at(0).at("length").get<int64_t>() > 0))
+				break;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	REQUIRE(!recording.at("tracks").empty());
+	const Json& takes = recording.at("tracks").at(0).at("files").at(0).at("takes");
+	REQUIRE(!takes.empty());
+	if (mode == "cycle")
+	{
+		REQUIRE(takes.size() >= 2);
+		CHECK(takes.at(0).at("position") == 500);
+		CHECK(takes.at(1).at("position") == 500);
+		CHECK(takes.at(1).at("offset").get<int64_t>() >= 1500);
+	}
+	else
+	{
+		CHECK(takes.at(0).at("position") == 2400);
+	}
+	REQUIRE(setup.stop().is_object());
+}
+
 TEST_CASE("input bus sections are printed into recordings while track sections are not", "[integration]")
 {
 	const int latency = GENERATE(0, 257);

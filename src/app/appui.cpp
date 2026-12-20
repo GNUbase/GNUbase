@@ -256,13 +256,16 @@ namespace gnubase::app
 		};
 
 		constexpr std::array<ProjectCommand, 108> g_projectCommands{{
-			{"zoom.in", "Zooms the project window in.", "H"},
-			{"zoom.out", "Zooms the project window out.", "G"},
+			{"zoom.in", "Zooms the project window, or the focused audio part editor, in.", "H"},
+			{"zoom.out", "Zooms the project window, or the focused audio part editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
 			{"zoom.outVertically", "Makes the project window's tracks lower.", "Shift+G"},
-			{"zoom.full", "Shows the whole project in the project window.", "Shift+F"},
-			{"zoom.undo", "Undoes the project window's last zoom.", nullptr},
-			{"zoom.redo", "Redoes the project window's last undone zoom.", nullptr},
+			{"zoom.full",
+				"Shows the whole project in the project window, or the whole range of the focused audio part editor.",
+				"Shift+F"},
+			{"zoom.undo", "Undoes the last zoom of the project window or the focused audio part editor.", nullptr},
+			{"zoom.redo", "Redoes the last undone zoom of the project window or the focused audio part editor.",
+				nullptr},
 			{"view.autoScroll", "Switches the project window's auto-scroll on or off.", "F"},
 			// Nudge Cursor Left and Right (reference manual p. 300), bound everywhere with the transport's keys.
 			{"locate.nudgeCursorLeft", "Moves the project cursor left by a grid step.", nullptr},
@@ -1661,7 +1664,8 @@ namespace gnubase::app
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "keyEditor"});
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
-				if (ui::AudioPartEditor::nudgeAction(command.id) || std::string(command.id) == "edit.snap")
+				if (ui::AudioPartEditor::nudgeAction(command.id) || ui::AudioPartEditor::zoomAction(command.id) ||
+					std::string(command.id) == "edit.snap")
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
 				if (ui::SampleEditor::isProcessCommand(command.id))
 				{
@@ -4549,6 +4553,13 @@ namespace gnubase::app
 				audio->nudge(*action);
 				return;
 			}
+		// The zoom commands zoom the focused audio part editor's time axis.
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
+			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+			{
+				audio->zoom(*action);
+				return;
+			}
 		if (m_eventDisplay)
 			m_eventDisplay->actions().at(id)();
 	}
@@ -4571,6 +4582,9 @@ namespace gnubase::app
 		if (ui::AudioPartEditor::nudgeAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canNudge();
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
+			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+				return audio->canZoom(*action);
 		return m_eventDisplay != nullptr && m_eventDisplay->canRun(id);
 	}
 

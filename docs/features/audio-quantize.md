@@ -234,6 +234,8 @@ as a preset, so it is on every Quantize Presets menu.
   Quantize, Quantize Presets, Soft Quantize, Warp Quantize On/Off and Open Quantize Panel (`#toolbar-quantize` in its
   window, a `ui::QuantizePanel` toolbar section). Run there, Quantize and Reset Quantize, from the toolbar, the Edit
   menu or a key, take the event the sample editor edits, not the project window's selection.
+- **The audio part editor's toolbar** has the same section (`#ape-quantize-*`, [audio-part-editor.md](audio-part-editor.md)):
+  Apply Quantize from the editor's zone quantizes its selected events.
 - **Edit > Advanced Quantize > Create Groove Quantize Preset** (`edit.createGrooveQuantize`) takes the first selected
   audio event when no MIDI part is selected, and makes its groove the project's settings, as for a MIDI part. A
   refusal, as for an event without hitpoints, is logged, as a refused Slice is.

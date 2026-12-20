@@ -47,8 +47,15 @@
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
 
-		local function report(document, message)
-			document:GetElementById("device-panel-message").inner_rml = escape(message or "")
+		local function report(document, message, user)
+			local element = document:GetElementById("device-panel-message")
+			if message == nil or message == "" then
+				element.inner_rml = ""
+			elseif user then
+				element.inner_rml = '<span data-i18n-user="">' .. escape(message) .. "</span>"
+			else
+				element.inner_rml = escape(message)
+			end
 		end
 
 		local function panels(document)
@@ -76,24 +83,28 @@
 						max .. '" step="1" value="' .. value .. '" default="' .. value ..
 						'" onchange="DevicePanel.change(document, event)"/>'
 				end
-				items[i] = '<div class="device-control"><span>' .. escape(control.name) .. "</span>" .. widget ..
-					'<span class="device-value" control="' .. i .. '">' .. value .. "</span></div>"
+				items[i] = '<div class="device-control"><span data-i18n-user="">' .. escape(control.name) ..
+					"</span>" .. widget .. '<span class="device-value" control="' .. i .. '">' .. value ..
+					"</span></div>"
 			end
 			document:GetElementById("device-controls").inner_rml = table.concat(items)
 		end
 
 		function DevicePanel.load(document)
-			document:GetElementById("device-panel-title").inner_rml = escape(document:GetAttribute("device"))
+			document:GetElementById("device-panel-title").inner_rml =
+				'<span data-i18n-user="">' .. escape(document:GetAttribute("device")) .. "</span>"
 			local options = {}
 			local index = 1
 			for i, panel in ipairs(panels(document)) do
-				options[i] = '<option value="' .. i .. '"' .. (panel.name == shown and " selected" or "") .. ">" ..
-					escape(panel.name) .. "</option>"
+				options[i] = '<option value="' .. i .. '"' .. (panel.name == shown and " selected" or "") ..
+					' data-i18n-user="">' .. escape(panel.name) .. "</option>"
 				index = panel.name == shown and i or index
 			end
-			document:GetElementById("device-panel-choice").inner_rml = #options == 0 and "No panels" or
-				'<select id="device-panels" title="Panel" onchange="DevicePanel.show(document)">' ..
-				table.concat(options) .. "</select>"
+			document:GetElementById("device-panel-choice").inner_rml = #options == 0 and
+				gnubase.ui.translate{id="devicePanel.noPanels"} or
+				'<select id="device-panels" title="' ..
+				escape(gnubase.ui.translate{id="devicePanel.panel"}) ..
+				'" onchange="DevicePanel.show(document)">' .. table.concat(options) .. "</select>"
 			DevicePanel.show(document, index)
 		end
 
@@ -102,7 +113,13 @@
 			document:QuerySelector('.device-value[control="' .. index .. '"]').inner_rml = tostring(value)
 			local ok, result = pcall(gnubase.midiDevice.sendControl, {device = document:GetAttribute("device"),
 				panel = shown, control = control.name, value = value})
-			report(document, not ok and result or (not result.sent and "The device has no output") or "")
+			if not ok then
+				report(document, result, true)
+			elseif not result.sent then
+				report(document, gnubase.ui.translate{id="devicePanel.noOutput"})
+			else
+				report(document, "")
+			end
 		end
 
 		function DevicePanel.change(document, event)
@@ -134,14 +151,15 @@
 		end
 	</script>
 </head>
-<body onload="DevicePanel.open(document)" onshow="DevicePanel.load(document)" onunload="DevicePanel.close()">
+<body onload="DevicePanel.open(document)" onshow="DevicePanel.load(document)" onunload="DevicePanel.close()"
+	data-i18n-document-title="devicePanel.title">
 	<dialog id="midi-device-panel">
-		<div class="dialog-titlebar" id="device-panel-title">Device</div>
+		<div class="dialog-titlebar" id="device-panel-title" data-i18n="devicePanel.device">Device</div>
 		<div class="row" id="device-panel-choice"/>
 		<div class="row" id="device-controls"/>
 		<div class="row buttons">
 			<div id="device-panel-message"/>
-			<button id="device-panel-close" class="primary" result="ok">Close</button>
+			<button id="device-panel-close" class="primary" result="ok" data-i18n="common.close">Close</button>
 		</div>
 	</dialog>
 </body>

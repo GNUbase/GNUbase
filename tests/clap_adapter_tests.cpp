@@ -556,6 +556,45 @@ namespace
 			int fdCallbacks = 0;
 			int lastFd = -1;
 			uint32_t lastFdFlags = 0;
+			// Configurable audio ports and activation.
+			struct ConfigRequest
+			{
+				bool input = false;
+				uint32_t index = 0;
+				uint32_t channelCount = 0;
+				std::string portType;
+				bool hasDetails = false;
+				std::vector<uint8_t> channelMap;
+				uint32_t ordering = 0;
+				uint32_t normalization = 0;
+			};
+			std::vector<ConfigRequest> configRequests;
+			bool acceptConfig = true;
+			int applyCalls = 0;
+			bool activatableWhileProcessing = true;
+			struct ActivationCheck
+			{
+				bool main = false;
+				bool audio = false;
+			};
+			std::vector<ActivationCheck> activationChecks;
+			struct ActivationCall
+			{
+				bool input = false;
+				uint32_t index = 0;
+				bool active = false;
+				uint32_t sampleSize = 0;
+				bool main = false;
+				bool audio = false;
+			};
+			std::vector<ActivationCall> activationCalls;
+			// The side input port's layout, for surround and ambisonic reporting.
+			bool sideSurround = false;
+			bool sideAmbisonic = false;
+			uint32_t sideChannels = 1;
+			std::vector<uint8_t> sideChannelMap;
+			uint32_t sideAmbisonicOrdering = CLAP_AMBISONIC_ORDERING_ACN;
+			uint32_t sideAmbisonicNormalization = CLAP_AMBISONIC_NORMALIZATION_SN3D;
 			// The fake editor.
 			bool guiCreated = false;
 			bool guiFloating = false;
@@ -730,13 +769,120 @@ namespace
 		{
 			if (index >= audioPortCount(nullptr, input))
 				return false;
+			const std::scoped_lock lock(g_record.mutex);
 			const bool side = input && index == 1;
 			info->id = 10 + index;
 			std::snprintf(info->name, sizeof(info->name), "%s", side ? "Side" : "Main");
 			info->flags = side ? 0 : CLAP_AUDIO_PORT_IS_MAIN;
-			info->channel_count = side ? 1 : 2;
-			info->port_type = side ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
+			if (side)
+			{
+				info->channel_count = g_record.sideChannels;
+				if (g_record.sideSurround)
+					info->port_type = CLAP_PORT_SURROUND;
+				else if (g_record.sideAmbisonic)
+					info->port_type = CLAP_PORT_AMBISONIC;
+				else
+					info->port_type = g_record.sideChannels == 1 ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
+			}
+			else
+			{
+				info->channel_count = 2;
+				info->port_type = CLAP_PORT_STEREO;
+			}
 			info->in_place_pair = CLAP_INVALID_ID;
+			return true;
+		}
+
+		bool canApplyConfiguration(
+			const clap_plugin_t* /*plugin*/, const clap_audio_port_configuration_request_t* requests, uint32_t count)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			return g_record.acceptConfig && (requests != nullptr || count == 0);
+		}
+
+		bool applyConfiguration(
+			const clap_plugin_t* /*plugin*/, const clap_audio_port_configuration_request_t* requests, uint32_t count)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			++g_record.applyCalls;
+			if (!g_record.acceptConfig || (requests == nullptr && count > 0))
+				return false;
+			g_record.configRequests.clear();
+			for (uint32_t i = 0; i < count; ++i)
+			{
+				const clap_audio_port_configuration_request_t& request = requests[i];
+				Record::ConfigRequest recorded;
+				recorded.input = request.is_input;
+				recorded.index = request.port_index;
+				recorded.channelCount = request.channel_count;
+				recorded.portType = request.port_type != nullptr ? request.port_type : "";
+				if (request.port_type != nullptr && std::strcmp(request.port_type, CLAP_PORT_SURROUND) == 0 &&
+					request.port_details != nullptr)
+				{
+					const auto* map = static_cast<const uint8_t*>(request.port_details);
+					recorded.hasDetails = true;
+					recorded.channelMap.assign(map, map + request.channel_count);
+				}
+				else if (request.port_type != nullptr && std::strcmp(request.port_type, CLAP_PORT_AMBISONIC) == 0 &&
+					request.port_details != nullptr)
+				{
+					const auto* config = static_cast<const clap_ambisonic_config_t*>(request.port_details);
+					recorded.hasDetails = true;
+					recorded.ordering = config->ordering;
+					recorded.normalization = config->normalization;
+				}
+				g_record.configRequests.push_back(std::move(recorded));
+			}
+			return true;
+		}
+
+		bool canActivateWhileProcessing(const clap_plugin_t* /*plugin*/)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			g_record.activationChecks.push_back({isMain(), isAudio()});
+			return g_record.activatableWhileProcessing;
+		}
+
+		bool setPortActive(
+			const clap_plugin_t* /*plugin*/, bool input, uint32_t index, bool active, uint32_t sampleSize)
+		{
+			const Record::ActivationCall call{input, index, active, sampleSize, isMain(), isAudio()};
+			const std::scoped_lock lock(g_record.mutex);
+			g_record.activationCalls.push_back(call);
+			return true;
+		}
+
+		bool surroundMaskSupported(const clap_plugin_t* /*plugin*/, uint64_t mask)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			return g_record.sideSurround && mask != 0;
+		}
+
+		uint32_t surroundChannelMap(
+			const clap_plugin_t* /*plugin*/, bool input, uint32_t index, uint8_t* map, uint32_t capacity)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			if (!g_record.sideSurround || !input || index != 1 || map == nullptr ||
+				capacity < g_record.sideChannelMap.size())
+				return 0;
+			std::copy(g_record.sideChannelMap.begin(), g_record.sideChannelMap.end(), map);
+			return static_cast<uint32_t>(g_record.sideChannelMap.size());
+		}
+
+		bool ambisonicConfigSupported(const clap_plugin_t* /*plugin*/, const clap_ambisonic_config_t* config)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			return g_record.sideAmbisonic && config != nullptr;
+		}
+
+		bool ambisonicConfig(
+			const clap_plugin_t* /*plugin*/, bool input, uint32_t index, clap_ambisonic_config_t* config)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			if (!g_record.sideAmbisonic || !input || index != 1 || config == nullptr)
+				return false;
+			config->ordering = g_record.sideAmbisonicOrdering;
+			config->normalization = g_record.sideAmbisonicNormalization;
 			return true;
 		}
 
@@ -1063,6 +1209,11 @@ namespace
 		}
 
 		const clap_plugin_audio_ports_t g_audioPorts = {audioPortCount, audioPortInfo};
+		const clap_plugin_configurable_audio_ports_t g_configurableAudioPorts = {
+			canApplyConfiguration, applyConfiguration};
+		const clap_plugin_audio_ports_activation_t g_audioPortsActivation = {canActivateWhileProcessing, setPortActive};
+		const clap_plugin_surround_t g_surround = {surroundMaskSupported, surroundChannelMap};
+		const clap_plugin_ambisonic_t g_ambisonic = {ambisonicConfigSupported, ambisonicConfig};
 		const clap_plugin_note_ports_t g_notePorts = {
 			[](const clap_plugin_t*, bool) -> uint32_t { return 1; }, notePortInfo};
 		const clap_plugin_note_name_t g_noteNames = {noteNameCount, noteName};
@@ -1119,8 +1270,12 @@ namespace
 			if (std::strcmp(id, CLAP_EXT_TRACK_INFO_COMPAT) == 0)
 				return &g_trackInfo;
 			const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_AUDIO_PORTS, &g_audioPorts},
-				{CLAP_EXT_NOTE_PORTS, &g_notePorts}, {CLAP_EXT_NOTE_NAME, &g_noteNames},
-				{CLAP_EXT_REMOTE_CONTROLS, &g_remoteControls}, {CLAP_EXT_TIMER_SUPPORT, &g_timerSupport},
+				{CLAP_EXT_CONFIGURABLE_AUDIO_PORTS, &g_configurableAudioPorts},
+				{CLAP_EXT_AUDIO_PORTS_ACTIVATION, &g_audioPortsActivation}, {CLAP_EXT_SURROUND, &g_surround},
+				{CLAP_EXT_SURROUND_COMPAT, &g_surround}, {CLAP_EXT_AMBISONIC, &g_ambisonic},
+				{CLAP_EXT_AMBISONIC_COMPAT, &g_ambisonic}, {CLAP_EXT_NOTE_PORTS, &g_notePorts},
+				{CLAP_EXT_NOTE_NAME, &g_noteNames}, {CLAP_EXT_REMOTE_CONTROLS, &g_remoteControls},
+				{CLAP_EXT_TIMER_SUPPORT, &g_timerSupport},
 #ifndef _WIN32
 				{CLAP_EXT_POSIX_FD_SUPPORT, &g_fdSupport},
 #endif
@@ -1466,6 +1621,23 @@ TEST_CASE("each CLAP test plugin sounds the same in the shipped host's CLAP form
 			const auto* render = plugin::extension<plugin::Render>(*remote);
 			REQUIRE(render != nullptr);
 			CHECK(!render->hasHardRealtimeRequirement());
+			auto* configurable = plugin::extension<plugin::ConfigurableAudioPorts>(*remote);
+			auto* activation = plugin::extension<plugin::AudioPortsActivation>(*remote);
+			REQUIRE(configurable != nullptr);
+			REQUIRE(activation != nullptr);
+			if (name == "gain")
+			{
+				REQUIRE(configurable->applyAudioPortRequests(
+					{{true, 0, 1, plugin::ChannelLayout::Mono, 0}, {false, 0, 1, plugin::ChannelLayout::Mono, 0}}));
+				plugin::AudioPortInfo info;
+				REQUIRE(remote->audioPortInfo(false, 0, info));
+				CHECK(info.channelCount == 1);
+				CHECK(info.layout == plugin::ChannelLayout::Mono);
+				CHECK(!activation->audioPortsActivatableWhileProcessing());
+				REQUIRE(activation->setAudioPortActive(true, 0, true));
+				REQUIRE(configurable->applyAudioPortRequests(
+					{{true, 0, 2, plugin::ChannelLayout::Stereo, 0}, {false, 0, 2, plugin::ChannelLayout::Stereo, 0}}));
+			}
 
 			auto* hostedControls = plugin::extension<plugin::RemoteControls>(*remote);
 			auto* directControls = plugin::extension<plugin::RemoteControls>(*direct.clap);
@@ -1953,7 +2125,7 @@ TEST_CASE("a CLAP plugin's ports, parameters, state, latency, tail and render mo
 	CHECK(port.name == "Side");
 	CHECK(port.channelCount == 1);
 	CHECK(port.layout == plugin::ChannelLayout::Mono);
-	CHECK(port.flags == 0);
+	CHECK(port.flags == plugin::AudioPortInfo::Optional);
 	REQUIRE(ports.audioPortInfo(false, 0, port));
 	CHECK(port.layout == plugin::ChannelLayout::Stereo);
 	CHECK(port.flags == plugin::AudioPortInfo::Main);
@@ -2012,6 +2184,277 @@ TEST_CASE("a CLAP plugin's ports, parameters, state, latency, tail and render mo
 	CHECK(ext<plugin::Tail>(*plugin).tail() == 480);
 	CHECK(host.tailChanges == 1);
 	plugin->deactivate();
+}
+
+namespace
+{
+	void resetRecorderPorts()
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		recorder::g_record.configRequests.clear();
+		recorder::g_record.acceptConfig = true;
+		recorder::g_record.applyCalls = 0;
+		recorder::g_record.activatableWhileProcessing = true;
+		recorder::g_record.activationChecks.clear();
+		recorder::g_record.activationCalls.clear();
+		recorder::g_record.sideSurround = false;
+		recorder::g_record.sideAmbisonic = false;
+		recorder::g_record.sideChannels = 1;
+		recorder::g_record.sideChannelMap.clear();
+		recorder::g_record.sideAmbisonicOrdering = CLAP_AMBISONIC_ORDERING_ACN;
+		recorder::g_record.sideAmbisonicNormalization = CLAP_AMBISONIC_NORMALIZATION_SN3D;
+	}
+
+	struct ResetRecorderPorts
+	{
+		ResetRecorderPorts() { resetRecorderPorts(); }
+		~ResetRecorderPorts() { resetRecorderPorts(); }
+		ResetRecorderPorts(const ResetRecorderPorts&) = delete;
+		ResetRecorderPorts& operator=(const ResetRecorderPorts&) = delete;
+	};
+
+	constexpr uint64_t g_surround51 = 0x3f;
+}
+
+TEST_CASE("a CLAP plugin's audio ports take layouts and switch ports through the adapter", "[integration]")
+{
+	const ResetRecorderPorts reset;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	auto& configurable = ext<plugin::ConfigurableAudioPorts>(*plugin);
+	auto& activation = ext<plugin::AudioPortsActivation>(*plugin);
+
+	CHECK(activation.audioPortsActivatableWhileProcessing());
+	recorder::g_record.activatableWhileProcessing = false;
+	CHECK(!activation.audioPortsActivatableWhileProcessing());
+	recorder::g_record.activatableWhileProcessing = true;
+	CHECK(activation.audioPortsActivatableWhileProcessing());
+
+	std::vector<plugin::AudioPortRequest> requests = {
+		{true, 0, 1, plugin::ChannelLayout::Mono, 0}, {false, 0, 1, plugin::ChannelLayout::Mono, 0}};
+	REQUIRE(configurable.applyAudioPortRequests(requests));
+	CHECK(host.audioPortRescans == 1);
+	REQUIRE(recorder::g_record.configRequests.size() == 2);
+	CHECK(recorder::g_record.configRequests[0].input);
+	CHECK(recorder::g_record.configRequests[0].channelCount == 1);
+	CHECK(recorder::g_record.configRequests[0].portType == CLAP_PORT_MONO);
+	CHECK(!recorder::g_record.configRequests[0].hasDetails);
+	CHECK(!recorder::g_record.configRequests[1].input);
+	CHECK(recorder::g_record.configRequests[1].index == 0);
+	CHECK(recorder::g_record.configRequests[1].portType == CLAP_PORT_MONO);
+
+	requests = {{false, 0, 6, plugin::ChannelLayout::Surround, g_surround51}};
+	REQUIRE(configurable.applyAudioPortRequests(requests));
+	CHECK(host.audioPortRescans == 2);
+	REQUIRE(recorder::g_record.configRequests.size() == 1);
+	CHECK(recorder::g_record.configRequests[0].portType == CLAP_PORT_SURROUND);
+	CHECK(recorder::g_record.configRequests[0].channelCount == 6);
+	CHECK(recorder::g_record.configRequests[0].channelMap ==
+		std::vector<uint8_t>{CLAP_SURROUND_FL, CLAP_SURROUND_FR, CLAP_SURROUND_FC, CLAP_SURROUND_LFE, CLAP_SURROUND_BL,
+			CLAP_SURROUND_BR});
+
+	requests = {{true, 1, 4, plugin::ChannelLayout::Ambisonic, 0}};
+	REQUIRE(configurable.applyAudioPortRequests(requests));
+	CHECK(host.audioPortRescans == 3);
+	REQUIRE(recorder::g_record.configRequests.size() == 1);
+	CHECK(recorder::g_record.configRequests[0].portType == CLAP_PORT_AMBISONIC);
+	CHECK(recorder::g_record.configRequests[0].channelCount == 4);
+	CHECK(recorder::g_record.configRequests[0].hasDetails);
+	CHECK(recorder::g_record.configRequests[0].ordering == CLAP_AMBISONIC_ORDERING_ACN);
+	CHECK(recorder::g_record.configRequests[0].normalization == CLAP_AMBISONIC_NORMALIZATION_SN3D);
+
+	// A request the adapter can't express is refused before it reaches the plugin.
+	const int applyCalls = recorder::g_record.applyCalls;
+	CHECK(!configurable.applyAudioPortRequests({{true, 0, 2, plugin::ChannelLayout::Mono, 0}}));
+	CHECK(!configurable.applyAudioPortRequests({{false, 0, 6, plugin::ChannelLayout::Surround, 0x7}}));
+	CHECK(!configurable.applyAudioPortRequests({{false, 0, 1, plugin::ChannelLayout::Other, 0}}));
+	CHECK(!configurable.applyAudioPortRequests({{false, 0, 2, plugin::ChannelLayout::Surround, 0x1}}));
+	CHECK(recorder::g_record.applyCalls == applyCalls);
+	CHECK(host.audioPortRescans == 3);
+
+	// The plugin may refuse a layout, and then no rescan is announced.
+	recorder::g_record.acceptConfig = false;
+	CHECK(!configurable.applyAudioPortRequests({{true, 0, 1, plugin::ChannelLayout::Mono, 0}}));
+	CHECK(host.audioPortRescans == 3);
+	recorder::g_record.acceptConfig = true;
+
+	// Switching a port is for an inactive plugin; switching while processing has its own entry point.
+	REQUIRE(activation.setAudioPortActive(true, 0, true));
+	REQUIRE(recorder::g_record.activationCalls.size() == 1);
+	CHECK(recorder::g_record.activationCalls[0].input);
+	CHECK(recorder::g_record.activationCalls[0].index == 0);
+	CHECK(recorder::g_record.activationCalls[0].active);
+	CHECK(recorder::g_record.activationCalls[0].sampleSize == 32);
+	CHECK(recorder::g_record.activationCalls[0].main);
+
+	// The answer to can_activate_while_processing is asked on the main thread in activate(), and the audio-thread
+	// switch uses the stored answer without calling the plugin again.
+	recorder::g_record.activatableWhileProcessing = false;
+	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
+	CHECK(!configurable.applyAudioPortRequests({{true, 0, 1, plugin::ChannelLayout::Mono, 0}}));
+	CHECK(!activation.setAudioPortActive(true, 0, false));
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		REQUIRE(!recorder::g_record.activationChecks.empty());
+		CHECK(recorder::g_record.activationChecks.back().main);
+		CHECK(!recorder::g_record.activationChecks.back().audio);
+	}
+	CHECK(!activation.setAudioPortActiveWhileProcessing(true, 1, false));
+	CHECK(recorder::g_record.activationCalls.size() == 1);
+	plugin->deactivate();
+
+	recorder::g_record.activatableWhileProcessing = true;
+	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
+	size_t activationChecks = 0;
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		activationChecks = recorder::g_record.activationChecks.size();
+		CHECK(recorder::g_record.activationChecks.back().main);
+		CHECK(!recorder::g_record.activationChecks.back().audio);
+	}
+	bool switched = false;
+	std::thread audio([&] { switched = activation.setAudioPortActiveWhileProcessing(true, 1, false); });
+	audio.join();
+	REQUIRE(switched);
+	REQUIRE(recorder::g_record.activationCalls.size() == 2);
+	CHECK(recorder::g_record.activationCalls[1].input);
+	CHECK(recorder::g_record.activationCalls[1].index == 1);
+	CHECK(!recorder::g_record.activationCalls[1].active);
+	CHECK(recorder::g_record.activationCalls[1].sampleSize == 32);
+	CHECK(recorder::g_record.activationCalls[1].audio);
+	CHECK(!recorder::g_record.activationCalls[1].main);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.activationChecks.size() == activationChecks);
+		for (const auto& check : recorder::g_record.activationChecks)
+		{
+			CHECK(check.main);
+			CHECK(!check.audio);
+		}
+	}
+
+	plugin->deactivate();
+
+	// Surround and ambisonic ports are reported with their layout, speaker mask and channel order; the wrapper's
+	// ambisonic layout is ACN order and SN3D normalization.
+	recorder::g_record.sideSurround = true;
+	recorder::g_record.sideChannels = 6;
+	recorder::g_record.sideChannelMap = {
+		CLAP_SURROUND_FL, CLAP_SURROUND_FR, CLAP_SURROUND_FC, CLAP_SURROUND_LFE, CLAP_SURROUND_BL, CLAP_SURROUND_BR};
+	plugin::AudioPortInfo info;
+	REQUIRE(ext<plugin::AudioPorts>(*plugin).audioPortInfo(true, 1, info));
+	CHECK(info.channelCount == 6);
+	CHECK(info.layout == plugin::ChannelLayout::Surround);
+	CHECK(info.speakers == g_surround51);
+	CHECK(info.flags == plugin::AudioPortInfo::Optional);
+	recorder::g_record.sideSurround = false;
+	recorder::g_record.sideAmbisonic = true;
+	recorder::g_record.sideChannels = 4;
+	REQUIRE(ext<plugin::AudioPorts>(*plugin).audioPortInfo(true, 1, info));
+	CHECK(info.layout == plugin::ChannelLayout::Ambisonic);
+	recorder::g_record.sideAmbisonicOrdering = CLAP_AMBISONIC_ORDERING_FUMA;
+	REQUIRE(ext<plugin::AudioPorts>(*plugin).audioPortInfo(true, 1, info));
+	CHECK(info.layout == plugin::ChannelLayout::Other);
+}
+
+TEST_CASE("a CLAP surround port is reported only when its channel map is in WAVE order", "[integration]")
+{
+	const ResetRecorderPorts reset;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	recorder::g_record.sideSurround = true;
+	recorder::g_record.sideChannels = 6;
+	// FL, FC, FR, LFE, BL, BR: not ascending, so the wrapper's speaker mask can't express the channel order.
+	recorder::g_record.sideChannelMap = {
+		CLAP_SURROUND_FL, CLAP_SURROUND_FC, CLAP_SURROUND_FR, CLAP_SURROUND_LFE, CLAP_SURROUND_BL, CLAP_SURROUND_BR};
+	plugin::AudioPortInfo info;
+	REQUIRE(ext<plugin::AudioPorts>(*plugin).audioPortInfo(true, 1, info));
+	CHECK(info.channelCount == 6);
+	CHECK(info.layout == plugin::ChannelLayout::Other);
+	CHECK(info.speakers == 0);
+	recorder::g_record.sideChannelMap = {
+		CLAP_SURROUND_FL, CLAP_SURROUND_FR, CLAP_SURROUND_FC, CLAP_SURROUND_LFE, CLAP_SURROUND_BL, CLAP_SURROUND_BR};
+	REQUIRE(ext<plugin::AudioPorts>(*plugin).audioPortInfo(true, 1, info));
+	CHECK(info.layout == plugin::ChannelLayout::Surround);
+	CHECK(info.speakers == g_surround51);
+}
+
+TEST_CASE("the CLAP test plugins' side-chain ports and layouts match the test format", "[integration]")
+{
+	for (const std::string name : {"sidechain", "sidechaininstrument"})
+	{
+		INFO(name);
+		Pair pair(name);
+		auto& clapPorts = ext<plugin::AudioPorts>(*pair.clap);
+		auto& testPorts = ext<plugin::AudioPorts>(*pair.test);
+		for (const bool input : {true, false})
+		{
+			REQUIRE(clapPorts.audioPortCount(input) == testPorts.audioPortCount(input));
+			for (uint32_t i = 0; i < clapPorts.audioPortCount(input); ++i)
+			{
+				INFO("input " << input << " port " << i);
+				plugin::AudioPortInfo a;
+				plugin::AudioPortInfo b;
+				REQUIRE(clapPorts.audioPortInfo(input, i, a));
+				REQUIRE(testPorts.audioPortInfo(input, i, b));
+				CHECK(a.name == b.name);
+				CHECK(a.channelCount == b.channelCount);
+				CHECK(a.layout == b.layout);
+				CHECK(a.flags == b.flags);
+			}
+		}
+		start(*pair.clap);
+		start(*pair.test);
+		Runner clapRunner(*pair.clap);
+		Runner testRunner(*pair.test);
+		Noise noise;
+		for (uint32_t block = 0; block < 6; ++block)
+		{
+			const std::vector<float> input = noise.block(48 + (block * 7));
+			REQUIRE(clapRunner.run(input) == testRunner.run(input));
+		}
+		stop(*pair.clap);
+		stop(*pair.test);
+	}
+
+	Pair gain("gain");
+	auto& clapConfigurable = ext<plugin::ConfigurableAudioPorts>(*gain.clap);
+	auto& testConfigurable = ext<plugin::ConfigurableAudioPorts>(*gain.test);
+	auto& clapPorts = ext<plugin::AudioPorts>(*gain.clap);
+	auto& testPorts = ext<plugin::AudioPorts>(*gain.test);
+	const std::vector<plugin::AudioPortRequest> mono = {
+		{true, 0, 1, plugin::ChannelLayout::Mono, 0}, {false, 0, 1, plugin::ChannelLayout::Mono, 0}};
+	REQUIRE(clapConfigurable.applyAudioPortRequests(mono));
+	REQUIRE(testConfigurable.applyAudioPortRequests(mono));
+	for (const bool input : {true, false})
+	{
+		plugin::AudioPortInfo a;
+		plugin::AudioPortInfo b;
+		REQUIRE(clapPorts.audioPortInfo(input, 0, a));
+		REQUIRE(testPorts.audioPortInfo(input, 0, b));
+		CHECK(a.channelCount == 1);
+		CHECK(a.layout == plugin::ChannelLayout::Mono);
+		CHECK(b.channelCount == 1);
+		CHECK(b.layout == plugin::ChannelLayout::Mono);
+	}
+	const std::vector<plugin::AudioPortRequest> surround = {
+		{false, 0, 6, plugin::ChannelLayout::Surround, g_surround51}};
+	CHECK(!clapConfigurable.applyAudioPortRequests(surround));
+	CHECK(!testConfigurable.applyAudioPortRequests(surround));
+	plugin::AudioPortInfo afterSurround;
+	REQUIRE(clapPorts.audioPortInfo(false, 0, afterSurround));
+	CHECK(afterSurround.channelCount == 1);
+	auto& clapActivation = ext<plugin::AudioPortsActivation>(*gain.clap);
+	auto& testActivation = ext<plugin::AudioPortsActivation>(*gain.test);
+	CHECK(!clapActivation.audioPortsActivatableWhileProcessing());
+	CHECK(
+		clapActivation.audioPortsActivatableWhileProcessing() == testActivation.audioPortsActivatableWhileProcessing());
+	CHECK(clapActivation.setAudioPortActive(true, 0, false));
+	CHECK(testActivation.setAudioPortActive(true, 0, false));
 }
 
 TEST_CASE("a CLAP plugin's note names and remote controls pass the adapter", "[integration]")

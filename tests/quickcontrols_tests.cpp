@@ -83,6 +83,11 @@ namespace
 		return run(client, "quickControl.list", {{"track", track}}).at("quickControls");
 	}
 
+	Json globalList(Client& client, ObjectId track)
+	{
+		return run(client, "quickControl.globalList", {{"track", track}}).at("quickControls");
+	}
+
 	Json assign(Client& client, ObjectId track, int slot, const Json& target)
 	{
 		return run(client, "quickControl.assign", {{"track", track}, {"slot", slot}, {"target", target}})
@@ -968,11 +973,15 @@ TEST_CASE("quickControl.loadDefaults gets the defaults of a hosted effect insert
 	for (int index = 1; index < 8; ++index)
 		CHECK(slot(first, index).at("target").is_null());
 
-	// The instrument a track plays decides first: a hosted instrument gives no defaults until #73, whatever hosted
-	// effects the track has.
+	// The instrument a track plays decides first: a hosted instrument gives its remote controls page's parameters,
+	// whatever hosted effects the track has.
 	registerTestEffect(engine, "synth", "instrument");
 	const TestTrack synth = addTrack(client, "instrument");
 	run(client, "channel.set", {{"channel", synth.channel}, {"instrument", "test:synth"}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	REQUIRE(until([&] { return !parameterNamed(client, synth.channel, "Volume").is_null(); }));
 	const ObjectId insertSlot = run(client, "plugin.insert", {{"channel", synth.channel}, {"plugin", "test:gain"}})
 									.at("slot")
 									.at("id")
@@ -981,8 +990,137 @@ TEST_CASE("quickControl.loadDefaults gets the defaults of a hosted effect insert
 	REQUIRE(until([&] { return !parameterNamed(client, synth.channel, "Gain").is_null(); }));
 	assign(client, synth.track, 5, {{"type", "volume"}});
 	const Json played = run(client, "quickControl.loadDefaults", {{"track", synth.track}}).at("quickControls");
-	for (int index = 0; index < 8; ++index)
-		CHECK(slot(played, index).at("target").is_null());
+	CHECK(slot(played, 0).at("name") == "Volume");
+	CHECK(slot(played, 0).at("target") == Json{{"type", "instrument"}, {"parameter", 1}});
+	CHECK(slot(played, 1).at("name") == "Release");
+	CHECK(slot(played, 2).at("target").is_null());
+	CHECK(slot(played, 5).at("target").is_null());
+}
+
+TEST_CASE(
+	"a hosted instrument's global quick controls come from its remote controls page or its parameters", "[integration]")
+{
+	Engine engine;
+	engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+									  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{ return gnubase::testformat::createTestPlugin(plugin, host); });
+	registerTestEffect(engine, "remotepage", "instrument");
+	registerTestEffect(engine, "noremote", "instrument");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	const auto hostedTarget = [](uint32_t parameter) { return Json{{"type", "instrument"}, {"parameter", parameter}}; };
+	const auto loadInstrument = [&](const TestTrack& track, const char* plugin, const char* parameter)
+	{
+		run(client, "channel.set", {{"channel", track.channel}, {"instrument", plugin}});
+		run(client, "audio.updatePlugins");
+		engine.pluginHosts().run([] {}).get();
+		run(client, "audio.updatePlugins");
+		REQUIRE(until([&] { return !parameterNamed(client, track.channel, parameter).is_null(); }));
+	};
+
+	// The plugin's page puts Gamma and Alpha in slots 0 and 2, with slot 1 empty and Beta left out.
+	const TestTrack page = addTrack(client, "instrument");
+	loadInstrument(page, "test:remotepage", "Gamma");
+	Json slots = globalList(client, page.track);
+	CHECK(slot(slots, 0).at("name") == "Gamma");
+	CHECK(slot(slots, 0).at("target") == hostedTarget(3));
+	CHECK(slot(slots, 0).at("value") == 0.75);
+	CHECK(slot(slots, 1).at("target").is_null());
+	CHECK_FALSE(slot(slots, 1).contains("name"));
+	CHECK(slot(slots, 2).at("name") == "Alpha");
+	CHECK(slot(slots, 2).at("target") == hostedTarget(1));
+	for (int index = 3; index < 8; ++index)
+		CHECK(slot(slots, index).at("target").is_null());
+
+	// Values change through parameter.set, as for a built-in instrument.
+	run(client, "parameter.set", {{"channel", page.channel}, {"target", hostedTarget(3)}, {"value", 0.5}});
+	CHECK(slot(globalList(client, page.track), 0).at("value") == 0.5);
+
+	// A plugin without the extension falls back to its first 8 automatable parameters in reported order.
+	const TestTrack plain = addTrack(client, "instrument");
+	loadInstrument(plain, "test:noremote", "Alpha");
+	slots = globalList(client, plain.track);
+	CHECK(slot(slots, 0).at("name") == "Alpha");
+	CHECK(slot(slots, 0).at("target") == hostedTarget(1));
+	CHECK(slot(slots, 1).at("name") == "Beta");
+	CHECK(slot(slots, 1).at("target") == hostedTarget(2));
+	CHECK(slot(slots, 2).at("name") == "Gamma");
+	CHECK(slot(slots, 2).at("target") == hostedTarget(3));
+	for (int index = 3; index < 8; ++index)
+		CHECK(slot(slots, index).at("target").is_null());
+
+	// A MIDI track routed to the hosted instrument gets its defaults, on that track.
+	const TestTrack midi = addTrack(client, "midi");
+	run(client, "channel.set", {{"channel", midi.channel}, {"output", page.channel}});
+	const Json loaded = run(client, "quickControl.loadDefaults", {{"track", midi.track}}).at("quickControls");
+	CHECK(slot(loaded, 0).at("name") == "Gamma");
+	CHECK(slot(loaded, 0).at("target") == Json{{"type", "instrument"}, {"parameter", 3}, {"track", page.track}});
+	CHECK(slot(loaded, 1).at("target").is_null());
+	CHECK(slot(loaded, 2).at("name") == "Alpha");
+	CHECK(slot(loaded, 2).at("target") == Json{{"type", "instrument"}, {"parameter", 1}, {"track", page.track}});
+}
+
+TEST_CASE("new tracks playing a hosted instrument get its default quick controls", "[integration]")
+{
+	Engine engine;
+	engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+									  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{ return gnubase::testformat::createTestPlugin(plugin, host); });
+	registerTestEffect(engine, "remotepage", "instrument");
+	registerTestEffect(engine, "noremote", "instrument");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+
+	// A new instrument track gets the remote controls page once the plugin reports its parameters.
+	const Json added = run(client, "track.add", {{"type", "instrument"}, {"instrument", "test:remotepage"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	REQUIRE(until([&] { return !parameterNamed(client, channel, "Gamma").is_null(); }));
+	REQUIRE(until([&] { return slot(list(client, track), 0).contains("name"); }));
+	const Json slots = list(client, track);
+	CHECK(slot(slots, 0).at("name") == "Gamma");
+	CHECK(slot(slots, 0).at("target") == Json{{"type", "instrument"}, {"parameter", 3}});
+	CHECK(slot(slots, 1).at("target").is_null());
+	CHECK(slot(slots, 2).at("name") == "Alpha");
+	CHECK(slot(slots, 2).at("target") == Json{{"type", "instrument"}, {"parameter", 1}});
+	for (int index = 3; index < 8; ++index)
+		CHECK(slot(slots, index).at("target").is_null());
+
+	// A rack return and the MIDI track it creates get them too; the MIDI track's targets name the return track.
+	const Json rack = run(client, "instrument.createRack", {{"instrument", "test:noremote"}});
+	const ObjectId rackTrack = rack.at("track").at("id").get<ObjectId>();
+	const ObjectId rackChannel = rack.at("channel").at("id").get<ObjectId>();
+	const ObjectId midiTrack = rack.at("midiTrack").get<ObjectId>();
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	REQUIRE(until([&] { return !parameterNamed(client, rackChannel, "Alpha").is_null(); }));
+	REQUIRE(until(
+		[&]
+		{
+			return slot(list(client, rackTrack), 0).contains("name") &&
+				slot(list(client, midiTrack), 0).contains("name");
+		}));
+	const Json rackSlots = list(client, rackTrack);
+	CHECK(slot(rackSlots, 0).at("name") == "Alpha");
+	CHECK(slot(rackSlots, 0).at("target") == Json{{"type", "instrument"}, {"parameter", 1}});
+	CHECK(slot(rackSlots, 2).at("name") == "Gamma");
+	const Json midiSlots = list(client, midiTrack);
+	CHECK(slot(midiSlots, 0).at("target") == Json{{"type", "instrument"}, {"parameter", 1}, {"track", rackTrack}});
+	CHECK(slot(midiSlots, 2).at("target") == Json{{"type", "instrument"}, {"parameter", 3}, {"track", rackTrack}});
+
+	// An instrument loaded later assigns nothing, as for a built-in one.
+	const TestTrack late = addTrack(client, "instrument");
+	run(client, "channel.set", {{"channel", late.channel}, {"instrument", "test:noremote"}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	REQUIRE(until([&] { return !parameterNamed(client, late.channel, "Alpha").is_null(); }));
+	for (const Json& each : list(client, late.track))
+		CHECK(each.at("target").is_null());
 }
 #endif
 
@@ -993,11 +1131,6 @@ TEST_CASE("quickControl.loadDefaults gets the defaults of a hosted effect insert
 
 namespace
 {
-	Json globalList(Client& client, ObjectId track)
-	{
-		return run(client, "quickControl.globalList", {{"track", track}}).at("quickControls");
-	}
-
 	Json instrumentTarget(uint32_t parameter)
 	{
 		return {{"type", "instrument"}, {"parameter", parameter}};

@@ -1269,6 +1269,12 @@ namespace gnubase::ui
 		std::set<uint64_t> m_locked;
 		std::set<uint64_t> m_shared;
 		std::map<uint64_t, AudioEventSpan> m_audioSpans;
+		// The recording in progress (recording.changed / recording.get), shown as events until recording.added or
+		// recording.failed: its temporary media ids and stable display event ids for each file and take.
+		engine::Json m_recording = engine::Json{{"tracks", engine::Json::array()}};
+		bool m_recordingFresh = false;
+		std::map<std::pair<uint64_t, size_t>, uint64_t> m_recordingEventIds;
+		uint64_t m_nextRecordingEventId = uint64_t{1} << 62;
 		std::string m_partMarksRml;          // what m_partMarks holds
 		Rml::Element* m_cuts = nullptr;      // the .cutting-position lines
 		Rml::Element* m_hitpoints = nullptr; // the selected audio events' .hitpoint markers
