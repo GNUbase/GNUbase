@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The tools for projects, tracks, parts and events, the transport and undo, used the way an MCP client uses them
 // (#27): JSON-RPC requests as text, tool results back, and the project checked with project_get.
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "mcp/server.h"
@@ -13,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1020,3 +1022,226 @@ TEST_CASE("MCP clients reset instruments through MIDI Reset", "[integration]")
 	CHECK(captured[0].at("bytes") == Json::array({0xB0, 123, 0}));
 	CHECK(captured[31].at("bytes") == Json::array({0xBF, 121, 0}));
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+namespace
+{
+	void useTestPluginHost(Engine& engine)
+	{
+		gnubase::engine::plugins::HostManager::Options options;
+		options.executable = GNUBASE_PLUGINHOST;
+		options.deadlines.realtimeMinimum = options.deadlines.offline;
+		options.deadlines.realtimeMaximum = options.deadlines.offline;
+		engine.pluginHosts().setExecutable(options.executable);
+		engine.pluginHosts().setDeadlines(options.deadlines);
+	}
+
+	std::string scanTestPlugin(McpClient& mcp, const std::filesystem::path& file)
+	{
+		std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+		const Json started = mcp.call("plugins_scan", {{"paths", {file.u8string()}}, {"timeout", 30000}});
+		CHECK(started.at("started") == true);
+		const Json scanned = mcp.waitEvent("plugins.scanned").at("data");
+		REQUIRE(scanned.at("plugins").size() == 1);
+		CHECK(scanned.at("plugins").at(0).at("path") == file.u8string());
+		const Json ids = scanned.at("plugins").at(0).at("plugins");
+		REQUIRE(ids.size() == 1);
+		return ids.at(0).get<std::string>();
+	}
+
+	Json waitInstrumentParameter(McpClient& mcp, int64_t channel, const std::string& name)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		for (;;)
+		{
+			mcp.call("audio_updatePlugins");
+			const Json parameters = mcp.call("parameter_list", {{"channel", channel}}).at("parameters");
+			const auto found = std::find_if(parameters.begin(), parameters.end(), [&name](const Json& parameter)
+				{ return parameter.at("name") == name && parameter.at("target").at("type") == "instrument"; });
+			if (found != parameters.end())
+				return *found;
+			if (std::chrono::steady_clock::now() >= deadline)
+				return {};
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	}
+
+	Json channelOf(const Json& project, int64_t id)
+	{
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == id)
+				return channel;
+		return {};
+	}
+}
+
+TEST_CASE("MCP clients set a hosted instrument's parameters and play notes and MIDI into it", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	useTestPluginHost(engine);
+	McpClient mcp(engine);
+	mcp.call("project_new");
+	mcp.call(
+		"audio_setDevice", {{"sampleRate", 48000.0}, {"blockSize", 128}, {"inputChannels", 0}, {"captureSeconds", 2}});
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "synth.test") == "test:synth");
+
+	const Json track = mcp.call("track_add", {{"type", "instrument"}});
+	const int64_t trackId = idOf(track.at("track"));
+	const int64_t channel = idOf(track.at("channel"));
+	mcp.call("channel_set", {{"channel", channel}, {"instrument", "test:synth"}});
+	const Json volume = waitInstrumentParameter(mcp, channel, "Volume");
+	REQUIRE(!volume.is_null());
+	const Json& target = volume.at("target");
+	CHECK(target == Json{{"type", "instrument"}, {"parameter", 1}});
+	CHECK(volume.at("minimum") == -60.0);
+	CHECK(volume.at("maximum") == 0.0);
+	CHECK(volume.at("default") == -12.0);
+	CHECK(volume.at("value") == -12.0);
+	CHECK(volume.at("text") == "-12.000 dB");
+
+	const Json set =
+		mcp.call("parameter_set", {{"channel", channel}, {"target", target}, {"text", "-24 dB"}}).at("parameter");
+	CHECK(set.at("value") == -24.0);
+	CHECK(set.at("text") == "-24.000 dB");
+	CHECK(mcp.call("parameter_get", {{"channel", channel}, {"target", target}}).at("parameter") == set);
+	mcp.call("history_undo");
+	CHECK(mcp.call("parameter_get", {{"channel", channel}, {"target", target}}).at("parameter").at("value") == -12.0);
+	mcp.call("history_redo");
+	CHECK(mcp.call("parameter_get", {{"channel", channel}, {"target", target}}).at("parameter") == set);
+	const Json channelJson = channelOf(mcp.project(), channel);
+	REQUIRE(!channelJson.is_null());
+	CHECK(channelJson.at("instrument") == "test:synth");
+	CHECK(channelJson.at("instrumentParameters") == Json::array({{{"parameter", 1}, {"value", -24.0}}}));
+
+	// A note from the track's part and MIDI injected directly into it: A4 (440 Hz) and E5 (659.3 Hz).
+	const Json part = mcp.call("midiPart_add", {{"track", trackId}, {"position", 0}, {"length", g_quarter}}).at("part");
+	mcp.call("note_add",
+		{{"part", idOf(part)},
+			{"notes", {{{"position", 0}, {"length", g_quarter / 2}, {"pitch", 69}, {"velocity", 1.0}}}}});
+	const auto injectE5 = [&mcp, channel](int64_t start)
+	{
+		mcp.call("midi_inject",
+			{{"channel", channel},
+				{"messages",
+					{{{"position", start}, {"bytes", {0x90, 76, 127}}},
+						{{"position", start + 11000}, {"bytes", {0x80, 76, 0}}}}}});
+	};
+	injectE5(1000);
+	mcp.call("transport_play");
+	mcp.call("audio_render", {{"frames", 24000}});
+	mcp.call("transport_stop");
+	const auto peak = [&mcp](int64_t start, int64_t frames)
+	{
+		return mcp.call("audio_analyze", {{"channels", {0}}, {"start", start}, {"frames", frames}})
+			.at("channels")
+			.at(0)
+			.at("peak")
+			.get<double>();
+	};
+	const Json playing = mcp.call("audio_analyze", {{"channels", {0}}, {"start", 0}, {"frames", 12000}, {"peaks", 2}});
+	const std::vector<double> found = frequencies(playing.at("channels").at(0));
+	REQUIRE(found.size() == 2);
+	CHECK(std::abs(found[0] - 440.0) < 2.0);
+	CHECK(std::abs(found[1] - 659.26) < 2.0);
+	const Json captured = mcp.call("midi_capture").at("captured");
+	const auto played = [&captured](int status, int pitch)
+	{
+		return std::any_of(captured.begin(), captured.end(),
+			[status, pitch](const Json& event)
+			{
+				const Json& bytes = event.at("bytes");
+				return bytes.size() >= 2 && bytes.at(0) == status && bytes.at(1) == pitch;
+			});
+	};
+	CHECK(played(0x90, 69));
+	CHECK(played(0x90, 76));
+
+	// The same notes at 0 dB render 24 dB louder, so the parameter set over MCP reaches the hosted synth.
+	const double quiet = peak(0, 12000);
+	mcp.call("parameter_set", {{"channel", channel}, {"target", target}, {"value", 0.0}});
+	mcp.call("transport_locate", {{"position", 0}});
+	injectE5(25000);
+	mcp.call("transport_play");
+	mcp.call("audio_render", {{"frames", 24000}});
+	mcp.call("transport_stop");
+	const double loud = peak(24000, 12000);
+	REQUIRE(quiet > 0.001);
+	REQUIRE(loud > quiet);
+	CHECK(std::abs((quiet / loud) - std::pow(10.0, -24.0 / 20.0)) < 1e-3);
+}
+
+TEST_CASE("MCP clients save and load a hosted instrument's parameters and state", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "instrument-state.dawproject").u8string();
+	int64_t channel = 0;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings-save");
+		useTestPluginHost(engine);
+		McpClient mcp(engine);
+		mcp.call("project_new");
+		mcp.call("audio_setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", 128}, {"inputChannels", 0}, {"captureSeconds", 1}});
+		REQUIRE(scanTestPlugin(mcp, dir.path() / "synth.test") == "test:synth");
+		const Json track = mcp.call("track_add", {{"type", "instrument"}});
+		channel = idOf(track.at("channel"));
+		mcp.call("channel_set", {{"channel", channel}, {"instrument", "test:synth"}});
+		const Json volume = waitInstrumentParameter(mcp, channel, "Volume");
+		REQUIRE(!volume.is_null());
+		mcp.call("parameter_set", {{"channel", channel}, {"target", volume.at("target")}, {"value", -6.0}});
+		mcp.call("project_save", {{"path", file}});
+	}
+
+	// The saved native entry gets the test synth's state blob for Volume -24 dB and Release 30 ms, with no set
+	// parameter values on top.
+	std::vector<uint8_t> state;
+	const auto append = [&state](const auto& value)
+	{
+		const size_t at = state.size();
+		state.resize(at + sizeof(value));
+		std::memcpy(state.data() + at, &value, sizeof(value));
+	};
+	append(uint32_t{0x50544247U});
+	append(uint32_t{2});
+	append(uint32_t{1});
+	append(-24.0);
+	append(uint32_t{2});
+	append(30.0);
+	const std::string encoded = gnubase::engine::toBase64(state);
+	{
+		auto entries = gnubase::test::readZip(file);
+		Json extension = Json::parse(entries.at("gnubase.json"));
+		bool found = false;
+		for (Json& each : extension.at("project").at("channels"))
+			if (each.at("id") == channel)
+			{
+				each["instrumentParameters"] = Json::array();
+				each["instrumentState"] = encoded;
+				found = true;
+			}
+		REQUIRE(found);
+		entries["gnubase.json"] = extension.dump();
+		gnubase::test::writeZip(file, entries);
+	}
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings-load");
+	useTestPluginHost(engine);
+	McpClient mcp(engine);
+	mcp.call(
+		"audio_setDevice", {{"sampleRate", 48000.0}, {"blockSize", 128}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "synth.test") == "test:synth");
+	mcp.call("project_load", {{"path", file}});
+	const Json volume = waitInstrumentParameter(mcp, channel, "Volume");
+	REQUIRE(!volume.is_null());
+	CHECK(volume.at("value") == -24.0);
+	CHECK(volume.at("text") == "-24.000 dB");
+	const Json release = waitInstrumentParameter(mcp, channel, "Release");
+	REQUIRE(!release.is_null());
+	CHECK(release.at("value") == 30.0);
+	const Json channelJson = channelOf(mcp.project(), channel);
+	REQUIRE(!channelJson.is_null());
+	CHECK(channelJson.at("instrument") == "test:synth");
+	CHECK(channelJson.at("instrumentState") == encoded);
+}
+#endif

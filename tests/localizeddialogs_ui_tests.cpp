@@ -1525,6 +1525,104 @@ TEST_CASE("the MIDI SysEx Editor has no untranslated text in pseudo mode", "[ui]
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "sysex-editor"); }));
 }
 
+TEST_CASE(
+	"the MIDI device manager, Import MIDI Devices and Device Panel have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1000, 700}, true);
+	const Json banks = {{{"name", "Main Bank"}, {"folders", {"Empty Folder"}},
+							{"patches",
+								{{{"name", "Grand <Piano>"}, {"program", 0}, {"folder", "Keys"}},
+									{{"name", "Warm Pad"}, {"program", 1}, {"folder", "Keys"}},
+									{{"name", "Synth Lead"}, {"program", 2}}}}},
+		{{"name", "Drum Bank"}, {"patches", {{{"name", "Kick"}, {"program", 0}}}}}};
+	const Json filter = {{"name", "Filter"}, {"channel", 2},
+		{"controls",
+			{{{"name", "Cutoff"}, {"controller", 74}, {"default", 64}},
+				{{"name", "Level"}, {"kind", "fader"}, {"controller", 7}, {"default", 100}},
+				{{"name", "Hold"}, {"kind", "switch"}, {"controller", 64}}}}};
+	const Json mod = {{"name", "Mod"}, {"controls", {{{"name", "Depth"}, {"controller", 1}}}}};
+	app.call("midiDevice.install", {{"name", "Simple"}});
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", banks}, {"bankAssignment", {{"1", 0}}}, {"output", "dummy/out/Missing"},
+			{"panels", {filter, mod}}});
+	run(app, "window.midiDeviceManager");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "midi-devices"); }));
+	const ui::WindowId manager = shownDocument(app, "midi-devices").first;
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(manager, "#patch-banks listitem", 0).at("elements").empty(); }));
+	audit(app, "midi-devices", "#midi-devices");
+
+	// Enable Edit shows the patch editor; a value the dialog validates shows its translated message.
+	click(app, manager, "#enable-edit");
+	click(app, manager, "#patch-banks listitem.preset");
+	audit(app, "midi-devices", "#midi-devices");
+	typeText(app, manager, "#patch-program", "129");
+	click(app, manager, "#apply-patch");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json message = app.ui().dom(manager, "#midi-devices-message", 0).at("elements");
+			return !message.empty() && !message[0].value("text", std::string()).empty();
+		}));
+	audit(app, "midi-devices", "#midi-devices");
+
+	// A device without an output shows Not Connected beside its translated options.
+	click(app, manager, "#installed-devices listitem[value=2]");
+	audit(app, "midi-devices", "#midi-devices");
+
+	// Import MIDI Devices lists the setup file's devices as user data.
+	const test::TempDir dir;
+	const fs::path setup = dir.path() / "Devices.xml";
+	app.call("midiDevice.export", {{"path", setup.u8string()}});
+	click(app, manager, "#import-setup");
+	answer(app, setup);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "import-midi-devices"); }));
+	const ui::WindowId import = shownDocument(app, "import-midi-devices").first;
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(import, "#import-devices input", 0).at("elements").empty(); }));
+	audit(app, "import-midi-devices", "#import-midi-devices");
+	click(app, import, "#import-midi-devices button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "import-midi-devices"); }));
+
+	// Device Panel shows the device's controls and its messages.
+	click(app, manager, "#installed-devices listitem[value=1]");
+	click(app, manager, "#open-device");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "midi-device-panel"); }));
+	const ui::WindowId panel = shownDocument(app, "midi-device-panel").first;
+	REQUIRE(app.waitUntil(
+		[&] { return app.ui().dom(panel, "#device-controls .device-control", 0).at("elements").size() == 3; }));
+	audit(app, "midi-device-panel", "#midi-device-panel");
+	click(app, panel, "knob[control=\"1\"]");
+	app.ui().key(std::nullopt, "Up");
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", banks}, {"output", ""}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json value = app.ui().dom(panel, ".device-value[control=\"1\"]", 0).at("elements");
+			return !value.empty() && value[0].at("text") == "64";
+		}));
+	click(app, panel, "input[control=\"3\"]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json message = app.ui().dom(panel, "#device-panel-message", 0).at("elements");
+			return !message.empty() &&
+				message[0].value("text", std::string()) == ui::pseudoLocalize("The device has no output");
+		}));
+	audit(app, "midi-device-panel", "#midi-device-panel");
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", banks}, {"panels", Json::array()}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json choice = app.ui().dom(panel, "#device-panel-choice", 0).at("elements");
+			return !choice.empty() && choice[0].value("text", std::string()) == ui::pseudoLocalize("No panels");
+		}));
+	audit(app, "midi-device-panel", "#midi-device-panel");
+	click(app, panel, "#device-panel-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-device-panel"); }));
+	click(app, manager, "#close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-devices"); }));
+}
+
 TEST_CASE("the Drum Map Setup has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1200, 700}, true);
@@ -1630,7 +1728,12 @@ TEST_CASE("the File menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	CHECK(auditMenu(app, "file-menu") == 2);
+	// A recent project, so that Recent Projects has a submenu with a user data item to audit.
+	const test::TempDir dir;
+	app.call("project.save", {{"path", (dir.path() / "Song.dawproject").u8string()}});
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, "#recent-projects-menu menuitem", 0).at("elements").empty(); }));
+	CHECK(auditMenu(app, "file-menu") == 3);
 }
 
 TEST_CASE("the Edit menu has no untranslated text in pseudo mode", "[ui]")

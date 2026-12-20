@@ -214,6 +214,7 @@ namespace gnubase::engine
 				const plugins::ParameterNumber value = m_audio->slotParameterTextToValue(slot, parameter, text);
 				return ProjectModel::SlotParameterText::TextValue{value.value, value.unanswered};
 			}});
+		m_project->setSlotRemoteControls([this](ObjectId slot) { return m_audio->slotRemoteControls(slot); });
 		m_project->setSlotPresets({[this](const std::string& plugin)
 			{
 				const AudioEngine::PluginPresetList listed = m_audio->pluginPresets(plugin);
@@ -344,9 +345,36 @@ namespace gnubase::engine
 				return Json{{"seconds", seconds}, {"availableBytes", available ? Json(*available) : Json()},
 					{"channels", channels}, {"folder", setup.folder.u8string()}};
 			});
+		registerCommand(
+			{"recording.get", 1,
+				"The recording in progress: empty tracks while none records. Each armed track that records lists its "
+				"files so far with the temporary media id media.peaks answers under while the file grows (media), "
+				"path, "
+				"channels, sampleRate and takes (position in project samples, offset and length in the file's frames, "
+				"continues when a take goes on in the next file). The engine announces recording.changed as the takes "
+				"grow and on new takes; recording.added or recording.failed ends them.",
+				CommandInfo{}.parameters,
+				Json::parse(R"({"type": "object", "properties": {"tracks": {"type": "array", "items": {
+					"type": "object", "properties": {
+						"track": {"type": "integer"},
+						"files": {"type": "array", "items": {
+							"type": "object", "properties": {
+								"media": {"type": "integer"}, "path": {"type": "string"},
+								"channels": {"type": "integer"}, "sampleRate": {"type": "number"},
+								"takes": {"type": "array", "items": {
+									"type": "object", "properties": {
+										"position": {"type": "integer"}, "offset": {"type": "integer"},
+										"length": {"type": "integer"}, "continues": {"type": "boolean"}},
+									"required": ["position", "offset", "length"]}}},
+							"required": ["media", "path", "channels", "sampleRate", "takes"]}}},
+					"required": ["track", "files"]}}},
+					"required": ["tracks"]})"),
+				true},
+			[this](CommandContext&) { return m_audio->recordingState(); });
 		m_peaks = std::make_unique<peaks::PeakCache>(
 			[this](const std::string& name, const Json& data) { broadcast(name, data); });
 		m_peaks->registerCommands(*this);
+		m_audio->setPeakCache(m_peaks.get());
 		applySettings();
 		if (!deactivated && !m_settings->file().empty())
 			m_pluginManager->startStartupScan();
@@ -392,8 +420,9 @@ namespace gnubase::engine
 		m_wake.notify_all();
 		m_clock.stop();
 		m_thread.join(); // fails the commands that didn't run, which jobs may wait for
-		m_peaks.reset(); // stops its worker while the clients can still be reached
 		m_jobs.reset();  // no command starts a job anymore; cancels the running ones and waits for them
+		m_audio.reset(); // stops the recorder before the peak cache its recordings append to goes
+		m_peaks.reset(); // stops its worker while the clients can still be reached
 	}
 
 	void Engine::applySettings()
@@ -694,8 +723,25 @@ namespace gnubase::engine
 				throw CommandError(problem);
 			Json value = command->handler(context);
 			m_audio->sync(); // a changed project gets a new processing graph
-			for (const ObjectId slot : m_audio->takeClosedSlotEditors())
-				context.emit("plugin.editorClosed", {{"slot", slot}});
+			for (const plugins::SlotInstances::EditorEvent& event : m_audio->takeSlotEditorEvents())
+			{
+				switch (event.kind)
+				{
+				case plugins::SlotInstances::EditorEvent::Kind::Resized:
+					context.emit("plugin.editorResized",
+						{{"slot", event.slot}, {"width", event.width}, {"height", event.height}});
+					break;
+				case plugins::SlotInstances::EditorEvent::Kind::Shown:
+					context.emit("plugin.editorShown", {{"slot", event.slot}});
+					break;
+				case plugins::SlotInstances::EditorEvent::Kind::Hidden:
+					context.emit("plugin.editorHidden", {{"slot", event.slot}});
+					break;
+				case plugins::SlotInstances::EditorEvent::Kind::Closed:
+					context.emit("plugin.editorClosed", {{"slot", event.slot}});
+					break;
+				}
+			}
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())
 				throw CommandError(request.command + " returned an invalid result: " + problem);
 			result.value = std::move(value);

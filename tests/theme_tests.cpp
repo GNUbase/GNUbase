@@ -317,6 +317,8 @@ TEST_CASE("every theme's piano keyboard has light white keys and dark black keys
 		INFO("theme " << theme);
 		std::string white;
 		std::string black;
+		std::string whiteMouse;
+		std::string blackMouse;
 		for (const auto& [selector, declarations] : rules(gnubase::test::readText(themesDir() / theme / "theme.rcss")))
 		{
 			const size_t first = selector.find_first_not_of(" \t");
@@ -329,11 +331,21 @@ TEST_CASE("every theme's piano keyboard has light white keys and dark black keys
 				white = color;
 			else if (name == ".key-editor-key.black")
 				black = color;
+			else if (name == ".key-editor-key.mouse-pitch")
+				whiteMouse = color;
+			else if (name == ".key-editor-key.black.mouse-pitch")
+				blackMouse = color;
 		}
 		REQUIRE(white.size() == 7);
 		REQUIRE(black.size() == 7);
+		REQUIRE(whiteMouse.size() == 7);
+		REQUIRE(blackMouse.size() == 7);
 		CHECK(luminance(white) > luminance(black));
 		CHECK(contrast(white, black) >= 3.0);
+		// The key at the mouse's pitch is highlighted differently from a plain key of either shade (p. 1204).
+		CHECK(whiteMouse != white);
+		CHECK(blackMouse != black);
+		CHECK(whiteMouse != blackMouse);
 	}
 }
 

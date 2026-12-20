@@ -1551,8 +1551,9 @@ namespace gnubase::engine
 					reported != project.pluginParameters.end())
 					for (const PluginParameter& parameter : reported->second)
 						if (parameter.automatable && !parameter.hidden && !parameter.readOnly)
-							renderSlot.parameterInfos.push_back({parameter.id, parameter.minimum, parameter.maximum,
-								parameter.defaultValue, parameter.value, parameter.stepped, parameter.fromPlugin});
+							renderSlot.parameterInfos.push_back(
+								{parameter.id, parameter.minimum, parameter.maximum, parameter.defaultValue,
+									parameter.value, parameter.stepped, parameter.fromPlugin, parameter.interpolates});
 				render.slots.push_back(std::move(renderSlot));
 			}
 			render.volume = volumeGain(channel.volume);

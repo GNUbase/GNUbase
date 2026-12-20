@@ -477,6 +477,54 @@ TEST_CASE("a click on a key of the keyboard plays its pitch on the track's instr
 	CHECK(f.plays({{0x90, 62, 100}, {0x80, 62, 0}}));
 }
 
+TEST_CASE("the key at the mouse's pitch lights while the mouse is in the note display", "[ui]")
+{
+	// Reference manual p. 1204.
+	Fixture f({1024, 600});
+	f.app.setDpRatio(1.0F);
+	f.add({{0, 60, 2 * g_quarter}});
+	// A white key's row: C3, over the note there.
+	f.app.ui().move(f.window, f.at(4.0, 60));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-key[pitch=\"60\"]", "mouse-pitch"); }));
+	CHECK_FALSE(f.has(".key-editor-key[pitch=\"61\"]", "mouse-pitch"));
+	// A black key's row: C#3.
+	f.app.ui().move(f.window, f.at(4.0, 61));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-key[pitch=\"61\"]", "mouse-pitch"); }));
+	CHECK_FALSE(f.has(".key-editor-key[pitch=\"60\"]", "mouse-pitch"));
+	// Off the note display, on the toolbar, nothing lights.
+	f.app.ui().move(f.window, of("#editor-keep-contents"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-editor-key[pitch=\"61\"]", "mouse-pitch"); }));
+	// Back in the note display, then the mouse leaves the window.
+	f.app.ui().move(f.window, f.at(4.0, 67));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-key[pitch=\"67\"]", "mouse-pitch"); }));
+	ui::Window* window = f.app.shell().find(f.app.appUi().editorWindowId());
+	REQUIRE(window != nullptr);
+	Rml::Context& context = window->context();
+	context.ProcessMouseMove(-50, -50, 0);
+	context.ProcessMouseLeave();
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-editor-key[pitch=\"67\"]", "mouse-pitch"); }));
+}
+
+TEST_CASE("the key at the mouse's pitch follows the rows scrolling under a resting mouse", "[ui]")
+{
+	// Reference manual p. 1204. Scrolling moves another pitch's row under the mouse without a mouse move.
+	Fixture f({1024, 600});
+	f.app.setDpRatio(1.0F);
+	f.add({{0, 60, 2 * g_quarter}, {0, 72, 2 * g_quarter}});
+	f.app.ui().move(f.window, f.at(4.0, 60));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-key[pitch=\"60\"]", "mouse-pitch"); }));
+	// The mouse rests; the body scrolls the note of pitch 72 into its place.
+	f.scroll(72);
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-key[pitch=\"72\"]", "mouse-pitch"); }));
+	CHECK_FALSE(f.has(".key-editor-key[pitch=\"60\"]", "mouse-pitch"));
+}
+
 TEST_CASE("dragging the keyboard's left part zooms the pitches and scrolls the note display", "[ui]")
 {
 	// Reference manual p. 1261: to the right or left it zooms vertically, up or down it scrolls.
@@ -1914,6 +1962,20 @@ TEST_CASE("the key editor scrolls its note display horizontally with the wheel a
 	f.app.ui().wheel(f.window, gridTarget(0.5, 60), 0.0F, 2.0F, {});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(spans() == plain);
+	// That wheel scrolls the pitches, smoothly over some frames: wait for the note display to rest, so that the
+	// points the test aims at below are where they will be.
+	{
+		double last = f.box(".key-editor-grid").at("y").get<double>();
+		int resting = 0;
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const double now = f.box(".key-editor-grid").at("y").get<double>();
+				resting = now == last ? resting + 1 : 0;
+				last = now;
+				return resting >= 5;
+			}));
+	}
 
 	// Scrolling clamps at both ends of the parts' range.
 	f.app.ui().wheel(f.window, gridTarget(0.5, 60), 0.0F, 40.0F, {"shift"});

@@ -876,6 +876,78 @@ TEST_CASE("linked equalizer, dynamics and send changes go on by as much as they 
 	CHECK(gainOf(b) == 8.0);
 }
 
+TEST_CASE("linked channels take a send panner's settings as given, except on a send that follows its channel's pan "
+		  "(pp. 556-557)",
+	"[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	groupOf(run(client, "linkGroup.add", {{"channels", {a, b}}}));
+	const auto send = [&client](ObjectId channel, int number)
+	{ return channelJson(client, channel).at("sends").at(number - 1); };
+	const auto set = [&client](ObjectId channel, const Json& fields, bool linked = true)
+	{ run(client, "channel.set", {{"channel", channel}, {"sends", {fields}}, {"linked", linked}}); };
+
+	// Send 2 of b follows b's pan, a's does not.
+	set(b, {{"send", 2}, {"linkPan", true}}, false);
+	set(a, {{"send", 1}, {"panner", "combined"}, {"panLeft", -0.5}, {"panRight", 0.25}, {"pan", 0.5}});
+	CHECK(send(b, 1).at("panner") == "combined");
+	CHECK(send(b, 1).at("panLeft") == -0.5);
+	CHECK(send(b, 1).at("panRight") == 0.25);
+	CHECK(send(b, 1).at("pan") == 0.5);
+
+	// A send that follows its channel's pan keeps its settings, and takes the link switch.
+	set(a, {{"send", 2}, {"pan", -0.75}});
+	CHECK(send(b, 2).at("pan") == 0.0);
+	CHECK(send(b, 2).at("linkPan") == true);
+	set(a, {{"send", 3}, {"linkPan", true}});
+	CHECK(send(b, 3).at("linkPan") == true);
+
+	// One undo step, and linked false changes the channel alone.
+	run(client, "history.undo");
+	CHECK(send(b, 3).at("linkPan") == false);
+	run(client, "channel.set", {{"channel", a}, {"sends", {{{"send", 1}, {"pan", -0.25}}}}, {"linked", false}});
+	CHECK(send(b, 1).at("pan") == 0.5);
+}
+
+TEST_CASE("linked send pans move by as much as the channel's moved, or take its value with absolute (p. 460)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	groupOf(run(client, "linkGroup.add", {{"channels", {a, b}}}));
+	const auto pan = [&client](ObjectId channel, int number)
+	{ return channelJson(client, channel).at("sends").at(number - 1).at("pan").get<double>(); };
+	const auto set = [&client](ObjectId channel, const Json& fields, bool linked = true, bool absolute = false)
+	{
+		run(client, "channel.set",
+			{{"channel", channel}, {"sends", {fields}}, {"linked", linked}, {"absolute", absolute}});
+	};
+
+	// b's send 1 pan starts at 0.25: a's moving from 0 to 0.5 moves it to 0.75, then it stops at 1.
+	set(b, {{"send", 1}, {"pan", 0.25}}, false);
+	set(a, {{"send", 1}, {"pan", 0.5}});
+	CHECK(pan(a, 1) == 0.5);
+	CHECK(pan(b, 1) == 0.75);
+	set(a, {{"send", 1}, {"pan", 1.0}});
+	CHECK(pan(b, 1) == 1.0);
+
+	// With absolute b takes a's value as it is.
+	set(b, {{"send", 2}, {"pan", 0.25}}, false);
+	set(a, {{"send", 2}, {"pan", 0.5}}, true, true);
+	CHECK(pan(b, 2) == 0.5);
+
+	// A follower's send that follows its channel's pan takes the pan as soon as the command unlinks it, by as much
+	// as the pan moved.
+	set(b, {{"send", 3}, {"linkPan", true}}, false);
+	set(a, {{"send", 3}, {"linkPan", false}, {"pan", -0.5}});
+	CHECK(channelJson(client, b).at("sends").at(2).at("linkPan") == false);
+	CHECK(pan(b, 3) == -0.5);
+}
+
 TEST_CASE("with absolute, linked channels take the values as given (Abs, p. 460)", "[unit]")
 {
 	Engine engine;
