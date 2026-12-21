@@ -712,7 +712,7 @@ namespace gnubase::engine
 		// Renders [start, end) and tail frames more of the targets, which have objects and paths, into their files:
 		// what they output, or with point, what their channel's strip has there (render in place and freeze). The
 		// transport, its settings and the device are as before afterwards.
-		const auto exportRange = [this, job, batch](CommandContext& context, std::vector<Target>& targets,
+		const auto exportRange = [this, job, batch, &project](CommandContext& context, std::vector<Target>& targets,
 									 time::Samples start, time::Samples end, time::Samples tail,
 									 const FileFormat& format, std::optional<RenderPoint> point)
 		{
@@ -932,6 +932,13 @@ namespace gnubase::engine
 					render(total,
 						[&](uint32_t frames)
 						{
+							// A plugin that failed in the block just rendered outputs silence from there on: the
+							// file would have it without a word, so the job fails instead.
+							const std::vector<uint64_t> failed =
+								m_slots ? m_slots->failedSlots() : std::vector<uint64_t>();
+							if (!failed.empty())
+								throw CommandError("the plugin " + slotName(project, failed.front()) +
+									" failed during the render, so the files would have silence in its place");
 							if (job != nullptr)
 							{
 								job->checkCancelled();
