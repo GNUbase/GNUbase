@@ -986,6 +986,48 @@ TEST_CASE("part contents show notes as lines over the part's pitch range, contro
 	CHECK(notes[2] == 550.0F);
 }
 
+TEST_CASE("part contents show a part's notes as notation in Scores mode", "[unit]")
+{
+	// Part Data Mode Scores (reference manual p. 1607, #1313): notes as noteheads with stems on a five-line staff,
+	// with ledger lines past it, and controllers as bars as in Lines mode.
+	OneWindow fixture;
+	fixture.show("part-contents { width: 400dp; height: 100dp; color: #ff0000; stroke-color: #0000ff; "
+				 "stroke-width: 1dp; }",
+		R"(<part-contents id="contents" scale="10"/>)");
+	auto& contents = fixture.element<ui::PartContents>("contents");
+	ui::PartContents::Part part{
+		1000.0, 2000.0, {{1000.0, 100.0, 60}, {1500.0, 100.0, 64}, {2000.0, 200.0, 67}}, {{1500.0, 0.5}}, false, {}};
+	part.scores = true;
+	contents.setLanes({{60.0F, {part}}});
+	std::vector<Rml::Vertex> vertices = fixture.draw();
+	// Three noteheads of 12 vertices and three stems of 4, in red; five staff lines and the controller's bar in blue.
+	CHECK(count(vertices, red()) == (3 * 12) + (3 * 4));
+	CHECK(count(vertices, blue()) == (5 * 4) + 4);
+	// Staff lines span the part, the highest pitch's notehead on the top line at 118, the lowest on the bottom at 142:
+	// the first notehead is kept inside the part at 500 to 514 by 137 to 147, the last at 593 to 607 by 113 to 123.
+	CHECK(extent(vertices, red()) == std::vector<float>{500.0F, 106.0F, 607.0F, 147.0F});
+	CHECK(extent(vertices, blue()) == std::vector<float>{500.0F, 106.0F, 700.0F, 160.0F});
+	const auto corner = [&vertices](float x, float y, Colour colour)
+	{
+		return std::any_of(vertices.begin(), vertices.end(),
+			[&](const Rml::Vertex& v) { return v.colour == colour && v.position.x == x && v.position.y == y; });
+	};
+	CHECK(corner(500.0F, 106.0F, blue())); // the top staff line's left end
+	CHECK(corner(500.0F, 142.0F, red()));  // the first notehead's left edge
+	CHECK(corner(593.0F, 118.0F, red()));  // the last notehead's left edge
+
+	// Two pitches two octaves apart: each note gets a ledger line past the staff's edges.
+	ui::PartContents::Part wide{1000.0, 2000.0, {{1000.0, 100.0, 60}, {2000.0, 100.0, 84}}, {}, false, {}};
+	wide.scores = true;
+	contents.setLanes({{60.0F, {wide}}});
+	vertices = fixture.draw();
+	CHECK(count(vertices, red()) == (2 * 12) + (2 * 4));
+	CHECK(count(vertices, blue()) == (5 * 4) + (2 * 4)); // the staff and a ledger line above and below
+	CHECK(extent(vertices, blue()) == std::vector<float>{500.0F, 112.0F, 700.0F, 149.0F});
+	CHECK(corner(595.0F, 112.0F, blue())); // the upper ledger line
+	CHECK(corner(500.0F, 148.0F, blue())); // the lower one, kept inside the part
+}
+
 TEST_CASE("part contents show a drum part's notes as diamonds and controllers at their brightness", "[unit]")
 {
 	// Drum note symbols on tracks with a drum map (reference manual pp. 1603, 1607) and Controller Brightness (#1313).
