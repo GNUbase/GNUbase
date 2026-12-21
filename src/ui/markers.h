@@ -57,7 +57,7 @@ namespace gnubase::ui
 			uint64_t id = 0;
 			bool marker = false;
 			bool linear = false; // a marker track's time base
-			bool hidden = false; // hidden in the Visibility tab, itself or by a folder it is in (trackVisibility.set)
+			bool hidden = false; // hidden in the Visibility tab (trackVisibility.set)
 			std::string name;
 		};
 

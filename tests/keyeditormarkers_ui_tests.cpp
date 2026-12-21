@@ -358,6 +358,21 @@ TEST_CASE("the in-place editor leaves out the marker lines of hidden marker trac
 	REQUIRE(app.waitUntil([&] { return lines().size() == 1; }));
 	app.call("trackVisibility.set", {{"hidden", {markerTrack}}});
 	REQUIRE(app.waitUntil([&] { return lines().empty(); }));
+	// A view change of the in-place editor shows the display's project again: the lines stay away.
+	const std::string name = "inPlace:" + std::to_string(track);
+	const auto changeView = [&](size_t count)
+	{
+		Json laneList = Json::array({{{"type", "velocity"}}});
+		if (count == 2)
+			laneList.push_back({{"type", "controller"}, {"number", 1}});
+		app.call("editor.set", {{"editor", name}, {"lanes", laneList}});
+		REQUIRE(app.waitUntil([&]
+			{ return app.ui().dom(std::nullopt, editor + " .controller-lane", 0).at("elements").size() == count; }));
+	};
+	changeView(2);
+	REQUIRE(lines().empty());
 	app.call("trackVisibility.set", {{"hidden", Json::array()}});
 	REQUIRE(app.waitUntil([&] { return lines().size() == 1; }));
+	changeView(1);
+	REQUIRE(lines().size() == 1);
 }

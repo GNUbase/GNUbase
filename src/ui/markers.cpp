@@ -105,25 +105,15 @@ namespace gnubase::ui
 		result.time = projectTime(project, userFramesPerSecond);
 		result.active = project.value("activeMarkerTrack", uint64_t{0});
 		std::map<uint64_t, bool> linear;
-		std::map<uint64_t, uint64_t> parents;
-		for (const Json& track : project.at("tracks"))
-			parents[track.at("id").get<uint64_t>()] = track.value("parent", uint64_t{0});
+		// Marker tracks are never inside a folder, so only their own entry in the hidden list counts.
 		const Json hiddenIds = project.value("trackVisibility", Json::object()).value("hidden", Json::array());
-		// Hidden as the project window has it: on its own or inside a hidden folder.
-		const auto hidden = [&](uint64_t id)
-		{
-			for (; id != 0; id = parents.count(id) != 0 ? parents.at(id) : 0)
-				if (std::find(hiddenIds.begin(), hiddenIds.end(), id) != hiddenIds.end())
-					return true;
-			return false;
-		};
 		for (const Json& track : project.at("tracks"))
 		{
 			ProjectMarkers::Track item;
 			item.id = track.at("id").get<uint64_t>();
 			item.marker = track.at("type") == "marker";
 			item.linear = track.at("timeBase") == "linear";
-			item.hidden = hidden(item.id);
+			item.hidden = std::find(hiddenIds.begin(), hiddenIds.end(), item.id) != hiddenIds.end();
 			item.name = track.value("name", "");
 			linear[item.id] = item.linear;
 			result.tracks.push_back(std::move(item));
