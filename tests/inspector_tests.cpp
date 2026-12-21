@@ -1437,6 +1437,30 @@ TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section("pre"), "hidden"); }));
 	window.click("#inspector-setup [setup-section=pre]");
 	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section("pre"), "hidden"); }));
+	// Dragging one onto another reorders them in the pane and in the inspector.
+	const auto sectionOrder = [&]
+	{
+		std::vector<std::string> order;
+		for (const Json& each : elements(window.app, ".inspector [sections=inspector] > [section]"))
+			order.push_back(each.at("attributes").at("section").get<std::string>());
+		return order;
+	};
+	const auto before = sectionOrder();
+	const auto preAt = std::find(before.begin(), before.end(), "pre");
+	const auto stripAt = std::find(before.begin(), before.end(), "strip");
+	REQUIRE(preAt != before.end());
+	REQUIRE(stripAt != before.end());
+	REQUIRE(preAt < stripAt);
+	window.app.ui().drag(std::nullopt, {"#inspector-setup [setup-section=strip]", 0, std::nullopt},
+		{"#inspector-setup [setup-section=pre]", 0, std::nullopt});
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> order = sectionOrder();
+			const auto moved = std::find(order.begin(), order.end(), "strip");
+			const auto pre = std::find(order.begin(), order.end(), "pre");
+			return moved != order.end() && pre != order.end() && moved < pre;
+		}));
 	window.app.ui().key(std::nullopt, "Escape");
 	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#inspector-setup", "open"); }));
 
@@ -1465,6 +1489,15 @@ TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the
 	window.type(control("pre.gain"), "-6");
 	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("pre").at("gain") == -6.0; }));
 	CHECK(attribute(window.app, control("pre.gain"), "value") == "-6");
+	// A dragged value field is one undo step.
+	const int64_t dragPosition = window.historyPosition();
+	window.app.ui().drag(std::nullopt, {control("pre.gain"), 0, std::nullopt},
+		{".inspector textdisplay.inspector-name", 0, std::nullopt});
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("pre").at("gain") > -6.0; }));
+	CHECK(window.historyPosition() == dragPosition + 1);
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("pre").at("gain") == -6.0; }));
+	REQUIRE(window.shows(control("pre.gain"), "-6"));
 	window.click(control("pre.lowCut.slope"));
 	window.app.ui().key(std::nullopt, "Down");
 	window.click(control("pre.lowCut.slope"));

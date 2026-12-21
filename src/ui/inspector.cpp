@@ -6,6 +6,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "platform/text.h"
+#include "ui/channelstrip.h"
 #include "ui/cursors.h"
 #include "ui/insertrack.h"
 #include "ui/midipatches.h"
@@ -603,11 +604,6 @@ namespace gnubase::ui
 			return value;
 		}
 
-		bool endsWith(const std::string& text, const std::string& end)
-		{
-			return text.size() >= end.size() && text.compare(text.size() - end.size(), end.size(), end) == 0;
-		}
-
 		std::vector<std::string> stripParamPath(const std::string& param)
 		{
 			std::vector<std::string> path;
@@ -663,24 +659,13 @@ namespace gnubase::ui
 			return value;
 		}
 
-		Options stripChoices(const std::string& param)
-		{
-			if (endsWith(param, ".slope"))
-				return {{"6", "6 dB"}, {"12", "12 dB"}, {"24", "24 dB"}, {"36", "36 dB"}, {"48", "48 dB"}};
-			if (param == "eq.bands.1.type")
-				return {{"bell", "Parametric"}, {"lowShelf", "Low Shelf"}, {"lowCut", "Low Cut"}};
-			if (param == "eq.bands.4.type")
-				return {{"bell", "Parametric"}, {"highShelf", "High Shelf"}, {"highCut", "High Cut"}};
-			return {};
-		}
-
-		std::string stripValueField(const std::string& param, const char* title, double minimum, double maximum,
-			double fallback, double step, int decimals, const char* unit = "")
+		std::string stripValueField(const std::string& param, const char* title, channelstrip::Range range, double step,
+			int decimals, const char* unit = "")
 		{
 			const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
-			return R"(<valuefield param=")" + param + R"(" title=")" + title + R"(" min=")" + number(minimum) +
-				R"(" max=")" + number(maximum) + R"(" default=")" + number(fallback) + R"(" step=")" + number(step) +
-				R"(" decimals=")" + std::to_string(decimals) + '"' +
+			return R"(<valuefield param=")" + param + R"(" title=")" + title + R"(" min=")" + number(range.minimum) +
+				R"(" max=")" + number(range.maximum) + R"(" default=")" + number(range.fallback) + R"(" step=")" +
+				number(step) + R"(" decimals=")" + std::to_string(decimals) + '"' +
 				(std::string(unit).empty() ? std::string() : R"( unit=")" + std::string(unit) + '"') + "/>";
 		}
 
@@ -706,37 +691,35 @@ namespace gnubase::ui
 		{
 			if (section == "pre")
 				return R"(<button class="section-header">Pre</button><div class="section-body">)" +
-					stripRow(stripValueField("pre.gain", "Pre-Gain", -24.0, 24.0, 0.0, 0.1, 1, "dB") +
+					stripRow(stripValueField("pre.gain", "Pre-Gain", channelstrip::g_preGain, 0.1, 1, "dB") +
 						stripToggle("pre.phase", "Phase", "Ø")) +
 					stripRow(stripToggle("pre.lowCut.on", "Low-Cut Filter", "LC") +
 						stripSelect("pre.lowCut.slope", "Low-Cut Slope") +
-						stripValueField(
-							"pre.lowCut.frequency", "Low-Cut Frequency", 20.0, 20000.0, 20.0, 10.0, 0, "Hz")) +
+						stripValueField("pre.lowCut.frequency", "Low-Cut Frequency", channelstrip::g_lowCutFrequency,
+							10.0, 0, "Hz")) +
 					stripRow(stripToggle("pre.highCut.on", "High-Cut Filter", "HC") +
 						stripSelect("pre.highCut.slope", "High-Cut Slope") +
-						stripValueField(
-							"pre.highCut.frequency", "High-Cut Frequency", 50.0, 20000.0, 20000.0, 10.0, 0, "Hz")) +
+						stripValueField("pre.highCut.frequency", "High-Cut Frequency", channelstrip::g_highCutFrequency,
+							10.0, 0, "Hz")) +
 					"</div>";
 			if (section == "eq")
 			{
 				std::string rml = R"(<button class="section-header">Equalizer</button><div class="section-body">)" +
 					stripRow(stripToggle("eq.bypass", "Equalizers Bypass", "Bypass", true));
-				const std::array<double, 4> frequencies = {100.0, 500.0, 2000.0, 8000.0};
-				const std::array<double, 4> qs = {0.71, 1.0, 1.0, 0.71};
 				for (int band = 1; band <= 4; ++band)
 				{
 					const std::string path = "eq.bands." + std::to_string(band) + ".";
-					const auto at = static_cast<size_t>(band - 1);
 					const std::string title = "EQ Band " + std::to_string(band);
 					std::string controls =
 						stripToggle(path + "on", (title + " on/off").c_str(), std::to_string(band).c_str());
 					if (band == 1 || band == 4)
 						controls += stripSelect(path + "type", (title + " Type").c_str());
-					controls += stripValueField(path + "frequency", (title + " Frequency").c_str(), 20.0, 20000.0,
-						frequencies[at], 10.0, 0, "Hz");
+					controls += stripValueField(path + "frequency", (title + " Frequency").c_str(),
+						channelstrip::eqFrequency(band), 10.0, 0, "Hz");
 					controls +=
-						stripValueField(path + "gain", (title + " Gain").c_str(), -24.0, 24.0, 0.0, 0.1, 1, "dB");
-					controls += stripValueField(path + "q", (title + " Q-Factor").c_str(), 0.1, 12.0, qs[at], 0.1, 2);
+						stripValueField(path + "gain", (title + " Gain").c_str(), channelstrip::g_eqGain, 0.1, 1, "dB");
+					controls +=
+						stripValueField(path + "q", (title + " Q-Factor").c_str(), channelstrip::eqQ(band), 0.1, 2);
 					rml += stripRow(controls);
 				}
 				return rml + "</div>";
@@ -744,23 +727,28 @@ namespace gnubase::ui
 			if (section == "strip")
 				return R"(<button class="section-header">Strip</button><div class="section-body">)" +
 					stripRow(stripToggle("strip.gate.on", "Noise Gate", "Gate", true) +
-						stripValueField("strip.gate.threshold", "Gate Threshold", -80.0, 0.0, -40.0, 0.5, 1, "dB") +
-						stripValueField("strip.gate.range", "Gate Range", -80.0, 0.0, -80.0, 0.5, 1, "dB") +
-						stripValueField("strip.gate.attack", "Gate Attack", 0.01, 100.0, 0.1, 0.01, 2, "ms") +
-						stripValueField("strip.gate.release", "Gate Release", 1.0, 4000.0, 100.0, 1.0, 0, "ms")) +
+						stripValueField(
+							"strip.gate.threshold", "Gate Threshold", channelstrip::g_gateThreshold, 0.5, 1, "dB") +
+						stripValueField("strip.gate.range", "Gate Range", channelstrip::g_gateRange, 0.5, 1, "dB") +
+						stripValueField("strip.gate.attack", "Gate Attack", channelstrip::g_gateAttack, 0.01, 2, "ms") +
+						stripValueField(
+							"strip.gate.release", "Gate Release", channelstrip::g_gateRelease, 1.0, 0, "ms")) +
 					stripRow(stripToggle("strip.compressor.on", "Compressor", "Comp", true) +
+						stripValueField("strip.compressor.threshold", "Compressor Threshold",
+							channelstrip::g_compressorThreshold, 0.5, 1, "dB") +
 						stripValueField(
-							"strip.compressor.threshold", "Compressor Threshold", -60.0, 0.0, -20.0, 0.5, 1, "dB") +
-						stripValueField("strip.compressor.ratio", "Compressor Ratio", 1.0, 20.0, 4.0, 0.1, 1) +
-						stripValueField(
-							"strip.compressor.attack", "Compressor Attack", 0.1, 100.0, 10.0, 0.1, 1, "ms") +
-						stripValueField(
-							"strip.compressor.release", "Compressor Release", 10.0, 2000.0, 100.0, 1.0, 0, "ms") +
-						stripValueField(
-							"strip.compressor.makeup", "Compressor MakeUp Gain", 0.0, 24.0, 0.0, 0.1, 1, "dB")) +
+							"strip.compressor.ratio", "Compressor Ratio", channelstrip::g_compressorRatio, 0.1, 1) +
+						stripValueField("strip.compressor.attack", "Compressor Attack",
+							channelstrip::g_compressorAttack, 0.1, 1, "ms") +
+						stripValueField("strip.compressor.release", "Compressor Release",
+							channelstrip::g_compressorRelease, 1.0, 0, "ms") +
+						stripValueField("strip.compressor.makeup", "Compressor MakeUp Gain",
+							channelstrip::g_compressorMakeup, 0.1, 1, "dB")) +
 					stripRow(stripToggle("strip.limiter.on", "Limiter", "Limit", true) +
-						stripValueField("strip.limiter.threshold", "Limiter Threshold", -30.0, 0.0, 0.0, 0.5, 1, "dB") +
-						stripValueField("strip.limiter.release", "Limiter Release", 1.0, 1000.0, 50.0, 1.0, 0, "ms")) +
+						stripValueField("strip.limiter.threshold", "Limiter Threshold",
+							channelstrip::g_limiterThreshold, 0.5, 1, "dB") +
+						stripValueField(
+							"strip.limiter.release", "Limiter Release", channelstrip::g_limiterRelease, 1.0, 0, "ms")) +
 					"</div>";
 			return {};
 		}
@@ -1174,7 +1162,7 @@ namespace gnubase::ui
 			if (!value.has_value())
 				continue;
 			if (control->GetTagName() == "select")
-				widgets::fill(*control, stripChoices(param),
+				widgets::fill(*control, channelstrip::choices(param),
 					value->is_string() ? value->get<std::string>() : std::to_string(value->get<int>()));
 			else if (control->GetTagName() == "button")
 				checked(*control, value->is_boolean() && value->get<bool>());
@@ -1200,7 +1188,8 @@ namespace gnubase::ui
 		else if (tag == "select")
 		{
 			const auto chosen = event.GetParameter<Rml::String>("value", "");
-			value = endsWith(param, ".type") ? Json(chosen) : Json(std::strtol(chosen.c_str(), nullptr, 10));
+			value =
+				gnubase::text::endsWith(param, ".type") ? Json(chosen) : Json(std::strtol(chosen.c_str(), nullptr, 10));
 		}
 		else
 		{

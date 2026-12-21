@@ -184,6 +184,6 @@ devices.
 - `tests/mixerwindow_tests.cpp`: input/output bus section controls send `bus.set`, follow external changes and undo,
   leave track settings untouched, and omit sends and panners. Bus Pre, EQ and Strip knob gestures each make one undo
   step, support undo/redo and issue no full project reads.
-- `tests/inspector_tests.cpp`: the Pre, Equalizer and Strip sections in the inspector show and change an audio
-  channel's settings, keep gestures to one undo step, show external changes and undo, and are unavailable on MIDI and
-  VCA channels.
+- `tests/inspector_tests.cpp`: the Pre, Equalizer and Strip sections in the inspector show, hide, reorder and change
+  an audio channel's settings, keep gestures to one undo step, show external changes and undo, and are unavailable on
+  MIDI and VCA channels.

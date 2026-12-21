@@ -468,6 +468,6 @@ The word-label test in `tests/inspector_tests.cpp` measures the labels of the in
 Fat toggles after a layout step and checks that each lies inside its button (#2492).
 
 The channel strip test in `tests/inspector_tests.cpp` shows the hidden Pre, Equalizer and Strip sections of an audio
-track in Set up Sections and changes their switches, value fields and choices, checks that a wheel gesture on an
-equalizer band's gain is one undo step, that another client's changes and undo show again, that the sections take part
-in Set up Sections, and that they are unavailable on MIDI and VCA tracks.
+track in Set up Sections, reorders them there, and changes their switches, value fields and choices; it checks that a
+wheel gesture on an equalizer band's gain and a drag of a value field are each one undo step, that another client's
+changes and undo show again, and that the sections are unavailable on MIDI and VCA tracks.
