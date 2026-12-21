@@ -2647,9 +2647,10 @@ TEST_CASE("audio send automation survives the DAWproject XML fallback", "[integr
 	const Json audio = run(client, "track.add", {{"type", "audio"}});
 	const Json effect = run(client, "track.add", {{"type", "effect"}}).at("channel").at("id");
 	run(client, "channel.set",
-		{{"channel", audio.at("channel").at("id")}, {"sends", {{{"send", 8}, {"destination", effect}, {"on", true}}}}});
+		{{"channel", audio.at("channel").at("id")},
+			{"sends", {{{"send", 16}, {"destination", effect}, {"on", true}}}}});
 	const Json lane = run(client, "automationLane.add",
-		{{"track", audio.at("track").at("id")}, {"target", {{"type", type}, {"number", 8}}}})
+		{{"track", audio.at("track").at("id")}, {"target", {{"type", type}, {"number", 16}}}})
 						  .at("lane")
 						  .at("id");
 	run(client, "automationPoint.add",
@@ -2672,4 +2673,67 @@ TEST_CASE("audio send automation survives the DAWproject XML fallback", "[integr
 	REQUIRE(points.size() == 2);
 	CHECK(std::abs(points.at(0).at("value").get<double>() - first) < 1e-9);
 	CHECK(std::abs(points.at(1).at("value").get<double>() - last) < 1e-9);
+}
+
+TEST_CASE("sixteen sends round trip, and a project from before them loads unchanged", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const Json audio = run(client, "track.add", {{"type", "audio"}, {"name", "Audio"}});
+	const Json reverb = run(client, "track.add", {{"type", "effect"}, {"name", "Reverb"}});
+	const Json delay = run(client, "track.add", {{"type", "effect"}, {"name", "Delay"}});
+	run(client, "channel.set",
+		{{"channel", idOf(audio, "channel")},
+			{"sends",
+				{{{"send", 1}, {"destination", idOf(reverb, "channel")}, {"on", true}, {"level", -6.0}},
+					{{"send", 9}, {"destination", idOf(delay, "channel")}, {"on", true}, {"level", -9.0}},
+					{{"send", 16}, {"destination", idOf(reverb, "channel")}, {"preFader", true}, {"level", -12.0}}}}});
+	const Json before = run(client, "project.get");
+	REQUIRE(before.at("channels")[0].at("sends").size() == 16);
+	const std::string file = utf8(dir.path() / "sixteen.dawproject");
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "project.get") == before);
+
+	// From project.xml alone the three sends with a destination come one after the other.
+	std::map<std::string, std::string> entries = readZip(file);
+	const std::string extension = entries.at("gnubase.json");
+	REQUIRE(entries.erase("gnubase.json") == 1);
+	writeZip(file, entries);
+	run(client, "project.load", {{"path", file}});
+	const Json fromXml = run(client, "project.get").at("channels")[0].at("sends");
+	CHECK(fromXml.size() == 16);
+	CHECK(fromXml[2].at("preFader") == true);
+	CHECK(fromXml[3].at("destination") == 0);
+
+	// A file from before the sends went from 8 to 16 has 8 in its entry: they load as they were, the rest are empty.
+	Json old = Json::parse(extension);
+	for (Json& channel : old.at("project").at("channels"))
+		if (channel.contains("sends") && channel.at("sends").size() == 16)
+			channel["sends"].erase(channel.at("sends").begin() + 8, channel.at("sends").end());
+	entries["gnubase.json"] = old.dump();
+	writeZip(file, entries);
+	run(client, "project.load", {{"path", file}});
+	const Json loaded = run(client, "project.get").at("channels")[0].at("sends");
+	REQUIRE(loaded.size() == 16);
+	CHECK(loaded[0] == before.at("channels")[0].at("sends")[0]);
+	for (size_t s = 8; s < 16; ++s)
+		CHECK(loaded[s].at("destination") == 0);
+
+	// With all 8 panners linked to the channel's, the 8 new ones are too, so the Link button stays lit; one panner of
+	// its own keeps the new ones of their own.
+	for (const bool allLinked : {true, false})
+	{
+		for (Json& channel : old.at("project").at("channels"))
+			if (channel.contains("sends") && channel.at("sends").size() == 8)
+				for (size_t s = 0; s < 8; ++s)
+					channel["sends"][s]["linkPan"] = allLinked || s != 3;
+		entries["gnubase.json"] = old.dump();
+		writeZip(file, entries);
+		run(client, "project.load", {{"path", file}});
+		const Json sends = run(client, "project.get").at("channels")[0].at("sends");
+		for (size_t s = 0; s < 16; ++s)
+			CHECK(sends[s].at("linkPan") == (s < 8 ? allLinked || s != 3 : allLinked));
+	}
 }
