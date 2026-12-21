@@ -432,7 +432,7 @@ TEST_CASE("tooltips show the keys bound to their control's command and follow as
 	};
 	CHECK(menuKeys() == "NumEnter");
 
-	// Menus show the command's first key, and tooltips all of them, as the platform writes them.
+	// Menus and tooltips show all the keys of a command, the same way, as the platform writes them.
 	hover(app, "#start");
 	REQUIRE(tooltipShows(app, "Start (NumEnter)"));
 	hover(app, "#toolbar button[tool=objectSelection]");
@@ -463,7 +463,7 @@ TEST_CASE("tooltips show the keys bound to their control's command and follow as
 			{{"ui.keyCommands",
 				Json::array({{{"command", "edit.snap"}, {"keys", {"F5", "Mod+Alt+J"}}},
 					{{"command", "tool.objectSelection"}, {"keys", Json::array()}},
-					{{"command", "transport.play"}, {"keys", {"F7"}}}})}}}});
+					{{"command", "transport.play"}, {"keys", {"F7", "Mod+Alt+P"}}}})}}}});
 	REQUIRE(app.waitUntil([&app] { return app.keys().keysFor("edit.snap").size() == 2; }));
 	REQUIRE(app.waitUntil(
 		[&app]
@@ -472,9 +472,9 @@ TEST_CASE("tooltips show the keys bound to their control's command and follow as
 			return found.size() == 1 && found[0].value("visible", false) &&
 				found[0].value("text", std::string()) == "Snap On/Off (F5, " + shown("Mod+Alt+J") + ")";
 		}));
-	REQUIRE(app.waitUntil([&menuKeys] { return menuKeys() == "F7"; }));
+	REQUIRE(app.waitUntil([&menuKeys] { return menuKeys() == "F7, " + shown("Mod+Alt+P"); }));
 	hover(app, "#start");
-	REQUIRE(tooltipShows(app, "Start (F7)"));
+	REQUIRE(tooltipShows(app, "Start (F7, " + shown("Mod+Alt+P") + ")"));
 	hover(app, "#toolbar button[tool=objectSelection]");
 	REQUIRE(tooltipShows(app, "Object Selection!"));
 

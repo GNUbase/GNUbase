@@ -151,7 +151,14 @@ namespace gnubase::ui
 			if (!keysChanged)
 				continue;
 			const std::vector<std::string> keys = m_keys.keysFor(item.command, item.parameters);
-			std::string text = keys.empty() ? std::string() : Rml::StringUtilities::EncodeRml(keys.front());
+			std::string joined;
+			for (size_t index = 0; index < keys.size(); ++index)
+			{
+				if (index != 0)
+					joined += ", ";
+				joined += keys[index];
+			}
+			const std::string text = Rml::StringUtilities::EncodeRml(joined);
 			if (text != item.shownKeys)
 			{
 				shown->SetInnerRML(text);
