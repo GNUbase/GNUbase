@@ -158,7 +158,7 @@ namespace gnubase::ui
 					joined += ", ";
 				joined += keys[index];
 			}
-			const std::string text = Rml::StringUtilities::EncodeRml(joined);
+			std::string text = Rml::StringUtilities::EncodeRml(joined);
 			if (text != item.shownKeys)
 			{
 				shown->SetInnerRML(text);
