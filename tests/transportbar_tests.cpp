@@ -838,13 +838,16 @@ TEST_CASE("each fit of the transport panel saves the window layout once", "[ui]"
 		return false;
 	};
 	wideProject(app);
+	// A save arrives asynchronously, as the settings change it sends, so wait for each fit's save instead of counting
+	// whatever arrives in a fixed time.
 	REQUIRE(app.waitUntil(
 		[&]
 		{
 			count();
-			return fits > 0;
+			return fits > 0 && saves >= fits;
 		}));
-	app.waitUntil(count, std::chrono::seconds(1)); // counts the fits that follow the first
+	app.waitUntil([&] { return count() || saves > fits; }, std::chrono::milliseconds(300)); // a second save or fit
+	REQUIRE(app.waitUntil([&] { return count() || saves >= fits; }));
 	CHECK(saves == fits);
 }
 
