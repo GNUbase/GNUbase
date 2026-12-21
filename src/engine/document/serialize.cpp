@@ -3380,6 +3380,26 @@ namespace gnubase::engine
 				parsed.preFader = send.value("preFader", false);
 			}
 		}
+
+		void readBusses(Project& project, const Json& json)
+		{
+			// Files from before ports have only the first four.
+			for (const Json& item : json.at("busses"))
+			{
+				project.busses.push_back({item.at("id").get<ObjectId>(), item.at("name").get<std::string>(),
+					item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
+					item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
+					parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
+					item.value("volume", 0.0), sectionsFromJson(item)});
+				if (item.contains("directRouting"))
+					changeHardwareRouting(project.busses.back(), item.at("directRouting"));
+			}
+			if (std::count_if(
+					project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
+				throw std::invalid_argument("more than one bus is the main mix");
+			keepMainMix(project);
+			project.cueMixes = cueMixesFromJson(json);
+		}
 	}
 
 	Project projectFromJson(const Json& json, std::vector<std::string>* warnings)
@@ -3423,21 +3443,7 @@ namespace gnubase::engine
 		// Files from before the project setup have its defaults.
 		project.setup = projectSetupFromJson(json);
 
-		// Files from before ports have only the first four.
-		for (const Json& item : json.at("busses"))
-		{
-			project.busses.push_back({item.at("id").get<ObjectId>(), item.at("name").get<std::string>(),
-				item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
-				item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
-				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
-				item.value("volume", 0.0), sectionsFromJson(item)});
-			if (item.contains("directRouting"))
-				changeHardwareRouting(project.busses.back(), item.at("directRouting"));
-		}
-		if (std::count_if(project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
-			throw std::invalid_argument("more than one bus is the main mix");
-		keepMainMix(project);
-		project.cueMixes = cueMixesFromJson(json);
+		readBusses(project, json);
 		// Tracks come from top to bottom, folders before what they contain.
 		for (const Json& item : json.at("tracks"))
 		{
