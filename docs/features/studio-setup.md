@@ -95,7 +95,8 @@ MCP and Lua scripts can do all it does.
   posts, which sends `midi.changed` with it. Until the ports are first listed, changed port settings send no
   `midi.changed`. The settings schema validator checks `additionalProperties` given as a schema, so a broken value in
   the file falls back to the default (no port settings) instead of reaching the ports.
-- **Not yet:** the reference's other remote devices (#194, [quick-controls.md](quick-controls.md)), the time display
+- **Not yet:** the Remote Devices page for the generic remote ([generic-remote.md](generic-remote.md)) and the
+  reference's other remote devices, the time display
   and remote control devices, the Audio Settings dialog that repeats the audio pages, releasing the driver while
   GNUbase is in the background, processing precision, the extra processing buffer and power scheme options, disk
   preload and the MIDI input and output monitors.

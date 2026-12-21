@@ -104,6 +104,7 @@ add_executable(gnubase-tests
 	fileimport_tests.cpp
 	files_tests.cpp
 	fonts_tests.cpp
+	genericremote_tests.cpp
 	graph_tests.cpp
 	harmony_tests.cpp
 	history_tests.cpp
