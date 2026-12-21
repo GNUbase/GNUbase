@@ -12,9 +12,9 @@ names them).
 `audioFile.import` converts AAC files the way it does MP3 and Ogg Vorbis files ([file-import.md](file-import.md)):
 always, whatever the options say, into a 32-bit float WAV file at the file's own sample rate in the media folder (or the
 folder recordings go to, in a project without one), and the media, clip and event use that file. The clip and the track
-keep the name of the file imported. `convert` and `splitChannels` apply to the decoded signal. Every file chooser of the
-import (File > Import, the pool's Import Medium, the audio part and track import dialogs) lists `m4a`, `aac` and `mp4`
-files, and dropping them from the OS's file manager works as for the other formats, since the extension does not matter.
+keep the name of the file imported. `convert` and `splitChannels` apply to the decoded signal. Every file chooser for
+audio (File > Import > Audio File, the pool's Import Medium, the sampler's Import Audio File, the drum machine's Load
+Sample and the metronome setup's sound chooser) lists `m4a`, `aac` and `mp4` files, and dropping them from the OS's file manager works as for the other formats, since the extension does not matter.
 
 ## The decoder
 

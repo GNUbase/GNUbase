@@ -170,9 +170,12 @@ namespace gnubase::engine::detail
 
 		// An esds box: the descriptors an MP4 file's audio sample entry carries, with the object type and the
 		// decoder's configuration in them. Each descriptor has a tag, a length of up to four bytes with seven bits
-		// each, and a payload; descriptors nest.
-		void readDescriptors(const View& view, Stream& stream, uint32_t& objectType)
+		// each, and a payload; descriptors nest: the elementary stream holds the decoder, which holds what it needs to
+		// start, so a file that goes deeper than that is damaged.
+		void readDescriptors(const View& view, Stream& stream, uint32_t& objectType, int depth = 0)
 		{
+			if (depth > 2)
+				throw ParseError("the decoder configuration (esds box) nests too deep");
 			size_t at = 0;
 			while (at < view.size)
 			{
@@ -197,12 +200,12 @@ namespace gnubase::engine::detail
 						skip += 1 + payload.u8(skip);
 					if ((flags & 0x20U) != 0)
 						skip += 2;
-					readDescriptors(payload.from(skip), stream, objectType);
+					readDescriptors(payload.from(skip), stream, objectType, depth + 1);
 				}
 				else if (tag == 4) // the decoder: object type, stream type, buffer size and two bit rates
 				{
 					objectType = payload.u8(0);
-					readDescriptors(payload.from(13), stream, objectType);
+					readDescriptors(payload.from(13), stream, objectType, depth + 1);
 				}
 				else if (tag == 5) // what the decoder needs to start
 				{
@@ -676,7 +679,7 @@ namespace gnubase::engine::detail
 				else
 				{
 					started = NeAACDecInit2(m_decoder.get(), m_stream.config.data(),
-								  static_cast<unsigned long>(m_stream.config.size()), &sampleRate, &channels) >= 0;
+								  static_cast<unsigned long>(m_stream.config.size()), &sampleRate, &channels) == 0;
 				}
 				if (!started)
 					throw AudioFileError("can't read " + path + ": not AAC audio the decoder takes");
@@ -754,7 +757,8 @@ namespace gnubase::engine::detail
 		const bool started = seekFile(file, 0, SEEK_SET);
 		const size_t size = std::fread(magic.data(), 1, magic.size(), file);
 		const bool container = size == magic.size() && std::memcmp(magic.data() + 4, "ftyp", 4) == 0;
-		return started && (container || adtsStart(file) >= 0) && seekFile(file, 0, SEEK_SET);
+		const bool found = started && (container || adtsStart(file) >= 0);
+		return seekFile(file, 0, SEEK_SET) && found;
 	}
 
 	std::unique_ptr<AudioFileReader> openAacReader(File file, const std::string& path)

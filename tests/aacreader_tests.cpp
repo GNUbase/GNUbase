@@ -189,6 +189,24 @@ TEST_CASE("a file cut off or damaged fails with an error, not a crash", "[integr
 		noTrack.push_back(byte);
 	CHECK_THROWS_AS(AudioFileReader::open(write(dir, "no-track.m4a", noTrack)), AudioFileError);
 
+	// A configuration the decoder refuses (a channel configuration beyond 7), and descriptors nested deeper than an
+	// esds box has them, which a crafted file could nest until the stack overflows.
+	const std::string esds = "esds";
+	const auto box = std::search(m4a.begin(), m4a.end(), esds.begin(), esds.end());
+	REQUIRE(box != m4a.end());
+	const std::vector<char> config = {'\x05', '\x80', '\x80', '\x80', '\x05', '\x12', '\x10'};
+	const auto configAt = std::search(box, m4a.end(), config.begin(), config.end());
+	REQUIRE(configAt != m4a.end());
+	std::vector<char> refused = m4a;
+	refused[static_cast<size_t>(configAt - m4a.begin()) + 6] = '\x78'; // 15 channels
+	CHECK_THROWS_WITH(AudioFileReader::open(write(dir, "refused.m4a", refused)),
+		ContainsSubstring("not AAC audio the decoder takes"));
+	std::vector<char> nested = m4a;
+	const std::vector<char> descriptors = {'\x03', '\x12', '\0', '\x01', '\0', '\x03', '\x0d', '\0', '\x01', '\0',
+		'\x03', '\x08', '\0', '\x01', '\0', '\x03', '\x03', '\0', '\x01', '\0'};
+	std::copy(descriptors.begin(), descriptors.end(), nested.begin() + (box - m4a.begin()) + 8);
+	CHECK_THROWS_WITH(AudioFileReader::open(write(dir, "nested.m4a", nested)), ContainsSubstring("nests too deep"));
+
 	// An ADTS stream cut in the middle of a frame, one with nothing but a header, and one that goes bad half way.
 	const std::vector<char> adts = bytesOf(dataFile("aac-stereo-44100.aac"));
 	const std::string cut =

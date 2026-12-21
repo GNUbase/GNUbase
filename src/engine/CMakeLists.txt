@@ -69,6 +69,11 @@ target_compile_definitions(gnubase-faad2 PRIVATE
 if(UNIX)
 	target_link_libraries(gnubase-faad2 PUBLIC m)
 endif()
+if(NOT MSVC)
+	# As GNUbase's own code, see gnubase_target_defaults: no fused multiply-adds, so every platform decodes the same
+	# samples (a project renders bit-identically everywhere).
+	target_compile_options(gnubase-faad2 PRIVATE -ffp-contract=off)
+endif()
 
 find_package(Threads REQUIRED)
 
