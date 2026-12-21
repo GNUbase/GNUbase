@@ -481,6 +481,46 @@ TEST_CASE("the preferences dialog shows each preference and changes it through t
 	CHECK(element(app, "#pref-audio-broadcastDescription").at("value") == "Changed <&\">"); // #580
 }
 
+TEST_CASE("Open Last Project on Startup is a preference, off by default and saved in the settings file", "[unit]")
+{
+	const test::TempDir dir;
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		const Json list = run(client, "settings.list");
+		CHECK(entryOf(list, "project.openLastProjectOnStartup").at("preference") == true);
+		CHECK(entryOf(list, "project.openLastProjectOnStartup").at("schema").at("type") == "boolean");
+		CHECK(entryOf(list, "project.openLastProjectOnStartup").at("default") == false);
+		CHECK(setting(client, "project.openLastProjectOnStartup") == false);
+		CHECK(run(client, "settings.set", {{"key", "project.openLastProjectOnStartup"}, {"value", true}}).at("value") ==
+			true);
+		CHECK(setting(client, "project.openLastProjectOnStartup") == true);
+	}
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		CHECK(setting(client, "project.openLastProjectOnStartup") == true);
+	}
+}
+
+TEST_CASE("the General page shows and changes Open Last Project on Startup", "[ui]")
+{
+	test::UiApp app({1000, 760});
+	openDialog(app);
+	page(app, "general");
+	CHECK(!checked(app, "#pref-project-openLastProjectOnStartup"));
+	click(app, "#pref-project-openLastProjectOnStartup");
+	CHECK(checked(app, "#pref-project-openLastProjectOnStartup"));
+	click(app, "#preferences-ok");
+	CHECK(closed(app));
+	CHECK(app.call("settings.get", {{"key", "project.openLastProjectOnStartup"}}).at("value") == true);
+	openDialog(app);
+	page(app, "general");
+	CHECK(checked(app, "#pref-project-openLastProjectOnStartup"));
+	click(app, "#preferences-cancel");
+	CHECK(closed(app));
+}
+
 TEST_CASE("the General page shows and changes Run Setup on Create New Project", "[ui]")
 {
 	test::UiApp app({1000, 760});
@@ -775,7 +815,8 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	click(app, "#preferences-save-preset");
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value").at("General") ==
 		Json({{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
-			{"project.autoSaveInterval", 15}, {"project.runSetupOnCreateNewProject", false}}));
+			{"project.autoSaveInterval", 15}, {"project.openLastProjectOnStartup", false},
+			{"project.runSetupOnCreateNewProject", false}}));
 	click(app, "#preferences-cancel");
 	CHECK(closed(app));
 	CHECK(app.call("settings.get", {{"key", "project.autoSaveFiles"}}).at("value") == 5);
@@ -804,7 +845,8 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value") ==
 		Json({{"General",
 			{{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
-				{"project.autoSaveInterval", 15}, {"project.runSetupOnCreateNewProject", false}}}}));
+				{"project.autoSaveInterval", 15}, {"project.openLastProjectOnStartup", false},
+				{"project.runSetupOnCreateNewProject", false}}}}));
 	CHECK(element(app, "#preferences-preset").at("value") == "");
 
 	// Delete without a chosen preset says why and leaves the name field alone.

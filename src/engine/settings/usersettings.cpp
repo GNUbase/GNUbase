@@ -1536,6 +1536,11 @@ namespace gnubase::engine::settings
 					"Create when Closing Projects (reference manual pp. 132-133): creates a preview of a project each "
 					"time it closes, and saves the preview with the project file.",
 					Json{{"type", "boolean"}}, false},
+				{"project.openLastProjectOnStartup",
+					"Open Last Project on Startup (reference manual p. 1609): opens the most recent project of "
+					"project.recent when GNUbase starts without a project on the command line, if its file is still "
+					"there; otherwise the start screen shows.",
+					Json{{"type", "boolean"}}, false, true},
 				{"project.runSetupOnCreateNewProject",
 					"Run Setup on Create New Project (reference manual p. 128): opens the Project Setup dialog after "
 					"the user creates a new project.",

@@ -66,6 +66,9 @@ namespace gnubase::ui
 		// projects in the user locations and Open Other, and the lists' context menus. File > New Project opens it, and
 		// the app at its start.
 		void openStartScreen(Window& window);
+		// Opens the last project (project.openLastProjectOnStartup) or the start screen in the window, as the app does
+		// when it starts without a project on the command line.
+		void openStartup(Window& window);
 		// Starts a new empty project unless the user wants to keep unsaved changes, asking in the window, then runs
 		// then (File > Import > MIDI File into a new project, #478). A failure shows its error instead.
 		void newProject(Window& window, std::function<void()> then);
