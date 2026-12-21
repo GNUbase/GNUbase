@@ -430,7 +430,8 @@
 			{id = "event-display-midi", parent = pageEventDisplay, name = pageMidi, items = {
 				{key = "ui.partDataMode", label = gnubase.ui.translate{id="preferences.partDataMode"},
 					choices = {{"off", gnubase.ui.translate{id="preferences.off"}},
-						{"lines", gnubase.ui.translate{id="preferences.lines"}}}},
+						{"lines", gnubase.ui.translate{id="preferences.lines"}},
+						{"scores", gnubase.ui.translate{id="preferences.scores"}}}},
 				{key = "ui.showControllers", label = gnubase.ui.translate{id="preferences.showControllers"}},
 				{key = "ui.noteBrightness", label = gnubase.ui.translate{id="preferences.noteBrightness"},
 					unit = gnubase.ui.translate{id="preferences.unitPercent"}},

@@ -219,7 +219,9 @@ namespace gnubase::ui
 	// attribute brightness (0 to 1, 0.5 by default; the event display's Note Brightness) draws the notes brighter or
 	// dimmer (brightened), controller-brightness (Controller Brightness) the controllers. A part with drums shows its
 	// notes as drum symbols: diamonds a line high, at least 4 dp, centred on their starts inside the part's box, in
-	// rows in its drum map's order, as the drum editor has them.
+	// rows in its drum map's order, as the drum editor has them. A part with scores (Part Data Mode Scores) shows its
+	// notes as noteheads with stems on a five-line staff in stroke-color, the staff centred on their diatonic range,
+	// with ledger lines past it and their noteheads inside the part's box.
 	class PartContents final : public Canvas
 	{
 	public:
@@ -244,6 +246,7 @@ namespace gnubase::ui
 			std::vector<int> drumRows;           // by pitch, its sound's row in the drum map's order, from 0 at the top
 			uint64_t id = 0;                     // the part's id, for a drag that moves it
 			bool muted = false;
+			bool scores = false; // its notes as notation on a staff
 
 			double end() const { return start + length; }
 			// A note's row, the highest at the top: its pitch, or with drums its row in the drum map's order.

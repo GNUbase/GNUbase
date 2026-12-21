@@ -260,7 +260,7 @@ TEST_CASE("the event display's preferences are user settings with their defaults
 		CHECK(setting(client, key) == value);
 		CHECK(entryOf(list, key).at("preference") == true);
 	}
-	// Percentages from 0 to 100, heights from 0 to 400 dp, and the part data modes there are.
+	// Percentages from 0 to 100, heights from 0 to 400 dp, and the part data modes there are: Off, Lines and Scores.
 	for (const char* key : {"ui.eventOpacity", "ui.waveformBrightness", "ui.noteBrightness", "ui.controllerBrightness"})
 	{
 		INFO(key);
@@ -272,8 +272,11 @@ TEST_CASE("the event display's preferences are user settings with their defaults
 		INFO(key);
 		CHECK_THAT(reject(client, "settings.set", {{"key", key}, {"value", 401}}), ContainsSubstring(key));
 	}
-	CHECK_THAT(reject(client, "settings.set", {{"key", "ui.partDataMode"}, {"value", "scores"}}),
+	CHECK(entryOf(list, "ui.partDataMode").at("schema").at("enum") == Json::array({"off", "lines", "scores"}));
+	CHECK_THAT(reject(client, "settings.set", {{"key", "ui.partDataMode"}, {"value", "bars"}}),
 		ContainsSubstring("ui.partDataMode"));
+	run(client, "settings.set", {{"key", "ui.partDataMode"}, {"value", "scores"}});
+	CHECK(setting(client, "ui.partDataMode") == "scores");
 	run(client, "settings.set", {{"values", {{"ui.partDataMode", "off"}, {"ui.noteBrightness", 80}}}});
 	CHECK(setting(client, "ui.partDataMode") == "off");
 	CHECK(setting(client, "ui.noteBrightness") == 80);
