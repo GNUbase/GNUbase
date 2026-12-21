@@ -1020,3 +1020,63 @@ TEST_CASE("Metering - Appearance edits each scale's meter color handles, which t
 	click(app, "#preferences-ok");
 	CHECK(closed(app));
 }
+
+TEST_CASE("Group Channels: Mute Sources as well is a preference, off by default and saved", "[integration]")
+{
+	const test::TempDir dir;
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		const Json list = run(client, "settings.list");
+		CHECK(entryOf(list, "audio.groupMuteSources").at("preference") == true);
+		CHECK(entryOf(list, "audio.groupMuteSources").at("schema").at("type") == "boolean");
+		CHECK(setting(client, "audio.groupMuteSources") == false);
+		CHECK(run(client, "settings.set", {{"key", "audio.groupMuteSources"}, {"value", true}}).at("value") == true);
+	}
+	engine::Engine restarted(audio::makeBackends(), dir.path());
+	engine::Client again(restarted);
+	CHECK(setting(again, "audio.groupMuteSources") == true);
+}
+
+TEST_CASE(
+	"the preferences dialog shows Group Channels: Mute Sources as well and a mixer mute click mutes sources", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Json group = app.call("track.add", {{"type", "group"}, {"name", "Group"}});
+	const Json source = app.call("track.add", {{"type", "audio"}, {"name", "Source"}});
+	const uint64_t groupChannel = group.at("channel").at("id").get<uint64_t>();
+	const uint64_t sourceChannel = source.at("channel").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", sourceChannel}, {"output", groupChannel}});
+
+	// The dialog shows the preference on the Audio page and changes it.
+	openDialog(app);
+	page(app, "audio");
+	CHECK(!checked(app, "#pref-audio-groupMuteSources"));
+	click(app, "#pref-audio-groupMuteSources");
+	click(app, "#preferences-ok");
+	CHECK(closed(app));
+	CHECK(app.call("settings.get", {{"key", "audio.groupMuteSources"}}).at("value") == true);
+
+	// A Mute click on the group channel in the mixer mutes the channel directly routed to it too.
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	const ui::WindowId window = app.appUi().mixerWindow(1);
+	const auto inWindow = [&app, window](const std::string& selector)
+	{ return app.ui().dom(window, selector, 0).at("elements"); };
+	const auto muteButton = [](uint64_t channel)
+	{ return ".mixer-channel[channel=" + std::to_string(channel) + "] button[control=mute]"; };
+	const auto sourceMuteOff = [&app, sourceChannel]() -> bool
+	{
+		const Json project = app.call("project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == sourceChannel)
+				return channel.at("mute") == false;
+		return false;
+	};
+	REQUIRE(app.waitUntil([&] { return inWindow(muteButton(groupChannel)).size() == 1; }));
+	REQUIRE(sourceMuteOff());
+	app.ui().click(window, {muteButton(groupChannel), 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !sourceMuteOff(); }));
+}
