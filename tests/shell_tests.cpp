@@ -551,7 +551,7 @@ TEST_CASE("points map between windows only when the window system knows their de
 	REQUIRE(ui.windows.windowPositionsKnown());
 	const std::optional<Rml::Vector2f> mapped = ui.shell.windowPoint(from.id(), to.id(), 200.0F, 150.0F);
 	REQUIRE(mapped.has_value());
-	const Rml::Vector2f point = mapped.value();
+	const Rml::Vector2f point = mapped.value_or(Rml::Vector2f{});
 	CHECK(point.x == Catch::Approx(-3400.0F));
 	CHECK(point.y == Catch::Approx(500.0F));
 	ui.windows.setWindowPositionsKnown(false);
