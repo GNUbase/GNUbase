@@ -382,11 +382,6 @@ the divider is after every slot.
   `plugin.editorHidden`, `plugin.editorShown` and `plugin.editorClosed`, sees that opening a hidden editor and closing a
   closed one are no-ops without events, and does the same for a hosted instrument slot by its channel id, whose editor
   closes once when another instrument loads.
-- `tests/mcptools_tests.cpp` (`MCP clients list, load, save, step and remove a hosted instrument's presets`): an MCP
-  client scans the test synth, discovers its factory presets through `plugin.presets` and `plugin.presetsChanged`, loads
-  Soft through a job and reads its Volume and Release, undoes and redoes the load, saves and loads a user preset through
-  jobs, steps back before it, and removes it, checking the channel's `instrumentState` and `instrumentParameters` across
-  undo and redo.
 - `tests/mcptools_tests.cpp` (`MCP clients create a standalone rack instrument with a hosted instrument and play MIDI
   into it`): an MCP client creates a rack return with `instrument.createRack`, checks its folder, name, instrument and
   that its MIDI track routes to the return's channel, plays a note on that MIDI track and gets the synth's pitch back in

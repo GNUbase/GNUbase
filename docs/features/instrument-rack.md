@@ -452,6 +452,6 @@ state file in the container; `tests/pluginparameters_tests.cpp` checks that a ho
 are listed, set, undone and redone, survive a project round trip, and take the plugin's fresh values on a rescan.
 `tests/mcptools_tests.cpp` scans the test synth through MCP, sets a hosted instrument's Volume through `parameter.set`,
 plays a part's note and injected MIDI into it and receives what it played and its rendered audio, loads a project file
-with a hosted instrument's state and reads the state's parameter values back, lists, loads, saves, steps and removes a
-hosted instrument's presets, creates a standalone rack return playing a hosted instrument and plays a note from its MIDI
-track into it, and renders a latency tone beside a plain tone to check that instrument latency is delay-compensated.
+with a hosted instrument's state and reads the state's parameter values back, creates a standalone rack return playing a
+hosted instrument and plays a note from its MIDI track into it, and renders a latency tone beside a plain tone to check
+that instrument latency is delay-compensated.
