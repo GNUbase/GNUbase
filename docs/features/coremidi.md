@@ -10,10 +10,11 @@ other backends are in [architecture.md](../architecture.md#midi-ports).
 - **Universal MIDI Packets.** Every supported macOS (11 and later) has CoreMIDI's UMP interface, so ports use it only:
   an input port of an endpoint that speaks MIDI 2.0 (`PortInfo::midi2`) uses the MIDI 2.0 protocol, so its note-on
   attributes reach the engine in `audio::MidiMessage`, and the other inputs and the output ports use MIDI 1.0; CoreMIDI
-  translates for endpoints of the other protocol. Channel messages are UMP type 2 (MIDI 1.0) or type 4 (MIDI 2.0). A
-  type 4 program change with a valid bank becomes bank select MSB and LSB before the program change, a registered or
-  assignable (RPN or NRPN) controller becomes its four control changes, and a note-on with a 16-bit velocity below 512
-  becomes velocity 1. System common and real-time messages are type 1; SysEx isn't carried yet.
+  translates for endpoints of the other protocol. Channel messages are UMP type 2 (MIDI 1.0) or type 4 (MIDI 2.0), and
+  the type 4 translation is in `src/platform/midi/ump.cpp`: a program change with a valid bank becomes bank select MSB
+  and LSB before the program change, a registered or assignable (RPN or NRPN) controller becomes its four control
+  changes, and a note-on with a 16-bit velocity below 512 becomes velocity 1. System common and real-time messages are
+  type 1; SysEx isn't carried yet.
 - **Time.** CoreMIDI stamps input with mach absolute time; the backend turns it into host time. The two clocks drift
   apart by the time the Mac slept, so each conversion reads both clocks. Outputs stamp what is sent for later with its
   mach time and leave the scheduling to CoreMIDI.
@@ -24,11 +25,12 @@ other backends are in [architecture.md](../architecture.md#midi-ports).
   listing or port, not when it is constructed, so a change handler set before that is never read on the client's
   thread while it is set (#356). CoreMIDI sends all of a process's notifications to the run loop of its first client,
   so tests that create CoreMIDI clients of their own list the backend's ports first.
-- **Tests** (`tests/mididevice_tests.cpp`, macOS only): the port contract runs against a loopback of virtual ports the
-  test creates itself (a virtual destination that passes everything on to a virtual source of the same name), checks
-  that the ports are noticed coming and going, and also loops through "IAC Driver Bus 1" when the IAC driver is enabled
-  (Audio MIDI Setup). The IAC bus is shared with other applications, so the contract ends every note it sends with a
-  note off (#357). Another test checks that a backend that hasn't listed yet hears of no setup change. A virtual MIDI
-  2.0 source checks the `midi2` flag, the translation to MIDI 1.0 of a note-on's attribute, a program change with a
-  bank, an RPN and an NRPN, and a low-velocity note-on. The hidden `[hardware]` contract test covers CoreMIDI too, e.g.
-  with `GNUBASE_TEST_MIDI_LOOPBACK="IAC Driver Bus 1"`.
+- **Tests:** `src/platform/midi/ump.cpp`'s translation has a `[unit]` test in `tests/mididevice_tests.cpp` that runs on
+  every platform with the same packets the CoreMIDI test sends. The macOS-only tests in the same file check the port
+  contract against a loopback of virtual ports the test creates itself (a virtual destination that passes everything
+  on to a virtual source of the same name), check that ports are noticed coming and going, and also loop through "IAC
+  Driver Bus 1" when the IAC driver is enabled (Audio MIDI Setup). The IAC bus is shared with other applications, so
+  the contract ends every note it sends with a note off (#357). Another test checks that a backend that hasn't listed
+  yet hears of no setup change. A virtual MIDI 2.0 source checks the `midi2` flag, the translation to MIDI 1.0 of a
+  note-on's attribute, a program change with a bank, an RPN and an NRPN, and a low-velocity note-on. The hidden
+  `[hardware]` contract test covers CoreMIDI too, e.g. with `GNUBASE_TEST_MIDI_LOOPBACK="IAC Driver Bus 1"`.

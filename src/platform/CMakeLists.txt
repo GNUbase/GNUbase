@@ -18,6 +18,7 @@ add_library(gnubase-platform STATIC
 	midi/dummyport.cpp midi/dummyport.h
 	midi/inputqueue.h
 	midi/port.h
+	midi/ump.cpp midi/ump.h
 	process.cpp process.h
 	rt/denormals.cpp rt/denormals.h
 	rt/mpmcqueue.h

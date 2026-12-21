@@ -7,6 +7,7 @@
 #include "platform/midi/dummyport.h"
 #include "platform/midi/inputqueue.h"
 #include "platform/midi/port.h"
+#include "platform/midi/ump.h"
 #include "testutils/testutils.h"
 #ifdef _WIN32
 #include "platform/midi/winmm.h"
@@ -529,6 +530,60 @@ TEST_CASE("a dummy loopback passes a note-on attribute only when it is a MIDI 2.
 	CHECK(kept.bytes == attributed.bytes);
 	CHECK(kept.attributeType == 0x11);
 	CHECK(kept.attributeData == 0xA000);
+}
+
+TEST_CASE("MIDI 2.0 channel voice packets translate to MIDI 1.0 messages", "[unit]")
+{
+	// UMP type 4 channel voice packets: a note on, group 0, channel 2, pitch 60, full velocity; one on channel 1,
+	// pitch 62, velocity half up with Pizzicato's attribute (0x11, subclass 0xA); a program change on channel 1
+	// with bank 5/7 and program 42; a registered controller (RPN 1/2) on channel 4 with value 0x820; a note on on
+	// channel 1, pitch 64, velocity 256 (which MIDI 1.0 takes as velocity 1); and an assignable controller (NRPN
+	// 3/4) on channel 5 with value 0x1234.
+	const std::array<std::pair<uint32_t, uint32_t>, 6> packets{{{0x40913c00, 0xffff0000}, {0x40903e11, 0x8000a000},
+		{0x40c00001, 0x2a000507}, {0x40230102, 0x20800000}, {0x40904000, 0x01000000}, {0x40340304, 0x48d00000}}};
+	const auto midi =
+		[](std::array<uint8_t, 3> bytes, uint8_t size = 3, uint8_t attributeType = 0, uint16_t attributeData = 0)
+	{
+		MidiMessage message;
+		message.size = size;
+		message.bytes = bytes;
+		message.attributeType = attributeType;
+		message.attributeData = attributeData;
+		return message;
+	};
+	const std::vector<MidiMessage> expected{
+		midi({0x91, 60, 127}),                 // the first note on
+		midi({0x90, 62, 64}, 3, 0x11, 0xa000), // with Pizzicato's attribute
+		midi({0xb0, 0, 5}),                    // the program change's bank select MSB
+		midi({0xb0, 32, 7}),                   // and LSB
+		midi({0xc0, 42, 0}, 2),                // the program change
+		midi({0xb3, 101, 1}),                  // the RPN's number MSB
+		midi({0xb3, 100, 2}),                  // and LSB
+		midi({0xb3, 6, 0x10}),                 // its value's MSB
+		midi({0xb3, 38, 0x20}),                // and LSB
+		midi({0x90, 64, 1}),                   // the low-velocity note on
+		midi({0xb4, 99, 3}),                   // the NRPN's number MSB
+		midi({0xb4, 98, 4}),                   // and LSB
+		midi({0xb4, 6, 0x24}),                 // its value's MSB
+		midi({0xb4, 38, 0x34}),                // and LSB
+	};
+	std::vector<MidiMessage> received;
+	for (const auto& [word0, word1] : packets)
+	{
+		std::array<MidiMessage, 4> messages;
+		const size_t count = decodeMidi2Voice(word0, word1, messages);
+		for (size_t i = 0; i < count; ++i)
+			received.push_back(messages[i]);
+	}
+	REQUIRE(received.size() == expected.size());
+	for (size_t i = 0; i < expected.size(); ++i)
+	{
+		INFO("message " << i);
+		CHECK(received[i].size == expected[i].size);
+		CHECK(received[i].bytes == expected[i].bytes);
+		CHECK(received[i].attributeType == expected[i].attributeType);
+		CHECK(received[i].attributeData == expected[i].attributeData);
+	}
 }
 
 // Hidden: opens every MIDI port of the machine. Run it on a machine with MIDI ports: gnubase-tests "[hardware]".
