@@ -2366,7 +2366,11 @@ namespace gnubase::ui
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
 		if (gesture == Gesture::Divider)
 		{
-			setView({{"lanesHeight", dividerHeight(event)}});
+			// Keep the dragged height until the view brings it back: the draw of this step runs fit, which would
+			// else find the old height and flash the lanes back to it.
+			const int height = dividerHeight(event);
+			m_view["lanesHeight"] = height;
+			setView({{"lanesHeight", height}});
 			return;
 		}
 		if (gesture == Gesture::None || m_lane >= m_lanes.size())
