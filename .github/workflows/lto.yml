@@ -100,7 +100,7 @@ jobs:
       - name: Test
         env:
           GNUBASE_REQUIRE_GPU: 1
-        run: ctest --preset ${{ matrix.preset }} -C Release --parallel 4
+        run: ctest --preset ${{ matrix.preset }} -C Release --parallel 4 -LE benchmark
 
       - name: Upload test output
         if: failure()

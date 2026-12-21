@@ -1524,6 +1524,10 @@ namespace gnubase::engine::settings
 					"Create when Closing Projects (reference manual pp. 132-133): creates a preview of a project each "
 					"time it closes, and saves the preview with the project file.",
 					Json{{"type", "boolean"}}, false},
+				{"project.runSetupOnCreateNewProject",
+					"Run Setup on Create New Project (reference manual p. 128): opens the Project Setup dialog after "
+					"the user creates a new project.",
+					Json{{"type", "boolean"}}, false, true},
 				// Render in place and freeze (docs/features/render-in-place.md).
 				{"render.freezeTail",
 					"The Freeze Channel Options dialog's Tail Size in seconds (reference manual p. 992), which Freeze "

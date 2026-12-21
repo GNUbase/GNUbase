@@ -128,6 +128,7 @@ namespace gnubase::engine
 			AutomationLane copy;
 			copy.id = lane->id;
 			copy.track = lane->track;
+			copy.bus = lane->bus;
 			copy.target = lane->target;
 			copy.read = lane->read;
 			copy.write = lane->write;
@@ -301,6 +302,7 @@ namespace gnubase::engine
 			AutomationLane& lane = project.automation[laneChange.id];
 			lane.id = target->id;
 			lane.track = target->track;
+			lane.bus = target->bus;
 			lane.target = target->target;
 			lane.read = target->read;
 			lane.write = target->write;

@@ -796,6 +796,20 @@ namespace gnubase::engine
 		return automation;
 	}
 
+	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus)
+	{
+		// The channel's strip lanes are the bus's: it has no fader, panner, sends or slots to automate.
+		RenderChannel channel;
+		channel.format = bus.format;
+		channel.sections = bus.sections;
+		channel.automation = bus.automation;
+		std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, 0.0);
+		automation->lanes.erase(std::remove_if(automation->lanes.begin(), automation->lanes.end(),
+									[](const PlayedLane& lane) { return lane.kind != PlayedLane::Kind::Strip; }),
+			automation->lanes.end());
+		return automation;
+	}
+
 	bool PlayedLane::operator==(const PlayedLane& other) const
 	{
 		if (std::tie(target, kind, parameter, minimum, maximum, points) !=
@@ -1187,21 +1201,11 @@ namespace gnubase::engine
 		m_processors.insert(m_processors.begin(), m_source.get());
 	}
 
-	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, double volume, const ChannelSections& sections,
-		MeterPosition meterPosition)
-		: m_state(std::move(state)), m_volume(volume), m_values(sections), m_meterPosition(meterPosition),
-		  m_settings(stripParameters().size()), m_changes(stripParameters().size())
+	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, double volume, bool lookAhead, MeterPosition meterPosition)
+		: m_state(std::move(state)), m_volume(volume), m_lookAhead(lookAhead), m_meterPosition(meterPosition),
+		  m_faderEvents(graph::g_maxEventsPerBlock), m_sourceEvents(graph::g_maxEventsPerBlock),
+		  m_pluginEvents(graph::g_maxEventsPerBlock)
 	{
-		for (const processors::ParameterInfo& parameter : stripParameters())
-		{
-			graph::ProcessEvent event;
-			event.type = graph::ProcessEvent::Type::Parameter;
-			event.parameter = g_stripEvents + parameter.id;
-			event.parameterValue = stripValue(sections, parameter.id);
-			if (parameter.id == StripParameter::PreGain)
-				event.parameterValue = std::pow(10.0, event.parameterValue / 20.0);
-			m_settings.add(event);
-		}
 	}
 
 	void BusStrip::prepare(double sampleRate, uint32_t maxFrames)
@@ -1213,28 +1217,22 @@ namespace gnubase::engine
 
 	void BusStrip::process(const graph::ProcessContext& context) noexcept
 	{
-		m_changes.clear();
 		ParameterRamp& fader = m_state->busVolume;
 		if (!m_set)
 		{
-			for (graph::ProcessEvent event : m_settings)
-			{
-				const uint32_t id = event.parameter - g_stripEvents;
-				if (m_state->busSectionsSet && stripValue(m_state->busSections, id) == stripValue(m_values, id))
-					continue;
-				if (id == StripParameter::PreGain && m_state->busSectionsSet && context.transport.playing)
-					event.ramp = m_smoothing;
-				m_changes.add(event);
-			}
-			m_state->busSections = m_values;
-			m_state->busSectionsSet = true;
 			fader.set(volumeGain(m_volume), context.transport.playing ? m_smoothing : 0);
 			m_set = true;
 		}
-		m_state->sections.processPre(m_changes, context.audio, context.channels, context.frames);
+		// The sections' settings, as they change and as their lanes play, with no source and no slots.
+		m_faderEvents.clear();
+		m_sourceEvents.clear();
+		m_pluginEvents.clear();
+		m_state->automation.play(
+			context.transport, m_noProcessors, m_noSlots, m_sourceEvents, m_faderEvents, m_pluginEvents, m_smoothing);
+		m_state->sections.processPre(m_faderEvents, context.audio, context.channels, context.frames);
 		if (m_meterPosition == MeterPosition::Input)
 			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
-		m_state->sections.processPost(m_changes, m_values.limiter.on, context.audio, context.channels, context.frames);
+		m_state->sections.processPost(m_faderEvents, m_lookAhead, context.audio, context.channels, context.frames);
 		for (uint32_t frame = 0; frame < context.frames; ++frame)
 		{
 			const auto gain = static_cast<float>(fader.next());
