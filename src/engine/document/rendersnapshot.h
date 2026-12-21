@@ -259,7 +259,7 @@ namespace gnubase::engine
 	// A send with a destination (graph::NodeKind::Send).
 	struct RenderSend
 	{
-		int number = 0;      // 0 to 7, its index in Channel::sends
+		int number = 0;      // 0 to 15, its index in Channel::sends
 		int destination = 0; // an index into RenderSnapshot::channels
 		float gain = 0.0f;   // linear; 0 while it is off or silenced
 		bool preFader = false;

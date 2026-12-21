@@ -98,6 +98,10 @@ namespace gnubase::engine
 	Json toJson(const Send& send);
 	void readSendPanning(Send& send, const Json& json);
 	Json toJson(const CueMix& cue);
+	// After the first `count` sends came from a file: files from before sixteen sends (#1864) have eight or fewer. When
+	// all of those have their panner linked to the channel's, the others are linked too, so that the Link button of
+	// the sends stays lit.
+	void linkSendPannersLikeTheFile(std::array<Send, g_maxSends>& sends, size_t count);
 	// A channel's strip sections as its pre, eq and strip objects, and back: sectionsFromJson changes what the JSON
 	// has and throws std::invalid_argument for values out of range.
 	Json toJson(const ChannelSections& sections);

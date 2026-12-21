@@ -256,8 +256,8 @@ namespace gnubase::engine
 			std::tie(b.destination, b.on, b.level, b.preFader, b.pan, b.panLeft, b.panRight, b.panner, b.linkPan);
 	}
 
-	// An audio channel has this many sends (reference manual p. 542).
-	inline constexpr size_t g_maxSends = 8;
+	// An audio channel has this many sends: the reference has eight (reference manual p. 542), GNUbase sixteen (#1864).
+	inline constexpr size_t g_maxSends = 16;
 
 	// One of an audio channel's eight cue sends (#1865, docs/features/control-room.md): a share of its audio for a cue
 	// mix, before or after its fader, at a level and pan.
@@ -522,7 +522,7 @@ namespace gnubase::engine
 		// the dynamics after them.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		ChannelSections sections = {};
-		// Audio channels: the sends, in the order of their numbers 1 to 8.
+		// Audio channels: the sends, in the order of their numbers 1 to 16.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::array<Send, g_maxSends> sends = {};
 		// Audio channels: the sends to the cue mixes, by their slot numbers 1 to 8.
@@ -1300,9 +1300,9 @@ namespace gnubase::engine
 		MidiEffect,      // a parameter of the MIDI effect in one of the channel's MIDI slots, in its range: number and
 						 // parameter
 		PolyPressure,    // number (the pitch) and channel; 0 to 1
-		SendLevel,       // number: audio send 1-8; level in dB
-		SendOn,          // number: audio send 1-8; 0 off, 1 on
-		SendPreFader,    // number: audio send 1-8; 0 post-fader, 1 pre-fader
+		SendLevel,       // number: audio send 1-16; level in dB
+		SendOn,          // number: audio send 1-16; 0 off, 1 on
+		SendPreFader,    // number: audio send 1-16; 0 post-fader, 1 pre-fader
 	};
 
 	inline bool isSendAutomation(AutomationTargetType type)
