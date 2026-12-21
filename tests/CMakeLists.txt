@@ -102,6 +102,7 @@ add_executable(gnubase-tests
 	fades_ui_tests.cpp
 	fileimport_tests.cpp
 	files_tests.cpp
+	foldermutesolo_ui_tests.cpp
 	fonts_tests.cpp
 	graph_tests.cpp
 	harmony_tests.cpp

@@ -542,8 +542,15 @@ namespace gnubase::ui
 	bool anyChannelHas(const Json& project, const std::string& state)
 	{
 		const Json channels = project.value("channels", Json::array());
-		return std::any_of(channels.begin(), channels.end(), [&state](const Json& channel)
-			{ return channel.value(state, false) || (state == "solo" && channel.value("soloDefeat", false)); });
+		// A folder without a group channel has a mute and solo of its own (#2745).
+		const Json tracks = project.value("tracks", Json::array());
+		return std::any_of(channels.begin(), channels.end(),
+				   [&state](const Json& channel)
+				   {
+					   return channel.value(state, false) || (state == "solo" && channel.value("soloDefeat", false));
+				   }) ||
+			std::any_of(
+				tracks.begin(), tracks.end(), [&state](const Json& track) { return track.value(state, false); });
 	}
 
 	widgets::Options outputChoices(const Json& project, const std::string& type, uint64_t channel)
