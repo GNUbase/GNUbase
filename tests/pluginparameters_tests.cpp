@@ -608,6 +608,152 @@ namespace
 		std::vector<Parameter> m_parameters;
 		std::string m_text = "first text";
 	};
+
+	// A plugin that changes its value when it loads a state, asks for a values rescan as plugins do, and can hold in
+	// loadState until the test lets it go, so that the rescan's report can be seen before the load finishes.
+	// NOLINTNEXTLINE(misc-multiple-inheritance): a plugin implements the API's extensions by inheriting them
+	class LoadRescanPlugin final : public gnubase::plugin::Plugin,
+								   public gnubase::plugin::Params,
+								   public gnubase::plugin::AudioPorts,
+								   public gnubase::plugin::State
+	{
+	public:
+		static constexpr uint32_t g_gain = 0;
+
+		explicit LoadRescanPlugin(gnubase::plugin::Host& host) : m_host(host) { m_descriptor.id = "test:loadrescan"; }
+
+		bool init() override
+		{
+			m_hostParams = gnubase::plugin::extension<gnubase::plugin::HostParams>(m_host);
+			return true;
+		}
+
+		void setValue(double value) { m_value.store(value, std::memory_order_relaxed); }
+
+		void holdLoad()
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_hold = true;
+			m_loadEntered = false;
+			m_releaseLoad = false;
+		}
+
+		bool waitForLoad()
+		{
+			std::unique_lock lock(m_mutex);
+			return m_changed.wait_for(lock, std::chrono::seconds(30), [this] { return m_loadEntered; });
+		}
+
+		void releaseLoad()
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_releaseLoad = true;
+			m_changed.notify_all();
+		}
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& /*process*/) noexcept override
+		{
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Params, gnubase::plugin::AudioPorts,
+				gnubase::plugin::State>(this, id);
+		}
+
+		uint32_t audioPortCount(bool /*input*/) const override { return 1; }
+		bool audioPortInfo(bool input, uint32_t index, gnubase::plugin::AudioPortInfo& info) const override
+		{
+			if (index != 0)
+				return false;
+			info = gnubase::plugin::AudioPortInfo{};
+			info.id = input ? 1 : 2;
+			info.name = input ? "In" : "Out";
+			info.channelCount = 2;
+			info.layout = gnubase::plugin::ChannelLayout::Stereo;
+			info.flags = gnubase::plugin::AudioPortInfo::Main;
+			return true;
+		}
+
+		uint32_t paramCount() const override { return 1; }
+		bool paramInfo(uint32_t index, gnubase::plugin::ParamInfo& info) const override
+		{
+			if (index != 0)
+				return false;
+			info = gnubase::plugin::ParamInfo{};
+			info.id = g_gain;
+			info.name = "Gain";
+			info.flags = gnubase::plugin::ParamInfo::Automatable;
+			info.minimum = -24.0;
+			info.maximum = 24.0;
+			return true;
+		}
+		bool paramValue(uint32_t param, double& value) const override
+		{
+			if (param != g_gain)
+				return false;
+			value = m_value.load(std::memory_order_relaxed);
+			return true;
+		}
+		bool paramValueToText(uint32_t /*param*/, double value, std::string& text) const override
+		{
+			text = std::to_string(value);
+			return true;
+		}
+		bool paramTextToValue(uint32_t /*param*/, std::string_view /*text*/, double& /*value*/) const override
+		{
+			return false;
+		}
+		bool paramChangesInterpolated() const override { return false; }
+		void flushParams(
+			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
+		{
+		}
+
+		bool saveState(std::vector<uint8_t>& data, gnubase::plugin::StateContext /*context*/) override
+		{
+			const double value = m_value.load(std::memory_order_relaxed);
+			data.resize(sizeof(value));
+			std::memcpy(data.data(), &value, sizeof(value));
+			return true;
+		}
+		bool loadState(const uint8_t* data, size_t size, gnubase::plugin::StateContext /*context*/) override
+		{
+			if (size != sizeof(double))
+				return false;
+			double value = 0.0;
+			std::memcpy(&value, data, sizeof(value));
+			m_value.store(value, std::memory_order_relaxed);
+			if (m_hostParams != nullptr)
+				m_hostParams->rescanParams(gnubase::plugin::HostParams::Values);
+			std::unique_lock lock(m_mutex);
+			if (m_hold)
+			{
+				m_loadEntered = true;
+				m_changed.notify_all();
+				m_changed.wait_for(lock, std::chrono::seconds(30), [this] { return m_releaseLoad; });
+			}
+			return true;
+		}
+
+	private:
+		gnubase::plugin::Host& m_host;
+		gnubase::plugin::HostParams* m_hostParams = nullptr;
+		gnubase::plugin::Descriptor m_descriptor;
+		std::atomic<double> m_value{0.0};
+		std::mutex m_mutex;
+		std::condition_variable m_changed;
+		bool m_hold = false;
+		bool m_loadEntered = false;
+		bool m_releaseLoad = false;
+	};
 }
 
 namespace
@@ -2000,4 +2146,63 @@ TEST_CASE("a plugin's parameter rescans update the document through a host proce
 			return !after.is_null() && std::abs(after.at("value").get<double>() - 0.75) < 1e-9;
 		}));
 	CHECK(historySteps(client) == stepsAfterValues);
+}
+
+TEST_CASE("a rescan a preset load asks for doesn't enter the undo step before the load", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	auto made = std::make_shared<std::atomic<LoadRescanPlugin*>>(nullptr);
+	engine.setRenderPluginFactory(
+		[made](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& host)
+		{
+			if (plugin != "test:loadrescan")
+				return std::unique_ptr<gnubase::plugin::Plugin>();
+			auto instance = std::make_unique<LoadRescanPlugin>(host);
+			made->store(instance.get());
+			return std::unique_ptr<gnubase::plugin::Plugin>(instance.release());
+		});
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:loadrescan";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.loadrescan";
+	descriptor.name = "GNUbase Test Load Rescan";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
+	descriptor.features = {"audio-effect"};
+	engine.pluginManager().noteLoaded({"test:loadrescan", "", "GNUbase"}, descriptor);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const Json slot = insert(client, channel, "test:loadrescan");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Gain").is_null(); }));
+	const auto value = [&client, channel] { return parameterOf(client, channel, "Gain").at("value").get<double>(); };
+	CHECK(value() == 0.0);
+	LoadRescanPlugin* plugin = made->load();
+	REQUIRE(plugin != nullptr);
+
+	// Save a user preset whose state holds 0.75, while the document keeps the live plugin's 0.0.
+	plugin->setValue(0.75);
+	const Json saving = run(client, "plugin.savePreset", {{"slot", slot}, {"name", "Warm"}});
+	REQUIRE(gnubase::test::waitForJob(client, saving.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	plugin->setValue(0.0);
+	CHECK(value() == 0.0);
+
+	// Hold the load after it asked for its values rescan, and let the commands the rescan posted run while the load
+	// has not finished yet: two commands after the posted update make sure a report it posted has landed.
+	const size_t steps = historySteps(client);
+	plugin->holdLoad();
+	const Json loading = run(client, "plugin.loadPreset", {{"slot", slot}, {"name", "Warm"}, {"source", "user"}});
+	REQUIRE(plugin->waitForLoad());
+	run(client, "history.get");
+	run(client, "history.get");
+	plugin->releaseLoad();
+	const Json loadedJob = gnubase::test::waitForJob(client, loading.at("job").at("id").get<uint64_t>());
+	REQUIRE(loadedJob.at("state") == "done");
+	CHECK(value() == 0.75);
+	CHECK(historySteps(client) == steps + 1);
+	run(client, "history.undo");
+	CHECK(value() == 0.0);
 }
