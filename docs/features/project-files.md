@@ -282,7 +282,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   already, and selects it, Remove User Location takes the selected user location away, and Move Up and Move Down move
   the selected row, which reorders the lists on the Projects page (pp. 124-125). OK sets them, `hub.projectsPageOrder`
   and `hub.userLocations` in the rows' order, Cancel keeps them; either opens the start screen again, whose columns then
-  come in that order. Show Web Content has nothing to show, and Open Hub When Closing Projects waits for Close.
+  come in that order. Its title, headings, labels, buttons and fixed list names come from the string table (`hub.*`,
+  `start.*` and `common.*`), as do the titles of its Browse... and Add User Location... folder dialogs
+  ([localization.md](localization.md)); user locations stay user data in the list. Show Web Content has nothing to show,
+  and Open Hub When Closing Projects waits for Close.
 - **The Project menu's Project Preview items** (reference manual pp. 132-133). Create sends `project.createPreview` and
   stays enabled whether or not Create when Closing Projects is on, since projects can't be closed yet; Set Preview Start
   to Cursor sends `project.setPreviewStart` without a position; Remove sends `project.removePreview` and is disabled
@@ -385,17 +388,18 @@ proposing it there, an error for a project folder that can't be made, the Hub Se
 Project Location fields, hidden until Show Project Location is on, setting the hub's settings, the Hub Settings' user
 locations added, moved and removed and their projects opened, renamed and deleted from the start screen (with
 `project.inLocations`, `project.renameFile` and `project.deleteFile` on their own), the Hub Settings moving the lists of
-the Projects page and the start screen showing them in that order (with `hub.projectsPageOrder` on its own), Save as
-Template's description and category, the start screen's Sorting Options and template category filter sorting and
-filtering its lists, a user location's too, with the selected row kept on its file, and keeping them in `hub.sorting`
-and `hub.templateCategory`, the templates' descriptions under Display File Paths and Template Descriptions (with
-`project.templates`' `description`, `category` and `modified` on their own), the start screen's Audio Driver select
-choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a driver
-without one, its Play Test Signal switching the test signal on and off, the Output Level meter showing it, closing the
-start screen switching it off and the button disabled without a stereo main mix (`tests/audio_tests.cpp` renders the
-signal of `audio.testSignal` on its own), its Select Stereo Output changing the main mix's ports of the open project as
-an undo step and, without a project open, of the project new empty projects take and of the Default output preset,
-offering no pair with a hidden port and the ports' Show As names, disabled without a stereo main mix (with
+the Projects page and the start screen showing them in that order (with `hub.projectsPageOrder` on its own), the Hub
+Settings pseudo-mode audit with a recent project, a template, a user location and both folder dialogs' translated
+titles, Save as Template's description and category, the start screen's Sorting Options and template category filter
+sorting and filtering its lists, a user location's too, with the selected row kept on its file, and keeping them in
+`hub.sorting` and `hub.templateCategory`, the templates' descriptions under Display File Paths and Template Descriptions
+(with `project.templates`' `description`, `category` and `modified` on their own), the start screen's Audio Driver
+select choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a
+driver without one, its Play Test Signal switching the test signal on and off, the Output Level meter showing it,
+closing the start screen switching it off and the button disabled without a stereo main mix (`tests/audio_tests.cpp`
+renders the signal of `audio.testSignal` on its own), its Select Stereo Output changing the main mix's ports of the open
+project as an undo step and, without a project open, of the project new empty projects take and of the Default output
+preset, offering no pair with a hidden port and the ports' Show As names, disabled without a stereo main mix (with
 `audio.ports`' `mainMix` on its own), the recent projects' Play Project Preview playing a preview without opening the
 project, disabled without one, and closing the start screen stopping it, the Project menu's Project Preview items
 creating and removing a preview, setting its start to the cursor, Remove disabled without one and Create enabled while
