@@ -519,7 +519,9 @@
 				{key = "midi.snapPartsToBars", label = gnubase.ui.translate{id="preferences.snapPartsToBars"}},
 				{key = "midi.recordCatchRange", label = gnubase.ui.translate{id="preferences.recordCatchRange"}},
 				{key = "midi.retrospectiveEvents",
-					label = gnubase.ui.translate{id="preferences.retrospectiveEvents"}}}},
+					label = gnubase.ui.translate{id="preferences.retrospectiveEvents"}},
+				{key = "midi.latencyCompensationDefault",
+					label = gnubase.ui.translate{id="preferences.latencyCompensationDefault"}}}},
 			{id = "transport", name = gnubase.ui.translate{id="preferences.pageTransport"}, items = {
 				{key = "transport.playbackToggleLocalPreview",
 					label = gnubase.ui.translate{id="preferences.playbackToggleLocalPreview"}},

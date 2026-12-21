@@ -242,6 +242,42 @@ TEST_CASE("Select Channel/Track on Solo is a preference, off by default", "[unit
 	CHECK(setting(client, "ui.selectOnSolo") == true);
 }
 
+TEST_CASE("ASIO Latency Compensation Active by Default is a preference, on by default and saved", "[unit]")
+{
+	const test::TempDir dir;
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		const Json list = run(client, "settings.list");
+		CHECK(entryOf(list, "midi.latencyCompensationDefault").at("preference") == true);
+		CHECK(entryOf(list, "midi.latencyCompensationDefault").at("schema").at("type") == "boolean");
+		CHECK(setting(client, "midi.latencyCompensationDefault") == true);
+		CHECK(run(client, "settings.set", {{"key", "midi.latencyCompensationDefault"}, {"value", false}}).at("value") ==
+			false);
+	}
+	engine::Engine restarted(audio::makeBackends(), dir.path());
+	engine::Client again(restarted);
+	CHECK(setting(again, "midi.latencyCompensationDefault") == false);
+}
+
+TEST_CASE("the preferences dialog shows ASIO Latency Compensation Active by Default on Record > MIDI", "[ui]")
+{
+	// Reference manual p. 1616.
+	test::UiApp app({1000, 760});
+	openDialog(app);
+	page(app, "record-midi");
+	REQUIRE(checked(app, "#pref-midi-latencyCompensationDefault"));
+	click(app, "#pref-midi-latencyCompensationDefault");
+	CHECK(!checked(app, "#pref-midi-latencyCompensationDefault"));
+	click(app, "#preferences-ok");
+	REQUIRE(closed(app));
+	CHECK(app.call("settings.get", {{"key", "midi.latencyCompensationDefault"}}).at("value") == false);
+	const Json midi = app.call("track.add", {{"type", "midi"}});
+	CHECK(midi.at("channel").at("latencyCompensation") == false);
+	const Json instrument = app.call("track.add", {{"type", "instrument"}});
+	CHECK(instrument.at("channel").at("latencyCompensation") == false);
+}
+
 TEST_CASE("the event display's preferences are user settings with their defaults and limits", "[unit]")
 {
 	// Reference manual pp. 1603-1604, 1607 (#1313): what the event display shows of events and parts.

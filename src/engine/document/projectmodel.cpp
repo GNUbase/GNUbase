@@ -1874,6 +1874,11 @@ namespace gnubase::engine
 					if (mainInput != project.busses.end())
 						channel->input = mainInput->id;
 				}
+				if (type == TrackType::Midi || type == TrackType::Instrument)
+					channel->latencyCompensation =
+						context.call("settings.get", {{"key", "midi.latencyCompensationDefault"}})
+							.at("value")
+							.get<bool>();
 				track.channel = channel->id;
 				project.channels[channel->id] = *channel;
 			}
@@ -2978,7 +2983,8 @@ namespace gnubase::engine
 				}
 			const std::pair<const char*, bool Channel::*> buttons[] = {{"mute", &Channel::mute},
 				{"solo", &Channel::solo}, {"soloDefeat", &Channel::soloDefeat}, {"listen", &Channel::listen},
-				{"monitor", &Channel::monitor}, {"recordEnable", &Channel::recordEnable}};
+				{"monitor", &Channel::monitor}, {"recordEnable", &Channel::recordEnable},
+				{"latencyCompensation", &Channel::latencyCompensation}};
 			for (const auto& [key, member] : buttons)
 			{
 				if (!parameters.contains(key))
@@ -2992,6 +2998,8 @@ namespace gnubase::engine
 						continue;
 					if ((name == "monitor" || name == "recordEnable") && type != TrackType::Audio &&
 						type != TrackType::Midi && type != TrackType::Instrument && type != TrackType::Vca)
+						continue;
+					if (name == "latencyCompensation" && type != TrackType::Midi && type != TrackType::Instrument)
 						continue;
 					// The buttons a freeze locks stay off (track.freeze).
 					if ((name == "monitor" || name == "recordEnable") && channel.*member && lockedByFreeze(project, to))
@@ -3128,6 +3136,12 @@ namespace gnubase::engine
 				require(changed.midiInput == "all" || changed.midiInput == "chordPads" || changed.midiInput == "none" ||
 						changed.midiInput.find("/in/") != std::string::npos,
 					"midiInput must be all, chordPads, none or a MIDI input's midi.portSettings key");
+			}
+			if (parameters.contains("latencyCompensation"))
+			{
+				require(type == TrackType::Midi || type == TrackType::Instrument,
+					"only MIDI and instrument tracks have latencyCompensation");
+				changed.latencyCompensation = parameters.at("latencyCompensation").get<bool>();
 			}
 			changed.mute = parameters.value("mute", changed.mute);
 			changed.solo = parameters.value("solo", changed.solo);
@@ -7575,11 +7589,12 @@ namespace gnubase::engine
 						{"midiChannel", {{"type", {"integer", "null"}}}}, {"device", stringSchema},
 						{"midiPort", stringSchema}, {"volume", numberSchema}, {"pan", numberSchema},
 						{"monitor", booleanSchema}, {"recordEnable", booleanSchema}, {"midiInput", stringSchema},
-						{"mute", booleanSchema}, {"solo", booleanSchema}, {"exclusive", booleanSchema},
-						{"soloDefeat", booleanSchema}, {"listen", booleanSchema}, {"notes", stringSchema},
-						{"linked", booleanSchema}, {"absolute", booleanSchema}, {"quickLink", arraySchema(idSchema)},
-						{"released", booleanSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
-						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
+						{"latencyCompensation", booleanSchema}, {"mute", booleanSchema}, {"solo", booleanSchema},
+						{"exclusive", booleanSchema}, {"soloDefeat", booleanSchema}, {"listen", booleanSchema},
+						{"notes", stringSchema}, {"linked", booleanSchema}, {"absolute", booleanSchema},
+						{"quickLink", arraySchema(idSchema)}, {"released", booleanSchema}, {"pre", sections[0]},
+						{"eq", sections[1]}, {"strip", sections[2]}, {"modifiers", {{"type", "object"}}},
+						{"midiInserts", {{"type", "object"}}},
 						{"midiSends",
 							{{"type", "object"},
 								{"properties",
