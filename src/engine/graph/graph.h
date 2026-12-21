@@ -65,11 +65,11 @@ namespace gnubase::engine::graph
 		// Anticipative processing (#192): whether the node must run in the device's block, because live input reaches
 		// it (a monitored channel, an input bus), because it takes events from outside the graph (events(node)), or
 		// because something other than the graph reads its buffers or events after process, as the audio thread's
-		// meters and recorders do. A node that false here is prefetched when the graph has a prefetch setup and no
-		// live node sends to it; whatever receives from a live node is live too.
+		// meters and recorders do. A node for which this is false is prefetched when the graph has a prefetch setup and
+		// no live node sends to it; whatever receives from a live node is live too.
 		bool live = true;
 		// A prefetched node that the audio thread reads after process (an output bus that plays on the device) gets
-		// a link to the live side as a node that live nodes receive from has.
+		// a link to the live side, like a node that live nodes receive from.
 		bool linked = false;
 	};
 
@@ -236,6 +236,8 @@ namespace gnubase::engine::graph
 		// ahead, and queues what the live nodes and the audio thread read in links; process takes the frames of its
 		// block from them. The caller keeps the lead at prefetchLatency() and the transport it gives right for the
 		// frames it is for, or flushes the links when playback jumps (flushPrefetch). All of it is real-time safe.
+		// The prefetch block is the setup's, also when it is longer than maxFrames; the lead is at least maxFrames, so
+		// that process finds a whole device block queued: blocks are added to a setup whose latency is shorter.
 		// Today the prefetch side shares the nodes' buffers with the live side, so both run on one thread: an offline
 		// render alternates them, and a thread of its own for prefetch needs buffers of its own first.
 		bool prefetched(int node) const { return !m_nodes[static_cast<size_t>(node)].live; }

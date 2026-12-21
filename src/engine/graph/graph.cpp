@@ -582,6 +582,10 @@ namespace gnubase::engine::graph
 	{
 		rt::assertNotRealtime("compiling a processing graph");
 
+		// A graph that prefetches prepares its processors, and sizes its buffers, for the longer of the device's block
+		// and the prefetch block: the prefetched nodes process blocks of their own, however short the device's are.
+		const bool prefetching = graph.prefetch.block > 0 && graph.prefetch.blocks > 0;
+		const uint32_t bufferFrames = prefetching ? std::max(maxFrames, graph.prefetch.block) : maxFrames;
 		size_t channels = 0;
 		size_t sideChainBuses = 0;
 		m_nodes.reserve(graph.nodes.size());
@@ -599,13 +603,12 @@ namespace gnubase::engine::graph
 			channels += static_cast<size_t>(std::max(node.channels, node.outputChannels));
 			if (desc.processor)
 			{
-				desc.processor->prepareFor(sampleRate, maxFrames);
+				desc.processor->prepareFor(sampleRate, bufferFrames);
 				m_processors.push_back(desc.processor);
 			}
 			m_nodes.push_back(std::move(node));
 		}
 		// Anticipative processing: a node is prefetched when it isn't live itself and none of its senders is.
-		const bool prefetching = graph.prefetch.block > 0 && graph.prefetch.blocks > 0;
 		std::vector<std::vector<int>> senderNodes(m_nodes.size());
 		for (const std::vector<Connection>* connections : {&graph.audio, &graph.events})
 			for (const Connection& connection : *connections)
@@ -833,13 +836,14 @@ namespace gnubase::engine::graph
 			const auto i = static_cast<size_t>(index);
 			for (const int receiver : m_nodes[i].receivers)
 				depth[static_cast<size_t>(receiver)] = std::max(depth[static_cast<size_t>(receiver)], depth[i] + 1);
-			m_width = std::max(m_width, ++atDepth[depth[i]]);
+			if (m_nodes[i].live) // process schedules the live nodes only
+				m_width = std::max(m_width, ++atDepth[depth[i]]);
 		}
 
-		m_samples.assign(channels * maxFrames, 0.0f);
+		m_samples.assign(channels * bufferFrames, 0.0f);
 		m_channels.resize(channels);
 		for (size_t c = 0; c < channels; ++c)
-			m_channels[c] = m_samples.data() + (c * maxFrames);
+			m_channels[c] = m_samples.data() + (c * bufferFrames);
 		m_sideChainBuses.assign(sideChainBuses, AudioBus{});
 		for (const Node& node : m_nodes)
 			for (size_t bus = 0; bus < node.sideChains.size(); ++bus)
@@ -858,8 +862,10 @@ namespace gnubase::engine::graph
 		{
 			// A link for each prefetched node that a live node receives from, or that is linked: audio for what it
 			// sends as audio, events for what it sends as events.
-			m_prefetchBlock = std::min(graph.prefetch.block, maxFrames);
-			m_prefetchBlocks = graph.prefetch.blocks;
+			// The lead covers at least a device block: with fewer blocks, process would find the links short of its
+			// frames and play silence for the prefetched nodes in every block.
+			m_prefetchBlock = graph.prefetch.block;
+			m_prefetchBlocks = std::max(graph.prefetch.blocks, (maxFrames + m_prefetchBlock - 1) / m_prefetchBlock);
 			const uint32_t capacity = m_prefetchBlock * (m_prefetchBlocks + 1);
 			std::vector<char> audioLink(m_nodes.size(), 0);
 			std::vector<char> eventLink(m_nodes.size(), 0);

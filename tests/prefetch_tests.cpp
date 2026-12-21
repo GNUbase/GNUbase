@@ -144,11 +144,29 @@ namespace
 		return graph;
 	}
 
+	// Only what the transport's position decides: a prefetched tone and note clock, the notes crossing to a live node.
+	//   0 tone (prefetched) -> 3
+	//   1 notes (prefetched, no audio) =events=> 2 impulses (live) -> 3
+	GraphDesc positional(PrefetchDesc prefetch)
+	{
+		GraphDesc graph;
+		graph.nodes = {node(NodeKind::Builtin, 2, std::make_shared<PositionTone>(), false),
+			node(NodeKind::Builtin, 0, std::make_shared<NoteClock>(), false),
+			node(NodeKind::Builtin, 2, std::make_shared<ImpulseOnNote>()), node(NodeKind::OutputBus, 2)};
+		graph.audio = {{0, 3}, {2, 3}};
+		graph.events = {{1, 2}};
+		graph.prefetch = prefetch;
+		return graph;
+	}
+
 	// Plays total frames in blocks of block, as the audio thread does, and keeps the links filled to the latency like
 	// an offline render. Returns node's first channel after each block, the blocks one after the other.
 	struct Player
 	{
-		Player(const GraphDesc& desc, int node) : graph(desc, g_rate, g_maxFrames), output(node) {}
+		Player(const GraphDesc& desc, int node, uint32_t maxFrames = g_maxFrames)
+			: graph(desc, g_rate, maxFrames), output(node)
+		{
+		}
 
 		TransportBlock transportAt(uint64_t position, uint32_t frames)
 		{
@@ -219,6 +237,9 @@ TEST_CASE("a node is live when it asks to be or when a live node sends to it; th
 	for (const int live : {4, 5, 6, 7})
 		CHECK(!graph.prefetched(live));
 	CHECK(graph.prefetchLatency() == g_block * g_blocks);
+	// Only the live nodes are scheduled: the workers needn't wake for the prefetched ones.
+	CHECK(graph.width() == 2);
+	CHECK(CompiledGraph(project({g_block, g_blocks}, true), g_rate, g_maxFrames).width() == 0);
 
 	// A prefetched node that a live input reaches is live as well.
 	GraphDesc desc = project({g_block, g_blocks}, false);
@@ -320,4 +341,54 @@ TEST_CASE("prefetch stops when the links are full, and flushing starts them at w
 
 	player.graph.flushPrefetch();
 	CHECK(player.graph.prefetchLead() == 0);
+
+	// Playback jumps: the links fill again from the new position, and what was queued for the old one is gone.
+	Player jumped(positional({g_block, g_blocks}), 3);
+	jumped.play(32, 64);
+	REQUIRE(jumped.graph.prefetchLead() > 0);
+	jumped.graph.flushPrefetch();
+	jumped.head = jumped.played = 1000;
+	jumped.out.clear();
+	jumped.outRight.clear();
+	jumped.play(32, 256);
+
+	Player reference(positional({}), 3);
+	reference.head = reference.played = 1000;
+	reference.play(32, 256);
+	REQUIRE(reference.out.size() == 256);
+	CHECK(jumped.out == reference.out);
+	CHECK(jumped.outRight == reference.outRight);
+	CHECK(jumped.graph.prefetchDropouts() == 0);
+}
+
+TEST_CASE("prefetch blocks longer than the device's run whole, and the lead covers a device block", "[unit]")
+{
+	Player reference(project({}, false), 7);
+	reference.play(32, 1024);
+
+	// A prefetch block of 64 frames in a graph that the device runs in blocks of 32 at most.
+	for (const uint32_t block : {8u, 32u})
+	{
+		CAPTURE(block);
+		Player prefetched(project({g_block, g_blocks}, false), 7, 32);
+		CHECK(prefetched.graph.prefetchBlock() == g_block);
+		CHECK(prefetched.graph.prefetchLatency() == PrefetchDesc{g_block, g_blocks}.latency());
+		prefetched.play(block, 1024);
+		CHECK(prefetched.out == reference.out);
+		CHECK(prefetched.outRight == reference.outRight);
+		CHECK(prefetched.graph.prefetchDropouts() == 0);
+	}
+
+	// A setup whose latency is below the device's block gets blocks until it covers it.
+	const PrefetchDesc setup = GENERATE(PrefetchDesc{64, 1}, PrefetchDesc{50, 1}, PrefetchDesc{10, 2});
+	CAPTURE(setup.block, setup.blocks);
+	REQUIRE(setup.latency() < g_maxFrames);
+	Player covered(project(setup, false), 7);
+	CHECK(covered.graph.prefetchBlock() == setup.block);
+	CHECK(covered.graph.prefetchLatency() >= g_maxFrames);
+	CHECK(covered.graph.prefetchLatency() < g_maxFrames + setup.block);
+	covered.play(g_maxFrames, 1024);
+	CHECK(covered.out == reference.out);
+	CHECK(covered.outRight == reference.outRight);
+	CHECK(covered.graph.prefetchDropouts() == 0);
 }
