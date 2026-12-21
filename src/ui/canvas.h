@@ -49,8 +49,8 @@ namespace gnubase::ui
 	// A color as "#rrggbb" for TimeSpan::color: opaque, or 0 if it isn't one.
 	uint32_t spanColor(const std::string& text);
 
-	// The major key signature in fifths for a project root key name ("C" 0, "G" 1, "F" -1, "C#" 7, "G#" 8, ...),
-	// 0 for none: sharps positive, flats negative, and beyond 7 for the sharp-spelled black keys.
+	// The major key signature in fifths for a project root key name ("C" 0, "G" 1, "F" -1, "C#" -5, "G#" -4, ...),
+	// 0 for none: sharps positive, flats negative, taking the enharmonic key with fewer accidentals.
 	int keySignatureForRoot(const std::string& rootKey);
 
 	// Base of the canvas elements. The attributes start (the timeline position at the left edge, default 0) and scale

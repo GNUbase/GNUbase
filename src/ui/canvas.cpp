@@ -486,7 +486,7 @@ namespace gnubase::ui
 		const std::optional<int> tonic = engine::rootKeyFromName(rootKey);
 		if (!tonic || *tonic < 0)
 			return 0;
-		constexpr std::array<int, 12> signatures = {0, 7, 2, 9, 4, -1, 6, 1, 8, 3, 10, 5};
+		constexpr std::array<int, 12> signatures = {0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5};
 		return signatures.at(static_cast<size_t>(*tonic));
 	}
 

@@ -1097,6 +1097,26 @@ TEST_CASE("part contents draw note values, flags and beams in Scores mode", "[un
 	CHECK(count(vertices, red()) == (2 * (12 + 4)) + (2 * 4));
 }
 
+TEST_CASE("root keys map to the major key with fewer accidentals", "[unit]")
+{
+	// #2782: sharp-spelled black-key roots take the enharmonic major key with fewer accidentals, so a common key
+	// such as "D#" doesn't spell its plain notes with double accidentals.
+	CHECK(ui::keySignatureForRoot("C") == 0);
+	CHECK(ui::keySignatureForRoot("G") == 1);
+	CHECK(ui::keySignatureForRoot("D") == 2);
+	CHECK(ui::keySignatureForRoot("A") == 3);
+	CHECK(ui::keySignatureForRoot("E") == 4);
+	CHECK(ui::keySignatureForRoot("B") == 5);
+	CHECK(ui::keySignatureForRoot("F#") == 6);
+	CHECK(ui::keySignatureForRoot("F") == -1);
+	CHECK(ui::keySignatureForRoot("C#") == -5);
+	CHECK(ui::keySignatureForRoot("D#") == -3);
+	CHECK(ui::keySignatureForRoot("G#") == -4);
+	CHECK(ui::keySignatureForRoot("A#") == -2);
+	CHECK(ui::keySignatureForRoot("") == 0);
+	CHECK(ui::keySignatureForRoot("H") == 0);
+}
+
 TEST_CASE("part contents spell notes by key and draw accidentals in Scores mode", "[unit]")
 {
 	// #2782: notes are spelled by the major key, with sharps or flats in the key's direction and double accidentals
