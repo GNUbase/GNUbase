@@ -94,7 +94,7 @@ namespace gnubase::engine::graph
 		int destination = 0;
 		bool preFader = false;
 		int bus = -1;        // a child bus destination instead of the channel
-		uint32_t number = 0; // the send's number on its channel, 0 to 7
+		uint32_t number = 0; // the send's number on its channel, 0 to 15
 		uint32_t slot = 0;   // which of the send's two gain slots glides out
 	};
 

@@ -132,7 +132,8 @@ namespace gnubase::ui
 		// quarter more or fewer (#1716), others for any other ticks (#1768). True when it built them, so that the
 		// window updates again (Shell::afterUpdate). The first scroll to the notes waits for that layout too, and
 		// is true when it scrolled. It places the expression editor again for a grid of another width, and is true
-		// then.
+		// then. It also fits the lane list that the divider sized to what the editor leaves the note display's
+		// minimum (ControllerLanes::fit, #2749), and is true when that changed the list's height.
 		bool fitLines(const Rml::Context& updated);
 
 		// Scrolls the note display so that the pitch is in the middle; false before the display has its size. The

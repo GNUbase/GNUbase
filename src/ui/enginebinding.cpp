@@ -237,6 +237,12 @@ namespace gnubase::ui
 		return transmit(std::move(command), std::move(parameters), std::move(done), false);
 	}
 
+	engine::RequestId EngineBinding::sendState(
+		std::string command, engine::Json parameters, std::function<void(const engine::Result&)> done)
+	{
+		return transmit(std::move(command), std::move(parameters), std::move(done), false);
+	}
+
 	void EngineBinding::sendQuietly(
 		std::string command, engine::Json parameters, std::function<void(const engine::Result&)> done)
 	{

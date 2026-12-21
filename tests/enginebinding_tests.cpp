@@ -764,6 +764,35 @@ TEST_CASE("events, results and posted work draw every window in the step they re
 	CHECK(other.frames() == otherFrames);
 }
 
+TEST_CASE("state that isn't the project goes without a drag's waiting steps, other commands go after them", "[unit]")
+{
+	// transport.setSelection is no query (the command log shows it), but the event display sends it while a drag runs.
+	engine::Engine engine;
+	ui::EngineBinding binding(engine);
+	engine::Client client(engine);
+	const Json channel = client.call("track.add", {{"type", "audio"}}).value.at("channel").at("id");
+	const auto drag = [&binding, &channel](int step)
+	{
+		binding.sendStep(1, "volume", "Change Volume",
+			Json::array({Json{{"command", "channel.set"}, {"parameters", {{"channel", channel}, {"volume", -step}}}}}));
+	};
+	const Json selection = {{"start", 100}, {"end", 200}, {"tracks", Json::array()}};
+	for (int step = 1; step <= 3; ++step)
+		drag(step); // one is in flight, the newest waits
+	CHECK(binding.waiting("history.transaction") == 1);
+	binding.sendState("transport.setSelection", selection);
+	CHECK(binding.waiting("history.transaction") == 1);
+	binding.send("transport.setSelection", selection);
+	CHECK(binding.waiting("history.transaction") == 2);
+	updateUntil(
+		binding, [&binding] { return !binding.sending("volume") && binding.waiting("transport.setSelection") == 0; });
+	const Json log = client.call("engine.commandLog").value.at("commands");
+	int sent = 0;
+	for (const Json& entry : log)
+		sent += entry.at("command") == "transport.setSelection" ? 1 : 0;
+	CHECK(sent == 2);
+}
+
 TEST_CASE("settling waits for a query that what the user did waits for, and for what its answer sends", "[unit]")
 {
 	// As the event display's actions wait for snap.zeroCrossings (#1086): settling returns only once the action that

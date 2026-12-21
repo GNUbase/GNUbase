@@ -294,6 +294,11 @@ mode, and checks the channel settings window's title.
   each name in a `data-i18n-user` span and an engine error in another. `tests/profiles_ui_tests.cpp` audits the manager
   in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the unfinished-switch
   message and both file dialogs.
+- **Hub Settings.** `resources/ui/hub-settings.rml` takes its title, headings, labels, buttons and fixed Projects page
+  list names from the table (`hub.*`, `start.*` and `common.*`), and its Browse... and Add User Location... folder
+  dialogs take their titles from it too. User location paths in the list stay user data, marked `data-i18n-user` on
+  their rows, so the fixed Recent Projects and Project Templates rows remain audited. `tests/projectfiles_tests.cpp`
+  audits the dialog in pseudo mode with a recent project, a template and a user location, and opens both folder dialogs.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments,
   Unicode and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count,
   pseudo-localized plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and

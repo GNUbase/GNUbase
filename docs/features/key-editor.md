@@ -301,13 +301,14 @@ keys, so Delete deletes the notes, not the project window's selected events.
   `.key-editor-grid`, and `.lane-marker-line` in the layer `.lane-marker-lines`, the first child of every lane's
   `.controller-lane-area`. Which markers follows the user setting `ui.markerLines` as the project window's lines do:
   `active` shows the active marker track's position markers and the start and end of its cycle markers, `all` every
-  marker track's, `off` none. The editor reads the markers from the project it shows (`ui::readMarkers`, so every
-  history step that changes a marker, a marker track or the active one redraws them) and follows `settings.changed`
-  at once, with no reopening; code puts each line in percent of the time axis like the notes, so that they follow
-  the horizontal zoom (a line outside the time axis is `.off`), the in-place editor's project timeline and the drum
-  editor, which has the same note display. The layers and lines take no pointer events, so the notes and the
-  controller lanes get every press as before. The themes color the lines (`tools/skin/generate.py`) as the project
-  window's.
+  marker track's, `off` none; marker tracks hidden in the project window's Visibility tab show none (#2752), and
+  `trackVisibility.changed` redraws the lines, since hiding is no undo step. The editor reads the markers from the
+  project it shows (`ui::readMarkers`, so every history step that changes a marker, a marker track or the active one
+  redraws them) and follows `settings.changed` at once, with no reopening; code puts each line in percent of the time
+  axis like the notes, so that they follow the horizontal zoom (a line outside the time axis is `.off`), the in-place
+  editor's project timeline and the drum editor, which has the same note display. The layers and lines take no pointer
+  events, so the notes and the controller lanes get every press as before. The themes color the lines
+  (`tools/skin/generate.py`) as the project window's.
 - **Clicking a part** in the row of parts activates it, as `MidiEditor` handles clicks on `[part]` (p. 1152); a click
   on a note activates its part too.
 
@@ -325,7 +326,8 @@ the info line's Range Start, Range End and Range Length (p. 1199).
   `ui.markerLines`, at the cycle markers' two ends, in the note display and on the Velocity lane; following a moved,
   removed and added marker, undo and the setting; alignment with the notes after the Zoom tool, lines outside the time
   axis `.off`; a click on a note and a drag on a velocity bar on the line's pixel; the drum editor and the in-place
-  editor on the project window's timeline.
+  editor on the project window's timeline, and hiding and showing marker tracks (#2752) in the key editor, the drum
+  editor and the in-place editor.
 - `tests/midiedit_tests.cpp`: `note.cut` cutting notes to the lane clipboard, its `Cut` undo step and `note.removed` and
   `laneClipboard.changed` events; `note.paste` as new notes at a position keeping their spacing and fields, its `Paste`
   undo step and `note.added` event, `note.copy` leaving no undo step, `note.clipboard` and the refusals of an empty

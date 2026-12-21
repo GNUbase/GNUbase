@@ -807,6 +807,12 @@ namespace gnubase::engine::settings
 					"high cut filters and equalizers glide to a changed setting as they play; quick, each change "
 					"applies at once.",
 					Json{{"type", "string"}, {"enum", {"soft", "quick"}}}, "soft"},
+				{"audio.groupMuteSources",
+					"Group Channels: Mute Sources as well (reference manual p. 1623): muting a group channel also "
+					"mutes "
+					"the channels directly routed to it, and unmuting it unmutes them, including those muted before. "
+					"Mute automation and writing it are unaffected.",
+					Json{{"type", "boolean"}}, false, true},
 				{"audio.lastBusConfiguration",
 					"The bus configuration that was used last, per direction (input, output): each a list of busses "
 					"with their name, format, ports and child busses, and for an output bus whether it is the main "
@@ -1530,6 +1536,11 @@ namespace gnubase::engine::settings
 					"Create when Closing Projects (reference manual pp. 132-133): creates a preview of a project each "
 					"time it closes, and saves the preview with the project file.",
 					Json{{"type", "boolean"}}, false},
+				{"project.openLastProjectOnStartup",
+					"Open Last Project on Startup (reference manual p. 1609): opens the most recent project of "
+					"project.recent when GNUbase starts without a project on the command line, if its file is still "
+					"there; otherwise the start screen shows.",
+					Json{{"type", "boolean"}}, false, true},
 				{"project.runSetupOnCreateNewProject",
 					"Run Setup on Create New Project (reference manual p. 128): opens the Project Setup dialog after "
 					"the user creates a new project.",
