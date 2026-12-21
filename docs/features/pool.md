@@ -208,15 +208,15 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   Unused Media, Remove Missing Files, Conform Files and Create Folder send `pool.removeUnused`,
   `media.removeMissing`, `media.conform` and `poolFolder.add`.
 - **Inserting clips.** Media > Insert into Project inserts the pool's selected clips at the project cursor, on the first
-  selected audio track (also inside a folded folder) or on a new audio track when no audio track is selected: its submenu
-  offers On One Track (`pool.insertOneTrack`) and Each on Its Own Track (`pool.insertSeparateTracks`). The items are
-  disabled without a selected clip; selected tracks that aren't audio tracks are passed over. Clip rows drag out of the
-  panel into the project window (the app converts the release from a floating pool window to the project window's
-  pixels): dragging the selected clips onto an audio lane makes events there at the drop time, the first snapped by the
-  project's snap setting and each next one after the one before, following the lane's track, its time base and take
-  lane; below the tracks a new audio track is created for them; and dragging with Shift onto an audio event replaces that event's clip with the first dragged clip.
-  A clip let go elsewhere, or on a lane that isn't audio, creates nothing. Every insert or drop is one undo step and the
-  Used column follows the new events.
+  selected audio track (also inside a folded folder) or on a new audio track when no audio track is selected: its
+  submenu offers On One Track (`pool.insertOneTrack`) and Each on Its Own Track (`pool.insertSeparateTracks`). The items
+  are disabled without a selected clip; selected tracks that aren't audio tracks are passed over. Clip rows drag out of
+  the panel into the project window (the app converts the release from a floating pool window to the project window's
+  pixels): dragging the selected clips onto an audio lane makes events there at the drop time, the first snapped by
+  the project's snap setting and each next one after the one before, following the lane's track, its time base and take
+  lane; below the tracks a new audio track is created for them; and dragging with Shift onto an audio event replaces
+  that event's clip with the first dragged clip. A clip let go elsewhere, or on a lane that isn't audio, creates
+  nothing. Every insert or drop is one undo step and the Used column follows the new events.
 - **Media > Clean Up Media Folders** (`pool.cleanup`, `ui::PoolPanel::cleanup`, #1827) opens the pool and lists the
   files `media.cleanup` finds unused: none says so in the message line; else `resources/ui/cleanup.rml` asks, as
   removing files from the disk can't be undone, with how many there are, their size in all and each file with its size
