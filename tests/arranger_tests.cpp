@@ -424,6 +424,58 @@ TEST_CASE("a locate from a repeated step enters the step it lands in at its own 
 	CHECK(transport.arranger().repeat == 1); // B's own second repeat, not the repeat A was in
 }
 
+TEST_CASE("a time along the chain falls in a step, a repeat and a position, and maps back (#1393)", "[unit]")
+{
+	ArrangerPlan plan = abPlan(); // A 300 long, B 100, C 500
+	plan.steps = {{0, 1, ArrangerRepeat::Normal}, {0, 1, ArrangerRepeat::Normal}, {1, 2, ArrangerRepeat::Pause}};
+	const auto place = [&plan](Samples time) { return arrangerAtChainTime(plan, time); };
+	// The reference's example: the second A is the second 300 of the chain, not where the project's time is.
+	CHECK(place(10).step == 0);
+	CHECK(place(10).position == 1010);
+	CHECK(place(310).step == 1);
+	CHECK(place(310).repeat == 0);
+	CHECK(place(310).position == 1010);
+	CHECK(place(650).step == 2);
+	CHECK(place(650).repeat == 0);
+	CHECK(place(750).repeat == 1); // B's second repeat
+	CHECK(place(750).position == 2050);
+	CHECK(place(900).step == -1); // after the chain: on from the last event's end
+	CHECK(place(900).position == 2200);
+	CHECK(place(-5).position == 1000);
+	// Back: the transport's own place along the chain.
+	ArrangerState state;
+	state.step = 1;
+	CHECK(arrangerChainTime(plan, state, 1010) == 310);
+	state.step = 2;
+	state.repeat = 1;
+	CHECK(arrangerChainTime(plan, state, 2050) == 750);
+	state = ArrangerState();
+	CHECK(arrangerChainTime(plan, state, 2200) == 900);
+	state.section = 1; // a triggered event that loops is not on the chain
+	CHECK(!arrangerChainTime(plan, state, 2050).has_value());
+	// A step that repeats forever holds the rest of the time.
+	plan.steps[1].mode = ArrangerRepeat::Forever;
+	CHECK(place(1000).step == 1);
+	CHECK(place(1000).repeat == 2);
+	CHECK(place(1000).position == 1100);
+}
+
+TEST_CASE(
+	"a chase in arranger mode plays on in the step it names, not the first whose event holds the position", "[unit]")
+{
+	ArrangerPlan plan = abPlan();
+	plan.steps = {{0, 1, ArrangerRepeat::Normal}, {0, 1, ArrangerRepeat::Normal}}; // A twice
+	Transport transport;
+	REQUIRE(transport.play());
+	play(transport, plan, 10, 10);
+	ArrangerState second;
+	second.step = 1;
+	transport.chase(1100, arrangerIdentity(plan, second), plan.generation);
+	// The last step ends at 1300: on linearly from there, not back to 1000 for a second A that entering would find.
+	CHECK(play(transport, plan, 400, 100) == path({{1100, 1300}}, 400));
+	CHECK(transport.arranger().step == -1);
+}
+
 TEST_CASE("a stop or a cycle jump ends the pre-roll the transport remembers", "[unit]")
 {
 	ArrangerPlan plan = abPlan();

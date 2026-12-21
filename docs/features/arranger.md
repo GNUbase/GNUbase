@@ -276,8 +276,11 @@ made in time and without dropouts; exhausting the attempts fails the test (#1893
 
 ## Arranging to an external timecode
 
-With external sync following MIDI timecode ([sync.md](sync.md), pp. 412-413), a start of the master, or a locate of it
-to another time, moves playback to that time and arranger mode enters the chain there, as for a locate: the example of
-the manual, events of a minute each and the chain A-A-B-B-C-C, plays the step whose event holds the time, at its first
-repeat. The chain's own turns are not corrected while the timecode runs on; only jumps of the timecode move playback
-(`SyncFollower::follow`, `arranging`). `tests/syncinput_tests.cpp` plays that example.
+With external sync following MIDI timecode ([sync.md](sync.md), pp. 412-413), the timecode is a time along the chain:
+the steps one after the other, each as long as its event times its repeats. The master's start, a locate of it and a
+drift of more than a frame move playback to the step, repeat and position where that time falls
+(`arrangerAtChainTime`, `arrangerChainTime`, `SyncOutput::follow`). The example of the manual, events of a minute each
+and the chain A-A-B-B-C-C: 00:00:10:00 plays the first A at 10 s, 00:01:10:00 the second A at 10 s and 00:02:10:00 the
+first B at 10 s. The chain's own turns agree with the timecode, so they are left alone. A step that repeats forever
+holds all the time after it, a step that pauses is timed like one that doesn't, and after the chain playback goes on
+linearly. `tests/arranger_tests.cpp` tests the mapping and `tests/syncinput_tests.cpp` plays that example.

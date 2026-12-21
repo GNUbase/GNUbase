@@ -277,6 +277,26 @@ namespace gnubase::engine
 		m_recordAt = -1;
 	}
 
+	void Transport::chase(time::Samples position, const ArrangerState& state, uint64_t generation) noexcept
+	{
+		chase(position);
+		if (position < 0)
+			return;
+		m_arranger = state;
+		m_arranger.entering = false;
+		m_stateGeneration = generation;
+	}
+
+	ArrangerState Transport::arrangerNow(const ArrangerPlan& plan) const noexcept
+	{
+		// As advance finds it: a start or locate enters the chain at its position, a new plan finds its steps again.
+		if (m_arranger.entering)
+			return arrangerEnter(plan, arrangerRemapped(plan, m_arranger), m_start);
+		if (plan.generation != m_planGeneration)
+			return arrangerEnter(plan, arrangerRemapped(plan, m_arranger), m_inPreRoll ? m_start : m_position);
+		return m_arranger;
+	}
+
 	void Transport::apply(const Request& request) noexcept
 	{
 		switch (request.type)

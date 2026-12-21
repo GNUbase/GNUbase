@@ -173,6 +173,53 @@ namespace gnubase::engine
 		return result;
 	}
 
+	ArrangerPlace arrangerAtChainTime(const ArrangerPlan& plan, time::Samples chainTime) noexcept
+	{
+		time::Samples rest = std::max<time::Samples>(chainTime, 0);
+		time::Samples end = 0;
+		for (size_t s = 0; s < plan.steps.size(); ++s)
+		{
+			if (!validStep(plan, static_cast<int32_t>(s)))
+				continue;
+			const ArrangerSection& section = sectionOf(plan, plan.steps[s].section);
+			const time::Samples length = section.end - section.start;
+			if (length <= 0)
+				continue;
+			end = section.end;
+			const bool forever = plan.steps[s].mode == ArrangerRepeat::Forever;
+			if (forever || rest < length * plan.steps[s].repeats)
+			{
+				const auto repeat = static_cast<int32_t>(std::min<time::Samples>(rest / length, 999));
+				return {static_cast<int32_t>(s), repeat, section.start + (rest % length)};
+			}
+			rest -= length * plan.steps[s].repeats;
+		}
+		return {-1, 0, end + rest};
+	}
+
+	std::optional<time::Samples> arrangerChainTime(
+		const ArrangerPlan& plan, const ArrangerState& state, time::Samples position) noexcept
+	{
+		time::Samples before = 0; // the chain's time at the start of the step looked at
+		time::Samples end = 0;
+		for (size_t s = 0; s < plan.steps.size(); ++s)
+		{
+			if (!validStep(plan, static_cast<int32_t>(s)))
+				continue;
+			const ArrangerSection& section = sectionOf(plan, plan.steps[s].section);
+			const time::Samples length = section.end - section.start;
+			if (length <= 0)
+				continue;
+			if (static_cast<int32_t>(s) == state.step)
+				return before + (length * state.repeat) + (position - section.start);
+			before += length * plan.steps[s].repeats;
+			end = section.end;
+		}
+		if (state.step < 0 && state.section < 0) // past the chain, or located where no event of it holds
+			return before + (position - end);
+		return std::nullopt;
+	}
+
 	ArrangerTurn arrangerNext(const ArrangerPlan& plan, const ArrangerState& state, time::Samples position) noexcept
 	{
 		ArrangerTurn turn;

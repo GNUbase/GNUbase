@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -138,6 +139,24 @@ namespace gnubase::engine
 	// at its first repeat: a repeat belongs to the step that was playing, not to the event's other steps. A state
 	// whose indices come from another plan goes through arrangerRemapped first. Real-time safe.
 	ArrangerState arrangerEnter(const ArrangerPlan& plan, const ArrangerState& state, time::Samples position) noexcept;
+
+	// Where a time along the chain falls (external timecode, reference manual pp. 412-413): the chain's steps one after
+	// the other, each as long as its event times its repeats. step and repeat say where playback is, position the
+	// project position in the step's event. Past the chain's end step is -1 and playback goes on linearly from the
+	// last event's end. A step that repeats forever holds all the time after it; a step that pauses is timed like one
+	// that doesn't, and steps whose event is empty take no time. Real-time safe.
+	struct ArrangerPlace
+	{
+		int32_t step = -1;
+		int32_t repeat = 0;
+		time::Samples position = 0;
+	};
+	ArrangerPlace arrangerAtChainTime(const ArrangerPlan& plan, time::Samples chainTime) noexcept;
+
+	// The time along the chain at which playback in state at position is: the inverse of arrangerAtChainTime. None for
+	// playback that isn't on the chain's path (a triggered event that loops). Real-time safe.
+	std::optional<time::Samples> arrangerChainTime(
+		const ArrangerPlan& plan, const ArrangerState& state, time::Samples position) noexcept;
 
 	// The next turn after position (at at or after it) for playback in state. Real-time safe.
 	ArrangerTurn arrangerNext(const ArrangerPlan& plan, const ArrangerState& state, time::Samples position) noexcept;

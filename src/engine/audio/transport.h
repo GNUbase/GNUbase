@@ -211,6 +211,11 @@ namespace gnubase::engine
 		// Audio thread, before advance: external sync (#197) plays from position at the block's first frame, also while
 		// playing (a locate), or stops with a negative one. The command thread takes it over with sync().
 		void chase(time::Samples position) noexcept;
+		// The same, in arranger mode: playback goes on in that chain state, found in the plan of that generation, not
+		// in the step whose event holds the position first.
+		void chase(time::Samples position, const ArrangerState& state, uint64_t generation) noexcept;
+		// Audio thread, before advance: where arranger playback is in plan as advance finds it.
+		ArrangerState arrangerNow(const ArrangerPlan& plan) const noexcept;
 		// Audio thread: whether the next block plays, and where it starts, as of the requests applied so far.
 		bool playingNow() const noexcept { return m_playing; }
 		time::Samples positionNow() const noexcept { return m_position; }

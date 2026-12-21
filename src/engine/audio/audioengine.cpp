@@ -52,6 +52,23 @@ namespace gnubase::engine
 		constexpr auto g_followCueWait = std::chrono::milliseconds(500);
 		// Rounds of the offline wait for the samplers' samples (10 minutes of 30 s) before a render gives up (#1343).
 		constexpr int g_offlineSampleRounds = 20;
+
+		// A cue at a time of the external timecode (#2318): while arranger mode plays a chain, a time along the chain,
+		// so the cue goes to the step, repeat and position where the follower will move playback (#1393).
+		void placeAtTimecode(Playback::Cue& cue, time::Samples timecode)
+		{
+			cue.position = timecode;
+			cue.enter = timecode;
+			if (cue.arranger == nullptr || !cue.arranger->plays())
+				return;
+			const ArrangerPlace place = arrangerAtChainTime(*cue.arranger, timecode);
+			ArrangerState state;
+			state.step = place.step;
+			state.repeat = place.repeat;
+			cue.arrangerState = arrangerIdentity(*cue.arranger, state);
+			cue.position = place.position;
+			cue.enter = place.position;
+		}
 		constexpr size_t g_offlineMidi = 1024;                 // MIDI messages per block another device renders
 		constexpr int64_t g_maxCaptureRead = int64_t{1} << 20; // frames one audio.capture returns at most
 		constexpr int64_t g_maxThreads = 64;
@@ -302,7 +319,7 @@ namespace gnubase::engine
 	}
 
 	void AudioEngine::cue(time::Samples position, bool playing, time::Samples window, bool wait, time::Samples enter,
-		time::Samples playsOn, bool starting)
+		time::Samples playsOn, bool starting, bool timecode)
 	{
 		Playback::Cue cue;
 		cue.position = position;
@@ -332,6 +349,8 @@ namespace gnubase::engine
 		cue.enter = enter;
 		cue.playsOn = playsOn;
 		cue.starting = starting;
+		if (timecode)
+			placeAtTimecode(cue, position);
 		m_playback.cue(cue);
 		if (wait)
 			m_playback.waitUntilBuffered(g_startWait);
@@ -465,10 +484,9 @@ namespace gnubase::engine
 						if (chaseSequence != 0 && plan != nullptr)
 						{
 							Playback::Cue follow = cue;
-							follow.position = chaseTarget;
 							follow.playing = true;
 							follow.starting = true;
-							follow.enter = chaseTarget;
+							placeAtTimecode(follow, chaseTarget);
 							m_playback.cue(follow);
 							chaseAnswer = {chaseSequence, chaseTarget};
 						}
@@ -750,7 +768,7 @@ namespace gnubase::engine
 			// it lands on plays with voices, not silence; answer it once they are buffered, before the block.
 			const auto [chaseTarget, chaseSequence] = m_sync.cueTarget();
 			if (chaseSequence != 0)
-				cue(chaseTarget, true, block, false, chaseTarget, -1, true);
+				cue(chaseTarget, true, block, false, chaseTarget, -1, true, true);
 			m_audition.cue(block, false);
 			m_playback.waitUntilBuffered(g_offlineWait);
 			m_audition.waitUntilBuffered(g_offlineWait);
@@ -2744,7 +2762,7 @@ namespace gnubase::engine
 		m_playback.beginBlock();
 		m_sync.follow(m_midi.timecode(), static_cast<int64_t>(block.position), block.frames,
 			m_outputLatency.load(std::memory_order_relaxed), m_transport, program.sampleRate, program.frameRate,
-			program.startTime, program.arranger != nullptr && program.arranger->plays());
+			program.startTime, program.arranger.get());
 		graph::TransportBlock transport = m_transport.advance(block.frames, program.arranger.get());
 		const bool midiPlaying = transport.playing || transport.countInFrames != 0;
 		const bool reset = m_midiReset.exchange(false, std::memory_order_acq_rel);

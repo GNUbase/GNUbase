@@ -43,7 +43,6 @@ namespace
 		bool sending = true;
 		int64_t master = 0; // the master's position
 		bool playing = false;
-		bool arranging = false; // arranger mode plays a chain
 		int64_t position = 0;
 		int64_t block = 0;         // the device frame the next block starts at
 		int64_t lastQf = -1;       // the device frame the last quarter frame came in at
@@ -61,8 +60,8 @@ namespace
 		{
 			for (const gnubase::audio::MidiMessage& message : pending)
 				lastQf = block + message.offset;
-			const int64_t to = follower.follow(
-				pending, block, frames, 0, playing, position, 48000.0, rate, startTime, options, arranging);
+			const int64_t to =
+				follower.follow(pending, block, frames, 0, playing, position, 48000.0, rate, startTime, options);
 			if (to >= 0)
 			{
 				playing = true;
@@ -306,40 +305,6 @@ TEST_CASE("the follower follows a jump of the timecode and a stop of the transpo
 	}
 }
 
-TEST_CASE(
-	"with arranger mode the follower leaves the chain's own jumps alone and follows a jump of the timecode", "[unit]")
-{
-	Chase chase;
-	chase.arranging = true;
-	REQUIRE(chase.until() >= 0);
-	chase.step();
-	// The chain turns back, as a repeat does: the timecode runs on, and playback stays where the chain took it.
-	chase.position -= 100000;
-	const int64_t turned = chase.position;
-	for (int i = 0; i < 20; ++i)
-		CHECK(chase.step() == SyncFollower::g_keep);
-	CHECK(chase.position == turned + (int64_t{20} * g_block));
-	CHECK(chase.follower.locked());
-	// The master locates: playback goes where the timecode is, and the chain enters it there.
-	chase.master += 480000;
-	const int64_t to = chase.until(50);
-	CHECK(to == chase.master - g_block);
-	CHECK(chase.playing);
-	for (int i = 0; i < 20; ++i)
-		CHECK(chase.step() == SyncFollower::g_keep);
-}
-
-TEST_CASE(
-	"without arranger mode the follower moves playback back to the timecode after a turn of the same size", "[unit]")
-{
-	Chase chase;
-	REQUIRE(chase.until() >= 0);
-	chase.step();
-	chase.position -= 100000;
-	const int64_t to = chase.until(50);
-	CHECK(to == chase.master - g_block);
-}
-
 TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stops when it drops out", "[integration]")
 {
 	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
@@ -410,8 +375,7 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 	CHECK(run(client, "transport.get").at("playing") == true);
 }
 
-TEST_CASE("arranging to an external timecode: the timecode locates playback into the chain, whose turns stay (#1393)",
-	"[integration]")
+TEST_CASE("arranging to an external timecode: the timecode is a time along the chain (#1393)", "[integration]")
 {
 	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
 	gnubase::midi::DummyBackend& backend = *dummy;
@@ -422,7 +386,7 @@ TEST_CASE("arranging to an external timecode: the timecode locates playback into
 	Client client(engine);
 	run(client, "audio.setDevice", {{"blockSize", g_block}, {"inputChannels", 0}});
 
-	// The manual's example (pp. 412-413): arranger events of a minute each, and the chain A-A-B-B-C-C.
+	// The reference's example (pp. 412-413): arranger events of a minute each, and the chain A-A-B-B-C-C.
 	constexpr int64_t minute = int64_t{60} * 48000;
 	run(client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
 	std::vector<Json> events;
@@ -437,7 +401,8 @@ TEST_CASE("arranging to an external timecode: the timecode locates playback into
 	run(client, "arranger.setMode", {{"mode", true}});
 	run(client, "sync.set",
 		{{"sources",
-			{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}, {"dropOutFrames", 100}}}});
+			{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}, {"dropOutFrames", 100},
+				{"inhibitRestart", 0}}}});
 	run(client, "audio.render", {{"frames", 64}}); // the settings reach the audio thread
 
 	// Timecode at minutes:seconds:00:00 at 25 fps, two frames of it, long ago: at the next block's first frame.
@@ -455,33 +420,50 @@ TEST_CASE("arranging to an external timecode: the timecode locates playback into
 		}
 	};
 	const auto where = [&client] { return run(client, "transport.get"); };
+	const auto step = [&events](int index, int repeat, int event)
+	{ return Json{{"step", index}, {"repeat", repeat}, {"event", events.at(static_cast<size_t>(event))}}; };
 
-	// The master starts at 00:00:59:00, just before the end of A: the chain plays A from there.
-	sendTimecode(0, 59);
+	// The master starts at 00:00:10:00 (the manual's step 9): the chain plays its first step at 10 s.
+	sendTimecode(0, 10);
 	run(client, "audio.render", {{"frames", 7 * g_block}});
 	Json transport = where();
 	REQUIRE(transport.at("playing") == true);
-	CHECK(transport.at("position").get<int64_t>() > 59 * 48000);
-	CHECK(transport.at("position").get<int64_t>() < minute);
-	CHECK(transport.at("arranger") == Json{{"step", 0}, {"repeat", 0}, {"event", events[0]}});
+	CHECK(transport.at("position").get<int64_t>() > 10 * 48000);
+	CHECK(transport.at("position").get<int64_t>() < 11 * 48000);
+	CHECK(transport.at("arranger") == step(0, 0, 0));
 
-	// The chain turns at the end of A, back to its start for the second A, while the timecode runs on to 00:01:00:00:
-	// playback stays in the chain, as it would not if it followed the drift.
+	// It locates to 00:01:10:00 (step 10): a time along the chain, so the second A at 10 s, not B at 10 s, which is
+	// where the project's own time 01:10 is.
+	sendTimecode(1, 10);
+	run(client, "audio.render", {{"frames", 7 * g_block}});
+	transport = where();
+	CHECK(transport.at("playing") == true);
+	CHECK(transport.at("position").get<int64_t>() > 10 * 48000);
+	CHECK(transport.at("position").get<int64_t>() < 11 * 48000);
+	CHECK(transport.at("arranger") == step(1, 0, 0));
+
+	// The chain's own turn agrees with the timecode: 00:01:59:00 is the end of the second A, 00:02:00:00 B's start, so
+	// playback goes on into B, where one that followed the project's time would jump to 02:00, the start of C.
+	sendTimecode(1, 59);
+	run(client, "audio.render", {{"frames", 7 * g_block}});
+	transport = where();
+	REQUIRE(transport.at("arranger") == step(1, 0, 0));
+	CHECK(transport.at("position").get<int64_t>() > 59 * 48000);
 	run(client, "audio.render", {{"frames", 6 * g_block}});
 	transport = where();
 	CHECK(transport.at("playing") == true);
-	CHECK(transport.at("position").get<int64_t>() < 48000);
-	CHECK(transport.at("arranger") == Json{{"step", 1}, {"repeat", 0}, {"event", events[0]}});
-	CHECK(transport.at("arrangerJumps") == 1);
+	CHECK(transport.at("position").get<int64_t>() > minute); // B's event starts at the minute
+	CHECK(transport.at("position").get<int64_t>() < minute + 48000);
+	CHECK(transport.at("arranger") == step(2, 0, 1));
 
-	// The master locates to 00:02:10:00, in C: playback jumps there and enters the chain at C's first step.
-	sendTimecode(2, 10);
-	run(client, "audio.render", {{"frames", 8 * g_block}});
+	// A locate to 00:04:30:00: 270 s along the chain, 30 s into the first C.
+	sendTimecode(4, 30);
+	run(client, "audio.render", {{"frames", 7 * g_block}});
 	transport = where();
 	CHECK(transport.at("playing") == true);
-	CHECK(transport.at("position").get<int64_t>() > (130 * 48000));
-	CHECK(transport.at("position").get<int64_t>() < (131 * 48000));
-	CHECK(transport.at("arranger") == Json{{"step", 4}, {"repeat", 0}, {"event", events[2]}});
+	CHECK(transport.at("position").get<int64_t>() > (2 * minute) + (30 * 48000));
+	CHECK(transport.at("position").get<int64_t>() < (2 * minute) + (31 * 48000));
+	CHECK(transport.at("arranger") == step(4, 0, 2));
 }
 
 TEST_CASE(

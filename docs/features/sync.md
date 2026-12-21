@@ -43,13 +43,16 @@ from the audio clock (word clock), as the reference manual has it (p. 1506).
   for it.
 - While locked, a jump of the timecode, or playback that drifted more than a frame from it (a locate, a cycle), moves
   playback to where the timecode is.
-- **Arranger mode** (pp. 412-413, [arranger.md](arranger.md)): while arranger mode plays a chain, playback follows
-  the timecode's jumps, not its drift. The chain's own turns (a repeat, the next step) put playback somewhere else than
-  the timecode, which runs on, so they are not corrected. A start, and a locate of the master to another time, move
-  playback to that time (a jump is a change of more than a frame from where the timecode would be) and the chain is
-  entered there, as for a locate: in the step playing if its event holds the position, else in the first step whose
-  event does, at its first repeat. Outside the chain playback goes on linearly. Without arranger mode a drift of more
-  than a frame is corrected as before.
+- **Arranger mode** (pp. 412-413, [arranger.md](arranger.md)): while arranger mode plays a chain, the timecode is a
+  time along the chain, not a position of the project: the chain's steps one after the other, each as long as its
+  event times its repeats (`arrangerAtChainTime`). A start, a locate and a drift of more than a frame are measured
+  and corrected along the chain, and playback moves to the step, the repeat and the position in its event where the
+  timecode falls, so the chain's own turns agree with the timecode and are left alone. The reference's example,
+  events of a minute each and the chain A-A-B-B-C-C: a master that starts at 00:00:10:00 plays the first A at 10 s,
+  one that starts at 00:01:10:00 plays the second A at 10 s, not B. A step that repeats forever holds all the time
+  after it, a step that pauses is timed like one that doesn't, and after the chain's end playback goes on linearly
+  from the last event's end. The published target of a chase that waits for its cue is such a time too, and the cue
+  walks the same step. Playback that isn't on the chain (a triggered event that loops) moves back onto it.
 - **Drop Out Frames** (`dropOutFrames`, 1 to 100, default 10): after that many frames without a quarter frame,
   playback stops.
 - **Inhibit Restart ms** (`inhibitRestart`, 0 to 10000): after playback stopped, by a drop out or by the user, incoming
@@ -104,13 +107,14 @@ clocks or none for a while; so is a start time or frame rate change for MTC.
 frame rate, after more Lock Frames, and with a timecode before the start time; it locks where the cue is when the cue
 side answers 50 blocks after the publication, and still at the published target when the answer comes beyond the first
 horizon; it publishes again where a jump back takes the timecode while a target is pending, and moves there within
-about the horizon; Drop Out Frames and Inhibit Restart; a
-jump of the master, a stop here and Auto-Detect Frame Rate Changes on and off; arranger mode leaving the chain's turns alone while the timecode locks and
-jumps (the manual's example of arranging to external timecode, p. 412); and `sync.set` following quarter frames sent to
-a dummy loopback port through the dummy device, until they drop out, again after the device opens anew, and
-not from another input unless `mtcInput` is `all`. With the render loop answering each published chase, an audio track's
-ramp file renders through a lock and a jump of the master frame by frame, without silence where playback runs and
-without dropouts (#2318). `tests/rtcheck_tests.cpp` follows the engine's own timecode through
+about the horizon; Drop Out Frames and Inhibit Restart; a jump of the master, a stop here and Auto-Detect Frame Rate
+Changes on and off; arranging to the timecode (the reference's example, p. 412): a start at 00:00:10:00 playing the
+first step at 10 s, a locate to 00:01:10:00 playing the second A at 10 s, the chain's turn at 00:02:00:00 left alone
+and a locate into the first C; and `sync.set` following quarter frames sent to a dummy loopback port through the dummy
+device, until they drop out, again after the device opens anew, and not from another input unless `mtcInput` is
+`all`. With the render loop answering each published chase, an audio track's ramp file renders through a lock and a jump
+of the master frame by frame, without silence where playback runs and without dropouts (#2318).
+`tests/rtcheck_tests.cpp` follows the engine's own timecode through
 a loopback under the RT checker: it locks, follows the cycle's jumps and stops when the timecode drops out.
 `tests/transport_tests.cpp`: a recording that waits for the punch in starts where following moves playback past it.
 

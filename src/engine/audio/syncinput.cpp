@@ -33,7 +33,6 @@ namespace gnubase::engine
 		m_piece = -1;
 		m_run = 0;
 		m_known = false;
-		m_jumped = false;
 		m_quarter = 0;
 		m_code = -1;
 		m_last = 0;
@@ -101,7 +100,7 @@ namespace gnubase::engine
 
 	time::Samples SyncFollower::follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames,
 		uint32_t latency, bool playing, time::Samples position, double sampleRate, time::FrameRate projectRate,
-		double startTime, const FollowOptions& options, bool arranging) noexcept
+		double startTime, const FollowOptions& options) noexcept
 	{
 		if (blockStart < m_block) // a newly opened device counts its frames from 0 again
 			reset();
@@ -142,27 +141,19 @@ namespace gnubase::engine
 				return g_stop;
 			}
 		}
-		// Where the timecode is at this block's first frame: from the quarter frames that came in, or one block on
-		// from the last block's, as the timecode runs at the audio clock's speed. A jump of more than a frame from
-		// where it would be is a locate of the master.
-		const time::Samples predicted = m_target + frames;
-		if (!m_known || !received)
+		if (!m_known)
 		{
-			m_target = predicted;
-			if (!m_known)
-			{
-				clearPending();
-				return g_keep;
-			}
+			clearPending();
+			return g_keep;
 		}
-		else
-		{
+		// Where the timecode is at this block's first frame: from the quarter frames that came in, or one block on
+		// from the last block's, as the timecode runs at the audio clock's speed.
+		if (received)
 			m_target =
 				std::llround(((static_cast<double>(m_quarter) / quartersPerSecond(rate)) - startTime) * sampleRate) +
 				(frames - offset) + latency;
-			if (m_locked && static_cast<double>(std::llabs(m_target - predicted)) > 4.0 * perQuarter)
-				m_jumped = true;
-		}
+		else
+			m_target += frames;
 		// Lock, or while locked a jump of the timecode or a drift of more than a frame, moves playback to it.
 		time::Samples to = g_keep;
 		if (!m_locked)
@@ -170,12 +161,10 @@ namespace gnubase::engine
 			if (m_run >= int64_t{4} * options.lockFrames && m_target >= 0)
 				to = m_target;
 		}
-		else if (arranging ? m_jumped : static_cast<double>(std::llabs(m_target - position)) > 4.0 * perQuarter)
+		else if (static_cast<double>(std::llabs(m_target - position)) > 4.0 * perQuarter)
 		{
 			to = m_target;
 		}
-		if (!arranging || !m_locked)
-			m_jumped = false; // only a jump of the timecode while locked and arranging waits for its move
 		if (to == g_keep)
 		{
 			clearPending();
@@ -212,7 +201,6 @@ namespace gnubase::engine
 		{
 			m_pending = false;
 			m_horizon = 0; // following locks: the next pending chase starts at the base horizon again
-			m_jumped = false;
 			publish(to, 0);
 			if (!m_locked)
 			{
