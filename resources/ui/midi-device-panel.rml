@@ -2,7 +2,9 @@
 <!-- A MIDI device's panels (docs/features/midi-devices.md, reference manual pp. 1115-1117): the MIDI device manager's
      Open Device opens it with the device's name (gnubase.ui.openDevicePanel). It shows one of the device's panels
      (midi.devices) at a time, each control as a knob, a fader or a switch at its default value, and every move of a
-     control sends its value to the device's output (midiDevice.sendControl). It follows settings.changed. -->
+     control sends its value to the device's output (midiDevice.sendControl). It follows settings.changed. New Panel,
+     Edit Panel and Remove Panel change the device's panels (midiDevice.set); the first two open the Edit Panel window
+     (midi-panel-editor.rml, gnubase.ui.openPanelEditor). -->
 <rml>
 <head>
 	<title>Device Panel</title>
@@ -30,6 +32,11 @@
 			align-items: center;
 			margin: 0 6dp 8dp 0;
 			width: 72dp;
+		}
+
+		.row button
+		{
+			margin-right: 6dp;
 		}
 
 		#device-panel-message
@@ -134,6 +141,55 @@
 				(control.min or 0))
 		end
 
+		-- Writes the device's panels, reporting why it failed.
+		local function write(document, list)
+			local device = gnubase.settings.get{key = "midi.devices"}.value[document:GetAttribute("device")]
+			local ok, result = pcall(gnubase.midiDevice.set,
+				{name = document:GetAttribute("device"), banks = device and device.banks or {}, panels = list})
+			if not ok then
+				report(document, result, true)
+			end
+			return ok
+		end
+
+		-- New Panel: a panel without controls, with a name not taken yet, which the Edit Panel window opens on.
+		function DevicePanel.new(document)
+			local list = panels(document)
+			local taken = {}
+			for _, panel in ipairs(list) do
+				taken[panel.name] = true
+			end
+			local base = gnubase.ui.translate{id="devicePanel.newPanelName"}
+			local name, number = base, 1
+			while taken[name] do
+				number = number + 1
+				name = base .. " " .. number
+			end
+			list[#list + 1] = {name = name, controls = {}}
+			shown = name
+			if write(document, list) then
+				gnubase.ui.openPanelEditor{device = document:GetAttribute("device"), panel = name}
+			end
+		end
+
+		function DevicePanel.edit(document)
+			if shown ~= nil then
+				gnubase.ui.openPanelEditor{device = document:GetAttribute("device"), panel = shown}
+			end
+		end
+
+		function DevicePanel.remove(document)
+			local list = {}
+			for _, panel in ipairs(panels(document)) do
+				if panel.name ~= shown then
+					list[#list + 1] = panel
+				end
+			end
+			if shown ~= nil then
+				write(document, list)
+			end
+		end
+
 		function DevicePanel.open(document)
 			DevicePanel.document = document
 			gnubase.on("settings.changed", DevicePanel.follow)
@@ -157,6 +213,12 @@
 		<div class="dialog-titlebar" id="device-panel-title" data-i18n="devicePanel.device">Device</div>
 		<div class="row" id="device-panel-choice"/>
 		<div class="row" id="device-controls"/>
+		<div class="row">
+			<button id="new-panel" onclick="DevicePanel.new(document)" data-i18n="devicePanel.newPanel">New Panel</button>
+			<button id="edit-panel" onclick="DevicePanel.edit(document)" data-i18n="devicePanel.editPanel">Edit Panel</button>
+			<button id="remove-panel" onclick="DevicePanel.remove(document)"
+				data-i18n="devicePanel.removePanel">Remove Panel</button>
+		</div>
 		<div class="row buttons">
 			<div id="device-panel-message"/>
 			<button id="device-panel-close" class="primary" result="ok" data-i18n="common.close">Close</button>

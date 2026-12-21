@@ -1,0 +1,285 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Edit Panel window of a MIDI device's panels (docs/features/midi-devices.md, the separate document MIDI
+     Devices, pp. 10-12): the device panel's Edit Panel and New Panel open it with the device's name and the panel's
+     (gnubase.ui.openPanelEditor). It edits one panel: its name and MIDI channel, and its controls, each a name, a kind
+     (knob, fader or switch), the MIDI controller it sends, its range and its default. Add Control and Remove add and
+     remove controls in the window; Apply writes the panel with midiDevice.set, which refuses what isn't valid. -->
+<rml>
+<head>
+	<title>Edit Panel</title>
+	<style>
+		dialog
+		{
+			width: 560dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row > span
+		{
+			margin-right: 6dp;
+		}
+
+		#panel-controls
+		{
+			display: block;
+			max-height: 260dp;
+			overflow-y: auto;
+		}
+
+		.control-row
+		{
+			display: flex;
+			align-items: center;
+			margin-bottom: 4dp;
+		}
+
+		.control-row > *, .control-head > span
+		{
+			margin-right: 6dp;
+		}
+
+		.control-row input.text, .control-row select
+		{
+			width: 52dp;
+		}
+
+		.control-row .control-name, .control-head .control-name
+		{
+			width: 130dp;
+		}
+
+		.control-row select.control-kind, .control-head .control-kind
+		{
+			width: 72dp;
+		}
+
+		.control-row.removed
+		{
+			display: none;
+		}
+
+		.control-head
+		{
+			display: flex;
+		}
+
+		.control-head span
+		{
+			width: 52dp;
+		}
+
+		#panel-editor-message
+		{
+			flex: 1;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		PanelEditor = {}
+		-- The controls being edited: tables of their fields as text, in the order of their rows; a removed one stays
+		-- (hidden) until the rows are made again, as a button can't remove the row it is in while it is clicked.
+		local controls = {}
+		local fields = {"name", "kind", "controller", "min", "max", "default"}
+		local kinds = {"knob", "fader", "switch"}
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function translate(id)
+			return gnubase.ui.translate{id = id}
+		end
+
+		local function report(document, message, user)
+			local element = document:GetElementById("panel-editor-message")
+			if message == nil or message == "" then
+				element.inner_rml = ""
+			elseif user then
+				element.inner_rml = '<span data-i18n-user="">' .. escape(message) .. "</span>"
+			else
+				element.inner_rml = escape(message)
+			end
+		end
+
+		local function device(document)
+			return gnubase.settings.get{key = "midi.devices"}.value[document:GetAttribute("device")]
+		end
+
+		local function value(document, selector)
+			return tostring(document:QuerySelector(selector):GetAttribute("value") or "")
+		end
+
+		-- The rows' fields back into controls.
+		local function collect(document)
+			for i, control in ipairs(controls) do
+				for _, field in ipairs(fields) do
+					control[field] = value(document, '[control="' .. i .. '"][field="' .. field .. '"]')
+				end
+			end
+		end
+
+		local function render(document)
+			local kept = {}
+			for _, control in ipairs(controls) do
+				if not control.removed then
+					kept[#kept + 1] = control
+				end
+			end
+			controls = kept
+			local rows = {}
+			for i, control in ipairs(controls) do
+				local options = {}
+				for _, kind in ipairs(kinds) do
+					options[#options + 1] = '<option value="' .. kind .. '"' .. (control.kind == kind and " selected" or "") ..
+						">" .. escape(translate("panelEditor." .. kind)) .. "</option>"
+				end
+				local cells = {'<input type="text" class="text control-name" data-i18n-user="" control="' .. i ..
+					'" field="name" value="' .. escape(control.name) .. '" title="' .. escape(translate("common.name")) ..
+					'"/>',
+					'<select class="control-kind" control="' .. i .. '" field="kind" title="' ..
+					escape(translate("panelEditor.kind")) .. '">' .. table.concat(options) .. "</select>"}
+				for _, field in ipairs({"controller", "min", "max", "default"}) do
+					cells[#cells + 1] = '<input type="text" class="text" control="' .. i .. '" field="' .. field ..
+						'" value="' .. escape(control[field]) .. '" title="' .. escape(translate("panelEditor." .. field)) ..
+						'"/>'
+				end
+				cells[#cells + 1] = '<button class="remove-control" control="' .. i ..
+					'" onclick="PanelEditor.remove(document, ' .. i .. ')">' .. escape(translate("common.remove")) ..
+					"</button>"
+				rows[i] = '<div class="control-row" control="' .. i .. '">' .. table.concat(cells) .. "</div>"
+			end
+			document:GetElementById("panel-controls").inner_rml = table.concat(rows)
+		end
+
+		function PanelEditor.load(document)
+			local panel
+			for _, candidate in ipairs(device(document) and device(document).panels or {}) do
+				panel = panel or (candidate.name == document:GetAttribute("panel") and candidate or nil)
+			end
+			if panel == nil then
+				report(document, translate("panelEditor.noPanel"))
+				return
+			end
+			document:GetElementById("panel-name"):SetAttribute("value", panel.name)
+			document:GetElementById("panel-channel"):SetAttribute("value", tostring(panel.channel or 1))
+			controls = {}
+			for i, control in ipairs(panel.controls) do
+				controls[i] = {}
+				for _, field in ipairs(fields) do
+					controls[i][field] = tostring(control[field] or (field == "kind" and "knob" or field == "min" and 0 or
+						field == "max" and 127 or ""))
+				end
+			end
+			render(document)
+		end
+
+		function PanelEditor.add(document)
+			collect(document)
+			local used, names = {}, {}
+			for _, control in ipairs(controls) do
+				used[tonumber(control.controller) or -1] = true
+				names[control.name] = true
+			end
+			local controller, number = 1, #controls + 1
+			while used[controller] do
+				controller = controller + 1
+			end
+			while names[translate("panelEditor.newControl") .. " " .. number] do
+				number = number + 1
+			end
+			controls[#controls + 1] = {name = translate("panelEditor.newControl") .. " " .. number, kind = "knob",
+				controller = tostring(controller), min = "0", max = "127", default = ""}
+			render(document)
+		end
+
+		function PanelEditor.remove(document, index)
+			collect(document)
+			controls[index].removed = true
+			document:QuerySelector('.control-row[control="' .. index .. '"]'):SetClass("removed", true)
+		end
+
+		function PanelEditor.apply(document)
+			collect(document)
+			local list = {}
+			local function number(text, optional)
+				local parsed = tonumber(text)
+				if parsed == nil and (text ~= "" or not optional) or parsed ~= nil and parsed % 1 ~= 0 then
+					error(translate("panelEditor.numberInvalid"), 0)
+				end
+				return parsed
+			end
+			local ok, result = pcall(function()
+				for _, control in ipairs(controls) do
+					if not control.removed then
+						list[#list + 1] = {name = control.name, kind = control.kind,
+							controller = number(control.controller), min = number(control.min, true),
+							max = number(control.max, true), default = number(control.default, true)}
+					end
+				end
+				local current = device(document)
+				if current == nil then
+					error(translate("panelEditor.noPanel"), 0)
+				end
+				local panels = {}
+				for i, panel in ipairs(current.panels or {}) do
+					panels[i] = panel
+					if panel.name == document:GetAttribute("panel") then
+						panels[i] = {name = value(document, "#panel-name"), channel = number(value(document, "#panel-channel"),
+							true), controls = list}
+					end
+				end
+				return gnubase.midiDevice.set{name = document:GetAttribute("device"), banks = current.banks,
+					panels = panels}
+			end)
+			if ok then
+				document:SetAttribute("panel", value(document, "#panel-name"))
+				report(document, "")
+			else
+				report(document, result, result ~= translate("panelEditor.numberInvalid") and
+					result ~= translate("panelEditor.noPanel"))
+			end
+		end
+	</script>
+</head>
+<body onshow="PanelEditor.load(document)" data-i18n-document-title="panelEditor.title">
+	<dialog id="midi-panel-editor">
+		<div class="dialog-titlebar" data-i18n="panelEditor.title">Edit Panel</div>
+		<div class="row">
+			<span data-i18n="common.name">Name</span>
+			<input type="text" class="text" id="panel-name" data-i18n-user="" title="Name"
+				data-i18n-title="common.name"/>
+			<span data-i18n="panelEditor.channel">MIDI Channel</span>
+			<input type="text" class="text" id="panel-channel" title="MIDI Channel"
+				data-i18n-title="panelEditor.channel"/>
+		</div>
+		<div class="row control-head">
+			<span class="control-name" data-i18n="common.name">Name</span>
+			<span class="control-kind" data-i18n="panelEditor.kind">Kind</span>
+			<span data-i18n="panelEditor.controller">Controller</span>
+			<span data-i18n="panelEditor.min">Min</span>
+			<span data-i18n="panelEditor.max">Max</span>
+			<span data-i18n="panelEditor.default">Default</span>
+		</div>
+		<div class="row" id="panel-controls"/>
+		<div class="row">
+			<button id="add-control" onclick="PanelEditor.add(document)"
+				data-i18n="panelEditor.addControl">Add Control</button>
+		</div>
+		<div class="row buttons">
+			<div id="panel-editor-message"/>
+			<button id="panel-editor-apply" onclick="PanelEditor.apply(document)" data-i18n="midiDevices.apply">Apply</button>
+			<button id="panel-editor-close" class="primary" result="ok" data-i18n="common.close">Close</button>
+		</div>
+	</dialog>
+</body>
+</rml>
