@@ -228,11 +228,11 @@ a hung host stalls a command at most once.
   isn't sent back to it. When a plugin calls `HostParams::rescanParams`, the engine reads its `Params` again on the main
   thread, updates the slot's mirror and re-posts the slot's list with `rescan` true: the plugin's names, modules, flags,
   ranges and values replace what the document had, as its own changes do, and aren't sent back to it; a re-posted list
-  without `rescan` keeps the document's values. A rescan asked for while a preset or state load is pending waits for the
-  load's finish command, which brings the loaded parameters to the document, so it doesn't land before the load's undo
-  step. The change is transient, not in the file or in undo, and automation lanes of parameters the plugin no longer
-  reports are kept. `plugin.insert` takes built-in effects and effects of other formats that the plugin scan knows (#66,
-  #282).
+  without `rescan` keeps the document's values. A rescan asked for while a preset or state load is pending waits until
+  the load's job has run its finish command or failed, which brings the loaded parameters to the document or leaves the
+  plugin instance unchanged, so it doesn't land before the load's undo step or wait forever. The change is transient,
+  not in the file or in undo, and automation lanes of parameters the plugin no longer reports are kept. `plugin.insert`
+  takes built-in effects and effects of other formats that the plugin scan knows (#66, #282).
 - `HostParams::rescanParams` tells the engine what changed: values (after a preset), texts, infos, or everything (only
   while inactive, e.g. a plugin that changes its parameter set with its configuration). Values, text and info rescans
   are applied while the plugin is active when its parameter ids and their order stay the same: the slot re-reads its

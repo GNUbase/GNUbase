@@ -155,8 +155,9 @@ as a background job: the command starts the slot instance's load on the command 
 `plugin.finishPresetLoad` applies its result on the command thread in one undo step named Load plugin preset. It
 replaces `slot.state`, clears the parameter values set with `parameter.set`, replaces the reported parameters and emits
 `plugin.changed`; the command refuses the result if the slot now hosts another plugin or a newer plugin instance
-(generation). The slot's plugin instance keeps the state, so it is not made again. A rescan the load asks for waits for
-`plugin.finishPresetLoad`, so the document takes the loaded parameters with the load's undo step.
+(generation). The slot's plugin instance keeps the state, so it is not made again. A rescan the load asks for waits
+until the load's job has run `plugin.finishPresetLoad` or failed, so the document takes the loaded parameters with the
+load's undo step and a failed load doesn't hold rescans back.
 
 ## Step presets and copy/paste settings (#72)
 

@@ -174,8 +174,8 @@ namespace gnubase::engine::plugins
 		std::shared_ptr<std::atomic<bool>> restart = std::make_shared<std::atomic<bool>>(false);
 		std::shared_ptr<EngineHost> host; // the plugin's, outlives it
 		std::atomic<uint32_t> rescans{0}; // HostParams::Rescan flags not yet posted to the document
-		// Preset and state loads whose result the document hasn't taken yet (SlotInstances::adoptState clears it):
-		// their rescans wait, as the finish command brings the loaded parameters into the document.
+		// Preset and state loads whose job hasn't released its hold yet: their rescans wait, as the finish command
+		// brings the loaded parameters into the document.
 		std::atomic<uint32_t> pendingLoads{0};
 
 		// Set by jobs, read by the command thread.
@@ -694,10 +694,8 @@ namespace gnubase::engine::plugins
 	void SlotInstances::adoptState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> state)
 	{
 		const auto found = m_instances.find(slot);
-		if (found == m_instances.end())
-			return;
-		found->second->pendingLoads.store(0, std::memory_order_release);
-		found->second->state = std::move(state);
+		if (found != m_instances.end())
+			found->second->state = std::move(state);
 	}
 
 	SlotInstances::PendingLoad SlotInstances::load(uint64_t slot, std::function<bool(PluginSlot&)> action)
@@ -714,23 +712,14 @@ namespace gnubase::engine::plugins
 		const uint64_t generation = instance->generation;
 		const std::shared_ptr<Shared> shared = m_shared;
 		instance->pendingLoads.fetch_add(1, std::memory_order_acq_rel);
+		// Decrements once when the job that waits for the load lets this go, keeping the instance alive meanwhile.
+		std::shared_ptr<void> token(instance.get(),
+			[instance](void*) noexcept { instance->pendingLoads.fetch_sub(1, std::memory_order_acq_rel); });
 		try
 		{
 			static_cast<void>(shared->jobs.run(
 				[shared, instance, promise, action = std::move(action)]
 				{
-					// Counts the load as pending until its result is kept for adoptState; a failed load stops waiting.
-					struct Pending
-					{
-						std::atomic<uint32_t>& count;
-						bool kept = false;
-						~Pending()
-						{
-							if (!kept)
-								count.fetch_sub(1, std::memory_order_acq_rel);
-						}
-					};
-					Pending pending{instance->pendingLoads};
 					try
 					{
 						PresetResult result;
@@ -741,7 +730,6 @@ namespace gnubase::engine::plugins
 							result.ok = true;
 							result.parameters = processor->parameters();
 							static_cast<void>(processor->saveState(result.state, plugin::StateContext::Project));
-							pending.kept = true;
 						}
 						promise->set_value(std::move(result));
 					}
@@ -753,10 +741,10 @@ namespace gnubase::engine::plugins
 		}
 		catch (...)
 		{
-			instance->pendingLoads.fetch_sub(1, std::memory_order_acq_rel);
 			promise->set_exception(std::current_exception());
+			return {generation, std::move(future)};
 		}
-		return {generation, std::move(future)};
+		return {generation, std::move(future), LoadHold(std::move(token))};
 	}
 
 	SlotInstances::PendingSave SlotInstances::saveState(uint64_t slot, plugin::StateContext context)

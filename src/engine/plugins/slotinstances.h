@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace gnubase::engine::plugins
@@ -120,6 +121,27 @@ namespace gnubase::engine::plugins
 			uint64_t generation = 0;
 			std::future<EditorResult> result;
 		};
+		// [command thread] Held by the job that waits for a load; while it lives, the slot's plugin instance's
+		// parameter rescans wait, as the load's finish command brings the loaded parameters into the document. Copies
+		// share one hold; release() lets the job release it once its finish command ran or failed, before job.finished.
+		class LoadHold
+		{
+		public:
+			LoadHold() = default;
+			void release() noexcept
+			{
+				if (m_token)
+					*m_token = nullptr;
+			}
+
+		private:
+			friend class SlotInstances;
+			explicit LoadHold(std::shared_ptr<void> token)
+				: m_token(std::make_shared<std::shared_ptr<void>>(std::move(token)))
+			{
+			}
+			std::shared_ptr<std::shared_ptr<void>> m_token;
+		};
 		// [command thread] Starts an action on the slot's current plugin instance on the plugin job thread; the job
 		// gets only the instance handle and the action, never the slot table. generation identifies the instance for
 		// the completion command: it changes when the slot gets another plugin instance.
@@ -127,6 +149,7 @@ namespace gnubase::engine::plugins
 		{
 			uint64_t generation = 0;
 			std::future<PresetResult> result;
+			LoadHold hold;
 		};
 		PendingLoad load(uint64_t slot, std::function<bool(PluginSlot&)> action);
 		// [command thread] The same, saving the slot's plugin state.
