@@ -15,6 +15,7 @@
 #include "ui/controllerlanes.h"
 #include "ui/cursors.h"
 #include "ui/docking.h"
+#include "ui/localization.h"
 #include "ui/markers.h"
 #include "ui/mixer.h"
 #include "ui/stringtable.h"
@@ -86,6 +87,22 @@ namespace gnubase::ui
 		// button keeps its Drumstick label instead: there is no icon for it.
 		constexpr std::array<const char*, 11> g_toolIcons = {"tool-pointer", "tool-range", "tool-draw", "tool-line",
 			"tool-erase", "tool-trim", "tool-split", "tool-glue", "tool-mute", "tool-zoom", "tool-timewarp"};
+		// The note context menu's Tools submenu, with the same tools and localized labels.
+		constexpr std::array<const char*, 11> g_toolMenuItems = {
+			R"(<menuitem key-tool="objectSelection" data-i18n="toolbar.objectSelection">Object Selection</menuitem>)",
+			R"(<menuitem key-tool="rangeSelection" data-i18n="toolbar.rangeSelection">Range Selection</menuitem>)",
+			R"(<menuitem key-tool="draw" data-i18n="toolbar.draw">Draw</menuitem>)",
+			R"(<menuitem key-tool="line" data-i18n="toolbar.line">Line</menuitem>)",
+			R"(<menuitem key-tool="erase" data-i18n="toolbar.erase">Erase</menuitem>)",
+			R"(<menuitem key-tool="trim" data-i18n="keyEditorMenu.trim">Trim</menuitem>)",
+			R"(<menuitem key-tool="split" data-i18n="toolbar.split">Split</menuitem>)",
+			R"(<menuitem key-tool="glue" data-i18n="toolbar.glue">Glue</menuitem>)",
+			R"(<menuitem key-tool="mute" data-i18n="toolbar.mute">Mute</menuitem>)",
+			R"(<menuitem key-tool="zoom" data-i18n="toolbar.zoom">Zoom</menuitem>)",
+			R"(<menuitem key-tool="timeWarp" data-i18n="toolbar.timeWarp">Time Warp</menuitem>)",
+		};
+		constexpr const char* g_drumstickMenuItem =
+			R"(<menuitem key-tool="draw" data-i18n="keyEditorMenu.drumstick">Drumstick</menuitem>)";
 		// The line tool's modes (p. 1186), its menu's.
 		constexpr std::array<std::pair<const char*, const char*>, 6> g_lineModes = {{
 			{"line", "Line"},
@@ -595,6 +612,53 @@ namespace gnubase::ui
 		for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
 			expressions += std::string(R"(<menuitem type="toggle" expression-type=")") +
 				engine::g_pointExpressionNames[i] + R"(">)" + expressionLabel(i) + "</menuitem>";
+		// The note display's context menu, opened on the other right click (p. 65): the toolbox's tools and the
+		// note editing commands, acting on the clicked note or the selection. Its articulations submenu is filled on
+		// a right click, and its items are enabled by updateNoteMenu.
+		std::string noteTools;
+		for (size_t i = 0; i < g_tools.size(); ++i)
+		{
+			if (inPlace && g_tools[i].first == KeyTool::Zoom)
+				continue;
+			if (drum && !drumTool(g_tools[i].first))
+				continue;
+			noteTools += drum && g_tools[i].first == KeyTool::Draw ? g_drumstickMenuItem : g_toolMenuItems[i];
+		}
+		const std::string noteMenu = R"(<menu id="key-note-menu)" + m_menuSuffix +
+			R"("><menuitem id="key-note-tools-submenu)" + m_menuSuffix +
+			R"("><span data-i18n="menu.eventDisplay.tools">Tools</span><menu>)" + noteTools +
+			R"(</menu></menuitem><menuseparator/>)"
+			R"(<menuitem note-action="cut" data-i18n="menu.edit.cut">Cut</menuitem>)"
+			R"(<menuitem note-action="copy" data-i18n="menu.edit.copy">Copy</menuitem>)"
+			R"(<menuitem note-action="paste" data-i18n="menu.edit.paste">Paste</menuitem>)"
+			R"(<menuitem note-action="delete" data-i18n="menu.edit.delete">Delete</menuitem>)"
+			R"(<menuseparator/>)"
+			R"(<menuitem note-action="mute" data-i18n="menu.edit.mute">Mute</menuitem>)"
+			R"(<menuitem note-action="unmute" data-i18n="menu.edit.unmute">Unmute</menuitem>)"
+			R"(<menuseparator/>)"
+			R"(<menuitem note-action="quantize" data-i18n="menu.edit.quantize">Quantize</menuitem>)"
+			R"(<menuitem id="key-note-transpose-submenu)" +
+			m_menuSuffix +
+			R"("><span data-i18n="keyEditorMenu.transpose">Transpose</span><menu>)"
+			R"(<menuitem note-action="transpose" semitones="1" data-i18n="keyEditorMenu.moveUp">Move Up</menuitem>)"
+			R"(<menuitem note-action="transpose" semitones="-1" data-i18n="keyEditorMenu.moveDown">)"
+			R"(Move Down</menuitem>)"
+			R"(<menuitem note-action="transpose" semitones="12" data-i18n="keyEditorMenu.moveUpMore">)"
+			R"(Move Up More</menuitem>)"
+			R"(<menuitem note-action="transpose" semitones="-12" data-i18n="keyEditorMenu.moveDownMore">)"
+			R"(Move Down More</menuitem></menu></menuitem>)" +
+			(drum ? std::string()
+				  : R"(<menuitem id="key-note-expression-submenu)" + m_menuSuffix +
+						R"("><span data-i18n="menu.midi.noteExpression">Note Expression</span><menu>)"
+						R"(<menuitem note-action="editExpression" data-i18n="keyEditorMenu.editNoteExpression">)"
+						R"(Edit Note Expression</menuitem>)"
+						R"(<menuitem note-action="convertToNoteExpression" )"
+						R"(data-i18n="menu.midi.convertToNoteExpression">Convert to Note Expression</menuitem>)"
+						R"(</menu></menuitem>)") +
+			R"(<menuitem id="key-note-articulations-submenu)" + m_menuSuffix +
+			R"("><span data-i18n="keyEditorMenu.articulations">Articulations</span>)"
+			R"(<menu id="key-note-articulations-menu)" +
+			m_menuSuffix + R"(" class="note-articulations"/></menuitem></menu>)";
 		holder->SetInnerRML(R"(<menu id="key-length-menu)" + m_menuSuffix + R"(">)" + items +
 			R"(</menu><menu id="key-line-menu)" + m_menuSuffix + R"(">)" + modes +
 			R"(</menu><menu id="key-editor-toolbox)" + m_menuSuffix + R"(" class="toolbox"/>)" +
@@ -632,6 +696,7 @@ namespace gnubase::ui
 			R"(<menu id="key-select-menu)" + m_menuSuffix +
 			R"("><menuitem type="toggle" sizing="normal">Normal Sizing</menuitem>)"
 			R"(<menuitem type="toggle" sizing="timeStretch">Sizing Applies Time Stretch</menuitem></menu>)" +
+			noteMenu +
 			// The info line's attributes (renderInfo), the last menu.
 			R"(<menu id="key-articulations-menu)" + m_menuSuffix + R"("/>)");
 		while (holder->HasChildNodes())
@@ -640,6 +705,13 @@ namespace gnubase::ui
 			if (!menu->IsClassSet("toolbox"))
 				menu->AddEventListener(Rml::EventId::Click, this);
 			m_menus.push_back(menu->GetObserverPtr());
+			if (menu->GetId() == "key-note-menu" + m_menuSuffix)
+			{
+				localize(*menu, m_strings);
+				m_noteMenu = menu->GetObserverPtr();
+				if (Rml::Element* articulations = menu->QuerySelector(".note-articulations"))
+					m_noteArticulations = articulations->GetObserverPtr();
+			}
 		}
 		if (Rml::Element* menu = m_menus.size() > 2 ? m_menus[2].get() : nullptr)
 			if (Rml::Element* grid = root.QuerySelector(".key-editor-grid"))
@@ -649,6 +721,8 @@ namespace gnubase::ui
 						if (const std::optional<KeyTool> chosen = keyToolFromName(name))
 							setTool(*chosen);
 					});
+		if (m_toolbox)
+			m_toolbox->setOtherMenu("key-note-menu" + m_menuSuffix);
 		sectionsAdded(root);
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (Rml::Element* pane = menu.get(); pane != nullptr && pane->IsClassSet("setup-pane"))
@@ -762,6 +836,28 @@ namespace gnubase::ui
 					if (m_drum)
 						show(m_project, m_view, m_read);
 				}));
+		// The note context menu's Paste follows the lane clipboard.
+		m_subscriptions.push_back(m_binding.on("laneClipboard.changed",
+			[this](const engine::Event& event)
+			{
+				m_clipboardNotes = event.data.value("notes", int64_t{0});
+				updateNoteMenu();
+			}));
+		m_subscriptions.push_back(
+			m_binding.on("rangeClipboard.changed", [this](const engine::Event&) { askClipboard(); }));
+		askClipboard();
+	}
+
+	void KeyEditor::askClipboard()
+	{
+		m_binding.send("note.clipboard", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_clipboardNotes = result.value.at("notes").get<int64_t>();
+				updateNoteMenu();
+			});
 	}
 
 	// The MIDI output ports for the drum sound list's Output chooser (p. 1238), as the inspector's lists them.
@@ -942,8 +1038,11 @@ namespace gnubase::ui
 		// While a selection that select() sent is unanswered, the view can be older than it, such as the editor.changed
 		// of the selection before: the notes stay as the mouse selected them, so that a move right after a click moves
 		// those (#1817). The view after the answer has the selection sent, or a newer one.
+		const std::vector<std::pair<uint64_t, uint64_t>> previousSelection = m_selection;
 		if (m_selectionsOut == 0)
 			m_selection = viewSelection();
+		if (!m_expressionTarget.empty() && previousSelection != m_selection)
+			m_expressionTarget.clear();
 		if (m_rangesOut == 0)
 			m_selectionRange = viewRange();
 		m_baseFrom = 0;
@@ -1912,7 +2011,7 @@ namespace gnubase::ui
 	{
 		Rml::Element* root = m_root.get();
 		Rml::Element* editor = root != nullptr ? root->QuerySelector(".key-expression-editor") : nullptr;
-		const std::vector<const Note*> selection = selectedNotes();
+		const std::vector<const Note*> selection = expressionNotes();
 		if (editor == nullptr || !m_expressionOpen || selection.empty())
 			return;
 		const auto [from, to] = expressionSpan();
@@ -2004,7 +2103,7 @@ namespace gnubase::ui
 
 	std::pair<int64_t, int64_t> KeyEditor::expressionSpan() const
 	{
-		const std::vector<const Note*> notes = selectedNotes();
+		const std::vector<const Note*> notes = expressionNotes();
 		if (notes.empty())
 			return {0, 1};
 		int64_t from = notes.front()->start;
@@ -2034,8 +2133,10 @@ namespace gnubase::ui
 		Rml::Element* editor = root != nullptr ? root->QuerySelector(".key-expression-editor") : nullptr;
 		if (editor == nullptr)
 			return;
-		const std::vector<const Note*> notes = selectedNotes();
+		const std::vector<const Note*> notes = expressionNotes();
 		m_expressionOpen = m_expressionOpen && !notes.empty(); // it edits the selected notes
+		if (!m_expressionOpen)
+			m_expressionTarget.clear();
 		setClass(editor, "off", !m_expressionOpen);
 		const std::string type = m_view.value("expressionType", std::string("tuning"));
 		// Parameter Selection lists the expressions the selected notes have points of, those their tracks' setups
@@ -2322,6 +2423,19 @@ namespace gnubase::ui
 		return notes;
 	}
 
+	std::vector<const KeyEditor::Note*> KeyEditor::expressionNotes() const
+	{
+		if (m_expressionTarget.empty())
+			return selectedNotes();
+		std::vector<const Note*> notes;
+		for (const auto& [part, id] : m_expressionTarget)
+			if (const Note* found = note(part, id); found != nullptr && found->editable)
+				notes.push_back(found);
+		std::stable_sort(notes.begin(), notes.end(),
+			[](const Note* a, const Note* b) { return std::tie(a->start, a->pitch) < std::tie(b->start, b->pitch); });
+		return notes;
+	}
+
 	const KeyEditor::Part* KeyEditor::partAt(int64_t ticks) const
 	{
 		const Part* found = nullptr;
@@ -2509,11 +2623,16 @@ namespace gnubase::ui
 
 	void KeyEditor::removeSelected()
 	{
-		std::map<uint64_t, Json> notes;
-		for (const Note* note : selectedNotes())
-			notes[note->part].push_back(note->id);
+		removeNotes(selectedNotes());
+	}
+
+	void KeyEditor::removeNotes(const std::vector<const Note*>& notes)
+	{
+		std::map<uint64_t, Json> byPart;
+		for (const Note* note : notes)
+			byPart[note->part].push_back(note->id);
 		Json commands = Json::array();
-		for (auto& [part, ids] : notes)
+		for (auto& [part, ids] : byPart)
 			commands.push_back({{"command", "note.remove"}, {"parameters", {{"part", part}, {"notes", ids}}}});
 		edit("Remove notes", std::move(commands));
 	}
@@ -2522,15 +2641,21 @@ namespace gnubase::ui
 	// note.copy, so that the lane context menu's Paste makes modulation of all of them.
 	void KeyEditor::copySelected()
 	{
-		std::map<uint64_t, Json> notes;
-		for (const Note* note : selectedNotes())
-			notes[note->part].push_back(note->id);
+		const std::vector<const Note*> notes = selectedNotes();
 		if (notes.empty())
 			return;
+		m_binding.send("note.copy", {{"copies", copyList(notes)}});
+	}
+
+	Json KeyEditor::copyList(const std::vector<const Note*>& notes) const
+	{
+		std::map<uint64_t, Json> byPart;
+		for (const Note* note : notes)
+			byPart[note->part].push_back(note->id);
 		Json copies = Json::array();
-		for (auto& [part, ids] : notes)
+		for (auto& [part, ids] : byPart)
 			copies.push_back({{"part", part}, {"notes", std::move(ids)}});
-		m_binding.send("note.copy", {{"copies", std::move(copies)}});
+		return copies;
 	}
 
 	// Relative to the pitches the engine has (note.move within each part), not to those shown: the OS's key repeats of
@@ -2538,22 +2663,253 @@ namespace gnubase::ui
 	// (#2109). The engine refuses a move past the pitches 0 to 127 for all of them, too.
 	void KeyEditor::transpose(int semitones)
 	{
-		std::map<uint64_t, Json> notes;
-		for (const Note* note : selectedNotes())
+		transposeNotes(selectedNotes(), semitones);
+	}
+
+	void KeyEditor::transposeNotes(const std::vector<const Note*>& notes, int semitones)
+	{
+		std::map<uint64_t, Json> byPart;
+		for (const Note* note : notes)
 		{
 			const int pitch = note->pitch + semitones;
 			if (pitch < 0 || pitch >= g_pitches)
 				return; // the palette moves all or none
-			notes[note->part].push_back(note->id);
+			byPart[note->part].push_back(note->id);
 		}
-		if (notes.empty())
+		if (byPart.empty())
 			return;
 		Json commands = Json::array();
-		for (auto& [part, ids] : notes)
+		for (auto& [part, ids] : byPart)
 			commands.push_back({{"command", "note.move"},
 				{"parameters", {{"part", part}, {"notes", ids}, {"target", part}, {"semitones", semitones}}}});
 		// A transaction also for one part, so that the undo step is "Change notes", as for the other note edits.
 		m_binding.send("history.transaction", {{"description", "Change notes"}, {"commands", std::move(commands)}});
+	}
+
+	// The note display's context menu (reference manual pp. 1189-1204). A right click in the note display records
+	// what it was on: the note clicked when it isn't selected, else the selection; a note that isn't editable leaves
+	// nothing for the menu to edit. The selection never changes.
+	void KeyEditor::rightPress(Rml::Event& event)
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* target = event.GetTargetElement();
+		if (root == nullptr || target == nullptr || withClass(target, "key-editor-grid", root) == nullptr)
+			return;
+		m_noteMenuAt = at(event);
+		m_noteMenuTarget.clear();
+		m_noteMenuNote.reset();
+		const Note* pressed = noteOf(target);
+		if (pressed == nullptr)
+			// The drum editor's diamonds are rotated, and a scrolled one may not hit-test as its note: the note
+			// under the mouse in time and row is the one clicked.
+			for (auto each = m_notes.rbegin(); each != m_notes.rend(); ++each)
+				if (each->editable && listed(each->pitch) && shownPitch(*each) == m_noteMenuAt.second &&
+					m_noteMenuAt.first >= static_cast<double>(each->start) &&
+					m_noteMenuAt.first < static_cast<double>(each->start + each->length))
+				{
+					pressed = &*each;
+					break;
+				}
+		if (pressed != nullptr)
+		{
+			if (pressed->editable && listed(pressed->pitch))
+			{
+				m_noteMenuNote = {pressed->part, pressed->id};
+				if (selected(*pressed))
+					for (const Note* each : selectedNotes())
+						m_noteMenuTarget.emplace_back(each->part, each->id);
+				else
+					m_noteMenuTarget.emplace_back(pressed->part, pressed->id);
+			}
+		}
+		else
+			for (const Note* each : selectedNotes())
+				m_noteMenuTarget.emplace_back(each->part, each->id);
+		renderNoteMenu();
+	}
+
+	std::vector<const KeyEditor::Note*> KeyEditor::noteMenuNotes() const
+	{
+		std::vector<const Note*> notes;
+		for (const auto& [part, id] : m_noteMenuTarget)
+			if (const Note* found = note(part, id); found != nullptr && found->editable && listed(found->pitch))
+				notes.push_back(found);
+		std::stable_sort(notes.begin(), notes.end(),
+			[](const Note* a, const Note* b) { return std::tie(a->start, a->pitch) < std::tie(b->start, b->pitch); });
+		return notes;
+	}
+
+	const KeyEditor::Part* KeyEditor::pastePart() const
+	{
+		return partAt(std::llround(m_noteMenuAt.first));
+	}
+
+	void KeyEditor::renderNoteMenu()
+	{
+		Rml::Element* menu = m_noteMenu.get();
+		if (menu == nullptr)
+			return;
+		if (Rml::Element* submenu = m_noteArticulations.get())
+		{
+			const std::vector<const Note*> notes = noteMenuNotes();
+			const Json* map = notes.empty() ? nullptr : articulationMap(*notes.front());
+			std::string items;
+			if (map == nullptr)
+				items =
+					R"(<menuitem disabled data-i18n="keyEditorMenu.noArticulationMap">No Articulation Map</menuitem>)";
+			else
+			{
+				const std::vector<std::string> checked = notes.front()->articulations;
+				for (const Json& articulation : map->at("articulations"))
+				{
+					if (articulation.at("type") != "attribute")
+						continue;
+					const std::string name = articulation.at("name").get<std::string>();
+					const std::string encoded = Rml::StringUtilities::EncodeRml(name);
+					items += R"(<menuitem type="toggle" note-action="articulation" articulation=")" + encoded + R"(")" +
+						(std::find(checked.begin(), checked.end(), name) != checked.end() ? R"( checked)" : "") + ">" +
+						encoded + "</menuitem>";
+				}
+				if (items.empty())
+					items =
+						R"(<menuitem disabled data-i18n="keyEditorMenu.noArticulations">No Articulations</menuitem>)";
+			}
+			submenu->SetInnerRML(items);
+			localize(*submenu, m_strings);
+		}
+		updateNoteMenu();
+	}
+
+	void KeyEditor::updateNoteMenu()
+	{
+		Rml::Element* menu = m_noteMenu.get();
+		if (menu == nullptr)
+			return;
+		const std::vector<const Note*> notes = noteMenuNotes();
+		const bool editable = !notes.empty();
+		bool anyMuted = false;
+		bool anyUnmuted = false;
+		for (const Note* note : notes)
+		{
+			if (note->mute)
+				anyMuted = true;
+			else
+				anyUnmuted = true;
+		}
+		const bool canPaste = m_clipboardNotes > 0 && pastePart() != nullptr;
+		Rml::ElementList items;
+		menu->QuerySelectorAll(items, "menuitem[note-action]");
+		for (Rml::Element* item : items)
+		{
+			const std::string action = attribute(*item, "note-action");
+			bool enabled = false;
+			if (action == "cut" || action == "copy" || action == "delete" || action == "quantize")
+				enabled = editable;
+			else if (action == "paste")
+				enabled = canPaste;
+			else if (action == "mute")
+				enabled = editable && anyUnmuted;
+			else if (action == "unmute")
+				enabled = editable && anyMuted;
+			else if (action == "transpose")
+			{
+				const int semitones = std::stoi(attribute(*item, "semitones"));
+				enabled = editable;
+				for (const Note* note : notes)
+					if (note->pitch + semitones < 0 || note->pitch + semitones >= g_pitches)
+					{
+						enabled = false;
+						break;
+					}
+			}
+			else if (action == "editExpression" || action == "convertToNoteExpression")
+				enabled = editable && !m_drum;
+			else if (action == "articulation")
+				enabled = editable;
+			if (enabled)
+				item->RemoveAttribute("disabled");
+			else
+				item->SetAttribute("disabled", "");
+		}
+		if (Rml::Element* submenu = m_noteArticulations.get())
+			for (int i = 0; i < submenu->GetNumChildren(); ++i)
+			{
+				Rml::Element* item = submenu->GetChild(i);
+				if (item == nullptr || !item->HasAttribute("note-action"))
+					continue;
+				if (editable)
+					item->RemoveAttribute("disabled");
+				else
+					item->SetAttribute("disabled", "");
+			}
+	}
+
+	void KeyEditor::noteMenuAction(const std::string& action, const std::string& value)
+	{
+		const std::vector<const Note*> notes = noteMenuNotes();
+		if (action == "paste")
+		{
+			const Part* part = pastePart();
+			if (part == nullptr)
+				return;
+			const int64_t position = std::max<int64_t>(snap(m_noteMenuAt.first, false) - part->start, 0);
+			edit("Paste",
+				Json::array(
+					{{{"command", "note.paste"}, {"parameters", {{"part", part->id}, {"position", position}}}}}));
+			return;
+		}
+		if (notes.empty())
+			return;
+		if (action == "cut")
+			edit("Cut", Json::array({{{"command", "note.cut"}, {"parameters", {{"copies", copyList(notes)}}}}}));
+		else if (action == "copy")
+			m_binding.send("note.copy", {{"copies", copyList(notes)}});
+		else if (action == "delete")
+			removeNotes(notes);
+		else if (action == "mute" || action == "unmute")
+			setNotesMute(notes, [action](const Note&) { return action == "mute"; });
+		else if (action == "quantize")
+		{
+			std::map<uint64_t, Json> byPart;
+			for (const Note* note : notes)
+				byPart[note->part].push_back(note->id);
+			Json commands = Json::array();
+			for (auto& [part, ids] : byPart)
+				commands.push_back(
+					{{"command", "quantize.apply"}, {"parameters", {{"part", part}, {"notes", std::move(ids)}}}});
+			edit("Quantize", std::move(commands));
+		}
+		else if (action == "transpose")
+			transposeNotes(notes, std::stoi(value));
+		else if (action == "editExpression")
+		{
+			if (m_drum)
+				return;
+			m_expressionTarget.clear();
+			for (const Note* note : notes)
+				m_expressionTarget.emplace_back(note->part, note->id);
+			m_expressionNote = m_noteMenuNote &&
+					std::find(m_expressionTarget.begin(), m_expressionTarget.end(), m_noteMenuNote.value()) !=
+						m_expressionTarget.end()
+				? *m_noteMenuNote
+				: m_expressionTarget.front();
+			m_expressionOpen = true;
+			renderExpression();
+		}
+		else if (action == "convertToNoteExpression")
+		{
+			if (m_drum)
+				return;
+			std::set<uint64_t> parts;
+			for (const Note* note : notes)
+				parts.insert(note->part);
+			Json commands = Json::array();
+			for (const uint64_t part : parts)
+				commands.push_back({{"command", "noteExpression.convert"}, {"parameters", {{"part", part}}}});
+			edit("Convert to note expression", std::move(commands));
+		}
+		else if (action == "articulation")
+			toggleAttributeOn(notes, value);
 	}
 
 	// Edits on the info line go to every selected note, relative to the first one's value; the channel is the same
@@ -2753,6 +3109,15 @@ namespace gnubase::ui
 			if (const std::optional<KeyTool> chosen = keyToolFromName(attribute(*tool, "key-tool")))
 				setTool(*chosen);
 		}
+		else if (const Rml::Element* item = withAttribute(&target, "note-action", nullptr);
+			item != nullptr && !item->HasAttribute("disabled"))
+		{
+			const std::string action = attribute(*item, "note-action");
+			const std::string value = action == "transpose" ? attribute(*item, "semitones")
+				: action == "articulation"                  ? attribute(*item, "articulation")
+															: std::string();
+			noteMenuAction(action, value);
+		}
 		else if (target.HasAttribute("semitones"))
 		{
 			transpose(std::stoi(attribute(target, "semitones")));
@@ -2832,20 +3197,29 @@ namespace gnubase::ui
 		switch (event.GetId())
 		{
 		case Rml::EventId::Mousedown:
-			if (event.GetParameter("button", 0) != 0)
-				break;
+		{
+			const int button = event.GetParameter("button", 0);
 			if (event.GetCurrentElement() == m_document.get())
 			{
 				// A gesture whose release never came, as when the window lost the focus before the mouse moved, ends
 				// without its effect at the next press anywhere in the document, before the press reaches its target.
 				// The drawn note it takes out stays alive in m_removedDrawn, also when it is the press's target.
-				cancelGesture();
+				if (button == 0)
+					cancelGesture();
 				break;
 			}
+			if (button == 1)
+			{
+				rightPress(event);
+				break;
+			}
+			if (button != 0)
+				break;
 			m_dragged = false;
 			press(event);
 			dragDuringGesture();
 			break;
+		}
 		case Rml::EventId::Mouseover:
 			// RmlUi refreshes the hover chain when elements move under a resting mouse, sending mouseout and mouseover
 			// without a mousemove: the highlight follows the row now under the mouse.
@@ -3035,6 +3409,7 @@ namespace gnubase::ui
 			if (!inEditor)
 			{
 				m_expressionOpen = false;
+				m_expressionTarget.clear();
 				renderExpression();
 			}
 			else if (inArea && (m_tool == KeyTool::Draw || m_tool == KeyTool::Erase))
@@ -3933,7 +4308,7 @@ namespace gnubase::ui
 		const std::string type = m_view.value("expressionType", std::string("tuning"));
 		const bool behind = expressionBehind();
 		std::map<uint64_t, Json> changes;
-		for (const Note* note : selectedNotes())
+		for (const Note* note : expressionNotes())
 			if ((behind && m_paintFrom < note->start + note->length && m_paintTo >= note->start) ||
 				edited(*note) != note->expressions)
 			{
@@ -4372,6 +4747,7 @@ namespace gnubase::ui
 			{
 				if (!selected(*pressed))
 					select({{pressed->part, pressed->id}});
+				m_expressionTarget.clear();
 				m_expressionNote = {pressed->part, pressed->id}; // the editor centers on it
 				m_expressionOpen = true;
 				renderExpression();
@@ -4414,7 +4790,11 @@ namespace gnubase::ui
 
 	void KeyEditor::chooseAttribute(const std::string& name)
 	{
-		const std::vector<const Note*> notes = selectedNotes();
+		toggleAttributeOn(selectedNotes(), name);
+	}
+
+	void KeyEditor::toggleAttributeOn(const std::vector<const Note*>& notes, const std::string& name)
+	{
 		const Json* map = notes.empty() ? nullptr : articulationMap(*notes.front());
 		if (map == nullptr)
 			return;

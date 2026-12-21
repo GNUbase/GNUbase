@@ -209,6 +209,22 @@ namespace gnubase::ui
 
 		void ProcessEvent(Rml::Event& event) override;
 		void press(Rml::Event& event);
+		// The note display's context menu, opened on the other right click (reference manual p. 65): it acts on the
+		// note clicked (if it isn't selected) or on the selection, without changing the selection. rightPress records
+		// what the right click was on and refreshes the menu; updateNoteMenu disables the items that cannot run now;
+		// noteMenuAction runs an item's action, noteMenuNotes resolves the notes it acts on, and pastePart is the
+		// editable part the Paste lands in. renderNoteMenu fills the Articulations submenu.
+		void rightPress(Rml::Event& event);
+		void renderNoteMenu();
+		void updateNoteMenu();
+		void noteMenuAction(const std::string& action, const std::string& value);
+		std::vector<const Note*> noteMenuNotes() const;
+		const Part* pastePart() const;
+		engine::Json copyList(const std::vector<const Note*>& notes) const;
+		void transposeNotes(const std::vector<const Note*>& notes, int semitones);
+		void removeNotes(const std::vector<const Note*>& notes);
+		void toggleAttributeOn(const std::vector<const Note*>& notes, const std::string& name);
+		void askClipboard();
 		// The index in m_order of the drum sound row under the mouse's y, the nearest at the ends; with highlight, that
 		// row lit as the drop target (SoundOrder).
 		int soundRowAt(float y, bool highlight);
@@ -445,6 +461,8 @@ namespace gnubase::ui
 		const Part* partAt(int64_t ticks) const;
 		bool selected(const Note& note) const;
 		std::vector<const Note*> selectedNotes() const;
+		// The notes the expression editor shows: the target notes the context menu opened it on, else the selection.
+		std::vector<const Note*> expressionNotes() const;
 
 		void select(std::vector<std::pair<uint64_t, uint64_t>> notes);
 		// The view's selected notes, parts and notes.
@@ -568,6 +586,12 @@ namespace gnubase::ui
 		// the length quantize menu, the line tool's menu, the toolbox, then the drum editor's Map, Pitch Visibility
 		// Options, Grid Type and Names menus
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus;
+		Rml::ObserverPtr<Rml::Element> m_noteMenu;
+		Rml::ObserverPtr<Rml::Element> m_noteArticulations;
+		std::vector<std::pair<uint64_t, uint64_t>> m_noteMenuTarget; // part, note the menu acts on
+		std::pair<double, int> m_noteMenuAt;                         // the right click's ticks and pitch
+		std::optional<std::pair<uint64_t, uint64_t>> m_noteMenuNote; // the note clicked, for the expression editor
+		int64_t m_clipboardNotes = 0;                                // the notes on the lane clipboard
 		std::unique_ptr<Toolbox> m_toolbox;
 		std::string m_lineMode = "line"; // the line tool's (#128)
 		bool m_stretch = false;          // the object selection tool's Sizing Applies Time Stretch (#1856)
@@ -575,8 +599,9 @@ namespace gnubase::ui
 		std::unique_ptr<ControllerLanes> m_lanes;
 		float m_mouseX = 0.0F; // the last mouse move's x in the window, for showPointer while the mouse rests
 		int m_mousePitch = -1; // the note display's pitch under the mouse, for the keyboard's highlight (p. 1204)
-		bool m_expressionOpen = false;                  // the expression editor (p. 1308)
-		std::pair<uint64_t, uint64_t> m_expressionNote; // the note double-clicked to open it: part, id
+		bool m_expressionOpen = false;                                 // the expression editor (p. 1308)
+		std::pair<uint64_t, uint64_t> m_expressionNote;                // the note double-clicked to open it: part, id
+		std::vector<std::pair<uint64_t, uint64_t>> m_expressionTarget; // the notes it edits, empty for the selection
 		float m_expressionWide = 0.0F;       // the grid's width placeExpression placed it for, which fitLines follows
 		std::map<int64_t, double> m_painted; // the draw tool's points in it, project ticks
 		int64_t m_paintFrom = 0;             // the range it swept, project ticks
