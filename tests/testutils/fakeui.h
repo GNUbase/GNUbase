@@ -80,6 +80,9 @@ namespace gnubase::test
 		void destroyWindow(ui::WindowId window) override;
 		ui::Rect bounds(ui::WindowId window) const override { return m_windows.at(window).bounds; }
 		void setBounds(ui::WindowId window, const ui::Rect& bounds) override;
+		bool windowPositionsKnown() const override { return m_windowPositionsKnown; }
+		// Says whether the fake window system knows where its windows are, as native Wayland doesn't.
+		void setWindowPositionsKnown(bool known) { m_windowPositionsKnown = known; }
 		void raise(ui::WindowId window) override;
 		ui::Size pixelSize(ui::WindowId window) const override;
 		float scale(ui::WindowId window) const override { return m_windows.at(window).scale; }
@@ -140,6 +143,7 @@ namespace gnubase::test
 		std::atomic<int> m_wakes{0};
 		std::atomic<int> m_pendingWakes{0};
 		bool m_boundsLater = false;
+		bool m_windowPositionsKnown = true;
 		std::map<ui::WindowId, ui::Rect> m_laterBounds; // asked for while m_boundsLater
 		mutable int m_displaysAsked = 0;
 	};
