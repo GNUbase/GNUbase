@@ -545,14 +545,15 @@ TEST_CASE("files dropped on a window go to the element under the mouse", "[unit]
 TEST_CASE("points map between windows only when the window system knows their desktop positions", "[unit]")
 {
 	Ui ui({primary(), retina()});
-	ui::Window& from = ui.shell.open(at({100, 200, 400, 300}));
-	ui::Window& to = ui.shell.open(at({2000, 100, 800, 600}));
+	const ui::Window& from = ui.shell.open(at({100, 200, 400, 300}));
+	const ui::Window& to = ui.shell.open(at({2000, 100, 800, 600}));
 	ui.shell.step(milliseconds(0));
 	REQUIRE(ui.windows.windowPositionsKnown());
 	const std::optional<Rml::Vector2f> mapped = ui.shell.windowPoint(from.id(), to.id(), 200.0F, 150.0F);
 	REQUIRE(mapped.has_value());
-	CHECK(mapped->x == Catch::Approx(-3400.0F));
-	CHECK(mapped->y == Catch::Approx(500.0F));
+	const Rml::Vector2f point = mapped.value();
+	CHECK(point.x == Catch::Approx(-3400.0F));
+	CHECK(point.y == Catch::Approx(500.0F));
 	ui.windows.setWindowPositionsKnown(false);
 	CHECK_FALSE(ui.shell.windowPoint(from.id(), to.id(), 200.0F, 150.0F).has_value());
 	CHECK_FALSE(ui.shell.windowPoint(from.id(), to.id(), 0.0F, 0.0F).has_value());
