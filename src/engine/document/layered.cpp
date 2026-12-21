@@ -9,10 +9,15 @@
 
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
+#include "engine/midi/controllerlanes.h"
 #include "engine/midi/midivalues.h"
+#include "engine/midi/patterns.h"
+#include "engine/midi/trackchannel.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -127,30 +132,58 @@ namespace gnubase::engine
 			return json;
 		}
 
-		// A copy of a part for a layer's track, with the notes and controllers that pass its filter and the notes
-		// transposed, under new ids.
+		// Moves a layer's track within its folder to where the layer's place in the list puts it, so that the track
+		// list and the mixer show the order the layers sum in: before the next layer's track, or else after the
+		// previous one's.
+		void placeLayerTrack(ProjectModel& model, Project& project, CommandContext& context,
+			const LayeredInstrument& layered, ObjectId track)
+		{
+			std::vector<ObjectId> children = project.trackById.at(layered.folder).children;
+			children.erase(std::find(children.begin(), children.end(), track));
+			const auto place = std::find_if(layered.layers.begin(), layered.layers.end(),
+				[track](const InstrumentLayer& layer) { return layer.track == track; });
+			const auto indexOf = [&children](ObjectId other)
+			{ return static_cast<int64_t>(std::find(children.begin(), children.end(), other) - children.begin()); };
+			int64_t index = static_cast<int64_t>(children.size());
+			if (place + 1 != layered.layers.end())
+				index = indexOf((place + 1)->track);
+			else if (place != layered.layers.begin())
+				index = indexOf((place - 1)->track) + 1;
+			model.runEdit(
+				"track.move", project, {{"track", track}, {"parent", layered.folder}, {"index", index}}, context);
+		}
+
+		// A copy of a part for a layer's track, with the notes and controllers that pass its filter, as the source
+		// plays them (sourceNotes, which the render snapshot's layers decide with), and the notes transposed, under new
+		// ids.
 		MidiPart layerPart(Project& project, const MidiPart& part, const InstrumentLayer& layer)
 		{
 			MidiPart copy = part;
 			copy.id = project.newId();
 			copy.track = layer.track;
 			copy.shared = 0;
+			copy.pattern = 0;
 			copy.notes.clear();
 			copy.controllers.clear();
+			const std::map<ObjectId, SourceNote> played = sourceNotes(project, part);
 			for (const auto& [id, note] : part.notes)
 			{
+				const auto source = played.find(id);
 				const int key = note.pitch + layer.transpose;
-				if (!layerPasses(layer, note.pitch, midi::velocityToMidi1(note.velocity), note.channel) || key < 0 ||
-					key > 127)
+				if (source == played.end() ||
+					!layerPasses(layer, source->second.pitch, midi::velocityToMidi1(source->second.velocity),
+						source->second.channel) ||
+					source->second.pitch + layer.transpose > 127 || key < 0 || key > 127)
 					continue;
 				Note moved = note;
 				moved.id = project.newId();
 				moved.pitch = static_cast<uint8_t>(key);
 				copy.notes[moved.id] = std::move(moved);
 			}
+			const std::optional<int> trackChannel = midi::trackMidiChannel(project, part.track);
 			for (const auto& [id, controller] : part.controllers)
 			{
-				if (hasChannel(controller.type) && (layer.channels >> controller.channel & 1) == 0)
+				if (!layerPassesController(layer, controller, trackChannel.value_or(controller.channel)))
 					continue;
 				Controller moved = controller;
 				moved.id = project.newId();
@@ -159,14 +192,19 @@ namespace gnubase::engine
 			return copy;
 		}
 
-		// Copies the source's parts to every layer's track. Pattern events, which play their pattern, stay out.
+		// Copies the source's parts to every layer's track. A pattern event's copies hold the notes of its pattern, as
+		// the render snapshot plays them.
 		std::vector<ObjectId> copyParts(Project& project, const LayeredInstrument& layered)
 		{
 			std::vector<ObjectId> added;
 			std::vector<MidiPart> sources;
 			for (const auto& [id, part] : project.midiParts)
-				if (part.track == layered.source && part.pattern == 0)
+				if (part.track == layered.source)
+				{
 					sources.push_back(part);
+					if (project.patterns.count(part.pattern) != 0)
+						sources.back().notes = midi::playedNotes(project, part);
+				}
 			for (const InstrumentLayer& layer : layered.layers)
 				for (const MidiPart& part : sources)
 				{
@@ -182,6 +220,15 @@ namespace gnubase::engine
 	{
 		return key >= layer.keyLow && key <= layer.keyHigh && velocity >= layer.velocityLow &&
 			velocity <= layer.velocityHigh && (layer.channels >> channel & 1) != 0;
+	}
+
+	bool layerPassesController(const InstrumentLayer& layer, const Controller& controller, int channel)
+	{
+		if (!hasChannel(controller.type) || (layer.channels >> channel & 1) != 0)
+			return true;
+		const bool pedal = controller.number == 64 || controller.number == 66 || controller.number == 69;
+		return controller.type == ControllerType::Control && pedal &&
+			midi::curveMidi1Value(controller.type, controller.value) < 64;
 	}
 
 	Json layeredJson(const Project& project)
@@ -345,8 +392,9 @@ namespace gnubase::engine
 			{"layered.addLayer", 1,
 				"Adds a layer to a layered instrument, folder: an existing instrument track, track, which moves "
 				"into the folder, or a new instrument track playing the instrument (an id from processor.list or a "
-				"plugin id, as track.add takes it), at index among the layers (default: last), with the filter "
-				"parameters of layered.setLayer. Emits track.added or track.changed, and layered.changed. "
+				"plugin id, as track.add takes it), at index among the layers (default: last), its track placed in "
+				"the folder to match, with the filter parameters of layered.setLayer. Emits track.added or "
+				"track.changed, track.moved and layered.changed. "
 				"Returns the layered list and the layer's track.",
 				objectSchema(
 					[&integer]
@@ -393,6 +441,7 @@ namespace gnubase::engine
 					std::clamp<int64_t>(parameters.value("index", static_cast<int64_t>(layered.layers.size())), 0,
 						static_cast<int64_t>(layered.layers.size())));
 				layered.layers.insert(layered.layers.begin() + static_cast<std::ptrdiff_t>(index), layer);
+				placeLayerTrack(model, project, context, layered, layer.track);
 				return announce(project, context, {{"track", toJson(project.trackById.at(layer.track))}});
 			});
 
@@ -421,12 +470,13 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"layered.moveLayer", 1,
 				"Moves a layer, track, of a layered instrument, folder, to index among its layers, which sum in "
-				"that order. Emits layered.changed.",
+				"that order: its track moves in the folder to match, so that the track list and the mixer show the "
+				"same order. Emits track.moved and layered.changed.",
 				objectSchema(
 					{{"folder", integer}, {"track", integer}, {"index", integer}}, {"folder", "track", "index"}),
 				resultSchema, false},
 			"Move layer",
-			[](Project& project, CommandContext& context)
+			[&model](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				LayeredInstrument& layered = layeredOf(project, parameters.at("folder").get<ObjectId>());
@@ -435,6 +485,7 @@ namespace gnubase::engine
 				require(index >= 0 && index < static_cast<int64_t>(layered.layers.size()), "index is out of range");
 				layered.layers.erase(layered.layers.begin() + (&layerOf(layered, layer.track) - layered.layers.data()));
 				layered.layers.insert(layered.layers.begin() + static_cast<std::ptrdiff_t>(index), layer);
+				placeLayerTrack(model, project, context, layered, layer.track);
 				return announce(project, context);
 			});
 
@@ -463,9 +514,11 @@ namespace gnubase::engine
 			{"layered.setLayer", 1,
 				"Changes the filter of a layer, track, of a layered instrument, folder: the notes of the source "
 				"that play on the layer are those with a key from keyLow to keyHigh, a MIDI 1.0 velocity from "
-				"velocityLow to velocityHigh and a MIDI channel in channels (1 to 16), as the source plays them; "
-				"they play transposed by transpose semitones, and not at all beyond 0 to 127. The same goes for "
-				"the controllers on those channels. A note keeps its layer from its start to its end whatever is "
+				"velocityLow to velocityHigh and a MIDI channel in channels (1 to 16), as the source plays them, "
+				"after the source's MIDI modifiers; they play transposed by transpose semitones, and not at all "
+				"beyond 0 to 127, through the layer's own MIDI modifiers (track.set). The same goes for the "
+				"controllers on those channels, but for a pedal's release, which every layer gets. A note keeps its "
+				"layer from its start to its end whatever is "
 				"changed meanwhile. The layer's level, pan, mute and solo are its channel's (channel.set). Changes "
 				"what is given. Emits layered.changed.",
 				objectSchema(
@@ -489,8 +542,9 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"layered.split", 1,
 				"Turns a layered instrument, folder, back into separate instrument tracks: each layer's track "
-				"gets copies of the source's parts with the notes and controllers its filter lets through, "
-				"transposed (pattern events stay out), the source track is removed, and the folder stays with "
+				"gets copies of the source's parts (a pattern event's as plain parts with the notes of its "
+				"pattern) with the notes and controllers its filter lets through as the source plays them, the "
+				"notes transposed, the source track is removed, and the folder stays with "
 				"the tracks in it. Emits midiPart.added, track.removed and layered.changed. Returns the layered "
 				"list.",
 				objectSchema({{"folder", integer}}, {"folder"}), resultSchema, false},

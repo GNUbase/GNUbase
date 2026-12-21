@@ -4,9 +4,11 @@
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
+#include "engine/midi/midivalues.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -202,6 +204,10 @@ TEST_CASE("changing a layer's filter changes only what it plays, from the next s
 	CHECK(layer.at("keyLow") == 0);
 	run(stack.client, "history.undo");
 	CHECK(Stack::pitches(stack.notes(stack.layers[0])) == std::vector<int>{40, 80});
+	run(stack.client, "history.redo");
+	CHECK(Stack::pitches(stack.notes(stack.layers[0])) == std::vector<int>{40});
+	CHECK(stack.list().at("layers").at(0).at("keyHigh") == 50);
+	run(stack.client, "history.undo");
 
 	CHECK_THAT(reject(stack.client, "layered.setLayer",
 				   {{"folder", stack.folder}, {"track", stack.layers[0]}, {"keyLow", 100}, {"keyHigh", 10}}),
@@ -226,6 +232,103 @@ TEST_CASE("the source's mute button mutes its layers; a layer's own buttons are 
 	CHECK(stack.notes(stack.layers[1]).size() == 1);
 	run(stack.client, "track.set", {{"track", stack.source}, {"enabled", false}});
 	CHECK(stack.notes(stack.layers[0]).empty());
+}
+
+TEST_CASE("a layer's filter sees a note through the source's modifiers; the layer's own apply to what passes", "[unit]")
+{
+	// Key 50 at velocity 0.5 plays through the source's modifiers as key 62, 20 louder.
+	Stack stack({{50, 0.5, 0}}, 0);
+	run(stack.client, "channel.set",
+		{{"channel", stack.channelOf(stack.source)}, {"modifiers", {{"transpose", 12}, {"velocityShift", 20}}}});
+	const auto modify = [&stack](ObjectId layer, Json modifiers)
+	{ run(stack.client, "channel.set", {{"channel", stack.channelOf(layer)}, {"modifiers", std::move(modifiers)}}); };
+	const ObjectId below = stack.addLayer({{"keyHigh", 59}});
+	const ObjectId plain = stack.addLayer({{"keyLow", 60}});
+	const ObjectId loud = stack.addLayer({{"velocityLow", 80}});
+	const ObjectId soft = stack.addLayer({{"velocityHigh", 70}});
+	// Its own transposition lifts 62 to 69 after the range let it pass; it doesn't move the note into or out of it.
+	const ObjectId lifted = stack.addLayer({{"keyLow", 60}, {"keyHigh", 62}});
+	modify(lifted, {{"transpose", 7}});
+	const ObjectId lowered = stack.addLayer({{"keyHigh", 59}});
+	modify(lowered, {{"transpose", -12}});
+	const ObjectId quiet = stack.addLayer();
+	modify(quiet, {{"velocityShift", -30}});
+
+	CHECK(Stack::pitches(stack.notes(below)).empty());
+	CHECK(Stack::pitches(stack.notes(plain)) == std::vector<int>{62});
+	CHECK(Stack::pitches(stack.notes(loud)) == std::vector<int>{62});
+	CHECK(Stack::pitches(stack.notes(soft)).empty());
+	CHECK(Stack::pitches(stack.notes(lifted)) == std::vector<int>{69});
+	CHECK(Stack::pitches(stack.notes(lowered)).empty());
+	REQUIRE(stack.notes(quiet).size() == 1);
+	REQUIRE(stack.notes(plain).size() == 1);
+	CHECK(gnubase::engine::midi::velocityToMidi1(stack.notes(plain).at(0).velocity) -
+			gnubase::engine::midi::velocityToMidi1(stack.notes(quiet).at(0).velocity) ==
+		30);
+}
+
+TEST_CASE("changing a filter while notes and a pedal are held leaves no note or pedal hanging", "[unit]")
+{
+	Stack stack({{36, 0.5, 0}}, 3);
+	// Two notes and the sustain pedal, held from beat 1 to beat 6 on MIDI channel 1.
+	run(stack.client, "note.add",
+		{{"part", stack.part},
+			{"notes",
+				{{{"position", g_beatTicks}, {"length", 5 * g_beatTicks}, {"pitch", 60}, {"velocity", 0.5},
+					 {"channel", 0}},
+					{{"position", g_beatTicks}, {"length", 5 * g_beatTicks}, {"pitch", 72}, {"velocity", 0.5},
+						{"channel", 0}}}}});
+	run(stack.client, "controller.add",
+		{{"part", stack.part},
+			{"controllers",
+				{{{"position", g_beatTicks}, {"number", 64}, {"value", 1.0}, {"channel", 0}},
+					{{"position", 6 * g_beatTicks}, {"number", 64}, {"value", 0.0}, {"channel", 0}}}}});
+	const auto change = GENERATE(Json{{"keyLow", 100}}, Json{{"keyHigh", 50}}, Json{{"transpose", 100}},
+		Json{{"channels", {2}}}, Json{{"velocityLow", 100}});
+	INFO("change " << change.dump());
+	// The third layer, which keeps passing everything, is the control.
+	std::map<ObjectId, std::vector<std::pair<int, int>>> messages; // by channel: status and data
+	run(stack.client, "midi.capture", {{"start", true}});
+	run(stack.client, "transport.play");
+	run(stack.client, "audio.render", {{"frames", 3 * g_beat}}); // the notes and the pedal are down
+	for (const ObjectId layer : {stack.layers[0], stack.layers[1]})
+	{
+		Json filter = change;
+		filter["folder"] = stack.folder;
+		filter["track"] = layer;
+		run(stack.client, "layered.setLayer", filter);
+	}
+	run(stack.client, "audio.render", {{"frames", 5 * g_beat}}); // past the notes' end and the pedal's release
+	const Json captured = run(stack.client, "midi.capture");
+	for (const Json& message : captured.at("captured"))
+	{
+		const std::vector<int> bytes = message.at("bytes").get<std::vector<int>>();
+		const int status = bytes.at(0) & 0xF0;
+		const int data = bytes.size() > 2 ? bytes.at(2) : 0;
+		if (status == 0x90 && data > 0)
+			messages[message.at("channel").get<ObjectId>()].emplace_back(0x90, bytes.at(1));
+		else if (status == 0x80 || status == 0x90)
+			messages[message.at("channel").get<ObjectId>()].emplace_back(0x80, bytes.at(1));
+		else if (status == 0xB0 && bytes.at(1) == 64)
+			messages[message.at("channel").get<ObjectId>()].emplace_back(0xB0, data >= 64 ? 1 : 0);
+	}
+	for (const ObjectId layer : stack.layers)
+	{
+		std::map<int, int> held;
+		int pedal = 0;
+		for (const auto& [status, data] : messages[stack.channelOf(layer)])
+		{
+			if (status == 0x90)
+				++held[data];
+			else if (status == 0x80)
+				--held[data];
+			else
+				pedal = data;
+		}
+		for (const auto& [key, count] : held)
+			CHECK(count == 0);
+		CHECK(pedal == 0);
+	}
 }
 
 TEST_CASE("layers are added, moved, replaced and removed, each in one undo step", "[unit]")
@@ -256,15 +359,32 @@ TEST_CASE("layers are added, moved, replaced and removed, each in one undo step"
 	CHECK(position() == first + 1);
 	states.push_back(stack.list());
 	CHECK(order() == std::vector<ObjectId>{made, stack.layers[0], stack.layers[1]});
+	// The track list and the mixer show the order the layers sum in.
+	const auto listed = [&]
+	{
+		std::vector<ObjectId> tracks;
+		const Json all = stack.project().at("tracks");
+		for (const Json& track : all)
+			if (track.at("parent") == stack.folder && track.at("id") != stack.source)
+				tracks.push_back(track.at("id").get<ObjectId>());
+		return tracks;
+	};
+	CHECK(listed() == order());
 	step("layered.moveLayer", {{"track", made}, {"index", 2}});
 	CHECK(order() == std::vector<ObjectId>{stack.layers[0], stack.layers[1], made});
+	CHECK(listed() == order());
+	step("layered.moveLayer", {{"track", made}, {"index", 1}});
+	CHECK(order() == std::vector<ObjectId>{stack.layers[0], made, stack.layers[1]});
+	CHECK(listed() == order());
+	step("layered.moveLayer", {{"track", made}, {"index", 2}});
 	step("layered.replaceLayer", {{"track", stack.layers[0]}, {"instrument", "drumMachine"}});
 	const Json channels = stack.project().at("channels");
 	for (const Json& channel : channels)
 		if (channel.at("id") == stack.channelOf(stack.layers[0]))
 			CHECK(channel.at("instrument") == "drumMachine");
-	step("layered.addLayer", {{"track", existing}, {"keyLow", 10}});
-	CHECK(stack.list().at("layers").at(3).at("keyLow") == 10);
+	step("layered.addLayer", {{"track", existing}, {"keyLow", 10}, {"index", 1}});
+	CHECK(stack.list().at("layers").at(1).at("keyLow") == 10);
+	CHECK(listed() == order());
 	step("layered.removeLayer", {{"track", existing}, {"keepTrack", true}});
 	CHECK(order().size() == 3);
 	step("layered.removeLayer", {{"track", made}});
@@ -344,15 +464,68 @@ TEST_CASE("layered.split turns the layers into instrument tracks that hold copie
 	const Json restored = stack.project().at("midiParts");
 	for (const Json& part : restored)
 		CHECK(part.at("track") == stack.source);
+	run(stack.client, "history.redo");
+	CHECK(run(stack.client, "layered.list").at("layered").empty());
+	CHECK(Stack::pitches(stack.notes(low)) == std::vector<int>{40});
+	CHECK(Stack::pitches(stack.notes(high)) == std::vector<int>{68});
+}
+
+TEST_CASE("layered.split gives each layer the notes it played: as the source played them, pattern events too", "[unit]")
+{
+	// Notes 50, 40 and 80 on MIDI channel 1 of a source that plays on channel 2 and whose part is transposed by 12:
+	// they play as 62, 52 and 92 on channel 2.
+	Stack stack({{50, 0.5, 0}, {40, 0.5, 0}, {80, 0.5, 0}}, 0);
+	run(stack.client, "midiPart.set", {{"part", stack.part}, {"transpose", 12}});
+	run(stack.client, "channel.set", {{"channel", stack.channelOf(stack.source)}, {"midiChannel", 1}});
+	const ObjectId high = stack.addLayer({{"keyLow", 60}});
+	const ObjectId second = stack.addLayer({{"channels", {2}}});
+	const ObjectId first = stack.addLayer({{"channels", {1}}});
+	// A pattern event on the source plays a note on key 70 on its beat 8.
+	const Json pattern = run(stack.client, "pattern.add", {{"track", stack.source}}).at("pattern");
+	run(stack.client, "pattern.set",
+		{{"pattern", pattern.at("id")}, {"length", 8}, {"lanes", {{{"pitch", 70}, {"steps", {{{"index", 0}}}}}}}});
+	run(stack.client, "midiPart.add",
+		{{"track", stack.source}, {"position", 8 * g_beatTicks}, {"length", 2 * g_beatTicks},
+			{"pattern", pattern.at("id")}});
+
+	const auto played = [&](ObjectId track)
+	{
+		std::vector<int> pitches = Stack::pitches(stack.notes(track));
+		std::sort(pitches.begin(), pitches.end());
+		return pitches;
+	};
+	// The transposed key decides, not the stored one, and the source's channel: layer "first" gets nothing.
+	const std::vector<int> highBefore = played(high);
+	const std::vector<int> secondBefore = played(second);
+	CHECK(highBefore == std::vector<int>{62, 70, 92});
+	CHECK(secondBefore == std::vector<int>{52, 62, 70, 92});
+	CHECK(played(first).empty());
+
+	run(stack.client, "layered.split", {{"folder", stack.folder}});
+	CHECK(played(high) == highBefore);
+	CHECK(played(second) == secondBefore);
+	CHECK(played(first).empty());
+	const Json parts = stack.project().at("midiParts");
+	for (const Json& part : parts)
+		if (part.at("track") != stack.source)
+			CHECK(part.at("pattern") == 0);
+	run(stack.client, "history.undo");
+	CHECK(played(high) == highBefore);
+	run(stack.client, "history.redo");
+	CHECK(played(high) == highBefore);
 }
 
 TEST_CASE("a layered instrument is saved and loaded, and other applications see a group of instrument tracks",
 	"[integration]")
 {
 	const gnubase::test::TempDir dir;
-	Stack stack({{40, 0.5, 0}, {80, 0.5, 0}}, 0);
+	// The part is transposed by 12 and the source plays on MIDI channel 2: notes 50 and 80 play as 62 and 92.
+	Stack stack({{50, 0.5, 0}, {80, 0.5, 0}}, 0);
+	run(stack.client, "midiPart.set", {{"part", stack.part}, {"transpose", 12}});
+	run(stack.client, "channel.set", {{"channel", stack.channelOf(stack.source)}, {"midiChannel", 1}});
 	stack.addLayer({{"keyHigh", 59}});
 	stack.addLayer({{"keyLow", 60}, {"transpose", -12}});
+	stack.addLayer({{"channels", {1}}});
 	const Json before = stack.list();
 	const std::string file = (dir.path() / "layered.dawproject").u8string();
 	run(stack.client, "project.save", {{"path", file}});
@@ -360,9 +533,13 @@ TEST_CASE("a layered instrument is saved and loaded, and other applications see 
 	run(stack.client, "project.new");
 	run(stack.client, "project.load", {{"path", file}});
 	CHECK(stack.list() == before);
-	CHECK(Stack::pitches(stack.notes(before.at("layers").at(1).at("track").get<ObjectId>())) == std::vector<int>{68});
+	const auto layerTrack = [&before](size_t index)
+	{ return before.at("layers").at(index).at("track").get<ObjectId>(); };
+	CHECK(Stack::pitches(stack.notes(layerTrack(0))).empty());
+	CHECK(Stack::pitches(stack.notes(layerTrack(1))) == std::vector<int>{50, 80});
+	CHECK(Stack::pitches(stack.notes(layerTrack(2))).empty());
 
-	// Without GNUbase's entry the file is a folder of instrument tracks, each with the part's notes it plays.
+	// Without GNUbase's entry the file is a group of instrument tracks, each with the part's notes it plays.
 	std::map<std::string, std::string> entries = gnubase::test::readZip(file);
 	REQUIRE(entries.erase("gnubase.json") == 1);
 	const std::string other = (dir.path() / "other.dawproject").u8string();
@@ -371,9 +548,9 @@ TEST_CASE("a layered instrument is saved and loaded, and other applications see 
 	run(stack.client, "project.load", {{"path", other}});
 	const Json loaded = stack.project();
 	CHECK(loaded.at("layered").empty());
-	std::map<ObjectId, std::string> names;
+	std::map<ObjectId, Json> tracks;
 	for (const Json& track : loaded.at("tracks"))
-		names[track.at("id").get<ObjectId>()] = track.at("type").get<std::string>();
+		tracks[track.at("id").get<ObjectId>()] = track;
 	std::vector<std::vector<int>> instrumentParts;
 	for (const Json& part : loaded.at("midiParts"))
 	{
@@ -381,11 +558,18 @@ TEST_CASE("a layered instrument is saved and loaded, and other applications see 
 		for (const Json& note : part.at("notes"))
 			notes.push_back(note.at("pitch").get<int>());
 		std::sort(notes.begin(), notes.end());
-		if (names.at(part.at("track").get<ObjectId>()) == "instrument")
+		const Json& track = tracks.at(part.at("track").get<ObjectId>());
+		if (track.at("type") != "instrument")
+			continue;
+		// The instrument tracks are in a folder track with a group channel that sums them.
+		const Json& folder = tracks.at(track.at("parent").get<ObjectId>());
+		CHECK(folder.at("type") == "folder");
+		CHECK(folder.at("channel") != 0);
+		if (!notes.empty())
 			instrumentParts.push_back(notes);
 	}
 	std::sort(instrumentParts.begin(), instrumentParts.end());
-	CHECK(instrumentParts == std::vector<std::vector<int>>{{40}, {68}});
+	CHECK(instrumentParts == std::vector<std::vector<int>>{{38, 68}});
 }
 
 TEST_CASE(
@@ -429,6 +613,11 @@ TEST_CASE(
 	const std::vector<float> one = render(1);
 	REQUIRE(one.size() == static_cast<size_t>(2 * g_beat));
 	CHECK(std::any_of(one.begin(), one.end(), [](float sample) { return std::abs(sample) > 0.01F; }));
+	gnubase::test::Audio audio;
+	audio.samples = one;
+	const gnubase::test::AudioDiff diff = gnubase::test::compareWithGolden("layered-drum-layers", audio, 1e-4F);
+	INFO(diff.report);
+	CHECK(diff.equal);
 	CHECK(render(2) == one);
 	CHECK(render(8) == one);
 }
