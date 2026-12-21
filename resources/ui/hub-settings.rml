@@ -88,45 +88,48 @@
 		}
 	</style>
 </head>
-<body data-i18n-help="help.dialog.hubSettings">
+<body data-i18n-help="help.dialog.hubSettings" data-i18n-document-title="hub.title">
 	<dialog id="hub-settings-dialog">
-		<div class="dialog-titlebar">Hub Settings</div>
-		<h2>Project Location</h2>
+		<div class="dialog-titlebar" data-i18n="hub.title">Hub Settings</div>
+		<h2 data-i18n="hub.projectLocation">Project Location</h2>
 		<div class="row">
-			<label for="hub-use-default">Use Default Location</label>
+			<label for="hub-use-default" data-i18n="start.useDefaultLocation">Use Default Location</label>
 			<input type="checkbox" id="hub-use-default"/>
 		</div>
 		<div class="row">
-			<label for="hub-default-location">Default Location</label>
+			<label for="hub-default-location" data-i18n="start.defaultLocation">Default Location</label>
 			<input type="text" id="hub-default-location"/>
-			<button id="hub-browse">Browse...</button>
+			<button id="hub-browse" data-i18n="start.browse">Browse...</button>
 		</div>
 		<div class="row">
-			<label for="hub-folder-name">Project Folder Name</label>
+			<label for="hub-folder-name" data-i18n="start.projectFolderName">Project Folder Name</label>
 			<input type="text" id="hub-folder-name"/>
 		</div>
-		<h2>Projects and User Locations</h2>
+		<h2 data-i18n="hub.projectsAndUserLocations">Projects and User Locations</h2>
 		<div class="row locations">
-			<div class="hub-list">Lists on the Projects Page<listview id="hub-lists"/></div>
+			<div class="hub-list">
+				<span data-i18n="hub.listsOnProjectsPage">Lists on the Projects Page</span>
+				<listview id="hub-lists"/>
+			</div>
 			<div class="location-buttons">
-				<button id="hub-add-location">Add User Location...</button>
-				<button id="hub-remove-location">Remove User Location</button>
-				<button id="hub-move-up">Move Up</button>
-				<button id="hub-move-down">Move Down</button>
+				<button id="hub-add-location" data-i18n="hub.addUserLocation">Add User Location...</button>
+				<button id="hub-remove-location" data-i18n="hub.removeUserLocation">Remove User Location</button>
+				<button id="hub-move-up" data-i18n="hub.moveUp">Move Up</button>
+				<button id="hub-move-down" data-i18n="hub.moveDown">Move Down</button>
 			</div>
 		</div>
-		<h2>General Hub Settings</h2>
+		<h2 data-i18n="hub.general">General Hub Settings</h2>
 		<div class="row">
-			<label for="hub-show-paths">Display File Paths and Template Descriptions</label>
+			<label for="hub-show-paths" data-i18n="hub.showPaths">Display File Paths and Template Descriptions</label>
 			<input type="checkbox" id="hub-show-paths"/>
 		</div>
 		<div class="row">
-			<label for="hub-show-location">Show Project Location on Projects' Page</label>
+			<label for="hub-show-location" data-i18n="hub.showLocation">Show Project Location on Projects' Page</label>
 			<input type="checkbox" id="hub-show-location"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" id="hub-settings-ok" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button class="primary" id="hub-settings-ok" result="ok" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

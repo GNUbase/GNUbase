@@ -712,7 +712,7 @@ namespace gnubase::engine
 		// Renders [start, end) and tail frames more of the targets, which have objects and paths, into their files:
 		// what they output, or with point, what their channel's strip has there (render in place and freeze). The
 		// transport, its settings and the device are as before afterwards.
-		const auto exportRange = [this, job, batch](CommandContext& context, std::vector<Target>& targets,
+		const auto exportRange = [this, job, batch, &project](CommandContext& context, std::vector<Target>& targets,
 									 time::Samples start, time::Samples end, time::Samples tail,
 									 const FileFormat& format, std::optional<RenderPoint> point)
 		{
@@ -932,6 +932,13 @@ namespace gnubase::engine
 					render(total,
 						[&](uint32_t frames)
 						{
+							// A plugin that failed in the block just rendered outputs silence from there on: the
+							// file would have it without a word, so the job fails instead.
+							const std::vector<uint64_t> failed =
+								m_slots ? m_slots->failedSlots() : std::vector<uint64_t>();
+							if (!failed.empty())
+								throw CommandError("the plugin " + slotName(project, failed.front()) +
+									" failed during the render, so the files would have silence in its place");
 							if (job != nullptr)
 							{
 								job->checkCancelled();
@@ -1385,7 +1392,9 @@ namespace gnubase::engine
 				"absolute path and frames in the job result. Returns a cancellable job immediately; progress and "
 				"completion "
 				"are job.progress and job.finished events. Rendering uses a private starting snapshot and leaves "
-				"playback running.",
+				"playback running. The job fails, naming the plugin and its channel, when a plugin that plays live "
+				"can't be "
+				"made for the render or fails during it.",
 				mixdownParameters(),
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)
@@ -1448,7 +1457,8 @@ namespace gnubase::engine
 				"without an audio device, and while the device runs at another sample rate than the project. An "
 				"existing file is replaced. Returns a cancellable job immediately; progress and completion are "
 				"job.progress and job.finished events, and the job's result is the file's absolute path and frames. "
-				"The job fails if a plugin that plays or is still loading live can't be made for the render.",
+				"The job fails if a plugin that plays or is still loading live can't be made for the render or fails "
+				"during it.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["path"],
 					"properties": {"path": {"type": "string", "minLength": 1}}})"),
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},

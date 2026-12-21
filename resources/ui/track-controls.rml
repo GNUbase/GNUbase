@@ -151,10 +151,10 @@
 				"channelConfiguration"},
 			-- Edit In-Place and Programs: reference manual p. 194
 			instrument = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
-				"program", "editInPlace"},
+				"program", "editInPlace", "latencyCompensation"},
 			-- MIDI Channel: reference manual p. 349; Programs: p. 195; Volume and MIDI Pan: p. 193
 			midi = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
-				"midiChannel", "output", "program", "editInPlace"},
+				"midiChannel", "output", "program", "editInPlace", "latencyCompensation"},
 			group = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "channelConfiguration"},
 			effect = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "channelConfiguration"},
 			folder = {"mute", "solo", "read", "write", "volume", "pan", "groupEditing"}, -- reference manual p. 196
@@ -189,6 +189,7 @@
 			midiChannel = gnubase.ui.translate{id="trackControls.control.midiChannel"},
 			groupEditing = gnubase.ui.translate{id="trackControls.control.groupEditing"},
 			editInPlace = gnubase.ui.translate{id="trackControls.control.editInPlace"},
+			latencyCompensation = gnubase.ui.translate{id="trackControls.control.latencyCompensation"},
 			program = gnubase.ui.translate{id="trackControls.control.program"},
 			output = gnubase.ui.translate{id="trackControls.control.output"},
 			channelConfiguration = gnubase.ui.translate{id="trackControls.control.channelConfiguration"}}

@@ -97,6 +97,16 @@ TEST_CASE("every engine command is a tool with its schemas", "[unit]")
 	CHECK(version->at("annotations").at("readOnlyHint") == true);
 }
 
+TEST_CASE("transport.setSelection changes the transport's selection, so its tool isn't read-only", "[unit]")
+{
+	Engine engine;
+	Server server(engine);
+	const Json tools = respond(server, request(1, "tools/list")).at("result").at("tools");
+	const Json* found = findTool(tools, "transport_setSelection");
+	REQUIRE(found != nullptr);
+	CHECK(found->at("annotations").at("readOnlyHint") == false);
+}
+
 TEST_CASE("file-writing exports are not read-only tools", "[unit]")
 {
 	Engine engine;

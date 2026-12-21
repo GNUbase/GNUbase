@@ -40,6 +40,17 @@ undo step.
   it first, and notes that still sound when a cycle lap or the recording ends end there. Other channel messages become
   controller events; with MPE input, those of the notes' channels become their per-note expression
   ([note-expression.md](note-expression.md)). SysEx doesn't come from the inputs yet.
+- **Latency compensation** (pp. 350, 1616). MIDI and instrument tracks have a `latencyCompensation` switch
+  (`channel.set`, saved with the project, undoable and refused on track types that cannot play MIDI, where it is false):
+  the track list control of that name, which the track controls settings dialog offers for MIDI and instrument tracks
+  and which is disabled where it does not apply, the inspector's Basics button, and the initial value of new tracks from
+  the user setting `midi.latencyCompensationDefault` (ASIO Latency Compensation Active by Default, on by default, on the
+  Record > MIDI preferences page; changing it leaves existing tracks as they are). While the switch is on, recorded
+  notes and controllers move later by the current latency, the device's output latency plus the main mix's path latency
+  that `audio.get` reports for the recording path: MIDI input timestamps and controller input written to automation
+  tracks take the same compensated positions, so takes, cycle laps, retrospective buffers and `recording.add` line up
+  what was played with what was heard during recording (`tests/midirecording_tests.cpp`,
+  `tests/ccautomation_tests.cpp`). With the switch off nothing changes.
 - **Takes and parts.** Each run of consecutive positions is a take, as for audio. When the recording ends, the
   recorder hands each track that recorded anything to `recording.add` with its takes, notes and controller events in
   project samples. A recording of MIDI tracks only runs `recording.add` at once; with audio tracks, the MIDI tracks
@@ -59,9 +70,10 @@ undo step.
   `midi.recordFilter` leaves message types (notes, controllers, pitch bend, channel and poly pressure, program changes),
   MIDI channels and controller numbers out of recordings, while they still play (MIDI Filter, Record, Channels and
   Controller, p. 1613). A controller that CC Automation Setup sends to an automation track
-  ([automation.md](automation.md)) is recorded when the catch range takes it from before the start, and written onto
-  the automation track only while the transport records: the audio thread queues controller input only then, so the
-  input from before the start stays in the part.
+  ([automation.md](automation.md)) is recorded when the catch range takes it from before the start, and written onto the
+  automation track only while the transport records: the audio thread queues controller input only then, so the input
+  from before the start stays in the part. `midi.latencyCompensationDefault` (on by default) is the initial value of new
+  MIDI and instrument tracks' latency compensation switch (p. 1616).
 - **Auto quantize** (p. 353). With the project's auto quantize switch (`quantize.set` with `autoQuantize`, the transport
   bar's MIDI Auto Quantize section), `recording.add` quantizes the recorded notes with the project's quantize settings,
   as `quantize.apply` does, so `quantize.reset` brings back what was played.
@@ -111,6 +123,5 @@ undo step.
 
 ## Not yet
 
-Record in Editor (p. 349); Length Adjustment, Insert Reset Events after Record and the latency compensation for live
-playing (p. 350, p. 1616); the MIDI thru filter and the reference's Record-Enable allows MIDI Thru switch; SysEx from
-the inputs.
+Record in Editor (p. 349); Length Adjustment and Insert Reset Events after Record (p. 350); the MIDI thru filter and the
+reference's Record-Enable allows MIDI Thru switch; SysEx from the inputs.

@@ -232,6 +232,9 @@ namespace gnubase::app
 		// Opens the start screen in the main window (ui/projectfiles.h, #77), as the app does when it starts without
 		// a project.
 		void openStartScreen() { m_files.openStartScreen(m_main); }
+		// Opens the last project (user setting project.openLastProjectOnStartup) or the start screen in the main
+		// window, as the app does when it starts without a project on the command line.
+		void openStartup() { m_files.openStartup(m_main); }
 
 		// The transport controls (#90, docs/features/transport-bar.md): the project window's transport bar, once it
 		// shows, and the transport panel and the time display window, windows of their own that the UI commands

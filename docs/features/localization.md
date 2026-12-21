@@ -288,11 +288,22 @@ mode, and checks the channel settings window's title.
   errors still use English; `tests/localizeddialogs_ui_tests.cpp` audits the migrated editor windows and dialogs in
   pseudo mode, including a selected tempo event, a signature event, a user preset, the length error message and a Detect
   Silence analysis.
-- **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
-  and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
-  plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
-  arguments, reserved counts, catalog validation and the shipped English catalog. It also checks that unknown ids remain
-  visible and warn once across both lookup kinds and mode changes. `tests/localization_tests.cpp` scans literal
+- **Profile Manager.** Edit > Profile Manager takes its title, labels, buttons and messages from the table (`profiles.*`
+  and `common.*`), and its Import and Export native file dialog titles and filter names too. Profile names stay user
+  data: in the list, in the active row's translated suffix and in the next-active and unfinished-switch messages, with
+  each name in a `data-i18n-user` span and an engine error in another. `tests/profiles_ui_tests.cpp` audits the manager
+  in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the unfinished-switch
+  message and both file dialogs.
+- **Hub Settings.** `resources/ui/hub-settings.rml` takes its title, headings, labels, buttons and fixed Projects page
+  list names from the table (`hub.*`, `start.*` and `common.*`), and its Browse... and Add User Location... folder
+  dialogs take their titles from it too. User location paths in the list stay user data, marked `data-i18n-user` on
+  their rows, so the fixed Recent Projects and Project Templates rows remain audited. `tests/projectfiles_tests.cpp`
+  audits the dialog in pseudo mode with a recent project, a template and a user location, and opens both folder dialogs.
+- **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments,
+  Unicode and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count,
+  pseudo-localized plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and
+  unused arguments, reserved counts, catalog validation and the shipped English catalog. It also checks that unknown ids
+  remain visible and warn once across both lookup kinds and mode changes. `tests/localization_tests.cpp` scans literal
   `text`/`plural` calls, Lua `translate` calls and RML localization attributes in UI sources and feature documentation
   against the English table. Keep lookup ids literal; in Lua, put the literal `id` first. The same file checks safe RML
   text insertion, nested localized elements, unknown ids and Lua argument validation, and runs the console in pseudo
@@ -334,4 +345,6 @@ mode, and checks the channel settings window's title.
   640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
   remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
   `tests/lua/ui/scripts.lua`. `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo
-  mode with hidden and visible controllers, a named controller and an opened bank.
+  mode with hidden and visible controllers, a named controller and an opened bank. `tests/profiles_ui_tests.cpp` audits
+  the Profile Manager in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the
+  unfinished-switch message and both file dialogs.

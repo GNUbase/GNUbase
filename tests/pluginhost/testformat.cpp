@@ -409,6 +409,123 @@ namespace gnubase::testformat
 			return std::make_unique<EditorRequests>(host);
 		}
 
+		// test:latencyinstrument and test:plaininstrument, only in this format: instruments that play a steady tone
+		// while a note is held, one delayed by its reported latency and one not, for latency compensation tests.
+		constexpr uint32_t g_latencyInstrumentId = 1;
+
+		class LatencyInstrument final : public testplugins::TestPlugin
+		{
+		public:
+			LatencyInstrument(testplugins::Host& host, double defaultLatency)
+				: TestPlugin({latencyParam(defaultLatency)}), m_host(host)
+			{
+			}
+
+			void activate(double sampleRate, uint32_t maxFrames) override
+			{
+				TestPlugin::activate(sampleRate, maxFrames);
+				double samples = 0.0;
+				paramValue(g_latencyInstrumentId, samples);
+				m_latency = static_cast<uint32_t>(samples);
+				m_line.assign(m_latency, 0.0f);
+				m_position = 0;
+				m_active.store(true);
+			}
+
+			void deactivate() override { m_active.store(false); }
+
+			void resetState() override
+			{
+				std::fill(m_line.begin(), m_line.end(), 0.0f);
+				m_position = 0;
+				m_sounding = false;
+			}
+
+			uint32_t latency() const override { return m_latency; }
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id == g_latencyInstrumentId && m_active.load() && static_cast<uint32_t>(value) != m_latency)
+					m_host.requestRestart();
+			}
+
+			void handleEvent(const testplugins::Event& event) override
+			{
+				if (event.type == testplugins::EventType::NoteOn)
+					m_sounding = true;
+				else if (event.type == testplugins::EventType::NoteOff)
+					m_sounding = false;
+				else
+					TestPlugin::handleEvent(event);
+			}
+
+			void render(const testplugins::ProcessBlock& block, uint32_t from, uint32_t to) override
+			{
+				const float tone = m_sounding ? 0.25f : 0.0f;
+				if (m_latency == 0 || m_line.empty())
+				{
+					for (uint32_t c = 0; c < block.outputChannels; ++c)
+						std::fill(block.outputs[c] + from, block.outputs[c] + to, tone);
+					return;
+				}
+				for (uint32_t i = from; i < to; ++i)
+				{
+					const float out = m_line[m_position];
+					m_line[m_position] = tone;
+					m_position = m_position + 1 == m_latency ? 0 : m_position + 1;
+					for (uint32_t c = 0; c < block.outputChannels; ++c)
+						block.outputs[c][i] = out;
+				}
+			}
+
+		private:
+			static testplugins::ParamInfo latencyParam(double defaultValue)
+			{
+				testplugins::ParamInfo info;
+				info.id = g_latencyInstrumentId;
+				info.name = "Latency";
+				info.minValue = 0.0;
+				info.maxValue = 48000.0;
+				info.defaultValue = defaultValue;
+				info.stepped = true;
+				info.unit = "samples";
+				return info;
+			}
+
+			testplugins::Host& m_host;
+			std::atomic<bool> m_active{false};
+			uint32_t m_latency = 0;
+			uint32_t m_position = 0;
+			bool m_sounding = false;
+			std::vector<float> m_line;
+		};
+
+		const testplugins::Descriptor& latencyInstrumentDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.latencyinstrument",
+				"GNUbase Test Latency Instrument", "Plays a steady tone while a note is held, delayed by its latency",
+				true};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createLatencyInstrument(testplugins::Host& host)
+		{
+			return std::make_unique<LatencyInstrument>(host, 128.0);
+		}
+
+		const testplugins::Descriptor& plainInstrumentDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.plaininstrument",
+				"GNUbase Test Plain Instrument", "Plays a steady tone while a note is held, with no latency", true};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createPlainInstrument(testplugins::Host& host)
+		{
+			return std::make_unique<LatencyInstrument>(host, 0.0);
+		}
+
 		// test:remotepage and test:noremote: instruments with three parameters, the first with a remote controls page
 		// of its own (Gamma, none, Alpha), the second without the extension (its first 8 parameters are used).
 		std::vector<testplugins::ParamInfo> remoteControlParams()
@@ -462,6 +579,8 @@ namespace gnubase::testformat
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
 			Entry{"editor", editorDescriptor, createEditorRequests},
+			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
+			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},
 			Entry{"remotepage", remotePageDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, true, true,
 				{3, 0, 1, 0, 0, 0, 0, 0}},
 			Entry{"noremote", noRemoteDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, false},

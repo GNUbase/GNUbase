@@ -19,6 +19,31 @@
 
 namespace gnubase::engine
 {
+	struct RenderAutomationPoint
+	{
+		time::Samples position = 0;
+		double value = 0.0; // in the target's unit; volume as a linear gain
+		AutomationShape shape = AutomationShape::Linear;
+		double curve = 0.0;
+		// A gap from here to the next point (virgin territory, or after a terminator): the lane's static value, which
+		// channelAutomation() gives it; a mute lane's has the mute button's value already. A MIDI lane without a static
+		// value of the channel sends nothing there.
+		bool gap = false;
+
+		bool operator==(const RenderAutomationPoint& other) const
+		{
+			return position == other.position && value == other.value && shape == other.shape && curve == other.curve &&
+				gap == other.gap;
+		}
+	};
+
+	// A lane that plays: read-enabled and with points, and with gap points where it has gaps.
+	struct RenderAutomationLane
+	{
+		AutomationTarget target;
+		std::vector<RenderAutomationPoint> points; // sorted by position; points at one position in the order added
+	};
+
 	struct RenderBus
 	{
 		ObjectId id = 0;
@@ -32,6 +57,8 @@ namespace gnubase::engine
 		ObjectId parentChannel = 0; // a group/effect parent's id; stays an id when a mixdown drops downstream channels
 		ChannelSections sections = {};
 		HardwareRouting directRouting = {};
+		// The strip parameters its lanes play: read-enabled and with points (#2339).
+		std::vector<RenderAutomationLane> automation;
 	};
 
 	struct RenderMedia
@@ -169,31 +196,6 @@ namespace gnubase::engine
 		time::Samples end = 0;
 	};
 
-	struct RenderAutomationPoint
-	{
-		time::Samples position = 0;
-		double value = 0.0; // in the target's unit; volume as a linear gain
-		AutomationShape shape = AutomationShape::Linear;
-		double curve = 0.0;
-		// A gap from here to the next point (virgin territory, or after a terminator): the lane's static value, which
-		// channelAutomation() gives it; a mute lane's has the mute button's value already. A MIDI lane without a static
-		// value of the channel sends nothing there.
-		bool gap = false;
-
-		bool operator==(const RenderAutomationPoint& other) const
-		{
-			return position == other.position && value == other.value && shape == other.shape && curve == other.curve &&
-				gap == other.gap;
-		}
-	};
-
-	// A lane that plays: read-enabled and with points, and with gap points where it has gaps.
-	struct RenderAutomationLane
-	{
-		AutomationTarget target;
-		std::vector<RenderAutomationPoint> points; // sorted by position; points at one position in the order added
-	};
-
 	// A parameter a slot's plugin reported when the engine made it (document.h, PluginParameter), for the lanes the
 	// channel's automation plays into the plugin (#70).
 	struct RenderPluginParameter
@@ -256,7 +258,7 @@ namespace gnubase::engine
 	// A send with a destination (graph::NodeKind::Send).
 	struct RenderSend
 	{
-		int number = 0;      // 0 to 7, its index in Channel::sends
+		int number = 0;      // 0 to 15, its index in Channel::sends
 		int destination = 0; // an index into RenderSnapshot::channels
 		float gain = 0.0f;   // linear; 0 while it is off or silenced
 		bool preFader = false;
@@ -363,6 +365,7 @@ namespace gnubase::engine
 		std::vector<std::string> soundOutputs;
 		bool monitor = false; // the monitor and record enable buttons
 		bool recordEnable = false;
+		bool latencyCompensation = false;
 		// MIDI and instrument channels that record while they write automation: the controllers whose input goes to
 		// an automation track instead of the MIDI part (CC Automation Setup, reference manual p. 1184).
 		std::bitset<128> controllersToAutomation;
