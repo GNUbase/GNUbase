@@ -455,6 +455,11 @@ namespace gnubase::engine
 			bool quiet = false;  // audio thread: the last block's solo/disable gate for the unattenuated pre tap
 		};
 		std::array<std::array<SendGain, 2>, g_maxSends> sends;
+		struct CueGain
+		{
+			std::atomic<float> gain{-1.0f}; // audio thread: the send's gain after the last block, -1 before the first
+		};
+		std::array<CueGain, g_maxCueMixes> cueSends;
 		struct SendPan
 		{
 			RenderSend settings;                // command thread only; each graph copies its settings
@@ -749,6 +754,27 @@ namespace gnubase::engine
 		std::shared_ptr<PreFaderTap> m_controls;
 		bool m_audible = true;
 		bool m_fading = false;
+	};
+
+	// The processor of a cue send node (#1865, graph::NodeKind::CueSend): its tap is immediately before or after the
+	// fader, before the channel panner and post-fader inserts. It scales it by the cue send's gain, gliding from the
+	// gain of the last block, which the channel's state keeps across graphs by cue slot, and pans it for its cue mix's
+	// format.
+	class CueSendStrip : public graph::Processor
+	{
+	public:
+		CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain, std::shared_ptr<PreFaderTap> tap,
+			Panner panner, PanLaw law, double pan);
+
+		void process(const graph::ProcessContext& context) noexcept override;
+
+	private:
+		std::shared_ptr<ChannelState> m_state;
+		size_t m_slot = 0;
+		float m_gain = 0.0f;
+		std::shared_ptr<PreFaderTap> m_tap;
+		Panning m_panning;
+		double m_pan = 0.0;
 	};
 
 	// The processor of a side-chain source's node (#74, graph::NodeKind::Send): a source after the channel's fader

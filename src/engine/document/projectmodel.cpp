@@ -2611,6 +2611,30 @@ namespace gnubase::engine
 			}
 		}
 
+		// channel.set's cue sends: each changes what it has of the send to the cue mix with its number.
+		void setCueSends(const Project& project, Channel& changed, const Json& cueSends)
+		{
+			require(changed.format != ChannelFormat::None, "a MIDI channel has no cue sends");
+			for (const Json& item : cueSends)
+			{
+				const auto slot = item.at("cue").get<int64_t>();
+				requireRange(slot, 1, static_cast<int64_t>(g_maxCueMixes), "cue");
+				require(std::any_of(project.cueMixes.begin(), project.cueMixes.end(),
+							[slot](const CueMix& cue) { return cue.slot == slot; }),
+					"no cue mix in slot " + std::to_string(slot));
+				CueSend& send = changed.cueSends[static_cast<size_t>(slot - 1)];
+				send.on = item.value("on", send.on);
+				if (item.contains("level"))
+					send.level = std::clamp(item.at("level").get<double>(), g_minChannelVolume, project.maxVolume);
+				if (item.contains("pan"))
+				{
+					send.pan = item.at("pan").get<double>();
+					require(send.pan >= -1.0 && send.pan <= 1.0, "pan must be from -1 to 1");
+				}
+				send.preFader = item.value("preFader", send.preFader);
+			}
+		}
+
 		// channel.set's directRouting: summing and the routes, each if given its slot (1 to 8), destination and active.
 		// Slot 1's destination mirrors the channel's output.
 		void setDirectRouting(const Project& project, Channel& changed, const Json& routing)
@@ -3157,6 +3181,8 @@ namespace gnubase::engine
 			}
 			if (parameters.contains("sends"))
 				setSends(project, changed, parameters.at("sends"));
+			if (parameters.contains("cueSends"))
+				setCueSends(project, changed, parameters.at("cueSends"));
 			if (parameters.contains("directRouting"))
 			{
 				setDirectRouting(project, changed, parameters.at("directRouting"));
@@ -3260,6 +3286,24 @@ namespace gnubase::engine
 			for (const Bus& bus : previous)
 				if (find(current, bus.id) == current.end())
 					context.emit("bus.removed", {{"bus", bus.id}});
+		}
+
+		void announceCues(
+			const std::vector<CueMix>& previous, const std::vector<CueMix>& current, CommandContext& context)
+		{
+			const auto find = [](const std::vector<CueMix>& cues, ObjectId id)
+			{ return std::find_if(cues.begin(), cues.end(), [id](const CueMix& cue) { return cue.id == id; }); };
+			for (const CueMix& cue : current)
+			{
+				const auto match = find(previous, cue.id);
+				if (match == previous.end())
+					context.emit("cue.added", {{"cue", toJson(cue)}});
+				else if (!(*match == cue))
+					context.emit("cue.changed", {{"cue", toJson(cue)}});
+			}
+			for (const CueMix& cue : previous)
+				if (find(current, cue.id) == current.end())
+					context.emit("cue.removed", {{"cue", cue.id}, {"slot", cue.slot}});
 		}
 
 		void checkBus(const Project& project, const Bus& bus)
@@ -3404,6 +3448,85 @@ namespace gnubase::engine
 			keepMainMix(project);
 			disconnect(project, gone, context);
 			announceBusses(previous, project.busses, context);
+			return Json::object();
+		}
+
+		void checkCuePorts(const CueMix& cue)
+		{
+			require(cue.ports.empty() || cue.ports.size() == static_cast<size_t>(channelCount(cue.format)),
+				"a cue mix needs one port per channel of its format");
+		}
+
+		CueMix& findCue(Project& project, int64_t slot)
+		{
+			const auto found = std::find_if(project.cueMixes.begin(), project.cueMixes.end(),
+				[slot](const CueMix& cue) { return cue.slot == slot; });
+			require(found != project.cueMixes.end(), "no cue mix in slot " + std::to_string(slot));
+			return *found;
+		}
+
+		Json addCue(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			require(project.cueMixes.size() < g_maxCueMixes, "the project already has eight cue mixes");
+			CueMix cue;
+			cue.id = project.newId();
+			std::array<bool, g_maxCueMixes> used{};
+			for (const CueMix& existing : project.cueMixes)
+				if (existing.slot >= 1 && existing.slot <= g_maxCueMixes)
+					used[existing.slot - 1] = true;
+			for (size_t slot = 0; slot < used.size(); ++slot)
+				if (!used[slot])
+				{
+					cue.slot = static_cast<uint8_t>(slot + 1);
+					break;
+				}
+			cue.format = channelFormat(parameters, ChannelFormat::Stereo);
+			cue.ports = parameters.value("ports", std::vector<std::string>());
+			checkCuePorts(cue);
+			cue.name = parameters.value("name", "Cue " + std::to_string(cue.slot));
+			project.cueMixes.push_back(cue);
+			std::sort(project.cueMixes.begin(), project.cueMixes.end(),
+				[](const CueMix& a, const CueMix& b) { return a.slot < b.slot; });
+			Json result = {{"cue", toJson(cue)}};
+			context.emit("cue.added", result);
+			return result;
+		}
+
+		Json setCue(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			CueMix& cue = findCue(project, parameters.at("slot").get<int64_t>());
+			if (parameters.contains("name"))
+				cue.name = parameters.at("name").get<std::string>();
+			if (parameters.contains("format") || parameters.contains("channels"))
+				cue.format = channelFormat(parameters, cue.format);
+			if (parameters.contains("ports"))
+				cue.ports = parameters.at("ports").get<std::vector<std::string>>();
+			checkCuePorts(cue);
+			Json result = {{"cue", toJson(cue)}};
+			context.emit("cue.changed", result);
+			return result;
+		}
+
+		Json removeCue(Project& project, CommandContext& context)
+		{
+			const int64_t slot = context.parameters().at("slot").get<int64_t>();
+			const CueMix& cue = findCue(project, slot);
+			const ObjectId id = cue.id;
+			project.cueMixes.erase(std::remove_if(project.cueMixes.begin(), project.cueMixes.end(),
+									   [slot](const CueMix& other) { return other.slot == slot; }),
+				project.cueMixes.end());
+			for (auto& [channelId, channel] : project.channels)
+			{
+				CueSend& send = channel.cueSends[static_cast<size_t>(slot - 1)];
+				if (send == CueSend{})
+					continue;
+				send = CueSend{};
+				context.emit("channel.changed", {{"channel", toJson(channel)}});
+				(void)channelId;
+			}
+			context.emit("cue.removed", {{"cue", id}, {"slot", slot}});
 			return Json::object();
 		}
 
@@ -4558,6 +4681,8 @@ namespace gnubase::engine
 				channel.volume = std::min(channel.volume, maxVolume);
 				for (Send& send : channel.sends)
 					send.level = std::min(send.level, maxVolume);
+				for (CueSend& send : channel.cueSends)
+					send.level = std::min(send.level, maxVolume);
 				if (!(channel == before))
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
@@ -4632,6 +4757,9 @@ namespace gnubase::engine
 			{"bus.rename", "Rename busses"},
 			{"bus.remapPorts", "Remap ports"},
 			{"bus.applyPreset", "Apply bus preset"},
+			{"cue.add", "Add cue mix"},
+			{"cue.set", "Change cue mix"},
+			{"cue.remove", "Remove cue mix"},
 			{"track.add", "Add track"},
 			{"track.set", "Change track"},
 			{"track.move", "Move track"},
@@ -4837,6 +4965,7 @@ namespace gnubase::engine
 				if (!(current.transpose == previous.transpose))
 					context.emit("transpose.changed", transposeJson(project));
 				announceBusses(previous.busses, current.busses, context);
+				announceCues(previous.cueMixes, current.cueMixes, context);
 				reordered = current.tracks != previous.tracks;
 				activated = current.activeMarkerTrack != previous.activeMarkerTrack;
 			}
@@ -7055,6 +7184,32 @@ namespace gnubase::engine
 				return Json::object();
 			});
 
+		const Json cueSlot = {{"type", "integer"}, {"minimum", 1}, {"maximum", static_cast<int>(g_maxCueMixes)}};
+		add(engine,
+			{"cue.add", 1,
+				"Adds a cue mix, one of up to eight cue channels that play cue sends to its device ports: the first "
+				"free "
+				"slot from 1 to 8, format (default stereo) and ports (one device port name per channel; none for "
+				"silence), as bus.add takes them. Without a name it is named Cue n. Sends start off; channel.set "
+				"cueSends sets them.",
+				objectSchema(
+					{{"name", stringSchema}, {"format", formats}, {"channels", integerSchema}, {"ports", portNames}}),
+				resultSchema({"cue"}), false},
+			addCue);
+		add(engine,
+			{"cue.set", 1,
+				"Changes a cue mix by its slot: its name, format (channels) and ports, as cue.add takes them. Changing "
+				"the format keeps ports only if they still match the new channel count.",
+				objectSchema({{"slot", cueSlot}, {"name", stringSchema}, {"format", formats},
+								 {"channels", integerSchema}, {"ports", portNames}},
+					{"slot"}),
+				resultSchema({"cue"}), false},
+			setCue);
+		add(engine,
+			{"cue.remove", 1, "Removes the cue mix in a slot and clears every channel's cue send to it.",
+				objectSchema({{"slot", cueSlot}}, {"slot"}), noResult, false},
+			removeCue);
+
 		addEdit(engine,
 			{"instrument.createRack", 1,
 				"Creates a rack instrument in an instance folder under the top-level Rack Instruments folder, "
@@ -7402,6 +7557,13 @@ namespace gnubase::engine
 				"channel's "
 				"pan values and mode; setting pan, panLeft, panRight or panner while linked fails: unlink first. "
 				"A send pan edit never changes the dry signal. A send starts off and without a destination. "
+				"cueSends (audio channels only) changes the channel's sends to the cue mixes, each by its cue slot (1 "
+				"to 8) "
+				"and only in what it has: on, level (dB, clamped like the fader), pan (-1 to 1) and preFader (before "
+				"the "
+				"fader and the mute button, after the strip's sections, default after the fader). A cue send starts "
+				"off, "
+				"at 0 dB, centered and after the fader. "
 				"directRouting (audio channels only; each object changes only what it has, as project.get shows it) "
 				"changes the channel's direct routing after the fader and panner: summing (default false: one slot "
 				"plays; true: all active slots play together), routes [{slot (1 to 8), destination (slot 1 mirrors "
@@ -7473,6 +7635,11 @@ namespace gnubase::engine
 									{"panLeft", numberSchema}, {"panRight", numberSchema}, {"linkPan", booleanSchema},
 									{"panner", enumSchema({"balance", "combined"})}},
 								{"send"}))},
+						{"cueSends",
+							arraySchema(
+								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
+												 {"pan", numberSchema}, {"preFader", booleanSchema}},
+									{"cue"}))},
 						{"directRouting",
 							{{"type", "object"},
 								{"properties",

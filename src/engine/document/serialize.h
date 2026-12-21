@@ -97,6 +97,7 @@ namespace gnubase::engine
 	Json toJson(const Channel& channel);
 	Json toJson(const Send& send);
 	void readSendPanning(Send& send, const Json& json);
+	Json toJson(const CueMix& cue);
 	// A channel's strip sections as its pre, eq and strip objects, and back: sectionsFromJson changes what the JSON
 	// has and throws std::invalid_argument for values out of range.
 	Json toJson(const ChannelSections& sections);

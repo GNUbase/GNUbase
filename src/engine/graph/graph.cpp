@@ -45,6 +45,8 @@ namespace gnubase::engine::graph
 			return "listen";
 		case NodeKind::Send:
 			return "send";
+		case NodeKind::CueSend:
+			return "cueSend";
 		case NodeKind::MidiSend:
 			return "midiSend";
 		case NodeKind::SoundOutput:
@@ -275,6 +277,18 @@ namespace gnubase::engine::graph
 				if (send.channel == static_cast<int>(i))
 					addSend(
 						send.destination, send.bus, static_cast<uint32_t>(g_maxSends) + (send.number * 2) + send.slot);
+			for (const RenderCueSend& cue : channel.cueSends)
+			{
+				if (cue.destination < 0 || cue.destination >= static_cast<int>(snapshot.busses.size()))
+					continue;
+				const ChannelFormat format =
+					pannerOutput(cue.panner) == ChannelFormat::Stereo ? ChannelFormat::Stereo : channel.format;
+				const int node = static_cast<int>(graph.nodes.size());
+				graph.nodes.push_back({NodeKind::CueSend, channel.id, format, nullptr, ChannelFormat::None,
+					static_cast<uint32_t>(cue.slot)});
+				graph.events.push_back({from, node});
+				graph.audio.push_back({node, cue.destination});
+			}
 			// A side-chain source is a send from its channel into a slot's side-chain input (#74), whichever channel
 			// the slot is on. It comes after the channel's other sends and follows them by an event connection when
 			// it is pre-fader, as those do. Its identity continues past the sends' numbers, so it doesn't collide

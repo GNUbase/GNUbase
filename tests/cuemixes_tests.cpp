@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Cue mixes: up to eight cue channels with a send on every audio channel (#1865, docs/features/control-room.md).
+#include "engine/document/document.h"
+#include "engine/document/serialize.h"
+#include "engine/engine.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace gnubase::engine;
+using Catch::Matchers::ContainsSubstring;
+
+namespace
+{
+	Json run(Client& client, const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	}
+
+	std::string reject(Client& client, const std::string& command, Json parameters)
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " succeeded: " << result.value.dump());
+		REQUIRE(!result.ok());
+		return result.error;
+	}
+
+	double gain(double decibels)
+	{
+		return std::pow(10.0, decibels / 20.0);
+	}
+
+	Json channelOf(Client& client, ObjectId id)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& item : project.at("channels"))
+			if (item.at("id") == id)
+				return item;
+		FAIL("no channel " << id);
+	}
+
+	Json cueSends(Json items)
+	{
+		return {{"cueSends", std::move(items)}};
+	}
+
+	// An audio track that monitors a sine from the dummy device's input and passes it to the main mix, with room for
+	// cue mixes on further device outputs.
+	class Cues
+	{
+	public:
+		explicit Cues(int outputs, const std::string& format = {})
+		{
+			run(client, "audio.setDevice",
+				{{"blockSize", 64}, {"inputChannels", 3}, {"outputChannels", outputs}, {"captureSeconds", 1},
+					{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+			Json parameters = {{"type", "audio"}};
+			if (!format.empty())
+				parameters["format"] = format;
+			const Json added = run(client, "track.add", std::move(parameters));
+			track = added.at("channel").at("id").get<ObjectId>();
+			if (format == "mono")
+			{
+				const Json input =
+					run(client, "bus.add", {{"direction", "input"}, {"name", "Mono In"}, {"channels", 1}});
+				set({{"input", input.at("bus").at("id")}});
+			}
+			set({{"monitor", true}});
+		}
+
+		Json set(Json parameters)
+		{
+			parameters["channel"] = track;
+			return run(client, "channel.set", std::move(parameters)).at("channel");
+		}
+
+		Json addCue(const std::vector<std::string>& ports, const std::string& format = "stereo")
+		{
+			return run(client, "cue.add", {{"format", format}, {"ports", ports}}).at("cue");
+		}
+
+		std::vector<float> output(int channel, int64_t frames, int64_t start = 0)
+		{
+			return run(client, "audio.capture", {{"channel", channel}, {"start", start}, {"frames", frames}})
+				.at("samples")
+				.get<std::vector<float>>();
+		}
+
+		Engine engine;
+		Client client{engine};
+		ObjectId track = 0;
+	};
+
+	// The sine as the track alone passes it on.
+	const std::vector<float>& sine()
+	{
+		static const std::vector<float> samples = []
+		{
+			Cues cues(2);
+			run(cues.client, "audio.render", {{"frames", 4000}});
+			return cues.output(0, 4000);
+		}();
+		return samples;
+	}
+
+	void checkGain(const std::vector<float>& output, const std::function<double(size_t)>& gainAt, int64_t offset = 0)
+	{
+		size_t wrong = 0;
+		size_t first = 0;
+		for (size_t i = 0; i < output.size(); ++i)
+			if (std::abs(output[i] - (sine()[static_cast<size_t>(offset) + i] * gainAt(i))) > 1e-6 && wrong++ == 0)
+				first = i;
+		INFO(wrong << " wrong frames, the first at " << first << ": " << output[first] << " instead of "
+				   << sine()[static_cast<size_t>(offset) + first] * gainAt(first));
+		CHECK(wrong == 0);
+	}
+
+	void checkGain(const std::vector<float>& output, double constant, int64_t offset = 0)
+	{
+		checkGain(output, [constant](size_t) { return constant; }, offset);
+	}
+}
+
+TEST_CASE("eight cue mixes render their sends on their own hardware outputs", "[integration]")
+{
+	Cues cues(18);
+	for (int slot = 1; slot <= 8; ++slot)
+	{
+		const int first = 3 + ((slot - 1) * 2);
+		const Json cue = cues.addCue({"Output " + std::to_string(first), "Output " + std::to_string(first + 1)});
+		CHECK(cue.at("slot") == slot);
+		CHECK(cue.at("format") == "stereo");
+	}
+	Json items = Json::array();
+	for (int slot = 1; slot <= 8; ++slot)
+		items.push_back({{"cue", slot}, {"on", true}, {"level", -1.0 * (slot - 1)}});
+	cues.set(cueSends(std::move(items)));
+	run(cues.client, "audio.render", {{"frames", 1000}});
+	for (int slot = 1; slot <= 8; ++slot)
+	{
+		const int channel = 2 + ((slot - 1) * 2);
+		const double expected = gain(-1.0 * (slot - 1));
+		INFO("cue mix " << slot);
+		checkGain(cues.output(channel, 1000), expected);
+		checkGain(cues.output(channel + 1, 1000), expected);
+	}
+	// The main mix still carries the track alone.
+	checkGain(cues.output(0, 1000), 1.0);
+	checkGain(cues.output(1, 1000), 1.0);
+}
+
+TEST_CASE("cue sends follow the fader or play before it, pan, and switch off", "[integration]")
+{
+	Cues cues(6);
+	cues.addCue({"Output 3", "Output 4"});
+	cues.addCue({"Output 5", "Output 6"});
+	cues.set({{"volume", -20.0},
+		{"cueSends",
+			{{{"cue", 1}, {"on", true}, {"level", -6.0}, {"preFader", true}},
+				{{"cue", 2}, {"on", true}, {"level", 0.0}, {"preFader", false}, {"pan", -1.0}}}}});
+	run(cues.client, "audio.render", {{"frames", 1000}});
+	checkGain(cues.output(2, 1000), gain(-6.0));
+	checkGain(cues.output(3, 1000), gain(-6.0));
+	checkGain(cues.output(4, 1000), gain(-20.0));
+	checkGain(cues.output(5, 1000), 0.0);
+
+	cues.set(cueSends({{{"cue", 1}, {"on", false}}, {{"cue", 2}, {"on", false}}}));
+	run(cues.client, "audio.render", {{"frames", 1000}});
+	checkGain(cues.output(2, 500, 1500), 0.0, 1500);
+	checkGain(cues.output(4, 500, 1500), 0.0, 1500);
+
+	// Muted, a pre-fader cue send still plays, while a post-fader one is silent.
+	Cues muted(6);
+	muted.addCue({"Output 3", "Output 4"});
+	muted.addCue({"Output 5", "Output 6"});
+	muted.set({{"mute", true},
+		{"cueSends",
+			{{{"cue", 1}, {"on", true}, {"level", -6.0}, {"preFader", true}},
+				{{"cue", 2}, {"on", true}, {"preFader", false}}}}});
+	run(muted.client, "audio.render", {{"frames", 1000}});
+	checkGain(muted.output(2, 1000), gain(-6.0));
+	checkGain(muted.output(3, 1000), gain(-6.0));
+	checkGain(muted.output(4, 1000), 0.0);
+	checkGain(muted.output(5, 1000), 0.0);
+}
+
+TEST_CASE("a mono channel's cue send pans with the project's pan law", "[integration]")
+{
+	Cues mono(4, "mono");
+	mono.addCue({"Output 3", "Output 4"});
+	mono.set(cueSends({{{"cue", 1}, {"on", true}, {"pan", -1.0}}}));
+	run(mono.client, "audio.render", {{"frames", 1000}});
+	checkGain(mono.output(2, 1000), 1.0);
+	checkGain(mono.output(3, 1000), 0.0);
+}
+
+TEST_CASE("cue mixes validate their commands, keep their settings across undo and round-trip", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	CHECK_THAT(reject(client, "cue.add", {{"format", "mono"}, {"ports", {"A", "B"}}}), ContainsSubstring("port"));
+	for (int slot = 1; slot <= 8; ++slot)
+	{
+		const Json cue = run(client, "cue.add",
+			{{"format", "stereo"}, {"ports", {"Cue L" + std::to_string(slot), "Cue R" + std::to_string(slot)}}})
+							 .at("cue");
+		CHECK(cue.at("slot") == slot);
+		CHECK(cue.at("name") == "Cue " + std::to_string(slot));
+	}
+	CHECK_THAT(reject(client, "cue.add", {{"format", "stereo"}}), ContainsSubstring("eight"));
+	CHECK_THAT(reject(client, "channel.set", {{"channel", track}, {"cueSends", Json::array({{{"cue", 9}}})}}),
+		ContainsSubstring("cue"));
+
+	Json sends = Json::array();
+	sends.push_back({{"cue", 1}, {"on", true}, {"level", -6.0}, {"pan", 0.25}, {"preFader", true}});
+	sends.push_back({{"cue", 2}, {"on", true}, {"level", 12.0}});
+	run(client, "channel.set", {{"channel", track}, {"cueSends", std::move(sends)}});
+	Json channel = channelOf(client, track);
+	CHECK(channel.at("cueSends").size() == 8);
+	CHECK(channel.at("cueSends")[0].at("on") == true);
+	CHECK(channel.at("cueSends")[0].at("level") == -6.0);
+	CHECK(channel.at("cueSends")[0].at("pan") == 0.25);
+	CHECK(channel.at("cueSends")[0].at("preFader") == true);
+	CHECK(channel.at("cueSends")[1].at("level") == 6.0); // clamped to the maximum volume
+	CHECK_THAT(
+		reject(client, "channel.set", {{"channel", track}, {"cueSends", Json::array({{{"cue", 1}, {"pan", 2.0}}})}}),
+		ContainsSubstring("pan"));
+
+	const Json saved = run(client, "project.get");
+	const Json savedChannel = channelOf(client, track);
+	run(client, "cue.set", {{"slot", 1}, {"name", "Vocals"}});
+	CHECK(run(client, "project.get").at("cueMixes")[0].at("name") == "Vocals");
+	run(client, "cue.remove", {{"slot", 2}});
+	CHECK(run(client, "project.get").at("cueMixes").size() == 7);
+	CHECK(channelOf(client, track).at("cueSends")[1].at("on") == false);
+	run(client, "history.undo");
+	CHECK(channelOf(client, track).at("cueSends")[1].at("on") == true);
+	CHECK(run(client, "project.get").at("cueMixes")[1].at("slot") == 2);
+	run(client, "history.undo");
+	CHECK(run(client, "project.get").at("cueMixes")[0].at("name") == "Cue 1");
+
+	const Project roundTrip = projectFromJson(toJson(projectFromJson(saved)));
+	CHECK(roundTrip.cueMixes.size() == 8);
+	for (size_t slot = 0; slot < roundTrip.cueMixes.size(); ++slot)
+	{
+		const CueMix& cue = roundTrip.cueMixes[slot];
+		CHECK(cue.slot == slot + 1);
+		CHECK(cue.name == "Cue " + std::to_string(slot + 1));
+		CHECK(cue.ports.size() == 2);
+	}
+	const CueSend& send = roundTrip.channels.at(track).cueSends[0];
+	CHECK(send.on);
+	CHECK(send.level == -6.0);
+	CHECK(send.pan == 0.25);
+	CHECK(send.preFader);
+
+	Json older = toJson(projectFromJson(saved));
+	older.erase("cueMixes");
+	for (Json& item : older.at("channels"))
+		item.erase("cueSends");
+	const Project loaded = projectFromJson(older);
+	CHECK(loaded.cueMixes.empty());
+	CHECK(loaded.channels.at(track).cueSends[0] == CueSend{});
+
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "cue-mixes.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "project.get").at("cueMixes") == saved.at("cueMixes"));
+	const Json reloaded = channelOf(client, track);
+	CHECK(reloaded.at("cueSends") == savedChannel.at("cueSends"));
+}

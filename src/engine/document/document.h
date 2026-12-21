@@ -257,6 +257,39 @@ namespace gnubase::engine
 	// An audio channel has this many sends (reference manual p. 542).
 	inline constexpr size_t g_maxSends = 8;
 
+	// One of an audio channel's eight cue sends (#1865, docs/features/control-room.md): a share of its audio for a cue
+	// mix, before or after its fader, at a level and pan.
+	struct CueSend
+	{
+		bool on = false;
+		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
+		double pan = 0.0;      // -1 left, 0 center, 1 right
+		bool preFader = false; // before the fader, so it doesn't follow the fader or the mute button
+	};
+
+	inline bool operator==(const CueSend& a, const CueSend& b)
+	{
+		return std::tie(a.on, a.level, a.pan, a.preFader) == std::tie(b.on, b.level, b.pan, b.preFader);
+	}
+
+	// A project has at most this many cue mixes (#1865).
+	inline constexpr size_t g_maxCueMixes = 8;
+
+	// A cue mix: one of up to eight cue channels that play cue sends to its device ports (#1865).
+	struct CueMix
+	{
+		ObjectId id = 0;
+		uint8_t slot = 0; // 1 to g_maxCueMixes, its number, which its cue sends are keyed by
+		std::string name;
+		ChannelFormat format = ChannelFormat::Stereo;
+		std::vector<std::string> ports; // the device port of each channel by name; empty for none
+	};
+
+	inline bool operator==(const CueMix& a, const CueMix& b)
+	{
+		return std::tie(a.id, a.slot, a.name, a.format, a.ports) == std::tie(b.id, b.slot, b.name, b.format, b.ports);
+	}
+
 	// An audio channel has this many direct routing slots (reference manual p. 492).
 	inline constexpr size_t g_maxDirectRoutes = 8;
 
@@ -487,6 +520,9 @@ namespace gnubase::engine
 		// Audio channels: the sends, in the order of their numbers 1 to 8.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::array<Send, g_maxSends> sends = {};
+		// Audio channels: the sends to the cue mixes, by their slot numbers 1 to 8.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
+		std::array<CueSend, g_maxCueMixes> cueSends = {};
 		// Audio channels: direct routing, after the fader and panner.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		DirectRouting directRouting = {};
@@ -2261,6 +2297,7 @@ namespace gnubase::engine
 		ObjectId nextId = 1;
 
 		std::vector<Bus> busses;      // in the order they are shown
+		std::vector<CueMix> cueMixes; // in slot order, at most g_maxCueMixes
 		std::vector<ObjectId> tracks; // top-level tracks, from top to bottom
 		std::map<ObjectId, Track> trackById;
 		std::map<ObjectId, Channel> channels;
@@ -2556,13 +2593,13 @@ namespace gnubase::engine
 				a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
 				a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections,
-				a.sends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
+				a.sends, a.cueSends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
 				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots, b.notes, b.sections,
-				b.sends, b.directRouting, b.instrumentActive, b.instrumentSideChain);
+				b.sends, b.cueSends, b.directRouting, b.instrumentActive, b.instrumentSideChain);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)
