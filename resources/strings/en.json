@@ -2309,6 +2309,7 @@
 	},
 	"preferences.resetOnStop": "Reset on Stop",
 	"preferences.retrospectiveEvents": "Retrospective Record Buffer Size in Events",
+	"preferences.runSetupOnCreateNewProject": "Run Setup on Create New Project",
 	"preferences.scale": "Scale",
 	"preferences.scaleName": "{name} scale",
 	"preferences.scores": "Scores",

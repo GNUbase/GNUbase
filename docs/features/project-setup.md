@@ -66,7 +66,11 @@ so MCP and Lua scripts can do all it does.
 - **Opening it.** The UI command `window.projectSetup` opens it, modal, in the window it runs in
   (`app::AppUi::openProjectSetup`): Project > Project Setup... and a click on the status line's record format (p. 71)
   run it. The manual names no key for it, so it has none. As for the studio setup dialog, there is one: running the
-  command while it is open brings it to the front.
+  command while it is open brings it to the front. With the user setting `project.runSetupOnCreateNewProject` on (the
+  General page of the preferences, p. 128), it opens after the user creates a new project in the start screen: Create
+  Empty Project, Create with a template, and File > New Project's start screen. Opening an existing project, startup,
+  and internal project creation that is not the user creating a new project don't open it; Cancel leaves the new
+  project as it is.
 - **What it shows.** The reference's sections: Project Duration (Start, Length, as timecodes at the project's frame
   rate), Project Frame Rate, Project Time Displays (Time Format, Bar Offset), Record File Format (Sample Rate, Conform
   Audio Files, Bit Depth, Record File Type) and Other Project Settings (Stereo Pan Law, Volume Max). A value the lists
@@ -94,8 +98,8 @@ so MCP and Lua scripts can do all it does.
 ## Not yet
 
 - The reference's Get Frame Rate From Video, Time Offset for the other formats, Author and Company, Hermode tuning,
-  the project location with Show in Explorer, the "Run Setup on Create New Project" preference, and sample rates the
-  audio device doesn't support shown in another color.
+  the project location with Show in Explorer, and sample rates the audio device doesn't support shown in another
+  color.
 
 ## Tests
 
@@ -109,6 +113,10 @@ shows, undone in one step, and doesn't with Conform Audio Files off; an unsaved 
 is missing, whether a clip uses it or not, the others at the new rate, takes the new rate without asking for a save; the
 status line shows a new record bit depth, follows undo and opens the dialog with a click; Project > Project Setup...
 opens it, and Escape closes it without a change.
+`tests/projectfiles_tests.cpp`: Run Setup on Create New Project is off by default and opens no dialog, on it opens
+Project Setup for a Create Empty Project and a template, Cancel leaves the new project in place, and `project.new`
+through the engine API or opening an existing project doesn't open it. `tests/preferences_tests.cpp`: the setting is a
+preference, off by default and saved in the settings file, and the General page shows and changes it.
 `tests/dawproject_tests.cpp`: `project.load` clamps rates below and above the bounds, reports each repair and preserves
 the GNUbase-only data through another save and load; a linear marker at one second keeps its time at both bounds,
 non-positive rates keep sample counts, and tiny rates saturate linear positions and ruler offsets safely while zero

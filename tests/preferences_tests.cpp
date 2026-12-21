@@ -242,6 +242,29 @@ TEST_CASE("Select Channel/Track on Solo is a preference, off by default", "[unit
 	CHECK(setting(client, "ui.selectOnSolo") == true);
 }
 
+TEST_CASE("Run Setup on Create New Project is a preference, off by default and saved in the settings file", "[unit]")
+{
+	const test::TempDir dir;
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		const Json list = run(client, "settings.list");
+		CHECK(entryOf(list, "project.runSetupOnCreateNewProject").at("preference") == true);
+		CHECK(entryOf(list, "project.runSetupOnCreateNewProject").at("schema").at("type") == "boolean");
+		CHECK(entryOf(list, "project.runSetupOnCreateNewProject").at("default") == false);
+		CHECK(setting(client, "project.runSetupOnCreateNewProject") == false);
+		CHECK(
+			run(client, "settings.set", {{"key", "project.runSetupOnCreateNewProject"}, {"value", true}}).at("value") ==
+			true);
+		CHECK(setting(client, "project.runSetupOnCreateNewProject") == true);
+	}
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		CHECK(setting(client, "project.runSetupOnCreateNewProject") == true);
+	}
+}
+
 TEST_CASE("the event display's preferences are user settings with their defaults and limits", "[unit]")
 {
 	// Reference manual pp. 1603-1604, 1607 (#1313): what the event display shows of events and parts.
@@ -443,6 +466,24 @@ TEST_CASE("the preferences dialog shows each preference and changes it through t
 	CHECK(!checked(app, "#pref-ui-removeTracksWarning"));
 	CHECK(element(app, "#pref-project-autoSaveInterval").at("value") == "1");
 	CHECK(element(app, "#pref-audio-broadcastDescription").at("value") == "Changed <&\">"); // #580
+}
+
+TEST_CASE("the General page shows and changes Run Setup on Create New Project", "[ui]")
+{
+	test::UiApp app({1000, 760});
+	openDialog(app);
+	page(app, "general");
+	CHECK(!checked(app, "#pref-project-runSetupOnCreateNewProject"));
+	click(app, "#pref-project-runSetupOnCreateNewProject");
+	CHECK(checked(app, "#pref-project-runSetupOnCreateNewProject"));
+	click(app, "#preferences-ok");
+	CHECK(closed(app));
+	CHECK(app.call("settings.get", {{"key", "project.runSetupOnCreateNewProject"}}).at("value") == true);
+	openDialog(app);
+	page(app, "general");
+	CHECK(checked(app, "#pref-project-runSetupOnCreateNewProject"));
+	click(app, "#preferences-cancel");
+	CHECK(closed(app));
 }
 
 TEST_CASE("the preferences dialog's Apply, Cancel and Defaults", "[ui]")
@@ -698,7 +739,7 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	click(app, "#preferences-save-preset");
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value").at("General") ==
 		Json({{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
-			{"project.autoSaveInterval", 15}}));
+			{"project.autoSaveInterval", 15}, {"project.runSetupOnCreateNewProject", false}}));
 	click(app, "#preferences-cancel");
 	CHECK(closed(app));
 	CHECK(app.call("settings.get", {{"key", "project.autoSaveFiles"}}).at("value") == 5);
@@ -727,7 +768,7 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value") ==
 		Json({{"General",
 			{{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
-				{"project.autoSaveInterval", 15}}}}));
+				{"project.autoSaveInterval", 15}, {"project.runSetupOnCreateNewProject", false}}}}));
 	CHECK(element(app, "#preferences-preset").at("value") == "");
 
 	// Delete without a chosen preset says why and leaves the name field alone.
