@@ -405,8 +405,8 @@ TEST_CASE("arranging to an external timecode: the timecode is a time along the c
 	gnubase::test::Audio file;
 	file.channels = 1;
 	file.sampleRate = 48000;
-	constexpr int64_t clipStart = 10 * 48000;
-	constexpr int64_t clipFrames = 2 * 48000;
+	constexpr int64_t clipStart = int64_t{10} * 48000;
+	constexpr int64_t clipFrames = int64_t{2} * 48000;
 	for (int64_t f = 0; f < clipFrames; ++f)
 		file.samples.push_back(static_cast<float>(f + 1) / 65536.0f);
 	const std::filesystem::path wav = dir.path() / "ramp.wav";
