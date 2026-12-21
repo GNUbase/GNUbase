@@ -1159,8 +1159,8 @@ namespace gnubase::app
 						const ui::Window* window = m_docking.windowOf("sampler");
 						ui::FileDialog dialog;
 						dialog.title = "Import Audio File";
-						dialog.filters = {
-							{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"}, {"All files", "*"}};
+						dialog.filters = {{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"},
+							{"All files", "*"}};
 						dialog.parent = (window != nullptr ? *window : m_main).id();
 						chooseProjectFile(dialog,
 							[this, track, keepSettings](const std::filesystem::path& file)
@@ -1190,8 +1190,8 @@ namespace gnubase::app
 						const ui::Window* window = m_docking.windowOf("drumMachine");
 						ui::FileDialog dialog;
 						dialog.title = "Load Sample";
-						dialog.filters = {
-							{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"}, {"All files", "*"}};
+						dialog.filters = {{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"},
+							{"All files", "*"}};
 						dialog.parent = (window != nullptr ? *window : m_main).id();
 						chooseProjectFile(dialog,
 							[this, track, pad](const std::filesystem::path& file)
@@ -1253,7 +1253,8 @@ namespace gnubase::app
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
 				chooseImport(window, "Import Medium",
-					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"}, {"All files", "*"}}, true, true);
+					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"}, {"All files", "*"}},
+					true, true);
 			}});
 		const auto insertPoolClips = [this](bool oneTrack)
 		{
@@ -1402,7 +1403,8 @@ namespace gnubase::app
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
 				chooseImport(window, "Import Audio Files",
-					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"}, {"All files", "*"}}, true, false);
+					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"}, {"All files", "*"}},
+					true, false);
 			}});
 		// File > Import > MIDI File asks first whether to create a new project (reference manual p. 365, #478).
 		m_keys.add({"file.importMidi",
@@ -4531,7 +4533,8 @@ namespace gnubase::app
 					return engine::Json::object();
 				ui::FileDialog dialog;
 				dialog.title = m_strings.text("metronomeSetup.chooseSound");
-				dialog.filters = {{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"}, {"All files", "*"}};
+				dialog.filters = {
+					{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"}, {"All files", "*"}};
 				dialog.parent = m_main.id();
 				for (const ui::Window* window : m_shell.windows())
 					if (&window->context() == field->GetContext())

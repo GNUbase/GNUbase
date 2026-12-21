@@ -419,6 +419,48 @@ TEST_CASE("audioFile.import always converts MP3 and Ogg Vorbis files to WAV file
 		utf8(song.media / "song-3.wav"));
 }
 
+TEST_CASE("audioFile.import converts AAC files in M4A containers and ADTS streams to WAV files at their length",
+	"[integration]")
+{
+	SavedProject song;
+	fs::create_directories(song.library);
+	fs::copy_file(dataFile("aac-stereo-48000.m4a"), song.library / "voice.m4a");
+	fs::copy_file(dataFile("aac-stereo-44100.aac"), song.library / "raw.aac");
+	const std::vector<std::string> files{utf8(song.library / "voice.m4a"), utf8(song.library / "raw.aac")};
+	const Json result = importAudio(song.client, {{"files", files}});
+	const Json project = run(song.client, "project.get");
+
+	// As the MP3 and Ogg Vorbis files: 32-bit float WAV files at their own sample rate with the signal they decode to,
+	// without the encoder's delay and padding; the clips and tracks keep the names of the files imported.
+	const std::vector<std::pair<double, int64_t>> expected{{48000.0, 12000}, {44100.0, 11264}};
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		const std::string stem = fs::u8path(files[i]).stem().u8string();
+		INFO(stem);
+		const std::string wav = utf8(song.media / (stem + ".wav"));
+		const Json media = byId(project.at("media"), result.at("media")[i]);
+		CHECK(media.at("path") == wav);
+		CHECK(media.at("sampleRate") == expected[i].first);
+		CHECK(media.at("length") == expected[i].second);
+		const AudioFileInfo info = AudioFileReader::open(wav)->info();
+		CHECK(info.format == AudioFormat::Wav);
+		CHECK(info.sampleFormat == SampleFormat::Float32);
+		CHECK(info.frames == expected[i].second);
+		CHECK(readAll(wav) == readAll(files[i]));
+		const Json event = byId(project.at("audioEvents"), result.at("events")[i]);
+		CHECK(byId(project.at("clips"), event.at("clip")).at("name") == stem);
+	}
+
+	// A file that is cut off fails the import with the reason, and leaves nothing behind.
+	std::vector<char> cut(fs::file_size(song.library / "voice.m4a") / 2);
+	std::ifstream(song.library / "voice.m4a", std::ios::binary)
+		.read(cut.data(), static_cast<std::streamsize>(cut.size()));
+	std::ofstream(song.library / "cut.m4a", std::ios::binary)
+		.write(cut.data(), static_cast<std::streamsize>(cut.size()));
+	CHECK_THAT(importFailed(song.client, {{"files", {utf8(song.library / "cut.m4a")}}}), ContainsSubstring("cut off"));
+	CHECK(!fs::exists(song.media / "cut.wav"));
+}
+
 TEST_CASE("audioFile.import converts MP3 and Ogg Vorbis files of an unsaved project into its recordings folder",
 	"[integration]")
 {

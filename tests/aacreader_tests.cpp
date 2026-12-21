@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// AAC audio files (#1872): M4A containers and raw ADTS streams decode through AudioFileReader like the other formats,
+// without the encoder's delay and padding, and damaged files fail with an error.
+//
+// The fixtures are a quarter of a second of two sines per channel, encoded with a reference AAC-LC encoder at 96
+// kbit/s:
+//   ffmpeg -f lavfi -i "aevalsrc=0.4*sin(2*PI*440*t)+0.15*sin(2*PI*2093*t)*sin(2*PI*3*t)|0.3*sin(2*PI*660*t)+
+//          0.1*sin(2*PI*3136*t):s=44100:c=stereo:d=0.25" -c:a aac -b:a 96k -aac_pns 0 aac-stereo-44100.m4a
+// (mono: the first channel only; 48 kHz: s=48000; .aac: -f adts). Without noise substitution, whose random numbers are
+// not the same in every decoder. The .wav files next to them are that encoder's decoder's output as 16-bit files: of an
+// M4A file from the start of its edit list, for as long as the quarter second; of the ADTS stream without its first
+// block, which FAAD2 doesn't give (see aac-import.md).
+// aac-stereo-44100-itunsmpb.m4a is aac-stereo-44100.m4a with the edit list renamed and an iTunSMPB tag that says 1024
+// frames of delay and 10000 frames of audio.
+#include "engine/audiofile/audiofile.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace gnubase::engine;
+namespace test = gnubase::test;
+using Catch::Matchers::ContainsSubstring;
+
+namespace
+{
+	std::string dataFile(const std::string& name)
+	{
+		return (std::filesystem::path(GNUBASE_TEST_DATA_DIR) / name).u8string();
+	}
+
+	test::Audio readAll(AudioFileReader& reader)
+	{
+		test::Audio audio;
+		audio.channels = reader.info().channels;
+		audio.sampleRate = static_cast<int>(reader.info().sampleRate);
+		const auto channels = static_cast<size_t>(audio.channels);
+		std::vector<float> buffer(1000 * channels);
+		while (const size_t frames = reader.read(buffer.data(), 1000))
+			audio.samples.insert(
+				audio.samples.end(), buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(frames * channels));
+		return audio;
+	}
+
+	test::Audio readAll(const std::string& path)
+	{
+		const auto reader = AudioFileReader::open(path);
+		return readAll(*reader);
+	}
+
+	std::vector<char> bytesOf(const std::string& path)
+	{
+		std::ifstream file(std::filesystem::u8path(path), std::ios::binary);
+		return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	}
+
+	std::string write(const test::TempDir& dir, const std::string& name, const std::vector<char>& bytes)
+	{
+		const std::string path = (dir.path() / name).u8string();
+		std::ofstream(std::filesystem::u8path(path), std::ios::binary)
+			.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+		return path;
+	}
+
+	struct Fixture
+	{
+		const char* name;
+		const char* reference;
+		int channels;
+		double sampleRate;
+		int64_t frames;
+	};
+
+	// Gapless: the M4A files decode to the quarter second they were made from, whatever their encoder added. The ADTS
+	// stream has no such information and decodes to its 12 blocks of 1024 frames less the first, which no decoder
+	// gives complete.
+	const std::vector<Fixture> g_fixtures{
+		{"aac-mono-44100.m4a", "aac-mono-44100.wav", 1, 44100.0, 11025},
+		{"aac-stereo-44100.m4a", "aac-stereo-44100.wav", 2, 44100.0, 11025},
+		{"aac-stereo-48000.m4a", "aac-stereo-48000.wav", 2, 48000.0, 12000},
+		{"aac-stereo-44100.aac", "aac-stereo-44100-adts.wav", 2, 44100.0, 11264},
+	};
+}
+
+TEST_CASE("AAC files in M4A containers and ADTS streams decode to the reference decoder's signal", "[integration]")
+{
+	for (const Fixture& fixture : g_fixtures)
+	{
+		INFO(fixture.name);
+		const auto reader = AudioFileReader::open(dataFile(fixture.name));
+		const AudioFileInfo& info = reader->info();
+		CHECK(info.format == AudioFormat::Aac);
+		CHECK(info.sampleFormat == SampleFormat::Float32);
+		CHECK(info.channels == fixture.channels);
+		CHECK(info.sampleRate == fixture.sampleRate);
+		CHECK(info.frames == fixture.frames);
+
+		const test::Audio decoded = readAll(*reader);
+		CHECK(static_cast<int64_t>(decoded.frames()) == fixture.frames);
+		// The reference is a 16-bit file, and another decoder's float rounding adds to its steps.
+		const test::AudioDiff diff = test::compareAudio(decoded, readAll(dataFile(fixture.reference)), 5e-4f);
+		INFO(diff.report);
+		CHECK(diff.equal);
+	}
+}
+
+TEST_CASE("AAC files give their speakers", "[unit]")
+{
+	const auto mono = AudioFileReader::open(dataFile("aac-mono-44100.m4a"));
+	REQUIRE(mono->info().channelSpeakers.has_value());
+	CHECK(mono->info().channelSpeakers->at(0) == 0x4U); // front center
+
+	const auto stereo = AudioFileReader::open(dataFile("aac-stereo-44100.m4a"));
+	REQUIRE(stereo->info().channelSpeakers.has_value());
+	CHECK(stereo->info().channelSpeakers->at(0) == 0x1U); // front left
+	CHECK(stereo->info().channelSpeakers->at(1) == 0x2U); // front right
+}
+
+TEST_CASE("an iTunSMPB tag sets the start and the length of a file without an edit list", "[integration]")
+{
+	const auto reader = AudioFileReader::open(dataFile("aac-stereo-44100-itunsmpb.m4a"));
+	CHECK(reader->info().frames == 10000);
+	const test::Audio decoded = readAll(*reader);
+	REQUIRE(decoded.frames() == 10000);
+
+	// The same signal as the file whose edit list starts after the same 1024 frames, up to where the tag ends it.
+	test::Audio expected = readAll(dataFile("aac-stereo-44100.wav"));
+	expected.samples.resize(10000 * 2);
+	const test::AudioDiff diff = test::compareAudio(decoded, expected, 5e-4f);
+	INFO(diff.report);
+	CHECK(diff.equal);
+}
+
+TEST_CASE("an AAC file reads on where seek says", "[integration]")
+{
+	for (const Fixture& fixture : g_fixtures)
+	{
+		INFO(fixture.name);
+		const std::string path = dataFile(fixture.name);
+		const test::Audio whole = readAll(path);
+		const auto reader = AudioFileReader::open(path);
+		const auto channels = static_cast<size_t>(fixture.channels);
+		// Across block borders, at the start again after reading on, and a few frames from the end.
+		for (const int64_t frame : {int64_t{4321}, int64_t{1024}, int64_t{17}, int64_t{0}, fixture.frames - 20})
+		{
+			INFO(frame);
+			reader->seek(frame);
+			std::vector<float> buffer(40 * channels);
+			REQUIRE(reader->read(buffer.data(), 10) == 10);
+			for (size_t i = 0; i < 10 * channels; ++i)
+				CHECK(std::abs(buffer[i] - whole.samples[(static_cast<size_t>(frame) * channels) + i]) < 1e-4f);
+		}
+		reader->seek(fixture.frames);
+		std::vector<float> buffer(channels);
+		CHECK(reader->read(buffer.data(), 1) == 0);
+		CHECK_THROWS_AS(reader->seek(fixture.frames + 1), AudioFileError);
+	}
+}
+
+TEST_CASE("a file cut off or damaged fails with an error, not a crash", "[integration]")
+{
+	const test::TempDir dir;
+
+	// An M4A file's movie box is at its end: cut anywhere before it, there is none, so nothing says what is in it.
+	const std::vector<char> m4a = bytesOf(dataFile("aac-stereo-44100.m4a"));
+	for (const size_t size : {size_t{0}, size_t{3}, size_t{8}, size_t{24}, m4a.size() / 2, m4a.size() - 9})
+	{
+		INFO(size);
+		const std::string path = write(dir, "cut.m4a", {m4a.begin(), m4a.begin() + static_cast<std::ptrdiff_t>(size)});
+		CHECK_THROWS_AS(AudioFileReader::open(path), AudioFileError);
+	}
+
+	// Garbage after a file type box, and a movie box without tracks.
+	std::vector<char> garbage(m4a.begin(), m4a.begin() + 24);
+	garbage.insert(garbage.end(), 200, '\x5a');
+	CHECK_THROWS_AS(AudioFileReader::open(write(dir, "garbage.m4a", garbage)), AudioFileError);
+	std::vector<char> noTrack(m4a.begin(), m4a.begin() + 24);
+	for (const char byte : {'\0', '\0', '\0', '\x08', 'm', 'o', 'o', 'v'})
+		noTrack.push_back(byte);
+	CHECK_THROWS_AS(AudioFileReader::open(write(dir, "no-track.m4a", noTrack)), AudioFileError);
+
+	// An ADTS stream cut in the middle of a frame, one with nothing but a header, and one that goes bad half way.
+	const std::vector<char> adts = bytesOf(dataFile("aac-stereo-44100.aac"));
+	const std::string cut =
+		write(dir, "cut.aac", {adts.begin(), adts.begin() + static_cast<std::ptrdiff_t>(adts.size() / 2)});
+	CHECK_THROWS_WITH(AudioFileReader::open(cut), ContainsSubstring("cut off"));
+	CHECK_THROWS_AS(AudioFileReader::open(write(dir, "header.aac", {adts.begin(), adts.begin() + 7})), AudioFileError);
+	std::vector<char> bad = adts;
+	const auto first = static_cast<size_t>(((bad[3] & 3) << 11) | ((bad[4] & 0xff) << 3) | ((bad[5] & 0xff) >> 5));
+	bad[first] = '\0'; // the second frame has no sync word
+	CHECK_THROWS_WITH(AudioFileReader::open(write(dir, "bad.aac", bad)), ContainsSubstring("damaged"));
+
+	// Damage inside the audio data opens and reads, the blocks it hits in whatever way the decoder takes them; the
+	// length stays.
+	std::vector<char> damaged = m4a;
+	std::fill(damaged.begin() + 0x28 + 1500, damaged.begin() + 0x28 + 1800, '\xff'); // the mdat's data starts at 0x28
+	const auto reader = AudioFileReader::open(write(dir, "damaged.m4a", damaged));
+	CHECK(reader->info().frames == 11025);
+	CHECK(readAll(*reader).frames() == 11025);
+}

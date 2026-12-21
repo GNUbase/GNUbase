@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/audiofile/aacreader.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 
@@ -447,6 +448,8 @@ namespace gnubase::engine
 			return std::make_unique<FlacReader>(std::move(file), path);
 		if (is("OggS"))
 			return std::make_unique<VorbisReader>(std::move(file), path);
+		if (detail::looksLikeAac(file.get()))
+			return detail::openAacReader(std::move(file), path);
 		// MP3: an ID3 tag, or straight away an MPEG audio frame header, which starts with 11 set bits.
 		if ((size >= 3 && std::memcmp(magic.data(), "ID3", 3) == 0) ||
 			(size >= 2 && magic[0] == 0xff && (magic[1] & 0xe0) == 0xe0))
