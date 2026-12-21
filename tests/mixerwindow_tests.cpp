@@ -4158,7 +4158,7 @@ TEST_CASE("an editor opened after a channel last changed asks for no view when a
 	CHECK(views == 0);
 }
 
-TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[ui][slow]")
+TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[ui][slow][benchmark]")
 {
 #ifdef GNUBASE_SANITIZED
 	// Under tsan it took 190-220 s of its 300 s and timed out on a slower runner; the drag tests above check the reads.
