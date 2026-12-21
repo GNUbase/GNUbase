@@ -185,11 +185,12 @@ namespace gnubase::engine
 							continue;
 						if (output.status == OutputStatus::Note)
 							channel.notes.push_back({keySwitch, std::max<time::Samples>(keySwitch + 1, 1), output.data1,
-								midi::velocityFromMidi1(output.data2), on, true, 0});
+								midi::velocityFromMidi1(static_cast<uint8_t>(output.data2)), on, true, 0});
 						else if (output.status == OutputStatus::Controller)
 							channel.controllers.push_back({controllers, ControllerType::Control, output.data1,
-								midi::controllerFromMidi1(output.data2), on, {}, g_soundSlotPart});
-						else
+								midi::controllerFromMidi1(static_cast<uint8_t>(output.data2)), on, {},
+								g_soundSlotPart});
+						else if (output.status == OutputStatus::Program)
 							channel.controllers.push_back({controllers, ControllerType::Program, output.data1, g_noBank,
 								on, {}, g_soundSlotPart});
 					}
@@ -408,9 +409,15 @@ namespace gnubase::engine
 					slot != nullptr ? std::min(milliseconds(project, slot->attack), noteStart) : time::Samples{0};
 				channel.notes.push_back({noteStart - early, toSamples(project, noteEnd) - early, pitch, velocity,
 					playedChannel(note, sound, slot, trackChannel), false, 0, soundOutput(channel, sound)});
+				RenderNote& rendered = channel.notes.back();
+				if (slot != nullptr)
+				{
+					const midi::NoteAttribute attribute = midi::slotAttribute(*slot);
+					rendered.attributeType = attribute.type;
+					rendered.attributeData = attribute.data;
+				}
 				if (rolled)
 				{
-					RenderNote& rendered = channel.notes.back();
 					rendered.roll.seed = midi::rollSeed(part.id, id);
 					rendered.roll.probability = note.probability;
 					rendered.roll.velocityVariance = note.velocityVariance;

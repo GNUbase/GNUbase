@@ -878,6 +878,78 @@ TEST_CASE("MIDI files dropped on the event display follow the MIDI import settin
 	CHECK(listPart.at("notes").size() == 2);
 }
 
+TEST_CASE("File > Export > MIDI File exports through the save dialog and Export Options dialog", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	CHECK(elements(app, "#file-menu menuitem[command=\"file.exportMidi\"]").size() == 1);
+	CHECK(app.keys().canRun("file.exportMidi", app.main(), nullptr));
+
+	const Json added = app.call("track.add", {{"type", "midi"}, {"name", "Keys"}});
+	const uint64_t track = added.at("track").at("id").get<uint64_t>();
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	app.call("channel.set",
+		{{"channel", channel}, {"program", 5}, {"bank", 130}, {"midiVolume", 90}, {"midiPan", 64}, {"midiChannel", 2}});
+	const uint64_t part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * time::g_ticksPerQuarter}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	app.call("note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", time::g_ticksPerQuarter}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", time::g_ticksPerQuarter}, {"length", time::g_ticksPerQuarter}, {"pitch", 64},
+						{"velocity", 0.5}}}}});
+	app.call("transport.set", {{"left", 24000}, {"right", 96000}}); // the second quarter note to the bar's end
+	app.call("settings.set",
+		{{"values", {{"midi.exportResolution", 96}, {"midi.exportLocatorRange", true}, {"midi.exportType0", false}}}});
+
+	app.keys().run("file.exportMidi", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+	const auto pending = app.shell().fileDialogs().begin()->first;
+	CHECK(app.shell().fileDialogs().begin()->second.kind == ui::FileDialogKind::Save);
+	CHECK(app.shell().fileDialogs().begin()->second.filters.front().extensions.find("mid") != std::string::npos);
+	const std::filesystem::path file = dir.path() / "song";
+	CHECK(app.shell().answerFileDialog(pending, {file}));
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#midi-export-options-dialog").size() == 1; }));
+	CHECK(elements(app, "#midi-export-resolution")[0].at("value") == "96");
+	CHECK(checked(app, "#midi-export-locator-range"));
+	CHECK(!checked(app, "#midi-export-type0"));
+	CHECK(checked(app, "#midi-export-inspector-patch"));
+	click(app, "#midi-export-type0");
+	click(app, "#midi-export-options-dialog button.primary");
+	const std::filesystem::path written = dir.path() / "song.mid";
+	REQUIRE(app.waitUntil([&written] { return std::filesystem::exists(written); }));
+	const engine::midifile::File midi = engine::midifile::load(written.u8string());
+	CHECK(midi.format == 0);
+	CHECK(midi.ticksPerQuarter == 96);
+	REQUIRE(midi.tracks.size() == 1);
+	std::vector<int> notes;
+	bool program = false;
+	for (const engine::midifile::Event& event : midi.tracks[0].events)
+	{
+		if ((event.status & 0xF0) == 0x90)
+			notes.push_back(event.data1);
+		if ((event.status & 0xF0) == 0xC0 && event.data1 == 5)
+			program = true;
+	}
+	CHECK(notes == std::vector<int>{64}); // only the note in the locator range, moved to the file's start
+	CHECK(program);
+
+	// A failed export says why in the project error dialog.
+	app.keys().run("file.exportMidi", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {dir.path() / "missing" / "out.mid"}));
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#midi-export-options-dialog").size() == 1; }));
+	click(app, "#midi-export-options-dialog button.primary");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#project-error-dialog").size() == 1; }));
+	CHECK(elements(app, "#project-error-message")[0].value("text", std::string()).find("write") != std::string::npos);
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#project-error-dialog").empty(); }));
+}
+
 TEST_CASE("Audio file, MIDI file and tempo track imports that fail say why in a dialog", "[ui]")
 {
 	// #1976: a refusal reached only the log, so the import did nothing visible.

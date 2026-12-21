@@ -3887,6 +3887,13 @@ TEST_CASE("the audio part editor's toolbar applies quantize to the selected even
 	f.selects({f.first});
 	for (const char* id : {"apply", "presets", "soft", "warp", "panel"})
 		CHECK(f.elements(std::string("#ape-quantize-") + id).size() == 1);
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* editorZone = window->context().GetDocument(0)->GetElementById("main-zone");
+	REQUIRE(editorZone != nullptr);
+	// The button runs the command on the selection of the view the app took from the engine, which follows the editor's
+	// selection a step later: a click before it has no events to act on.
+	REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("edit.quantize", *window, editorZone); }));
 	f.click(of("#ape-quantize-apply"));
 	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == 0; }));
 	CHECK(f.event(f.second).at("position") == g_second + off);

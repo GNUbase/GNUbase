@@ -673,7 +673,7 @@ TEST_CASE("the main menu asks each command once per update and writes keys only 
 	document->Close();
 }
 
-TEST_CASE("the main menu's update reports its time per frame", "[ui][slow]")
+TEST_CASE("the main menu's update reports its time per frame", "[ui][slow][benchmark]")
 {
 	// A benchmark (#1901): the time of the main menu's update in an idle frame of the project window, with the default
 	// key commands and with a key command of the user's for every command, so that a regression shows in the output.

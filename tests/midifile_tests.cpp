@@ -1350,6 +1350,104 @@ TEST_CASE("midiFile commands reject what they can't do", "[integration]")
 	CHECK(run(client, "project.get").at("tracks").size() == 1); // nothing imported
 }
 
+TEST_CASE(
+	"midiFile.export writes inspector patch, volume and pan and automation, and round-trips them", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const Json added = run(client, "track.add", {{"type", "midi"}, {"name", "Keys"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set",
+		{{"channel", channel}, {"program", 5}, {"bank", 130}, {"midiVolume", 90}, {"midiPan", 64}, {"midiChannel", 2}});
+	const ObjectId part = run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
+							  .at("part")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", track}, {"target", {{"type", "controller"}, {"number", 1}, {"channel", 2}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.25}, {"shape", "step"}},
+					{{"position", g_quarter}, {"value", 0.5}, {"shape", "step"}}}}});
+
+	const auto controls = [](const midifile::File& file)
+	{
+		std::vector<std::tuple<int64_t, int, int, int>> found;
+		for (const midifile::Event& event : file.tracks.back().events)
+		{
+			if (!event.status || ((event.status & 0xF0) != 0xB0 && (event.status & 0xF0) != 0xC0))
+				continue;
+			found.emplace_back(event.tick, event.status, event.data1, event.data2);
+		}
+		return found;
+	};
+	const std::filesystem::path path = dir.path() / "options.mid";
+	run(client, "midiFile.export", {{"path", utf8(path)}});
+	CHECK(controls(midifile::load(utf8(path))).empty());
+	run(client, "midiFile.export",
+		{{"path", utf8(path)}, {"inspectorPatch", true}, {"inspectorVolumePan", true}, {"automation", true}});
+	const midifile::File options = midifile::load(utf8(path));
+	CHECK(controls(options) ==
+		std::vector<std::tuple<int64_t, int, int, int>>{{0, 0xB2, 0, 1}, {0, 0xB2, 32, 2}, {0, 0xC2, 5, 0},
+			{0, 0xB2, 7, 90}, {0, 0xB2, 10, 64}, {0, 0xB2, 1, 32}, {480, 0xB2, 1, 64}});
+
+	// Imported without extracting the settings and exported again with the options off, the events come back.
+	run(client, "project.new");
+	run(client, "midiFile.import",
+		{{"path", utf8(path)}, {"extractPatch", false}, {"extractVolumePan", false}, {"markers", false}});
+	const std::filesystem::path again = dir.path() / "again.mid";
+	run(client, "midiFile.export", {{"path", utf8(again)}});
+	CHECK(controls(midifile::load(utf8(again))) == controls(options));
+}
+
+TEST_CASE("midiFile.export applies MIDI modifiers, inserts and sends when their options are on", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const Json added = run(client, "track.add", {{"type", "midi"}, {"name", "Keys"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set",
+		{{"channel", channel}, {"modifiers", {{"transpose", 2}, {"velocityShift", 10}}},
+			{"midiInserts", {{"slots", {{{"effect", "transformer"}, {"parameters", {{"value", 5}}}}}}}},
+			{"midiSends", {{"slots", {{{"effect", "transformer"}, {"parameters", {{"value", 7}}}}}}}}});
+	const ObjectId part = run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
+							  .at("part")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	const auto notes = [&client, &dir](const char* name, const Json& options)
+	{
+		const std::filesystem::path path = dir.path() / name;
+		Json parameters = options;
+		parameters["path"] = utf8(path);
+		run(client, "midiFile.export", parameters);
+		const midifile::File file = midifile::load(utf8(path));
+		std::vector<std::pair<int, int>> found;
+		for (const midifile::Event& event : file.tracks.back().events)
+			if ((event.status & 0xF0) == 0x90)
+				found.emplace_back(event.data1, event.data2);
+		std::sort(found.begin(), found.end());
+		return found;
+	};
+	const std::vector<std::pair<int, int>> plain = {{60, 64}};
+	CHECK(notes("off.mid", Json::object()) == plain);
+	CHECK(notes("inserts.mid", Json{{"inserts", true}}) == std::vector<std::pair<int, int>>{{67, 74}});
+	CHECK(notes("sends.mid", Json{{"sends", true}}) == std::vector<std::pair<int, int>>{{60, 64}, {67, 64}});
+	CHECK(notes("both.mid", Json{{"inserts", true}, {"sends", true}}) ==
+		std::vector<std::pair<int, int>>{{67, 74}, {74, 74}});
+}
+
 TEST_CASE("MIDI marker files preserve an empty active marker track on a round trip", "[integration]")
 {
 	const test::TempDir dir;
