@@ -291,11 +291,17 @@ mode, and checks the channel settings window's title.
   errors still use English; `tests/localizeddialogs_ui_tests.cpp` audits the migrated editor windows and dialogs in
   pseudo mode, including a selected tempo event, a signature event, a user preset, the length error message and a Detect
   Silence analysis.
-- **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
-  and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
-  plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
-  arguments, reserved counts, catalog validation and the shipped English catalog. It also checks that unknown ids remain
-  visible and warn once across both lookup kinds and mode changes. `tests/localization_tests.cpp` scans literal
+- **Profile Manager.** Edit > Profile Manager takes its title, labels, buttons and messages from the table (`profiles.*`
+  and `common.*`), and its Import and Export native file dialog titles and filter names too. Profile names stay user
+  data: in the list, in the active row's translated suffix and in the next-active and unfinished-switch messages, with
+  each name in a `data-i18n-user` span and an engine error in another. `tests/profiles_ui_tests.cpp` audits the manager
+  in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the unfinished-switch
+  message and both file dialogs.
+- **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments,
+  Unicode and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count,
+  pseudo-localized plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and
+  unused arguments, reserved counts, catalog validation and the shipped English catalog. It also checks that unknown ids
+  remain visible and warn once across both lookup kinds and mode changes. `tests/localization_tests.cpp` scans literal
   `text`/`plural` calls, Lua `translate` calls and RML localization attributes in UI sources and feature documentation
   against the English table. Keep lookup ids literal; in Lua, put the literal `id` first. The same file checks safe RML
   text insertion, nested localized elements, unknown ids and Lua argument validation, and runs the console in pseudo
@@ -320,23 +326,23 @@ mode, and checks the channel settings window's title.
   preset, the tool modifiers question, a validation message and the preset name message; the key commands test covers a
   selected command's keys and description, a conflicting key assignment message, Press Key, the Remove and Defaults
   questions, and macros with their name conflict message; the channel settings test checks the window's document title.
-  The chord track test opens the Create Chord Events and Map to Chord Track dialogs from Project > Chord Track for a
-  selected MIDI part and audits their titles, labels and drop-down options. The start screen test opens it with a
-  template, a recent project, a user location and the Project Location fields, and opens each list's context menu; the
-  transport test opens the panel, the time format and Tap Tempo menus, the setup pane and the time display window; the
-  project window test audits the menu bar, the migrated toolbar sections (all but Quantize), the status line, the
-  transport bar and the Workspaces, Window, window layout and toolbar setup menus, and the File, Edit, Media, Project,
-  Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through the id of the item that holds each
-  submenu, checking the count, with a user macro, the example scripts and two track versions so that user data sits
-  beside fixed items, skipping `.menu-keys` spans because they show key bindings; the Transport and Studio menu tests
-  open all 9 of their submenus, and the remaining menus test opens the track list and event display context menus, the
-  toolbar's pop-up menus and the Automation Functions menu, and opens the Add and Rename Configuration dialogs with a
-  configuration name and a name-taken message in pseudo mode; the Windows dialog is audited with the script console
-  open. `tests/instrumentrack_ui_tests.cpp` audits the instrument panel, its Functions menu and the sound preset browser
-  in pseudo mode, including the empty library, saving, the default preset messages, renaming, a refused name and
-  removing. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640, audits its three tabs with an
-  inserted color, and opens the event colors setup dialog for all six schemes at 1024 by 640 and a dp ratio of 0.7,
-  checking the document titles, rows, headings and color picker labels. Existing font tests remain in
-  `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
-  `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo mode with hidden and visible
-  controllers, a named controller and an opened bank.
+  The start screen test opens it with a template, a recent project, a user location and the Project Location fields, and
+  opens each list's context menu; the transport test opens the panel, the time format and Tap Tempo menus, the setup
+  pane and the time display window; the project window test audits the menu bar, the migrated toolbar sections (all but
+  Quantize), the status line, the transport bar and the Workspaces, Window, window layout and toolbar setup menus, and
+  the File, Edit, Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through
+  the id of the item that holds each submenu, checking the count, with a user macro, the example scripts and two track
+  versions so that user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the
+  Transport and Studio menu tests open all 9 of their submenus, and the remaining menus test opens the track list and
+  event display context menus, the toolbar's pop-up menus and the Automation Functions menu, and opens the Add and
+  Rename Configuration dialogs with a configuration name and a name-taken message in pseudo mode; the Windows dialog is
+  audited with the script console open. `tests/instrumentrack_ui_tests.cpp` audits the instrument panel, its Functions
+  menu and the sound preset browser in pseudo mode, including the empty library, saving, the default preset messages,
+  renaming, a refused name and removing. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640,
+  audits its three tabs with an inserted color, and opens the event colors setup dialog for all six schemes at 1024 by
+  640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
+  remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
+  `tests/lua/ui/scripts.lua`. `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo
+  mode with hidden and visible controllers, a named controller and an opened bank. `tests/profiles_ui_tests.cpp` audits
+  the Profile Manager in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the
+  unfinished-switch message and both file dialogs.

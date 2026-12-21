@@ -12,7 +12,8 @@ target is the channel's `volume`, `pan` or the combined panner's `panLeft` and `
 of the track's built-in `instrument` (on a MIDI track, of the instrument it plays, below), a parameter of the built-in
 `plugin` in one of the channel's slots (`slot` and `parameter`, as `parameter.list` names them), a parameter of the
 channel `strip`'s sections on tracks with audio channels (`parameter`: the pre section, the equalizer, the gate, the
-compressor and the limiter, [channel-strip.md](channel-strip.md)), a parameter of the `midiEffect` in one of the MIDI
+compressor and the limiter, [channel-strip.md](channel-strip.md); input and output busses have these lanes too, owned by
+the bus instead of a track, #2339), a parameter of the `midiEffect` in one of the MIDI
 insert or send slots of MIDI and instrument tracks (`number`, 0 to 3 the inserts and 4 to 7 the sends, and `parameter`,
 [midi-effects.md](midi-effects.md)), or a MIDI `controller` (number and channel), `pitchBend`, `channelPressure` or
 `polyPressure` (number: the pitch, and channel; #637, which the reference lacks) on MIDI and instrument tracks. A point

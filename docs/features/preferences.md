@@ -62,7 +62,8 @@ presets to preferences and clients can tell them from the settings that have a p
     (`ui.noteBrightness`), Controller Brightness (`ui.controllerBrightness`). Markers: Show Marker Lines
     (`ui.markerLines`).
   - General: Auto Save, Auto Save Interval, Maximum Number of Auto Save Files (`project.autoSave*`), Maximum Undo
-    Steps (`editing.maxUndoSteps`, [edit-history.md](edit-history.md), p. 112).
+    Steps (`editing.maxUndoSteps`, [edit-history.md](edit-history.md), p. 112), Run Setup on Create New Project
+    (`project.runSetupOnCreateNewProject`, [project-setup.md](project-setup.md), p. 128).
   - MIDI: Chase Events for notes, controllers, program changes and pitch bend, and Chase not limited to Part Boundaries
     (`midi.chase*`); Reset on Stop (`midi.resetOnStop`, [midi-output.md](midi-output.md), p. 1610), which resets
     instruments and open MIDI ports when playback stops. MIDI Filter: the Record section's message types, the channels
@@ -77,7 +78,9 @@ presets to preferences and clients can tell them from the settings that have a p
     on; `tests/recording_tests.cpp`). Audio: Audio Pre-Record Seconds (`audio.preRecordSeconds`), and the Broadcast Wave
     strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI: Snap MIDI Parts to
     Bars, MIDI Record Catch Range in ms, Retrospective Record Buffer Size in Events (`midi.snapPartsToBars`,
-    `midi.recordCatchRange`, `midi.retrospectiveEvents`).
+    `midi.recordCatchRange`, `midi.retrospectiveEvents`), and ASIO Latency Compensation Active by Default
+    (`midi.latencyCompensationDefault`, on by default, [midi-recording.md](midi-recording.md);
+    `tests/preferences_tests.cpp`).
   - Transport: Playback Toggle Triggers Local Preview (`transport.playbackToggleLocalPreview`, p. 1616), on by default,
     which makes Space play or stop the selected pool clip locally instead of toggling playback ([pool.md](pool.md)), and
     User-definable Frame Rate (`transport.userFramesPerSecond`, p. 1616), the frame rate of fps (User) in the event

@@ -1927,6 +1927,32 @@ TEST_CASE("the inspector's record and monitor buttons switch those of MIDI and i
 	}
 }
 
+TEST_CASE("the inspector's latency compensation button switches that of MIDI and instrument tracks", "[ui]")
+{
+	Window window;
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	const uint64_t instrument = window.addTrack({{"type", "instrument"}, {"name", "Synth"}});
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 3; }));
+	const std::string button = ".inspector button[control=latencyCompensation]";
+	for (const std::pair<uint64_t, const char*>& each : {std::pair{midi, "Keys"}, std::pair{instrument, "Synth"}})
+	{
+		const uint64_t track = each.first;
+		const std::string name = each.second;
+		window.list.select({track});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", name));
+		const bool before = window.channel(track).at("latencyCompensation").get<bool>();
+		window.click(button);
+		REQUIRE(window.app.waitUntil([&] { return window.channel(track).at("latencyCompensation") == !before; }));
+		REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, button, "checked") != before; }));
+		window.call("channel.set", {{"channel", window.channel(track).at("id")}, {"latencyCompensation", before}});
+		REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, button, "checked") == before; }));
+	}
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	CHECK(hasClass(window.app, button, "unavailable"));
+}
+
 TEST_CASE("the inspector's Retrospective Recording menu inserts the track's buffer linearly or stacked, or empties it",
 	"[ui]")
 {

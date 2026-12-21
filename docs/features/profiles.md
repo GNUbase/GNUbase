@@ -61,10 +61,13 @@ reference leaves out the studio setup, track presets and templates (p. 1579).
 The changes emit `profile.changed` with what `profile.list` returns. Without a settings folder (settings in memory, as
 in tests) the commands fail.
 
-**Profile Manager** (Edit > Profile Manager, `window.profiles`, `resources/ui/profiles.rml`, p. 1579): the profiles,
-the active one marked; New, Duplicate and Rename take the name in the name field, Delete, Import and Export (the OS's
-file dialogs, through the UI's Lua functions `ui.importProfile` and `ui.exportProfile`), and Activate Profile, after
-which the dialog says which profile becomes active when GNUbase starts again.
+**Profile Manager** (Edit > Profile Manager, `window.profiles`, `resources/ui/profiles.rml`, p. 1579): the profiles, the
+active one marked; New, Duplicate and Rename take the name in the name field, Delete, Import and Export (the OS's file
+dialogs, through the UI's Lua functions `ui.importProfile` and `ui.exportProfile`), and Activate Profile, after which
+the dialog says which profile becomes active when GNUbase starts again. Its title, labels, buttons, active marker and
+messages come from the string table (`profiles.*` and `common.*`, [localization.md](localization.md)); profile names
+stay user data in `data-i18n-user` spans, as does an engine error, and the Import and Export file dialogs take their
+titles and filter names from the table too.
 
 ## Safe start mode
 
@@ -118,8 +121,10 @@ on macOS and Linux.
   copy of the active profile's file that a failed switch puts back can't be read.
 - `tests/profiles_ui_tests.cpp`: the Profile Manager from the Edit menu, adding, duplicating, renaming and deleting
   profiles through its name field and buttons, a taken name's error, and Activate Profile saying that the profile
-  becomes active at the next start; Export and Import through the file dialogs, answered as `ui_file_dialog` does;
-  the dialog opening after the start with its message while a switch is unfinished.
+  becomes active at the next start; Export and Import through the file dialogs, answered as `ui_file_dialog` does; the
+  dialog opening after the start with its message while a switch is unfinished; and both pseudo-mode audits, with an
+  added profile, a taken name's error, the Activate Profile message, the unfinished-switch message and both file
+  dialogs' translated titles and filter names.
 - `tests/safemode_tests.cpp`: the command line's options; the settings folder as it is, disabled into memory with the
   files left alone, or deleted, without the recent projects; the factory settings with the profile's files left alone
   and the templates still there; deleting the settings with a profile switch pending, which starts with the factory

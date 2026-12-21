@@ -2829,6 +2829,63 @@ TEST_CASE("the start screen creates projects, from templates too, and opens rece
 	click(app, "#start-screen button[result=cancel]");
 }
 
+TEST_CASE("Run Setup on Create New Project opens the project setup after creating a new project", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("settings.set", {{"key", "hub.useDefaultLocation"}, {"value", true}});
+	app.call("settings.set", {{"key", "hub.defaultLocation"}, {"value", utf8(dir.path())}});
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.saveTemplate", {{"name", "One Track"}});
+	app.call("project.new");
+
+	// Off, the default: Create Empty Project makes the project without Project Setup.
+	CHECK(app.call("settings.get", {{"key", "project.runSetupOnCreateNewProject"}}).at("value") == false);
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-templates listitem").size() == 1; }));
+	click(app, "#create-empty");
+	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").empty(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!shown(app, "#project-setup"));
+	CHECK(location(app).is_null());
+
+	// On: Create Empty Project opens Project Setup for the new project; Cancel leaves the new project in place.
+	app.call("settings.set", {{"key", "project.runSetupOnCreateNewProject"}, {"value", true}});
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-templates listitem").size() == 1; }));
+	click(app, "#create-empty");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-setup"); }));
+	CHECK(app.call("project.get").at("tracks").empty());
+	click(app, "#setup-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-setup"); }));
+	CHECK(app.call("project.get").at("tracks").empty());
+	CHECK(location(app).is_null());
+
+	// A template opens it too, and Cancel keeps the template's tracks.
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-templates listitem").size() == 1; }));
+	click(app, "#start-templates listitem");
+	click(app, "#create-template");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-setup"); }));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
+	click(app, "#setup-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-setup"); }));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
+
+	// A project made through the engine API, and opening an existing project, don't open it.
+	app.call("project.new");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!shown(app, "#project-setup"));
+	app.call("project.save", {{"path", utf8(dir.path() / "Saved.dawproject")}});
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#start-recent listitem").empty(); }));
+	click(app, "#start-recent listitem", 2);
+	REQUIRE(app.waitUntil([&app, &dir] { return location(app) == utf8(dir.path() / "Saved.dawproject"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!shown(app, "#project-setup"));
+}
+
 TEST_CASE("the start screen's context menus remove recent projects and rename and delete templates", "[ui]")
 {
 	test::UiApp app({900, 640});

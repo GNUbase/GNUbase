@@ -198,6 +198,8 @@ namespace gnubase::engine
 		double volume = 0.0;             // the fader, in dB from g_minChannelVolume to the project's maximum volume
 		ChannelSections sections = {};
 		HardwareRouting directRouting = {};
+		// Write Automation (W): every section parameter of the bus writes, as a track's does (#2339).
+		bool writeAutomation = false;
 	};
 
 	inline bool operator==(const CutFilter& a, const CutFilter& b)
@@ -462,6 +464,9 @@ namespace gnubase::engine
 		// the chord pads, reference manual p. 1367), "none", or a single MIDI input port, by its midi.portSettings key
 		// such as "dummy/in/Keys" (p. 348, #641).
 		std::string midiInput = "all";
+		// MIDI and instrument tracks: move recorded notes and controllers later by the live playback latency
+		// (docs/features/midi-recording.md).
+		bool latencyCompensation = false;
 		// The mute and solo buttons (docs/features/solo-mute-listen.md): a muted channel is silent, unless mute
 		// automation plays (docs/features/automation.md); while any channel is soloed, only soloed ones, where they
 		// play through and what plays into them are heard, and channels with solo defeat, with where they play through.
@@ -1722,6 +1727,9 @@ namespace gnubase::engine
 	{
 		ObjectId id = 0;
 		ObjectId track = 0;
+		// Input and output busses have no track: their lanes (the strip's sections only) are on the bus, with track
+		// 0 (#2339). Exactly one of them is not 0.
+		ObjectId bus = 0;
 		AutomationTarget target;
 		bool read = true;
 		bool write = false;
@@ -2479,6 +2487,19 @@ namespace gnubase::engine
 	// excluded: false for a folder that isn't there, one in a loop, and excluded or a folder inside it.
 	bool poolFolderOutside(const Project& project, ObjectId folder, ObjectId excluded);
 
+	// The track or the bus that owns an automation lane (#2339).
+	inline ObjectId automationOwner(const AutomationLane& lane)
+	{
+		return lane.track != 0 ? lane.track : lane.bus;
+	}
+
+	// The time base of a lane's points: its track's, and musical on a bus.
+	inline time::TimeBase automationTimeBase(const Project& project, const AutomationLane& lane)
+	{
+		const auto track = project.trackById.find(lane.track);
+		return track != project.trackById.end() ? track->second.timeBase : time::TimeBase::Musical;
+	}
+
 	// Whether an object can take sends: a group/effect channel (including a folder's), or one of its child busses.
 	bool isSendDestination(const Project& project, ObjectId channel);
 
@@ -2541,9 +2562,9 @@ namespace gnubase::engine
 	inline bool operator==(const Bus& a, const Bus& b)
 	{
 		return std::tie(a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix, a.volume,
-				   a.sections, a.directRouting) ==
+				   a.sections, a.directRouting, a.writeAutomation) ==
 			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix, b.volume,
-				b.sections, b.directRouting);
+				b.sections, b.directRouting, b.writeAutomation);
 	}
 
 	inline bool operator==(const Channel& a, const Channel& b)
@@ -2555,14 +2576,14 @@ namespace gnubase::engine
 				a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
 				a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections,
-				a.sends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
+				a.midiInput, a.latencyCompensation, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots,
+				a.notes, a.sections, a.sends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
-				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots, b.notes, b.sections,
-				b.sends, b.directRouting, b.instrumentActive, b.instrumentSideChain);
+				b.midiInput, b.latencyCompensation, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots,
+				b.notes, b.sections, b.sends, b.directRouting, b.instrumentActive, b.instrumentSideChain);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)
