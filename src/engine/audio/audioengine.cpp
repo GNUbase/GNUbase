@@ -5636,8 +5636,7 @@ namespace gnubase::engine
 				"startMode) and transport.playProjectRange use: start and end in project samples, end at least start, "
 				"or both null for nothing selected; tracks are the selected tracks, by id, that Play Selection Solo "
 				"and Loop Selection Solo solo. Returns the selection as set. It changes the transport's selection, not "
-				"the "
-				"project, so it counts as a query: it neither ends nor waits behind a user's gesture steps.",
+				"the project: no undo step, and engine.commandLog shows it.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 				"start": {"type": ["integer", "null"], "minimum": 0, "maximum": 281474976710656},
 				"end": {"type": ["integer", "null"], "minimum": 0, "maximum": 281474976710656},
@@ -5646,7 +5645,7 @@ namespace gnubase::engine
 				"start": {"type": ["integer", "null"]}, "end": {"type": ["integer", "null"]},
 				"tracks": {"type": "array", "items": {"type": "integer"}}},
 				"required": ["start", "end", "tracks"]})"),
-				true},
+				false},
 			[this](CommandContext& context) { return setSelection(context.parameters()); });
 		engine.registerCommand(
 			{"transport.playProjectRange", 1,
