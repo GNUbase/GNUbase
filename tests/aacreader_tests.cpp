@@ -19,6 +19,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -85,12 +86,12 @@ namespace
 	// Gapless: the M4A files decode to the quarter second they were made from, whatever their encoder added. The ADTS
 	// stream has no such information and decodes to its 12 blocks of 1024 frames less the first, which no decoder
 	// gives complete.
-	const std::vector<Fixture> g_fixtures{
+	constexpr std::array<Fixture, 4> g_fixtures{{
 		{"aac-mono-44100.m4a", "aac-mono-44100.wav", 1, 44100.0, 11025},
 		{"aac-stereo-44100.m4a", "aac-stereo-44100.wav", 2, 44100.0, 11025},
 		{"aac-stereo-48000.m4a", "aac-stereo-48000.wav", 2, 48000.0, 12000},
 		{"aac-stereo-44100.aac", "aac-stereo-44100-adts.wav", 2, 44100.0, 11264},
-	};
+	}};
 }
 
 TEST_CASE("AAC files in M4A containers and ADTS streams decode to the reference decoder's signal", "[integration]")
@@ -115,16 +116,14 @@ TEST_CASE("AAC files in M4A containers and ADTS streams decode to the reference 
 	}
 }
 
-TEST_CASE("AAC files give their speakers", "[unit]")
+TEST_CASE("AAC files give their speakers", "[integration]")
 {
-	const auto mono = AudioFileReader::open(dataFile("aac-mono-44100.m4a"));
-	REQUIRE(mono->info().channelSpeakers.has_value());
-	CHECK(mono->info().channelSpeakers->at(0) == 0x4U); // front center
-
-	const auto stereo = AudioFileReader::open(dataFile("aac-stereo-44100.m4a"));
-	REQUIRE(stereo->info().channelSpeakers.has_value());
-	CHECK(stereo->info().channelSpeakers->at(0) == 0x1U); // front left
-	CHECK(stereo->info().channelSpeakers->at(1) == 0x2U); // front right
+	// Absent speakers read as unassigned, which the checks don't take.
+	const auto speakersOf = [](const char* name)
+	{ return AudioFileReader::open(dataFile(name))->info().channelSpeakers.value_or(std::array<uint32_t, 8>{}); };
+	CHECK(speakersOf("aac-mono-44100.m4a")[0] == 0x4U);   // front center
+	CHECK(speakersOf("aac-stereo-44100.m4a")[0] == 0x1U); // front left
+	CHECK(speakersOf("aac-stereo-44100.m4a")[1] == 0x2U); // front right
 }
 
 TEST_CASE("an iTunSMPB tag sets the start and the length of a file without an edit list", "[integration]")
@@ -136,7 +135,7 @@ TEST_CASE("an iTunSMPB tag sets the start and the length of a file without an ed
 
 	// The same signal as the file whose edit list starts after the same 1024 frames, up to where the tag ends it.
 	test::Audio expected = readAll(dataFile("aac-stereo-44100.wav"));
-	expected.samples.resize(10000 * 2);
+	expected.samples.resize(std::size_t{20000});
 	const test::AudioDiff diff = test::compareAudio(decoded, expected, 5e-4f);
 	INFO(diff.report);
 	CHECK(diff.equal);

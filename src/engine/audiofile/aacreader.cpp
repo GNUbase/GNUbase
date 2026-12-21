@@ -100,7 +100,9 @@ namespace gnubase::engine::detail
 					header = 16;
 				}
 				else if (size == 0)
+				{
 					size = parent.size - at;
+				}
 				if (size < header || size > parent.size - at)
 					throw ParseError("a box reaches beyond its parent");
 				visit(type, parent.sub(at + header, size - header));
@@ -203,7 +205,9 @@ namespace gnubase::engine::detail
 					readDescriptors(payload.from(13), stream, objectType);
 				}
 				else if (tag == 5) // what the decoder needs to start
+				{
 					stream.config.assign(payload.data, payload.data + payload.size);
+				}
 			}
 		}
 
@@ -412,7 +416,9 @@ namespace gnubase::engine::detail
 					headerSize = 16;
 				}
 				else if (size == 0)
+				{
 					size = static_cast<uint64_t>(fileSize - at);
+				}
 				if (size < headerSize || size > static_cast<uint64_t>(fileSize - at))
 					throw ParseError(type == fourcc("moov") ? "the movie box is cut off" : "the file is cut off");
 				if (type == fourcc("moov"))
@@ -488,7 +494,9 @@ namespace gnubase::engine::detail
 					return -1;
 			}
 			else if (size < 2)
+			{
 				return -1;
+			}
 			return tag[0] == 0xffU && (tag[1] & 0xf6U) == 0xf0U ? start : -1;
 		}
 
@@ -666,8 +674,10 @@ namespace gnubase::engine::detail
 									  static_cast<unsigned long>(m_bytes.size()), &sampleRate, &channels) >= 0;
 				}
 				else
+				{
 					started = NeAACDecInit2(m_decoder.get(), m_stream.config.data(),
 								  static_cast<unsigned long>(m_stream.config.size()), &sampleRate, &channels) >= 0;
+				}
 				if (!started)
 					throw AudioFileError("can't read " + path + ": not AAC audio the decoder takes");
 			}
