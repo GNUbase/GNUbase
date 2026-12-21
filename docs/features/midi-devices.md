@@ -124,8 +124,9 @@ and undo.
 
 ## Checks
 
-- `tests/mididevices_ui_tests.cpp`: New Panel, Add Control, Edit Panel, Remove and Remove Panel writing a device's panels,
-  and what the Edit Panel window refuses (a number that isn't whole, a name used twice); the Output chooser assigns the selected device's port, displays its name, retains
+- `tests/mididevices_ui_tests.cpp`: New Panel, Add Control, Edit Panel, Remove and Remove Panel writing a device's
+  panels, and what the Edit Panel window refuses (a number that isn't whole, a name used twice, a panel renamed
+  elsewhere); the Output chooser assigns the selected device's port, displays its name, retains
   an unavailable port and restores its name after reconnection; another device's output shows when it is selected,
   external edits update it, and without a device it is disabled. `tests/inspector_tests.cpp` covers choosing an
   installed device in Output Routing and the resulting patch list, including Shift+Alt and undo.

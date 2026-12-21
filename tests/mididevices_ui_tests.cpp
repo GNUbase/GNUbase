@@ -922,13 +922,37 @@ TEST_CASE(
 	click(app, "#panel-editor-close");
 	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor").empty(); }));
 
-	// A second New Panel takes a name that isn't taken, and Remove Panel removes the panel shown.
+	// A second New Panel takes a name that isn't taken ("Panel" is, after the first), and Remove Panel removes the
+	// panel shown.
 	click(app, "#new-panel");
 	REQUIRE(app.waitUntil([&] { return panels().size() == 2; }));
 	CHECK(panels()[1].at("name") == "Panel");
 	click(app, "#panel-editor-close");
 	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor").empty(); }));
+	click(app, "#new-panel");
+	REQUIRE(app.waitUntil([&] { return panels().size() == 3 && !elements(app, "#midi-panel-editor").empty(); }));
+	CHECK(panels()[2].at("name") == "Panel 2");
+
+	// Renaming the shown panel in the Edit Panel window keeps the device panel on it, not on the first panel.
+	type("#panel-name", "Other");
+	click(app, "#panel-editor-apply");
+	REQUIRE(app.waitUntil([&] { return panels()[2].at("name") == "Other"; }));
+	CHECK(app.waitUntil([&] { return attribute(app, "#device-panels", "value") == "3"; }));
+
+	// A panel renamed elsewhere while the window is open: Apply says so and leaves the panels as they are.
+	Json device = devices(app).at("Rack");
+	device["name"] = "Rack";
+	device["panels"][2]["name"] = "Moved";
+	app.call("midiDevice.set", device);
+	REQUIRE(app.waitUntil([&] { return panels()[2].at("name") == "Moved"; }));
+	type("#panel-name", "Typed");
+	click(app, "#panel-editor-apply");
+	CHECK(app.waitUntil([&] { return !message().empty(); }));
+	CHECK(panels()[2].at("name") == "Moved");
+	click(app, "#panel-editor-close");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor").empty(); }));
 	click(app, "#remove-panel");
-	REQUIRE(app.waitUntil([&] { return panels().size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return panels().size() == 2; }));
 	CHECK(panels()[0].at("name") == "Filter");
+	CHECK(panels()[1].at("name") == "Panel");
 }

@@ -49,6 +49,8 @@
 		-- The shown panel's controls, by the index in their control attribute.
 		local controls = {}
 		local shown = nil
+		-- The position of the shown panel in the list, kept for when its name is gone (renamed by the Edit Panel window).
+		local shownIndex = 1
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -74,7 +76,10 @@
 		function DevicePanel.show(document, index)
 			local list = panels(document)
 			local select = document:GetElementById("device-panels")
-			local panel = list[index or tonumber(select and select:GetAttribute("value") or "1") or 1] or list[1]
+			index = index or tonumber(select and select:GetAttribute("value") or "1") or 1
+			index = list[index] and index or 1
+			local panel = list[index]
+			shownIndex = index
 			shown = panel and panel.name
 			controls = panel and panel.controls or {}
 			local items = {}
@@ -101,11 +106,16 @@
 			document:GetElementById("device-panel-title").inner_rml =
 				'<span data-i18n-user="">' .. escape(document:GetAttribute("device")) .. "</span>"
 			local options = {}
-			local index = 1
-			for i, panel in ipairs(panels(document)) do
-				options[i] = '<option value="' .. i .. '"' .. (panel.name == shown and " selected" or "") ..
-					' data-i18n-user="">' .. escape(panel.name) .. "</option>"
+			local list = panels(document)
+			local index = nil
+			for i, panel in ipairs(list) do
 				index = panel.name == shown and i or index
+			end
+			-- When the shown name is gone, keep the position rather than going back to the first panel.
+			index = index or math.max(1, math.min(shownIndex, #list))
+			for i, panel in ipairs(list) do
+				options[i] = '<option value="' .. i .. '"' .. (i == index and " selected" or "") ..
+					' data-i18n-user="">' .. escape(panel.name) .. "</option>"
 			end
 			document:GetElementById("device-panel-choice").inner_rml = #options == 0 and
 				gnubase.ui.translate{id="devicePanel.noPanels"} or

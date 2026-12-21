@@ -231,12 +231,17 @@
 					error(translate("panelEditor.noPanel"), 0)
 				end
 				local panels = {}
+				local found = false
 				for i, panel in ipairs(current.panels or {}) do
 					panels[i] = panel
 					if panel.name == document:GetAttribute("panel") then
+						found = true
 						panels[i] = {name = value(document, "#panel-name"), channel = number(value(document, "#panel-channel"),
 							true), controls = list}
 					end
+				end
+				if not found then
+					error(translate("panelEditor.noPanel"), 0)
 				end
 				return gnubase.midiDevice.set{name = document:GetAttribute("device"), banks = current.banks,
 					panels = panels}
