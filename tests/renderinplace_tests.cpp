@@ -2741,6 +2741,7 @@ TEST_CASE("a private render doesn't fail for a bypassed plugin that fails during
 	CHECK(peakOf(samplesOf(result.at("files").at(0).at("path").get<std::string>())) > 0.1f);
 }
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
 TEST_CASE(
 	"a private render fails, and leaves no file, when a plugin's host process crashes in it (#2754)", "[integration]")
 {
@@ -2807,6 +2808,7 @@ TEST_CASE(
 	CHECK(run(session.client, "project.get") == before);
 	CHECK(run(session.client, "track.renderLocks").at("locks").empty());
 }
+#endif
 
 TEST_CASE("a private render waits for a live plugin that is still loading", "[integration]")
 {
