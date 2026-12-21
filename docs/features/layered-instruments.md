@@ -11,7 +11,8 @@ and undo work on them as they always did:
 
 - a **folder track with a group channel** (the layered instrument's channel, which names it in the commands: its track
   id is `folder`). It sums the layers, so the mixer shows the layers' channels under it, folded like a group;
-- the **source**, a MIDI track (a new one is made in the folder; an existing `source` stays where it is), which holds the parts, controllers and automation that every layer plays;
+- the **source**, a MIDI track (a new one is made in the folder; an existing `source` stays where it is), which holds
+  the parts and controllers that every layer plays;
 - the **layers**, instrument tracks in the folder (a plugin, the sampler, the drum machine, any instrument), in order.
   Each plays through the group channel. A layer's level, pan, mute and solo are its channel's (`channel.set`); a layer
   track's own parts play on it too, as on any instrument track.
@@ -72,6 +73,8 @@ play their own copies. Files from before this feature have no `layered` list.
 - An articulation map's key switches are not passed on to the layers, nor is the velocity variance and probability of a
   note (its roll) through the modifiers of a layer's own channel.
 - The source's MIDI inserts (the ticket's MIDI effects), which run on the source's channel and don't reach the layers.
+- Automation lanes on the source stay on the source's channel and don't play the layers; each layer's own channel can
+  be automated.
 - Importing the tracks of another project as layers (track import).
 - The inspector's layer list with a key and velocity range editor, and the layer channels in the mixer.
 
