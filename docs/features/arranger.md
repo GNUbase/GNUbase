@@ -265,6 +265,7 @@ removing them; the inspector's chain list moving steps dragged before or after a
 selected ones together and inserting an event dragged from the Arranger Events list, a drag back onto the step pressed
 or out of the list doing nothing.
 `tests/theme_tests.cpp`: every theme fills a selected arranger event.
+`tests/syncinput_tests.cpp`: arranging to an external timecode (see above).
 
 Both real-time comparisons in `tests/arranger_tests.cpp` retry runs that report playback dropouts, with at most five
 attempts and a fresh song and audio file per attempt. Each retry emits a warning. The chain-edit comparison makes its
@@ -273,4 +274,10 @@ adopts it while B plays; an attempt that misses that stretch, or is still making
 because a busy machine held up the test, is retried like one with dropouts. It compares only a capture with the edit
 made in time and without dropouts; exhausting the attempts fails the test (#1893, #1900).
 
-Not yet: arranging to an external timecode (pp. 412-413), which needs external sync (#197).
+## Arranging to an external timecode
+
+With external sync following MIDI timecode ([sync.md](sync.md), pp. 412-413), a start of the master, or a locate of it
+to another time, moves playback to that time and arranger mode enters the chain there, as for a locate: the example of
+the manual, events of a minute each and the chain A-A-B-B-C-C, plays the step whose event holds the time, at its first
+repeat. The chain's own turns are not corrected while the timecode runs on; only jumps of the timecode move playback
+(`SyncFollower::follow`, `arranging`). `tests/syncinput_tests.cpp` plays that example.

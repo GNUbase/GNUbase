@@ -308,7 +308,7 @@ namespace gnubase::engine
 	}
 
 	void SyncOutput::follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames, uint32_t latency,
-		Transport& transport, double sampleRate, time::FrameRate rate, double startTime) noexcept
+		Transport& transport, double sampleRate, time::FrameRate rate, double startTime, bool arranging) noexcept
 	{
 		const Config& config = m_config.readBuffer();
 		if (config.follow != m_following)
@@ -319,7 +319,7 @@ namespace gnubase::engine
 		if (!config.follow)
 			return;
 		const time::Samples to = m_follower.follow(timecode, blockStart, frames, latency, transport.playingNow(),
-			transport.positionNow(), sampleRate, rate, startTime, config.followOptions);
+			transport.positionNow(), sampleRate, rate, startTime, config.followOptions, arranging);
 		if (to != SyncFollower::g_keep)
 			transport.chase(to);
 	}

@@ -43,6 +43,13 @@ from the audio clock (word clock), as the reference manual has it (p. 1506).
   for it.
 - While locked, a jump of the timecode, or playback that drifted more than a frame from it (a locate, a cycle), moves
   playback to where the timecode is.
+- **Arranger mode** (pp. 412-413, [arranger.md](arranger.md)): while arranger mode plays a chain, playback follows
+  the timecode's jumps, not its drift. The chain's own turns (a repeat, the next step) put playback somewhere else than
+  the timecode, which runs on, so they are not corrected. A start, and a locate of the master to another time, move
+  playback to that time (a jump is a change of more than a frame from where the timecode would be) and the chain is
+  entered there, as for a locate: in the step playing if its event holds the position, else in the first step whose
+  event does, at its first repeat. Outside the chain playback goes on linearly. Without arranger mode a drift of more
+  than a frame is corrected as before.
 - **Drop Out Frames** (`dropOutFrames`, 1 to 100, default 10): after that many frames without a quarter frame,
   playback stops.
 - **Inhibit Restart ms** (`inhibitRestart`, 0 to 10000): after playback stopped, by a drop out or by the user, incoming
@@ -98,8 +105,9 @@ frame rate, after more Lock Frames, and with a timecode before the start time; i
 side answers 50 blocks after the publication, and still at the published target when the answer comes beyond the first
 horizon; it publishes again where a jump back takes the timecode while a target is pending, and moves there within
 about the horizon; Drop Out Frames and Inhibit Restart; a
-jump of the master, a stop here and Auto-Detect Frame Rate Changes on and off; and `sync.set` following quarter frames
-sent to a dummy loopback port through the dummy device, until they drop out, again after the device opens anew, and
+jump of the master, a stop here and Auto-Detect Frame Rate Changes on and off; arranger mode leaving the chain's turns alone while the timecode locks and
+jumps (the manual's example of arranging to external timecode, p. 412); and `sync.set` following quarter frames sent to
+a dummy loopback port through the dummy device, until they drop out, again after the device opens anew, and
 not from another input unless `mtcInput` is `all`. With the render loop answering each published chase, an audio track's
 ramp file renders through a lock and a jump of the master frame by frame, without silence where playback runs and
 without dropouts (#2318). `tests/rtcheck_tests.cpp` follows the engine's own timecode through

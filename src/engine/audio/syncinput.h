@@ -44,7 +44,9 @@ namespace gnubase::engine
 		// frame plus frames - its offset + latency. playing and position say what the transport does at that frame.
 		// The project's frame rate gives the pull-down of the incoming frame count (MIDI timecode carries 24, 25, 30
 		// drop or 30), and its start time where the timecode is. Returns where the transport has to play from at
-		// that frame (it locks, or follows a jump or drift of more than a frame), g_stop or g_keep.
+		// that frame (it locks, or follows a jump or drift of more than a frame), g_stop or g_keep. With arranging
+		// (arranger mode plays a chain) the transport's own turns in the chain make it differ from the timecode, so
+		// a lock follows a jump of the timecode only, not a drift (reference manual pp. 412-413).
 		//
 		// A start or a move doesn't happen where the audio tracks' disk streams aren't cued yet: while it waits, the
 		// follower publishes where it will move playback (cueTarget) — a target far enough ahead to cover the cue,
@@ -54,7 +56,7 @@ namespace gnubase::engine
 		// passed the published target, it publishes a new one further ahead.
 		time::Samples follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames, uint32_t latency,
 			bool playing, time::Samples position, double sampleRate, time::FrameRate projectRate, double startTime,
-			const FollowOptions& options) noexcept;
+			const FollowOptions& options, bool arranging = false) noexcept;
 
 		// Forgets the timecode, unlocked: the next one is counted afresh (external sync switched on or off).
 		void reset() noexcept;
@@ -84,6 +86,7 @@ namespace gnubase::engine
 		int m_piece = -1;                   // the last piece in the run, -1 for none
 		int64_t m_run = 0;                  // quarter frames in a row with known timecode
 		bool m_known = false;               // m_quarter is the timecode of the last quarter frame
+		bool m_jumped = false;              // the timecode jumped, and playback has not moved to it yet
 		int64_t m_quarter = 0;              // quarter frames since timecode zero
 		int m_code = -1;                    // the frame count of the run: 0 24, 1 25, 2 30 drop, 3 30
 		int64_t m_last = 0;                 // the device frame the last quarter frame came at

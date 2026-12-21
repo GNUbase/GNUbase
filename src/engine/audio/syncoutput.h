@@ -93,9 +93,10 @@ namespace gnubase::engine
 
 		// Audio thread, before the transport plays the block that starts at device frame blockStart: while external
 		// sync follows MIDI timecode, the quarter frames that came in (MidiPorts::timecode) start, move or stop the
-		// transport (SyncFollower), latency the device's output latency in frames.
+		// transport (SyncFollower), latency the device's output latency in frames; arranging says that arranger mode
+		// plays a chain.
 		void follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames, uint32_t latency,
-			Transport& transport, double sampleRate, time::FrameRate rate, double startTime) noexcept;
+			Transport& transport, double sampleRate, time::FrameRate rate, double startTime, bool arranging) noexcept;
 
 		// Any thread but the audio thread: the start or move the follower waits on, as {where it will move playback,
 		// the publication's sequence number}, with sequence 0 while it waits for none (#2318). The cue thread and the
