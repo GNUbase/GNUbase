@@ -461,8 +461,8 @@ TEST_CASE("arranging to an external timecode: the timecode is a time along the c
 	run(client, "audio.render", {{"frames", 7 * g_block}});
 	transport = where();
 	CHECK(transport.at("playing") == true);
-	CHECK(transport.at("position").get<int64_t>() > (2 * minute) + (30 * 48000));
-	CHECK(transport.at("position").get<int64_t>() < (2 * minute) + (31 * 48000));
+	CHECK(transport.at("position").get<int64_t>() > (2 * minute) + (minute / 2));
+	CHECK(transport.at("position").get<int64_t>() < (2 * minute) + (minute / 2) + 48000);
 	CHECK(transport.at("arranger") == step(4, 0, 2));
 }
 
