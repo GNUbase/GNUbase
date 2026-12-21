@@ -526,7 +526,9 @@ namespace gnubase::ui
 		if (drag->draw)
 		{
 			if (!dragged)
+			{
 				addAt(drag->from);
+			}
 			else
 			{
 				std::vector<DrawnPoint> drawn = drag->drawn;

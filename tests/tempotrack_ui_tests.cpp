@@ -497,7 +497,7 @@ TEST_CASE("the tempo track editor's draw tool adds several events along a drag",
 	REQUIRE(app.waitUntil(
 		[&app, &document]
 		{
-			ui::TempoCurve* curve = app.appUi().tempoEditor()->curve();
+			const ui::TempoCurve* curve = app.appUi().tempoEditor()->curve();
 			Rml::ElementList points;
 			document.QuerySelectorAll(points, ".tempo-point");
 			return curve != nullptr && curve->tempo().active && curve->tempo().length == 20.0 && points.size() == 1;
