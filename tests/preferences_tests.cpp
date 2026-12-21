@@ -589,6 +589,67 @@ TEST_CASE("the Maximum Undo Steps preference limits the history", "[ui]")
 	CHECK(closed(app));
 }
 
+TEST_CASE("the MIDI file export options are preferences, saved and restored", "[integration]")
+{
+	const test::TempDir dir;
+	const Json defaults = {{"midi.exportType0", false}, {"midi.exportResolution", 480},
+		{"midi.exportLocatorRange", false}, {"midi.exportMarkers", true}, {"midi.exportInspectorPatch", true},
+		{"midi.exportInspectorVolumePan", true}, {"midi.exportAutomation", true}, {"midi.exportInserts", true},
+		{"midi.exportSends", true}};
+	const Json changed = {{"midi.exportType0", true}, {"midi.exportResolution", 960}, {"midi.exportLocatorRange", true},
+		{"midi.exportMarkers", false}, {"midi.exportInspectorPatch", false}, {"midi.exportInspectorVolumePan", false},
+		{"midi.exportAutomation", false}, {"midi.exportInserts", false}, {"midi.exportSends", false}};
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		const Json list = run(client, "settings.list");
+		for (const auto& [key, value] : defaults.items())
+		{
+			INFO(key);
+			CHECK(entryOf(list, key).at("preference") == true);
+			CHECK(setting(client, key) == value);
+		}
+		CHECK_THAT(reject(client, "settings.set", {{"key", "midi.exportResolution"}, {"value", 23}}),
+			ContainsSubstring("midi.exportResolution"));
+		CHECK_THAT(reject(client, "settings.set", {{"key", "midi.exportResolution"}, {"value", 961}}),
+			ContainsSubstring("midi.exportResolution"));
+		run(client, "settings.set", {{"values", changed}});
+		for (const auto& [key, value] : changed.items())
+		{
+			INFO(key);
+			CHECK(setting(client, key) == value);
+		}
+	}
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		for (const auto& [key, value] : changed.items())
+		{
+			INFO(key);
+			CHECK(setting(client, key) == value);
+		}
+	}
+}
+
+TEST_CASE("the MIDI File preferences page shows and changes the export options", "[ui]")
+{
+	test::UiApp app({1000, 760});
+	openDialog(app);
+	page(app, "midi-midi-file");
+	CHECK(shown(app, "#pref-midi-exportResolution") == "480");
+	CHECK(!checked(app, "#pref-midi-exportType0"));
+	CHECK(checked(app, "#pref-midi-exportMarkers"));
+	CHECK(checked(app, "#pref-midi-exportInspectorPatch"));
+	type(app, "#pref-midi-exportResolution", "96");
+	click(app, "#pref-midi-exportType0");
+	click(app, "#pref-midi-exportAutomation");
+	click(app, "#preferences-ok");
+	CHECK(closed(app));
+	CHECK(app.call("settings.get", {{"key", "midi.exportResolution"}}).at("value") == 96);
+	CHECK(app.call("settings.get", {{"key", "midi.exportType0"}}).at("value") == true);
+	CHECK(app.call("settings.get", {{"key", "midi.exportAutomation"}}).at("value") == false);
+}
+
 TEST_CASE("the Maximum Undo Steps preference is saved in the settings file", "[integration]")
 {
 	const test::TempDir dir;
