@@ -1446,7 +1446,7 @@ namespace gnubase::engine
 			std::promise<plugins::SlotInstances::PresetResult> promise;
 			std::future<plugins::SlotInstances::PresetResult> result = promise.get_future();
 			promise.set_value({});
-			return {0, std::move(result)};
+			return {0, std::move(result), {}};
 		}
 		return m_slots->load(slot, std::move(action));
 	}

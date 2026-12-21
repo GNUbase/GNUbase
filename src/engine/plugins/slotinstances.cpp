@@ -742,7 +742,7 @@ namespace gnubase::engine::plugins
 		catch (...)
 		{
 			promise->set_exception(std::current_exception());
-			return {generation, std::move(future)};
+			return {generation, std::move(future), {}};
 		}
 		return {generation, std::move(future), LoadHold(std::move(token))};
 	}
