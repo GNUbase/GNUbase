@@ -88,8 +88,8 @@ namespace
 			[&]
 			{
 				const Json plugins = app.call("plugins.get").at("plugins");
-				return std::any_of(plugins.begin(), plugins.end(),
-					[&](const Json& plugin) { return plugin.at("id") == id; });
+				return std::any_of(
+					plugins.begin(), plugins.end(), [&](const Json& plugin) { return plugin.at("id") == id; });
 			}));
 	}
 #endif
