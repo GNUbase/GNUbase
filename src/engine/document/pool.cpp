@@ -852,6 +852,8 @@ namespace gnubase::engine
 		};
 
 		ObjectId sharedTrack = givenTrack;
+		// Where the clip before ended in project samples, as audioFile.import places files on one track.
+		std::optional<time::Samples> next;
 		for (size_t i = 0; i < clips.size(); ++i)
 		{
 			const Clip& clip = find(project.clips, clips[i], "clip");
@@ -875,7 +877,11 @@ namespace gnubase::engine
 			{
 				target = newAudioTrack(clip, media);
 			}
-			const time::Position at = alignedPosition(clip, media, project.trackById.at(target));
+			const Track& targetTrack = project.trackById.at(target);
+			// Only the first clip's snap point lands on position; the next ones follow on the same track.
+			const time::Position at = oneTrack && next
+				? time::rebase({time::TimeBase::Linear, *next}, targetTrack.timeBase, project.tempo, project.sampleRate)
+				: alignedPosition(clip, media, targetTrack);
 			Json eventParameters = {{"track", target}, {"clip", clip.id}, {"position", at.value}};
 			if (onGiven && lane > 0)
 				eventParameters["lane"] = lane;
@@ -883,6 +889,8 @@ namespace gnubase::engine
 				eventParameters["snapPoint"] = *clip.snapPoint;
 			const Json added = run("audioEvent.add", eventParameters).at("event");
 			events.push_back(added.at("id"));
+			if (oneTrack)
+				next = eventSpan(project, project.audioEvents.at(added.at("id").get<ObjectId>())).end;
 		}
 		return {{"tracks", std::move(tracks)}, {"events", std::move(events)}};
 	}
@@ -1138,7 +1146,9 @@ namespace gnubase::engine
 				"Inserts pool clips into the project as audio events that play them, without copying media, as one "
 				"undo step (reference manual pp. 745-746). Each clip's event is positioned so the clip's snap point "
 				"(if it has one) aligns with position, in project samples (default the project cursor). With track, "
-				"an audio track, the clips go on it; with oneTrack true all clips share one track, else every clip "
+				"an audio track, the clips go on it; with oneTrack true all clips share one track, the first aligned "
+				"at "
+				"position and each next one starting where the one before ends, else every clip "
 				"after the first goes on a new audio track (without track each clip gets one). New audio tracks go "
 				"at the end of the project, named after their clips, with the clips' channels. lane puts events that "
 				"go on track on that lane of it. With replace, an audio event, the first (only) clip replaces the "

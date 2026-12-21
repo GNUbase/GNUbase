@@ -38,8 +38,10 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   the project cursor) as audio events that play the existing clips, without copying media, as one undo step: each event
   covers its whole clip and takes its clip's snap point, starting so that the snap point lands on `position` (the sample
   rate ratio, and warp in musical mode, included). `track` names an audio track to put them on; `oneTrack` puts all of
-  them on one track, the first on `track` if given and the rest on new audio tracks otherwise, while without it the
-  first clip goes on `track` and every other on a new audio track of its own. New audio tracks go at the end of the
+  them on one track, the first on `track` if given and on a new audio track otherwise, the first clip's snap point
+  landing on `position` and each next clip starting where the one before ends, as `audioFile.import` with `oneTrack`
+  places files, while without it the first clip goes on `track` and every other on a new audio track of its own, each
+  at `position`. New audio tracks go at the end of the
   project, named after their clips and with the clips' channels; `lane` puts events that go on `track` on that lane.
   Missing and unused clips insert like any other, and undo removes the events and the new tracks. With `replace`, an
   audio event, a single clip replaces the clip its event plays (reference manual p. 247): the event keeps its edits,
@@ -207,12 +209,12 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   Unused Media, Remove Missing Files, Conform Files and Create Folder send `pool.removeUnused`,
   `media.removeMissing`, `media.conform` and `poolFolder.add`.
 - **Inserting clips.** Media > Insert into Project inserts the pool's selected clips at the project cursor, on the first
-  selected track if it is an audio track (also inside a folded folder) or on a new audio track when none is: its submenu
+  selected audio track (also inside a folded folder) or on a new audio track when no audio track is selected: its submenu
   offers On One Track (`pool.insertOneTrack`) and Each on Its Own Track (`pool.insertSeparateTracks`). The items are
-  disabled without a selected clip; with a non-audio track selected first they start new audio tracks. Clip rows drag
+  disabled without a selected clip; a MIDI track selected above an audio track doesn't matter. Clip rows drag
   out of the panel into the project window (the app converts the release from a floating pool window to the project
-  window's pixels): dragging the selected clips onto an audio lane makes events there at the drop time, snapped by the
-  project's snap setting, following the lane's track, its time base and take lane; below the tracks a new audio track is
+  window's pixels): dragging the selected clips onto an audio lane makes events there at the drop time, the first
+  snapped by the project's snap setting and each next one after the one before, following the lane's track, its time base and take lane; below the tracks a new audio track is
   created for them; and dragging with Shift onto an audio event replaces that event's clip with the first dragged clip.
   A clip let go elsewhere, or on a lane that isn't audio, creates nothing. Every insert or drop is one undo step and the
   Used column follows the new events.
@@ -231,13 +233,17 @@ Browse for File and the Search for File dialog (`media.relink` and `media.locate
 the Musical Mode, Tempo, Sign., Algorithm, Type, Date, Origin Time, Image and Reel Name columns, and with them their
 View/Attributes items; setting a clip's snap point in the sample editor (`clip.set snapPoint` sets it through the API);
 Minimize File, New Version, Reconstruct, pool files and libraries; converting to other bit depths, channels and file
-formats (only the sample rate is conformed); a theme color for missing clips.
+formats (only the sample rate is conformed); a theme color for missing clips; the cross-hair cursor and the position
+tooltip while a clip is dragged from the pool into the project (p. 746); insert positions other than the project cursor
+(p. 745).
 
 ## Checks
 
 `tests/pool_tests.cpp` also checks `pool.insert` on a given track and on new tracks: one undo step, positions aligned by
 clip snap points in samples and ticks, missing and unused clips, `replace` keeping an event's edits and trimming a
-shorter clip, and `clip.set` setting, clearing and refusing snap points.
+shorter clip, clips on one track following each other, a clip's snap point with another sample rate and in musical mode,
+`clip.set` setting, clearing and refusing snap points, a clip's snap point surviving a saved project, `media.conform` and
+the sample editor's Process, and `audioEvent.add` refusing a snap point outside the event.
 
 `tests/pool_tests.cpp` conforms and shortens clips with warp markers, definition edits, hitpoints and regions,
 preserving stretched event fades within `fadeRoom`, undo/redo and subsequent warp edits. Resampling to fewer frames also
