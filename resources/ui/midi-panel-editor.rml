@@ -49,7 +49,7 @@
 			width: 52dp;
 		}
 
-		.control-row .control-name, .control-head .control-name
+		.control-row input.control-name, .control-head .control-name
 		{
 			width: 130dp;
 		}

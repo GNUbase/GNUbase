@@ -811,6 +811,8 @@ TEST_CASE("Open Device shows a MIDI device's panels, whose controls send to the 
 	CHECK(elements(app, "#device-controls fader").size() == 1);
 	CHECK(elements(app, "#device-controls input.checkbox").size() == 1);
 	CHECK(attribute(app, "knob[control=\"1\"]", "value") == "64");
+	CHECK(!elements(app, "#edit-panel")[0].at("attributes").contains("disabled"));
+	CHECK(!elements(app, "#remove-panel")[0].at("attributes").contains("disabled"));
 
 	// The knob's Up key sends one step more and the switch its max, as controllers on the panel's MIDI channel.
 	click(app, "knob[control=\"1\"]");
@@ -834,6 +836,8 @@ TEST_CASE("Open Device shows a MIDI device's panels, whose controls send to the 
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", Json::array()}});
 	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control").empty(); }));
 	CHECK(elements(app, "#device-panel-choice")[0].at("text") == "No panels");
+	CHECK(elements(app, "#edit-panel")[0].at("attributes").contains("disabled"));
+	CHECK(elements(app, "#remove-panel")[0].at("attributes").contains("disabled"));
 	click(app, "#device-panel-close");
 	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-device-panel").empty(); }));
 	CHECK(received().size() == 2);
@@ -872,6 +876,11 @@ TEST_CASE(
 	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row").size() == 2; }));
 	CHECK(attribute(app, "input" + field(1, "name"), "value") == "Control 1");
 	CHECK(attribute(app, "input" + field(2, "controller"), "value") == "2");
+	// The fields line up with their column headers.
+	const auto box = [&](const std::string& selector) { return elements(app, selector)[0].at("box"); };
+	CHECK(box(".control-head .control-name").at("width") == box("input" + field(1, "name")).at("width"));
+	CHECK(box(".control-head .control-kind").at("width") == box("select" + field(1, "kind")).at("width"));
+	CHECK(box(".control-head .control-kind").at("x") == box("select" + field(1, "kind")).at("x"));
 
 	type("#panel-name", "Filter");
 	type("#panel-channel", "2");

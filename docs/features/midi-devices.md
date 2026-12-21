@@ -97,14 +97,15 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   device has no output, and follows `settings.changed`. GNUbase's panels are a format of its own, as the reference's
   panel files have no published schema.
 - **Building panels** (MIDI Devices pp. 10–12). The panel window's New Panel adds a panel without controls, named
-  "Panel" (numbered when that name is taken), Remove Panel removes the panel shown, and Edit Panel opens the Edit Panel
-  window (`resources/ui/midi-panel-editor.rml`, the Lua function `gnubase.ui.openPanelEditor{device, panel}`; New Panel
-  opens it too) on it: the panel's name and MIDI channel, and a row for each control with its name, kind (knob, fader or
-  switch), controller, min, max and default (min, max and default may be left blank, as `midiDevice.set` takes them
-  left out). Add Control adds a row ("Control N", with the lowest controller number from 1 that the panel's controls
-  don't use), Remove takes one out, and Apply writes the panel with `midiDevice.set`, which refuses what isn't valid
-  (the window shows why and changes nothing); the panel window follows the change. Numbers that aren't whole are
-  refused before the call. The window works on a copy until Apply, and doesn't follow other changes to the setting.
+  "Panel" (numbered when that name is taken), Edit Panel and Remove Panel work on the panel shown and are disabled
+  without one, and Edit Panel opens the Edit Panel window (`resources/ui/midi-panel-editor.rml`, the Lua function
+  `gnubase.ui.openPanelEditor{device, panel}`; New Panel opens it too) on it: the panel's name and MIDI channel, and a
+  row for each control with its name, kind (knob, fader or switch), controller, min, max and default (min, max and
+  default may be left blank, as `midiDevice.set` takes them left out). Add Control adds a row ("Control N", with the
+  lowest controller number from 1 that the panel's controls don't use), Remove takes one out, and Apply writes the panel
+  with `midiDevice.set`, which refuses what isn't valid (the window shows why and changes nothing); the panel window
+  follows the change. Numbers that aren't whole are refused before the call. The window works on a copy until Apply, and
+  doesn't follow other changes to the setting.
 
 The track list's MIDI-only `output` control offers installed devices in Output Routing (p. 1113), alongside ports and
 instruments. A device choice uses its configured output and patch names; Shift+Alt routes the selected MIDI tracks in
@@ -125,11 +126,11 @@ and undo.
 ## Checks
 
 - `tests/mididevices_ui_tests.cpp`: New Panel, Add Control, Edit Panel, Remove and Remove Panel writing a device's
-  panels, and what the Edit Panel window refuses (a number that isn't whole, a name used twice, a panel renamed
-  elsewhere); the Output chooser assigns the selected device's port, displays its name, retains
-  an unavailable port and restores its name after reconnection; another device's output shows when it is selected,
-  external edits update it, and without a device it is disabled. `tests/inspector_tests.cpp` covers choosing an
-  installed device in Output Routing and the resulting patch list, including Shift+Alt and undo.
+  panels, the controls' fields lining up with their column headers, and what the Edit Panel window refuses (a number
+  that isn't whole, a name used twice, a panel renamed elsewhere); the Output chooser assigns the selected device's
+  port, displays its name, retains an unavailable port and restores its name after reconnection; another device's output
+  shows when it is selected, external edits update it, and without a device it is disabled. `tests/inspector_tests.cpp`
+  covers choosing an installed device in Output Routing and the resulting patch list, including Shift+Alt and undo.
 - `tests/automation_tests.cpp`: newer automation arriving while the old graph still plays does not consume a new MIDI
   destination; its patch and controllers go out when the graph changes destination, while stopped and playing.
 - `tests/midipatches_tests.cpp`: installing a GM device and an empty one, a taken or empty name refused, removing,
@@ -176,7 +177,7 @@ and undo.
   checked ones and showing why a taken name installs none; Open Device showing a device's panel with a knob, a fader and
   a switch at their defaults, the knob's Up key and the switch sending their controllers on the panel's channel to the
   device's output (a dummy loopback), the panel saying so and sending nothing once the device has no output, another
-  panel chosen, and none once the device's panels are gone.
+  panel chosen, none once the device's panels are gone, and Edit Panel and Remove Panel disabled without a panel.
 - `tests/midioutput_tests.cpp`: `midiDevice.sendControl` sending a panel's controls to the device's output on the
   panel's channel, nothing without an output, refusing values outside the range, a switch's values between its two, and
   panels and controls the device doesn't have; `midiDevice.set` keeping panels when left out, removing them with an

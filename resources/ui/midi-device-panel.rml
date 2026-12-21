@@ -82,6 +82,14 @@
 			shownIndex = index
 			shown = panel and panel.name
 			controls = panel and panel.controls or {}
+			for _, id in ipairs({"edit-panel", "remove-panel"}) do
+				local button = document:GetElementById(id)
+				if panel ~= nil then
+					button:RemoveAttribute("disabled")
+				else
+					button:SetAttribute("disabled", "")
+				end
+			end
 			local items = {}
 			for i, control in ipairs(controls) do
 				local min, max = control.min or 0, control.max or 127
