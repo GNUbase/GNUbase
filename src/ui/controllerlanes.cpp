@@ -2214,15 +2214,15 @@ namespace gnubase::ui
 	bool ControllerLanes::fit()
 	{
 		// The divider's minimum for the note display holds for the drag, and after it while the editor has room for
-		// that and the footer; in a lower editor the note display gives way, as the stylesheet has it. Not in the
-		// in-place editor, whose lanes keep their track's lane.
+		// that and the footer; in a lower editor the list keeps 1 dp, as a drag there does (maxHeight), and the note
+		// display gives way gradually. Not in the in-place editor, whose lanes keep their track's lane.
 		const Rml::Element* root = m_root.get();
 		const int asked = m_view.value("lanesHeight", 0);
 		if (root == nullptr || asked <= 0 || m_gesture == Gesture::Divider || root->IsClassSet("lanes-hidden") ||
 			root->Closest(".in-place-editor") != nullptr)
 			return false;
 		const int available = room();
-		const int height = available >= 1 ? std::min(asked, available) : asked;
+		const int height = std::min(asked, std::max(available, 1));
 		if (height == m_placed)
 			return false;
 		placeDivider(height);

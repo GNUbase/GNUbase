@@ -239,8 +239,9 @@ the next event that plays, while the muted one keeps its own span, as a muted di
   display, the lanes' footer and a minimum of 80 dp for the note display). The minimum holds after the drag too, as long
   as the editor has room for it and the footer: when the editor, the window or the lower zone is made lower, the lane
   list gets less than `lanesHeight` (`KeyEditor::fitLines` calls `ControllerLanes::fit` after each update), and its
-  height is back to `lanesHeight` when the room is (#2749). Only in an editor too low for both does the note display
-  give way, and the lanes' footer stays whole inside the editor. The stylesheet's height, without a divider drag,
+  height is back to `lanesHeight` once the editor has the room again (#2749). Only in an editor too low for both does
+  the note display give way, with the lane list at 1 dp as in a drag there, and the lanes' footer stays whole inside
+  the editor. The stylesheet's height, without a divider drag,
   still gives way before the note display in a low editor (#1775).
 - **Auto Select Controllers** is a button of the key editor's toolbar (`.key-input[setting=autoSelectControllers]`).
   Selected controller events move with the notes that the object selection tool moves (p. 1188).

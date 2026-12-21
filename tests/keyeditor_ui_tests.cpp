@@ -3910,6 +3910,7 @@ TEST_CASE("a lower zone made lower after a drag of the divider keeps the note di
 	REQUIRE(f.app.waitUntil([&] { return height(".key-editor") < editor - 250; }));
 	REQUIRE(f.app.waitUntil([&] { return height(".key-editor-body") < 79.5 && footerInside(); }));
 	CHECK(height(".controller-lanes-footer") >= 22 - 0.5);
+	CHECK(height(".controller-lane-list") <= 22 + 0.5); // 1 dp asked, the list's scrollbar keeps 22
 
 	// Higher again: the lanes have the height they were dragged to.
 	f.app.appUi().docking().setSize("project", "lower", 560.0);
