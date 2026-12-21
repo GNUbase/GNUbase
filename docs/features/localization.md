@@ -293,11 +293,15 @@ mode, and checks the channel settings window's title.
   each name in a `data-i18n-user` span and an engine error in another. `tests/profiles_ui_tests.cpp` audits the manager
   in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the unfinished-switch
   message and both file dialogs.
-- **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments,
-  Unicode and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count,
-  pseudo-localized plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and
-  unused arguments, reserved counts, catalog validation and the shipped English catalog. It also checks that unknown ids
-  remain visible and warn once across both lookup kinds and mode changes. `tests/localization_tests.cpp` scans literal
+- **Import Options dialog.** The Import Options dialog for audio files (`resources/ui/import-options.rml`) takes its
+  title, labels, drop-down choices and buttons from the table (`importOptions.*` and `common.*`). Its check boxes and
+  the file-import settings they set stay as they are. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo
+  mode with a saved project and two audio files.
+- **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
+  and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
+  plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
+  arguments, reserved counts, catalog validation and the shipped English catalog. It also checks that unknown ids remain
+  visible and warn once across both lookup kinds and mode changes. `tests/localization_tests.cpp` scans literal
   `text`/`plural` calls, Lua `translate` calls and RML localization attributes in UI sources and feature documentation
   against the English table. Keep lookup ids literal; in Lua, put the literal `id` first. The same file checks safe RML
   text insertion, nested localized elements, unknown ids and Lua argument validation, and runs the console in pseudo
@@ -305,10 +309,10 @@ mode, and checks the channel settings window's title.
   untranslated words and unknown ids in visible text, tooltips and drop-down options while skipping marked user data,
   option by option for a list's options, and negative tests verify that it detects failures. `tests/app_tests.cpp`
   checks startup mode parsing and help. `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar,
-  project file, pool, CC Automation Setup, export, render, track, link group, snapshot, channel latency, workspace, zoom
-  preset, lock record, Max. Record Time, click pattern, metronome setup, Audio Connections, preferences and key commands
-  dialog and window in pseudo mode as a user would, at 1024 by 640 (1200 by 700 for the mixer dialogs), and audits its
-  document title, text, tooltips and drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The
+  import options, project file, pool, CC Automation Setup, export, render, track, link group, snapshot, channel latency,
+  workspace, zoom preset, lock record, Max. Record Time, click pattern, metronome setup, Audio Connections, preferences
+  and key commands dialog and window in pseudo mode as a user would, at 1024 by 640 (1200 by 700 for the mixer dialogs),
+  and audits its document title, text, tooltips and drop-down options as `tests/testutils/pseudoaudit.h` checks. The
   export test covers the format options, a saved preset, a recent path, queue details and progress at several stages;
   the render tests cover Render Tracks and Render Selection; the mixer test covers the VCA fader list, the VCA Fader
   Automation question, the snapshot warning and the latency overview's rows and title with the channel's name; the
@@ -337,8 +341,8 @@ mode, and checks the channel settings window's title.
   renaming, a refused name and removing. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640,
   audits its three tabs with an inserted color, and opens the event colors setup dialog for all six schemes at 1024 by
   640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
-  remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
-  `tests/lua/ui/scripts.lua`. `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo
-  mode with hidden and visible controllers, a named controller and an opened bank. `tests/profiles_ui_tests.cpp` audits
-  the Profile Manager in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the
-  unfinished-switch message and both file dialogs.
+  stay in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
+  `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo mode with hidden and visible
+  controllers, a named controller and an opened bank. `tests/profiles_ui_tests.cpp` audits the Profile Manager in pseudo
+  mode with an added profile, a taken name's error, the Activate Profile message, the unfinished-switch message and both
+  file dialogs.
