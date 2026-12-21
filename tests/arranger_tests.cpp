@@ -458,6 +458,15 @@ TEST_CASE("a time along the chain falls in a step, a repeat and a position, and 
 	CHECK(place(1000).step == 1);
 	CHECK(place(1000).repeat == 2);
 	CHECK(place(1000).position == 1100);
+	// Far into it, past the packed repeat field: the transport's own count maps back to the same time.
+	const Samples far = 300 + (1500 * 300) + 40; // the first A, then 1500 of the second A's 300 and 40 more
+	const ArrangerPlace deep = place(far);
+	CHECK(deep.step == 1);
+	CHECK(deep.repeat == 1500);
+	state = ArrangerState();
+	state.step = deep.step;
+	state.repeat = deep.repeat;
+	CHECK(arrangerChainTime(plan, state, deep.position) == far);
 }
 
 TEST_CASE(

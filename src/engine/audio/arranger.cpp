@@ -2,6 +2,7 @@
 #include "engine/audio/arranger.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace gnubase::engine
 {
@@ -189,7 +190,8 @@ namespace gnubase::engine
 			const bool forever = plan.steps[s].mode == ArrangerRepeat::Forever;
 			if (forever || rest < length * plan.steps[s].repeats)
 			{
-				const auto repeat = static_cast<int32_t>(std::min<time::Samples>(rest / length, 999));
+				const auto repeat =
+					static_cast<int32_t>(std::min<time::Samples>(rest / length, std::numeric_limits<int32_t>::max()));
 				return {static_cast<int32_t>(s), repeat, section.start + (rest % length)};
 			}
 			rest -= length * plan.steps[s].repeats;
