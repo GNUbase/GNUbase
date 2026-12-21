@@ -413,6 +413,43 @@ TEST_CASE("layers are added, moved, replaced and removed, each in one undo step"
 		ContainsSubstring("no layer"));
 }
 
+TEST_CASE("layered.moveLayer brings a layer's track back into the folder when track.move took it out", "[unit]")
+{
+	Stack stack({{60, 0.5, 0}}, 3);
+	const auto listed = [&]
+	{
+		std::vector<ObjectId> tracks;
+		const Json all = stack.project().at("tracks");
+		for (const Json& track : all)
+			if (track.at("parent") == stack.folder && track.at("id") != stack.source)
+				tracks.push_back(track.at("id").get<ObjectId>());
+		return tracks;
+	};
+	const auto parentOf = [&](ObjectId id)
+	{
+		const Json all = stack.project().at("tracks");
+		for (const Json& track : all)
+			if (track.at("id") == id)
+				return track.at("parent").get<ObjectId>();
+		return ObjectId{};
+	};
+	run(stack.client, "track.move", {{"track", stack.layers[1]}, {"parent", 0}, {"index", 0}});
+	REQUIRE(parentOf(stack.layers[1]) != stack.folder);
+	const Json before = stack.project().at("tracks");
+	const Json layersBefore = stack.list();
+
+	run(stack.client, "layered.moveLayer", {{"folder", stack.folder}, {"track", stack.layers[1]}, {"index", 2}});
+	CHECK(parentOf(stack.layers[1]) == stack.folder);
+	CHECK(listed() == std::vector<ObjectId>{stack.layers[0], stack.layers[2], stack.layers[1]});
+
+	run(stack.client, "history.undo");
+	CHECK(parentOf(stack.layers[1]) != stack.folder);
+	CHECK(stack.project().at("tracks") == before);
+	CHECK(stack.list() == layersBefore);
+	run(stack.client, "history.redo");
+	CHECK(listed() == std::vector<ObjectId>{stack.layers[0], stack.layers[2], stack.layers[1]});
+}
+
 TEST_CASE("removing the source dissolves a layered instrument; removing a layer or the folder updates it", "[unit]")
 {
 	Stack stack({{60, 0.5, 0}}, 2);

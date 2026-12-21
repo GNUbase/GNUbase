@@ -139,7 +139,10 @@ namespace gnubase::engine
 			const LayeredInstrument& layered, ObjectId track)
 		{
 			std::vector<ObjectId> children = project.trackById.at(layered.folder).children;
-			children.erase(std::find(children.begin(), children.end(), track));
+			// The track may be outside the folder (track.move took it out): track.move then puts it back.
+			const auto own = std::find(children.begin(), children.end(), track);
+			if (own != children.end())
+				children.erase(own);
 			const auto place = std::find_if(layered.layers.begin(), layered.layers.end(),
 				[track](const InstrumentLayer& layer) { return layer.track == track; });
 			const auto indexOf = [&children](ObjectId other)
