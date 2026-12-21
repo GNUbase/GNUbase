@@ -12,6 +12,7 @@
 #include "ui/renderer.h"
 #include "ui/rmlui.h"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -1148,6 +1149,8 @@ TEST_CASE("mixdown naming schemes are saved, loaded and deleted in the dialog", 
 	REQUIRE(app.waitUntil([&] { return open(app); }));
 	click(app, "#mixdown-naming-toggle");
 	CHECK(element(app, "#mixdown-scheme-preset").at("options").size() == 1);
+	// The wheel scrolls at once: a smooth scroll would go on under the next clicks and close an open list.
+	app.main().context().SetDefaultScrollBehavior(Rml::ScrollBehavior::Instant, 1.0F);
 	app.ui().wheel(std::nullopt, {"#mixdown-scheme-name", 0, std::nullopt}, 0, 30);
 	app.shell().step(std::chrono::milliseconds(0));
 	app.screenshot("export-naming-schemes-" + std::to_string(height), {1024, height});
