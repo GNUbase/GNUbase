@@ -283,4 +283,5 @@ drift of more than a frame move playback to the step, repeat and position where 
 and the chain A-A-B-B-C-C: 00:00:10:00 plays the first A at 10 s, 00:01:10:00 the second A at 10 s and 00:02:10:00 the
 first B at 10 s. The chain's own turns agree with the timecode, so they are left alone. A step that repeats forever
 holds all the time after it, a step that pauses is timed like one that doesn't, and after the chain playback goes on
-linearly. `tests/arranger_tests.cpp` tests the mapping and `tests/syncinput_tests.cpp` plays that example.
+linearly. `tests/arranger_tests.cpp` tests the mapping and `tests/syncinput_tests.cpp` plays that example and checks
+the audio of the second A after the locate.
