@@ -5695,6 +5695,34 @@ namespace gnubase::engine
 			m_autoSavedRevision = m_revision;
 	}
 
+	std::map<ObjectId, bool> ProjectModel::useSavedSolo(Project& project) const
+	{
+		std::map<ObjectId, bool> replaced;
+		if (!m_selectionSoloActive)
+			return replaced;
+		for (auto& [id, channel] : project.channels)
+		{
+			const auto found = m_selectionSoloBefore.find(id);
+			if (found == m_selectionSoloBefore.end() || channel.solo == found->second)
+				continue;
+			replaced.emplace(id, channel.solo);
+			channel.solo = found->second;
+		}
+		return replaced;
+	}
+
+	ProjectModel::SavedSolo::SavedSolo(ProjectModel& model)
+		: m_model(model), m_playing(model.useSavedSolo(model.m_project))
+	{
+	}
+
+	ProjectModel::SavedSolo::~SavedSolo()
+	{
+		for (const auto& [id, solo] : m_playing)
+			if (const auto found = m_model.m_project.channels.find(id); found != m_model.m_project.channels.end())
+				found->second.solo = solo;
+	}
+
 	void ProjectModel::restoreSelectionSolo(CommandContext& context)
 	{
 		if (!m_selectionSoloActive)
@@ -6691,6 +6719,7 @@ namespace gnubase::engine
 				std::vector<std::string> missing;
 				try
 				{
+					const SavedSolo savedSolo(*this);
 					missing = saveDawProject(m_project, path, options);
 				}
 				catch (const std::exception& error)
@@ -8807,6 +8836,7 @@ namespace gnubase::engine
 						"choose an empty or a new folder: " + options.folder + " isn't empty");
 				}
 				auto project = std::make_shared<Project>(m_project); // the project as it is now, for the job's thread
+				useSavedSolo(*project);
 				if (parameters.contains("name"))
 				{
 					options.name = parameters.at("name").get<std::string>();

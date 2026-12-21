@@ -381,6 +381,66 @@ TEST_CASE(
 	CHECK(run(client, "project.autoSave", {{"due", true}}).at("file").is_null());
 }
 
+TEST_CASE("files written during a selection solo keep the solo states from before it", "[integration]")
+{
+	// Play Selection Solo and Loop Selection Solo solo the selected tracks only while they play (#2747).
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json first = run(client, "track.add", {{"type", "midi"}});
+	const Json second = run(client, "track.add", {{"type", "midi"}});
+	run(client, "channel.set", {{"channel", second.at("channel").at("id").get<ObjectId>()}, {"solo", true}});
+	const auto solos = [&client]
+	{
+		std::vector<bool> states;
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			states.push_back(channel.at("solo").get<bool>());
+		return states;
+	};
+	const std::vector<bool> before = solos();
+	REQUIRE(before.size() == 2);
+	const fs::path file = dir.path() / "Song" / "Song.dawproject";
+	fs::create_directories(file.parent_path());
+	run(client, "project.save", {{"path", utf8(file)}});
+	run(client, "transport.setSelection",
+		{{"start", 4800}, {"end", 9600}, {"tracks", Json::array({first.at("track").at("id")})}});
+	run(client, "transport.playProjectRange", {{"action", "loopSelectionSolo"}});
+	const std::vector<bool> soloed = solos();
+	REQUIRE(soloed != before);
+
+	// Saving during the loop writes the states from before it, and the project doesn't count as changed by it.
+	run(client, "project.save");
+	CHECK(!modified(client));
+	CHECK(solos() == soloed); // the loop goes on as it was
+	run(client, "track.add", {{"type", "audio"}});
+	const std::string autoSave = run(client, "project.autoSave").at("file").get<std::string>();
+	const fs::path versions = dir.path() / "Song" / "Song-01.dawproject";
+	CHECK(run(client, "project.saveNewVersion").at("file") == utf8(versions));
+	run(client, "project.saveTemplate", {{"name", "Solo"}});
+	const Json backup = run(client, "project.backup", {{"folder", utf8(dir.path() / "Backup")}, {"name", "Backup"}});
+	const Json finished = test::waitForJob(client, backup.at("job").at("id").get<uint64_t>());
+	REQUIRE(finished.at("state") == "done");
+	run(client, "transport.stop");
+	CHECK(solos() == std::vector<bool>{before[0], before[1], false});
+	CHECK(!modified(client)); // the new version saved the track added after the save
+
+	// Every file has the solo states of before the playback.
+	const std::vector<fs::path> written = {file, fs::u8path(autoSave), versions,
+		dir.path() / "settings" / "Project Templates" / "Solo.dawproject", dir.path() / "Backup" / "Backup.dawproject"};
+	for (const fs::path& path : written)
+	{
+		INFO(utf8(path));
+		REQUIRE(fs::exists(path));
+		run(client, "project.load", {{"path", utf8(path)}});
+		const std::vector<bool> loaded = solos();
+		REQUIRE(loaded.size() >= 2);
+		CHECK(loaded[0] == before[0]);
+		CHECK(loaded[1] == before[1]);
+	}
+}
+
 TEST_CASE("each untitled project auto saves in a series of its own, which the next one leaves alone", "[integration]")
 {
 	// As the reference numbers unsaved projects one by one (UntitledX-xx, manual pp. 134, 1608), so that working on one
