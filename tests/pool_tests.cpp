@@ -1351,8 +1351,10 @@ TEST_CASE(
 	run(song.client, "crossfade.set", {{"from", first}, {"to", second}, {"length", 9600}, {"outLength", 8820}});
 	run(song.client, "crossfade.set", {{"from", second}, {"to", third}, {"length", 4410}, {"outLength", 4800}});
 	const auto snapPoint = song.event(first).at("snapPoint").get<int64_t>();
+	run(song.client, "clip.set", {{"clip", slow}, {"snapPoint", 22050}});
 
 	runJob(song.client, "media.conform");
+	CHECK(byId(run(song.client, "pool.get").at("clips"), slow).at("snapPoint") == 24000); // the clip's own, scaled
 	CHECK(byId(run(song.client, "project.get").at("clips"), slow).at("fadeOut").at("length") == 2400);
 	const Json a = song.event(first);
 	CHECK(a.at("offset") == 4800);
@@ -1372,6 +1374,7 @@ TEST_CASE(
 
 	run(song.client, "history.undo");
 	CHECK(song.event(first).at("snapPoint") == snapPoint);
+	CHECK(byId(run(song.client, "pool.get").at("clips"), slow).at("snapPoint") == 22050);
 	CHECK(song.event(second).at("crossfade").at("outLength") == 8820);
 	CHECK(song.event(third).at("crossfade").at("length") == 4410);
 }
@@ -1876,13 +1879,13 @@ TEST_CASE("pool.insert inserts clips on a track aligned by their snap points in 
 	const Json second = byId(project.at("audioEvents"), inserted.at("events").at(1));
 	CHECK(second.at("track") == track);
 	CHECK(second.at("clip") == b);
-	CHECK(second.at("position") == 48000);
+	CHECK(second.at("position") == 51800); // where the first ends: 47000 + 4800
 	CHECK(second.at("length") == 9600);
 	CHECK(second.at("snapPoint").is_null());
 	const Json missing = byId(project.at("audioEvents"), inserted.at("events").at(2));
 	CHECK(missing.at("track") == track);
 	CHECK(missing.at("clip") == gone);
-	CHECK(missing.at("position") == 48000);
+	CHECK(missing.at("position") == 61400);
 	CHECK(missing.at("length") == 480);
 	const Json pool = run(client, "pool.get");
 	CHECK(byId(pool.at("clips"), a).at("used") == 1);
@@ -1954,7 +1957,7 @@ TEST_CASE("pool.insert starts new audio tracks and replaces a clip on shift-drop
 	for (const Json& event : project.at("audioEvents"))
 		CHECK(event.at("track") == together.at("tracks").at(0));
 	CHECK(byId(project.at("audioEvents"), together.at("events").at(0)).at("position") == 47000);
-	CHECK(byId(project.at("audioEvents"), together.at("events").at(1)).at("position") == 48000);
+	CHECK(byId(project.at("audioEvents"), together.at("events").at(1)).at("position") == 51800);
 	run(client, "history.undo");
 
 	// With a track given and oneTrack false, the first clip goes on it and the other on a new track.
@@ -2000,6 +2003,83 @@ TEST_CASE("pool.insert starts new audio tracks and replaces a clip on shift-drop
 	run(client, "history.undo");
 	CHECK(byId(run(client, "project.get").at("audioEvents"), event).at("clip") == b);
 	CHECK_THAT(reject(client, "pool.insert", {{"clips", {a, b}}, {"replace", event}}), ContainsSubstring("one clip"));
+}
+
+TEST_CASE("a clip's snap point survives saving and opening the project", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.library / "a.wav", 4800, 1);
+	writeFile(song.library / "b.wav", 4800, 1);
+	const uint64_t a = song.clip(song.library / "a.wav");
+	const uint64_t b = song.clip(song.library / "b.wav");
+	run(song.client, "clip.set", {{"clip", a}, {"snapPoint", 1000}});
+	song.save();
+	song.reopen();
+	const Json clips = run(song.client, "pool.get").at("clips");
+	CHECK(byId(clips, a).at("snapPoint") == 1000);
+	CHECK(byId(clips, b).at("snapPoint").is_null());
+}
+
+TEST_CASE("pool.insert aligns the snap point of a clip with another sample rate or in musical mode", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	writeFile(dir.path() / "slow.wav", 44100, 1, 44100.0);
+	writeFile(dir.path() / "loop.wav", 48000, 1, 48000.0);
+	const auto clipOf = [&](const char* file)
+	{
+		const Json media = run(client, "media.add", {{"path", utf8(dir.path() / file)}}).at("media");
+		return run(client, "clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<ObjectId>();
+	};
+	const ObjectId slow = clipOf("slow.wav");
+	const ObjectId loop = clipOf("loop.wav");
+	run(client, "clip.set", {{"clip", slow}, {"snapPoint", 22050}}); // half a second in its own frames
+	// A musical clip of 240 beats per minute: 24000 frames are two beats, one second at the project's 120.
+	run(client, "clip.setWarp", {{"clip", loop}, {"musical", true}, {"tempo", 240}});
+	run(client, "clip.set", {{"clip", loop}, {"snapPoint", 24000}});
+	const ObjectId linear =
+		run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>();
+	const ObjectId musical =
+		run(client, "track.add", {{"type", "audio"}, {"timeBase", "musical"}}).at("track").at("id").get<ObjectId>();
+	const gnubase::time::TempoMap tempo(120.0);
+	const auto insert = [&](ObjectId clip, ObjectId track)
+	{
+		const Json inserted = run(client, "pool.insert", {{"clips", {clip}}, {"track", track}, {"position", 96000}});
+		return byId(run(client, "project.get").at("audioEvents"), inserted.at("events").at(0));
+	};
+
+	// The snap point is half a second into the clip, 24000 project samples at 48 kHz, whatever the file's rate.
+	CHECK(insert(slow, linear).at("position") == 96000 - 24000);
+	CHECK(insert(slow, musical).at("position") == tempo.toTicks(96000 - 24000, 48000.0));
+	// The musical clip's snap point is two beats in: it starts two beats before the position.
+	const Json onLinear = insert(loop, linear);
+	CHECK(onLinear.at("position") == 96000 - 48000);
+	CHECK(onLinear.at("snapPoint") == 24000);
+	CHECK(insert(loop, musical).at("position") == tempo.toTicks(96000 - 48000, 48000.0));
+}
+
+TEST_CASE("audioEvent.add refuses a snap point outside the event", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	writeFile(dir.path() / "a.wav", 4800, 1, 48000.0);
+	const Json media = run(client, "media.add", {{"path", utf8(dir.path() / "a.wav")}}).at("media");
+	const ObjectId clip = run(client, "clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track = run(client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
+	const Json base = {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 1000}, {"length", 2000}};
+	const auto withSnap = [&base](int64_t snapPoint)
+	{
+		Json parameters = base;
+		parameters["snapPoint"] = snapPoint;
+		return parameters;
+	};
+	CHECK_THAT(reject(client, "audioEvent.add", withSnap(999)), ContainsSubstring("snapPoint"));
+	CHECK_THAT(reject(client, "audioEvent.add", withSnap(3000)), ContainsSubstring("snapPoint"));
+	CHECK(run(client, "project.get").at("audioEvents").empty());
+	CHECK(run(client, "audioEvent.add", withSnap(1000)).at("event").at("snapPoint") == 1000);
+	CHECK(run(client, "audioEvent.add", withSnap(2999)).at("event").at("snapPoint") == 2999);
 }
 
 TEST_CASE("archive picture copies keep edits made while the job runs", "[integration]")

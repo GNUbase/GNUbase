@@ -2381,6 +2381,7 @@
 	"preferences.retrospectiveEvents": "Retrospective Record Buffer Size in Events",
 	"preferences.scale": "Scale",
 	"preferences.scaleName": "{name} scale",
+	"preferences.scores": "Scores",
 	"preferences.selectionBrightness": "Selection Brightness",
 	"preferences.selectOnSolo": "Select Channel/Track on Solo",
 	"preferences.showControllers": "Show Controllers",

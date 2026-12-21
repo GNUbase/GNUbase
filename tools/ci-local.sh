@@ -86,9 +86,9 @@ fi
 # its own, and the log says so.
 runTests()
 {
-	ctest --test-dir "$1" -C "$2" --output-on-failure --timeout 300 --no-tests=error -j 4 && return
+	ctest --test-dir "$1" -C "$2" --output-on-failure --timeout 300 --no-tests=error -j 4 -LE benchmark && return
 	echo "=== Running the failed tests again, one at a time"
-	ctest --test-dir "$1" -C "$2" --output-on-failure --timeout 300 --rerun-failed
+	ctest --test-dir "$1" -C "$2" --output-on-failure --timeout 300 -LE benchmark --rerun-failed
 }
 
 # Windows builds without a compiler launcher: sccache was slower than plain MSVC on a local machine, even with every

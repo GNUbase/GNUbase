@@ -58,8 +58,9 @@ presets to preferences and clients can tell them from the settings that have a p
     `ui.smallestTrackHeightForName`; [event-display.md](event-display.md)). Audio: Append Clip Name to Event Name
     (`ui.appendClipName`), Waveform Brightness (`ui.waveformBrightness`). Folders: Show Data on Folder Tracks
     (`ui.folderData`), Apply Color of Folder Track Automatically (`editing.applyFolderColor`). MIDI: Part Data Mode
-    (`ui.partDataMode`), Show Controllers (`ui.showControllers`), Note Brightness (`ui.noteBrightness`), Controller
-    Brightness (`ui.controllerBrightness`). Markers: Show Marker Lines (`ui.markerLines`).
+    (`ui.partDataMode`: Off, Lines and Scores), Show Controllers (`ui.showControllers`), Note Brightness
+    (`ui.noteBrightness`), Controller Brightness (`ui.controllerBrightness`). Markers: Show Marker Lines
+    (`ui.markerLines`).
   - General: Auto Save, Auto Save Interval, Maximum Number of Auto Save Files (`project.autoSave*`), Maximum Undo
     Steps (`editing.maxUndoSteps`, [edit-history.md](edit-history.md), p. 112).
   - MIDI: Chase Events for notes, controllers, program changes and pitch bend, and Chase not limited to Part Boundaries

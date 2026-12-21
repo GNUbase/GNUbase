@@ -76,7 +76,7 @@ cmake --build --preset linux-gcc --config Release
 ctest --preset linux-gcc -C Release
 ```
 
-The programs end up in `build/<preset>/bin/<configuration>/`. Add `-L unit` to the `ctest` command to run only the unit tests; the other labels are `integration`, `ui`, `slow` and `lua` (the Lua tests in `tests/lua`, see [docs/api-reference.md](docs/api-reference.md)). The `ui` tests open hidden windows and draw them through SDL_GPU (Metal, Direct3D 12 or Vulkan); on Linux they use SDL's offscreen video driver, so they need no display. A machine without SDL_GPU skips them.
+The programs end up in `build/<preset>/bin/<configuration>/`. Add `-L unit` to the `ctest` command to run only the unit tests; the other labels are `integration`, `ui`, `slow`, `lua` (the Lua tests in `tests/lua`, see [docs/api-reference.md](docs/api-reference.md)) and `benchmark` (timing measurements that CI leaves out; run them on demand with `ctest --preset <preset> -L benchmark`). The `ui` tests open hidden windows and draw them through SDL_GPU (Metal, Direct3D 12 or Vulkan); on Linux they use SDL's offscreen video driver, so they need no display. A machine without SDL_GPU skips them.
 
 `gnubase` opens the main window, which stays empty until the UI takes shape in milestone M04.
 

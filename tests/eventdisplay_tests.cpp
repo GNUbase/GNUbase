@@ -1291,6 +1291,16 @@ TEST_CASE("events show their names and MIDI parts their notes and controllers, a
 	CHECK(contents->lanes()[1].parts[0].notes.size() == 2);
 	fixture.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "off"}});
 	REQUIRE(fixture.waitUntil([&] { return contents->lanes()[1].parts.empty(); }));
+	// Scores mode shows the part's notes as notation on a staff, with its controllers if Show Controllers is on.
+	fixture.call("settings.set", {{"values", {{"ui.partDataMode", "scores"}, {"ui.showControllers", true}}}});
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return contents->lanes()[1].parts.size() == 1 && contents->lanes()[1].parts[0].scores &&
+				contents->lanes()[1].parts[0].notes.size() == 2 &&
+				contents->lanes()[1].parts[0].controllers.size() == 1;
+		}));
+	CHECK(!contents->lanes()[1].parts[0].drums);
 
 	// The others reach the canvases' attributes and a state of the event display for the style sheets.
 	fixture.call("settings.set",
@@ -1386,9 +1396,16 @@ TEST_CASE("a MIDI part on a track with a drum map shows drum symbols while drum 
 	fixture.call("settings.set", {{"values", {{"ui.partDataMode", "off"}, {"ui.noteBrightness", 80}}}});
 	REQUIRE(fixture.waitUntil([&] { return contents->GetAttribute<double>("brightness", 0.0) == Approx(0.8); }));
 	CHECK(drums(true));
-	// Without Use Drum Editor it follows Part Data Mode like any other part.
+	// Without Use Drum Editor it follows Part Data Mode like any other part, Scores included.
 	fixture.call("settings.set", {{"key", "editing.useDrumEditor"}, {"value", false}});
 	REQUIRE(fixture.waitUntil([&] { return contents->lanes().size() == 2 && contents->lanes()[1].parts.empty(); }));
+	fixture.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "scores"}});
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return contents->lanes().size() == 2 && contents->lanes()[1].parts.size() == 1 &&
+				contents->lanes()[1].parts[0].scores && !contents->lanes()[1].parts[0].drums;
+		}));
 	fixture.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "lines"}});
 	REQUIRE(fixture.waitUntil([&] { return drums(false); }));
 

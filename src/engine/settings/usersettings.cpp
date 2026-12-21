@@ -1635,8 +1635,9 @@ namespace gnubase::engine::settings
 					"draws them, less dims them, more lightens them.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}, 50, true},
 				{"ui.partDataMode",
-					"How MIDI parts in the event display show their notes: as lines (lines) or not at all (off).",
-					Json{{"type", "string"}, {"enum", {"off", "lines"}}}, "lines", true},
+					"How MIDI parts in the event display show their notes: as lines (lines), as notation on a staff "
+					"(scores), or not at all (off).",
+					Json{{"type", "string"}, {"enum", {"off", "lines", "scores"}}}, "lines", true},
 				{"ui.showControllers",
 					"Whether MIDI parts in the event display show their controllers and other events that aren't "
 					"notes, as bars from their bottom edge.",
