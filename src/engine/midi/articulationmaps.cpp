@@ -565,17 +565,6 @@ namespace gnubase::engine::midi
 			return -1;
 		}
 
-		int slotWithAttribute(const ArticulationMap& map, uint8_t type, uint16_t data)
-		{
-			for (size_t i = 0; i < map.slots.size(); ++i)
-			{
-				const NoteAttribute attribute = slotAttribute(map.slots[i]);
-				if (attribute.type == type && attribute.data == data)
-					return static_cast<int>(i);
-			}
-			return -1;
-		}
-
 		// Per slot, the groups it has an articulation of.
 		std::vector<std::vector<bool>> slotGroups(const ArticulationMap& map)
 		{
@@ -743,6 +732,17 @@ namespace gnubase::engine::midi
 		return {};
 	}
 
+	int slotWithAttribute(const ArticulationMap& map, uint8_t type, uint16_t data) noexcept
+	{
+		for (size_t i = 0; i < map.slots.size(); ++i)
+		{
+			const NoteAttribute attribute = slotAttribute(map.slots[i]);
+			if (attribute.type == type && attribute.data == data)
+				return static_cast<int>(i);
+		}
+		return -1;
+	}
+
 	bool shareGroup(const ArticulationMap& map, const SoundSlot& a, const SoundSlot& b) noexcept
 	{
 		for (const std::string& first : a.articulations)
@@ -805,9 +805,7 @@ namespace gnubase::engine::midi
 			const int data = attribute.value("data", 0);
 			if (type < 0 || type > 255 || data < 0 || data > 65535)
 				continue;
-			const int selected = map.slots.empty()
-				? -1
-				: slotWithAttribute(map, static_cast<uint8_t>(type), static_cast<uint16_t>(data));
+			const int selected = slotWithAttribute(map, static_cast<uint8_t>(type), static_cast<uint16_t>(data));
 			if (selected < 0)
 				continue;
 			const SoundSlot& slot = map.slots[static_cast<size_t>(selected)];

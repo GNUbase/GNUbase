@@ -8,9 +8,9 @@ other backends are in [architecture.md](../architecture.md#midi-ports).
   is the endpoint's CoreMIDI unique id, which stays the same across runs. A port's `midi2` is set when the endpoint
   speaks MIDI 2.0 (CoreMIDI's protocol property).
 - **Universal MIDI Packets.** Every supported macOS (11 and later) has CoreMIDI's UMP interface, so ports use it only:
-  inputs and outputs speak the MIDI 1.0 protocol, and CoreMIDI translates to and from MIDI 2.0 endpoints. Channel
-  messages are UMP type 2, system common and real-time messages type 1; SysEx isn't carried yet. MIDI 2.0 resolution
-  inside the engine comes later.
+  input ports speak the MIDI 2.0 protocol and output ports MIDI 1.0, and CoreMIDI translates for endpoints of the other
+  protocol. Channel messages are UMP type 2 (MIDI 1.0) or type 4 (MIDI 2.0, whose note-on attributes reach the engine
+  in `audio::MidiMessage`), system common and real-time messages type 1; SysEx isn't carried yet.
 - **Time.** CoreMIDI stamps input with mach absolute time; the backend turns it into host time. The two clocks drift
   apart by the time the Mac slept, so each conversion reads both clocks. Outputs stamp what is sent for later with its
   mach time and leave the scheduling to CoreMIDI.
@@ -26,5 +26,6 @@ other backends are in [architecture.md](../architecture.md#midi-ports).
   that the ports are noticed coming and going, and also loops through "IAC Driver Bus 1" when the IAC driver is
   enabled (Audio MIDI Setup). The IAC bus is shared with other applications, so the contract ends every note it
   sends with a note off (#357). Another test checks that a backend that hasn't listed yet hears of no setup change.
-  A virtual MIDI 2.0 source checks the `midi2` flag and the translation to MIDI 1.0. The hidden `[hardware]` contract
-  test covers CoreMIDI too, e.g. with `GNUBASE_TEST_MIDI_LOOPBACK="IAC Driver Bus 1"`.
+  A virtual MIDI 2.0 source checks the `midi2` flag, the translation to MIDI 1.0 and that a note-on's attribute
+  arrives. The hidden `[hardware]` contract test covers CoreMIDI too, e.g. with
+  `GNUBASE_TEST_MIDI_LOOPBACK="IAC Driver Bus 1"`.

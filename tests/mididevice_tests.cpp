@@ -593,15 +593,22 @@ TEST_CASE("the CoreMIDI backend receives MIDI 2.0 sources as MIDI 1.0 messages",
 
 	Inbox inbox;
 	const auto input = backend->openInput(port->id, inbox.receiver());
-	// A MIDI 2.0 note on, group 0, channel 2, pitch 60, full velocity.
-	const std::array<UInt32, 2> words{0x40913c00, 0xffff0000};
+	// A MIDI 2.0 note on, group 0, channel 2, pitch 60, full velocity, and one on channel 1, pitch 62, velocity
+	// half up with Pizzicato's attribute (0x11, subclass 0xA).
+	const std::array<UInt32, 4> words{0x40913c00, 0xffff0000, 0x40903e11, 0x8000a000};
 	MIDIEventList list{};
 	MIDIEventListAdd(&list, sizeof(list), MIDIEventListInit(&list, kMIDIProtocol_2_0), 0, words.size(), words.data());
 	REQUIRE(MIDIReceivedEventList(source, &list) == noErr);
-	REQUIRE(inbox.waitFor(1));
+	REQUIRE(inbox.waitFor(2));
 	const MidiMessage received = inbox.messages()[0].first;
 	CHECK(received.size == 3);
 	CHECK(received.bytes == std::array<uint8_t, 3>{0x91, 60, 127});
+	CHECK(received.attributeType == 0);
+	const MidiMessage attributed = inbox.messages()[1].first;
+	CHECK(attributed.size == 3);
+	CHECK(attributed.bytes == std::array<uint8_t, 3>{0x90, 62, 64});
+	CHECK(attributed.attributeType == 0x11);
+	CHECK(attributed.attributeData == 0xA000);
 	MIDIEndpointDispose(source);
 }
 #endif

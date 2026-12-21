@@ -11,15 +11,21 @@ namespace gnubase::midi
 {
 	struct DummyBackend::State
 	{
+		struct Loopback
+		{
+			std::string name;
+			bool midi2 = false;
+		};
 		std::mutex mutex; // guards everything below; receivers are called with it held
-		std::vector<std::string> loopbacks;
+		std::vector<Loopback> loopbacks;
 		std::map<std::string, int> unplugged;                   // how often each loopback was removed
 		std::map<int, std::pair<std::string, Receiver>> inputs; // the open inputs: their loopback and receiver
 		int nextInput = 0;
 
 		bool has(const std::string& name) const
 		{
-			return std::find(loopbacks.begin(), loopbacks.end(), name) != loopbacks.end();
+			return std::any_of(loopbacks.begin(), loopbacks.end(),
+				[&name](const Loopback& loopback) { return loopback.name == name; });
 		}
 	};
 
@@ -79,10 +85,10 @@ namespace gnubase::midi
 	{
 		const std::scoped_lock lock(m_state->mutex);
 		std::vector<PortInfo> ports;
-		for (const std::string& name : m_state->loopbacks)
+		for (const State::Loopback& loopback : m_state->loopbacks)
 		{
-			ports.push_back({name, name, true, false});
-			ports.push_back({name, name, false, false});
+			ports.push_back({loopback.name, loopback.name, true, loopback.midi2});
+			ports.push_back({loopback.name, loopback.name, false, loopback.midi2});
 		}
 		return ports;
 	}
@@ -105,13 +111,13 @@ namespace gnubase::midi
 		return std::make_unique<DummyOutput>(m_state, id);
 	}
 
-	void DummyBackend::addLoopback(const std::string& name)
+	void DummyBackend::addLoopback(const std::string& name, bool midi2)
 	{
 		{
 			const std::scoped_lock lock(m_state->mutex);
 			if (m_state->has(name))
 				return;
-			m_state->loopbacks.push_back(name);
+			m_state->loopbacks.push_back({name, midi2});
 		}
 		portsChanged();
 	}
@@ -121,7 +127,8 @@ namespace gnubase::midi
 		{
 			const std::scoped_lock lock(m_state->mutex);
 			auto& loopbacks = m_state->loopbacks;
-			const auto found = std::find(loopbacks.begin(), loopbacks.end(), name);
+			const auto found = std::find_if(loopbacks.begin(), loopbacks.end(),
+				[&name](const State::Loopback& loopback) { return loopback.name == name; });
 			if (found == loopbacks.end())
 				return;
 			loopbacks.erase(found);

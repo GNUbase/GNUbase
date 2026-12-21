@@ -111,13 +111,63 @@ namespace gnubase::midi
 		// Words in a Universal MIDI Packet, by message type.
 		constexpr std::array<UInt32, 16> g_packetWords{1, 1, 1, 2, 2, 4, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4};
 
+		// A MIDI 2.0 channel voice packet (type 4) as a MIDI 1.0 message, with the note-on attribute the engine
+		// carries. False for a status that isn't a channel voice message.
+		bool decodeMidi2Voice(UInt32 word0, UInt32 word1, audio::MidiMessage& message)
+		{
+			const auto status = static_cast<uint8_t>((word0 >> 20U) & 0xFU);
+			if (status < 0x8U || status > 0xEU)
+				return false;
+			const auto channel = static_cast<uint8_t>((word0 >> 16U) & 0xFU);
+			const auto statusByte = static_cast<uint8_t>((status << 4U) | channel);
+			uint8_t data1 = static_cast<uint8_t>((word0 >> 8U) & 0x7FU);
+			uint8_t data2 = 0;
+			switch (status)
+			{
+			case 0x8U:
+			case 0x9U:
+			case 0xAU:
+			case 0xBU:
+				data2 = static_cast<uint8_t>(word1 >> 25U); // 16-bit velocity or 32-bit pressure or value
+				break;
+			case 0xCU:
+				break;
+			case 0xDU:
+				data1 = static_cast<uint8_t>(word1 >> 25U); // 32-bit pressure
+				break;
+			case 0xEU:
+			{
+				const uint32_t bend = word1 >> 18U;
+				data1 = static_cast<uint8_t>(bend & 0x7FU);
+				data2 = static_cast<uint8_t>((bend >> 7U) & 0x7FU);
+				break;
+			}
+			default:
+				return false;
+			}
+			message.size = static_cast<uint8_t>(messageSize(statusByte));
+			if (message.size == 0)
+				return false;
+			message.bytes = {statusByte, data1, data2};
+			if (status == 0x9U && data2 != 0)
+			{
+				const auto attributeType = static_cast<uint8_t>(word0 & 0xFFU);
+				if (attributeType >= 0x10U && attributeType <= 0x1FU)
+				{
+					message.attributeType = attributeType;
+					message.attributeData = static_cast<uint16_t>(word1 & 0xFFFFU);
+				}
+			}
+			return true;
+		}
+
 		class CoreMidiInput : public Input
 		{
 		public:
 			CoreMidiInput(MIDIClientRef client, MIDIEndpointRef source, Receiver receiver)
 				: m_receiver(std::move(receiver))
 			{
-				OSStatus result = MIDIInputPortCreateWithProtocol(client, CFSTR("GNUbase input"), kMIDIProtocol_1_0,
+				OSStatus result = MIDIInputPortCreateWithProtocol(client, CFSTR("GNUbase input"), kMIDIProtocol_2_0,
 					&m_port, ^(const MIDIEventList* list, void* /*refCon*/) {
 					  received(*list);
 					});
@@ -138,30 +188,42 @@ namespace gnubase::midi
 			CoreMidiInput& operator=(const CoreMidiInput&) = delete;
 
 		private:
-			// CoreMIDI's thread. In the MIDI 1.0 protocol, channel messages are type 2 and system messages type 1;
-			// SysEx (type 3) isn't carried.
+			// CoreMIDI's thread. Channel messages are type 2 (MIDI 1.0) or type 4 (MIDI 2.0, whose note-on carries an
+			// attribute), system messages type 1; SysEx (type 3) isn't carried.
 			void received(const MIDIEventList& list) const
 			{
 				const MIDIEventPacket* packet = list.packet;
 				for (UInt32 p = 0; p < list.numPackets; ++p, packet = MIDIEventPacketNext(packet))
 				{
 					const HostTime time = fromMach(packet->timeStamp);
-					for (UInt32 w = 0; w < packet->wordCount; w += g_packetWords[packet->words[w] >> 28U])
+					for (UInt32 w = 0; w < packet->wordCount;)
 					{
-						const UInt32 word = packet->words[w];
-						const UInt32 type = word >> 28U;
-						if (type != 1 && type != 2)
-							continue;
+						const UInt32 type = packet->words[w] >> 28U;
+						const UInt32 words = g_packetWords[type];
+						if (w + words > packet->wordCount)
+							break;
 						audio::MidiMessage message;
-						message.bytes = {static_cast<uint8_t>(word >> 16U), static_cast<uint8_t>((word >> 8U) & 0x7fU),
-							static_cast<uint8_t>(word & 0x7fU)};
-						const int size = messageSize(message.bytes[0]);
-						if (size == 0)
-							continue;
-						message.size = static_cast<uint8_t>(size);
-						for (size_t i = message.size; i < message.bytes.size(); ++i)
-							message.bytes[i] = 0;
-						m_receiver(message, time);
+						if (type == 1 || type == 2)
+						{
+							const UInt32 word = packet->words[w];
+							message.bytes = {static_cast<uint8_t>(word >> 16U),
+								static_cast<uint8_t>((word >> 8U) & 0x7fU), static_cast<uint8_t>(word & 0x7fU)};
+							const int size = messageSize(message.bytes[0]);
+							if (size == 0)
+							{
+								w += words;
+								continue;
+							}
+							message.size = static_cast<uint8_t>(size);
+							for (size_t i = message.size; i < message.bytes.size(); ++i)
+								message.bytes[i] = 0;
+							m_receiver(message, time);
+						}
+						else if (type == 4 && decodeMidi2Voice(packet->words[w], packet->words[w + 1], message))
+						{
+							m_receiver(message, time);
+						}
+						w += words;
 					}
 				}
 			}
