@@ -19,8 +19,9 @@
 /* A lane list that the divider sized takes the room it asks for: the note display shrinks first, and only then the
    lanes give way, down to their footer (#2459). In the in-place editor the lanes keep their track's lane. Code puts
    .lanes-sized on the editor. ui::ControllerLanes::maxHeight keeps a drag of the divider to what leaves the note
-   display a minimum (g_minNoteDisplay); the stylesheet has none, so that in a low editor, or one made lower after a
-   drag, the note display gives way and the lanes' footer stays whole inside the editor (#1775, #2169). */
+   display a minimum (g_minNoteDisplay), and ui::ControllerLanes::fit keeps it after the drag while the editor has
+   room for it and the footer; the stylesheet has none, so that in an editor too low for both the note display gives
+   way and the lanes' footer stays whole inside the editor (#1775, #2169, #2749). */
 .lanes-sized > .key-editor-body
 {
 	flex-shrink: 1000;

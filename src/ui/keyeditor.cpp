@@ -1888,7 +1888,9 @@ namespace gnubase::ui
 			if (placed)
 				placeExpression();
 		}
-		return refit || placed || (unscrolled && m_scrolled);
+		// The lane list that the divider sized, to what an editor made lower leaves the note display's minimum (#2749).
+		const bool lanes = m_lanes && m_lanes->fit();
+		return refit || placed || lanes || (unscrolled && m_scrolled);
 	}
 
 	bool KeyEditor::linesShown() const
