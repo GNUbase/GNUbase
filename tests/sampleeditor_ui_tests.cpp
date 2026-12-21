@@ -1488,12 +1488,7 @@ TEST_CASE("with Snap On the sample editor's range, region edges and snap point l
 	f.click(of(".se-snap-point"));
 	CHECK(f.app.call("history.get").at("steps").size() == steps);
 	CHECK(f.app.call("project.get").at("audioEvents").at(0).at("snapPoint").is_null());
-	// The handle is a line a device pixel wide, as the span between its start and end: a press at the centre of its
-	// box can round to the pixel beside it, so the drag starts on the pixel the box begins at.
-	const Json handle = f.box(".se-snap-point");
-	f.drag(
-		{"", 0, ui::Point{handle.at("x").get<int>(), handle.at("y").get<int>() + (handle.at("height").get<int>() / 2)}},
-		f.at(3000));
+	f.drag(of(".se-snap-point"), f.at(3000));
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
