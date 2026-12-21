@@ -220,7 +220,7 @@ namespace gnubase::ui
 		void noteMenuAction(const std::string& action, const std::string& value);
 		std::vector<const Note*> noteMenuNotes() const;
 		const Part* pastePart() const;
-		engine::Json copyList(const std::vector<const Note*>& notes) const;
+		static engine::Json copyList(const std::vector<const Note*>& notes);
 		void transposeNotes(const std::vector<const Note*>& notes, int semitones);
 		void removeNotes(const std::vector<const Note*>& notes);
 		void toggleAttributeOn(const std::vector<const Note*>& notes, const std::string& name);

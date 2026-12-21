@@ -2647,7 +2647,7 @@ namespace gnubase::ui
 		m_binding.send("note.copy", {{"copies", copyList(notes)}});
 	}
 
-	Json KeyEditor::copyList(const std::vector<const Note*>& notes) const
+	Json KeyEditor::copyList(const std::vector<const Note*>& notes)
 	{
 		std::map<uint64_t, Json> byPart;
 		for (const Note* note : notes)
@@ -2691,7 +2691,7 @@ namespace gnubase::ui
 	// nothing for the menu to edit. The selection never changes.
 	void KeyEditor::rightPress(Rml::Event& event)
 	{
-		Rml::Element* root = m_root.get();
+		const Rml::Element* root = m_root.get();
 		Rml::Element* target = event.GetTargetElement();
 		if (root == nullptr || target == nullptr || withClass(target, "key-editor-grid", root) == nullptr)
 			return;
@@ -2716,15 +2716,21 @@ namespace gnubase::ui
 			{
 				m_noteMenuNote = {pressed->part, pressed->id};
 				if (selected(*pressed))
+				{
 					for (const Note* each : selectedNotes())
 						m_noteMenuTarget.emplace_back(each->part, each->id);
+				}
 				else
+				{
 					m_noteMenuTarget.emplace_back(pressed->part, pressed->id);
+				}
 			}
 		}
 		else
+		{
 			for (const Note* each : selectedNotes())
 				m_noteMenuTarget.emplace_back(each->part, each->id);
+		}
 		renderNoteMenu();
 	}
 
@@ -2746,7 +2752,7 @@ namespace gnubase::ui
 
 	void KeyEditor::renderNoteMenu()
 	{
-		Rml::Element* menu = m_noteMenu.get();
+		const Rml::Element* menu = m_noteMenu.get();
 		if (menu == nullptr)
 			return;
 		if (Rml::Element* submenu = m_noteArticulations.get())
@@ -2755,8 +2761,10 @@ namespace gnubase::ui
 			const Json* map = notes.empty() ? nullptr : articulationMap(*notes.front());
 			std::string items;
 			if (map == nullptr)
+			{
 				items =
 					R"(<menuitem disabled data-i18n="keyEditorMenu.noArticulationMap">No Articulation Map</menuitem>)";
+			}
 			else
 			{
 				const std::vector<std::string> checked = notes.front()->articulations;
@@ -2766,13 +2774,18 @@ namespace gnubase::ui
 						continue;
 					const std::string name = articulation.at("name").get<std::string>();
 					const std::string encoded = Rml::StringUtilities::EncodeRml(name);
-					items += R"(<menuitem type="toggle" note-action="articulation" articulation=")" + encoded + R"(")" +
-						(std::find(checked.begin(), checked.end(), name) != checked.end() ? R"( checked)" : "") + ">" +
-						encoded + "</menuitem>";
+					items.append(R"(<menuitem type="toggle" note-action="articulation" articulation=")");
+					items.append(encoded);
+					items.append(
+						std::find(checked.begin(), checked.end(), name) != checked.end() ? R"(" checked>)" : R"(">)");
+					items.append(encoded);
+					items.append("</menuitem>");
 				}
 				if (items.empty())
+				{
 					items =
 						R"(<menuitem disabled data-i18n="keyEditorMenu.noArticulations">No Articulations</menuitem>)";
+				}
 			}
 			submenu->SetInnerRML(items);
 			localize(*submenu, m_strings);
