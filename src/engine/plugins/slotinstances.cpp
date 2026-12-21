@@ -706,7 +706,7 @@ namespace gnubase::engine::plugins
 		if (found == m_instances.end())
 		{
 			promise->set_value({});
-			return {0, std::move(future)};
+			return {0, std::move(future), {}};
 		}
 		const std::shared_ptr<Instance> instance = found->second;
 		const uint64_t generation = instance->generation;
