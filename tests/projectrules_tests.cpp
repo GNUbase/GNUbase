@@ -911,3 +911,46 @@ TEST_CASE("project.findByRules finds the hidden tracks, those inside a hidden fo
 	run(f.client, "track.move", {{"track", f.vocals}, {"parent", 0}, {"index", 0}});
 	CHECK(hidden() == Ids{f.folder});
 }
+
+// #2745: a folder without a group channel has a mute and solo of its own (track.set), which isMuted finds and the Mute
+// and Solo track operations switch.
+TEST_CASE("the project rules see a folder's own mute and switch its mute and solo", "[integration]")
+{
+	Fixture f;
+	using Ids = std::vector<ObjectId>;
+	const auto muted = [&f]
+	{
+		return f.find({{"rules", rules({filter("property", "propertyIsSet", "isMuted")}, "select")}})
+			.at("tracks")
+			.get<Ids>();
+	};
+	const auto folderIs = [&f](const char* state) { return f.object("tracks", f.folder).at(state).get<bool>(); };
+	CHECK(muted().empty());
+	run(f.client, "track.set", {{"track", f.folder}, {"mute", true}});
+	CHECK(muted() == Ids{f.folder});
+
+	// Operations on the folder, which has no channel: on, off and toggle, one undo step each time.
+	const auto folderRules = [](const char* operation, const char* how)
+	{
+		return rules(
+			{filter("containerType", "equal", "folder")}, "transform", {action("trackOperation", operation, how)});
+	};
+	run(f.client, "project.applyRules", {{"rules", folderRules("mute", "off")}});
+	CHECK_FALSE(folderIs("mute"));
+	CHECK(muted().empty());
+	run(f.client, "project.applyRules", {{"rules", folderRules("solo", "on")}});
+	CHECK(folderIs("solo"));
+	run(f.client, "project.applyRules", {{"rules", folderRules("solo", "toggle")}});
+	CHECK_FALSE(folderIs("solo"));
+	run(f.client, "project.applyRules", {{"rules", folderRules("mute", "toggle")}});
+	CHECK(folderIs("mute"));
+	run(f.client, "history.undo");
+	CHECK_FALSE(folderIs("mute"));
+
+	// A folder with a group channel uses the channel's buttons, as before.
+	run(f.client, "track.set", {{"track", f.folder}, {"groupChannel", true}});
+	const ObjectId channel = f.object("tracks", f.folder).at("channel").get<ObjectId>();
+	run(f.client, "project.applyRules", {{"rules", folderRules("mute", "on")}});
+	CHECK(f.object("channels", channel).at("mute") == true);
+	CHECK(muted() == Ids{f.folder});
+}

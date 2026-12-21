@@ -15,8 +15,10 @@ GNUbase's own minimal plugins for testing plugin hosting (#63). They are small, 
 | sidechain | `org.gnubase.test.sidechain` | Adds its side-chain input to its main input; the CLAP and test format wrappers give it a side-chain input port. | none |
 | sidechaininstrument | `org.gnubase.test.sidechaininstrument` | Instrument: outputs its side-chain input; the CLAP and test format wrappers give it one side-chain input port and no other audio input. | none |
 | editor | `org.gnubase.test.editor` | Only in the test format: asks its host through `HostGui` to resize, show, hide or close its editor. | Request (resize, show, hide, closed), Width, Height, Destroyed |
+| latencyinstrument | `org.gnubase.test.latencyinstrument` | Only in the test format: instrument: plays a steady tone while a note is held, delayed by its reported latency. | Latency (0 to 48000 samples, default 128) |
+| plaininstrument | `org.gnubase.test.plaininstrument` | Only in the test format: instrument: plays the same steady tone while a note is held, with no latency. | Latency (0 to 48000 samples, default 0) |
 
-Every plugin has a stereo output port; all but the synth have a stereo input port. Every plugin has parameters and state; the state of all but stateblob is the list of parameter values. Gain also has three factory presets (Unity, Loud and Quiet), which the CLAP wrapper offers through a preset discovery provider and preset-load, and the test format offers through `plugin::Presets`.
+Every plugin has a stereo output port; all but the synth and the test format's two tone instruments have a stereo input port. Every plugin has parameters and state; the state of all but stateblob is the list of parameter values. Gain also has three factory presets (Unity, Loud and Quiet), which the CLAP wrapper offers through a preset discovery provider and preset-load, and the test format offers through `plugin::Presets`.
 
 ## Crash and hang on demand
 
