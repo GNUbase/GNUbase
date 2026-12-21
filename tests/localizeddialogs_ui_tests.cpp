@@ -2394,9 +2394,9 @@ TEST_CASE("the Spectrum Analyzer has no untranslated text in pseudo mode", "[ui]
 	const Json graph = app.ui().dom(window, "#sa-graph", 0).at("elements");
 	REQUIRE(graph.size() == 1);
 	const Json box = graph[0].at("box");
-	const int left = box.at("x").get<int>() + box.at("width").get<int>() / 3;
-	const int right = box.at("x").get<int>() + (2 * box.at("width").get<int>()) / 3;
-	const int middle = box.at("y").get<int>() + box.at("height").get<int>() / 2;
+	const int left = box.at("x").get<int>() + (box.at("width").get<int>() / 3);
+	const int right = box.at("x").get<int>() + ((2 * box.at("width").get<int>()) / 3);
+	const int middle = box.at("y").get<int>() + (box.at("height").get<int>() / 2);
 
 	// The left channel's values under the mouse: channel, frequency, note and level.
 	app.ui().move(window, {"", 0, ui::Point{left, middle}});
