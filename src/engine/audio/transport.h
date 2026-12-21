@@ -70,10 +70,19 @@ namespace gnubase::engine
 		bool cycle = false;      // cycle playback between the locators, or skips them if the right comes first
 		StartMode startMode = StartMode::Cursor;
 		bool returnToStart = false; // on stop the cursor goes back to where playback started
-		bool punchIn = false;       // reaching the left locator while playing starts recording
-		bool punchOut = false;      // reaching the right locator while recording ends it; playback goes on
+		// Lock Punch Points to Locators (reference manual p. 319): punch in and out use the locators; off, they use
+		// punchInPosition and punchOutPosition.
+		bool lockPunchToLocators = true;
+		time::Samples punchInPosition = 0;  // the punch in position while unlocked
+		time::Samples punchOutPosition = 0; // the punch out position while unlocked
+		bool punchIn = false;               // reaching the punch in position while playing starts recording
+		bool punchOut = false;              // reaching the punch out position while recording ends it; playback goes on
 		bool stopAfterPunchOut =
 			false; // ... unless this is set (audio.stopAfterPunchOut): then playback stops, after the post-roll
+
+		// The punch points recording uses: the locators while locked, the punch positions while unlocked.
+		time::Samples punchInPoint() const { return lockPunchToLocators ? left : punchInPosition; }
+		time::Samples punchOutPoint() const { return lockPunchToLocators ? right : punchOutPosition; }
 		bool preRoll = false; // playback starts preRollAmount before the cursor
 		time::Samples preRollAmount = 0;
 		bool postRoll = false; // playback stops postRollAmount after an automatic punch out
@@ -98,9 +107,10 @@ namespace gnubase::engine
 	// With the right locator after the left one that loops the range; with it before, it skips the range. Playback
 	// from the right locator or after it plays on.
 	//
-	// Punching in and out at the locators (reference manual pp. 318-319, 336-338) happens on the audio thread at the
-	// exact sample, and so does stopping after an automatic punch out, at the right locator plus the post-roll: the
-	// rest of that block is silent. The command thread takes such changes over with sync().
+	// Punching in and out at the punch points (reference manual pp. 318-319, 336-338) happens on the audio thread at
+	// the exact sample, and so does stopping after an automatic punch out, at the punch out point plus the post-roll:
+	// the rest of that block is silent. The command thread takes such changes over with sync(). The punch points are
+	// the locators while lockPunchToLocators is on, and punchInPosition and punchOutPosition while it is off.
 	//
 	// Arranger mode (#167): with a plan that plays, playback follows the active chain instead of the cycle, jumping
 	// at the exact sample where a step's event ends (arrangerNext), and stops there after a step that pauses.
