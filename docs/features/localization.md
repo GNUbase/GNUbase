@@ -269,6 +269,12 @@ mode, and checks the channel settings window's title.
   voices, grid positions and channel labels come from the table, the last with their numbers as named arguments. The
   color picker's labels come from `colorPicker.*`. `tests/color_tests.cpp` audits the project colors setup dialog on
   all three tabs with an inserted color and the event colors setup dialog for all six schemes in pseudo mode.
+- **MIDI Controller Setup.** `resources/ui/midi-controller-setup.rml` takes its title, labels, buttons, tree folders and
+  Global choice from the table (`controllerSetup.*` and `common.*`). Its Lua translates the Control Changes, Registered
+  Controllers and Assignable Controllers folders and the Bank entries with the bank number as a named argument;
+  controller labels stay user data as a whole row, and MIDI device names stay user data marked option by option, so
+  that the Global choice and the tree folders remain audited. `tests/controllernames_ui_tests.cpp` audits the dialog in
+  pseudo mode with hidden and visible controllers, a named controller and an opened bank.
 - **Editor windows and dialogs.** The tempo track editor, the Tempo Detection and Grid Settings dialogs, the Fade
   editor, Detect Silence and the sample editor's Shared Copies dialog take their labels, tooltips, options and messages
   from the table (`tempoEditor.*`, `tempoDetection.*`, `gridSettings.*`, `fadeEditor.*`, `detectSilence.*`, `analysis.*`
@@ -326,4 +332,5 @@ mode, and checks the channel settings window's title.
   audits its three tabs with an inserted color, and opens the event colors setup dialog for all six schemes at 1024 by
   640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
   remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
-  `tests/lua/ui/scripts.lua`.
+  `tests/lua/ui/scripts.lua`. `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo
+  mode with hidden and visible controllers, a named controller and an opened bank.
