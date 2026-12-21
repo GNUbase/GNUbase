@@ -141,8 +141,11 @@ control's last step answered, its strip shows the engine's value; a refused one 
   enabling it (p. 871) in the same undo step. T shows `track.set`'s `trimAutomation` as `.checked`, is disabled on a
   track without a channel, and a click sends `track.set` to switch it; the themes color it in the warning color while
   on, and it stays hidden until the user setting `mixer.showTrimAutomation` (off by default) or the Set up Window Layout
-  pane's Trim Automation toggle shows it, so the default strips keep R and W alone. Busses have no R, W or T
-  ([automation.md](automation.md)).
+  pane's Trim Automation toggle shows it, so the default strips keep R and W alone. Input and output busses have R and W without T (#2339): R switches the
+  `read` of every lane of the bus's pre, equalizer and strip parameters in one undo step and is disabled without lanes;
+  W (`.checked` with `bus.set`'s `writeAutomation`, `.writing` while a lane of the bus writes) sends `bus.set`, or
+  `automation.punchOut` of the bus on a click while writing ([channel-strip.md](channel-strip.md),
+  [automation.md](automation.md)).
 - **Freeze Channel** (pp. 220, 991–993): the strip of an audio or instrument track has F beside its name
   (`.mixer-top button[control=freeze]`), lit (`.checked`) while the track plays its freeze file. A click opens the
   Freeze Channel Options dialog for the strip's track in the mixer's own window, or the Unfreeze Channel Options
@@ -362,7 +365,7 @@ workspaces ([workspaces.md](workspaces.md)).
   between the locators, and those connected to a channel; notes and pictures as undo steps, copied with a track, saved
   and loaded; a picture embedded in the file and extracted next to it once the original is gone, kept by
   `media.cleanup`, and referred to relative to the file when not embedded, so it loads from a folder that moved.
-- `tests/mixerwindow_tests.cpp`: the mixer's R and W buttons on a track's strip, and none on busses: R switches every
+- `tests/mixerwindow_tests.cpp`: the mixer's R and W buttons on a track's strip, and on busses without T: R switches every
   lane's read flag in one undo step and is disabled without lanes; W switches the track's write enable, turns reading on
   for existing lanes, shows enabled and writing, punches out on a click while writing, shows plugin-only writing
   inverted, and follows another client's changes (#122). The Trim Automation button is hidden until

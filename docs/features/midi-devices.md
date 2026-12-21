@@ -25,7 +25,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   device with `channel.set` `device` (empty for none); a device that is removed keeps the tracks' program and bank.
   A device's `output` (`midiDevice.set`) is the MIDI output port it is connected to, where its tracks play unless
   they play to an instrument or a port of their own ([midi-output.md](midi-output.md)); Export Setup leaves it out, as
-  it belongs to the machine.
+  it belongs to the machine. A device's `controllerNames` are the names it gives MIDI controllers
+  ([controller-names.md](controller-names.md)); `midiDevice.set` replaces them, and Export Setup and Import Setup carry
+  them.
 - **The inspector** (p. 1113, [inspector.md](inspector.md)). Its Routing section has three more rows on MIDI tracks:
   Device (`select[control=device]`: No Device, the installed devices, and a device the track names that isn't
   installed, "(not installed)"), Bank (`textdisplay[control=bank]`, "Off" or 1 to 16384: a double click types it,

@@ -1459,7 +1459,8 @@ TEST_CASE("with Snap On the sample editor's range, region edges and snap point l
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionStart") == gridFrame(4); }));
 	CHECK(f.view().at("selectionEnd") == gridFrame(6));
 	// Shift and a click moves the nearer end of the range, here the end, to the line nearest to the mouse: 3400, not
-	// 3200.
+	// 3200. The editor takes the nearer end from the range it shows, which follows the engine's a step later.
+	REQUIRE(f.app.waitUntil([&] { return f.text(".se-info [field=selectionStart]") == std::to_string(gridFrame(4)); }));
 	f.click(f.at(3200), {"shift"});
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionEnd") == gridFrame(7); }));
 	CHECK(f.view().at("selectionStart") == gridFrame(4));

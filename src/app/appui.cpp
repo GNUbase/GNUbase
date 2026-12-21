@@ -792,6 +792,7 @@ namespace gnubase::app
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
+		m_files.setProjectSetupOpener([this](ui::Window& window) { openProjectSetup(window); });
 		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui, m_strings);
 		m_rmlui.loadCursors(resources / "cursors");
@@ -1266,10 +1267,15 @@ namespace gnubase::app
 			uint64_t track = 0;
 			if (m_trackList && m_eventDisplay && !m_trackList->selection().empty())
 			{
-				const uint64_t first = m_trackList->selection().front();
-				for (const engine::Json& item : m_eventDisplay->project().value("tracks", engine::Json::array()))
-					if (item.at("id") == first && item.at("type") == "audio")
-						track = first;
+				// The first audio track of the selection; a new track only when it has none (#2721).
+				for (const uint64_t selected : m_trackList->selection())
+				{
+					for (const engine::Json& item : m_eventDisplay->project().value("tracks", engine::Json::array()))
+						if (item.at("id") == selected && item.at("type") == "audio")
+							track = selected;
+					if (track != 0)
+						break;
+				}
 			}
 			engine::Json parameters = {{"clips", clips}, {"oneTrack", oneTrack}};
 			if (track != 0)
@@ -1415,7 +1421,64 @@ namespace gnubase::app
 				chooseMidiImport(callingWindow(), parameters.value("newProject", false));
 				return engine::Json::object();
 			});
-		for (const char* command : {"file.importAudio", "file.importMidi", "pool.import"})
+		// File > Export > MIDI File (reference manual pp. 207-208, #2765): the file chosen in the OS's save dialog,
+		// then the MIDI Export Options dialog, which runs this with its options and sends midiFile.export.
+		m_keys.add({"file.exportMidi", "Exports MIDI and instrument tracks as a standard MIDI file.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{
+				ui::FileDialog dialog;
+				dialog.kind = ui::FileDialogKind::Save;
+				dialog.title = "Export MIDI File";
+				dialog.filters = {{"MIDI files", "mid;midi;smf"}, {"All files", "*"}};
+				dialog.location = "Export.mid";
+				dialog.parent = window.id();
+				m_shell.showFileDialog(dialog,
+					[this, id = window.id()](const ui::FileDialogResult& chosen)
+					{
+						if (!chosen.error.empty())
+							logging::warning("The file dialog failed: {}", chosen.error);
+						if (chosen.files.empty())
+							return;
+						ui::Window* found = m_shell.find(id);
+						if (found == nullptr)
+							return;
+						std::filesystem::path file = chosen.files.front();
+						if (file.extension().empty())
+							file += ".mid";
+						openDialog(*found, "midi-export-options.rml", {{"path", file.u8string()}});
+					});
+			}});
+		m_lua.addFunction("ui.midiExport",
+			[this](const engine::Json& parameters)
+			{
+				if (m_eventDisplay == nullptr)
+					return engine::Json::object();
+				engine::Json command = {{"path", parameters.at("path")},
+					{"type", parameters.value("type0", false) ? 0 : 1},
+					{"ppq", static_cast<int>(parameters.at("resolution").get<double>())},
+					{"markers", parameters.value("markers", true)},
+					{"inspectorPatch", parameters.value("inspectorPatch", false)},
+					{"inspectorVolumePan", parameters.value("inspectorVolumePan", false)},
+					{"automation", parameters.value("automation", false)},
+					{"inserts", parameters.value("inserts", false)}, {"sends", parameters.value("sends", false)}};
+				if (parameters.value("locatorRange", false))
+				{
+					const auto left = static_cast<int64_t>(parameters.at("left").get<double>());
+					const auto right = static_cast<int64_t>(parameters.at("right").get<double>());
+					const ui::TimeContext& time = m_eventDisplay->time();
+					command["range"] = {{"start", time.tempo.toTicks(left, time.sampleRate)},
+						{"end", time.tempo.toTicks(right, time.sampleRate)}};
+				}
+				const ui::WindowId window = callingWindow().id();
+				m_binding.send("midiFile.export", std::move(command),
+					[this, window](const engine::Result& result)
+					{
+						if (!result.ok())
+							m_files.showError(window, result.error);
+					});
+				return engine::Json::object();
+			});
+		for (const char* command : {"file.importAudio", "file.importMidi", "file.exportMidi", "pool.import"})
 			m_keys.enableWhen(command, [this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr; });
 		// File > Export (docs/features/mixdown.md): the Export Audio Mixdown dialog, and Quick Audio Export into a WAV
 		// file chosen in the OS's file dialog.
@@ -2117,7 +2180,7 @@ namespace gnubase::app
 			floating->colorMenu = std::make_unique<ui::ColorMenu>(
 				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
 		if (!floating->trackVisibility)
-			floating->trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, *document);
+			floating->trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, *document, m_strings);
 		m_eventDisplay->addToolbar(toolbar);
 	}
 
@@ -2770,7 +2833,7 @@ namespace gnubase::app
 		if (Rml::Element* bar = document.GetElementById("transport-bar"))
 			m_transportBar = transportControls(*bar, m_main, true);
 		// Before the docking system fills the Visibility tab with it.
-		m_trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, document);
+		m_trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, document, m_strings);
 	}
 
 	ui::EventDisplay& AppUi::showProject()

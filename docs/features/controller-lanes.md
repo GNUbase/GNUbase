@@ -114,7 +114,10 @@ left out) and the inspector's Note Expression controller rows and Input
 ([note-expression-setup.md](note-expression-setup.md)) don't list; none by default. Its dialog,
 `midi-controller-setup.rml`, which the UI command `midi.controllerSetup` opens, lists the Hidden and the Visible
 Controllers by name, Search shows those whose name has the text typed, Add >> shows the selected hidden one, << Remove
-hides the selected visible one, and OK saves the setting.
+hides the selected visible one, and OK saves the setting. A Name field and Names for give controllers names of their
+own, globally or per MIDI device, which the lanes show ([controller-names.md](controller-names.md), #1870). The dialog
+takes its fixed text from the string table (`controllerSetup.*` and `common.*`, [localization.md](localization.md)),
+keeping controller labels and MIDI device names as user data.
 
 **Registered (RPN) and assignable (NRPN) controllers** (#177, p. 1165) are MIDI 2.0's 16384 controllers of each
 kind, addressed by bank and index: controller events of the types `registered` and `assignable`, `number` 0-16383

@@ -33,4 +33,9 @@ namespace gnubase::engine
 
 	// The points a lane plays, sorted by position: its points, trimmed by its trim curve while that is kept apart.
 	std::vector<AutomationPoint> playedCurve(const Project& project, const AutomationLane& lane);
+
+	// Freezes a lane's trim curve (reference manual p. 889): its points become the curve it plays, and the lane keeps
+	// no trim curve apart any more. For the edits that cut or move a lane's points, which the trim curve then follows
+	// as part of them (#2485). Does nothing without a trim curve; whether it froze one.
+	bool freezeLaneTrim(Project& project, AutomationLane& lane);
 }

@@ -629,6 +629,11 @@ namespace gnubase::ui
 					  m_createPreviewWhenClosing = value->get<bool>();
 					  m_createPreviewWhenClosingKnown = true;
 				  }
+				  if (const auto value = values.find("project.runSetupOnCreateNewProject"); value != values.end())
+				  {
+					  m_runSetupOnCreateNewProject = value->get<bool>();
+					  m_runSetupOnCreateNewProjectKnown = true;
+				  }
 			  }))
 	{
 		readLocation();
@@ -638,6 +643,13 @@ namespace gnubase::ui
 				// A settings.changed that came first is newer than this answer.
 				if (result.ok() && !m_createPreviewWhenClosingKnown)
 					m_createPreviewWhenClosing = result.value.at("value").get<bool>();
+			});
+		m_binding.send("settings.get", {{"key", "project.runSetupOnCreateNewProject"}},
+			[this](const engine::Result& result)
+			{
+				// A settings.changed that came first is newer than this answer.
+				if (result.ok() && !m_runSetupOnCreateNewProjectKnown)
+					m_runSetupOnCreateNewProject = result.value.at("value").get<bool>();
 			});
 		m_binding.send("project.preview", Json::object(),
 			[this](const engine::Result& result)
@@ -1466,11 +1478,15 @@ namespace gnubase::ui
 						return;
 					}
 					m_binding.send("project.new", parameters,
-						[this, folder, done](const engine::Result& result)
+						[this, folder, id, done](const engine::Result& result)
 						{
 							done(result);
-							if (result.ok())
-								m_newProjectFolder = folder;
+							if (!result.ok())
+								return;
+							m_newProjectFolder = folder;
+							if (m_runSetupOnCreateNewProject && m_openProjectSetup)
+								if (Window* window = m_shell.find(id); window != nullptr)
+									m_openProjectSetup(*window);
 						});
 				});
 		};

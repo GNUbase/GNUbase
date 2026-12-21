@@ -418,6 +418,46 @@ TEST_CASE("the project window shows events' names and MIDI parts' notes and cont
 	test::UiApp::checkGolden("event-names-contents", app.screenshot("event-names-contents", {800, 300}));
 }
 
+TEST_CASE("the project window shows MIDI parts' notes as notation with Part Data Mode Scores", "[ui]")
+{
+	// #1313 (reference manual p. 1607): in Scores mode the notes of parts show as noteheads with stems on a staff,
+	// in a 20 dp and an 80 dp track.
+	test::UiApp app({800, 300});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.call("project.set", {{"length", 60.0}});
+	std::vector<uint64_t> tracks;
+	for (const char* name : {"Low", "Scores"})
+	{
+		const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+		tracks.push_back(track);
+		const Json part =
+			app.call("midiPart.add",
+				   {{"track", track}, {"position", 0}, {"length", 8 * time::g_ticksPerQuarter}, {"name", name}})
+				.at("part")
+				.at("id");
+		Json notes = Json::array();
+		for (int i = 0; i < 8; ++i)
+			notes.push_back({{"position", i * time::g_ticksPerQuarter}, {"length", time::g_ticksPerQuarter / 2},
+				{"pitch", 60 + (i * 2)}, {"velocity", 0.8}});
+		app.call("note.add", {{"part", part}, {"notes", notes}});
+	}
+	display.setTrackHeights({tracks[0]}, 20.0);
+	display.setTrackHeights({tracks[1]}, 80.0);
+	app.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "scores"}});
+	Rml::ElementDocument& document = *app.main().context().GetDocument(0);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			auto* contents = dynamic_cast<ui::PartContents*>(document.QuerySelector(".event-area part-contents"));
+			return contents != nullptr && contents->lanes().size() == 2 && contents->lanes()[0].parts.size() == 1 &&
+				contents->lanes()[0].parts[0].scores && contents->lanes()[1].parts.size() == 1 &&
+				contents->lanes()[1].parts[0].scores && contents->lanes()[1].parts[0].notes.size() == 8;
+		}));
+	app.shell().step(std::chrono::milliseconds(0));
+	test::UiApp::checkGolden("event-scores", app.screenshot("event-scores", {800, 300}));
+}
+
 TEST_CASE("the project window shows the notes of parts on tracks with a drum map as drum symbols", "[ui]")
 {
 	// #1313 (reference manual pp. 1603, 1607): with Use Drum Editor when Drum Map is assigned on, the default, parts

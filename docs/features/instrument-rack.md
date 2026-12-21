@@ -57,9 +57,10 @@ previous and next focus buttons (`#instrument-focus-prev`, `#instrument-focus-ne
 and Settings (`#instrument-global-settings`, menu `#instrument-global-settings-menu`) with Show global quick controls
 for One Slot Only (`#instrument-global-one`) and Remote-Control Focus for global quick controls follows track selection
 (`#instrument-focus-follow`). The focus follows a selected instrument track or rack return, or the instrument a selected
-MIDI track plays into. The modes, focus and expansions are local to each rack window and add no undo step. Unloaded
-returns have no global quick controls. The slots follow the instrument a track plays, and channel-only steps refresh
-their values without a project read.
+MIDI track plays into, and is sent to the engine as `quickControl.globalRemoteFocus` so that the global (VST) quick
+controls' remote control drives it. The modes and expansions are local to each rack window, and neither they nor the
+focus add an undo step. Unloaded returns have no global quick controls. The slots follow the instrument a track plays,
+and channel-only steps refresh their values without a project read.
 
 ## Instrument selector
 
@@ -383,8 +384,9 @@ wheel edits, undo, external value changes and removed assignments on instrument 
 floating racks at both compact window sizes. They count project reads during gestures and external level-only changes.
 The global quick-control tests cover the instrument's own slots, value edits through `parameter.set` in one undo step
 without project reads, values following an external `parameter.set` and a changed instrument, Show All/Hide All,
-per-instrument and Previous/Next focus with wrapping, Show global quick controls for One Slot Only, the focus following
-the track selection for an instrument track, a rack return and a MIDI track routed to one, disabled controls on unloaded
+per-instrument and Previous/Next focus with wrapping and the engine's `quickControl.globalRemoteFocus` following it,
+Show global quick controls for One Slot Only, the focus following the track selection for an instrument track, a rack
+return and a MIDI track routed to one, disabled controls on unloaded
 returns, and pseudo-mode translation of the new toolbar, entry and settings menu text. The instrument panel's parameter
 context menu adds Level and Attack to the next empty and a chosen quick control slot for an instrument track and a rack
 return, one undo step each, opens the panel's Functions menu elsewhere, assigns nothing when all 8 slots are taken, and

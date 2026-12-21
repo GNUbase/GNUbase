@@ -184,8 +184,17 @@ namespace gnubase::ui
 					if (reset)
 						requestView(); // a new project closes the editors
 				}));
-		m_subscriptions.push_back(
-			m_binding.on("channel.changed", [this](const engine::Event& event) { m_levelSteps.keep(event); }));
+		// A channel-only step reads no project, but the names of a MIDI device's controllers show by the track's device
+		// (#1870): a channel that names another device goes into the project, and the editors show it.
+		m_subscriptions.push_back(m_binding.on("channel.changed",
+			[this](const engine::Event& event)
+			{
+				m_levelSteps.keep(event);
+				Json before;
+				if (const Json* channel = takeChannel(m_project, event, &before); channel != nullptr &&
+					channel->value("device", std::string()) != before.value("device", std::string()))
+					show();
+			}));
 		// Tracks hidden in the project window can't show (p. 1151); hiding them is no undo step.
 		if (m_part == EditorPart::Visibility)
 			m_subscriptions.push_back(m_binding.on("trackVisibility.changed",

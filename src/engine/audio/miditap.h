@@ -34,6 +34,8 @@ namespace gnubase::engine
 			bool drumSound = false;     // injected notes: the key is a drum sound's pitch (midi.inject drumSounds)
 			bool direct = false;        // injected: straight to the instrument as it is (midi.inject direct)
 			uint64_t mpe = 0;           // injected: the MPE setup they play through (midi::MpeSetup::pack), 0 for none
+			uint8_t attributeType = 0;  // injected: a note-on's MIDI 2.0 note-on attribute (#1862), 0 for none
+			uint16_t attributeData = 0; // the attribute's 16-bit data
 		};
 
 		using Sequencers = std::vector<std::pair<ObjectId, std::shared_ptr<MidiSequencer>>>;      // by channel id

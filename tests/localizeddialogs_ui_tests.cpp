@@ -277,6 +277,29 @@ namespace
 		return audited;
 	}
 
+	// Waits until the menu with the id is visible, audits it and its submenus, and closes it.
+	int auditVisibleMenu(test::UiApp& app, const std::string& menu, std::optional<ui::WindowId> window = std::nullopt)
+	{
+		REQUIRE(app.waitUntil(
+			[&app, &menu, window]
+			{
+				const Json found = app.ui().dom(window, "#" + menu, 0).at("elements");
+				return found.size() == 1 && found[0].at("visible") == true;
+			}));
+		const int audited = auditOpenedMenu(app, "#" + menu, window);
+		app.ui().key(window, "Escape");
+		app.shell().step(std::chrono::milliseconds(0));
+		return audited;
+	}
+
+	// Opens the pop-up menu of a button and audits it; returns how many submenus it audited.
+	int auditPopupMenu(test::UiApp& app, const std::string& button, const std::string& menu)
+	{
+		INFO(button);
+		click(app, std::nullopt, button);
+		return auditVisibleMenu(app, menu);
+	}
+
 	// A macro and the example scripts, so that the Edit menu's Macros and Scripts submenus list user data beside
 	// their fixed items.
 	void addMacroAndScripts(test::UiApp& app)
@@ -1299,22 +1322,20 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	audited("#track-list .track-list-footer");
 	audited("#status-line");
 	audited("#transport-bar");
-	// The toolbar's sections that show nothing from menus or from C++ that isn't migrated yet: Snap and Grid Type show
-	// the chosen menu entry, Quantize is filled by ui::QuantizePanel and Track Visibility Configurations shows the
-	// active configuration.
+	// The toolbar's Quantize section is filled by ui::QuantizePanel, which still uses English.
 	const Json sections = app.ui().dom(std::nullopt, "#toolbar .toolbar-section", 32).at("elements");
 	REQUIRE(sections.size() >= 8);
 	size_t checked = 0;
 	for (const Json& section : sections)
 	{
 		const std::string id = section.at("attributes").value("section", std::string());
-		if (id == "snap" || id == "gridType" || id == "quantize" || id == "trackVisibility")
+		if (id == "quantize")
 			continue;
 		INFO(section.dump());
 		CHECK(test::translatedTree(section));
 		++checked;
 	}
-	CHECK(checked >= 6);
+	CHECK(checked >= 9);
 
 	// The Workspaces and Window menus and the window layout menu, opened from their buttons.
 	for (const auto& [button, menu] : {std::pair{"#menu-bar button[menu=workspaces-menu]", "#workspaces-menu"},
@@ -1350,6 +1371,118 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 		app.ui().key(std::nullopt, "Escape");
 		app.shell().step(std::chrono::milliseconds(0));
 	}
+}
+
+TEST_CASE("the Transport and Studio menus have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 700}, true);
+	app.setDpRatio(0.7F);
+	app.appUi().showProject();
+	CHECK(auditMenu(app, "transport-menu") == 8);
+	CHECK(auditMenu(app, "studio-menu") == 1);
+}
+
+TEST_CASE("the project window's remaining menus have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 700}, true);
+	app.setDpRatio(0.7F);
+	app.appUi().showProject();
+	app.appUi().docking().setSectionHidden("project", "toolbar", "automationMode", false);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// The track list's context menu.
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"name", "Lead"}}).at("track").at("id").get<uint64_t>();
+	const std::string row = "#track-list listitem[value=\"" + std::to_string(track) + "\"] .track-name";
+	waitForElement(app, std::nullopt, row);
+	app.ui().click(std::nullopt, {row, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(auditVisibleMenu(app, "track-list-menu") == 2);
+
+	// The event display's context menu, with a right click in the lanes.
+	const Json lanes = app.ui().dom(std::nullopt, "event-lanes.events", 0).at("elements");
+	REQUIRE(lanes.size() == 1);
+	const Json box = lanes[0].at("box");
+	const ui::Point at{box.at("x").get<int>() + 100, box.at("y").get<int>() + 20};
+	app.ui().click(std::nullopt, {"", 0, at}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(auditVisibleMenu(app, "event-display-menu") == 2);
+
+	// The toolbar's pop-up menus.
+	CHECK(auditPopupMenu(app, "#global-automation-mode", "automation-mode-menu") == 0);
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, "#grid-type-menu > menuitem", 0).at("elements").empty(); }));
+	CHECK(auditPopupMenu(app, "#snap-type", "snap-type-menu") == 0);
+	CHECK(auditPopupMenu(app, "#grid-type", "grid-type-menu") == 0);
+	CHECK(auditPopupMenu(app, "#auto-scroll-settings", "auto-scroll-menu") == 0);
+	// A tool's button opens its menu on the second click, once it is the tool chosen.
+	const auto toolMenu = [&app](const std::string& button, const std::string& menu)
+	{
+		click(app, std::nullopt, button);
+		const Json found = app.ui().dom(std::nullopt, "#" + menu, 0).at("elements");
+		if (found.size() == 1 && found[0].at("visible") == true)
+			return auditVisibleMenu(app, menu);
+		return auditPopupMenu(app, button, menu);
+	};
+	CHECK(toolMenu("#toolbar button[tool=objectSelection]", "object-selection-menu") == 0);
+	CHECK(toolMenu("#toolbar button[tool=line]", "line-menu") == 0);
+	CHECK(toolMenu("#toolbar button[tool=play]", "play-menu") == 0);
+	CHECK(toolMenu("#toolbar button[tool=timeWarp]", "time-warp-toolbar-menu") == 0);
+
+	// The Automation Functions menu of the automation panel, which the project document holds.
+	app.ui().key(std::nullopt, "F6");
+	app.shell().step(std::chrono::milliseconds(0));
+	waitForElement(app, std::nullopt, "#right-zone .automation-functions");
+	CHECK(auditPopupMenu(app, "#right-zone .automation-functions", "automation-functions-menu") == 0);
+
+	// Track visibility: a configuration's name is user data on the button and in the menu.
+	app.call("trackVisibility.set",
+		{{"configurations", {{{"name", "Mix"}, {"hidden", Json::array()}}}}, {"configuration", "Mix"}});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return !app.ui()
+						.dom(std::nullopt, "#track-visibility-configurations [data-i18n-user]", 0)
+						.at("elements")
+						.empty();
+		}));
+	CHECK(auditPopupMenu(app, "#track-visibility-configurations", "track-visibility-configurations-menu") == 0);
+
+	// Add Configuration and its name-taken message with the user's name in its own span.
+	click(app, std::nullopt, "#track-visibility-configurations");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = app.ui().dom(std::nullopt, "#track-visibility-configurations-menu", 0).at("elements");
+			return found.size() == 1 && found[0].at("visible") == true;
+		}));
+	click(app, std::nullopt, "#track-visibility-configurations-menu menuitem[visibility-configuration=add]");
+	const ui::WindowId dialog = audit(app, "visibility-configuration");
+	app.ui().text(dialog, "Mix");
+	app.ui().key(dialog, "Enter");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&app, dialog]
+		{
+			const Json found = app.ui().dom(dialog, "#visibility-configuration-error", 0).at("elements");
+			return found.size() == 1 && !found[0].value("text", std::string()).empty();
+		}));
+	auditIn(app, dialog, "#visibility-configuration-error");
+	click(app, dialog, "#visibility-configuration-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "visibility-configuration"); }));
+
+	// Rename Configuration shows its own title.
+	click(app, std::nullopt, "#track-visibility-configurations");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = app.ui().dom(std::nullopt, "#track-visibility-configurations-menu", 0).at("elements");
+			return found.size() == 1 && found[0].at("visible") == true;
+		}));
+	click(app, std::nullopt, "#track-visibility-configurations-menu menuitem[visibility-configuration=rename]");
+	const ui::WindowId rename = audit(app, "visibility-configuration");
+	click(app, rename, "#visibility-configuration-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "visibility-configuration"); }));
 }
 
 TEST_CASE("the markers window has no untranslated text in pseudo mode", "[ui]")

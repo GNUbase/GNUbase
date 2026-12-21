@@ -26,10 +26,12 @@ namespace gnubase::ui
 	// Key turns it on, reference manual p. 417). The names of folders and clips are fields that rename them
 	// (poolFolder.set, clip.set) with Enter or when they lose the focus; clips dragged onto a folder's row move there.
 	// The toolbar's Import and Find Missing Files run the UI commands pool.import and pool.findMissing through run,
-	// which own the file dialogs; its other buttons send engine commands. It follows history.changed and project.saved,
-	// whichever client changed the pool, but reads the pool only while shown says it shows: the app calls update in
-	// every step, which reads it once it shows again. Its dialogs' text comes from the string table. Use it on the UI
-	// thread; the binding and the strings must outlive it.
+	// which own the file dialogs; its other buttons send engine commands. The Audition button and Space, while
+	// transport.playbackToggleLocalPreview is on, play the selected clip through audition.start and audition.stop,
+	// following audition.changed. It follows history.changed and project.saved, whichever client changed the pool, but
+	// reads the pool only while shown says it shows: the app calls update in every step, which reads it once it shows
+	// again. Its dialogs' text comes from the string table. Use it on the UI thread; the binding and the strings must
+	// outlive it.
 	class PoolPanel final : private Rml::EventListener
 	{
 	public:
@@ -83,6 +85,8 @@ namespace gnubase::ui
 		void setKey(const std::string& row, const std::string& key);
 		// Gives a clip's Key list all its choices, when it gets the focus.
 		void fillKey(Rml::Element& list);
+		void toggleAudition();
+		void showAudition();
 		// Shows the columns the user setting ui.poolColumns shows (the root's state classes hide-used and so on) and
 		// checks their items in the View/Attributes menu.
 		void showColumns(const engine::Json& columns);
@@ -123,6 +127,9 @@ namespace gnubase::ui
 		std::set<std::string> m_collapsed;    // folders the user closed
 		std::vector<std::string> m_dragged;   // clips a mouse button went down on, until it goes up
 		std::vector<uint64_t> m_draggedClips; // clip ids of a drag out of the panel, until it ends
+		bool m_localPreview = true;           // transport.playbackToggleLocalPreview
+		uint64_t m_auditionClip = 0;          // the clip auditioning while m_auditioning
+		bool m_auditioning = false;
 		std::function<void(const std::vector<uint64_t>&, float, float, bool)> m_clipDrop;
 		Rml::ObserverPtr<Rml::Element> m_pressed;                     // what it went down on
 		Rml::ObserverPtr<Rml::Element> m_question;                    // the dialog of ask while it asks
@@ -134,6 +141,7 @@ namespace gnubase::ui
 		Subscription m_channelChanged;
 		Subscription m_saved;
 		Subscription m_settings;
+		Subscription m_audition;
 		Subscription m_jobProgress;
 		Subscription m_jobFinished;
 	};

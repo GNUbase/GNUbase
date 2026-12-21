@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/engine.h"
+#include "ui/controllernames.h"
 #include "ui/enginebinding.h"
 #include "ui/timeformat.h"
 
@@ -34,10 +35,6 @@ namespace gnubase::time
 namespace gnubase::ui
 {
 	class StringTable;
-
-	// The name a controller lane's header shows for a controller type and number, such as "Modulation (CC 1)" or
-	// "Pitchbend" (p. 1161); the key editor's info line's Type field shows it too (p. 1181).
-	std::string laneDisplayName(const std::string& type, int number);
 
 	// A controller event's value 0-1 in MIDI 1.0's units, as the list editor's cells and the key editor's info line
 	// show them (docs/features/list-editor.md): controllers and pressure 0-127, pitch bend -8192 to 8191, a
@@ -104,6 +101,11 @@ namespace gnubase::ui
 		// itself take no width then (headers-out), so that the lanes' areas span their lanes under the grid. null
 		// takes the headers back into the editor. The host must outlive the lanes or be reset with null.
 		void setHeaderHost(Rml::Element* host);
+		// The name a lane's header shows for a controller type and number, such as "Modulation (CC 1)", "Vibrato (CC
+		// 1)" for a controller the user named (#1870) or "Pitchbend" (p. 1161): the name of the MIDI device that the
+		// active part's track names goes before the global one. The key editor's info line's Type field shows it too
+		// (p. 1181).
+		std::string displayName(const std::string& type, int number) const;
 		// Places the headers in their host as the lane list is now: the host's top and height in the row, as the
 		// list's, and each header at its lane's height, scrolled with the list. Call it once a frame while a host is
 		// set.
@@ -199,6 +201,8 @@ namespace gnubase::ui
 		// The menus without the controllers of ui.hiddenControllers and with those of ui.parameterControllers (p.
 		// 1165), from the settings' values by key; a setting not among them stays.
 		void setControllers(const engine::Json& values);
+		// Fills the menus again, as the hidden controllers, the names or the track's device changed them.
+		void refreshMenus();
 		void followPlayback(); // watches the playback position while playing
 		void openPresetDialog(const char* file);
 		void dialogEvent(Rml::Event& event);
@@ -309,6 +313,8 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
+		ControllerNames m_names; // the names of MIDI controllers (#1870)
+		std::string m_device;    // the MIDI device of the track whose names the lanes show: the active part's track's
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_headerHost; // the .track-lane-headers in the track list's row, if any
 		std::string m_headersRml;                    // the headers as last set into the host

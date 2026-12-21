@@ -447,6 +447,11 @@ namespace gnubase::engine::processors
 			note.channel = static_cast<uint8_t>(std::max<int16_t>(event.channel, 0));
 			note.key = static_cast<uint8_t>(event.key);
 			note.velocity = static_cast<uint16_t>(std::lround(std::clamp(event.value, 0.0, 1.0) * 65535.0));
+			if (event.type == plugin::EventType::NoteOn)
+			{
+				note.attributeType = plugin::noteAttributeType(event);
+				note.attributeData = plugin::noteAttributeData(event);
+			}
 			m_events.add(note);
 		}
 	}

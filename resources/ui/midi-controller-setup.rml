@@ -5,7 +5,9 @@
      section's Show Additional Functions). Its Lua edits copies of the user settings ui.hiddenControllers and
      ui.parameterControllers (#177): the lists are trees of the control changes, and the registered (RPN) and
      assignable (NRPN) controllers in banks of 128. Search shows the controllers whose name has the text typed, and OK
-     saves them with settings.set. -->
+     saves them with settings.set. The Name field (#1870, docs/features/controller-names.md) gives the selected
+     controller a name of its own, globally (midi.controllerNames) or, with Names for, for a MIDI device (midi.devices);
+     Reset takes it away, and OK saves the names with midiController.setName and midiController.resetName. -->
 <rml>
 <head>
 	<title>MIDI Controller Setup</title>
@@ -78,29 +80,57 @@
 		ControllerSetup = {}
 		local dialog = ControllerSetup
 
-		-- The names the controller lane menus give controllers (ui/controllerlanes.cpp).
-		local named = {[1] = "Modulation", [7] = "Volume", [10] = "Pan", [11] = "Expression", [64] = "Sustain"}
-		local registeredNames = {[0] = "Pitch Bend Sensitivity", [1] = "Fine Tuning", [2] = "Coarse Tuning",
-			[3] = "Tuning Program Change", [4] = "Tuning Bank Select", [5] = "Modulation Depth Range",
-			[6] = "MPE Configuration"}
 		local hidden = {} -- by controller number, as the dialog edits ui.hiddenControllers
 		-- The registered and assignable controllers by kind and number, as the dialog edits ui.parameterControllers:
 		-- unlike the control changes, they are hidden until added.
 		local shown = {registered = {}, assignable = {}}
-		local kinds = {{key = "registered", prefix = "RPN", title = "Registered Controllers (RPN)"},
-			{key = "assignable", prefix = "NRPN", title = "Assignable Controllers (NRPN)"}}
+		local kinds = {
+			{key = "registered", prefix = "RPN",
+				title = gnubase.ui.translate{id="controllerSetup.registered"}},
+			{key = "assignable", prefix = "NRPN",
+				title = gnubase.ui.translate{id="controllerSetup.assignable"}}}
 		-- The tree's open folders by row value: kind:cc, kind:<kind> and bank:<kind>:<bank>, 128 controllers each.
 		local open = {["kind:cc"] = true}
 		local filled = {} -- by list id and bank row value, the banks that have all their rows
 
+		-- The names (#1870): the standard ones by kind and number (midiController.names), and the custom ones as the
+		-- dialog edits them, by scope ("" for the global names, else a MIDI device's name), kind and number. original
+		-- holds them as they were saved, so that OK sends only the changes.
+		local standard = {controller = {}, registered = {}, assignable = {}}
+		local custom = {[""] = {controller = {}, registered = {}, assignable = {}}}
+		local original = {[""] = {controller = {}, registered = {}, assignable = {}}}
+		local scope = ""
+		local current -- the controller whose name the Name field edits: {kind =, number =, list =, value =}
+
+		local function copyNames(names)
+			local copy = {controller = {}, registered = {}, assignable = {}}
+			for kind, byNumber in pairs(names or {}) do
+				for number, text in pairs(byNumber) do
+					copy[kind][tonumber(number)] = text
+				end
+			end
+			return copy
+		end
+
+		-- The name the scope gives a controller: the device's, else the global one, else the standard one.
+		local function nameOf(kind, number)
+			local own = scope ~= "" and custom[scope][kind][number]
+			return own or custom[""][kind][number] or standard[kind][number]
+		end
+
 		local function name(number)
-			return named[number] and (named[number] .. " (CC " .. number .. ")") or ("CC " .. number)
+			local text = nameOf("controller", number)
+			return text and (text .. " (CC " .. number .. ")") or ("CC " .. number)
 		end
 
 		local function parameterName(kind, number)
 			local text = kind.prefix .. " " .. number // 128 .. "/" .. number % 128
-			local known = kind.key == "registered" and registeredNames[number]
+			local known = nameOf(kind.key, number)
 			return known and (known .. " (" .. text .. ")") or text
+		end
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
 
 		local function valueOf(document, id)
@@ -108,9 +138,10 @@
 			return value ~= nil and tostring(value) or ""
 		end
 
-		local function row(value, level, text, class, expanded)
+		local function row(value, level, text, class, expanded, userData)
 			return '<listitem value="' .. value .. '" level="' .. level .. '"' .. (class and ' class="' .. class .. '"' or "")
-				.. (expanded and " expanded" or "") .. ">" .. text .. "</listitem>"
+				.. (expanded and " expanded" or "") .. (userData and ' data-i18n-user=""' or "") .. ">" ..
+				escape(text) .. "</listitem>"
 		end
 
 		-- A bank's controllers in the hidden or the visible list whose name has the search text, each its value and
@@ -141,6 +172,30 @@
 					shown[kind.key][number] = true
 				end
 			end
+			-- The standard names, the user's global names and those of each MIDI device (#1870).
+			for _, each in ipairs(gnubase.midiController.names{}.names) do
+				if each.standard then
+					standard[each.kind][each.number] = each.standard
+				end
+			end
+			original[""] = copyNames(gnubase.settings.get{key = "midi.controllerNames"}.value)
+			local devices = gnubase.settings.get{key = "midi.devices"}.value
+			local options = {'<option value="">' .. escape(gnubase.ui.translate{id="controllerSetup.global"}) ..
+				"</option>"}
+			local deviceNames = {}
+			for device in pairs(devices) do
+				deviceNames[#deviceNames + 1] = device
+			end
+			table.sort(deviceNames)
+			for _, device in ipairs(deviceNames) do
+				original[device] = copyNames(devices[device].controllerNames)
+				options[#options + 1] = '<option value="' .. escape(device) .. '" data-i18n-user="">' ..
+					escape(device) .. "</option>"
+			end
+			for key, names in pairs(original) do
+				custom[key] = copyNames(names)
+			end
+			document:GetElementById("controller-device").inner_rml = table.concat(options)
 			dialog.show(document)
 		end
 
@@ -157,11 +212,13 @@
 					local text = name(number)
 					if (hidden[number] == true) == isHidden and
 						(search == "" or string.find(string.lower(text), search, 1, true)) then
-						controls[#controls + 1] = row(number, 1, text, "cc")
+						controls[#controls + 1] = row(number, 1, text, "cc", nil, true)
 					end
 				end
 				if #controls > 0 then
-					rows[#rows + 1] = row("kind:cc", 0, "Control Changes (CC)", nil, open["kind:cc"] or search ~= "")
+					rows[#rows + 1] = row("kind:cc", 0,
+						gnubase.ui.translate{id="controllerSetup.controlChanges"}, nil,
+						open["kind:cc"] or search ~= "")
 					rows[#rows + 1] = table.concat(controls)
 				end
 				for _, kind in ipairs(kinds) do
@@ -171,9 +228,11 @@
 						local children = bankRows(kind, bank, isHidden, search, not open[value])
 						filled[id .. value] = open[value]
 						if #children > 0 then
-							banks[#banks + 1] = row(value, 1, "Bank " .. bank, nil, open[value])
+							banks[#banks + 1] = row(value, 1,
+								gnubase.ui.translate{id="controllerSetup.bank",
+									arguments = {number = tostring(bank)}}, nil, open[value])
 							for _, child in ipairs(children) do
-								banks[#banks + 1] = row(child[1], 2, child[2], kind.key)
+								banks[#banks + 1] = row(child[1], 2, child[2], kind.key, nil, true)
 							end
 						end
 					end
@@ -210,7 +269,8 @@
 						item:SetClass(kind.key, true)
 						item:SetAttribute("value", rows[index][1])
 						item:SetAttribute("level", "2")
-						item.inner_rml = rows[index][2]
+						item:SetAttribute("data-i18n-user", "")
+						item.inner_rml = escape(rows[index][2])
 					end
 				end
 			end
@@ -240,7 +300,90 @@
 				open["kind:" .. kind] = true
 				open["bank:" .. kind .. ":" .. parameter // 128] = true
 			end
+			-- The moved row stays selected, now in the other list, and the Name field keeps editing it.
+			if current ~= nil and current.value == value then
+				current.list = hide and "hidden-controllers" or "visible-controllers"
+			end
 			dialog.show(document, {value = value, hidden = hide})
+		end
+
+		-- A row of a list selected: the Name field shows the selected controller's own name in the scope, if it has one.
+		function dialog.pick(document, event)
+			local list = event.current_element
+			local value = tostring(list:GetAttribute("value") or "")
+			local kind, number = "controller", tonumber(value)
+			if number == nil then
+				kind, number = string.match(value, "^(%a+):(%d+)$")
+				number = kind ~= nil and shown[kind] ~= nil and tonumber(number) or nil
+			end
+			current = number ~= nil and {kind = kind, number = number, list = list.id, value = value} or nil
+			local field = document:GetElementById("controller-name")
+			field:SetAttribute("value", current and custom[scope][kind][number] or "")
+			for _, id in ipairs({"controller-name", "controller-name-reset"}) do
+				local element = document:GetElementById(id)
+				if current then
+					element:RemoveAttribute("disabled")
+				else
+					element:SetAttribute("disabled", "")
+				end
+			end
+		end
+
+		local function reshow(document)
+			dialog.show(document, current and {value = current.value, hidden = current.list == "hidden-controllers"})
+		end
+
+		-- The Name field changed: the controller's name in the scope, which an empty one takes away.
+		function dialog.rename(document)
+			if current == nil then
+				return
+			end
+			local text = valueOf(document, "controller-name"):match("^%s*(.-)%s*$")
+			custom[scope][current.kind][current.number] = text ~= "" and text or nil
+			reshow(document)
+		end
+
+		-- Reset gives the controller the name it has without one of its own in the scope.
+		function dialog.resetName(document)
+			if current ~= nil then
+				custom[scope][current.kind][current.number] = nil
+				document:GetElementById("controller-name"):SetAttribute("value", "")
+				reshow(document)
+			end
+		end
+
+		-- Names for: the global names or a MIDI device's.
+		function dialog.scope(document)
+			scope = valueOf(document, "controller-device")
+			document:GetElementById("controller-name"):SetAttribute("value", current and custom[scope][current.kind][current.number] or "")
+			reshow(document)
+		end
+
+		-- Saves the names that changed: a controller's name in a scope, or its reset.
+		local function saveNames()
+			for key, names in pairs(custom) do
+				for kind, byNumber in pairs(names) do
+					local before = original[key][kind]
+					local numbers = {}
+					for number in pairs(byNumber) do
+						numbers[number] = true
+					end
+					for number in pairs(before) do
+						numbers[number] = true
+					end
+					for number in pairs(numbers) do
+						local parameters = {kind = kind, number = number, device = key ~= "" and key or nil}
+						if byNumber[number] ~= before[number] then
+							if byNumber[number] then
+								parameters.name = byNumber[number]
+								gnubase.midiController.setName(parameters)
+							else
+								gnubase.midiController.resetName(parameters)
+							end
+						end
+					end
+				end
+			end
 		end
 
 		function dialog.apply(document)
@@ -261,37 +404,55 @@
 			end
 			gnubase.settings.set{key = "ui.hiddenControllers", value = value}
 			gnubase.settings.set{key = "ui.parameterControllers", value = parameters}
+			saveNames()
 			document:Close()
 		end
 	</script>
 </head>
-<body onload="ControllerSetup.load(document)">
+<body onload="ControllerSetup.load(document)" data-i18n-document-title="controllerSetup.title">
 	<dialog id="controller-setup-dialog">
-		<div class="dialog-titlebar">MIDI Controller Setup</div>
+		<div class="dialog-titlebar" data-i18n="controllerSetup.title">MIDI Controller Setup</div>
 		<div class="row search">
-			<label for="controller-search">Search</label>
+			<label for="controller-search" data-i18n="controllerSetup.search">Search</label>
 			<input type="text" id="controller-search" onchange="ControllerSetup.show(document)"/>
 		</div>
 		<div class="content">
 			<div class="controllers-list">
-				<div>Hidden Controllers</div>
-				<listview id="hidden-controllers" ontoggle="ControllerSetup.toggle(document, event)"/>
+				<div data-i18n="controllerSetup.hidden">Hidden Controllers</div>
+				<listview id="hidden-controllers" onchange="ControllerSetup.pick(document, event)"
+					ontoggle="ControllerSetup.toggle(document, event)"/>
 			</div>
 			<div class="controllers-buttons">
-				<button id="controllers-add" onclick="ControllerSetup.move(document, 'hidden-controllers', false)">Add &gt;&gt;</button>
-				<button id="controllers-remove" onclick="ControllerSetup.move(document, 'visible-controllers', true)">&lt;&lt; Remove</button>
+				<button id="controllers-add" onclick="ControllerSetup.move(document, 'hidden-controllers', false)"
+					data-i18n="controllerSetup.add">Add &gt;&gt;</button>
+				<button id="controllers-remove" onclick="ControllerSetup.move(document, 'visible-controllers', true)"
+					data-i18n="controllerSetup.remove">&lt;&lt; Remove</button>
 			</div>
 			<div class="controllers-list">
-				<div>Visible Controllers</div>
-				<listview id="visible-controllers" ontoggle="ControllerSetup.toggle(document, event)"/>
+				<div data-i18n="controllerSetup.visible">Visible Controllers</div>
+				<listview id="visible-controllers" onchange="ControllerSetup.pick(document, event)"
+					ontoggle="ControllerSetup.toggle(document, event)"/>
 			</div>
 		</div>
+		<div class="row search">
+			<label for="controller-device" data-i18n="controllerSetup.namesFor">Names for</label>
+			<select id="controller-device" onchange="ControllerSetup.scope(document)"/>
+		</div>
+		<div class="row search">
+			<label for="controller-name" data-i18n="common.name">Name</label>
+			<input type="text" id="controller-name" disabled onchange="ControllerSetup.rename(document)"/>
+			<button id="controller-name-reset" disabled onclick="ControllerSetup.resetName(document)"
+				data-i18n="controllerSetup.reset">Reset</button>
+		</div>
 		<div class="row">
-			<button id="controllers-expand" onclick="ControllerSetup.expand(document, true)">Expand All</button>
-			<button id="controllers-collapse" onclick="ControllerSetup.expand(document, false)">Collapse All</button>
+			<button id="controllers-expand" onclick="ControllerSetup.expand(document, true)"
+				data-i18n="controllerSetup.expandAll">Expand All</button>
+			<button id="controllers-collapse" onclick="ControllerSetup.expand(document, false)"
+				data-i18n="controllerSetup.collapseAll">Collapse All</button>
 			<div class="spacer"/>
-			<button id="controllers-cancel" result="cancel">Cancel</button>
-			<button id="controllers-ok" class="primary" onclick="ControllerSetup.apply(document)">OK</button>
+			<button id="controllers-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="controllers-ok" class="primary" onclick="ControllerSetup.apply(document)"
+				data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

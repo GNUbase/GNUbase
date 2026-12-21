@@ -198,6 +198,8 @@ namespace gnubase::engine
 		double volume = 0.0;             // the fader, in dB from g_minChannelVolume to the project's maximum volume
 		ChannelSections sections = {};
 		HardwareRouting directRouting = {};
+		// Write Automation (W): every section parameter of the bus writes, as a track's does (#2339).
+		bool writeAutomation = false;
 	};
 
 	inline bool operator==(const CutFilter& a, const CutFilter& b)
@@ -1029,6 +1031,26 @@ namespace gnubase::engine
 		"cc113", "cc114", "cc115", "cc116", "cc117", "cc118", "cc119", "cc120", "cc121", "cc122", "cc123", "cc124",
 		"cc125", "cc126", "cc127"};
 
+	// The lyrics a note carries (#1860): one syllable, as it is typed and as a MIDI file's lyric event has it, with
+	// language and pronunciation for a vocal synthesis instrument. text is the syllable without its hyphen; hyphen
+	// joins it to the next syllable of the same word (typed "hel-"); extender holds the syllable of an earlier note
+	// over this one (typed "_"; text is empty then). A note has none while all of it is empty.
+	struct NoteLyric
+	{
+		std::string text;
+		bool hyphen = false;
+		bool extender = false;
+		std::string language; // such as "en", or empty for the project's
+		std::string phonemes; // its pronunciation, as the instrument takes it, or empty to look the text up
+
+		bool empty() const { return text.empty() && !hyphen && !extender && language.empty() && phonemes.empty(); }
+	};
+
+	// A syllable typed as it appears in a lyrics lane and in a MIDI file: a trailing "-" is the hyphen, "_" alone the
+	// extender. language and phonemes are kept from before. lyricTyped is the opposite.
+	NoteLyric lyricFromTyped(const std::string& typed, const NoteLyric& before = {});
+	std::string lyricTyped(const NoteLyric& lyric);
+
 	// Note and controller values have the resolution of MIDI 2.0 (#19): MIDI 1.0 values fit without loss.
 	struct Note
 	{
@@ -1049,6 +1071,7 @@ namespace gnubase::engine
 		// Those of its attributes that are muted (#1684, reference manual p. 1289): they select no sound slot.
 		std::vector<std::string> mutedArticulations;
 		std::vector<ExpressionPoint> expressions; // its per-note expression (#176), sorted by position
+		NoteLyric lyric;                          // its syllable (#1860)
 	};
 
 	// A note's expression points measured from from instead of its start, for a note whose start moves there and
@@ -1701,6 +1724,9 @@ namespace gnubase::engine
 	{
 		ObjectId id = 0;
 		ObjectId track = 0;
+		// Input and output busses have no track: their lanes (the strip's sections only) are on the bus, with track
+		// 0 (#2339). Exactly one of them is not 0.
+		ObjectId bus = 0;
 		AutomationTarget target;
 		bool read = true;
 		bool write = false;
@@ -1829,20 +1855,22 @@ namespace gnubase::engine
 		return std::tie(a.name, a.type, a.group) == std::tie(b.name, b.type, b.group);
 	}
 
-	// What an output mapping sends: a note (a key switch), a control change or a program change.
+	// What an output mapping sends: a note (a key switch), a control change, a program change or a MIDI 2.0 note-on
+	// attribute (#1862).
 	enum class OutputStatus : uint8_t
 	{
 		Note,
 		Controller,
 		Program,
+		Attribute,
 	};
 
 	struct OutputEvent
 	{
 		OutputStatus status = OutputStatus::Note;
-		uint8_t data1 = 0; // the pitch, the controller number or the program
-		uint8_t data2 = 0; // the velocity or the controller value
-		bool off = false;  // sent when the slot ends instead of when it starts
+		uint8_t data1 = 0;  // the pitch, the controller number, the program or an attribute's type (0x10-0x1F)
+		uint16_t data2 = 0; // the velocity, the controller value or an attribute's 16-bit data
+		bool off = false;   // sent when the slot ends instead of when it starts
 	};
 
 	inline bool operator==(const OutputEvent& a, const OutputEvent& b)
@@ -2456,6 +2484,19 @@ namespace gnubase::engine
 	// excluded: false for a folder that isn't there, one in a loop, and excluded or a folder inside it.
 	bool poolFolderOutside(const Project& project, ObjectId folder, ObjectId excluded);
 
+	// The track or the bus that owns an automation lane (#2339).
+	inline ObjectId automationOwner(const AutomationLane& lane)
+	{
+		return lane.track != 0 ? lane.track : lane.bus;
+	}
+
+	// The time base of a lane's points: its track's, and musical on a bus.
+	inline time::TimeBase automationTimeBase(const Project& project, const AutomationLane& lane)
+	{
+		const auto track = project.trackById.find(lane.track);
+		return track != project.trackById.end() ? track->second.timeBase : time::TimeBase::Musical;
+	}
+
 	// Whether an object can take sends: a group/effect channel (including a folder's), or one of its child busses.
 	bool isSendDestination(const Project& project, ObjectId channel);
 
@@ -2518,9 +2559,9 @@ namespace gnubase::engine
 	inline bool operator==(const Bus& a, const Bus& b)
 	{
 		return std::tie(a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix, a.volume,
-				   a.sections, a.directRouting) ==
+				   a.sections, a.directRouting, a.writeAutomation) ==
 			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix, b.volume,
-				b.sections, b.directRouting);
+				b.sections, b.directRouting, b.writeAutomation);
 	}
 
 	inline bool operator==(const Channel& a, const Channel& b)
@@ -2688,14 +2729,20 @@ namespace gnubase::engine
 		return a.original == b.original && a.quantized == b.quantized;
 	}
 
+	inline bool operator==(const NoteLyric& a, const NoteLyric& b)
+	{
+		return std::tie(a.text, a.hyphen, a.extender, a.language, a.phonemes) ==
+			std::tie(b.text, b.hyphen, b.extender, b.language, b.phonemes);
+	}
+
 	inline bool operator==(const Note& a, const Note& b)
 	{
 		return std::tie(a.id, a.position, a.length, a.pitch, a.velocity, a.channel, a.releaseVelocity, a.origin,
 				   a.probability, a.velocityVariance, a.voice, a.mute, a.articulations, a.mutedArticulations,
-				   a.expressions) ==
+				   a.expressions, a.lyric) ==
 			std::tie(b.id, b.position, b.length, b.pitch, b.velocity, b.channel, b.releaseVelocity, b.origin,
 				b.probability, b.velocityVariance, b.voice, b.mute, b.articulations, b.mutedArticulations,
-				b.expressions);
+				b.expressions, b.lyric);
 	}
 
 	inline bool operator==(const Controller& a, const Controller& b)

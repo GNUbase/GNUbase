@@ -11,6 +11,7 @@
 #include "engine/media/diskspace.h"
 #include "engine/metronome/metronomecommands.h"
 #include "engine/metronome/patternlibrary.h"
+#include "engine/midi/controllernames.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/drummaps.h"
 #include "engine/peaks/peakcache.h"
@@ -199,9 +200,12 @@ namespace gnubase::engine
 		m_audio->registerCommands(*this);
 		m_project->setQuickControlRemoteInput(
 			[this](const std::string& key) { m_audio->setQuickControlRemoteInput(key); });
+		m_project->setQuickControlGlobalRemoteInput(
+			[this](const std::string& key) { m_audio->setQuickControlGlobalRemoteInput(key); });
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);
+		midi::registerControllerNameCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
 		m_project->setSlotParameterText({[this](ObjectId slot, uint32_t parameter, double value)
