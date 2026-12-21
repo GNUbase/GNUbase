@@ -2803,14 +2803,23 @@ namespace gnubase::ui
 		{
 			const std::string action = attribute(*item, "note-action");
 			bool enabled = false;
-			if (action == "cut" || action == "copy" || action == "delete" || action == "quantize")
+			if (action == "cut" || action == "copy" || action == "delete" || action == "quantize" ||
+				action == "articulation")
+			{
 				enabled = editable;
+			}
 			else if (action == "paste")
+			{
 				enabled = canPaste;
+			}
 			else if (action == "mute")
+			{
 				enabled = editable && anyUnmuted;
+			}
 			else if (action == "unmute")
+			{
 				enabled = editable && anyMuted;
+			}
 			else if (action == "transpose")
 			{
 				const int semitones = std::stoi(attribute(*item, "semitones"));
@@ -2823,25 +2832,35 @@ namespace gnubase::ui
 					}
 			}
 			else if (action == "editExpression" || action == "convertToNoteExpression")
+			{
 				enabled = editable && !m_drum;
-			else if (action == "articulation")
-				enabled = editable;
+			}
 			if (enabled)
+			{
 				item->RemoveAttribute("disabled");
+			}
 			else
+			{
 				item->SetAttribute("disabled", "");
+			}
 		}
-		if (Rml::Element* submenu = m_noteArticulations.get())
+		if (const Rml::Element* submenu = m_noteArticulations.get())
+		{
 			for (int i = 0; i < submenu->GetNumChildren(); ++i)
 			{
 				Rml::Element* item = submenu->GetChild(i);
 				if (item == nullptr || !item->HasAttribute("note-action"))
 					continue;
 				if (editable)
+				{
 					item->RemoveAttribute("disabled");
+				}
 				else
+				{
 					item->SetAttribute("disabled", "");
+				}
 			}
+		}
 	}
 
 	void KeyEditor::noteMenuAction(const std::string& action, const std::string& value)
@@ -2861,13 +2880,21 @@ namespace gnubase::ui
 		if (notes.empty())
 			return;
 		if (action == "cut")
+		{
 			edit("Cut", Json::array({{{"command", "note.cut"}, {"parameters", {{"copies", copyList(notes)}}}}}));
+		}
 		else if (action == "copy")
+		{
 			m_binding.send("note.copy", {{"copies", copyList(notes)}});
+		}
 		else if (action == "delete")
+		{
 			removeNotes(notes);
+		}
 		else if (action == "mute" || action == "unmute")
+		{
 			setNotesMute(notes, [action](const Note&) { return action == "mute"; });
+		}
 		else if (action == "quantize")
 		{
 			std::map<uint64_t, Json> byPart;
@@ -2880,7 +2907,9 @@ namespace gnubase::ui
 			edit("Quantize", std::move(commands));
 		}
 		else if (action == "transpose")
+		{
 			transposeNotes(notes, std::stoi(value));
+		}
 		else if (action == "editExpression")
 		{
 			if (m_drum)
@@ -2909,7 +2938,9 @@ namespace gnubase::ui
 			edit("Convert to note expression", std::move(commands));
 		}
 		else if (action == "articulation")
+		{
 			toggleAttributeOn(notes, value);
+		}
 	}
 
 	// Edits on the info line go to every selected note, relative to the first one's value; the channel is the same
@@ -3113,9 +3144,11 @@ namespace gnubase::ui
 			item != nullptr && !item->HasAttribute("disabled"))
 		{
 			const std::string action = attribute(*item, "note-action");
-			const std::string value = action == "transpose" ? attribute(*item, "semitones")
-				: action == "articulation"                  ? attribute(*item, "articulation")
-															: std::string();
+			std::string value;
+			if (action == "transpose")
+				value = attribute(*item, "semitones");
+			else if (action == "articulation")
+				value = attribute(*item, "articulation");
 			noteMenuAction(action, value);
 		}
 		else if (target.HasAttribute("semitones"))
