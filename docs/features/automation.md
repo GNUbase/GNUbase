@@ -49,7 +49,8 @@ panel.md](automation-panel.md)). Besides `read`, a lane has `write`, `suspendRea
   longer reports is orphaned and kept, playing nothing. A rescan takes the plugin's values for every parameter,
   including one set with `parameter.set`, which follow the plugin as its own changes do, and sends nothing back to the
   plugin. A parameter list change applies only while the plugin is inactive; a parameter a rescan adds can be automated
-  afterwards.
+  afterwards. A list whose plugin instance was made again since, such as a rescan on its way when undo put the slot's
+  earlier state back, is skipped.
 - **A MIDI track's instrument lanes** (#639, which the reference lacks: there the instrument's own track or rack return
 has them). A MIDI track routed to an instrument track or a rack return (`channel.set` `output`) has `instrument` lanes
 for that instrument's parameters, which `automationLane.targets` lists under the instrument's name. They play on the

@@ -45,7 +45,9 @@ then its defaults.
   A rescan takes the plugin's values for every parameter, including one set with `parameter.set`, which follow the
   plugin as its own changes do, and sends nothing back to it. The change is transient (not an undo step or in the
   project file), and automation lanes of parameters a plugin no longer reports are kept. A parameter list change (ids
-  added, removed or reordered) applies only while the plugin is inactive.
+  added, removed or reordered) applies only while the plugin is inactive. A rescan report whose plugin instance was made
+  again since, such as one on its way when undo put the slot's earlier state back, is skipped so that its old values
+  don't overwrite the restored ones.
 - **Hung or failed plugins.** A slot whose plugin has failed (`PluginSlot::failed()`, e.g. a crashed or hung host)
   isn't asked for value or text conversion, so its parameters use the generic texts. When a plugin in a host process
   gets no answer to one conversion query, the rest of that command's parameters of that plugin use the generic texts
@@ -95,4 +97,4 @@ then its defaults.
   and non-automatable ones, in one undo step; and a plugin's `rescanParams` updating its names, texts and values
   transiently in the document, taking the plugin's value for a parameter set with `parameter.set` without sending values
   back, adding a parameter while inactive, in process and through a host process, and a hosted instrument's values
-  rescan taking the plugin's fresh values.
+  rescan taking the plugin's fresh values, and a rescan the replaced plugin instance reported after undo being skipped.

@@ -26,10 +26,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -402,7 +405,8 @@ namespace
 	// NOLINTNEXTLINE(misc-multiple-inheritance): a plugin implements the API's extensions by inheriting them
 	class RescanPlugin final : public gnubase::plugin::Plugin,
 							   public gnubase::plugin::Params,
-							   public gnubase::plugin::AudioPorts
+							   public gnubase::plugin::AudioPorts,
+							   public gnubase::plugin::State
 	{
 	public:
 		static constexpr uint32_t g_reported = 1000;
@@ -516,7 +520,8 @@ namespace
 
 		void* extension(std::string_view id) override
 		{
-			return gnubase::plugin::provide<gnubase::plugin::Params, gnubase::plugin::AudioPorts>(this, id);
+			return gnubase::plugin::provide<gnubase::plugin::Params, gnubase::plugin::AudioPorts,
+				gnubase::plugin::State>(this, id);
 		}
 
 		uint32_t audioPortCount(bool /*input*/) const override { return 1; }
@@ -566,6 +571,26 @@ namespace
 		void flushParams(
 			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
 		{
+		}
+
+		bool saveState(std::vector<uint8_t>& data, gnubase::plugin::StateContext /*context*/) override
+		{
+			data.clear();
+			for (const Parameter& parameter : m_parameters)
+			{
+				const size_t at = data.size();
+				data.resize(at + sizeof(double));
+				std::memcpy(data.data() + at, &parameter.value, sizeof(double));
+			}
+			return true;
+		}
+		bool loadState(const uint8_t* data, size_t size, gnubase::plugin::StateContext /*context*/) override
+		{
+			if (size != m_parameters.size() * sizeof(double))
+				return false;
+			for (size_t i = 0; i < m_parameters.size(); ++i)
+				std::memcpy(&m_parameters[i].value, data + (i * sizeof(double)), sizeof(double));
+			return true;
 		}
 
 	private:
@@ -1819,6 +1844,100 @@ TEST_CASE("a plugin's parameter rescans update the document in process", "[integ
 	REQUIRE(until([&] { return !parameterOf(client, channel, "Added").is_null(); }));
 	CHECK(parameterOf(client, channel, "Added").at("module") == "");
 	CHECK(historySteps(client) == stepsBeforeAdd);
+}
+
+TEST_CASE("a stale parameter rescan from a plugin instance undo replaced is skipped", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	auto made = std::make_shared<std::atomic<RescanPlugin*>>(nullptr);
+	engine.setRenderPluginFactory(
+		[made](const std::string& /*plugin*/, uint32_t /*channels*/, gnubase::plugin::Host& host)
+		{
+			auto plugin = std::make_unique<RescanPlugin>(host);
+			made->store(plugin.get());
+			return std::unique_ptr<gnubase::plugin::Plugin>(plugin.release());
+		});
+	const std::filesystem::path file = dir.path() / "rescan.test";
+	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+	run(client, "plugins.scan", {{"paths", Json::array({file.u8string()})}, {"timeout", 30000}});
+	const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(scanned.has_value());
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const Json slot = insert(client, channel, "test:rescan");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Reported").is_null(); }));
+	RescanPlugin* plugin = made->load();
+	REQUIRE(plugin != nullptr);
+
+	// The live plugin holds 0.6, saved as a user preset; then it goes back to 0.0.
+	plugin->changeValuesAndRescan(0.6, 0.0);
+	REQUIRE(until([&] { return parameterOf(client, channel, "Reported").at("value").get<double>() == 0.6; }));
+	const Json saved = run(client, "plugin.savePreset", {{"slot", slot}, {"name", "Warm"}});
+	REQUIRE(gnubase::test::waitForJob(client, saved.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	plugin->changeValuesAndRescan(0.0, 0.0);
+	REQUIRE(until([&] { return parameterOf(client, channel, "Reported").at("value").get<double>() == 0.0; }));
+
+	// Loading the preset sets the plugin and the document to 0.6 and records the undo step.
+	const Json loading = run(client, "plugin.loadPreset", {{"slot", slot}, {"name", "Warm"}, {"source", "user"}});
+	REQUIRE(gnubase::test::waitForJob(client, loading.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	REQUIRE(until([&] { return parameterOf(client, channel, "Reported").at("value").get<double>() == 0.6; }));
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Load plugin preset");
+
+	// Hold the command thread after a marker command, so the rescan the old plugin asks for is queued before the
+	// undo, while the parameter list it posts lands after it.
+	std::mutex mutex;
+	std::condition_variable changed;
+	bool entered = false;
+	bool release = false;
+	engine.setCommandRanHook(
+		[&](const std::string& command)
+		{
+			std::unique_lock lock(mutex);
+			if (command != "history.get" || entered)
+				return;
+			entered = true;
+			changed.notify_all();
+			changed.wait(lock, [&] { return release; });
+		});
+	const RequestId marker = client.send("history.get");
+	{
+		std::unique_lock lock(mutex);
+		REQUIRE(changed.wait_for(lock, std::chrono::seconds(30), [&] { return entered; }));
+	}
+	plugin->changeValuesAndRescan(0.9, 0.0);
+	const RequestId undone = client.send("history.undo");
+	{
+		const std::scoped_lock lock(mutex);
+		release = true;
+	}
+	changed.notify_all();
+	Result undoneResult;
+	bool finished = false;
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (std::chrono::steady_clock::now() < deadline)
+	{
+		const std::optional<Message> message = client.wait(std::chrono::milliseconds(100));
+		if (!message)
+			continue;
+		if (const auto* result = std::get_if<Result>(&*message); result != nullptr && result->request == undone)
+		{
+			undoneResult = *result;
+			finished = true;
+			break;
+		}
+	}
+	engine.setCommandRanHook({});
+	REQUIRE(finished);
+	REQUIRE(undoneResult.ok());
+	CHECK(marker < undone);
+	// Undo restored the state before the preset load, with a new plugin instance; the old instance's rescan for 0.9
+	// must not overwrite it.
+	CHECK(parameterOf(client, channel, "Reported").at("value").get<double>() == 0.0);
 }
 
 TEST_CASE("a plugin's parameter rescans update the document through a host process", "[integration]")
