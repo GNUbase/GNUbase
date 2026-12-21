@@ -282,6 +282,14 @@ namespace gnubase::ui
 					showNudge();
 				}
 			}));
+		// The Visibility tab's hidden tracks (no undo step, so no project read follows): the in-place editors show
+		// m_project again on every view change, and their marker lines leave out the hidden marker tracks (#2752).
+		m_subscriptions.push_back(m_binding.on("trackVisibility.changed",
+			[this](const engine::Event& event)
+			{
+				if (m_project.is_object() && event.data.contains("hidden"))
+					m_project["trackVisibility"]["hidden"] = event.data.at("hidden");
+			}));
 		m_subscriptions.push_back(m_binding.on(
 			"transport.changed", [this](const engine::Event& event) { followTransport(event.data, event.request); }));
 		m_subscriptions.push_back(

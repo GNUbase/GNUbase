@@ -195,15 +195,16 @@ namespace gnubase::ui
 					channel->value("device", std::string()) != before.value("device", std::string()))
 					show();
 			}));
-		// Tracks hidden in the project window can't show (p. 1151); hiding them is no undo step.
-		if (m_part == EditorPart::Visibility)
-			m_subscriptions.push_back(m_binding.on("trackVisibility.changed",
-				[this](const engine::Event& event)
-				{
-					if (m_project.contains("trackVisibility"))
-						m_project["trackVisibility"]["hidden"] = event.data.at("hidden");
+		// Tracks hidden in the project window can't show (p. 1151); hiding them is no undo step. The project keeps
+		// the list for every editor part, since the key editor's marker lines leave out hidden marker tracks (#2752).
+		m_subscriptions.push_back(m_binding.on("trackVisibility.changed",
+			[this](const engine::Event& event)
+			{
+				if (m_project.contains("trackVisibility"))
+					m_project["trackVisibility"]["hidden"] = event.data.at("hidden");
+				if (m_part == EditorPart::Visibility)
 					show();
-				}));
+			}));
 		m_subscriptions.push_back(m_binding.on("editor.changed",
 			[this](const engine::Event& event)
 			{

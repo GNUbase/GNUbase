@@ -51,13 +51,14 @@ modes, solo defeat, the Deactivate All buttons and listen.
   while the user setting `ui.selectOnSolo` (Select Channel/Track on Solo, p. 1600, off by default) is on; off, it leaves
   the selection as it is.
 - The toolbar's M, S and L buttons (`.mixer-toolbar button[deactivate=<state>]`) are Deactivate All Mute, Solo and
-  Listen States: `.checked` while any channel has the state (solo or solo defeat), a click sends
-  `channel.deactivateAll`.
+  Listen States: `.checked` while any channel has the state (solo or solo defeat) or a folder without a group channel has
+  its own mute or solo (#2745, [folder-tracks.md](folder-tracks.md)), a click sends `channel.deactivateAll`.
 - The track list's S, and the inspector's S and L (not for MIDI channels), take the same clicks and show solo defeat and
   listen too. The track list's S selects its track when `ui.selectOnSolo` is on, and leaves the selection as it is when
   off.
 - The project window's toolbar has the same Deactivate All buttons (p. 58) in its State Buttons section
-  (`#toolbar [section=states] button[deactivate=<state>]`), which `ui::EventDisplay` shows and sends.
+  (`#toolbar [section=states] button[deactivate=<state>]`), which `ui::EventDisplay` shows and sends; they light for a
+  folder's own mute and solo too.
 
 ## Not yet
 
