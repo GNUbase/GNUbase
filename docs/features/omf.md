@@ -66,10 +66,11 @@ the project. An OMF 2.0 file is a Bento container: the values of its objects' pr
 table of contents at its end, found through the 24-byte label that ends the file, says which object, property and type
 each value belongs to. Property and type names are objects of their own that hold the name; references between objects
 are keys into a list of (key, object) pairs that the referencing object, or an object its reference list names, holds;
-the list's ID entry comes before the value it belongs to, and pairs with the object before the key are read too.
-Values have 4-byte or 8-byte offsets (table of contents codes 5 to 8), in pieces that a continuation entry may extend.
-Everything is in the byte order the label's version number shows. The reader keeps the values' places in the file and
-reads them when they are asked for, so embedded media are copied from the OMF file in chunks and never held in memory.
+a reference list's ID entry comes before the value it belongs to (or after it in older files), and pairs with the
+object before the key are read too. Values have 4-byte or 8-byte offsets (table of contents codes 5 to 8), in pieces
+that a continuation entry may extend. Everything is in the byte order the label's version number shows. The reader
+keeps the values' places in the file and reads them when they are asked for, so embedded media are copied from the OMF
+file in chunks and never held in memory.
 
 From the composition mobs it takes the mob slots with a track description: their segment's data kind says whether a
 track is audio. An audio track's segment is a sequence of components with lengths in the slot's edit rate: source clips
@@ -89,12 +90,13 @@ rate, channels and sample format, and is referenced. Its IsOMFI says whether the
 or behind its locator (referenced). Embedded media are copied into the file in chunks when it is saved; the 32-bit
 offsets of the container limit a file to 4 GiB. A header object lists the mobs and the media data. The import's tests
 (`tests/audioimport_tests.cpp`) write their files with the same writer, in both byte orders, with references in the
-object and in a reference list, 8-byte value offsets (codes 7 and 8, with continuation pieces), reference list IDs
-before their values, reference data pairs in either order and the object class before or after the other properties.
+object and in a reference list (the list's ID before the value or after the object's first value), 8-byte value
+offsets (codes 7 and 8, with continuation pieces), reference data pairs in either order and the object class before or
+after the other properties.
 
 The reader was written from the format's description and checked against files built by the tests (both byte orders,
-references in the object and in a reference list, a table of contents in 1 KiB blocks, 8-byte value offsets,
-reference list IDs before their values, object-first reference pairs, classes after their properties, clips in an
-effect and in a nested scope, a selector, and a Mac locator's file name), not yet against files from other
-applications, and neither was the export: a file another reader handles that this one doesn't, or an exported file
-another application can't read, is a bug to report with the file.
+references in the object and in a reference list, its ID before or after the value, a table of contents in 1 KiB
+blocks, 8-byte value offsets, object-first reference pairs, classes after their properties, clips in an effect and in a
+nested scope, a selector, and a Mac locator's file name), not yet against files from other applications, and neither
+was the export: a file another reader handles that this one doesn't, or an exported file another application can't
+read, is a bug to report with the file.

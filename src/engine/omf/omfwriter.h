@@ -12,18 +12,19 @@
 // saved as the Bento container that omf::read() reads. Values go into the file in the order they were set, followed
 // by the table of contents and the label. References are keys into a list of (key, object) pairs that the referencing
 // object holds; with referenceLists that list is an object of its own, named by a reference list ID entry before each
-// referencing property's value, as the Bento specification has it. The other flags choose layouts that files in the
-// wild use, for the reader's tests: big-endian values, 8-byte value offsets (TOC codes 7 and 8), reference data pairs
-// with the object before the key, and the object class after the other properties. The export writes the default one.
+// referencing property's value, as the Bento specification has it (or after the object's first value with
+// referenceListAfterValue, an older placement). The other flags choose layouts that files in the wild use, for the
+// reader's tests: big-endian values, 8-byte value offsets (TOC codes 7 and 8), reference data pairs with the object
+// before the key, and the object class after the other properties. The export writes the default one.
 namespace gnubase::engine::omf
 {
 	class Writer
 	{
 	public:
 		explicit Writer(bool bigEndian = false, bool referenceLists = false, bool wideOffsets = false,
-			bool objectFirst = false, bool classLast = false)
+			bool objectFirst = false, bool classLast = false, bool referenceListAfterValue = false)
 			: m_bigEndian(bigEndian), m_referenceLists(referenceLists), m_wideOffsets(wideOffsets),
-			  m_objectFirst(objectFirst), m_classLast(classLast)
+			  m_objectFirst(objectFirst), m_classLast(classLast), m_referenceListAfterValue(referenceListAfterValue)
 		{
 		}
 
@@ -62,6 +63,7 @@ namespace gnubase::engine::omf
 		bool m_wideOffsets;
 		bool m_objectFirst;
 		bool m_classLast;
+		bool m_referenceListAfterValue;
 		std::vector<std::vector<Property>> m_objects;
 		std::map<uint32_t, std::map<uint32_t, uint32_t>> m_keys; // by object: target to key
 	};

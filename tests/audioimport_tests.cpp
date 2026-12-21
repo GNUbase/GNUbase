@@ -888,7 +888,7 @@ TEST_CASE("a cancelled conversion removes its partial file and adds no undo step
 namespace
 {
 	// The OMF import's files (#202) are written by the export's writer in both byte orders and with references in
-	// the object or in a reference list, as files in the wild have them.
+	// the object or in a reference list, whose ID comes before or after the value, as files in the wild have them.
 	using OmfWriter = gnubase::engine::omf::Writer;
 
 	std::vector<uint8_t> fileBytes(const fs::path& path)
@@ -902,9 +902,10 @@ namespace
 	// OMF file; a video track; and a track without a name at 48 kHz with a clip longer than the kick. The hat file next
 	// to the OMF file is one no clip plays.
 	void writeOmf(const fs::path& path, const std::vector<uint8_t>& kick, bool bigEndian, bool referenceLists,
-		bool wideOffsets = false, bool objectFirst = false, bool classLast = false)
+		bool wideOffsets = false, bool objectFirst = false, bool classLast = false,
+		bool referenceListAfterValue = false)
 	{
-		OmfWriter omf(bigEndian, referenceLists, wideOffsets, objectFirst, classLast);
+		OmfWriter omf(bigEndian, referenceLists, wideOffsets, objectFirst, classLast, referenceListAfterValue);
 		const auto kind = [&omf](const char* id)
 		{
 			const uint32_t definition = omf.add("DDEF");
@@ -1000,15 +1001,16 @@ namespace
 TEST_CASE("omfFile.import puts the clips of an OMF file's audio tracks on new tracks", "[integration]")
 {
 	const bool bigEndian = GENERATE(false, true);
-	const bool referenceLists = GENERATE(false, true);
-	INFO("big-endian " << bigEndian << ", reference lists " << referenceLists);
+	// 0: references in the object; 1: reference lists, ID before the value; 2: ID after the object's first value.
+	const int references = GENERATE(0, 1, 2);
+	INFO("big-endian " << bigEndian << ", references " << references);
 	const test::TempDir dir;
 	writeFile(dir.path() / "source" / "kick.wav", 48000, 1);
 	writeFile(dir.path() / "mix" / "snare.wav", 44100, 2, 44100.0);
 	writeFile(dir.path() / "mix" / "hat.wav", 4800, 1);
 	const std::vector<uint8_t> kick = fileBytes(dir.path() / "source" / "kick.wav");
 	const std::string file = utf8(dir.path() / "mix" / "mix.omf");
-	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, referenceLists);
+	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, references != 0, false, false, false, references == 2);
 
 	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
 	Client client(engine);

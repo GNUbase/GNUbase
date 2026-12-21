@@ -226,9 +226,12 @@ namespace gnubase::engine::omf
 					else
 						entry(2, {name, type});
 					const bool references = property.type == "omfi:ObjRef" || property.type == "omfi:ObjRefArray";
-					if (m_referenceLists && references && keys != m_keys.end())
+					const bool listHere = m_referenceLists && keys != m_keys.end();
+					if (listHere && !m_referenceListAfterValue && references)
 						entry(15, {object + g_listOffset});
 					value(property);
+					if (listHere && m_referenceListAfterValue && first)
+						entry(15, {object + g_listOffset});
 				};
 				if (m_classLast && properties.size() > 1)
 				{
