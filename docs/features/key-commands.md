@@ -31,7 +31,7 @@ it up in `app::AppUi`.
   (`KeyCommands::tooltipText`). Controls whose command the UI knows are the transport bar and panel commands and
   their editable positions, tempo and signature, the project window's tools, nudge, snap, auto-scroll, zone toggles and
   other command buttons, the track controls Edit In-Place and Activate Tempo Track, and the editor toolbars' nudge,
-  snap, transpose and quantize buttons.
+  snap, transpose and quantize buttons whose clicks run a key command (not the list editor's own nudges).
 - **Writing keys.** `ui::parseKeys` reads `Space`, `Mod+Z`, `Shift+Alt+F5` or `Ctrl+Num+`, in any case: letters,
   digits, F1 to F24, the named keys (Enter, Escape, Tab, Backspace, Delete, Insert, Home, End, PageUp, PageDown, the
   arrows Up, Down, Left, Right, Space), the punctuation keys `. , - +`, `Alt` on its own (with Alt held, as the

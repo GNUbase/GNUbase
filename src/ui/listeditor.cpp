@@ -193,21 +193,14 @@ namespace gnubase::ui
 			return element;
 		}
 
-		// The toolbar's Nudge section's buttons (p. 1246): what a click on each nudges, with its title, its command
-		// and icon.
-		struct Nudge
-		{
-			const char* action;
-			const char* title;
-			const char* command;
-		};
-		constexpr std::array<Nudge, 6> g_nudges = {{
-			{"startLeft", "Nudge Start Left", "edit.nudgeStartLeft"},
-			{"startRight", "Nudge Start Right", "edit.nudgeStartRight"},
-			{"left", "Move Left", "edit.nudgeLeft"},
-			{"right", "Move Right", "edit.nudgeRight"},
-			{"endLeft", "Nudge End Left", "edit.nudgeEndLeft"},
-			{"endRight", "Nudge End Right", "edit.nudgeEndRight"},
+		// The toolbar's Nudge section's buttons (p. 1246): what a click on each nudges, with its title and icon.
+		constexpr std::array<std::pair<const char*, const char*>, 6> g_nudges = {{
+			{"startLeft", "Nudge Start Left"},
+			{"startRight", "Nudge Start Right"},
+			{"left", "Move Left"},
+			{"right", "Move Right"},
+			{"endLeft", "Nudge End Left"},
+			{"endRight", "Nudge End Right"},
 		}};
 		constexpr std::array<const char*, 6> g_nudgeIcons = {"nudge-start-left", "nudge-start-right", "nudge-move-left",
 			"nudge-move-right", "nudge-end-left", "nudge-end-right"};
@@ -396,9 +389,8 @@ namespace gnubase::ui
 		// buttons, and the six nudges of the selected events.
 		std::string nudges;
 		for (size_t i = 0; i < g_nudges.size(); ++i)
-			nudges += std::string(R"(<button list-nudge=")") + g_nudges[i].action + R"(" command=")" +
-				g_nudges[i].command + R"(" class="icon-only" title=")" + g_nudges[i].title +
-				R"("><svg class="icon" src="../icons/)" + g_nudgeIcons[i] + R"(.svg"/></button>)";
+			nudges += std::string(R"(<button list-nudge=")") + g_nudges[i].first + R"(" class="icon-only" title=")" +
+				g_nudges[i].second + R"("><svg class="icon" src="../icons/)" + g_nudgeIcons[i] + R"(.svg"/></button>)";
 		// The header, and the empty row under the events that drawing can start in, have the rows' columns.
 		std::string header = R"(<span class="list-audition"/><span class="list-type">Type</span>)";
 		std::string spacers = R"(<span class="list-audition"/><span class="list-type"/>)";
