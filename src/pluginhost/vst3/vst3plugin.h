@@ -276,7 +276,7 @@ namespace gnubase::pluginhost::vst3
 		void midi1(const plugin::Event& event, const uint8_t* bytes, vst::int32 offset) noexcept;
 		void midi2(const plugin::Event& event, vst::int32 offset) noexcept;
 		void noteOn(int16_t port, int16_t channel, int16_t key, int32_t noteId, float velocity, uint16_t flags,
-			vst::int32 offset) noexcept;
+			vst::int32 offset, uint8_t attributeType = 0, uint16_t attributeData = 0) noexcept;
 		void noteOff(int16_t port, int16_t channel, int16_t key, int32_t noteId, float velocity, uint16_t flags,
 			vst::int32 offset) noexcept;
 		void noteExpression(const plugin::Event& event, vst::int32 offset) noexcept;

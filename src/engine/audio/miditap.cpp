@@ -230,6 +230,8 @@ namespace gnubase::engine
 					message.position > position ? static_cast<uint32_t>(message.position - position) : 0;
 				graph::ProcessEvent event = toEvent(message.message, offset);
 				event.drumSound = message.drumSound;
+				event.attributeType = message.attributeType;
+				event.attributeData = message.attributeData;
 				if (found != sequencers.end() && found->first == message.channel)
 				{
 					MidiSequencer& sequencer = *found->second;
@@ -347,7 +349,11 @@ namespace gnubase::engine
 				"track's instrument as they are, past its drum map, Live Input, its input transformer, its MIDI "
 				"modifiers and its MIDI effects, and aren't recorded either (the drum machine panel plays a pad so, "
 				"p. 942); with drumSounds too, no drum map maps their keys, but the notes reach the instrument marked "
-				"as drum sounds' pitches. mpe: the messages play through this MPE "
+				"as drum sounds' pitches. attribute, on a note-on's message: {type 16-31, data 0-65535}, the MIDI 2.0 "
+				"note-on attribute of the orchestral articulation profile the note carries (bits 15-12 subclass, "
+				"11-8 variation, 7-6 direction, 3 reset round robin, 2-0 string), as a MIDI 2.0 input sends it "
+				"(#1862); a recording takes it into the track's articulation map. mpe: the messages play through this "
+				"MPE "
 				"input setup (midi.setPort mpe; what it leaves out has its default), as a MIDI input port with it "
 				"plays them: on the notes' channels the messages of the setup's dimensions reach the track as its "
 				"notes' per-note expression (docs/features/note-expression.md). The track keeps the state of those "
@@ -362,7 +368,10 @@ namespace gnubase::engine
 						"messages": {"type": "array", "items": {
 							"type": "object", "additionalProperties": false, "required": ["position", "bytes"],
 							"properties": {"position": {"type": "integer", "minimum": 0}, "bytes": {"type": "array",
-								"items": {"type": "integer", "minimum": 0, "maximum": 255}}}}}}})");
+								"items": {"type": "integer", "minimum": 0, "maximum": 255}},
+								"attribute": {"type": "object", "additionalProperties": false, "required": ["type", "data"],
+									"properties": {"type": {"type": "integer", "minimum": 16, "maximum": 31},
+										"data": {"type": "integer", "minimum": 0, "maximum": 65535}}}}}}}})");
 					schema["properties"]["mpe"] = midi::mpeSchema();
 					return schema;
 				}(),
@@ -386,9 +395,24 @@ namespace gnubase::engine
 				injected.reserve(messages.size());
 				for (size_t i = 0; i < messages.size(); ++i)
 				{
-					injected.push_back({channel, messages[i].at("position").get<uint64_t>(),
-						channelMessage(messages[i].at("bytes"), "messages[" + std::to_string(i) + "]: "), drumSounds,
-						direct, mpe});
+					const std::string where = "messages[" + std::to_string(i) + "]: ";
+					const audio::MidiMessage message = channelMessage(messages[i].at("bytes"), where);
+					uint8_t attributeType = 0;
+					uint16_t attributeData = 0;
+					if (messages[i].contains("attribute"))
+					{
+						const Json& attribute = messages[i].at("attribute");
+						const auto type = attribute.at("type").get<int64_t>();
+						const auto data = attribute.at("data").get<int64_t>();
+						require(type >= 16 && type <= 31, where + "attribute.type must be 16 to 31");
+						require(data >= 0 && data <= 65535, where + "attribute.data must be 0 to 65535");
+						require((message.bytes[0] & 0xF0U) == 0x90U && message.bytes[2] > 0,
+							where + "attribute applies only to a note-on");
+						attributeType = static_cast<uint8_t>(type);
+						attributeData = static_cast<uint16_t>(data);
+					}
+					injected.push_back({channel, messages[i].at("position").get<uint64_t>(), message, drumSounds,
+						direct, mpe, attributeType, attributeData});
 				}
 				require(m_tap.inject(injected),
 					"too many MIDI messages wait for the audio device; none were injected, try again later");

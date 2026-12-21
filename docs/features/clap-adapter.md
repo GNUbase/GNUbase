@@ -14,6 +14,10 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 - **Lifecycle:** init, activate and deactivate, start and stop processing, reset, destroy; `setProcessMode` sets the render extension's mode (offline for offline blocks, real time for real-time and prefetch blocks).
 - **Process:** audio buffers per port with their constant masks both ways, steady time, and CLAP's process status. The first transport segment is the block's `clap_event_transport`, each further one a transport event at its offset, before the events at that offset. Positions in beats are quarter notes. The seconds timeline (the song position in seconds) is claimed only while the cycle is off, since the loop's seconds would need the tempo map.
 - **Events, both ways:** notes (on, off, choke, end), the seven common note expressions (CLAP has no others, so GNUbase's MIDI expressions and plugins' own are dropped), parameter values and modulation with their note match and the parameter's cookie, gestures (outputs), MIDI 1.0, MIDI 2.0 and system exclusive messages, and the live and don't-record flags. Output transport events and events of other spaces are ignored.
+- **MIDI 2.0 note-on attributes** (#1862): a `NoteOn` event with an orchestral articulation profile attribute goes as
+  a `CLAP_EVENT_MIDI2` MIDI 2.0 note-on packet (its type in word 0's low byte, its 16-bit data in word 1's low 16 bits)
+  when the plugin's first note input port supports the MIDI 2.0 dialect; otherwise the attribute is dropped and the note
+  goes as a CLAP note event.
 - **Extensions:** audio ports (mono, stereo, surround and ambisonic layouts, with the main and optional flags; a
   surround port whose CLAP channel map is not strictly ascending is reported as `Other`, since the wrapper's speaker
   masks are in WAVE order), configurable audio ports (mono and stereo requests, surround speaker masks as channel maps

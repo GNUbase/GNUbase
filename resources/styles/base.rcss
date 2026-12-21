@@ -2369,6 +2369,23 @@ meter .meter-peak
 	text-align: left;
 }
 
+/* The delta indicator of an automation track that is written: how far the new value is from the previous one. */
+.track-list .automation-delta
+{
+	flex: 0 1 auto;
+	min-width: 0;
+	height: 18dp;
+	margin-left: 4dp;
+	line-height: 18dp;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.track-list .automation-delta.hidden
+{
+	display: none;
+}
+
 .track-list .automation-row .automation-read, .track-list .automation-row .automation-write,
 .track-list .automation-row .automation-append
 {

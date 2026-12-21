@@ -8,6 +8,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -719,6 +721,24 @@ namespace
 		return value;
 	}
 
+	// What a lane of step points plays at a position: its last point at or before it plus its trim curve's (dB).
+	double playedAt(const Json& lane, int64_t position)
+	{
+		const auto stepAt = [position](const Json& points)
+		{
+			double value = 0.0;
+			int64_t last = -1;
+			for (const Json& point : points)
+				if (point.at("position").get<int64_t>() <= position && point.at("position").get<int64_t>() >= last)
+				{
+					last = point.at("position").get<int64_t>();
+					value = point.at("value").get<double>();
+				}
+			return value;
+		};
+		return stepAt(lane.at("points")) + (lane.at("trim").empty() ? 0.0 : stepAt(lane.at("trim")));
+	}
+
 	void setTrim(Client& client, ObjectId lane, int64_t position, double value)
 	{
 		run(client, "automationLane.set",
@@ -1008,4 +1028,356 @@ TEST_CASE(
 		targets.push_back(lane.at("target").at("type").get<std::string>());
 	std::sort(targets.begin(), targets.end());
 	CHECK(targets == expected);
+}
+
+// A trim curve is kept apart from the points until it is frozen, so an edit that cuts or moves the points would leave
+// it trimming another part of the curve than the one it was written over: such an edit freezes the trim curve of the
+// lanes it works on first, and what it cuts or moves is the curve the lane plays (#2485).
+TEST_CASE("edits that cut or move a lane's points freeze its trim curve first", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto made = volumeLane(client); // -6 dB, and -18 dB from 960000
+	const ObjectId track = made.first;
+	const ObjectId lane = made.second;
+	setTrim(client, lane, 48000, -4.5); // -10.5 dB from 48000, -22.5 dB from 960000
+	const auto played = [&](int64_t position) { return valueAt(laneJson(client, lane), position); };
+	const auto frozen = [&] { return laneJson(client, lane).at("trim").empty(); };
+	// The curve's values went through the fader's gain: equal within a rounding error.
+	const auto at = [&](int64_t position, double value)
+	{
+		const std::optional<double> found = played(position);
+		return found && std::abs(*found - value) < 1e-9;
+	};
+
+	SECTION("Delete Automation in Range takes the trim curve out of the range with the points")
+	{
+		run(client, "automation.delete", {{"start", 24000}, {"end", 96000}});
+		CHECK(frozen());
+		CHECK(at(24000, -6.0));   // the value the curve arrives at the range with
+		CHECK(at(96000, -10.5));  // the trimmed value it goes on with
+		CHECK(!played(48000));    // the trim's own point went with the range
+		CHECK(at(960000, -22.5)); // outside the range the curve plays as before
+		run(client, "history.undo");
+		CHECK(laneJson(client, lane).at("trim").size() == 1);
+		CHECK(laneJson(client, lane).at("points").size() == 2);
+	}
+
+	SECTION("Delete Time closes the gap with the trim curve moving back with the points")
+	{
+		run(client, "range.delete", {{"start", 24000}, {"end", 96000}, {"tracks", {track}}, {"time", true}});
+		CHECK(frozen());
+		CHECK(at(960000 - 72000, -22.5));
+		CHECK(at(24000, -10.5)); // the value the curve had at the end of the range, now at its start
+	}
+
+	SECTION("Insert Silence moves the trim curve later with the points")
+	{
+		run(client, "range.insertSilence", {{"start", 24000}, {"end", 96000}, {"tracks", {track}}});
+		CHECK(frozen());
+		CHECK(at(48000 + 72000, -10.5));
+		CHECK(at(960000 + 72000, -22.5));
+		CHECK(!played(48000));
+	}
+
+	SECTION("a lane of another track keeps its trim curve apart")
+	{
+		const auto [other, otherLane] = volumeLane(client);
+		setTrim(client, otherLane, 48000, 3.0);
+		run(client, "range.insertSilence", {{"start", 24000}, {"end", 96000}, {"tracks", {track}}});
+		CHECK(laneJson(client, otherLane).at("trim").size() == 1);
+		CHECK(other != track);
+		CHECK(frozen());
+	}
+
+	SECTION("a part that automation follows takes the trim curve with it")
+	{
+		run(client, "automation.set", {{"followsEvents", true}});
+		const ObjectId instrument = run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}})
+										.at("track")
+										.at("id")
+										.get<ObjectId>();
+		const ObjectId followed =
+			run(client, "automationLane.add", {{"track", instrument}, {"target", {{"type", "volume"}}}})
+				.at("lane")
+				.at("id")
+				.get<ObjectId>();
+		run(client, "automationPoint.add",
+			{{"lane", followed}, {"points", {{{"position", 60000}, {"value", -6.0}, {"shape", "step"}}}}});
+		setTrim(client, followed, 60000, -3.0);
+		const ObjectId part =
+			run(client, "midiPart.add", {{"track", instrument}, {"position", 48000}, {"length", 48000}})
+				.at("part")
+				.at("id")
+				.get<ObjectId>();
+		run(client, "midiPart.set", {{"part", part}, {"position", 96000}});
+		const Json moved = laneJson(client, followed);
+		CHECK(moved.at("trim").empty());
+		CHECK(std::abs(valueAt(moved, 108000).value_or(0.0) + 9.0) < 1e-9); // the trimmed value moved with the part
+		CHECK(!valueAt(moved, 60000));
+	}
+}
+
+// Edits that copy automation before they cut it take the curve the lane plays: what lands, pasted or moved, has the
+// trim in it, and the lane's own trim curve is frozen where the range was cut (#2485).
+TEST_CASE("range edits that copy automation keep the trim in what they paste", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto made = volumeLane(client); // -6 dB, and -18 dB from 960000
+	const ObjectId track = made.first;
+	const ObjectId lane = made.second;
+	setTrim(client, lane, 48000, -4.5); // -10.5 dB from 48000
+	const auto played = [&](int64_t position) { return valueAt(laneJson(client, lane), position); };
+	const auto at = [&](int64_t position, double value)
+	{
+		const std::optional<double> found = played(position);
+		return found && std::abs(*found - value) < 1e-9;
+	};
+	const Json range = {{"start", 96000}, {"end", 192000}, {"tracks", {track}}};
+
+	SECTION("range.move within the track lands the trimmed values, and the lane's trim is frozen")
+	{
+		Json parameters = range;
+		parameters["position"] = 480000;
+		run(client, "range.move", parameters);
+		CHECK(laneJson(client, lane).at("trim").empty());
+		CHECK(at(480000, -10.5)); // not -6: the trim moved with the points
+		CHECK(at(48000, -10.5));
+		CHECK(at(960000, -22.5));
+	}
+
+	SECTION("range.cut and range.paste keep the values the lane played")
+	{
+		run(client, "range.cut", range);
+		CHECK(laneJson(client, lane).at("trim").empty());
+		run(client, "range.paste", {{"position", 480000}});
+		CHECK(at(480000, -10.5));
+		CHECK(at(48000, -10.5));
+	}
+
+	SECTION("range.copy and range.paste play what was copied: the landing lane's trim curve is frozen first")
+	{
+		run(client, "range.copy", range);
+		CHECK(laneJson(client, lane).at("trim").size() == 1);
+		run(client, "range.paste", {{"position", 480000}});
+		CHECK(laneJson(client, lane).at("trim").empty());
+		CHECK(std::abs(playedAt(laneJson(client, lane), 480000) + 10.5) < 1e-9);
+		CHECK(std::abs(playedAt(laneJson(client, lane), 48000) + 10.5) < 1e-9);
+		CHECK(std::abs(playedAt(laneJson(client, lane), 960000) + 22.5) < 1e-9);
+	}
+
+	SECTION("range.move with copy within the track plays what was copied")
+	{
+		Json parameters = range;
+		parameters["position"] = 480000;
+		parameters["copy"] = true;
+		run(client, "range.move", parameters);
+		CHECK(std::abs(playedAt(laneJson(client, lane), 480000) + 10.5) < 1e-9);
+		CHECK(std::abs(playedAt(laneJson(client, lane), 96000) + 10.5) < 1e-9);
+	}
+
+	SECTION("range.paste onto another track's lane freezes that lane's trim curve and plays what was copied")
+	{
+		const auto [other, otherLane] = volumeLane(client); // -6 dB, and -18 dB from 960000
+		setTrim(client, otherLane, 48000, 3.0);             // -3 dB from 48000
+		run(client, "range.copy", range);
+		run(client, "range.paste", {{"position", 480000}, {"track", other}});
+		const Json pasted = laneJson(client, otherLane);
+		CHECK(pasted.at("trim").empty());
+		CHECK(std::abs(playedAt(pasted, 480000) + 10.5) < 1e-9);
+		CHECK(std::abs(playedAt(pasted, 48000) + 3.0) < 1e-9); // what the lane played there stays
+		CHECK(std::abs(playedAt(pasted, 960000) + 15.0) < 1e-9);
+		CHECK(laneJson(client, lane).at("trim").size() == 1);
+	}
+}
+
+// A lane that froze is announced even where the edit then changes nothing else (#2485).
+TEST_CASE("a freeze is announced where the edit finds nothing to change", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto [track, lane] = volumeLane(client); // its last point is at 960000
+	setTrim(client, lane, 48000, -4.5);
+	std::mutex mutex;
+	std::vector<Json> changed;
+	const Listener listener{engine, [&](const Event& event)
+		{
+			if (event.name == "automationLane.changed")
+			{
+				const std::scoped_lock lock(mutex);
+				changed.push_back(event.data.at("lane"));
+			}
+		}};
+	run(client, "range.insertSilence", {{"start", 2400000}, {"end", 2448000}, {"tracks", {track}}});
+	CHECK(laneJson(client, lane).at("trim").empty());
+	const std::scoped_lock lock(mutex);
+	REQUIRE(!changed.empty());
+	CHECK(changed.back().at("id") == lane);
+	CHECK(changed.back().at("trim").empty());
+}
+
+TEST_CASE(
+	"a freeze that follows a moved part is announced even when the lane has no point in the range (#2485)", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	run(client, "automation.set", {{"followsEvents", true}});
+	const ObjectId track =
+		run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>();
+	const ObjectId lane = run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", -6.0}, {"shape", "step"}},
+					{{"position", 48000}, {"value", -6.0}, {"shape", "step"}}}}});
+	run(client, "automationLane.set",
+		{{"lane", lane},
+			{"trim",
+				Json::array({{{"position", 0}, {"value", -3.0}, {"shape", "step"}},
+					{{"position", 20000}, {"value", -3.0}, {"shape", "step"}},
+					{{"position", 40000}, {"value", -3.0}, {"shape", "step"}}})}});
+	const ObjectId part = run(client, "midiPart.add", {{"track", track}, {"position", 15000}, {"length", 10000}})
+							  .at("part")
+							  .at("id")
+							  .get<ObjectId>();
+	std::mutex mutex;
+	std::vector<Json> changed;
+	const Listener listener{engine, [&](const Event& event)
+		{
+			if (event.name == "automationLane.changed")
+			{
+				const std::scoped_lock lock(mutex);
+				changed.push_back(event.data.at("lane"));
+			}
+		}};
+	run(client, "midiPart.set", {{"part", part}, {"position", 96000}});
+	const Json frozen = laneJson(client, lane);
+	CHECK(frozen.at("trim").empty());
+	// The frozen curve has no point in the range the part covered, 15000 to 25000.
+	for (const Json& point : frozen.at("points"))
+		CHECK((point.at("position").get<int64_t>() < 15000 || point.at("position").get<int64_t>() >= 25000));
+	const std::scoped_lock lock(mutex);
+	REQUIRE(!changed.empty());
+	CHECK(changed.back().at("id") == lane);
+	CHECK(changed.back().at("trim").empty());
+}
+
+TEST_CASE("importing tracks at another position or a range freezes their trim curves (#2485)", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const gnubase::test::TempDir dir;
+	const std::string archive = (dir.path() / "trimmed.dawproject").u8string();
+	const auto [track, lane] = volumeLane(client);
+	setTrim(client, lane, 48000, -4.5); // -6 dB, -10.5 dB from 48000, -22.5 dB from 960000
+	run(client, "track.export", {{"tracks", {track}}, {"path", archive}});
+	run(client, "project.new");
+	const auto imported = [&client]()
+	{
+		const Json lanes = run(client, "automationLane.list").at("lanes");
+		REQUIRE(lanes.size() == 1);
+		return lanes[0];
+	};
+
+	SECTION("at the cursor the trim curve moves with the points")
+	{
+		run(client, "transport.locate", {{"position", 24000}});
+		run(client, "track.import", {{"path", archive}, {"position", "cursor"}});
+		CHECK(imported().at("trim").empty());
+		CHECK(valueAt(imported(), 24000) == -6.0);
+		CHECK(valueAt(imported(), 72000) == -10.5);
+		CHECK(valueAt(imported(), 984000) == -22.5);
+	}
+
+	SECTION("a range keeps the trimmed points that start in it")
+	{
+		run(client, "track.import", {{"path", archive}, {"range", {{"start", 0}, {"end", 500000}}}});
+		CHECK(imported().at("trim").empty());
+		CHECK(imported().at("points").size() == 2);
+		CHECK(valueAt(imported(), 48000) == -10.5);
+	}
+
+	SECTION("without either the trim curve stays apart")
+	{
+		run(client, "track.import", {{"path", archive}});
+		CHECK(imported().at("trim").size() == 1);
+	}
+}
+
+TEST_CASE("the automationPoint commands edit the trim curve while Trim is on (p. 888)", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto made = volumeLane(client);
+	const ObjectId track = made.first;
+	const ObjectId lane = made.second;
+	const Json step = {{"position", 48000}, {"value", -4.5}, {"shape", "step"}};
+	const auto laneNow = [&] { return laneJson(client, lane); };
+
+	SECTION("with Trim off they edit the points")
+	{
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", {step}}});
+		CHECK(laneNow().at("points").size() == 3);
+		CHECK(laneNow().at("trim").empty());
+	}
+
+	SECTION("with a track's own Trim on, or automation.set's, they edit the trim curve and leave the points")
+	{
+		if (GENERATE(true, false))
+			run(client, "track.set", {{"track", track}, {"trimAutomation", true}});
+		else
+			run(client, "automation.set", {{"trim", true}});
+		const Json added = run(client, "automationPoint.add", {{"lane", lane}, {"points", {step}}}).at("points");
+		REQUIRE(added.size() == 1);
+		CHECK(laneNow().at("points").size() == 2);
+		REQUIRE(laneNow().at("trim").size() == 1);
+		CHECK(laneNow().at("trim")[0].at("id") == added[0].at("id"));
+		CHECK(laneNow().at("trim")[0].at("value") == -4.5);
+
+		run(client, "automationPoint.set", {{"lane", lane}, {"points", {{{"id", added[0].at("id")}, {"value", 3.0}}}}});
+		CHECK(laneNow().at("trim")[0].at("value") == 3.0);
+		CHECK(laneNow().at("points")[0].at("value") == -6.0);
+		// A trim curve's values are changes: as far as the target's whole range either way, not its values.
+		CHECK_THAT(
+			reject(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 200.0}}}}}),
+			ContainsSubstring("value must be from"));
+
+		// Its points are not the lane's, and the other way round.
+		const ObjectId own = laneNow().at("points")[0].at("id").get<ObjectId>();
+		CHECK_THAT(reject(client, "automationPoint.remove", {{"lane", lane}, {"points", {own}}}),
+			ContainsSubstring("no trim point"));
+		run(client, "automationPoint.remove", {{"lane", lane}, {"points", {added[0].at("id")}}});
+		CHECK(laneNow().at("trim").empty());
+		CHECK(laneNow().at("points").size() == 2);
+
+		// trim false says it either way.
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", {step}}, {"trim", false}});
+		CHECK(laneNow().at("points").size() == 3);
+		CHECK(laneNow().at("trim").empty());
+
+		// One undo step each.
+		run(client, "history.undo");
+		CHECK(laneNow().at("points").size() == 2);
+	}
+
+	SECTION("trim true edits the trim curve with Trim off, on volume lanes only")
+	{
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", {step}}, {"trim", true}});
+		CHECK(laneNow().at("trim").size() == 1);
+		CHECK(laneNow().at("points").size() == 2);
+		const ObjectId pan = run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "pan"}}}})
+								 .at("lane")
+								 .at("id")
+								 .get<ObjectId>();
+		CHECK_THAT(reject(client, "automationPoint.add", {{"lane", pan}, {"points", {step}}, {"trim", true}}),
+			ContainsSubstring("only volume lanes have a trim curve"));
+		// Trim mode leaves the other lanes' editing alone.
+		run(client, "automation.set", {{"trim", true}});
+		run(client, "automationPoint.add", {{"lane", pan}, {"points", {{{"position", 0}, {"value", 0.5}}}}});
+		CHECK(laneJson(client, pan).at("points").size() == 1);
+	}
 }

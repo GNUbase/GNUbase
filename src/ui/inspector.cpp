@@ -277,11 +277,11 @@ namespace gnubase::ui
 			return rml + "</div>";
 		}
 
-		std::string expressionLabel(size_t index)
+		std::string expressionLabel(size_t index, const ControllerNames& names, const std::string& device)
 		{
 			const size_t firstController = plugin::expressionId(plugin::NoteExpression::MidiControlFirst);
 			if (index >= firstController)
-				return "CC " + std::to_string(index - firstController);
+				return names.label("controller", static_cast<int>(index - firstController), device, false);
 			if (index == plugin::expressionId(plugin::NoteExpression::MidiPitchBend))
 				return "Pitchbend";
 			if (index == plugin::expressionId(plugin::NoteExpression::MidiPolyPressure))
@@ -295,7 +295,7 @@ namespace gnubase::ui
 		// (#2120) and its input's short name (the In column), of which a click selects one, that one's Parameter
 		// Details: its Parameter Color (#2120), a color of the project's color set, its input (Input), MIDI Learn, and
 		// its range (Max. Value and Min. Value), and the Global section's Show Additional Functions.
-		std::string noteExpressionRml()
+		std::string noteExpressionRml(const ControllerNames& names)
 		{
 			std::string rml = R"(<button class="section-header">Note Expression</button><div class="section-body">)"
 							  R"(<div class="inspector-buttons"><button type="toggle" class="toggle text bypass")"
@@ -306,7 +306,7 @@ namespace gnubase::ui
 				rml += R"(<div class="inspector-row list-item" expression=")" + std::to_string(i) +
 					R"("><button type="toggle" class="toggle" control="noteExpression-visible" title="Visibility"/>)"
 					R"(<span class="expression-in"/><span class="expression-name">)" +
-					expressionLabel(i) + "</span></div>";
+					Rml::StringUtilities::EncodeRml(expressionLabel(i, names, "")) + "</span></div>";
 			}
 			rml += R"(</div><div class="inspector-list-title">Parameter Details</div>)";
 			rml += row("expressionColor", "Color",
@@ -345,13 +345,14 @@ namespace gnubase::ui
 
 		// The inputs Input offers: the controllers but those the MIDI Controller Setup hides (#2120, p. 1302), and the
 		// input set.
-		Options expressionInputs(const std::bitset<128>& hidden, const std::string& input)
+		Options expressionInputs(const std::bitset<128>& hidden, const std::string& input, const ControllerNames& names,
+			const std::string& device)
 		{
 			Options options = {{"none", "Off"}, {"pitchBend", "Pitchbend"}, {"aftertouch", "Aftertouch"},
 				{"polyPressure", "Poly Pressure"}};
 			for (size_t number = 0; number < hidden.size(); ++number)
 				if (const std::string value = "cc" + std::to_string(number); !hidden.test(number) || value == input)
-					options.emplace_back(value, "CC " + std::to_string(number));
+					options.emplace_back(value, names.label("controller", static_cast<int>(number), device, false));
 			return options;
 		}
 
@@ -602,9 +603,9 @@ namespace gnubase::ui
 		std::function<void(uint64_t track)> editChannel, std::function<void(uint64_t track)> setupArticulations,
 		std::function<void(uint64_t track, bool project)> openInputTransformer, std::function<void()> openArranger)
 		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("inspector")),
-		  m_root(root.GetObserverPtr()), m_arrangerDrop(g_arrangerDrop), m_editChannel(std::move(editChannel)),
-		  m_setupArticulations(std::move(setupArticulations)), m_openInputTransformer(std::move(openInputTransformer)),
-		  m_openArranger(std::move(openArranger)),
+		  m_names(binding, [this] { m_stale = true; }), m_root(root.GetObserverPtr()), m_arrangerDrop(g_arrangerDrop),
+		  m_editChannel(std::move(editChannel)), m_setupArticulations(std::move(setupArticulations)),
+		  m_openInputTransformer(std::move(openInputTransformer)), m_openArranger(std::move(openArranger)),
 		  // Another project replaces the edits in progress: the ids they were for may be the new project's too.
 		  m_reset(binding.on("project.reset",
 			  [this](const engine::Event&)
@@ -750,7 +751,7 @@ namespace gnubase::ui
 			if (Rml::Element* section = root.QuerySelector(sends ? "[section=midiSends]" : "[section=midiInserts]"))
 				section->SetInnerRML(midiEffectsRml(sends));
 		if (Rml::Element* section = root.QuerySelector("[section=noteExpression]"))
-			section->SetInnerRML(noteExpressionRml());
+			section->SetInnerRML(noteExpressionRml(m_names));
 		if (Rml::Element* section = root.QuerySelector("[section=inserts]"))
 			section->SetInnerRML(m_insertRack->sectionRml());
 		if (Rml::Element* section = root.QuerySelector("[section=quickControls]"))
@@ -1939,6 +1940,8 @@ namespace gnubase::ui
 				selected = input;
 		}
 		const Json hidden = setup.value("hidden", Json::array());
+		// The names of the track's MIDI device go before the global ones (#1870).
+		const std::string device = m_channel.is_object() ? m_channel.value("device", std::string()) : std::string();
 		Rml::ElementList rows;
 		m_root->QuerySelectorAll(rows, "[section=noteExpression] [expression]");
 		for (Rml::Element* row : rows)
@@ -1959,7 +1962,8 @@ namespace gnubase::ui
 				else
 					visible->RemoveAttribute("checked");
 			}
-			const std::string name = (used ? "*" : "") + expressionLabel(index);
+			const std::string name =
+				Rml::StringUtilities::EncodeRml((used ? "*" : "") + expressionLabel(index, m_names, device));
 			if (Rml::Element* label = row->QuerySelector(".expression-name");
 				label != nullptr && label->GetInnerRML() != name)
 				label->SetInnerRML(name);
@@ -1986,7 +1990,8 @@ namespace gnubase::ui
 				item->RemoveAttribute("checked");
 		}
 		if (Rml::Element* input = control("input"))
-			widgets::fill(*input, expressionInputs(m_hiddenControllers, selected.at("input").get<std::string>()),
+			widgets::fill(*input,
+				expressionInputs(m_hiddenControllers, selected.at("input").get<std::string>(), m_names, device),
 				selected.at("input").get<std::string>());
 		// Parameter Color (p. 1301): Default, the theme's, or a color of the project's color set, which the swatch
 		// shows; a color no longer in the set is listed as it is.

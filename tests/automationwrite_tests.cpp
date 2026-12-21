@@ -35,12 +35,14 @@ namespace
 		ObjectId channel = 0;
 		std::mutex mutex;
 		std::vector<Json> announced; // automation.writing's writingLanes, in order
+		std::vector<Json> deltas;    // and its writingDeltas
 		Listener listener{engine, [this](const Event& event)
 			{
 				if (event.name == "automation.writing")
 				{
 					const std::scoped_lock lock(mutex);
 					announced.push_back(event.data.at("writingLanes"));
+					deltas.push_back(event.data.at("writingDeltas"));
 				}
 			}};
 
@@ -343,5 +345,127 @@ TEST_CASE("channel.set's section keys released without lanes don't release the c
 		run(offline.client, "channel.set", parameters);
 		INFO(key);
 		CHECK(offline.writing(volume)); // the held fader's touch pass goes on
+	}
+}
+
+TEST_CASE("a write pass reports how far its value is from the previous curve (p. 872)", "[unit]")
+{
+	Offline offline;
+	const ObjectId lane = run(
+		offline.client, "automationLane.add", {{"track", offline.track}, {"target", volumeTarget()}, {"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(offline.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	CHECK(run(offline.client, "automation.get").at("writingDeltas") == Json::array());
+
+	SECTION("the deviation of each value written from the curve there")
+	{
+		offline.play(4800);
+		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -3.0}});
+		const Json first = Json::array({{{"lane", lane}, {"delta", 3.0}}});
+		CHECK(run(offline.client, "automation.get").at("writingDeltas") == first);
+		run(offline.client, "audio.render", {{"frames", 4800}});
+		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -9.0}});
+		const Json second = Json::array({{{"lane", lane}, {"delta", -3.0}}});
+		CHECK(run(offline.client, "automation.get").at("writingDeltas") == second);
+		{
+			// The event announces each change of the delta, not only of the lanes that write.
+			const std::scoped_lock lock(offline.mutex);
+			CHECK(offline.deltas == std::vector<Json>{first, second});
+			CHECK(offline.announced.size() == 2);
+		}
+		run(offline.client, "transport.stop");
+		CHECK(run(offline.client, "automation.get").at("writingDeltas") == Json::array());
+		const std::scoped_lock lock(offline.mutex);
+		CHECK(offline.deltas.back() == Json::array());
+	}
+
+	SECTION("a lane without a previous curve there has none")
+	{
+		run(offline.client, "automationPoint.remove",
+			{{"lane", lane},
+				{"points",
+					{run(offline.client, "automationLane.list", {{"track", offline.track}})
+							.at("lanes")
+							.at(0)
+							.at("points")
+							.at(0)
+							.at("id")}}});
+		offline.play(4800);
+		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -3.0}});
+		CHECK(offline.writing(offline.lane(volumeTarget())));
+		CHECK(run(offline.client, "automation.get").at("writingDeltas") == Json::array());
+	}
+
+	SECTION("in trim mode from the curve with its trim curve")
+	{
+		run(offline.client, "track.set", {{"track", offline.track}, {"trimAutomation", true}});
+		run(offline.client, "automation.set", {{"trim", true}});
+		offline.play(4800);
+		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -4.0}});
+		CHECK(run(offline.client, "automation.get").at("writingDeltas") ==
+			Json::array({{{"lane", lane}, {"delta", 2.0}}}));
+	}
+}
+
+TEST_CASE("automation.syncLaps punches out the passes a cycle lap ended, without a next write (#2461)", "[unit]")
+{
+	Offline offline;
+	run(offline.client, "automationLane.add", {{"track", offline.track}, {"target", volumeTarget()}, {"write", true}});
+	run(offline.client, "transport.set", {{"left", 0}, {"right", 24000}, {"cycle", true}});
+	offline.play(6000);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -3.0}});
+	CHECK(offline.writing(offline.lane(volumeTarget())));
+	const auto points = [&] { return offline.lane(volumeTarget()).at("points"); };
+
+	SECTION("nothing ended: no undo step and no announcement")
+	{
+		const size_t announced = [&]
+		{
+			const std::scoped_lock lock(offline.mutex);
+			return offline.announced.size();
+		}();
+		const Json before = run(offline.client, "history.get");
+		run(offline.client, "automation.syncLaps");
+		CHECK(run(offline.client, "history.get") == before);
+		CHECK(offline.writing(offline.lane(volumeTarget())));
+		const std::scoped_lock lock(offline.mutex);
+		CHECK(offline.announced.size() == announced);
+	}
+
+	SECTION("a lap ends the pass at the right locator, and the lane is announced as no longer writing")
+	{
+		run(offline.client, "audio.render", {{"frames", 20000}}); // past the right locator: the cycle jumped
+		CHECK(offline.writing(offline.lane(volumeTarget())));     // nobody told the engine yet
+		run(offline.client, "automation.syncLaps");
+		CHECK(run(offline.client, "history.get").at("steps").back().at("action") == "Punch out automation write");
+		CHECK(!offline.writing(offline.lane(volumeTarget())));
+		{
+			const std::scoped_lock lock(offline.mutex);
+			CHECK(offline.announced.back() == Json::array());
+		}
+		REQUIRE(points().size() == 2);
+		CHECK(points().at(0).at("position") == 6000);
+		CHECK(points().at(1).at("position") == 24000); // the right locator
+		CHECK(points().at(1).at("value") == -3.0);
+		// The control is still held: the lane writes nothing more until it is released.
+		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -12.0}});
+		CHECK(!offline.writing(offline.lane(volumeTarget())));
+		CHECK(points().size() == 2);
+		run(offline.client, "channel.set", {{"channel", offline.channel}, {"released", true}});
+		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -12.0}});
+		CHECK(offline.writing(offline.lane(volumeTarget())));
+	}
+
+	SECTION("with Continue Writing on Transport Jump the lane may write again at once")
+	{
+		run(offline.client, "automation.set", {{"continueOnTransportJump", true}});
+		run(offline.client, "audio.render", {{"frames", 20000}});
+		run(offline.client, "automation.syncLaps");
+		CHECK(!offline.writing(offline.lane(volumeTarget())));
+		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -12.0}});
+		CHECK(offline.writing(offline.lane(volumeTarget())));
 	}
 }

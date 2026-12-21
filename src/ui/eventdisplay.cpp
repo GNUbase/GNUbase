@@ -1869,6 +1869,7 @@ namespace gnubase::ui
 			if (!drums && !data)
 				return;
 			part.drums = drums;
+			part.scores = !drums && m_display.partDataMode == "scores";
 			if (!m_display.controllers)
 				part.controllers.clear();
 			(part.muted ? mutedContents : contents)[lane].parts.push_back(std::move(part));

@@ -1804,6 +1804,12 @@ namespace gnubase::engine
 				event.velocity = midi::slotVelocity(slot, event.velocity);
 				if (slot.channel >= 0)
 					channel = slot.channel;
+				if (event.attributeType == 0)
+				{
+					const midi::NoteAttribute attribute = midi::slotAttribute(slot);
+					event.attributeType = attribute.type;
+					event.attributeData = attribute.data;
+				}
 			}
 			m_inputTo[from] = plays && midi::modifyNote(modifiers, midi::noteSeed(0, ++m_random), pitch, event.velocity)
 				? static_cast<uint16_t>((channel * 128) + pitch)
@@ -2042,7 +2048,7 @@ namespace gnubase::engine
 			{
 				graph::ProcessEvent note = noteEvent(graph::ProcessEvent::Type::NoteOn,
 					static_cast<uint16_t>((channel * 128) + (output.data1 % 128)), offset);
-				note.velocity = midi::velocityFromMidi1(output.data2);
+				note.velocity = midi::velocityFromMidi1(static_cast<uint8_t>(output.data2));
 				out.add(note);
 				note.type = graph::ProcessEvent::Type::NoteOff;
 				note.velocity = 0;
@@ -2050,10 +2056,10 @@ namespace gnubase::engine
 			}
 			else if (output.status == OutputStatus::Controller)
 			{
-				out.add(controllerEvent(
-					ControllerType::Control, channel, output.data1, midi::controllerFromMidi1(output.data2), offset));
+				out.add(controllerEvent(ControllerType::Control, channel, output.data1,
+					midi::controllerFromMidi1(static_cast<uint8_t>(output.data2)), offset));
 			}
-			else
+			else if (output.status == OutputStatus::Program)
 			{
 				out.add(controllerEvent(ControllerType::Program, channel, output.data1, g_noBank, offset));
 			}
@@ -2111,6 +2117,8 @@ namespace gnubase::engine
 			m_routed[index - g_notes] = {note.output, note.pitch, note.channel};
 		graph::ProcessEvent event = soundingEvent(graph::ProcessEvent::Type::NoteOn, index, offset);
 		event.velocity = note.velocity;
+		event.attributeType = note.attributeType;
+		event.attributeData = note.attributeData;
 		if (!out.add(event))
 			return false;
 		if (index >= g_notes)

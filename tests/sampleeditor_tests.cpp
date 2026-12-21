@@ -496,6 +496,7 @@ TEST_CASE("sample editor Process keeps ranges ordered, fades valid and progress 
 		{{"event", f.event},
 			{"points", Json::array({{{"position", 1500}, {"volume", -6}}, {{"position", 4500}, {"volume", -3}}})}});
 	f.call("event.setSnapPoint", {{"events", {f.event}}, {"position", 48000 + 3500}});
+	f.call("clip.set", {{"clip", f.clip}, {"snapPoint", 4000}});
 	std::vector<Json> progress;
 	const Json job = test::whileHeld(
 		f.engine, f.client, "sampleEditor.process",
@@ -510,6 +511,7 @@ TEST_CASE("sample editor Process keeps ranges ordered, fades valid and progress 
 	CHECK(event.at("fadeOut").at("length") == 1500);
 	CHECK(event.at("volumeCurve").at(1).at("position") == 3500);
 	CHECK(event.at("snapPoint") == 3500);
+	CHECK(objectWithId(project.at("clips"), f.clip).at("snapPoint") == 3000); // the cut 1000 frames before it
 	const Json regions = objectWithId(project.at("clips"), f.clip).at("regions");
 	CHECK(regions.at(0).at("name") == "First id");
 	CHECK(regions.at(1).at("name") == "Second id");

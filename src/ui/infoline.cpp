@@ -1242,8 +1242,8 @@ namespace gnubase::ui
 		}
 		Json commands = Json::array();
 		for (auto& [lane, points] : changes)
-			commands.push_back(
-				{{"command", "automationPoint.set"}, {"parameters", {{"lane", lane}, {"points", std::move(points)}}}});
+			commands.push_back({{"command", "automationPoint.set"},
+				{"parameters", {{"lane", lane}, {"points", std::move(points)}, {"trim", false}}}});
 		if (commands.empty())
 		{
 			show(); // the value that holds

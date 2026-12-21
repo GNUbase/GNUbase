@@ -82,6 +82,11 @@ namespace gnubase::engine
 				"ppq must be " + std::to_string(g_minTicksPerQuarter) + " to " + std::to_string(g_maxTicksPerQuarter));
 			options.tracks = parameters.value("tracks", std::vector<ObjectId>{});
 			options.markers = parameters.value("markers", true);
+			options.inspectorPatch = parameters.value("inspectorPatch", false);
+			options.inspectorVolumePan = parameters.value("inspectorVolumePan", false);
+			options.automation = parameters.value("automation", false);
+			options.inserts = parameters.value("inserts", false);
+			options.sends = parameters.value("sends", false);
 			if (parameters.contains("range"))
 			{
 				const Json& range = parameters.at("range");
@@ -111,10 +116,39 @@ namespace gnubase::engine
 		{
 			Json result = Json::array();
 			for (const Note& note : notes)
-				result.push_back({{"position", note.position - partStart}, {"length", note.length},
-					{"pitch", note.pitch}, {"velocity", note.velocity / g_maxVelocity},
-					{"releaseVelocity", note.releaseVelocity / g_maxVelocity}, {"channel", note.channel}});
+			{
+				Json item = {{"position", note.position - partStart}, {"length", note.length}, {"pitch", note.pitch},
+					{"velocity", note.velocity / g_maxVelocity},
+					{"releaseVelocity", note.releaseVelocity / g_maxVelocity}, {"channel", note.channel}};
+				if (!note.lyric.empty())
+					item["lyric"] = toJson(note.lyric);
+				result.push_back(std::move(item));
+			}
 			return result;
+		}
+
+		// A lyric event at the start of a note is the note's syllable (#1860), as the export writes it: the lowest
+		// note there without one takes it (the export writes a chord's syllables by pitch; the reader's notes come in
+		// the order they end), and the event is gone. Other lyric events stay controller events.
+		void lyricsToNotes(midifile::ImportedTrack& track)
+		{
+			const auto taken = [&track](const Controller& event)
+			{
+				if (event.type != ControllerType::Lyrics)
+					return false;
+				Note* note = nullptr;
+				for (Note& each : track.notes)
+					if (each.position == event.position && each.lyric.empty() &&
+						(note == nullptr || each.pitch < note->pitch))
+						note = &each;
+				const std::string text(event.data.begin(), event.data.end());
+				if (note == nullptr || text.empty() || text.size() > 256)
+					return false;
+				note->lyric = lyricFromTyped(text);
+				return true;
+			};
+			track.controllers.erase(
+				std::remove_if(track.controllers.begin(), track.controllers.end(), taken), track.controllers.end());
 		}
 
 		// The MIDI channel of a file track's notes and channel events if they all have the same, else none (Any).
@@ -206,15 +240,22 @@ namespace gnubase::engine
 				"play, leaving out muted parts, notes and controller events, converted to MIDI 1.0, the track names, "
 				"tempo and time signatures, and the markers unless markers is false: in a type 1 file the active "
 				"marker track's in the tempo track, each other marker "
-				"track's in a track of its own after the others, named after it. A note ends where the next note of "
-				"its pitch and channel starts, so that "
-				"overlapping notes read back the same. range {start, end} in ticks exports only what starts in it, "
-				"moved to the file's start. Returns the number of tracks in the file.",
+				"track's in a track of its own after the others, named after it. inspectorPatch adds each track's "
+				"program and bank as bank select and program change events at the file's start, and "
+				"inspectorVolumePan its MIDI volume and pan as CC 7 and CC 10 there. automation adds the tracks' "
+				"reading MIDI automation lanes as their controller events. inserts plays the tracks' MIDI modifiers "
+				"and "
+				"MIDI insert effects into their events, and sends their MIDI sends, as playback does. A note ends "
+				"where "
+				"the next note of its pitch and channel starts, so that overlapping notes read back the same. range "
+				"{start, end} in ticks exports only what starts in it, moved to the file's start, with the tempo and "
+				"signature in effect at its start. Returns the number of tracks in the file.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
 						{{"path", string}, {"type", {{"type", "integer"}, {"enum", {0, 1}}}}, {"ppq", integer},
-							{"tracks", {{"type", "array"}, {"items", integer}}}, {"range", range},
-							{"markers", boolean}}},
+							{"tracks", {{"type", "array"}, {"items", integer}}}, {"range", range}, {"markers", boolean},
+							{"inspectorPatch", boolean}, {"inspectorVolumePan", boolean}, {"automation", boolean},
+							{"inserts", boolean}, {"sends", boolean}}},
 					{"required", {"path"}}},
 				{{"type", "object"}, {"properties", {{"tracks", integer}}}, {"required", {"tracks"}}}, true, false,
 				true},
@@ -482,6 +523,7 @@ namespace gnubase::engine
 				}
 			}
 
+			lyricsToNotes(track);
 			// A track the extraction left empty keeps its settings but gets no part.
 			if (track.notes.empty() && track.controllers.empty())
 				continue;

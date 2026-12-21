@@ -1466,6 +1466,7 @@ namespace gnubase::ui
 		std::map<uint64_t, std::string> m_targetsKeys;  // by track, what its targets depended on when last asked
 		std::map<uint64_t, engine::Json> m_combined;    // automationLane.combined's points, by track
 		engine::Json m_touched = engine::Json::array(); // automation.touched: the last touched parameters, newest first
+		std::set<uint64_t> m_writingLanes;              // automation.writing: the lanes a write pass runs on
 		std::string m_lastTouchedParameter = "off"; // automation.set's lastTouchedParameter, from automation.changed
 		bool m_followsEvents = false;               // automation.set's followsEvents, from automation.changed
 		std::string m_writeMode = "latch";          // and its writeMode

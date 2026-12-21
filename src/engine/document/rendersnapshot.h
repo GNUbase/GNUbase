@@ -122,6 +122,10 @@ namespace gnubase::engine
 		uint8_t startsWith = 0;
 		uint32_t output = 0; // 0 for the track, otherwise an index into soundOutputs plus one
 		RenderNoteRoll roll{};
+		// A sound slot's MIDI 2.0 note-on attribute (#1862): the orchestral articulation profile's classification and
+		// 16-bit data, type 0 for none.
+		uint8_t attributeType = 0;
+		uint16_t attributeData = 0;
 		// Audio thread: whether the note plays on a cycle pass, and with what velocity. Pass 0 is the first, so a
 		// note drawing probability and velocity variance anew on each cycle lap changes between passes.
 		bool playsOn(uint64_t pass, uint16_t& playedVelocity) const noexcept;

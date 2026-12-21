@@ -279,6 +279,7 @@ namespace gnubase::pluginhost::clap
 		bool m_active = false;
 		std::atomic<bool> m_processing{false};
 		std::atomic<bool> m_activatableWhileProcessing{false}; // asked on the main thread in activate()
+		bool m_midi2Input = false; // the first note input port takes MIDI 2.0 packets, asked in activate()
 		double m_sampleRate = 0.0;
 		std::vector<clap_audio_buffer_t> m_inputs;
 		std::vector<clap_audio_buffer_t> m_outputs;

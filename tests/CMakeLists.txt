@@ -75,6 +75,8 @@ add_executable(gnubase-tests
 	comping_tests.cpp
 	controllerlanes_tests.cpp
 	controllerlanes_ui_tests.cpp
+	controllernames_tests.cpp
+	controllernames_ui_tests.cpp
 	converttracks_ui_tests.cpp
 	coverage_tests.cpp
 	dawproject_tests.cpp
@@ -131,6 +133,7 @@ add_executable(gnubase-tests
 	localizeddialogs_ui_tests.cpp
 	log_tests.cpp
 	logical_tests.cpp
+	lyrics_tests.cpp
 	mainmenu_tests.cpp
 	marker_tests.cpp
 	markers_ui_tests.cpp
@@ -427,20 +430,22 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 gnubase_target_defaults(gnubase-tests) # also defines GNUBASE_SANITIZED in sanitizer builds, too slow for benchmarks
 
-# Every TEST_CASE becomes a ctest test; its tags ([unit], [integration], [ui], [slow], [realtime], [jack]) become ctest
-# labels. PRE_TEST discovery lets cross-compiled builds (e.g. Windows ARM64 on x64) configure and build.
+# Every TEST_CASE becomes a ctest test; its tags ([unit], [integration], [ui], [slow], [realtime], [jack],
+# [benchmark]) become ctest labels. [benchmark] tests measure timings and run only on demand: ctest -L benchmark.
+# PRE_TEST discovery lets cross-compiled builds (e.g. Windows ARM64 on x64) configure and build.
 include(Catch)
-# A test that hangs fails after five minutes instead of blocking the run. Tests tagged [realtime] must keep real-time
-# deadlines on the wall clock, and the [jack] tests share one jackd and check its cycle times, so both run alone when
-# ctest runs tests in parallel (CI does).
+# A test that hangs fails after five minutes instead of blocking the run; benchmarks, which measure timings, get half
+# an hour. Tests tagged [realtime] must keep real-time deadlines on the wall clock, the [jack] tests share one jackd and
+# check its cycle times, and benchmarks measure timings: all run alone when ctest runs tests in parallel (CI does).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	# The PipeWire tests share one daemon, whose graph some of them change: they never run at the same time (#423).
-	catch_discover_tests(gnubase-tests TEST_SPEC "~[pipewire]~[realtime]~[jack]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 ENVIRONMENT "${settingsEnvironment}")
-	catch_discover_tests(gnubase-tests TEST_SPEC "[pipewire]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 RESOURCE_LOCK pipewire ENVIRONMENT "${settingsEnvironment}")
+	catch_discover_tests(gnubase-tests TEST_SPEC "~[pipewire]~[realtime]~[jack]~[benchmark]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 ENVIRONMENT "${settingsEnvironment}")
+	catch_discover_tests(gnubase-tests TEST_SPEC "[pipewire]~[benchmark]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 RESOURCE_LOCK pipewire ENVIRONMENT "${settingsEnvironment}")
 else()
-	catch_discover_tests(gnubase-tests TEST_SPEC "~[realtime]~[jack]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 ENVIRONMENT "${settingsEnvironment}")
+	catch_discover_tests(gnubase-tests TEST_SPEC "~[realtime]~[jack]~[benchmark]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 ENVIRONMENT "${settingsEnvironment}")
 endif()
-catch_discover_tests(gnubase-tests TEST_SPEC "[realtime],[jack]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE ENVIRONMENT "${settingsEnvironment}")
+catch_discover_tests(gnubase-tests TEST_SPEC "[realtime]~[benchmark],[jack]~[benchmark]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE ENVIRONMENT "${settingsEnvironment}")
+catch_discover_tests(gnubase-tests TEST_SPEC "[benchmark]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE ENVIRONMENT "${settingsEnvironment}")
 
 # Shell tests for the scripts in tools/. They use the sh next to Git, which on Windows is the one Git runs hooks with
 # (Git/bin, found from Git/cmd or Git/mingw64/bin).
