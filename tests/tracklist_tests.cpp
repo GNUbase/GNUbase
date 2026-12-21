@@ -200,7 +200,7 @@ TEST_CASE("the track list shows a row per track, and its controls change the tra
 	// own (markertrack_ui_tests.cpp). Audio and group tracks also have the Channel Configuration button (#169), and
 	// tracks with a channel have Write Automation by default (#122).
 	CHECK(elements(tracks.app, row(audio) + " button[control]").size() == 7);
-	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 6);
+	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 7);
 	CHECK(elements(tracks.app, row(audio) + " button.write").size() == 1);
 	CHECK(elements(tracks.app, row(instrument) + " button.record").size() == 1);
 	CHECK(elements(tracks.app, row(group) + " button.mute").size() == 1);
@@ -3270,9 +3270,9 @@ TEST_CASE(
 	settle();
 
 	// A drop-down list in a row's controls opens over the rows below it: no row keeps it under the next ones, for the
-	// eye or the mouse.
+	// eye or the mouse. It goes first so it opens at the controls' column, over the folder toggles below.
 	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
-	controls["midi"].push_back("midiChannel");
+	controls["midi"].insert(controls["midi"].begin(), "midiChannel");
 	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
 	const std::string channel = row(drums) + " select[control=midiChannel]";
 	REQUIRE(app.waitUntil([&] { return app.ui().dom(std::nullopt, channel, 0).at("elements").size() == 1; }));
