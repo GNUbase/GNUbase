@@ -2384,10 +2384,31 @@ namespace gnubase::engine
 				if (state->busProject != snapshot.opened)
 					state->busGraphCapture = false;
 				state->busProject = snapshot.opened;
-				if (bus != snapshot.busses.end() && (bus->volume != 0.0 || !(bus->sections == ChannelSections{})))
+				if (bus != snapshot.busses.end() &&
+					(bus->volume != 0.0 || !(bus->sections == ChannelSections{}) || !bus->automation.empty()))
 					state->busGraphCapture = true;
-				node.processor = std::make_shared<BusStrip>(state, bus != snapshot.busses.end() ? bus->volume : 0.0,
-					bus != snapshot.busses.end() ? bus->sections : ChannelSections{}, m_meterPosition);
+				// The sections' settings and lanes play as a channel's strip's do (#2339); a pre gain or fader set to
+				// another value glides there, and the limiter's look-ahead counts while it is on or a lane could
+				// turn it on.
+				const RenderBus none;
+				const RenderBus& renderBus = bus != snapshot.busses.end() ? *bus : none;
+				std::unique_ptr<ChannelAutomation> automation = busAutomation(renderBus);
+				if (kept != m_channelStates.end())
+					for (PlayedLane& lane : automation->lanes)
+						for (const PlayedLane& old : state->automation.latest().lanes)
+							lane.smooth = lane.smooth ||
+								(lane.glides() && lane.target == old.target && lane.points.empty() &&
+									old.points.empty() && lane.staticValue != old.staticValue);
+				if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
+					state->automation.setAutomation(std::move(automation));
+				const bool lookAhead = renderBus.sections.limiter.on ||
+					std::any_of(renderBus.automation.begin(), renderBus.automation.end(),
+						[](const RenderAutomationLane& lane)
+						{
+							return lane.target ==
+								AutomationTarget{AutomationTargetType::Strip, StripParameter::LimiterOn, 0, 0, 0};
+						});
+				node.processor = std::make_shared<BusStrip>(state, renderBus.volume, lookAhead, m_meterPosition);
 			}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::Listen)

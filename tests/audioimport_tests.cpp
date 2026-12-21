@@ -1424,8 +1424,7 @@ TEST_CASE("omfFile.export cuts events to their part, leaves out a muted part's a
 	CHECK(run(f.reader, "omfFile.tracks", {{"file", utf8(f.dir.path() / "none.omf")}}).at("tracks").empty());
 }
 
-TEST_CASE(
-	"omfFile.export describes media by their header, embeds AIFF files and refers to other formats", "[integration]")
+TEST_CASE("omfFile.export describes media by their header and embeds AIFF and other formats as WAV", "[integration]")
 {
 	OmfExport f;
 	writeFile(f.dir.path() / "kick.wav", 4800, 1);
@@ -1436,6 +1435,7 @@ TEST_CASE(
 	f.event(track, f.clip("snare.aif"), 4800, 0, 4800);
 	f.event(track, f.clip("hat.flac"), 9600, 0, 4800);
 	const std::vector<uint8_t> snare = fileBytes(f.dir.path() / "snare.aif");
+	const std::vector<float> hat = readAll(utf8(f.dir.path() / "hat.flac"));
 
 	// The media descriptors' Summary holds the media file's header up to its samples, also when it is referenced.
 	const fs::path references = f.dir.path() / "references.omf";
@@ -1459,12 +1459,13 @@ TEST_CASE(
 	run(f.client, "omfFile.export", {{"file", utf8(f.dir.path() / "again.omf")}, {"embedMedia", false}});
 	CHECK(fileBytes(f.dir.path() / "again.omf") != written);
 
-	// Embedded, the AIFF file comes back as it was; the FLAC file is referenced.
+	// Embedded, the AIFF file comes back as it was and the FLAC file as a WAV file of the media.
 	const fs::path embedded = f.dir.path() / "embedded.omf";
 	run(f.client, "omfFile.export", {{"file", utf8(embedded)}});
 	const std::vector<uint8_t> embeddedBytes = fileBytes(embedded);
 	CHECK(std::search(embeddedBytes.begin(), embeddedBytes.end(), isOmfi.begin(), isOmfi.end()) != embeddedBytes.end());
 	fs::remove(f.dir.path() / "snare.aif");
+	fs::remove(f.dir.path() / "hat.flac");
 	const Json result = run(f.reader, "omfFile.import", {{"file", utf8(embedded)}});
 	const Json project = run(f.reader, "project.get");
 	REQUIRE(result.at("media").size() == 3);
@@ -1472,7 +1473,10 @@ TEST_CASE(
 		fs::u8path(byId(project.at("media"), result.at("media")[1]).at("path").get<std::string>());
 	CHECK(snarePath.parent_path() == f.dir.path() / "importing" / "Recordings");
 	CHECK(fileBytes(snarePath) == snare);
-	CHECK(byId(project.at("media"), result.at("media")[2]).at("path") == utf8(f.dir.path() / "hat.flac"));
+	const fs::path hatPath = fs::u8path(byId(project.at("media"), result.at("media")[2]).at("path").get<std::string>());
+	CHECK(hatPath.parent_path() == f.dir.path() / "importing" / "Recordings");
+	CHECK(hatPath.extension() == ".wav");
+	CHECK(readAll(utf8(hatPath)) == hat);
 
 	// An export that fails, as with an embedded media file gone, is refused and leaves no file behind.
 	const fs::path failed = f.dir.path() / "failed.omf";
@@ -1653,6 +1657,73 @@ TEST_CASE("omfFile.export copies the media it refers to with copyMedia", "[integ
 	run(f.client, "omfFile.export",
 		{{"file", utf8(file)}, {"tracks", {snare}}, {"copyMedia", true}, {"mediaFolder", utf8(embedded)}});
 	CHECK(!fs::exists(embedded));
+}
+
+TEST_CASE("omfFile.export embeds Wave64, Ogg Vorbis and MP3 media as WAV", "[integration]")
+{
+	OmfExport f;
+	writeWave64(f.dir.path() / "take.w64", 4800);
+	fs::copy_file(dataFile("sine440.ogg"), f.dir.path() / "sine.ogg");
+	fs::copy_file(dataFile("sine440.mp3"), f.dir.path() / "sine.mp3");
+	const std::vector<const char*> names{"take.w64", "sine.ogg", "sine.mp3"};
+	struct Original
+	{
+		std::vector<float> samples;
+		double sampleRate = 0.0;
+		int channels = 0;
+	};
+	std::vector<Original> originals;
+	for (const char* name : names)
+	{
+		const auto reader = AudioFileReader::open(utf8(f.dir.path() / name));
+		originals.push_back({readAll(utf8(f.dir.path() / name)), reader->info().sampleRate, reader->info().channels});
+	}
+	const Json track = f.track();
+	int64_t position = 0;
+	for (const char* name : names)
+	{
+		const Json media = run(f.client, "media.add", {{"path", utf8(f.dir.path() / name)}}).at("media");
+		const Json clip = run(f.client, "clip.add", {{"media", media.at("id")}, {"name", name}}).at("clip").at("id");
+		const auto length = media.at("length").get<int64_t>();
+		f.event(track, clip, position, 0, length);
+		position += length;
+	}
+	const fs::path file = f.dir.path() / "out.omf";
+	run(f.client, "omfFile.export", {{"file", utf8(file)}, {"tracks", {track}}});
+	// The temporary WAV files the export converted the media into are removed again.
+	for (const fs::directory_entry& entry : fs::directory_iterator(f.dir.path()))
+		CHECK(entry.path().extension() != ".wav");
+
+	// A failed export removes what it converted meanwhile: the Wave64 clip comes first, the missing file second.
+	writeFile(f.dir.path() / "lost.wav", 480, 1);
+	const Json lost = f.clip("lost.wav");
+	fs::remove(f.dir.path() / "lost.wav");
+	const Json failing = f.track();
+	f.event(failing, f.clip("take.w64"), 0, 0, 4800);
+	f.event(failing, lost, 4800, 0, 480);
+	const fs::path failed = f.dir.path() / "failed.omf";
+	CHECK_THAT(
+		reject(f.client, "omfFile.export", {{"file", utf8(failed)}, {"tracks", {failing}}}), ContainsSubstring("lost"));
+	CHECK(!fs::exists(failed));
+	for (const fs::directory_entry& entry : fs::directory_iterator(f.dir.path()))
+		CHECK(entry.path().extension() != ".wav");
+
+	for (const char* name : names)
+		fs::remove(f.dir.path() / name);
+	const Json result = run(f.reader, "omfFile.import", {{"file", utf8(file)}});
+	const Json project = run(f.reader, "project.get");
+	REQUIRE(result.at("media").size() == names.size());
+	for (size_t i = 0; i < names.size(); ++i)
+	{
+		INFO(names[i]);
+		const Json imported = byId(project.at("media"), result.at("media")[i]);
+		const fs::path path = fs::u8path(imported.at("path").get<std::string>());
+		CHECK(path.parent_path() == f.dir.path() / "importing" / "Recordings");
+		CHECK(path.extension() == ".wav");
+		CHECK(imported.at("sampleRate") == originals[i].sampleRate);
+		CHECK(imported.at("channels") == originals[i].channels);
+		CHECK(readAll(utf8(path)) == originals[i].samples);
+	}
 }
 
 namespace

@@ -981,6 +981,42 @@ namespace gnubase::engine
 			return target;
 		}
 
+		// The target of a lane on a bus (#2339): a parameter of the strip's sections.
+		AutomationTarget busAutomationTarget(const Json& json)
+		{
+			require(json.at("type") == "strip", "a bus has lanes of strip parameters only: target.type must be strip");
+			for (const auto& [key, value] : json.items())
+				require(key == "type" || key == "parameter", "target." + key + " doesn't apply to a bus's lane");
+			require(json.contains("parameter") && isParameterId(json.at("parameter")) &&
+					findStripParameter(json.at("parameter").get<uint32_t>()) != nullptr,
+				"the bus's strip has no parameter " + json.value("parameter", Json()).dump() + " (see parameter.list)");
+			AutomationTarget target;
+			target.type = AutomationTargetType::Strip;
+			target.parameter = json.at("parameter").get<uint32_t>();
+			return target;
+		}
+
+		// The track whose time base a lane's points have; a bus has none, its lanes are musical (the default track).
+		const Track& laneTrack(const Project& project, const AutomationLane& lane)
+		{
+			static const Track busTrack;
+			const auto track = project.trackById.find(lane.track);
+			return track != project.trackById.end() ? track->second : busTrack;
+		}
+
+		// Whether the bus has Write Automation on (#2339).
+		bool busWrites(const Project& project, ObjectId bus)
+		{
+			return std::any_of(project.busses.begin(), project.busses.end(),
+				[bus](const Bus& each) { return each.id == bus && each.writeAutomation; });
+		}
+
+		// Whether the track or the bus of a lane has Write Automation on: every parameter of it writes.
+		bool writesEverything(const Project& project, const AutomationLane& lane)
+		{
+			return lane.bus != 0 ? busWrites(project, lane.bus) : project.trackById.at(lane.track).writeAutomation;
+		}
+
 		// The parameter of an instrument, a plugin or the channel strip that a lane automates, or none for the other
 		// targets and for parameters that are gone.
 		std::optional<processors::ParameterInfo> automatedParameter(const Project& project, const AutomationLane& lane)
@@ -1151,11 +1187,11 @@ namespace gnubase::engine
 			return list;
 		}
 
-		// The lane of a track and target, or nullptr.
-		AutomationLane* laneOf(Project& project, ObjectId track, const AutomationTarget& target)
+		// The lane of a track or bus (its owner) and target, or nullptr.
+		AutomationLane* laneOf(Project& project, ObjectId owner, const AutomationTarget& target)
 		{
 			for (auto& [id, lane] : project.automation)
-				if (lane.track == track && lane.target == target)
+				if (automationOwner(lane) == owner && lane.target == target)
 					return &lane;
 			return nullptr;
 		}
@@ -1267,16 +1303,27 @@ namespace gnubase::engine
 		{
 			const Json& parameters = context.parameters();
 			AutomationLane lane;
-			lane.track = parameters.at("track").get<ObjectId>();
-			const Track& track = find(project.trackById, lane.track, "track");
-			lane.target = automationTarget(project, track, parameters.at("target"));
+			require(parameters.contains("track") != parameters.contains("bus"), "give either a track or a bus");
+			if (parameters.contains("bus"))
+			{
+				lane.bus = parameters.at("bus").get<ObjectId>();
+				findBus(project, lane.bus);
+				lane.target = busAutomationTarget(parameters.at("target"));
+			}
+			else
+			{
+				lane.track = parameters.at("track").get<ObjectId>();
+				const Track& track = find(project.trackById, lane.track, "track");
+				lane.target = automationTarget(project, track, parameters.at("target"));
+			}
 			lane.read = parameters.value("read", true);
 			lane.write = parameters.value("write", false);
 			lane.suspendRead = parameters.value("suspendRead", false);
 			lane.suspendWrite = parameters.value("suspendWrite", false);
 			for (const auto& [id, other] : project.automation)
-				require(other.track != lane.track || !(other.target == lane.target),
-					"track " + idText(lane.track) + " already has this automation lane: " + idText(id));
+				require(automationOwner(other) != automationOwner(lane) || !(other.target == lane.target),
+					std::string(lane.bus != 0 ? "bus " : "track ") + idText(automationOwner(lane)) +
+						" already has this automation lane: " + idText(id));
 			lane.id = project.newId();
 			Json result = {{"lane", toJson(lane)}};
 			const ObjectId id = lane.id;
@@ -1339,6 +1386,16 @@ namespace gnubase::engine
 		Json listAutomationLanes(const Project& project, CommandContext& context)
 		{
 			const auto track = context.parameters().value("track", ObjectId{0});
+			if (const auto bus = context.parameters().value("bus", ObjectId{0}); bus != 0)
+			{
+				require(track == 0, "give a track or a bus, not both");
+				require(busOrNull(project, bus) != nullptr, "no bus " + idText(bus));
+				Json busLanes = Json::array();
+				for (const auto& [laneId, lane] : project.automation)
+					if (lane.bus == bus)
+						busLanes.push_back(toJson(lane));
+				return {{"lanes", std::move(busLanes)}};
+			}
 			if (track != 0)
 				require(project.trackById.count(track) != 0, "no track " + idText(track));
 			Json lanes = Json::array();
@@ -1383,7 +1440,7 @@ namespace gnubase::engine
 			const bool stepped = !trim &&
 				(lane.target.type == AutomationTargetType::Mute || lane.target.type == AutomationTargetType::SendOn ||
 					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
-			const Track& track = project.trackById.at(lane.track);
+			const Track& track = laneTrack(project, lane);
 			std::vector<AutomationPoint> points;
 			for (size_t i = 0; i < items.size(); ++i)
 			{
@@ -1414,7 +1471,7 @@ namespace gnubase::engine
 			const bool stepped = !trim &&
 				(lane.target.type == AutomationTargetType::Mute || lane.target.type == AutomationTargetType::SendOn ||
 					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
-			const Track& track = project.trackById.at(lane.track);
+			const Track& track = laneTrack(project, lane);
 			std::map<ObjectId, AutomationPoint>& edited = editedPoints(lane, trim);
 			std::vector<AutomationPoint> points;
 			for (size_t i = 0; i < items.size(); ++i)
@@ -1923,6 +1980,8 @@ namespace gnubase::engine
 			project.busses.erase(std::remove_if(project.busses.begin(), project.busses.end(),
 									 [&isGone](const Bus& bus) { return isGone(bus.id); }),
 				project.busses.end());
+			for (auto lane = project.automation.begin(); lane != project.automation.end();)
+				lane = isGone(lane->second.bus) ? project.automation.erase(lane) : std::next(lane);
 			for (auto& [id, channel] : project.channels)
 			{
 				const bool input = channel.input != 0 && isGone(channel.input);
@@ -3365,6 +3424,18 @@ namespace gnubase::engine
 				bus.ports = parameters.at("ports").get<std::vector<std::string>>();
 			if (parameters.contains("volume"))
 				bus.volume = std::clamp(parameters.at("volume").get<double>(), g_minChannelVolume, project.maxVolume);
+			if (parameters.contains("writeAutomation"))
+			{
+				bus.writeAutomation = parameters.at("writeAutomation").get<bool>();
+				// As a track's: turning Write Automation on turns reading on for the bus's lanes (p. 871).
+				if (bus.writeAutomation)
+					for (auto& entry : project.automation)
+						if (AutomationLane& lane = entry.second; lane.bus == bus.id && !lane.read)
+						{
+							lane.read = true;
+							context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+						}
+			}
 			try
 			{
 				if (parameters.contains("directRouting"))
@@ -3634,6 +3705,10 @@ namespace gnubase::engine
 			project.busses.erase(
 				std::remove_if(project.busses.begin(), project.busses.end(), hardware), project.busses.end());
 			project.busses.insert(project.busses.begin() + at, created.begin(), created.end());
+			// The automation lanes of the replaced busses go with them, as when a bus is removed.
+			for (auto lane = project.automation.begin(); lane != project.automation.end();)
+				lane = std::find(old.begin(), old.end(), lane->second.bus) != old.end() ? project.automation.erase(lane)
+																						: std::next(lane);
 			for (const Bus& bus : created)
 			{
 				const std::string problem = busProblem(project, bus);
@@ -4922,7 +4997,9 @@ namespace gnubase::engine
 			std::any_of(project.automation.begin(), project.automation.end(),
 				[](const auto& lane) { return lane.second.write; }) ||
 			std::any_of(project.trackById.begin(), project.trackById.end(),
-				[](const auto& track) { return track.second.writeAutomation; });
+				[](const auto& track) { return track.second.writeAutomation; }) ||
+			std::any_of(
+				project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.writeAutomation; });
 	}
 
 	void ProjectModel::writeChangedChannelAutomation(
@@ -5171,6 +5248,31 @@ namespace gnubase::engine
 					releaseAutomationLane(project, context, track->first, lane.target);
 	}
 
+	void ProjectModel::writeChangedBusAutomation(
+		Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections)
+	{
+		if (!writesAutomation(project) ||
+			!(parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip")))
+			return;
+		const ObjectId id = parameters.at("bus").get<ObjectId>();
+		const Bus& bus = findBus(project, id);
+		const Json transport = context.call("transport.get");
+		for (const processors::ParameterInfo& info : stripParameters())
+			if (const double value = stripValue(bus.sections, info.id); value != stripValue(sections, info.id))
+				writeAutomationPoint(
+					project, context, id, {AutomationTargetType::Strip, info.id, 0, 0, 0}, value, transport);
+	}
+
+	void ProjectModel::releaseChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters)
+	{
+		if (m_automationPasses.empty())
+			return;
+		const ObjectId id = parameters.at("bus").get<ObjectId>();
+		for (const auto& [laneId, lane] : project.automation)
+			if (lane.bus == id && parameters.contains(stripKey(lane.target.parameter)))
+				releaseAutomationLane(project, context, id, lane.target);
+	}
+
 	void ProjectModel::releaseAutomationLane(Project& project, CommandContext& context, ObjectId trackId,
 		const AutomationTarget& target, const AutomationWrite* write)
 	{
@@ -5209,7 +5311,11 @@ namespace gnubase::engine
 		const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write)
 	{
 		AutomationLane* lane = laneOf(project, trackId, target);
-		const Track& track = project.trackById.at(trackId);
+		// trackId is a bus when no track has it (#2339); a bus has the default track's musical time base.
+		const bool onBus = project.trackById.count(trackId) == 0;
+		static const Track busTrack;
+		const Track& track = onBus ? busTrack : project.trackById.at(trackId);
+		const bool writesAll = onBus ? busWrites(project, trackId) : track.writeAutomation;
 		// A queued write carries what playback had when it happened; a later state mustn't judge it (#70).
 		const TransportStamp* stamp = write.stamp ? &*write.stamp : nullptr;
 		if (stamp != nullptr && isStaleStamp(*stamp, transport))
@@ -5218,17 +5324,17 @@ namespace gnubase::engine
 		const bool playing = stamp != nullptr ? stamp->playing : transport.at("playing").get<bool>();
 		// A write-enabled track writes every parameter of its channel, and one without a lane gets one, which reads
 		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane.
-		if (lane == nullptr && track.writeAutomation && playing &&
+		if (lane == nullptr && writesAll && playing &&
 			(!inTrimMode(track) || target.type != AutomationTargetType::Volume))
 		{
 			AutomationLane added;
 			added.id = project.newId();
-			added.track = trackId;
+			(onBus ? added.bus : added.track) = trackId;
 			added.target = target;
 			lane = &(project.automation[added.id] = std::move(added));
 			context.emit("automationLane.added", {{"lane", toJson(*lane)}});
 		}
-		if (lane == nullptr || !(lane->write || track.writeAutomation) || lane->suspendWrite)
+		if (lane == nullptr || !(lane->write || writesAll) || lane->suspendWrite)
 			return false;
 		const int64_t at = stamp != nullptr && stamp->position >= 0
 			? time::rebase({time::TimeBase::Linear, stamp->position}, track.timeBase, project.tempo, project.sampleRate)
@@ -5369,12 +5475,9 @@ namespace gnubase::engine
 		if (!pass.active)
 			return;
 		pass.active = false;
-		const Track& track = project.trackById.at(lane.track);
+		const time::TimeBase base = automationTimeBase(project, lane);
 		const auto inBase = [&](int64_t samples)
-		{
-			return time::rebase({time::TimeBase::Linear, samples}, track.timeBase, project.tempo, project.sampleRate)
-				.value;
-		};
+		{ return time::rebase({time::TimeBase::Linear, samples}, base, project.tempo, project.sampleRate).value; };
 		// Where the pass punches out: at the cursor, at the right locator if the cycle jumped since the pass's last
 		// write, or where the arranger's turn jumped from if the chain turned since (as it punches out where playback
 		// was, reference manual pp. 885, 894). A queued write carries the position, the lap and the arranger turns it
@@ -5447,7 +5550,7 @@ namespace gnubase::engine
 		{
 			AutomationPoint point;
 			point.id = project.newId();
-			point.position = {track.timeBase, position};
+			point.position = {base, position};
 			point.value = value;
 			point.shape = shape;
 			point.terminator = terminator;
@@ -5560,16 +5663,16 @@ namespace gnubase::engine
 					++it;
 			}
 			pointAt(at, found, AutomationShape::Step, false);
-			pointAt(longestPosition(project, track.timeBase), found, AutomationShape::Step, false);
+			pointAt(longestPosition(project, base), found, AutomationShape::Step, false);
 		}
 		if (!held && m_automationSettings.fillLoop)
 		{
 			// Within the left and right locators.
-			const int64_t left = time::rebase({time::TimeBase::Linear, transport.at("left").get<int64_t>()},
-				track.timeBase, project.tempo, project.sampleRate)
+			const int64_t left = time::rebase(
+				{time::TimeBase::Linear, transport.at("left").get<int64_t>()}, base, project.tempo, project.sampleRate)
 									 .value;
-			const int64_t right = time::rebase({time::TimeBase::Linear, transport.at("right").get<int64_t>()},
-				track.timeBase, project.tempo, project.sampleRate)
+			const int64_t right = time::rebase(
+				{time::TimeBase::Linear, transport.at("right").get<int64_t>()}, base, project.tempo, project.sampleRate)
 									  .value;
 			if (left < right)
 			{
@@ -6940,6 +7043,10 @@ namespace gnubase::engine
 				"(the fader, in dB, clamped from -144 to the project's maximum volume) or makes it the main mix "
 				"(mainMix: true), the output bus new channels are routed to and that is monitored. "
 				"Changes its pre, eq and strip sections as in channel.set; processing precedes the fader. "
+				"writeAutomation is the bus's Write Automation (W): while it is on, every section parameter writes "
+				"while playback runs as the lane's write does, a parameter without a lane gets one, reading, at its "
+				"first write, and turning it on turns reading on for the bus's lanes; the lanes are "
+				"automationLane.add's bus lanes. released says the control was released, as in channel.set. "
 				"A top-level output bus also accepts directRouting: summing and partial routes (slot 1-8, format, "
 				"ports, active). Slot 1 mirrors its existing ports and format; other slots map hardware outputs "
 				"after the bus fader, with format conversion. [] clears an extra mapping. Activating a slot switches "
@@ -6949,10 +7056,29 @@ namespace gnubase::engine
 				"latency.",
 				objectSchema({{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames},
 								 {"mainMix", booleanSchema}, {"volume", numberSchema}, {"pre", sections[0]},
-								 {"eq", sections[1]}, {"strip", sections[2]}, {"directRouting", hardwareRouting}},
+								 {"eq", sections[1]}, {"strip", sections[2]}, {"directRouting", hardwareRouting},
+								 {"writeAutomation", booleanSchema}, {"released", booleanSchema}},
 					{"bus"}),
 				resultSchema({"bus"}), false},
-			setBus);
+			[this](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const ObjectId id = parameters.at("bus").get<ObjectId>();
+				const Bus& before = findBus(project, id);
+				const ChannelSections sections = before.sections;
+				Json result = setBus(project, context);
+				// A section parameter changed while playback runs is written as a point of its lane's write pass,
+				// as channel.set does, and the control released ends the pass in touch mode (#2339).
+				writeChangedBusAutomation(project, context, parameters, sections);
+				if (parameters.value("released", false))
+					releaseChangedBusAutomation(project, context, parameters);
+				// Write turned off punches out the passes it wrote.
+				if (!findBus(project, id).writeAutomation)
+					for (const auto& [laneId, lane] : project.automation)
+						if (lane.bus == id && !lane.write)
+							endPassOfLane(project, context, laneId);
+				return result;
+			});
 		add(engine,
 			{"bus.remove", 1,
 				"Removes a bus and its child busses; channels connected to them are disconnected. Removing the main "
@@ -6997,8 +7123,8 @@ namespace gnubase::engine
 			{"bus.applyPreset", 1,
 				"Replaces the project's busses of a direction with a preset's (see bus.presets). Channels that used "
 				"the old busses move to the new bus at the same place, or to none (inputs) or the main mix "
-				"(outputs). Restores saved Pre, EQ and Strip sections; old presets have them off. Returns the new "
-				"busses.",
+				"(outputs). The automation lanes of the old busses are removed. Restores saved Pre, EQ and Strip "
+				"sections; old presets have them off. Returns the new busses.",
 				presetName,
 				{{"type", "object"}, {"properties", {{"busses", {{"type", "array"}}}}}, {"required", {"busses"}}},
 				false},
@@ -7949,11 +8075,14 @@ namespace gnubase::engine
 				"and the writing of this lane (reference manual p. 892): a suspended lane doesn't play, and punches "
 				"out of a running write pass. On a track whose channel is in a link group that links the automation "
 				"read/write (linkGroup.add), read also goes on to the linked channels' lanes for the same target, "
-				"unless linked is false.",
-				objectSchema(
-					{{"track", idSchema}, {"target", target}, {"read", booleanSchema}, {"write", booleanSchema},
-						{"suspendRead", booleanSchema}, {"suspendWrite", booleanSchema}, {"linked", booleanSchema}},
-					{"track", "target"}),
+				"unless linked is false. Instead of a track, bus is an input or output bus (#2339), which has lanes "
+				"of strip parameters only: its pre, equalizer and strip sections, as parameter.list names them "
+				"(target.type strip and target.parameter); the lane has track 0 and bus set, and plays on the bus "
+				"before its fader. Its points are musical (ticks).",
+				objectSchema({{"track", idSchema}, {"bus", idSchema}, {"target", target}, {"read", booleanSchema},
+								 {"write", booleanSchema}, {"suspendRead", booleanSchema},
+								 {"suspendWrite", booleanSchema}, {"linked", booleanSchema}},
+					{"target"}),
 				resultSchema({"lane"}), false},
 			addAutomationLane);
 		add(engine,
@@ -7982,7 +8111,7 @@ namespace gnubase::engine
 				const AutomationLane& lane =
 					find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
 				const bool punchesOut = (parameters.contains("write") && !parameters.at("write").get<bool>() &&
-											lane.write && !project.trackById.at(lane.track).writeAutomation) ||
+											lane.write && !writesEverything(project, lane)) ||
 					(parameters.contains("suspendWrite") && parameters.at("suspendWrite").get<bool>() &&
 						!lane.suspendWrite);
 				Json result = setAutomationLane(project, context);
@@ -7997,8 +8126,8 @@ namespace gnubase::engine
 		add(engine,
 			{"automationLane.list", 1,
 				"The automation lanes of a track, or of every track in track order, with their points sorted by "
-				"position.",
-				objectSchema({{"track", idSchema}}),
+				"position; with bus, those of an input or output bus (project.get's automation has all lanes).",
+				objectSchema({{"track", idSchema}, {"bus", idSchema}}),
 				{{"type", "object"}, {"properties", {{"lanes", {{"type", "array"}}}}}, {"required", {"lanes"}}}, true},
 			[](Project& project, CommandContext& context) { return listAutomationLanes(project, context); });
 
@@ -8225,8 +8354,9 @@ namespace gnubase::engine
 			[this](CommandContext&) { return touchedParametersJson(); });
 		add(engine,
 			{"automation.punchOut", 1,
-				"Punches a running write pass out: the lane (lane), every lane of a track (track), or every lane of "
-				"the project (neither given), ended at the project cursor per the write mode and the fill options "
+				"Punches a running write pass out: the lane (lane), every lane of a track (track) or of a bus (bus), "
+				"or every lane of the project (none given), ended at the project cursor per the write mode and the "
+				"fill options "
 				"(automation.set): in touch mode the parameter returns to the previously set value, in latch and "
 				"crossover mode the last value is kept, and with virgin territory a pass that ends inside a gap ends "
 				"with a terminator point (reference manual pp. 885-887, 881). This is the control released in touch "
@@ -8236,7 +8366,7 @@ namespace gnubase::engine
 				"stops, rewinds or forwards (transport.locate by seconds), locates elsewhere unless "
 				"continueOnTransportJump is on, or reaches the right locator in cycle mode. One undo step. Returns the "
 				"lanes that were punched out.",
-				objectSchema({{"lane", idSchema}, {"track", idSchema}}),
+				objectSchema({{"lane", idSchema}, {"track", idSchema}, {"bus", idSchema}}),
 				{{"type", "object"}, {"properties", {{"lanes", {{"type", "array"}}}}}, {"required", {"lanes"}}}, false},
 			[this](Project& project, CommandContext& context)
 			{
@@ -8255,6 +8385,14 @@ namespace gnubase::engine
 					find(project.trackById, track, "track");
 					for (const auto& [id, lane] : project.automation)
 						if (lane.track == track)
+							lanes.push_back(id);
+				}
+				else if (parameters.contains("bus"))
+				{
+					const ObjectId bus = parameters.at("bus").get<ObjectId>();
+					require(busOrNull(project, bus) != nullptr, "no bus " + idText(bus));
+					for (const auto& [id, lane] : project.automation)
+						if (lane.bus == bus)
 							lanes.push_back(id);
 				}
 				else

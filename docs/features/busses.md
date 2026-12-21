@@ -53,7 +53,8 @@ Connections use these commands ([routing.md](routing.md)).
   graph output, so its settings are printed into the file. The graph allocates one recording feed per distinct source node,
   shared by tracks recording the same bus or channel. When the graph capture pool is full, input busses that do not fit
   record their mapped device ports without bus processing, with a warning in the log ([recording.md](recording.md));
-  they still produce takes.
+  they still produce takes. The sections' parameters have automation lanes owned by the bus (#2339): they play before
+  the fader, `bus.set` writes them and the mixer's R and W switch them ([channel-strip.md](channel-strip.md)).
 - **Events.** `bus.added`, `bus.changed`, `bus.volume.changed`, `bus.sections.changed` and `bus.removed`, as for every
   document change: a step that changes only volume announces `bus.volume.changed`; sections, with or without volume,
   announce `bus.sections.changed`; changes to names, ports or routing announce `bus.changed`. Section and volume events

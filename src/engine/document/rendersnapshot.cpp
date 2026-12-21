@@ -1492,7 +1492,7 @@ namespace gnubase::engine
 		{
 			busIndex[bus.id] = static_cast<int>(snapshot->busses.size());
 			snapshot->busses.push_back({bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels,
-				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting});
+				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting, {}});
 		}
 		for (size_t i = 0; i < project.busses.size(); ++i)
 			if (project.busses[i].parent != 0)
@@ -1961,6 +1961,14 @@ namespace gnubase::engine
 		std::vector<RoutedLane> routed;
 		for (const auto& [id, lane] : project.automation)
 		{
+			if (lane.bus != 0)
+			{
+				// A bus's strip parameters (#2339): playedPoints' gaps are the sections' static values.
+				if (readsAutomation(lane) && !lane.points.empty())
+					snapshot->busses[static_cast<size_t>(busIndex.at(lane.bus))].automation.push_back(
+						{lane.target, playedPoints(project, lane, 0.0, false)});
+				continue;
+			}
 			auto channel = trackChannel.find(lane.track);
 			const Track& track = project.trackById.at(lane.track);
 			const bool vca = track.type == TrackType::Vca && lane.target.type == AutomationTargetType::Volume;

@@ -30,11 +30,13 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -152,6 +154,15 @@ namespace
 		REQUIRE(app.waitUntil([&] { return app.appUi().mixer(number) != nullptr; }));
 		return app.appUi().mixerWindow(number);
 	}
+
+	// The sanitizer jobs run UI tests several times slower: fewer tracks, with wider strips so that fewer fit in a
+	// window, still give enough channels to scroll past several strips and keep every check, with far fewer strips in
+	// each window's DOM.
+#ifdef GNUBASE_SANITIZED
+	constexpr int g_linkedMixerTracks = 18;
+#else
+	constexpr int g_linkedMixerTracks = 30;
+#endif
 }
 
 TEST_CASE("a mixer owns its send menu without document scripts", "[ui]")
@@ -531,13 +542,16 @@ TEST_CASE("a mixer window opens with F3 and follows the track list live", "[ui]"
 	CHECK(element(app, window, strip(guitar.channel) + " .mixer-channel-name").at("text") == "Guitar");
 	CHECK(element(app, window, strip(guitar.channel)).at("attributes").at("type") == "audio");
 	CHECK(element(app, window, strip(keys.channel)).at("attributes").at("type") == "midi");
-	// MIDI channels have mute and solo but no fader; busses have faders and no channel state buttons.
+	// MIDI channels have mute and solo but no fader; busses have faders and no channel state buttons, only R and W
+	// (#2339).
 	CHECK(elements(app, window, strip(keys.channel) + " fader").empty());
 	CHECK(elements(app, window, strip(keys.channel) + " button[control=mute]").size() == 1);
 	for (const uint64_t id : {input, output})
 	{
 		CHECK(elements(app, window, strip(id) + " fader").size() == 1);
-		CHECK(elements(app, window, strip(id) + " button[control]").empty());
+		CHECK(elements(app, window, strip(id) + " button[control]").size() == 2);
+		CHECK(elements(app, window, strip(id) + " button[control=read]").size() == 1);
+		CHECK(elements(app, window, strip(id) + " button[control=write]").size() == 1);
 	}
 
 	// Tracks that come, change, move and go show at once, whichever client changes them.
@@ -587,6 +601,75 @@ TEST_CASE("a mixer window opens with F3 and follows the track list live", "[ui]"
 	CHECK(app.shell().find(*window) == nullptr);
 }
 
+// #2339: a bus strip's R and W buttons, for the lanes of its section parameters.
+TEST_CASE("bus strips switch and show their lanes' read and the bus's write", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 2; }));
+	const std::string read = strip(output) + " button[control=read]";
+	const std::string write = strip(output) + " button[control=write]";
+	const auto shows = [&app, window](const std::string& selector, const char* state)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && has(found.at(0), state);
+	};
+	const auto busLanes = [&app, output] { return app.call("automationLane.list", {{"bus", output}}).at("lanes"); };
+	const auto writes = [&app, output]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& each : project.at("busses"))
+			if (each.at("id") == output)
+				return each.value("writeAutomation", false);
+		return false;
+	};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, window, read).size() == 1 &&
+				elements(app, window, read).at(0).at("attributes").contains("disabled");
+		}));
+
+	// Read switches the bus's lanes in one undo step.
+	app.call(
+		"automationLane.add", {{"bus", output}, {"target", {{"type", "strip"}, {"parameter", 0}}}, {"read", false}});
+	app.call(
+		"automationLane.add", {{"bus", output}, {"target", {{"type", "strip"}, {"parameter", 1}}}, {"read", false}});
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, read).at(0).at("attributes").contains("disabled"); }));
+	click(app, window, read);
+	REQUIRE(app.waitUntil([&] { return busLanes().at(0).at("read") == true && busLanes().at(1).at("read") == true; }));
+	REQUIRE(app.waitUntil([&] { return shows(read, "checked"); }));
+	app.call("history.undo");
+	REQUIRE(
+		app.waitUntil([&] { return busLanes().at(0).at("read") == false && busLanes().at(1).at("read") == false; }));
+	REQUIRE(app.waitUntil([&] { return !shows(read, "checked"); }));
+
+	// W switches the bus's write enable, which turns reading on for its lanes.
+	click(app, window, write);
+	REQUIRE(app.waitUntil([&] { return writes(); }));
+	REQUIRE(app.waitUntil([&] { return shows(write, "checked") && shows(read, "checked"); }));
+	CHECK(busLanes().at(0).at("read") == true);
+
+	// A change of a section parameter during playback writes a pass, and a click on W punches it out.
+	app.call("transport.play");
+	app.call("bus.set", {{"bus", output}, {"pre", {{"gain", 3.0}}}});
+	REQUIRE(app.waitUntil([&] { return shows(write, "writing"); }));
+	click(app, window, write);
+	REQUIRE(app.waitUntil([&] { return !shows(write, "writing"); }));
+	CHECK(shows(write, "checked"));
+	CHECK(writes());
+	app.call("transport.stop");
+
+	// Not writing, a click turns the bus's writing off; another client's change shows too.
+	click(app, window, write);
+	REQUIRE(app.waitUntil([&] { return !writes(); }));
+	REQUIRE(app.waitUntil([&] { return !shows(write, "checked"); }));
+	app.call("bus.set", {{"bus", output}, {"writeAutomation", true}});
+	REQUIRE(app.waitUntil([&] { return shows(write, "checked"); }));
+}
+
 // #122: the mixer's R and W buttons, from track.set's writeAutomation, the lanes' read flags and
 // automation.writing, with the writing colors (reference manual pp. 870-871).
 TEST_CASE("mixer strips switch and show their track's automation read and write, and its write status", "[ui]")
@@ -612,9 +695,10 @@ TEST_CASE("mixer strips switch and show their track's automation read and write,
 		const Json found = elements(app, window, selector);
 		return found.size() == 1 && found.at(0).at("attributes").contains("disabled");
 	};
-	// Busses have no automation buttons; track channels do, and R is disabled without lanes.
-	CHECK(elements(app, window, strip(input) + " button[control=read]").empty());
-	CHECK(elements(app, window, strip(output) + " button[control=write]").empty());
+	// Busses have R and W without trim (#2339); track channels do, and R is disabled without lanes.
+	CHECK(elements(app, window, strip(input) + " button[control=read]").size() == 1);
+	CHECK(elements(app, window, strip(output) + " button[control=write]").size() == 1);
+	CHECK(elements(app, window, strip(output) + " button[control=trim]").empty());
 	CHECK(elements(app, window, strip(midi.channel) + " button[control=read]").size() == 1);
 	CHECK(elements(app, window, strip(midi.channel) + " button[control=write]").size() == 1);
 	CHECK(disabled(read));
@@ -3836,11 +3920,16 @@ TEST_CASE("a strip made again while its fader's step is in flight shows the engi
 	// A slow query, sent just before the shell step: the engine runs everything the UI sends after it only once it is
 	// through, so the step hands on just what is queued already, the wheel turns' steps and the visibility changes,
 	// and none of the project reads they bring on their way. What the rebuilt strip shows can be checked then.
+	// It is through when the test says so, not after a time that a slow machine, or more to draw in the rebuilt strips,
+	// could outlast.
+	const auto through = std::make_shared<std::atomic<bool>>(false);
 	app.engine().registerCommand(
 		{"test.slowRead", 1, "Reads slowly.", engine::CommandInfo{}.parameters, Json::object(), true},
-		[](engine::CommandContext&)
+		[through](engine::CommandContext&)
 		{
-			std::this_thread::sleep_for(std::chrono::milliseconds(500));
+			const auto limit = std::chrono::steady_clock::now() + test::g_waitTimeout;
+			while (!through->load() && std::chrono::steady_clock::now() < limit)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			return Json::object();
 		});
 
@@ -3863,6 +3952,7 @@ TEST_CASE("a strip made again while its fader's step is in flight shows the engi
 	CHECK(valueOf(app, window, fader) == Catch::Approx(-12.1).margin(1e-4));
 
 	// Once the slow query is through, the fader follows the answered step and the engine and the control agree.
+	through->store(true);
 	REQUIRE(app.waitUntil([&] { return valueOf(app, window, fader) == Catch::Approx(-12.2).margin(1e-4); }));
 	CHECK(channelJson(app, guitar.channel).at("volume").get<double>() == Catch::Approx(-12.2).margin(1e-4));
 	CHECK(historyPosition(app) == position + 1); // the gesture's one undo step; visibility isn't one
@@ -3940,6 +4030,11 @@ namespace
 
 	Drag drag(test::UiApp& app, Window window, const std::string& selector, int moves, Gesture gesture = Gesture::Drag)
 	{
+#ifdef GNUBASE_SANITIZED
+		// Long gestures took 250 to 300 s of ctest's 300 s under tsan: 20 moves make the same zigzag and end at the
+		// same offset, so every assertion sees the same end state.
+		moves = std::min(moves, 20);
+#endif
 		ui::EngineBinding& binding = app.appUi().binding();
 		const auto settled = [&binding]
 		{ return binding.waiting("history.transaction") == 0 && binding.waiting("project.get") == 0; };
@@ -4158,7 +4253,7 @@ TEST_CASE("an editor opened after a channel last changed asks for no view when a
 	CHECK(views == 0);
 }
 
-TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[ui][slow]")
+TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[ui][slow][benchmark]")
 {
 #ifdef GNUBASE_SANITIZED
 	// Under tsan it took 190-220 s of its 300 s and timed out on a slower runner; the drag tests above check the reads.
@@ -5015,11 +5110,27 @@ TEST_CASE("linked mixer windows continue one another and share what their fader 
 {
 	test::UiApp app({1400, 800});
 	app.appUi().showProject();
-	for (int i = 1; i <= 30; ++i)
+	for (int i = 1; i <= g_linkedMixerTracks; ++i)
 		addTrack(app, "audio", "Track " + std::to_string(i));
 	const Window first = openMixer(app, 1);
 	const Window second = openMixer(app, 2);
-	REQUIRE(app.waitUntil([&] { return strips(app, first).size() == 32 && strips(app, second).size() == 32; }));
+#ifdef GNUBASE_SANITIZED
+	for (const char* mixer : {"window1", "window2"})
+		app.call("mixer.set", {{"mixer", mixer}, {"channelWidth", 5}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto widthOf = [&](Window window)
+			{
+				const Json found = elements(app, window, ".mixer-channels");
+				return found.size() == 1 ? found.at(0).at("attributes").value("channel-width", "") : std::string();
+			};
+			return widthOf(first) == "5" && widthOf(second) == "5";
+		}));
+#endif
+	constexpr size_t stripCount = static_cast<size_t>(g_linkedMixerTracks) + 2;
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, first).size() == stripCount && strips(app, second).size() == stripCount; }));
 	const auto channels = [&](Window window) { return findElement(app, window, ".mixer-channels"); };
 	REQUIRE(app.waitUntil([&] { return channels(first) != nullptr && channels(second) != nullptr; }));
 	const float width = findElement(app, first, ".mixer-channel")->GetOffsetWidth();
@@ -5056,7 +5167,8 @@ TEST_CASE("linked mixer windows continue one another and share what their fader 
 
 	// What one hides and its filter reach the other window.
 	const Added hidden = addTrack(app, "audio", "Hidden");
-	REQUIRE(app.waitUntil([&] { return strips(app, first).size() == 33 && strips(app, second).size() == 33; }));
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, first).size() == stripCount + 1 && strips(app, second).size() == stripCount + 1; }));
 	app.call("mixer.set", {{"mixer", "window1"}, {"hidden", {hidden.channel}}});
 	REQUIRE(app.waitUntil(
 		[&]
@@ -5080,11 +5192,27 @@ TEST_CASE("a channel locked in one linked window doesn't shift the chain", "[ui]
 {
 	test::UiApp app({1400, 800});
 	app.appUi().showProject();
-	for (int i = 1; i <= 30; ++i)
+	for (int i = 1; i <= g_linkedMixerTracks; ++i)
 		addTrack(app, "audio", "Track " + std::to_string(i));
 	const Window first = openMixer(app, 1);
 	const Window second = openMixer(app, 2);
-	REQUIRE(app.waitUntil([&] { return strips(app, first).size() == 32 && strips(app, second).size() == 32; }));
+#ifdef GNUBASE_SANITIZED
+	for (const char* mixer : {"window1", "window2"})
+		app.call("mixer.set", {{"mixer", mixer}, {"channelWidth", 5}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto widthOf = [&](Window window)
+			{
+				const Json found = elements(app, window, ".mixer-channels");
+				return found.size() == 1 ? found.at(0).at("attributes").value("channel-width", "") : std::string();
+			};
+			return widthOf(first) == "5" && widthOf(second) == "5";
+		}));
+#endif
+	constexpr size_t stripCount = static_cast<size_t>(g_linkedMixerTracks) + 2;
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, first).size() == stripCount && strips(app, second).size() == stripCount; }));
 	const auto channels = [&](Window window) { return findElement(app, window, ".mixer-channels"); };
 	REQUIRE(app.waitUntil([&] { return channels(first) != nullptr && channels(second) != nullptr; }));
 	const auto stripWidth = [&](Window window)
