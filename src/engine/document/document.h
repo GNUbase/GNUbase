@@ -198,6 +198,8 @@ namespace gnubase::engine
 		double volume = 0.0;             // the fader, in dB from g_minChannelVolume to the project's maximum volume
 		ChannelSections sections = {};
 		HardwareRouting directRouting = {};
+		// Write Automation (W): every section parameter of the bus writes, as a track's does (#2339).
+		bool writeAutomation = false;
 	};
 
 	inline bool operator==(const CutFilter& a, const CutFilter& b)
@@ -1722,6 +1724,9 @@ namespace gnubase::engine
 	{
 		ObjectId id = 0;
 		ObjectId track = 0;
+		// Input and output busses have no track: their lanes (the strip's sections only) are on the bus, with track
+		// 0 (#2339). Exactly one of them is not 0.
+		ObjectId bus = 0;
 		AutomationTarget target;
 		bool read = true;
 		bool write = false;
@@ -2479,6 +2484,19 @@ namespace gnubase::engine
 	// excluded: false for a folder that isn't there, one in a loop, and excluded or a folder inside it.
 	bool poolFolderOutside(const Project& project, ObjectId folder, ObjectId excluded);
 
+	// The track or the bus that owns an automation lane (#2339).
+	inline ObjectId automationOwner(const AutomationLane& lane)
+	{
+		return lane.track != 0 ? lane.track : lane.bus;
+	}
+
+	// The time base of a lane's points: its track's, and musical on a bus.
+	inline time::TimeBase automationTimeBase(const Project& project, const AutomationLane& lane)
+	{
+		const auto track = project.trackById.find(lane.track);
+		return track != project.trackById.end() ? track->second.timeBase : time::TimeBase::Musical;
+	}
+
 	// Whether an object can take sends: a group/effect channel (including a folder's), or one of its child busses.
 	bool isSendDestination(const Project& project, ObjectId channel);
 
@@ -2541,9 +2559,9 @@ namespace gnubase::engine
 	inline bool operator==(const Bus& a, const Bus& b)
 	{
 		return std::tie(a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix, a.volume,
-				   a.sections, a.directRouting) ==
+				   a.sections, a.directRouting, a.writeAutomation) ==
 			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix, b.volume,
-				b.sections, b.directRouting);
+				b.sections, b.directRouting, b.writeAutomation);
 	}
 
 	inline bool operator==(const Channel& a, const Channel& b)

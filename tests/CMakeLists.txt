@@ -59,6 +59,7 @@ add_executable(gnubase-tests
 	automationwrite_tests.cpp
 	backup_tests.cpp
 	bus_tests.cpp
+	busautomation_tests.cpp
 	canvas_tests.cpp
 	ccautomation_tests.cpp
 	ccautomation_ui_tests.cpp
