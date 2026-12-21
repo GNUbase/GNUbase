@@ -106,7 +106,7 @@ namespace gnubase::ui
 			quad(mesh, x0, top, x1, top + width, colour);
 		}
 
-		// A MIDI note's diatonic step, C-1 at -7: C4 (pitch 60) is 35, E4 37 and G4 39.
+		// A MIDI note's diatonic step, C-1 at 0: C4 (pitch 60) is 35, E4 37 and G4 39.
 		int diatonicStep(int pitch)
 		{
 			constexpr std::array<int, 12> letterSteps = {0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6};
