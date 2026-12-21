@@ -1,6 +1,6 @@
 # Anticipative processing
 
-Design note for #23. Status: decided, not implemented yet. It follows the reference manual, pp. 1587–1592.
+Design note for #23. Status: decided; step 1 of the implementation is in ([features/prefetch.md](features/prefetch.md)). It follows the reference manual, pp. 1587–1592.
 
 ## Goal
 

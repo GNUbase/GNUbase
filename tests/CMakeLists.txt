@@ -197,6 +197,7 @@ add_executable(gnubase-tests
 	pool_tests.cpp
 	poolpanel_tests.cpp
 	preferences_tests.cpp
+	prefetch_tests.cpp
 	profiles_tests.cpp
 	profiles_ui_tests.cpp
 	processor_tests.cpp
