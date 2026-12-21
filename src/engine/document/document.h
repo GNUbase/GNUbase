@@ -778,6 +778,20 @@ namespace gnubase::engine
 		std::vector<time::Samples> created;
 	};
 
+	// One built-in audio process of a clip's offline processing (#141, docs/features/offline-processing.md, reference
+	// manual pp. 575-598): its type (gain, normalize, reverse, silence, fadeIn, fadeOut, invertPhase, dcOffset,
+	// envelope, stereoFlip or pitchShift), whether it is bypassed, the section of the clip it works on in clip frames,
+	// and its own settings as JSON text, as the commands checked them.
+	struct OfflineProcess
+	{
+		ObjectId id = 0;
+		std::string type;
+		bool bypass = false;
+		time::Samples start = 0;
+		time::Samples end = 0;
+		std::string settings = "{}";
+	};
+
 	// What audio events play: for now, a whole media file. Its fades apply to every event that plays it, at the
 	// file's start and end.
 	struct Clip
@@ -794,6 +808,10 @@ namespace gnubase::engine
 		std::vector<Hitpoint> hitpoints; // by position, one at most at each
 		HitpointFilter hitpointFilter;
 		ClipWarp warp;
+		// Offline processing: the processes run in this order on the media file sourceMedia, which no process changes,
+		// and media is the file they render. Without processes, sourceMedia is 0 and media is the original.
+		ObjectId sourceMedia = 0;
+		std::vector<OfflineProcess> processes;
 	};
 
 	struct Project;
@@ -2671,12 +2689,18 @@ namespace gnubase::engine
 				b.created);
 	}
 
+	inline bool operator==(const OfflineProcess& a, const OfflineProcess& b)
+	{
+		return std::tie(a.id, a.type, a.bypass, a.start, a.end, a.settings) ==
+			std::tie(b.id, b.type, b.bypass, b.start, b.end, b.settings);
+	}
+
 	inline bool operator==(const Clip& a, const Clip& b)
 	{
 		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.snapPoint, a.regions, a.hitpoints,
-				   a.hitpointFilter, a.warp) ==
+				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes) ==
 			std::tie(b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.snapPoint, b.regions, b.hitpoints,
-				b.hitpointFilter, b.warp);
+				b.hitpointFilter, b.warp, b.sourceMedia, b.processes);
 	}
 
 	inline bool operator==(const PoolFolder& a, const PoolFolder& b)

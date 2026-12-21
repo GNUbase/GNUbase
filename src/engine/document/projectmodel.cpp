@@ -19,6 +19,7 @@
 #include "engine/document/latencycommands.h"
 #include "engine/document/linkgroups.h"
 #include "engine/document/mixerviews.h"
+#include "engine/document/offlineprocessing.h"
 #include "engine/document/projectrules.h"
 #include "engine/document/renderinplace.h"
 #include "engine/document/sampleeditor.h"
@@ -4099,7 +4100,8 @@ namespace gnubase::engine
 			const ObjectId id = context.parameters().at("media").get<ObjectId>();
 			find(project.media, id, "media file");
 			for (const auto& [clipId, clip] : project.clips)
-				require(clip.media != id, "media file " + idText(id) + " is used by clip " + idText(clipId));
+				require(clip.media != id && clip.sourceMedia != id,
+					"media file " + idText(id) + " is used by clip " + idText(clipId));
 			project.media.erase(id);
 			context.emit("media.removed", {{"media", id}});
 			return Json::object();
@@ -8039,6 +8041,7 @@ namespace gnubase::engine
 		registerTrackPresetCommands(*this, engine);
 		registerEditorCommands(*this, engine);
 		registerSampleEditorCommands(*this, engine);
+		registerOfflineProcessingCommands(*this, engine);
 		registerSamplerCommands(*this, engine);
 		registerDrumCommands(*this, engine);
 		registerHitpointCommands(*this, engine, jobs);

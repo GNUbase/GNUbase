@@ -993,7 +993,11 @@ namespace gnubase::engine
 					const auto keyed = keys.find(id);
 					const Keys found = keyed == keys.end() ? Keys{} : keyed->second;
 					if (count > 0)
+					{
 						usedMedia.insert(clip.media);
+						if (clip.sourceMedia != 0)
+							usedMedia.insert(clip.sourceMedia);
+					}
 					clips.push_back({{"id", id}, {"name", clip.name}, {"folder", clip.folder}, {"media", clip.media},
 						{"used", count}, {"path", media.path}, {"sampleRate", media.sampleRate},
 						{"channels", media.channels}, {"length", media.length},
@@ -1184,7 +1188,11 @@ namespace gnubase::engine
 				}
 				std::set<ObjectId> used;
 				for (const auto& [id, clip] : project.clips)
+				{
 					used.insert(clip.media);
+					if (clip.sourceMedia != 0)
+						used.insert(clip.sourceMedia);
+				}
 				Json media = Json::array();
 				for (auto file = project.media.begin(); file != project.media.end();)
 				{

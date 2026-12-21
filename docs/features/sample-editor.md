@@ -67,6 +67,9 @@ fades remain in source frames. Copy keeps the definition and warp intact and cop
 timing. The internal completion commands `sampleEditor.applyProcess` and `sampleEditor.finishProcess` accept only
 engine-posted work; clients use `sampleEditor.process`.
 
+A clip with offline processing ([offline-processing.md](offline-processing.md)) refuses these edits, except Copy, until
+`clip.makeProcessingPermanent` has made its processing permanent.
+
 The Process section's Basic Commands menu and the sample editor's Cut, Copy, Paste, Delete and Insert Silence key
 commands send these operations for the selected range. Without a selection they are disabled. The keys are Mod+X, Mod+C,
 Mod+V, Delete or Backspace, and Mod+Shift+E; the project window keeps its own commands. Engine refusals and job errors

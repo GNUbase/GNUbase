@@ -1,0 +1,457 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Non-destructive offline processing (#141, docs/features/offline-processing.md): a clip's stack of processes renders
+// into a new file, and removing them plays the original again, bit for bit.
+#include "engine/analysis/analysis.h"
+#include "engine/engine.h"
+#include "testutils/heldjob.h"
+#include "testutils/tempfolder.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+using Catch::Matchers::ContainsSubstring;
+using namespace gnubase;
+using engine::Json;
+
+namespace
+{
+	constexpr int g_frames = 9600;
+
+	test::Audio ramp(int channels = 1)
+	{
+		test::Audio audio;
+		audio.channels = channels;
+		for (int i = 0; i < g_frames; ++i)
+			for (int c = 0; c < channels; ++c)
+				audio.samples.push_back((static_cast<float>(i) / 10000.0F) + (static_cast<float>(c) * 0.01F));
+		return audio;
+	}
+
+	test::Audio sine(int frames)
+	{
+		test::Audio audio;
+		for (int i = 0; i < frames; ++i)
+			audio.samples.push_back(0.5F * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 440.0 * i / 48000.0)));
+		return audio;
+	}
+
+	struct Fixture
+	{
+		Fixture(const test::Audio& audio, const std::string& name = "take.wav")
+		{
+			path = dir.path() / name;
+			test::writeWav(path, audio);
+			call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+			track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<int64_t>();
+			const Json media = call("media.add",
+				{{"path", path.u8string()}, {"sampleRate", 48000}, {"channels", audio.channels},
+					{"length", static_cast<int64_t>(audio.frames())}})
+								   .at("media");
+			original = media.at("id").get<int64_t>();
+			clip = call("clip.add", {{"media", original}}).at("clip").at("id").get<int64_t>();
+			event = call("audioEvent.add",
+				{{"track", track}, {"clip", clip}, {"position", 48000}, {"offset", 0},
+					{"length", static_cast<int64_t>(audio.frames())}})
+						.at("event")
+						.at("id")
+						.get<int64_t>();
+		}
+
+		Json call(const std::string& command, const Json& parameters = Json::object())
+		{
+			const engine::Result result = client.call(command, parameters);
+			INFO(command << ": " << result.error);
+			REQUIRE(result.ok());
+			return result.value;
+		}
+
+		std::string fails(const std::string& command, const Json& parameters)
+		{
+			const engine::Result result = client.call(command, parameters);
+			REQUIRE(!result.ok());
+			return result.error;
+		}
+
+		// A command that starts a job: waits for it and returns its result.
+		Json run(const std::string& command, const Json& parameters)
+		{
+			const Json job = call(command, parameters).at("job");
+			const Json done = test::waitForJob(client, job.at("id").get<uint64_t>());
+			INFO(done.dump());
+			REQUIRE(done.at("state") == "done");
+			return done.at("result");
+		}
+
+		Json add(const std::string& type, const Json& settings = Json::object(), const Json& more = Json::object())
+		{
+			Json parameters = {{"clip", clip}, {"type", type}, {"settings", settings}};
+			parameters.update(more);
+			return run("clip.addProcess", parameters);
+		}
+
+		Json clipJson()
+		{
+			const Json project = call("project.get");
+			for (const Json& item : project.at("clips"))
+				if (item.at("id") == clip)
+					return item;
+			FAIL("no clip");
+		}
+
+		// The audio the clip plays now.
+		test::Audio played()
+		{
+			const int64_t media = clipJson().at("media").get<int64_t>();
+			const Json project = call("project.get");
+			for (const Json& item : project.at("media"))
+				if (item.at("id") == media)
+					return test::readWav(item.at("path").get<std::string>());
+			FAIL("no media");
+		}
+
+		int64_t processId(size_t index) { return clipJson().at("processes").at(index).at("id").get<int64_t>(); }
+		size_t steps() { return call("history.get").at("steps").size(); }
+
+		test::TempDir dir;
+		std::filesystem::path path;
+		engine::Engine engine;
+		engine::Client client{engine};
+		int64_t track = 0;
+		int64_t original = 0;
+		int64_t clip = 0;
+		int64_t event = 0;
+	};
+
+	test::Audio times(test::Audio audio, float gain)
+	{
+		for (float& sample : audio.samples)
+			sample *= gain;
+		return audio;
+	}
+
+	bool near(const test::Audio& actual, const test::Audio& expected, float tolerance = 1e-6F)
+	{
+		const test::AudioDiff diff = test::compareAudio(actual, expected, tolerance);
+		INFO(diff.report);
+		return diff.equal;
+	}
+}
+
+TEST_CASE("a process renders into a new file and leaves the original alone", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	const std::string before = test::readText(f.path);
+	const size_t steps = f.steps();
+
+	const Json result = f.add("gain", {{"gain", -6.0}});
+	CHECK(f.steps() == steps + 1);
+	const Json clip = f.clipJson();
+	CHECK(clip.at("sourceMedia") == f.original);
+	CHECK(clip.at("media") != f.original);
+	CHECK(result.at("media") == clip.at("media"));
+	REQUIRE(clip.at("processes").size() == 1);
+	CHECK(clip.at("processes").at(0).at("type") == "gain");
+	CHECK(clip.at("processes").at(0).at("start") == 0);
+	CHECK(clip.at("processes").at(0).at("end") == g_frames);
+	CHECK(near(f.played(), times(audio, static_cast<float>(std::pow(10.0, -6.0 / 20.0)))));
+	CHECK(test::readText(f.path) == before);
+}
+
+TEST_CASE("removing the processes restores the original audio bit for bit", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	const std::string before = test::readText(f.path);
+	f.add("gain", {{"gain", -6.0}});
+	f.add("reverse");
+	const Json stacked = f.clipJson();
+	REQUIRE(stacked.at("processes").size() == 2);
+
+	// One process less plays what the rest makes.
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"process", f.processId(1)}});
+	CHECK(f.clipJson().at("processes").size() == 1);
+	CHECK(near(f.played(), times(audio, static_cast<float>(std::pow(10.0, -6.0 / 20.0)))));
+
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	const Json restored = f.clipJson();
+	CHECK(restored.at("media") == f.original);
+	CHECK(restored.at("sourceMedia") == 0);
+	CHECK(restored.at("processes").empty());
+	CHECK(f.played().samples == audio.samples);
+	CHECK(test::readText(f.path) == before);
+
+	// Undo brings the processes back, redo takes them away again.
+	f.call("history.undo");
+	CHECK(f.clipJson().at("processes").size() == 1);
+	f.call("history.undo");
+	CHECK(f.clipJson() != restored);
+	f.call("history.redo");
+	f.call("history.redo");
+	CHECK(f.clipJson() == restored);
+}
+
+TEST_CASE("processes run in their order, which can change at any time", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	f.add("reverse");
+	f.add("fadeIn", {{"shape", "linear"}});
+	test::Audio reversedThenFaded = audio;
+	std::reverse(reversedThenFaded.samples.begin(), reversedThenFaded.samples.end());
+	for (size_t i = 0; i < reversedThenFaded.samples.size(); ++i)
+		reversedThenFaded.samples[i] *= static_cast<float>(i) / static_cast<float>(g_frames);
+	CHECK(near(f.played(), reversedThenFaded));
+
+	f.run("clip.moveProcess", {{"clip", f.clip}, {"process", f.processId(1)}, {"index", 0}});
+	CHECK(f.clipJson().at("processes").at(0).at("type") == "fadeIn");
+	test::Audio fadedThenReversed = audio;
+	for (size_t i = 0; i < fadedThenReversed.samples.size(); ++i)
+		fadedThenReversed.samples[i] *= static_cast<float>(i) / static_cast<float>(g_frames);
+	std::reverse(fadedThenReversed.samples.begin(), fadedThenReversed.samples.end());
+	CHECK(near(f.played(), fadedThenReversed));
+
+	// A process inserted at an index runs there.
+	CHECK(f.played().samples.at(9550) != 0.0F);
+	f.add("silence", Json::object(), {{"index", 0}, {"start", 0}, {"end", 100}});
+	CHECK(f.clipJson().at("processes").at(0).at("type") == "silence");
+	CHECK(f.played().samples.at(9550) == 0.0F); // the first frames, reversed to the end
+}
+
+TEST_CASE("a bypassed process plays the audio without it, and changing one renders again", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	f.add("gain", {{"gain", -6.0}});
+	const int64_t id = f.processId(0);
+
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", id}, {"bypass", true}});
+	Json clip = f.clipJson();
+	CHECK(clip.at("media") == f.original);
+	CHECK(clip.at("sourceMedia") == f.original);
+	CHECK(clip.at("processes").at(0).at("bypass") == true);
+	CHECK(f.played().samples == audio.samples);
+
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", id}, {"bypass", false}, {"settings", {{"gain", -12.0}}}});
+	clip = f.clipJson();
+	CHECK(clip.at("media") != f.original);
+	CHECK(clip.at("processes").at(0).at("settings").at("gain") == -12.0);
+	CHECK(near(f.played(), times(audio, static_cast<float>(std::pow(10.0, -12.0 / 20.0)))));
+
+	// A section of the clip.
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", id}, {"start", 1000}, {"end", 2000}});
+	const test::Audio sectioned = f.played();
+	CHECK(sectioned.samples.at(999) == audio.samples.at(999));
+	CHECK(sectioned.samples.at(1500) == Catch::Approx(audio.samples.at(1500) * std::pow(10.0, -12.0 / 20.0)));
+	CHECK(sectioned.samples.at(2000) == audio.samples.at(2000));
+}
+
+TEST_CASE("the built-in processes", "[integration]")
+{
+	SECTION("normalize to a peak level")
+	{
+		Fixture f(ramp());
+		f.add("normalize", {{"mode", "peak"}, {"level", -6.0}});
+		const test::Audio out = f.played();
+		const float peak = *std::max_element(out.samples.begin(), out.samples.end());
+		CHECK(peak == Catch::Approx(std::pow(10.0, -6.0 / 20.0)).margin(1e-6));
+	}
+	SECTION("loudness normalization leaves audio shorter than 0.4 s as it is")
+	{
+		const test::Audio audio = ramp();
+		Fixture f(audio);
+		f.add("normalize", {{"mode", "loudness"}, {"level", -23.0}});
+		CHECK(f.played().samples == audio.samples);
+	}
+	SECTION("loudness normalization of longer audio reaches the level")
+	{
+		test::Audio audio = sine(96000);
+		for (float& sample : audio.samples)
+			sample *= 0.2F;
+		Fixture f(audio);
+		f.add("normalize", {{"mode", "loudness"}, {"level", -20.0}});
+		const auto measured = engine::analysis::integratedLoudness({f.played().samples}, 48000.0);
+		REQUIRE(measured.has_value());
+		CHECK(measured.value_or(0.0) == Catch::Approx(-20.0).margin(0.01));
+	}
+	SECTION("silence of a section")
+	{
+		const test::Audio audio = ramp();
+		Fixture f(audio);
+		f.add("silence", Json::object(), {{"start", 100}, {"end", 300}});
+		const test::Audio out = f.played();
+		CHECK(out.samples.at(99) == audio.samples.at(99));
+		CHECK(out.samples.at(100) == 0.0F);
+		CHECK(out.samples.at(299) == 0.0F);
+		CHECK(out.samples.at(300) == audio.samples.at(300));
+	}
+	SECTION("fades")
+	{
+		const test::Audio audio = ramp();
+		Fixture f(audio);
+		f.add("fadeOut", {{"shape", "linear"}}, {{"start", 0}, {"end", 1000}});
+		const test::Audio out = f.played();
+		CHECK(out.samples.at(0) == Catch::Approx(audio.samples.at(0) * (1.0 - (1.0 / 1000.0))).margin(1e-6));
+		CHECK(out.samples.at(999) == 0.0F);
+		CHECK(out.samples.at(1000) == audio.samples.at(1000));
+	}
+	SECTION("invert phase of the left channel")
+	{
+		const test::Audio audio = ramp(2);
+		Fixture f(audio);
+		f.add("invertPhase", {{"channels", "left"}});
+		const test::Audio out = f.played();
+		CHECK(out.samples.at(200) == -audio.samples.at(200));
+		CHECK(out.samples.at(201) == audio.samples.at(201));
+	}
+	SECTION("remove DC offset")
+	{
+		test::Audio audio = ramp();
+		for (float& sample : audio.samples)
+			sample += 0.25F;
+		Fixture f(audio);
+		f.add("dcOffset");
+		const test::Audio out = f.played();
+		double sum = 0.0;
+		for (const float sample : out.samples)
+			sum += static_cast<double>(sample);
+		CHECK(std::fabs(sum / static_cast<double>(out.samples.size())) < 1e-6);
+		CHECK(out.samples.at(100) - out.samples.at(0) == Catch::Approx(audio.samples.at(100) - audio.samples.at(0)));
+	}
+	SECTION("an envelope")
+	{
+		const test::Audio audio = ramp();
+		Fixture f(audio);
+		f.add("envelope",
+			{{"points", {{{"position", 0}, {"volume", 0.0}}, {{"position", g_frames}, {"volume", -144.0}}}}});
+		const test::Audio out = f.played();
+		CHECK(out.samples.at(4800) == Catch::Approx(audio.samples.at(4800) * 0.5).margin(1e-5));
+	}
+	SECTION("stereo flip")
+	{
+		test::Audio audio;
+		audio.channels = 2;
+		audio.samples = {0.25F, 0.75F, 0.25F, 0.75F};
+		for (const std::string mode : {"flipLeftRight", "leftToStereo", "rightToStereo", "merge", "subtract"})
+		{
+			CAPTURE(mode);
+			Fixture f(audio);
+			f.add("stereoFlip", {{"mode", mode}});
+			// Left 0.25, right 0.75.
+			std::vector<float> expected = {0.25F, 0.25F}; // leftToStereo and subtract
+			if (mode == "flipLeftRight")
+				expected = {0.75F, 0.25F};
+			else if (mode == "rightToStereo")
+				expected = {0.75F, 0.75F};
+			else if (mode == "merge")
+				expected = {0.5F, 0.5F};
+			const test::Audio out = f.played();
+			CHECK(out.samples.at(0) == expected.at(0));
+			CHECK(out.samples.at(1) == expected.at(1));
+		}
+	}
+	SECTION("pitch shift with time correction keeps the length")
+	{
+		const test::Audio audio = sine(48000);
+		Fixture f(audio);
+		f.add("pitchShift", {{"semitones", 12}});
+		const test::Audio out = f.played();
+		REQUIRE(out.frames() == audio.frames());
+		const auto crossings = [](const test::Audio& a)
+		{
+			int count = 0;
+			for (size_t i = 1; i < a.samples.size(); ++i)
+				count += (a.samples[i - 1] < 0.0F) != (a.samples[i] < 0.0F) ? 1 : 0;
+			return count;
+		};
+		const double ratio = static_cast<double>(crossings(out)) / static_cast<double>(crossings(audio));
+		CHECK(ratio > 1.8);
+		CHECK(ratio < 2.2);
+	}
+}
+
+TEST_CASE("offline processing refuses what doesn't fit", "[integration]")
+{
+	Fixture f(ramp());
+	const Json gain = {{"clip", f.clip}, {"type", "gain"}};
+	const auto with = [&](const Json& more)
+	{
+		Json parameters = gain;
+		parameters.update(more);
+		return parameters;
+	};
+	CHECK_THAT(f.fails("clip.addProcess", {{"clip", 999}, {"type", "gain"}}), ContainsSubstring("no clip 999"));
+	CHECK_THAT(f.fails("clip.addProcess", with({{"settings", {{"gain", 30}}}})), ContainsSubstring("from -50"));
+	CHECK_THAT(f.fails("clip.addProcess", with({{"settings", {{"gain", 1}, {"volume", 2}}}})),
+		ContainsSubstring("no setting volume"));
+	CHECK_THAT(f.fails("clip.addProcess", with({{"start", 100}, {"end", 100}})), ContainsSubstring("start before end"));
+	CHECK_THAT(f.fails("clip.addProcess", with({{"end", g_frames + 1}})), ContainsSubstring("0 to 9600"));
+	CHECK_THAT(f.fails("clip.addProcess", with({{"index", 1}})), ContainsSubstring("index must be"));
+	CHECK_THAT(f.fails("clip.addProcess", {{"clip", f.clip}, {"type", "stereoFlip"}}), ContainsSubstring("stereo"));
+	CHECK_THAT(f.fails("clip.addProcess",
+				   {{"clip", f.clip}, {"type", "pitchShift"}, {"settings", {{"timeCorrection", false}}}}),
+		ContainsSubstring("time correction"));
+	CHECK_THAT(
+		f.fails("clip.addProcess", {{"clip", f.clip}, {"type", "envelope"}, {"settings", {{"points", Json::array()}}}}),
+		ContainsSubstring("needs points"));
+	CHECK_THAT(f.fails("clip.removeProcess", {{"clip", f.clip}}), ContainsSubstring("process to remove"));
+	CHECK_THAT(
+		f.fails("clip.removeProcess", {{"clip", f.clip}, {"process", 5}}), ContainsSubstring("has no process 5"));
+	CHECK_THAT(f.fails("clip.makeProcessingPermanent", {{"clip", f.clip}}), ContainsSubstring("no offline processing"));
+
+	f.call("event.set", {{"events", {f.event}}, {"lock", true}});
+	CHECK_THAT(f.fails("clip.addProcess", gain), ContainsSubstring("locked"));
+	f.call("event.set", {{"events", {f.event}}, {"lock", false}});
+	CHECK(f.clipJson().at("processes").empty());
+}
+
+TEST_CASE("a processed clip is made permanent, and the sample editor edits wait for that", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	f.add("gain", {{"gain", -6.0}});
+	const Json processed = f.clipJson();
+	const Json edit = {{"event", f.event}, {"operation", "delete"}, {"start", 100}, {"end", 200}};
+	CHECK_THAT(f.fails("sampleEditor.process", edit), ContainsSubstring("make it permanent"));
+
+	f.call("clip.makeProcessingPermanent", {{"clip", f.clip}});
+	const Json permanent = f.clipJson();
+	CHECK(permanent.at("media") == processed.at("media"));
+	CHECK(permanent.at("sourceMedia") == 0);
+	CHECK(permanent.at("processes").empty());
+	f.run("sampleEditor.process", edit);
+	CHECK(f.clipJson().at("media") != permanent.at("media"));
+}
+
+TEST_CASE("processes are saved with the project and the source stays in the pool", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	f.add("gain", {{"gain", -6.0}});
+	f.add("reverse");
+	const Json before = f.clipJson();
+
+	f.call("pool.removeUnused");
+	bool kept = false;
+	const Json project = f.call("project.get");
+	for (const Json& media : project.at("media"))
+		kept = kept || media.at("id") == f.original;
+	CHECK(kept);
+
+	const std::string file = (f.dir.path() / "processed.dawproject").u8string();
+	f.call("project.save", {{"path", file}, {"embedMedia", false}});
+	f.call("project.new");
+	f.call("project.load", {{"path", file}});
+	CHECK(f.clipJson() == before);
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	CHECK(f.played().samples == audio.samples);
+}

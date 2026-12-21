@@ -1120,6 +1120,19 @@ namespace gnubase::engine
 		return {{"id", region.id}, {"name", region.name}, {"start", region.start}, {"end", region.end}};
 	}
 
+	Json toJson(const OfflineProcess& process)
+	{
+		return {{"id", process.id}, {"type", process.type}, {"bypass", process.bypass}, {"start", process.start},
+			{"end", process.end}, {"settings", Json::parse(process.settings)}};
+	}
+
+	OfflineProcess offlineProcessFromJson(const Json& json, time::Samples clipLength)
+	{
+		return {json.value("id", ObjectId{0}), json.at("type").get<std::string>(), json.value("bypass", false),
+			json.value("start", time::Samples{0}), json.value("end", clipLength),
+			json.value("settings", Json::object()).dump()};
+	}
+
 	Json toJson(const Project& project, const Clip& clip)
 	{
 		Json regions = Json::array();
@@ -1136,10 +1149,13 @@ namespace gnubase::engine
 					{"locked", hitpoint.locked}, {"disabled", hitpoint.disabled}, {"active", active[i]}});
 		}
 		const HitpointFilter& filter = clip.hitpointFilter;
-		return {{"id", clip.id}, {"name", clip.name}, {"media", clip.media}, {"fadeIn", toJson(clip.fadeIn)},
-			{"fadeOut", toJson(clip.fadeOut)}, {"folder", clip.folder},
-			{"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)}, {"regions", std::move(regions)},
-			{"hitpoints", std::move(hitpoints)},
+		Json processes = Json::array();
+		for (const OfflineProcess& process : clip.processes)
+			processes.push_back(toJson(process));
+		return {{"id", clip.id}, {"name", clip.name}, {"media", clip.media}, {"sourceMedia", clip.sourceMedia},
+			{"processes", std::move(processes)}, {"fadeIn", toJson(clip.fadeIn)}, {"fadeOut", toJson(clip.fadeOut)},
+			{"folder", clip.folder}, {"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)},
+			{"regions", std::move(regions)}, {"hitpoints", std::move(hitpoints)},
 			{"hitpointFilter",
 				{{"threshold", filter.threshold}, {"intensity", filter.intensity},
 					{"minimumLength", filter.minimumLength}, {"beats", hitpointBeatsText(filter.beats)},
@@ -3332,6 +3348,37 @@ namespace gnubase::engine
 
 	}
 
+	namespace
+	{
+		// Where the clip snaps (reference manual p. 627); none without one, and for one outside the clip.
+		std::optional<time::Samples> clipSnapPointFromJson(const Json& item, time::Samples length)
+		{
+			const Json snap = item.value("snapPoint", Json());
+			if (snap.is_null())
+				return std::nullopt;
+			const auto point = snap.get<time::Samples>();
+			return point >= 0 && point < length ? std::optional<time::Samples>(point) : std::nullopt;
+		}
+
+		// A clip's offline processing (#141) from the project file; files from before it have none. Processes whose
+		// source file isn't in the project or isn't as long as the clip, and those that aren't sections of the clip,
+		// are left out: the clip plays its media as it is.
+		void readOfflineProcessing(const Project& project, Clip& clip, const Json& item, time::Samples length)
+		{
+			const auto source = project.media.find(item.value("sourceMedia", ObjectId{0}));
+			if (source == project.media.end() || source->second.length != length)
+				return;
+			for (const Json& process : item.value("processes", Json::array()))
+			{
+				OfflineProcess read = offlineProcessFromJson(process, length);
+				if (read.start >= 0 && read.start < read.end && read.end <= length)
+					clip.processes.push_back(std::move(read));
+			}
+			if (!clip.processes.empty())
+				clip.sourceMedia = source->first;
+		}
+	}
+
 	Project projectFromJson(const Json& json, std::vector<std::string>* warnings)
 	{
 		Project project;
@@ -3722,17 +3769,12 @@ namespace gnubase::engine
 				std::clamp(filter.value("intensity", 0.0), 0.0, 1.0),
 				std::max<time::Samples>(0, filter.value("minimumLength", time::Samples{0})), beats,
 				std::clamp(filter.value("beatsTolerance", 25.0), 1.0, 50.0)};
-			std::optional<time::Samples> snapPoint;
-			if (const Json snap = item.value("snapPoint", Json()); !snap.is_null())
-			{
-				const time::Samples point = snap.get<time::Samples>();
-				if (point >= 0 && point < length)
-					snapPoint = point;
-			}
+			const std::optional<time::Samples> snapPoint = clipSnapPointFromJson(item, length);
 			project.clips[id] = {id, item.at("name").get<std::string>(), item.at("media").get<ObjectId>(),
 				fadeFromJson(item.value("fadeIn", Json::object())), fadeFromJson(item.value("fadeOut", Json::object())),
 				item.value("folder", ObjectId{0}), snapPoint, std::move(regions), std::move(hitpoints), hitpointFilter,
-				clipWarpFromJson(item.value("warp", Json::object()))};
+				clipWarpFromJson(item.value("warp", Json::object())), 0, std::vector<OfflineProcess>()};
+			readOfflineProcessing(project, project.clips.at(id), item, length);
 		}
 		// A sampler or a drum pad whose clip isn't in the pool plays nothing.
 		for (auto& [id, channel] : project.channels)
