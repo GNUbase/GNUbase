@@ -78,7 +78,9 @@ presets to preferences and clients can tell them from the settings that have a p
     on; `tests/recording_tests.cpp`). Audio: Audio Pre-Record Seconds (`audio.preRecordSeconds`), and the Broadcast Wave
     strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI: Snap MIDI Parts to
     Bars, MIDI Record Catch Range in ms, Retrospective Record Buffer Size in Events (`midi.snapPartsToBars`,
-    `midi.recordCatchRange`, `midi.retrospectiveEvents`).
+    `midi.recordCatchRange`, `midi.retrospectiveEvents`), and ASIO Latency Compensation Active by Default
+    (`midi.latencyCompensationDefault`, on by default, [midi-recording.md](midi-recording.md);
+    `tests/preferences_tests.cpp`).
   - Transport: Playback Toggle Triggers Local Preview (`transport.playbackToggleLocalPreview`, p. 1616), on by default,
     which makes Space play or stop the selected pool clip locally instead of toggling playback ([pool.md](pool.md)), and
     User-definable Frame Rate (`transport.userFramesPerSecond`, p. 1616), the frame rate of fps (User) in the event

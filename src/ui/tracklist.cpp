@@ -325,6 +325,9 @@ namespace gnubase::ui
 			// Edit In-Place (reference manual pp. 194, 1261).
 			if (control == "editInPlace")
 				return type == "midi" || type == "instrument";
+			// ASIO Latency Compensation (reference manual p. 193): disabled where it does not apply.
+			if (control == "latencyCompensation")
+				return true;
 			// Switch Time Base (reference manual pp. 179-180, 229).
 			if (control == "timeBase")
 				return type == "audio" || type == "instrument" || type == "midi" || type == "group" || type == "effect";
@@ -411,6 +414,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.control.channelConfiguration");
 			if (control == "editInPlace")
 				return strings.text("trackControls.control.editInPlace");
+			if (control == "latencyCompensation")
+				return strings.text("trackControls.control.latencyCompensation");
 			throw std::out_of_range("no track control " + control);
 		}
 
@@ -447,6 +452,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.activateMarkerTrackShort");
 			if (control == "groupEditing")
 				return strings.text("trackControls.groupEditingShort");
+			if (control == "latencyCompensation")
+				return strings.text("trackControls.latencyCompensationShort");
 			throw std::out_of_range("no track control " + control);
 		}
 
@@ -527,7 +534,8 @@ namespace gnubase::ui
 				{"arrangerEditor", {"", true}}, {"addPositionMarker", {"+", false}}, {"addCycleMarker", {"[+]", false}},
 				{"activateMarkerTrack", {"", true}}, {"groupEditing", {"", true}},
 				{"channelConfiguration", {"2", false}},
-				{"editInPlace", {R"(<svg class="icon" src="../icons/tool-draw.svg"/>)", false}}};
+				{"editInPlace", {R"(<svg class="icon" src="../icons/tool-draw.svg"/>)", false}},
+				{"latencyCompensation", {"", true}}};
 			const Look& look = looks.at(control);
 			const std::string title = encode(controlTitle(strings, control));
 			const std::string content = look.letter ? encode(controlShort(strings, control)) : look.content;
@@ -2117,8 +2125,9 @@ namespace gnubase::ui
 				}
 				// Read needs automation lanes to read; a freeze locks Record Enable and Monitor (reference manual
 				// p. 220).
-				const bool disabled =
-					(name == "read" && lanes.empty()) || ((name == "record" || name == "monitor") && locked);
+				const bool disabled = (name == "read" && lanes.empty()) ||
+					((name == "record" || name == "monitor") && locked) ||
+					(name == "latencyCompensation" && (locked || (row.type != "midi" && row.type != "instrument")));
 				if (disabled != button->HasAttribute("disabled"))
 				{
 					if (disabled)
