@@ -100,75 +100,105 @@ namespace gnubase::midi
 			return endpoints;
 		}
 
-		MIDIEndpointRef find(const std::string& id, bool input)
+		Endpoint find(const std::string& id, bool input)
 		{
 			for (const Endpoint& endpoint : list(input))
 				if (endpoint.info.id == id)
-					return endpoint.ref;
+					return endpoint;
 			throw std::runtime_error(std::string(input ? "no MIDI input " : "no MIDI output ") + id);
 		}
 
 		// Words in a Universal MIDI Packet, by message type.
 		constexpr std::array<UInt32, 16> g_packetWords{1, 1, 1, 2, 2, 4, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4};
 
-		// A MIDI 2.0 channel voice packet (type 4) as a MIDI 1.0 message, with the note-on attribute the engine
-		// carries. False for a status that isn't a channel voice message.
-		bool decodeMidi2Voice(UInt32 word0, UInt32 word1, audio::MidiMessage& message)
+		// A MIDI 2.0 channel voice packet (type 4) as the MIDI 1.0 messages that stand for it, following the MIDI 2.0
+		// to MIDI 1.0 translation rules: one message for most, bank select MSB and LSB before a program change with a
+		// valid bank, four control changes for a registered or assignable (RPN or NRPN) controller. A note-on with a
+		// 16-bit velocity below 512 keeps velocity 1 and carries its attribute when it has one. Returns how many
+		// messages were written.
+		size_t decodeMidi2Voice(UInt32 word0, UInt32 word1, std::array<audio::MidiMessage, 4>& out)
 		{
 			const auto status = static_cast<uint8_t>((word0 >> 20U) & 0xFU);
-			if (status < 0x8U || status > 0xEU)
-				return false;
 			const auto channel = static_cast<uint8_t>((word0 >> 16U) & 0xFU);
-			const auto statusByte = static_cast<uint8_t>((status << 4U) | channel);
-			uint8_t data1 = static_cast<uint8_t>((word0 >> 8U) & 0x7FU);
-			uint8_t data2 = 0;
+			size_t count = 0;
+			const auto add = [&out, &count, channel](uint8_t statusNibble, uint8_t data1, uint8_t data2)
+			{
+				const auto statusByte = static_cast<uint8_t>((statusNibble << 4U) | channel);
+				audio::MidiMessage& message = out[count++];
+				message.size = static_cast<uint8_t>(messageSize(statusByte));
+				message.bytes = {statusByte, data1, data2};
+			};
 			switch (status)
 			{
+			case 0x2U:
+			case 0x3U: // registered (RPN) or assignable (NRPN) controller
+			{
+				const bool registered = status == 0x2U;
+				const auto numberMsb = static_cast<uint8_t>((word0 >> 8U) & 0x7FU);
+				const auto numberLsb = static_cast<uint8_t>(word0 & 0x7FU);
+				const auto value = static_cast<uint16_t>(word1 >> 18U); // 32-bit value to 14 bits
+				add(0xBU, registered ? 101 : 99, numberMsb);
+				add(0xBU, registered ? 100 : 98, numberLsb);
+				add(0xBU, 6, static_cast<uint8_t>(value >> 7U));
+				add(0xBU, 38, static_cast<uint8_t>(value & 0x7FU));
+				break;
+			}
 			case 0x8U:
 			case 0x9U:
 			case 0xAU:
 			case 0xBU:
-				data2 = static_cast<uint8_t>(word1 >> 25U); // 16-bit velocity or 32-bit pressure or value
+			{
+				auto data2 = static_cast<uint8_t>(word1 >> 25U); // 16-bit velocity or 32-bit pressure or value
+				if (status == 0x9U && data2 == 0)
+					data2 = 1;
+				add(status, static_cast<uint8_t>((word0 >> 8U) & 0x7FU), data2);
+				if (status == 0x9U)
+				{
+					audio::MidiMessage& message = out[count - 1];
+					const auto attributeType = static_cast<uint8_t>(word0 & 0xFFU);
+					if (attributeType >= 0x10U && attributeType <= 0x1FU)
+					{
+						message.attributeType = attributeType;
+						message.attributeData = static_cast<uint16_t>(word1 & 0xFFFFU);
+					}
+				}
 				break;
-			case 0xCU:
+			}
+			case 0xCU: // program change, with bank select MSB and LSB before it when the bank is valid
+			{
+				const auto program = static_cast<uint8_t>((word1 >> 24U) & 0x7FU);
+				if ((word0 & 1U) != 0)
+				{
+					add(0xBU, 0, static_cast<uint8_t>((word1 >> 8U) & 0x7FU));
+					add(0xBU, 32, static_cast<uint8_t>(word1 & 0x7FU));
+				}
+				add(0xCU, program, 0);
 				break;
-			case 0xDU:
-				data1 = static_cast<uint8_t>(word1 >> 25U); // 32-bit pressure
+			}
+			case 0xDU: // channel pressure: 32-bit pressure in word 1
+				add(0xDU, static_cast<uint8_t>(word1 >> 25U), 0);
 				break;
-			case 0xEU:
+			case 0xEU: // pitch bend: 32-bit value in word 1 to 14 bits
 			{
 				const uint32_t bend = word1 >> 18U;
-				data1 = static_cast<uint8_t>(bend & 0x7FU);
-				data2 = static_cast<uint8_t>((bend >> 7U) & 0x7FU);
+				add(0xEU, static_cast<uint8_t>(bend & 0x7FU), static_cast<uint8_t>((bend >> 7U) & 0x7FU));
 				break;
 			}
 			default:
-				return false;
+				break;
 			}
-			message.size = static_cast<uint8_t>(messageSize(statusByte));
-			if (message.size == 0)
-				return false;
-			message.bytes = {statusByte, data1, data2};
-			if (status == 0x9U && data2 != 0)
-			{
-				const auto attributeType = static_cast<uint8_t>(word0 & 0xFFU);
-				if (attributeType >= 0x10U && attributeType <= 0x1FU)
-				{
-					message.attributeType = attributeType;
-					message.attributeData = static_cast<uint16_t>(word1 & 0xFFFFU);
-				}
-			}
-			return true;
+			return count;
 		}
 
 		class CoreMidiInput : public Input
 		{
 		public:
-			CoreMidiInput(MIDIClientRef client, MIDIEndpointRef source, Receiver receiver)
+			CoreMidiInput(MIDIClientRef client, MIDIEndpointRef source, bool midi2, Receiver receiver)
 				: m_receiver(std::move(receiver))
 			{
-				OSStatus result = MIDIInputPortCreateWithProtocol(client, CFSTR("GNUbase input"), kMIDIProtocol_2_0,
-					&m_port, ^(const MIDIEventList* list, void* /*refCon*/) {
+				OSStatus result = MIDIInputPortCreateWithProtocol(client, CFSTR("GNUbase input"),
+					midi2 ? kMIDIProtocol_2_0 : kMIDIProtocol_1_0, &m_port,
+					^(const MIDIEventList* list, void* /*refCon*/) {
 					  received(*list);
 					});
 				if (result != noErr)
@@ -219,9 +249,12 @@ namespace gnubase::midi
 								message.bytes[i] = 0;
 							m_receiver(message, time);
 						}
-						else if (type == 4 && decodeMidi2Voice(packet->words[w], packet->words[w + 1], message))
+						else if (type == 4)
 						{
-							m_receiver(message, time);
+							std::array<audio::MidiMessage, 4> messages;
+							const size_t count = decodeMidi2Voice(packet->words[w], packet->words[w + 1], messages);
+							for (size_t i = 0; i < count; ++i)
+								m_receiver(messages[i], time);
 						}
 						w += words;
 					}
@@ -389,13 +422,14 @@ namespace gnubase::midi
 			std::unique_ptr<Input> openInput(const std::string& id, Receiver receiver) override
 			{
 				const MIDIClientRef client = watch();
-				return std::make_unique<CoreMidiInput>(client, find(id, true), std::move(receiver));
+				const Endpoint endpoint = find(id, true);
+				return std::make_unique<CoreMidiInput>(client, endpoint.ref, endpoint.info.midi2, std::move(receiver));
 			}
 
 			std::unique_ptr<Output> openOutput(const std::string& id) override
 			{
 				const MIDIClientRef client = watch();
-				return std::make_unique<CoreMidiOutput>(client, find(id, false));
+				return std::make_unique<CoreMidiOutput>(client, find(id, false).ref);
 			}
 
 			void changed() const { portsChanged(); }

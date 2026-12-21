@@ -492,6 +492,45 @@ TEST_CASE("the dummy MIDI backend keeps the port contract and reports loopbacks 
 	CHECK_THROWS_AS(backend.openInput("Loop", inbox.receiver()), std::runtime_error);
 }
 
+TEST_CASE("a dummy loopback passes a note-on attribute only when it is a MIDI 2.0 loopback", "[unit]")
+{
+	DummyBackend backend;
+	backend.addLoopback("Midi1");
+	backend.addLoopback("Midi2", true);
+	const std::vector<PortInfo> ports = backend.ports();
+	REQUIRE(ports.size() == 4);
+	CHECK(!ports[0].midi2);
+	CHECK(!ports[1].midi2);
+	CHECK(ports[2].midi2);
+	CHECK(ports[3].midi2);
+
+	Inbox midi1;
+	Inbox midi2;
+	const auto input1 = backend.openInput("Midi1", midi1.receiver());
+	const auto input2 = backend.openInput("Midi2", midi2.receiver());
+	const auto output1 = backend.openOutput("Midi1");
+	const auto output2 = backend.openOutput("Midi2");
+	MidiMessage attributed = noteOn(60);
+	attributed.attributeType = 0x11;
+	attributed.attributeData = 0xA000;
+	const HostTime now = hostTime();
+	output1->send(attributed, now);
+	output2->send(attributed, now);
+	REQUIRE(midi1.waitFor(1));
+	REQUIRE(midi2.waitFor(1));
+
+	const MidiMessage plain = midi1.messages()[0].first;
+	CHECK(plain.size == 3);
+	CHECK(plain.bytes == attributed.bytes);
+	CHECK(plain.attributeType == 0);
+	CHECK(plain.attributeData == 0);
+	const MidiMessage kept = midi2.messages()[0].first;
+	CHECK(kept.size == 3);
+	CHECK(kept.bytes == attributed.bytes);
+	CHECK(kept.attributeType == 0x11);
+	CHECK(kept.attributeData == 0xA000);
+}
+
 // Hidden: opens every MIDI port of the machine. Run it on a machine with MIDI ports: gnubase-tests "[hardware]".
 // With GNUBASE_TEST_MIDI_LOOPBACK set to a loopback port's name (an output wired to the input of the same name, as
 // loopMIDI makes them), or to "output>input" (as Windows MIDI Services' "Loopback A>Loopback B"), it also sends and
@@ -593,22 +632,53 @@ TEST_CASE("the CoreMIDI backend receives MIDI 2.0 sources as MIDI 1.0 messages",
 
 	Inbox inbox;
 	const auto input = backend->openInput(port->id, inbox.receiver());
-	// A MIDI 2.0 note on, group 0, channel 2, pitch 60, full velocity, and one on channel 1, pitch 62, velocity
-	// half up with Pizzicato's attribute (0x11, subclass 0xA).
-	const std::array<UInt32, 4> words{0x40913c00, 0xffff0000, 0x40903e11, 0x8000a000};
+	// UMP type 4 channel voice packets: a note on, group 0, channel 2, pitch 60, full velocity; one on channel 1,
+	// pitch 62, velocity half up with Pizzicato's attribute (0x11, subclass 0xA); a program change on channel 1
+	// with bank 5/7 and program 42; a registered controller (RPN 1/2) on channel 4 with value 0x820; a note on on
+	// channel 1, pitch 64, velocity 256 (which MIDI 1.0 takes as velocity 1); and an assignable controller (NRPN
+	// 3/4) on channel 5 with value 0x1234.
+	const std::array<UInt32, 12> words{0x40913c00, 0xffff0000, 0x40903e11, 0x8000a000, 0x40c00001, 0x2a000507,
+		0x40230102, 0x20800000, 0x40904000, 0x01000000, 0x40340304, 0x48d00000};
 	MIDIEventList list{};
 	MIDIEventListAdd(&list, sizeof(list), MIDIEventListInit(&list, kMIDIProtocol_2_0), 0, words.size(), words.data());
 	REQUIRE(MIDIReceivedEventList(source, &list) == noErr);
-	REQUIRE(inbox.waitFor(2));
-	const MidiMessage received = inbox.messages()[0].first;
-	CHECK(received.size == 3);
-	CHECK(received.bytes == std::array<uint8_t, 3>{0x91, 60, 127});
-	CHECK(received.attributeType == 0);
-	const MidiMessage attributed = inbox.messages()[1].first;
-	CHECK(attributed.size == 3);
-	CHECK(attributed.bytes == std::array<uint8_t, 3>{0x90, 62, 64});
-	CHECK(attributed.attributeType == 0x11);
-	CHECK(attributed.attributeData == 0xA000);
+	REQUIRE(inbox.waitFor(14));
+	const auto midi =
+		[](std::array<uint8_t, 3> bytes, uint8_t size = 3, uint8_t attributeType = 0, uint16_t attributeData = 0)
+	{
+		MidiMessage message;
+		message.size = size;
+		message.bytes = bytes;
+		message.attributeType = attributeType;
+		message.attributeData = attributeData;
+		return message;
+	};
+	const std::vector<MidiMessage> expected{
+		midi({0x91, 60, 127}),                 // the first note on
+		midi({0x90, 62, 64}, 3, 0x11, 0xa000), // with Pizzicato's attribute
+		midi({0xb0, 0, 5}),                    // the program change's bank select MSB
+		midi({0xb0, 32, 7}),                   // and LSB
+		midi({0xc0, 42, 0}, 2),                // the program change
+		midi({0xb3, 101, 1}),                  // the RPN's number MSB
+		midi({0xb3, 100, 2}),                  // and LSB
+		midi({0xb3, 6, 0x10}),                 // its value's MSB
+		midi({0xb3, 38, 0x20}),                // and LSB
+		midi({0x90, 64, 1}),                   // the low-velocity note on
+		midi({0xb4, 99, 3}),                   // the NRPN's number MSB
+		midi({0xb4, 98, 4}),                   // and LSB
+		midi({0xb4, 6, 0x24}),                 // its value's MSB
+		midi({0xb4, 38, 0x34}),                // and LSB
+	};
+	const auto received = inbox.messages();
+	REQUIRE(received.size() == expected.size());
+	for (size_t i = 0; i < expected.size(); ++i)
+	{
+		INFO("message " << i);
+		CHECK(received[i].first.size == expected[i].size);
+		CHECK(received[i].first.bytes == expected[i].bytes);
+		CHECK(received[i].first.attributeType == expected[i].attributeType);
+		CHECK(received[i].first.attributeData == expected[i].attributeData);
+	}
 	MIDIEndpointDispose(source);
 }
 #endif

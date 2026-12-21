@@ -22,11 +22,14 @@ namespace gnubase::midi
 		std::map<int, std::pair<std::string, Receiver>> inputs; // the open inputs: their loopback and receiver
 		int nextInput = 0;
 
-		bool has(const std::string& name) const
+		const Loopback* find(const std::string& name) const
 		{
-			return std::any_of(loopbacks.begin(), loopbacks.end(),
+			const auto found = std::find_if(loopbacks.begin(), loopbacks.end(),
 				[&name](const Loopback& loopback) { return loopback.name == name; });
+			return found == loopbacks.end() ? nullptr : &*found;
 		}
+
+		bool has(const std::string& name) const { return find(name) != nullptr; }
 	};
 
 	namespace
@@ -53,8 +56,9 @@ namespace gnubase::midi
 		class DummyOutput : public Output
 		{
 		public:
-			DummyOutput(std::shared_ptr<DummyBackend::State> state, std::string name)
-				: m_state(std::move(state)), m_name(std::move(name)), m_unplugged(m_state->unplugged[m_name])
+			DummyOutput(std::shared_ptr<DummyBackend::State> state, std::string name, bool midi2)
+				: m_state(std::move(state)), m_name(std::move(name)), m_midi2(midi2),
+				  m_unplugged(m_state->unplugged[m_name])
 			{
 			}
 
@@ -63,14 +67,21 @@ namespace gnubase::midi
 				const std::scoped_lock lock(m_state->mutex);
 				if (!m_state->has(m_name) || m_state->unplugged[m_name] != m_unplugged)
 					return;
+				audio::MidiMessage forwarded = message;
+				if (!m_midi2)
+				{
+					forwarded.attributeType = 0;
+					forwarded.attributeData = 0;
+				}
 				for (const auto& [number, input] : m_state->inputs)
 					if (input.first == m_name)
-						input.second(message, time);
+						input.second(forwarded, time);
 			}
 
 		private:
 			std::shared_ptr<DummyBackend::State> m_state;
 			std::string m_name;
+			bool m_midi2;
 			int m_unplugged; // the loopback's removals when it opened
 		};
 	}
@@ -106,9 +117,10 @@ namespace gnubase::midi
 	std::unique_ptr<Output> DummyBackend::openOutput(const std::string& id)
 	{
 		const std::scoped_lock lock(m_state->mutex);
-		if (!m_state->has(id))
+		const State::Loopback* loopback = m_state->find(id);
+		if (loopback == nullptr)
 			throw std::runtime_error("no MIDI output " + id);
-		return std::make_unique<DummyOutput>(m_state, id);
+		return std::make_unique<DummyOutput>(m_state, id, loopback->midi2);
 	}
 
 	void DummyBackend::addLoopback(const std::string& name, bool midi2)

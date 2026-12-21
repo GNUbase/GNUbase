@@ -8,9 +8,12 @@ other backends are in [architecture.md](../architecture.md#midi-ports).
   is the endpoint's CoreMIDI unique id, which stays the same across runs. A port's `midi2` is set when the endpoint
   speaks MIDI 2.0 (CoreMIDI's protocol property).
 - **Universal MIDI Packets.** Every supported macOS (11 and later) has CoreMIDI's UMP interface, so ports use it only:
-  input ports speak the MIDI 2.0 protocol and output ports MIDI 1.0, and CoreMIDI translates for endpoints of the other
-  protocol. Channel messages are UMP type 2 (MIDI 1.0) or type 4 (MIDI 2.0, whose note-on attributes reach the engine
-  in `audio::MidiMessage`), system common and real-time messages type 1; SysEx isn't carried yet.
+  an input port of an endpoint that speaks MIDI 2.0 (`PortInfo::midi2`) uses the MIDI 2.0 protocol, so its note-on
+  attributes reach the engine in `audio::MidiMessage`, and the other inputs and the output ports use MIDI 1.0; CoreMIDI
+  translates for endpoints of the other protocol. Channel messages are UMP type 2 (MIDI 1.0) or type 4 (MIDI 2.0). A
+  type 4 program change with a valid bank becomes bank select MSB and LSB before the program change, a registered or
+  assignable (RPN or NRPN) controller becomes its four control changes, and a note-on with a 16-bit velocity below 512
+  becomes velocity 1. System common and real-time messages are type 1; SysEx isn't carried yet.
 - **Time.** CoreMIDI stamps input with mach absolute time; the backend turns it into host time. The two clocks drift
   apart by the time the Mac slept, so each conversion reads both clocks. Outputs stamp what is sent for later with its
   mach time and leave the scheduling to CoreMIDI.
@@ -23,9 +26,9 @@ other backends are in [architecture.md](../architecture.md#midi-ports).
   so tests that create CoreMIDI clients of their own list the backend's ports first.
 - **Tests** (`tests/mididevice_tests.cpp`, macOS only): the port contract runs against a loopback of virtual ports the
   test creates itself (a virtual destination that passes everything on to a virtual source of the same name), checks
-  that the ports are noticed coming and going, and also loops through "IAC Driver Bus 1" when the IAC driver is
-  enabled (Audio MIDI Setup). The IAC bus is shared with other applications, so the contract ends every note it
-  sends with a note off (#357). Another test checks that a backend that hasn't listed yet hears of no setup change.
-  A virtual MIDI 2.0 source checks the `midi2` flag, the translation to MIDI 1.0 and that a note-on's attribute
-  arrives. The hidden `[hardware]` contract test covers CoreMIDI too, e.g. with
-  `GNUBASE_TEST_MIDI_LOOPBACK="IAC Driver Bus 1"`.
+  that the ports are noticed coming and going, and also loops through "IAC Driver Bus 1" when the IAC driver is enabled
+  (Audio MIDI Setup). The IAC bus is shared with other applications, so the contract ends every note it sends with a
+  note off (#357). Another test checks that a backend that hasn't listed yet hears of no setup change. A virtual MIDI
+  2.0 source checks the `midi2` flag, the translation to MIDI 1.0 of a note-on's attribute, a program change with a
+  bank, an RPN and an NRPN, and a low-velocity note-on. The hidden `[hardware]` contract test covers CoreMIDI too, e.g.
+  with `GNUBASE_TEST_MIDI_LOOPBACK="IAC Driver Bus 1"`.
