@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -87,6 +88,7 @@ namespace
 	};
 
 	using Colour = Rml::ColourbPremultiplied;
+	constexpr int64_t g_quarter = time::g_ticksPerQuarter;
 
 	size_t count(const std::vector<Rml::Vertex>& vertices, Colour colour)
 	{
@@ -995,37 +997,184 @@ TEST_CASE("part contents show a part's notes as notation in Scores mode", "[unit
 				 "stroke-width: 1dp; }",
 		R"(<part-contents id="contents" scale="10"/>)");
 	auto& contents = fixture.element<ui::PartContents>("contents");
-	ui::PartContents::Part part{
-		1000.0, 2000.0, {{1000.0, 100.0, 60}, {1500.0, 100.0, 64}, {2000.0, 200.0, 67}}, {{1500.0, 0.5}}, false, {}};
+	ui::PartContents::Part part{1000.0, 2000.0,
+		{{1000.0, 100.0, 64, 0, g_quarter}, {1500.0, 100.0, 67, g_quarter, g_quarter},
+			{2000.0, 200.0, 71, 2 * g_quarter, g_quarter}},
+		{{1500.0, 0.5}}, false, {}};
 	part.scores = true;
-	contents.setLanes({{60.0F, {part}}});
+	contents.setLanes({{100.0F, {part}}});
 	std::vector<Rml::Vertex> vertices = fixture.draw();
-	// Three noteheads of 12 vertices and three stems of 4, in red; five staff lines and the controller's bar in blue.
+	// Three filled noteheads of 12 vertices and three stems of 4, in red; the staff and clef in blue.
 	CHECK(count(vertices, red()) == (3 * 12) + (3 * 4));
-	CHECK(count(vertices, blue()) == (5 * 4) + 4);
-	// Staff lines span the part, the highest pitch's notehead on the top line at 118, the lowest on the bottom at 142:
-	// the first notehead is kept inside the part at 500 to 514 by 137 to 147, the last at 593 to 607 by 113 to 123.
-	CHECK(extent(vertices, red()) == std::vector<float>{500.0F, 106.0F, 607.0F, 147.0F});
-	CHECK(extent(vertices, blue()) == std::vector<float>{500.0F, 106.0F, 700.0F, 160.0F});
 	const auto corner = [&vertices](float x, float y, Colour colour)
 	{
 		return std::any_of(vertices.begin(), vertices.end(),
 			[&](const Rml::Vertex& v) { return v.colour == colour && v.position.x == x && v.position.y == y; });
 	};
-	CHECK(corner(500.0F, 106.0F, blue())); // the top staff line's left end
-	CHECK(corner(500.0F, 142.0F, red()));  // the first notehead's left edge
-	CHECK(corner(593.0F, 118.0F, red()));  // the last notehead's left edge
+	// Treble clef, the staff from 110 to 190; the part spans 500 to 700, its first note clear of the clef. E4 and G4
+	// sit on the bottom line and in the space above it, B4 on the middle line.
+	CHECK(corner(500.0F, 110.0F, blue())); // the top staff line's left end
+	CHECK(corner(700.0F, 110.0F, blue())); // and right end
+	CHECK(corner(500.0F, 190.0F, blue())); // the bottom staff line's left end
+	CHECK(corner(530.0F, 190.0F, red()));  // the E4 notehead's left edge
+	CHECK(corner(539.0F, 170.0F, red()));  // the G4 notehead's left edge
+	CHECK(corner(589.0F, 150.0F, red()));  // the B4 notehead's left edge
+	// The controller at half its value: a quarter of the box's height, from its bottom, blue.
+	CHECK(corner(550.0F, 187.0F, blue()));
+	CHECK(corner(550.0F, 200.0F, blue()));
 
-	// Two pitches two octaves apart: each note gets a ledger line past the staff's edges.
-	ui::PartContents::Part wide{1000.0, 2000.0, {{1000.0, 100.0, 60}, {2000.0, 100.0, 84}}, {}, false, {}};
+	// Two pitches two octaves apart: each note gets ledger lines past the staff's edges.
+	ui::PartContents::Part wide{
+		1000.0, 2000.0, {{1000.0, 100.0, 60, 0, g_quarter}, {2000.0, 100.0, 84, g_quarter, g_quarter}}, {}, false, {}};
 	wide.scores = true;
-	contents.setLanes({{60.0F, {wide}}});
+	contents.setLanes({{100.0F, {wide}}});
 	vertices = fixture.draw();
 	CHECK(count(vertices, red()) == (2 * 12) + (2 * 4));
-	CHECK(count(vertices, blue()) == (5 * 4) + (2 * 4)); // the staff and a ledger line above and below
-	CHECK(extent(vertices, blue()) == std::vector<float>{500.0F, 112.0F, 700.0F, 149.0F});
-	CHECK(corner(595.0F, 112.0F, blue())); // the upper ledger line
-	CHECK(corner(500.0F, 148.0F, blue())); // the lower one, kept inside the part
+	// The staff from 130 to 170, and a ledger line above and below, with the lower one inside the part.
+	CHECK(corner(512.0F, 180.0F, blue()));
+	CHECK(corner(591.0F, 120.0F, blue()));
+}
+
+TEST_CASE("part contents draw note values, flags and beams in Scores mode", "[unit]")
+{
+	// #2782: whole and half notes have hollow noteheads, whole notes no stem, shorter notes flags or beams from their
+	// lengths and the part's time signature, with the tempo-map ticks the event display gives them.
+	OneWindow fixture;
+	fixture.show("part-contents { width: 400dp; height: 100dp; color: #ff0000; stroke-color: #0000ff; "
+				 "stroke-width: 1dp; }",
+		R"(<part-contents id="contents" scale="10"/>)");
+	auto& contents = fixture.element<ui::PartContents>("contents");
+	const auto drawPart = [&](std::vector<ui::PartContents::Note> notes, int beats = 4, int beatType = 4)
+	{
+		ui::PartContents::Part part{1000.0, 2000.0, std::move(notes), {}, false, {}};
+		part.scores = true;
+		part.beats = beats;
+		part.beatType = beatType;
+		contents.setLanes({{100.0F, {part}}});
+		return fixture.draw();
+	};
+	const auto corner = [](const std::vector<Rml::Vertex>& vertices, float x, float y, Colour colour)
+	{
+		return std::any_of(vertices.begin(), vertices.end(),
+			[&](const Rml::Vertex& v) { return v.colour == colour && v.position.x == x && v.position.y == y; });
+	};
+
+	// A whole note: a hollow ring of 48 vertices, no stem.
+	std::vector<Rml::Vertex> vertices = drawPart({{1000.0, 100.0, 71, 0, 4 * g_quarter}});
+	CHECK(count(vertices, red()) == 48);
+	CHECK(extent(vertices, red()) == std::vector<float>{530.0F, 142.0F, 552.0F, 158.0F});
+
+	// A half note: the ring and a stem.
+	vertices = drawPart({{1000.0, 100.0, 71, 0, 2 * g_quarter}});
+	CHECK(count(vertices, red()) == 48 + 4);
+	CHECK(extent(vertices, red()) == std::vector<float>{530.0F, 110.0F, 552.0F, 158.0F});
+
+	// A quarter note: a filled ellipse and a stem.
+	vertices = drawPart({{1000.0, 100.0, 71, 0, g_quarter}});
+	CHECK(count(vertices, red()) == 12 + 4);
+	CHECK(extent(vertices, red()) == std::vector<float>{530.0F, 110.0F, 552.0F, 158.0F});
+
+	// An eighth note alone in its beat: filled head, stem and one flag.
+	vertices = drawPart({{1000.0, 100.0, 71, 0, g_quarter / 2}});
+	CHECK(count(vertices, red()) == 12 + 4 + 4);
+	CHECK(extent(vertices, red()) == std::vector<float>{530.0F, 110.0F, 561.0F, 158.0F});
+
+	// Two eighths in one beat are beamed: stems and one beam, no flags.
+	vertices = drawPart({{1000.0, 100.0, 71, 0, g_quarter / 2}, {1800.0, 100.0, 71, g_quarter / 2, g_quarter / 2}});
+	CHECK(count(vertices, red()) == (2 * (12 + 4)) + 4);
+	CHECK(corner(vertices, 549.0F, 110.0F, red())); // the beam's upper left corner
+
+	// Two eighths in different beats of 4/4 have flags; in 6/8, three eighths share a beat, so they beam.
+	vertices = drawPart({{1000.0, 100.0, 71, 0, g_quarter / 2}, {1800.0, 100.0, 71, g_quarter, g_quarter / 2}});
+	CHECK(count(vertices, red()) == 2 * (12 + 4 + 4));
+	vertices = drawPart({{1000.0, 100.0, 71, 0, g_quarter / 2}, {1800.0, 100.0, 71, g_quarter, g_quarter / 2}}, 6, 8);
+	CHECK(count(vertices, red()) == (2 * (12 + 4)) + 4);
+
+	// A sixteenth note has two flags; two in one beat share two beams.
+	vertices = drawPart({{1000.0, 100.0, 71, 0, g_quarter / 4}});
+	CHECK(count(vertices, red()) == 12 + 4 + (2 * 4));
+	vertices = drawPart({{1000.0, 100.0, 71, 0, g_quarter / 4}, {1800.0, 100.0, 71, g_quarter / 4, g_quarter / 4}});
+	CHECK(count(vertices, red()) == (2 * (12 + 4)) + (2 * 4));
+}
+
+TEST_CASE("part contents spell notes by key and draw accidentals in Scores mode", "[unit]")
+{
+	// #2782: notes are spelled by the major key, with sharps or flats in the key's direction and double accidentals
+	// where the key gives them; their accidental shows before the notehead.
+	OneWindow fixture;
+	fixture.show("part-contents { width: 400dp; height: 100dp; color: #ff0000; stroke-color: #0000ff; "
+				 "stroke-width: 1dp; }",
+		R"(<part-contents id="contents" scale="10"/>)");
+	auto& contents = fixture.element<ui::PartContents>("contents");
+	const auto drawPart = [&](int keySignature, int pitch)
+	{
+		ui::PartContents::Part part{1000.0, 2000.0, {{1000.0, 100.0, pitch, 0, 4 * g_quarter}}, {}, false, {}};
+		part.scores = true;
+		part.keySignature = keySignature;
+		contents.setLanes({{100.0F, {part}}});
+		return fixture.draw();
+	};
+
+	// C major: pitch 73 is C sharp, on the C line at 140, with a sharp sign (16 vertices).
+	std::vector<Rml::Vertex> vertices = drawPart(0, 73);
+	CHECK(count(vertices, red()) == 48 + 16);
+	CHECK(extent(vertices, red()) == std::vector<float>{530.0F, 129.0F, 564.0F, 151.0F});
+	// F major: the same pitch is D flat, one diatonic step higher at 130, with a flat sign.
+	vertices = drawPart(-1, 73);
+	CHECK(count(vertices, red()) == 48 + 16);
+	CHECK(extent(vertices, red()) == std::vector<float>{530.0F, 119.0F, 564.0F, 141.0F});
+	// F major's B is flat: B flat at 150 has a flat sign, B natural at 150 none.
+	vertices = drawPart(-1, 70);
+	CHECK(count(vertices, red()) == 48 + 16);
+	vertices = drawPart(-1, 71);
+	CHECK(count(vertices, red()) == 48);
+	// G sharp major has F double sharp in its scale: pitch 67 is spelled F double sharp, 32 vertices of accidentals.
+	vertices = drawPart(8, 67);
+	CHECK(count(vertices, red()) == 48 + 32);
+	CHECK(extent(vertices, red()) == std::vector<float>{530.0F, 169.0F, 574.0F, 191.0F});
+	// A key with a double flat in its scale, pitch 69 as B double flat: 32 vertices of accidentals.
+	vertices = drawPart(-8, 69);
+	CHECK(count(vertices, red()) == 48 + 32);
+}
+
+TEST_CASE("part contents choose treble and bass clefs from the part's range in Scores mode", "[unit]")
+{
+	// #2782: a part's clef comes from its range; the staff and notes sit at that clef's pitches.
+	OneWindow fixture;
+	fixture.show("part-contents { width: 400dp; height: 100dp; color: #ff0000; stroke-color: #0000ff; "
+				 "stroke-width: 1dp; }",
+		R"(<part-contents id="contents" scale="10"/>)");
+	auto& contents = fixture.element<ui::PartContents>("contents");
+	const auto corner = [](const std::vector<Rml::Vertex>& vertices, float x, float y, Colour colour)
+	{
+		return std::any_of(vertices.begin(), vertices.end(),
+			[&](const Rml::Vertex& v) { return v.colour == colour && v.position.x == x && v.position.y == y; });
+	};
+
+	// A high part (B4 to E5) takes treble clef, its staff from 110 to 190 and B4 on its middle line at 150.
+	ui::PartContents::Part high{
+		1000.0, 2000.0, {{1000.0, 100.0, 71, 0, g_quarter}, {2000.0, 100.0, 76, g_quarter, g_quarter}}, {}, false, {}};
+	high.scores = true;
+	contents.setLanes({{100.0F, {high}}});
+	std::vector<Rml::Vertex> vertices = fixture.draw();
+	CHECK(corner(vertices, 500.0F, 110.0F, blue())); // the top staff line's left end
+	CHECK(corner(vertices, 700.0F, 110.0F, blue()));
+	CHECK(corner(vertices, 500.0F, 190.0F, blue())); // the bottom staff line's left end
+	CHECK(corner(vertices, 530.0F, 150.0F, red()));  // B4's notehead left edge, on the middle line
+	CHECK(corner(vertices, 589.0F, 120.0F, red()));  // E5's notehead left edge, in the space below the top line
+
+	// A low part (C2 to C3) takes bass clef, its staff from 130 to 170 and C3 at 155, with ledger lines below.
+	ui::PartContents::Part low{
+		1000.0, 2000.0, {{1000.0, 100.0, 48, 0, g_quarter}, {2000.0, 100.0, 36, g_quarter, g_quarter}}, {}, false, {}};
+	low.scores = true;
+	contents.setLanes({{100.0F, {low}}});
+	vertices = fixture.draw();
+	CHECK(corner(vertices, 500.0F, 130.0F, blue())); // the top staff line's left end
+	CHECK(corner(vertices, 700.0F, 130.0F, blue()));
+	CHECK(corner(vertices, 500.0F, 170.0F, blue())); // the bottom staff line's left end
+	CHECK(corner(vertices, 515.0F, 155.0F, red()));  // C3's notehead left edge
+	CHECK(corner(vertices, 591.0F, 180.0F, blue())); // C2's upper ledger line
+	CHECK(corner(vertices, 591.0F, 190.0F, blue())); // its lower ledger line
 }
 
 TEST_CASE("part contents show a drum part's notes as diamonds and controllers at their brightness", "[unit]")

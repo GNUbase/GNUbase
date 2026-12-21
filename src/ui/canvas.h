@@ -49,6 +49,10 @@ namespace gnubase::ui
 	// A color as "#rrggbb" for TimeSpan::color: opaque, or 0 if it isn't one.
 	uint32_t spanColor(const std::string& text);
 
+	// The major key signature in fifths for a project root key name ("C" 0, "G" 1, "F" -1, "C#" 7, "G#" 8, ...),
+	// 0 for none: sharps positive, flats negative, and beyond 7 for the sharp-spelled black keys.
+	int keySignatureForRoot(const std::string& rootKey);
+
 	// Base of the canvas elements. The attributes start (the timeline position at the left edge, default 0) and scale
 	// (units per dp, default 1) are the time axis, or start and end (the position at the right edge, past start),
 	// which fit that stretch into the element's width whatever it is; scroll-top (dp, default 0) scrolls vertically.
@@ -220,8 +224,10 @@ namespace gnubase::ui
 	// dimmer (brightened), controller-brightness (Controller Brightness) the controllers. A part with drums shows its
 	// notes as drum symbols: diamonds a line high, at least 4 dp, centred on their starts inside the part's box, in
 	// rows in its drum map's order, as the drum editor has them. A part with scores (Part Data Mode Scores) shows its
-	// notes as noteheads with stems on a five-line staff in stroke-color, the staff centred on their diatonic range,
-	// with ledger lines past it and their noteheads inside the part's box.
+	// notes as noteheads with stems on a five-line staff in stroke-color, the clef chosen from their range, with
+	// ledger lines past it, hollow heads for half and whole notes, flags or beams for shorter notes grouped by the
+	// part's time signature, and key-aware spellings and accidentals from its key signature, the noteheads inside the
+	// part's box.
 	class PartContents final : public Canvas
 	{
 	public:
@@ -230,6 +236,8 @@ namespace gnubase::ui
 			double start = 0.0;
 			double length = 0.0;
 			int pitch = 0;
+			int64_t ticks = 0;       // its position in project ticks, for beams
+			int64_t lengthTicks = 0; // its length in project ticks, for its note value
 		};
 		struct Controller
 		{
@@ -246,7 +254,10 @@ namespace gnubase::ui
 			std::vector<int> drumRows;           // by pitch, its sound's row in the drum map's order, from 0 at the top
 			uint64_t id = 0;                     // the part's id, for a drag that moves it
 			bool muted = false;
-			bool scores = false; // its notes as notation on a staff
+			bool scores = false;  // its notes as notation on a staff
+			int keySignature = 0; // sharps positive, flats negative, for spelling notes
+			int beats = 4;        // the time signature at its start, for grouping beams
+			int beatType = 4;
 
 			double end() const { return start + length; }
 			// A note's row, the highest at the top: its pitch, or with drums its row in the drum map's order.
@@ -272,11 +283,13 @@ namespace gnubase::ui
 		bool drawsWith(const Rml::ElementAttributes& changed) const override;
 
 	private:
-		// What setLanes works out for each part: its pitch range and its longest note.
+		// What setLanes works out for each part: its pitch range, its spelled diatonic range and its longest note.
 		struct Range
 		{
 			int lowest = 0;
 			int highest = 0;
+			int lowestStep = 41;
+			int highestStep = 41;
 			double longest = 0.0;
 		};
 
