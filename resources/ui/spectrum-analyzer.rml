@@ -80,7 +80,20 @@
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
 
-		local noteNames = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}
+		local noteNames = {
+			gnubase.ui.translate{id="spectrum.noteC"},
+			gnubase.ui.translate{id="spectrum.noteCSharp"},
+			gnubase.ui.translate{id="spectrum.noteD"},
+			gnubase.ui.translate{id="spectrum.noteDSharp"},
+			gnubase.ui.translate{id="spectrum.noteE"},
+			gnubase.ui.translate{id="spectrum.noteF"},
+			gnubase.ui.translate{id="spectrum.noteFSharp"},
+			gnubase.ui.translate{id="spectrum.noteG"},
+			gnubase.ui.translate{id="spectrum.noteGSharp"},
+			gnubase.ui.translate{id="spectrum.noteA"},
+			gnubase.ui.translate{id="spectrum.noteASharp"},
+			gnubase.ui.translate{id="spectrum.noteB"}
+		}
 
 		local function note(frequency)
 			local nearest = math.floor(69 + (12 * math.log(frequency / 440, 2)) + 0.5)
@@ -89,16 +102,22 @@
 
 		local function channelName(index, count)
 			if count == 1 then
-				return "Mono"
+				return gnubase.ui.translate{id="spectrum.channelMono"}
 			end
 			if count == 2 then
-				return index == 1 and "Left" or "Right"
+				if index == 1 then
+					return gnubase.ui.translate{id="spectrum.channelLeft"}
+				end
+				return gnubase.ui.translate{id="spectrum.channelRight"}
 			end
-			return "Channel " .. index
+			return gnubase.ui.translate{id="spectrum.channelNumber", arguments={number=tostring(index)}}
 		end
 
 		local function levelText(level)
-			return level and string.format("%.1f dB", level) or "-oo dB"
+			if level then
+				return gnubase.ui.translate{id="spectrum.decibels", arguments={value=string.format("%.1f", level)}}
+			end
+			return gnubase.ui.translate{id="spectrum.decibelsInfinity"}
 		end
 
 		-- One channel as bars, or every channel as a separate thin curve.
@@ -157,7 +176,8 @@
 						escape(channelName(i, count)) .. "</option>"
 				end
 				if count > 1 then
-					options[#options + 1] = '<option value="0">All Channels</option>'
+					options[#options + 1] = '<option value="0">' ..
+						escape(gnubase.ui.translate{id="spectrum.allChannels"}) .. "</option>"
 				end
 				document:GetElementById("sa-channel").inner_rml = table.concat(options)
 				dialog.channel = 1
@@ -202,12 +222,17 @@
 		function dialog.show(document, index, channel)
 			local frequency = dialog.result.frequencies[index]
 			local levels = dialog.result.channels[channel].levels
-			local text = string.format("%s  %.1f Hz  %s  %s", channelName(channel, #dialog.result.channels),
-				frequency, note(frequency), levelText(levels[index]))
+			local text = gnubase.ui.translate{id="spectrum.value", arguments={
+				channel=channelName(channel, #dialog.result.channels),
+				frequency=gnubase.ui.translate{id="spectrum.hertz", arguments={value=string.format("%.1f", frequency)}},
+				note=note(frequency), level=levelText(levels[index])}}
 			if dialog.reference then
 				local from = dialog.result.channels[dialog.reference.channel].levels[dialog.reference.index]
 				local to = levels[index]
-				text = text .. "  D: " .. ((from and to) and string.format("%.1f dB", to - from) or "-")
+				local difference = (from and to) and
+					gnubase.ui.translate{id="spectrum.decibels", arguments={value=string.format("%.1f", to - from)}}
+					or "-"
+				text = text .. gnubase.ui.translate{id="spectrum.difference", arguments={value=difference}}
 			end
 			document:GetElementById("sa-value"):SetAttribute("index", tostring(index))
 			document:GetElementById("sa-value").inner_rml = escape(text)
@@ -247,9 +272,10 @@
 		end
 	</script>
 </head>
-<body onshow="SpectrumAnalyzer.load(document)" onunload="if SpectrumAnalyzer.job then SpectrumAnalyzer.job.close() end">
+<body onshow="SpectrumAnalyzer.load(document)" onunload="if SpectrumAnalyzer.job then SpectrumAnalyzer.job.close() end"
+	data-i18n-document-title="spectrum.title">
 	<dialog id="spectrum-analyzer-dialog">
-		<div class="dialog-titlebar">Spectrum Analyzer</div>
+		<div class="dialog-titlebar" data-i18n="spectrum.title">Spectrum Analyzer</div>
 		<div class="row">
 			<select id="sa-channel" onchange="SpectrumAnalyzer.chooseChannel(document)"/>
 			<div id="sa-value"/>
@@ -259,9 +285,9 @@
 				onmousedown="SpectrumAnalyzer.press(document, event)"/>
 		</div>
 		<div class="row buttons">
-			<label for="sa-zoom">Zoom</label>
+			<label for="sa-zoom" data-i18n="spectrum.zoom">Zoom</label>
 			<slider id="sa-zoom" min="1" max="8" step="1" value="1" onchange="SpectrumAnalyzer.zoom(document)"/>
-			<button id="sa-close" class="primary" result="ok">Close</button>
+			<button id="sa-close" class="primary" result="ok" data-i18n="common.close">Close</button>
 		</div>
 	</dialog>
 </body>

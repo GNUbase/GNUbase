@@ -87,11 +87,14 @@ follows its job's progress without waiting on the UI thread, shows failures, and
 Analyze or Auto request cancels the previous job and ignores its later results. Statistics analyzes selected events
 successively, showing each table as it finishes.
 
-Audio > Spectrum Analyzer and Audio > Statistics capture the pool's selected whole clips, including unused clips, when
-the pool has focus in the lower zone. The same commands, `audio.spectrumAnalyzer` and `audio.statistics`, target the
-pool selection in its own window. They are disabled there without selected clips. In the project zone they use selected
-events instead. Analysis creates no events or undo steps; Statistics shows one table per clip and Spectrum Analyzer
-shows the first clip. Existing analysis windows keep their captured sources when raised again.
+The Spectrum Analyzer takes its window title, title bar, labels, channel names, note names, levels and reference
+difference from the string table (`spectrum.*` and `common.*`), as do the native window titles of all three dialogs
+([localization.md](localization.md)). Audio > Spectrum Analyzer and Audio > Statistics capture the pool's selected whole
+clips, including unused clips, when the pool has focus in the lower zone. The same commands, `audio.spectrumAnalyzer`
+and `audio.statistics`, target the pool selection in its own window. They are disabled there without selected clips. In
+the project zone they use selected events instead. Analysis creates no events or undo steps; Statistics shows one table
+per clip and Spectrum Analyzer shows the first clip. Existing analysis windows keep their captured sources when raised
+again.
 
 Audio > Advanced > Detect Silence also opens for the pool's selected clips, including unused ones: the same command,
 `audio.detectSilence`, captures them as whole-clip sources, and the dialog analyzes the whole clip with the same
@@ -216,3 +219,6 @@ retain the channel-count fallback.
   read, and the channel of a stereo clip that its selector chooses; all three dialogs remaining responsive during held
   analysis jobs and cancelling pending analysis or processing when closed; All Channels with a reference across two
   curves, and zoom preserving that reference.
+
+`tests/localizeddialogs_ui_tests.cpp` audits the Spectrum Analyzer in pseudo mode with a stereo clip: its channel
+selector, left and right channel values, All Channels and a reference difference.
