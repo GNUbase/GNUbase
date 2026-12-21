@@ -2549,5 +2549,19 @@
 	"trackVisibility.updateConfiguration": "Update Configuration",
 	"warpMode.freeWarp": "Free Warp",
 	"warpMode.warpGrid": "Warp Grid",
-	"warpMode.warpGridFollow": "Warp Grid (musical events follow)"
+	"warpMode.warpGridFollow": "Warp Grid (musical events follow)",
+	"profiles.activate": "Activate Profile",
+	"profiles.active": "{name} (active)",
+	"profiles.allFiles": "All files",
+	"profiles.becomesActive": "The profile {name} becomes active when GNUbase starts again.",
+	"profiles.duplicate": "Duplicate",
+	"profiles.export": "Export",
+	"profiles.exportTitle": "Export Profile",
+	"profiles.filter": "GNUbase profiles",
+	"profiles.import": "Import",
+	"profiles.importTitle": "Import Profile",
+	"profiles.new": "New",
+	"profiles.rename": "Rename",
+	"profiles.title": "Profile Manager",
+	"profiles.unfinished": "GNUbase didn't finish switching profiles and couldn't put the settings of the profile {name} back, so they may be half of each profile's. It tries again when it starts next, which overwrites what you change until then."
 }
