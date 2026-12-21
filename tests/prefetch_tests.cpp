@@ -342,18 +342,19 @@ TEST_CASE("prefetch stops when the links are full, and flushing starts them at w
 	player.graph.flushPrefetch();
 	CHECK(player.graph.prefetchLead() == 0);
 
-	// Playback jumps: the links fill again from the new position, and what was queued for the old one is gone.
+	// Playback jumps to a position whose first frames have no note-on (the next is at 1040): the links fill again from
+	// there, and the note-ons queued for the old position (80, 120, 160) are gone, or they would sound at offset 0.
 	Player jumped(positional({g_block, g_blocks}), 3);
 	jumped.play(32, 64);
 	REQUIRE(jumped.graph.prefetchLead() > 0);
 	jumped.graph.flushPrefetch();
-	jumped.head = jumped.played = 1000;
+	jumped.head = jumped.played = 1010;
 	jumped.out.clear();
 	jumped.outRight.clear();
 	jumped.play(32, 256);
 
 	Player reference(positional({}), 3);
-	reference.head = reference.played = 1000;
+	reference.head = reference.played = 1010;
 	reference.play(32, 256);
 	REQUIRE(reference.out.size() == 256);
 	CHECK(jumped.out == reference.out);
