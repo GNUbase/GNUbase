@@ -565,10 +565,8 @@ TEST_CASE("a project loads without processes that don't fit the clip, with warni
 	REQUIRE(warnings.size() == 5);
 	const auto warned = [&warnings](const std::string& text)
 	{
-		for (const Json& warning : warnings)
-			if (warning.get<std::string>().find(text) != std::string::npos)
-				return true;
-		return false;
+		return std::any_of(warnings.begin(), warnings.end(),
+			[&text](const Json& warning) { return warning.get<std::string>().find(text) != std::string::npos; });
 	};
 	CHECK(warned("Stereo Flip"));
 	CHECK(warned("needs points"));

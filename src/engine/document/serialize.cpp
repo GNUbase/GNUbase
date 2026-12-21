@@ -3425,6 +3425,77 @@ namespace gnubase::engine
 			if (!clip.processes.empty())
 				clip.sourceMedia = source->first;
 		}
+
+		// The highest id of any object in the project, offline processes included; without a counter, ids continue
+		// after it.
+		ObjectId highestId(const Project& project)
+		{
+			ObjectId highest = 0;
+			const auto see = [&highest](ObjectId id) { highest = std::max(highest, id); };
+			for (const Bus& bus : project.busses)
+				see(bus.id);
+			for (const auto& [id, track] : project.trackById)
+				see(id);
+			for (const auto& [id, channel] : project.channels)
+				see(id);
+			for (const auto& [id, slot] : project.slots)
+				see(id);
+			for (const auto& [id, media] : project.media)
+				see(id);
+			for (const auto& [id, clip] : project.clips)
+			{
+				see(id);
+				for (const OfflineProcess& process : clip.processes)
+					see(process.id);
+			}
+			for (const auto& [id, folder] : project.poolFolders)
+				see(id);
+			// The events and parts of the inactive track versions too.
+			forEveryEventAndPart(
+				project,
+				[&see](const AudioEvent& event, bool)
+				{
+					see(event.id);
+					see(event.front);
+				},
+				[&see](const AudioPart& part, bool) { see(part.id); },
+				[&see](const MidiPart& part, bool)
+				{
+					see(part.id);
+					for (const auto& [noteId, note] : part.notes)
+						see(noteId);
+					for (const auto& [controllerId, controller] : part.controllers)
+						see(controllerId);
+				});
+			for (const auto& [id, marker] : project.markers)
+				see(id);
+			for (const auto& [id, group] : project.linkGroups)
+				see(id);
+			for (const auto& [id, map] : project.drumMaps)
+				see(id);
+			for (const auto& [id, map] : project.articulationMaps)
+				see(id);
+			for (const auto& [id, pattern] : project.patterns)
+				see(id);
+			for (const auto& [id, lane] : project.automation)
+			{
+				see(id);
+				for (const auto& [pointId, point] : lane.points)
+					see(pointId);
+				for (const auto& [pointId, point] : lane.trim)
+					see(pointId);
+			}
+			for (const ArrangerEvent& event : project.arranger.events)
+				see(event.id);
+			for (const ArrangerChain& chain : project.arranger.chains)
+				see(chain.id);
+			for (const TransposeEvent& event : project.transpose.events)
+				see(event.id);
+			for (const std::vector<ChordEvent>* events : {&project.chords.events, &project.chords.scales})
+				for (const ChordEvent& event : *events)
+					see(event.id);
+			return highest;
+		}
 	}
 
 	Project projectFromJson(const Json& json, std::vector<std::string>* warnings)
@@ -4181,70 +4252,7 @@ namespace gnubase::engine
 			metronome::apply(project.metronome, *found, false);
 
 		// Without a counter, ids continue after the highest one.
-		ObjectId highest = 0;
-		const auto see = [&highest](ObjectId id) { highest = std::max(highest, id); };
-		for (const Bus& bus : project.busses)
-			see(bus.id);
-		for (const auto& [id, track] : project.trackById)
-			see(id);
-		for (const auto& [id, channel] : project.channels)
-			see(id);
-		for (const auto& [id, slot] : project.slots)
-			see(id);
-		for (const auto& [id, media] : project.media)
-			see(id);
-		for (const auto& [id, clip] : project.clips)
-		{
-			see(id);
-			for (const OfflineProcess& process : clip.processes)
-				see(process.id);
-		}
-		for (const auto& [id, folder] : project.poolFolders)
-			see(id);
-		// The events and parts of the inactive track versions too.
-		forEveryEventAndPart(
-			project,
-			[&see](const AudioEvent& event, bool)
-			{
-				see(event.id);
-				see(event.front);
-			},
-			[&see](const AudioPart& part, bool) { see(part.id); },
-			[&see](const MidiPart& part, bool)
-			{
-				see(part.id);
-				for (const auto& [noteId, note] : part.notes)
-					see(noteId);
-				for (const auto& [controllerId, controller] : part.controllers)
-					see(controllerId);
-			});
-		for (const auto& [id, marker] : project.markers)
-			see(id);
-		for (const auto& [id, group] : project.linkGroups)
-			see(id);
-		for (const auto& [id, map] : project.drumMaps)
-			see(id);
-		for (const auto& [id, map] : project.articulationMaps)
-			see(id);
-		for (const auto& [id, pattern] : project.patterns)
-			see(id);
-		for (const auto& [id, lane] : project.automation)
-		{
-			see(id);
-			for (const auto& [pointId, point] : lane.points)
-				see(pointId);
-			for (const auto& [pointId, point] : lane.trim)
-				see(pointId);
-		}
-		for (const ArrangerEvent& event : project.arranger.events)
-			see(event.id);
-		for (const ArrangerChain& chain : project.arranger.chains)
-			see(chain.id);
-		for (const TransposeEvent& event : project.transpose.events)
-			see(event.id);
-		for (const std::vector<ChordEvent>* events : {&project.chords.events, &project.chords.scales})
-			for (const ChordEvent& event : *events)
-				see(event.id);
+		const ObjectId highest = highestId(project);
 		// Lua's integers are signed. Reject files whose ids (or next allocation) would silently become negative in
 		// scripts, and check before highest + 1 can overflow. Reserve the last signed integer for the counter.
 		const auto luaLimit = static_cast<ObjectId>(std::numeric_limits<int64_t>::max());
