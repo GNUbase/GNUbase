@@ -38,13 +38,15 @@ docking system the panel.
   `.help-panel` (`.help-name`, `.help-description`, `.help-keys`, `.help-link`) read the help for it; `ui::helpFor`
   does so in C++ tests. The `ui_dom` of the window with the panel in a window of its own shows the same.
 - **Coverage.** Every document of `resources/ui` has a `help` on its `<body>`, so that the controls of a dialog say
-  what the dialog does when they have nothing of their own; the project window's menus, toolbar and clickable status
-  fields have texts of their own. Controls that C++ makes, such as the panels' and the track list's rows, need a `title`
+  what the dialog does when they have nothing of their own, except two: `project.rml` has texts per item (its menus,
+  toolbar and clickable status fields), and `transport.rml` is a fragment that `app::AppUi` fills into other documents,
+  so it has one `help` per section, which the buttons that pass parameters (Punch In, Cycle, Record and the others)
+  take. Controls that C++ makes, such as the panels' and the track list's rows, need a `title`
   or a `help` where they are made, and the editors' and the mixer's panels have none yet.
 - **Tests:** `tests/helppanel_tests.cpp` moves the mouse over a toolbar button and a menu item and reads the panel: name,
   description, keys as assigned (also after a new binding) and "none assigned"; the panel keeps what it shows while
   the mouse is in it, and its link opens the page through the app's open-URL hook; the panel in a window of its own
   follows the mouse in the project window; `window.help` shows and hides the panel and has its menu item; an item that passes parameters
   shows the help of its submenu and not its command's description; every button, menu item, field and clickable element
-  of every document of `resources/ui`, loaded into a window of its own, has a description from `help` or from a command
+  of every document of `resources/ui`, loaded into a window of its own (a fragment into the body of one, as `AppUi` does), has a description from `help` or from a command
   that the registry describes; and every `help-link` names a page of `docs/features`. `tests/localization_tests.cpp` checks that every `data-i18n-help` text exists.

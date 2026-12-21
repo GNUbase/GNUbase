@@ -8,6 +8,7 @@
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/helppanel.h"
+#include "ui/localization.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -180,8 +181,20 @@ TEST_CASE("every interactive element of every UI document has a help text", "[ui
 	size_t controls = 0;
 	for (const std::filesystem::path& file : files)
 	{
-		Rml::ElementDocument* document = context.LoadDocument(file.generic_u8string());
 		INFO(file.filename().u8string());
+		// A file without <rml> is a fragment that C++ fills into another document, as AppUi::transportControls
+		// does: into a body, where it is localized, like there.
+		const std::string text = test::readText(file);
+		Rml::ElementDocument* document = nullptr;
+		if (text.find("<rml") == std::string::npos)
+		{
+			document = context.LoadDocumentFromMemory("<rml><body/></rml>");
+			REQUIRE(document != nullptr);
+			document->SetInnerRML(text);
+			ui::localize(*document, app.appUi().strings());
+		}
+		else
+			document = context.LoadDocument(file.generic_u8string());
 		REQUIRE(document != nullptr);
 		Rml::ElementList found;
 		document->QuerySelectorAll(found, g_interactive);
