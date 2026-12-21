@@ -210,7 +210,7 @@ jobs:
         # Four tests at a time, one per core of the hosted runners; [realtime] tests still run alone (tests/CMakeLists.txt).
         env:
           GNUBASE_REQUIRE_GPU: ${{ runner.os != 'macOS' && '1' || '0' }}
-        run: ctest --preset ${{ matrix.preset }} -C Release --parallel 4
+        run: ctest --preset ${{ matrix.preset }} -C Release --parallel 4 -LE benchmark
 
       # ctest shows a passing test's output only with -V, so a race test that the wall-clock budget cut short would pass
       # without a trace (tests/meter_tests.cpp, g_raceBudget). Its warning is in ctest's log; this lists them.
@@ -472,14 +472,15 @@ jobs:
           path: .ccache
           key: ccache-${{ matrix.key }}-${{ github.sha }}
 
-      # Pull requests leave out the [ui] tests (-LE ui): under a sanitizer they took 80 to 86 % of the test time, about
-      # an hour per shard (Dec 2026), and every pull request runs them unsanitized on Windows and Linux. Pushes to main
-      # run them all, so a fault that only a UI test reaches shows on main and is fixed there at once.
+      # Pull requests leave out the [ui] tests: under a sanitizer they took 80 to 86 % of the test time, about an hour
+      # per shard (Dec 2026), and every pull request runs them unsanitized on Windows and Linux. Pushes to main run them
+      # all, so a fault that only a UI test reaches shows on main and is fixed there at once. The [benchmark] tests
+      # measure timings and run only on demand (ctest -L benchmark).
       - name: Test
         env:
           GNUBASE_REQUIRE_GPU: 1
-          SKIP_UI: ${{ github.event_name == 'pull_request' && '-LE ui' || '' }}
-        run: ctest --preset linux-clang --parallel ${{ matrix.tests }} ${{ matrix.shard }} $SKIP_UI
+          LABEL_EXCLUDE: ${{ github.event_name == 'pull_request' && 'ui|benchmark' || 'benchmark' }}
+        run: ctest --preset linux-clang --parallel ${{ matrix.tests }} ${{ matrix.shard }} -LE "$LABEL_EXCLUDE"
 
       # ctest shows a passing test's output only with -V, so a race test that the wall-clock budget cut short would pass
       # without a trace (tests/meter_tests.cpp, g_raceBudget). Its warning is in ctest's log; this lists them.
