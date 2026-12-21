@@ -5,9 +5,11 @@
 // tests/controllernames_tests.cpp checks the engine's side.
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
+#include "ui/pseudolocale.h"
 #include "ui/shell.h"
 #include "ui/tracklist.h"
 #include "uiapp.h"
@@ -35,7 +37,7 @@ namespace
 	// A MIDI track with a one-bar part and a CC 74 event in it.
 	struct Fixture
 	{
-		Fixture()
+		explicit Fixture(bool pseudo = false) : app({1200, 800}, pseudo)
 		{
 			const Json added = app.call("track.add", {{"type", "midi"}});
 			track = added.at("track").at("id").get<uint64_t>();
@@ -74,7 +76,7 @@ namespace
 			app.call("midiController.setName", parameters);
 		}
 
-		test::UiApp app{{1200, 800}};
+		test::UiApp app;
 		uint64_t track = 0;
 		uint64_t channel = 0;
 		uint64_t part = 0;
@@ -338,4 +340,51 @@ TEST_CASE("a name with markup characters shows as typed in the MIDI Controller S
 	REQUIRE(
 		f.app.waitUntil([&] { return f.text("#visible-controllers > [value=\"74\"]", window) == typed + " (CC 74)"; }));
 	CHECK(f.elements("#visible-controllers > [value=\"1\"]", window).empty());
+}
+
+TEST_CASE("the MIDI Controller Setup has no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f(true);
+	f.app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", Json::array({1})}});
+	f.app.call("settings.set",
+		{{"key", "ui.parameterControllers"},
+			{"value", {{"registered", Json::array({0})}, {"assignable", Json::array()}}}});
+	f.name(74, "Filter <Cutoff>");
+	f.app.call("midiController.setName", {{"kind", "registered"}, {"number", 0}, {"name", "Expression"}});
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({f.part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() != nullptr; }));
+	const ui::WindowId window = f.app.appUi().editorWindowId();
+	f.click("#controller-lane-setup", window);
+	const std::string item = "#controller-setup-menu #controller-available";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(item, window).at(0).at("visible") == true; }));
+	f.click(item, window);
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#controller-setup-dialog", window).empty(); }));
+
+	const auto audit = [&]
+	{
+		const Json elements = f.app.ui().dom(window, "#controller-setup-dialog", 64).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements[0].dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	audit();
+	// The tree's folders that Lua builds are translated, while the controller labels stay user data.
+	CHECK(f.text(R"(#hidden-controllers > [value="kind:cc"])", window) == ui::pseudoLocalize("Control Changes (CC)"));
+	CHECK(f.text(R"(#visible-controllers > [value="kind:registered"])", window) ==
+		ui::pseudoLocalize("Registered Controllers (RPN)"));
+	CHECK(f.text(R"(#hidden-controllers > [value="kind:assignable"])", window) ==
+		ui::pseudoLocalize("Assignable Controllers (NRPN)"));
+	CHECK(test::translated(f.text(R"(#visible-controllers > [value="bank:registered:0"])", window)));
+	CHECK(!test::translated(f.text(R"(#hidden-controllers > [value="1"])", window)));
+	// Opening a bank adds its controllers as user data too, and Expand All and Collapse All keep it so.
+	f.click("#controllers-collapse", window);
+	f.click(R"(#hidden-controllers > [value="kind:registered"] .tree-toggle)", window);
+	f.click(R"(#hidden-controllers > [value="bank:registered:0"] .tree-toggle)", window);
+	REQUIRE(f.app.waitUntil(
+		[&] { return !f.elements(R"(#hidden-controllers > [value="registered:1"])", window).empty(); }));
+	audit();
+	f.click("#controllers-collapse", window);
+	audit();
+	f.click("#controllers-expand", window);
+	audit();
 }

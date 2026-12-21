@@ -256,6 +256,7 @@ namespace gnubase::ui
 		void showSendMenu(Rml::Element& row);
 		void sendMenuClick(bool addEffect);
 		void showDirectRoutingMenu(Rml::Element& section);
+		void showPannerMenu(Rml::Element& control);
 		// The channels Copy and Paste of the Functions menu work on, in the mixer's order: the selected ones, or the
 		// channel settings window's, with settings to copy (not MIDI or VCA channels or busses). showFunctions
 		// disables those and the menu's Save and Load Selected Channels while there are none.
@@ -435,6 +436,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_sendSource;         // the send row whose menu opened, while it still exists
 		Rml::ObserverPtr<Rml::Element> m_directSource;       // the Direct Routing section whose menu opened
 		Rml::ObserverPtr<Rml::Element> m_quickSource;        // the Quick Controls header whose menu opened
+		Rml::ObserverPtr<Rml::Element> m_pannerSource;       // the pan control whose menu opened
 		int m_sendNumber = 0;
 		bool m_sendPre = false; // the position named when the menu opened, even if another client changes the send
 		std::string m_view;

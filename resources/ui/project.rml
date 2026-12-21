@@ -266,6 +266,7 @@
 			<menu>
 				<menuitem command="file.exportMixdown" data-i18n="menu.file.audioMixdown">Audio Mixdown...</menuitem>
 				<menuitem command="file.quickExport" data-i18n="menu.file.quickAudioExport">Quick Audio Export...</menuitem>
+				<menuitem command="file.exportMidi" data-i18n="menu.file.exportMidi">MIDI File...</menuitem>
 				<menuitem command="file.exportTempo" data-i18n="menu.file.tempoTrack">Tempo Track...</menuitem>
 				<menuitem command="file.exportMarkers" data-i18n="menu.file.markers">Markers...</menuitem>
 				<menuitem command="file.exportTracks" data-i18n="menu.file.selectedTracks">Selected Tracks...</menuitem>

@@ -23,6 +23,11 @@ namespace gnubase::engine::midifile
 		time::Ticks start = 0;        // the range: what starts in it, moved to the file's start and cut at its end
 		time::Ticks end = std::numeric_limits<time::Ticks>::max();
 		bool markers = true;
+		bool inspectorPatch = false;     // the track's program and bank at the file's start
+		bool inspectorVolumePan = false; // the track's MIDI volume and pan at the file's start
+		bool automation = false;         // the tracks' MIDI automation lanes as controller events
+		bool inserts = false;            // the tracks' MIDI modifiers and inserts
+		bool sends = false;              // the tracks' MIDI sends
 	};
 
 	// The project's MIDI and instrument tracks as a MIDI file: notes and controllers as they play (cut at the end of
