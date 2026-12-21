@@ -62,7 +62,10 @@ marker lines, the markers window, the MIDI editors) share one `project.get` per 
 - **Marker lines** across every track, behind the events and folder data: an `<event-lanes class="marker-lines">` with
   one lane as tall as any display, a line of no length per position marker and at the start and end of each cycle
   marker. Which markers: the user setting `ui.markerLines`, `active` (the active marker track's, the default), `all` or
-  `off`, as the reference's Show Marker Lines menu and preferences (p. 425). Changes from MCP or Lua apply at once.
+  `off`, as the reference's Show Marker Lines menu and preferences (p. 425). Marker tracks that the project window's
+  Visibility tab hides (`trackVisibility.set`, or a hidden folder around them) have no lines (pp. 422, 426, #2752;
+  `ProjectMarkers::Track::hidden`, `markerLineTimes`); `trackVisibility.changed`, which is no undo step, makes the lines
+  follow. Changes from MCP or Lua apply at once.
 - **Marker events** on the marker tracks' lanes, over the events: an `<event-lanes class="marker-events">` with a lane
   per track, position markers as lines and cycle markers as spans, and a `.marker-label` per marker with its number,
   in brackets for cycle markers, and its name; labels of the active marker track's markers have `.active`. The themes

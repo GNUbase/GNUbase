@@ -740,6 +740,16 @@ namespace gnubase::ui
 				m_project["timeFormat"] = format;
 				show(m_project, m_view, m_read);
 			}));
+		// Hiding or showing a marker track in the Visibility tab takes its marker lines away or brings them back
+		// (#2752); the setting is no undo step, so no project read follows it.
+		m_subscriptions.push_back(m_binding.on("trackVisibility.changed",
+			[this](const engine::Event& event)
+			{
+				if (!m_project.contains("tracks"))
+					return;
+				m_project["trackVisibility"]["hidden"] = event.data.at("hidden");
+				updateMarkers();
+			}));
 		// The drum sound list follows the drum maps as they change from anywhere (MCP, Lua, the setup): the events
 		// carry the map, so the list shows a change without waiting for a project read.
 		for (const char* name : {"drumMap.added", "drumMap.changed", "drumMap.removed"})

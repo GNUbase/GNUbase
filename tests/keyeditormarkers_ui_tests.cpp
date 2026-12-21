@@ -312,3 +312,52 @@ TEST_CASE("the in-place editor shows the marker lines on the project window's ti
 				std::abs(lines.at(0).at("box").at("x").get<double>() - timelineX(g_bar + g_quarter)) <= 1.5;
 		}));
 }
+
+TEST_CASE("the key editor leaves out the marker lines of marker tracks hidden in the Visibility tab", "[ui]")
+{
+	Fixture f;
+	f.addMarkers();
+	f.app.call("marker.activateTrack", {{"track", f.first}});
+	f.app.call("settings.set", {{"key", "ui.markerLines"}, {"value", "all"}});
+	REQUIRE(f.linesAt({0.25, 0.5, 0.75, 7.0 / 8.0}));
+
+	// Hiding the first marker track takes its lines away at once, with no edit, in every mode; showing it brings
+	// them back.
+	f.app.call("trackVisibility.set", {{"hidden", {f.first}}});
+	REQUIRE(f.linesAt({7.0 / 8.0}));
+	f.app.call("settings.set", {{"key", "ui.markerLines"}, {"value", "active"}}); // the hidden track is the active one
+	REQUIRE(f.linesAt({}));
+	f.app.call("trackVisibility.set", {{"hidden", Json::array()}});
+	REQUIRE(f.linesAt({0.25, 0.5, 0.75}));
+
+	// A track hidden before the editor reads the project is left out too, and the drum editor and the in-place editor
+	// show the same.
+	f.app.call("trackVisibility.set", {{"hidden", {f.second}}});
+	f.app.call("settings.set", {{"key", "ui.markerLines"}, {"value", "all"}});
+	REQUIRE(f.linesAt({0.25, 0.5, 0.75}));
+	f.app.call("editor.set", {{"editor", "window"}, {"content", "drum"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow()->keyEditor()->drum(); }));
+	REQUIRE(f.linesAt({0.25, 0.5, 0.75}));
+	f.app.call("trackVisibility.set", {{"hidden", Json::array()}});
+	REQUIRE(f.linesAt({0.25, 0.5, 0.75, 7.0 / 8.0}));
+}
+
+TEST_CASE("the in-place editor leaves out the marker lines of hidden marker tracks", "[ui]")
+{
+	test::UiApp app{ui::Size{1200, 800}};
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	app.call("midiPart.add", {{"track", track}, {"position", g_bar}, {"length", g_bar}, {"name", "Keys"}});
+	const uint64_t markerTrack = app.call("track.add", {{"type", "marker"}}).at("track").at("id").get<uint64_t>();
+	app.call("marker.add", {{"position", g_bar + g_quarter}});
+	app.call("editor.inPlace", {{"tracks", {track}}, {"open", true}});
+	const std::string editor = ".in-place-editor[track=\"" + std::to_string(track) + "\"]";
+	const auto lines = [&]
+	{ return app.ui().dom(std::nullopt, editor + " .key-editor-marker-line", 0).at("elements"); };
+	REQUIRE(app.waitUntil([&] { return lines().size() == 1; }));
+	app.call("trackVisibility.set", {{"hidden", {markerTrack}}});
+	REQUIRE(app.waitUntil([&] { return lines().empty(); }));
+	app.call("trackVisibility.set", {{"hidden", Json::array()}});
+	REQUIRE(app.waitUntil([&] { return lines().size() == 1; }));
+}
