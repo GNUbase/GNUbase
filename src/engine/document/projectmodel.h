@@ -102,6 +102,10 @@ namespace gnubase::engine
 	// that play them, in every track version, to their new lengths, which must be positive (media.relink, #506).
 	void trimUsesToMedia(Project& project, CommandContext& context, const std::set<ObjectId>& media);
 
+	// Processed clips render from their source media file, so after a relink its length and sample rate must still
+	// match the rendered file the clip plays (pool.cpp).
+	void requireProcessedSourcesMatch(const Project& project);
+
 	// Changes the project's sample rate (projectmodel.cpp). Linear positions are in samples, so they are rescaled to
 	// keep their time, bounded to plus or minus time::g_maxPosition. Without context no events are emitted, for
 	// repairing a loaded project. The old rate must be finite and positive.

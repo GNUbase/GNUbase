@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -53,7 +54,7 @@ namespace
 			call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
 			track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<int64_t>();
 			const Json media = call("media.add",
-				{{"path", path.u8string()}, {"sampleRate", 48000}, {"channels", audio.channels},
+				{{"path", path.u8string()}, {"sampleRate", audio.sampleRate}, {"channels", audio.channels},
 					{"length", static_cast<int64_t>(audio.frames())}})
 								   .at("media");
 			original = media.at("id").get<int64_t>();
@@ -529,4 +530,167 @@ TEST_CASE("processes are saved with the project and the source stays in the pool
 	CHECK(f.clipJson() == before);
 	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
 	CHECK(f.played().samples == audio.samples);
+}
+
+TEST_CASE("a project loads without processes that don't fit the clip, with warnings", "[integration]")
+{
+	Fixture f(ramp());
+	f.add("gain", {{"gain", -6.0}});
+	const std::string file = (f.dir.path() / "edited.dawproject").u8string();
+	f.call("project.save", {{"path", file}, {"embedMedia", false}});
+	std::map<std::string, std::string> entries = test::readZip(file);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	Json& clips = extension.at("project").at("clips");
+	Json* edited = nullptr;
+	for (Json& clip : clips)
+		if (clip.at("id") == f.clip)
+			edited = &clip;
+	REQUIRE(edited != nullptr);
+	(*edited)["processes"] = Json::array({
+		{{"id", 0}, {"type", "gain"}, {"settings", {{"gain", -6.0}}}},
+		{{"id", 0}, {"type", "stereoFlip"}, {"settings", {{"mode", "merge"}}}},
+		{{"id", 0}, {"type", "envelope"}, {"settings", Json::object()}},
+		{{"id", 0}, {"type", "voodoo"}, {"settings", Json::object()}},
+		{{"id", 0}, {"type", "gain"}, {"settings", {{"gain", "loud"}}}},
+		{{"id", 0}, {"type", "gain"}, {"start", 5000}, {"end", 20000}},
+		{{"id", 1000000}, {"type", "gain"}, {"settings", {{"gain", 0.0}}}},
+	});
+	extension["project"].erase("nextId");
+	entries["gnubase.json"] = extension.dump();
+	test::writeZip(file, entries);
+
+	f.call("project.new");
+	const Json loaded = f.call("project.load", {{"path", file}});
+	const Json& warnings = loaded.at("warnings");
+	REQUIRE(warnings.size() == 5);
+	const auto warned = [&warnings](const std::string& text)
+	{
+		for (const Json& warning : warnings)
+			if (warning.get<std::string>().find(text) != std::string::npos)
+				return true;
+		return false;
+	};
+	CHECK(warned("Stereo Flip"));
+	CHECK(warned("needs points"));
+	CHECK(warned("voodoo"));
+	CHECK(warned("gain must be a number"));
+	CHECK(warned("section"));
+
+	const Json clip = f.clipJson();
+	CHECK(clip.at("sourceMedia") == f.original);
+	const Json& processes = clip.at("processes");
+	REQUIRE(processes.size() == 2);
+	CHECK(processes.at(0).at("settings").at("gain") == -6.0);
+	CHECK(processes.at(1).at("id") == 1000000);
+	CHECK(processes.at(1).at("settings").at("gain") == 0.0);
+	CHECK(processes.at(0).at("id") != 0);
+	CHECK(processes.at(0).at("id") != processes.at(1).at("id"));
+	CHECK(processes.at(0).at("id") > 1000000);
+
+	// New processes get ids after the loaded ones, and the stack renders without the left-out processes.
+	f.add("gain", {{"gain", -3.0}});
+	const Json after = f.clipJson();
+	REQUIRE(after.at("processes").size() == 3);
+	CHECK(after.at("processes").at(2).at("id") > 1000000);
+	CHECK(after.at("processes").at(2).at("id") != after.at("processes").at(0).at("id"));
+}
+
+TEST_CASE("conforming files moves process sections and envelope points", "[integration]")
+{
+	test::Audio audio = ramp();
+	audio.sampleRate = 44100;
+	audio.samples.resize(8820);
+	Fixture f(audio);
+	f.add("gain", {{"gain", -6.0}}, {{"start", 1000}, {"end", 5000}});
+	f.add("envelope", {{"points", {{{"position", 0}, {"volume", 0.0}}, {{"position", 8820}, {"volume", 0.0}}}}});
+
+	const Json conformed = f.run("media.conform", Json::object());
+	CHECK(conformed.at("media").size() == 3);
+	const Json clip = f.clipJson();
+	REQUIRE(clip.at("processes").size() == 2);
+	CHECK(clip.at("processes").at(0).at("start") == 1088);
+	CHECK(clip.at("processes").at(0).at("end") == 5442);
+	const Json& points = clip.at("processes").at(1).at("settings").at("points");
+	REQUIRE(points.size() == 2);
+	CHECK(points.at(0).at("position") == 0);
+	CHECK(points.at(1).at("position") == 9600);
+
+	// The next change renders from the conformed source, with the process at the moved section.
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", f.processId(0)}, {"bypass", false}});
+	const Json project = f.call("project.get");
+	const int64_t sourceId = f.clipJson().at("sourceMedia").get<int64_t>();
+	std::string sourcePath;
+	for (const Json& media : project.at("media"))
+		if (media.at("id") == sourceId)
+			sourcePath = media.at("path").get<std::string>();
+	REQUIRE(!sourcePath.empty());
+	const test::Audio source = test::readWav(sourcePath);
+	const test::Audio out = f.played();
+	REQUIRE(out.frames() == 9600);
+	const auto gain = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
+	CHECK(out.samples.at(1087) == Catch::Approx(source.samples.at(1087)).margin(1e-6));
+	CHECK(out.samples.at(1088) == Catch::Approx(source.samples.at(1088) * gain).margin(1e-6));
+}
+
+TEST_CASE("relinking a processed clip's source to another length is refused, and its files rescale its processes",
+	"[integration]")
+{
+	Fixture f(ramp());
+	f.add("gain", {{"gain", -6.0}}, {{"start", 1000}, {"end", 5000}});
+	const Json before = f.call("project.get");
+	const size_t steps = f.steps();
+
+	test::Audio shorter = ramp();
+	shorter.samples.resize(4000);
+	const std::filesystem::path other = f.dir.path() / "other.wav";
+	test::writeWav(other, shorter);
+	CHECK_THAT(f.fails("media.relink", {{"files", Json::array({{{"media", f.original}, {"path", other.u8string()}}})}}),
+		ContainsSubstring("source"));
+	CHECK(f.call("project.get") == before);
+	CHECK(f.steps() == steps);
+
+	// Both files of the processed clip relinked to a shorter file keep the processes within its new length.
+	test::Audio shortFile = ramp();
+	shortFile.samples.resize(3000);
+	const std::filesystem::path replacement = f.dir.path() / "replacement.wav";
+	test::writeWav(replacement, shortFile);
+	const Json& clip = f.clipJson();
+	const int64_t rendered = clip.at("media").get<int64_t>();
+	f.call("media.relinkResampled",
+		{{"files",
+			Json::array({{{"media", f.original}, {"path", replacement.u8string()}},
+				{{"media", rendered}, {"path", replacement.u8string()}}})}});
+	const Json moved = f.clipJson();
+	REQUIRE(moved.at("processes").size() == 1);
+	CHECK(moved.at("processes").at(0).at("start") == 1000);
+	CHECK(moved.at("processes").at(0).at("end") == 3000);
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", f.processId(0)}, {"bypass", false}});
+	CHECK(f.played().frames() == 3000);
+}
+
+TEST_CASE("media.removeMissing removes a processed clip whose source file is missing", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	f.add("gain", {{"gain", -6.0}});
+	const int64_t rendered = f.clipJson().at("media").get<int64_t>();
+	REQUIRE(rendered != f.original);
+	test::settlePeaks(f.client);
+	std::filesystem::remove(f.path);
+
+	const Json removed = f.call("media.removeMissing");
+	CHECK(removed.at("media") == Json::array({f.original}));
+	CHECK(removed.at("clips") == Json::array({f.clip}));
+	CHECK(removed.at("events") == Json::array({f.event}));
+	const Json project = f.call("project.get");
+	CHECK(project.at("clips").empty());
+	CHECK(project.at("audioEvents").empty());
+	bool renderedKept = false;
+	for (const Json& media : project.at("media"))
+		renderedKept = renderedKept || media.at("id") == rendered;
+	CHECK(renderedKept);
+	f.call("history.undo");
+	const Json restored = f.clipJson();
+	CHECK(restored.at("sourceMedia") == f.original);
+	CHECK(restored.at("processes").size() == 1);
 }

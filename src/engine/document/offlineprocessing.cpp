@@ -664,6 +664,12 @@ namespace gnubase::engine
 		return std::find(types.begin(), types.end(), type) != types.end();
 	}
 
+	std::string normalizedOfflineSettings(
+		const std::string& type, const std::string& settings, int channels, time::Samples length)
+	{
+		return normalizedSettings(type, Json::parse(settings), channels, length).dump();
+	}
+
 	void registerOfflineProcessingCommands(ProjectModel& model, Engine& engine)
 	{
 		const Json integer = {{"type", "integer"}};

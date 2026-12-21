@@ -3362,18 +3362,65 @@ namespace gnubase::engine
 		}
 
 		// A clip's offline processing (#141) from the project file; files from before it have none. Processes whose
-		// source file isn't in the project or isn't as long as the clip, and those that aren't sections of the clip,
-		// are left out, also of a type this version doesn't know: the clip plays its media as it is.
-		void readOfflineProcessing(const Project& project, Clip& clip, const Json& item, time::Samples length)
+		// source file isn't in the project or isn't as long as the clip, those of a type this version doesn't know,
+		// those that aren't sections of the clip and those whose settings don't fit the source are left out, each
+		// with a warning: the clip plays its media as it is.
+		void readOfflineProcessing(const Project& project, Clip& clip, const Json& item, time::Samples length,
+			std::vector<std::string>* warnings)
 		{
-			const auto source = project.media.find(item.value("sourceMedia", ObjectId{0}));
-			if (source == project.media.end() || source->second.length != length)
+			const Json processes = item.value("processes", Json::array());
+			if (!processes.is_array() || processes.empty())
 				return;
-			for (const Json& process : item.value("processes", Json::array()))
+			const auto warn = [&clip, warnings](const std::string& message)
 			{
-				OfflineProcess read = offlineProcessFromJson(process, length);
-				if (isOfflineProcessType(read.type) && read.start >= 0 && read.start < read.end && read.end <= length)
-					clip.processes.push_back(std::move(read));
+				if (warnings != nullptr)
+					warnings->push_back("clip " + std::to_string(clip.id) + ": " + message);
+			};
+			const auto source = project.media.find(item.value("sourceMedia", ObjectId{0}));
+			if (source == project.media.end())
+			{
+				warn("offline processing was dropped: its source media file is missing");
+				return;
+			}
+			if (source->second.length != length)
+			{
+				warn("offline processing was dropped: its source media file " + std::to_string(source->first) + " is " +
+					std::to_string(source->second.length) + " frames, not the clip's " + std::to_string(length));
+				return;
+			}
+			for (const Json& process : processes)
+			{
+				OfflineProcess read;
+				try
+				{
+					read = offlineProcessFromJson(process, length);
+				}
+				catch (const std::exception& error)
+				{
+					warn(std::string("offline process was dropped: ") + error.what());
+					continue;
+				}
+				if (!isOfflineProcessType(read.type))
+				{
+					warn("offline process " + read.type + " was dropped: unknown type");
+					continue;
+				}
+				if (read.start < 0 || read.start >= read.end || read.end > length)
+				{
+					warn("offline process " + read.type + " was dropped: its section is not within the clip");
+					continue;
+				}
+				try
+				{
+					read.settings =
+						normalizedOfflineSettings(read.type, read.settings, source->second.channels, length);
+				}
+				catch (const std::exception& error)
+				{
+					warn("offline process " + read.type + " was dropped: " + error.what());
+					continue;
+				}
+				clip.processes.push_back(std::move(read));
 			}
 			if (!clip.processes.empty())
 				clip.sourceMedia = source->first;
@@ -3775,7 +3822,7 @@ namespace gnubase::engine
 				fadeFromJson(item.value("fadeIn", Json::object())), fadeFromJson(item.value("fadeOut", Json::object())),
 				item.value("folder", ObjectId{0}), snapPoint, std::move(regions), std::move(hitpoints), hitpointFilter,
 				clipWarpFromJson(item.value("warp", Json::object())), 0, std::vector<OfflineProcess>()};
-			readOfflineProcessing(project, project.clips.at(id), item, length);
+			readOfflineProcessing(project, project.clips.at(id), item, length, warnings);
 		}
 		// A sampler or a drum pad whose clip isn't in the pool plays nothing.
 		for (auto& [id, channel] : project.channels)
@@ -4147,7 +4194,11 @@ namespace gnubase::engine
 		for (const auto& [id, media] : project.media)
 			see(id);
 		for (const auto& [id, clip] : project.clips)
+		{
 			see(id);
+			for (const OfflineProcess& process : clip.processes)
+				see(process.id);
+		}
 		for (const auto& [id, folder] : project.poolFolders)
 			see(id);
 		// The events and parts of the inactive track versions too.
@@ -4201,6 +4252,13 @@ namespace gnubase::engine
 		if (highest >= luaLimit || nextId > luaLimit)
 			throw std::overflow_error("project object ids exceed Lua's integer range");
 		project.nextId = std::max(nextId, highest + 1);
+		for (auto& [id, clip] : project.clips)
+		{
+			std::set<ObjectId> used;
+			for (OfflineProcess& process : clip.processes)
+				if (process.id == 0 || !used.insert(process.id).second)
+					process.id = project.newId();
+		}
 		for (ArrangerChain& chain : project.arranger.chains)
 			if (chain.id == 0)
 				chain.id = project.newId();

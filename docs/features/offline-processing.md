@@ -50,14 +50,23 @@ Each of the first four returns a job whose result has `clip`, `media` and `proce
 ## Other edits and files
 
 - `track.splitToMono` gives the mono clips no processes and no source: their files are split from the processed audio.
-- A minimized backup cuts neither a processed clip's rendered file nor a clip's source file, since processing renders from
-  the whole source.
-- A project file with a process type this version doesn't know loads without that process.
+- A minimized backup cuts neither a processed clip's rendered file nor a clip's source file, since processing renders
+  from the whole source.
+- `media.conform` and `media.relinkResampled` move each process's section and envelope points to the new sample frames,
+  and clamp sections to the new file length. Relinking a processed clip's source file to one of another length or
+  sample rate than its rendered file is refused, since the next render would change the clip's length.
+- `media.removeMissing` removes a processed clip with its events when either its rendered file or its source file is
+  missing.
+- A project file loads without the processes this version doesn't know, whose section isn't within the clip, or whose
+  settings don't fit the source's channels or length, with a warning for each; processes without an id get one after
+  the highest id.
 
 ## Not yet
 
 - Processes that change the clip's length: Resample, Time Stretch, and Pitch Shift without time correction. They need
   events, regions, hitpoints and warp to follow the new length.
+- Pitch Shift's multi-shift and envelope modes (reference manual pp. 592-594).
+- The envelope and fade curve types and presets (reference manual pp. 589-590).
 - Plug-in effects, FX chain presets and insert effects as offline processes (they need the plug-in host, #64), with
   Tail and Extend Process Range.
 - Sample editor edits (Cut, Paste, Draw) as processes of the stack: the sample editor's `sampleEditor.process` refuses a
@@ -65,3 +74,11 @@ Each of the first four returns a job whose result has `clip`, `media` and `proce
 - Processing a clip for one event only (New Version of a shared copy), a selection range over several events, favorites
   and batches, Auto Apply and Audition.
 - The offline processing window and its key commands.
+
+## Tests
+
+`tests/offlineprocessing_tests.cpp` checks the engine: every built-in process, the refusals, job cancellation and a
+stale revision, making processing permanent with undo, saving and loading the stack with `pool.removeUnused` keeping the
+source, processes left out of a project file with warnings and new ids, sections and envelope points moving with
+`media.conform` and `media.relinkResampled`, relinking a source to another length refused, and `media.removeMissing`
+removing a processed clip whose source is missing.

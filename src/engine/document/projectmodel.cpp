@@ -3969,6 +3969,7 @@ namespace gnubase::engine
 				context.emit("media.changed", {{"media", toJson(media)}});
 				relinked.push_back(id);
 			}
+			requireProcessedSourcesMatch(project);
 			trimUsesToMedia(project, context, shortened);
 			return {{"relinked", std::move(relinked)}, {"skipped", std::move(skipped)}};
 		}
