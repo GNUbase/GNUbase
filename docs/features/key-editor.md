@@ -238,7 +238,10 @@ keys, so Delete deletes the notes, not the project window's selected events.
   the channel 1-16 and the Articulations, the attributes of the track's articulation map that the note has, names
   separated by commas ([articulation-maps.md](articulation-maps.md)). A value typed moves every selected note by as much
   as the first one's changes; a start before a note's part's start moves them only as far as that. The channel and the
-  attributes are set for all. With a controller event of a lane selected last, the info line shows that event's Type
+  attributes are set for all. The Lyric field (#1860, [lyrics.md](lyrics.md)) shows the first note's syllable, and
+  the notes show theirs in their boxes: the text typed goes over the notes from the first selected one on, a syllable
+  each (`lyrics.enter`), and the selection moves to the note after the last. With a controller event of a lane selected
+  last, the info line shows that event's Type
   (the lane's name), Start position in the ruler's format, Value in the same units the list editor shows
   (`controllerValueMidi1`, `pitchBendValueMidi1` and `parameterValueMidi1` of ui/controllerlanes.h: MIDI 1.0's 0-127,
   -8192 to 8191, 14 bits, or a program change's program number), Channel 1-16 and Curve Type as a drop-down list of Step

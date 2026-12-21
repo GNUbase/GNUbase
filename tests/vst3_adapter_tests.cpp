@@ -702,6 +702,54 @@ TEST_CASE("notes, expressions, MIDI 1.0, MIDI 2.0 and sysex reach a VST3 plugin 
 	stop(*plugin);
 }
 
+TEST_CASE("a note's MIDI 2.0 attribute reaches a VST3 plugin as an integer note expression", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	start(*plugin);
+	Runner runner(*plugin);
+	const auto values = [&runner](uint32_t param)
+	{
+		std::vector<std::pair<uint32_t, double>> found;
+		for (const plugin::Event& event : runner.out)
+			if (isParam(event, plugin::EventType::ParamValue, param))
+				found.emplace_back(event.offset, event.value);
+		return found;
+	};
+
+	plugin::Event on = noteEvent(plugin::EventType::NoteOn, 10, 60, 0.5);
+	on.data[0] = plugin::packNoteAttribute(0x11, 0xA000);
+	std::vector<plugin::Event> events{on};
+	runner.run(ramp(64), events);
+	std::vector<std::pair<uint32_t, double>> types = values(LastAttributeType);
+	std::vector<std::pair<uint32_t, double>> data = values(LastAttributeData);
+	REQUIRE(types.size() == 1);
+	REQUIRE(data.size() == 1);
+	CHECK(types[0].first == 10);
+	CHECK(std::lround(types[0].second * 32.0) == 0x11);
+	CHECK(data[0].first == 10);
+	CHECK(std::lround(data[0].second * 65535.0) == 0xA000);
+
+	// A MIDI 2.0 note-on packet's attribute is carried too.
+	plugin::Event midi2;
+	midi2.offset = 20;
+	midi2.type = plugin::EventType::Midi2;
+	midi2.port = 0;
+	midi2.data[0] = 0x40000000U | (0x90U << 16) | (62U << 8) | 0x11U;
+	midi2.data[1] = (0xFFFFU << 16) | 0xA000U;
+	events = {midi2};
+	runner.run(ramp(64), events);
+	types = values(LastAttributeType);
+	data = values(LastAttributeData);
+	REQUIRE(types.size() == 1);
+	REQUIRE(data.size() == 1);
+	CHECK(types[0].first == 20);
+	CHECK(std::lround(types[0].second * 32.0) == 0x11);
+	CHECK(data[0].first == 20);
+	CHECK(std::lround(data[0].second * 65535.0) == 0xA000);
+	stop(*plugin);
+}
+
 TEST_CASE(
 	"a released note's expression reaches a VST3 plugin with the note's id, until its key plays again", "[integration]")
 {

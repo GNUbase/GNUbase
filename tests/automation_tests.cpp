@@ -50,7 +50,8 @@ namespace
 			{"trim", false}, {"fillToPunch", false}, {"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false},
 			{"fillGaps", false}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
 			{"revealOnWrite", false}, {"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0},
-			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()}};
+			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()},
+			{"writingDeltas", Json::array()}};
 	}
 
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
@@ -4433,7 +4434,8 @@ namespace
 			{"fillToPunch", false}, {"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false},
 			{"fillGaps", false}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
 			{"revealOnWrite", false}, {"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0},
-			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()}};
+			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()},
+			{"writingDeltas", Json::array()}};
 	}
 
 	ObjectId linearAudioTrack(Client& client)
@@ -5522,6 +5524,46 @@ TEST_CASE("a pass punches out at the right locator once the cycle jumped, wherev
 	CHECK(points[3].value == -18.0);
 }
 
+namespace
+{
+	// Waits until no write pass runs on the lane, without a command that writes or stops; false after
+	// test::g_waitTimeout.
+	bool waitNotWriting(Client& client, ObjectId lane)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (writing(client, lane))
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+		return true;
+	}
+}
+
+TEST_CASE(
+	"the engine ends a pass at a cycle lap without a next write, and tells the W buttons (#2461)", "[integration]")
+{
+	WritePass pass;
+	pass.previousCurve();
+	run(pass.client, "transport.set", {{"left", 0}, {"right", 48000}, {"cycle", true}});
+	REQUIRE(waitIn(pass.client, 6000, 18000));
+	const auto laps = run(pass.client, "transport.get").at("laps").get<uint64_t>();
+	pass.write(-3.0);
+	CHECK(writing(pass.client, pass.lane));
+	REQUIRE(waitLap(pass.client, laps));
+	// Only the cue thread's command can end it: nothing writes, locates or stops.
+	REQUIRE(waitNotWriting(pass.client, pass.lane));
+	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(points.size() == 4);
+	CHECK(points[1].value == -3.0);
+	CHECK(points[2].position == 48000); // the right locator, not where playback is by now
+	CHECK(points[2].value == -3.0);
+	CHECK(points[3].position == 96000);
+	pass.write(-12.0); // the control is still held: the lane stays blocked until it is released
+	CHECK(!writing(pass.client, pass.lane));
+}
+
 TEST_CASE("a stop with return to start punches out where playback was (p. 885)", "[integration]")
 {
 	WritePass pass;
@@ -5821,6 +5863,32 @@ TEST_CASE("an arranger jump while playing is a transport jump for a write pass (
 			CHECK(points[2].value == -12.0);
 		}
 	}
+}
+
+TEST_CASE(
+	"automation.syncLaps ends a pass after the chain's own arranger turn without a next write (#2461)", "[integration]")
+{
+	// A 0..9600, B 19200..28800: the chain turns at 9600 and playback goes on at 19200.
+	OfflineArranger song(9600, 19200, 28800, "none");
+	song.render(2400);
+	song.write(-3.0);
+	CHECK(writing(song.client, song.lane));
+	song.render(8000); // the turn: the cursor at 20000
+	CHECK(song.arrangerJumps() == 1);
+	CHECK(writing(song.client, song.lane)); // nobody told the engine yet
+	run(song.client, "automation.syncLaps");
+	CHECK(!writing(song.client, song.lane));
+	const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane);
+	REQUIRE(points.size() == 2);
+	CHECK(points[1].position == 9600); // where playback was: the event's end the chain turned at
+	CHECK(points[1].value == -3.0);
+	// The control is held: the lane stays blocked until it is released.
+	song.write(-12.0);
+	CHECK(!writing(song.client, song.lane));
+	CHECK(writtenPoints(song.client, song.track, song.lane).size() == 2);
+	song.release();
+	song.write(-9.0);
+	CHECK(writing(song.client, song.lane));
 }
 
 TEST_CASE("a chain turn that doesn't move playback is no transport jump for a write pass (p. 894)", "[integration]")

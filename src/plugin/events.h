@@ -103,6 +103,23 @@ namespace gnubase::plugin
 			offsetof(Event, value) == 24 && offsetof(Event, expression) == 32 && offsetof(Event, data) == 40,
 		"Event has the same layout in every process");
 
+	// A NoteOn event's MIDI 2.0 note-on attribute (#1862), the orchestral articulation profile's classification and
+	// 16-bit attribute data; type 0 is none. It is held in data[0]: bits 16 to 23 the type, bits 0 to 15 the data.
+	inline uint32_t packNoteAttribute(uint8_t type, uint16_t data) noexcept
+	{
+		return (static_cast<uint32_t>(type) << 16U) | data;
+	}
+
+	inline uint8_t noteAttributeType(const Event& event) noexcept
+	{
+		return static_cast<uint8_t>((event.data[0] >> 16U) & 0xFFU);
+	}
+
+	inline uint16_t noteAttributeData(const Event& event) noexcept
+	{
+		return static_cast<uint16_t>(event.data[0] & 0xFFFFU);
+	}
+
 	// Events that end something: a note, or the user's drag of a parameter. Losing one leaves a note hanging or touch
 	// automation recording, so event lists keep room for them.
 	constexpr bool endsSomething(const Event& event)

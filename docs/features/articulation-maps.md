@@ -24,7 +24,7 @@ undo step. A new project has none.
 | `name`, `color` | The slot's name and color (`#rrggbb` or empty) | p. 1269 |
 | `articulations` | The articulations it plays, by name, at most one of each group | p. 1269 |
 | `trigger` | The remote trigger: a key or a program, 0-127, or `null` | pp. 1269, 1282 |
-| `outputs` | The output mapping: `{status, data1, data2, off}`, `status` `note` (a key switch), `controller` or `program`; `off` events go when the slot ends, the others when it starts | pp. 1270-1271 |
+| `outputs` | The output mapping: `{status, data1, data2, off}`, `status` `note` (a key switch), `controller`, `program` or `attribute` (a MIDI 2.0 note-on attribute of the orchestral articulation profile: `data1` its type 16-31, `data2` its 16-bit data; sent on every note the slot plays, at most one per slot, `off` false); `off` events go when the slot ends, the others when it starts | pp. 1270-1271, #1862 |
 | `channel` | 0-15, the channel the notes play on, or `null` for their own | p. 1271 |
 | `length`, `velocity` | Percent of the notes' length and velocity, 1-1000 | pp. 1271-1272 |
 | `transpose` | Semitones | p. 1271 |
@@ -102,6 +102,18 @@ removed).
   map of the first merged track that has one. The directions of several tracks with maps share the new part's one lane,
   so they can't all keep their slots: a direction of one track's part also selects the slots of the other tracks' notes
   after it, and the reset where another track's part starts ends it, even where its own part still plays.
+- **MIDI 2.0 articulation attributes** (#1862). A sound slot's `attribute` output sends the orchestral articulation
+  profile's note-on attribute (type 0x10-0x1F, 16-bit data: subclass bits 15-12, variation 11-8, direction 7-6, reset
+  round robin bit 3, string bits 2-0) with every note the slot plays, as a plugin API `NoteOn` event's attribute. The
+  CLAP adapter sends it as a MIDI 2.0 note-on packet where the plugin's note port supports the MIDI 2.0 dialect; the
+  VST3 adapter sends VST 3's integer note expression (`kMidi2NoteOnAttributeStart` plus the type) for the voice's id.
+  MIDI 1.0 outputs keep playing the map's key switches and controllers as before; the attribute output sends nothing
+  where the slot changes. A slot may have one attribute output; `off` must be false.
+- **Incoming articulation attributes** (#1862). A note recorded with a MIDI 2.0 note-on attribute (`midi.inject`'s
+  message `attribute`, or the MIDI 2.0 note-on packet of a plugin output) selects the sound slot whose attribute
+  output sends that type and data: `recording.add` takes the slot's attribute articulations onto the note, and its
+  direction articulations as directions from the note's start to its end. A note without a matching slot plays as a
+  plain note.
 - **Add-on slots and the other MIDI modifiers** (#1113, pp. 1271-1272, 1281). A note plays the best slot that isn't an
   add-on, as above, and besides it each add-on slot whose articulations are all in effect for it
   (`midi::addOnSlots`): where the add-ons differ from those of the note before, the off events of those that end and
@@ -290,7 +302,8 @@ changing several maps' remote trigger mode and latch at once; Import Key Switche
 and from plugins, which waits for instrument tracks that host plugins (#73): the `KeySwitches` extension already reaches
 plugins in host processes and VST3's `IKeyswitchController` (#1988), but the import asks a new instance of the track's
 built-in instrument; the Add Map dialog with the map's name; importing the reference's own files and other applications'
-maps.
+maps; the setup's output mapping controls for attribute outputs (the engine API has them); MIDI 2.0 input ports passing
+note-on attributes to tracks (#1871), and live monitoring using them to select sound slots.
 
 ## Checks
 
@@ -391,3 +404,9 @@ maps.
   checker.
 - `tests/articulationnames_tests.cpp` (`[unit]`): names joined and split at commas, a track's map and the names it
   doesn't have, the pop-up menus' items and an attribute toggled in place of its group's (`ui/articulationnames.h`).
+- `tests/articulationmaps_tests.cpp` also checks the MIDI 2.0 attribute output: its validation and refusal of bad
+  types, data, off events and second attribute outputs, its saving and loading with old maps unchanged, a note reaching
+  a test instrument plugin with its slot's attribute while MIDI 1.0 captures the key switch, incoming `midi.inject`
+  attribute validation, and recorded attributes selecting the map's slot and setting the note's articulations.
+  `tests/clap_adapter_tests.cpp` checks the CLAP adapter sends a note's attribute as a MIDI 2.0 note-on packet, and
+  `tests/vst3_adapter_tests.cpp` checks the VST3 adapter sends it as VST3's integer note expression.

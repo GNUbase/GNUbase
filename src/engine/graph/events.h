@@ -55,6 +55,11 @@ namespace gnubase::engine::graph
 									   // one; 0 jumps. Processors that don't glide take the new value at once.
 		const uint8_t* data = nullptr; // SysEx; valid during the block
 		uint32_t size = 0;
+		// A NoteOn's MIDI 2.0 note-on attribute (#1862): the orchestral articulation profile's classification (0x10
+		// to 0x1F) and its 16-bit attribute data; 0 for none. bits 15-12 subclass, 11-8 variation, 7-6 direction, 3
+		// reset round robin, 2-0 string assignment.
+		uint8_t attributeType = 0;
+		uint16_t attributeData = 0;
 	};
 
 	// Whether an event is a registered or assignable controller as one event (ProcessEvent::ControllerKind). The

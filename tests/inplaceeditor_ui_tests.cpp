@@ -1617,8 +1617,9 @@ TEST_CASE("the in-place editor's toolbar and info line have setup panes", "[ui]"
 		std::vector<std::string>{"parts", "tools", "transpose", "stepInput", "autoSelect", "acousticFeedback",
 			"lengthQuantize", "insertVelocity", "eventColors", "expression", "transpositions"});
 	CHECK(docking.sections("project", "inPlaceInfoLine") ==
-		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "velocity", "releaseVelocity",
-			"channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel", "curveType"});
+		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "lyric", "velocity",
+			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
+			"curveType"});
 
 	// The toolbar's pane hides Event Colors.
 	f.app.ui().click(std::nullopt, ui::Target{f.editor() + " .key-tool[key-tool=erase]", 0, std::nullopt},

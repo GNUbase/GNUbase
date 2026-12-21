@@ -1951,6 +1951,11 @@ TEST_CASE("rack global quick controls show/hide all, focus and follow the track 
 	const auto checked = [&](const std::string& selector)
 	{ return elements(app, selector)[0].value("attributes", Json::object()).contains("checked"); };
 
+	// The rack's remote-control focus is what the engine's global quick controls remote control drives.
+	const uint64_t firstId = first.at("track").at("id").get<uint64_t>();
+	const uint64_t secondId = second.at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return app.call("quickControl.globalRemote").at("track") == firstId; }));
+
 	// Show All global quick controls expands every loaded instrument's slots.
 	click(app, all);
 	REQUIRE(app.waitUntil(
@@ -1967,9 +1972,11 @@ TEST_CASE("rack global quick controls show/hide all, focus and follow the track 
 	CHECK(!checked(row(second) + " .instrument-global-focus"));
 	click(app, row(second) + " .instrument-global-focus");
 	REQUIRE(app.waitUntil([&] { return checked(row(second) + " .instrument-global-focus"); }));
+	REQUIRE(app.waitUntil([&] { return app.call("quickControl.globalRemote").at("track") == secondId; }));
 	CHECK(!checked(row(first) + " .instrument-global-focus"));
 	click(app, "#instrument-focus-prev");
 	REQUIRE(app.waitUntil([&] { return checked(row(first) + " .instrument-global-focus"); }));
+	REQUIRE(app.waitUntil([&] { return app.call("quickControl.globalRemote").at("track") == firstId; }));
 	click(app, "#instrument-focus-prev");
 	REQUIRE(app.waitUntil([&] { return checked(row(second) + " .instrument-global-focus"); }));
 	click(app, "#instrument-focus-next");

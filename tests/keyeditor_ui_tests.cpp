@@ -4305,12 +4305,59 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "lengthQuantize",
 			"insertVelocity", "eventColors", "expression", "transpositions"});
 	CHECK(docking.sections("editorWindow", "keyEditorInfoLine") ==
-		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "velocity", "releaseVelocity",
-			"channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel", "curveType"});
+		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "lyric", "velocity",
+			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
+			"curveType"});
 	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 10);
 	f.app.call("editor.set", {{"editor", "window"}, {"content", "drum"}});
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "drumEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "drumEditorToolbar") ==
 		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "lengthQuantize",
 			"insertVelocity", "eventColors", "drumMap", "pitchVisibility", "solo", "names", "noteLength", "gridType"});
+}
+
+TEST_CASE("lyrics typed on the info line go over the notes from the selected one on", "[ui]")
+{
+	// #1860, docs/features/lyrics.md: the notes show their syllables, the Lyric field sets those of several notes, and
+	// the selection moves on to the note after the last, where typing goes on.
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}, {g_quarter, 62, g_quarter},
+		{2 * g_quarter, 64, g_quarter}, {3 * g_quarter, 65, g_quarter}});
+	// The info line clips what doesn't fit the editor window, and Lyric comes after the fields of the notes' time and
+	// pitch: Start and End, which this test doesn't use, make room for it, as a user's Setup would.
+	for (const char* section : {"start", "end"})
+		f.app.appUi().docking().setSectionHidden("editorWindow", "keyEditorInfoLine", section, true);
+	REQUIRE(f.app.waitUntil([&f] { return !f.elements(".key-editor-info textdisplay[field=lyric]").empty(); }));
+	const auto type = [&f](const std::string& text)
+	{
+		f.click(of(".key-editor-info textdisplay[field=lyric]"), 2);
+		f.app.ui().key(f.window, "Mod+A");
+		f.app.ui().text(f.window, text);
+		f.app.ui().key(f.window, "Enter");
+	};
+	const auto typed = [&f](size_t index)
+	{
+		const Json lyric = f.partNotes().at(index).value("lyric", Json::object());
+		return lyric.value("text", std::string()) + (lyric.value("hyphen", false) ? "-" : "");
+	};
+
+	f.click(of(noteSelector(ids[0])));
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{ids[0]}; }));
+	type("hel-lo wor");
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{ids[3]}; }));
+	CHECK(typed(0) == "hel-");
+	CHECK(typed(1) == "lo");
+	CHECK(typed(2) == "wor");
+	CHECK(typed(3).empty());
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note-lyric").size() == 3; }));
+	CHECK(f.elements(noteSelector(ids[2]) + " .key-note-lyric").at(0).at("text") == "wor");
+
+	// The last note takes a syllable of its own; the selection stays on it. An empty text takes it away.
+	type("ld");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note-lyric").size() == 4; }));
+	CHECK(typed(3) == "ld");
+	CHECK(f.selection() == std::vector<uint64_t>{ids[3]});
+	type(" ");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note-lyric").size() == 3; }));
+	CHECK(typed(3).empty());
 }
