@@ -55,7 +55,7 @@
 		end
 	</script>
 </head>
-<body onshow="LockRecord.open(document)" data-i18n-document-title="lockRecord.title">
+<body data-i18n-help="help.dialog.lockRecord" onshow="LockRecord.open(document)" data-i18n-document-title="lockRecord.title">
 	<dialog id="lock-record-dialog">
 		<div class="dialog-titlebar" data-i18n="lockRecord.title"/>
 		<div class="row" id="lock-record-question" data-i18n="lockRecord.stopQuestion"/>

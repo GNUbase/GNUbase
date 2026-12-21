@@ -297,7 +297,7 @@
 		end
 	</script>
 </head>
-<body onload="ProjectSetup.load(document)" data-i18n-document-title="projectSetup.title">
+<body data-i18n-help="help.dialog.projectSetup" onload="ProjectSetup.load(document)" data-i18n-document-title="projectSetup.title">
 	<dialog id="project-setup">
 		<div class="dialog-titlebar" data-i18n="projectSetup.title">Project Setup</div>
 		<div class="content">

@@ -56,20 +56,6 @@ namespace
 		app.keys().run("window.help", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return shown(app, ".help-panel .help-empty"); }));
 	}
-
-	// Every element of the main window's documents that the selector matches.
-	std::vector<Rml::Element*> inDocuments(test::UiApp& app, const std::string& selector)
-	{
-		std::vector<Rml::Element*> found;
-		Rml::Context& context = app.main().context();
-		for (int i = 0; i < context.GetNumDocuments(); ++i)
-		{
-			Rml::ElementList list;
-			context.GetDocument(i)->QuerySelectorAll(list, selector);
-			found.insert(found.end(), list.begin(), list.end());
-		}
-		return found;
-	}
 }
 
 TEST_CASE("the help panel shows what the control under the mouse does", "[ui]")
@@ -161,27 +147,89 @@ TEST_CASE("window.help shows the panel and hides it again", "[ui]")
 	CHECK(shown(app, "menuitem[command='window.help']"));
 }
 
-TEST_CASE("every interactive element of the project window's menus and toolbar has a help text", "[ui]")
+namespace
+{
+	// The interactive elements of a document: what a user can point at to do something.
+	constexpr const char* g_interactive =
+		"button, menuitem, input, select, valuefield, slider, tab, colorpicker, fader, [onclick], [ondblclick]";
+
+	std::vector<std::filesystem::path> documents()
+	{
+		std::vector<std::filesystem::path> files;
+		for (const auto& entry :
+			std::filesystem::directory_iterator(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui"))
+			if (entry.path().extension() == ".rml")
+				files.push_back(entry.path());
+		std::sort(files.begin(), files.end());
+		return files;
+	}
+}
+
+TEST_CASE("every interactive element of every UI document has a help text", "[ui]")
 {
 	test::UiApp app({1200, 800});
-	app.appUi().showProject();
-	// The menus that project.rml declares, and the menu bar and toolbar. Menus that code makes later, such as the
-	// docking system's tab menus, belong to the windows and panels that make them.
-	const std::string document = test::readText(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui/project.rml");
-	std::string selector = "#menu-bar button, #toolbar button, #toolbar input, #toolbar select, #toolbar valuefield";
-	const std::regex menus(R"re(<menu id="([^"]+)")re");
-	for (auto it = std::sregex_iterator(document.begin(), document.end(), menus); it != std::sregex_iterator(); ++it)
-		selector += ", #" + (*it)[1].str() + " menuitem, #" + (*it)[1].str() + " button";
-	const std::vector<Rml::Element*> controls = inDocuments(app, selector);
-	REQUIRE(controls.size() > 300);
+	// Each document as its file has it, in a window of its own that the app doesn't fill: what C++ adds to the
+	// project window's document later, such as the panels' controls, brings its own help.
+	ui::WindowSpec spec;
+	spec.hidden = true;
+	const ui::WindowId window = app.shell().open(spec).id();
+	Rml::Context& context = app.shell().find(window)->context();
+	const std::vector<std::filesystem::path> files = documents();
+	REQUIRE(files.size() > 100);
 	std::vector<std::string> missing;
-	for (const Rml::Element* control : controls)
+	size_t controls = 0;
+	for (const std::filesystem::path& file : files)
 	{
-		const ui::Help help = ui::helpFor(*control, app.keys());
-		if (help.description.empty())
-			missing.push_back(control->GetTagName() + "#" + control->GetId() + " " + help.name);
-		else if (!help.command.empty())
-			CHECK(!app.keys().description(help.command).empty());
+		Rml::ElementDocument* document = context.LoadDocument(file.generic_u8string());
+		INFO(file.filename().u8string());
+		REQUIRE(document != nullptr);
+		Rml::ElementList found;
+		document->QuerySelectorAll(found, g_interactive);
+		controls += found.size();
+		for (const Rml::Element* control : found)
+		{
+			const ui::Help help = ui::helpFor(*control, app.keys());
+			if (help.description.empty())
+				missing.push_back(file.filename().u8string() + ": " + control->GetTagName() + "#" + control->GetId() +
+					" " + help.name);
+			else if (!help.command.empty() && app.keys().description(help.command).empty())
+				missing.push_back(file.filename().u8string() + ": " + help.command + " has no description");
+		}
+		document->Close();
 	}
+	app.shell().close(window);
+	CHECK(controls > 1500);
 	CHECK(missing == std::vector<std::string>{});
+}
+
+TEST_CASE("every docs link of a help text names a page of the docs", "[unit]")
+{
+	const std::regex link(R"re(help-link="([^"]+)")re");
+	const std::filesystem::path docs = std::filesystem::path(GNUBASE_RESOURCES_DIR).parent_path() / "docs" / "features";
+	size_t found = 0;
+	for (const std::filesystem::path& file : documents())
+	{
+		const std::string text = test::readText(file);
+		for (auto it = std::sregex_iterator(text.begin(), text.end(), link); it != std::sregex_iterator();
+			++it, ++found)
+		{
+			INFO(file.filename().u8string() << ": " << (*it)[1].str());
+			CHECK(std::filesystem::exists(docs / (*it)[1].str()));
+		}
+	}
+	CHECK(found > 20);
+}
+
+TEST_CASE("an item that passes parameters is described by the help around it, not by its command", "[ui]")
+{
+	test::UiApp app({1200, 800});
+	openHelp(app);
+	app.ui().click(
+		std::nullopt, {"#menu-bar button[menu=transport-menu]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	hover(app, "#audio-record-mode-submenu");
+	hover(app, "#audio-record-mode-keep-history");
+	CHECK(textOf(app, ".help-panel .help-name") == "Keep History");
+	CHECK(textOf(app, ".help-panel .help-description") == app.appUi().strings().text("help.audioRecordMode"));
+	// Its command is still the one whose keys are shown.
+	CHECK(shown(app, ".help-panel .help-command"));
 }

@@ -29,6 +29,10 @@ namespace gnubase::ui
 				if (document->HasAttribute("data-i18n-document-title"))
 					document->SetTitle(
 						m_strings.text(document->GetAttribute<std::string>("data-i18n-document-title", "")));
+				// The query below finds the elements inside the document, not the document's own attributes.
+				if (document->HasAttribute("data-i18n-help"))
+					document->SetAttribute(
+						"help", m_strings.text(document->GetAttribute<std::string>("data-i18n-help", "")));
 				localize(*document, m_strings);
 			}
 

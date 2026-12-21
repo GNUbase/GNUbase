@@ -472,7 +472,7 @@
 		end
 	</script>
 </head>
-<body onload="AudioConnections.load(document)" onunload="AudioConnections.close()"
+<body data-i18n-help="help.dialog.audioConnections" onload="AudioConnections.load(document)" onunload="AudioConnections.close()"
 	data-i18n-document-title="audioConnections.title">
 	<dialog id="audio-connections">
 		<div class="dialog-titlebar" data-i18n="audioConnections.title"/>

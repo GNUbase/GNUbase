@@ -36,7 +36,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="freeze.title">
+<body data-i18n-help="help.dialog.freezeOptions" data-i18n-document-title="freeze.title">
 	<dialog id="freeze-options-dialog">
 		<div class="dialog-titlebar" data-i18n="freeze.title"/>
 		<div class="row">

@@ -247,7 +247,7 @@
 		end
 	</script>
 </head>
-<body onshow="SpectrumAnalyzer.load(document)" onunload="if SpectrumAnalyzer.job then SpectrumAnalyzer.job.close() end">
+<body data-i18n-help="help.dialog.spectrumAnalyzer" onshow="SpectrumAnalyzer.load(document)" onunload="if SpectrumAnalyzer.job then SpectrumAnalyzer.job.close() end">
 	<dialog id="spectrum-analyzer-dialog">
 		<div class="dialog-titlebar">Spectrum Analyzer</div>
 		<div class="row">

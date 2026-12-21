@@ -46,6 +46,8 @@ namespace gnubase::ui
 		// Fills the element the panel shows in, wherever it is shown; what it returns lives as long as the panel shows
 		// there. Optional.
 		std::function<std::shared_ptr<void>(Rml::Element& element)> create;
+		// Its tab starts hidden, until setTabHidden or open shows it: the layout remembers that it did.
+		bool hidden = false;
 	};
 
 	// A strip of a docking window that can dock at the window's top or bottom, or float in a window of its own (#1322),
@@ -318,6 +320,9 @@ namespace gnubase::ui
 		std::string windowIn(Window& window) const; // the docking window shown there
 		std::vector<std::string> tabs(const std::string& window, const std::string& name) const; // in order
 		std::vector<std::string> shownTabs(const std::string& window, const std::string& name) const;
+		// Whether the panel's tab is hidden: the zone's list of hidden tabs says so, or it starts hidden and the user
+		// has not shown it.
+		bool tabHidden(const Panel& panel) const;
 		// The index of the zone's active tab in shown, its shownTabs: the one ui.layout names, or the first.
 		size_t activeTab(
 			const std::vector<std::string>& shown, const std::string& window, const std::string& name) const;

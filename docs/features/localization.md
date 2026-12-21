@@ -43,7 +43,8 @@ migrated. The rest of the UI follows in later slices of #52.
   element's plain text, `data-i18n-title="console.reloadTip"` its tooltip, and the body's
   `data-i18n-document-title="console.title"` its document title. Text is inserted as a text node, so a catalog value
   cannot inject markup or data-binding expressions. `data-i18n-label="transport.section.locators"` supplies the
-  `label` attribute that docking reads for a section. These attributes use plain messages without arguments; dynamic
+  `label` attribute that docking reads for a section. `data-i18n-help="help.menuBar"` supplies the `help` attribute that the
+  [context help](context-help.md) panel reads, also on a document's `<body>`. These attributes use plain messages without arguments; dynamic
   messages use Lua or C++ lookup. Elements whose contents are replaced should be leaves. RML that C++ inserts after
   its document loaded is translated with `ui::localize(element, strings)` (`localization.h`), which the plugin itself
   uses for a document.

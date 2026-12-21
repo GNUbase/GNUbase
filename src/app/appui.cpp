@@ -1113,9 +1113,10 @@ namespace gnubase::app
 		addInstruments();
 		addMixers();
 		addEditors();
-		// The edit history (reference manual pp. 110-111), a dialog there, which Edit > History opens.
-		// The help panel (#1869, docs/features/context-help.md): what the element under the mouse does.
-		m_docking.add({"help", "Help", "project", "left", [this](Rml::Element& element)
+		// The help panel (#1869, docs/features/context-help.md): what the element under the mouse does. Its tab starts
+		// hidden: Window > Context Help shows it.
+		m_docking.add({"help", "Help", "project", "left",
+			[this](Rml::Element& element)
 			{
 				return std::make_shared<ui::HelpPanel>(m_contextHelp, m_strings, element,
 					[this](const std::string& url)
@@ -1123,7 +1124,9 @@ namespace gnubase::app
 						if (m_openUrl)
 							m_openUrl(url);
 					});
-			}});
+			},
+			true});
+		// The edit history (reference manual pp. 110-111), a dialog there, which Edit > History opens.
 		m_docking.add({"history", "History", "project", "right",
 			[this](Rml::Element& element) { return std::make_shared<ui::HistoryPanel>(m_binding, element); }});
 		addStrips();
@@ -1992,10 +1995,6 @@ namespace gnubase::app
 		}
 		m_shell.eachStep([this] { return m_winding.step(); });
 		m_shell.onUiScale([this](float before, float after) { scaleTimeDisplay(before, after); });
-		// The MIDI editors render before their layout and keep their width when their window or zone resizes: their
-		// expression lines follow the width the update of their own window gave them (#1671), not the box another
-		// window's update finds before theirs is laid out again (#1768). The in-place editors' setTimeRange does so as
-		// the project window scrolls and zooms.
 		// The help panel follows the mouse in every window, also those opened later.
 		m_shell.afterUpdate(
 			[this](ui::Window& window)
@@ -2003,6 +2002,10 @@ namespace gnubase::app
 				m_contextHelp.watch(window);
 				return false;
 			});
+		// The MIDI editors render before their layout and keep their width when their window or zone resizes: their
+		// expression lines follow the width the update of their own window gave them (#1671), not the box another
+		// window's update finds before theirs is laid out again (#1768). The in-place editors' setTimeRange does so as
+		// the project window scrolls and zooms.
 		m_shell.afterUpdate(
 			[this](ui::Window& window)
 			{

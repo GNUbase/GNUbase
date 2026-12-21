@@ -52,7 +52,7 @@
 		end
 	</script>
 </head>
-<body>
+<body data-i18n-help="help.dialog.setupPreset">
 	<dialog id="setup-preset-dialog">
 		<div class="dialog-titlebar">Save Preset</div>
 		<div class="row">

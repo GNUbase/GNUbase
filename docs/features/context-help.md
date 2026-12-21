@@ -6,7 +6,9 @@ is GNUbase's own. The code is `ui::ContextHelp` and `ui::HelpPanel` (`src/ui/hel
 docking system the panel.
 
 - **Opening it.** The UI command `window.help` (Window > Context Help; no default keys, the key commands dialog gives it
-  some) shows the panel as the left zone's active tab, with the zone shown, and hides it again while it shows. The panel
+  some) shows the panel as the left zone's active tab, with the zone shown, and hides it again while it shows. Its tab
+  starts hidden (`Panel::hidden`), so a new layout has no Help tab until the command shows it; the layout keeps that the
+  user showed it. The panel
   is an ordinary [docking](docking.md) panel, so it can also open in a window of its own (Open in Separate Window in the
   tab menu): it follows the mouse in the project window and in every other window all the same. Which tab is active,
   hidden or floating is part of the layout (`ui.layout`), so a [workspace](workspaces.md) saves it.
@@ -21,8 +23,8 @@ docking system the panel.
   |---|---|
   | `title` | The name: the tooltip (`data-i18n-title`). |
   | its text | The name of a `button`, `menuitem`, `option` or `tab` without a title: its label, without the keys a menu item shows and without the items of its submenu. |
-  | `help` | The description (`data-i18n-help="help.menuBar"` supplies it from the string table). A menu, a submenu's item or a toolbar section describes all its items that say nothing of their own, so one text covers e.g. all snap types. |
-  | `command`, `parameters` | A menu item's command and parameters. Its description (the UI's or the engine's command registry, `KeyCommands::description`) is the description where no `help` is nearer, and the keys are those bound now (`KeyCommands::keysFor`), with the user's key commands, not the defaults. |
+  | `help` | The description (`data-i18n-help="help.menuBar"` supplies it from the string table). A menu, a submenu's item, a toolbar section or a whole document describes all its items that say nothing of their own, so one text covers e.g. all snap types, or the controls of a dialog (`<body data-i18n-help="help.dialog.addTrack">`). |
+  | `command`, `parameters` | A menu item's command and parameters. Its description (the UI's or the engine's command registry, `KeyCommands::description`) is the description where no `help` is nearer, and the keys are those bound now (`KeyCommands::keysFor`), with the user's key commands, not the defaults. An item that passes `parameters` runs a generic command such as `transport.set` with a meaning of its own, which the command's description doesn't give: it takes the nearest `help`, for instance its submenu's, and an item without one has a `help` of its own (Lock Record). |
   | `help-command` | The same for any other element that runs a command, such as a button whose `onclick` calls it. |
   | `help-link` | A file of `docs/features`, e.g. `docking.md`, that the link opens on GitHub with the OS. |
 
@@ -35,11 +37,14 @@ docking system the panel.
 - **Through the automation API.** The panel is DOM like the rest of the UI: `ui_move` over an element and `ui_dom` on
   `.help-panel` (`.help-name`, `.help-description`, `.help-keys`, `.help-link`) read the help for it; `ui::helpFor`
   does so in C++ tests. The `ui_dom` of the window with the panel in a window of its own shows the same.
-- **Not yet:** help texts for the dialogs and the editors, whose controls fall back on their tooltips and labels, and
-  the mixer window's.
+- **Coverage.** Every document of `resources/ui` has a `help` on its `<body>`, so that the controls of a dialog say
+  what the dialog does when they have nothing of their own; the project window's menus, toolbar and clickable status
+  fields have texts of their own. Controls that C++ makes, such as the panels' and the track list's rows, need a `title`
+  or a `help` where they are made, and the editors' and the mixer's panels have none yet.
 - **Tests:** `tests/helppanel_tests.cpp` moves the mouse over a toolbar button and a menu item and reads the panel: name,
   description, keys as assigned (also after a new binding) and "none assigned"; the panel keeps what it shows while
   the mouse is in it, and its link opens the page through the app's open-URL hook; the panel in a window of its own
-  follows the mouse in the project window; `window.help` shows and hides the panel and has its menu item; and every
-  button, menu item and field of the project window's menu bar, menus and toolbar has a description from `help` or from
-  a command that the registry describes. `tests/localization_tests.cpp` checks that every `data-i18n-help` text exists.
+  follows the mouse in the project window; `window.help` shows and hides the panel and has its menu item; an item that passes parameters
+  shows the help of its submenu and not its command's description; every button, menu item, field and clickable element
+  of every document of `resources/ui`, loaded into a window of its own, has a description from `help` or from a command
+  that the registry describes; and every `help-link` names a page of `docs/features`. `tests/localization_tests.cpp` checks that every `data-i18n-help` text exists.

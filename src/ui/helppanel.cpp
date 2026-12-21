@@ -77,7 +77,10 @@ namespace gnubase::ui
 	{
 		Help help;
 		engine::Json parameters = engine::Json::object();
-		for (const Rml::Element* up = &element; up != nullptr && up->GetOwnerDocument() != up; up = up->GetParentNode())
+		// An element that passes parameters runs a command with its own meaning, which the command's description, made
+		// for all its uses, doesn't give.
+		bool generic = false;
+		for (const Rml::Element* up = &element; up != nullptr; up = up->GetParentNode())
 		{
 			if (help.name.empty())
 				help.name = attribute(*up, "title");
@@ -92,12 +95,14 @@ namespace gnubase::ui
 					const engine::Json found = engine::Json::parse(attribute(*up, "parameters"), nullptr, false);
 					if (found.is_object())
 						parameters = found;
+					generic = !parameters.empty();
 				}
 			}
 			if (help.description.empty())
 			{
 				help.description = attribute(*up, "help");
-				if (help.description.empty() && !help.command.empty() && !keys.description(help.command).empty())
+				if (help.description.empty() && !help.command.empty() && !generic &&
+					!keys.description(help.command).empty())
 					help.description = keys.description(help.command);
 			}
 			if (help.link.empty())

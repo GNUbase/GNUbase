@@ -205,18 +205,18 @@
 				<div id="track-list" class="track-list" contextmenu="track-list-menu" resizable="trackList" size="280">
 					<!-- The global track controls (reference manual p. 67) -->
 					<div class="track-list-header">
-						<button id="add-track" class="icon-only" data-i18n-title="toolbar.addTrack" onclick="gnubase.ui.command{command = 'project.addTrack'}"><svg class="icon" src="../icons/general-add.svg"/></button>
-						<button id="track-controls-settings" class="icon-only" data-i18n-title="toolbar.trackControlsSettings" onclick="gnubase.ui.command{command = 'track.controlsSettings'}"><svg class="icon" src="../icons/general-settings.svg"/></button>
+						<button id="add-track" help-command="project.addTrack" class="icon-only" data-i18n-title="toolbar.addTrack" onclick="gnubase.ui.command{command = 'project.addTrack'}"><svg class="icon" src="../icons/general-add.svg"/></button>
+						<button id="track-controls-settings" help-command="track.controlsSettings" class="icon-only" data-i18n-title="toolbar.trackControlsSettings" onclick="gnubase.ui.command{command = 'track.controlsSettings'}"><svg class="icon" src="../icons/general-settings.svg"/></button>
 					</div>
 					<!-- The track controls preset in use, and Switch Presets (reference manual p. 191) -->
 					<div class="track-list-footer">
 						<span id="track-preset-name" class="track-preset-name" data-i18n-user=""/>
-						<button id="switch-track-presets" class="icon-only" menu="track-presets-menu" data-i18n-title="toolbar.switchTrackPresets"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
+						<button id="switch-track-presets" data-i18n-help="help.switchTrackPresets" class="icon-only" menu="track-presets-menu" data-i18n-title="toolbar.switchTrackPresets"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
 					</div>
 				</div>
 				<splitter for="trackList"/>
 				<div id="event-display" class="event-display">
-					<button class="ruler-format icon-only" menu="ruler-format-menu" data-i18n-title="toolbar.rulerFormat"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
+					<button class="ruler-format icon-only" data-i18n-help="help.rulerFormat" help-link="time-base.md" menu="ruler-format-menu" data-i18n-title="toolbar.rulerFormat"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
 					<notification id="tool-notification" class="tool-notification tooltip"/>
 					<notification id="tap-tempo-message" class="tap-tempo-message tool-notification tooltip" duration="2"/>
 					<notification id="edit-refused" class="edit-refused tool-notification tooltip" duration="4"/>
@@ -225,14 +225,14 @@
 			<splitter for="lower" resize="next"/>
 			<!-- Its tabs are at its bottom, with Close Lower Zone to their left (reference manual p. 83). -->
 			<div id="lower-zone" zone="lower" focuszone="lower" size="240" default="hidden" tabbar="bottom">
-				<button id="close-lower-zone" class="zone-close icon-only" hide="lower" data-i18n-title="toolbar.closeLowerZone"><svg class="icon" src="../icons/general-close.svg"/></button>
+				<button id="close-lower-zone" data-i18n-help="help.closeLowerZone" class="zone-close icon-only" hide="lower" data-i18n-title="toolbar.closeLowerZone"><svg class="icon" src="../icons/general-close.svg"/></button>
 			</div>
 		</div>
 		<splitter for="right" resize="next"/>
 		<div id="right-zone" zone="right" focuszone="right" size="240" default="hidden"/>
 	</div>
 	<div id="status-line" class="strip status-line" strip="statusLine" default="hidden">
-		<span id="record-format" class="status-field" data-i18n-title="toolbar.recordFormat" onclick="gnubase.ui.command{command = 'window.projectSetup'}"/>
+		<span id="record-format" class="status-field" help-command="window.projectSetup" data-i18n-title="toolbar.recordFormat" onclick="gnubase.ui.command{command = 'window.projectSetup'}"/>
 		<span id="record-time" class="status-field" data-i18n-title="toolbar.maxRecordTime"/>
 		<span id="lost-device" class="status-field hidden"/>
 		<span id="silent-device" class="status-field hidden"/>
@@ -731,8 +731,8 @@
 		<menuitem command="transport.stop" data-i18n="menu.transport.stop">Stop</menuitem>
 		<menuitem command="transport.toggle" data-i18n="menu.transport.startStop">Start/Stop</menuitem>
 		<menuitem command="transport.record" data-i18n="menu.transport.record">Record</menuitem>
-		<menuitem id="lock-record" command="transport.set" parameters='{"lockRecord": true}' data-i18n="menu.transport.lockRecord">Lock Record</menuitem>
-		<menuitem id="unlock-record" command="transport.set" parameters='{"lockRecord": false}' data-i18n="menu.transport.unlockRecord">Unlock Record</menuitem>
+		<menuitem id="lock-record" data-i18n-help="help.lockRecord" command="transport.set" parameters='{"lockRecord": true}' data-i18n="menu.transport.lockRecord">Lock Record</menuitem>
+		<menuitem id="unlock-record" data-i18n-help="help.unlockRecord" command="transport.set" parameters='{"lockRecord": false}' data-i18n="menu.transport.unlockRecord">Unlock Record</menuitem>
 		<menuitem data-i18n-help="help.startMode" id="start-mode-submenu"><span data-i18n="menu.transport.startMode">Start Mode</span>
 			<menu>
 				<menuitem id="start-mode-cursor" command="transport.set" parameters='{"startMode": "cursor"}' data-i18n="menu.transport.startFromCursor">Start from Project Cursor Position</menuitem>
@@ -782,7 +782,7 @@
 		<menuitem command="wind.fastForward" data-i18n="menu.transport.fastForward">Fast Forward</menuitem>
 		<menuitem command="locate.nudgeCursorLeft" data-i18n="menu.transport.nudgeCursorLeft">Nudge Cursor Left</menuitem>
 		<menuitem command="locate.nudgeCursorRight" data-i18n="menu.transport.nudgeCursorRight">Nudge Cursor Right</menuitem>
-		<menuitem command="transport.locate" parameters='{"target": "projectStart"}' data-i18n="menu.transport.goToProjectStart">Go to Project Start</menuitem>
+		<menuitem data-i18n-help="help.goToProjectStart" command="transport.locate" parameters='{"target": "projectStart"}' data-i18n="menu.transport.goToProjectStart">Go to Project Start</menuitem>
 		<menuseparator/>
 		<menuitem data-i18n-help="help.locators" id="locators-submenu"><span data-i18n="menu.transport.locators">Locators</span>
 			<menu>

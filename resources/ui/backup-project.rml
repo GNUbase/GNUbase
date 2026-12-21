@@ -41,7 +41,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="backup.optionsTitle">
+<body data-i18n-help="help.dialog.backupProject" data-i18n-document-title="backup.optionsTitle">
 	<dialog id="backup-project-dialog">
 		<div class="dialog-titlebar" data-i18n="backup.optionsTitle"/>
 		<div class="row">

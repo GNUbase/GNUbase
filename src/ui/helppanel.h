@@ -39,9 +39,11 @@ namespace gnubase::ui
 	// The help for an element, from itself and the elements around it, nearest first:
 	//   title               the name, which is the tooltip (data-i18n-title);
 	//   its text            the name of a button, menu item or option that has no title;
-	//   help                what it does (data-i18n-help), so a menu or a toolbar section can describe all its items;
+	//   help                what it does (data-i18n-help), so a menu, a toolbar section or a document can describe all
+	//                       its items;
 	//   command             a menu item's command, or help-command on any element that runs one (the Lua call of its
-	//                       onclick): the command's description says what it does where no help does, and its keys
+	//                       onclick): the command's description says what it does where no help does, unless the
+	//                       element passes parameters, which give the generic command a meaning of its own; its keys
 	//                       are those bound now (KeyCommands::keysFor);
 	//   help-link           a file of docs/features.
 	// An element that none of them describe gets an empty Help.

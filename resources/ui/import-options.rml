@@ -37,7 +37,7 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-help="help.dialog.importOptions">
 	<dialog id="import-options-dialog">
 		<div class="dialog-titlebar">Import Options</div>
 		<div class="row">

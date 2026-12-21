@@ -191,7 +191,7 @@
 	<script src="export-general.lua"/>
 	<script src="export-naming.lua"/>
 </head>
-<body onload="ExportMixdown.load(document)" onunload="ExportMixdown.closeQueue(document)"
+<body data-i18n-help="help.dialog.exportMixdown" onload="ExportMixdown.load(document)" onunload="ExportMixdown.closeQueue(document)"
 	onchange="ExportMixdown.changed(document, event)"
 	onmixdownfolderchosen="ExportMixdown.folderChosen(document, event)"
 	data-i18n-document-title="mixdown.title">

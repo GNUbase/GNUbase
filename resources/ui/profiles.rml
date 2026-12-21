@@ -190,7 +190,7 @@
 		end
 	</script>
 </head>
-<body onload="ProfileManager.load(document)" onunload="ProfileManager.close()">
+<body data-i18n-help="help.dialog.profiles" onload="ProfileManager.load(document)" onunload="ProfileManager.close()">
 	<dialog id="profiles-dialog">
 		<div class="dialog-titlebar">Profile Manager</div>
 		<div class="content">
