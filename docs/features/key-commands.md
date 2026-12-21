@@ -23,6 +23,15 @@ it up in `app::AppUi`.
   them, in the order they were bound, for menus (#54) and tooltips; `run` runs a command as a key would, for a menu
   item. `enableWhen(command, enabled)` says when a command can run and `canRun` asks, so that the main menu disables
   its items ([main-menu.md](main-menu.md)); keys run their commands either way.
+- **Tooltips.** The tooltip of a control that runs a command shows the keys bound to it at the end of the label, in
+  parentheses as `ui::keyName` writes them and as menu items show them, with all keys separated by ", ", e.g.
+  "Object Selection (1)" or "Snap On/Off (J)"; a command without a key ends in the exclamation mark of the reference
+  manual (p. 1554), e.g. "Comp!". The element's `title` attribute stays its label from the string table: the tooltip
+  adds the suffix as it shows and updates while shown when the user's key commands or macros change
+  (`KeyCommands::tooltipText`). Controls whose command the UI knows are the transport bar and panel commands and
+  their editable positions, tempo and signature, the project window's tools, nudge, snap, auto-scroll, zone toggles and
+  other command buttons, the track controls Edit In-Place and Activate Tempo Track, and the editor toolbars' nudge,
+  snap, transpose and quantize buttons.
 - **Writing keys.** `ui::parseKeys` reads `Space`, `Mod+Z`, `Shift+Alt+F5` or `Ctrl+Num+`, in any case: letters,
   digits, F1 to F24, the named keys (Enter, Escape, Tab, Backspace, Delete, Insert, Home, End, PageUp, PageDown, the
   arrows Up, Down, Left, Right, Space), the punctuation keys `. , - +`, `Alt` on its own (with Alt held, as the
@@ -204,8 +213,10 @@ Space (`tests/transportbar_tests.cpp`).
 import whose `format` or `version` has the wrong type), and the dialog below: its confirmations before Remove Key
 Command and Defaults, Clear All also clearing the assignments of commands the dialog doesn't list, renaming a macro by
 double-clicking it and pressing Return, File > Export > Key Command Assignments, the messages of an export or import
-that fails, a confirmation's Cancel and Escape leaving no question behind for the next one, and the tool modifiers
-asking before one action takes another's keys, from Assign and from the list.
+that fails, a confirmation's Cancel and Escape leaving no question behind for the next one, the tool modifiers
+asking before one action takes another's keys, from Assign and from the list, and tooltips showing a control
+command's keys as menus do, all of them or the exclamation mark when it has none, also after the user's key commands
+change.
 
 ## The user's key commands and macros
 
@@ -290,5 +301,5 @@ the `name` the platform shows (none for a modifier on its own).
   Delete, and Import... and Export... (the file dialogs; Export applies first). Choosing a preset puts its key commands
   and macros into the dialog, for Apply or OK.
 
-Not yet: keys in tooltips; a frame around the focused zone. While the on-screen keyboard shows, it takes most keys
+Not yet: a frame around the focused zone. While the on-screen keyboard shows, it takes most keys
 ([onscreen-keyboard.md](onscreen-keyboard.md)).

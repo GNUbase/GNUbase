@@ -166,18 +166,19 @@ namespace gnubase::ui
 			return {0.0, 1.0};
 		}
 
-		// The transpose palette (p. 1195): semitones.
+		// The transpose palette (p. 1195): semitones and their key commands.
 		struct Transpose
 		{
 			int semitones;
 			const char* title;
 			const char* label;
+			const char* command;
 		};
 		constexpr std::array<Transpose, 4> g_transpose = {{
-			{1, "Move Up", "+1"},
-			{-1, "Move Down", "-1"},
-			{12, "Move Up More", "+12"},
-			{-12, "Move Down More", "-12"},
+			{1, "Move Up", "+1", "keyEditor.transposeUp"},
+			{-1, "Move Down", "-1", "keyEditor.transposeDown"},
+			{12, "Move Up More", "+12", "keyEditor.transposeOctaveUp"},
+			{-12, "Move Down More", "-12", "keyEditor.transposeOctaveDown"},
 		}};
 
 		bool black(int pitch)
@@ -424,7 +425,7 @@ namespace gnubase::ui
 		std::string transpose;
 		for (const Transpose& each : g_transpose)
 			transpose += R"(<button class="key-transpose" semitones=")" + std::to_string(each.semitones) +
-				R"(" title=")" + each.title + R"(">)" + each.label + "</button>";
+				R"(" command=")" + each.command + R"(" title=")" + each.title + R"(">)" + each.label + "</button>";
 		// The toolbar's and the info line's sections, which their setup panes show, hide and order (p. 1575): sets of
 		// their own for the key editor, the drum editor and the in-place editors (docs/features/docking.md).
 		std::string kind = drum ? "drumEditor" : "keyEditor";
