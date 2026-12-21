@@ -808,7 +808,8 @@ namespace gnubase::engine::settings
 					"applies at once.",
 					Json{{"type", "string"}, {"enum", {"soft", "quick"}}}, "soft"},
 				{"audio.groupMuteSources",
-					"Group Channels: Mute Sources as well (reference manual p. 1623): muting a group channel also mutes "
+					"Group Channels: Mute Sources as well (reference manual p. 1623): muting a group channel also "
+					"mutes "
 					"the channels directly routed to it, and unmuting it unmutes them, including those muted before. "
 					"Mute automation and writing it are unaffected.",
 					Json{{"type", "boolean"}}, false, true},
