@@ -399,7 +399,7 @@ TEST_CASE("a full event buffer keeps note-offs that cross a link, dropping note-
 	// Four prefetch blocks fill the device block: 1024 note-ons and then the note-off, past the live buffer's cap.
 	for (uint64_t head = 0; head < deviceBlock; head += g_prefetchBlock)
 	{
-		TransportSegment segment = {0, g_prefetchBlock, static_cast<int64_t>(head), false};
+		const TransportSegment segment = {0, g_prefetchBlock, static_cast<int64_t>(head), false};
 		TransportBlock transport;
 		transport.playing = true;
 		transport.position = static_cast<int64_t>(head);
@@ -407,7 +407,7 @@ TEST_CASE("a full event buffer keeps note-offs that cross a link, dropping note-
 		transport.segmentCount = 1;
 		REQUIRE(graph.prefetch(transport));
 	}
-	TransportSegment segment = {0, deviceBlock, 0, false};
+	const TransportSegment segment = {0, deviceBlock, 0, false};
 	TransportBlock transport;
 	transport.playing = true;
 	transport.position = 0;
