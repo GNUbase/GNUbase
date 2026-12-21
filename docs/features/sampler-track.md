@@ -443,12 +443,12 @@ its A/B switch and the first sample's pool folder, and refuses the mixer's, the 
 setting back and forth.
 
 The envelope editors (#1122): `tests/sampler_tests.cpp` has `sampler.envelope` set, shrink and undo an envelope's nodes,
-set the amp envelope's Attack, Decay, Sustain and Release and what it refuses; `tests/sampler_ui_tests.cpp`
-adds (double-click), moves (the later nodes following), sets the sustain node of (context menu) and removes nodes with
-the mouse (the sustain node refused), and drags the amp envelope's sustain node; another case selects nodes (click,
-Shift, rectangle, Mod+A, arrow keys), moves them together with Fixed Mode off and on, sets the focused node's Time
-(from the node before it) and Level, deletes the selected nodes with Fixed Mode off, and copies, pastes and inverts
-them from the context menu; a second case keeps a group selected after a real drag (the Click that ends it is
-ignored), pastes before the sustain node (which stays on its node), replaces nodes with a clipboard longer and shorter
-than the selection, duplicates and reverses times (and refuses when unselected nodes would change places), and
-deletes with Fixed Mode on.
+set the amp envelope's Attack, Decay, Sustain and Release and what it refuses; `tests/sampler_ui_tests.cpp` has a case
+that adds (double-click) and moves (the later nodes following) nodes, one that sets the sustain node (context menu),
+removes nodes with the mouse (the sustain node refused) and drags the amp envelope's sustain node, one that selects
+nodes (click, Shift, rectangle), moves them together with Fixed Mode off and on, and sets the focused node's Time (from
+the node before it) and Level, and one that selects with Mod+A and the arrow keys, deletes the selected nodes with
+Fixed Mode off and copies, pastes and inverts them from the context menu; another case keeps a group selected after a
+real drag (the Click that ends it is ignored), one replaces nodes with a clipboard longer and shorter than the
+selection, one reverses times (and refuses when unselected nodes would change places), and one pastes before the
+sustain node (which stays on its node), duplicates and deletes with Fixed Mode on.
