@@ -152,6 +152,15 @@ namespace
 		REQUIRE(app.waitUntil([&] { return app.appUi().mixer(number) != nullptr; }));
 		return app.appUi().mixerWindow(number);
 	}
+
+	// The sanitizer jobs run UI tests several times slower: fewer tracks, with wider strips so that fewer fit in a
+	// window, still give enough channels to scroll past several strips and keep every check, with far fewer strips in
+	// each window's DOM.
+#ifdef GNUBASE_SANITIZED
+	constexpr int g_linkedMixerTracks = 18;
+#else
+	constexpr int g_linkedMixerTracks = 30;
+#endif
 }
 
 TEST_CASE("a mixer owns its send menu without document scripts", "[ui]")
@@ -3940,6 +3949,11 @@ namespace
 
 	Drag drag(test::UiApp& app, Window window, const std::string& selector, int moves, Gesture gesture = Gesture::Drag)
 	{
+#ifdef GNUBASE_SANITIZED
+		// Long gestures took 250 to 300 s of ctest's 300 s under tsan: 20 moves make the same zigzag and end at the
+		// same offset, so every assertion sees the same end state.
+		moves = std::min(moves, 20);
+#endif
 		ui::EngineBinding& binding = app.appUi().binding();
 		const auto settled = [&binding]
 		{ return binding.waiting("history.transaction") == 0 && binding.waiting("project.get") == 0; };
@@ -5015,11 +5029,27 @@ TEST_CASE("linked mixer windows continue one another and share what their fader 
 {
 	test::UiApp app({1400, 800});
 	app.appUi().showProject();
-	for (int i = 1; i <= 30; ++i)
+	for (int i = 1; i <= g_linkedMixerTracks; ++i)
 		addTrack(app, "audio", "Track " + std::to_string(i));
 	const Window first = openMixer(app, 1);
 	const Window second = openMixer(app, 2);
-	REQUIRE(app.waitUntil([&] { return strips(app, first).size() == 32 && strips(app, second).size() == 32; }));
+#ifdef GNUBASE_SANITIZED
+	for (const char* mixer : {"window1", "window2"})
+		app.call("mixer.set", {{"mixer", mixer}, {"channelWidth", 5}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto widthOf = [&](Window window)
+			{
+				const Json found = elements(app, window, ".mixer-channels");
+				return found.size() == 1 ? found.at(0).at("attributes").value("channel-width", "") : std::string();
+			};
+			return widthOf(first) == "5" && widthOf(second) == "5";
+		}));
+#endif
+	constexpr size_t stripCount = static_cast<size_t>(g_linkedMixerTracks) + 2;
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, first).size() == stripCount && strips(app, second).size() == stripCount; }));
 	const auto channels = [&](Window window) { return findElement(app, window, ".mixer-channels"); };
 	REQUIRE(app.waitUntil([&] { return channels(first) != nullptr && channels(second) != nullptr; }));
 	const float width = findElement(app, first, ".mixer-channel")->GetOffsetWidth();
@@ -5056,7 +5086,8 @@ TEST_CASE("linked mixer windows continue one another and share what their fader 
 
 	// What one hides and its filter reach the other window.
 	const Added hidden = addTrack(app, "audio", "Hidden");
-	REQUIRE(app.waitUntil([&] { return strips(app, first).size() == 33 && strips(app, second).size() == 33; }));
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, first).size() == stripCount + 1 && strips(app, second).size() == stripCount + 1; }));
 	app.call("mixer.set", {{"mixer", "window1"}, {"hidden", {hidden.channel}}});
 	REQUIRE(app.waitUntil(
 		[&]
@@ -5080,11 +5111,27 @@ TEST_CASE("a channel locked in one linked window doesn't shift the chain", "[ui]
 {
 	test::UiApp app({1400, 800});
 	app.appUi().showProject();
-	for (int i = 1; i <= 30; ++i)
+	for (int i = 1; i <= g_linkedMixerTracks; ++i)
 		addTrack(app, "audio", "Track " + std::to_string(i));
 	const Window first = openMixer(app, 1);
 	const Window second = openMixer(app, 2);
-	REQUIRE(app.waitUntil([&] { return strips(app, first).size() == 32 && strips(app, second).size() == 32; }));
+#ifdef GNUBASE_SANITIZED
+	for (const char* mixer : {"window1", "window2"})
+		app.call("mixer.set", {{"mixer", mixer}, {"channelWidth", 5}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto widthOf = [&](Window window)
+			{
+				const Json found = elements(app, window, ".mixer-channels");
+				return found.size() == 1 ? found.at(0).at("attributes").value("channel-width", "") : std::string();
+			};
+			return widthOf(first) == "5" && widthOf(second) == "5";
+		}));
+#endif
+	constexpr size_t stripCount = static_cast<size_t>(g_linkedMixerTracks) + 2;
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, first).size() == stripCount && strips(app, second).size() == stripCount; }));
 	const auto channels = [&](Window window) { return findElement(app, window, ".mixer-channels"); };
 	REQUIRE(app.waitUntil([&] { return channels(first) != nullptr && channels(second) != nullptr; }));
 	const auto stripWidth = [&](Window window)
