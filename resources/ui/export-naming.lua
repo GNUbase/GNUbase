@@ -16,10 +16,10 @@ local function check(document, id, value)
 	if value then control:SetAttribute("checked", "") else control:RemoveAttribute("checked") end
 end
 
--- The scheme as the engine takes it, or nil while the dialog doesn't use one.
-function mixdown.namingScheme(document)
+-- The scheme as the engine takes it, or nil while the dialog doesn't use one (unless always: as built, to be saved).
+function mixdown.namingScheme(document, always)
 	local st = mixdown.queueState(document)
-	if not checked(document, "mixdown-scheme-use") or #st.scheme == 0 then return nil end
+	if not (always or checked(document, "mixdown-scheme-use")) or #st.scheme == 0 then return nil end
 	local attributes = {}
 	for _, attribute in ipairs(st.scheme) do
 		attributes[#attributes + 1] = {type = attribute.type, text = attribute.text}
@@ -154,11 +154,8 @@ end
 
 -- Saves the scheme as it is built, whether or not Use Naming Scheme is checked.
 function mixdown.saveScheme(document)
-	local st, name = mixdown.queueState(document), valueOf(document, "mixdown-scheme-name")
-	local was = checked(document, "mixdown-scheme-use")
-	check(document, "mixdown-scheme-use", true)
-	local scheme = mixdown.namingScheme(document)
-	check(document, "mixdown-scheme-use", was)
+	local name = valueOf(document, "mixdown-scheme-name")
+	local scheme = mixdown.namingScheme(document, true)
 	if not scheme then
 		document:GetElementById("mixdown-message").inner_rml = escape(gnubase.ui.translate{id="mixdown.errorScheme"})
 		return

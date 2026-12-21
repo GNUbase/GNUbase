@@ -97,7 +97,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 - **Saved naming schemes** (p. 1487). `mixdown.namingSchemes` lists the user's schemes, each with `name`, `factory` (false)
   and `scheme`, in the form of `namingScheme`; `mixdown.saveNamingScheme` saves `{name, scheme}`, replacing the scheme of
   that name, as names are unique; `mixdown.removeNamingScheme` removes `{name}`. A scheme is checked as `namingScheme` is,
-  so one that gives no name is refused. The commands emit `mixdown.namingSchemesChanged` with the names, and change no
+  so one without attributes, with an unknown attribute, with free text that has no text or with values out of range is
+  refused; one that gives no name (a single empty free text) is saved, and refused when it is exported. The commands emit `mixdown.namingSchemesChanged` with the names, and change no
   project, history or job. As the file format presets, the schemes belong to the active profile, in
   `mixdown-naming-schemes.json` of the settings folder, and in memory without one; `file`, `readOnly` and `problems` are
   the preset libraries' ([profiles.md](profiles.md)). To use one, pass its `scheme` to `mixdown.export` as
@@ -255,9 +256,11 @@ and export include this file. Unreadable preset entries are reported in `problem
   of the panel. Delete Scheme removes the chosen one. Schemes saved elsewhere appear through
   `mixdown.namingSchemesChanged`.
 - **Name and path options** (pp. 1481-1482). Set to Project Name puts the name of the project file, or of the project
-  when it has no file, in the Name field. Auto Update Name numbers the name (`Mixdown_01`, or the number it has) and,
-  with Keep Dialog Open, counts up by one after every export the dialog starts; it takes the number into the next export
-  and nothing else, so it is a setting of the open dialog. Use Project Mixdown Folder sets the path to the `Mixdown`
+  when it has no file, in the Name field. Auto Update Name numbers the name (`Mixdown_01`, or the number it has) and counts
+  up by one after every export the dialog starts, as the reference does. The next numbered name and the option are
+  remembered per project (its file, else its name) while GNUbase runs, also when the dialog closes after the export
+  (Keep Dialog Open off): the next dialog starts with that name and the option checked. An export without the option
+  forgets them. Use Project Mixdown Folder sets the path to the `Mixdown`
   folder in the project file's folder, and Use Project Audio Folder to the project's media folder
   (`project.location`'s `mediaFolder`, which holds the imported audio); a project that has no file yet shows that it must
   be saved first. Neither is added to Recent Paths.
@@ -313,7 +316,7 @@ The saved scheme cases in `tests/mixdown_tests.cpp` check saving, replacing, rem
 touching the project, a saved scheme naming the files as the preview does, and persistence across restarts with a
 profile switch. In `tests/mixdown_ui_tests.cpp`, small-window cases save, load and delete a scheme in the dialog, follow
 one saved elsewhere, and check Set to Project Name, both folder shortcuts, their refusal without a project file and
-Auto Update Name through two exports of a kept dialog.
+Auto Update Name through two exports of a kept dialog and through an export that closes the dialog.
 
 `tests/exportqueue_tests.cpp` checks captured defaults and range rates, the 20-entry limit, ordered add/update/remove
 and clear, atomic rejection of invalid settings and audio targets, save/load, old and malformed data, missing channel

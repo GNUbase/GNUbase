@@ -116,6 +116,8 @@
 
 			local defaultName = gnubase.ui.translate{id="mixdown.defaultName"}
 			local name = location.file and location.file:match("([^/\\]+)%.[^.]*$") or defaultName
+			local auto
+			name, auto = mixdown.startName(name)
 			local folder = location.folder or os.getenv("USERPROFILE") or os.getenv("HOME") or "."
 			local rates = {}
 			for _, rate in ipairs(sampleRates) do
@@ -132,7 +134,8 @@
 					'<button id="mixdown-name-project" onclick="ExportMixdown.nameFromProject(document)">' ..
 					escape(gnubase.ui.translate{id="mixdown.setToProjectName"}) .. '</button>') ..
 				field("",
-					'<input type="checkbox" id="mixdown-auto-name" onchange="ExportMixdown.autoNameChanged(document)"/>' ..
+					'<input type="checkbox" id="mixdown-auto-name"' .. (auto and " checked" or "") ..
+					' onchange="ExportMixdown.autoNameChanged(document)"/>' ..
 					'<span class="format-option-label">' .. escape(gnubase.ui.translate{id="mixdown.autoUpdateName"}) ..
 					'</span>') ..
 				field(gnubase.ui.translate{id="mixdown.path"},

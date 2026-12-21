@@ -101,11 +101,25 @@ function mixdown.autoNameChanged(document)
 	if checked(document, "mixdown-auto-name") and not numbered(name) then setField(document, "mixdown-name", name .. "_01") end
 end
 
-local function incrementName(document)
+-- The name of the next export, if Auto Update Name is on and the name has a number: Mix_07 is followed by Mix_08.
+local function nextName(document)
 	local stem, digits = numbered(valueOf(document, "mixdown-name"))
 	if stem and checked(document, "mixdown-auto-name") then
-		setField(document, "mixdown-name", stem .. string.format("%0" .. #digits .. "d", tonumber(digits) + 1))
+		return stem .. string.format("%0" .. #digits .. "d", tonumber(digits) + 1)
 	end
+end
+
+-- Auto Update Name outlives the dialog: the project's next name, for the dialogs that follow while GNUbase runs.
+local function projectKey()
+	local location = gnubase.project.location()
+	return (location.file or "") .. "|" .. location.name
+end
+
+-- The name and the option a new dialog starts with: the remembered ones for this project, else the project's own.
+function mixdown.startName(name)
+	local remembered = mixdown.remembered
+	if remembered and remembered.key == projectKey() then return remembered.name, true end
+	return name, false
 end
 
 function mixdown.useProjectFolder(document, audio)
@@ -130,9 +144,11 @@ function mixdown.exportFinished(document, job)
 end
 
 function mixdown.exportAccepted(document, result)
+	local following = nextName(document)
+	mixdown.remembered = following and {key = projectKey(), name = following} or nil
 	if not checked(document, "mixdown-keep-open") then document:Close(); return end
 	local st = mixdown.queueState(document)
-	incrementName(document)
+	if following then setField(document, "mixdown-name", following) end
 	st.exportJob = result.job.id
 	document:GetElementById("mixdown-export"):SetAttribute("disabled", "")
 	-- Keep the settings nonmodal so they do not block the progress dialog.

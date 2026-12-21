@@ -1170,6 +1170,7 @@ TEST_CASE("mixdown naming schemes are saved, loaded and deleted in the dialog", 
 	CHECK(saved.at("scheme").at("attributes")[0] == Json({{"type", "freeText"}, {"text", "take"}}));
 	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-scheme-preset").at("options").size() == 2; }));
 	CHECK(element(app, "#mixdown-scheme-preset").at("value") == "Stems <1>");
+	CHECK(!element(app, "#mixdown-scheme-use").at("attributes").contains("checked")); // saving doesn't use it
 
 	// Choosing it brings the scheme back, and turns Use Naming Scheme on.
 	click(app, "#mixdown-scheme-clear");
@@ -1206,6 +1207,9 @@ TEST_CASE("mixdown name and path options use the project's name and folders", "[
 	click(app, "#mixdown-use-audio-folder");
 	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("save it first"));
 	CHECK(element(app, "#mixdown-folder").at("value") == initial);
+	click(app, "#mixdown-use-mixdown-folder");
+	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("save it first"));
+	CHECK(element(app, "#mixdown-folder").at("value") == initial);
 	click(app, "#mixdown-cancel");
 
 	const auto project = dir.path() / "My Song.dawproject";
@@ -1236,5 +1240,19 @@ TEST_CASE("mixdown name and path options use the project's name and folders", "[
 	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-name").at("value") == "My Song_03"; }));
 	REQUIRE(app.waitUntil([&] { return !element(app, "#mixdown-export").at("attributes").contains("disabled"); }));
 	CHECK(std::filesystem::exists(dir.path() / "Mixdown" / "My Song_02.wav"));
+	click(app, "#mixdown-cancel");
+
+	// Without Keep Dialog Open the dialog closes, and the next one goes on with the number and the option.
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	CHECK(element(app, "#mixdown-name").at("value") == "My Song_03");
+	CHECK(element(app, "#mixdown-auto-name").at("attributes").contains("checked"));
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	REQUIRE(app.waitUntil([&] { return std::filesystem::exists(dir.path() / "Mixdown" / "My Song_03.wav"); }));
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	CHECK(element(app, "#mixdown-name").at("value") == "My Song_04");
+	CHECK(element(app, "#mixdown-auto-name").at("attributes").contains("checked"));
 	click(app, "#mixdown-cancel");
 }
