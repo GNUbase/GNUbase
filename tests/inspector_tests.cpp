@@ -1404,6 +1404,128 @@ TEST_CASE("the inspector shows the selected track, and its controls change the t
 	CHECK(hasClass(window.app, ".inspector [section=notepad]", "unavailable"));
 }
 
+TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the channel strip", "[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	const uint64_t vca = window.addTrack({{"type", "vca"}, {"name", "Strings"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 3; }));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	const auto section = [](const std::string& name)
+	{ return ".inspector [sections=inspector] > [section=" + name + "]"; };
+	const auto control = [](const std::string& param) { return ".inspector [param=\"" + param + "\"]"; };
+	for (const char* name : {"pre", "eq", "strip"})
+	{
+		CHECK(elements(window.app, section(name)).size() == 1);
+		CHECK_FALSE(hasClass(window.app, section(name), "unavailable"));
+	}
+	// The sections start hidden and take part in Set up Sections (p. 167).
+	for (const char* name : {"pre", "eq", "strip"})
+		REQUIRE(hasClass(window.app, section(name), "hidden"));
+	window.click(".inspector [row=volume] .inspector-label", ui::MouseButton::Right);
+	REQUIRE(hasClass(window.app, "#inspector-setup", "open"));
+	for (const char* name : {"pre", "eq", "strip"})
+		CHECK(elements(window.app, "#inspector-setup [setup-section=" + std::string(name) + "]").size() == 1);
+	for (const char* name : {"pre", "eq", "strip"})
+	{
+		window.click("#inspector-setup [setup-section=" + std::string(name) + "]");
+		REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section(name), "hidden"); }));
+	}
+	window.click("#inspector-setup [setup-section=pre]");
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section("pre"), "hidden"); }));
+	window.click("#inspector-setup [setup-section=pre]");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section("pre"), "hidden"); }));
+	window.app.ui().key(std::nullopt, "Escape");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#inspector-setup", "open"); }));
+
+	// Basics and Routing collapsed, so that the channel strip's sections show in full.
+	for (const char* name : {"basics", "routing"})
+		window.click(".inspector [section=" + std::string(name) + "] .section-header");
+	const auto open = [&](const char* name)
+	{
+		if (hasClass(window.app, section(name), "collapsed"))
+			window.click(section(name) + " .section-header");
+		REQUIRE(!hasClass(window.app, section(name), "collapsed"));
+	};
+	const auto collapse = [&](const char* name) { window.click(section(name) + " .section-header"); };
+
+	// Pre: toggles, a typed value, and the cut filters' slopes.
+	open("pre");
+	window.click(control("pre.phase"));
+	window.click(control("pre.lowCut.on"));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json channel = window.channel(audio);
+			return channel.at("pre").at("phase") == true && channel.at("pre").at("lowCut").at("on") == true;
+		}));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, control("pre.phase"), "checked"); }));
+	window.type(control("pre.gain"), "-6");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("pre").at("gain") == -6.0; }));
+	CHECK(attribute(window.app, control("pre.gain"), "value") == "-6");
+	window.click(control("pre.lowCut.slope"));
+	window.app.ui().key(std::nullopt, "Down");
+	window.click(control("pre.lowCut.slope"));
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("pre").at("lowCut").at("slope") == 24; }));
+	CHECK(elements(window.app, control("pre.highCut.slope")).size() == 1);
+	collapse("pre");
+
+	// Equalizer: a band's switch, a wheel gesture as one undo step, and a band's type list.
+	open("eq");
+	window.click(control("eq.bands.3.on"));
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("eq").at("bands")[2].at("on") == true; }));
+	int64_t position = window.historyPosition();
+	for (int turn = 0; turn < 3; ++turn)
+		window.app.ui().wheel(std::nullopt, {control("eq.bands.3.gain"), 0, std::nullopt}, 0.0F, -1.0F);
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("eq").at("bands")[2].at("gain") > 0.0; }));
+	CHECK(window.historyPosition() == position + 1);
+	window.app.ui().move(std::nullopt, {section("eq") + " .section-header", 0, std::nullopt});
+	window.click(control("eq.bands.4.type"));
+	window.app.ui().key(std::nullopt, "Down");
+	window.click(control("eq.bands.4.type"));
+	REQUIRE(
+		window.app.waitUntil([&] { return window.channel(audio).at("eq").at("bands")[3].at("type") == "highCut"; }));
+	collapse("eq");
+
+	// Strip: the compressor's switch and the limiter's values, sent by channel.set.
+	open("strip");
+	window.click(control("strip.compressor.on"));
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("strip").at("compressor").at("on") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, control("strip.compressor.on"), "checked"); }));
+	window.call("channel.set",
+		{{"channel", window.channel(audio).at("id")}, {"strip", {{"limiter", {{"on", true}, {"threshold", -3.0}}}}}});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, control("strip.limiter.on"), "checked"); }));
+	CHECK(attribute(window.app, control("strip.limiter.threshold"), "value") == "-3");
+	collapse("strip");
+
+	// Another client's changes and undo show, including the choices.
+	window.call("channel.set",
+		{{"channel", window.channel(audio).at("id")}, {"pre", {{"gain", 6.5}, {"lowCut", {{"slope", 48}}}}},
+			{"eq", {{"bands", {{{"band", 1}, {"type", "bell"}, {"frequency", 250.0}}}}}}});
+	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, control("pre.gain"), "value") == "6.5"; }));
+	CHECK(attribute(window.app, control("pre.lowCut.slope"), "value") == "48");
+	CHECK(attribute(window.app, control("eq.bands.1.type"), "value") == "bell");
+	CHECK(attribute(window.app, control("eq.bands.1.frequency"), "value") == "250");
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("pre").at("gain") == -6.0; }));
+	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, control("pre.gain"), "value") == "-6"; }));
+	CHECK(attribute(window.app, control("eq.bands.1.type"), "value") == "lowShelf");
+
+	// MIDI and VCA channels have no channel strip sections.
+	for (const uint64_t track : {midi, vca})
+	{
+		window.list.select({track});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", track == midi ? "Keys" : "Strings"));
+		for (const char* name : {"pre", "eq", "strip"})
+		{
+			INFO(name);
+			CHECK(hasClass(window.app, section(name), "unavailable"));
+		}
+	}
+}
+
 TEST_CASE("the inspector's Inserts section selects effects with search and favorites, and bypasses, deactivates and "
 		  "removes them",
 	"[ui]")

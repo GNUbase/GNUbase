@@ -119,13 +119,16 @@ Read and Write buttons of the automation row, without trim (#2339): R switches e
 and is disabled without lanes; W sends `bus.set`'s `writeAutomation`, or `automation.punchOut` of the bus while its
 lanes write ([mixer-window.md](mixer-window.md)).
 
+The inspector shows the same Pre, Equalizer and Strip sections for an audio track's channel, hidden until Set up
+Sections shows them, with the same settings, ranges, choices and `channel.set` paths ([inspector.md](inspector.md)).
+
 ## Not yet
 
 The strip's other modules (tools: de-esser and envelope shaper; saturation), the tube and vintage compressors and the
 maximizer and standard limiter, moving modules in the signal flow, side-chains, auto release and auto makeup, gain
 reduction and gate state LEDs, the EQ curve display and note names for frequencies, EQ and strip presets, pre-fader
-and post-fader insert slots, the sections in the inspector, and automation tracks for bus lanes in the project window and
-in the project-wide automation functions, which skip them (#2761). The channel settings window shows them for one channel
+and post-fader insert slots, and automation tracks for bus lanes in the project window and in the project-wide
+automation functions, which skip them (#2761). The channel settings window shows them for one channel
 ([channel-settings.md](channel-settings.md)). The mixers' Routing section is in [mixer-window.md](mixer-window.md). The
 sends are in [routing.md](routing.md). Mapping the equalizer onto DAWproject's `Equalizer` device comes with DAWproject
 devices.
@@ -181,3 +184,6 @@ devices.
 - `tests/mixerwindow_tests.cpp`: input/output bus section controls send `bus.set`, follow external changes and undo,
   leave track settings untouched, and omit sends and panners. Bus Pre, EQ and Strip knob gestures each make one undo
   step, support undo/redo and issue no full project reads.
+- `tests/inspector_tests.cpp`: the Pre, Equalizer and Strip sections in the inspector show and change an audio
+  channel's settings, keep gestures to one undo step, show external changes and undo, and are unavailable on MIDI and
+  VCA channels.
