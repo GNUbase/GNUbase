@@ -194,7 +194,9 @@ TEST_CASE("every interactive element of every UI document has a help text", "[ui
 			ui::localize(*document, app.appUi().strings());
 		}
 		else
+		{
 			document = context.LoadDocument(file.generic_u8string());
+		}
 		REQUIRE(document != nullptr);
 		Rml::ElementList found;
 		document->QuerySelectorAll(found, g_interactive);
