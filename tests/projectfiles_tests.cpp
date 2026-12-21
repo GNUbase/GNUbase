@@ -391,6 +391,9 @@ TEST_CASE("files written during a selection solo keep the solo states from befor
 	const Json first = run(client, "track.add", {{"type", "midi"}});
 	const Json second = run(client, "track.add", {{"type", "midi"}});
 	run(client, "channel.set", {{"channel", second.at("channel").at("id").get<ObjectId>()}, {"solo", true}});
+	// A chain to flatten into a new project.
+	const Json event = run(client, "arranger.add", {{"position", 0}, {"end", 4800}});
+	run(client, "arranger.setChain", {{"steps", {{{"event", event.at("event").at("id")}}}}});
 	const auto solos = [&client]
 	{
 		std::vector<bool> states;
@@ -414,6 +417,10 @@ TEST_CASE("files written during a selection solo keep the solo states from befor
 	run(client, "project.save");
 	CHECK(!modified(client));
 	CHECK(solos() == soloed); // the loop goes on as it was
+	const Json flattened = run(client, "arranger.flatten",
+		{{"destination", "newProject"}, {"folder", utf8(dir.path() / "Flattened")}, {"useChainName", true}});
+	REQUIRE(flattened.at("projects").size() == 1);
+	CHECK(solos() == soloed);
 	run(client, "track.add", {{"type", "audio"}});
 	const std::string autoSave = run(client, "project.autoSave").at("file").get<std::string>();
 	const fs::path versions = dir.path() / "Song" / "Song-01.dawproject";
@@ -428,7 +435,8 @@ TEST_CASE("files written during a selection solo keep the solo states from befor
 
 	// Every file has the solo states of before the playback.
 	const std::vector<fs::path> written = {file, fs::u8path(autoSave), versions,
-		dir.path() / "settings" / "Project Templates" / "Solo.dawproject", dir.path() / "Backup" / "Backup.dawproject"};
+		dir.path() / "settings" / "Project Templates" / "Solo.dawproject", dir.path() / "Backup" / "Backup.dawproject",
+		fs::u8path(flattened.at("projects")[0].at("file").get<std::string>())};
 	for (const fs::path& path : written)
 	{
 		INFO(utf8(path));
