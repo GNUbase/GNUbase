@@ -819,6 +819,7 @@ TEST_CASE("each fit of the transport panel saves the window layout once", "[ui]"
 	checkPanelFits(app, 0.5F);
 	REQUIRE(app.waitUntil([&app]
 		{ return app.call("settings.get", {{"key", "ui.layout"}}).at("value") == app.appUi().docking().layout(); }));
+	app.shell().step(std::chrono::milliseconds(0)); // hands on the event of that save before counting the next
 	int saves = 0;
 	const ui::Subscription counting = app.appUi().binding().on("settings.changed",
 		[&saves](const engine::Event& event)
@@ -844,7 +845,27 @@ TEST_CASE("each fit of the transport panel saves the window layout once", "[ui]"
 			count();
 			return fits > 0;
 		}));
-	app.waitUntil(count, std::chrono::seconds(1)); // counts the fits that follow the first
+	// Each fit saves the layout through the engine, which answers after it: wait for the saves of the fits counted so
+	// far, then count the fits that follow the first, and their saves.
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			count();
+			return saves >= fits;
+		}));
+	app.waitUntil(
+		[&]
+		{
+			count();
+			return saves > fits; // a fit that saved twice
+		},
+		std::chrono::seconds(1));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			count();
+			return saves >= fits;
+		}));
 	CHECK(saves == fits);
 }
 
