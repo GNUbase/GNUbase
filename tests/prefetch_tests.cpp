@@ -20,6 +20,7 @@ namespace
 	constexpr uint32_t g_maxFrames = 128;
 	constexpr uint32_t g_block = 64;
 	constexpr uint32_t g_blocks = 2;
+	constexpr uint32_t g_prefetchBlock = 512;
 
 	// A signal that depends only on the transport's position, so that it is the same however the blocks are cut.
 	class PositionTone : public Processor
@@ -90,6 +91,57 @@ namespace
 					}
 			}
 		}
+	};
+
+	// 1024 note-ons over the first prefetch block, then a note-off at the start of the next one.
+	class BurstThenOff : public Processor
+	{
+	public:
+		void process(const ProcessContext& context) noexcept override
+		{
+			for (size_t s = 0; s < context.transport.segmentCount; ++s)
+			{
+				const TransportSegment& segment = context.transport.segments[s];
+				for (uint32_t i = 0; i < segment.frames; ++i)
+				{
+					const uint64_t position = static_cast<uint64_t>(segment.position) + i;
+					if (position < g_prefetchBlock)
+					{
+						for (int n = 0; n < 2; ++n)
+						{
+							ProcessEvent event;
+							event.offset = segment.offset + i;
+							event.type = ProcessEvent::Type::NoteOn;
+							context.eventsOut.add(event);
+						}
+					}
+					else if (position == g_prefetchBlock)
+					{
+						ProcessEvent event;
+						event.offset = segment.offset + i;
+						event.type = ProcessEvent::Type::NoteOff;
+						context.eventsOut.add(event);
+					}
+				}
+			}
+		}
+	};
+
+	class EventRecorder : public Processor
+	{
+	public:
+		void process(const ProcessContext& context) noexcept override
+		{
+			for (const ProcessEvent& event : context.eventsIn)
+			{
+				++received;
+				if (event.type == ProcessEvent::Type::NoteOff)
+					++noteOffs;
+			}
+		}
+
+		size_t received = 0;
+		size_t noteOffs = 0;
 	};
 
 	// A 1 at the offset of every note-on, silence elsewhere.
@@ -237,8 +289,9 @@ TEST_CASE("a node is live when it asks to be or when a live node sends to it; th
 	for (const int live : {4, 5, 6, 7})
 		CHECK(!graph.prefetched(live));
 	CHECK(graph.prefetchLatency() == g_block * g_blocks);
-	// Only the live nodes are scheduled: the workers needn't wake for the prefetched ones.
-	CHECK(graph.width() == 2);
+	// Only the live nodes are scheduled: the workers needn't wake for the prefetched ones. Nodes 4, 5 and 6 are all
+	// ready at the start of the cycle, whatever prefetched nodes they receive from.
+	CHECK(graph.width() == 3);
 	CHECK(CompiledGraph(project({g_block, g_blocks}, true), g_rate, g_maxFrames).width() == 0);
 
 	// A prefetched node that a live input reaches is live as well.
@@ -328,6 +381,41 @@ TEST_CASE("links that run short play silence and count a dropout, and play on on
 	// A note-on that the dropout made late plays at the start of the next block, not never; the rest is as before.
 	CHECK(prefetched.out[32] > reference.out[32] + 0.5f);
 	CHECK(std::equal(prefetched.out.begin() + 33, prefetched.out.end(), reference.out.begin() + 33));
+}
+
+TEST_CASE("a full event buffer keeps note-offs that cross a link, dropping note-ons instead", "[unit]")
+{
+	constexpr uint32_t deviceBlock = 2048;
+	const auto recorder = std::make_shared<EventRecorder>();
+	GraphDesc desc;
+	desc.nodes = {
+		node(NodeKind::Builtin, 0, std::make_shared<BurstThenOff>(), false), node(NodeKind::Builtin, 2, recorder)};
+	desc.events = {{0, 1}};
+	desc.prefetch = {g_prefetchBlock, 4};
+	const CompiledGraph graph(desc, g_rate, deviceBlock);
+	REQUIRE(graph.prefetching());
+	REQUIRE(graph.prefetchLatency() == deviceBlock);
+
+	// Four prefetch blocks fill the device block: 1024 note-ons and then the note-off, past the live buffer's cap.
+	for (uint64_t head = 0; head < deviceBlock; head += g_prefetchBlock)
+	{
+		TransportSegment segment = {0, g_prefetchBlock, static_cast<int64_t>(head), false};
+		TransportBlock transport;
+		transport.playing = true;
+		transport.position = static_cast<int64_t>(head);
+		transport.segments = &segment;
+		transport.segmentCount = 1;
+		REQUIRE(graph.prefetch(transport));
+	}
+	TransportSegment segment = {0, deviceBlock, 0, false};
+	TransportBlock transport;
+	transport.playing = true;
+	transport.position = 0;
+	transport.segments = &segment;
+	transport.segmentCount = 1;
+	graph.process(deviceBlock, transport);
+	CHECK(recorder->received == 1024);
+	CHECK(recorder->noteOffs == 1);
 }
 
 TEST_CASE("prefetch stops when the links are full, and flushing starts them at what plays next", "[unit]")

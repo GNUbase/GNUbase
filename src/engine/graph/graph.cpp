@@ -828,16 +828,18 @@ namespace gnubase::engine::graph
 		m_delayStorage->positions.assign(delaySlots, 0u);
 		m_resolvedPrevious.assign(delayStates, {});
 
-		// The most nodes at one depth: they are independent, so that many threads can work at once.
+		// The most live nodes at one depth: they are independent, so that many threads can work at once. Prefetched
+		// nodes are not scheduled, so they neither take a place at a depth nor push their receivers deeper.
 		std::vector<size_t> depth(m_nodes.size(), 0);
 		std::vector<size_t> atDepth(m_nodes.size() + 1, 0);
 		for (const int index : m_order)
 		{
 			const auto i = static_cast<size_t>(index);
+			if (!m_nodes[i].live)
+				continue;
 			for (const int receiver : m_nodes[i].receivers)
 				depth[static_cast<size_t>(receiver)] = std::max(depth[static_cast<size_t>(receiver)], depth[i] + 1);
-			if (m_nodes[i].live) // process schedules the live nodes only
-				m_width = std::max(m_width, ++atDepth[depth[i]]);
+			m_width = std::max(m_width, ++atDepth[depth[i]]);
 		}
 
 		m_samples.assign(channels * bufferFrames, 0.0f);
@@ -1242,7 +1244,11 @@ namespace gnubase::engine::graph
 					break;
 				// An event that came after its frame played (a dropout) plays at the start of the next block.
 				slot.event.offset = slot.frame > tail ? static_cast<uint32_t>(slot.frame - tail) : 0;
-				out.add(slot.event);
+				// A full buffer drops note-ons first, so a note-off still arrives and the note doesn't hang.
+				if (endsNotes(slot.event))
+					out.addEnd(slot.event);
+				else
+					out.add(slot.event);
 			}
 			link->eventsTail.store(read, std::memory_order_release);
 		}
