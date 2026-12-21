@@ -737,7 +737,7 @@ namespace gnubase::ui
 					controls +=
 						stripValueField(path + "gain", (title + " Gain").c_str(), -24.0, 24.0, 0.0, 0.1, 1, "dB");
 					controls += stripValueField(path + "q", (title + " Q-Factor").c_str(), 0.1, 12.0, qs[at], 0.1, 2);
-					rml += stripRow(std::move(controls));
+					rml += stripRow(controls);
 				}
 				return rml + "</div>";
 			}
@@ -1169,7 +1169,7 @@ namespace gnubase::ui
 		m_root->QuerySelectorAll(controls, "[section=pre] [param], [section=eq] [param], [section=strip] [param]");
 		for (Rml::Element* control : controls)
 		{
-			const std::string param = control->GetAttribute<Rml::String>("param", "");
+			const auto param = control->GetAttribute<Rml::String>("param", "");
 			const std::optional<Json> value = stripParamValue(channel, param);
 			if (!value.has_value())
 				continue;
@@ -1188,20 +1188,24 @@ namespace gnubase::ui
 	{
 		if (!m_channel.is_object())
 			return;
-		const std::string param = control.GetAttribute<Rml::String>("param", "");
+		const auto param = control.GetAttribute<Rml::String>("param", "");
 		if (param.empty())
 			return;
-		const std::string tag = control.GetTagName();
+		const auto& tag = control.GetTagName();
 		Json value;
 		if (tag == "button")
+		{
 			value = event.GetParameter<bool>("value", false);
+		}
 		else if (tag == "select")
 		{
 			const auto chosen = event.GetParameter<Rml::String>("value", "");
 			value = endsWith(param, ".type") ? Json(chosen) : Json(std::strtol(chosen.c_str(), nullptr, 10));
 		}
 		else
+		{
 			value = event.GetParameter<float>("value", 0.0F);
+		}
 		Json parameters = stripParamChange(param, std::move(value));
 		const Json channel = m_channel.at("id");
 		parameters["channel"] = channel;

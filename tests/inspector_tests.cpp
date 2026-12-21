@@ -1476,7 +1476,7 @@ TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the
 	open("eq");
 	window.click(control("eq.bands.3.on"));
 	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("eq").at("bands")[2].at("on") == true; }));
-	int64_t position = window.historyPosition();
+	const int64_t position = window.historyPosition();
 	for (int turn = 0; turn < 3; ++turn)
 		window.app.ui().wheel(std::nullopt, {control("eq.bands.3.gain"), 0, std::nullopt}, 0.0F, -1.0F);
 	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("eq").at("bands")[2].at("gain") > 0.0; }));
