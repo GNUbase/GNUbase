@@ -9,9 +9,10 @@ room UI and the mixer's cue send section come later.
 - **Cue mixes** (`cue.add`, `cue.set`, `cue.remove`, pp. 522, 524). A project has up to eight cue mixes, each in a
   slot from 1 to 8, with an `id`, a `name`, a `format` and `ports` as an output bus has them. `cue.add` takes the first
   free slot and names it after the slot ("Cue 1", "Cue 2" and so on) without a name; a ninth is refused. `cue.set`
-  changes a cue mix's name, format or ports by slot, and `cue.remove` removes it and clears its sends. A cue mix has no
-  automatic ports: its ports are given by name, and without them its output is silent. Ports the device doesn't have
-  stay silent and keep their names, as a bus's do.
+  changes a cue mix's name, format or ports by slot, keeping its ports only if their count matches the new channel
+  count and clearing them otherwise; `cue.remove` removes it and clears its sends. A cue mix has no automatic ports:
+  its ports are given by name, and without them its output is silent. Ports the device doesn't have stay silent and
+  keep their names, as a bus's do.
 - **Cue sends** (`channel.set` `cueSends`, p. 522). Every audio channel (audio, instrument, group and effect channels,
   folders' group channels) has a send to each cue mix, keyed by the cue's slot 1 to 8. Each has `on` (off by default),
   `level` in dB from -144 to the project's maximum volume (0 dB by default, clamped like the fader), `pan` from -1 to 1

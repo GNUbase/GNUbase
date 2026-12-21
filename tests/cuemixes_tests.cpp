@@ -205,6 +205,22 @@ TEST_CASE("a mono channel's cue send pans with the project's pan law", "[integra
 	checkGain(mono.output(3, 1000), 0.0);
 }
 
+TEST_CASE("cue.set clears ports that no longer fit a new format", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json added = run(client, "cue.add", {{"format", "stereo"}, {"ports", {"L", "R"}}}).at("cue");
+	CHECK(added.at("ports") == Json::array({"L", "R"}));
+	const Json mono = run(client, "cue.set", {{"slot", 1}, {"format", "mono"}}).at("cue");
+	CHECK(mono.at("format") == "mono");
+	CHECK(mono.at("ports").empty());
+	CHECK(run(client, "cue.set", {{"slot", 1}, {"channels", 2}}).at("cue").at("ports").empty());
+	run(client, "cue.set", {{"slot", 1}, {"format", "stereo"}, {"ports", {"L", "R"}}});
+	CHECK(run(client, "cue.set", {{"slot", 1}, {"format", "stereo"}}).at("cue").at("ports") == Json::array({"L", "R"}));
+	CHECK_THAT(
+		reject(client, "cue.set", {{"slot", 1}, {"format", "mono"}, {"ports", {"L", "R"}}}), ContainsSubstring("port"));
+}
+
 TEST_CASE("cue mixes validate their commands, keep their settings across undo and round-trip", "[integration]")
 {
 	Engine engine;

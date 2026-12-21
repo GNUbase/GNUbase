@@ -3574,6 +3574,8 @@ namespace gnubase::engine
 				cue.format = channelFormat(parameters, cue.format);
 			if (parameters.contains("ports"))
 				cue.ports = parameters.at("ports").get<std::vector<std::string>>();
+			else if (!cue.ports.empty() && cue.ports.size() != static_cast<size_t>(channelCount(cue.format)))
+				cue.ports.clear();
 			checkCuePorts(cue);
 			Json result = {{"cue", toJson(cue)}};
 			context.emit("cue.changed", result);
@@ -7325,7 +7327,7 @@ namespace gnubase::engine
 		add(engine,
 			{"cue.set", 1,
 				"Changes a cue mix by its slot: its name, format (channels) and ports, as cue.add takes them. Changing "
-				"the format keeps ports only if they still match the new channel count.",
+				"the format keeps ports only if they still match the new channel count, and clears them otherwise.",
 				objectSchema({{"slot", cueSlot}, {"name", stringSchema}, {"format", formats},
 								 {"channels", integerSchema}, {"ports", portNames}},
 					{"slot"}),
