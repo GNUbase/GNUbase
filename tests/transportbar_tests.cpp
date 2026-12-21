@@ -819,6 +819,7 @@ TEST_CASE("each fit of the transport panel saves the window layout once", "[ui]"
 	checkPanelFits(app, 0.5F);
 	REQUIRE(app.waitUntil([&app]
 		{ return app.call("settings.get", {{"key", "ui.layout"}}).at("value") == app.appUi().docking().layout(); }));
+	app.shell().step(std::chrono::milliseconds(0)); // hands on the event of that save before counting the next
 	int saves = 0;
 	const ui::Subscription counting = app.appUi().binding().on("settings.changed",
 		[&saves](const engine::Event& event)
