@@ -3244,6 +3244,22 @@ namespace gnubase::engine
 			const Channel before = channel;
 			channel = changed;
 			const std::set<ObjectId> soloed = passOn(project, before, channel.id, parameters, context);
+			// Group Channels: Mute Sources as well (reference manual p. 1623): the group channel's mute button mutes
+			// the channels directly routed to it, and unmuting it unmutes them, also those muted before. Mute
+			// automation doesn't do this.
+			if (parameters.contains("mute") && channel.mute != before.mute)
+			{
+				const TrackType channelType = project.trackById.at(channel.track).type;
+				const bool groupChannel = channelType == TrackType::Group || channelType == TrackType::Folder;
+				if (groupChannel &&
+					context.call("settings.get", {{"key", "audio.groupMuteSources"}}).at("value").get<bool>())
+					for (auto& [id, source] : project.channels)
+						if (id != channel.id && source.output == channel.id && source.mute != channel.mute)
+						{
+							source.mute = channel.mute;
+							context.emit("channel.changed", {{"channel", toJson(source)}});
+						}
+			}
 			// Exclusive solo (reference manual p. 466): with solo on, every other channel's solo goes off, but for
 			// those the solo went on to.
 			if (parameters.value("exclusive", false) && parameters.value("solo", false))
@@ -7481,7 +7497,10 @@ namespace gnubase::engine
 				"change what the track's MIDI input plays, before it plays and records it. monitor and "
 				"recordEnable stay off on a frozen track and on a MIDI track that plays a frozen instrument track "
 				"(track.freeze): they can't be turned on, nor such a track routed to one with them on, and linked "
-				"channels and VCA faders don't pass them on to it. mute silences a channel; "
+				"channels and VCA faders don't pass them on to it. mute silences a channel; with the user setting "
+				"audio.groupMuteSources on, muting a group channel (a group track or a folder's group channel) also "
+				"mutes the channels directly routed to it, and unmuting it unmutes them, including those muted before, "
+				"in the same undo step and with channel.changed for each; mute automation is unaffected. "
 				"while any channel is "
 				"soloed (solo), only the soloed ones, the channels they play through (groups, instruments) and the "
 				"channels that play into them are heard; exclusive with solo true turns every other channel's solo "

@@ -565,6 +565,8 @@
 				{key = "audio.mutePreSends", label = gnubase.ui.translate{id="preferences.mutePreSends"}},
 				{key = "audio.defaultSendLevel", label = gnubase.ui.translate{id="preferences.defaultSendLevel"},
 					unit = gnubase.ui.translate{id="preferences.unitDb"}},
+				{key = "audio.groupMuteSources",
+					label = gnubase.ui.translate{id="preferences.groupMuteSources"}},
 				{key = "audio.linkSendPanners", label = gnubase.ui.translate{id="preferences.linkSendPanners"}},
 				{key = "audio.autoMonitoring", label = gnubase.ui.translate{id="preferences.autoMonitoring"},
 					choices = {

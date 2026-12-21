@@ -2227,6 +2227,7 @@
 	"preferences.folderHideWhenExpanded": "Hide Data When Expanded",
 	"preferences.folderNever": "Never Show Data",
 	"preferences.folderTracks": "Folder Tracks",
+	"preferences.groupMuteSources": "Group Channels: Mute Sources as well",
 	"preferences.hideTruncatedEventNames": "Hide Truncated Event Names",
 	"preferences.highlightSelectedEventBorders": "Highlight Borders of Selected Events",
 	"preferences.importAudioConvert": "Convert to Project Sample Rate",

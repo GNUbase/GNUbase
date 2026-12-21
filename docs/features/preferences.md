@@ -92,7 +92,9 @@ presets to preferences and clients can tell them from the settings that have a p
     Channels, Color Strength and Show Color for Selected Channel (`ui.selectionBrightness`, `ui.colorize*`,
     `ui.colorStrength`, `ui.showSelectedChannelColor`, [colors.md](colors.md)).
   - Audio, the reference's page of the audio system's preferences (p. 1622): Mute Pre-Send when Mute
-    (`audio.mutePreSends`), Default Send Level (`audio.defaultSendLevel`), Auto Monitoring (`audio.autoMonitoring`).
+    (`audio.mutePreSends`), Default Send Level (`audio.defaultSendLevel`), Group Channels: Mute Sources as well
+    (`audio.groupMuteSources`, [solo-mute-listen.md](solo-mute-listen.md)), Auto Monitoring
+    (`audio.autoMonitoring`).
 - **Not preferences.** User settings that have a place of their own stay there, and their definitions say so by leaving
   the preference flag off: Studio Setup's devices and ports, the meter display's scale and alignment level, which the
   display edits, the markers window's options, the tempo track's type of new tempo events and Tap Tempo Mode, the

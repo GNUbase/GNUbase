@@ -807,6 +807,12 @@ namespace gnubase::engine::settings
 					"high cut filters and equalizers glide to a changed setting as they play; quick, each change "
 					"applies at once.",
 					Json{{"type", "string"}, {"enum", {"soft", "quick"}}}, "soft"},
+				{"audio.groupMuteSources",
+					"Group Channels: Mute Sources as well (reference manual p. 1623): muting a group channel also "
+					"mutes "
+					"the channels directly routed to it, and unmuting it unmutes them, including those muted before. "
+					"Mute automation and writing it are unaffected.",
+					Json{{"type", "boolean"}}, false, true},
 				{"audio.lastBusConfiguration",
 					"The bus configuration that was used last, per direction (input, output): each a list of busses "
 					"with their name, format, ports and child busses, and for an output bus whether it is the main "
