@@ -793,6 +793,43 @@ namespace gnubase::ui
 			}
 	}
 
+	void ProjectFiles::openStartup(Window& window)
+	{
+		const WindowId id = window.id();
+		m_binding.send("settings.get", {{"key", "project.openLastProjectOnStartup"}},
+			[this, id](const engine::Result& setting)
+			{
+				Window* window = m_shell.find(id);
+				if (window == nullptr)
+					return;
+				if (!setting.ok() || !setting.value.at("value").get<bool>())
+				{
+					openStartScreen(*window);
+					return;
+				}
+				m_binding.send("project.recent", Json::object(),
+					[this, id](const engine::Result& recent)
+					{
+						Window* window = m_shell.find(id);
+						if (window == nullptr)
+							return;
+						std::string file;
+						if (recent.ok() && !recent.value.at("projects").empty())
+						{
+							const Json& project = recent.value.at("projects").front();
+							if (project.at("exists").get<bool>())
+								file = project.at("file").get<std::string>();
+						}
+						if (file.empty())
+						{
+							openStartScreen(*window);
+							return;
+						}
+						m_binding.send("project.load", {{"path", file}}, reportFailure(*window));
+					});
+			});
+	}
+
 	void ProjectFiles::openStartScreen(Window& window)
 	{
 		openDialog(

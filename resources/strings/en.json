@@ -2268,6 +2268,7 @@
 	"preferences.note": "Note",
 	"preferences.noteBrightness": "Note Brightness",
 	"preferences.off": "Off",
+	"preferences.openLastProjectOnStartup": "Open Last Project on Startup",
 	"preferences.onImportAudio": "On Import Audio Files",
 	"preferences.pageAppearance": "Appearance",
 	"preferences.pageAudio": "Audio",

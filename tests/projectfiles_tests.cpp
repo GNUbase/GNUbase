@@ -2829,6 +2829,61 @@ TEST_CASE("the start screen creates projects, from templates too, and opens rece
 	click(app, "#start-screen button[result=cancel]");
 }
 
+TEST_CASE("Open Last Project on Startup opens the last project or shows the start screen", "[ui]")
+{
+	SECTION("off by default, the start screen shows")
+	{
+		test::UiApp app({900, 640});
+		const test::TempDir dir;
+		app.call("project.save", {{"path", utf8(dir.path() / "Saved.dawproject")}});
+		CHECK(app.call("settings.get", {{"key", "project.openLastProjectOnStartup"}}).at("value") == false);
+		app.restart();
+		app.appUi().openStartup();
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+		CHECK(location(app).is_null());
+	}
+
+	SECTION("on, the most recent project opens without the start screen")
+	{
+		test::UiApp app({900, 640});
+		const test::TempDir dir;
+		const fs::path saved = dir.path() / "Saved.dawproject";
+		app.call("project.save", {{"path", utf8(saved)}});
+		app.call("settings.set", {{"key", "project.openLastProjectOnStartup"}, {"value", true}});
+		app.restart();
+		app.appUi().openStartup();
+		REQUIRE(app.waitUntil([&app, &saved] { return location(app) == utf8(fs::absolute(saved)); }));
+		app.shell().step(std::chrono::milliseconds(0));
+		CHECK(!shown(app, "#start-screen"));
+	}
+
+	SECTION("on, the start screen shows when the last project's file is gone")
+	{
+		test::UiApp app({900, 640});
+		const test::TempDir dir;
+		const fs::path older = dir.path() / "Older.dawproject";
+		const fs::path gone = dir.path() / "Gone.dawproject";
+		app.call("project.save", {{"path", utf8(older)}});
+		app.call("project.save", {{"path", utf8(gone)}});
+		REQUIRE(fs::remove(gone));
+		app.call("settings.set", {{"key", "project.openLastProjectOnStartup"}, {"value", true}});
+		app.restart();
+		app.appUi().openStartup();
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+		CHECK(location(app).is_null());
+	}
+
+	SECTION("on, the start screen shows without a recent project")
+	{
+		test::UiApp app({900, 640});
+		app.call("settings.set", {{"key", "project.openLastProjectOnStartup"}, {"value", true}});
+		app.restart();
+		app.appUi().openStartup();
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+		CHECK(location(app).is_null());
+	}
+}
+
 TEST_CASE("Run Setup on Create New Project opens the project setup after creating a new project", "[ui]")
 {
 	test::UiApp app({900, 640});

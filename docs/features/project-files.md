@@ -253,6 +253,11 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   (`bus.savePreset`), and `project.new` starts the project over with it, so that it stays unchanged and creating a
   project doesn't ask to save it; the busses of the project `project.new` replaces are the last used bus
   configuration, which new empty projects take without a Default preset.
+- **Open Last Project on Startup** (p. 1609). With the user setting `project.openLastProjectOnStartup` on (General
+  page, [preferences.md](preferences.md)), the app at its start opens the most recent of `project.recent` instead of the
+  start screen, when started without a project on the command line and the project's file is still there. Without a
+  recent project, or when its file is gone, the start screen shows as before. File > New Project, Open and the start
+  screen's actions don't use the setting.
 - **Project location** (reference manual pp. 120, 122, 124). Create and Create Empty Project ask for the project's
   folder in a folder dialog (Select Project Folder) and make it, unless the user setting `hub.useDefaultLocation` is on:
   then the project goes into `hub.projectFolderName`, or `Untitled` without one, in `hub.defaultLocation` without
@@ -346,7 +351,7 @@ The reference's hub beyond the start screen, its project location, user location
 sorting, template descriptions and categories, web content and Open Hub When Closing Projects; what Create when Closing
 Projects does, the creation and saving of a preview when a project closes, together with Close; asking whether to keep
 audio recorded since the last save on Revert; Close and several open projects with Activate Project; the time of the
-last edit in auto save names; Open Last Project on Startup.
+last edit in auto save names.
 
 Quit requests (#615): what the OS does with the question's window (the Dock's Quit with the main window minimized, a
 Linux session's logout) is not checked. The tests minimize the window and read SDL's window flags on Windows and macOS
@@ -424,5 +429,10 @@ opens, new projects and projects forgotten elsewhere (`tests/mainmenu_tests.cpp`
 `ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and
 `tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their
 own.
+
+`tests/projectfiles_tests.cpp` covers startup with `project.openLastProjectOnStartup`: the start screen by default,
+the most recent project opening without it when the setting is on, and the start screen again when its file is gone or
+there is no recent project. `tests/preferences_tests.cpp` checks that the preference is off by default, that it is
+saved in the settings file, and that the General page shows and changes it.
 
 Project object ids stay within Lua's positive integer range. A load refuses ids at or above 9223372036854775807, or a next-id counter above it, with a clear error; the last signed integer is reserved for that counter. Allocation also refuses to pass that limit, so a project cannot create ids that scripts would receive as negative values.
