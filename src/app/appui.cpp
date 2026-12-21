@@ -1266,10 +1266,15 @@ namespace gnubase::app
 			uint64_t track = 0;
 			if (m_trackList && m_eventDisplay && !m_trackList->selection().empty())
 			{
-				const uint64_t first = m_trackList->selection().front();
-				for (const engine::Json& item : m_eventDisplay->project().value("tracks", engine::Json::array()))
-					if (item.at("id") == first && item.at("type") == "audio")
-						track = first;
+				// The first audio track of the selection; a new track only when it has none (#2721).
+				for (const uint64_t selected : m_trackList->selection())
+				{
+					for (const engine::Json& item : m_eventDisplay->project().value("tracks", engine::Json::array()))
+						if (item.at("id") == selected && item.at("type") == "audio")
+							track = selected;
+					if (track != 0)
+						break;
+				}
 			}
 			engine::Json parameters = {{"clips", clips}, {"oneTrack", oneTrack}};
 			if (track != 0)
