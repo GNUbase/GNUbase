@@ -1072,7 +1072,7 @@ namespace gnubase::pluginhost::vst3
 		{
 		case plugin::EventType::NoteOn:
 			noteOn(event.port, event.channel, event.key, event.noteId, static_cast<float>(event.value), event.flags,
-				offset);
+				offset, plugin::noteAttributeType(event), plugin::noteAttributeData(event));
 			break;
 		case plugin::EventType::NoteOff:
 			noteOff(event.port, event.channel, event.key, event.noteId, static_cast<float>(event.value), event.flags,
@@ -1130,7 +1130,7 @@ namespace gnubase::pluginhost::vst3
 	}
 
 	void Vst3Plugin::noteOn(int16_t port, int16_t channel, int16_t key, int32_t noteId, float velocity, uint16_t flags,
-		vst::int32 offset) noexcept
+		vst::int32 offset, uint8_t attributeType, uint16_t attributeData) noexcept
 	{
 		if (key < 0 || key > 127)
 			return;
@@ -1165,6 +1165,18 @@ namespace gnubase::pluginhost::vst3
 		event.noteOn.velocity = std::clamp(velocity, 0.0f, 1.0f);
 		event.noteOn.noteId = id;
 		addEvent(event);
+		if (attributeType == 0)
+			return;
+		// VST 3.8 carries a MIDI 2.0 note-on attribute as an integer note expression of the note's id.
+		vst::Vst::Event attribute{};
+		attribute.busIndex = event.busIndex;
+		attribute.sampleOffset = offset;
+		attribute.flags = event.flags;
+		attribute.type = vst::Vst::Event::kNoteExpressionIntValueEvent;
+		attribute.noteExpressionIntValue.typeId = vst::Vst::kMidi2NoteOnAttributeStart + attributeType;
+		attribute.noteExpressionIntValue.noteId = id;
+		attribute.noteExpressionIntValue.value = attributeData;
+		addEvent(attribute);
 	}
 
 	void Vst3Plugin::noteOff(int16_t port, int16_t channel, int16_t key, int32_t noteId, float velocity, uint16_t flags,
@@ -1353,7 +1365,8 @@ namespace gnubase::pluginhost::vst3
 		switch (status & 0xf0)
 		{
 		case 0x90: // a velocity of 0 is a note on in MIDI 2.0
-			noteOn(event.port, channel, index, -1, static_cast<float>((data >> 16) / 65535.0), event.flags, offset);
+			noteOn(event.port, channel, index, -1, static_cast<float>((data >> 16) / 65535.0), event.flags, offset,
+				static_cast<uint8_t>(word & 0xFFU), static_cast<uint16_t>(data & 0xFFFFU));
 			break;
 		case 0x80:
 			noteOff(event.port, channel, index, -1, static_cast<float>((data >> 16) / 65535.0), event.flags, offset);

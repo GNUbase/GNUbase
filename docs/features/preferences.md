@@ -58,15 +58,16 @@ presets to preferences and clients can tell them from the settings that have a p
     `ui.smallestTrackHeightForName`; [event-display.md](event-display.md)). Audio: Append Clip Name to Event Name
     (`ui.appendClipName`), Waveform Brightness (`ui.waveformBrightness`). Folders: Show Data on Folder Tracks
     (`ui.folderData`), Apply Color of Folder Track Automatically (`editing.applyFolderColor`). MIDI: Part Data Mode
-    (`ui.partDataMode`), Show Controllers (`ui.showControllers`), Note Brightness (`ui.noteBrightness`), Controller
-    Brightness (`ui.controllerBrightness`). Markers: Show Marker Lines (`ui.markerLines`).
+    (`ui.partDataMode`: Off, Lines and Scores), Show Controllers (`ui.showControllers`), Note Brightness
+    (`ui.noteBrightness`), Controller Brightness (`ui.controllerBrightness`). Markers: Show Marker Lines
+    (`ui.markerLines`).
   - General: Auto Save, Auto Save Interval, Maximum Number of Auto Save Files (`project.autoSave*`), Maximum Undo
     Steps (`editing.maxUndoSteps`, [edit-history.md](edit-history.md), p. 112).
   - MIDI: Chase Events for notes, controllers, program changes and pitch bend, and Chase not limited to Part Boundaries
     (`midi.chase*`); Reset on Stop (`midi.resetOnStop`, [midi-output.md](midi-output.md), p. 1610), which resets
     instruments and open MIDI ports when playback stops. MIDI Filter: the Record section's message types, the channels
-    and the controllers (`midi.recordFilter`); the Thru section waits for MIDI thru filtering. MIDI File: the Import
-    Options (`midi.import*`, [file-import.md](file-import.md)); its Export Options wait for the export preferences.
+    and the controllers (`midi.recordFilter`); the Thru section waits for MIDI thru filtering. MIDI File: the Export
+    Options (`midi.export*`) and Import Options (`midi.import*`, [file-import.md](file-import.md)).
   - Metering: Meters' Peak Hold Time (`meter.peakHoldTime`) and Meters' Fallback (`meter.fallback`),
     [mixer-window.md](mixer-window.md). Appearance, the scales' color handles (`meter.colorHandles`), which the page
     edits as the meters draw them: a Scale list, Add and Remove, and a handle's level and colors
@@ -77,8 +78,10 @@ presets to preferences and clients can tell them from the settings that have a p
     strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI: Snap MIDI Parts to
     Bars, MIDI Record Catch Range in ms, Retrospective Record Buffer Size in Events (`midi.snapPartsToBars`,
     `midi.recordCatchRange`, `midi.retrospectiveEvents`).
-  - Transport: User-definable Frame Rate (`transport.userFramesPerSecond`, p. 1616), the frame rate of fps (User) in the
-    event display, editors, info lines, markers window, transport and snap grid, from 1 to 1000 frames per second, 30 by
+  - Transport: Playback Toggle Triggers Local Preview (`transport.playbackToggleLocalPreview`, p. 1616), on by default,
+    which makes Space play or stop the selected pool clip locally instead of toggling playback ([pool.md](pool.md)), and
+    User-definable Frame Rate (`transport.userFramesPerSecond`, p. 1616), the frame rate of fps (User) in the event
+    display, editors, info lines, markers window, transport and snap grid, from 1 to 1000 frames per second, 30 by
     default ([snap.md](snap.md)).
   - User Interface: Application Scaling (`ui.scale`) and the theme (`ui.theme`), which lists the themes there are with
     the names they carry ([themes.md](themes.md)). Track & Channel Colors: Auto Track/Channel Color Mode

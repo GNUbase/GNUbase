@@ -203,6 +203,167 @@ TEST_CASE("the pool panel lists folders and clips, renames them and moves clips 
 	REQUIRE(app.waitUntil([&app] { return rows(app).size() == 6; }));
 }
 
+TEST_CASE("the pool panel auditions clips with the Audition button and Space local preview", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const uint64_t kick = addClip(app, writeAudio(dir.path() / "kick.wav", 48000));
+	const uint64_t snare = addClip(app, writeAudio(dir.path() / "snare.wav", 96000));
+	const uint64_t blip = addClip(app, writeAudio(dir.path() / "blip.wav", 4800));
+	const uint64_t drums = app.call("poolFolder.add", {{"name", "Drums"}}).at("folder").at("id").get<uint64_t>();
+	app.call("audio.setDevice", {{"blockSize", 256}});
+	app.call("audio.start");
+	openPool(app, 5);
+	const std::string ck = "c" + std::to_string(kick);
+	const std::string cs = "c" + std::to_string(snare);
+	const std::string cb = "c" + std::to_string(blip);
+	const std::string fd = "f" + std::to_string(drums);
+
+	ui::EngineBinding binding{app.engine()};
+	std::vector<Json> auditions;
+	const ui::Subscription subscription =
+		binding.on("audition.changed", [&auditions](const engine::Event& event) { auditions.push_back(event.data); });
+	const auto checked = [&app] { return has(elements(app, "#pool-audition").at(0), "checked"); };
+	const auto selectRow = [&app](const std::string& row)
+	{ click(app, "#pool listitem span.used", rowIndex(app, row)); };
+	const auto lastStart = [&app]
+	{
+		Json found;
+		const Json log = app.call("engine.commandLog");
+		for (const Json& each : log.at("commands"))
+			if (each.at("command") == "audition.start")
+				found = each.at("parameters");
+		return found;
+	};
+	const auto plays = [&](uint64_t clip, size_t from)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				binding.update();
+				for (size_t i = from; i < auditions.size(); ++i)
+					if (auditions[i].at("mode") == "play" && auditions[i].at("clip") == clip)
+						return true;
+				return false;
+			});
+	};
+	const auto stops = [&](size_t from)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				binding.update();
+				for (size_t i = from; i < auditions.size(); ++i)
+					if (auditions[i].at("mode") == "off")
+						return true;
+				return false;
+			});
+	};
+	CHECK(!checked());
+	// A folder has no audio to audition.
+	selectRow(fd);
+	click(app, "#pool-audition");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(auditions.empty());
+
+	// The Audition button plays the selected clip from its start to its end with its fades; the button is checked
+	// while it plays.
+	selectRow(ck);
+	click(app, "#pool-audition");
+	REQUIRE(plays(kick, 0));
+	REQUIRE(app.waitUntil([&] { return checked(); }));
+	Json played = lastStart();
+	CHECK(played.at("clip") == kick);
+	CHECK(played.at("position") == 0);
+	CHECK(played.at("end") == 48000);
+
+	// Selecting another clip and clicking Audition plays that one; clicking it while it plays stops it.
+	selectRow(cs);
+	const size_t beforeSnare = auditions.size();
+	click(app, "#pool-audition");
+	REQUIRE(plays(snare, beforeSnare));
+	CHECK(checked());
+	CHECK(lastStart().at("clip") == snare);
+	const size_t beforeStop = auditions.size();
+	click(app, "#pool-audition");
+	REQUIRE(stops(beforeStop));
+	REQUIRE(app.waitUntil([&] { return !checked(); }));
+
+	// A clip that plays to its end ends the audition by itself and unchecks the button.
+	selectRow(cb);
+	const size_t beforeEnd = auditions.size();
+	click(app, "#pool-audition");
+	REQUIRE(plays(blip, beforeEnd));
+	REQUIRE(stops(beforeEnd + 1));
+	REQUIRE(app.waitUntil([&] { return !checked(); }));
+
+	// Space over the pool with a clip selected toggles the local preview while the preference is on, without
+	// starting the transport.
+	selectRow(ck);
+	const size_t beforeSpace = auditions.size();
+	app.ui().key(std::nullopt, "Space");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(plays(kick, beforeSpace));
+	REQUIRE(app.waitUntil([&] { return checked(); }));
+	CHECK(app.call("transport.get").at("playing") == false);
+	const size_t beforeSpaceStop = auditions.size();
+	app.ui().key(std::nullopt, "Space");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(stops(beforeSpaceStop));
+	REQUIRE(app.waitUntil([&] { return !checked(); }));
+	CHECK(app.call("transport.get").at("playing") == false);
+
+	// With the preference off, Space over the pool toggles the transport again, with a clip selected or a folder.
+	app.call("settings.set", {{"key", "transport.playbackToggleLocalPreview"}, {"value", false}});
+	REQUIRE(app.waitUntil([&]
+		{ return app.call("settings.get", {{"key", "transport.playbackToggleLocalPreview"}}).at("value") == false; }));
+	const size_t beforeTransport = auditions.size();
+	selectRow(ck);
+	app.ui().key(std::nullopt, "Space");
+	REQUIRE(app.waitUntil([&] { return app.call("transport.get").at("playing") == true; }));
+	app.call("transport.stop");
+	app.shell().step(std::chrono::milliseconds(0));
+	binding.update();
+	CHECK(auditions.size() == beforeTransport);
+}
+
+TEST_CASE("the pool panel shows why auditioning failed", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({640, 480});
+	engine::Engine engine; // no audio device
+	engine::Client client(engine);
+	const Json media = client.call("media.add", {{"path", writeAudio(dir.path() / "kick.wav", 480)}}).value;
+	const uint64_t clip =
+		client.call("clip.add", {{"media", media.at("media").at("id")}}).value.at("clip").at("id").get<uint64_t>();
+	ui::EngineBinding binding{engine};
+	Rml::ElementDocument& document = app.show("other.rml");
+	const ui::StringTable strings(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
+	const ui::PoolPanel panel(
+		binding, strings, *document.GetElementById("box"), [](const std::string&) {}, [] { return true; });
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			binding.update();
+			const Rml::Element* view = document.GetElementById("pool");
+			return view != nullptr && view->GetNumChildren() == 2;
+		}));
+	document.GetElementById("pool")->SetAttribute("value", "c" + std::to_string(clip));
+	Rml::Dictionary parameters;
+	parameters["button"] = 0;
+	document.GetElementById("pool-audition")->DispatchEvent(Rml::EventId::Click, parameters);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			binding.update();
+			const Rml::Element* line = document.GetElementById("pool-message");
+			return line != nullptr && line->GetInnerRML().rfind("Audition failed: ", 0) == 0;
+		}));
+	CHECK(document.GetElementById("pool-message")->IsClassSet("error"));
+	CHECK(document.GetElementById("pool-message")->GetInnerRML().find("no audio device") != std::string::npos);
+}
+
 TEST_CASE("the pool panel's Used column follows the clips of drum pads", "[ui]")
 {
 	// Reset Pad changes only the drum track's channel, which the pool skipped (#1881); steps that change only levels,
@@ -831,7 +992,8 @@ TEST_CASE("Media > Insert into Project inserts the selected pool clips at the cu
 	};
 	const auto events = [&app] { return app.call("project.get").at("audioEvents"); };
 
-	// On one track: all at the cursor, aligned by their snap points, also the missing clip.
+	// On one track: the first aligned at the cursor by its snap point, each next one after the one before, also the
+	// missing clip.
 	selectClips({ca, cb, cg});
 	REQUIRE(app.waitUntil([&app] { return app.keys().canRun("pool.insertOneTrack", app.main(), nullptr); }));
 	REQUIRE(app.keys().canRun("pool.insertSeparateTracks", app.main(), nullptr));
@@ -854,8 +1016,8 @@ TEST_CASE("Media > Insert into Project inserts the selected pool clips at the cu
 	};
 	CHECK(eventOf(a).at("position") == 47000);
 	CHECK(eventOf(a).at("snapPoint") == 1000);
-	CHECK(eventOf(b).at("position") == 48000);
-	CHECK(eventOf(gone).at("position") == 48000);
+	CHECK(eventOf(b).at("position") == 51800);
+	CHECK(eventOf(gone).at("position") == 61400);
 	REQUIRE(app.waitUntil(
 		[&] { return cell(app, ca, "used") == "1" && cell(app, cb, "used") == "1" && cell(app, cg, "used") == "1"; }));
 	// One undo step takes them all back, and the Used column follows.
@@ -875,7 +1037,7 @@ TEST_CASE("Media > Insert into Project inserts the selected pool clips at the cu
 	CHECK(eventOf(a).at("track") == track);
 	CHECK(eventOf(a).at("position") == 47000);
 	CHECK(eventOf(b).at("track") != track);
-	CHECK(eventOf(b).at("position") == 48000);
+	CHECK(eventOf(b).at("position") == 48000); // on a track of its own it starts at the cursor
 	app.call("history.undo");
 	REQUIRE(app.waitUntil([&events] { return events().empty(); }));
 	CHECK(app.call("project.get").at("tracks").size() == 1);
@@ -893,9 +1055,20 @@ TEST_CASE("Media > Insert into Project inserts the selected pool clips at the cu
 	CHECK(eventOf(a).at("track") == added);
 	CHECK(eventOf(b).at("track") == added);
 	CHECK(eventOf(a).at("position") == 47000);
-	CHECK(eventOf(b).at("position") == 48000);
+	CHECK(eventOf(b).at("position") == 51800);
 	app.call("history.undo");
 	REQUIRE(app.waitUntil([&events] { return events().empty(); }));
+
+	// With a MIDI track selected above an audio track, the audio track takes the clips instead of a new track.
+	const uint64_t midi = app.call("track.add", {{"type", "midi"}, {"index", 0}}).at("track").at("id").get<uint64_t>();
+	selectClips({ca});
+	app.appUi().trackList()->select({midi, track});
+	REQUIRE(app.waitUntil(
+		[&app, midi, track] { return app.appUi().trackList()->selection() == std::vector<uint64_t>{midi, track}; }));
+	insert("pool.insertOneTrack");
+	REQUIRE(app.waitUntil([&events] { return events().size() == 1; }));
+	CHECK(eventOf(a).at("track") == track);
+	CHECK(app.call("project.get").at("tracks").size() == 2);
 }
 
 TEST_CASE("pool clips drag into audio lanes, below the tracks and onto events with Shift", "[ui]")

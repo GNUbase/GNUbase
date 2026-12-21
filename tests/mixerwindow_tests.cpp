@@ -152,6 +152,15 @@ namespace
 		REQUIRE(app.waitUntil([&] { return app.appUi().mixer(number) != nullptr; }));
 		return app.appUi().mixerWindow(number);
 	}
+
+	// The sanitizer jobs run UI tests several times slower: fewer tracks, with wider strips so that fewer fit in a
+	// window, still give enough channels to scroll past several strips and keep every check, with far fewer strips in
+	// each window's DOM.
+#ifdef GNUBASE_SANITIZED
+	constexpr int g_linkedMixerTracks = 18;
+#else
+	constexpr int g_linkedMixerTracks = 30;
+#endif
 }
 
 TEST_CASE("a mixer owns its send menu without document scripts", "[ui]")
@@ -1716,6 +1725,89 @@ TEST_CASE("the channel strip's pre, equalizer and strip sections and the panner 
 		[&] { return element(app, window, control("pre.lowCut.slope")).at("attributes").at("value") == "48"; }));
 	CHECK(element(app, window, control("eq.bands.1.type")).at("attributes").at("value") == "bell");
 	CHECK(!has(element(app, window, control("pre.phase")), "checked"));
+}
+
+TEST_CASE("a stereo channel's pan control menu chooses the balance or combined panner", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Json monoAdded = app.call("track.add", {{"type", "audio"}, {"name", "Mono"}, {"format", "mono"}});
+	const uint64_t mono = monoAdded.at("channel").at("id").get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	const auto control = [&](uint64_t channel, const char* param)
+	{ return strip(channel) + " [param=\"" + param + "\"]"; };
+	const auto openMenu = [&](Window which, uint64_t channel, const char* param)
+	{
+		app.ui().click(which, {control(channel, param), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil([&] { return has(element(app, which, "#mixer-panner-menu"), "open"); }));
+	};
+	const auto checked = [&](Window which, const char* mode)
+	{
+		return has(
+			element(app, which, std::string("#mixer-panner-menu menuitem[panner-mode=") + mode + "]"), "checked");
+	};
+	const auto history = [&] { return app.call("history.get").at("position").get<int64_t>(); };
+
+	// Balance by default. Choosing it again changes nothing.
+	openMenu(window, guitar.channel, "pan");
+	CHECK(checked(window, "balance"));
+	CHECK(!checked(window, "combined"));
+	const int64_t before = history();
+	click(app, window, "#mixer-panner-menu menuitem[panner-mode=balance]");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(history() == before);
+	CHECK(channelJson(app, guitar.channel).at("panner") == "balance");
+
+	// Combined: one undo step and the strip shows the two controls.
+	openMenu(window, guitar.channel, "pan");
+	click(app, window, "#mixer-panner-menu menuitem[panner-mode=combined]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("panner") == "combined"; }));
+	CHECK(history() == before + 1);
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, control(guitar.channel, "panLeft")).at("visible").get<bool>(); }));
+	CHECK(!element(app, window, control(guitar.channel, "pan")).at("visible").get<bool>());
+
+	// The menu opens from either combined control with Combined checked, and Balance switches back.
+	openMenu(window, guitar.channel, "panLeft");
+	CHECK(checked(window, "combined"));
+	CHECK(!checked(window, "balance"));
+	click(app, window, "#mixer-panner-menu menuitem[panner-mode=balance]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("panner") == "balance"; }));
+	CHECK(history() == before + 2);
+	REQUIRE(
+		app.waitUntil([&] { return element(app, window, control(guitar.channel, "pan")).at("visible").get<bool>(); }));
+
+	// Another client's change shows the next time the menu opens.
+	app.call("channel.set", {{"channel", guitar.channel}, {"panner", "combined"}});
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, control(guitar.channel, "panLeft")).at("visible").get<bool>(); }));
+	openMenu(window, guitar.channel, "panRight");
+	CHECK(checked(window, "combined"));
+	click(app, window, "#mixer-panner-menu menuitem[panner-mode=combined]"); // already combined: no change
+	app.shell().step(std::chrono::milliseconds(0));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("panner") == "balance"; }));
+	app.call("history.redo");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("panner") == "combined"; }));
+
+	// Mono channels have no stereo panner menu.
+	app.ui().click(window, {control(mono, "pan"), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!has(element(app, window, "#mixer-panner-menu"), "open"));
+
+	// The channel settings window has the same menu.
+	app.appUi().trackList()->select({guitar.track});
+	app.keys().run("window.channelSettings", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().channelSettings() != nullptr; }));
+	const Window settings = app.appUi().channelSettingsWindow();
+	REQUIRE(app.waitUntil([&] { return elements(app, settings, control(guitar.channel, "panRight")).size() == 1; }));
+	openMenu(settings, guitar.channel, "panRight");
+	CHECK(checked(settings, "combined"));
+	click(app, settings, "#mixer-panner-menu menuitem[panner-mode=balance]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("panner") == "balance"; }));
 }
 
 TEST_CASE("the mixer's Quick Controls section assigns parameters to slots and changes their values", "[ui]")
@@ -3857,6 +3949,11 @@ namespace
 
 	Drag drag(test::UiApp& app, Window window, const std::string& selector, int moves, Gesture gesture = Gesture::Drag)
 	{
+#ifdef GNUBASE_SANITIZED
+		// Long gestures took 250 to 300 s of ctest's 300 s under tsan: 20 moves make the same zigzag and end at the
+		// same offset, so every assertion sees the same end state.
+		moves = std::min(moves, 20);
+#endif
 		ui::EngineBinding& binding = app.appUi().binding();
 		const auto settled = [&binding]
 		{ return binding.waiting("history.transaction") == 0 && binding.waiting("project.get") == 0; };
@@ -4075,7 +4172,7 @@ TEST_CASE("an editor opened after a channel last changed asks for no view when a
 	CHECK(views == 0);
 }
 
-TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[ui][slow]")
+TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[ui][slow][benchmark]")
 {
 #ifdef GNUBASE_SANITIZED
 	// Under tsan it took 190-220 s of its 300 s and timed out on a slower runner; the drag tests above check the reads.
@@ -4932,11 +5029,27 @@ TEST_CASE("linked mixer windows continue one another and share what their fader 
 {
 	test::UiApp app({1400, 800});
 	app.appUi().showProject();
-	for (int i = 1; i <= 30; ++i)
+	for (int i = 1; i <= g_linkedMixerTracks; ++i)
 		addTrack(app, "audio", "Track " + std::to_string(i));
 	const Window first = openMixer(app, 1);
 	const Window second = openMixer(app, 2);
-	REQUIRE(app.waitUntil([&] { return strips(app, first).size() == 32 && strips(app, second).size() == 32; }));
+#ifdef GNUBASE_SANITIZED
+	for (const char* mixer : {"window1", "window2"})
+		app.call("mixer.set", {{"mixer", mixer}, {"channelWidth", 5}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto widthOf = [&](Window window)
+			{
+				const Json found = elements(app, window, ".mixer-channels");
+				return found.size() == 1 ? found.at(0).at("attributes").value("channel-width", "") : std::string();
+			};
+			return widthOf(first) == "5" && widthOf(second) == "5";
+		}));
+#endif
+	constexpr size_t stripCount = static_cast<size_t>(g_linkedMixerTracks) + 2;
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, first).size() == stripCount && strips(app, second).size() == stripCount; }));
 	const auto channels = [&](Window window) { return findElement(app, window, ".mixer-channels"); };
 	REQUIRE(app.waitUntil([&] { return channels(first) != nullptr && channels(second) != nullptr; }));
 	const float width = findElement(app, first, ".mixer-channel")->GetOffsetWidth();
@@ -4973,7 +5086,8 @@ TEST_CASE("linked mixer windows continue one another and share what their fader 
 
 	// What one hides and its filter reach the other window.
 	const Added hidden = addTrack(app, "audio", "Hidden");
-	REQUIRE(app.waitUntil([&] { return strips(app, first).size() == 33 && strips(app, second).size() == 33; }));
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, first).size() == stripCount + 1 && strips(app, second).size() == stripCount + 1; }));
 	app.call("mixer.set", {{"mixer", "window1"}, {"hidden", {hidden.channel}}});
 	REQUIRE(app.waitUntil(
 		[&]
@@ -4997,11 +5111,27 @@ TEST_CASE("a channel locked in one linked window doesn't shift the chain", "[ui]
 {
 	test::UiApp app({1400, 800});
 	app.appUi().showProject();
-	for (int i = 1; i <= 30; ++i)
+	for (int i = 1; i <= g_linkedMixerTracks; ++i)
 		addTrack(app, "audio", "Track " + std::to_string(i));
 	const Window first = openMixer(app, 1);
 	const Window second = openMixer(app, 2);
-	REQUIRE(app.waitUntil([&] { return strips(app, first).size() == 32 && strips(app, second).size() == 32; }));
+#ifdef GNUBASE_SANITIZED
+	for (const char* mixer : {"window1", "window2"})
+		app.call("mixer.set", {{"mixer", mixer}, {"channelWidth", 5}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto widthOf = [&](Window window)
+			{
+				const Json found = elements(app, window, ".mixer-channels");
+				return found.size() == 1 ? found.at(0).at("attributes").value("channel-width", "") : std::string();
+			};
+			return widthOf(first) == "5" && widthOf(second) == "5";
+		}));
+#endif
+	constexpr size_t stripCount = static_cast<size_t>(g_linkedMixerTracks) + 2;
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, first).size() == stripCount && strips(app, second).size() == stripCount; }));
 	const auto channels = [&](Window window) { return findElement(app, window, ".mixer-channels"); };
 	REQUIRE(app.waitUntil([&] { return channels(first) != nullptr && channels(second) != nullptr; }));
 	const auto stripWidth = [&](Window window)

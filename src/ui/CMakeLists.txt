@@ -33,6 +33,8 @@ add_library(gnubase-ui STATIC
 	colorwidgets.cpp
 	controllerlanes.cpp
 	controllerlanes.h
+	controllernames.cpp
+	controllernames.h
 	cursors.cpp
 	cursors.h
 	datamodel.cpp

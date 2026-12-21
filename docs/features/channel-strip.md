@@ -80,16 +80,19 @@ with Set up Window Layout: Pre (`.mixer-pre`), Equalizer (`.mixer-eq`) and Strip
 and input/output busses; a track's strip also has the Quick Controls section (reference manual p. 495,
 [quick-controls.md](quick-controls.md)). The fader section has the panner (p. 465): the pan bypass button
 (`panBypass`) to the left of a knob (`.mixer-pan`) for `pan`, or while the channel has the combined panner (the strip
-is `.combined`) two knobs for `panLeft` and `panRight`. A channel whose routing gives it no panner (`pannerFor`: mono
-into mono, destinations wider than stereo, no output) is `.no-panner`, which hides the panner and keeps its place, so
-the faders line up. A MIDI channel's panner is a knob for MIDI pan (`midiPan`, 0 to 127, 64 by default, none until
-set; the knob sends whole numbers), without pan bypass. Every control has a `param` attribute, the path of its value in
-the channel's JSON (`pre.lowCut.on`, `eq.bands.3.gain`): toggle buttons for the switches, knobs for gains, thresholds,
-ratios and Q, value fields in Hz for frequencies, and drop-down lists for the cut filters' slopes (6 to 48 dB per
-octave) and the types of EQ bands 1 and 4 (Parametric, and Low or High Shelf or Cut). A change sends `channel.set` for
-a track channel or `bus.set` for a bus with that value, a knob's or value field's drag, wheel turns or held arrow key
-as one undo step (`EngineBinding::sendStep`, #716); the strip shows the engine's values after every undo step,
-whichever client changed them.
+is `.combined`) two knobs for `panLeft` and `panRight`. A right click on a stereo channel's pan control opens
+`#mixer-panner-menu` with Stereo Balance Panner and Stereo Combined Panner, checked by the channel's `panner`;
+choosing sends `channel.set` `panner` as one undo step, and the strip switches between the balance knob and the
+combined panner's knobs. Mono channels and MIDI pan have no such menu. A channel whose routing gives it no panner
+(`pannerFor`: mono into mono, destinations wider than stereo, no output) is `.no-panner`, which hides the panner and
+keeps its place, so the faders line up. A MIDI channel's panner is a knob for MIDI pan (`midiPan`, 0 to 127, 64 by
+default, none until set; the knob sends whole numbers), without pan bypass. Every control has a `param` attribute, the
+path of its value in the channel's JSON (`pre.lowCut.on`, `eq.bands.3.gain`): toggle buttons for the switches, knobs
+for gains, thresholds, ratios and Q, value fields in Hz for frequencies, and drop-down lists for the cut filters'
+slopes (6 to 48 dB per octave) and the types of EQ bands 1 and 4 (Parametric, and Low or High Shelf or Cut). A change
+sends `channel.set` for a track channel or `bus.set` for a bus with that value, a knob's or value field's drag, wheel
+turns or held arrow key as one undo step (`EngineBinding::sendStep`, #716); the strip shows the engine's values after
+every undo step, whichever client changed them.
 
 Bus controls follow `bus.sections.changed` and `bus.volume.changed` in place, so each drag step needs no full project
 read. Bus strips have the same section defaults, cut slopes, EQ types and controls as audio channels. Their sends,
@@ -99,12 +102,11 @@ panner and channel state buttons stay absent. MIDI and VCA strips have no Pre/EQ
 
 The strip's other modules (tools: de-esser and envelope shaper; saturation), the tube and vintage compressors and the
 maximizer and standard limiter, moving modules in the signal flow, side-chains, auto release and auto makeup, gain
-reduction and gate state LEDs, the EQ curve display and note names for frequencies, EQ and strip presets, choosing the
-combined panner in the pan control's context menu (it is `channel.set`'s `panner`), pre-fader and post-fader insert
-slots, bus section automation, and the sections in the inspector. The channel settings window shows them for one channel
-([channel-settings.md](channel-settings.md)). The mixers' Routing section is in [mixer-window.md](mixer-window.md). The
-sends are in [routing.md](routing.md). Mapping the equalizer onto DAWproject's `Equalizer` device comes with DAWproject
-devices.
+reduction and gate state LEDs, the EQ curve display and note names for frequencies, EQ and strip presets, pre-fader
+and post-fader insert slots, bus section automation, and the sections in the inspector. The channel settings window
+shows them for one channel ([channel-settings.md](channel-settings.md)). The mixers' Routing section is in
+[mixer-window.md](mixer-window.md). The sends are in [routing.md](routing.md). Mapping the equalizer onto DAWproject's
+`Equalizer` device comes with DAWproject devices.
 
 ## Checks
 
@@ -144,7 +146,9 @@ devices.
 - `tests/mixerwindow_tests.cpp`: the setup pane shows the sections, which MIDI channels don't have; the toggles,
   knobs, the panner, pan bypass, the combined panner's knobs, a MIDI channel's MIDI pan and the slope and EQ type
   lists send `channel.set`; a mono channel routed into a mono group shows no panner, and shows it again on a stereo
-  bus; and the controls show values set from the engine.
+  bus; and the controls show values set from the engine. A stereo channel's pan control menu chooses the balance or
+  combined panner in the mixer and the channel settings window, checks the channel's mode, ignores choosing the mode
+  it already has, and is not offered on mono channels.
 
 - `tests/mixerwindow_tests.cpp`: input/output bus section controls send `bus.set`, follow external changes and undo,
   leave track settings untouched, and omit sends and panners. Bus Pre, EQ and Strip knob gestures each make one undo

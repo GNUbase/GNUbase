@@ -3,6 +3,7 @@
 
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "engine/midi/controllernames.h"
 
 #include <pugixml.hpp>
 
@@ -163,7 +164,8 @@ namespace gnubase::engine::midi
 		// Export Setup and Import Setup (reference manual pp. 1110, 1115): MIDI devices in an XML file of GNUbase's,
 		// <MidiDevices> with a <Device name> each, its <Bank name>s with their <Patch name program bank folder>s and
 		// <Folder name>s, its <BankAssignment channel bank>s and its <Panel name channel>s with their
-		// <Control name kind controller min max default>s. Programs and banks count from 0, as in midi.devices.
+		// <Control name kind controller min max default>s, and its <ControllerName kind number name>s. Programs and
+		// banks count from 0, as in midi.devices.
 		std::string writeSetup(const Json& devices)
 		{
 			pugi::xml_document document;
@@ -195,6 +197,18 @@ namespace gnubase::engine::midi
 					pugi::xml_node assigned = node.append_child("BankAssignment");
 					assigned.append_attribute("channel") = channel.c_str();
 					assigned.append_attribute("bank") = bank.get<int>();
+				}
+				const Json controllerNames = device.value("controllerNames", Json::object());
+				for (const char* kind : g_controllerNameKinds)
+				{
+					const Json byNumber = controllerNames.value(kind, Json::object());
+					for (const auto& [number, controllerName] : byNumber.items())
+					{
+						pugi::xml_node named = node.append_child("ControllerName");
+						named.append_attribute("kind") = kind;
+						named.append_attribute("number") = number.c_str();
+						named.append_attribute("name") = controllerName.get<std::string>().c_str();
+					}
 				}
 				for (const Json& panel : device.value("panels", Json::array()))
 				{
@@ -283,6 +297,18 @@ namespace gnubase::engine::midi
 				}
 				if (!assignment.empty())
 					device["bankAssignment"] = std::move(assignment);
+				for (const pugi::xml_node named : node.children("ControllerName"))
+				{
+					const std::string kind = named.attribute("kind").value();
+					Json number;
+					readNumber(
+						number, "number", named.attribute("number"), "the number of a controller name of " + name);
+					if (number.empty() || kind.empty() || number.at("number").get<long long>() < 0 ||
+						number.at("number").get<long long>() > maxControllerNumber(kind))
+						throw CommandError("a controller name of " + name + " needs a kind and a number in its range");
+					device["controllerNames"][kind][std::to_string(number.at("number").get<long long>())] =
+						named.attribute("name").value();
+				}
 				for (const pugi::xml_node panelNode : node.children("Panel"))
 				{
 					Json panel = {{"name", panelNode.attribute("name").value()}, {"controls", Json::array()}};
@@ -339,7 +365,8 @@ namespace gnubase::engine::midi
 				{{"type", "object"},
 					{"properties",
 						{{"banks", banksSchema()}, {"bankAssignment", assignmentSchema()},
-							{"output", {{"type", "string"}}}, {"panels", panelsSchema()}}},
+							{"output", {{"type", "string"}}}, {"panels", panelsSchema()},
+							{"controllerNames", controllerNamesSchema()}}},
 					{"required", {"banks"}}}}};
 	}
 
@@ -348,7 +375,8 @@ namespace gnubase::engine::midi
 		const Json device = {{"type", "object"},
 			{"properties",
 				{{"name", {{"type", "string"}}}, {"banks", banksSchema()}, {"bankAssignment", assignmentSchema()},
-					{"output", {{"type", "string"}}}, {"panels", panelsSchema()}}},
+					{"output", {{"type", "string"}}}, {"panels", panelsSchema()},
+					{"controllerNames", controllerNamesSchema()}}},
 			{"required", {"name", "banks"}}};
 		Json installSchema = nameSchema();
 		installSchema["properties"]["template"] = {{"type", "string"}, {"enum", {"empty", "gm"}}};
@@ -385,6 +413,7 @@ namespace gnubase::engine::midi
 		editSchema["properties"]["bankAssignment"] = assignmentSchema();
 		editSchema["properties"]["output"] = {{"type", "string"}};
 		editSchema["properties"]["panels"] = panelsSchema();
+		editSchema["properties"]["controllerNames"] = controllerNamesSchema();
 		editSchema["required"].push_back("banks");
 		engine.registerCommand(
 			{"midiDevice.set", 1,
@@ -404,6 +433,8 @@ namespace gnubase::engine::midi
 				"(knob, the default, fader or switch), the MIDI controller it sends (0 to 127), a range from min (0) "
 				"to max (127) and a default (min) within it, a switch's its min or its max; midiDevice.sendControl "
 				"sends a control's value. "
+				"controllerNames replaces the device's names of MIDI controllers (docs/features/controller-names.md, "
+				"midiController.setName), kept when left out. "
 				"Edits only this device in the user setting midi.devices, "
 				"announces settings.changed, and returns the device. Tracks keep their selected program and bank.",
 				editSchema, {{"type", "object"}, {"properties", {{"device", device}}}, {"required", {"device"}}},
@@ -445,6 +476,10 @@ namespace gnubase::engine::midi
 							device["panels"] = parameters.at("panels");
 						if (device.value("panels", Json::array()).empty())
 							device.erase("panels");
+						if (parameters.contains("controllerNames"))
+							device["controllerNames"] = parameters.at("controllerNames");
+						if (device.value("controllerNames", Json::object()).empty())
+							device.erase("controllerNames");
 						changed[name] = device;
 						return changed;
 					});

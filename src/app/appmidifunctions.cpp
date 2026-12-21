@@ -156,7 +156,8 @@ namespace gnubase::app
 			? document->GetElementById("articulation-maps-message")
 			: nullptr;
 		if (!result.ok() && message != nullptr)
-			message->SetInnerRML(Rml::StringUtilities::EncodeRml(result.error));
+			message->SetInnerRML(
+				R"(<span data-i18n-user="">)" + Rml::StringUtilities::EncodeRml(result.error) + "</span>");
 	}
 
 	void AppUi::addMidiFunctions()

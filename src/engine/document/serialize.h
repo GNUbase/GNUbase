@@ -134,6 +134,11 @@ namespace gnubase::engine
 	Json toJson(const AudioEvent& event);
 	Json toJson(const AudioPart& part);
 	Json toJson(const Note& note);
+	// A note's lyrics (#1860) as {text, hyphen, extender, language, phonemes}, the defaults left out, and back: name
+	// names it in errors. Throws std::invalid_argument for values of a wrong type or longer than 256 bytes.
+	Json toJson(const NoteLyric& lyric);
+	NoteLyric lyricFromJson(const Json& json, const std::string& name);
+	Json lyricSchema();
 	// A note's expression points (Note::expressions) from [{type, position, value}], sorted by position; name names
 	// them in errors. Throws std::invalid_argument for unknown types, negative positions, positions past longest (the
 	// longest project, longestProjectTicks, so that the note's start plus one can't overflow: #1831) and values out of

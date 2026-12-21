@@ -173,6 +173,9 @@ namespace gnubase::ui
 				  m_dragDivider = -1;
 				  m_dragChannel = 0;
 				  m_dragContainer = nullptr;
+				  m_parametersKey.clear();
+				  m_parameters.clear();
+				  m_slotStatuses.clear();
 			  })),
 		  m_settingsChanged(binding.on("settings.changed",
 			  [this](const engine::Event& event)
@@ -196,7 +199,9 @@ namespace gnubase::ui
 				  readPlugins();
 			  })),
 		  m_presetsChanged(
-			  binding.on("plugin.presetsChanged", [this](const engine::Event& event) { presetsChanged(event); }))
+			  binding.on("plugin.presetsChanged", [this](const engine::Event& event) { presetsChanged(event); })),
+		  m_pluginChanged(binding.on("plugin.changed", [this](const engine::Event& event) { pluginChanged(event); })),
+		  m_historyChanged(binding.on("history.changed", [this](const engine::Event& event) { historyChanged(event); }))
 	{
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		if (document != nullptr)
@@ -353,7 +358,8 @@ namespace gnubase::ui
 		return rml;
 	}
 
-	std::string InsertRack::panelRml(const std::string& slot, const Json* plugin, bool settingsB)
+	std::string InsertRack::panelRml(
+		const std::string& slot, const std::vector<const Json*>& parameters, bool hosted, bool settingsB)
 	{
 		std::string rml = R"(<div class="insert-panel-controls"><button class="insert-presets" title=")" +
 			Rml::StringUtilities::EncodeRml(m_strings.text("inserts.presetsTip")) + R"(">)" +
@@ -362,11 +368,12 @@ namespace gnubase::ui
 			Rml::StringUtilities::EncodeRml(m_strings.text("inserts.switchSettings")) + R"(">)" +
 			Rml::StringUtilities::EncodeRml(m_strings.text(settingsB ? "inserts.settingsB" : "inserts.settingsA")) +
 			"</button></div>";
-		if (plugin == nullptr)
-			return rml;
-		for (const Json& parameter : plugin->at("parameters"))
+		for (const Json* parameterPtr : parameters)
 		{
-			const std::string id = parameter.at("id").dump();
+			const Json& parameter = *parameterPtr;
+			const uint32_t parameterId =
+				hosted ? parameter.at("target").at("parameter").get<uint32_t>() : parameter.at("id").get<uint32_t>();
+			const std::string id = std::to_string(parameterId);
 			const std::string label = Rml::StringUtilities::EncodeRml(parameter.at("name").get<std::string>());
 			std::string control = slot;
 			control += "-parameter-";
@@ -407,6 +414,83 @@ namespace gnubase::ui
 			rml += "</div>";
 		}
 		return rml;
+	}
+
+	std::string InsertRack::panelKey(
+		const std::string& pluginId, const Json* builtinPlugin, bool hosted, const std::vector<const Json*>& parameters)
+	{
+		if (builtinPlugin != nullptr)
+			return pluginId + "|builtin";
+		if (!hosted)
+			return pluginId;
+		std::string key = pluginId + "|hosted";
+		for (const Json* parameter : parameters)
+		{
+			const Json& each = *parameter;
+			key += "|" + each.at("target").at("parameter").dump() + "," + each.at("name").dump() + "," +
+				each.at("unit").dump() + "," + each.at("minimum").dump() + "," + each.at("maximum").dump() + "," +
+				each.at("default").dump() + "," + each.at("stepped").dump() + "," + each.at("options").dump();
+		}
+		return key;
+	}
+
+	std::string InsertRack::hostedSlotsKey(const Json& channel) const
+	{
+		std::string key;
+		for (const Json& slotId : channel.value("slots", Json::array()))
+		{
+			const Json* slot = findIn(m_project, "slots", slotId);
+			if (slot == nullptr)
+				continue;
+			const std::string plugin = slot->at("plugin").get<std::string>();
+			if (plugin.rfind("builtin:", 0) == 0)
+				continue;
+			key += slot->at("id").dump() + ":" + plugin + ";";
+		}
+		return key;
+	}
+
+	std::vector<const Json*> InsertRack::parametersOf(uint64_t channel, uint64_t slot, const Json* builtinPlugin) const
+	{
+		std::vector<const Json*> parameters;
+		if (builtinPlugin != nullptr)
+		{
+			for (const Json& parameter : builtinPlugin->at("parameters"))
+				parameters.push_back(&parameter);
+			return parameters;
+		}
+		const auto listed = m_parameters.find(channel);
+		if (listed == m_parameters.end() || !listed->second.is_array())
+			return parameters;
+		for (const Json& parameter : listed->second)
+		{
+			const auto target = parameter.find("target");
+			if (target == parameter.end() || !target->is_object() || target->value("type", std::string()) != "plugin" ||
+				target->value("slot", uint64_t{0}) != slot)
+				continue;
+			parameters.push_back(&parameter);
+		}
+		return parameters;
+	}
+
+	void InsertRack::requestParameters(uint64_t channel, const std::string& key)
+	{
+		m_parametersKey[channel] = key;
+		m_binding.send("parameter.list", {{"channel", channel}},
+			[this, alive = std::weak_ptr<bool>(m_alive), channel, key](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				const auto pending = m_parametersKey.find(channel);
+				if (pending == m_parametersKey.end() || pending->second != key)
+					return;
+				Json parameters = result.value.value("parameters", Json::array());
+				const auto current = m_parameters.find(channel);
+				const bool changed = current == m_parameters.end() || current->second != parameters;
+				m_parameters[channel] = std::move(parameters);
+				if (changed)
+					showAgain();
+			});
 	}
 
 	const Json* InsertRack::projectChannel(uint64_t id) const
@@ -498,6 +582,17 @@ namespace gnubase::ui
 			static_cast<int>(channel.value("preFaderSlots", static_cast<int64_t>(engine::g_maxSlots)));
 		const widgets::Options destinations = splitDestinations(project, channelId);
 		const std::string channelText = std::to_string(channelId);
+		const std::string hostedKey = hostedSlotsKey(channel);
+		if (hostedKey.empty())
+		{
+			m_parametersKey.erase(channelId);
+			m_parameters.erase(channelId);
+		}
+		else if (const auto fetched = m_parametersKey.find(channelId);
+			fetched == m_parametersKey.end() || fetched->second != hostedKey)
+		{
+			requestParameters(channelId, hostedKey);
+		}
 		for (size_t index = 0; index < engine::g_maxSlots; ++index)
 		{
 			const std::string name = "inserts-" + std::to_string(index);
@@ -570,12 +665,16 @@ namespace gnubase::ui
 				continue;
 			const std::string pluginId = loaded ? slot->at("plugin").get<std::string>() : std::string();
 			const Json* plugin = loaded ? builtinEffect(m_processors, pluginId) : nullptr;
+			const bool hosted = loaded && plugin == nullptr && pluginId.rfind("builtin:", 0) != 0;
+			const std::vector<const Json*> parameters = loaded && (plugin != nullptr || hosted)
+				? parametersOf(channelId, slot->at("id").get<uint64_t>(), plugin)
+				: std::vector<const Json*>();
 			const bool settingsB = loaded && slot->value("settingsB", false);
-			const std::string panelKey = pluginId + (plugin != nullptr ? "|builtin" : "");
-			if (panel->GetAttribute<Rml::String>("plugin", "") != panelKey)
+			const std::string shownKey = loaded ? panelKey(pluginId, plugin, hosted, parameters) : std::string();
+			if (panel->GetAttribute<Rml::String>("plugin", "") != shownKey)
 			{
-				panel->SetInnerRML(loaded ? panelRml(name, plugin, settingsB) : std::string());
-				panel->SetAttribute("plugin", panelKey);
+				panel->SetInnerRML(loaded ? panelRml(name, parameters, hosted, settingsB) : std::string());
+				panel->SetAttribute("plugin", shownKey);
 				Rml::ElementList controls;
 				panel->QuerySelectorAll(controls, "[control]");
 				for (Rml::Element* control : controls)
@@ -591,18 +690,19 @@ namespace gnubase::ui
 						settings->SetInnerRML(label);
 				}
 			}
-			if (plugin == nullptr)
-				continue;
-			for (const Json& parameter : plugin->at("parameters"))
+			for (const Json* parameterPtr : parameters)
 			{
-				const std::string id = parameter.at("id").dump();
+				const Json& parameter = *parameterPtr;
+				const uint32_t parameterId = hosted ? parameter.at("target").at("parameter").get<uint32_t>()
+													: parameter.at("id").get<uint32_t>();
+				const std::string id = std::to_string(parameterId);
 				std::string control = name;
 				control += "-parameter-";
 				control += id;
-				double value = parameter.at("default").get<double>();
+				double value = parameter.value("value", parameter.at("default").get<double>());
 				if (loaded)
 					for (const Json& set : slot->at("parameters"))
-						if (set.at("parameter") == parameter.at("id"))
+						if (set.at("parameter").get<uint32_t>() == parameterId)
 							value = set.at("value").get<double>();
 				if (Rml::Element* select = panel->QuerySelector("select[control=" + control + "]"))
 				{
@@ -924,6 +1024,42 @@ namespace gnubase::ui
 		}
 	}
 
+	void InsertRack::pluginChanged(const engine::Event& event)
+	{
+		const auto slot = event.data.find("slot");
+		if (slot == event.data.end() || !slot->is_object())
+			return;
+		const uint64_t id = slot->value("id", uint64_t{0});
+		if (id == 0)
+			return;
+		const std::string status = slot->value("status", std::string());
+		const auto known = m_slotStatuses.find(id);
+		if (known != m_slotStatuses.end() && known->second == status)
+			return;
+		m_slotStatuses[id] = status;
+		const Json* described = findIn(m_project, "slots", Json(id));
+		if (described == nullptr || described->at("plugin").get<std::string>().rfind("builtin:", 0) == 0)
+			return;
+		const uint64_t channel = described->value("channel", uint64_t{0});
+		if (channel != 0 && m_parametersKey.erase(channel) != 0)
+			showAgain();
+	}
+
+	// A preset loaded or an A/B settings bank switched replaces the parameters a hosted effect reports, so its
+	// parameter list is read again; the next project read shows it.
+	void InsertRack::historyChanged(const engine::Event& event)
+	{
+		const auto presetAction = [&event](const char* key)
+		{
+			const auto action = event.data.find(key);
+			return action != event.data.end() && action->is_string() &&
+				(*action == "Load plugin preset" || *action == "Switch plugin A/B settings");
+		};
+		if (!presetAction("undo") && !presetAction("redo"))
+			return;
+		m_parametersKey.clear();
+	}
+
 	void InsertRack::requestPresets(uint64_t slot, const std::string& plugin)
 	{
 		if (slot != m_presetSlot)
@@ -1238,13 +1374,19 @@ namespace gnubase::ui
 				if (path.size() == 4 && path[0] == "inserts" && path[2] == "parameter")
 				{
 					const auto id = static_cast<uint32_t>(std::strtoul(path[3].c_str(), nullptr, 10));
-					if (const Json* plugin = builtinEffect(m_processors, slot->at("plugin").get<std::string>()))
-						for (const Json& parameter : plugin->at("parameters"))
-							if (parameter.at("id") == id)
-							{
-								m_menuName = parameter.at("name").get<std::string>();
-								m_menuParameter = {{"type", "plugin"}, {"slot", slot->at("id")}, {"parameter", id}};
-							}
+					const Json* builtin = builtinEffect(m_processors, slot->at("plugin").get<std::string>());
+					for (const Json* parameter : parametersOf(m_menuChannel, slot->at("id").get<uint64_t>(), builtin))
+					{
+						const uint32_t parameterId = builtin != nullptr
+							? parameter->at("id").get<uint32_t>()
+							: parameter->at("target").at("parameter").get<uint32_t>();
+						if (parameterId == id)
+						{
+							m_menuName = parameter->at("name").get<std::string>();
+							m_menuParameter = {{"type", "plugin"}, {"slot", slot->at("id")}, {"parameter", id}};
+							break;
+						}
+					}
 				}
 			}
 			const int preFaderSlots = channel != nullptr

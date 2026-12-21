@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/clickpatterneditor.h"
+#include "ui/controllernames.h"
 #include "ui/enginebinding.h"
 #include "ui/mixer.h"
 
@@ -222,6 +223,7 @@ namespace gnubase::ui
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
 		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
+		ControllerNames m_names;       // the names of MIDI controllers, which Note Expression shows (#1870)
 		Rml::ObserverPtr<Rml::Element> m_root;
 		const std::string m_arrangerDrop; // custom event name, constructed before teardown removes the listener
 		std::function<void(uint64_t track)> m_editChannel;

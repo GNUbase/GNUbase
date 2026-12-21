@@ -1,0 +1,160 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- File > Export > MIDI File's Export Options dialog (docs/features/file-import.md, reference manual pp. 207-208):
+     app::AppUi opens it with the path chosen in the OS's save dialog. Its Lua starts the options from the user
+     settings midi.export*, and on OK runs ui.midiExport, which sends midiFile.export with them; a failed export shows
+     in the project error dialog. Cancel exports nothing. -->
+<rml>
+<head>
+	<title>MIDI Export Options</title>
+	<style>
+		dialog
+		{
+			width: 340dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row label
+		{
+			flex: 1;
+		}
+
+		#midi-export-resolution
+		{
+			width: 80dp;
+		}
+
+		#midi-export-message
+		{
+			flex: 1;
+		}
+
+		.row button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		MidiExportOptions = {}
+		local dialog = MidiExportOptions
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function valueOf(document, id)
+			local value = document:GetElementById(id):GetAttribute("value")
+			return value ~= nil and tostring(value) or ""
+		end
+
+		local function checked(document, id)
+			return document:GetElementById(id):HasAttribute("checked")
+		end
+
+		local function setCheck(document, id, value)
+			local control = document:GetElementById(id)
+			if value then
+				control:SetAttribute("checked", "")
+			else
+				control:RemoveAttribute("checked")
+			end
+		end
+
+		local checkboxes = {
+			{"midi-export-inspector-patch", "midi.exportInspectorPatch"},
+			{"midi-export-inspector-volume-pan", "midi.exportInspectorVolumePan"},
+			{"midi-export-automation", "midi.exportAutomation"},
+			{"midi-export-inserts", "midi.exportInserts"},
+			{"midi-export-sends", "midi.exportSends"},
+			{"midi-export-markers", "midi.exportMarkers"},
+			{"midi-export-type0", "midi.exportType0"},
+			{"midi-export-locator-range", "midi.exportLocatorRange"},
+		}
+
+		function dialog.load(document)
+			for _, item in ipairs(checkboxes) do
+				setCheck(document, item[1], gnubase.settings.get{key = item[2]}.value)
+			end
+			document:GetElementById("midi-export-resolution"):SetAttribute("value",
+				tostring(gnubase.settings.get{key = "midi.exportResolution"}.value))
+		end
+
+		function dialog.ok(document)
+			local resolution = math.tointeger(tonumber(valueOf(document, "midi-export-resolution")))
+			if resolution == nil or resolution < 24 or resolution > 960 then
+				document:GetElementById("midi-export-message").inner_rml =
+					escape(gnubase.ui.translate{id="midiExport.errorResolution"})
+				return
+			end
+			local transport = gnubase.transport.get()
+			gnubase.ui.midiExport{
+				path = tostring(document:GetAttribute("path") or ""),
+				type0 = checked(document, "midi-export-type0"),
+				resolution = resolution,
+				locatorRange = checked(document, "midi-export-locator-range"),
+				markers = checked(document, "midi-export-markers"),
+				inspectorPatch = checked(document, "midi-export-inspector-patch"),
+				inspectorVolumePan = checked(document, "midi-export-inspector-volume-pan"),
+				automation = checked(document, "midi-export-automation"),
+				inserts = checked(document, "midi-export-inserts"),
+				sends = checked(document, "midi-export-sends"),
+				left = transport.left,
+				right = transport.right,
+			}
+			document:Close()
+		end
+	</script>
+</head>
+<body onshow="MidiExportOptions.load(document)" data-i18n-document-title="midiExport.title">
+	<dialog id="midi-export-options-dialog">
+		<div class="dialog-titlebar" data-i18n="midiExport.title">MIDI Export Options</div>
+		<div class="row">
+			<label for="midi-export-inspector-patch" data-i18n="preferences.exportInspectorPatch">Export Inspector Patch</label>
+			<input type="checkbox" id="midi-export-inspector-patch"/>
+		</div>
+		<div class="row">
+			<label for="midi-export-inspector-volume-pan"
+				data-i18n="preferences.exportInspectorVolumePan">Export Inspector Volume/Pan</label>
+			<input type="checkbox" id="midi-export-inspector-volume-pan"/>
+		</div>
+		<div class="row">
+			<label for="midi-export-automation" data-i18n="preferences.exportAutomation">Export Automation</label>
+			<input type="checkbox" id="midi-export-automation"/>
+		</div>
+		<div class="row">
+			<label for="midi-export-inserts" data-i18n="preferences.exportInserts">Export Inserts</label>
+			<input type="checkbox" id="midi-export-inserts"/>
+		</div>
+		<div class="row">
+			<label for="midi-export-sends" data-i18n="preferences.exportSends">Export Sends</label>
+			<input type="checkbox" id="midi-export-sends"/>
+		</div>
+		<div class="row">
+			<label for="midi-export-markers" data-i18n="preferences.exportMarkers">Export Markers</label>
+			<input type="checkbox" id="midi-export-markers"/>
+		</div>
+		<div class="row">
+			<label for="midi-export-type0" data-i18n="preferences.exportType0">Export as Type 0</label>
+			<input type="checkbox" id="midi-export-type0"/>
+		</div>
+		<div class="row">
+			<label for="midi-export-resolution" data-i18n="preferences.exportResolution">Export Resolution</label>
+			<input type="text" class="text" id="midi-export-resolution" value="480"/>
+		</div>
+		<div class="row">
+			<label for="midi-export-locator-range" data-i18n="preferences.exportLocatorRange">Export Locator Range</label>
+			<input type="checkbox" id="midi-export-locator-range"/>
+		</div>
+		<div class="row">
+			<div id="midi-export-message"/>
+			<button result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button class="primary" onclick="MidiExportOptions.ok(document)" data-i18n="common.ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

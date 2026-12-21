@@ -1079,6 +1079,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".track-list .automation-row", {"border-top-width": f"{widths['hairline']}dp",
                                          "border-top-color": c["border"]}),
         (".track-list .automation-row.selected", {"decorator": skin("list-item-selected")}),
+        # An automation track that is written turns red, with its curve (reference manual p. 872, #2461)
+        (".track-list .automation-row.writing", {"background-color": c["danger"] + "40"}),
+        (".event-display .automation-lane.writing", {"background-color": c["danger"] + "26"}),
+        (".event-display .automation-lane.writing .automation-curve", {"stroke-color": c["danger"]}),
         (".event-display .automation-lane", {"background-color": c["surface"] + "80",
                                              "border-top-width": f"{widths['hairline']}dp",
                                              "border-top-color": c["border"]}),
@@ -1158,6 +1162,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-note.muted", {"background-color": mix(c["surfaceRaised"], c["textMuted"], .55),
                              "border-color": c["textMuted"]}),
         (".key-note.muted.selected", {"background-color": mix(c["accent2"], c["textMuted"], .65)}),
+        (".key-note-lyric", {"color": c["text"], "font-size": f"{sizes['micro']}dp"}),
         (".key-editor-velocity", {"color": c["text"], "font-size": f"{sizes['micro']}dp"}),
         (".key-editor-grid .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
                                               "background-color": c["accent"] + "1a"}),

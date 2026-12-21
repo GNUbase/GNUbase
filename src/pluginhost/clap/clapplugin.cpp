@@ -756,6 +756,13 @@ namespace gnubase::pluginhost::clap
 		m_inputs.assign(audioPortCount(true), clap_audio_buffer_t{});
 		m_outputs.assign(audioPortCount(false), clap_audio_buffer_t{});
 		m_sampleRate = sampleRate;
+		m_midi2Input = false;
+		if (m_notePorts != nullptr)
+		{
+			clap_note_port_info_t port{};
+			if (m_notePorts->get(m_plugin, 0, true, &port))
+				m_midi2Input = (port.supported_dialects & CLAP_NOTE_DIALECT_MIDI2) != 0;
+		}
 		if (!m_plugin->activate(m_plugin, sampleRate, minFrames, maxFrames))
 			return false;
 		m_active = true;
@@ -957,6 +964,21 @@ namespace gnubase::pluginhost::clap
 		case plugin::EventType::NoteOff:
 		case plugin::EventType::NoteChoke:
 		{
+			const uint8_t attributeType =
+				event.type == plugin::EventType::NoteOn ? plugin::noteAttributeType(event) : 0;
+			if (attributeType != 0 && m_midi2Input)
+			{
+				// A MIDI 2.0 note-on attribute goes in a MIDI 2.0 note-on packet (#1862).
+				const uint32_t velocity =
+					static_cast<uint32_t>(std::lround(std::clamp(event.value, 0.0, 1.0) * 65535.0)) & 0xFFFFU;
+				const auto channel = static_cast<uint32_t>(event.channel < 0 ? 0 : event.channel & 0x0F);
+				const auto key = static_cast<uint32_t>(event.key < 0 ? 0 : event.key & 0x7F);
+				to.midi2 = {header(sizeof(clap_event_midi2_t), event.offset, CLAP_EVENT_MIDI2, flags),
+					static_cast<uint16_t>(notePort(event.port)),
+					{0x40000000U | ((0x90U | channel) << 16U) | (key << 8U) | attributeType,
+						(velocity << 16U) | plugin::noteAttributeData(event), 0, 0}};
+				break;
+			}
 			uint16_t type = CLAP_EVENT_NOTE_CHOKE;
 			if (event.type == plugin::EventType::NoteOn)
 				type = CLAP_EVENT_NOTE_ON;
