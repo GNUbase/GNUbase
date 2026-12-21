@@ -76,15 +76,16 @@ namespace gnubase::ui
 			return file.parent_path() / std::filesystem::u8path(name);
 		}
 
-		// The rows of the Hub Settings' list: value is the row's index in the list, text what it shows, and title the
-		// list's key.
-		std::string listItems(const std::vector<std::string>& texts, const std::vector<std::string>& titles)
+		// The rows of the Hub Settings' list: value is the row's index in the list, text what it shows, and key the
+		// list's key. A row whose text is user data is marked so for the pseudo-mode audit.
+		std::string listItems(const std::vector<std::string>& texts, const std::vector<std::string>& keys,
+			const std::vector<bool>& userData)
 		{
 			std::string rml;
 			for (size_t i = 0; i < texts.size(); ++i)
-				rml += "<listitem value=\"" + std::to_string(i) + "\" title=\"" +
-					Rml::StringUtilities::EncodeRml(titles[i]) + "\">" + Rml::StringUtilities::EncodeRml(texts[i]) +
-					"</listitem>";
+				rml += "<listitem value=\"" + std::to_string(i) + "\" key=\"" +
+					Rml::StringUtilities::EncodeRml(keys[i]) + "\"" + (userData[i] ? R"( data-i18n-user="")" : "") +
+					">" + Rml::StringUtilities::EncodeRml(texts[i]) + "</listitem>";
 			return rml;
 		}
 
@@ -343,40 +344,45 @@ namespace gnubase::ui
 			return order;
 		}
 
-		// The titles of the rows of a Hub Settings list, in their order: the Projects page's lists' keys ("recent",
+		// The keys of the rows of a Hub Settings list, in their order: the Projects page's lists' keys ("recent",
 		// "templates" or a user location's path).
 		std::vector<std::string> hubList(Rml::ElementDocument& dialog, const std::string& list)
 		{
 			Rml::ElementList rows;
 			dialog.QuerySelectorAll(rows, "#" + list + " listitem");
-			std::vector<std::string> titles;
+			std::vector<std::string> keys;
 			for (const Rml::Element* row : rows)
-				titles.push_back(row->GetAttribute<Rml::String>("title", ""));
-			return titles;
+				keys.push_back(row->GetAttribute<Rml::String>("key", ""));
+			return keys;
 		}
 
 		// What a row of the Hub Settings' list of the Projects page's lists shows for its key.
-		std::string hubListText(const std::string& key)
+		std::string hubListText(const StringTable& strings, const std::string& key)
 		{
 			if (key == g_recentList)
-				return "Recent Projects";
+				return strings.text("hub.recentProjects");
 			if (key == g_templatesList)
-				return "Project Templates";
+				return strings.text("hub.projectTemplates");
 			return key;
 		}
 
 		// Shows the Projects page's lists in the Hub Settings dialog, in the order the rows hold, with the row key
 		// selected when given.
-		void showHubLists(
-			Rml::ElementDocument& dialog, const std::vector<std::string>& rows, const std::string& selected = {})
+		void showHubLists(Rml::ElementDocument& dialog, const StringTable& strings,
+			const std::vector<std::string>& rows, const std::string& selected = {})
 		{
 			if (Rml::Element* list = dialog.GetElementById("hub-lists"))
 			{
 				std::vector<std::string> texts;
+				std::vector<bool> userData;
 				texts.reserve(rows.size());
+				userData.reserve(rows.size());
 				for (const std::string& row : rows)
-					texts.push_back(hubListText(row));
-				list->SetInnerRML(listItems(texts, rows));
+				{
+					texts.push_back(hubListText(strings, row));
+					userData.push_back(row != g_recentList && row != g_templatesList);
+				}
+				list->SetInnerRML(listItems(texts, rows, userData));
 				size_t row = 0;
 				for (; row < rows.size(); ++row)
 					if (rows[row] == selected)
@@ -410,7 +416,7 @@ namespace gnubase::ui
 				return;
 			Rml::Element* parent = (*found)->GetParentNode();
 			const auto row = static_cast<size_t>(found - rows.begin());
-			const auto key = (*found)->GetAttribute<Rml::String>("title", "");
+			const auto key = (*found)->GetAttribute<Rml::String>("key", "");
 			std::optional<size_t> selected = row;
 			if (button == "hub-remove-location" && key != g_recentList && key != g_templatesList)
 			{
@@ -1527,14 +1533,14 @@ namespace gnubase::ui
 				dialog->AddEventListener(Rml::EventId::Click, this);
 				const Rml::ObserverPtr<Rml::Element> shown = dialog->GetObserverPtr();
 				m_binding.send("settings.list", Json::object(),
-					[shown](const engine::Result& settings)
+					[shown, this](const engine::Result& settings)
 					{
 						if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
 							document != nullptr && settings.ok())
 						{
 							const Json hub = hubSettings(settings.value);
 							showHubFields(*document, hub);
-							showHubLists(*document, projectsPageOrder(hub));
+							showHubLists(*document, m_strings, projectsPageOrder(hub));
 						}
 					});
 			},
@@ -1562,7 +1568,7 @@ namespace gnubase::ui
 			return;
 		FileDialog browse;
 		browse.kind = FileDialogKind::Folder;
-		browse.title = "Default Location";
+		browse.title = m_strings.text("start.defaultLocation");
 		browse.location = std::filesystem::u8path(field->GetValue());
 		browse.parent = windowOf(m_shell, dialog);
 		m_shell.showFileDialog(browse,
@@ -1578,10 +1584,10 @@ namespace gnubase::ui
 	{
 		FileDialog add;
 		add.kind = FileDialogKind::Folder;
-		add.title = "Add User Location";
+		add.title = m_strings.text("hub.addUserLocationTitle");
 		add.parent = windowOf(m_shell, dialog);
 		m_shell.showFileDialog(add,
-			[shown = dialog.GetObserverPtr()](const FileDialogResult& chosen)
+			[shown = dialog.GetObserverPtr(), this](const FileDialogResult& chosen)
 			{
 				auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
 				if (document == nullptr || chosen.files.empty())
@@ -1590,7 +1596,7 @@ namespace gnubase::ui
 				const std::string location = chosen.files.front().u8string();
 				if (std::find(rows.begin(), rows.end(), location) == rows.end())
 					rows.push_back(location);
-				showHubLists(*document, rows, location);
+				showHubLists(*document, m_strings, rows, location);
 			});
 	}
 

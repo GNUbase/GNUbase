@@ -7,6 +7,7 @@
 #include "platform/log.h"
 #include "testutils/commandholds.h"
 #include "testutils/heldjob.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/enginebinding.h"
@@ -3307,6 +3308,51 @@ TEST_CASE("Hub Settings moves the lists of the Projects page, and the start scre
 		Json::array({"recent", utf8(first), utf8(second), "templates"}));
 	CHECK(app.call("settings.get", {{"key", "hub.userLocations"}}).at("value") ==
 		Json::array({utf8(first), utf8(second)}));
+	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("the Hub Settings dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1000, 700}, true);
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path location = dir.path() / "Songs";
+	fs::create_directories(location);
+	app.call("project.save", {{"path", utf8(dir.path() / "Recent.dawproject")}});
+	app.call("project.saveTemplate", {{"name", "Band"}});
+	app.call("project.new");
+	app.call("settings.set", {{"key", "hub.userLocations"}, {"value", Json::array({utf8(location)})}});
+	const auto audit = [&app]
+	{
+		const Json found = app.ui().dom(std::nullopt, "#hub-settings-dialog", 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(found[0].dump());
+		CHECK(test::translatedTree(found[0]));
+		bool foundDocument = false;
+		const Json allWindows = app.ui().windows();
+		for (const Json& window : allWindows.at("windows"))
+			for (const Json& document : window.at("documents"))
+				if (fs::u8path(document.at("source").get<std::string>()).filename() == "hub-settings.rml")
+				{
+					CHECK(test::translated(document.at("title").get<std::string>()));
+					foundDocument = true;
+				}
+		CHECK(foundDocument);
+	};
+	app.appUi().openStartScreen();
+	click(app, "#hub-settings");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#hub-settings-dialog"); }));
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#hub-lists listitem").size() == 3; }));
+	audit();
+
+	// Browse... and Add User Location... open folder dialogs whose titles are translated too.
+	click(app, "#hub-browse");
+	CHECK(test::translated(answer(app, {location}).title));
+	click(app, "#hub-add-location");
+	CHECK(test::translated(answer(app, {dir.path() / "More"}).title));
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#hub-lists listitem").size() == 4; }));
+	audit();
+	click(app, "#hub-settings-dialog button[result=cancel]");
 	click(app, "#start-screen button[result=cancel]");
 }
 
