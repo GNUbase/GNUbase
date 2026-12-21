@@ -86,16 +86,18 @@ namespace gnubase::engine::midi
 			return schema;
 		}
 
-		// What a control does: change a channel's parameter (parameter.list names the target; track null is the
-		// focused track) or run an engine command.
+		// What a control does: change a channel's parameter (parameter.list names the target; channel is the
+		// channel's position among the mixer's channels, resolved when a message comes in because the setup is
+		// global and track ids are not; null is the focused track) or run an engine command.
 		const Json& assignmentSchema()
 		{
 			static const Json schema = {{"type", {"object", "null"}},
 				{"properties",
 					{{"target",
 						 objectSchema({{"type", {{"type", "string"}, {"enum", {"parameter", "command"}}}},
-										  {"track", {{"type", {"integer", "null"}}}}, {"target", {{"type", "object"}}},
-										  {"command", {{"type", "string"}}}, {"parameters", {{"type", "object"}}}},
+										  {"channel", {{"type", {"integer", "null"}}, {"minimum", 0}}},
+										  {"target", {{"type", "object"}}}, {"command", {{"type", "string"}}},
+										  {"parameters", {{"type", "object"}}}},
 							 {"type"})},
 						{"pushButton", {{"type", "boolean"}}}, {"toggle", {{"type", "boolean"}}}}},
 				{"required", {"target", "pushButton", "toggle"}}, {"additionalProperties", false}};
@@ -123,6 +125,17 @@ namespace gnubase::engine::midi
 			return objectSchema({{"input", {{"type", "string"}}}, {"controls", controlsSchema()},
 									{"banks", banksSchema()}, {"bank", {{"type", "integer"}, {"minimum", 0}}}},
 				{"input", "controls", "banks", "bank"});
+		}
+
+		// What the commands return: the setup, with the session state learn and track.
+		Json stateSchema()
+		{
+			Json schema = setupSchema();
+			schema.at("properties")["learn"] = {{"type", {"integer", "null"}}};
+			schema.at("properties")["track"] = {{"type", {"integer", "null"}}};
+			schema.at("required").push_back("learn");
+			schema.at("required").push_back("track");
+			return schema;
 		}
 
 		Json defaultSetup()
@@ -317,11 +330,28 @@ namespace gnubase::engine::midi
 		void changeParameter(ProjectModel& model, GenericRemote& remote, Project& project, CommandContext& context,
 			const Json& change, int& applied)
 		{
-			const ObjectId trackId = change.at("track").is_null() ? remote.track : change.at("track").get<ObjectId>();
-			const auto track = project.trackById.find(trackId);
-			if (track == project.trackById.end() || track->second.channel == 0)
+			ObjectId channel = 0;
+			if (change.at("channel").is_null())
+			{
+				const auto track = project.trackById.find(remote.track);
+				if (track != project.trackById.end())
+					channel = track->second.channel;
+			}
+			else
+			{
+				// The channel's position among the mixer's channels: the tracks with a channel, in the track list's
+				// order.
+				auto position = change.at("channel").get<size_t>();
+				for (const ObjectId id : project.trackOrder())
+					if (const ObjectId candidate = project.trackById.at(id).channel; candidate != 0 && position-- == 0)
+					{
+						channel = candidate;
+						break;
+					}
+			}
+			if (channel == 0)
 				return;
-			const Json parameters = {{"channel", track->second.channel}, {"target", change.at("target")}};
+			const Json parameters = {{"channel", channel}, {"target", change.at("target")}};
 			Json got;
 			try
 			{
@@ -381,7 +411,7 @@ namespace gnubase::engine::midi
 	{
 		const auto remote = std::make_shared<GenericRemote>(engine.settingsDirectory());
 		setInput(remote->setup.at("input").get<std::string>());
-		const Json stateResult = {{"type", "object"}};
+		const Json stateResult = stateSchema();
 		engine.registerCommand(
 			{"genericRemote.setup", 1,
 				"The generic remote's setup (reference manual pp. 1091-1095): input, the MIDI input port its "
@@ -394,9 +424,12 @@ namespace gnubase::engine::midi
 				"control; bank, the index of the bank in use; learn, the control waiting for a message "
 				"(genericRemote.learn) or null; and track, the track whose channel an assignment without a track "
 				"changes (genericRemote.focus) or null. An assignment has a target, pushButton and toggle; the "
-				"target is {type: \"parameter\", track, target}, a channel parameter as parameter.list names it, "
-				"or {type: \"command\", command, parameters}, any engine command. The setup is saved globally in "
-				"the settings folder; learn and track are session state.",
+				"target is {type: \"parameter\", channel, target}, a channel parameter as parameter.list names it "
+				"with channel the channel's position among the mixer's channels (the tracks that have a channel, in "
+				"the track list's order, from 0; null for the focused track), or {type: \"command\", command, "
+				"parameters}, any engine command. The setup is saved globally in the settings folder, so a channel "
+				"is named by its position, which is looked up when a message comes in, and not by an id of the "
+				"project; learn and track are session state.",
 				objectSchema(Json::object()), stateResult, true},
 			[remote](CommandContext&) { return stateOf(*remote); });
 		engine.registerCommand(
@@ -576,7 +609,7 @@ namespace gnubase::engine::midi
 								continue;
 							}
 							Json change = {{"control", index},
-								{"track", target.contains("track") ? target.at("track") : Json(nullptr)},
+								{"channel", target.contains("channel") ? target.at("channel") : Json(nullptr)},
 								{"target", target.at("target")}, {"pickup", control.at("pickup")}};
 							if (control.at("relative").get<bool>())
 							{
@@ -602,11 +635,12 @@ namespace gnubase::engine::midi
 		model.addEdit(engine,
 			{"genericRemote.setParameters", 1,
 				"Changes channel parameters for the generic remote, in one undo step: each change names the "
-				"control it came from, track (null for the focused track, genericRemote.focus), the parameter's "
+				"control it came from, channel (the channel's position among the mixer's channels, from 0, or null "
+				"for the focused track, genericRemote.focus), the parameter's "
 				"target as parameter.list names it, mode (absolute, with amount the position in the parameter's "
 				"range from 0 to 1; relative, with amount the share of the range to move by; or toggle, which "
-				"switches between minimum and maximum) and whether the control picks up. Changes of tracks "
-				"without a channel or parameters that no longer exist are skipped, and pick-up holds back an "
+				"switches between minimum and maximum) and whether the control picks up. Changes of channels "
+				"that don't exist or parameters that no longer exist are skipped, and pick-up holds back an "
 				"absolute change until the control reaches the parameter. Each is a parameter.set. Returns how "
 				"many it applied.",
 				objectSchema(
@@ -615,10 +649,11 @@ namespace gnubase::engine::midi
 							{"items",
 								objectSchema(
 									{{"control", {{"type", "integer"}, {"minimum", 0}}},
-										{"track", {{"type", {"integer", "null"}}}}, {"target", {{"type", "object"}}},
+										{"channel", {{"type", {"integer", "null"}}, {"minimum", 0}}},
+										{"target", {{"type", "object"}}},
 										{"mode", {{"type", "string"}, {"enum", {"absolute", "relative", "toggle"}}}},
 										{"amount", {{"type", "number"}}}, {"pickup", {{"type", "boolean"}}}},
-									{"control", "track", "target", "mode", "amount", "pickup"})}}}},
+									{"control", "channel", "target", "mode", "amount", "pickup"})}}}},
 					{"changes"}),
 				objectSchema({{"applied", {{"type", "integer"}}}}, {"applied"}), false},
 			"Remote control",

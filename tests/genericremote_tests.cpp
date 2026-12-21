@@ -13,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -45,12 +46,15 @@ namespace
 	{
 		ObjectId track = 0;
 		ObjectId channel = 0;
+		size_t position = 0; // among the mixer's channels, which is what an assignment names
 	};
 
 	TestTrack addTrack(Client& client)
 	{
 		const Json added = run(client, "track.add", {{"type", "audio"}});
-		return {added.at("track").at("id").get<ObjectId>(), added.at("channel").at("id").get<ObjectId>()};
+		// A new track comes last, and every track here has a channel.
+		return {added.at("track").at("id").get<ObjectId>(), added.at("channel").at("id").get<ObjectId>(),
+			run(client, "project.get").at("tracks").size() - 1};
 	}
 
 	Json control(const std::string& status, int address, bool receive = true, bool relative = false,
@@ -60,9 +64,9 @@ namespace
 			{"maxValue", maxValue}, {"receive", receive}, {"relative", relative}, {"pickup", pickup}};
 	}
 
-	Json parameterAssignment(const Json& track, const std::string& type, bool pushButton = false, bool toggle = false)
+	Json parameterAssignment(const Json& channel, const std::string& type, bool pushButton = false, bool toggle = false)
 	{
-		return {{"target", {{"type", "parameter"}, {"track", track}, {"target", {{"type", type}}}}},
+		return {{"target", {{"type", "parameter"}, {"channel", channel}, {"target", {{"type", type}}}}},
 			{"pushButton", pushButton}, {"toggle", toggle}};
 	}
 
@@ -124,7 +128,7 @@ TEST_CASE("genericRemote.set saves a setup globally and checks it", "[unit]")
 		CHECK(saved.at("input") == "dummy/in/Keys");
 		CHECK(saved.at("controls") == controls);
 		CHECK(saved.at("banks")[0].at("assignments") == Json::array({nullptr, nullptr}));
-		setup(client, controls, Json::array({parameterAssignment(track.track, "pan"), nullptr}), "dummy/in/Keys");
+		setup(client, controls, Json::array({parameterAssignment(track.position, "pan"), nullptr}), "dummy/in/Keys");
 
 		// Refusals: assignments that don't fit the controls, a bank that isn't there, a command or parameter
 		// assignment without what it acts on, a status that doesn't exist.
@@ -177,7 +181,7 @@ TEST_CASE("a control change moves a channel parameter over its range, in one und
 	const TestTrack track = addTrack(client);
 	const TestTrack other = addTrack(client);
 	setup(client, Json::array({control("cc", 7), control("cc", 8, false), control("cc", 9, true, false, false, 64)}),
-		Json::array({parameterAssignment(track.track, "pan"), parameterAssignment(track.track, "pan"),
+		Json::array({parameterAssignment(track.position, "pan"), parameterAssignment(track.position, "pan"),
 			parameterAssignment(nullptr, "pan")}),
 		"dummy/in/Keys");
 
@@ -233,8 +237,8 @@ TEST_CASE("toggle, push button, relative and pick-up flags decide how a message 
 	const TestTrack track = addTrack(client);
 	setup(client,
 		Json::array({control("noteOn", 36), control("cc", 10, true, true), control("cc", 11, true, false, true)}),
-		Json::array({parameterAssignment(track.track, "mute", true, true), parameterAssignment(track.track, "pan"),
-			parameterAssignment(track.track, "pan")}));
+		Json::array({parameterAssignment(track.position, "mute", true, true),
+			parameterAssignment(track.position, "pan"), parameterAssignment(track.position, "pan")}));
 	const auto mute = [&] { return parameterOf(client, track, "mute").at("value").get<double>(); };
 
 	// A note-on toggles Mute and its release (a note-on with velocity 0, or a note-off) leaves it alone.
@@ -280,7 +284,7 @@ TEST_CASE("a command assignment runs an engine command, and banks switch with on
 					Json{{"name", "Pan"},
 						{"assignments",
 							Json::array({commandAssignment("genericRemote.set", {{"bank", 0}}),
-								parameterAssignment(track.track, "pan"), nullptr})}}})},
+								parameterAssignment(track.position, "pan"), nullptr})}}})},
 			{"bank", 0}});
 	Client listener(engine);
 
@@ -321,9 +325,9 @@ TEST_CASE("every status of the table matches its message", "[unit]")
 	setup(client,
 		Json::array({noAddress, control("channelPressure", 0), control("polyPressure", 60), control("programChange", 0),
 			control("programChangeTrigger", 5), control("noteOff", 61)}),
-		Json::array({parameterAssignment(track.track, "pan"), parameterAssignment(track.track, "pan"),
-			parameterAssignment(track.track, "pan"), parameterAssignment(track.track, "pan"),
-			parameterAssignment(track.track, "pan"), parameterAssignment(track.track, "pan")}));
+		Json::array({parameterAssignment(track.position, "pan"), parameterAssignment(track.position, "pan"),
+			parameterAssignment(track.position, "pan"), parameterAssignment(track.position, "pan"),
+			parameterAssignment(track.position, "pan"), parameterAssignment(track.position, "pan")}));
 
 	// Pitch bend is 14 bits, low byte first, on its channel.
 	input(client, Json::array({message(0xE0, 0, 127, 127)}));
@@ -351,7 +355,7 @@ TEST_CASE("genericRemote.learn takes a control's message from the input", "[unit
 	Engine engine(gnubase::audio::makeBackends());
 	Client client(engine);
 	const TestTrack track = addTrack(client);
-	setup(client, Json::array({control("cc", 1)}), Json::array({parameterAssignment(track.track, "pan")}));
+	setup(client, Json::array({control("cc", 1)}), Json::array({parameterAssignment(track.position, "pan")}));
 	Client listener(engine);
 	const auto learned = [&](const Json& events)
 	{
@@ -441,8 +445,8 @@ TEST_CASE("the generic remote's MIDI input changes parameters while the engine r
 	};
 	const TestTrack track = addTrack(client);
 	setup(client, Json::array({control("cc", 7), control("noteOn", 36), control("programChangeTrigger", 3)}),
-		Json::array({parameterAssignment(track.track, "pan"), parameterAssignment(track.track, "mute", true, true),
-			parameterAssignment(track.track, "pan")}),
+		Json::array({parameterAssignment(track.position, "pan"),
+			parameterAssignment(track.position, "mute", true, true), parameterAssignment(track.position, "pan")}),
 		"dummy/in/Keys");
 
 	send(0xB0, 7, 127);
@@ -459,4 +463,42 @@ TEST_CASE("the generic remote's MIDI input changes parameters while the engine r
 	run(client, "genericRemote.set", {{"input", ""}});
 	send(0xB0, 7, 0);
 	CHECK(panOf(client, track) == Approx(1.0));
+}
+
+TEST_CASE(
+	"a generic remote assignment names a channel by its position, which another project's tracks answer to", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const TestTrack first = addTrack(client);
+	const TestTrack second = addTrack(client);
+	REQUIRE(second.position == 1);
+	setup(client, Json::array({control("cc", 1)}), Json::array({parameterAssignment(second.position, "pan")}));
+	input(client, Json::array({message(0xB0, 0, 1, 127)}));
+	CHECK(panOf(client, first) == Approx(0.0));
+	CHECK(panOf(client, second) == Approx(1.0));
+
+	// A new project numbers its objects from 1 again, and the setup stays: the control changes the second channel
+	// there, not the track or channel that has the first project's id.
+	run(client, "project.new");
+	const TestTrack a = addTrack(client);
+	const TestTrack b = addTrack(client);
+	const TestTrack c = addTrack(client);
+	REQUIRE(b.position == 1);
+	input(client, Json::array({message(0xB0, 0, 1, 0)}));
+	CHECK(panOf(client, a) == Approx(0.0));
+	CHECK(panOf(client, b) == Approx(-1.0));
+	CHECK(panOf(client, c) == Approx(0.0));
+
+	// The channel follows the track list's order, and a position past the last channel does nothing.
+	run(client, "track.move", {{"track", c.track}, {"parent", 0}, {"index", 0}});
+	input(client, Json::array({message(0xB0, 0, 1, 127)}));
+	CHECK(panOf(client, c) == Approx(0.0));
+	CHECK(panOf(client, a) == Approx(1.0));
+	CHECK(panOf(client, b) == Approx(-1.0));
+	setup(client, Json::array({control("cc", 1)}), Json::array({parameterAssignment(7, "pan")}));
+	input(client, Json::array({message(0xB0, 0, 1, 0)}));
+	CHECK(panOf(client, a) == Approx(1.0));
+	CHECK(panOf(client, b) == Approx(-1.0));
 }

@@ -173,8 +173,9 @@ namespace gnubase::engine
 		// key triggers a pad (Assign from MIDI Input, MIDI Learn: chordPads.listen).
 		void listenForPads(bool on) { m_padListen.store(on, std::memory_order_relaxed); }
 
-		// What a control change on the quick controls' remote control input did on the audio thread, for the command
-		// thread to apply (quickControl.remoteInput, #195).
+		// What a message on a remote control input did on the audio thread, for the command thread to apply: a
+		// control change on the quick controls' (quickControl.remoteInput, #195), any channel message on the generic
+		// remote's (genericRemote.remoteInput, #194).
 		struct RemoteControlEvent
 		{
 			uint8_t channel = 0;    // 0 to 15
@@ -191,7 +192,8 @@ namespace gnubase::engine
 		void setGlobalRemoteControlInput(const std::string& key);
 		// Command thread: the same for the generic remote, which gets every channel message of the input (#194).
 		void setGenericRemoteInput(const std::string& key);
-		// Command thread: the next control change that came in on the remote input. False if there is none.
+		// Command thread: the next message that came in on a remote input, a control change of the quick controls' or
+		// every channel message of the generic remote's. False if there is none.
 		bool takeRemoteControl(RemoteControlEvent& event) { return m_remoteControls.tryPop(event); }
 
 		// Any thread: how many messages the open inputs received so far. The audio engine's cue thread runs
@@ -361,7 +363,7 @@ namespace gnubase::engine
 		std::atomic<uint64_t> m_globalRemoteControlPort{0};       // audio thread: its chordPadPortHash, 0 for none
 		std::string m_genericRemoteKey;                           // command thread: setGenericRemoteInput's key
 		std::atomic<uint64_t> m_genericRemotePort{0};             // audio thread: its chordPadPortHash, 0 for none
-		rt::SpscQueue<RemoteControlEvent> m_remoteControls{1024}; // control changes on it, for the command thread
+		rt::SpscQueue<RemoteControlEvent> m_remoteControls{1024}; // remote messages, for the command thread
 		// MIDI output: what the audio thread queued, the open outputs by slot and their keys, and the thread that
 		// sends to them, woken by the audio thread.
 		rt::SpscQueue<Outgoing> m_outgoing{4096};

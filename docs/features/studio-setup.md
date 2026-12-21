@@ -95,11 +95,11 @@ MCP and Lua scripts can do all it does.
   posts, which sends `midi.changed` with it. Until the ports are first listed, changed port settings send no
   `midi.changed`. The settings schema validator checks `additionalProperties` given as a schema, so a broken value in
   the file falls back to the default (no port settings) instead of reaching the ports.
-- **Not yet:** the Remote Devices page for the generic remote ([generic-remote.md](generic-remote.md)) and the
-  reference's other remote devices, the time display
-  and remote control devices, the Audio Settings dialog that repeats the audio pages, releasing the driver while
-  GNUbase is in the background, processing precision, the extra processing buffer and power scheme options, disk
-  preload and the MIDI input and output monitors.
+- **Not yet:** the Remote Devices page for the generic remote ([generic-remote.md](generic-remote.md)), the
+  reference's other remote devices (#194, [quick-controls.md](quick-controls.md)), the time display and remote control
+  devices, the Audio Settings dialog that repeats the audio pages, releasing the driver while GNUbase is in the
+  background, processing precision, the extra processing buffer and power scheme options, disk preload and the MIDI
+  input and output monitors.
 - **Tests:** `tests/studiosetup_tests.cpp` opens the dialog through its UI command on the dummy device and a dummy MIDI
   keyboard and drives it with `ui::Automation`: it shows the driver, the device's settings and its ports; a new sample
   rate, a renamed and a hidden port and a renamed MIDI input that leaves all MIDI inputs reach the engine with OK,

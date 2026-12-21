@@ -18,13 +18,17 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   there yet.
 - **Banks** (the lower table, pp. 1093-1094). A bank has a name and one assignment, or null, for each control, so a
   device with 16 faders can control 32 channels with two banks; `bank` is the one in use. An assignment has a `target`
-  and the flags `pushButton` and `toggle`. The target is `{type: "parameter", track, target}`, a parameter of the
-  track's channel as `parameter.list` names it with `track` null for the focused track (the reference's Selected;
-  the app sends the track selected in the project window with `genericRemote.focus`), or `{type: "command", command,
-  parameters}`, any engine command: the reference's Command, Transport, Metronome and Control Room devices all come down
-  to commands. A command that switches banks, `genericRemote.set` with `bank`, is the reference's bank pop-up menu on
-  a button. `genericRemote.set` with controls but no banks cuts or pads the banks' assignments to the new number of
-  controls; every bank always has exactly one assignment, or null, for each control.
+  and the flags `pushButton` and `toggle`. The target is `{type: "parameter", channel, target}`, a parameter of a
+  mixer channel as `parameter.list` names it, or `{type: "command", command, parameters}`, any engine command: the
+  reference's Command, Transport, Metronome and Control Room devices all come down to commands. Because the setup is
+  global and ids belong to a project, `channel` is the channel's position among the mixer's channels (from 0: the
+  tracks that have a channel, in the track list's order, as the 16 faders of a bank map onto channels, p. 1094),
+  looked up when a message comes in, so the same setup drives the channels of whichever project is open; a position
+  past the last channel does nothing. `channel` null is the focused track (the reference's Selected; the app sends the
+  track selected in the project window with `genericRemote.focus`). A command that switches banks, `genericRemote.set`
+  with `bank`, is the reference's bank pop-up menu on a button. `genericRemote.set` with controls but no banks cuts or
+  pads the banks' assignments to the new number of controls; every bank always has exactly one assignment, or null,
+  for each control.
 - **Messages to values.** A message acts on the controls whose status, channel and address match and that have
   `receive`. A note-on with velocity 0 is a note-off and the other way round, so a `noteOn` control also sees the
   release as value 0 and a `noteOff` control sees the release velocity; a program change is a `programChange` message
