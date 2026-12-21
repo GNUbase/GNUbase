@@ -3331,6 +3331,55 @@ namespace gnubase::engine
 			return track;
 		}
 
+		// Cue mixes came with #1865; older files have none.
+		std::vector<CueMix> cueMixesFromJson(const Json& json)
+		{
+			std::vector<CueMix> cues;
+			for (const Json& item : json.value("cueMixes", Json::array()))
+			{
+				CueMix cue;
+				cue.id = item.at("id").get<ObjectId>();
+				const int slot =
+					static_cast<int>(checkedInteger(item, "slot", static_cast<int64_t>(g_maxCueMixes), "cue mix"));
+				if (slot < 1)
+					throw std::invalid_argument("a cue mix's slot must be 1 to " + std::to_string(g_maxCueMixes));
+				cue.slot = static_cast<uint8_t>(slot);
+				if (std::any_of(
+						cues.begin(), cues.end(), [&cue](const CueMix& other) { return other.slot == cue.slot; }))
+					throw std::invalid_argument("cue mix slot " + std::to_string(slot) + " is there twice");
+				cue.name = item.value("name", "Cue " + std::to_string(slot));
+				cue.format = formatFromJson(item);
+				if (cue.format == ChannelFormat::None)
+					throw std::invalid_argument("a cue mix needs an audio format");
+				if (item.contains("ports"))
+					cue.ports = item.at("ports").get<std::vector<std::string>>();
+				if (!cue.ports.empty() && cue.ports.size() != static_cast<size_t>(channelCount(cue.format)))
+					throw std::invalid_argument(
+						"cue mix " + std::to_string(slot) + " needs one port per channel of its format");
+				cues.push_back(std::move(cue));
+			}
+			std::sort(cues.begin(), cues.end(), [](const CueMix& a, const CueMix& b) { return a.slot < b.slot; });
+			return cues;
+		}
+
+		// Cue sends came with #1865; older files have none.
+		void readCueSends(const Json& item, Channel& channel, double maxVolume, const std::string& name)
+		{
+			if (channel.format == ChannelFormat::None)
+				return;
+			for (const Json& send : item.value("cueSends", Json::array()))
+			{
+				const int cue = send.value("cue", 0);
+				if (cue < 1 || cue > static_cast<int>(g_maxCueMixes))
+					continue;
+				CueSend& parsed = channel.cueSends[static_cast<size_t>(cue - 1)];
+				parsed.on = send.value("on", false);
+				parsed.level = checkedNumber(
+					send.value("level", Json(0.0)), g_minChannelVolume, maxVolume, name + " cue send level");
+				parsed.pan = checkedNumber(send.value("pan", Json(0.0)), -1.0, 1.0, name + " cue send pan");
+				parsed.preFader = send.value("preFader", false);
+			}
+		}
 	}
 
 	Project projectFromJson(const Json& json, std::vector<std::string>* warnings)
@@ -3388,32 +3437,7 @@ namespace gnubase::engine
 		if (std::count_if(project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
 			throw std::invalid_argument("more than one bus is the main mix");
 		keepMainMix(project);
-		// Cue mixes came with #1865; older files have none.
-		for (const Json& item : json.value("cueMixes", Json::array()))
-		{
-			CueMix cue;
-			cue.id = item.at("id").get<ObjectId>();
-			const int slot =
-				static_cast<int>(checkedInteger(item, "slot", static_cast<int64_t>(g_maxCueMixes), "cue mix"));
-			if (slot < 1)
-				throw std::invalid_argument("a cue mix's slot must be 1 to " + std::to_string(g_maxCueMixes));
-			cue.slot = static_cast<uint8_t>(slot);
-			if (std::any_of(project.cueMixes.begin(), project.cueMixes.end(),
-					[&cue](const CueMix& other) { return other.slot == cue.slot; }))
-				throw std::invalid_argument("cue mix slot " + std::to_string(slot) + " is there twice");
-			cue.name = item.value("name", "Cue " + std::to_string(slot));
-			cue.format = formatFromJson(item);
-			if (cue.format == ChannelFormat::None)
-				throw std::invalid_argument("a cue mix needs an audio format");
-			if (item.contains("ports"))
-				cue.ports = item.at("ports").get<std::vector<std::string>>();
-			if (!cue.ports.empty() && cue.ports.size() != static_cast<size_t>(channelCount(cue.format)))
-				throw std::invalid_argument(
-					"cue mix " + std::to_string(slot) + " needs one port per channel of its format");
-			project.cueMixes.push_back(std::move(cue));
-		}
-		std::sort(project.cueMixes.begin(), project.cueMixes.end(),
-			[](const CueMix& a, const CueMix& b) { return a.slot < b.slot; });
+		project.cueMixes = cueMixesFromJson(json);
 		// Tracks come from top to bottom, folders before what they contain.
 		for (const Json& item : json.at("tracks"))
 		{
@@ -3567,20 +3591,7 @@ namespace gnubase::engine
 					send.value("preFader", false)};
 				readSendPanning(channel.sends[s], send);
 			}
-			// Cue sends came with #1865; older files have none.
-			if (channel.format != ChannelFormat::None)
-				for (const Json& send : item.value("cueSends", Json::array()))
-				{
-					const int cue = send.value("cue", 0);
-					if (cue < 1 || cue > static_cast<int>(g_maxCueMixes))
-						continue;
-					CueSend& parsed = channel.cueSends[static_cast<size_t>(cue - 1)];
-					parsed.on = send.value("on", false);
-					parsed.level = checkedNumber(send.value("level", Json(0.0)), g_minChannelVolume, project.maxVolume,
-						name + " cue send level");
-					parsed.pan = checkedNumber(send.value("pan", Json(0.0)), -1.0, 1.0, name + " cue send pan");
-					parsed.preFader = send.value("preFader", false);
-				}
+			readCueSends(item, channel, project.maxVolume, name);
 			// Files from before direct routing have the main output alone.
 			if (channel.format != ChannelFormat::None && item.contains("directRouting") &&
 				item.at("directRouting").is_object())
