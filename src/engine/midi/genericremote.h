@@ -18,5 +18,5 @@ namespace gnubase::engine::midi
 	// genericRemote.remoteInput and genericRemote.setParameters. setInput opens the MIDI input port with the given key
 	// (backend/in/id, "" for none) for the remote's messages; registering calls it with the saved setup's input.
 	void registerGenericRemoteCommands(
-		ProjectModel& model, Engine& engine, std::function<void(const std::string& key)> setInput);
+		ProjectModel& model, Engine& engine, const std::function<void(const std::string& key)>& setInput);
 }

@@ -29,7 +29,7 @@ namespace gnubase::engine::midi
 		constexpr double g_pickupTolerance = 0.5 / 127.0;
 
 		// The MIDI Status column of the control table (p. 1092).
-		enum class Status : size_t
+		enum class Status : uint8_t
 		{
 			Cc,
 			NoteOn,
@@ -264,7 +264,9 @@ namespace gnubase::engine::midi
 				break;
 			case 0x90:
 				if (data2 > 0)
+				{
 					messages.push_back({Status::NoteOn, channel, data1, data2});
+				}
 				else
 				{
 					messages.push_back({Status::NoteOff, channel, data1, 0});
@@ -296,7 +298,7 @@ namespace gnubase::engine::midi
 		bool learnable(const Message& message)
 		{
 			return message.status != Status::NoteOff && message.status != Status::ProgramChange &&
-				!(message.status == Status::NoteOn && message.value == 0);
+				(message.status != Status::NoteOn || message.value != 0);
 		}
 
 		bool matches(const Json& control, const Message& message)
@@ -341,10 +343,14 @@ namespace gnubase::engine::midi
 			PickupState& state = remote.pickups[change.at("control").get<size_t>()];
 			double target = amount;
 			if (mode == "relative")
+			{
 				target = std::clamp(position + amount, 0.0, 1.0);
+			}
 			else if (mode == "toggle")
+			{
 				target = position > 0.5 ? 0.0 : 1.0;
-			else if (change.at("pickup").get<bool>() && !(state.tracking && state.value == current))
+			}
+			else if (change.at("pickup").get<bool>() && (!state.tracking || state.value != current))
 			{
 				bool crossed = true;
 				if (state.hardware < 0.0)
@@ -371,7 +377,7 @@ namespace gnubase::engine::midi
 	}
 
 	void registerGenericRemoteCommands(
-		ProjectModel& model, Engine& engine, std::function<void(const std::string& key)> setInput)
+		ProjectModel& model, Engine& engine, const std::function<void(const std::string& key)>& setInput)
 	{
 		const auto remote = std::make_shared<GenericRemote>(engine.settingsDirectory());
 		setInput(remote->setup.at("input").get<std::string>());
