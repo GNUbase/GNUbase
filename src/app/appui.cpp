@@ -139,18 +139,6 @@ namespace gnubase::app
 			addUiFunctions(lua, shell);
 		}
 
-		// A point in one window's pixels, also outside it as captured mouse input is, in another window's pixels.
-		std::optional<Rml::Vector2f> inWindow(const ui::Rect& from, const ui::Size& fromPixels, const ui::Rect& to,
-			const ui::Size& toPixels, float x, float y)
-		{
-			if (fromPixels.width <= 0 || fromPixels.height <= 0 || to.width <= 0 || to.height <= 0)
-				return std::nullopt;
-			const double screenX = from.x + (static_cast<double>(x) * from.width / fromPixels.width);
-			const double screenY = from.y + (static_cast<double>(y) * from.height / fromPixels.height);
-			return Rml::Vector2f(static_cast<float>((screenX - to.x) * toPixels.width / to.width),
-				static_cast<float>((screenY - to.y) * toPixels.height / to.height));
-		}
-
 		// The tracks that track.import or track.export left out (skipped) for the message that tells, or empty.
 		std::string leftOut(const engine::Json& result)
 		{
@@ -4904,8 +4892,7 @@ namespace gnubase::app
 		const ui::Window* window = m_docking.windowOf("sampler");
 		if (window == nullptr || window->id() == m_main.id())
 			return;
-		const std::optional<Rml::Vector2f> point = inWindow(
-			m_shell.bounds(m_main.id()), m_main.pixelSize(), m_shell.bounds(window->id()), window->pixelSize(), x, y);
+		const std::optional<Rml::Vector2f> point = m_shell.windowPoint(m_main.id(), window->id(), x, y);
 		if (!point)
 			return;
 		const ui::Size pixels = window->pixelSize();
@@ -4922,8 +4909,7 @@ namespace gnubase::app
 		const ui::Window* window = m_docking.windowOf("sampler");
 		if (window == nullptr || !m_eventDisplay)
 			return;
-		const std::optional<Rml::Vector2f> point = inWindow(
-			m_shell.bounds(window->id()), window->pixelSize(), m_shell.bounds(m_main.id()), m_main.pixelSize(), x, y);
+		const std::optional<Rml::Vector2f> point = m_shell.windowPoint(window->id(), m_main.id(), x, y);
 		if (!point)
 			return;
 		const ui::Size pixels = m_main.pixelSize();
@@ -4947,8 +4933,7 @@ namespace gnubase::app
 				(x >= 0.0F && y >= 0.0F && x < static_cast<float>(pixels.width) &&
 					y < static_cast<float>(pixels.height)))
 				return;
-			const std::optional<Rml::Vector2f> point =
-				inWindow(m_shell.bounds(floating->id()), pixels, m_shell.bounds(m_main.id()), m_main.pixelSize(), x, y);
+			const std::optional<Rml::Vector2f> point = m_shell.windowPoint(floating->id(), m_main.id(), x, y);
 			if (!point)
 				return;
 			targetX = point->x;
@@ -4972,8 +4957,7 @@ namespace gnubase::app
 		if (pixels.width <= 0 || pixels.height <= 0 ||
 			(mouseX >= 0 && mouseY >= 0 && mouseX < pixels.width && mouseY < pixels.height))
 			return;
-		if (const std::optional<Rml::Vector2f> point =
-				inWindow(m_shell.bounds(source->id()), pixels, m_shell.bounds(m_main.id()), m_main.pixelSize(), x, y))
+		if (const std::optional<Rml::Vector2f> point = m_shell.windowPoint(source->id(), m_main.id(), x, y))
 			m_eventDisplay->dropRegion(region, point->x, point->y);
 	}
 
@@ -4982,8 +4966,7 @@ namespace gnubase::app
 		const ui::Window* editor = m_shell.find(m_arrangerWindow);
 		if (editor == nullptr)
 			return false;
-		const std::optional<Rml::Vector2f> point = inWindow(
-			m_shell.bounds(m_main.id()), m_main.pixelSize(), m_shell.bounds(editor->id()), editor->pixelSize(), x, y);
+		const std::optional<Rml::Vector2f> point = m_shell.windowPoint(m_main.id(), editor->id(), x, y);
 		if (!point)
 			return false;
 		Rml::Element* target = editor->context().GetElementAtPoint(*point);
