@@ -265,9 +265,10 @@ namespace gnubase::engine
 		// sampler track does (#180), since a sampler's start, end and loop are shares of the whole file.
 		bool minimizable(const Project& project, ObjectId media)
 		{
-			// What offline processing renders is cut by its source's length (#141).
+			// What offline processing renders is cut by its source's length, and a source is rendered from whole
+			// (#141).
 			for (const auto& [id, clip] : project.clips)
-				if (clip.media == media && !clip.processes.empty())
+				if ((clip.media == media && !clip.processes.empty()) || clip.sourceMedia == media)
 					return false;
 			bool events = false;
 			forEveryAudioEvent(project,

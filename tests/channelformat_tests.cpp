@@ -468,6 +468,36 @@ TEST_CASE("track.splitToMono puts each channel of a track on a mono track of its
 	CHECK(song.topTracks() == std::vector<Json>{"Guitar-L", "Guitar-R"});
 }
 
+TEST_CASE("track.splitToMono gives the clips of a processed clip no processes, as their files hold the audio",
+	"[integration]")
+{
+	MultiChannel song;
+	const ObjectId clip = song.clip("guitar", 2);
+	const Json guitar = song.track("Guitar", "stereo", clip);
+	const Json job = run(song.client, "clip.addProcess",
+		{{"clip", clip}, {"type", "gain"}, {"settings", {{"gain", -6.0}}}}); // plays a processed copy of the file
+	REQUIRE(gnubase::test::waitForJob(song.client, job.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	REQUIRE(song.get("clips", clip).at("processes").size() == 1);
+
+	const Json result = run(song.client, "track.splitToMono", {{"tracks", {guitar.at("track").at("id")}}});
+	REQUIRE(result.at("tracks").size() == 2);
+	for (size_t c = 0; c < 2; ++c)
+	{
+		INFO(c);
+		const Json events = song.eventsOn(result.at("tracks")[c]);
+		REQUIRE(events.size() == 1);
+		const Json split = song.get("clips", events[0].at("clip"));
+		CHECK(split.at("processes").empty());
+		CHECK(split.at("sourceMedia") == 0);
+		// The mono file has the processed audio: the channel 6 dB lower.
+		const std::vector<float> samples = song.read(split.at("media"));
+		REQUIRE(samples.size() == 1000);
+		CHECK(samples[123] == Approx(MultiChannel::sample(static_cast<int>(c), 123) * 0.501187).margin(1e-5));
+		CHECK_THAT(reject(song.client, "clip.removeProcess", {{"clip", split.at("id")}, {"all", true}}),
+			ContainsSubstring("no offline processing"));
+	}
+}
+
 TEST_CASE("track.splitToMono gives a mono file on a multichannel track to its first two tracks", "[integration]")
 {
 	MultiChannel song;

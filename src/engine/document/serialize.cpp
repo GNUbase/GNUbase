@@ -9,6 +9,7 @@
 #include "engine/document/stripparameters.h"
 
 #include "engine/document/linkgroups.h"
+#include "engine/document/offlineprocessing.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/trackvisibility.h"
 #include "engine/metronome/metronomesettings.h"
@@ -3362,7 +3363,7 @@ namespace gnubase::engine
 
 		// A clip's offline processing (#141) from the project file; files from before it have none. Processes whose
 		// source file isn't in the project or isn't as long as the clip, and those that aren't sections of the clip,
-		// are left out: the clip plays its media as it is.
+		// are left out, also of a type this version doesn't know: the clip plays its media as it is.
 		void readOfflineProcessing(const Project& project, Clip& clip, const Json& item, time::Samples length)
 		{
 			const auto source = project.media.find(item.value("sourceMedia", ObjectId{0}));
@@ -3371,7 +3372,7 @@ namespace gnubase::engine
 			for (const Json& process : item.value("processes", Json::array()))
 			{
 				OfflineProcess read = offlineProcessFromJson(process, length);
-				if (read.start >= 0 && read.start < read.end && read.end <= length)
+				if (isOfflineProcessType(read.type) && read.start >= 0 && read.start < read.end && read.end <= length)
 					clip.processes.push_back(std::move(read));
 			}
 			if (!clip.processes.empty())

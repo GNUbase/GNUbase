@@ -205,6 +205,9 @@ namespace gnubase::engine
 
 			size_t channels() const { return static_cast<size_t>(m_input.channels); }
 
+			// Throws when the job was cancelled.
+			void checkCancelled() { m_job.checkCancelled(); }
+
 			// Frames from to to, as they are.
 			void copy(time::Samples from, time::Samples to)
 			{
@@ -476,11 +479,14 @@ namespace gnubase::engine
 				stretch.semitones = settings.at("semitones").get<double>();
 				stretch.cents = settings.at("cents").get<double>();
 				stretch.preserveFormants = settings.at("formants").get<bool>();
-				const std::vector<std::vector<float>> shifted = dsp::stretch(stage.channelsOf(start, end), stretch);
+				const std::vector<std::vector<float>> shifted =
+					dsp::stretch(stage.channelsOf(start, end), stretch, [&stage] { stage.checkCancelled(); });
 				require(shifted.front().size() == static_cast<size_t>(end - start),
 					"the pitch shift changed the section's length");
 				stage.write(shifted);
 			}
+			else
+				throw std::invalid_argument("unknown offline process " + type);
 			stage.copy(end, input.length);
 			stage.close();
 		}
@@ -650,6 +656,12 @@ namespace gnubase::engine
 		}
 	}
 
+	bool isOfflineProcessType(const std::string& type)
+	{
+		const std::vector<std::string> types = processTypes();
+		return std::find(types.begin(), types.end(), type) != types.end();
+	}
+
 	void registerOfflineProcessingCommands(ProjectModel& model, Engine& engine)
 	{
 		const Json integer = {{"type", "integer"}};
@@ -769,7 +781,10 @@ namespace gnubase::engine
 				if (parameters.contains("process"))
 					clip.processes.erase(processOf(clip, parameters));
 				else
+				{
+					require(!clip.processes.empty(), "the clip has no offline processing");
 					clip.processes.clear();
+				}
 				return startRender(model, engine, context, clip, clip.processes);
 			});
 

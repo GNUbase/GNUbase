@@ -407,6 +407,9 @@ TEST_CASE("offline processing refuses what doesn't fit", "[integration]")
 	CHECK_THAT(
 		f.fails("clip.removeProcess", {{"clip", f.clip}, {"process", 5}}), ContainsSubstring("has no process 5"));
 	CHECK_THAT(f.fails("clip.makeProcessingPermanent", {{"clip", f.clip}}), ContainsSubstring("no offline processing"));
+	const size_t steps = f.steps();
+	CHECK_THAT(f.fails("clip.removeProcess", {{"clip", f.clip}, {"all", true}}), ContainsSubstring("no offline"));
+	CHECK(f.steps() == steps);
 
 	f.call("event.set", {{"events", {f.event}}, {"lock", true}});
 	CHECK_THAT(f.fails("clip.addProcess", gain), ContainsSubstring("locked"));
@@ -430,6 +433,78 @@ TEST_CASE("a processed clip is made permanent, and the sample editor edits wait 
 	CHECK(permanent.at("processes").empty());
 	f.run("sampleEditor.process", edit);
 	CHECK(f.clipJson().at("media") != permanent.at("media"));
+}
+
+namespace
+{
+	// The rendered files in the project's media folder.
+	size_t renderedFiles(const Fixture& f)
+	{
+		size_t count = 0;
+		std::error_code error;
+		for (std::filesystem::directory_iterator it(f.dir.path() / "Audio", error);
+			!error && it != std::filesystem::directory_iterator(); it.increment(error))
+			count += it->path().extension() == ".wav" ? 1 : 0;
+		return count;
+	}
+}
+
+TEST_CASE("a processing job that the project changed under fails and leaves nothing behind", "[integration]")
+{
+	Fixture f(ramp());
+	const Json before = f.call("project.get");
+	test::HeldJob held(f.engine, "clip.process");
+	const Json started = f.call("clip.addProcess", {{"clip", f.clip}, {"type", "gain"}, {"settings", {{"gain", -6}}}});
+	const uint64_t job = started.at("job").at("id").get<uint64_t>();
+	REQUIRE(held.waitUntilHeld());
+	f.call("track.add", {{"type", "audio"}});
+	REQUIRE(held.release());
+
+	const Json done = test::waitForJob(f.client, job);
+	CHECK(done.at("state") == "failed");
+	CHECK_THAT(done.at("error").get<std::string>(), ContainsSubstring("project changed meanwhile"));
+	const Json clip = f.clipJson();
+	CHECK(clip.at("media") == f.original);
+	CHECK(clip.at("processes").empty());
+	CHECK(renderedFiles(f) == 0);
+	CHECK(f.call("project.get").at("media") == before.at("media"));
+}
+
+TEST_CASE("a cancelled processing job leaves the clip as it was", "[integration]")
+{
+	Fixture f(ramp());
+	f.add("gain", {{"gain", -6.0}});
+	const Json before = f.call("project.get");
+	const size_t files = renderedFiles(f);
+	const size_t steps = f.steps();
+
+	test::HeldJob held(f.engine, "clip.process");
+	const Json started = f.call("clip.addProcess", {{"clip", f.clip}, {"type", "reverse"}});
+	const uint64_t job = started.at("job").at("id").get<uint64_t>();
+	REQUIRE(held.waitUntilHeld());
+	CHECK(f.call("job.cancel", {{"job", job}}).at("job").at("state") == "running");
+	REQUIRE(held.release());
+
+	CHECK(test::waitForJob(f.client, job).at("state") == "cancelled");
+	CHECK(f.call("project.get") == before);
+	CHECK(renderedFiles(f) == files);
+	CHECK(f.steps() == steps);
+}
+
+TEST_CASE("processes made permanent come back with an undo", "[integration]")
+{
+	Fixture f(ramp());
+	f.add("gain", {{"gain", -6.0}});
+	const Json processed = f.clipJson();
+	f.call("clip.makeProcessingPermanent", {{"clip", f.clip}});
+	REQUIRE(f.clipJson().at("processes").empty());
+
+	f.call("history.undo");
+	CHECK(f.clipJson() == processed);
+	CHECK(f.clipJson().at("sourceMedia") == f.original);
+	f.call("history.redo");
+	CHECK(f.clipJson().at("processes").empty());
+	CHECK(f.clipJson().at("sourceMedia") == 0);
 }
 
 TEST_CASE("processes are saved with the project and the source stays in the pool", "[integration]")

@@ -47,6 +47,13 @@ Each of the first four returns a job whose result has `clip`, `media` and `proce
 | `stereoFlip` | `mode`: `flipLeftRight`, `leftToStereo`, `rightToStereo`, `merge` (the mean of both) or `subtract` (half of right minus left, on both) | p. 595 |
 | `pitchShift` | `semitones`, `cents`, `timeCorrection` (only `true`: the clip keeps its length), `preset` (a stretch preset, `quality`), `formants` | pp. 592-594 |
 
+## Other edits and files
+
+- `track.splitToMono` gives the mono clips no processes and no source: their files are split from the processed audio.
+- A minimized backup cuts neither a processed clip's rendered file nor a clip's source file, since processing renders from
+  the whole source.
+- A project file with a process type this version doesn't know loads without that process.
+
 ## Not yet
 
 - Processes that change the clip's length: Resample, Time Stretch, and Pitch Shift without time correction. They need
