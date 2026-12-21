@@ -261,7 +261,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   project go): the UI remembers it until the next `project.reset`, and Save and Save As propose a file named after it
   in it, `Song/Song.dawproject`. A project made otherwise, such as with `project.new` through MCP or Lua, has no folder
   until it is saved, and Save proposes `Untitled.dawproject` as before. Scripts save it where they want with
-  `project.save`'s `path`.
+  `project.save`'s `path`. With the user setting `project.runSetupOnCreateNewProject` on (General page, p. 128),
+  creating a project in the start screen opens the Project Setup dialog for it ([project-setup.md](project-setup.md));
+  Cancel leaves the new project as it is.
 - **Sorting Options and templates.** Each list of the start screen has its Sorting Options select at its foot, after
   its buttons so that Tab still goes from a list to its buttons: Name and Last Opened for the recent projects, Name and
   Date Modified for the others, which set `hub.sorting` and sort the list at once. The templates' column also has the
@@ -344,7 +346,7 @@ The reference's hub beyond the start screen, its project location, user location
 sorting, template descriptions and categories, web content and Open Hub When Closing Projects; what Create when Closing
 Projects does, the creation and saving of a preview when a project closes, together with Close; asking whether to keep
 audio recorded since the last save on Revert; Close and several open projects with Activate Project; the time of the
-last edit in auto save names; Run Setup on Create New Project and Open Last Project on Startup.
+last edit in auto save names; Open Last Project on Startup.
 
 Quit requests (#615): what the OS does with the question's window (the Dock's Quit with the main window minimized, a
 Linux session's logout) is not checked. The tests minimize the window and read SDL's window flags on Windows and macOS

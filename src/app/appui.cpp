@@ -792,6 +792,7 @@ namespace gnubase::app
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
+		m_files.setProjectSetupOpener([this](ui::Window& window) { openProjectSetup(window); });
 		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui, m_strings);
 		m_rmlui.loadCursors(resources / "cursors");

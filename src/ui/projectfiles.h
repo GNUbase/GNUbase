@@ -88,6 +88,9 @@ namespace gnubase::ui
 		// What shows a file in its folder with the OS for the start screen's Show in File Explorer (AppUi's
 		// revealWith).
 		void revealWith(std::function<void(const std::filesystem::path& file)> reveal) { m_reveal = std::move(reveal); }
+		// Opens the Project Setup dialog after creating a new project when the user setting
+		// project.runSetupOnCreateNewProject is on (AppUi's openProjectSetup).
+		void setProjectSetupOpener(std::function<void(Window&)> open) { m_openProjectSetup = std::move(open); }
 
 	private:
 		using Closed = std::function<void(Rml::ElementDocument& dialog, const std::string& result)>;
@@ -278,15 +281,17 @@ namespace gnubase::ui
 		Subscription m_autoSaved;
 		Subscription m_previewChanged;
 		Subscription m_settingsChanged;
-		bool m_previewPlaying = false;                // a project preview plays (project.previewChanged)
-		bool m_previewRequested = false;              // the start screen asked for one, whose answer may still be out
-		bool m_previewAvailable = false;              // the open project has a preview (project.preview)
-		bool m_createPreviewWhenClosing = false;      // the user setting project.createPreviewWhenClosing
-		bool m_createPreviewWhenClosingKnown = false; // settings.changed gave it, which an older answer doesn't undo
-		bool m_autoSaveFailureShown = false;          // since the last auto save that failed for a new reason
-		bool m_autoSaveErrorOpen = false;             // the open dialog is a failed auto save's error
-		std::map<uint64_t, Backup> m_backups;         // the running backups it started, by job
-		Rml::ObserverPtr<Rml::Element> m_dialog;      // the open dialog's document
+		bool m_previewPlaying = false;                  // a project preview plays (project.previewChanged)
+		bool m_previewRequested = false;                // the start screen asked for one, whose answer may still be out
+		bool m_previewAvailable = false;                // the open project has a preview (project.preview)
+		bool m_createPreviewWhenClosing = false;        // the user setting project.createPreviewWhenClosing
+		bool m_createPreviewWhenClosingKnown = false;   // settings.changed gave it, which an older answer doesn't undo
+		bool m_runSetupOnCreateNewProject = false;      // the user setting project.runSetupOnCreateNewProject
+		bool m_runSetupOnCreateNewProjectKnown = false; // settings.changed gave it, which an older answer doesn't undo
+		bool m_autoSaveFailureShown = false;            // since the last auto save that failed for a new reason
+		bool m_autoSaveErrorOpen = false;               // the open dialog is a failed auto save's error
+		std::map<uint64_t, Backup> m_backups;           // the running backups it started, by job
+		Rml::ObserverPtr<Rml::Element> m_dialog;        // the open dialog's document
 		Closed m_closed;
 		std::deque<WaitingDialog> m_waitingDialogs; // the dialogs that wait for it, oldest first
 		uint64_t m_questions = 0; // how often unlessUnsaved asked the engine, so that a question knows a newer one came
@@ -316,6 +321,7 @@ namespace gnubase::ui
 		engine::Json m_hub = engine::Json::object(); // the hub.* settings, by key, as the start screen last read them
 		std::filesystem::path m_newProjectFolder;    // the folder createProject made the project in, until a reset
 		std::function<void(const std::filesystem::path&)> m_reveal; // revealWith
+		std::function<void(Window&)> m_openProjectSetup;            // setProjectSetupOpener
 
 		// A failed auto save's error that modal dialogs keep away, and those dialogs, which ProcessEvent hears close.
 		std::optional<WaitingError> m_waitingError;
