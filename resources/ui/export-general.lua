@@ -83,6 +83,44 @@ function mixdown.filterChannels(document)
 	end
 end
 
+-- Name and path shortcuts (reference manual pp. 1481-1482).
+local function setField(document, id, value)
+	document:GetElementById(id):SetAttribute("value", value)
+	mixdown.changed(document)
+end
+
+function mixdown.nameFromProject(document)
+	setField(document, "mixdown-name", gnubase.project.location().name)
+end
+
+-- The name's number, if it has one: Mix_07 is Mix_ and 07.
+local function numbered(name) return name:match("^(.*_)(%d+)$") end
+
+function mixdown.autoNameChanged(document)
+	local name = valueOf(document, "mixdown-name")
+	if checked(document, "mixdown-auto-name") and not numbered(name) then setField(document, "mixdown-name", name .. "_01") end
+end
+
+local function incrementName(document)
+	local stem, digits = numbered(valueOf(document, "mixdown-name"))
+	if stem and checked(document, "mixdown-auto-name") then
+		setField(document, "mixdown-name", stem .. string.format("%0" .. #digits .. "d", tonumber(digits) + 1))
+	end
+end
+
+function mixdown.useProjectFolder(document, audio)
+	local location = gnubase.project.location()
+	local folder = location.mediaFolder
+	if not audio and location.folder then
+		folder = location.folder .. package.config:sub(1, 1) .. gnubase.ui.translate{id="mixdown.defaultName"}
+	end
+	if not folder then
+		document:GetElementById("mixdown-message").inner_rml = escape(gnubase.ui.translate{id="mixdown.errorNoProject"})
+		return
+	end
+	setField(document, "mixdown-folder", folder)
+end
+
 function mixdown.exportFinished(document, job)
 	local st = mixdown.queueState(document)
 	if st and job.id == st.exportJob and job.state ~= "running" then
@@ -94,6 +132,7 @@ end
 function mixdown.exportAccepted(document, result)
 	if not checked(document, "mixdown-keep-open") then document:Close(); return end
 	local st = mixdown.queueState(document)
+	incrementName(document)
 	st.exportJob = result.job.id
 	document:GetElementById("mixdown-export"):SetAttribute("disabled", "")
 	-- Keep the settings nonmodal so they do not block the progress dialog.

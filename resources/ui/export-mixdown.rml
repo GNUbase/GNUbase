@@ -128,10 +128,23 @@
 			document:GetElementById("mixdown-settings").inner_rml =
 				field(gnubase.ui.translate{id="common.name"},
 					'<input type="text" class="text" id="mixdown-name" value="' .. escape(name) .. '"/>') ..
+				field(gnubase.ui.translate{id="mixdown.nameOptions"},
+					'<button id="mixdown-name-project" onclick="ExportMixdown.nameFromProject(document)">' ..
+					escape(gnubase.ui.translate{id="mixdown.setToProjectName"}) .. '</button>') ..
+				field("",
+					'<input type="checkbox" id="mixdown-auto-name" onchange="ExportMixdown.autoNameChanged(document)"/>' ..
+					'<span class="format-option-label">' .. escape(gnubase.ui.translate{id="mixdown.autoUpdateName"}) ..
+					'</span>') ..
 				field(gnubase.ui.translate{id="mixdown.path"},
 					'<div class="path-control"><input type="text" class="text" id="mixdown-folder" value="' ..
 					escape(folder .. package.config:sub(1, 1) .. defaultName) .. '"/>' ..
 					'<button id="mixdown-browse-folder" onclick="ExportMixdown.browseFolder()">...</button></div>') ..
+				field(gnubase.ui.translate{id="mixdown.pathOptions"},
+					'<button id="mixdown-use-mixdown-folder" onclick="ExportMixdown.useProjectFolder(document, false)">' ..
+					escape(gnubase.ui.translate{id="mixdown.useMixdownFolder"}) .. '</button>') ..
+				field("",
+					'<button id="mixdown-use-audio-folder" onclick="ExportMixdown.useProjectFolder(document, true)">' ..
+					escape(gnubase.ui.translate{id="mixdown.useAudioFolder"}) .. '</button>') ..
 				field(gnubase.ui.translate{id="mixdown.recentPaths"},
 					'<div class="path-control"><select id="mixdown-recent-paths" ' ..
 					'onchange="ExportMixdown.selectRecentPath(document)"></select>' ..
@@ -278,6 +291,14 @@
 				data-i18n="mixdown.namingScheme"/>
 		</div>
 		<div id="mixdown-naming-panel">
+			<div class="field"><span class="label" data-i18n="mixdown.namingSchemePreset"/>
+				<select id="mixdown-scheme-preset" onchange="ExportMixdown.selectScheme(document)"></select></div>
+			<div class="field"><span class="label" data-i18n="mixdown.schemeName"/>
+				<input type="text" class="text" id="mixdown-scheme-name"/>
+				<button id="mixdown-scheme-save" onclick="ExportMixdown.saveScheme(document)"
+					data-i18n="mixdown.saveScheme"/>
+				<button id="mixdown-scheme-delete" onclick="ExportMixdown.deleteScheme(document)"
+					data-i18n="mixdown.deleteScheme"/></div>
 			<div class="field"><input type="checkbox" id="mixdown-scheme-use"/>
 				<span class="format-option-label" data-i18n="mixdown.useNamingScheme"/></div>
 			<div class="field"><span class="label" data-i18n="mixdown.namingAttribute"/>

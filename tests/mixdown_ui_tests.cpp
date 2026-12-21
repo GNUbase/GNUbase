@@ -1138,3 +1138,103 @@ TEST_CASE("mixdown naming scheme and real-time controls reach saved jobs and exp
 	REQUIRE(files.size() == 1);
 	CHECK(std::filesystem::path(files[0].at("path").get<std::string>()).filename() == "take_Lead_005.wav");
 }
+
+TEST_CASE("mixdown naming schemes are saved, loaded and deleted in the dialog", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.setDpRatio(1);
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	click(app, "#mixdown-naming-toggle");
+	CHECK(element(app, "#mixdown-scheme-preset").at("options").size() == 1);
+	app.ui().wheel(std::nullopt, {"#mixdown-scheme-name", 0, std::nullopt}, 0, 30);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.screenshot("export-naming-schemes-" + std::to_string(height), {1024, height});
+	click(app, "#mixdown-scheme-save"); // nothing to save yet
+	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("Add attributes"));
+	CHECK(app.call("mixdown.namingSchemes").at("presets").empty());
+	choose(app, "#mixdown-scheme-attribute", 1); // Free Text
+	type(app, "#mixdown-scheme-text", "take");
+	click(app, "#mixdown-scheme-add");
+	choose(app, "#mixdown-scheme-attribute", 3); // Channel Name
+	click(app, "#mixdown-scheme-add");
+	type(app, "#mixdown-scheme-separator", "_");
+	type(app, "#mixdown-scheme-name", "Stems <1>");
+	click(app, "#mixdown-scheme-save");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.namingSchemes").at("presets").size() == 1; }));
+	const Json saved = app.call("mixdown.namingSchemes").at("presets")[0];
+	CHECK(saved.at("name") == "Stems <1>");
+	CHECK(saved.at("scheme").at("separator") == "_");
+	REQUIRE(saved.at("scheme").at("attributes").size() == 2);
+	CHECK(saved.at("scheme").at("attributes")[0] == Json({{"type", "freeText"}, {"text", "take"}}));
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-scheme-preset").at("options").size() == 2; }));
+	CHECK(element(app, "#mixdown-scheme-preset").at("value") == "Stems <1>");
+
+	// Choosing it brings the scheme back, and turns Use Naming Scheme on.
+	click(app, "#mixdown-scheme-clear");
+	type(app, "#mixdown-scheme-separator", "+");
+	choose(app, "#mixdown-scheme-preset", -1);
+	choose(app, "#mixdown-scheme-preset", 1);
+	CHECK_THAT(
+		element(app, "#mixdown-scheme-result").value("text", std::string()), ContainsSubstring("take | Channel Name"));
+	CHECK(element(app, "#mixdown-scheme-separator").at("value") == "_");
+	CHECK(element(app, "#mixdown-scheme-use").at("attributes").contains("checked"));
+	CHECK(element(app, "#mixdown-scheme-name").at("value") == "Stems <1>");
+
+	// A scheme saved elsewhere appears, and Delete Scheme removes the chosen one.
+	app.call("mixdown.saveNamingScheme", {{"name", "External"}, {"scheme", {{"attributes", {{{"type", "counter"}}}}}}});
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-scheme-preset").at("options").size() == 3; }));
+	click(app, "#mixdown-scheme-delete");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.namingSchemes").at("presets").size() == 1; }));
+	CHECK(app.call("mixdown.namingSchemes").at("presets")[0].at("name") == "External");
+	CHECK(element(app, "#mixdown-scheme-preset").at("options").size() == 2);
+	click(app, "#mixdown-cancel");
+}
+
+TEST_CASE("mixdown name and path options use the project's name and folders", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	addTrack(app, dir);
+	app.call("transport.set", {{"left", 0}, {"right", 1000}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	// A project without a file has no folders to use.
+	const std::string initial = element(app, "#mixdown-folder").at("value").get<std::string>();
+	click(app, "#mixdown-use-audio-folder");
+	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("save it first"));
+	CHECK(element(app, "#mixdown-folder").at("value") == initial);
+	click(app, "#mixdown-cancel");
+
+	const auto project = dir.path() / "My Song.dawproject";
+	app.call("project.save", {{"path", project.u8string()}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	type(app, "#mixdown-name", "Something else");
+	type(app, "#mixdown-folder", (dir.path() / "elsewhere").u8string());
+	click(app, "#mixdown-name-project");
+	CHECK(element(app, "#mixdown-name").at("value") == "My Song");
+	click(app, "#mixdown-use-audio-folder");
+	CHECK(std::filesystem::u8path(element(app, "#mixdown-folder").at("value").get<std::string>()) ==
+		std::filesystem::u8path(app.call("project.location").at("mediaFolder").get<std::string>()));
+	click(app, "#mixdown-use-mixdown-folder");
+	CHECK(std::filesystem::u8path(element(app, "#mixdown-folder").at("value").get<std::string>()) ==
+		dir.path() / "Mixdown");
+
+	app.screenshot("export-name-path-options", {1024, 600});
+	// Auto Update Name numbers the name, and a kept dialog counts on after each export.
+	click(app, "#mixdown-auto-name");
+	CHECK(element(app, "#mixdown-name").at("value") == "My Song_01");
+	click(app, "#mixdown-keep-open");
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-name").at("value") == "My Song_02"; }));
+	REQUIRE(app.waitUntil([&] { return !element(app, "#mixdown-export").at("attributes").contains("disabled"); }));
+	CHECK(std::filesystem::exists(dir.path() / "Mixdown" / "My Song_01.wav"));
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-name").at("value") == "My Song_03"; }));
+	REQUIRE(app.waitUntil([&] { return !element(app, "#mixdown-export").at("attributes").contains("disabled"); }));
+	CHECK(std::filesystem::exists(dir.path() / "Mixdown" / "My Song_02.wav"));
+	click(app, "#mixdown-cancel");
+}

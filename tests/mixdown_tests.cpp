@@ -1211,6 +1211,71 @@ TEST_CASE("a mixdown's naming scheme counts busses and refuses what gives no nam
 	CHECK(!fs::exists(project.folder.path() / "new"));
 }
 
+TEST_CASE("mixdown naming schemes are saved, replaced and removed without touching the project", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json before = run(client, "project.get");
+	const Json scheme = {{"attributes", {{{"type", "freeText"}, {"text", "take <1>"}}, {{"type", "channelName"}}}},
+		{"separator", "_"}, {"counterStart", 3}, {"digits", 2}};
+	CHECK(run(client, "mixdown.namingSchemes").at("presets").empty());
+	CHECK(run(client, "mixdown.saveNamingScheme", {{"name", "Stems"}, {"scheme", scheme}}).at("preset").at("scheme") ==
+		scheme);
+	const Json other = {{"attributes", {{{"type", "counter"}}}}};
+	run(client, "mixdown.saveNamingScheme", {{"name", "Stems"}, {"scheme", other}}); // the name is unique
+	run(client, "mixdown.saveNamingScheme", {{"name", "Plain"}, {"scheme", scheme}});
+	const Json listed = run(client, "mixdown.namingSchemes").at("presets");
+	REQUIRE(listed.size() == 2);
+	CHECK(listed[0].at("name") == "Stems");
+	CHECK(listed[0].at("scheme") == other);
+	CHECK(listed[0].at("factory") == false);
+	CHECK(listed[1].at("scheme") == scheme);
+	for (const Json& bad : {Json{{"attributes", Json::array()}}, Json{{"attributes", {{{"type", "unknown"}}}}},
+			 Json{{"attributes", {{{"type", "freeText"}}}}}, Json{{"attributes", {{{"type", "name"}, {"text", "x"}}}}},
+			 Json{{"attributes", {{{"type", "name"}}}}, {"digits", 0}}})
+		CHECK(!reject(client, "mixdown.saveNamingScheme", {{"name", "Bad"}, {"scheme", bad}}).empty());
+	CHECK(!reject(client, "mixdown.saveNamingScheme", {{"name", ""}, {"scheme", scheme}}).empty());
+	CHECK(run(client, "mixdown.namingSchemes").at("presets").size() == 2);
+	run(client, "mixdown.removeNamingScheme", {{"name", "Stems"}});
+	CHECK(run(client, "mixdown.namingSchemes").at("presets").size() == 1);
+	CHECK(!reject(client, "mixdown.removeNamingScheme", {{"name", "Stems"}}).empty());
+	CHECK(run(client, "project.get") == before);
+	CHECK(run(client, "job.list").at("jobs").empty());
+}
+
+TEST_CASE("a saved mixdown naming scheme names the files as it did when it was saved", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	const Json scheme = {
+		{"attributes", {{{"type", "freeText"}, {"text", "stem"}}, {{"type", "channelName"}}}}, {"separator", "-"}};
+	run(project.client, "mixdown.saveNamingScheme", {{"name", "Stems"}, {"scheme", scheme}});
+	const Json saved = run(project.client, "mixdown.namingSchemes").at("presets")[0].at("scheme");
+	CHECK_THAT(project.exportedFile({{"channels", {bass}}, {"namingScheme", saved}, {"start", 0}, {"end", 1000}}),
+		EndsWith("stem-Bass.wav"));
+}
+
+TEST_CASE("mixdown naming schemes persist across restarts and belong to the profile", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const Json scheme = {{"attributes", {{{"type", "channelName"}}, {{"type", "counter"}}}}};
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		run(client, "mixdown.saveNamingScheme", {{"name", "Delivery"}, {"scheme", scheme}});
+		run(client, "profile.duplicate", {{"name", "Default"}, {"newName", "Other"}});
+		run(client, "mixdown.removeNamingScheme", {{"name", "Delivery"}});
+		run(client, "profile.activate", {{"name", "Other"}});
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json listed = run(client, "mixdown.namingSchemes");
+	REQUIRE(listed.at("presets").size() == 1);
+	CHECK(listed.at("presets")[0].at("scheme") == scheme);
+	CHECK(listed.at("problems").empty());
+	CHECK(listed.at("file").is_string());
+}
+
 TEST_CASE("a real-time mixdown takes as long as playback and writes the same audio", "[integration]")
 {
 	Session project;
