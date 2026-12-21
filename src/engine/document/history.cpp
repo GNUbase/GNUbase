@@ -16,10 +16,10 @@ namespace gnubase::engine
 		{
 			return std::tie(a.name, a.sampleRate, a.tempo, a.tempoTrackActive, a.otherTempo, a.signatures, a.autoFades,
 					   a.panLaw, a.maxVolume, a.colors, a.setup, a.busses, a.tracks, a.activeMarkerTrack, a.arranger,
-					   a.rootKey, a.transpose, a.chords, a.chordPads, a.inputTransformer) ==
+					   a.rootKey, a.transpose, a.chords, a.chordPads, a.inputTransformer, a.layered) ==
 				std::tie(b.name, b.sampleRate, b.tempo, b.tempoTrackActive, b.otherTempo, b.signatures, b.autoFades,
 					b.panLaw, b.maxVolume, b.colors, b.setup, b.busses, b.tracks, b.activeMarkerTrack, b.arranger,
-					b.rootKey, b.transpose, b.chords, b.chordPads, b.inputTransformer);
+					b.rootKey, b.transpose, b.chords, b.chordPads, b.inputTransformer, b.layered);
 		}
 
 		ProjectSettings settings(const Project& project)
@@ -28,7 +28,7 @@ namespace gnubase::engine
 				project.otherTempo, project.signatures, project.autoFades, project.panLaw, project.maxVolume,
 				project.colors, project.setup, project.busses, project.tracks, project.activeMarkerTrack,
 				project.arranger, project.rootKey, project.transpose, project.chords, project.chordPads,
-				project.inputTransformer};
+				project.inputTransformer, project.layered};
 			// A display choice and the step input position must survive replaying other settings, also while merging or
 			// joining history steps.
 			result.setup.timeFormat.clear();
@@ -245,6 +245,7 @@ namespace gnubase::engine
 			project.chordPads = target.chordPads;
 			project.chordPads.stepPosition = stepPosition;
 			project.inputTransformer = target.inputTransformer;
+			project.layered = target.layered;
 		}
 		applyObjects(project.trackById, change.tracks, direction);
 		applyObjects(project.channels, change.channels, direction);

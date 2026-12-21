@@ -69,6 +69,7 @@ namespace gnubase::engine
 		ChordTrack chords;
 		ChordPads chordPads; // stepPosition is excluded; ProjectChange records it separately
 		midi::InputTransformerModules inputTransformer;
+		std::vector<LayeredInstrument> layered;
 	};
 
 	// How a project changed, object by object. The id counter is left out on purpose: undoing an addition doesn't

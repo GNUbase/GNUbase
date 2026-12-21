@@ -6,6 +6,7 @@
 #include "engine/document/automationtrim.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
+#include "engine/document/layered.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/document/warp.h"
@@ -319,9 +320,11 @@ namespace gnubase::engine
 		// Adds a part's notes and controllers, cut at the part's end, the notes as the chord track maps them if the
 		// track follows it (#173), then as the channel's MIDI modifiers, the part's velocity and the transposition it
 		// plays its notes with (#168, #896) at their start play them. follower is the part's track's.
-		// slotNotes, if any, gets the notes that select a sound slot of the track's articulation map.
+		// slotNotes, if any, gets the notes that select a sound slot of the track's articulation map. layer, if any,
+		// is a layered instrument's layer (#1854) that channel belongs to: it plays the notes and controllers that
+		// its filter lets through, as they come out of the modifiers, transposed by the layer's.
 		void compilePart(const Project& project, ObjectId partId, const MidiPart& part, const ChordFollower& follower,
-			RenderChannel& channel, std::vector<SlotNote>* slotNotes)
+			RenderChannel& channel, std::vector<SlotNote>* slotNotes, const InstrumentLayer* layer = nullptr)
 		{
 			const time::Ticks start = time::toTicks(part.position, project.tempo, project.sampleRate);
 			const time::Position endPosition{part.position.base, part.position.value + part.length};
@@ -383,6 +386,7 @@ namespace gnubase::engine
 					slot != nullptr ? slot->maxVelocity : 127);
 				uint16_t velocity = 0;
 				const bool rolled = note.probability < 1.0 || note.velocityVariance != 0.0;
+				const uint8_t played = playedChannel(note, sound, slot, trackChannel);
 				if (note.velocityVariance == 0.0)
 				{
 					if (!midi::applyVelocityChain(chain, note.velocity, velocity))
@@ -391,6 +395,13 @@ namespace gnubase::engine
 				else
 				{
 					(void)midi::applyVelocityChain(chain, midi::playedVelocity(note, part.id, 0), velocity);
+				}
+				if (layer != nullptr)
+				{
+					if (!layerPasses(*layer, pitch, midi::velocityToMidi1(velocity), played) ||
+						pitch + layer->transpose < 0 || pitch + layer->transpose > 127)
+						continue;
+					pitch = static_cast<uint8_t>(pitch + layer->transpose);
 				}
 				// A note moved before its part's start, or the project's, starts there, with its length: the part plays
 				// only what lies in it.
@@ -408,7 +419,7 @@ namespace gnubase::engine
 				const time::Samples early =
 					slot != nullptr ? std::min(milliseconds(project, slot->attack), noteStart) : time::Samples{0};
 				channel.notes.push_back({noteStart - early, toSamples(project, noteEnd) - early, pitch, velocity,
-					playedChannel(note, sound, slot, trackChannel), false, 0, soundOutput(channel, sound)});
+					played, false, 0, soundOutput(channel, sound)});
 				RenderNote& rendered = channel.notes.back();
 				if (slot != nullptr)
 				{
@@ -459,12 +470,15 @@ namespace gnubase::engine
 					else
 					{
 						const int key = number + modifiers.transpose +
-							globalTranspose(project, part, toSamples(project, start + controller.position));
+							globalTranspose(project, part, toSamples(project, start + controller.position)) +
+							(layer != nullptr ? layer->transpose : 0);
 						if (key < 0 || key > 127)
 							continue;
 						number = static_cast<uint8_t>(key);
 					}
 				}
+				if (layer != nullptr && hasChannel(controller.type) && (layer->channels >> midiChannel & 1) == 0)
+					continue;
 				channel.controllers.push_back({toSamples(project, start + controller.position), controller.type, number,
 					controller.value, midiChannel, controller.data, index, output,
 					controller.curve == ControllerCurve::Ramp && canCurve(controller.type), controller.bend});
@@ -1844,6 +1858,15 @@ namespace gnubase::engine
 		for (size_t i = 0; i < snapshot->channels.size(); ++i)
 			if (const RenderTarget& source = snapshot->channels[i].inputMix; source.kind == RenderTarget::Kind::Channel)
 				feeds[static_cast<size_t>(source.index)].push_back(i);
+		// A layered instrument's source plays into its layers (#1854): solo keeps them heard together.
+		for (const LayeredInstrument& layered : project.layered)
+			for (const InstrumentLayer& layer : layered.layers)
+			{
+				const auto from = channelIndex.find(project.trackById.at(layered.source).channel);
+				const auto to = channelIndex.find(project.trackById.at(layer.track).channel);
+				if (from != channelIndex.end() && to != channelIndex.end())
+					feeds[static_cast<size_t>(from->second)].push_back(static_cast<size_t>(to->second));
+			}
 		markSilent(project, feeds, *snapshot);
 
 		// A frozen track's events and parts don't play: its freeze file does.
@@ -1902,9 +1925,7 @@ namespace gnubase::engine
 		for (const auto& [id, part] : project.midiParts)
 		{
 			RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(part.track))];
-			// A soloed-out or disabled MIDI track's notes would still reach its instrument. A muted one's play into its
-			// strip, whose mute drops them and keeps the latest controller values for unmuting (ChannelStrip).
-			if (part.mute || !plays(part.track) || (channel.quiet && channel.type == TrackType::Midi))
+			if (part.mute || !plays(part.track))
 				continue;
 			const bool isPattern = project.patterns.count(part.pattern) != 0;
 			MidiPart played;
@@ -1916,6 +1937,20 @@ namespace gnubase::engine
 				played.notes = midi::playedNotes(project, part);
 			}
 			const MidiPart& compiled = isPattern ? played : part;
+			// The layers of a layered instrument whose source holds the part play it too (#1854), unless the source's
+			// own mute button mutes it: a layer's own mute and solo are its channel's.
+			if (!channel.muted)
+				for (const LayeredInstrument& layered : project.layered)
+					if (layered.source == part.track)
+						for (const InstrumentLayer& layer : layered.layers)
+							if (plays(layer.track))
+								compilePart(project, id, compiled, follower(part.track),
+									snapshot->channels[static_cast<size_t>(trackChannel.at(layer.track))], nullptr,
+									&layer);
+			// A soloed-out or disabled MIDI track's notes would still reach its instrument. A muted one's play into its
+			// strip, whose mute drops them and keeps the latest controller values for unmuting (ChannelStrip).
+			if (channel.quiet && channel.type == TrackType::Midi)
+				continue;
 			compilePart(project, id, compiled, follower(part.track), channel, &slotNotes[part.track]);
 			if (!preNotes(channel))
 				continue;
