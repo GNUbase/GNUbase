@@ -1697,6 +1697,50 @@ namespace gnubase::engine
 				}
 				return Json{{"presets", std::move(presets)}};
 			});
+		engine.registerCommand(
+			{"track.renamePreset", 1,
+				"Renames the user track preset name to newName, which no other preset may have. Changes no project or "
+				"history. Announces track.presetsChanged with newName as name.",
+				objectSchema({{"name", stringSchema}, {"newName", stringSchema}}, {"name", "newName"}),
+				objectSchema(Json::object()), false},
+			[&engine](CommandContext& context)
+			{
+				const auto name = context.parameters().at("name").get<std::string>();
+				const auto newName = context.parameters().at("newName").get<std::string>();
+				const std::string problem = pathNameProblem(name);
+				require(problem.empty(), problem);
+				std::error_code error;
+				const fs::path file = presetFile(engine, name);
+				require(fs::is_regular_file(file, error), "there is no track preset " + name);
+				const std::string targetProblem = fileNameProblem(newName);
+				require(targetProblem.empty(), targetProblem);
+				const fs::path renamed = presetFile(engine, newName);
+				if (fs::equivalent(file, renamed, error))
+					return Json::object();
+				require(!fs::exists(renamed, error), "there already is a track preset " + newName);
+				fs::rename(file, renamed, error);
+				require(!error, "cannot rename the track preset: " + error.message());
+				context.emit("track.presetsChanged", {{"name", newName}});
+				return Json::object();
+			});
+		engine.registerCommand(
+			{"track.removePreset", 1,
+				"Removes the user track preset name from the library. Changes no project or history. Announces "
+				"track.presetsChanged with name.",
+				objectSchema({{"name", stringSchema}}, {"name"}), objectSchema(Json::object()), false},
+			[&engine](CommandContext& context)
+			{
+				const auto name = context.parameters().at("name").get<std::string>();
+				const std::string problem = pathNameProblem(name);
+				require(problem.empty(), problem);
+				const fs::path file = presetFile(engine, name);
+				std::error_code error;
+				require(fs::is_regular_file(file, error), "there is no track preset " + name);
+				fs::remove(file, error);
+				require(!error, "cannot remove the track preset: " + error.message());
+				context.emit("track.presetsChanged", {{"name", name}});
+				return Json::object();
+			});
 		model.addEdit(engine,
 			{"track.loadPreset", 1,
 				"Gives tracks the sound of a track preset (Load Track Preset, reference manual pp. 239-243), in one "
