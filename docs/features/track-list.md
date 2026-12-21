@@ -215,10 +215,15 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)), marker tracks
   `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom`
   ([markers.md](markers.md)). The defaults: mute, solo, record, monitor, read and write on audio tracks; mute, solo,
-  read and write on instrument, MIDI, group and effect tracks; mute, solo, read and group editing on folder tracks (one
-  with a group channel can add write and trim); all three on the tempo track; all four on ruler tracks; all six on
-  marker tracks. A track a freeze locks has Record Enable and Monitor disabled, also a MIDI track that plays into a
-  frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
+  read, write and latency compensation on instrument and MIDI tracks, and mute, solo, read and write on group and effect
+  tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write and trim); all
+  three on the tempo track; all four on ruler tracks; all six on marker tracks. A track a freeze locks has Record Enable
+  and Monitor disabled, also a MIDI track that plays into a frozen instrument track (p. 220,
+  [render-in-place.md](render-in-place.md)).
+- **Latency compensation** (p. 193). `latencyCompensation` is the ASIO Latency Compensation switch of MIDI and
+  instrument tracks (`channel.set`'s `latencyCompensation`, `.checked` while on, `disabled` on tracks where it does not
+  apply): a click sends `channel.set` as the other switches do, and the track controls settings dialog offers it for
+  MIDI and instrument tracks, where it is among their default controls ([midi-recording.md](midi-recording.md)).
 - **Volume and Pan** (pp. 192–193). `volume` and `pan` are track controls of tracks with a channel: audio, instrument,
   group, effect and folder tracks with a group channel use `channel.set` `volume` (dB, from -60 at the slider's left
   end to the project's `maxVolume` on the right, 0.1 dB steps) and `pan` (-1 to 1, 0.01 steps); MIDI tracks use
@@ -489,3 +494,7 @@ events refresh the choices, without adding project reads on level changes. The c
 - `tests/tracklist_tests.cpp`: Volume and Pan are offered by the track controls settings dialog for audio and MIDI
   tracks and not for marker tracks; the rows show the channels' values and another client's changes, and a drag edits
   the audio channel's volume and pan and the MIDI channel's midiVolume in one undo step each.
+- `tests/tracklist_tests.cpp`: ASIO Latency Compensation is offered by the track controls settings dialog for MIDI and
+  instrument tracks and not audio, switches `channel.set`'s `latencyCompensation` both ways, and is disabled where a
+  control layout lists it for a track it does not apply to; `tests/preferences_tests.cpp` checks the
+  `midi.latencyCompensationDefault` preference and `tests/inspector_tests.cpp` the inspector's button.

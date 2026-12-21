@@ -146,7 +146,7 @@ no editor is displayed in the lower zone.
                                    .midi-effect-panel with [control=midiInserts-0-parameter-rate] etc.
     [section=midiSends]            the same with midiSends-, button[control=midiSends-pre] and per slot
                                    select[control=midiSends-0-output]
-    [section=sends]                eight audio sends: .audio-send[send=1..8], select[control=send-1-destination],
+    [section=sends]                sixteen audio sends: .audio-send[send=1..16], select[control=send-1-destination],
                                    button[control=send-1-on], button[control=send-1-preFader] and
                                    valuefield[control=send-1-level]; context menu #inspector-send-menu
     [section=noteExpression]       MIDI and instrument tracks: button[control=noteExpression-bypass], a row per
@@ -193,23 +193,24 @@ no editor is displayed in the lower zone.
   ([colors.md](colors.md)). What a track doesn't have gets the class `unavailable` and doesn't show: the sections of
   tracks without a channel (marker and ruler tracks, folders without a group channel), record, monitor and input on
   tracks other than audio tracks, inserts, volume and pan on MIDI tracks, which have no audio.
-- **Basics** (pp. 170–182): the channel's switches, fader and panner, sent with `channel.set` (`mute`, `solo`,
-  `listen`, `recordEnable`, `monitor`, `volume`, `pan`; S and L as in the mixer,
-  [solo-mute-listen.md](solo-mute-listen.md)), and Switch Time Base (pp. 179–181, 229) on audio, instrument, MIDI,
-  group, effect and VCA fader tracks, checked when linear (`track.set` `timeBase`, [time-base.md](time-base.md)).
-  Edit In-Place (p. 1259) on MIDI and instrument tracks opens and closes the track's in-place editor, checked while it
-  is open (`editor.inPlace`, [in-place-editor.md](in-place-editor.md)). Freeze Channel (pp. 220, 991–993) on audio and
-  instrument tracks opens the Freeze Channel Options dialog for the shown track — the active one, whatever else is
-  selected (p. 220) — or the Unfreeze Channel Options dialog while it is frozen, and is checked while the track is
-  frozen ([render-in-place.md](render-in-place.md)). Retrospective Recording on MIDI and instrument
-  tracks opens a pop-up menu (pp. 354-356): Insert as Linear Recording and Insert as Cycle Recording
-  (`midi.insertRetrospective`, `cycle`) and Empty Retrospective Record Buffer (`midi.clearRetrospective`) for the
-  track ([midi-recording.md](midi-recording.md)).
-  The volume goes up to the project's `maxVolume` (`project.set`). A drag, wheel turns or a held arrow key on the
-  volume or the pan are one undo step ([edit-history.md](edit-history.md), gestures), sent step by step so that they
-  are heard, one at a time; while they are on their way the fields keep their own values rather than the engine's
-  older ones (#716, [ui-engine-binding.md](ui-engine-binding.md)). Record Enable and Monitor are disabled while a
-  freeze locks them, on a frozen track or a MIDI track that plays into a frozen instrument track (p. 220,
+- **Basics** (pp. 170–182): the channel's switches, fader and panner, sent with `channel.set` (`mute`, `solo`, `listen`,
+  `recordEnable`, `monitor`, `volume`, `pan`; S and L as in the mixer, [solo-mute-listen.md](solo-mute-listen.md)), and
+  Switch Time Base (pp. 179–181, 229) on audio, instrument, MIDI, group, effect and VCA fader tracks, checked when
+  linear (`track.set` `timeBase`, [time-base.md](time-base.md)). Edit In-Place (p. 1259) on MIDI and instrument tracks
+  opens and closes the track's in-place editor, checked while it is open (`editor.inPlace`,
+  [in-place-editor.md](in-place-editor.md)). Freeze Channel (pp. 220, 991–993) on audio and instrument tracks opens the
+  Freeze Channel Options dialog for the shown track — the active one, whatever else is selected (p. 220) — or the
+  Unfreeze Channel Options dialog while it is frozen, and is checked while the track is frozen
+  ([render-in-place.md](render-in-place.md)). ASIO Latency Compensation on MIDI and instrument tracks switches
+  `channel.set`'s `latencyCompensation`, checked while on and disabled on other tracks and while a freeze locks the
+  track ([midi-recording.md](midi-recording.md)). Retrospective Recording on MIDI and instrument tracks opens a pop-up
+  menu (pp. 354-356): Insert as Linear Recording and Insert as Cycle Recording (`midi.insertRetrospective`, `cycle`) and
+  Empty Retrospective Record Buffer (`midi.clearRetrospective`) for the track ([midi-recording.md](midi-recording.md)).
+  The volume goes up to the project's `maxVolume` (`project.set`). A drag, wheel turns or a held arrow key on the volume
+  or the pan are one undo step ([edit-history.md](edit-history.md), gestures), sent step by step so that they are heard,
+  one at a time; while they are on their way the fields keep their own values rather than the engine's older ones (#716,
+  [ui-engine-binding.md](ui-engine-binding.md)). Record Enable and Monitor are disabled while a freeze locks them, on a
+  frozen track or a MIDI track that plays into a frozen instrument track (p. 220,
   [render-in-place.md](render-in-place.md)).
 - **Choices ahead of the engine** (#2230). Input and Output Routing, MIDI channel, device, bank and program, and the
   mute, record and monitor buttons send individual steps through `EngineBinding::sendStep`, keeping their chosen values
@@ -232,7 +233,7 @@ no editor is displayed in the lower zone.
   Transformer (pp. 1097, 1393, [midi-rules.md](midi-rules.md)): Off, Project or Track (`channel.set` `inputTransformer`
   `mode`) and, while it isn't off, Open Panel..., which opens the project input transformer or the track's and leaves
   the mode as it was.
-- **Audio Sends** (pp. 552-557, [routing.md](routing.md)): eight send slots on audio channels, with qualified group,
+- **Audio Sends** (pp. 552-557, [routing.md](routing.md)): sixteen send slots on audio channels, with qualified group,
   effect and child destinations that cannot feed back, On, Pre and level. The section starts collapsed. Its context menu
   moves a send to pre- or post-fader and opens Add Effect Track to Send for the selected tracks; the destination list
   offers the latter too. Level gestures are one undo step, keep their values while the engine answers and use cached

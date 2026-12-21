@@ -285,11 +285,12 @@ namespace gnubase::ui
 				text += (text.empty() ? "" : "|") + feature.get<std::string>();
 			return text;
 		};
-		// An offered instrument's item, which channel.set can load: a built-in instrument processor.list marks
-		// offered, or a third-party instrument plugins.get lists as an instrument that is not hidden or blocklisted.
-		// Empty for any other plugin. The search matches its name and category, as text rather than RML, where & < >
-		// are entities.
-		const auto item = [&](const std::string& id)
+		// An offered instrument's item, which channel.set can load: a built-in instrument processor.list lists as an
+		// instrument, or a third-party instrument plugins.get lists as an instrument, that plugins.get lists as not
+		// hidden or blocklisted. The entries come from the active collection, so all are in it; plugins.get's snapshot
+		// is the one source for what it does not hide. Empty for any other plugin. The search matches its name and
+		// category, as text rather than RML, where & < > are entities.
+		const auto item = [this, &plugins, &category, &loaded](const std::string& id)
 		{
 			const std::string prefix = "builtin:";
 			std::string value;
@@ -297,15 +298,16 @@ namespace gnubase::ui
 			std::string categoryText;
 			if (id.rfind(prefix, 0) == 0)
 			{
+				const auto plugin = plugins.find(id);
+				if (plugin == plugins.end() || plugin->second->value("hidden", false) ||
+					plugin->second->value("blocklisted", false))
+					return std::string();
 				const auto info = m_processorInfo.find(id.substr(prefix.size()));
-				if (info == m_processorInfo.end() || info->second.at("instrument") != true ||
-					info->second.at("offered") != true)
+				if (info == m_processorInfo.end() || info->second.at("instrument") != true)
 					return std::string();
 				value = info->first;
 				name = info->second.at("name").get<std::string>();
-				const auto plugin = plugins.find(id);
-				if (plugin != plugins.end())
-					categoryText = category(*plugin->second);
+				categoryText = category(*plugin->second);
 			}
 			else
 			{

@@ -1024,9 +1024,10 @@ namespace gnubase::engine
 			{"bank", channel.bank ? Json(*channel.bank) : Json(nullptr)},
 			{"midiChannel", channel.midiChannel ? Json(*channel.midiChannel) : Json(nullptr)},
 			{"device", channel.device}, {"midiPort", channel.midiPort}, {"monitor", channel.monitor},
-			{"recordEnable", channel.recordEnable}, {"midiInput", channel.midiInput}, {"mute", channel.mute},
-			{"solo", channel.solo}, {"soloDefeat", channel.soloDefeat}, {"listen", channel.listen},
-			{"slots", channel.slots}, {"preFaderSlots", channel.preFaderSlots}, {"notes", channel.notes},
+			{"recordEnable", channel.recordEnable}, {"midiInput", channel.midiInput},
+			{"latencyCompensation", channel.latencyCompensation}, {"mute", channel.mute}, {"solo", channel.solo},
+			{"soloDefeat", channel.soloDefeat}, {"listen", channel.listen}, {"slots", channel.slots},
+			{"preFaderSlots", channel.preFaderSlots}, {"notes", channel.notes},
 			{"modifiers", toJson(channel.modifiers)}, {"midiInserts", toJson(channel.midiInserts, false)},
 			{"midiSends", toJson(channel.midiSends, true)},
 			{"inputTransformer", midi::toJson(channel.inputTransformer)},
@@ -2277,6 +2278,7 @@ namespace gnubase::engine
 							sends[s].value("preFader", false)};
 						readSendPanning(saved.sends[s], sends[s]);
 					}
+					linkSendPannersLikeTheFile(saved.sends, sends.size());
 					for (const Json& slot : entry.value("slots", Json::array()))
 						saved.slots.push_back(slotFromJson(slot));
 					if (saved.slots.size() > g_maxSlots)
@@ -2664,6 +2666,17 @@ namespace gnubase::engine
 		const bool hasPan =
 			json.contains("pan") || json.contains("panLeft") || json.contains("panRight") || json.contains("panner");
 		send.linkPan = json.value("linkPan", !hasPan && !send.preFader);
+	}
+
+	void linkSendPannersLikeTheFile(std::array<Send, g_maxSends>& sends, size_t count)
+	{
+		count = std::min(count, g_maxSends);
+		if (count == 0 ||
+			!std::all_of(sends.begin(), sends.begin() + static_cast<std::ptrdiff_t>(count),
+				[](const Send& send) { return send.linkPan; }))
+			return;
+		for (size_t s = count; s < g_maxSends; ++s)
+			sends[s].linkPan = true;
 	}
 
 	Json toJson(const ChannelSections& sections)
@@ -3492,6 +3505,7 @@ namespace gnubase::engine
 				midi && (midiInput == "none" || midiInput == "chordPads" || midiInput.find("/in/") != std::string::npos)
 				? midiInput
 				: "all";
+			channel.latencyCompensation = midi && item.value("latencyCompensation", true);
 			channel.mute = item.value("mute", false); // files from before mute and solo have neither
 			channel.solo = item.value("solo", false);
 			channel.soloDefeat = item.value("soloDefeat", false); // files from before #109 have neither
@@ -3540,6 +3554,7 @@ namespace gnubase::engine
 					send.value("preFader", false)};
 				readSendPanning(channel.sends[s], send);
 			}
+			linkSendPannersLikeTheFile(channel.sends, sends.size());
 			// Files from before direct routing have the main output alone.
 			if (channel.format != ChannelFormat::None && item.contains("directRouting") &&
 				item.at("directRouting").is_object())

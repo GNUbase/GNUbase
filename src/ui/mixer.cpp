@@ -69,7 +69,7 @@ namespace gnubase::ui
 		constexpr double g_silence = -144.0;       // engine::g_minChannelVolume
 		constexpr double g_sendKnobMin = -60.0;    // a send level knob's lowest level, as the fader's
 		constexpr float g_meterEnd = 0.001f;       // -60 dB, where a channel meter's bar ends
-		constexpr int g_sends = 8;                 // engine::g_maxSends
+		constexpr int g_sends = 16;                // engine::g_maxSends
 		constexpr int g_directRoutes = 8;          // engine::g_maxDirectRoutes
 		constexpr const char* g_addEffect = "add"; // a send destination list's Add Effect Track to Send
 		// The channel meters' +3 dB digital scale (reference manual pp. 467-468, 1614): -60 to +3 dB, and the marks
@@ -340,9 +340,10 @@ namespace gnubase::ui
 			{ return R"(<select param=")" + param + R"(" title=")" + title + R"("/>)"; };
 			const auto section = [audio, shown](const char* id, const std::string& label, const std::string& controls)
 			{
-				return std::string(R"(<div class="mixer-section mixer-)") + id + R"(" section=")" + id +
-					R"(" label=")" + label + (shown ? R"(">)" : R"(" default="hidden">)") + (audio ? controls : "") +
-					"</div>";
+				return std::string(R"(<div class="mixer-section mixer-)") + id +
+					// Only a section with controls gets the state class its minimum height hangs on.
+					(audio && !controls.empty() ? " filled" : "") + R"(" section=")" + id + R"(" label=")" + label +
+					(shown ? R"(">)" : R"(" default="hidden">)") + (audio ? controls : "") + "</div>";
 			};
 
 			std::string eq = toggle("eq.bypass", "Equalizers Bypass", "Bypass");
