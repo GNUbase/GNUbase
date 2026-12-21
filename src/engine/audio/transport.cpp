@@ -494,9 +494,10 @@ namespace gnubase::engine
 			return m_block;
 		}
 
-		// In arranger mode the chain decides where playback goes, not the cycle. A playback that stops at a position
-		// plays through to it, also with cycle on.
-		const bool cycles = !arranged && m_settings.cycle && m_settings.left != m_settings.right && m_stopAt < 0;
+		// In arranger mode the chain decides where playback goes, not the cycle, and without room between the locators
+		// there is nothing to cycle. A playback that stops at a position plays through to it, also with cycle on.
+		const bool loops = !arranged && m_settings.cycle && m_settings.left != m_settings.right;
+		const bool cycles = loops && m_stopAt < 0;
 		m_block.cycle = cycles;
 		const bool punchesOut = m_settings.punchOut && !m_settings.lockRecord; // Lock Record ignores it
 		while (offset < frames)
@@ -576,7 +577,7 @@ namespace gnubase::engine
 			if (m_recording && punchesOut && m_position == m_settings.right)
 			{
 				m_recording = false;
-				if (m_settings.stopAfterPunchOut && !m_settings.cycle)
+				if (m_settings.stopAfterPunchOut && !loops)
 				{
 					m_stopAt = m_settings.right + (m_settings.postRoll ? m_settings.postRollAmount : 0);
 					m_stopAtPostRoll = true;
