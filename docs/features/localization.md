@@ -269,6 +269,10 @@ mode, and checks the channel settings window's title.
   voices, grid positions and channel labels come from the table, the last with their numbers as named arguments. The
   color picker's labels come from `colorPicker.*`. `tests/color_tests.cpp` audits the project colors setup dialog on
   all three tabs with an inserted color and the event colors setup dialog for all six schemes in pseudo mode.
+- **Chord track dialogs.** Create Chord Events and Map to Chord Track take their titles, labels, buttons and mapping
+  modes from the table (`chordTrack.*` and `common.*`). Neither dialog has user data or text built in C++ or Lua.
+  `tests/localizeddialogs_ui_tests.cpp` opens both from Project > Chord Track for a selected MIDI part in pseudo mode
+  and audits their titles, labels and drop-down options.
 - **MIDI Controller Setup.** `resources/ui/midi-controller-setup.rml` takes its title, labels, buttons, tree folders and
   Global choice from the table (`controllerSetup.*` and `common.*`). Its Lua translates the Control Changes, Registered
   Controllers and Assignable Controllers folders and the Bank entries with the bank number as a named argument;
@@ -316,21 +320,23 @@ mode, and checks the channel settings window's title.
   preset, the tool modifiers question, a validation message and the preset name message; the key commands test covers a
   selected command's keys and description, a conflicting key assignment message, Press Key, the Remove and Defaults
   questions, and macros with their name conflict message; the channel settings test checks the window's document title.
-  The start screen test opens it with a template, a recent project, a user location and the Project Location fields, and
-  opens each list's context menu; the transport test opens the panel, the time format and Tap Tempo menus, the setup
-  pane and the time display window; the project window test audits the menu bar, the migrated toolbar sections (all but
-  Quantize), the status line, the transport bar and the Workspaces, Window, window layout and toolbar setup menus, and
-  the File, Edit, Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through
-  the id of the item that holds each submenu, checking the count, with a user macro, the example scripts and two track
-  versions so that user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the
-  Transport and Studio menu tests open all 9 of their submenus, and the remaining menus test opens the track list and
-  event display context menus, the toolbar's pop-up menus and the Automation Functions menu, and opens the Add and
-  Rename Configuration dialogs with a configuration name and a name-taken message in pseudo mode; the Windows dialog is
-  audited with the script console open. `tests/instrumentrack_ui_tests.cpp` audits the instrument panel, its Functions
-  menu and the sound preset browser in pseudo mode, including the empty library, saving, the default preset messages,
-  renaming, a refused name and removing. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640,
-  audits its three tabs with an inserted color, and opens the event colors setup dialog for all six schemes at 1024 by
-  640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
-  remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
-  `tests/lua/ui/scripts.lua`. `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo
-  mode with hidden and visible controllers, a named controller and an opened bank.
+  The chord track test opens the Create Chord Events and Map to Chord Track dialogs from Project > Chord Track for a
+  selected MIDI part and audits their titles, labels and drop-down options. The start screen test opens it with a
+  template, a recent project, a user location and the Project Location fields, and opens each list's context menu; the
+  transport test opens the panel, the time format and Tap Tempo menus, the setup pane and the time display window; the
+  project window test audits the menu bar, the migrated toolbar sections (all but Quantize), the status line, the
+  transport bar and the Workspaces, Window, window layout and toolbar setup menus, and the File, Edit, Media, Project,
+  Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through the id of the item that holds each
+  submenu, checking the count, with a user macro, the example scripts and two track versions so that user data sits
+  beside fixed items, skipping `.menu-keys` spans because they show key bindings; the Transport and Studio menu tests
+  open all 9 of their submenus, and the remaining menus test opens the track list and event display context menus, the
+  toolbar's pop-up menus and the Automation Functions menu, and opens the Add and Rename Configuration dialogs with a
+  configuration name and a name-taken message in pseudo mode; the Windows dialog is audited with the script console
+  open. `tests/instrumentrack_ui_tests.cpp` audits the instrument panel, its Functions menu and the sound preset browser
+  in pseudo mode, including the empty library, saving, the default preset messages, renaming, a refused name and
+  removing. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640, audits its three tabs with an
+  inserted color, and opens the event colors setup dialog for all six schemes at 1024 by 640 and a dp ratio of 0.7,
+  checking the document titles, rows, headings and color picker labels. Existing font tests remain in
+  `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
+  `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo mode with hidden and visible
+  controllers, a named controller and an opened bank.
