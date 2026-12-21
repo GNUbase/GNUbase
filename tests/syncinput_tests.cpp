@@ -318,7 +318,7 @@ TEST_CASE(
 	const int64_t turned = chase.position;
 	for (int i = 0; i < 20; ++i)
 		CHECK(chase.step() == SyncFollower::g_keep);
-	CHECK(chase.position == turned + (20 * g_block));
+	CHECK(chase.position == turned + (int64_t{20} * g_block));
 	CHECK(chase.follower.locked());
 	// The master locates: playback goes where the timecode is, and the chain enters it there.
 	chase.master += 480000;
@@ -426,6 +426,7 @@ TEST_CASE("arranging to an external timecode: the timecode locates playback into
 	constexpr int64_t minute = int64_t{60} * 48000;
 	run(client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
 	std::vector<Json> events;
+	events.reserve(3);
 	for (int64_t i = 0; i < 3; ++i)
 		events.push_back(
 			run(client, "arranger.add", {{"position", i * minute}, {"end", (i + 1) * minute}}).at("event").at("id"));
