@@ -242,29 +242,6 @@ TEST_CASE("Select Channel/Track on Solo is a preference, off by default", "[unit
 	CHECK(setting(client, "ui.selectOnSolo") == true);
 }
 
-TEST_CASE("Run Setup on Create New Project is a preference, off by default and saved in the settings file", "[unit]")
-{
-	const test::TempDir dir;
-	{
-		engine::Engine engine(audio::makeBackends(), dir.path());
-		engine::Client client(engine);
-		const Json list = run(client, "settings.list");
-		CHECK(entryOf(list, "project.runSetupOnCreateNewProject").at("preference") == true);
-		CHECK(entryOf(list, "project.runSetupOnCreateNewProject").at("schema").at("type") == "boolean");
-		CHECK(entryOf(list, "project.runSetupOnCreateNewProject").at("default") == false);
-		CHECK(setting(client, "project.runSetupOnCreateNewProject") == false);
-		CHECK(
-			run(client, "settings.set", {{"key", "project.runSetupOnCreateNewProject"}, {"value", true}}).at("value") ==
-			true);
-		CHECK(setting(client, "project.runSetupOnCreateNewProject") == true);
-	}
-	{
-		engine::Engine engine(audio::makeBackends(), dir.path());
-		engine::Client client(engine);
-		CHECK(setting(client, "project.runSetupOnCreateNewProject") == true);
-	}
-}
-
 TEST_CASE("the event display's preferences are user settings with their defaults and limits", "[unit]")
 {
 	// Reference manual pp. 1603-1604, 1607 (#1313): what the event display shows of events and parts.
@@ -713,6 +690,29 @@ TEST_CASE("the Maximum Undo Steps preference is saved in the settings file", "[i
 		for (int i = 0; i < 3; ++i)
 			run(client, "track.add", {{"type", "audio"}});
 		CHECK(run(client, "history.get").at("steps").size() == 2);
+	}
+}
+
+TEST_CASE("Run Setup on Create New Project is a preference, off by default and saved in the settings file", "[unit]")
+{
+	const test::TempDir dir;
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		const Json list = run(client, "settings.list");
+		CHECK(entryOf(list, "project.runSetupOnCreateNewProject").at("preference") == true);
+		CHECK(entryOf(list, "project.runSetupOnCreateNewProject").at("schema").at("type") == "boolean");
+		CHECK(entryOf(list, "project.runSetupOnCreateNewProject").at("default") == false);
+		CHECK(setting(client, "project.runSetupOnCreateNewProject") == false);
+		CHECK(
+			run(client, "settings.set", {{"key", "project.runSetupOnCreateNewProject"}, {"value", true}}).at("value") ==
+			true);
+		CHECK(setting(client, "project.runSetupOnCreateNewProject") == true);
+	}
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		CHECK(setting(client, "project.runSetupOnCreateNewProject") == true);
 	}
 }
 
