@@ -1392,7 +1392,9 @@ namespace gnubase::engine
 				"absolute path and frames in the job result. Returns a cancellable job immediately; progress and "
 				"completion "
 				"are job.progress and job.finished events. Rendering uses a private starting snapshot and leaves "
-				"playback running.",
+				"playback running. The job fails, naming the plugin and its channel, when a plugin that plays live "
+				"can't be "
+				"made for the render or fails during it.",
 				mixdownParameters(),
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)
@@ -1455,7 +1457,8 @@ namespace gnubase::engine
 				"without an audio device, and while the device runs at another sample rate than the project. An "
 				"existing file is replaced. Returns a cancellable job immediately; progress and completion are "
 				"job.progress and job.finished events, and the job's result is the file's absolute path and frames. "
-				"The job fails if a plugin that plays or is still loading live can't be made for the render.",
+				"The job fails if a plugin that plays or is still loading live can't be made for the render or fails "
+				"during it.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["path"],
 					"properties": {"path": {"type": "string", "minLength": 1}}})"),
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},

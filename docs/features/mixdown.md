@@ -32,7 +32,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   exporting without that plugin; so must one still loading live, which is about to play. A plugin that fails during
   the render (its host process crashes, or answers no block for long enough to count as hung, or it fails a block) would
   leave silence in its place, so after each block the job checks the slots and fails with an error that names the
-  plugin and its channel; the files made so far are removed (#2754). The private plugins are made
+  plugin and its channel; the files made so far are removed (#2754). A bypassed slot doesn't count: it passes its
+  input on, so its plugin's failure leaves no gap. The private plugins are made
   in offline mode, so that their own `setProcessMode` is offline before they are activated, and the live plugins never
   leave real-time mode for an export.
 - **Group/effect children** ([routing.md](routing.md)). A private render keeps mapped child destinations and sends when
@@ -115,8 +116,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   `mixdown.export`'s private render as a job of its own (command version 2): it returns `{job}` at once, and the job's
   `result` is the file's absolute `path` and `frames`. The live graph, plugins and transport, playing or not, are left
   as they are. It is refused as `mixdown.export` is, and its job fails if a plugin that plays or still loads live can't
-  be made for the render; the error names the plugin and its channel. All 30 seconds are rendered: the processors'
-  `tail()` could end it sooner, but instruments and samplers don't report their release in it.
+  be made for the render or fails during it; the error names the plugin and its channel. All 30 seconds are rendered:
+  the processors' `tail()` could end it sooner, but instruments and samplers don't report their release in it.
 
 ## Saved export queue
 
@@ -318,7 +319,8 @@ preservation of existing files during a cancelled overwrite, and rejection of L/
 `tests/renderinplace_tests.cpp` checks that a group export instantiates its upstream plugin without unrelated slots,
 that a private plugin failure fails freeze and render in place without changing history or leaving tracks locked, that
 an export with a live plugin still loading fails without its private one, naming the plugin and its channel, that
-mixdown, freeze and render in place fail without a file, history change or lock when a plugin fails during the render,
+mixdown, freeze and render in place fail without a file, history change or lock when a plugin fails during the render
+(also when its host process crashes in it, and not when the plugin is bypassed),
 that the private plugins are activated offline and process only offline blocks, and that a held render refuses changes
 of the root key, pan law, tempo and sample rate.
 

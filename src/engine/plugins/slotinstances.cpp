@@ -1161,7 +1161,7 @@ namespace gnubase::engine::plugins
 		for (const auto& [slot, instance] : m_instances)
 		{
 			const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
-			if (processor && processor->failed())
+			if (processor && processor->failed() && !processor->bypassed())
 				failed.push_back(slot);
 		}
 		return failed;
