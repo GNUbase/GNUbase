@@ -1340,6 +1340,9 @@ namespace gnubase::engine
 	{
 		Json json = {
 			{"id", controller.id}, {"position", controller.position}, {"type", controllerTypeName(controller.type)}};
+		if (controller.quantizeOrigin)
+			json["quantizeOrigin"] = {{"position", controller.quantizeOrigin->position},
+				{"movedTo", controller.quantizeOrigin->movedTo}, {"note", controller.quantizeOrigin->note}};
 		if (controller.muted)
 			json["muted"] = true;
 		if (canCurve(controller.type) && controller.curve != ControllerCurve::Step)
@@ -1391,6 +1394,17 @@ namespace gnubase::engine
 			controllerTypeFromName(json.value("type", std::string("controller"))).value_or(ControllerType::Control);
 		// Only what the type uses; the rest stays zero, as toJson leaves it out.
 		const ControllerType type = controller.type;
+		if (const auto origin = json.find("quantizeOrigin"); origin != json.end())
+		{
+			if (!origin->is_object() || !origin->contains("position") || !origin->contains("movedTo") ||
+				!origin->contains("note"))
+				throw std::invalid_argument("a controller's quantizeOrigin needs position, movedTo and note");
+			const ControllerQuantizeOrigin parsed{origin->at("position").get<time::Ticks>(),
+				origin->at("movedTo").get<time::Ticks>(), origin->at("note").get<ObjectId>()};
+			if (parsed.position < 0 || parsed.movedTo < 0 || parsed.note == 0)
+				throw std::invalid_argument("a controller's quantizeOrigin needs positions from 0 and a note");
+			controller.quantizeOrigin = parsed;
+		}
 		controller.muted = json.value("muted", false);
 		if (canCurve(type))
 		{

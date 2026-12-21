@@ -162,7 +162,7 @@ namespace gnubase::engine::midi
 			{"preQuantize", settings.preQuantize ? Json(toString(*settings.preQuantize)) : Json(nullptr)},
 			{"maxMove", settings.maxMove}, {"velocityStrength", settings.velocityStrength},
 			{"lengthStrength", settings.lengthStrength}, {"origin", settings.origin},
-			{"warpQuantize", settings.warpQuantize}};
+			{"warpQuantize", settings.warpQuantize}, {"moveControllers", settings.moveControllers}};
 	}
 
 	QuantizeSettings quantizeSettingsFromJson(const Json& json, QuantizeSettings base)
@@ -213,6 +213,8 @@ namespace gnubase::engine::midi
 			settings.origin = distance(json, "origin");
 		if (has("warpQuantize"))
 			settings.warpQuantize = json.at("warpQuantize").get<bool>();
+		if (has("moveControllers"))
+			settings.moveControllers = json.at("moveControllers").get<bool>();
 		return settings;
 	}
 
@@ -234,7 +236,7 @@ namespace gnubase::engine::midi
 					{"safeRange", integer}, {"randomize", integer}, {"seed", integer}, {"soft", {{"type", "boolean"}}},
 					{"strength", number}, {"groove", groove}, {"preQuantize", {{"type", {"string", "null"}}}},
 					{"maxMove", integer}, {"velocityStrength", number}, {"lengthStrength", number}, {"origin", integer},
-					{"warpQuantize", {{"type", "boolean"}}}}},
+					{"warpQuantize", {{"type", "boolean"}}}, {"moveControllers", {{"type", "boolean"}}}}},
 			{"additionalProperties", false}};
 	}
 

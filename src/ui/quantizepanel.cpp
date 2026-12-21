@@ -223,7 +223,9 @@ namespace gnubase::ui
 				R"(title="Soft Quantize">Soft Quantize</button>)" +
 				number("quantize-strength", "strength", 100, "%", "Quantize Strength") +
 				R"(<button id="quantize-warp" type="toggle" action="warp" title="Warp Quantize On/Off">Warp</button>)"
-				R"(</div><div id="quantize-grid-settings" class="quantize-settings">)" +
+				R"(</div><div class="quantize-row"><button id="quantize-move-controllers" type="toggle" )"
+				R"(action="moveControllers" title="Move MIDI Controllers">Move MIDI Controllers</button></div>)"
+				R"(<div id="quantize-grid-settings" class="quantize-settings">)" +
 				field("Grid Type", menuButton("quantize-grid", "Grid Type")) +
 				field("Quantize Tuplet", menuButton("quantize-tuplet", "Quantize Tuplet")) +
 				field("Quantize Swing", number("quantize-swing", "swing", 100, "%", "Quantize Swing")) +
@@ -424,6 +426,8 @@ namespace gnubase::ui
 				set({{"settings", {{"soft", !button->HasAttribute("checked")}}}});
 			else if (action == "warp")
 				set({{"settings", {{"warpQuantize", !button->HasAttribute("checked")}}}});
+			else if (action == "moveControllers")
+				set({{"settings", {{"moveControllers", !button->HasAttribute("checked")}}}});
 			else if (m_audio && action == "slice")
 				m_audio("quantize.slice",
 					{{"range", fieldValue("quantize-range")}, {"offset", fieldValue("quantize-offset")},
@@ -598,6 +602,7 @@ namespace gnubase::ui
 		setFlag(find(m_prefix + "-soft"), "checked", soft);
 		const bool warp = m_settings.value("warpQuantize", false);
 		setFlag(find(m_prefix + "-warp"), "checked", warp);
+		setFlag(find("quantize-move-controllers"), "checked", m_settings.value("moveControllers", false));
 		if (m_layout == Layout::Toolbar)
 			return;
 		// Warp quantizing several tracks creates warp markers instead of slicing them (p. 378).

@@ -96,10 +96,12 @@ namespace gnubase::engine
 
 	void renumber(Project& project, MidiPart& part)
 	{
+		std::map<ObjectId, ObjectId> noteIds;
 		std::map<ObjectId, Note> notes;
 		for (auto& [id, note] : part.notes)
 		{
 			note.id = project.newId();
+			noteIds[id] = note.id;
 			notes[note.id] = note;
 		}
 		part.notes = std::move(notes);
@@ -107,6 +109,14 @@ namespace gnubase::engine
 		for (auto& [id, controller] : part.controllers)
 		{
 			controller.id = project.newId();
+			if (controller.quantizeOrigin)
+			{
+				const auto found = noteIds.find(controller.quantizeOrigin->note);
+				if (found != noteIds.end())
+					controller.quantizeOrigin->note = found->second;
+				else
+					controller.quantizeOrigin.reset();
+			}
 			controllers[controller.id] = std::move(controller);
 		}
 		part.controllers = std::move(controllers);

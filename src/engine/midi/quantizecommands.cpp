@@ -611,14 +611,147 @@ namespace gnubase::engine::midi
 		}
 
 		// Apply and reset also accept audio targets. Only ask targets() for MIDI notes when a part was supplied.
-		Json forNotesOrAudio(Project& project, CommandContext& context, const NoteFunction& function)
+		bool hasMidiTargets(const Json& parameters)
 		{
-			const Json& parameters = context.parameters();
-			const bool midi = parameters.contains("part") || parameters.contains("parts");
+			return parameters.contains("part") || parameters.contains("parts");
+		}
+
+		void requireTargets(const Json& parameters)
+		{
+			const bool midi = hasMidiTargets(parameters);
 			const bool audio = parameters.contains("events") || parameters.contains("audioParts");
 			require(midi || audio, "give part or parts, or audio events or audioParts");
 			require(midi || !parameters.contains("notes"), "notes needs part");
-			return midi ? forNotes(project, context, function) : Json{{"notes", Json::array()}};
+		}
+
+		Json noMidiNotes()
+		{
+			return {{"notes", Json::array()}, {"controllers", Json::array()}};
+		}
+
+		struct ControllerShift
+		{
+			time::Ticks start = 0;
+			time::Ticks length = 0;
+			time::Ticks delta = 0;
+			ObjectId note = 0;
+		};
+
+		// Moves the controllers inside the quantized notes' spans by their notes' start shift (p. 375): one in
+		// overlapping notes follows the note that starts last, and one edited by another command since quantizing
+		// starts afresh. It keeps where it was before quantizing until reset (#2812).
+		void shiftControllers(
+			MidiPart& part, const std::vector<ControllerShift>& shifts, Json& movedControllers, CommandContext& context)
+		{
+			Json changed = Json::array();
+			for (auto& [id, controller] : part.controllers)
+			{
+				if (controller.quantizeOrigin && controller.position != controller.quantizeOrigin->movedTo)
+					controller.quantizeOrigin.reset();
+				const ControllerShift* owner = nullptr;
+				for (const ControllerShift& shift : shifts)
+					if (controller.position >= shift.start && controller.position < shift.start + shift.length &&
+						(owner == nullptr || shift.start > owner->start ||
+							(shift.start == owner->start && shift.note > owner->note)))
+						owner = &shift;
+				if (owner == nullptr)
+					continue;
+				const time::Ticks to = controller.position + owner->delta;
+				if (to == controller.position)
+					continue;
+				if (!controller.quantizeOrigin)
+					controller.quantizeOrigin = ControllerQuantizeOrigin{controller.position, to, owner->note};
+				else
+				{
+					controller.quantizeOrigin->movedTo = to;
+					controller.quantizeOrigin->note = owner->note;
+				}
+				controller.position = to;
+				changed.push_back(toJson(controller));
+			}
+			if (!changed.empty())
+			{
+				movedControllers.insert(movedControllers.end(), changed.begin(), changed.end());
+				context.emit("controller.changed", {{"part", part.id}, {"controllers", std::move(changed)}});
+			}
+		}
+
+		Json applyNotes(Project& project, CommandContext& context, const QuantizeGrid& grid)
+		{
+			const bool moveControllers = grid.settings().moveControllers;
+			Json changed = Json::array();
+			Json controllers = Json::array();
+			for (const Target& target : targets(project, context.parameters()))
+			{
+				const PartSpan span = spanOf(project, *target.part);
+				std::vector<ControllerShift> shifts;
+				Json notes = Json::array();
+				for (const ObjectId id : target.notes)
+				{
+					Note& note = target.part->notes.at(id);
+					const time::Ticks before = note.position;
+					const time::Ticks length = note.length;
+					if (!quantizeStart(note, span, grid))
+						continue;
+					notes.push_back(toJson(note));
+					if (moveControllers && note.position != before)
+						shifts.push_back({before, length, note.position - before, id});
+				}
+				if (!notes.empty())
+				{
+					changed.insert(changed.end(), notes.begin(), notes.end());
+					context.emit("note.changed", {{"part", target.part->id}, {"notes", std::move(notes)}});
+				}
+				if (moveControllers)
+					shiftControllers(*target.part, shifts, controllers, context);
+			}
+			return {{"notes", changed}, {"controllers", controllers}};
+		}
+
+		Json resetNotes(Project& project, CommandContext& context)
+		{
+			Json changed = Json::array();
+			Json controllers = Json::array();
+			for (const Target& target : targets(project, context.parameters()))
+			{
+				std::set<ObjectId> resetting;
+				for (const ObjectId id : target.notes)
+				{
+					const Note& note = target.part->notes.at(id);
+					if (note.origin && note.origin->quantized.position == note.position)
+						resetting.insert(id);
+				}
+				Json moved = Json::array();
+				for (auto& [id, controller] : target.part->controllers)
+					if (controller.quantizeOrigin && resetting.count(controller.quantizeOrigin->note) != 0)
+					{
+						const bool back = controller.position == controller.quantizeOrigin->movedTo;
+						if (back)
+							controller.position = controller.quantizeOrigin->position;
+						controller.quantizeOrigin.reset();
+						if (back)
+						{
+							const Json json = toJson(controller);
+							moved.push_back(json);
+							controllers.push_back(json);
+						}
+					}
+				if (!moved.empty())
+					context.emit("controller.changed", {{"part", target.part->id}, {"controllers", std::move(moved)}});
+				Json notes = Json::array();
+				for (const ObjectId id : target.notes)
+				{
+					Note& note = target.part->notes.at(id);
+					if (resetQuantize(note))
+						notes.push_back(toJson(note));
+				}
+				if (!notes.empty())
+				{
+					changed.insert(changed.end(), notes.begin(), notes.end());
+					context.emit("note.changed", {{"part", target.part->id}, {"notes", std::move(notes)}});
+				}
+			}
+			return {{"notes", changed}, {"controllers", controllers}};
 		}
 
 		// quantize.lengths: a note value, ticks, or nothing for the grid's.
@@ -698,8 +831,9 @@ namespace gnubase::engine::midi
 		audioProperties["audioParts"] = arraySchema(idSchema);
 		const Json audioResult = {{"type", "object"},
 			{"properties",
-				{{"notes", {{"type", "array"}}}, {"events", arraySchema(idSchema)}, {"clips", arraySchema(idSchema)}}},
-			{"required", {"notes", "events", "clips"}}};
+				{{"notes", {{"type", "array"}}}, {"controllers", {{"type", "array"}}},
+					{"events", arraySchema(idSchema)}, {"clips", arraySchema(idSchema)}}},
+			{"required", {"notes", "controllers", "events", "clips"}}};
 		Json resetResult = audioResult;
 		resetResult["properties"]["removed"] = arraySchema(idSchema);
 		resetResult["required"].push_back("removed");
@@ -742,15 +876,19 @@ namespace gnubase::engine::midi
 				"their lengths. " +
 					targetText + " " + originText +
 					" Grids are in project time and start again at every bar; notes don't move before their part's "
-					"start or to or past its end." +
+					"start or to or past its end. With settings.moveControllers, controller events in the quantized "
+					"notes' spans (from a note's start to its end, as Auto Select Controllers selects them, p. 1188) "
+					"move by their note's start shift; in overlapping notes one follows the note that starts last. "
+					"The moved controllers are returned in controllers and announced with controller.changed; "
+					"quantize.reset moves them back with their notes." +
 					audioText,
 				objectSchema(audioSettings), audioResult, false},
 			"Quantize",
 			[presets](Project& project, CommandContext& context)
 			{
 				const QuantizeGrid grid(settingsFor(project, *presets, context.parameters()), project.signatures);
-				Json result = forNotesOrAudio(project, context,
-					[&grid](Note& note, const PartSpan& part) { return quantizeStart(note, part, grid); });
+				requireTargets(context.parameters());
+				Json result = hasMidiTargets(context.parameters()) ? applyNotes(project, context, grid) : noMidiNotes();
 				quantizeAudio(project, context, grid, result);
 				return result;
 			});
@@ -795,13 +933,15 @@ namespace gnubase::engine::midi
 				"markers too. A piece of an event that the quantize panel made longer than its original, split past "
 				"the original's length, has nothing of the original to go back to and is removed (removed); the "
 				"crossfades from it go to the piece before it. An original crossfade from an event removed since "
-				"doesn't come back.",
+				"doesn't come back. Controllers that Move MIDI Controllers moved with their notes go back too, "
+				"while their notes reset (p. 367); controllers of notes moved by hand or changed since stay. Returns "
+				"the notes and controllers that changed.",
 				objectSchema(audioProperties), resetResult, false},
 			"Reset quantize",
 			[&model](Project& project, CommandContext& context)
 			{
-				Json result =
-					forNotesOrAudio(project, context, [](Note& note, const PartSpan&) { return resetQuantize(note); });
+				requireTargets(context.parameters());
+				Json result = hasMidiTargets(context.parameters()) ? resetNotes(project, context) : noMidiNotes();
 				resetAudio(model, project, context, result);
 				return result;
 			});
@@ -837,7 +977,9 @@ namespace gnubase::engine::midi
 				"current positions instead of the original ones; strength 0-1, the part of the way notes move. groove "
 				"{length, points: [{position, velocity 0-1, length}]} quantizes to a groove instead of the grid, with "
 				"preQuantize (a note value), maxMove (ticks), velocityStrength, lengthStrength and origin (where it "
-				"starts repeating, in project ticks). autoQuantize is whether recording quantizes. Settings are not "
+				"starts repeating, in project ticks). moveControllers is whether quantizing note starts moves the "
+				"controller events of their notes with them (p. 375). autoQuantize is whether recording quantizes. "
+				"Settings are not "
 				"undo steps; they are saved with the project, and so is the preset they are (see quantize.get). "
 				"Announces quantize.changed with the result. Settings the project has already change nothing: no "
 				"event, and the project doesn't count as modified.",

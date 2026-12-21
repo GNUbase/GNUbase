@@ -496,6 +496,7 @@ namespace gnubase::engine
 						std::to_string(controllerIds[i]));
 				Controller controller = found->second;
 				controller.position = std::max<time::Ticks>(sourceStart + controller.position + ticks - targetStart, 0);
+				controller.quantizeOrigin.reset();
 				controllers.push_back(std::move(controller));
 			}
 			Json added = Json::array();
@@ -655,6 +656,9 @@ namespace gnubase::engine
 				}
 				Controller controller = controllerFrom(merged, name);
 				controller.id = current.id;
+				// A controller moved by hand is no longer where quantizing put it.
+				if (item.contains("position"))
+					controller.quantizeOrigin.reset();
 				// Snap Pitchbend Events (pp. 1173-1176): a pitchbend event's new value snaps to the track's grid, as
 				// does an event made a pitchbend one; a change of position or channel alone keeps the value.
 				if (item.contains("value") || current.type != ControllerType::PitchBend)
