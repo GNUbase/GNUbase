@@ -322,9 +322,9 @@ TEST_CASE("audio send automation plays sample accurate ramps and returns to the 
 	}
 	run(mixer.client, "channel.set",
 		sends(mixer.track,
-			{{{"send", 8}, {"destination", mixer.effect}, {"on", true}, {"level", -12.0}, {"preFader", pre}}}));
+			{{{"send", 16}, {"destination", mixer.effect}, {"on", true}, {"level", -12.0}, {"preFader", pre}}}));
 	const Json lane = run(mixer.client, "automationLane.add",
-		{{"track", mixer.trackId}, {"target", {{"type", "sendLevel"}, {"number", 8}}}})
+		{{"track", mixer.trackId}, {"target", {{"type", "sendLevel"}, {"number", 16}}}})
 						  .at("lane")
 						  .at("id");
 	run(mixer.client, "automationPoint.add",
@@ -401,7 +401,7 @@ TEST_CASE("send On and pre post controls are stepped automation targets", "[inte
 {
 	const std::string type = GENERATE("sendOn", "sendPreFader");
 	Sends mixer;
-	const Json target = {{"type", type}, {"number", 8}};
+	const Json target = {{"type", type}, {"number", 16}};
 	const Json targets = run(mixer.client, "automationLane.targets", {{"track", mixer.trackId}}).at("targets");
 	const auto found = std::find_if(
 		targets.begin(), targets.end(), [&target](const Json& item) { return item.at("target") == target; });
@@ -424,7 +424,7 @@ TEST_CASE("send On and pre post controls are stepped automation targets", "[inte
 	run(mixer.client, "project.save", {{"path", path}});
 	run(mixer.client, "project.load", {{"path", path}});
 	CHECK(run(mixer.client, "project.get") == before);
-	for (const int number : {0, 9})
+	for (const int number : {0, 17})
 		CHECK(!mixer.client
 				.call(
 					"automationLane.add", {{"track", mixer.trackId}, {"target", {{"type", type}, {"number", number}}}})
@@ -658,9 +658,9 @@ TEST_CASE("channel.set sets a channel's sends, refuses what can't be a destinati
 	const ObjectId midi = channelOf(run(client, "track.add", {{"type", "midi"}}));
 	const ObjectId folder = channelOf(run(client, "track.add", {{"type", "folder"}, {"groupChannel", true}}));
 
-	// Eight sends, off and without a destination; MIDI channels have none.
+	// Sixteen sends, off and without a destination; MIDI channels have none.
 	const Json fresh = channel(client, audio).at("sends");
-	REQUIRE(fresh.size() == 8);
+	REQUIRE(fresh.size() == 16);
 	CHECK(fresh[0] == toJson(Send{}));
 	CHECK(channel(client, midi).at("sends") == Json::array());
 
@@ -668,11 +668,11 @@ TEST_CASE("channel.set sets a channel's sends, refuses what can't be a destinati
 	const Json set = run(client, "channel.set",
 		sends(audio,
 			{{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -6.0}},
-				{{"send", 8}, {"destination", group}, {"preFader", true}}}))
+				{{"send", 16}, {"destination", group}, {"preFader", true}}}))
 						 .at("channel")
 						 .at("sends");
 	CHECK(set[0] == toJson(Send{effect, true, -6.0, false}));
-	CHECK(set[7] == toJson(Send{group, false, 0.0, true}));
+	CHECK(set[15] == toJson(Send{group, false, 0.0, true}));
 	run(client, "channel.set", sends(audio, {{{"send", 1}, {"level", -12.0}}}));
 	CHECK(channel(client, audio).at("sends")[0].at("destination") == effect);
 	CHECK(channel(client, audio).at("sends")[0].at("level") == -12.0);
@@ -682,7 +682,7 @@ TEST_CASE("channel.set sets a channel's sends, refuses what can't be a destinati
 	run(client, "channel.set", sends(audio, {{{"send", 2}, {"level", -300.0}}}));
 	CHECK(channel(client, audio).at("sends")[1].at("level") == -144.0);
 
-	CHECK_THAT(reject(client, "channel.set", sends(audio, {{{"send", 9}}})), ContainsSubstring("send"));
+	CHECK_THAT(reject(client, "channel.set", sends(audio, {{{"send", 17}}})), ContainsSubstring("send"));
 	CHECK_THAT(reject(client, "channel.set", sends(audio, {{{"send", 0}}})), ContainsSubstring("send"));
 	CHECK_THAT(reject(client, "channel.set", sends(midi, {{{"send", 1}, {"on", true}}})), ContainsSubstring("MIDI"));
 	CHECK_THAT(reject(client, "channel.set", sends(effect, {{{"send", 1}, {"destination", audio}}})),
@@ -1343,7 +1343,7 @@ TEST_CASE("a new group or effect track for selected tracks takes their outputs o
 	CHECK_THAT(reject(client, "track.add", {{"type", "group"}, {"tracks", ids}, {"send", 1}}),
 		ContainsSubstring("only effect tracks"));
 	CHECK_THAT(
-		reject(client, "track.add", {{"type", "effect"}, {"tracks", ids}, {"send", 9}}), ContainsSubstring("send"));
+		reject(client, "track.add", {{"type", "effect"}, {"tracks", ids}, {"send", 17}}), ContainsSubstring("send"));
 	CHECK_THAT(reject(client, "track.add", {{"type", "effect"}, {"send", 1}}), ContainsSubstring("send needs tracks"));
 }
 
@@ -1397,7 +1397,7 @@ TEST_CASE(
 	const Json grouped = run(client, "track.add", {{"type", "folder"}, {"groupChannel", true}});
 	const ObjectId old = channelOf(run(client, "track.add", {{"type", "effect"}}));
 	Json all = Json::array();
-	for (int send = 1; send <= 8; ++send)
+	for (int send = 1; send <= static_cast<int>(g_maxSends); ++send)
 		all.push_back({{"send", send}, {"destination", old}});
 	run(client, "channel.set", sends(channelOf(full), all));
 	const Json selection = {
@@ -1475,11 +1475,11 @@ TEST_CASE(
 	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
 	const Json track = added.at("track").at("id");
 	const Json channel = added.at("channel").at("id");
-	const Json target = {{"type", "sendLevel"}, {"number", 8}};
+	const Json target = {{"type", "sendLevel"}, {"number", 16}};
 	run(client, "project.set", {{"maxVolume", 12.0}});
 	const Json parameters = run(client, "parameter.list", {{"channel", channel}}).at("parameters");
 	CHECK(std::count_if(parameters.begin(), parameters.end(),
-			  [](const Json& item) { return item.at("target").at("type") == "sendLevel"; }) == 8);
+			  [](const Json& item) { return item.at("target").at("type") == "sendLevel"; }) == 16);
 	run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"text", "-12 dB"}});
 	CHECK(
 		run(client, "parameter.get", {{"channel", channel}, {"target", target}}).at("parameter").at("value") == -12.0);
@@ -1503,9 +1503,9 @@ TEST_CASE(
 	run(client, "project.load", {{"path", path}});
 	CHECK(run(client, "project.get") == before);
 	Json invalidFile = before;
-	invalidFile.at("automation").at(0).at("target")["number"] = 9;
+	invalidFile.at("automation").at(0).at("target")["number"] = 17;
 	CHECK_THROWS(projectFromJson(invalidFile));
-	for (const int number : {0, 9})
+	for (const int number : {0, 17})
 	{
 		const Json invalid = {{"type", "sendLevel"}, {"number", number}};
 		CHECK(!client.call("automationLane.add", {{"track", track}, {"target", invalid}}).ok());
@@ -1987,4 +1987,41 @@ TEST_CASE("old native post fader sends retain their link to the channel pan", "[
 	const Project legacy = projectFromJson(saved);
 	CHECK(legacy.channels.at(mixer.track).sends[0].linkPan);
 	CHECK(!legacy.channels.at(mixer.track).sends[1].linkPan);
+}
+
+namespace
+{
+	// The track's sixteen sends, each to an effect channel of its own at a level of its own, and the stereo output
+	// after it has played for a while on the given number of threads.
+	std::vector<float> renderSixteenSends(bool pre, int threads)
+	{
+		Sends mixer(64);
+		mixer.set({{"volume", -6.0}});
+		Json items = Json::array();
+		for (int number = 1; number <= 16; ++number)
+		{
+			const ObjectId destination =
+				number == 1 ? mixer.effect : channelOf(run(mixer.client, "track.add", {{"type", "effect"}}));
+			items.push_back({{"send", number}, {"destination", destination}, {"on", true}, {"level", -12.0 - number},
+				{"preFader", pre}});
+		}
+		run(mixer.client, "channel.set", sends(mixer.track, items));
+		run(mixer.client, "audio.setProcessing", {{"multiProcessing", threads > 1}, {"threads", threads}});
+		run(mixer.client, "audio.render", {{"frames", 1000}});
+		return mixer.output(1000);
+	}
+}
+
+TEST_CASE(
+	"all sixteen sends are heard at their levels, before or after the fader, and the same on any number of threads",
+	"[integration][send-automation]")
+{
+	const bool pre = GENERATE(false, true);
+	const std::vector<float> output = renderSixteenSends(pre, 1);
+	double total = gain(-6.0);
+	for (int number = 1; number <= 16; ++number)
+		total += (pre ? 1.0 : gain(-6.0)) * gain(-12.0 - number);
+	checkGain(output, total);
+	for (const int threads : {2, 4})
+		CHECK(renderSixteenSends(pre, threads) == output);
 }

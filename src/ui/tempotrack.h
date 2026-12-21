@@ -79,7 +79,9 @@ namespace gnubase::ui
 	// adds it, or a click without moving takes a selected one out) and a drag moves the selected ones (tempo.set); a
 	// drag elsewhere selects the events in a rectangle (.tool-rectangle.shown while dragged; Ctrl or Shift adds them to
 	// the selection), and a click there adds an event (tempo.add, whose type follows editing.tempoType) (p. 1450). The
-	// draw tool adds events where it presses, the erase tool removes them, but never the first. The parent places it;
+	// draw tool adds an event where it clicks, and a drag draws several events along its path in one undo step
+	// (history.transaction, "Draw Tempo Curve"), snapped horizontally when snap is on, the last tempo at a position
+	// winning should a stroke return to it; the erase tool removes events, but never the first. The parent places it;
 	// the curve follows the view it is given. Use it on the UI thread; the binding must outlive it.
 	class TempoCurve final : private Rml::EventListener
 	{
@@ -112,15 +114,24 @@ namespace gnubase::ui
 		void removeSelected();
 
 	private:
-		// What a press with the select tool does until the mouse button goes up.
+		// A point of a draw stroke: its time in seconds and its tempo in BPM.
+		struct DrawnPoint
+		{
+			double seconds = 0.0;
+			double bpm = 120.0;
+		};
+
+		// What a press does until the mouse button goes up.
 		struct Drag
 		{
 			Rml::Vector2f from; // where the press was, in pixels
 			std::pair<double, double> range;
 			bool onEvent = false;           // moves the selected events; else drags a rectangle or adds an event
+			bool draw = false;              // the draw tool's stroke
 			int64_t pressed = 0;            // the event pressed, 0 if none
 			std::optional<int64_t> toggled; // a selected event pressed with Ctrl or Shift, out if it doesn't move
 			std::vector<int64_t> base;      // the selection that the rectangle adds to
+			std::vector<DrawnPoint> drawn;  // the stroke's points, in the order the mouse went
 			bool moved = false;             // beyond g_dragStart
 		};
 
@@ -134,8 +145,13 @@ namespace gnubase::ui
 		void move(Rml::Event& event);
 		void release(Rml::Event& event);
 		void endDrag();
+		// The tempo event a point in pixels stands for: its snapped time in seconds, and the tempo the height there
+		// says.
+		DrawnPoint drawnAt(Rml::Vector2f mouse) const;
 		// Adds a tempo event at a point in pixels, with the tempo the height there says.
 		void addAt(Rml::Vector2f mouse);
+		// Adds the tempo events of a draw stroke as one undo step, the last tempo at a position winning.
+		void addStroke(const std::vector<DrawnPoint>& drawn);
 		// The snapped horizontal position in seconds, with the other tempo events as magnets; moving leaves the
 		// selected events out as magnets.
 		double snapped(double seconds, std::optional<double> from, bool moving) const;

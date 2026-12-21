@@ -49,6 +49,8 @@ namespace gnubase::ui
 	{
 		using engine::Json;
 
+		constexpr int g_sends = 16; // engine::g_maxSends
+
 		// An arranger step's repeat modes (reference manual p. 407), as arranger.setChain takes them.
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_arrangerModes = {{
 			{"normal", "Normal"},
@@ -79,6 +81,8 @@ namespace gnubase::ui
 			R"(<button type="toggle" class="toggle timeBase" control="timeBase" title="Switch Time Base">L</button>)"
 			R"(<button type="toggle" class="toggle editInPlace" control="editInPlace" title="Edit In-Place">)"
 			R"(<svg class="icon" src="../icons/tool-draw.svg"/></button>)"
+			R"(<button type="toggle" class="toggle latencyCompensation" control="latencyCompensation" )"
+			R"(title="ASIO Latency Compensation">C</button>)"
 			R"(<button class="inspector-retrospective" title="Retrospective Recording">)"
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
 			R"(</div>)"
@@ -724,7 +728,7 @@ namespace gnubase::ui
 		if (Rml::Element* section = root.QuerySelector("[section=sends]"))
 		{
 			std::string rml = R"(<button class="section-header">Sends</button><div class="section-body">)";
-			for (int number = 1; number <= 8; ++number)
+			for (int number = 1; number <= g_sends; ++number)
 			{
 				const std::string prefix = "send-" + std::to_string(number) + "-";
 				rml.append(R"(<div class="audio-send" send=")").append(std::to_string(number));
@@ -905,7 +909,7 @@ namespace gnubase::ui
 				destinations.push_back(choice);
 		if (m_addEffectTrack)
 			destinations.emplace_back("add", "Add Effect Track to Send");
-		for (int number = 1; number <= 8; ++number)
+		for (int number = 1; number <= g_sends; ++number)
 		{
 			const Json& send = m_channel.at("sends").at(number - 1);
 			for (const std::string field : {"destination", "on", "preFader", "level"})
@@ -963,7 +967,7 @@ namespace gnubase::ui
 		if (row == nullptr || !m_channel.is_object())
 			return;
 		const int number = row->GetAttribute<int>("send", 0);
-		if (number < 1 || number > 8)
+		if (number < 1 || number > g_sends)
 			return;
 		const auto name = control.GetAttribute<Rml::String>("control", "");
 		const std::string field = name.substr(name.find_last_of('-') + 1);
@@ -1424,7 +1428,7 @@ namespace gnubase::ui
 			// preserves null choices (Any or Off) through the binding's JSON merge patch.
 			const std::string id = channel->at("id").dump();
 			for (const char* name : {"input", "midiInput", "midiOutput", "output", "midiChannel", "device", "patch",
-					 "mute", "recordEnable", "monitor"})
+					 "mute", "recordEnable", "monitor", "latencyCompensation"})
 			{
 				const bool midiRouting = std::string(name) == "midiInput" || std::string(name) == "midiOutput";
 				const std::string key = midiRouting
@@ -1506,6 +1510,8 @@ namespace gnubase::ui
 		available("[section=quickControls]", channel != nullptr);
 		// Edit In-Place (p. 1259), checked while the track's in-place editor is open.
 		available("button[control=editInPlace]", noteTrack);
+		// ASIO Latency Compensation (reference manual pp. 193, 350).
+		available("button[control=latencyCompensation]", noteTrack);
 		if (Rml::Element* button = element("button[control=editInPlace]"))
 		{
 			if (m_inPlace.count(m_track) != 0)
@@ -1654,16 +1660,19 @@ namespace gnubase::ui
 			showVersions(*track);
 		if (channel != nullptr)
 		{
-			for (const auto& [control, key] :
-				{std::pair{"mute", "mute"}, std::pair{"record", "recordEnable"}, std::pair{"monitor", "monitor"}})
+			for (const auto& [control, key] : {std::pair{"mute", "mute"}, std::pair{"record", "recordEnable"},
+					 std::pair{"monitor", "monitor"}, std::pair{"latencyCompensation", "latencyCompensation"}})
 				if (Rml::Element* button = element("button[control=" + std::string(control) + "]"))
 				{
 					if (channel->value(key, false))
 						button->SetAttribute("checked", "");
 					else
 						button->RemoveAttribute("checked");
-					const bool disabled = frozenLocked &&
-						(std::string_view(control) == "record" || std::string_view(control) == "monitor");
+					const bool disabled =
+						(frozenLocked &&
+							(std::string_view(control) == "record" || std::string_view(control) == "monitor" ||
+								std::string_view(control) == "latencyCompensation")) ||
+						(std::string_view(control) == "latencyCompensation" && !noteTrack);
 					if (disabled != button->HasAttribute("disabled"))
 					{
 						if (disabled)
@@ -2826,7 +2835,7 @@ namespace gnubase::ui
 					m_sendNumber = row->GetAttribute<int>("send", 0);
 					m_sendChannel = m_channel.at("id").get<uint64_t>();
 					m_sendTracks = m_selected;
-					if (m_sendNumber >= 1 && m_sendNumber <= 8)
+					if (m_sendNumber >= 1 && m_sendNumber <= g_sends)
 					{
 						const bool pre = m_channel.at("sends").at(m_sendNumber - 1).at("preFader").get<bool>();
 						m_sendPre = fieldValue(stepKey(m_stepOwner, m_sendChannel,
@@ -2866,7 +2875,7 @@ namespace gnubase::ui
 			if (m_sendMenu && target->Closest("menu") == m_sendMenu.get() && !target->HasAttribute("disabled"))
 			{
 				const Json* channel = findIn(m_project, "channels", m_sendChannel);
-				if (channel != nullptr && m_sendNumber >= 1 && m_sendNumber <= 8)
+				if (channel != nullptr && m_sendNumber >= 1 && m_sendNumber <= g_sends)
 				{
 					if (target->IsClassSet("send-pre"))
 						setSend(m_sendChannel, m_sendNumber, "preFader", m_sendPre);
@@ -3490,7 +3499,7 @@ namespace gnubase::ui
 		}
 		std::string key = name;
 		Json value;
-		if (name == "mute" || name == "monitor" || name == "record")
+		if (name == "mute" || name == "monitor" || name == "record" || name == "latencyCompensation")
 		{
 			if (control.HasAttribute("disabled"))
 			{
