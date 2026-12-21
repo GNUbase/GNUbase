@@ -330,7 +330,7 @@ namespace gnubase::engine::plugins
 		return dropped; // the caller destroys them without the lock: closing waits for the process
 	}
 
-	std::unique_ptr<RemotePlugin> HostManager::make(const PluginRef& plugin, plugin::Host* engineHost)
+	std::unique_ptr<RemotePlugin> HostManager::make(const PluginRef& plugin, plugin::Host* engineHost, bool patient)
 	{
 		// [job thread]
 		uint64_t id = 0;
@@ -341,7 +341,8 @@ namespace gnubase::engine::plugins
 			group = groupOf(*m_shared, id, plugin);
 		}
 		const std::shared_ptr<HostConnection> host = hostFor(group);
-		auto remote = std::make_unique<RemotePlugin>(plugin.id, plugin.path, host, m_options.deadlines, engineHost);
+		auto remote = std::make_unique<RemotePlugin>(
+			plugin.id, plugin.path, host, patient ? m_options.deadlines.patient() : m_options.deadlines, engineHost);
 		{
 			const std::scoped_lock lock(m_shared->mutex);
 			m_shared->instances[id] = Instance{remote.get(), plugin, group, host, false, false};
@@ -431,13 +432,13 @@ namespace gnubase::engine::plugins
 		return result;
 	}
 
-	std::unique_ptr<RemotePlugin> HostManager::loadHere(const PluginRef& plugin, plugin::Host* engineHost)
+	std::unique_ptr<RemotePlugin> HostManager::loadHere(const PluginRef& plugin, plugin::Host* engineHost, bool patient)
 	{
 		if (std::this_thread::get_id() != m_jobThreadId)
 			throw std::logic_error("HostManager::loadHere runs on the job thread only");
 		if (m_deactivated)
 			throw std::runtime_error("third-party plugins are deactivated: GNUbase started in safe mode");
-		std::unique_ptr<RemotePlugin> remote = make(plugin, engineHost);
+		std::unique_ptr<RemotePlugin> remote = make(plugin, engineHost, patient);
 		if (!remote->init())
 			throw std::runtime_error("cannot create the plugin " + plugin.id);
 		const plugin::Descriptor descriptor = remote->descriptor();

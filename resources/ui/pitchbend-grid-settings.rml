@@ -39,16 +39,16 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="gridSettings.title">
 	<dialog id="pitchbend-grid-dialog">
-		<div class="dialog-titlebar">Grid Settings</div>
-		<div class="row"><input type="checkbox" id="grid-show"/><label for="grid-show">Show Semitones Grid</label></div>
-		<div class="row"><span class="label">Pitchbend Range: Up</span><valuefield id="grid-up" min="1" max="96" step="1" decimals="0" value="2" title="Pitchbend Range: Up"/></div>
-		<div class="row"><span class="label">Pitchbend Range: Down</span><valuefield id="grid-down" min="-96" max="-1" step="1" decimals="0" value="-2" title="Pitchbend Range: Down"/></div>
-		<div class="row"><input type="checkbox" id="grid-link" checked="checked"/><label for="grid-link">Link</label></div>
+		<div class="dialog-titlebar" data-i18n="gridSettings.title">Grid Settings</div>
+		<div class="row"><input type="checkbox" id="grid-show"/><label for="grid-show" data-i18n="gridSettings.showGrid">Show Semitones Grid</label></div>
+		<div class="row"><span class="label" data-i18n="gridSettings.rangeUp">Pitchbend Range: Up</span><valuefield id="grid-up" min="1" max="96" step="1" decimals="0" value="2" title="Pitchbend Range: Up" data-i18n-title="gridSettings.rangeUp"/></div>
+		<div class="row"><span class="label" data-i18n="gridSettings.rangeDown">Pitchbend Range: Down</span><valuefield id="grid-down" min="-96" max="-1" step="1" decimals="0" value="-2" title="Pitchbend Range: Down" data-i18n-title="gridSettings.rangeDown"/></div>
+		<div class="row"><input type="checkbox" id="grid-link" checked="checked"/><label for="grid-link" data-i18n="gridSettings.link">Link</label></div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button class="primary" result="ok" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

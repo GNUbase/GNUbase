@@ -256,6 +256,9 @@ namespace gnubase::engine
 		void recordTouchedParameter(const Project& project, ObjectId channel, const Json& target);
 		// {"touched": [...]}, the last touched parameters, most recent first, as automation.touched returns them.
 		Json touchedParametersJson() const { return {{"touched", m_touchedParameters}}; }
+		// Sets the history's maximum number of undo steps from the user setting editing.maxUndoSteps (reference manual
+		// p. 112): trims the history, drops the files of unfreezes it drops, and with context emits history.changed.
+		void setMaxUndoSteps(size_t maxSteps, CommandContext* context = nullptr);
 		// Sets Project::quantizePreset, for the quantize preset commands, which change presets, not the project's
 		// content, so they aren't edits. The project file saves the name, though: a new one advances the revision, so
 		// that the project counts as modified and is auto saved. Only on the command thread.
@@ -369,6 +372,21 @@ namespace gnubase::engine
 			m_quickControlRemoteInputKey = key;
 			if (m_quickControlRemoteInput)
 				m_quickControlRemoteInput(key);
+		}
+		// Engine wires the audio engine's MIDI remote control input here: the global (VST) quick controls' remote
+		// control listens on the input port with this key (backend/in/id), or on none for "" (#195).
+		void setQuickControlGlobalRemoteInput(std::function<void(const std::string&)> setter)
+		{
+			m_quickControlGlobalRemoteInput = std::move(setter);
+			if (m_quickControlGlobalRemoteInput)
+				m_quickControlGlobalRemoteInput(m_quickControlGlobalRemoteInputKey);
+		}
+		// The quickControl.* commands change the global remote input port with this.
+		void setQuickControlGlobalRemoteInputKey(const std::string& key)
+		{
+			m_quickControlGlobalRemoteInputKey = key;
+			if (m_quickControlGlobalRemoteInput)
+				m_quickControlGlobalRemoteInput(key);
 		}
 
 		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
@@ -610,6 +628,8 @@ namespace gnubase::engine
 		std::function<std::vector<Json>()> m_pluginChangesInput;
 		std::function<void(const std::string&)> m_quickControlRemoteInput; // sets the MIDI remote input port
 		std::string m_quickControlRemoteInputKey;
+		std::function<void(const std::string&)> m_quickControlGlobalRemoteInput; // the global quick controls' input
+		std::string m_quickControlGlobalRemoteInputKey;
 		// The parameters the last parameter.set and channel.set calls set, most recent first, at most
 		// g_maxTouchedParameters, each {track, channel, target} as parameter.list names the target; cleared when
 		// another project opens.
@@ -636,6 +656,9 @@ namespace gnubase::engine
 			std::map<ObjectId, AutomationPoint> trimCurve;
 			std::map<ObjectId, AutomationPoint> trimBefore;
 			double lastTrim = 0.0; // the last change written
+			// How far the last value written is from the one the previous curve had there (what the automation track's
+			// delta indicator shows, reference manual p. 872), none where there was no automation.
+			std::optional<double> delta;
 			// Punched out by a jump of playback while the control was held (p. 894): the lane writes nothing until
 			// it is released (channel.set's or parameter.set's released, or automation.punchOut) or playback stops.
 			// Not active then.
@@ -646,6 +669,13 @@ namespace gnubase::engine
 		// since the last announcement: the W buttons show which lanes write (reference manual p. 871).
 		void announceWriting(CommandContext& context);
 		std::vector<ObjectId> m_announcedWriting;
+		// The writing lanes' deviations from their previous curves, as automation.get's writingDeltas, which the same
+		// announcement carries.
+		Json writingDeltas() const;
+		Json m_announcedDeltas = Json::array();
+		// Punches out the passes that a cycle lap or an arranger turn ended since their last write, as their next
+		// write would (automation.syncLaps); returns whether a lane changed.
+		bool endLappedPasses(Project& project, CommandContext& context, const Json& transport);
 		// Whether a write can happen: a lane or a track writes, or a pass runs or is blocked.
 		bool writesAutomation(const Project& project) const;
 		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write;

@@ -1314,6 +1314,12 @@ namespace gnubase::app
 		addAudioConnections();
 		m_keys.add({"window.studioSetup", "Opens the studio setup dialog for the audio and MIDI devices.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openStudioSetup(window); }});
+		// Studio > Plug-in Manager (#117, docs/features/plugin-manager.md, reference manual pp. 999-1006).
+		m_keys.add({"window.pluginManager",
+			"Opens the plug-in manager, which lists the known plugins, hides them, reactivates blocklisted ones and "
+			"edits the plug-in collections.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{ openOnce(window, "plugin-manager.rml", m_pluginManager); }});
 		m_keys.add({"window.midiDeviceManager",
 			"Opens the MIDI device manager, which installs and removes MIDI devices and shows their patch banks.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
@@ -2111,7 +2117,7 @@ namespace gnubase::app
 			floating->colorMenu = std::make_unique<ui::ColorMenu>(
 				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
 		if (!floating->trackVisibility)
-			floating->trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, *document);
+			floating->trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, *document, m_strings);
 		m_eventDisplay->addToolbar(toolbar);
 	}
 
@@ -2764,7 +2770,7 @@ namespace gnubase::app
 		if (Rml::Element* bar = document.GetElementById("transport-bar"))
 			m_transportBar = transportControls(*bar, m_main, true);
 		// Before the docking system fills the Visibility tab with it.
-		m_trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, document);
+		m_trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, document, m_strings);
 	}
 
 	ui::EventDisplay& AppUi::showProject()
@@ -4410,7 +4416,7 @@ namespace gnubase::app
 				return engine::Json::object();
 			});
 		m_lua.addFunction("ui.connectionOutputs",
-			[](const engine::Json& project)
+			[this](const engine::Json& project)
 			{
 				engine::Json choices = engine::Json::object();
 				for (const auto& track : project.at("tracks"))
@@ -4420,7 +4426,12 @@ namespace gnubase::app
 						engine::Json options = engine::Json::array();
 						for (const auto& [value, text] : ui::outputChoices(project, "group", channel))
 							if (!ui::routesTo(project, std::stoull(value), channel))
-								options.push_back({{"value", value}, {"text", text}});
+							{
+								const bool fixed = value == "0";
+								options.push_back({{"value", value},
+									{"text", fixed ? m_strings.text("audioConnections.noBus") : text},
+									{"userData", !fixed}});
+							}
 						choices[std::to_string(channel)] = std::move(options);
 					}
 				return choices;

@@ -447,7 +447,8 @@
 				{key = "project.autoSave", label = gnubase.ui.translate{id="preferences.autoSave"}},
 				{key = "project.autoSaveInterval", label = gnubase.ui.translate{id="preferences.autoSaveInterval"},
 					unit = gnubase.ui.translate{id="preferences.unitMin"}},
-				{key = "project.autoSaveFiles", label = gnubase.ui.translate{id="preferences.autoSaveFiles"}}}},
+				{key = "project.autoSaveFiles", label = gnubase.ui.translate{id="preferences.autoSaveFiles"}},
+				{key = "editing.maxUndoSteps", label = gnubase.ui.translate{id="preferences.maxUndoSteps"}}}},
 			{id = "midi", name = pageMidi, items = {
 				{key = "midi.resetOnStop", label = gnubase.ui.translate{id="preferences.resetOnStop"}},
 				{section = gnubase.ui.translate{id="preferences.chaseEvents"}},
@@ -503,6 +504,8 @@
 				{key = "midi.retrospectiveEvents",
 					label = gnubase.ui.translate{id="preferences.retrospectiveEvents"}}}},
 			{id = "transport", name = gnubase.ui.translate{id="preferences.pageTransport"}, items = {
+				{key = "transport.playbackToggleLocalPreview",
+					label = gnubase.ui.translate{id="preferences.playbackToggleLocalPreview"}},
 				{key = "transport.userFramesPerSecond",
 					label = gnubase.ui.translate{id="preferences.userFramesPerSecond"},
 					unit = gnubase.ui.translate{id="preferences.unitFps"}}}},

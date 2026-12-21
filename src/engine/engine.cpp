@@ -11,6 +11,7 @@
 #include "engine/media/diskspace.h"
 #include "engine/metronome/metronomecommands.h"
 #include "engine/metronome/patternlibrary.h"
+#include "engine/midi/controllernames.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/drummaps.h"
 #include "engine/peaks/peakcache.h"
@@ -199,9 +200,12 @@ namespace gnubase::engine
 		m_audio->registerCommands(*this);
 		m_project->setQuickControlRemoteInput(
 			[this](const std::string& key) { m_audio->setQuickControlRemoteInput(key); });
+		m_project->setQuickControlGlobalRemoteInput(
+			[this](const std::string& key) { m_audio->setQuickControlGlobalRemoteInput(key); });
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);
+		midi::registerControllerNameCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
 		m_project->setSlotParameterText({[this](ObjectId slot, uint32_t parameter, double value)
@@ -429,8 +433,9 @@ namespace gnubase::engine
 		m_peaks.reset(); // stops its worker while the clients can still be reached
 	}
 
-	void Engine::applySettings()
+	void Engine::applySettings(CommandContext* context)
 	{
+		m_project->setMaxUndoSteps(static_cast<size_t>(m_settings->get(settings::g_editingMaxUndoSteps)), context);
 		MidiChase chase;
 		chase.notes = m_settings->get(settings::g_midiChaseNotes);
 		chase.controllers = m_settings->get(settings::g_midiChaseControllers);
@@ -452,7 +457,7 @@ namespace gnubase::engine
 
 	void Engine::settingsChanged(CommandContext& context, const std::vector<std::string>& keys)
 	{
-		applySettings();
+		applySettings(&context);
 		const auto changed = [&keys](std::string_view key)
 		{ return std::find(keys.begin(), keys.end(), key) != keys.end(); };
 		m_audio->portSettingsChanged(context, changed("audio.portSettings"), changed("midi.portSettings"));
@@ -743,6 +748,11 @@ namespace gnubase::engine
 					break;
 				case plugins::SlotInstances::EditorEvent::Kind::Closed:
 					context.emit("plugin.editorClosed", {{"slot", event.slot}});
+					break;
+				case plugins::SlotInstances::EditorEvent::Kind::Key:
+					context.emit("plugin.editorKey",
+						{{"slot", event.slot}, {"scancode", event.scancode}, {"character", event.character},
+							{"modifiers", event.modifiers}, {"down", event.down}, {"repeat", event.repeat}});
 					break;
 				}
 			}

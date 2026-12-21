@@ -1044,6 +1044,18 @@
 	{
 		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
 	}
+	.track-list .automation-row.writing
+	{
+		background-color: #d76a7340;
+	}
+	.event-display .automation-lane.writing
+	{
+		background-color: #d76a7326;
+	}
+	.event-display .automation-lane.writing .automation-curve
+	{
+		stroke-color: #d76a73;
+	}
 	.event-display .automation-lane
 	{
 		background-color: #1e202280;
@@ -1237,6 +1249,11 @@
 	{
 		background-color: #a1aebf;
 	}
+	.key-note-lyric
+	{
+		color: #f3f4f5;
+		font-size: 8dp;
+	}
 	.key-editor-velocity
 	{
 		color: #f3f4f5;
@@ -1262,6 +1279,11 @@
 	.key-editor-step-cursor
 	{
 		background-color: #5ea7b3;
+	}
+	.key-editor-marker-line, .lane-marker-line
+	{
+		width: 1dp;
+		background-color: #46566a;
 	}
 	.key-expression-step
 	{

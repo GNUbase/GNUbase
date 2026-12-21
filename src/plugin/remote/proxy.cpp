@@ -456,6 +456,12 @@ namespace gnubase::plugin::remote
 		{
 			m_guiClosed.store(static_cast<uint8_t>(detail != 0 ? 2 : 1), std::memory_order_release);
 		}
+		else if (notification == Notification::GuiKeyUnhandled)
+		{
+			const std::scoped_lock lock(m_mutex);
+			if (m_keys.size() < g_maxPendingKeys)
+				m_keys.push_back(unpackKey(detail, extra));
+		}
 		m_notifications.fetch_or(uint32_t{1} << static_cast<uint32_t>(notification), std::memory_order_acq_rel);
 		std::function<void()> callback;
 		{
@@ -570,6 +576,17 @@ namespace gnubase::plugin::remote
 			if (const uint8_t closed = m_guiClosed.exchange(0, std::memory_order_acq_rel);
 				closed != 0 && m_hostGui != nullptr)
 				m_hostGui->guiClosed(closed == uint8_t{2});
+		}
+		if (has(Notification::GuiKeyUnhandled))
+		{
+			std::vector<KeyEvent> keys;
+			{
+				const std::scoped_lock lock(m_mutex);
+				keys.swap(m_keys);
+			}
+			if (m_hostGui != nullptr)
+				for (const KeyEvent& key : keys)
+					m_hostGui->guiKeyUnhandled(key);
 		}
 		return ok;
 	}
@@ -2078,6 +2095,10 @@ namespace gnubase::plugin::remote
 		m_notePortRescan.store(0, std::memory_order_relaxed);
 		m_guiResize.store(0, std::memory_order_relaxed);
 		m_guiClosed.store(0, std::memory_order_relaxed);
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_keys.clear();
+		}
 		m_late = false;
 		m_stopSent.store(false, std::memory_order_relaxed);
 		if (old->active)

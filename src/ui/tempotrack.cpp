@@ -31,6 +31,8 @@ namespace gnubase::ui
 		constexpr double g_dragStart = 2.0;  // dp a press moves before it moves events
 		constexpr int g_rampSteps = 16;      // straight pieces that draw a ramp, which is straight in beats
 		constexpr double g_editorEdge = 8.0; // dp of the editor's curve area left and right of the project
+		constexpr double g_magnet = 8.0;     // dp from which events, markers and the cursor attract, as in the display
+		constexpr double g_minGridWidth = 12.0; // dp: adapt to zoom's finest note value is at least this wide
 
 		Rml::Property dp(double value)
 		{
@@ -386,6 +388,7 @@ namespace gnubase::ui
 				selection = {*on};
 			select(std::move(selection));
 			drag.onEvent = true;
+			drag.pressed = *on;
 		}
 		else if (adds)
 		{
@@ -453,9 +456,25 @@ namespace gnubase::ui
 		const double y = (mouse.y - offset.y) / ratio();
 		const auto [lower, upper] = visibleTempo(m_tempo);
 		const double seconds = std::max(0.0, m_start + (x * m_scale));
+		const double snappedSeconds = std::max(0.0, snapped(seconds, std::nullopt, false));
 		const double bpm = rounded(upper - ((upper - lower) * y / std::max(height(), 1.0)));
 		select({});
-		m_binding.send("tempo.add", {{"position", m_tempo.tempo.toTicks(seconds)}, {"bpm", bpm}});
+		m_binding.send("tempo.add", {{"position", m_tempo.tempo.toTicks(snappedSeconds)}, {"bpm", bpm}});
+	}
+
+	double TempoCurve::snapped(double seconds, std::optional<double> from, bool moving) const
+	{
+		if (!m_snap)
+			return seconds;
+		std::vector<time::Samples> magnets;
+		for (const time::TempoPoint& point : m_tempo.tempoTrack.points())
+		{
+			if (moving && std::find(m_selection.begin(), m_selection.end(), point.position) != m_selection.end())
+				continue;
+			magnets.push_back(
+				time::toSamples({time::TimeBase::Musical, point.position}, m_tempo.tempo, m_tempo.time.sampleRate));
+		}
+		return m_snap(seconds, from, magnets);
 	}
 
 	void TempoCurve::release(Rml::Event& event)
@@ -487,8 +506,24 @@ namespace gnubase::ui
 			}
 			return;
 		}
-		// Horizontally by time, vertically by tempo; the first event stays at the project start.
+		// Horizontally by time, vertically by tempo; the first event stays at the project start. Snapping applies
+		// to the horizontal position of the pressed event, or the first selected event that can move, keeping the
+		// others' distance to it.
 		const double tempoDelta = -dy * (drag->range.second - drag->range.first) / std::max(height(), 1.0);
+		int64_t anchor = 0;
+		if (drag->pressed != 0 && std::find(m_selection.begin(), m_selection.end(), drag->pressed) != m_selection.end())
+			anchor = drag->pressed;
+		else
+			for (const time::TempoPoint& point : m_tempo.tempoTrack.points())
+				if (anchor == 0 && point.position != 0 &&
+					std::find(m_selection.begin(), m_selection.end(), point.position) != m_selection.end())
+					anchor = point.position;
+		double deltaSeconds = dx * m_scale;
+		if (anchor != 0)
+		{
+			const double from = m_tempo.tempo.toSeconds(anchor);
+			deltaSeconds = snapped(from + deltaSeconds, from, true) - from;
+		}
 		Json events = Json::array();
 		std::vector<int64_t> moved;
 		for (const time::TempoPoint& point : m_tempo.tempoTrack.points())
@@ -499,8 +534,8 @@ namespace gnubase::ui
 			int64_t to = point.position;
 			if (point.position != 0)
 			{
-				to = std::max<int64_t>(
-					1, m_tempo.tempo.toTicks(m_tempo.tempo.toSeconds(point.position) + (dx * m_scale)));
+				to =
+					std::max<int64_t>(1, m_tempo.tempo.toTicks(m_tempo.tempo.toSeconds(point.position) + deltaSeconds));
 				change["to"] = to;
 			}
 			events.push_back(std::move(change));
@@ -519,6 +554,8 @@ namespace gnubase::ui
 	TempoLane::TempoLane(EventDisplay& display, EngineBinding& binding)
 		: m_display(display), m_binding(binding), m_curve(binding, display.eventArea())
 	{
+		m_curve.setSnap([this](double seconds, std::optional<double> from, const std::vector<time::Samples>& magnets)
+			{ return m_display.snapped(seconds, from, magnets); });
 		m_curve.setTool(
 			[this]
 			{
@@ -602,6 +639,9 @@ namespace gnubase::ui
 		if (Rml::Element* area = document.GetElementById("tempo-curve-area"))
 		{
 			m_curve = std::make_unique<TempoCurve>(binding, *area);
+			m_curve->setSnap(
+				[this](double seconds, std::optional<double> from, const std::vector<time::Samples>& magnets)
+				{ return snapped(seconds, from, magnets); });
 			m_curve->setTool([this] { return m_tool; });
 			m_curve->onSelect(
 				[this]
@@ -645,6 +685,10 @@ namespace gnubase::ui
 				}));
 		m_subscriptions.push_back(
 			m_binding.on("transport.changed", [this](const engine::Event& event) { followTransport(event.data); }));
+		m_subscriptions.push_back(m_binding.on("snap.changed",
+			[this](const engine::Event& event) { m_snap = engine::snapSettingsFrom(event.data, m_snap); }));
+		m_subscriptions.push_back(m_binding.on("quantize.changed", [this](const engine::Event& event)
+			{ m_quantize = engine::midi::quantizeSettingsFromJson(event.data.at("settings")); }));
 		m_subscriptions.push_back(m_binding.on("settings.changed",
 			[this](const engine::Event& event)
 			{
@@ -697,10 +741,23 @@ namespace gnubase::ui
 				if (alive.expired())
 					return;
 				m_loading = false;
-				if (result.ok() && m_curve)
-					m_curve->setTempo(readTempo(result.value));
-				if (result.ok() && m_signatures)
-					m_signatures->setTime(projectTime(result.value));
+				if (result.ok())
+				{
+					const Json& project = result.value;
+					m_snap = engine::snapSettingsFrom(project.at("snap"), m_snap);
+					m_quantize = engine::midi::quantizeSettingsFromJson(project.at("quantize"));
+					m_markers.clear();
+					for (const Json& marker : project.at("markers"))
+					{
+						m_markers.push_back(marker.at("positionSamples").get<time::Samples>());
+						if (!marker.at("endSamples").is_null())
+							m_markers.push_back(marker.at("endSamples").get<time::Samples>());
+					}
+					if (m_curve)
+						m_curve->setTempo(readTempo(project));
+					if (m_signatures)
+						m_signatures->setTime(projectTime(project));
+				}
 				show();
 				if (std::exchange(m_stale, false))
 					requestProject();
@@ -827,6 +884,8 @@ namespace gnubase::ui
 		const double width = std::max(1.0, (area->GetClientWidth() / ratio) - (2.0 * g_editorEdge));
 		const double scale = tempo.length / width;
 		const double start = -g_editorEdge * scale;
+		m_viewStart = start;
+		m_viewScale = scale;
 		m_curve->setView(start, scale);
 		if (m_signatures)
 			m_signatures->setView(start, scale);
@@ -856,6 +915,46 @@ namespace gnubase::ui
 				}
 			}
 		}
+	}
+
+	engine::SnapGrid TempoEditor::snapGrid() const
+	{
+		const ProjectTempo& tempo = m_curve->tempo();
+		engine::SnapGrid grid;
+		grid.tempo = tempo.tempo;
+		grid.signatures = tempo.time.signatures;
+		grid.sampleRate = tempo.time.sampleRate;
+		grid.quantize = m_quantize;
+		grid.frameRate = m_snap.format == engine::GridFormat::UserFrames
+			? time::FrameRate{tempo.time.userFramesPerSecond, false, false}
+			: tempo.time.frameRate;
+		grid.startTime = tempo.time.startTime;
+		const double scale = m_viewScale > 0.0 ? m_viewScale : 0.01;
+		const double quarter = 60.0 / tempo.tempo.bpmAt(tempo.tempo.toTicks(m_viewStart)); // seconds
+		for (time::Ticks step = 2 * time::g_ticksPerQuarter; step >= time::g_ticksPerQuarter / 16; step /= 2)
+			if (static_cast<double>(step) / static_cast<double>(time::g_ticksPerQuarter) * quarter / scale >=
+				g_minGridWidth)
+				grid.zoomStep = step;
+		return grid;
+	}
+
+	double TempoEditor::snapped(
+		double seconds, std::optional<double> from, const std::vector<time::Samples>& magnets) const
+	{
+		if (m_curve == nullptr)
+			return seconds;
+		const ProjectTempo& tempo = m_curve->tempo();
+		const double rate = tempo.time.sampleRate;
+		engine::SnapTarget target;
+		target.position = std::llround(seconds * rate);
+		if (from)
+			target.from = std::llround(*from * rate);
+		target.cursor = m_cursor;
+		target.range = std::llround(g_magnet * m_viewScale * rate);
+		target.magnets = magnets;
+		target.magnets.insert(target.magnets.end(), m_markers.begin(), m_markers.end());
+		const time::Position at = engine::snap(m_snap, snapGrid(), target);
+		return static_cast<double>(time::toSamples(at, tempo.tempo, rate)) / rate;
 	}
 
 	void TempoEditor::ProcessEvent(Rml::Event& event)

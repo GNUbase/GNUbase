@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/engine.h"
+#include "ui/controllernames.h"
 #include "ui/enginebinding.h"
 #include "ui/timeformat.h"
 
@@ -34,10 +35,6 @@ namespace gnubase::time
 namespace gnubase::ui
 {
 	class StringTable;
-
-	// The name a controller lane's header shows for a controller type and number, such as "Modulation (CC 1)" or
-	// "Pitchbend" (p. 1161); the key editor's info line's Type field shows it too (p. 1181).
-	std::string laneDisplayName(const std::string& type, int number);
 
 	// A controller event's value 0-1 in MIDI 1.0's units, as the list editor's cells and the key editor's info line
 	// show them (docs/features/list-editor.md): controllers and pressure 0-127, pitch bend -8192 to 8191, a
@@ -81,6 +78,10 @@ namespace gnubase::ui
 		// Only another time axis: moves the bars and steps shown. With a tempo map, which must outlive the lanes or
 		// the next call, the axis is linear in seconds (ui/timeformat.h, axisFraction).
 		void setRange(int64_t from, int64_t to, const time::TempoMap* tempo = nullptr);
+		// The marker lines across every lane (reference manual pp. 422, 425-426), at these project ticks: the key
+		// editor tells the lanes where the markers its user setting ui.markerLines shows are, as it draws them in the
+		// note display. They take no mouse input.
+		void setMarkers(std::vector<int64_t> ticks);
 		// The key editor's tool by name (keyToolName) and the line tool's mode: line, parabola, sine, triangle, square
 		// or paint.
 		void setTool(std::string tool, std::string lineMode);
@@ -100,6 +101,11 @@ namespace gnubase::ui
 		// itself take no width then (headers-out), so that the lanes' areas span their lanes under the grid. null
 		// takes the headers back into the editor. The host must outlive the lanes or be reset with null.
 		void setHeaderHost(Rml::Element* host);
+		// The name a lane's header shows for a controller type and number, such as "Modulation (CC 1)", "Vibrato (CC
+		// 1)" for a controller the user named (#1870) or "Pitchbend" (p. 1161): the name of the MIDI device that the
+		// active part's track names goes before the global one. The key editor's info line's Type field shows it too
+		// (p. 1181).
+		std::string displayName(const std::string& type, int number) const;
 		// Places the headers in their host as the lane list is now: the host's top and height in the row, as the
 		// list's, and each header at its lane's height, scrolled with the list. Call it once a frame while a host is
 		// set.
@@ -195,6 +201,8 @@ namespace gnubase::ui
 		// The menus without the controllers of ui.hiddenControllers and with those of ui.parameterControllers (p.
 		// 1165), from the settings' values by key; a setting not among them stays.
 		void setControllers(const engine::Json& values);
+		// Fills the menus again, as the hidden controllers, the names or the track's device changed them.
+		void refreshMenus();
 		void followPlayback(); // watches the playback position while playing
 		void openPresetDialog(const char* file);
 		void dialogEvent(Rml::Event& event);
@@ -216,6 +224,8 @@ namespace gnubase::ui
 		void placeDivider(int height);
 		// The lane list's height, dp, for a drag of the divider that is at the event's mouse now.
 		int dividerHeight(const Rml::Event& event) const;
+		// The most the lane list can have, dp: what the editor has less its other rows and the note display's minimum.
+		int maxHeight() const;
 		// The Articulations lane's area (#1112, pp. 1287-1289): the sound slots lane, then a row per articulation of
 		// laneMap with its directions and attributes. Its items, in the order of the area's rows, go into items.
 		std::string articulationArea(std::vector<Item>& items) const;
@@ -245,7 +255,8 @@ namespace gnubase::ui
 		// The groups of the lane's map collapsed into a row each (p. 1287), by index.
 		std::set<int> collapsedGroups() const;
 		void setCollapsedGroups(const std::set<int>& groups);
-		void placeItems(); // the bars and steps of m_items on the time axis
+		void placeItems();                           // the bars and steps of m_items on the time axis
+		void placeMarkers(Rml::Element& area) const; // and the marker lines across the lane
 		std::vector<Item> items(const Lane& lane) const;
 		// The lane under the event's target and the point in its area: project ticks and a value from 0 to 1.
 		std::optional<size_t> laneAt(Rml::Element* target) const;
@@ -302,6 +313,8 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
+		ControllerNames m_names; // the names of MIDI controllers (#1870)
+		std::string m_device;    // the MIDI device of the track whose names the lanes show: the active part's track's
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_headerHost; // the .track-lane-headers in the track list's row, if any
 		std::string m_headersRml;                    // the headers as last set into the host
@@ -324,6 +337,7 @@ namespace gnubase::ui
 		int64_t m_from = 0;
 		int64_t m_to = 1;
 		const time::TempoMap* m_tempo = nullptr; // setRange's
+		std::vector<int64_t> m_markers;          // setMarkers'
 		std::string m_rml;                       // the lanes' elements as last set
 		std::vector<std::vector<Item>> m_items;  // each lane's bars or steps as last rendered
 		engine::Json m_presets = engine::Json::array();

@@ -656,6 +656,52 @@ namespace gnubase::ui
 			const std::optional<engine::GridFormat> grid = engine::gridFormatFromName(timeFormatName(format));
 			return grid ? engine::gridTypes(*grid) : std::vector<engine::GridType>();
 		}
+
+		// The string table's id for a grid type, as the grid type menus name them.
+		const char* gridTypeMessageId(engine::GridType grid)
+		{
+			using engine::GridType;
+			switch (grid)
+			{
+			case GridType::Bar:
+				return "gridType.bar";
+			case GridType::Beat:
+				return "gridType.beat";
+			case GridType::Quantize:
+				return "gridType.quantize";
+			case GridType::AdaptToZoom:
+				return "gridType.adaptToZoom";
+			case GridType::Ms1:
+				return "gridType.1ms";
+			case GridType::Ms10:
+				return "gridType.10ms";
+			case GridType::Ms100:
+				return "gridType.100ms";
+			case GridType::Ms1000:
+				return "gridType.1000ms";
+			case GridType::Subframe:
+				return "gridType.subframe";
+			case GridType::QuarterFrame:
+				return "gridType.quarterFrame";
+			case GridType::HalfFrame:
+				return "gridType.halfFrame";
+			case GridType::Frame:
+				return "gridType.frame";
+			case GridType::TwoFrames:
+				return "gridType.twoFrames";
+			case GridType::Second:
+				return "gridType.second";
+			case GridType::Samples1:
+				return "gridType.1sample";
+			case GridType::Samples10:
+				return "gridType.10samples";
+			case GridType::Samples100:
+				return "gridType.100samples";
+			case GridType::Samples44100:
+				return "gridType.44100samples";
+			}
+			return "gridType.bar";
+		}
 	}
 
 	// A format sent along counts until the engine answers: settings it sent before keep the display's (takeSnap).
@@ -745,7 +791,8 @@ namespace gnubase::ui
 					controls->snapTypeButton->SetInnerRML(item->GetInnerRML());
 			}
 			if (controls->gridTypeButton != nullptr)
-				controls->gridTypeButton->SetInnerRML(Rml::StringUtilities::EncodeRml(gridTypeText(m_snap.grid())));
+				controls->gridTypeButton->SetInnerRML(
+					Rml::StringUtilities::EncodeRml(m_strings.text(gridTypeMessageId(m_snap.grid()))));
 			Rml::Element* menu = controls->gridTypeMenu;
 			if (menu == nullptr)
 				continue;
@@ -753,8 +800,8 @@ namespace gnubase::ui
 				menu->RemoveChild(menu->GetChild(0));
 			for (const engine::GridType grid : gridTypes(m_format))
 			{
-				Rml::ElementPtr item =
-					menuElement(*menu, "menuitem", "grid-type", engine::gridTypeName(grid), gridTypeText(grid));
+				Rml::ElementPtr item = menuElement(*menu, "menuitem", "grid-type", engine::gridTypeName(grid),
+					m_strings.text(gridTypeMessageId(grid)));
 				check(*item, grid == m_snap.grid());
 				menu->AppendChild(std::move(item));
 			}
@@ -811,8 +858,8 @@ namespace gnubase::ui
 				// Adapt to zoom is the view's, not a nudge grid (reference manual p. 107).
 				if (each == engine::GridType::AdaptToZoom)
 					continue;
-				Rml::ElementPtr item =
-					menuElement(*menu, "menuitem", "nudge-grid", engine::gridTypeName(each), gridTypeText(each));
+				Rml::ElementPtr item = menuElement(*menu, "menuitem", "nudge-grid", engine::gridTypeName(each),
+					m_strings.text(gridTypeMessageId(each)));
 				check(*item, each == grid);
 				menu->AppendChild(std::move(item));
 			}

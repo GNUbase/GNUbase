@@ -91,6 +91,11 @@ namespace gnubase::testplugins
 		virtual void requestEditorShow() {}
 		virtual void requestEditorHide() {}
 		virtual void requestEditorClosed(bool /*destroyed*/) {}
+		// A key press or release the editor didn't handle, as a KeyEvent has them.
+		virtual void requestEditorKey(
+			uint32_t /*scancode*/, uint32_t /*character*/, uint32_t /*modifiers*/, bool /*down*/, bool /*repeat*/)
+		{
+		}
 		// The host calls Plugin::onMainThread soon.
 		virtual void requestCallback() {}
 	};

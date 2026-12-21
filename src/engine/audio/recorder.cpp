@@ -203,11 +203,16 @@ namespace gnubase::engine
 					{"releaseVelocity",
 						(event.type == EventType::NoteOff ? event.velocity : g_defaultReleaseVelocity) / g_maxVelocity},
 					{"channel", channel}, {"take", m_take}});
+				if (sounding.attributeType != 0)
+					m_notes.back()["midi2Attribute"] = {
+						{"type", sounding.attributeType}, {"data", sounding.attributeData}};
 				if (!sounding.expressions.empty())
 					m_notes.back()["expressions"] = std::move(sounding.expressions);
 			}
 			sounding.position = event.type == EventType::NoteOn ? position : -1;
 			sounding.velocity = event.velocity;
+			sounding.attributeType = event.type == EventType::NoteOn ? event.attributeType : 0;
+			sounding.attributeData = event.type == EventType::NoteOn ? event.attributeData : 0;
 			sounding.expressions = Json::array();
 			return;
 		}

@@ -2656,12 +2656,14 @@ TEST_CASE("folder tracks: new folders for the selected tracks, group channels an
 	menu(folder, "track.disableSelectedGroupChannels", "track.enableSelectedGroupChannels");
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(folder).at("channel") == 0; }));
 	CHECK(tracks.channel(audio).at("output") == main);
-	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(folder) + " button.mute").empty(); }));
+	// Without the group channel the folder has its own Mute and Solo (#2726), but no Read.
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(folder) + " button.read").empty(); }));
+	CHECK(elements(tracks.app, row(folder) + " button.mute").size() == 1);
 	menu(folder, "track.enableSelectedGroupChannels", "track.disableSelectedGroupChannels");
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(folder).at("channel") != 0; }));
 	CHECK(tracks.channel(other).at("output") == tracks.track(folder).at("channel"));
 	// The list shows the group channel too: its rows are built again for it, before the next click on one.
-	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(folder) + " button.mute").size() == 1; }));
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(folder) + " button.read").size() == 1; }));
 
 	// Move Selected Tracks to New Folder puts one into a folder inside it, without a group channel.
 	tracks.click(row(other) + " .track-name");
@@ -3649,6 +3651,48 @@ TEST_CASE("Write Automation on tracks and automation tracks shows whether it is 
 	CHECK(has(laneWrite, "checked"));
 }
 
+// #2461: the automation track turns red while it is written, and its delta indicator shows how far the new value is
+// from the previously automated one (reference manual p. 872).
+TEST_CASE("an automation track that is written turns red and shows the delta to the previous curve", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	tracks.rows(1);
+	const auto channel = tracks.channel(audio).at("id");
+	const Json lane = app.call("automationLane.add", {{"track", audio}, {"target", {{"type", "volume"}}}});
+	app.call("automationPoint.add",
+		{{"lane", lane.at("lane").at("id")}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	app.call("track.set", {{"track", audio}, {"writeAutomation", true}});
+	tracks.click(row(audio) + " .automation-toggle");
+	const std::string automationRow = row(audio) + " .automation-row";
+	const std::string delta = automationRow + " .automation-delta";
+	const auto has = [&app](const std::string& selector, const char* state)
+	{
+		const Json found = elements(app, selector);
+		return found.size() == 1 && hasClass(found.at(0), state);
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, delta).size() == 1; }));
+	CHECK(!has(automationRow, "writing"));
+	CHECK(has(delta, "hidden"));
+
+	app.call("transport.play");
+	app.call("channel.set", {{"channel", channel}, {"volume", -3.0}});
+	REQUIRE(app.waitUntil([&] { return has(automationRow, "writing"); }));
+	REQUIRE(app.waitUntil([&] { return !has(delta, "hidden"); }));
+	CHECK(elements(app, delta).at(0).value("text", "") == "+3.0 dB");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".event-display .automation-lane.writing").size() == 1; }));
+
+	// The deviation follows the value written.
+	app.call("channel.set", {{"channel", channel}, {"volume", -9.0}});
+	REQUIRE(app.waitUntil([&] { return elements(app, delta).at(0).value("text", "") == "-3.0 dB"; }));
+
+	// Stopped, the track is no longer red, and the indicator is gone.
+	app.call("transport.stop");
+	REQUIRE(app.waitUntil([&] { return !has(automationRow, "writing") && has(delta, "hidden"); }));
+	CHECK(elements(app, ".event-display .automation-lane.writing").empty());
+}
+
 // #122: enabling Write Automation turns reading on for the track's existing lanes (reference manual p. 871), in one
 // undo step.
 TEST_CASE("Write Automation enables reading for the track's existing lanes", "[ui]")
@@ -3821,6 +3865,50 @@ TEST_CASE("Select Channel/Track on Solo selects the track on a click on Solo onl
 	tracks.app.shell().step(std::chrono::milliseconds(0));
 	tracks.click(row(a) + " button.solo");
 	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
+}
+
+// #2726, reference manual p. 221: a folder without a group channel has Mute and Solo of its own.
+TEST_CASE("a folder without a group channel has Mute and Solo buttons that mute and solo the tracks inside it", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	const uint64_t plain = tracks.add({{"type", "folder"}});
+	const uint64_t inside = tracks.add({{"type", "audio"}, {"parent", plain}});
+	const uint64_t withChannel = tracks.add({{"type", "folder"}, {"groupChannel", true}});
+	tracks.rows(3);
+	const auto checked = [&app](uint64_t track, const char* control)
+	{
+		const Json found = elements(app, row(track) + " button." + control);
+		return found.size() == 1 && hasClass(found.at(0), "checked");
+	};
+	for (const char* control : {"mute", "solo"})
+	{
+		CHECK(elements(app, row(plain) + " button." + control).size() == 1);
+		CHECK(elements(app, row(withChannel) + " button." + control).size() == 1);
+	}
+
+	tracks.click(row(plain) + " button.mute");
+	REQUIRE(app.waitUntil([&] { return tracks.track(plain).at("mute") == true; }));
+	REQUIRE(app.waitUntil([&] { return checked(plain, "mute"); }));
+	CHECK(tracks.channel(inside).at("mute") == false);
+	CHECK(!checked(inside, "mute"));
+	tracks.click(row(plain) + " button.mute");
+	REQUIRE(app.waitUntil([&] { return tracks.track(plain).at("mute") == false; }));
+	REQUIRE(app.waitUntil([&] { return !checked(plain, "mute"); }));
+
+	tracks.click(row(plain) + " button.solo");
+	REQUIRE(app.waitUntil([&] { return tracks.track(plain).at("solo") == true; }));
+	REQUIRE(app.waitUntil([&] { return checked(plain, "solo"); }));
+	CHECK(tracks.channel(inside).at("solo") == false);
+	// Another change to the engine shows too.
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return !checked(plain, "solo"); }));
+	CHECK(tracks.track(plain).at("solo") == false);
+
+	// A folder with a group channel still has its channel's buttons.
+	tracks.click(row(withChannel) + " button.mute");
+	REQUIRE(app.waitUntil([&] { return tracks.channel(withChannel).at("mute") == true; }));
+	CHECK(tracks.track(withChannel).at("mute") == false);
 }
 
 namespace

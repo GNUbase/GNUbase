@@ -27,6 +27,7 @@ namespace Rml
 namespace gnubase::ui
 {
 	class ControllerLanes;
+	enum class MarkerLineMode : uint8_t;
 	class StringTable;
 	class Toolbox;
 	struct TimeContext;
@@ -174,6 +175,7 @@ namespace gnubase::ui
 			bool mute = false;                                // muted, dimmed (#679)
 			std::vector<std::string> articulations;           // its attributes (#1112)
 			engine::Json expressions = engine::Json::array(); // its expression points (#176), by position
+			std::string lyric;                                // its syllable as it is typed (#1860), or empty
 		};
 
 		struct Part
@@ -307,6 +309,11 @@ namespace gnubase::ui
 		// shown; the no-arg one where m_selectionRange is, hidden without one. In placeItems.
 		void placeRange(Rml::Element& band, int64_t start, int64_t end);
 		void placeRange();
+		// The marker lines (#2727, reference manual pp. 422, 425-426): updateMarkers reads which markers the user
+		// setting ui.markerLines shows from the project and hands their positions to the controller lanes too;
+		// placeMarkers puts a line at each across the note display, in placeItems.
+		void updateMarkers();
+		void placeMarkers();
 		// Sends the selection range to the view (editor.set's range), keeping it shown until the answer comes, as
 		// select() does the selection.
 		void setRange(std::optional<std::pair<int64_t, int64_t>> range);
@@ -461,6 +468,7 @@ namespace gnubase::ui
 		void addNotes(const Part& part, const std::vector<std::pair<int64_t, int>>& starts, int64_t length,
 			std::optional<double> velocity = std::nullopt);
 		void editInfo(const std::string& field, const std::string& text);
+		void enterLyrics(const Note& first, const std::string& text);
 		// The articulation map of a note's track, or null.
 		const engine::Json* articulationMap(const Note& note) const;
 		// The info line's pop-up menu of the attributes (#1580, p. 1290): an attribute chosen goes to every selected
@@ -573,14 +581,17 @@ namespace gnubase::ui
 		std::map<int64_t, double> m_painted; // the draw tool's points in it, project ticks
 		int64_t m_paintFrom = 0;             // the range it swept, project ticks
 		int64_t m_paintTo = -1;
-		uint64_t m_read = 0;               // show()'s read
-		uint64_t m_expressionEdits = 0;    // the expression editor's edits sent
-		uint64_t m_expressionAnswered = 0; // and answered
-		uint64_t m_expressionChanged = 0;  // EngineBinding::handed() at the last answer that changed points, 0 before
-		int64_t m_linesPixel = -1;         // the ticks per pixel the notes' expression lines were built with
-		bool m_linesKept = false;          // an update laid the notes' lines out with those ticks (refitLines)
-		int m_userFramesPerSecond = 30;    // transport.userFramesPerSecond
-		bool m_userFramesKnown = false;    // changed since it was asked for
+		uint64_t m_read = 0;                // show()'s read
+		uint64_t m_expressionEdits = 0;     // the expression editor's edits sent
+		uint64_t m_expressionAnswered = 0;  // and answered
+		uint64_t m_expressionChanged = 0;   // EngineBinding::handed() at the last answer that changed points, 0 before
+		int64_t m_linesPixel = -1;          // the ticks per pixel the notes' expression lines were built with
+		bool m_linesKept = false;           // an update laid the notes' lines out with those ticks (refitLines)
+		int m_userFramesPerSecond = 30;     // transport.userFramesPerSecond
+		bool m_userFramesKnown = false;     // changed since it was asked for
+		MarkerLineMode m_markerMode{};      // ui.markerLines, the active marker track's until read
+		bool m_markerModeKnown = false;     // changed since it was asked for
+		std::vector<int64_t> m_markerTicks; // where the marker lines are, project ticks in timeline order
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it's gone
 	};

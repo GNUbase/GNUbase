@@ -1,0 +1,746 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Plug-in Manager window (#117, docs/features/plugin-manager.md, reference manual pp. 999-1006): app::AppUi opens
+     it (Studio > Plug-in Manager, the UI command window.pluginManager). Its Lua reads the engine's plugins.get: a tab
+     per kind of plugin (effects, instruments, note effects, other) lists the known plugins, sorted by the column that
+     a click on its head picks and filtered by the search field, and the Blocklist tab lists the blocklisted plugins,
+     which Reactivate takes off (plugins.reactivate). Show Plug-in Information shows the selected plugin's details and
+     its Hide check box (plugins.setHidden). The collections pane shows the active kind's collections: choosing one
+     activates it, and the buttons make, copy, rename and remove collections and add the selected plugins, folders and
+     separators to the collection or remove entries (plugins.collection*; the Default collection holds every plugin and
+     only sorts). Scan runs plugins.scan. While open it follows plugins.changed and plugins.scanned, and it
+     unsubscribes when it closes. -->
+<rml>
+<head>
+	<title>Plug-in Manager</title>
+	<style>
+		dialog
+		{
+			width: 900dp;
+		}
+
+		.toolbar, .row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.toolbar > *, .row > *
+		{
+			margin-right: 6dp;
+		}
+
+		.toolbar input.text
+		{
+			width: 220dp;
+		}
+
+		.spacer
+		{
+			flex: 1;
+		}
+
+		.content
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.lists
+		{
+			flex: 1;
+			margin-right: 12dp;
+		}
+
+		.collections
+		{
+			width: 300dp;
+		}
+
+		.plugin-list
+		{
+			height: 240dp;
+		}
+
+		.plugin-list table, #pm-blocklist table
+		{
+			width: 100%;
+		}
+
+		.plugin-list th, .plugin-list td, #pm-blocklist th, #pm-blocklist td
+		{
+			text-align: left;
+			padding: 2dp 4dp;
+		}
+
+		#pm-entries
+		{
+			height: 200dp;
+			margin-top: 6dp;
+		}
+
+		.collections select, .collections input.text
+		{
+			width: 100%;
+			margin-bottom: 4dp;
+		}
+
+		.collections .row
+		{
+			flex-wrap: wrap;
+			margin: 4dp 0 0 0;
+		}
+
+		.collections .row button
+		{
+			margin-bottom: 4dp;
+		}
+
+		#pm-info
+		{
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#pm-info.collapsed
+		{
+			display: none;
+		}
+
+		#pm-info .field
+		{
+			display: flex;
+			height: 22dp;
+		}
+
+		#pm-info .label
+		{
+			width: 100dp;
+		}
+
+		#pm-message
+		{
+			flex: 1;
+		}
+	</style>
+	<script>
+		PluginManager = {}
+		local dialog = PluginManager
+
+		local kinds = {"effect", "instrument", "note-effect", "other"}
+		local columns = {"name", "vendor", "format", "version"}
+
+		local state = {plugins = {}, blocklist = {}, collections = {}}
+		local byId = {}
+		local kind = "effect" -- the tab; nil on the Blocklist tab
+		local lastKind = "effect" -- the kind the collections pane shows
+		local sortKey = "name"
+		local sorted = {} -- per kind: the shown plugins in order, by the rows' values
+		local filling = false -- show() writes the controls, which announce changes that aren't the user's
+		local busy = false -- a command of the dialog's own runs: its events aren't followed
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function tr(id, arguments)
+			return gnubase.ui.translate{id = id, arguments = arguments}
+		end
+
+		local function message(document, text)
+			document:GetElementById("pm-message").inner_rml = escape(text or "")
+		end
+
+		local function enable(element, on)
+			if on then
+				element:RemoveAttribute("disabled")
+			else
+				element:SetAttribute("disabled", "")
+			end
+		end
+
+		-- Runs an engine command; nil and the message on an error. A message stays until the next user action clears
+		-- it, so that the reload that follows a command doesn't wipe the error the command wrote.
+		local function run(document, fn, arguments)
+			busy = true
+			local ok, result = pcall(fn, arguments or {})
+			busy = false
+			if not ok then
+				message(document, tostring(result))
+				return nil
+			end
+			return result
+		end
+
+		local function selection(document, id)
+			local result = {}
+			local value = document:GetElementById(id):GetAttribute("value")
+			for part in tostring(value or ""):gmatch("[^,]+") do
+				result[#result + 1] = part
+			end
+			return result
+		end
+
+		local function idOf(item)
+			return item.id
+		end
+
+		-- The ids of the items that the listview's selected rows (values: positions in list) show.
+		local function selectedIds(document, id, list)
+			local ids = {}
+			for _, value in ipairs(selection(document, id)) do
+				local item = list[tonumber(value)]
+				if item ~= nil then
+					ids[item.id] = true
+				end
+			end
+			return ids
+		end
+
+		-- After the rows are rebuilt: selects the rows of the items with these ids, wherever they are now.
+		local function reselect(document, id, list, ids)
+			local values = {}
+			for index, item in ipairs(list) do
+				if ids[idOf(item)] then
+					values[#values + 1] = index
+				end
+			end
+			document:GetElementById(id):SetAttribute("value", table.concat(values, ","))
+		end
+
+		-- The selected plugins of the current tab.
+		local function selectedPlugins(document)
+			local result = {}
+			if kind ~= nil then
+				for _, value in ipairs(selection(document, "pm-list-" .. kind)) do
+					local plugin = sorted[kind][tonumber(value)]
+					if plugin ~= nil then
+						result[#result + 1] = plugin
+					end
+				end
+			end
+			return result
+		end
+
+		local function kindState()
+			return state.collections[lastKind] or {collections = {}, activeCollection = "Default"}
+		end
+
+		local function activeCollection()
+			local current = kindState()
+			for _, collection in ipairs(current.collections) do
+				if collection.name == current.activeCollection then
+					return collection
+				end
+			end
+			return nil
+		end
+
+		local function pluginRows(document, each)
+			local filter = tostring(document:GetElementById("pm-search"):GetAttribute("value") or ""):lower()
+			local kept = selectedIds(document, "pm-list-" .. each, sorted[each] or {})
+			local list = {}
+			for _, plugin in ipairs(state.plugins) do
+				if plugin.kind == each and not plugin.blocklisted
+					and (filter == "" or plugin.name:lower():find(filter, 1, true) ~= nil) then
+					list[#list + 1] = plugin
+				end
+			end
+			table.sort(list, function(a, b)
+				local left, right = (a[sortKey] or ""):lower(), (b[sortKey] or ""):lower()
+				if left == right then
+					return a.id < b.id
+				end
+				return left < right
+			end)
+			sorted[each] = list
+			local rml = {}
+			for index, plugin in ipairs(list) do
+				rml[index] = '<tr value="' .. index .. '" data-i18n-user=""><td>' .. escape(plugin.name) .. "</td><td>"
+					.. escape(plugin.vendor or "") .. "</td><td>" .. escape(plugin.format) .. "</td><td>"
+					.. escape(plugin.version or "") .. "</td><td>" .. (plugin.hidden and tr("pluginManager.hidden") or "")
+					.. "</td></tr>"
+			end
+			document:GetElementById("pm-rows-" .. each).inner_rml = table.concat(rml)
+			reselect(document, "pm-list-" .. each, list, kept)
+		end
+
+		local blocked = {} -- the blocklist's rows, by the rows' values
+
+		local function showBlocklist(document)
+			local kept = selectedIds(document, "pm-blocklist", blocked)
+			blocked = state.blocklist
+			local rml = {}
+			for index, item in ipairs(state.blocklist) do
+				rml[index] = '<tr value="' .. index .. '" data-i18n-user=""><td>' .. escape(item.id or "") .. "</td><td>"
+					.. escape(item.path or "") .. "</td><td>" .. escape(item.reason or "") .. "</td></tr>"
+			end
+			document:GetElementById("pm-blocklist-rows").inner_rml = table.concat(rml)
+			reselect(document, "pm-blocklist", blocked, kept)
+		end
+
+		-- The information of the first selected plugin, and the Hide check box.
+		local function showInfo(document)
+			local selected = selectedPlugins(document)
+			local plugin = selected[1]
+			local hide = document:GetElementById("pm-hide")
+			enable(hide, plugin ~= nil)
+			if plugin ~= nil and plugin.hidden then
+				hide:SetAttribute("checked", "")
+			else
+				hide:RemoveAttribute("checked")
+			end
+			local fields = {
+				name = plugin and plugin.name or "", vendor = plugin and plugin.vendor or "",
+				version = plugin and plugin.version or "", format = plugin and plugin.format or "",
+				path = plugin and plugin.path or "",
+				features = plugin and table.concat(plugin.features or {}, ", ") or "",
+				collections = plugin and table.concat(plugin.collections or {}, ", ") or "",
+			}
+			for key, value in pairs(fields) do
+				document:GetElementById("pm-info-" .. key).inner_rml = escape(value)
+			end
+			local info = plugin ~= nil and run(document, gnubase.plugins.info, {plugin = plugin.id}) or nil
+			document:GetElementById("pm-info-instances").inner_rml = info and tostring(info.instances or 0) or ""
+		end
+
+		-- One entry of the collection as rows: a plugin, a folder with its plugins below it, or a separator.
+		local function entryRows(collection)
+			local rml = {}
+			local function plugin(id, value, level)
+				local known = byId[id]
+				local text = known and known.name or id
+				if known == nil or known.blocklisted then
+					text = text .. " " .. tr("pluginManager.unavailable")
+				end
+				rml[#rml + 1] = '<listitem value="' .. value .. '" level="' .. level .. '" data-i18n-user="">'
+					.. escape(text) .. "</listitem>"
+			end
+			for index, entry in ipairs(collection.entries) do
+				if entry.type == "plugin" then
+					plugin(entry.id, index, 0)
+				elseif entry.type == "folder" then
+					rml[#rml + 1] = '<listitem value="' .. index .. '" level="0" expanded="" data-i18n-user="">'
+						.. escape(entry.name) .. "</listitem>"
+					for sub, id in ipairs(entry.plugins or {}) do
+						plugin(id, index .. "." .. sub, 1)
+					end
+				else
+					rml[#rml + 1] = '<listitem value="' .. index .. '" level="0">&#8212;&#8212;&#8212;</listitem>'
+				end
+			end
+			return table.concat(rml)
+		end
+
+		local function showCollections(document)
+			filling = true
+			local current = kindState()
+			-- A select's inner_rml would add the options to those it has.
+			local select = Element.As.ElementFormControlSelect(document:GetElementById("pm-collection"))
+			select:RemoveAll()
+			for _, collection in ipairs(current.collections) do
+				local added = select:Add(escape(collection.name), collection.name)
+				select.options[added + 1].element:SetAttribute("data-i18n-user", "")
+			end
+			select:SetAttribute("value", current.activeCollection)
+			local collection = activeCollection()
+			document:GetElementById("pm-entries").inner_rml = collection and entryRows(collection) or ""
+			local editable = collection ~= nil and not collection.default
+			for _, id in ipairs({"pm-rename", "pm-delete", "pm-add-selected", "pm-folder", "pm-separator", "pm-remove"}) do
+				enable(document:GetElementById(id), editable)
+			end
+			filling = false
+		end
+
+		local function show(document)
+			filling = true
+			byId = {}
+			for _, plugin in ipairs(state.plugins) do
+				byId[plugin.id] = plugin
+			end
+			for _, each in ipairs(kinds) do
+				pluginRows(document, each)
+			end
+			showBlocklist(document)
+			showInfo(document)
+			showCollections(document)
+			enable(document:GetElementById("pm-reactivate"), #selection(document, "pm-blocklist") > 0)
+			filling = false
+		end
+
+		local function reload(document)
+			local result = run(document, gnubase.plugins.get)
+			if result ~= nil then
+				state = result
+				show(document)
+			end
+		end
+
+		local events = {"plugins.changed", "plugins.scanned"}
+
+		local function follow()
+			local document = dialog.document
+			if document ~= nil and not busy then
+				reload(document)
+			end
+		end
+
+		-- A kind's tab: the plugin table, its heads sorting by their column.
+		local function listMarkup(each)
+			local heads = {}
+			for _, key in ipairs(columns) do
+				heads[#heads + 1] = '<th id="pm-head-' .. each .. "-" .. key .. '" onclick="PluginManager.sort(document, \'' .. key
+					.. '\')">'
+					.. escape(tr(key == "name" and "common.name" or "pluginManager." .. key)) .. "</th>"
+			end
+			return '<listview id="pm-list-' .. each .. '" class="plugin-list" multiple '
+				.. 'onchange="PluginManager.select(document)"><table><thead><tr>' .. table.concat(heads) .. "<th>"
+				.. escape(tr("pluginManager.hidden")) .. '</th></tr></thead><tbody id="pm-rows-' .. each
+				.. '"/></table></listview>'
+		end
+
+		function dialog.load(document)
+			dialog.document = document
+			for _, each in ipairs(kinds) do
+				document:GetElementById("pm-panel-" .. each).inner_rml = listMarkup(each)
+			end
+			if not dialog.subscribed then
+				dialog.subscribed = true
+				for _, name in ipairs(events) do
+					gnubase.on(name, follow)
+				end
+			end
+			reload(document)
+		end
+
+		function dialog.close()
+			dialog.document = nil
+			for _, name in ipairs(events) do
+				gnubase.off(name, follow)
+			end
+			dialog.subscribed = false
+		end
+
+		-- The tab shows another kind: the collections pane follows it, the Blocklist tab keeps the last one.
+		function dialog.tab(document, each)
+			kind = each
+			if each ~= nil and each ~= lastKind then
+				lastKind = each
+				showCollections(document)
+			end
+			showInfo(document)
+		end
+
+		function dialog.sort(document, key)
+			sortKey = key
+			show(document)
+		end
+
+		function dialog.search(document)
+			if not filling then
+				show(document)
+			end
+		end
+
+		function dialog.select(document)
+			if not filling then
+				showInfo(document)
+			end
+		end
+
+		function dialog.selectBlocked(document)
+			enable(document:GetElementById("pm-reactivate"), #selection(document, "pm-blocklist") > 0)
+		end
+
+		function dialog.hide(document, event)
+			if document == nil or filling or event.target_element.id ~= "pm-hide" then
+				return
+			end
+			message(document, "")
+			local hidden = document:GetElementById("pm-hide"):HasAttribute("checked")
+			for _, plugin in ipairs(selectedPlugins(document)) do
+				run(document, gnubase.plugins.setHidden, {plugin = plugin.id, hidden = hidden})
+			end
+			reload(document)
+		end
+
+		function dialog.toggleInfo(document, element)
+			if document ~= nil and not filling then
+				document:GetElementById("pm-info"):SetClass("collapsed", not element:HasAttribute("checked"))
+			end
+		end
+
+		function dialog.scan(document)
+			message(document, "")
+			run(document, gnubase.plugins.scan)
+			reload(document)
+		end
+
+		function dialog.reactivate(document)
+			message(document, "")
+			local ids = {}
+			for _, value in ipairs(selection(document, "pm-blocklist")) do
+				local item = state.blocklist[tonumber(value)]
+				if item ~= nil then
+					ids[#ids + 1] = item.id
+				end
+			end
+			if #ids > 0 then
+				run(document, gnubase.plugins.reactivate, {plugins = ids})
+				reload(document)
+			end
+		end
+
+		function dialog.activate(document)
+			if filling then
+				return
+			end
+			local name = tostring(document:GetElementById("pm-collection"):GetAttribute("value") or "")
+			if name ~= "" and name ~= kindState().activeCollection then
+				message(document, "")
+				run(document, gnubase.plugins.collectionActivate, {kind = lastKind, name = name})
+				reload(document)
+			end
+		end
+
+		local function nameField(document)
+			return tostring(document:GetElementById("pm-name"):GetAttribute("value") or "")
+		end
+
+		-- Add Collection: empty, with every plugin of the kind, or a copy of the active one.
+		function dialog.add(document, how)
+			message(document, "")
+			local name = nameField(document)
+			if name == "" then
+				message(document, tr("pluginManager.nameNeeded"))
+				return
+			end
+			local arguments = {kind = lastKind, name = name}
+			if how == "all" then
+				arguments.all = true
+			elseif how == "copy" then
+				arguments.copy = kindState().activeCollection
+			end
+			if run(document, gnubase.plugins.collectionAdd, arguments) ~= nil then
+				run(document, gnubase.plugins.collectionActivate, {kind = lastKind, name = name})
+				reload(document)
+			end
+		end
+
+		function dialog.rename(document)
+			message(document, "")
+			local name = nameField(document)
+			if name == "" then
+				message(document, tr("pluginManager.nameNeeded"))
+				return
+			end
+			if run(document, gnubase.plugins.collectionRename,
+				{kind = lastKind, name = kindState().activeCollection, newName = name}) ~= nil then
+				reload(document)
+			end
+		end
+
+		function dialog.delete(document)
+			message(document, "")
+			if run(document, gnubase.plugins.collectionRemove,
+				{kind = lastKind, name = kindState().activeCollection}) ~= nil then
+				reload(document)
+			end
+		end
+
+		local function setEntries(document, entries)
+			message(document, "")
+			if run(document, gnubase.plugins.collectionSetEntries,
+				{kind = lastKind, name = kindState().activeCollection, entries = entries}) ~= nil then
+				reload(document)
+			end
+		end
+
+		-- Add Selected: the plugins selected in the list go to the end of the collection, or into the selected
+		-- folder, unless the collection holds them already.
+		function dialog.addSelected(document)
+			local collection = activeCollection()
+			if collection == nil then
+				return
+			end
+			local entries = collection.entries
+			local held = {}
+			for _, entry in ipairs(entries) do
+				if entry.type == "plugin" then
+					held[entry.id] = true
+				elseif entry.type == "folder" then
+					for _, id in ipairs(entry.plugins or {}) do
+						held[id] = true
+					end
+				end
+			end
+			local target = nil
+			for _, value in ipairs(selection(document, "pm-entries")) do
+				local entry = entries[tonumber(value)]
+				if entry ~= nil and entry.type == "folder" then
+					target = entry
+				end
+			end
+			for _, plugin in ipairs(selectedPlugins(document)) do
+				if not held[plugin.id] then
+					held[plugin.id] = true
+					if target ~= nil then
+						target.plugins = target.plugins or {}
+						target.plugins[#target.plugins + 1] = plugin.id
+					else
+						entries[#entries + 1] = {type = "plugin", id = plugin.id}
+					end
+				end
+			end
+			setEntries(document, entries)
+		end
+
+		function dialog.folder(document)
+			local name = nameField(document)
+			local collection = activeCollection()
+			if name == "" then
+				message(document, tr("pluginManager.nameNeeded"))
+			elseif collection ~= nil then
+				collection.entries[#collection.entries + 1] = {type = "folder", name = name, plugins = {}}
+				setEntries(document, collection.entries)
+			end
+		end
+
+		function dialog.separator(document)
+			local collection = activeCollection()
+			if collection ~= nil then
+				collection.entries[#collection.entries + 1] = {type = "separator"}
+				setEntries(document, collection.entries)
+			end
+		end
+
+		-- Remove: the selected entries, with a folder's plugins; a plugin in a folder leaves the folder.
+		function dialog.remove(document)
+			local collection = activeCollection()
+			if collection == nil then
+				return
+			end
+			local removed, inner = {}, {}
+			for _, value in ipairs(selection(document, "pm-entries")) do
+				local top, sub = value:match("^(%d+)%.?(%d*)$")
+				if sub ~= nil and sub ~= "" then
+					inner[#inner + 1] = {tonumber(top), tonumber(sub)}
+				elseif top ~= nil then
+					removed[tonumber(top)] = true
+				end
+			end
+			table.sort(inner, function(a, b)
+				if a[1] ~= b[1] then
+					return a[1] > b[1]
+				end
+				return a[2] > b[2]
+			end)
+			for _, at in ipairs(inner) do
+				local folder = collection.entries[at[1]]
+				if folder ~= nil and folder.plugins ~= nil then
+					table.remove(folder.plugins, at[2])
+				end
+			end
+			local entries = {}
+			for index, entry in ipairs(collection.entries) do
+				if not removed[index] then
+					entries[#entries + 1] = entry
+				end
+			end
+			setEntries(document, entries)
+		end
+	</script>
+</head>
+<body onshow="PluginManager.load(document)" onunload="PluginManager.close()"
+	data-i18n-document-title="pluginManager.title">
+	<dialog id="plugin-manager-dialog">
+		<div class="dialog-titlebar" data-i18n="pluginManager.title"/>
+		<div class="toolbar">
+			<input type="text" id="pm-search" class="text" onchange="PluginManager.search(document)"
+				data-i18n-title="pluginManager.search"/>
+			<button id="pm-scan" onclick="PluginManager.scan(document)" data-i18n="pluginManager.scan"/>
+			<input type="checkbox" id="pm-show-info" checked
+				onchange="PluginManager.toggleInfo(document, element)"/>
+			<label for="pm-show-info" data-i18n="pluginManager.showInfo"/>
+		</div>
+		<div class="content">
+			<div class="lists">
+				<tabset id="pm-tabs">
+					<tab id="pm-tab-effect" onclick="PluginManager.tab(document, 'effect')"
+						data-i18n="pluginManager.effects"/>
+					<panel id="pm-panel-effect"/>
+					<tab id="pm-tab-instrument" onclick="PluginManager.tab(document, 'instrument')"
+						data-i18n="pluginManager.instruments"/>
+					<panel id="pm-panel-instrument"/>
+					<tab id="pm-tab-note-effect" onclick="PluginManager.tab(document, 'note-effect')"
+						data-i18n="pluginManager.noteEffects"/>
+					<panel id="pm-panel-note-effect"/>
+					<tab id="pm-tab-other" onclick="PluginManager.tab(document, 'other')"
+						data-i18n="pluginManager.other"/>
+					<panel id="pm-panel-other"/>
+					<tab id="pm-tab-blocklist" onclick="PluginManager.tab(document, nil)"
+						data-i18n="pluginManager.blocklist"/>
+					<panel>
+						<listview id="pm-blocklist" class="plugin-list" multiple
+							onchange="PluginManager.selectBlocked(document)">
+							<table>
+								<thead><tr>
+									<th data-i18n="pluginManager.id"/>
+									<th data-i18n="pluginManager.path"/>
+									<th data-i18n="pluginManager.reason"/>
+								</tr></thead>
+								<tbody id="pm-blocklist-rows"/>
+							</table>
+						</listview>
+						<div class="row">
+							<button id="pm-reactivate" onclick="PluginManager.reactivate(document)" disabled
+								data-i18n="pluginManager.reactivate"/>
+						</div>
+					</panel>
+				</tabset>
+			</div>
+			<div class="collections">
+				<div data-i18n="pluginManager.collections"/>
+				<select id="pm-collection" onchange="PluginManager.activate(document)"/>
+				<input type="text" id="pm-name" class="text" data-i18n-title="pluginManager.nameTip"/>
+				<div class="row">
+					<button id="pm-add-empty" onclick="PluginManager.add(document, 'empty')"
+						data-i18n="pluginManager.addEmpty"/>
+					<button id="pm-add-all" onclick="PluginManager.add(document, 'all')"
+						data-i18n="pluginManager.addAll"/>
+					<button id="pm-add-copy" onclick="PluginManager.add(document, 'copy')"
+						data-i18n="pluginManager.addCopy"/>
+					<button id="pm-rename" onclick="PluginManager.rename(document)" data-i18n="pluginManager.rename"/>
+					<button id="pm-delete" onclick="PluginManager.delete(document)" data-i18n="pluginManager.delete"/>
+				</div>
+				<listview id="pm-entries" multiple/>
+				<div class="row">
+					<button id="pm-add-selected" onclick="PluginManager.addSelected(document)"
+						data-i18n="pluginManager.addSelected"/>
+					<button id="pm-folder" onclick="PluginManager.folder(document)" data-i18n="pluginManager.newFolder"/>
+					<button id="pm-separator" onclick="PluginManager.separator(document)"
+						data-i18n="pluginManager.newSeparator"/>
+					<button id="pm-remove" onclick="PluginManager.remove(document)" data-i18n="common.remove"/>
+				</div>
+			</div>
+		</div>
+		<div id="pm-info">
+			<div class="field"><span class="label" data-i18n="common.name"/><span id="pm-info-name"/></div>
+			<div class="field"><span class="label" data-i18n="pluginManager.vendor"/><span id="pm-info-vendor"/></div>
+			<div class="field"><span class="label" data-i18n="pluginManager.version"/><span id="pm-info-version"/></div>
+			<div class="field"><span class="label" data-i18n="pluginManager.format"/><span id="pm-info-format"/></div>
+			<div class="field"><span class="label" data-i18n="pluginManager.path"/><span id="pm-info-path"/></div>
+			<div class="field"><span class="label" data-i18n="pluginManager.features"/><span id="pm-info-features"/></div>
+			<div class="field"><span class="label" data-i18n="pluginManager.inCollections"/><span id="pm-info-collections"/></div>
+			<div class="field"><span class="label" data-i18n="pluginManager.instances"/><span id="pm-info-instances"/></div>
+			<div class="field">
+				<input type="checkbox" id="pm-hide" disabled onchange="PluginManager.hide(document, event)"/>
+				<label for="pm-hide" data-i18n="pluginManager.hide"/>
+			</div>
+		</div>
+		<div class="row">
+			<div id="pm-message"/>
+			<button id="pm-close" class="primary" result="cancel" data-i18n="common.close"/>
+		</div>
+	</dialog>
+</body>
+</rml>

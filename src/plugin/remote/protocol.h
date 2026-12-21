@@ -94,9 +94,33 @@ namespace gnubase::plugin::remote
 		GuiRequestShow = 10,  // HostGui::guiRequestShow
 		GuiRequestHide = 11,  // HostGui::guiRequestHide
 		GuiClosed = 12,       // HostGui::guiClosed; detail: 1 if the editor was destroyed
+		GuiKeyUnhandled = 13, // HostGui::guiKeyUnhandled; detail: the scancode, extra: packKey's character and flags
 	};
 
-	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::GuiClosed);
+	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::GuiKeyUnhandled);
+
+	// A KeyEvent's character and flags in one value: the character in the low 21 bits (Unicode ends at 0x10FFFF), then
+	// the modifiers (4 bits), down and repeat. The scancode travels as the notification's detail.
+	constexpr uint32_t packKey(const KeyEvent& key) noexcept
+	{
+		return (key.character & 0x1FFFFFu) | ((key.modifiers & 0xFu) << 21) | (key.down ? uint32_t{1} << 25 : 0u) |
+			(key.repeat ? uint32_t{1} << 26 : 0u);
+	}
+
+	constexpr KeyEvent unpackKey(uint32_t scancode, uint32_t packed) noexcept
+	{
+		KeyEvent key;
+		key.scancode = scancode;
+		key.character = packed & 0x1FFFFFu;
+		key.modifiers = (packed >> 21) & 0xFu;
+		key.down = (packed >> 25 & 1u) != 0;
+		key.repeat = (packed >> 26 & 1u) != 0;
+		return key;
+	}
+
+	// The most keys a host process or a proxy keeps for the next pass over the notifications; a plugin that sends more
+	// keys than that without the engine reading them loses the later ones.
+	inline constexpr size_t g_maxPendingKeys = 64;
 
 	struct ControlHeader
 	{

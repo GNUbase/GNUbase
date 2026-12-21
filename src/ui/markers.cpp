@@ -55,14 +55,30 @@ namespace gnubase::ui
 			return *created;
 		}
 
-		MarkerLineMode lineMode(const Json& value)
+	}
+
+	MarkerLineMode markerLineMode(const Json& value)
+	{
+		if (value == "all")
+			return MarkerLineMode::All;
+		if (value == "off")
+			return MarkerLineMode::Off;
+		return MarkerLineMode::Active;
+	}
+
+	std::vector<double> markerLineTimes(const ProjectMarkers& markers, MarkerLineMode mode)
+	{
+		std::vector<double> times;
+		for (const MarkerItem& marker : markers.markers)
 		{
-			if (value == "all")
-				return MarkerLineMode::All;
-			if (value == "off")
-				return MarkerLineMode::Off;
-			return MarkerLineMode::Active;
+			if (mode == MarkerLineMode::Off || (mode == MarkerLineMode::Active && marker.track != markers.active))
+				continue;
+			times.push_back(marker.start);
+			if (marker.cycle)
+				times.push_back(marker.end);
 		}
+		std::sort(times.begin(), times.end());
+		return times;
 	}
 
 	std::vector<MarkerItem> ProjectMarkers::of(uint64_t track) const
@@ -162,7 +178,7 @@ namespace gnubase::ui
 				const Json& values = event.data.at("values");
 				if (const auto mode = values.find("ui.markerLines"); mode != values.end())
 				{
-					m_mode = lineMode(*mode);
+					m_mode = markerLineMode(*mode);
 					m_modeKnown = true;
 					show();
 				}
@@ -178,7 +194,7 @@ namespace gnubase::ui
 			{
 				if (alive.expired() || !result.ok() || m_modeKnown) // newer changes win
 					return;
-				m_mode = lineMode(result.value.at("value"));
+				m_mode = markerLineMode(result.value.at("value"));
 				show();
 			});
 		m_binding.send("settings.get", {{"key", "ui.markerIds"}},
@@ -238,15 +254,8 @@ namespace gnubase::ui
 			return;
 		const ProjectMarkers& markers = shown();
 		std::vector<TimeSpan> lines;
-		for (const MarkerItem& marker : markers.markers)
-		{
-			if (m_mode == MarkerLineMode::Off || (m_mode == MarkerLineMode::Active && marker.track != markers.active))
-				continue;
-			lines.push_back({marker.start, 0.0});
-			if (marker.cycle)
-				lines.push_back({marker.end, 0.0});
-		}
-		std::sort(lines.begin(), lines.end(), [](const TimeSpan& a, const TimeSpan& b) { return a.start < b.start; });
+		for (const double time : markerLineTimes(markers, m_mode))
+			lines.push_back({time, 0.0});
 		m_lines->setLanes({{g_linesHeight, std::move(lines)}});
 
 		// Markers that went are no longer selected.

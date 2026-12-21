@@ -27,6 +27,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -298,7 +299,12 @@ namespace gnubase::ui
 			if (type == "signature" || signatureControl)
 				return type == "signature" && signatureControl;
 			if (!hasChannel)
+			{
+				// A folder without a group channel has Mute and Solo of its own (#2726).
+				if (control == "mute" || control == "solo")
+					return type == "folder";
 				return control == "timeBase" && type != "folder" && type != "ruler" && type != "signature";
+			}
 			// Volume and Pan (reference manual pp. 192-193): the channel's fader and panner, or a MIDI channel's MIDI
 			// volume and pan. A VCA channel has a volume only.
 			if (control == "volume")
@@ -1219,6 +1225,9 @@ namespace gnubase::ui
 				m_writing.clear();
 				for (const Json& lane : event.data.at("writingLanes"))
 					m_writing.insert(lane.get<uint64_t>());
+				m_writingDeltas.clear();
+				for (const Json& each : event.data.at("writingDeltas"))
+					m_writingDeltas[each.at("lane").get<uint64_t>()] = each.at("delta").get<double>();
 				showState();
 				place();
 			}));
@@ -1258,6 +1267,7 @@ namespace gnubase::ui
 				m_automationCopied = false; // the engine's automation clipboard is empty again
 				m_pendingClicks.clear(); // the old project's tracks' clicks, whose ids the new one's may have (#1852)
 				m_writing.clear();       // and the lanes its write passes ran on
+				m_writingDeltas.clear();
 				// A height drag under way was the old project's: its release sends nothing to the new one.
 				if (m_drag == Drag::Height)
 					m_drag = Drag::None;
@@ -1687,9 +1697,9 @@ namespace gnubase::ui
 		std::vector<std::string> shown;
 		const bool hasChannel = row.channel != 0;
 		const Json chosen = m_controls.value(row.type, Json::array());
-		// Mute and solo are always there (reference manual p. 191).
+		// Mute and solo are always there (reference manual p. 191), on folders without a channel too (#2726).
 		for (const char* always : {"mute", "solo"})
-			if (hasChannel && std::find(chosen.begin(), chosen.end(), always) == chosen.end())
+			if ((hasChannel || row.type == "folder") && std::find(chosen.begin(), chosen.end(), always) == chosen.end())
 				shown.emplace_back(always);
 		for (const Json& control : chosen)
 			if (control.is_string() && applies(control.get<std::string>(), row.type, hasChannel))
@@ -2066,6 +2076,8 @@ namespace gnubase::ui
 					on = track.value("trimAutomation", false);
 				else if (name == "editInPlace")
 					on = m_display.inPlaceTracks().count(row.id) != 0;
+				else if (channel == nullptr && (name == "mute" || name == "solo"))
+					on = track.value(name, false); // a folder without a group channel (#2726)
 				else
 					on = channel != nullptr && channel->value(name, false);
 				bool defeated = channel != nullptr && channel->value("soloDefeat", false);
@@ -2424,7 +2436,8 @@ namespace gnubase::ui
 				R"(<button class="toggle automation-write" automation-control="write" title="Write Automation">)"
 				R"(<svg class="icon" src="../icons/track-write-automation.svg"/></button>)"
 				R"(<button class="automation-append icon-only" automation-control="append" )"
-				R"(title="Append Automation Track"><svg class="icon" src="../icons/general-add.svg"/></button></div>)";
+				R"(title="Append Automation Track"><svg class="icon" src="../icons/general-add.svg"/></button>)"
+				R"(<span class="automation-delta" title="Deviation from the automated value"></span></div>)";
 		}
 		if (rows->GetAttribute<Rml::String>("rows", "") != rml)
 		{
@@ -2448,6 +2461,25 @@ namespace gnubase::ui
 				const PendingClick* pending = pendingClick(automation[at], "laneWrite");
 				setClass(*write, "checked", pending != nullptr ? pending->checked : json->value("write", false));
 				setClass(*write, "writing", m_writing.count(automation[at]) != 0);
+			}
+			// The automation track turns red while it is written, and its delta indicator shows how far the new value
+			// is from the previously automated one (reference manual p. 872).
+			const bool writing = m_writing.count(automation[at]) != 0;
+			setClass(*element, "writing", writing);
+			if (Rml::Element* delta = element->QuerySelector(".automation-delta"))
+			{
+				const auto found = m_writingDeltas.find(automation[at]);
+				const bool shown = writing && found != m_writingDeltas.end() && json != nullptr;
+				setClass(*delta, "hidden", !shown);
+				if (shown)
+				{
+					const std::string type = json->at("target").value("type", std::string());
+					char text[32];
+					std::snprintf(text, sizeof(text), type == "volume" || type == "sendLevel" ? "%+.1f dB" : "%+.2f",
+						found->second);
+					if (delta->GetInnerRML() != text)
+						delta->SetInnerRML(text);
+				}
 			}
 		}
 	}
@@ -3131,7 +3163,11 @@ namespace gnubase::ui
 			return;
 		}
 		if (channelOf(row) == nullptr)
+		{
+			if (row.type == "folder" && (name == "mute" || name == "solo"))
+				m_binding.send("track.set", {{"track", row.id}, {name, !on}}, showClick(button, row.id, name, !on));
 			return;
+		}
 		if (name == "solo")
 		{
 			const bool defeated = button.IsClassSet("defeated");

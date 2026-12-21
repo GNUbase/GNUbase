@@ -210,7 +210,7 @@ namespace gnubase::ui
 		void snapSetting(Rml::Element& item);
 		void followTransport(const engine::Json& status);
 		void audition();
-		void startAudition(uint64_t track, int64_t position, int64_t end);
+		void startAudition(const std::vector<uint64_t>& tracks, int64_t position, int64_t end);
 		void renderAudition();
 		bool zeroCrossing() const; // Snap to Zero Crossing is on
 		std::string partsRml() const;

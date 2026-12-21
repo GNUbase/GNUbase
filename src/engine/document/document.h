@@ -1031,6 +1031,26 @@ namespace gnubase::engine
 		"cc113", "cc114", "cc115", "cc116", "cc117", "cc118", "cc119", "cc120", "cc121", "cc122", "cc123", "cc124",
 		"cc125", "cc126", "cc127"};
 
+	// The lyrics a note carries (#1860): one syllable, as it is typed and as a MIDI file's lyric event has it, with
+	// language and pronunciation for a vocal synthesis instrument. text is the syllable without its hyphen; hyphen
+	// joins it to the next syllable of the same word (typed "hel-"); extender holds the syllable of an earlier note
+	// over this one (typed "_"; text is empty then). A note has none while all of it is empty.
+	struct NoteLyric
+	{
+		std::string text;
+		bool hyphen = false;
+		bool extender = false;
+		std::string language; // such as "en", or empty for the project's
+		std::string phonemes; // its pronunciation, as the instrument takes it, or empty to look the text up
+
+		bool empty() const { return text.empty() && !hyphen && !extender && language.empty() && phonemes.empty(); }
+	};
+
+	// A syllable typed as it appears in a lyrics lane and in a MIDI file: a trailing "-" is the hyphen, "_" alone the
+	// extender. language and phonemes are kept from before. lyricTyped is the opposite.
+	NoteLyric lyricFromTyped(const std::string& typed, const NoteLyric& before = {});
+	std::string lyricTyped(const NoteLyric& lyric);
+
 	// Note and controller values have the resolution of MIDI 2.0 (#19): MIDI 1.0 values fit without loss.
 	struct Note
 	{
@@ -1051,6 +1071,7 @@ namespace gnubase::engine
 		// Those of its attributes that are muted (#1684, reference manual p. 1289): they select no sound slot.
 		std::vector<std::string> mutedArticulations;
 		std::vector<ExpressionPoint> expressions; // its per-note expression (#176), sorted by position
+		NoteLyric lyric;                          // its syllable (#1860)
 	};
 
 	// A note's expression points measured from from instead of its start, for a note whose start moves there and
@@ -1344,6 +1365,11 @@ namespace gnubase::engine
 		// MIDI and instrument tracks: their Event Type (reference manual pp. 142-149, 173-178, #1122) is Pattern
 		// Event, so the parts drawn on them are pattern events (midiPart.add byEventType), rather than MIDI Part.
 		bool patternEvents = false;
+		// Folders without a group channel (#2726, reference manual p. 221): their own mute and solo buttons, which
+		// mute and solo every track inside them as the tracks' own buttons would, without changing those. A folder
+		// with a group channel uses the channel's buttons instead.
+		bool mute = false;
+		bool solo = false;
 	};
 
 	// Whether tracks of a type have versions: audio, instrument and MIDI tracks.
@@ -1829,20 +1855,22 @@ namespace gnubase::engine
 		return std::tie(a.name, a.type, a.group) == std::tie(b.name, b.type, b.group);
 	}
 
-	// What an output mapping sends: a note (a key switch), a control change or a program change.
+	// What an output mapping sends: a note (a key switch), a control change, a program change or a MIDI 2.0 note-on
+	// attribute (#1862).
 	enum class OutputStatus : uint8_t
 	{
 		Note,
 		Controller,
 		Program,
+		Attribute,
 	};
 
 	struct OutputEvent
 	{
 		OutputStatus status = OutputStatus::Note;
-		uint8_t data1 = 0; // the pitch, the controller number or the program
-		uint8_t data2 = 0; // the velocity or the controller value
-		bool off = false;  // sent when the slot ends instead of when it starts
+		uint8_t data1 = 0;  // the pitch, the controller number, the program or an attribute's type (0x10-0x1F)
+		uint16_t data2 = 0; // the velocity, the controller value or an attribute's 16-bit data
+		bool off = false;   // sent when the slot ends instead of when it starts
 	};
 
 	inline bool operator==(const OutputEvent& a, const OutputEvent& b)
@@ -2701,14 +2729,20 @@ namespace gnubase::engine
 		return a.original == b.original && a.quantized == b.quantized;
 	}
 
+	inline bool operator==(const NoteLyric& a, const NoteLyric& b)
+	{
+		return std::tie(a.text, a.hyphen, a.extender, a.language, a.phonemes) ==
+			std::tie(b.text, b.hyphen, b.extender, b.language, b.phonemes);
+	}
+
 	inline bool operator==(const Note& a, const Note& b)
 	{
 		return std::tie(a.id, a.position, a.length, a.pitch, a.velocity, a.channel, a.releaseVelocity, a.origin,
 				   a.probability, a.velocityVariance, a.voice, a.mute, a.articulations, a.mutedArticulations,
-				   a.expressions) ==
+				   a.expressions, a.lyric) ==
 			std::tie(b.id, b.position, b.length, b.pitch, b.velocity, b.channel, b.releaseVelocity, b.origin,
 				b.probability, b.velocityVariance, b.voice, b.mute, b.articulations, b.mutedArticulations,
-				b.expressions);
+				b.expressions, b.lyric);
 	}
 
 	inline bool operator==(const Controller& a, const Controller& b)
@@ -2865,12 +2899,12 @@ namespace gnubase::engine
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
 				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents, a.writeAutomation,
-				   a.trimAutomation) ==
+				   a.trimAutomation, a.mute, a.solo) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
 				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents, b.writeAutomation,
-				b.trimAutomation);
+				b.trimAutomation, b.mute, b.solo);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

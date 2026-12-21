@@ -616,6 +616,44 @@ TEST_CASE("exporting a hosted instrument track renders the plugin through the re
 	CHECK(audible(HostedSong::read(files.at(0).at("path").get<std::string>())));
 }
 
+TEST_CASE("a real-time export waits for a plugin's late blocks instead of writing silence", "[integration]")
+{
+	// A plugin that takes 300 ms for its first block is far past the real-time deadline (at most 100 ms) and the
+	// 250 ms that hang a plugin. The private render's instance waits as an offline render's does, so the file is the
+	// offline export's, with no silent gap (#2430).
+	HostedSong song;
+	song.engine.pluginHosts().setDeadlines({}); // the real-time deadlines of a user's session, for the plugins made now
+	registerTestPlugin(song.engine, "stall", "audio-effect");
+	ObjectId channel = 0;
+	for (const RenderChannel& each : song.engine.renderSnapshots().acquire().channels)
+		if (each.track == song.track)
+			channel = each.id;
+	REQUIRE(channel != 0);
+	const ObjectId slot = run(song.client, "plugin.insert", {{"channel", channel}, {"plugin", "test:stall"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	run(song.client, "audio.updatePlugins");
+	song.engine.pluginHosts().run([] {}).get();
+	run(song.client, "audio.updatePlugins");
+	run(song.client, "parameter.set",
+		{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 1}}}, {"value", 300.0}});
+	const gnubase::test::TempDir folder;
+	const auto exportRange = [&](const std::string& name, bool realTime)
+	{
+		const Json exported = run(song.client, "mixdown.export",
+			{{"folder", folder.path().u8string()}, {"name", name}, {"start", 0}, {"end", 12000},
+				{"sampleFormat", "float32"}, {"realTime", realTime}});
+		const Json job = gnubase::test::waitForJob(song.client, exported.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		return HostedSong::read(job.at("result").at("files").at(0).at("path").get<std::string>());
+	};
+	const std::vector<float> offline = exportRange("offline", false);
+	REQUIRE(audible(offline));
+	CHECK(exportRange("realtime", true) == offline);
+}
+
 TEST_CASE("freezing a hosted instrument track replaces the plugin with its rendered file", "[integration]")
 {
 	HostedSong song;

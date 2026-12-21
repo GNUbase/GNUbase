@@ -1,6 +1,6 @@
 # Auditioning and scrubbing
 
-Listening to one audio track without the transport (#470, reference manual pp. 252-253): the play tool's two modes
+Listening to audio tracks without the transport (#470, reference manual pp. 252-253): the play tool's two modes
 in the project window ([tools.md](tools.md)), and the commands behind them, which MCP and Lua have too. The code is
 `Audition` in `src/engine/audio/audition.h`; the audio engine owns one. The crossfade editor's Play Fade Out, Play
 Crossfade and Play Fade In buttons audition the crossfade's parts on its track the same way
@@ -10,8 +10,11 @@ Crossfade and Play Fade In buttons audition the crossfade's parts on its track t
 
 - `audition.start` with `track` and `position` (samples) plays the audio track's events from there until
   `audition.stop`, as the play tool does while the mouse is pressed. With `end` (samples, after `position`) it plays
-  up to there and then nothing, as the sample editor's Play back Slice does ([hitpoints.md](hitpoints.md)); its mode
-  stays `play` until `audition.stop` or another audition.
+  up to there and then stops, as the sample editor's Play back Slice does ([hitpoints.md](hitpoints.md)): see
+  **The end** below.
+- `audition.start` with `tracks` (ids of audio tracks, one to 1024, instead of `track`) plays all of them together
+  from `position`, each from its own events, as the audio part editor's Audition button plays the tracks of its
+  selected events. The result's `track` is the first of them; `events` and `sections` don't go with it.
 - `audition.scrub` with `track` and `position` plays the track from where the audio got to in its last scrub (where
   that one starts if it hasn't played yet), to `position`, forwards or backwards, in `seconds` (default: the time
   since that scrub, from 0.01 to 0.1 seconds). So speed and pitch follow how fast new positions come, as the scrub
@@ -34,6 +37,9 @@ Crossfade and Play Fade In buttons audition the crossfade's parts on its track t
   fades at its start and end, as the sample editor's play and scrub tools and its Play back Slice play it. The
   result's `clip` is the clip and its `media` the clip's media file, so that a client tells a clip with its fades
   from its media file without them.
+- **Auditioning.** The pool panel's Audition button and Space local preview play the selected clip with
+  `audition.start` (`clip`, `position` 0 and `end` at its length) and stop it with `audition.stop` ([pool.md](pool.md),
+  reference manual pp. 743, 753, 1616).
 
 Each returns and announces `audition.changed`: the auditioned `track`, `media` and `clip` (0 for none) and the
 `mode`, `off`, `play` or `scrub`. Starting one ends what ran before. They need an audio device, and an audio track,
@@ -51,6 +57,16 @@ Play Crossfade and Play Fade In buttons use it (reference manual p. 392): with o
 the incoming one, the other stays silent, so that each button plays its own part of the overlap rather than the
 whole track. The ids are validated against the track on the command thread, and the audio thread plays the
 track's playlist filtered down to them.
+
+## The end
+
+An audition with `end` that plays up to it ends there: the audio thread notes it with a relaxed atomic store (the
+serial of the state that got there, `Audition::endedSerial`), the cue thread, which already runs beside it, sees that
+and posts `audition.update` to the command thread, and offline rendering posts it after the block (it runs when the
+render is done). `audition.update` is what `audition.stop` does for an audition that played to its end: it closes the
+streams and announces `audition.changed` with the mode `off`. It leaves an audition that has not got there, one that
+another replaced, and scrubbing alone, and such runs stay out of `engine.commandLog`. Without `end` it plays on until
+`audition.stop`.
 
 ## How it plays
 
@@ -77,14 +93,18 @@ track's playlist filtered down to them.
   the audio thread, which plays it once. A scrub that comes while the last one still plays replaces it. One scrub
   reads at most 4 seconds of the track. Crossfaded layers behind the front, the reference's high quality scrub mode
   and its scrub volume are not there yet.
-- Audio thread side: an `rt::SnapshotPublisher` hands it the player or the scrub's audio; it adds them to the device
+- Audio thread side: an `rt::SnapshotPublisher` hands it the players or the scrub's audio; it adds them to the device
   outputs after the busses, and reports where it plays through an `rt::SeqLockPair` for cueing.
 
 ## Checks
 
 - `tests/playback_tests.cpp`: preview gain and section edges within blocks, preserved gap timing, invalid and empty
   masks, with nonzero stereo audio in the muted gaps.
-
+- `tests/playback_tests.cpp`: an audition with an end announcing mode `off` once when it has played to there, also in
+  the middle of a block, and not before or without an end; an audition that replaced one before its end not ended by
+  the first's end; several tracks played together, sample by sample, and the errors of `tracks`.
+- `tests/audioparteditor_ui_tests.cpp`: the Audition button unchecking when its section has played, and playing the
+  tracks of the events selected on two tracks.
 - `tests/playback_tests.cpp`: auditioning on the dummy device plays exactly the track's samples from the position, and
   up to an end, for two block sizes, with its channel turned down and muted and another track silent, then nothing
   once stopped, and the transport unchanged; the errors without a device, for a MIDI track, a negative position and an
@@ -104,5 +124,8 @@ track's playlist filtered down to them.
   `audition.start` while another plays starting at its position without a frame left out (the cue thread held off,
   the audition before keeping its voices).
 - `tests/renderinplace_tests.cpp`: a frozen channel's freeze file is no media file to audition.
+- `tests/poolpanel_tests.cpp`: the pool's Audition button and Space local preview with
+  `transport.playbackToggleLocalPreview`, the button following `audition.changed`, and an audition failure in the
+  message line.
 - `tests/eventediting_tests.cpp` and `tests/uiapp_tests.cpp`: the play tool on an audio lane, on a MIDI lane, and
   scrubbing ([tools.md](tools.md)).

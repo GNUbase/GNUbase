@@ -16,6 +16,31 @@
 	flex-direction: column;
 }
 
+/* A lane list that the divider sized takes the room it asks for: the note display shrinks first, and only then the
+   lanes give way, down to their footer (#2459). In the in-place editor the lanes keep their track's lane. Code puts
+   .lanes-sized on the editor. ui::ControllerLanes::maxHeight keeps a drag of the divider to what leaves the note
+   display a minimum (g_minNoteDisplay); the stylesheet has none, so that in a low editor, or one made lower after a
+   drag, the note display gives way and the lanes' footer stays whole inside the editor (#1775, #2169). */
+.lanes-sized > .key-editor-body
+{
+	flex-shrink: 1000;
+}
+
+.lanes-sized > .controller-lanes
+{
+	flex-shrink: 1;
+}
+
+.in-place-editor .lanes-sized > .key-editor-body
+{
+	flex-shrink: 1;
+}
+
+.in-place-editor .lanes-sized > .controller-lanes
+{
+	flex-shrink: 0;
+}
+
 /* The divider between the note display and the lanes (#737, reference manual p. 1158): a drag element along the note
    display's lower edge, over it, so that it takes no room from either; its drag sizes the lane list, whose height code
    sets from the view's lanesHeight. Not while the lanes are hidden, and not in the in-place editor, whose lanes keep
@@ -117,6 +142,31 @@ menuitem.has-events > svg.lane-events
 {
 	position: relative;
 	flex: 1 1 0;
+}
+
+/* The marker lines across the lane (docs/features/key-editor.md), behind the bars and steps: as in the note display, a
+   layer with a line at each marker, which code places in percent of the area; they take no pointer events. */
+.lane-marker-lines
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.lane-marker-line
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.lane-marker-line.off
+{
+	display: none;
 }
 
 .controller-bar, .controller-step

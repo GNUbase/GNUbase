@@ -521,6 +521,8 @@ namespace gnubase::engine::plugins
 			converted.type = event.type == Type::NoteOn ? plugin::EventType::NoteOn : plugin::EventType::NoteOff;
 			converted.value = event.velocity / 65535.0;
 			converted.flags = event.drumSound ? plugin::Event::DrumSound : 0;
+			if (event.type == Type::NoteOn && event.attributeType != 0)
+				converted.data[0] = plugin::packNoteAttribute(event.attributeType, event.attributeData);
 			out.push(converted);
 			break;
 		case Type::Controller:
@@ -651,6 +653,11 @@ namespace gnubase::engine::plugins
 			out.type = event.type == plugin::EventType::NoteOn ? Type::NoteOn : Type::NoteOff;
 			out.velocity = static_cast<uint16_t>(std::lround(std::clamp(event.value, 0.0, 1.0) * 65535.0));
 			out.drumSound = (event.flags & plugin::Event::DrumSound) != 0;
+			if (event.type == plugin::EventType::NoteOn)
+			{
+				out.attributeType = plugin::noteAttributeType(event);
+				out.attributeData = plugin::noteAttributeData(event);
+			}
 			return true;
 		case plugin::EventType::ParamValue:
 			out.type = Type::Parameter;
@@ -684,6 +691,16 @@ namespace gnubase::engine::plugins
 		out.value = event.data[1];
 		switch ((word >> 16) & 0xF0U)
 		{
+		case 0x90U:
+			out.type = Type::NoteOn;
+			out.velocity = static_cast<uint16_t>(event.data[1] >> 16U);
+			out.attributeType = static_cast<uint8_t>(word & 0xFFU);
+			out.attributeData = static_cast<uint16_t>(event.data[1] & 0xFFFFU);
+			return true;
+		case 0x80U:
+			out.type = Type::NoteOff;
+			out.velocity = static_cast<uint16_t>(event.data[1] >> 16U);
+			return true;
 		case 0xB0U:
 			out.type = Type::Controller;
 			return true;
@@ -922,6 +939,11 @@ namespace gnubase::engine::plugins
 			converted.channel = static_cast<uint8_t>(std::clamp<int>(event.channel, 0, 15));
 			converted.key = static_cast<uint8_t>(std::clamp<int>(event.key, 0, 127));
 			converted.velocity = static_cast<uint16_t>(std::clamp(event.value, 0.0, 1.0) * 65535.0);
+			if (event.type == plugin::EventType::NoteOn)
+			{
+				converted.attributeType = plugin::noteAttributeType(event);
+				converted.attributeData = plugin::noteAttributeData(event);
+			}
 			context.eventsOut.add(converted);
 		}
 	}

@@ -4,6 +4,7 @@
 #include "engine/document/nudge.h"
 #include "engine/document/snap.h"
 #include "engine/engine.h"
+#include "ui/controllernames.h"
 #include "ui/enginebinding.h"
 #include "ui/quantizepanel.h"
 #include "ui/timeformat.h"
@@ -260,6 +261,7 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		UserFramesSetting m_userFrames;
+		ControllerNames m_names; // the names of MIDI controllers, which rows of controllers show (#1870)
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::string m_name;
 		std::string m_tool = "objectSelection";

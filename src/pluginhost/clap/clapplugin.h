@@ -51,8 +51,8 @@ namespace gnubase::pluginhost::clap
 	//   the block's transport, each further one a transport event at its offset.
 	// - It is the plugin's clap_host_t, with thread-check (the main thread is the thread that made the instance, the
 	//   audio thread whichever runs one of its [audio] calls), params, latency, tail, voice-info, state, audio-ports,
-	//   note-ports and track info. What the plugin asks for is passed on to the plugin::Host and its extensions; a call
-	//   the plugin makes on another thread than CLAP allows is deferred to the main thread, through
+	//   note-ports, context menus and track info. What the plugin asks for is passed on to the plugin::Host and its
+	//   extensions; a call the plugin makes on another thread than CLAP allows is deferred to the main thread, through
 	//   Host::requestCallback.
 	class ClapPlugin final : public plugin::Plugin,
 							 public plugin::AudioPorts,
@@ -68,6 +68,7 @@ namespace gnubase::pluginhost::clap
 							 public plugin::Render,
 							 public plugin::NoteNames,
 							 public plugin::RemoteControls,
+							 public plugin::ContextMenu,
 							 public plugin::Gui,
 							 public plugin::Timers,
 							 public plugin::FileDescriptors,
@@ -129,9 +130,11 @@ namespace gnubase::pluginhost::clap
 		uint32_t tail() const noexcept override;
 		bool voiceInfo(plugin::VoiceInfo& info) const override;
 		bool hasHardRealtimeRequirement() const override;
-		// NoteNames, RemoteControls
+		// NoteNames, RemoteControls, ContextMenu
 		std::vector<plugin::NoteName> noteNames() override;
 		std::vector<plugin::RemoteControlsPage> remoteControlsPages() override;
+		bool populateContextMenu(uint32_t param, std::vector<plugin::MenuItem>& items) override;
+		bool performContextMenuAction(uint32_t param, uint32_t action) override;
 		// Gui: floating editors only; embedded windows and parenting wait for #69.
 		bool guiIsApiSupported(plugin::WindowApi api, bool floating) const override;
 		bool guiCreate(plugin::WindowApi api, bool floating) override;
@@ -153,7 +156,7 @@ namespace gnubase::pluginhost::clap
 
 		// clap_host_t's callbacks and extensions, for the plugin; ClapPlugin::host(clapHost) is the adapter.
 		static ClapPlugin& host(const clap_host_t* clapHost) { return *static_cast<ClapPlugin*>(clapHost->host_data); }
-		static const void* hostExtension(const char* id);
+		const void* hostExtension(const char* id) const;
 		bool isMainThread() const noexcept { return std::this_thread::get_id() == m_mainThread; }
 		bool isAudioThread() const noexcept;
 		void requestRestart() noexcept;
@@ -179,6 +182,11 @@ namespace gnubase::pluginhost::clap
 		bool requestGuiShow() noexcept;
 		bool requestGuiHide() noexcept;
 		void guiClosed(bool destroyed) noexcept;
+		bool hostMenuPopulate(
+			const clap_context_menu_target_t* target, const clap_context_menu_builder_t* builder) noexcept;
+		bool hostMenuPerform(const clap_context_menu_target_t* target, uint32_t action) noexcept;
+		bool hostMenuCanPopup() const noexcept;
+		bool hostMenuPopup(const clap_context_menu_target_t* target, int32_t x, int32_t y) noexcept;
 		bool trackInfo(clap_track_info_t& info) const noexcept;
 
 	private:
@@ -234,6 +242,7 @@ namespace gnubase::pluginhost::clap
 		plugin::HostAudioPorts* m_hostAudioPorts = nullptr;
 		plugin::HostNotePorts* m_hostNotePorts = nullptr;
 		plugin::HostGui* m_hostGui = nullptr;
+		plugin::HostContextMenu* m_hostContextMenu = nullptr;
 		plugin::HostTimers* m_hostTimers = nullptr;
 		plugin::HostFileDescriptors* m_hostFileDescriptors = nullptr;
 		plugin::HostTrackInfo* m_hostTrackInfo = nullptr;
@@ -257,6 +266,7 @@ namespace gnubase::pluginhost::clap
 		const clap_plugin_render_t* m_render = nullptr;
 		const clap_plugin_note_name_t* m_noteNames = nullptr;
 		const clap_plugin_remote_controls_t* m_remoteControls = nullptr;
+		const clap_plugin_context_menu_t* m_contextMenu = nullptr;
 		const clap_plugin_gui_t* m_gui = nullptr;
 		const clap_plugin_timer_support_t* m_timerSupport = nullptr;
 		const clap_plugin_posix_fd_support_t* m_fdSupport = nullptr;
@@ -269,6 +279,7 @@ namespace gnubase::pluginhost::clap
 		bool m_active = false;
 		std::atomic<bool> m_processing{false};
 		std::atomic<bool> m_activatableWhileProcessing{false}; // asked on the main thread in activate()
+		bool m_midi2Input = false; // the first note input port takes MIDI 2.0 packets, asked in activate()
 		double m_sampleRate = 0.0;
 		std::vector<clap_audio_buffer_t> m_inputs;
 		std::vector<clap_audio_buffer_t> m_outputs;

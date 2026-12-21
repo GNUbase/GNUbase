@@ -79,10 +79,14 @@ namespace
 	constexpr uint32_t g_trackChannels = 9;   // test:stall, set by its TrackInfoListener to the track's channels
 	constexpr uint32_t g_sidechain = 10;      // test:stall, 1 while its side-chain is active
 	constexpr uint32_t g_lowLatency = 11;     // test:stall, 1 while its low-latency mode is on
-	constexpr uint32_t g_editorRequest = 1;   // test:editor: 1 resize, 2 show, 3 hide, 4 closed
+	constexpr uint32_t g_editorRequest = 1;   // test:editor: 1 resize, 2 show, 3 hide, 4 closed, 5 key
 	constexpr uint32_t g_editorWidth = 2;     // test:editor, the width a resize asks for
 	constexpr uint32_t g_editorHeight = 3;    // test:editor, the height a resize asks for
 	constexpr uint32_t g_editorDestroyed = 4; // test:editor, whether closed says the plugin destroyed its editor
+	constexpr uint32_t g_editorScancode = 5;  // test:editor, the scancode a key request sends
+	constexpr uint32_t g_editorCharacter = 6; // test:editor, its character
+	constexpr uint32_t g_editorModifiers = 7; // test:editor, its modifiers
+	constexpr uint32_t g_editorKeyFlags = 8;  // test:editor, 1 for a key release, 2 for a repeat
 
 	plugins::HostManager::Options testOptions()
 	{
@@ -738,6 +742,27 @@ TEST_CASE("a MIDI effect's note port takes every kind of event in MIDI 2.0 and g
 	other.type = plugin::EventType::NoteOn;
 	other.space = 7;
 	CHECK(!plugins::toGraphEvent(other, list, back));
+}
+
+TEST_CASE("a key the editor didn't handle keeps every field through the notification's two values", "[unit]")
+{
+	for (const uint32_t modifiers : {0u, 1u, 6u, 15u})
+		for (const bool down : {false, true})
+			for (const bool repeat : {false, true})
+			{
+				plugin::KeyEvent key;
+				key.scancode = 44;
+				key.character = 0x10FFFF;
+				key.modifiers = modifiers;
+				key.down = down;
+				key.repeat = repeat;
+				const plugin::KeyEvent back = plugin::remote::unpackKey(key.scancode, plugin::remote::packKey(key));
+				CHECK(back.scancode == key.scancode);
+				CHECK(back.character == key.character);
+				CHECK(back.modifiers == key.modifiers);
+				CHECK(back.down == key.down);
+				CHECK(back.repeat == key.repeat);
+			}
 }
 
 TEST_CASE("a test plugin processes audio through the host process sample-exactly", "[integration]")
@@ -1649,6 +1674,20 @@ TEST_CASE("a plugin's editor requests resize, show, hide and close its editor", 
 				{"value", value}});
 	};
 	const auto render = [&] { run("audio.render", {{"frames", 100}}); };
+	// Whether no event named name for slot arrives within timeout, draining the messages up to it.
+	const auto noEvent = [&client](const std::string& name, ObjectId onlySlot, std::chrono::milliseconds timeout)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			const std::optional<Message> message = client.wait(std::chrono::milliseconds(10));
+			const auto* event = message ? std::get_if<Event>(&*message) : nullptr;
+			if (event != nullptr && event->name == name && event->data.contains("slot") &&
+				event->data.at("slot") == onlySlot)
+				return false;
+		}
+		return true;
+	};
 	const auto matchesSlot = [slot](const Json& data) { return data.contains("slot") && data.at("slot") == slot; };
 	const auto waitEditorEvent = [&](const std::string& name)
 	{
@@ -1706,6 +1745,33 @@ TEST_CASE("a plugin's editor requests resize, show, hide and close its editor", 
 		REQUIRE(shownDone.at("state") == "done");
 		CHECK(shownDone.at("result").at("shown") == true);
 
+		// Keys the editor didn't handle reach the engine in order, with the slot, as plugin.editorKey events.
+		setParameter(g_editorScancode, 44.0);
+		setParameter(g_editorCharacter, 32.0);
+		setParameter(g_editorModifiers, 6.0);
+		setParameter(g_editorKeyFlags, 0.0);
+		render();
+		setParameter(g_editorRequest, 5.0);
+		render();
+		const Json keyDown = waitEditorEvent("plugin.editorKey");
+		CHECK(keyDown.at("scancode") == 44);
+		CHECK(keyDown.at("character") == 32);
+		CHECK(keyDown.at("modifiers") == 6);
+		CHECK(keyDown.at("down") == true);
+		CHECK(keyDown.at("repeat") == false);
+		setParameter(g_editorRequest, 0.0);
+		render();
+		setParameter(g_editorKeyFlags, 3.0);
+		render();
+		setParameter(g_editorRequest, 5.0);
+		render();
+		const Json keyUp = waitEditorEvent("plugin.editorKey");
+		CHECK(keyUp.at("scancode") == 44);
+		CHECK(keyUp.at("down") == false);
+		CHECK(keyUp.at("repeat") == true);
+		setParameter(g_editorRequest, 0.0);
+		render();
+
 		// The plugin closes its editor itself without destroying it; the engine hides and destroys the GUI, so opening
 		// it again works.
 		setParameter(g_editorDestroyed, 0.0);
@@ -1750,6 +1816,18 @@ TEST_CASE("a plugin's editor requests resize, show, hide and close its editor", 
 		waitEditorEvent("plugin.editorClosed");
 		REQUIRE(test::waitForJob(client, closedByCommand.at("job").at("id").get<uint64_t>()).at("state") == "done");
 		setParameter(g_editorRequest, 0.0);
+		render();
+
+		// A key of a closed editor is ignored: no plugin.editorKey is announced for it.
+		setParameter(g_editorScancode, 99.0);
+		setParameter(g_editorKeyFlags, 0.0);
+		render();
+		setParameter(g_editorRequest, 5.0);
+		render();
+		CHECK(noEvent("plugin.editorKey", slot, std::chrono::milliseconds(100)));
+		setParameter(g_editorRequest, 0.0);
+		render();
+		setParameter(g_editorScancode, 44.0);
 		render();
 	}
 }

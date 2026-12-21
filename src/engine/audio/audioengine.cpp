@@ -348,7 +348,8 @@ namespace gnubase::engine
 		// Taken before the device starts, not when the thread first runs, which may be after the audio thread changed
 		// them: such a change would never be announced (#1886).
 		m_cueThread = std::thread(
-			[this, changes = m_transport.changes(), activity = m_midi.activity(), hook = std::move(hook)]() mutable
+			[this, changes = m_transport.changes(), activity = m_midi.activity(), laps = m_transport.laps(),
+				turns = m_transport.arrangerJumps(), hook = std::move(hook)]() mutable
 			{
 				// For tests, before the thread reads anything: one that holds it back here lets the audio thread change
 				// what the counts above count first, however the threads are scheduled (#1889).
@@ -366,9 +367,12 @@ namespace gnubase::engine
 					// What the chord pads' remote keys did goes to the command thread, which applies it (#1089).
 					if (Json events = padEvents(); !events.is_null() && m_engine != nullptr)
 						m_engine->post("chordPads.remoteInput", {{"events", std::move(events)}});
-					// What came in on the quick controls' remote control input goes there too (#195).
+					// What came in on the quick controls' remote control inputs goes there too (#195).
 					if (Json events = quickControlRemoteEvents(); !events.is_null() && m_engine != nullptr)
-						m_engine->post("quickControl.remoteInput", {{"events", std::move(events)}});
+					{
+						m_engine->post("quickControl.remoteInput", {{"events", events}});
+						m_engine->post("quickControl.globalRemoteInput", {{"events", std::move(events)}});
+					}
 					// What the slots' plugins changed themselves and their gestures, for touch automation (#70).
 					postPluginChanges();
 					// MIDI input arrived: the command thread announces it (midi.activity), at most every
@@ -384,6 +388,16 @@ namespace gnubase::engine
 					// here keeps one command per batch; a message that arrives meanwhile sets it again.
 					if (m_engine != nullptr && m_controllerInputPending.exchange(false, std::memory_order_acq_rel))
 						m_engine->post("automation.writeInput");
+					// A cycle lap or an arranger turn ends the write passes that ran before it: the command thread
+					// punches them out, instead of waiting for the lane's next write (#2461). Posted after the changes
+					// that happened before the lap, so that the pass keeps them and the lap ends it after them.
+					if (const uint64_t lapped = m_transport.laps(), turned = m_transport.arrangerJumps();
+						(lapped != laps || turned != turns) && m_engine != nullptr)
+					{
+						laps = lapped;
+						turns = turned;
+						m_engine->post("automation.syncLaps");
+					}
 					Playback::Cue cue;
 					cue.window = static_cast<time::Samples>(g_cueSeconds * m_device->format().sampleRate);
 					std::pair<uint64_t, time::Samples> chaseAnswer{
@@ -465,6 +479,7 @@ namespace gnubase::engine
 						m_sync.acknowledgeCue(chaseAnswer.first, chaseAnswer.second);
 					}
 					m_audition.cue(cue.window, true);
+					postAuditionEnd();
 					std::this_thread::sleep_for(g_cueInterval);
 				}
 			});
@@ -758,6 +773,7 @@ namespace gnubase::engine
 				position += block;
 			}
 			done += block;
+			postAuditionEnd(); // runs when the render is done
 			if (rendered)
 				rendered(block);
 		}
@@ -1555,16 +1571,16 @@ namespace gnubase::engine
 			{"hasLowLatency", m_slots && m_slots->hasLowLatency(slot)}};
 	}
 
-	plugins::SlotInstances::RemoteFactory AudioEngine::remoteFactory()
+	plugins::SlotInstances::RemoteFactory AudioEngine::remoteFactory(bool patient)
 	{
 		if (m_engine == nullptr)
 			return {};
 		Engine* engine = m_engine;
-		return [engine](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		return [engine, patient](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
 		{
 			const std::optional<plugins::PluginRef> known = engine->pluginManager().ref(plugin);
 			const plugins::PluginRef ref{plugin, std::string(), std::string()};
-			return engine->pluginHosts().loadHere(known.value_or(ref), &host);
+			return engine->pluginHosts().loadHere(known.value_or(ref), &host, patient);
 		};
 	}
 
@@ -4551,9 +4567,12 @@ namespace gnubase::engine
 				// No cue thread runs offline: what the chord pads' remote keys did applies now.
 				if (Json events = padEvents(); !events.is_null())
 					context.call("chordPads.remoteInput", {{"events", std::move(events)}});
-				// Nor what came in on the quick controls' remote control input (#195).
+				// Nor what came in on the quick controls' remote control inputs (#195).
 				if (Json events = quickControlRemoteEvents(); !events.is_null())
-					context.call("quickControl.remoteInput", {{"events", std::move(events)}});
+				{
+					context.call("quickControl.remoteInput", {{"events", events}});
+					context.call("quickControl.globalRemoteInput", {{"events", std::move(events)}});
+				}
 				// Nor what the slots' plugins changed themselves, which touch automation writes (#70).
 				for (const Json& change : takePluginChanges())
 					context.call("automation.pluginChanges", change);

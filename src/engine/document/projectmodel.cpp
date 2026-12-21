@@ -1251,17 +1251,9 @@ namespace gnubase::engine
 		void freezeTrim(Project& project, AutomationLane& lane, const std::map<ObjectId, AutomationPoint>& before,
 			const std::map<ObjectId, AutomationPoint>& trim)
 		{
-			const std::pair<double, double> range = automationRange(project, lane);
-			std::vector<AutomationPoint> trimmed =
-				trimmedCurve(before, trim, project.virginTerritory, range.first, range.second);
-			lane.points.clear();
-			lane.trim.clear();
-			for (AutomationPoint& point : trimmed)
-			{
-				if (point.id == 0) // trimmedCurve keeps the ids of the points it leaves as they are
-					point.id = project.newId();
-				lane.points[point.id] = point;
-			}
+			lane.points = before;
+			lane.trim = trim;
+			freezeLaneTrim(project, lane);
 		}
 
 		// What a write pass in trim mode wrote, its trim curve over the curve it started with (before): kept apart
@@ -1415,16 +1407,39 @@ namespace gnubase::engine
 			return {{"lanes", std::move(lanes)}};
 		}
 
-		Json addAutomationPoints(Project& project, CommandContext& context)
+		// The range of a trim curve's values: its changes, at most the whole range of the target either way.
+		std::pair<double, double> trimRange(const Project& project, const AutomationLane& lane)
+		{
+			const std::pair<double, double> range = automationRange(project, lane);
+			return {range.first - range.second, range.second - range.first};
+		}
+
+		// The points an automationPoint command edits: the lane's, or with trim its trim curve (#2485).
+		std::map<ObjectId, AutomationPoint>& editedPoints(AutomationLane& lane, bool trim)
+		{
+			return trim ? lane.trim : lane.points;
+		}
+
+		void announcePoints(
+			AutomationLane& lane, bool trim, const char* event, const Json& points, CommandContext& context)
+		{
+			if (trim) // the lane carries its trim curve
+				context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+			else
+				context.emit(event, {{"lane", lane.id}, {"points", points}});
+		}
+
+		Json addAutomationPoints(Project& project, CommandContext& context, bool trim)
 		{
 			const Json& parameters = context.parameters();
 			AutomationLane& lane = find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
 			const Json& items = parameters.at("points");
-			const std::pair<double, double> range = automationRange(project, lane);
-			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
-			const bool stepped = lane.target.type == AutomationTargetType::Mute ||
-				lane.target.type == AutomationTargetType::SendOn ||
-				lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped);
+			const std::pair<double, double> range = trim ? trimRange(project, lane) : automationRange(project, lane);
+			const std::optional<processors::ParameterInfo> parameter =
+				trim ? std::nullopt : automatedParameter(project, lane);
+			const bool stepped = !trim &&
+				(lane.target.type == AutomationTargetType::Mute || lane.target.type == AutomationTargetType::SendOn ||
+					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
 			const Track& track = laneTrack(project, lane);
 			std::vector<AutomationPoint> points;
 			for (size_t i = 0; i < items.size(); ++i)
@@ -1438,54 +1453,59 @@ namespace gnubase::engine
 			for (AutomationPoint& point : points)
 			{
 				point.id = project.newId();
-				lane.points[point.id] = point;
+				editedPoints(lane, trim)[point.id] = point;
 			}
 			Json added = pointsJson(points);
-			context.emit("automationPoint.added", {{"lane", lane.id}, {"points", added}});
+			announcePoints(lane, trim, "automationPoint.added", added, context);
 			return {{"points", added}};
 		}
 
-		Json setAutomationPoints(Project& project, CommandContext& context)
+		Json setAutomationPoints(Project& project, CommandContext& context, bool trim)
 		{
 			const Json& parameters = context.parameters();
 			AutomationLane& lane = find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
 			const Json& items = parameters.at("points");
-			const std::pair<double, double> range = automationRange(project, lane);
-			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
-			const bool stepped = lane.target.type == AutomationTargetType::Mute ||
-				lane.target.type == AutomationTargetType::SendOn ||
-				lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped);
+			const std::pair<double, double> range = trim ? trimRange(project, lane) : automationRange(project, lane);
+			const std::optional<processors::ParameterInfo> parameter =
+				trim ? std::nullopt : automatedParameter(project, lane);
+			const bool stepped = !trim &&
+				(lane.target.type == AutomationTargetType::Mute || lane.target.type == AutomationTargetType::SendOn ||
+					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
 			const Track& track = laneTrack(project, lane);
+			std::map<ObjectId, AutomationPoint>& edited = editedPoints(lane, trim);
 			std::vector<AutomationPoint> points;
 			for (size_t i = 0; i < items.size(); ++i)
 			{
 				const auto id = items[i].at("id").get<ObjectId>();
-				const auto found = lane.points.find(id);
-				require(found != lane.points.end(),
-					"no automation point " + idText(id) + " in automation lane " + idText(lane.id));
+				const auto found = edited.find(id);
+				require(found != edited.end(),
+					"no " + std::string(trim ? "trim " : "automation ") + "point " + idText(id) +
+						" in automation lane " + idText(lane.id));
 				AutomationPoint point = found->second;
 				changePoint(
 					project, point, items[i], "points[" + std::to_string(i) + "]", track, range, parameter, stepped);
 				points.push_back(point);
 			}
 			for (const AutomationPoint& point : points)
-				lane.points[point.id] = point;
+				edited[point.id] = point;
 			Json changed = pointsJson(points);
-			context.emit("automationPoint.changed", {{"lane", lane.id}, {"points", changed}});
+			announcePoints(lane, trim, "automationPoint.changed", changed, context);
 			return {{"points", changed}};
 		}
 
-		Json removeAutomationPoints(Project& project, CommandContext& context)
+		Json removeAutomationPoints(Project& project, CommandContext& context, bool trim)
 		{
 			const Json& parameters = context.parameters();
 			AutomationLane& lane = find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
 			const auto ids = parameters.at("points").get<std::vector<ObjectId>>();
+			std::map<ObjectId, AutomationPoint>& edited = editedPoints(lane, trim);
 			for (const ObjectId id : ids)
-				require(lane.points.count(id) != 0,
-					"no automation point " + idText(id) + " in automation lane " + idText(lane.id));
+				require(edited.count(id) != 0,
+					"no " + std::string(trim ? "trim " : "automation ") + "point " + idText(id) +
+						" in automation lane " + idText(lane.id));
 			for (const ObjectId id : ids)
-				lane.points.erase(id);
-			context.emit("automationPoint.removed", {{"lane", lane.id}, {"points", ids}});
+				edited.erase(id);
+			announcePoints(lane, trim, "automationPoint.removed", ids, context);
 			return Json::object();
 		}
 
@@ -1508,12 +1528,23 @@ namespace gnubase::engine
 			{
 				if (lane.track != track)
 					continue;
+				// The trim curve moves with the points that move: frozen into them first (#2485).
+				const auto within = [from, end](const auto& points)
+				{
+					return std::any_of(points.begin(), points.end(), [from, end](const auto& entry)
+						{ return entry.second.position.value >= from && entry.second.position.value < end; });
+				};
+				const bool froze = (within(lane.points) || within(lane.trim)) && freezeLaneTrim(project, lane);
 				std::vector<AutomationPoint> moving;
 				for (const auto& [pointId, point] : lane.points)
 					if (point.position.value >= from && point.position.value < end)
 						moving.push_back(point);
 				if (moving.empty())
+				{
+					if (froze)
+						context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 					continue;
+				}
 				for (auto point = lane.points.begin(); point != lane.points.end();)
 				{
 					const int64_t at = point->second.position.value;
@@ -2032,11 +2063,17 @@ namespace gnubase::engine
 					folderOutput(project, folder.parent), {}, 0.0, 0.0};
 				project.channels[channel.id] = channel;
 				folder.channel = channel.id;
-				context.emit("channel.added", {{"channel", toJson(channel)}});
+				// The folder's own mute and solo (#2726) become its channel's.
+				Channel& added = project.channels.at(channel.id);
+				added.mute = std::exchange(folder.mute, false);
+				added.solo = std::exchange(folder.solo, false);
+				context.emit("channel.added", {{"channel", toJson(added)}});
 				reroute(project, outputs, context);
 				return;
 			}
 			const ObjectId gone = std::exchange(folder.channel, 0);
+			folder.mute = project.channels.at(gone).mute;
+			folder.solo = project.channels.at(gone).solo;
 			project.channels.erase(gone);
 			context.emit("channel.removed", {{"channel", gone}});
 			for (auto lane = project.automation.begin(); lane != project.automation.end();)
@@ -2150,6 +2187,13 @@ namespace gnubase::engine
 			setTimeOffset(project, track, parameters, context); // in the new time base
 			if (parameters.contains("groupChannel"))
 				setGroupChannel(project, track, parameters.at("groupChannel").get<bool>(), context);
+			if (parameters.contains("mute") || parameters.contains("solo"))
+			{
+				require(track.type == TrackType::Folder, "only folder tracks have their own mute and solo");
+				require(track.channel == 0, "a folder with a group channel mutes and solos with the channel");
+				track.mute = parameters.value("mute", track.mute);
+				track.solo = parameters.value("solo", track.solo);
+			}
 			if (parameters.contains("groupEditing"))
 			{
 				require(track.type == TrackType::Folder, "only folder tracks have group editing");
@@ -3195,6 +3239,13 @@ namespace gnubase::engine
 						other.solo = false;
 						context.emit("channel.changed", {{"channel", toJson(other)}});
 					}
+			if (parameters.value("exclusive", false) && parameters.value("solo", false))
+				for (auto& [id, folder] : project.trackById)
+					if (folder.solo)
+					{
+						folder.solo = false;
+						context.emit("track.changed", {{"track", toJson(folder)}});
+					}
 			Json result = {{"channel", toJson(channel)}};
 			context.emit("channel.changed", result);
 			return result;
@@ -3220,7 +3271,21 @@ namespace gnubase::engine
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 				channels.push_back(id);
 			}
-			return {{"channels", std::move(channels)}};
+			// The folders' own buttons (#2726).
+			Json tracks = Json::array();
+			for (auto& [id, track] : project.trackById)
+			{
+				const Track before = track;
+				if (state == "mute")
+					track.mute = false;
+				else if (state == "solo")
+					track.solo = false;
+				if (track == before)
+					continue;
+				context.emit("track.changed", {{"track", toJson(track)}});
+				tracks.push_back(id);
+			}
+			return {{"channels", std::move(channels)}, {"tracks", std::move(tracks)}};
 		}
 
 		BusDirection busDirection(const Json& name)
@@ -4304,6 +4369,8 @@ namespace gnubase::engine
 				note.mute = item.value("mute", false);
 				note.articulations = item.value("articulations", std::vector<std::string>());
 				note.mutedArticulations = mutedArticulationsFrom(item, note, name);
+				if (item.contains("lyric"))
+					note.lyric = lyricFromJson(item.at("lyric"), name + ".lyric");
 				note.expressions = expressionsFromJson(
 					item.value("expressions", Json::array()), name + ".expressions", longestProjectTicks(project));
 				notes.push_back(note);
@@ -4688,6 +4755,9 @@ namespace gnubase::engine
 			{"note.replaceExpression", "Change note expression"},
 			{"note.split", "Split notes"},
 			{"note.glue", "Glue notes"},
+			{"lyrics.set", "Change lyrics"},
+			{"lyrics.enter", "Enter lyrics"},
+			{"lyrics.clear", "Clear lyrics"},
 			{"note.voicing", "Change chord"},
 			{"controller.add", "Add controllers"},
 			{"controller.remove", "Remove controllers"},
@@ -4753,6 +4823,7 @@ namespace gnubase::engine
 			{"automation.delete", "Delete automation"},
 			{"automation.punchOut", "Punch out automation write"},
 			{"automation.writeInput", "Write controller automation"},
+			{"automation.syncLaps", "Punch out automation write"},
 			{"automation.freezeTrim", "Freeze trim automation"},
 			{"midiFile.import", "Import MIDI file"},
 			{"audioFile.import", "Import audio files"},
@@ -5358,6 +5429,12 @@ namespace gnubase::engine
 		point.value = pass.trim ? written - original.value_or(written) : written;
 		point.shape = stepped ? AutomationShape::Step : AutomationShape::Linear;
 		curve[point.id] = point;
+		// The value the lane played there before: in trim mode the curve trimmed by the trim curve the pass started
+		// with.
+		const std::optional<double> previous = original
+			? std::optional<double>{pass.trim ? *original + trimValueAt(pass.trimBefore, at) : *original}
+			: std::nullopt;
+		pass.delta = previous ? std::optional<double>{written - *previous} : std::nullopt;
 		if (pass.trim)
 		{
 			pass.lastTrim = point.value;
@@ -5369,12 +5446,10 @@ namespace gnubase::engine
 			? AutomationWriteMode::Latch
 			: m_automationSettings.writeMode;
 		bool crossed = false;
-		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at && original)
+		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at && previous)
 		{
-			// In trim mode the previous curve is the one trimmed by the trim curve the pass started with.
-			const double previous = pass.trim ? *original + trimValueAt(pass.trimBefore, at) : *original;
 			crossed = written != pass.lastValue &&
-				((pass.lastValue - previous) * (written - previous) < 0.0 || written == previous);
+				((pass.lastValue - *previous) * (written - *previous) < 0.0 || written == *previous);
 		}
 		pass.lastAt = at;
 		pass.lastValue = written;
@@ -5677,8 +5752,7 @@ namespace gnubase::engine
 			if (lane.trim.empty() || !which(lane))
 				continue;
 			endPassOfLane(project, context, id);
-			const std::map<ObjectId, AutomationPoint> points = lane.points;
-			freezeTrim(project, lane, points, lane.trim);
+			freezeLaneTrim(project, lane);
 			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 			frozen.push_back(id);
 		}
@@ -5817,10 +5891,43 @@ namespace gnubase::engine
 		for (const auto& [id, pass] : m_automationPasses)
 			if (pass.active)
 				writing.push_back(id);
-		if (writing == m_announcedWriting)
+		Json deltas = writingDeltas();
+		if (writing == m_announcedWriting && deltas == m_announcedDeltas)
 			return;
 		m_announcedWriting = writing;
-		context.emit("automation.writing", {{"writingLanes", std::move(writing)}});
+		m_announcedDeltas = deltas;
+		context.emit(
+			"automation.writing", {{"writingLanes", std::move(writing)}, {"writingDeltas", std::move(deltas)}});
+	}
+
+	Json ProjectModel::writingDeltas() const
+	{
+		Json deltas = Json::array();
+		for (const auto& [id, pass] : m_automationPasses)
+			if (pass.active && pass.delta)
+				deltas.push_back({{"lane", id}, {"delta", *pass.delta}});
+		return deltas;
+	}
+
+	bool ProjectModel::endLappedPasses(Project& project, CommandContext& context, const Json& transport)
+	{
+		// A pass whose lane saw the cycle lap or the arranger turn since its last write punches out where playback was,
+		// and a held control blocks the lane until it is released, as the lane's next write would (p. 894).
+		std::vector<ObjectId> lapped;
+		for (const auto& [id, pass] : m_automationPasses)
+			if (pass.active &&
+				(pass.lap != transport.at("laps").get<uint64_t>() ||
+					pass.arrangerJumps != transport.at("arrangerJumps").get<uint64_t>()))
+				lapped.push_back(id);
+		for (const ObjectId id : lapped)
+		{
+			AutomationPass& pass = m_automationPasses.at(id);
+			const bool held = pass.held;
+			punchOutLane(project, context, project.automation.at(id), pass, transport, false);
+			if (!project.automationSettings.continueOnTransportJump && held)
+				m_automationPasses[id].blocked = true;
+		}
+		return !lapped.empty();
 	}
 
 	namespace
@@ -5990,6 +6097,16 @@ namespace gnubase::engine
 			return;
 		m_project.workspaces = std::move(workspaces);
 		publish();
+	}
+
+	void ProjectModel::setMaxUndoSteps(size_t maxSteps, CommandContext* context)
+	{
+		if (m_history.maxSteps() == maxSteps)
+			return;
+		m_history.setMaxSteps(maxSteps);
+		deleteUnfrozenFiles(false);
+		if (context != nullptr)
+			announceHistory(*context);
 	}
 
 	void ProjectModel::markDefaultQuickControlsPending(ObjectId track)
@@ -6476,16 +6593,19 @@ namespace gnubase::engine
 			[this](CommandContext& context) { return undoOrRedo(context, Direction::Redo, Only::Sampler); });
 		addControl(engine,
 			{"history.set", 1,
-				"Sets the maximum number of undo steps (0: no limit). The oldest steps beyond it are dropped. A "
-				"setting, so it stays when a new project starts.",
-				objectSchema({{"maxSteps", {{"type", "integer"}}}}, {"maxSteps"}), Json::object(), false},
-			[this](CommandContext& context)
+				"Sets the maximum number of undo steps (0: no limit), the user setting editing.maxUndoSteps and the "
+				"preferences dialog's Maximum Undo Steps (reference manual p. 112). The oldest steps beyond it are "
+				"dropped. A setting, so it stays when a new project starts.",
+				objectSchema({{"maxSteps", {{"type", "integer"}, {"minimum", 0}, {"maximum", 100000}}}}, {"maxSteps"}),
+				Json::object(), false},
+			[this, &engine](CommandContext& context)
 			{
 				const auto maxSteps = context.parameters().at("maxSteps").get<int64_t>();
 				require(maxSteps >= 0, "maxSteps must not be negative");
-				m_history.setMaxSteps(static_cast<size_t>(maxSteps));
-				deleteUnfrozenFiles(false);
-				announceHistory(context);
+				if (engine.setting("editing.maxUndoSteps").get<int64_t>() != maxSteps)
+					engine.setSettings(context, {{"editing.maxUndoSteps", maxSteps}});
+				else
+					announceHistory(context);
 				return Json::object();
 			});
 		addControl(engine,
@@ -7204,12 +7324,18 @@ namespace gnubase::engine
 				"its own (reference manual pp. 888, 894), saved with the project: while it or automation.set's trim "
 				"is on, write passes on the track's volume lanes trim them; with automation.set's freezeTrim "
 				"onLeavingTrimMode, the track leaving trim mode (its trimAutomation off while trim is off) freezes "
-				"its trim curves in this undo step.",
+				"its trim curves in this undo step. mute and solo, for a folder without a group channel, are its own "
+				"buttons (reference manual p. 221), saved with the project: while mute is on, every track inside it, "
+				"nested folders included, is silent as if its own mute button were on, and while solo is on, they "
+				"are heard as if each were soloed, with the other soloed channels (channel.set); the tracks' own "
+				"buttons don't change. A folder that gets a group channel gives them to the channel, and takes "
+				"them back from it.",
 				objectSchema(
-					{{"track", idSchema}, {"name", stringSchema}, {"color", color}, {"timeBase", timeBases},
-						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
-						{"enabled", booleanSchema}, {"groupChannel", booleanSchema}, {"groupEditing", booleanSchema},
-						{"picture", stringSchema}, {"drumMap", idSchema}, {"articulationMap", idSchema},
+					{{"track", idSchema}, {"name", stringSchema}, {"mute", booleanSchema}, {"solo", booleanSchema},
+						{"color", color}, {"timeBase", timeBases}, {"timeFormat", timeFormats},
+						{"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema}, {"enabled", booleanSchema},
+						{"groupChannel", booleanSchema}, {"groupEditing", booleanSchema}, {"picture", stringSchema},
+						{"drumMap", idSchema}, {"articulationMap", idSchema},
 						{"nameList", enumSchema({"none", "gm", "pads", "device"})},
 						{"pitchbendGrid",
 							objectSchema({{"show", booleanSchema}, {"snap", booleanSchema},
@@ -7345,8 +7471,7 @@ namespace gnubase::engine
 				"while any channel is "
 				"soloed (solo), only the soloed ones, the channels they play through (groups, instruments) and the "
 				"channels that play into them are heard; exclusive with solo true turns every other channel's solo "
-				"off, "
-				"and does nothing without it; "
+				"off, and every folder's own solo (track.set), and does nothing without it; "
 				"soloDefeat keeps a channel and the channels it plays through heard while others are soloed. listen "
 				"(not MIDI channels) also plays the channel after its fader on the monitoring bus, the main mix, which "
 				"is turned down to the user setting audio.listenDim while any channel listens; the listening channels "
@@ -7540,10 +7665,14 @@ namespace gnubase::engine
 			{"channel.deactivateAll", 1,
 				"Turns a state off on every channel, as the mixer toolbar's Deactivate All Mute, Solo and Listen "
 				"States buttons do: mute, solo (with solo defeat) or listen. One undo step. Returns the channels "
-				"that changed.",
+				"that changed, and the folders without a group channel whose own mute or solo (track.set) it turned "
+				"off.",
 				objectSchema({{"state", enumSchema({"mute", "solo", "listen"})}}, {"state"}),
-				Json{{"type", "object"}, {"properties", {{"channels", {{"type", "array"}, {"items", idSchema}}}}},
-					{"required", {"channels"}}},
+				Json{{"type", "object"},
+					{"properties",
+						{{"channels", {{"type", "array"}, {"items", idSchema}}},
+							{"tracks", {{"type", "array"}, {"items", idSchema}}}}},
+					{"required", {"channels", "tracks"}}},
 				false},
 			deactivateAll);
 
@@ -7774,7 +7903,8 @@ namespace gnubase::engine
 				{"velocity", numberSchema}, {"releaseVelocity", numberSchema}, {"channel", integerSchema},
 				{"probability", numberSchema}, {"velocityVariance", numberSchema}, {"voice", integerSchema},
 				{"mute", booleanSchema}, {"articulations", arraySchema(stringSchema)},
-				{"mutedArticulations", arraySchema(stringSchema)}, {"expressions", expressionsSchema()}},
+				{"mutedArticulations", arraySchema(stringSchema)}, {"lyric", lyricSchema()},
+				{"expressions", expressionsSchema()}},
 			{"position", "length", "pitch", "velocity"});
 		add(engine,
 			{"note.add", 1,
@@ -7787,7 +7917,9 @@ namespace gnubase::engine
 				"mute, true for a note that doesn't play (the mute "
 				"tool's, default false). articulations are the attributes of the track's articulation map "
 				"(articulationMap.add) that the note has, by name, and mutedArticulations those of them that are "
-				"muted, as the mute tool mutes them: they select no sound slot. expressions are its per-note "
+				"muted, as the mute tool mutes them: they select no sound slot. lyric is its syllable {text, hyphen, "
+				"extender, language, phonemes} (#1860; lyrics.set types it): hyphen joins it to the next syllable of "
+				"the word, extender holds an earlier syllable over the note. expressions are its per-note "
 				"expression: points {type, position, value}, position in ticks from the note's start (at most "
 				"the longest project's end, also past the note's end), type "
 				"volume (a linear gain 0-4), pan (0-1, 0.5 the center), tuning (semitones, -120 to 120), vibrato, "
@@ -7999,6 +8131,19 @@ namespace gnubase::engine
 				{{"type", "object"}, {"properties", {{"lanes", {{"type", "array"}}}}}, {"required", {"lanes"}}}, true},
 			[](Project& project, CommandContext& context) { return listAutomationLanes(project, context); });
 
+		// Whether an automationPoint command edits the lane's trim curve instead of its points: with Trim on for the
+		// lane's track, as automation.set's trim or the track's own say, all editing affects the trim curve of a volume
+		// lane (reference manual p. 888); trim in the parameters says it either way (#2485).
+		const auto editsTrim = [this](const Project& project, const Json& parameters)
+		{
+			const AutomationLane& lane =
+				find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
+			const bool volume = lane.target.type == AutomationTargetType::Volume;
+			const bool trim = parameters.contains("trim") ? parameters.at("trim").get<bool>()
+														  : volume && inTrimMode(project.trackById.at(lane.track));
+			require(!trim || volume, "only volume lanes have a trim curve");
+			return trim;
+		};
 		const Json point = objectSchema({{"position", idSchema}, {"value", numberSchema}, {"shape", shape},
 											{"curve", numberSchema}, {"terminator", booleanSchema}},
 			{"position", "value"});
@@ -8013,25 +8158,36 @@ namespace gnubase::engine
 				"after the last point the last one's; points at one position make a jump. A ramp of volume moves the "
 				"gain in a straight line. terminator (default false) ends the curve at the point: up to the next point "
 				"the parameter has its static value, a gap. With virgin territory (automation.set) there are gaps "
-				"before the first and after the last point too.",
-				objectSchema({{"lane", idSchema}, {"points", arraySchema(point)}}, {"lane", "points"}), pointsResult,
-				false},
-			addAutomationPoints);
+				"before the first and after the last point too. With trim on (default while Trim is on for the lane's "
+				"track, automation.set and track.set; only volume lanes have a trim curve), the points are the trim "
+				"curve's instead, whose values are changes in dB as automationLane.set's trim takes them, and the "
+				"lane's own points stay as they are (reference manual p. 888). The commands below work on the trim "
+				"curve the same way.",
+				objectSchema(
+					{{"lane", idSchema}, {"points", arraySchema(point)}, {"trim", booleanSchema}}, {"lane", "points"}),
+				pointsResult, false},
+			[editsTrim](Project& project, CommandContext& context)
+			{ return addAutomationPoints(project, context, editsTrim(project, context.parameters())); });
 		const Json change = objectSchema({{"id", idSchema}, {"position", idSchema}, {"value", numberSchema},
 											 {"shape", shape}, {"curve", numberSchema}, {"terminator", booleanSchema}},
 			{"id"});
 		add(engine,
 			{"automationPoint.set", 1,
 				"Changes points of an automation lane: their position, at most the longest project's end (see "
-				"audioEvent.add), value, shape, curve or terminator (see automationPoint.add).",
-				objectSchema({{"lane", idSchema}, {"points", arraySchema(change)}}, {"lane", "points"}), pointsResult,
-				false},
-			setAutomationPoints);
+				"audioEvent.add), value, shape, curve or terminator (see automationPoint.add, also for trim).",
+				objectSchema(
+					{{"lane", idSchema}, {"points", arraySchema(change)}, {"trim", booleanSchema}}, {"lane", "points"}),
+				pointsResult, false},
+			[editsTrim](Project& project, CommandContext& context)
+			{ return setAutomationPoints(project, context, editsTrim(project, context.parameters())); });
 		add(engine,
-			{"automationPoint.remove", 1, "Removes points from an automation lane.",
-				objectSchema({{"lane", idSchema}, {"points", arraySchema(idSchema)}}, {"lane", "points"}), noResult,
-				false},
-			removeAutomationPoints);
+			{"automationPoint.remove", 1,
+				"Removes points from an automation lane, or with trim from its trim curve (see automationPoint.add).",
+				objectSchema({{"lane", idSchema}, {"points", arraySchema(idSchema)}, {"trim", booleanSchema}},
+					{"lane", "points"}),
+				noResult, false},
+			[editsTrim](Project& project, CommandContext& context)
+			{ return removeAutomationPoints(project, context, editsTrim(project, context.parameters())); });
 
 		// The automation settings (automation.get and automation.set). followsEvents, the write mode, trim and the
 		// fill options of the Operations page (#122, reference manual pp. 884-891) are the user's, kept across
@@ -8061,12 +8217,15 @@ namespace gnubase::engine
 					{"lastTouchedParameter", enumSchema({"off", "atTop", "nextAutomationTrack"})},
 					{"returnTime", {{"type", "number"}}}, {"reductionLevel", {{"type", "number"}}},
 					{"spikeDetectionRange", {{"type", "number"}}}, {"freezeTrim", {{"type", "string"}}},
-					{"writingLanes", {{"type", "array"}, {"items", idSchema}}}}},
+					{"writingLanes", {{"type", "array"}, {"items", idSchema}}},
+					{"writingDeltas",
+						arraySchema(
+							objectSchema({{"lane", idSchema}, {"delta", {{"type", "number"}}}}, {"lane", "delta"}))}}},
 			{"required",
 				{"followsEvents", "virginTerritory", "writeMode", "trim", "fillToPunch", "fillToStart", "fillToEnd",
 					"fillLoop", "fillGaps", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite",
 					"lastTouchedParameter", "returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim",
-					"writingLanes"}}};
+					"writingLanes", "writingDeltas"}}};
 		const auto settingsJson = [this]()
 		{
 			const AutomationUserSettings& settings = m_automationSettings;
@@ -8080,6 +8239,7 @@ namespace gnubase::engine
 				if (pass.active)
 					writing.push_back(id);
 			result["writingLanes"] = std::move(writing);
+			result["writingDeltas"] = writingDeltas();
 			return result;
 		};
 		addControl(engine,
@@ -8444,6 +8604,32 @@ namespace gnubase::engine
 			{
 				if (!writeControllerAutomation(project, context))
 					context.markUnchanged(); // nothing written: no modified project without an undo step
+				return Json::object();
+			});
+
+		// A write pass that the cycle's lap or an arranger turn ended is punched out when the audio thread plays it,
+		// not only at the lane's next write (#2461).
+		add(engine,
+			{"automation.syncLaps", 1,
+				"Punches out the write passes that playback's cycle lap (the right locator reached in cycle mode, "
+				"reference manual p. 885) or an arranger turn (p. 894) ended since their last write, where playback "
+				"was, and blocks the lane of one whose control is still held until it is released, as the lane's next "
+				"write would. Until then automation.get's writingLanes, the event automation.writing and the W buttons "
+				"showed the lane as writing. The engine posts this command itself when the audio thread played a lap "
+				"or turn, so clients need not call it. One undo step, and none when no pass ended.",
+				objectSchema({}), noResult, false},
+			[this](Project& project, CommandContext& context)
+			{
+				// What the lane's queued writes carry comes first, so that the take keeps them (#70).
+				const Json transport = context.call("transport.get");
+				bool wrote = writeControllerAutomation(project, context, transport);
+				wrote = flushPluginChanges(project, context, transport) || wrote;
+				wrote = endLappedPasses(project, context, transport) || wrote;
+				if (!wrote)
+				{
+					context.markUnchanged(); // nothing ended: no modified project without an undo step
+					context.leaveOutOfLog(); // the engine's own run that changed nothing
+				}
 				return Json::object();
 			});
 

@@ -84,6 +84,22 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   panner, before sample rate conversion, normalization and dither; split files are normalized individually. Naming
   conflicts, overwrite staging and cancellation cleanup apply to every resulting file. Quick export, render in place and
   freeze keep their interleaved defaults.
+- **Naming schemes** (pp. 1486-1488). `namingScheme` names the files by `attributes` instead of `name`, or `name -
+  <channel name>` for several channels, joined by `separator` (default ` - `): `name` (the export's `name`), `freeText`
+  (its `text`, which only this attribute has), `channelNumber` (the bus's position among the busses, or the track's
+  among the tracks with a channel, from 1), `channelType` (the track's type, or `bus`), `channelName`, `projectName`
+  and `counter`, which counts the channels of the export, from `counterStart` (default 1), padded with zeros to
+  `digits` (default 1); all files of a channel, such as the speakers of a split export, share its number. Empty parts, such as an empty free text or a project without a name, are left out, and a scheme that
+  gives no name is refused before a folder is made. A split file's speaker suffix, the extension and the unique-name
+  numbers come after it, so the preview names the channel and a split file adds its suffix (`x_1-L`). `mixdown.namingPreview` takes `name`, `channels` and `namingScheme` and returns each
+  channel's `{channel, name}`, without the extension, as the files will be called; it changes nothing. Saved export
+  queue definitions keep their scheme. Naming scheme presets, and the cycle marker attributes, wait for those ranges.
+- **Real-time export** (p. 1485). `realTime` renders as slowly as playback would: a block is ready when its last frame
+  would have played, so an export takes at least as long as its range, the tail and the latency it skips, and the
+  private plugins are in real-time mode instead of offline mode, for plugins that need time to settle. Their out-of-process
+  blocks wait as long as an offline render's do, so a slow block is never written as a silent gap. The audio is that
+  of an offline export. Cancelling ends the wait at once. Quick export stays offline. No external devices are
+  involved in the private render yet, so nothing else changes.
 - **Two passes per file.** As it renders, each file is written at 32-bit float, after the sample rate conversion, into a
   part file next to it (`<file>.part`), which measures its peak and where its last audible sample is. Then the part file
   is copied into the file's format, with the gain and the dither, and removed. A failed export removes its part files
@@ -217,6 +233,13 @@ and export include this file. Unreadable preset entries are reported in `problem
   preferences. Other file types disable these controls and omit the chunk. Selecting a saved job restores its strings.
   Name Conflicts offers Unique File Names and Overwrite Existing Files, using the existing engine conflict policy;
   presets leave this choice alone. Always Ask remains pending.
+- **Naming scheme and Real Time Export.** Set up Naming Scheme expands a section (reference manual pp. 1486-1488) with
+  Use Naming Scheme, an attribute selector with Add Attribute, a Free Text field for the Free Text attribute, the
+  Result list with Remove Last and Clear, the Separator, Counter Start and Digits, and a Preview of the checked
+  channels' file names from `mixdown.namingPreview`, asked for only while a scheme is in use. Export and Add to Queue
+  send the scheme as `namingScheme`; selecting a saved job restores it, or clears it for a job without one. Real Time
+  Export, next to Keep Dialog Open, sends `realTime`, restored from saved jobs the same way. The section starts
+  collapsed.
 - **Start Queue Export** calls `mixdown.queueExport` and closes the settings dialog once accepted. The shared render
   progress shows the current phase/channel and remaining job count from the engine, with Cancel for the entire queue. An
   elapsed-time estimate uses overall job progress, initially showing that it is estimating, then remaining seconds and
@@ -230,12 +253,13 @@ and export include this file. Unreadable preset entries are reported in `problem
 
 - MP3 and Ogg Vorbis files, deferred to #2412 in M19 by the maintainer because they need encoders as new dependencies
   (pp. 1498, 1500). No encoder libraries are added here. Also pending: 8-bit files.
-- Real-time export (p. 1485), with the meters updating.
+- Meters updating during a real-time export (Update Display, p. 1486) and external effects and instruments, which a
+  private render doesn't reach.
 - Cycle marker and arranger ranges (p. 1480), and the Effects choices for several channels: dry, and through groups,
   sends and the master (p. 1484).
 - Marker and iXML chunks.
-- Naming schemes (pp. 1486–1488); Always Ask for conflicts; After Export (create an audio track, insert into the pool,
-  new project).
+- Naming scheme presets (p. 1487), the cycle marker attributes and Set to Project Name / Auto Update Name (p. 1481);
+  Always Ask for conflicts; After Export (create an audio track, insert into the pool, new project).
 - Syncing the channel selection with the mixer; the project Mixdown and Audio folder shortcuts.
 - AIFF files with 32- and 64-bit float samples (p. 1497).
 - Rendering from before the range, so that the effects of events before it are heard in it (p. 1490).
@@ -256,6 +280,13 @@ MIDI played into the live engine with `midi.inject` stays out of an export. `tes
 that a second client can edit and remove an exported track while the job is held, without changing its audio, and that
 exports take no track locks. `tests/mixdown_ui_tests.cpp` drives the real export dialog, the render progress and Cancel
 through the automation API.
+
+The naming scheme cases in `tests/mixdown_tests.cpp` compare the preview with the exported files for every attribute,
+the counter's start and padding, characters that file systems refuse, empty parts and busses, and check what a scheme
+may not be before a folder is made. The real-time cases check that an export takes at least as long as its range and
+writes the audio of an offline one, that a plugin whose blocks are later than the real-time deadline still gives that audio, that cancelling it ends it, and, in `tests/renderinplace_tests.cpp`, that its plugins
+are activated and process in real-time mode. A small-window case in `tests/mixdown_ui_tests.cpp` builds a scheme in the
+dialog, checks its preview, saves and restores it with Real Time Export in the queue and exports the named file.
 
 `tests/exportqueue_tests.cpp` checks captured defaults and range rates, the 20-entry limit, ordered add/update/remove
 and clear, atomic rejection of invalid settings and audio targets, save/load, old and malformed data, missing channel

@@ -54,10 +54,10 @@ waits for `plugins.scanned` after `plugins.scan` returns.
 ## Hiding and the blocklist
 
 `plugins.setHidden` takes a `plugin` id and `hidden`: a hidden plugin (reference manual p. 1005) stays out of the
-plugin selectors and is grayed out in the collections, which still hold it. `plugins.reactivate` takes `plugins`
-ids off the blocklist (pp. 1005–1006); each must be on it, and it starts a rescan of their files at once on the plugin
-job thread (p. 1005: the reference rescans the plug-in), forcing the scan past the cache, so the command returns at
-once and `plugins.scanned` follows: a file that still crashes, hangs or cannot be loaded goes back on the blocklist by
+plugin selectors, and the collections still hold it (the window's lists show it as Hidden). `plugins.reactivate`
+takes `plugins` ids off the blocklist (pp. 1005–1006); each must be on it, and it starts a rescan of their files at
+once on the plugin job thread (p. 1005: the reference rescans the plug-in), forcing the scan past the cache, so the
+command returns at once and `plugins.scanned` follows: a file that still crashes, hangs or cannot be loaded goes back on the blocklist by
 its path, and one that loads comes off it and its plugins become known.
 
 Both are user settings: `plugins.hidden`, the hidden ids, and `plugins.blocklist`, the blocklisted plugins with their
@@ -85,7 +85,7 @@ Collections are per kind of plugin (pp. 1000–1004): `effect`, `instrument`, `n
 own set of collections and their own active collection, each with a Default. Only the active collection's plugins
 are shown in that kind's selectors. A collection's `entries` are an ordered list of `{"type": "plugin", "id": ...}`,
 `{"type": "folder", "name": ..., "plugins": [...]}` and `{"type": "separator"}`; plugin ids the engine doesn't know
-stay, grayed out.
+stay (the window shows them as unavailable).
 
 - `plugins.collectionAdd` `kind` `name`, and `all: true` for every known plugin of the kind or `copy` for another of
   the kind's collections (`Default` for the default one).
@@ -104,10 +104,31 @@ The collections are the `plugins.collections` user setting, one part per kind: `
 entries by name. All the commands emit `plugins.changed` with the changed kind's collections and active one, and
 change the setting with `Engine::modifySetting`, so another GNUbase process's changes stay.
 
-## Not yet
+## The window
 
-The window's Scan button and Blocklist tab; the plugin manager window's own panel is still to come. The AU, LV2 and
-FST adapters do not exist yet, so only CLAP and VST3 files can be scanned.
+Studio > Plug-in Manager (`window.pluginManager`, `resources/ui/plugin-manager.rml`) opens the window; its Lua reads
+`plugins.get` and follows `plugins.changed` and `plugins.scanned`, and changes anything only through the commands above.
+
+- **Lists.** A tab per kind (Effects, Instruments, Note Effects, Other) lists the known plugins that are not
+  blocklisted, with their vendor, format, version and whether they are hidden. A click on a column's head sorts by it,
+  and the search field keeps the plugins whose names contain its text (p. 1002). The Blocklist tab lists the
+  blocklisted plugins with their id, file and reason; Reactivate takes the selected ones off it (p. 1005).
+- **Information.** Show Plug-in Information (on by default) shows the selected plugin's name, vendor, version, format,
+  file, features, collections and instances, and its Hide check box runs `plugins.setHidden` for the selected plugins
+  (p. 1005).
+- **Collections.** The pane shows the collections of the tab's kind (the Blocklist tab keeps the last kind): choosing
+  one activates it. New Collection, Add All Plug-ins and Copy Collection make a collection named in the name field,
+  Rename and Delete Collection change the active one, and for a collection other than the Default, Add Selected puts the
+  list's selected plugins at its end or into the selected folder, New Folder (named in the field) and Separator add
+  those entries, and Remove takes the selected entries out. Plugins the engine doesn't know, or that are blocklisted,
+  show as unavailable.
+- **Scan.** Scan for New and Blocked Plug-ins runs `plugins.scan`, which the window follows through `plugins.scanned`.
+
+Not yet: drag and drop in the collections (the buttons do the same), Sort By Category and By Vendor, Remove Unavailable
+Plug-ins from All Collections, the display options that need the project or the scan (plugins used in the active
+project, 64-bit float processing, hiding the plugins of the active collection), the plug-in report, the VST 2 path
+settings, and the information window of system components (pp. 572-574). The AU, LV2 and FST adapters do not exist
+yet, so only CLAP and VST3 files can be scanned.
 
 ## Tests
 
@@ -127,6 +148,16 @@ FST adapters do not exist yet, so only CLAP and VST3 files can be scanned.
   finding the plugins in a temporary `plugins.folders` folder, a startup scan finding them the same way when the engine
   starts, a plugin loading while the startup scan of a hanging file is still running, and safe mode skipping the startup
   scan. Tests set the isolation switch so none scans the machine's installed plugins.
+- `tests/pluginmanager_ui_tests.cpp`: Studio > Plug-in Manager lists the effects, the search narrows them, a row's
+  selection fills the information, Hide hides and shows the plugin; the collections pane makes a collection, adds the
+  selected plugin, a folder and a separator, removes an entry, renames and deletes it, with the Default one left
+  uneditable; the Blocklist tab lists a blocklisted plugin and Reactivate takes it off. With the test plugins loaded
+  through the tests' plugin host (`test:gain`, `test:synth`): the Effects and Instruments tabs list them with their
+  vendor, format and version, the information shows a running instance, and Hide hides the selected plugin; a click on
+  a column head, a search and a reload from `plugins.changed` keep the selection on the same plugin; the collections
+  pane chooses a collection, makes one with Add All Plug-ins and Copy Collection, adds plugins into selected folders
+  and removes plugins from inside two folders at once; Show Plug-in Information off and on, and a blocklisted test
+  plugin moving to the Blocklist tab and back with Reactivate.
 - `tests/inspector_tests.cpp`: the insert effect selector leaves out an effect hidden through `plugins.setHidden`
   while it is open, while a loaded slot keeps its name and panel; shown again, the selector lists it again.
 - `tests/addtrack_tests.cpp`: the add track dialog's instrument choice leaves out an instrument hidden through

@@ -238,7 +238,10 @@ keys, so Delete deletes the notes, not the project window's selected events.
   the channel 1-16 and the Articulations, the attributes of the track's articulation map that the note has, names
   separated by commas ([articulation-maps.md](articulation-maps.md)). A value typed moves every selected note by as much
   as the first one's changes; a start before a note's part's start moves them only as far as that. The channel and the
-  attributes are set for all. With a controller event of a lane selected last, the info line shows that event's Type
+  attributes are set for all. The Lyric field (#1860, [lyrics.md](lyrics.md)) shows the first note's syllable, and
+  the notes show theirs in their boxes: the text typed goes over the notes from the first selected one on, a syllable
+  each (`lyrics.enter`), and the selection moves to the note after the last. With a controller event of a lane selected
+  last, the info line shows that event's Type
   (the lane's name), Start position in the ruler's format, Value in the same units the list editor shows
   (`controllerValueMidi1`, `pitchBendValueMidi1` and `parameterValueMidi1` of ui/controllerlanes.h: MIDI 1.0's 0-127,
   -8192 to 8191, 14 bits, or a program change's program number), Channel 1-16 and Curve Type as a drop-down list of Step
@@ -267,6 +270,18 @@ keys, so Delete deletes the notes, not the project window's selected events.
   with the editor's menu id suffix), which shows, hides and orders them, with presets, Show All and Reset All. The key
   editor, the drum editor and the in-place editors each have sets of their own, so hiding a section in one hides it
   in the editors of that kind in the window, and the window's layout keeps it.
+- **Marker lines** (#2727, pp. 422, 425-426, [markers.md](markers.md)): a line at each marker behind the notes of the
+  note display and across the controller lanes: `.key-editor-marker-line` in the layer `.key-editor-marker-lines` of
+  `.key-editor-grid`, and `.lane-marker-line` in the layer `.lane-marker-lines`, the first child of every lane's
+  `.controller-lane-area`. Which markers follows the user setting `ui.markerLines` as the project window's lines do:
+  `active` shows the active marker track's position markers and the start and end of its cycle markers, `all` every
+  marker track's, `off` none. The editor reads the markers from the project it shows (`ui::readMarkers`, so every
+  history step that changes a marker, a marker track or the active one redraws them) and follows `settings.changed`
+  at once, with no reopening; code puts each line in percent of the time axis like the notes, so that they follow
+  the horizontal zoom (a line outside the time axis is `.off`), the in-place editor's project timeline and the drum
+  editor, which has the same note display. The layers and lines take no pointer events, so the notes and the
+  controller lanes get every press as before. The themes color the lines (`tools/skin/generate.py`) as the project
+  window's.
 - **Clicking a part** in the row of parts activates it, as `MidiEditor` handles clicks on `[part]` (p. 1152); a click
   on a note activates its part too.
 
@@ -280,6 +295,11 @@ notes at their edges, pp. 287-288) and the info line's Range Start, Range End an
 
 ## Checks
 
+- `tests/keyeditormarkers_ui_tests.cpp`: the marker lines for the active marker track, every track and none by
+  `ui.markerLines`, at the cycle markers' two ends, in the note display and on the Velocity lane; following a moved,
+  removed and added marker, undo and the setting; alignment with the notes after the Zoom tool, lines outside the time
+  axis `.off`; a click on a note and a drag on a velocity bar on the line's pixel; the drum editor and the in-place
+  editor on the project window's timeline.
 - `tests/keyeditor_tests.cpp`: the selection as view state of the editable parts, refused for notes that don't exist
   or parts that aren't editable, leaving with removed notes and with closing; the selection range as view state, null
   and refused starts, cleared on closing; step input of notes and chords with

@@ -2,8 +2,8 @@
 
 The pool lists every clip and media file of the project and manages them (#93, reference manual pp. 739-760): folders
 that organize clips, which clips are used, missing files and where they went, removing unused media, importing into the
-pool, inserting clips into the project (#2721) and conforming files to the project's sample rate. The engine commands
-are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPanel` (`src/ui/poolpanel.h`).
+pool, inserting clips into the project (#2721), auditioning clips and conforming files to the project's sample rate. The
+engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPanel` (`src/ui/poolpanel.h`).
 
 ## Engine
 
@@ -170,6 +170,15 @@ are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPanel` (`src/ui/poo
   sampler tracks and drum pads play, which the Used column counts (`LevelSteps`). It reads the pool only while it shows
   (`Docking::showing`, [docking.md](docking.md)): behind another tab or in a hidden zone it notes that the pool
   changed, and `AppUi`'s step reads it once the panel shows again.
+- **Auditioning** (pp. 743, 753, #2764). The toolbar's Audition button (`#pool-audition`, `.checked` while an audition
+  plays from `audition.changed`) plays the first selected audio clip from its start to its end with its fades
+  (`audition.start` with `clip`, `position` 0 and `end` at the clip's length) and stops it with `audition.stop`;
+  clicking it again while that clip plays stops it, and selecting another clip and clicking it plays that one. With the
+  user setting `transport.playbackToggleLocalPreview` on (on by default, Preferences > Transport, p. 1616), Space over
+  the pool with an audio clip selected toggles the same preview instead of `transport.toggle`; off, or with a folder or
+  nothing selected, and in a name field, a drop-down list or on a focused button, Space does what it otherwise does.
+  Only audio clips are auditioned: folder rows are ignored, and a refusal shows in the message line as "Audition failed:
+  ..." with `.error`.
 - **Messages.** `#pool-message` says what the last pool command did: how many missing files Find Missing Files found,
   what Remove Unused Media and Remove Missing Files removed, how many files Conform Files converted, how many files
   Prepare Archive copied and how many media files and tracks it left alone because they changed meanwhile (`changed`,
@@ -219,10 +228,10 @@ The Trash folder and emptying it, which deletes files from disk (p. 747), and th
 removing (Remove from Pool is what GNUbase does); renaming files on disk with their clips; the Video folder, regions,
 the Record folder and Set Pool Record Folder; the Resolve Missing Files dialog when a project with missing files opens,
 Browse for File and the Search for File dialog (`media.relink` and `media.locate` do their work); the search section;
-auditioning; the Musical Mode, Tempo, Sign., Algorithm, Type, Date, Origin Time, Image and Reel Name columns, and with
-them their View/Attributes items; setting a clip's snap point in the sample editor (`clip.set snapPoint` sets it through
-the API); Minimize File, New Version, Reconstruct, pool files and libraries; converting to other bit depths, channels
-and file formats (only the sample rate is conformed); a theme color for missing clips.
+the Musical Mode, Tempo, Sign., Algorithm, Type, Date, Origin Time, Image and Reel Name columns, and with them their
+View/Attributes items; setting a clip's snap point in the sample editor (`clip.set snapPoint` sets it through the API);
+Minimize File, New Version, Reconstruct, pool files and libraries; converting to other bit depths, channels and file
+formats (only the sample rate is conformed); a theme color for missing clips.
 
 ## Checks
 
@@ -311,4 +320,6 @@ couldn't remove (`failed`) named with `.error`. `tests/docking_tests.cpp` checks
 inserts selected clips through Media > Insert into Project on one track, on separate tracks and without a selected track
 on a new track, with a missing clip, snap-point alignment, one-step undo and the Used column following; and drags clips
 into an audio lane with snap on, below the tracks to a new audio track, and with Shift onto an event to replace its
-clip.
+clip. It also auditions clips through the toolbar's Audition button and Space with
+`transport.playbackToggleLocalPreview` on and off, checks the button from `audition.changed` including a clip that plays
+to its end, and shows an audition failure in the message line.

@@ -3,6 +3,7 @@
 
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
+#include "engine/midi/controllernames.h"
 #include "engine/midi/functions.h"
 #include "engine/midi/harmony.h"
 #include "engine/midi/midivalues.h"
@@ -367,6 +368,12 @@ namespace gnubase::ui
 									  if (!m_project.empty())
 										  show(m_project, m_view);
 								  }),
+		  m_names(binding,
+			  [this]
+			  {
+				  if (!m_project.empty())
+					  show(m_project, m_view);
+			  }),
 		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_playbackPosition(std::move(playbackPosition)),
 		  m_runCommand(std::move(runCommand))
 	{
@@ -994,18 +1001,32 @@ namespace gnubase::ui
 		std::string rml;
 		std::vector<time::Ticks> starts;
 		std::vector<time::Ticks> lengths;
+		std::map<uint64_t, std::string> devices; // the MIDI device of each track, for the controllers' names
 		for (const Row& row : m_rows)
 		{
 			if (!shown(row, first))
 				continue;
+			// A controller the user named shows its name in the Type column, and every controller its name and number
+			// as the tooltip (#1870).
+			std::string type = typeLabel(row.type);
+			std::string tooltip;
+			if (!row.isNote())
+			{
+				const auto device = devices.try_emplace(row.track, ControllerNames::deviceOf(m_project, row.track));
+				tooltip = m_names.label(row.type, row.number, device.first->second);
+				if (const std::string name = m_names.name(row.type, row.number, device.first->second);
+					!name.empty() && name != engine::midi::standardControllerName(row.type, row.number))
+					type = Rml::StringUtilities::EncodeRml(name);
+			}
 			starts.push_back(row.start);
 			lengths.push_back(row.isNote() ? row.length : 0);
 			rml += R"(<div class="list-row)" + std::string(row.editable ? "" : " inactive") + R"(" part=")" +
 				std::to_string(row.part) + (row.isNote() ? R"(" note=")" : R"(" controller=")") +
 				std::to_string(row.id) + R"(" type=")" + row.type +
 				R"("><span class="list-audition"><svg class="icon list-audition-arrow" )"
-				R"(src="../icons/transport-play.svg"/></span><span class="list-type">)" +
-				typeLabel(row.type) + "</span>";
+				R"(src="../icons/transport-play.svg"/></span><span class="list-type")" +
+				(tooltip.empty() ? std::string() : R"( title=")" + Rml::StringUtilities::EncodeRml(tooltip) + '"') +
+				">" + type + "</span>";
 			for (const auto& [field, name] : g_fields)
 			{
 				// SysEx's bytes are edited in the MIDI SysEx Editor, which a click on them opens (p. 1255).
