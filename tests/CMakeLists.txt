@@ -105,6 +105,7 @@ add_executable(gnubase-tests
 	fonts_tests.cpp
 	graph_tests.cpp
 	harmony_tests.cpp
+	helppanel_tests.cpp
 	history_tests.cpp
 	historypanel_tests.cpp
 	hitpoints_tests.cpp

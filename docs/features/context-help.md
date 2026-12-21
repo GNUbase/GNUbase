@@ -1,0 +1,45 @@
+# Context help
+
+The help panel tells what the element under the mouse does: its name, what it does, the keys of its command as they are
+assigned now, and a link to the docs (#1869). The reference has no such panel (its Help menu opens the manual), so this
+is GNUbase's own. The code is `ui::ContextHelp` and `ui::HelpPanel` (`src/ui/helppanel.h`); `app::AppUi` gives the
+docking system the panel.
+
+- **Opening it.** The UI command `window.help` (Window > Context Help; no default keys, the key commands dialog gives it
+  some) shows the panel as the left zone's active tab, with the zone shown, and hides it again while it shows. The panel
+  is an ordinary [docking](docking.md) panel, so it can also open in a window of its own (Open in Separate Window in the
+  tab menu): it follows the mouse in the project window and in every other window all the same. Which tab is active,
+  hidden or floating is part of the layout (`ui.layout`), so a [workspace](workspaces.md) saves it.
+- **What it shows.** Until the mouse has been over an element with help, a message says so. Then the panel shows the
+  name, in bold; the description; Key command with the keys, or "none assigned" if the command has none, only for an
+  element that runs a command; and Read more in the docs, only if the element has a page. The panel keeps what it shows
+  while the mouse is over the panel itself and over elements that have nothing to show, so its link can be reached.
+- **Where the texts come from.** `ui::helpFor` looks at the element under the mouse and then at the elements around it,
+  nearest first, and takes from each what the closer ones lack:
+
+  | Attribute | What it gives |
+  |---|---|
+  | `title` | The name: the tooltip (`data-i18n-title`). |
+  | its text | The name of a `button`, `menuitem`, `option` or `tab` without a title: its label, without the keys a menu item shows and without the items of its submenu. |
+  | `help` | The description (`data-i18n-help="help.menuBar"` supplies it from the string table). A menu, a submenu's item or a toolbar section describes all its items that say nothing of their own, so one text covers e.g. all snap types. |
+  | `command`, `parameters` | A menu item's command and parameters. Its description (the UI's or the engine's command registry, `KeyCommands::description`) is the description where no `help` is nearer, and the keys are those bound now (`KeyCommands::keysFor`), with the user's key commands, not the defaults. |
+  | `help-command` | The same for any other element that runs a command, such as a button whose `onclick` calls it. |
+  | `help-link` | A file of `docs/features`, e.g. `docking.md`, that the link opens on GitHub with the OS. |
+
+  An element none of them describes shows nothing new. Texts that C++ sets on elements it makes, such as the track list's
+  rows, need a `title` or a `help` attribute there.
+- **Following the mouse.** `ContextHelp::watch` puts a listener for `mouseover` on the root element of a window's
+  context, in the capture phase, so that it sees every document of the window, also those opened later; `AppUi` watches
+  each window as the shell updates it. The help follows the element under the mouse the moment RmlUi says the mouse
+  came over it.
+- **Through the automation API.** The panel is DOM like the rest of the UI: `ui_move` over an element and `ui_dom` on
+  `.help-panel` (`.help-name`, `.help-description`, `.help-keys`, `.help-link`) read the help for it; `ui::helpFor`
+  does so in C++ tests. The `ui_dom` of the window with the panel in a window of its own shows the same.
+- **Not yet:** help texts for the dialogs and the editors, whose controls fall back on their tooltips and labels, and
+  the mixer window's.
+- **Tests:** `tests/helppanel_tests.cpp` moves the mouse over a toolbar button and a menu item and reads the panel: name,
+  description, keys as assigned (also after a new binding) and "none assigned"; the panel keeps what it shows while
+  the mouse is in it, and its link opens the page through the app's open-URL hook; the panel in a window of its own
+  follows the mouse in the project window; `window.help` shows and hides the panel and has its menu item; and every
+  button, menu item and field of the project window's menu bar, menus and toolbar has a description from `help` or from
+  a command that the registry describes. `tests/localization_tests.cpp` checks that every `data-i18n-help` text exists.

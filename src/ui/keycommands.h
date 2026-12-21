@@ -115,6 +115,9 @@ namespace gnubase::ui
 		// it can't read or Alt on its own, which opens the menu bar, or a command and parameters that check refuses.
 		void bind(const KeyBinding& binding);
 
+		// What the command does: the description of the UI's or the engine's command, empty for one it doesn't know.
+		std::string description(const std::string& command) const;
+
 		// The keys bound to the command with these parameters, in every zone, as the platform writes them, e.g. for a
 		// menu item.
 		std::vector<std::string> keysFor(

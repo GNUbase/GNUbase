@@ -3757,6 +3757,35 @@ listview.history
 	height: 2dp;
 }
 
+/* The help panel (ui/helppanel.h): the name of the element under the mouse, what it does, its keys and a link to the
+   docs, or the empty message until the mouse was over an element with help. Parts that don't apply have .hidden. */
+.help-panel
+{
+	padding: 8dp;
+}
+
+.help-panel .hidden
+{
+	display: none;
+}
+
+.help-panel .help-name
+{
+	font-weight: bold;
+	margin-bottom: 4dp;
+}
+
+.help-panel .help-description,
+.help-panel .help-command
+{
+	margin-bottom: 6dp;
+}
+
+.help-panel .help-label
+{
+	margin-right: 4dp;
+}
+
 /* The pool (ui/poolpanel.h): a toolbar, the message line, the info line, the column headers and a tree of folders and
    clips that fills the rest of its panel. The Media column takes the room the others leave. Rows have the state
    classes .folder or .clip, and clips .missing and .unused; the message line has .error for a failure, and its row

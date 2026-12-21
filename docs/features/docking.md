@@ -62,8 +62,9 @@ editor's, [midi-editors.md](midi-editors.md), the Visibility panel has the track
 ([chord-pads.md](chord-pads.md), `window.chordPads`), the sampler panel in the lower zone
 ([sampler-track.md](sampler-track.md), `window.sampler`), the drum machine in the lower zone
 ([drum-track.md](drum-track.md), `window.drumMachine`), the edit history on the right
-([edit-history.md](edit-history.md)) and the automation panel on the right
-([automation-panel.md](automation-panel.md), `window.automation`, F6).
+([edit-history.md](edit-history.md)), the automation panel on the right
+([automation-panel.md](automation-panel.md), `window.automation`, F6) and the help panel on the left
+([context-help.md](context-help.md), `window.help`).
 `open` shows a panel as its zone's active tab, with the zone shown; a panel in a window of its own stays there, and
 its window comes to the front with the keyboard focus, restored if it is minimized, so commands such as
 `window.history` show it even when it is behind another window. The OS has the last word: it may refuse the focus to

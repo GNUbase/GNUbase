@@ -761,7 +761,7 @@ namespace gnubase::app
 		  m_themes(fontsAndThemes(resources)), m_shell(m_windows, m_renderer), m_settings(engine, m_shell, m_themes),
 		  m_binding(
 			  engine, [this] { m_shell.wake(); }, [this] { m_shell.requestRender(); }),
-		  m_keys(engine, m_binding), m_meters(engine, m_binding), m_main(m_shell.open(main)),
+		  m_keys(engine, m_binding), m_contextHelp(m_keys), m_meters(engine, m_binding), m_main(m_shell.open(main)),
 		  m_docking(engine, m_binding, m_shell, resources / "ui" / "panel-window.rml", main.hidden), m_engine(engine),
 		  m_resources(resources), m_hidden(main.hidden),
 		  m_history(m_binding.on("history.changed",
@@ -1114,6 +1114,16 @@ namespace gnubase::app
 		addMixers();
 		addEditors();
 		// The edit history (reference manual pp. 110-111), a dialog there, which Edit > History opens.
+		// The help panel (#1869, docs/features/context-help.md): what the element under the mouse does.
+		m_docking.add({"help", "Help", "project", "left", [this](Rml::Element& element)
+			{
+				return std::make_shared<ui::HelpPanel>(m_contextHelp, m_strings, element,
+					[this](const std::string& url)
+					{
+						if (m_openUrl)
+							m_openUrl(url);
+					});
+			}});
 		m_docking.add({"history", "History", "project", "right",
 			[this](Rml::Element& element) { return std::make_shared<ui::HistoryPanel>(m_binding, element); }});
 		addStrips();
@@ -1239,6 +1249,21 @@ namespace gnubase::app
 		addSamplerKeys();
 		m_keys.add({"window.drumMachine", "Shows the drum machine, which edits the selected drum track.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("drumMachine"); }});
+		// Context help shows or hides its panel, in the left zone or its own window; the user's layout keeps which.
+		m_keys.add({"window.help", "Shows or hides the help panel, which tells what the element under the mouse does.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				if (m_docking.showing("help"))
+				{
+					m_docking.setFloating("help", false);
+					m_docking.setTabHidden("help", true);
+				}
+				else
+				{
+					m_docking.setTabHidden("help", false);
+					m_docking.open("help");
+				}
+			}});
 		m_keys.add({"window.history", "Shows the edit history, where steps are undone and redone.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("history"); }});
 		// The automation panel (reference manual pp. 882-894, docs/features/automation-panel.md): Project > Automation
@@ -1971,6 +1996,13 @@ namespace gnubase::app
 		// expression lines follow the width the update of their own window gave them (#1671), not the box another
 		// window's update finds before theirs is laid out again (#1768). The in-place editors' setTimeRange does so as
 		// the project window scrolls and zooms.
+		// The help panel follows the mouse in every window, also those opened later.
+		m_shell.afterUpdate(
+			[this](ui::Window& window)
+			{
+				m_contextHelp.watch(window);
+				return false;
+			});
 		m_shell.afterUpdate(
 			[this](ui::Window& window)
 			{

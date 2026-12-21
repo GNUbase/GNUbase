@@ -450,6 +450,15 @@ namespace gnubase::ui
 		return found;
 	}
 
+	std::string KeyCommands::description(const std::string& command) const
+	{
+		if (const auto ui = m_uiCommands.find(command); ui != m_uiCommands.end())
+			return ui->second.description;
+		if (const auto engine = m_engineCommands.find(command); engine != m_engineCommands.end())
+			return engine->second.description;
+		return {};
+	}
+
 	std::vector<std::string> KeyCommands::keysFor(const std::string& command, const Json& parameters) const
 	{
 		std::vector<std::string> names;
