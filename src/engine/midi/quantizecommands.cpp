@@ -660,7 +660,9 @@ namespace gnubase::engine::midi
 				if (to == controller.position)
 					continue;
 				if (!controller.quantizeOrigin)
+				{
 					controller.quantizeOrigin = ControllerQuantizeOrigin{controller.position, to, owner->note};
+				}
 				else
 				{
 					controller.quantizeOrigin->movedTo = to;
