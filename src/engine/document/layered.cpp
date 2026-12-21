@@ -144,7 +144,7 @@ namespace gnubase::engine
 				[track](const InstrumentLayer& layer) { return layer.track == track; });
 			const auto indexOf = [&children](ObjectId other)
 			{ return static_cast<int64_t>(std::find(children.begin(), children.end(), other) - children.begin()); };
-			int64_t index = static_cast<int64_t>(children.size());
+			auto index = static_cast<int64_t>(children.size());
 			if (place + 1 != layered.layers.end())
 				index = indexOf((place + 1)->track);
 			else if (place != layered.layers.begin())
