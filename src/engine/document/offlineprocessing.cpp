@@ -486,7 +486,9 @@ namespace gnubase::engine
 				stage.write(shifted);
 			}
 			else
+			{
 				throw std::invalid_argument("unknown offline process " + type);
+			}
 			stage.copy(end, input.length);
 			stage.close();
 		}
@@ -779,7 +781,9 @@ namespace gnubase::engine
 				require(parameters.contains("process") != parameters.value("all", false),
 					"give a process to remove, or all");
 				if (parameters.contains("process"))
+				{
 					clip.processes.erase(processOf(clip, parameters));
+				}
 				else
 				{
 					require(!clip.processes.empty(), "the clip has no offline processing");
