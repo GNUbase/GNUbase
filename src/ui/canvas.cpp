@@ -145,8 +145,8 @@ namespace gnubase::ui
 
 		void polyline(Rml::Mesh& mesh, std::initializer_list<Rml::Vector2<double>> points, Colour colour, double width)
 		{
-			auto previous = points.begin();
-			for (auto point = points.begin(); point != points.end(); ++point)
+			const auto* previous = points.begin();
+			for (const auto* point = points.begin(); point != points.end(); ++point)
 			{
 				if (point != points.begin())
 					line(mesh, *previous, *point, colour, width);
@@ -206,10 +206,10 @@ namespace gnubase::ui
 			};
 			for (int letter = 0; letter < 7; ++letter)
 			{
-				const int altered =
-					((naturalPitchClass.at(static_cast<size_t>(letter)) + alterations.at(static_cast<size_t>(letter))) %
-							12 +
-						12) %
+				const int altered = (((naturalPitchClass.at(static_cast<size_t>(letter)) +
+										  alterations.at(static_cast<size_t>(letter))) %
+										 12) +
+										12) %
 					12;
 				if (altered == pitchClass)
 					return {stepOf(letter, alterations.at(static_cast<size_t>(letter))),
@@ -978,7 +978,7 @@ namespace gnubase::ui
 								ellipse(mesh, cx, cy, noteHalfWidth, halfHeight, notes);
 							shown.push_back({&*note, spelling.step, spelling.accidental, exponent, cx, cy});
 						}
-						int beats = std::max(1, part->beats);
+						const int beats = std::max(1, part->beats);
 						const int beatType = part->beatType > 0 ? part->beatType : 4;
 						int64_t beatTicks = (time::g_ticksPerQuarter * 4) / std::max(1, beatType);
 						if (beatTicks <= 0)
