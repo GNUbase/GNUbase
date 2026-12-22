@@ -44,9 +44,15 @@ namespace gnubase::engine::detail
 		constexpr uint64_t g_maxMovieBytes = 256ULL << 20U;
 		// Blocks of 1024 frames: about four days at 44.1 kHz.
 		constexpr uint64_t g_maxUnits = 1ULL << 24U;
-		// A decoder that starts in the middle of a stream needs the blocks before to catch up: the overlap of the
-		// transform, and the filter banks of SBR.
+		// What a block decodes to depends on what its decoder has decoded before: the noise generators of noise
+		// substitution and SBR run on, and SBR's settings come in a header only now and then. So a new decoder is
+		// started every so many blocks, for reading on as for a seek, which makes a block's signal depend on the
+		// block alone.
+		constexpr size_t g_gridUnits = 256;
+		// The blocks a new decoder decodes unheard first: for the overlap of the transform, and with SBR enough of
+		// them that a header is among them (encoders send one at least every second or so).
 		constexpr size_t g_prerollUnits = 4;
+		constexpr size_t g_sbrPrerollUnits = 32;
 
 		// A bounds-checked window on bytes read from a file; a read beyond it is a damaged file.
 		struct View
@@ -153,6 +159,15 @@ namespace gnubase::engine::detail
 			Span total;  // all the file's blocks hold, from its sample table
 			Span skip;   // the frames before the audio starts, the encoder's delay
 			Span length; // the frames of audio
+			// iTunSMPB's delay, padding and length added up: what all the blocks hold, in the unit the tag counts in.
+			uint64_t tagTotal = 0;
+			// A fragmented file: the audio track and its blocks' size and duration where a fragment gives none.
+			bool fragmented = false;
+			uint32_t track = 0;
+			uint32_t defaultSize = 0;
+			uint32_t defaultDuration = 0;
+			uint64_t ticks = 0; // the duration of all blocks, in the media's time scale
+			uint32_t mediaScale = 0;
 		};
 
 		void readInto(std::FILE* file, int64_t at, void* bytes, size_t size)
@@ -270,6 +285,9 @@ namespace gnubase::engine::detail
 			const uint32_t samples = sizes.u32(8);
 			const uint32_t chunkCount = offsets.u32(4);
 			const uint32_t runCount = runs.u32(4);
+			// A fragmented file's tables are empty: its movie fragments list the blocks.
+			if (stream.fragmented && samples == 0)
+				return;
 			if (samples == 0 || samples > g_maxUnits || chunkCount == 0 || runCount == 0)
 				throw ParseError("the audio has no blocks");
 			const View sizeList = sampleSize == 0 ? sizes.sub(12, static_cast<uint64_t>(samples) * 4) : View{};
@@ -363,6 +381,7 @@ namespace gnubase::engine::detail
 						return;
 					stream.skip = {numbers[1], 0, true};
 					stream.length = {numbers[3], 0, true};
+					stream.tagTotal = numbers[1] + numbers[2] + numbers[3];
 					found = true;
 				});
 			return found;
@@ -381,6 +400,22 @@ namespace gnubase::engine::detail
 			const View minf = requireBox(*mdia, fourcc("minf"), "media information (minf box)");
 			const View stbl = requireBox(minf, fourcc("stbl"), "sample table (stbl box)");
 			readSampleEntry(requireBox(stbl, fourcc("stsd"), "sample description (stsd box)"), stream);
+			stream.mediaScale = mediaScale;
+			if (const std::optional<View> extends = findBox(moov, fourcc("mvex")))
+			{
+				stream.fragmented = true;
+				const View header = requireBox(trak, fourcc("tkhd"), "track header (tkhd box)");
+				stream.track = header.u32(header.u8(0) == 1 ? 20 : 12);
+				forEachBox(*extends,
+					[&](uint32_t type, const View& trex)
+					{
+						if (type == fourcc("trex") && trex.u32(4) == stream.track)
+						{
+							stream.defaultDuration = trex.u32(12);
+							stream.defaultSize = trex.u32(16);
+						}
+					});
+			}
 			readSampleTables(stbl, fileSize, stream);
 
 			// All the blocks together last what the time-to-sample table says: the last block may be a short one.
@@ -390,7 +425,7 @@ namespace gnubase::engine::detail
 				uint64_t ticks = 0;
 				for (uint32_t i = 0; i < count; ++i)
 					ticks += static_cast<uint64_t>(times->u32(8 + (i * 8ULL))) * times->u32(12 + (i * 8ULL));
-				stream.total = {ticks, mediaScale, ticks != 0};
+				stream.ticks = ticks;
 			}
 
 			if (!readGaplessTag(moov, stream))
@@ -400,38 +435,155 @@ namespace gnubase::engine::detail
 			return true;
 		}
 
+		// A box at the top level of the file: its type, and where its payload is.
+		struct TopBox
+		{
+			uint32_t type = 0;
+			int64_t start = 0;
+			int64_t payload = 0;
+			int64_t end = 0;
+		};
+
+		TopBox topBoxAt(std::FILE* file, int64_t at, int64_t fileSize)
+		{
+			std::array<uint8_t, 16> header{};
+			readInto(file, at, header.data(), 8);
+			const View top{header.data(), header.size()};
+			uint64_t size = top.u32(0);
+			const uint32_t type = top.u32(4);
+			uint64_t headerSize = 8;
+			if (size == 1)
+			{
+				readInto(file, at, header.data(), 16);
+				size = top.u64(8);
+				headerSize = 16;
+			}
+			else if (size == 0)
+			{
+				size = static_cast<uint64_t>(fileSize - at);
+			}
+			if (size < headerSize || size > static_cast<uint64_t>(fileSize - at))
+				throw ParseError(type == fourcc("moov") ? "the movie box is cut off" : "the file is cut off");
+			return {type, at, at + static_cast<int64_t>(headerSize), at + static_cast<int64_t>(size)};
+		}
+
+		std::vector<uint8_t> payloadOf(std::FILE* file, const TopBox& box)
+		{
+			if (static_cast<uint64_t>(box.end - box.payload) > g_maxMovieBytes)
+				throw ParseError("the movie box is too large");
+			std::vector<uint8_t> payload(static_cast<size_t>(box.end - box.payload));
+			readInto(file, box.payload, payload.data(), payload.size());
+			return payload;
+		}
+
+		// A track fragment (traf box) of the audio track: its blocks follow each other in runs (trun boxes), at places
+		// counted from the fragment's start or from a place the fragment's header (tfhd) gives.
+		void readTrackFragment(const View& traf, int64_t fragmentStart, bool first, uint64_t fileSize, Stream& stream)
+		{
+			const View header = requireBox(traf, fourcc("tfhd"), "track fragment header (tfhd box)");
+			if (header.u32(4) != stream.track)
+				return;
+			const uint32_t flags = header.u32(0) & 0xffffffU;
+			auto base = static_cast<uint64_t>(fragmentStart);
+			uint32_t duration = stream.defaultDuration;
+			uint32_t size = stream.defaultSize;
+			size_t at = 8;
+			if ((flags & 0x1U) != 0)
+			{
+				base = header.u64(at);
+				at += 8;
+			}
+			else if ((flags & 0x20000U) == 0 && !first)
+			{
+				throw ParseError("fragments that continue another track's data are not supported");
+			}
+			if ((flags & 0x2U) != 0) // the sample description
+				at += 4;
+			if ((flags & 0x8U) != 0)
+			{
+				duration = header.u32(at);
+				at += 4;
+			}
+			if ((flags & 0x10U) != 0)
+				size = header.u32(at);
+
+			uint64_t offset = base;
+			forEachBox(traf,
+				[&](uint32_t type, const View& run)
+				{
+					if (type != fourcc("trun"))
+						return;
+					const uint32_t has = run.u32(0) & 0xffffffU;
+					const uint32_t count = run.u32(4);
+					size_t entry = 8;
+					if ((has & 0x1U) != 0) // where the run's data starts, from the base; else after the run before
+					{
+						offset =
+							base + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(run.u32(entry))));
+						entry += 4;
+					}
+					if ((has & 0x4U) != 0)
+						entry += 4;
+					if (count > g_maxUnits - stream.units.size())
+						throw ParseError("the file is too long");
+					for (uint32_t i = 0; i < count; ++i)
+					{
+						uint32_t blockDuration = duration;
+						uint32_t blockSize = size;
+						if ((has & 0x100U) != 0)
+						{
+							blockDuration = run.u32(entry);
+							entry += 4;
+						}
+						if ((has & 0x200U) != 0)
+						{
+							blockSize = run.u32(entry);
+							entry += 4;
+						}
+						entry += ((has & 0x400U) != 0 ? 4 : 0) + ((has & 0x800U) != 0 ? 4 : 0);
+						// No empty block: they would let a tiny file claim millions.
+						if (blockSize == 0 || offset > fileSize || blockSize > fileSize - offset)
+							throw ParseError("the file is cut off in its audio data");
+						stream.units.push_back({offset, blockSize});
+						stream.ticks += blockDuration;
+						offset += blockSize;
+					}
+				});
+		}
+
+		// The movie fragments (moof boxes) after the movie box.
+		void readFragments(std::FILE* file, int64_t at, int64_t fileSize, Stream& stream)
+		{
+			while (at + 8 <= fileSize)
+			{
+				const TopBox box = topBoxAt(file, at, fileSize);
+				if (box.type == fourcc("moof"))
+				{
+					const std::vector<uint8_t> fragment = payloadOf(file, box);
+					bool first = true;
+					forEachBox(View{fragment.data(), fragment.size()},
+						[&](uint32_t type, const View& traf)
+						{
+							if (type != fourcc("traf"))
+								return;
+							readTrackFragment(traf, box.start, first, static_cast<uint64_t>(fileSize), stream);
+							first = false;
+						});
+				}
+				at = box.end;
+			}
+		}
+
 		Stream readMp4(std::FILE* file, int64_t fileSize)
 		{
 			std::vector<uint8_t> movie;
 			int64_t at = 0;
 			while (at + 8 <= fileSize && movie.empty())
 			{
-				std::array<uint8_t, 16> header{};
-				readInto(file, at, header.data(), 8);
-				const View top{header.data(), header.size()};
-				uint64_t size = top.u32(0);
-				const uint32_t type = top.u32(4);
-				uint64_t headerSize = 8;
-				if (size == 1)
-				{
-					readInto(file, at, header.data(), 16);
-					size = top.u64(8);
-					headerSize = 16;
-				}
-				else if (size == 0)
-				{
-					size = static_cast<uint64_t>(fileSize - at);
-				}
-				if (size < headerSize || size > static_cast<uint64_t>(fileSize - at))
-					throw ParseError(type == fourcc("moov") ? "the movie box is cut off" : "the file is cut off");
-				if (type == fourcc("moov"))
-				{
-					if (size - headerSize > g_maxMovieBytes)
-						throw ParseError("the movie box is too large");
-					movie.resize(static_cast<size_t>(size - headerSize));
-					readInto(file, at + static_cast<int64_t>(headerSize), movie.data(), movie.size());
-				}
-				at += static_cast<int64_t>(size);
+				const TopBox box = topBoxAt(file, at, fileSize);
+				if (box.type == fourcc("moov"))
+					movie = payloadOf(file, box);
+				at = box.end;
 			}
 			if (movie.empty())
 				throw ParseError("no movie box: the file is cut off or not an MP4 file");
@@ -450,6 +602,11 @@ namespace gnubase::engine::detail
 				});
 			if (!found)
 				throw ParseError("no audio track");
+			if (stream.fragmented)
+				readFragments(file, at, fileSize, stream);
+			if (stream.units.empty())
+				throw ParseError("the audio has no blocks");
+			stream.total = {stream.ticks, stream.mediaScale, stream.ticks != 0 && stream.mediaScale != 0};
 			return stream;
 		}
 
@@ -603,6 +760,7 @@ namespace gnubase::engine::detail
 				m_info.sampleRate = static_cast<double>(frame.samplerate);
 				m_info.channels = frame.channels;
 				m_unitFrames = second.samples / second.channels;
+				m_prerollUnits = second.sbr != NO_SBR ? g_sbrPrerollUnits : g_prerollUnits;
 				if (frame.channels <= 8)
 				{
 					std::array<uint32_t, 8> speakers{};
@@ -617,9 +775,14 @@ namespace gnubase::engine::detail
 				int64_t end = blocks;
 				if (m_stream.total.known)
 					end = std::min(end, framesOf(m_stream.total, m_info.sampleRate));
-				const int64_t start = m_stream.skip.known ? framesOf(m_stream.skip, m_info.sampleRate) : 0;
+				// iTunes counts HE-AAC's gapless numbers in frames of the core, half the output rate.
+				const int64_t scale = m_stream.tagTotal != 0 && m_stream.total.known &&
+						static_cast<int64_t>(2 * m_stream.tagTotal) == framesOf(m_stream.total, m_info.sampleRate)
+					? 2
+					: 1;
+				const int64_t start = m_stream.skip.known ? scale * framesOf(m_stream.skip, m_info.sampleRate) : 0;
 				if (m_stream.length.known)
-					end = std::min(end, start + framesOf(m_stream.length, m_info.sampleRate));
+					end = std::min(end, start + (scale * framesOf(m_stream.length, m_info.sampleRate)));
 				m_skip = std::max<int64_t>(start, static_cast<int64_t>(m_unitFrames));
 				m_info.frames = end - m_skip;
 				if (m_info.frames <= 0)
@@ -703,12 +866,23 @@ namespace gnubase::engine::detail
 					m_decoder.get(), &frame, m_bytes.data(), static_cast<unsigned long>(m_bytes.size())));
 			}
 
+			// A new decoder for the block m_unit, which has decoded the blocks before it.
+			void restartDecoder()
+			{
+				openDecoder("the file");
+				NeAACDecFrameInfo frame{};
+				for (size_t i = m_unit - std::min(m_unit, m_prerollUnits); i < m_unit; ++i)
+					decode(i, frame);
+			}
+
 			// Decodes the next block into the buffer, minus the frames still to be dropped. A block that doesn't
 			// decode is silent, so that damage in one block doesn't cost the rest of the file.
 			bool decodeNext()
 			{
 				if (m_unit >= m_stream.units.size())
 					return false;
+				if (m_unit % g_gridUnits == 0)
+					restartDecoder();
 				const auto channels = static_cast<size_t>(m_info.channels);
 				NeAACDecFrameInfo frame{};
 				const float* samples = decode(m_unit++, frame);
@@ -721,16 +895,13 @@ namespace gnubase::engine::detail
 				return true;
 			}
 
-			// Positions the decoder a few blocks before the frame and drops what it decodes up to it: a decoder that
-			// starts in the middle needs those blocks for the overlap of its transform.
+			// Positions at the frame: from the grid's block before it, dropping what is decoded up to the frame.
 			void resetTo(int64_t frame)
 			{
-				const int64_t streamFrame = frame + m_skip;
-				const auto target = static_cast<size_t>(streamFrame / static_cast<int64_t>(m_unitFrames));
-				const size_t start = target > g_prerollUnits ? target - g_prerollUnits : 0;
-				openDecoder("the file");
-				m_unit = start;
-				m_drop = static_cast<size_t>(streamFrame) - (start * m_unitFrames);
+				const auto streamFrame = static_cast<size_t>(frame + m_skip);
+				const size_t target = streamFrame / m_unitFrames;
+				m_unit = target - (target % g_gridUnits);
+				m_drop = streamFrame - (m_unit * m_unitFrames);
 				m_bufferFrames = 0;
 				m_bufferPos = 0;
 				m_position = frame;
@@ -745,6 +916,7 @@ namespace gnubase::engine::detail
 			size_t m_bufferPos = 0;
 			size_t m_unit = 0; // the next block to decode
 			size_t m_unitFrames = 0;
+			size_t m_prerollUnits = g_prerollUnits;
 			size_t m_drop = 0; // frames still to drop from the decoded blocks
 			int64_t m_skip = 0;
 			int64_t m_position = 0;

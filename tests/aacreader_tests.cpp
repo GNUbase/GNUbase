@@ -11,7 +11,15 @@
 // M4A file from the start of its edit list, for as long as the quarter second; of the ADTS stream without its first
 // block, which FAAD2 doesn't give (see aac-import.md).
 // aac-stereo-44100-itunsmpb.m4a is aac-stereo-44100.m4a with the edit list renamed and an iTunSMPB tag that says 1024
-// frames of delay and 10000 frames of audio.
+// frames of delay and 10000 frames of audio. aac-stereo-44100-fragmented.m4a is aac-stereo-44100.m4a remuxed without
+// sample tables in its movie box (-c copy -movflags empty_moov+default_base_moof -frag_duration 100000).
+//
+// The HE-AAC fixtures (#2864) are the same signal in stereo, encoded with fdk-aac, which signals SBR and parametric
+// stereo implicitly: heaac-v1.aac (AOT 5, 48 kbit/s) and heaac-v2.aac (AOT 29, 32 kbit/s), 8 and 9 blocks of 2048
+// frames. The .m4a files are these streams remuxed, with what the encoder says it added: heaac-v1.m4a an edit list
+// from frame 5058; heaac-v1-itunsmpb.m4a an iTunSMPB tag in frames of the core, half the output rate, as iTunes writes
+// it for HE-AAC; heaac-v2.m4a an iTunSMPB tag in output frames. Their references are FFmpeg's decoder's output.
+// aac-noise-44100.aac is white noise with FFmpeg's default noise substitution (-b:a 48k).
 #include "engine/audiofile/audiofile.h"
 #include "testutils/testutils.h"
 
@@ -83,14 +91,25 @@ namespace
 		int64_t frames;
 	};
 
+	// The ADTS frames of a fixture several times over: a stream long enough to cross the reader's grid.
+	std::string repeated(const test::TempDir& dir, const std::string& name, int times)
+	{
+		const std::vector<char> once = bytesOf(dataFile(name));
+		std::vector<char> bytes;
+		for (int i = 0; i < times; ++i)
+			bytes.insert(bytes.end(), once.begin(), once.end());
+		return write(dir, name, bytes);
+	}
+
 	// Gapless: the M4A files decode to the quarter second they were made from, whatever their encoder added. The ADTS
 	// stream has no such information and decodes to its 12 blocks of 1024 frames less the first, which no decoder
 	// gives complete.
-	constexpr std::array<Fixture, 4> g_fixtures{{
+	constexpr std::array<Fixture, 5> g_fixtures{{
 		{"aac-mono-44100.m4a", "aac-mono-44100.wav", 1, 44100.0, 11025},
 		{"aac-stereo-44100.m4a", "aac-stereo-44100.wav", 2, 44100.0, 11025},
 		{"aac-stereo-48000.m4a", "aac-stereo-48000.wav", 2, 48000.0, 12000},
 		{"aac-stereo-44100.aac", "aac-stereo-44100-adts.wav", 2, 44100.0, 11264},
+		{"aac-stereo-44100-fragmented.m4a", "aac-stereo-44100.wav", 2, 44100.0, 11025},
 	}};
 }
 
@@ -141,6 +160,106 @@ TEST_CASE("an iTunSMPB tag sets the start and the length of a file without an ed
 	CHECK(diff.equal);
 }
 
+TEST_CASE("HE-AAC and HE-AACv2 decode at the output rate, without the encoder's and SBR's delay", "[integration]")
+{
+	// The ADTS stream is its 8 blocks less the first; the core-rate iTunSMPB tag counts 5512 frames of audio.
+	constexpr std::array<Fixture, 3> fixtures{{
+		{"heaac-v1.aac", "heaac-v1-adts.wav", 2, 44100.0, 14336},
+		{"heaac-v1.m4a", "heaac-v1.wav", 2, 44100.0, 11025},
+		{"heaac-v1-itunsmpb.m4a", "heaac-v1.wav", 2, 44100.0, 11024},
+	}};
+	for (const Fixture& fixture : fixtures)
+	{
+		INFO(fixture.name);
+		const auto reader = AudioFileReader::open(dataFile(fixture.name));
+		CHECK(reader->info().sampleRate == fixture.sampleRate);
+		CHECK(reader->info().channels == fixture.channels);
+		REQUIRE(reader->info().frames == fixture.frames);
+
+		const test::Audio decoded = readAll(*reader);
+		test::Audio expected = readAll(dataFile(fixture.reference));
+		expected.samples.resize(decoded.samples.size());
+		// SBR's high band is reconstructed, a bit differently in every decoder. A start off by one frame would differ
+		// by more.
+		const test::AudioDiff diff = test::compareAudio(decoded, expected, 5e-3f);
+		INFO(diff.report);
+		CHECK(diff.equal);
+	}
+
+	// Parametric stereo: the decoders agree on the left channel, but FAAD2 puts less of the right one's signal back
+	// than FFmpeg's does, so only the left is compared, by its error's level.
+	const auto reader = AudioFileReader::open(dataFile("heaac-v2.m4a"));
+	CHECK(reader->info().sampleRate == 44100.0);
+	CHECK(reader->info().channels == 2);
+	REQUIRE(reader->info().frames == 11025);
+	const test::Audio decoded = readAll(*reader);
+	const test::Audio expected = readAll(dataFile("heaac-v2.wav"));
+	REQUIRE(expected.samples.size() >= decoded.samples.size());
+	double error = 0.0;
+	for (size_t i = 0; i < decoded.samples.size(); i += 2)
+	{
+		const double difference = static_cast<double>(decoded.samples[i]) - expected.samples[i];
+		error += difference * difference;
+	}
+	CHECK(std::sqrt(error / 11025.0) < 0.013);
+}
+
+TEST_CASE("a seek gives bit for bit what reading on gives, with noise substitution and SBR", "[integration]")
+{
+	const test::TempDir dir;
+	struct Long
+	{
+		const char* name;
+		int repeats;
+		int64_t unitFrames;
+	};
+	for (const Long& file :
+		{Long{"aac-noise-44100.aac", 50, 1024}, Long{"heaac-v1.aac", 70, 2048}, Long{"heaac-v2.aac", 60, 2048}})
+	{
+		INFO(file.name);
+		const std::string path = repeated(dir, file.name, file.repeats);
+		const test::Audio whole = readAll(path);
+		const auto reader = AudioFileReader::open(path);
+		const auto channels = static_cast<size_t>(reader->info().channels);
+		constexpr size_t count = 4096;
+		// The reader's decoder starts anew every 256 blocks: before, across and after that, and back again.
+		const int64_t grid = 256 * file.unitFrames;
+		for (const int64_t frame :
+			{int64_t{30000}, grid - 3000, grid + 5000, (2 * grid) - 100, int64_t{100}, grid - 3000})
+		{
+			INFO(frame);
+			reader->seek(frame);
+			std::vector<float> buffer(count * channels);
+			REQUIRE(reader->read(buffer.data(), count) == count);
+			const auto from =
+				whole.samples.begin() + static_cast<std::ptrdiff_t>(static_cast<size_t>(frame) * channels);
+			CHECK(std::equal(buffer.begin(), buffer.end(), from));
+		}
+	}
+}
+
+TEST_CASE("a new decoder on the grid loses nothing of HE-AAC", "[integration]")
+{
+	// The stream repeats every 8 blocks, so the blocks around the one where the decoder starts anew (256) are like
+	// those around any other repeat, apart from SBR's noise.
+	const test::TempDir dir;
+	const test::Audio whole = readAll(repeated(dir, "heaac-v1.aac", 40));
+	constexpr size_t block = size_t{2048} * 2;
+	REQUIRE(whole.samples.size() > 260 * block);
+	float worst = 0.0F;
+	for (size_t i = 254 * block; i < 258 * block; ++i)
+		worst = std::max(worst, std::abs(whole.samples[i] - whole.samples[i - (80 * block)]));
+	CHECK(worst < 5e-3F);
+}
+
+TEST_CASE("a fragmented MP4 file cut off fails with an error", "[integration]")
+{
+	const test::TempDir dir;
+	std::vector<char> bytes = bytesOf(dataFile("aac-stereo-44100-fragmented.m4a"));
+	bytes.resize(3000); // in the second fragment's audio
+	CHECK_THROWS_WITH(AudioFileReader::open(write(dir, "cut.m4a", bytes)), ContainsSubstring("cut off"));
+}
+
 TEST_CASE("an AAC file reads on where seek says", "[integration]")
 {
 	for (const Fixture& fixture : g_fixtures)
@@ -158,7 +277,7 @@ TEST_CASE("an AAC file reads on where seek says", "[integration]")
 			std::vector<float> buffer(40 * channels);
 			REQUIRE(reader->read(buffer.data(), 10) == 10);
 			for (size_t i = 0; i < 10 * channels; ++i)
-				CHECK(std::abs(buffer[i] - whole.samples[(static_cast<size_t>(frame) * channels) + i]) < 1e-4f);
+				CHECK(buffer[i] == whole.samples[(static_cast<size_t>(frame) * channels) + i]);
 		}
 		reader->seek(fixture.frames);
 		std::vector<float> buffer(channels);

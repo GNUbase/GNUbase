@@ -22,13 +22,16 @@ The decoder is FAAD2 (`ext/faad2`, GPL-2.0-or-later, [third-party.md](../third-p
 `gnubase-faad2` in its default float configuration: AAC-LC, Main, LTP, SBR and parametric stereo, so HE-AAC and HE-AACv2
 files decode too. The operating systems' own decoders were considered and left out: there is none on Linux, and the
 three platforms' decoders would give three different signals, while a project must render bit-identically everywhere
-(architecture rule 6). FAAD2 is plain C, with no dependencies.
+(architecture rule 6). FAAD2 is plain C, with no dependencies. Its parametric stereo
+puts less of the stereo image back than some other decoders do.
 
 The container is read by GNUbase (`aacreader.cpp`), as FAAD2 only decodes blocks. For an M4A or MP4 file that is the
 movie box (`moov`): the first audio track's sample entry, whose `esds` box holds the decoder's configuration, and its
 sample tables (`stsz`, `stsc`, `stco`/`co64`), which give each block's place in the file. The box is read into memory
-when the file is opened, the blocks are read and decoded one at a time. An ADTS stream is scanned once for its frame
-headers, after an ID3v2 tag if there is one.
+when the file is opened, the blocks are read and decoded one at a time. In a fragmented MP4 file (#2864), as written
+for DASH and by browser recorders, the movie box's tables are empty and each movie fragment (`moof`) lists its own
+blocks (`tfhd`, `trun`, with the defaults of `trex`); all of them are read when the file is opened. An ADTS stream is
+scanned once for its frame headers, after an ID3v2 tag if there is one.
 
 ## Gapless
 
@@ -37,6 +40,8 @@ whole block. The reader removes both, so a loop stays a loop and a file has the 
 order, the first that the file has:
 
 1. **iTunSMPB**, iTunes' gapless tag in the metadata: the encoder delay and the number of frames of audio, both exact.
+   For HE-AAC iTunes counts them in frames of the core, half the output rate; the tag's delay, padding and length then
+   add up to half of what the file's blocks hold, which is how the reader tells.
 2. **The edit list** (`elst`): its first piece of audio, from where it starts in the media (exact) for as long as it
    plays. That length is in the movie's time scale, which is often milliseconds, so it is exact to a millisecond at
    best, and to the sample for the usual quarter-second and whole-second lengths that divide evenly. Empty edits before
@@ -48,8 +53,11 @@ An ADTS stream carries none of this: it decodes to all its blocks.
 
 ## Seeking and damaged files
 
-A seek starts a new decoder four blocks before the frame and drops what it decodes up to there, as the overlap of the
-transform and SBR's filter banks need blocks before to be exact; the result is the signal a sequential read gives.
+What a block decodes to depends on what its decoder decoded before: the noise generators of noise substitution (PNS)
+and SBR run on, and SBR's settings come in a header only every so often. The reader therefore starts a new decoder on a
+fixed grid of 256 blocks, after decoding the blocks before it unheard: 32 with SBR, so that a header is among them,
+else 4, for the overlap of the transform. Reading on and seeking both do this, so a seek gives bit for bit the signal a
+sequential read gives. A seek decodes at most 288 blocks before it reads.
 
 Files that are cut off or not what they say fail to open with an `AudioFileError` that says why: no movie box (an M4A
 file whose end is missing, as an interrupted download), tables that reach beyond the file or beyond their box, a track
@@ -58,13 +66,13 @@ block that does not decode. Damage inside a block's data is not found when the f
 decode of the whole file: the block decodes to silence, the rest of the file as it is, and the length stays. ponytail:
 fail the read instead when the readers learn to report errors in the middle of a file.
 
-Not read: ADIF and LATM streams, ADTS frames with several raw data blocks, ALAC and other codecs in M4A files, and the
+Not read: fragments that continue another track's data instead of saying where theirs is, ADIF and LATM streams, ADTS frames with several raw data blocks, ALAC and other codecs in M4A files, and the
 sample description version 2 of old QuickTime files.
 
 ## Tests
 
-`tests/aacreader_tests.cpp` decodes small fixtures in `tests/data` (mono and stereo, 44.1 and 48 kHz, M4A and ADTS) and
-compares them with the output of a reference decoder (the `.wav` files next to them, 16-bit) within a tolerance, checks
-the lengths (a quarter second is 11025 and 12000 frames, with and without an edit list or tag), seeking against a
-sequential read, and cut off and damaged files. Their encoding is in the comment at the top of the test file.
-`tests/audioimport_tests.cpp` imports an M4A and an ADTS file.
+`tests/aacreader_tests.cpp` decodes small fixtures in `tests/data` (mono and stereo, 44.1 and 48 kHz, M4A, fragmented
+MP4 and ADTS; HE-AAC and HE-AACv2) and compares them with the output of a reference decoder (the `.wav` files next to
+them, 16-bit) within a tolerance, checks the lengths (a quarter second is 11025 and 12000 frames, with and without an
+edit list or tag), seeking against a sequential read across the grid, and cut off and damaged files. Their encoding is
+in the comment at the top of the test file. `tests/audioimport_tests.cpp` imports an M4A and an ADTS file.
