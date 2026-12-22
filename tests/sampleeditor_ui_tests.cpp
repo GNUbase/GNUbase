@@ -8,6 +8,7 @@
 #include "ui/enginebinding.h"
 #include "ui/rmlui.h"
 #include "ui/sampleeditor.h"
+#include "ui/sdlwindowsystem.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
@@ -255,6 +256,12 @@ namespace
 				static_cast<int>(std::lround(
 					(projectBounds.y + (py * projectBounds.height / projectPixels.height) - editorBounds.y) *
 					editorPixels.height / editorBounds.height))}};
+		if (mode == "wayland")
+		{
+			auto* windows = dynamic_cast<ui::SdlWindowSystem*>(&f.app.appUi().shell().windowSystem());
+			REQUIRE(windows != nullptr);
+			windows->setWindowPositionsKnown(false);
+		}
 		const Json before = f.app.call("project.get");
 		if (mode == "escape" || mode == "removed")
 		{
@@ -276,7 +283,7 @@ namespace
 		{
 			f.drag(of(row), destination);
 		}
-		if (mode == "midi" || mode == "outside" || mode == "escape" || mode == "removed")
+		if (mode == "midi" || mode == "outside" || mode == "escape" || mode == "removed" || mode == "wayland")
 		{
 			REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
 			CHECK(f.app.call("project.get").at("audioEvents") == before.at("audioEvents"));
@@ -322,6 +329,11 @@ TEST_CASE("sample editor regions drag across windows into audio tracks: escape, 
 {
 	const std::string mode = GENERATE("escape", "removed", "snapped", "lane");
 	checkRegionDrag(mode);
+}
+
+TEST_CASE("sample editor regions create nothing when the window system doesn't know where windows are", "[ui]")
+{
+	checkRegionDrag("wayland");
 }
 
 namespace

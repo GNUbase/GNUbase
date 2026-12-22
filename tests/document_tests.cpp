@@ -1186,6 +1186,122 @@ TEST_CASE("solo reaches through nested groups and effect channels; solo defeat k
 	CHECK_THAT(reject(client, "channel.deactivateAll", {{"state", "monitor"}}), ContainsSubstring("state"));
 }
 
+TEST_CASE("Group Channels: Mute Sources as well mutes and unmutes the channels directly routed to a group", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	Client listener(engine);
+	const ObjectId group = addTrack(client, {{"type", "group"}});
+	const ObjectId folder = addTrack(client, {{"type", "folder"}, {"groupChannel", true}});
+	const ObjectId direct = addTrack(client, {{"type", "audio"}});
+	const ObjectId inner = addTrack(client, {{"type", "group"}});
+	const ObjectId indirect = addTrack(client, {{"type", "audio"}});
+	const ObjectId inside = addTrack(client, {{"type", "audio"}, {"parent", folder}});
+	const ObjectId otherGroup = addTrack(client, {{"type", "group"}});
+	const ObjectId other = addTrack(client, {{"type", "audio"}});
+	const auto channel = [&client](ObjectId trackId) { return channelOf(client, trackId).at("id").get<ObjectId>(); };
+	const auto set = [&client](ObjectId id, Json parameters)
+	{
+		parameters["channel"] = id;
+		return run(client, "channel.set", std::move(parameters)).at("channel");
+	};
+	const auto muteOf = [&client](ObjectId trackId) { return channelOf(client, trackId).at("mute").get<bool>(); };
+	// direct and inner play into group; indirect into inner; inside plays into the folder's group channel; other into
+	// otherGroup.
+	set(channel(direct), {{"output", channel(group)}});
+	set(channel(inner), {{"output", channel(group)}});
+	set(channel(indirect), {{"output", channel(inner)}});
+	set(channel(other), {{"output", channel(otherGroup)}});
+	CHECK(channelOf(client, inside).at("output") == channel(folder));
+	const auto sortedChannels = [](std::vector<ObjectId> ids)
+	{
+		std::sort(ids.begin(), ids.end());
+		return ids;
+	};
+	const std::vector<ObjectId> mutedIds = sortedChannels({channel(group), channel(direct), channel(inner)});
+	const auto drainChanged = [&listener, &sortedChannels]
+	{
+		std::vector<ObjectId> ids;
+		while (const auto message = listener.poll())
+			if (const auto* event = std::get_if<Event>(&*message); event != nullptr && event->name == "channel.changed")
+				ids.push_back(event->data.at("channel").at("id").get<ObjectId>());
+		return sortedChannels(std::move(ids));
+	};
+	drainChanged();
+
+	// Off by default: muting a group leaves its channels' mute states alone.
+	CHECK(run(client, "settings.get", {{"key", "audio.groupMuteSources"}}).at("value") == false);
+	set(channel(group), {{"mute", true}});
+	CHECK(!muteOf(direct));
+	CHECK(!muteOf(inner));
+	set(channel(group), {{"mute", false}});
+	CHECK(!muteOf(direct));
+	// A source muted before is not unmuted with the preference off either.
+	set(channel(direct), {{"mute", true}});
+	set(channel(group), {{"mute", true}});
+	set(channel(group), {{"mute", false}});
+	CHECK(muteOf(direct));
+	set(channel(direct), {{"mute", false}});
+	drainChanged();
+
+	// On: muting the group mutes the channels directly routed to it in the same undo step and announces them.
+	// Channels routed indirectly, other groups and folders routed elsewhere stay as they are.
+	run(client, "settings.set", {{"key", "audio.groupMuteSources"}, {"value", true}});
+	drainChanged();
+	const auto steps = [&client] { return run(client, "history.get").at("steps").size(); };
+	const size_t before = steps();
+	set(channel(group), {{"mute", true}});
+	CHECK(steps() == before + 1);
+	CHECK(muteOf(group));
+	CHECK(muteOf(direct));
+	CHECK(muteOf(inner));
+	CHECK(!muteOf(indirect));
+	CHECK(!muteOf(inside));
+	CHECK(!muteOf(otherGroup));
+	CHECK(!muteOf(other));
+	CHECK(drainChanged() == mutedIds);
+
+	// Unmuting the group unmutes the directly routed channels, including one muted beforehand.
+	set(channel(direct), {{"mute", true}});
+	set(channel(group), {{"mute", false}});
+	CHECK(!muteOf(group));
+	CHECK(!muteOf(direct));
+	CHECK(!muteOf(inner));
+	drainChanged();
+
+	// A folder with a group channel behaves as a group channel.
+	set(channel(folder), {{"mute", true}});
+	CHECK(muteOf(inside));
+	CHECK(!muteOf(direct));
+	set(channel(folder), {{"mute", false}});
+	CHECK(!muteOf(inside));
+	drainChanged();
+
+	// Another group's mute reaches only its own sources.
+	set(channel(otherGroup), {{"mute", true}});
+	CHECK(muteOf(other));
+	CHECK(!muteOf(direct));
+	set(channel(otherGroup), {{"mute", false}});
+	CHECK(!muteOf(other));
+	drainChanged();
+
+	// Undo and redo restore every channel's state and announce the channels that changed.
+	set(channel(group), {{"mute", true}});
+	REQUIRE(muteOf(direct));
+	REQUIRE(muteOf(inner));
+	drainChanged();
+	run(client, "history.undo");
+	CHECK(!muteOf(group));
+	CHECK(!muteOf(direct));
+	CHECK(!muteOf(inner));
+	CHECK(drainChanged() == mutedIds);
+	run(client, "history.redo");
+	CHECK(muteOf(group));
+	CHECK(muteOf(direct));
+	CHECK(muteOf(inner));
+	CHECK(drainChanged() == mutedIds);
+}
+
 TEST_CASE("a folder without a group channel mutes and solos the tracks inside it (#2726)", "[unit]")
 {
 	Engine engine;

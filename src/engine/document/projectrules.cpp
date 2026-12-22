@@ -378,7 +378,8 @@ namespace gnubase::engine
 				element.container = track.type == TrackType::Folder ? "folder" : "track";
 				std::set<std::string>& p = element.properties;
 				const auto channel = project.channels.find(track.channel);
-				if (channel != project.channels.end() && channel->second.mute)
+				// A folder without a group channel has a mute of its own (#2745).
+				if ((channel != project.channels.end() && channel->second.mute) || track.mute)
 					p.insert("isMuted");
 				bool empty = false;
 				switch (track.type)
@@ -832,6 +833,18 @@ namespace gnubase::engine
 								: element->track->timeBase == time::TimeBase::Linear;
 							const bool toLinear = action.text == "toggle" ? !linear : action.text == "linear";
 							track["timeBase"] = toLinear ? "linear" : "musical";
+							break;
+						}
+						if (own == nullptr && element->track->type == TrackType::Folder &&
+							(action.operation == O::Mute || action.operation == O::Solo))
+						{
+							// A folder without a group channel mutes and solos with its own buttons (track.set, #2745).
+							const bool muting = action.operation == O::Mute;
+							const char* key = muting ? "mute" : "solo";
+							bool now = muting ? element->track->mute : element->track->solo;
+							if (track.contains(key))
+								now = track.at(key).get<bool>();
+							track[key] = switched(action.text, now);
 							break;
 						}
 						if (own == nullptr ||

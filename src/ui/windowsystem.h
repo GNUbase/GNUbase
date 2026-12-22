@@ -149,6 +149,10 @@ namespace gnubase::ui
 
 		virtual Rect bounds(WindowId window) const = 0;
 		virtual void setBounds(WindowId window, const Rect& bounds) = 0;
+		// Whether bounds() gives each window's position on the desktop, comparable between windows. False on native
+		// Wayland, where the compositor doesn't tell an application where its windows are, so pointer positions can't
+		// be mapped from one window to another through it.
+		virtual bool windowPositionsKnown() const = 0;
 
 		// Brings the window in front of the others with the keyboard focus, restoring it first if it is minimized. The
 		// OS may refuse the focus, e.g. to an application that isn't active. A hidden window stays hidden.

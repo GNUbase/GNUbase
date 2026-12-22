@@ -215,7 +215,7 @@ namespace gnubase::ui
 			parameters["start"] = nullptr;
 			parameters["end"] = nullptr;
 		}
-		m_binding.send("transport.setSelection", std::move(parameters));
+		m_binding.sendState("transport.setSelection", std::move(parameters));
 	}
 
 	engine::SnapGrid EventDisplay::snapGrid(std::optional<engine::GridFormat> format) const

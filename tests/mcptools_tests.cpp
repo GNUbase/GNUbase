@@ -1427,4 +1427,121 @@ TEST_CASE("MCP clients drive hosted effect and instrument editors and follow edi
 	CHECK_THAT(mcp.fails("plugin_openEditor", {{"slot", instrumentChannel}}), ContainsSubstring("hosted instrument"));
 	CHECK_THAT(mcp.fails("plugin_openEditor", {{"slot", 999999}}), ContainsSubstring("999999"));
 }
+
+TEST_CASE(
+	"MCP clients create a standalone rack instrument with a hosted instrument and play MIDI into it", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	useTestPluginHost(engine);
+	McpClient mcp(engine);
+	mcp.call("project_new");
+	mcp.call(
+		"audio_setDevice", {{"sampleRate", 48000.0}, {"blockSize", 128}, {"inputChannels", 0}, {"captureSeconds", 2}});
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "synth.test") == "test:synth");
+
+	// instrument.createRack makes a return playing the plugin and a MIDI track routed to it.
+	const Json rack = mcp.call("instrument_createRack", {{"instrument", "test:synth"}, {"name", "Lead"}});
+	CHECK(rack.at("track").at("type") == "rackInstrument");
+	CHECK(rack.at("track").at("name") == "Lead");
+	const int64_t rackChannel = idOf(rack.at("channel"));
+	CHECK(rack.at("channel").at("instrument") == "test:synth");
+	CHECK(rack.at("channel").at("instrumentActive") == true);
+	CHECK(rack.at("folder").get<int64_t>() != 0);
+	const int64_t midiTrack = rack.at("midiTrack").get<int64_t>();
+	REQUIRE(midiTrack != 0);
+	const Json routed = mcp.project();
+	int64_t midiChannel = 0;
+	for (const Json& track : routed.at("tracks"))
+		if (track.at("id") == midiTrack)
+			midiChannel = track.at("channel").get<int64_t>();
+	REQUIRE(midiChannel != 0);
+	CHECK(channelOf(routed, midiChannel).at("output") == rackChannel);
+	const Json volume = waitInstrumentParameter(mcp, rackChannel, "Volume");
+	REQUIRE(!volume.is_null());
+
+	// A note on the MIDI track routed to the return plays through the hosted synth.
+	const Json part =
+		mcp.call("midiPart_add", {{"track", midiTrack}, {"position", 0}, {"length", g_quarter}}).at("part");
+	mcp.call("note_add",
+		{{"part", idOf(part)},
+			{"notes", {{{"position", 0}, {"length", g_quarter / 2}, {"pitch", 69}, {"velocity", 1.0}}}}});
+	mcp.call("transport_play");
+	mcp.call("audio_render", {{"frames", 24000}});
+	mcp.call("transport_stop");
+	const Json playing = mcp.call("audio_analyze", {{"channels", {0}}, {"start", 0}, {"frames", 12000}, {"peaks", 1}});
+	const std::vector<double> found = frequencies(playing.at("channels").at(0));
+	REQUIRE(!found.empty());
+	CHECK(std::abs(found[0] - 440.0) < 2.0);
+	const Json captured = mcp.call("midi_capture").at("captured");
+	const bool noteOn = std::any_of(captured.begin(), captured.end(),
+		[rackChannel](const Json& event)
+		{
+			const Json& bytes = event.at("bytes");
+			return event.at("channel") == rackChannel && bytes.size() >= 2 && bytes.at(0) == 0x90 && bytes.at(1) == 69;
+		});
+	CHECK(noteOn);
+
+	// track.add makes another standalone return playing the same plugin.
+	const Json second = mcp.call("track_add", {{"type", "rackInstrument"}, {"instrument", "test:synth"}});
+	CHECK(second.at("track").at("type") == "rackInstrument");
+	CHECK(second.at("channel").at("instrument") == "test:synth");
+}
+
+TEST_CASE("MCP clients compensate a hosted instrument's reported latency", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	useTestPluginHost(engine);
+	McpClient mcp(engine);
+	mcp.call("project_new");
+	mcp.call(
+		"audio_setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "latencyinstrument.test") == "test:latencyinstrument");
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "plaininstrument.test") == "test:plaininstrument");
+
+	// Two instrument tracks panned apart, both playing a steady tone: one reports 128 samples of latency, the other
+	// none. Delay compensation delays the plain path so both tones start and end at the same frames.
+	const auto addTone = [&mcp](const char* instrument, double pan)
+	{
+		const Json track = mcp.call("track_add", {{"type", "instrument"}});
+		const int64_t channel = idOf(track.at("channel"));
+		mcp.call("channel_set", {{"channel", channel}, {"instrument", instrument}, {"pan", pan}});
+		REQUIRE(!waitInstrumentParameter(mcp, channel, "Latency").is_null());
+		return channel;
+	};
+	const int64_t delayed = addTone("test:latencyinstrument", -1.0);
+	const int64_t plain = addTone("test:plaininstrument", 1.0);
+	for (const int64_t channel : {delayed, plain})
+		mcp.call("midi_inject",
+			{{"channel", channel},
+				{"messages",
+					{{{"position", 0}, {"bytes", {0x90, 60, 127}}}, {{"position", 3000}, {"bytes", {0x80, 60, 0}}}}}});
+	mcp.call("transport_play");
+	mcp.call("audio_render", {{"frames", 6000}});
+	mcp.call("transport_stop");
+
+	const auto range = [&mcp](int channel)
+	{
+		const std::vector<float> samples =
+			mcp.call("audio_capture", {{"channel", channel}, {"start", 0}, {"frames", 6000}})
+				.at("samples")
+				.get<std::vector<float>>();
+		std::pair<size_t, size_t> result{samples.size(), 0};
+		for (size_t i = 0; i < samples.size(); ++i)
+			if (std::abs(samples[i]) > 0.01f)
+			{
+				if (result.first == samples.size())
+					result.first = i;
+				result.second = i;
+			}
+		return result;
+	};
+	const std::pair<size_t, size_t> left = range(0);
+	const std::pair<size_t, size_t> right = range(1);
+	CHECK(left.first == 128);
+	CHECK(right.first == 128);
+	CHECK(left.second == 3127);
+	CHECK(right.second == 3127);
+}
 #endif
