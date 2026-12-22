@@ -54,6 +54,12 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   an accented letter for one name. Such versions don't count for the next number, but they aren't overwritten either:
   Save New Version goes on to the next number while the file system says that number's file exists.
 - **Revert.** `project.revert` opens the project's file again, which discards every change since it was saved.
+- **Close** (reference manual pp. 132-133). `project.close` discards unsaved changes, as `project.new` does, and leaves
+  an empty project without a file, which stands for no project open. It stops a playing project preview and the test
+  signal. With the user setting `project.createPreviewWhenClosing`, a project with a file and no unsaved changes first
+  gets a new preview and is saved (`previewSaved`). A project with unsaved changes isn't written, so that the changes
+  the user discards don't end up in its file, and neither is one without a file; a preview that can't be made, such as
+  of a project without audio, doesn't keep the project open.
 - **Recent projects.** Every file saved (not auto saved) or opened becomes the first of the recent projects, at most 10,
   kept in `recent-projects.json` in the settings folder ([settings.md](settings.md)), so they are the user's, not the
   project's, and several GNUbase processes add to the list without losing each other's entries (`Store::modify`).
@@ -118,8 +124,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   `previewStart`) and counts as a change, as the project file changes, but it isn't an undo step;
   `project.createPreview` then renders from it instead of from a middle section, and `project.preview` reports it as
   `start`, null without one. Create when Closing Projects toggles the user setting `project.createPreviewWhenClosing`:
-  it creates a preview each time a project closes and saves it with the project file (pp. 132-133), but projects can't
-  be closed yet, so it has no effect.
+  with it, Close Project creates a preview and saves it with the project file (see Close above).
 - **Auto save.** `project.autoSave` saves a copy of a project that changed since it was last saved or auto saved into
   the folder `Auto Saves` of its project folder as `<name>-01.bak`, `<name>-02.bak` and so on, up to the user setting
   `project.autoSaveFiles` (5), after which the oldest is overwritten. The name is the one versions take: `Song` for
@@ -182,6 +187,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 | Back up Project... | `file.backup` | | a folder dialog, then the Back up Project Options dialog, then `project.backup` into it ([backup.md](backup.md)) |
 | Save as Template... | `file.saveTemplate` | | the Save as Template dialog (`save-template.rml`) for the name, then `project.saveTemplate` |
 | Save New Version | `file.saveNewVersion` | Mod+Alt+S | `project.saveNewVersion`, or Save As for a project without a file |
+| Close Project | `file.close` | Mod+W | `project.close`, then the start screen in the main window |
 | Revert | `file.revert` | | `project.revert`; disabled while the project has no file |
 | Quit | `file.quit` | Mod+Q | quits GNUbase |
 
@@ -190,8 +196,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   ([main-menu.md](main-menu.md)). Choosing one opens it through the same unsaved changes question and load path as File
   > Open and the start screen (`ui::RecentProjectsMenu`). It follows saves, opens, new projects and projects forgotten
   elsewhere.
-- **Unsaved changes.** Opening a project (Open, the start screen), creating one, reverting and quitting first ask
-  `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the changes,
+- **Unsaved changes.** Opening a project (Open, the start screen), creating one, closing, reverting and quitting first
+  ask `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the changes,
   and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again once it
   opens, so it never asks about changes that are gone: if the project was saved meanwhile, the question closes
   unanswered and the command runs at once (#985). Quitting asks the same however it is asked for: File > Quit, the main
@@ -290,14 +296,13 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   come in that order. Its title, headings, labels, buttons and fixed list names come from the string table (`hub.*`,
   `start.*` and `common.*`), as do the titles of its Browse... and Add User Location... folder dialogs
   ([localization.md](localization.md)); user locations stay user data in the list. Show Web Content has nothing to show,
-  and Open Hub When Closing Projects waits for Close.
+  and Open Hub When Closing Projects is not there yet (#200).
 - **The Project menu's Project Preview items** (reference manual pp. 132-133). Create sends `project.createPreview` and
-  stays enabled whether or not Create when Closing Projects is on, since projects can't be closed yet; Set Preview Start
-  to Cursor sends `project.setPreviewStart` without a position; Remove sends `project.removePreview` and is disabled
+  stays enabled whether or not Create when Closing Projects is on; Set Preview Start to Cursor
+  sends `project.setPreviewStart` without a position; Remove sends `project.removePreview` and is disabled
   while the open project has no preview (`available` in `project.preview`), which the UI follows through
   `project.previewChanged` and `project.reset` too. Create when Closing Projects is a toggle that sets the user setting
-  `project.createPreviewWhenClosing` and shows its state from `settings.changed`, so MCP and Lua change it the same way;
-  it has no effect until projects can be closed.
+  `project.createPreviewWhenClosing` and shows its state from `settings.changed`, so MCP and Lua change it the same way.
 - **File dialogs** are the OS's (`Shell::showFileDialog`). UI tests switch them off (`Shell::showOsFileDialogs`) and
   answer them with `Shell::answerFileDialog`; MCP's `ui_file_dialog` and Lua's `gnubase.ui.file_dialog` list the
   dialogs that wait and answer one the same way ([ui-automation.md](ui-automation.md)). MCP's `ui_close` and Lua's
@@ -351,10 +356,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 ## Not yet
 
 The reference's hub beyond the start screen, its project location, user locations, the Projects page's lists' order and
-sorting, template descriptions and categories, web content and Open Hub When Closing Projects; what Create when Closing
-Projects does, the creation and saving of a preview when a project closes, together with Close; asking whether to keep
-audio recorded since the last save on Revert; Close and several open projects with Activate Project; the time of the
-last edit in auto save names.
+sorting, template descriptions and categories, web content and Open Hub When Closing Projects; several open projects
+with Activate Project; asking whether to keep audio recorded since the last save on Revert; the time of the last edit
+in auto save names.
 
 Quit requests (#615): what the OS does with the question's window (the Dock's Quit with the main window minimized, a
 Linux session's logout) is not checked. The tests minimize the window and read SDL's window flags on Windows and macOS
@@ -367,7 +371,9 @@ the question opens once, in the window where it was asked.
 `modified`, save new version numbering (also next to versions in other case, also where only the file system folds it,
 as for `übung-01` next to `Übung`, and of a file saved under a name with a dot), revert, auto save rotation, opening
 auto saves (also of untitled projects and of projects whose file is gone, and under paths in other case or with `.`),
-the project file they were made of, and where their media and next auto saves go, each untitled project's series of auto
+`project.close` with and without the preview setting, Close
+Project in the app's UI, the project file they were made of, and where their media and next
+auto saves go, each untitled project's series of auto
 saves, also after a restart and next to a series in other case, which goes once its project is saved as a file, the
 untitled auto saves older than a week deleted and the younger ones kept, the engine's own auto saves once the interval
 passed and failing ones with their events and log entries, also when the reason or only the file changes

@@ -946,6 +946,7 @@
 	"menu.file.audioFile": "Audio File...",
 	"menu.file.audioMixdown": "Audio Mixdown...",
 	"menu.file.backupProject": "Back up Project...",
+	"menu.file.close": "Close Project",
 	"menu.file.export": "Export",
 	"menu.file.exportMidi": "MIDI File...",
 	"menu.file.import": "Import",

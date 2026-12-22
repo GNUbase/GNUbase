@@ -3824,8 +3824,7 @@ TEST_CASE("the Project menu's Project Preview items create, start, remove and to
 	click(app, remove);
 	REQUIRE(app.waitUntil([&app] { return !app.call("project.preview").at("available").get<bool>(); }));
 
-	// Create when Closing Projects is a user setting. Create stays enabled while it is on: projects cannot be
-	// closed yet, so the setting would otherwise leave the user no way to make a preview.
+	// Create when Closing Projects is a user setting. Create stays enabled while it is on.
 	open();
 	click(app, toggle);
 	REQUIRE(app.waitUntil([&app]
@@ -4603,4 +4602,124 @@ TEST_CASE(
 	CHECK(!shown(app, "#backup-progress-dialog"));
 	handleEarlierEvents(app);
 	CHECK(!shown(app, "#project-error-dialog"));
+}
+
+namespace
+{
+	// A silent stereo WAV file of 4800 frames.
+	fs::path writeSilence(const fs::path& file)
+	{
+		test::Audio audio;
+		audio.channels = 2;
+		audio.sampleRate = 48000;
+		audio.samples.assign(size_t{4800} * 2, 0.0f);
+		fs::create_directories(file.parent_path());
+		test::writeWav(file, audio);
+		return file;
+	}
+}
+
+TEST_CASE("project.close leaves an empty project without a file, saving a preview first when the user setting asks",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path file = dir.path() / "Song.dawproject";
+	const ObjectId media = run(client, "media.add", {{"path", utf8(writeSilence(dir.path() / "silence.wav"))}})
+							   .at("media")
+							   .at("id")
+							   .get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}})
+							   .at("track")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	run(client, "project.save", {{"path", utf8(file)}});
+
+	const auto closed = [&client](bool preview)
+	{
+		CHECK(run(client, "project.close").at("previewSaved") == preview);
+		CHECK(trackCount(client) == 0);
+		CHECK(run(client, "project.location").at("file").is_null());
+		CHECK(!modified(client));
+	};
+	const auto hasPreview = [&client, &file]
+	{
+		run(client, "project.load", {{"path", utf8(file)}});
+		return run(client, "project.preview").at("available").get<bool>();
+	};
+
+	closed(false); // the setting is off
+	CHECK(!hasPreview());
+	run(client, "settings.set", {{"key", "project.createPreviewWhenClosing"}, {"value", true}});
+
+	// Unsaved changes are discarded, as project.new does: the file stays as it was saved.
+	run(client, "track.add", {{"type", "midi"}});
+	const std::string saved = test::readText(file);
+	closed(false);
+	CHECK(test::readText(file) == saved);
+
+	CHECK(!hasPreview());
+	closed(true);
+	CHECK(hasPreview());
+	CHECK(trackCount(client) == 1);
+
+	closed(true);
+	closed(false); // a project without a file has nowhere to keep one
+}
+
+TEST_CASE("File > Close Project asks about unsaved changes and shows the start screen", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.save", {{"path", utf8(file)}});
+	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
+	const auto closeStartScreen = [&app]
+	{
+		click(app, "#start-screen button[result=cancel]");
+		REQUIRE(app.waitUntil([&app] { return !shown(app, "#start-screen"); }));
+	};
+
+	// A clean project closes without a question.
+	fileMenu(app, "file.close");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(question(app) == nullptr);
+	CHECK(location(app).is_null());
+	CHECK(tracks() == 0);
+	closeStartScreen();
+
+	// A modified one asks first. Cancel keeps the project and its changes; Discard closes it.
+	app.call("project.load", {{"path", utf8(file)}});
+	app.call("track.add", {{"type", "audio"}});
+	app.keys().run("file.close", Json::object(), app.main(), nullptr);
+	click(app, "#discard-changes-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return question(app) == nullptr; }));
+	settle(app);
+	CHECK(!shown(app, "#start-screen"));
+	CHECK(tracks() == 2);
+	CHECK(app.call("project.revision").at("modified") == true);
+
+	app.ui().key(std::nullopt, "Mod+W");
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(tracks() == 0);
+	CHECK(location(app).is_null());
+	closeStartScreen();
+
+	// From a panel's own window it asks there, as Open and Quit do, and the start screen opens in the main window.
+	const gnubase::ui::WindowId panel = panelWindow(app).id();
+	app.call("track.add", {{"type", "audio"}});
+	app.ui().key(panel, "Mod+W");
+	REQUIRE(app.waitUntil(
+		[&app, panel] { return app.ui().dom(panel, "#discard-changes-dialog", 0).at("elements").size() == 1; }));
+	app.ui().click(panel, {"#discard-changes", 0, std::nullopt}, gnubase::ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(tracks() == 0);
 }

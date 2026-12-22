@@ -396,6 +396,38 @@ namespace gnubase::engine
 			});
 
 		addControl(engine,
+			{"project.close", 1,
+				"Closes the project: discards unsaved changes, as project.new does, and leaves an empty project "
+				"without a file, which stands for no project open. It stops a playing project preview and the test "
+				"signal. With the user setting project.createPreviewWhenClosing, a project that has a file and no "
+				"unsaved changes first gets a new preview (project.createPreview) and is saved (project.save); one "
+				"with unsaved changes isn't written, so that they stay discarded. A preview that can't be made or "
+				"saved doesn't keep the project open. previewSaved says whether one was saved.",
+				objectSchema({}), objectSchema({{"previewSaved", booleanSchema}}, {"previewSaved"}), false},
+			[this](CommandContext& context)
+			{
+				bool previewSaved = false;
+				if (userSetting(context, "project.createPreviewWhenClosing").get<bool>() && !m_file.empty() &&
+					m_revision == m_savedRevision)
+				{
+					try
+					{
+						context.call("project.createPreview");
+						context.call("project.save");
+						previewSaved = true;
+					}
+					catch (const CommandError& error)
+					{
+						logging::warning("The closing project gets no preview: {}", error.what());
+					}
+				}
+				context.call("project.stopPreview");
+				context.call("audio.testSignal", {{"enabled", false}});
+				context.call("project.new");
+				return Json{{"previewSaved", previewSaved}};
+			});
+
+		addControl(engine,
 			{"project.autoSave", 1,
 				"Saves a copy of the project if it changed since it was last saved or auto saved, as an auto save: "
 				"into the folder Auto Saves of its project folder as <name>-01.bak, <name>-02.bak and so on up to "

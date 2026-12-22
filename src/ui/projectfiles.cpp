@@ -741,6 +741,8 @@ namespace gnubase::ui
 					[this, done = reportFailure(window)] { m_binding.send("project.revert", Json::object(), done); });
 			}});
 		keys.enableWhen("file.revert", [this](Window&, Rml::Element*) { return !m_file.empty(); });
+		keys.add({"file.close", "Closes the project and opens the start screen.", [this](Window& window, Rml::Element*)
+			{ unlessUnsaved(window, [this, id = window.id()] { closeProject(id); }); }});
 		// The Project menu's Project Preview items (reference manual pp. 132-133): Create, Set Preview Start to Cursor,
 		// Remove, and Create when Closing Projects, which is the user setting of that name.
 		keys.add({"project.preview.create",
@@ -773,6 +775,7 @@ namespace gnubase::ui
 		keys.bind({"Mod+S", "file.save"});
 		keys.bind({"Mod+Shift+S", "file.saveAs"});
 		keys.bind({"Mod+Alt+S", "file.saveNewVersion"});
+		keys.bind({"Mod+W", "file.close"});
 		keys.bind({"Mod+Q", "file.quit"});
 	}
 
@@ -2408,6 +2411,32 @@ namespace gnubase::ui
 	{
 		unlessUnsaved(window,
 			[this, file, done = reportFailure(window)] { m_binding.send("project.load", {{"path", file}}, done); });
+	}
+
+	void ProjectFiles::closeProject(WindowId window)
+	{
+		m_binding.send("project.close", Json::object(),
+			[this, window](const engine::Result& result)
+			{
+				if (!result.ok())
+				{
+					showError(window, result.error);
+					return;
+				}
+				// The empty project stands for no project open, as the one GNUbase started with (showStereoOutput).
+				m_binding.send("project.revision", Json::object(),
+					[this](const engine::Result& revision)
+					{
+						if (revision.ok())
+							m_startProject = revision.value.at("project");
+						// In the main window, as the window that asked may go with the project, like an editor's.
+						if (Window* main = mainWindow(); main != nullptr && !m_quitting)
+						{
+							m_shell.raise(main->id());
+							openStartScreen(*main);
+						}
+					});
+			});
 	}
 
 	void ProjectFiles::saveAs(Window& window)
