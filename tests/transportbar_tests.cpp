@@ -839,33 +839,16 @@ TEST_CASE("each fit of the transport panel saves the window layout once", "[ui]"
 		return false;
 	};
 	wideProject(app);
+	// A save arrives asynchronously, as the settings change it sends, so wait for each fit's save instead of counting
+	// whatever arrives in a fixed time.
 	REQUIRE(app.waitUntil(
 		[&]
 		{
 			count();
-			return fits > 0;
+			return fits > 0 && saves >= fits;
 		}));
-	// Each fit saves the layout through the engine, which answers after it: wait for the saves of the fits counted so
-	// far, then count the fits that follow the first, and their saves.
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			count();
-			return saves >= fits;
-		}));
-	app.waitUntil(
-		[&]
-		{
-			count();
-			return saves > fits; // a fit that saved twice
-		},
-		std::chrono::seconds(1));
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			count();
-			return saves >= fits;
-		}));
+	app.waitUntil([&] { return count() || saves > fits; }, std::chrono::milliseconds(300)); // a second save or fit
+	REQUIRE(app.waitUntil([&] { return count() || saves >= fits; }));
 	CHECK(saves == fits);
 }
 
@@ -922,8 +905,9 @@ namespace
 		test::FakeUi ui{{{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1040}, 1.0F}}};
 		ui::WindowId main = ui.shell.open({}).id();
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
-		ui::Docking docking{
-			engine, binding, ui.shell, std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
+		ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
+		ui::Docking docking{engine, binding, ui.shell, strings,
+			std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
 		ui::TransportPanelFit fit{ui.shell, docking};
 		ui::Window* panel = nullptr;
 		Rml::Element* second = nullptr;

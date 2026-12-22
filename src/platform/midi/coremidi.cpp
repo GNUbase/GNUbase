@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform/midi/coremidi.h"
 
+#include "platform/midi/ump.h"
+
 #include <CoreMIDI/CoreMIDI.h>
 #include <mach/mach_time.h>
 
@@ -100,11 +102,11 @@ namespace gnubase::midi
 			return endpoints;
 		}
 
-		MIDIEndpointRef find(const std::string& id, bool input)
+		Endpoint find(const std::string& id, bool input)
 		{
 			for (const Endpoint& endpoint : list(input))
 				if (endpoint.info.id == id)
-					return endpoint.ref;
+					return endpoint;
 			throw std::runtime_error(std::string(input ? "no MIDI input " : "no MIDI output ") + id);
 		}
 
@@ -114,11 +116,12 @@ namespace gnubase::midi
 		class CoreMidiInput : public Input
 		{
 		public:
-			CoreMidiInput(MIDIClientRef client, MIDIEndpointRef source, Receiver receiver)
+			CoreMidiInput(MIDIClientRef client, MIDIEndpointRef source, bool midi2, Receiver receiver)
 				: m_receiver(std::move(receiver))
 			{
-				OSStatus result = MIDIInputPortCreateWithProtocol(client, CFSTR("GNUbase input"), kMIDIProtocol_1_0,
-					&m_port, ^(const MIDIEventList* list, void* /*refCon*/) {
+				OSStatus result = MIDIInputPortCreateWithProtocol(client, CFSTR("GNUbase input"),
+					midi2 ? kMIDIProtocol_2_0 : kMIDIProtocol_1_0, &m_port,
+					^(const MIDIEventList* list, void* /*refCon*/) {
 					  received(*list);
 					});
 				if (result != noErr)
@@ -138,30 +141,45 @@ namespace gnubase::midi
 			CoreMidiInput& operator=(const CoreMidiInput&) = delete;
 
 		private:
-			// CoreMIDI's thread. In the MIDI 1.0 protocol, channel messages are type 2 and system messages type 1;
-			// SysEx (type 3) isn't carried.
+			// CoreMIDI's thread. Channel messages are type 2 (MIDI 1.0) or type 4 (MIDI 2.0, whose note-on carries an
+			// attribute), system messages type 1; SysEx (type 3) isn't carried.
 			void received(const MIDIEventList& list) const
 			{
 				const MIDIEventPacket* packet = list.packet;
 				for (UInt32 p = 0; p < list.numPackets; ++p, packet = MIDIEventPacketNext(packet))
 				{
 					const HostTime time = fromMach(packet->timeStamp);
-					for (UInt32 w = 0; w < packet->wordCount; w += g_packetWords[packet->words[w] >> 28U])
+					for (UInt32 w = 0; w < packet->wordCount;)
 					{
-						const UInt32 word = packet->words[w];
-						const UInt32 type = word >> 28U;
-						if (type != 1 && type != 2)
-							continue;
+						const UInt32 type = packet->words[w] >> 28U;
+						const UInt32 words = g_packetWords[type];
+						if (w + words > packet->wordCount)
+							break;
 						audio::MidiMessage message;
-						message.bytes = {static_cast<uint8_t>(word >> 16U), static_cast<uint8_t>((word >> 8U) & 0x7fU),
-							static_cast<uint8_t>(word & 0x7fU)};
-						const int size = messageSize(message.bytes[0]);
-						if (size == 0)
-							continue;
-						message.size = static_cast<uint8_t>(size);
-						for (size_t i = message.size; i < message.bytes.size(); ++i)
-							message.bytes[i] = 0;
-						m_receiver(message, time);
+						if (type == 1 || type == 2)
+						{
+							const UInt32 word = packet->words[w];
+							message.bytes = {static_cast<uint8_t>(word >> 16U),
+								static_cast<uint8_t>((word >> 8U) & 0x7fU), static_cast<uint8_t>(word & 0x7fU)};
+							const int size = messageSize(message.bytes[0]);
+							if (size == 0)
+							{
+								w += words;
+								continue;
+							}
+							message.size = static_cast<uint8_t>(size);
+							for (size_t i = message.size; i < message.bytes.size(); ++i)
+								message.bytes[i] = 0;
+							m_receiver(message, time);
+						}
+						else if (type == 4)
+						{
+							std::array<audio::MidiMessage, 4> messages;
+							const size_t count = decodeMidi2Voice(packet->words[w], packet->words[w + 1], messages);
+							for (size_t i = 0; i < count; ++i)
+								m_receiver(messages[i], time);
+						}
+						w += words;
 					}
 				}
 			}
@@ -327,13 +345,14 @@ namespace gnubase::midi
 			std::unique_ptr<Input> openInput(const std::string& id, Receiver receiver) override
 			{
 				const MIDIClientRef client = watch();
-				return std::make_unique<CoreMidiInput>(client, find(id, true), std::move(receiver));
+				const Endpoint endpoint = find(id, true);
+				return std::make_unique<CoreMidiInput>(client, endpoint.ref, endpoint.info.midi2, std::move(receiver));
 			}
 
 			std::unique_ptr<Output> openOutput(const std::string& id) override
 			{
 				const MIDIClientRef client = watch();
-				return std::make_unique<CoreMidiOutput>(client, find(id, false));
+				return std::make_unique<CoreMidiOutput>(client, find(id, false).ref);
 			}
 
 			void changed() const { portsChanged(); }

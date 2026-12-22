@@ -390,7 +390,8 @@ namespace gnubase::engine
 				m_mpeSetups[static_cast<size_t>(port.slot)].store(mpe(port).pack(), std::memory_order_relaxed);
 			}
 			const bool remote = (!m_remoteControlKey.empty() && key(port) == m_remoteControlKey) ||
-				(!m_globalRemoteControlKey.empty() && key(port) == m_globalRemoteControlKey);
+				(!m_globalRemoteControlKey.empty() && key(port) == m_globalRemoteControlKey) ||
+				(!m_genericRemoteKey.empty() && key(port) == m_genericRemoteKey);
 			const bool wanted = port.present && port.info.input && (visible(port) || remote);
 			if (wanted && !port.input)
 			{
@@ -421,6 +422,15 @@ namespace gnubase::engine
 			listOnce();
 		m_globalRemoteControlKey = key;
 		m_globalRemoteControlPort.store(chordPadPortHash(key), std::memory_order_relaxed);
+		followSettings();
+	}
+
+	void MidiPorts::setGenericRemoteInput(const std::string& key)
+	{
+		if (!key.empty())
+			listOnce();
+		m_genericRemoteKey = key;
+		m_genericRemotePort.store(chordPadPortHash(key), std::memory_order_relaxed);
 		followSettings();
 	}
 
@@ -529,12 +539,17 @@ namespace gnubase::engine
 				const uint64_t hash = m_slotHashes[static_cast<size_t>(slot)].load(std::memory_order_relaxed);
 				const uint64_t remoteControl = m_remoteControlPort.load(std::memory_order_relaxed);
 				const uint64_t globalRemoteControl = m_globalRemoteControlPort.load(std::memory_order_relaxed);
-				if (((remoteControl != 0 && hash == remoteControl) ||
-						(globalRemoteControl != 0 && hash == globalRemoteControl)) &&
-					status == 0xB0 && message.size == 3)
+				const uint64_t genericRemote = m_genericRemotePort.load(std::memory_order_relaxed);
+				const bool controlChange = status == 0xB0 && message.size == 3 &&
+					((remoteControl != 0 && hash == remoteControl) ||
+						(globalRemoteControl != 0 && hash == globalRemoteControl));
+				if (controlChange ||
+					(genericRemote != 0 && hash == genericRemote && status >= 0x80 && status < 0xF0 &&
+						message.size >= 2))
 					m_remoteControls.tryPush(RemoteControlEvent{static_cast<uint8_t>(message.bytes[0] & 0x0F),
-						static_cast<uint8_t>(message.bytes[1] & 0x7F), static_cast<uint8_t>(message.bytes[2] & 0x7F),
-						hash});
+						static_cast<uint8_t>(message.bytes[1] & 0x7F),
+						static_cast<uint8_t>(message.size > 2 ? message.bytes[2] & 0x7F : 0), hash,
+						static_cast<uint8_t>(status)});
 				const bool remote = padKeys.portHash == 0 ? inAll : hash == padKeys.portHash;
 				if (const uint64_t from = m_timecodePort.load(std::memory_order_relaxed);
 					message.bytes[0] == 0xF1 && (from == 0 ? inAll : hash == from))

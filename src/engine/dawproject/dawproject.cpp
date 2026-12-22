@@ -5,6 +5,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 #include "engine/document/automationtrim.h"
+#include "engine/document/layered.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/renderinplace.h"
 #include "engine/document/rendersnapshot.h"
@@ -2292,8 +2293,10 @@ namespace gnubase::engine
 				}
 				media.channels = std::clamp(media.channels, 1, g_maxAudioChannels);
 				m_project.media[media.id] = media;
-				const Clip clip{
-					m_project.newId(), pathOf(xmlPath).stem().u8string(), media.id, {}, {}, 0, {}, {}, {}, {}, {}};
+				Clip clip;
+				clip.id = m_project.newId();
+				clip.name = pathOf(xmlPath).stem().u8string();
+				clip.media = media.id;
 				m_project.clips[clip.id] = clip;
 				return m_clips[xmlPath] = clip.id;
 			}
@@ -2590,7 +2593,11 @@ namespace gnubase::engine
 	{
 		const std::filesystem::path fileFolder =
 			std::filesystem::absolute(pathOf(path)).parent_path().lexically_normal();
-		Exporter exporter(project, options.embedMedia, fileFolder);
+		// Other applications don't know layers: the layers' tracks hold copies of the source's parts in project.xml.
+		std::optional<Project> layered;
+		if (!project.layered.empty())
+			layered = withLayerParts(project);
+		Exporter exporter(layered ? *layered : project, options.embedMedia, fileFolder);
 		const std::string xml = exporter.projectXml();
 		Json document = toJson(project);
 		document["nextId"] = project.nextId;

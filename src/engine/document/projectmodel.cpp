@@ -17,8 +17,10 @@
 #include "engine/document/exportqueue.h"
 #include "engine/document/hitpoints.h"
 #include "engine/document/latencycommands.h"
+#include "engine/document/layered.h"
 #include "engine/document/linkgroups.h"
 #include "engine/document/mixerviews.h"
+#include "engine/document/offlineprocessing.h"
 #include "engine/document/projectrules.h"
 #include "engine/document/renderinplace.h"
 #include "engine/document/sampleeditor.h"
@@ -2545,6 +2547,8 @@ namespace gnubase::engine
 					}
 				if (padsChanged)
 					context.emit("chordPads.changed", chordPadsJson(project));
+				if (layeredTrackRemoved(project, removed))
+					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
 				if (gone.channel != 0)
 					for (const ObjectId slot : project.channels.at(gone.channel).slots)
 						project.slots.erase(slot);
@@ -2584,6 +2588,7 @@ namespace gnubase::engine
 			hold(project.midiParts);
 			hold(project.markers);
 			hold(project.automation);
+			holding.merge(layeredTracks(project)); // a layered instrument's tracks, whose layers have no parts
 			for (const auto& [id, track] : project.trackById)
 				if (track.versions.size() > 1) // its other versions hold events or parts, or will
 					holding.insert(id);
@@ -4109,6 +4114,7 @@ namespace gnubase::engine
 				context.emit("media.changed", {{"media", toJson(media)}});
 				relinked.push_back(id);
 			}
+			requireProcessedSourcesMatch(project);
 			trimUsesToMedia(project, context, shortened);
 			return {{"relinked", std::move(relinked)}, {"skipped", std::move(skipped)}};
 		}
@@ -4240,7 +4246,8 @@ namespace gnubase::engine
 			const ObjectId id = context.parameters().at("media").get<ObjectId>();
 			find(project.media, id, "media file");
 			for (const auto& [clipId, clip] : project.clips)
-				require(clip.media != id, "media file " + idText(id) + " is used by clip " + idText(clipId));
+				require(clip.media != id && clip.sourceMedia != id,
+					"media file " + idText(id) + " is used by clip " + idText(clipId));
 			project.media.erase(id);
 			context.emit("media.removed", {{"media", id}});
 			return Json::object();
@@ -5065,6 +5072,8 @@ namespace gnubase::engine
 					context.emit("project.changed", projectSettingsJson(project));
 				if (!(current.chordPads == previous.chordPads) || change.stepPositionBefore)
 					context.emit("chordPads.changed", chordPadsJson(project));
+				if (current.layered != previous.layered)
+					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
 				// The arranger and transpose events are settings, so undo and redo announce them here, as the commands
 				// that change them do (#896).
 				if (!(current.arranger == previous.arranger))
@@ -8256,8 +8265,10 @@ namespace gnubase::engine
 		registerTrackPresetCommands(*this, engine);
 		registerEditorCommands(*this, engine);
 		registerSampleEditorCommands(*this, engine);
+		registerOfflineProcessingCommands(*this, engine);
 		registerSamplerCommands(*this, engine);
 		registerDrumCommands(*this, engine);
+		registerLayeredCommands(*this, engine);
 		registerHitpointCommands(*this, engine, jobs);
 		registerWarpCommands(engine);
 		registerTimeWarpCommands(*this, engine);
@@ -8673,9 +8684,10 @@ namespace gnubase::engine
 				{"automatable", booleanSchema}, {"hidden", booleanSchema}, {"readOnly", booleanSchema},
 				{"value", numberSchema}, {"interpolated", {{"type", "boolean"}}}},
 			{"id", "value"});
-		const Json slotParameters = objectSchema(
-			{{"slot", idSchema}, {"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}}},
-			{"slot", "parameters"});
+		const Json slotParameters =
+			objectSchema({{"slot", idSchema}, {"generation", {{"type", "integer"}, {"minimum", 0}}},
+							 {"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}}},
+				{"slot", "parameters"});
 		addEdit(engine,
 			{"plugin.parameters", 1,
 				"What the plugins of the slots reported of their parameters and their values when the engine made "
@@ -8686,7 +8698,9 @@ namespace gnubase::engine
 				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
 				"changes do, and doesn't send them back to the plugin. A parameter's interpolated says whether the "
 				"plugin interpolates linearly between changes (VST3), so automation sends it breakpoints. A slot that "
-				"is gone is skipped. A hosted instrument's slot has its channel's id (#73).",
+				"is gone is skipped, and so is a list whose generation isn't the slot's plugin instance's now, such "
+				"as a rescan that was on its way when undo put the slot's earlier state back. A hosted instrument's "
+				"slot has its channel's id (#73).",
 				objectSchema({{"slots", arraySchema(slotParameters)}}, {"slots"}), {{"type", "object"}}, false},
 			"Plugin parameters",
 			[this](Project& project, CommandContext& context)
@@ -8719,6 +8733,9 @@ namespace gnubase::engine
 					const Channel* hosted = instrumentSlot ? hostedInstrumentChannel(id) : nullptr;
 					if (instrumentSlot && hosted == nullptr)
 						continue; // the slot went before the posted list ran
+					if (const auto generation = slot.find("generation"); generation != slot.end() &&
+						m_slotPresets.generation && m_slotPresets.generation(id) != generation->get<uint64_t>())
+						continue; // the slot's plugin instance was made again since, e.g. by undo
 					const std::map<uint32_t, double>& setValues =
 						instrumentSlot ? hosted->instrumentParameters : project.slots.at(id).parameters;
 					const bool rescan = slot.value("rescan", false);

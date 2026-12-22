@@ -218,6 +218,7 @@ add_library(gnubase-engine STATIC
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h
 	document/latencycommands.cpp document/latencycommands.h
+	document/layered.cpp document/layered.h
 	document/linkgroups.cpp document/linkgroups.h
 	document/markers.cpp
 	document/midiedits.cpp
@@ -227,6 +228,7 @@ add_library(gnubase-engine STATIC
 	document/mixerviews.cpp document/mixerviews.h
 	document/multichannel.cpp document/multichannel.h
 	document/nudge.cpp document/nudge.h
+	document/offlineprocessing.cpp document/offlineprocessing.h
 	document/omfcommands.cpp document/omfcommands.h
 	document/parameters.cpp
 	document/pool.cpp
@@ -285,6 +287,7 @@ add_library(gnubase-engine STATIC
 	midi/expressionevent.h
 	midi/functioncommands.cpp midi/functioncommands.h
 	midi/functions.cpp midi/functions.h
+	midi/genericremote.cpp midi/genericremote.h
 	midi/harmony.cpp midi/harmony.h
 	midi/logical.cpp midi/logical.h
 	midi/logicalcommands.cpp midi/logicalcommands.h

@@ -3124,6 +3124,28 @@ splitter.column .splitter-grip-horizontal
 	width: auto;
 }
 
+/* The Pre, Equalizer and Strip sections of an audio channel (docs/features/inspector.md): compact controls that wrap
+   in the inspector's narrow column. */
+.inspector .strip-row
+{
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	margin-bottom: 2dp;
+}
+
+.inspector .strip-row valuefield, .inspector .strip-row select
+{
+	flex: 1 1 48dp;
+	width: auto;
+	min-width: 0;
+}
+
+.inspector .strip-row button.toggle
+{
+	margin: 0 2dp 2dp 0;
+}
+
 /* The Quick Controls section's rows (docs/features/quick-controls.md): the parameter assigned to the slot and its
    value share the row. The assignment list gets a width of its own, so that its selected text, No Parameter for an
    empty slot, shows on one line instead of wrapping and being cut off; the value takes the rest of the row. */

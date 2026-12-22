@@ -6,9 +6,11 @@
 #include "engine/document/chordtrack.h"
 #include "engine/document/exportqueue.h"
 #include "engine/document/hitpoints.h"
+#include "engine/document/layered.h"
 #include "engine/document/stripparameters.h"
 
 #include "engine/document/linkgroups.h"
+#include "engine/document/offlineprocessing.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/trackvisibility.h"
 #include "engine/metronome/metronomesettings.h"
@@ -1135,6 +1137,19 @@ namespace gnubase::engine
 		return {{"id", region.id}, {"name", region.name}, {"start", region.start}, {"end", region.end}};
 	}
 
+	Json toJson(const OfflineProcess& process)
+	{
+		return {{"id", process.id}, {"type", process.type}, {"bypass", process.bypass}, {"start", process.start},
+			{"end", process.end}, {"settings", Json::parse(process.settings)}};
+	}
+
+	OfflineProcess offlineProcessFromJson(const Json& json, time::Samples clipLength)
+	{
+		return {json.value("id", ObjectId{0}), json.at("type").get<std::string>(), json.value("bypass", false),
+			json.value("start", time::Samples{0}), json.value("end", clipLength),
+			json.value("settings", Json::object()).dump()};
+	}
+
 	Json toJson(const Project& project, const Clip& clip)
 	{
 		Json regions = Json::array();
@@ -1151,10 +1166,13 @@ namespace gnubase::engine
 					{"locked", hitpoint.locked}, {"disabled", hitpoint.disabled}, {"active", active[i]}});
 		}
 		const HitpointFilter& filter = clip.hitpointFilter;
-		return {{"id", clip.id}, {"name", clip.name}, {"media", clip.media}, {"fadeIn", toJson(clip.fadeIn)},
-			{"fadeOut", toJson(clip.fadeOut)}, {"folder", clip.folder},
-			{"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)}, {"regions", std::move(regions)},
-			{"hitpoints", std::move(hitpoints)},
+		Json processes = Json::array();
+		for (const OfflineProcess& process : clip.processes)
+			processes.push_back(toJson(process));
+		return {{"id", clip.id}, {"name", clip.name}, {"media", clip.media}, {"sourceMedia", clip.sourceMedia},
+			{"processes", std::move(processes)}, {"fadeIn", toJson(clip.fadeIn)}, {"fadeOut", toJson(clip.fadeOut)},
+			{"folder", clip.folder}, {"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)},
+			{"regions", std::move(regions)}, {"hitpoints", std::move(hitpoints)},
 			{"hitpointFilter",
 				{{"threshold", filter.threshold}, {"intensity", filter.intensity},
 					{"minimumLength", filter.minimumLength}, {"beats", hitpointBeatsText(filter.beats)},
@@ -1356,6 +1374,9 @@ namespace gnubase::engine
 	{
 		Json json = {
 			{"id", controller.id}, {"position", controller.position}, {"type", controllerTypeName(controller.type)}};
+		if (controller.quantizeOrigin)
+			json["quantizeOrigin"] = {{"position", controller.quantizeOrigin->position},
+				{"movedTo", controller.quantizeOrigin->movedTo}, {"note", controller.quantizeOrigin->note}};
 		if (controller.muted)
 			json["muted"] = true;
 		if (canCurve(controller.type) && controller.curve != ControllerCurve::Step)
@@ -1407,6 +1428,17 @@ namespace gnubase::engine
 			controllerTypeFromName(json.value("type", std::string("controller"))).value_or(ControllerType::Control);
 		// Only what the type uses; the rest stays zero, as toJson leaves it out.
 		const ControllerType type = controller.type;
+		if (const auto origin = json.find("quantizeOrigin"); origin != json.end())
+		{
+			if (!origin->is_object() || !origin->contains("position") || !origin->contains("movedTo") ||
+				!origin->contains("note"))
+				throw std::invalid_argument("a controller's quantizeOrigin needs position, movedTo and note");
+			const ControllerQuantizeOrigin parsed{origin->at("position").get<time::Ticks>(),
+				origin->at("movedTo").get<time::Ticks>(), origin->at("note").get<ObjectId>()};
+			if (parsed.position < 0 || parsed.movedTo < 0 || parsed.note == 0)
+				throw std::invalid_argument("a controller's quantizeOrigin needs positions from 0 and a note");
+			controller.quantizeOrigin = parsed;
+		}
 		controller.muted = json.value("muted", false);
 		if (canCurve(type))
 		{
@@ -1949,12 +1981,12 @@ namespace gnubase::engine
 			{"rootKey", rootKeyName(project.rootKey)}, {"transpose", transposeJson(project)},
 			{"chords", chordJson(project)}, {"chordPads", chordPadsJson(project)},
 			{"drumMaps", toJsonArray(project.drumMaps)}, {"articulationMaps", toJsonArray(project.articulationMaps)},
-			{"patterns", toJsonArray(project.patterns)}, {"inputTransformer", midi::toJson(project.inputTransformer)},
-			{"virginTerritory", project.virginTerritory}, {"automationSettings", toJson(project.automationSettings)},
-			{"ccAutomation", toJson(project.ccAutomation)}, {"quantize", midi::toJson(project.quantize)},
-			{"autoQuantize", project.autoQuantize}, {"quantizePreset", project.quantizePreset},
-			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
-			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
+			{"patterns", toJsonArray(project.patterns)}, {"layered", layeredJson(project)},
+			{"inputTransformer", midi::toJson(project.inputTransformer)}, {"virginTerritory", project.virginTerritory},
+			{"automationSettings", toJson(project.automationSettings)}, {"ccAutomation", toJson(project.ccAutomation)},
+			{"quantize", midi::toJson(project.quantize)}, {"autoQuantize", project.autoQuantize},
+			{"quantizePreset", project.quantizePreset}, {"activeMarkerTrack", project.activeMarkerTrack},
+			{"snap", toJson(project.snap)}, {"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
 			{"mixerSnapshots", mixerSnapshotsJson(project.mixerSnapshots)},
 			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
@@ -3162,6 +3194,7 @@ namespace gnubase::engine
 			project.exportQueue = exportQueueFromJson(json.value("exportQueue", Json::array())); // before #115: empty
 			// Files from before #542 have no mixer snapshots.
 			project.mixerSnapshots = mixerSnapshotsFromJson(json.value("mixerSnapshots", Json::array()));
+			layeredFromJson(project, json.value("layered", Json::array())); // before #1854: none, after the tracks
 		}
 
 		void disconnectChildLoops(Project& project)
@@ -3429,6 +3462,157 @@ namespace gnubase::engine
 				throw std::invalid_argument("more than one bus is the main mix");
 			keepMainMix(project);
 			project.cueMixes = cueMixesFromJson(json);
+		}
+	}
+
+	namespace
+	{
+		// Where the clip snaps (reference manual p. 627); none without one, and for one outside the clip.
+		std::optional<time::Samples> clipSnapPointFromJson(const Json& item, time::Samples length)
+		{
+			const Json snap = item.value("snapPoint", Json());
+			if (snap.is_null())
+				return std::nullopt;
+			const auto point = snap.get<time::Samples>();
+			return point >= 0 && point < length ? std::optional<time::Samples>(point) : std::nullopt;
+		}
+
+		// A clip's offline processing (#141) from the project file; files from before it have none. Processes whose
+		// source file isn't in the project or isn't as long as the clip, those of a type this version doesn't know,
+		// those that aren't sections of the clip and those whose settings don't fit the source are left out, each
+		// with a warning: the clip plays its media as it is.
+		void readOfflineProcessing(const Project& project, Clip& clip, const Json& item, time::Samples length,
+			std::vector<std::string>* warnings)
+		{
+			const Json processes = item.value("processes", Json::array());
+			if (!processes.is_array() || processes.empty())
+				return;
+			const auto warn = [&clip, warnings](const std::string& message)
+			{
+				if (warnings != nullptr)
+					warnings->push_back("clip " + std::to_string(clip.id) + ": " + message);
+			};
+			const auto source = project.media.find(item.value("sourceMedia", ObjectId{0}));
+			if (source == project.media.end())
+			{
+				warn("offline processing was dropped: its source media file is missing");
+				return;
+			}
+			if (source->second.length != length)
+			{
+				warn("offline processing was dropped: its source media file " + std::to_string(source->first) + " is " +
+					std::to_string(source->second.length) + " frames, not the clip's " + std::to_string(length));
+				return;
+			}
+			for (const Json& process : processes)
+			{
+				OfflineProcess read;
+				try
+				{
+					read = offlineProcessFromJson(process, length);
+				}
+				catch (const std::exception& error)
+				{
+					warn(std::string("offline process was dropped: ") + error.what());
+					continue;
+				}
+				if (!isOfflineProcessType(read.type))
+				{
+					warn("offline process " + read.type + " was dropped: unknown type");
+					continue;
+				}
+				if (read.start < 0 || read.start >= read.end || read.end > length)
+				{
+					warn("offline process " + read.type + " was dropped: its section is not within the clip");
+					continue;
+				}
+				try
+				{
+					read.settings =
+						normalizedOfflineSettings(read.type, read.settings, source->second.channels, length);
+				}
+				catch (const std::exception& error)
+				{
+					warn("offline process " + read.type + " was dropped: " + error.what());
+					continue;
+				}
+				clip.processes.push_back(std::move(read));
+			}
+			if (!clip.processes.empty())
+				clip.sourceMedia = source->first;
+		}
+
+		// The highest id of any object in the project, offline processes included; without a counter, ids continue
+		// after it.
+		ObjectId highestId(const Project& project)
+		{
+			ObjectId highest = 0;
+			const auto see = [&highest](ObjectId id) { highest = std::max(highest, id); };
+			for (const Bus& bus : project.busses)
+				see(bus.id);
+			for (const CueMix& cue : project.cueMixes)
+				see(cue.id);
+			for (const auto& [id, track] : project.trackById)
+				see(id);
+			for (const auto& [id, channel] : project.channels)
+				see(id);
+			for (const auto& [id, slot] : project.slots)
+				see(id);
+			for (const auto& [id, media] : project.media)
+				see(id);
+			for (const auto& [id, clip] : project.clips)
+			{
+				see(id);
+				for (const OfflineProcess& process : clip.processes)
+					see(process.id);
+			}
+			for (const auto& [id, folder] : project.poolFolders)
+				see(id);
+			// The events and parts of the inactive track versions too.
+			forEveryEventAndPart(
+				project,
+				[&see](const AudioEvent& event, bool)
+				{
+					see(event.id);
+					see(event.front);
+				},
+				[&see](const AudioPart& part, bool) { see(part.id); },
+				[&see](const MidiPart& part, bool)
+				{
+					see(part.id);
+					for (const auto& [noteId, note] : part.notes)
+						see(noteId);
+					for (const auto& [controllerId, controller] : part.controllers)
+						see(controllerId);
+				});
+			for (const auto& [id, marker] : project.markers)
+				see(id);
+			for (const auto& [id, group] : project.linkGroups)
+				see(id);
+			for (const auto& [id, map] : project.drumMaps)
+				see(id);
+			for (const auto& [id, map] : project.articulationMaps)
+				see(id);
+			for (const auto& [id, pattern] : project.patterns)
+				see(id);
+			for (const auto& [id, lane] : project.automation)
+			{
+				see(id);
+				for (const auto& [pointId, point] : lane.points)
+					see(pointId);
+				for (const auto& [pointId, point] : lane.trim)
+					see(pointId);
+			}
+			for (const ArrangerEvent& event : project.arranger.events)
+				see(event.id);
+			for (const ArrangerChain& chain : project.arranger.chains)
+				see(chain.id);
+			for (const TransposeEvent& event : project.transpose.events)
+				see(event.id);
+			for (const std::vector<ChordEvent>* events : {&project.chords.events, &project.chords.scales})
+				for (const ChordEvent& event : *events)
+					see(event.id);
+			return highest;
 		}
 	}
 
@@ -3810,17 +3994,12 @@ namespace gnubase::engine
 				std::clamp(filter.value("intensity", 0.0), 0.0, 1.0),
 				std::max<time::Samples>(0, filter.value("minimumLength", time::Samples{0})), beats,
 				std::clamp(filter.value("beatsTolerance", 25.0), 1.0, 50.0)};
-			std::optional<time::Samples> snapPoint;
-			if (const Json snap = item.value("snapPoint", Json()); !snap.is_null())
-			{
-				const time::Samples point = snap.get<time::Samples>();
-				if (point >= 0 && point < length)
-					snapPoint = point;
-			}
+			const std::optional<time::Samples> snapPoint = clipSnapPointFromJson(item, length);
 			project.clips[id] = {id, item.at("name").get<std::string>(), item.at("media").get<ObjectId>(),
 				fadeFromJson(item.value("fadeIn", Json::object())), fadeFromJson(item.value("fadeOut", Json::object())),
 				item.value("folder", ObjectId{0}), snapPoint, std::move(regions), std::move(hitpoints), hitpointFilter,
-				clipWarpFromJson(item.value("warp", Json::object()))};
+				clipWarpFromJson(item.value("warp", Json::object())), 0, std::vector<OfflineProcess>()};
+			readOfflineProcessing(project, project.clips.at(id), item, length, warnings);
 		}
 		// A sampler or a drum pad whose clip isn't in the pool plays nothing.
 		for (auto& [id, channel] : project.channels)
@@ -4179,68 +4358,7 @@ namespace gnubase::engine
 			metronome::apply(project.metronome, *found, false);
 
 		// Without a counter, ids continue after the highest one.
-		ObjectId highest = 0;
-		const auto see = [&highest](ObjectId id) { highest = std::max(highest, id); };
-		for (const Bus& bus : project.busses)
-			see(bus.id);
-		for (const CueMix& cue : project.cueMixes)
-			see(cue.id);
-		for (const auto& [id, track] : project.trackById)
-			see(id);
-		for (const auto& [id, channel] : project.channels)
-			see(id);
-		for (const auto& [id, slot] : project.slots)
-			see(id);
-		for (const auto& [id, media] : project.media)
-			see(id);
-		for (const auto& [id, clip] : project.clips)
-			see(id);
-		for (const auto& [id, folder] : project.poolFolders)
-			see(id);
-		// The events and parts of the inactive track versions too.
-		forEveryEventAndPart(
-			project,
-			[&see](const AudioEvent& event, bool)
-			{
-				see(event.id);
-				see(event.front);
-			},
-			[&see](const AudioPart& part, bool) { see(part.id); },
-			[&see](const MidiPart& part, bool)
-			{
-				see(part.id);
-				for (const auto& [noteId, note] : part.notes)
-					see(noteId);
-				for (const auto& [controllerId, controller] : part.controllers)
-					see(controllerId);
-			});
-		for (const auto& [id, marker] : project.markers)
-			see(id);
-		for (const auto& [id, group] : project.linkGroups)
-			see(id);
-		for (const auto& [id, map] : project.drumMaps)
-			see(id);
-		for (const auto& [id, map] : project.articulationMaps)
-			see(id);
-		for (const auto& [id, pattern] : project.patterns)
-			see(id);
-		for (const auto& [id, lane] : project.automation)
-		{
-			see(id);
-			for (const auto& [pointId, point] : lane.points)
-				see(pointId);
-			for (const auto& [pointId, point] : lane.trim)
-				see(pointId);
-		}
-		for (const ArrangerEvent& event : project.arranger.events)
-			see(event.id);
-		for (const ArrangerChain& chain : project.arranger.chains)
-			see(chain.id);
-		for (const TransposeEvent& event : project.transpose.events)
-			see(event.id);
-		for (const std::vector<ChordEvent>* events : {&project.chords.events, &project.chords.scales})
-			for (const ChordEvent& event : *events)
-				see(event.id);
+		const ObjectId highest = highestId(project);
 		// Lua's integers are signed. Reject files whose ids (or next allocation) would silently become negative in
 		// scripts, and check before highest + 1 can overflow. Reserve the last signed integer for the counter.
 		const auto luaLimit = static_cast<ObjectId>(std::numeric_limits<int64_t>::max());
@@ -4248,6 +4366,13 @@ namespace gnubase::engine
 		if (highest >= luaLimit || nextId > luaLimit)
 			throw std::overflow_error("project object ids exceed Lua's integer range");
 		project.nextId = std::max(nextId, highest + 1);
+		for (auto& [id, clip] : project.clips)
+		{
+			std::set<ObjectId> used;
+			for (OfflineProcess& process : clip.processes)
+				if (process.id == 0 || !used.insert(process.id).second)
+					process.id = project.newId();
+		}
 		for (ArrangerChain& chain : project.arranger.chains)
 			if (chain.id == 0)
 				chain.id = project.newId();

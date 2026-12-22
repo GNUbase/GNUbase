@@ -13,6 +13,7 @@ namespace Rml
 
 namespace gnubase::ui
 {
+	class KeyCommands;
 	class RmlUi;
 	class StringTable;
 
@@ -50,12 +51,14 @@ namespace gnubase::ui
 	// ones that GNUbase adds. docs/features/widgets.md describes each widget. Widgets keep their state in attributes
 	// (value, checked, disabled) and in the state classes that the themes style, and report what the user changed
 	// with a "change" event whose "value" parameter is the new value, so data-value and data-checked bind them to data
-	// models. Call it before loading documents that use them.
-	void registerWidgets(RmlUi& rmlui, const StringTable& strings);
+	// models. Call it before loading documents that use them. Tooltips append the keys of the command of a control to
+	// its title when keys is given (KeyCommands::tooltipText).
+	void registerWidgets(RmlUi& rmlui, const StringTable& strings, const KeyCommands* keys = nullptr);
 
 	// The groups of widgets that registerWidgets registers, each in a source file of its own.
-	void registerValueWidgets(RmlUi& rmlui);                             // knobs, faders, sliders, value fields, meters
-	void registerPopupWidgets(RmlUi& rmlui);                             // menus, context menus, tooltips, dialogs
+	void registerValueWidgets(RmlUi& rmlui); // knobs, faders, sliders, value fields, meters
+	// Menus, context menus, tooltips and dialogs, whose tooltips show the keys of the commands when keys is given.
+	void registerPopupWidgets(RmlUi& rmlui, const KeyCommands* keys = nullptr);
 	void registerViewWidgets(RmlUi& rmlui);                              // list, tree and table views, splitters
 	void registerColorWidgets(RmlUi& rmlui, const StringTable& strings); // the color picker
 	void registerFadeWidgets(RmlUi& rmlui);                              // the fade displays

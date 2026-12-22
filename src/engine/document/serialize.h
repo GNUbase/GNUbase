@@ -131,6 +131,9 @@ namespace gnubase::engine
 	// std::invalid_argument for a slot they wouldn't make.
 	Slot readSlot(const Json& item);
 	Json toJson(const MediaFile& media);
+	// A clip's offline process (#141) with its settings as an object, and back.
+	Json toJson(const OfflineProcess& process);
+	OfflineProcess offlineProcessFromJson(const Json& json, time::Samples clipLength);
 	Json toJson(const ClipRegion& region);
 	Json toJson(const Project& project, const Clip& clip);
 	Json toJson(const ClipWarp& warp);

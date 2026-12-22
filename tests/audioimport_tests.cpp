@@ -930,7 +930,7 @@ TEST_CASE("a cancelled conversion removes its partial file and adds no undo step
 namespace
 {
 	// The OMF import's files (#202) are written by the export's writer in both byte orders and with references in
-	// the object or in a reference list, as files in the wild have them.
+	// the object or in a reference list, whose ID comes before or after the value, as files in the wild have them.
 	using OmfWriter = gnubase::engine::omf::Writer;
 
 	std::vector<uint8_t> fileBytes(const fs::path& path)
@@ -943,9 +943,11 @@ namespace
 	// embedded kick through its master mob, a transition and a nested scope with a clip of the snare file next to the
 	// OMF file; a video track; and a track without a name at 48 kHz with a clip longer than the kick. The hat file next
 	// to the OMF file is one no clip plays.
-	void writeOmf(const fs::path& path, const std::vector<uint8_t>& kick, bool bigEndian, bool referenceLists)
+	void writeOmf(const fs::path& path, const std::vector<uint8_t>& kick, bool bigEndian, bool referenceLists,
+		bool wideOffsets = false, bool objectFirst = false, bool classLast = false,
+		bool referenceListAfterValue = false)
 	{
-		OmfWriter omf(bigEndian, referenceLists);
+		OmfWriter omf(bigEndian, referenceLists, wideOffsets, objectFirst, classLast, referenceListAfterValue);
 		const auto kind = [&omf](const char* id)
 		{
 			const uint32_t definition = omf.add("DDEF");
@@ -1041,15 +1043,16 @@ namespace
 TEST_CASE("omfFile.import puts the clips of an OMF file's audio tracks on new tracks", "[integration]")
 {
 	const bool bigEndian = GENERATE(false, true);
-	const bool referenceLists = GENERATE(false, true);
-	INFO("big-endian " << bigEndian << ", reference lists " << referenceLists);
+	// 0: references in the object; 1: reference lists, ID before the value; 2: ID after the object's first value.
+	const int references = GENERATE(0, 1, 2);
+	INFO("big-endian " << bigEndian << ", references " << references);
 	const test::TempDir dir;
 	writeFile(dir.path() / "source" / "kick.wav", 48000, 1);
 	writeFile(dir.path() / "mix" / "snare.wav", 44100, 2, 44100.0);
 	writeFile(dir.path() / "mix" / "hat.wav", 4800, 1);
 	const std::vector<uint8_t> kick = fileBytes(dir.path() / "source" / "kick.wav");
 	const std::string file = utf8(dir.path() / "mix" / "mix.omf");
-	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, referenceLists);
+	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, references != 0, false, false, false, references == 2);
 
 	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
 	Client client(engine);
@@ -1116,6 +1119,116 @@ TEST_CASE("omfFile.import puts the clips of an OMF file's audio tracks on new tr
 	CHECK(media.at("tracks").empty());
 	CHECK(media.at("media").size() == 3);
 	CHECK(media.at("events").empty());
+}
+
+TEST_CASE("omfFile.import reads 8-byte value offsets, reference list IDs before values and object-first references",
+	"[integration]")
+{
+	const bool bigEndian = GENERATE(false, true);
+	INFO("big-endian " << bigEndian);
+	const test::TempDir dir;
+	writeFile(dir.path() / "source" / "kick.wav", 48000, 1);
+	writeFile(dir.path() / "mix" / "snare.wav", 44100, 2, 44100.0);
+	writeFile(dir.path() / "mix" / "hat.wav", 4800, 1);
+	const std::vector<uint8_t> kick = fileBytes(dir.path() / "source" / "kick.wav");
+	const std::string file = utf8(dir.path() / "mix" / "mix.omf");
+	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, true, true, true, true);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json result = run(client, "omfFile.import", {{"file", file}});
+	REQUIRE(result.at("tracks").size() == 2);
+	REQUIRE(result.at("events").size() == 3);
+	const Json project = run(client, "project.get");
+	struct Expected
+	{
+		int64_t position;
+		int64_t offset;
+		int64_t length;
+	};
+	const std::vector<Expected> expected{{48000, 9600, 19200}, {57600, 0, 44100}, {0, 0, 48000}};
+	for (size_t i = 0; i < expected.size(); ++i)
+	{
+		INFO("event " << i);
+		const Json event = byId(project.at("audioEvents"), result.at("events")[i]);
+		CHECK(event.at("position") == expected[i].position);
+		CHECK(event.at("offset") == expected[i].offset);
+		CHECK(event.at("length") == expected[i].length);
+	}
+}
+
+TEST_CASE(
+	"omfFile.import follows a selector's selected alternate and finds media named by a Mac locator", "[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "mix" / "take.wav", 48000, 1);
+	OmfWriter omf;
+	const uint32_t sound = omf.add("DDEF");
+	omf.text(sound, "OMFI:DDEF:DataKindID", "omfi:data:Sound");
+	const auto component = [&](const char* type, int64_t length)
+	{
+		const uint32_t object = omf.add(type);
+		omf.reference(object, "OMFI:CPNT:DataKind", sound);
+		omf.integer(object, "OMFI:CPNT:Length", length);
+		return object;
+	};
+	const auto clip = [&](int64_t start, int64_t length)
+	{
+		const uint32_t object = component("SCLP", length);
+		omf.uid(object, "OMFI:SCLP:SourceID", 1);
+		omf.integer(object, "OMFI:SCLP:SourceTrackID", 1);
+		omf.integer(object, "OMFI:SCLP:StartTime", start);
+		return object;
+	};
+	const uint32_t mob = omf.add("SMOB");
+	omf.uid(mob, "OMFI:MOBJ:MobID", 1);
+	omf.text(mob, "OMFI:MOBJ:Name", "take");
+	const uint32_t slot = omf.add("MSLT");
+	const uint32_t description = omf.add("TRKD");
+	omf.integer(description, "OMFI:TRKD:TrackID", 1);
+	omf.rate(slot, "OMFI:MSLT:EditRate", 48000);
+	omf.reference(slot, "OMFI:MSLT:TrackDesc", description);
+	omf.reference(slot, "OMFI:MSLT:Segment", component("FILL", 48000));
+	omf.references(mob, "OMFI:MOBJ:Slots", {slot});
+	const uint32_t mediaDescription = omf.add("WAVD");
+	omf.rate(mediaDescription, "OMFI:MDFL:SampleRate", 48000);
+	omf.reference(mob, "OMFI:SMOB:MediaDescription", mediaDescription);
+	const uint32_t locator = omf.add("MACL");
+	omf.text(locator, "OMFI:MACL:FileName", "take.wav");
+	omf.references(mediaDescription, "OMFI:MDES:Locator", {locator});
+
+	const uint32_t selected = clip(0, 48000);
+	const uint32_t alternate = clip(24000, 48000);
+	const uint32_t selector = component("SLCT", 48000);
+	omf.reference(selector, "OMFI:SLCT:Selected", selected);
+	omf.references(selector, "OMFI:SLCT:Alternates", {alternate});
+	const uint32_t sequence = component("SEQU", 48000);
+	omf.references(sequence, "OMFI:SEQU:Components", {selector});
+	const uint32_t composition = omf.add("CMOB");
+	omf.uid(composition, "OMFI:MOBJ:MobID", 2);
+	omf.text(composition, "OMFI:MOBJ:Name", "Mix");
+	const uint32_t trackSlot = omf.add("MSLT");
+	const uint32_t trackDescription = omf.add("TRKD");
+	omf.integer(trackDescription, "OMFI:TRKD:TrackID", 1);
+	omf.text(trackDescription, "OMFI:TRKD:TrackName", "Tour");
+	omf.rate(trackSlot, "OMFI:MSLT:EditRate", 48000);
+	omf.reference(trackSlot, "OMFI:MSLT:TrackDesc", trackDescription);
+	omf.reference(trackSlot, "OMFI:MSLT:Segment", sequence);
+	omf.references(composition, "OMFI:MOBJ:Slots", {trackSlot});
+	const fs::path file = dir.path() / "mix" / "mix.omf";
+	omf.save(file);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json result = run(client, "omfFile.import", {{"file", utf8(file)}});
+	REQUIRE(result.at("tracks").size() == 1);
+	REQUIRE(result.at("events").size() == 1);
+	const Json project = run(client, "project.get");
+	CHECK(byId(project.at("media"), result.at("media")[0]).at("path") == utf8(dir.path() / "mix" / "take.wav"));
+	const Json event = byId(project.at("audioEvents"), result.at("events")[0]);
+	CHECK(event.at("position") == 0);
+	CHECK(event.at("offset") == 0);
+	CHECK(event.at("length") == 48000);
 }
 
 TEST_CASE("omfFile.import refuses what it can't import", "[integration]")

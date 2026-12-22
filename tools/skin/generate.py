@@ -819,6 +819,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("select", {"decorator": skin("dropdown-normal"), "color": c["text"]}),
         ("select:hover", {"decorator": skin("dropdown-hover")}),
         ("select:focus", {"decorator": skin("dropdown-open")}),
+        # A sample rate the audio device doesn't support (docs/features/project-setup.md, reference manual p. 129)
+        ("select.unsupported", {"color": c["warning"]}),
         ("select:disabled", {"decorator": skin("field-disabled"), "color": c["textMuted"]}),
         ("select selectarrow, .dropdown-arrow", {"decorator": skin("dropdown-arrow")}),
         # Check boxes and radio buttons

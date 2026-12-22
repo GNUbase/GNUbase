@@ -1689,3 +1689,47 @@ TEST_CASE("late blocks to a plugin host, and blocks it can't take yet, neither a
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
 }
 #endif
+
+TEST_CASE(
+	"layers added, filtered, moved and removed while a layered instrument plays pass the RT checker", "[integration]")
+{
+	using gnubase::engine::Json;
+	gnubase::engine::Engine engine;
+	gnubase::engine::Client client(engine);
+	const auto run = [&client](const std::string& command, const Json& parameters)
+	{
+		const gnubase::engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	constexpr int64_t quarter = 1720320; // ticks per 24000 samples at 120 BPM and 48 kHz
+	const auto folder = run("layered.create", {{"name", "Stack"}}).at("folder").at("id");
+	const auto source = run("layered.list", Json::object()).at("layered").at(0).at("source");
+	const auto addLayer = [&]
+	{ return run("layered.addLayer", {{"folder", folder}, {"instrument", "testSynth"}}).at("track").at("id"); };
+	const std::vector<Json> layers = {addLayer(), addLayer()};
+	const auto part =
+		run("midiPart.add", {{"track", source}, {"position", 0}, {"length", quarter}}).at("part").at("id");
+	Json notes = Json::array();
+	for (int i = 0; i < 16; ++i)
+		notes.push_back(
+			{{"position", i * quarter / 32}, {"length", quarter / 8}, {"pitch", 48 + i}, {"velocity", 0.5}});
+	run("note.add", {{"part", part}, {"notes", notes}});
+	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	run("transport.set", {{"left", 1000}, {"right", 9000}, {"cycle", true}});
+	run("transport.play", Json::object());
+
+	const RecordViolations record;
+	run("audio.render", {{"frames", 4800}});
+	run("layered.setLayer", {{"folder", folder}, {"track", layers[0]}, {"keyHigh", 52}, {"transpose", 7}});
+	run("audio.render", {{"frames", 4800}});
+	const auto added = run("layered.addLayer", {{"folder", folder}, {"instrument", "testSynth"}, {"index", 0}});
+	run("audio.render", {{"frames", 4800}});
+	run("layered.moveLayer", {{"folder", folder}, {"track", layers[1]}, {"index", 0}});
+	run("layered.removeLayer", {{"folder", folder}, {"track", added.at("track").at("id")}});
+	run("audio.render", {{"frames", 4800}});
+	run("history.undo", Json::object());
+	run("audio.render", {{"frames", 960}});
+	CHECK(g_violations == 0);
+}

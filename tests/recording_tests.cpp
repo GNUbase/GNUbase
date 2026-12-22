@@ -1970,7 +1970,7 @@ TEST_CASE("a file that a write fails for ends its take there and still lands (#5
 				const std::scoped_lock lock(mutex);
 				if (name == "recording.failed")
 					failures.push_back(data.at("reason").get<std::string>());
-				else
+				else if (name == "recording.finished") // not the recording.changed before it
 					finished = data;
 				changed.notify_all();
 			},
@@ -2024,7 +2024,7 @@ TEST_CASE("a full file, as a Wave file without RF64 or an AIFF file at 4 GB, goe
 				const std::scoped_lock lock(mutex);
 				if (name == "recording.failed")
 					failures.push_back(data.at("reason").get<std::string>());
-				else
+				else if (name == "recording.finished") // not the recording.changed before it
 					finished = data;
 				changed.notify_all();
 			},
@@ -2081,7 +2081,7 @@ TEST_CASE("a next file that can't be written is removed, and the full one still 
 				const std::scoped_lock lock(mutex);
 				if (name == "recording.failed")
 					failures.push_back(data.at("reason").get<std::string>());
-				else
+				else if (name == "recording.finished") // not the recording.changed before it
 					finished = data;
 				changed.notify_all();
 			},

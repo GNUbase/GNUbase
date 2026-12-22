@@ -811,6 +811,8 @@ TEST_CASE("Open Device shows a MIDI device's panels, whose controls send to the 
 	CHECK(elements(app, "#device-controls fader").size() == 1);
 	CHECK(elements(app, "#device-controls input.checkbox").size() == 1);
 	CHECK(attribute(app, "knob[control=\"1\"]", "value") == "64");
+	CHECK(!elements(app, "#edit-panel")[0].at("attributes").contains("disabled"));
+	CHECK(!elements(app, "#remove-panel")[0].at("attributes").contains("disabled"));
 
 	// The knob's Up key sends one step more and the switch its max, as controllers on the panel's MIDI channel.
 	click(app, "knob[control=\"1\"]");
@@ -834,7 +836,132 @@ TEST_CASE("Open Device shows a MIDI device's panels, whose controls send to the 
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", Json::array()}});
 	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control").empty(); }));
 	CHECK(elements(app, "#device-panel-choice")[0].at("text") == "No panels");
+	CHECK(elements(app, "#edit-panel")[0].at("attributes").contains("disabled"));
+	CHECK(elements(app, "#remove-panel")[0].at("attributes").contains("disabled"));
 	click(app, "#device-panel-close");
 	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-device-panel").empty(); }));
 	CHECK(received().size() == 2);
+}
+
+TEST_CASE(
+	"the Edit Panel window builds a device's panels from New Panel, with controls added, edited and removed", "[ui]")
+{
+	// Building device panels, the separate document MIDI Devices pp. 10-12.
+	test::UiApp app{{900, 640}};
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	app.keys().run("window.midiDeviceManager", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#installed-devices listitem").size() == 1; }));
+	click(app, "#open-device");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#new-panel").size() == 1; }));
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		click(app, selector);
+		app.ui().key(std::nullopt, "Mod+A");
+		app.ui().text(std::nullopt, text);
+	};
+	const auto field = [](int row, const std::string& name)
+	{ return "[control=\"" + std::to_string(row) + "\"][field=\"" + name + "\"]"; };
+	const auto panels = [&] { return devices(app).at("Rack").at("panels"); };
+	const auto message = [&] { return elements(app, "#panel-editor-message")[0].value("text", std::string()); };
+
+	// New Panel adds an empty panel, named so, and opens the Edit Panel window on it.
+	click(app, "#new-panel");
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#midi-panel-editor").empty() && panels().size() == 1; }));
+	CHECK(panels()[0].at("name") == "Panel");
+	CHECK(panels()[0].at("controls").empty());
+	CHECK(attribute(app, "#panel-name", "value") == "Panel");
+
+	click(app, "#add-control");
+	click(app, "#add-control");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row").size() == 2; }));
+	CHECK(attribute(app, "input" + field(1, "name"), "value") == "Control 1");
+	CHECK(attribute(app, "input" + field(2, "controller"), "value") == "2");
+	// The fields line up with their column headers.
+	const auto box = [&](const std::string& selector) { return elements(app, selector)[0].at("box"); };
+	CHECK(box(".control-head .control-name").at("width") == box("input" + field(1, "name")).at("width"));
+	CHECK(box(".control-head .control-kind").at("width") == box("select" + field(1, "kind")).at("width"));
+	CHECK(box(".control-head .control-kind").at("x") == box("select" + field(1, "kind")).at("x"));
+
+	type("#panel-name", "Filter");
+	type("#panel-channel", "2");
+	type("input" + field(1, "name"), "Cutoff");
+	type("input" + field(1, "controller"), "74");
+	type("input" + field(1, "default"), "64");
+	type("input" + field(2, "name"), "Level");
+	choose(app, "select" + field(2, "kind"), 1);
+	type("input" + field(2, "controller"), "7");
+	type("input" + field(2, "max"), "100");
+	click(app, "#panel-editor-apply");
+	REQUIRE(app.waitUntil([&] { return panels()[0].at("name") == "Filter"; }));
+	const Json written = panels()[0];
+	CHECK(written.at("channel") == 2);
+	REQUIRE(written.at("controls").size() == 2);
+	CHECK(written.at("controls")[0].at("name") == "Cutoff");
+	CHECK(written.at("controls")[0].at("kind") == "knob");
+	CHECK(written.at("controls")[0].at("controller") == 74);
+	CHECK(written.at("controls")[0].at("default") == 64);
+	CHECK(written.at("controls")[1].at("kind") == "fader");
+	CHECK(written.at("controls")[1].at("controller") == 7);
+	CHECK(written.at("controls")[1].at("max") == 100);
+	CHECK(message().empty());
+	// The panel dialog behind shows the edited panel's controls.
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control").size() == 2; }));
+
+	// What isn't valid is reported and changes nothing: a number that isn't whole, and two controls with one name.
+	type("input" + field(2, "controller"), "7.5");
+	click(app, "#panel-editor-apply");
+	CHECK(!message().empty());
+	type("input" + field(2, "controller"), "7");
+	type("input" + field(2, "name"), "Cutoff");
+	click(app, "#panel-editor-apply");
+	CHECK(!message().empty());
+	CHECK(panels()[0] == written);
+
+	// Remove takes a control out of the window; Apply writes the rest, and the window can be opened again with Edit
+	// Panel.
+	click(app, "button.remove-control[control=\"2\"]");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row.removed").size() == 1; }));
+	click(app, "#panel-editor-apply");
+	REQUIRE(app.waitUntil([&] { return panels()[0].at("controls").size() == 1; }));
+	click(app, "#panel-editor-close");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor").empty(); }));
+	click(app, "#edit-panel");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row").size() == 1; }));
+	CHECK(attribute(app, "input" + field(1, "name"), "value") == "Cutoff");
+	click(app, "#panel-editor-close");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor").empty(); }));
+
+	// A second New Panel takes a name that isn't taken ("Panel" is, after the first), and Remove Panel removes the
+	// panel shown.
+	click(app, "#new-panel");
+	REQUIRE(app.waitUntil([&] { return panels().size() == 2; }));
+	CHECK(panels()[1].at("name") == "Panel");
+	click(app, "#panel-editor-close");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor").empty(); }));
+	click(app, "#new-panel");
+	REQUIRE(app.waitUntil([&] { return panels().size() == 3 && !elements(app, "#midi-panel-editor").empty(); }));
+	CHECK(panels()[2].at("name") == "Panel 2");
+
+	// Renaming the shown panel in the Edit Panel window keeps the device panel on it, not on the first panel.
+	type("#panel-name", "Other");
+	click(app, "#panel-editor-apply");
+	REQUIRE(app.waitUntil([&] { return panels()[2].at("name") == "Other"; }));
+	CHECK(app.waitUntil([&] { return attribute(app, "#device-panels", "value") == "3"; }));
+
+	// A panel renamed elsewhere while the window is open: Apply says so and leaves the panels as they are.
+	Json device = devices(app).at("Rack");
+	device["name"] = "Rack";
+	device["panels"][2]["name"] = "Moved";
+	app.call("midiDevice.set", device);
+	REQUIRE(app.waitUntil([&] { return panels()[2].at("name") == "Moved"; }));
+	type("#panel-name", "Typed");
+	click(app, "#panel-editor-apply");
+	CHECK(app.waitUntil([&] { return !message().empty(); }));
+	CHECK(panels()[2].at("name") == "Moved");
+	click(app, "#panel-editor-close");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor").empty(); }));
+	click(app, "#remove-panel");
+	REQUIRE(app.waitUntil([&] { return panels().size() == 2; }));
+	CHECK(panels()[0].at("name") == "Filter");
+	CHECK(panels()[1].at("name") == "Panel");
 }

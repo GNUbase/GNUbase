@@ -26,9 +26,9 @@ namespace gnubase::ui
 	// (KeyCommands::run), with the JSON object in the item's parameters attribute, in the window and the focus zone
 	// around the item. Items in the menus of a <menubar>'s titles run in the zone that had the focus before the menu
 	// opened instead, as keys would, e.g. Edit > Quantize on the lower zone editor's notes (#761). Each item shows the
-	// command's first key in a .menu-keys element and is disabled while the command can't run (KeyCommands::canRun),
-	// and checked while KeyCommands::checked says so. Use it on the UI thread; the key commands, the window and the
-	// document must outlive it.
+	// command's keys in a .menu-keys element, separated by ", ", and is disabled while the command can't run
+	// (KeyCommands::canRun), and checked while KeyCommands::checked says so. Use it on the UI thread; the key
+	// commands, the window and the document must outlive it.
 	class MainMenu final : private Rml::EventListener
 	{
 	public:

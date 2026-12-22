@@ -1303,16 +1303,13 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	waitForElement(app, std::nullopt, "#workspaces-menu menuitem[workspace-type=project]");
 	app.shell().step(std::chrono::milliseconds(0));
 
-	// A strip's contents; the grip that docking.cpp adds, with its tooltip, isn't migrated yet.
+	// A strip's contents, including the grip that docking.cpp adds with its tooltip.
 	const auto audited = [&app](const std::string& selector)
 	{
 		const Json elements = app.ui().dom(std::nullopt, selector, 32).at("elements");
 		REQUIRE(elements.size() == 1);
 		for (const Json& child : elements[0].value("children", Json::array()))
 		{
-			const Json classes = child.value("classes", Json::array());
-			if (std::find(classes.begin(), classes.end(), "strip-grip") != classes.end())
-				continue;
 			INFO(child.dump());
 			CHECK(test::translatedTree(child));
 		}
@@ -1337,6 +1334,19 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	}
 	CHECK(checked >= 9);
 
+	// A zone's tab menu: the item that docking.cpp adds. The panels' titles under it are still English.
+	app.appUi().docking().setVisible("project", "lower", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().click(std::nullopt, {"tab[panel=mixer]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json open = app.ui().dom(std::nullopt, "#tab-menu-lower menuitem[action=float]", 4).at("elements");
+	REQUIRE(open.size() == 1);
+	INFO(open[0].dump());
+	CHECK(open[0].at("visible") == true);
+	CHECK(test::translatedTree(open[0]));
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
 	// The Workspaces and Window menus and the window layout menu, opened from their buttons.
 	for (const auto& [button, menu] : {std::pair{"#menu-bar button[menu=workspaces-menu]", "#workspaces-menu"},
 			 std::pair{"#menu-bar button[menu=window-menu]", "#window-menu"},
@@ -1352,22 +1362,7 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 		REQUIRE(opened.size() == 1);
 		CHECK(opened[0].at("visible") == true);
 		INFO(opened[0].dump());
-		// The Dock at Top, Dock at Bottom and Float in Window items that docking.cpp adds aren't migrated yet.
-		Json shownMenu = opened[0];
-		const std::function<void(Json&)> dropDocking = [&dropDocking](Json& node)
-		{
-			Json kept = Json::array();
-			for (Json& child : node.value("children", Json::array()))
-				if (!child.value("attributes", Json::object()).contains("strip-place"))
-				{
-					dropDocking(child);
-					kept.push_back(child);
-				}
-			if (node.contains("children"))
-				node["children"] = kept;
-		};
-		dropDocking(shownMenu);
-		CHECK(test::translatedTree(shownMenu));
+		CHECK(test::translatedTree(opened[0]));
 		app.ui().key(std::nullopt, "Escape");
 		app.shell().step(std::chrono::milliseconds(0));
 	}
@@ -1600,6 +1595,21 @@ TEST_CASE("the Repeat Events and Import MIDI File dialogs have no untranslated t
 	auditAndCancel(app, "repeat-events");
 	run(app, "file.importMidi");
 	auditAndCancel(app, "import-midi");
+}
+
+TEST_CASE("the chord track dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const Json part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 3840}}).at("part").at("id");
+	REQUIRE(app.waitUntil([&display, &part] { return showsObject(display, "midiParts", part); }));
+	select(app, display, track, {part.get<uint64_t>()});
+	run(app, "track.createChordEventsSelected");
+	auditAndCancel(app, "create-chord-events");
+	run(app, "track.mapToChordTrackSelected");
+	auditAndCancel(app, "map-to-chord-track");
 }
 
 TEST_CASE("the controller lane preset dialog has no untranslated text in pseudo mode", "[ui]")
@@ -1913,6 +1923,16 @@ TEST_CASE(
 	REQUIRE(app.waitUntil(
 		[&] { return app.ui().dom(panel, "#device-controls .device-control", 0).at("elements").size() == 3; }));
 	audit(app, "midi-device-panel", "#midi-device-panel");
+	// Edit Panel shows the panel's controls as rows, and its message.
+	click(app, panel, "#edit-panel");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "midi-panel-editor"); }));
+	const ui::WindowId editor = shownDocument(app, "midi-panel-editor").first;
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(editor, ".control-row", 0).at("elements").size() == 3; }));
+	click(app, editor, "#add-control");
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(editor, ".control-row", 0).at("elements").size() == 4; }));
+	audit(app, "midi-panel-editor", "#midi-panel-editor");
+	click(app, editor, "#panel-editor-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-panel-editor"); }));
 	click(app, panel, "knob[control=\"1\"]");
 	app.ui().key(std::nullopt, "Up");
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", banks}, {"output", ""}});
@@ -2329,4 +2349,136 @@ TEST_CASE("the sample editor's shared copies dialog has no untranslated text in 
 		}));
 	click(app, window, "#se-process-menu [process=delete]");
 	auditAndCancel(app, "sample-editor-shared-copy", "#se-shared-copy-dialog");
+}
+
+TEST_CASE("the setup preset dialog and the floating strip's menu have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1280, 700}, true);
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "statusLine", true);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// Save Preset in the toolbar's setup pane opens the setup preset dialog in the project window.
+	app.ui().click(std::nullopt, {"#toolbar", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	waitForElement(app, std::nullopt, "#toolbar-setup [setup-preset-save]");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = app.ui().dom(std::nullopt, "#toolbar-setup", 0).at("elements");
+			return found.size() == 1 && found[0].at("visible") == true;
+		}));
+	click(app, std::nullopt, "#toolbar-setup [setup-preset-save]");
+	const ui::WindowId presetDialog = audit(app, "setup-preset", "#setup-preset-dialog");
+	click(app, presetDialog, "#setup-preset-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "setup-preset"); }));
+
+	// The status line has no context menu of its own: its floating window's static #strip-menu docks it.
+	ui::Docking& docking = app.appUi().docking();
+	docking.setStripPlace("project", "statusLine", "floating");
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("statusLine") != nullptr; }));
+	const ui::WindowId stripWindow = docking.stripWindow("statusLine")->id();
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json menu = app.ui().dom(stripWindow, "#strip-menu", 32).at("elements");
+	REQUIRE(menu.size() == 1);
+	INFO(menu[0].dump());
+	CHECK(test::translatedTree(menu[0]));
+	docking.setStripPlace("project", "statusLine", "bottom");
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("statusLine") == nullptr; }));
+}
+
+TEST_CASE("the Spectrum Analyzer has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	// A second of stereo: 1 kHz on the left, 3 kHz on the right, so that the channel selector lists both and All
+	// Channels.
+	test::Audio audio;
+	audio.sampleRate = 48000;
+	audio.channels = 2;
+	audio.samples.resize(size_t{2} * 48000);
+	for (size_t i = 0; i < 48000; ++i)
+	{
+		const double t = static_cast<double>(i) / 48000.0;
+		audio.samples[2 * i] = static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979323846 * 1000.0 * t));
+		audio.samples[(2 * i) + 1] = static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979323846 * 3000.0 * t));
+	}
+	const fs::path file = dir.path() / "stereo.wav";
+	test::writeWav(file, audio);
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const Json media =
+		app.call("media.add", {{"path", file.u8string()}, {"sampleRate", 48000}, {"channels", 2}, {"length", 48000}})
+			.at("media");
+	const Json clip = app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	const Json event =
+		app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", 48000}})
+			.at("event")
+			.at("id");
+	REQUIRE(app.waitUntil([&display, &event] { return showsObject(display, "audioEvents", event); }));
+	display.select({event.get<uint64_t>()});
+	app.shell().step(std::chrono::milliseconds(0));
+
+	run(app, "audio.spectrumAnalyzer");
+	const ui::WindowId window = audit(app, "spectrum-analyzer");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".sa-bar", 0).at("elements").empty(); }));
+	const auto auditDialog = [&app, window]
+	{
+		const Json elements = app.ui().dom(window, "#spectrum-analyzer-dialog", 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements.dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	const Json graph = app.ui().dom(window, "#sa-graph", 0).at("elements");
+	REQUIRE(graph.size() == 1);
+	const Json box = graph[0].at("box");
+	const int left = box.at("x").get<int>() + (box.at("width").get<int>() / 3);
+	const int right = box.at("x").get<int>() + ((2 * box.at("width").get<int>()) / 3);
+	const int middle = box.at("y").get<int>() + (box.at("height").get<int>() / 2);
+	// The text of #sa-value, which the audit alone would pass if it were empty.
+	const auto value = [&app, window]
+	{
+		const Json element = app.ui().dom(window, "#sa-value", 1).at("elements").at(0);
+		std::string text = element.value("text", std::string());
+		for (const Json& child : element.value("children", Json::array()))
+			text += child.value("text", std::string());
+		return text;
+	};
+	const auto channel = [&app, window]
+	{ return app.ui().dom(window, "#sa-channel", 0).at("elements").at(0).at("value").get<std::string>(); };
+
+	// The left channel's values under the mouse: channel, frequency, note and level.
+	app.ui().move(window, {"", 0, ui::Point{left, middle}});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(value().empty());
+	auditDialog();
+
+	// Choose the right channel from #sa-channel: the channel name changes.
+	click(app, window, "#sa-channel");
+	app.ui().key(window, "Down");
+	click(app, window, "#sa-channel");
+	CHECK(channel() == "2");
+	app.ui().move(window, {"", 0, ui::Point{right, middle}});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(value().empty());
+	auditDialog();
+
+	// All channels, with a reference right-clicked on another bar: the difference uses its own template.
+	click(app, window, "#sa-channel");
+	app.ui().key(window, "Down");
+	click(app, window, "#sa-channel");
+	CHECK(channel() == "0");
+	app.ui().move(window, {"", 0, ui::Point{right, middle}});
+	app.shell().step(std::chrono::milliseconds(0));
+	const std::string plain = value();
+	CHECK_FALSE(plain.empty());
+	app.ui().click(window, {"", 0, ui::Point{left, middle}}, ui::MouseButton::Right, 1, {});
+	app.ui().move(window, {"", 0, ui::Point{right, middle}});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.ui().dom(window, ".sa-bar.reference", 0).at("elements").size() == 1);
+	CHECK(value().size() > plain.size());
+	auditDialog();
+
+	click(app, window, "#sa-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "spectrum-analyzer"); }));
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/syncoutput.h"
 
+#include "engine/audio/arranger.h"
 #include "engine/audio/midiports.h"
 #include "engine/audio/transport.h"
 #include "engine/engine.h"
@@ -308,7 +309,8 @@ namespace gnubase::engine
 	}
 
 	void SyncOutput::follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames, uint32_t latency,
-		Transport& transport, double sampleRate, time::FrameRate rate, double startTime) noexcept
+		Transport& transport, double sampleRate, time::FrameRate rate, double startTime,
+		const ArrangerPlan* plan) noexcept
 	{
 		const Config& config = m_config.readBuffer();
 		if (config.follow != m_following)
@@ -318,9 +320,24 @@ namespace gnubase::engine
 		}
 		if (!config.follow)
 			return;
+		const ArrangerPlan* chain = plan != nullptr && plan->plays() ? plan : nullptr;
+		time::Samples position = transport.positionNow();
+		if (chain != nullptr) // along the chain; far from any timecode where that isn't defined, so that it moves
+			position =
+				arrangerChainTime(*chain, transport.arrangerNow(*chain), position).value_or(-time::g_maxPosition);
 		const time::Samples to = m_follower.follow(timecode, blockStart, frames, latency, transport.playingNow(),
-			transport.positionNow(), sampleRate, rate, startTime, config.followOptions);
-		if (to != SyncFollower::g_keep)
+			position, sampleRate, rate, startTime, config.followOptions);
+		if (to == SyncFollower::g_keep)
+			return;
+		if (chain == nullptr || to < 0)
+		{
 			transport.chase(to);
+			return;
+		}
+		const ArrangerPlace place = arrangerAtChainTime(*chain, to);
+		ArrangerState state;
+		state.step = place.step;
+		state.repeat = place.repeat;
+		transport.chase(place.position, arrangerIdentity(*chain, state), chain->generation);
 	}
 }

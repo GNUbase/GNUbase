@@ -14,6 +14,7 @@
 #include "engine/midi/controllernames.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/genericremote.h"
 #include "engine/peaks/peakcache.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
@@ -202,6 +203,8 @@ namespace gnubase::engine
 			[this](const std::string& key) { m_audio->setQuickControlRemoteInput(key); });
 		m_project->setQuickControlGlobalRemoteInput(
 			[this](const std::string& key) { m_audio->setQuickControlGlobalRemoteInput(key); });
+		midi::registerGenericRemoteCommands(
+			*m_project, *this, [this](const std::string& key) { m_audio->setGenericRemoteInput(key); });
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);

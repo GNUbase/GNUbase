@@ -82,28 +82,31 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   `media.relink` entry has the `length` the file must have), so the other files found are still relinked. A single file
   is relinked with `media.relink` ([backup.md](backup.md)).
 - **`media.removeMissing`** removes the missing media files with their clips and the audio events that play them
-  (`audioEvent.remove`, so crossfades from them go too), as one undo step.
-- **`media.conform`** writes each media file at another sample rate than the project's into the media folder as a 32-bit
-  float WAV file at the project's rate (as `media.convert` does) and points the media file at it, the reference's
-  Convert Files with New + Replace in Pool. Clip fades, warp markers and their reset origins, grid start, edited beats,
-  hitpoints, their minimum separation and regions scale to the new file frames, as do the offsets, lengths, fades,
-  crossfades, snap points and volume curves of the events that play it. The events' slice origins and both original and
-  quantized reset timings move too, in every track version, so Reset Quantize and Reset Slices restore the same audio
-  section in the new frames. Shorter files trim these saved sections and crossfade lengths to the file bounds, clamp
-  saved snap points to the last frame and fit saved fade outs into the restored event's `fadeRoom`. Empty quantize
-  originals stay empty so resetting still removes those split pieces. Beat numbers and clip tempo stay unchanged. Event
-  fades fit the new `fadeRoom`, including stretched events whose fades exceed their source length. Shorter relinks trim
-  region ends and drop empty regions, hitpoints and anchors outside the file. A grid start beyond the new end moves to
-  its last frame; negative grid starts rescale without being clamped to zero. Rounding collisions drop later hitpoints
-  and anchors, keeping their positions strictly increasing. A crossfade's `length` is in the frames of the event it goes
-  into and its `outLength` in those of the event it comes from, so each scales with its own file. A media file given
-  twice in `media` is conformed once; one given that is missing is refused. The originals stay on disk; it needs a saved
-  project and is one undo step. Converting runs as a job (see below); `media.relinkResampled` then points the media
-  files at the new files and scales what plays them. That command takes the new file's sample rate and length, refuses a
-  file of another channel count or without sample frames and a media file given twice (before it looks at whether the
-  entries apply, since a second one would rescale what the first did), and skips an entry whose media file was removed
-  or no longer has `from`'s path or `fromSampleRate`'s rate, and every entry if the project is no longer at
-  `projectSampleRate` or another project is open (`project`).
+  (`audioEvent.remove`, so crossfades from them go too), as one undo step; a clip whose offline processing source file
+  is missing is removed too ([offline-processing.md](offline-processing.md)).
+- **`media.conform`** writes each media file at another sample rate than the project's into the media folder as a
+  32-bit float WAV file at the project's rate (as `media.convert` does) and points the media file at it, the
+  reference's Convert Files with New + Replace in Pool. Clip fades, warp markers and their reset origins, grid start,
+  edited beats, hitpoints, their minimum separation and regions scale to the new file frames, as do the offsets,
+  lengths, fades, crossfades, snap points and volume curves of the events that play it, and the sections and envelope
+  points of the clip's offline processes ([offline-processing.md](offline-processing.md)). The events' slice origins
+  and both original and quantized reset timings move too, in every track version, so Reset Quantize and Reset Slices
+  restore the same audio section in the new frames. Shorter files trim these saved sections and crossfade lengths to
+  the file bounds, clamp saved snap points to the last frame and fit saved fade outs into the restored event's
+  `fadeRoom`. Empty quantize originals stay empty so resetting still removes those split pieces. Beat numbers and clip
+  tempo stay unchanged. Event fades fit the new `fadeRoom`, including stretched events whose fades exceed their
+  source length. Shorter relinks trim region ends and drop empty regions, hitpoints and anchors outside the file. A
+  grid start beyond the new end moves to its last frame; negative grid starts rescale without being clamped to zero.
+  Rounding collisions drop later hitpoints and anchors, keeping their positions strictly increasing. A crossfade's
+  `length` is in the frames of the event it goes into and its `outLength` in those of the event it comes from, so
+  each scales with its own file. A media file given twice in `media` is conformed once; one given that is missing is
+  refused. The originals stay on disk; it needs a saved project and is one undo step. Converting runs as a job (see
+  below); `media.relinkResampled` then points the media files at the new files and scales what plays them. That command
+  takes the new file's sample rate and length, refuses a file of another channel count or without sample frames and a
+  media file given twice (before it looks at whether the entries apply, since a second one would rescale what the first
+  did), and skips an entry whose media file was removed or no longer has `from`'s path or `fromSampleRate`'s rate,
+  and every entry if the project is no longer at `projectSampleRate` or another project is open (`project`). It
+  refuses a processed clip's source file when its new length or sample rate doesn't match the rendered file.
 - **Import.** `audioFile.import` with `clipsOnly` adds the files to the pool without tracks or events, with copy,
   convert and split channels as for any import ([file-import.md](file-import.md)).
 - **Jobs.** `media.locate` and `media.conform` would hold up every other command while they look through a large

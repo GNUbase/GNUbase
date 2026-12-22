@@ -750,8 +750,8 @@ namespace gnubase::app
 		  m_binding(
 			  engine, [this] { m_shell.wake(); }, [this] { m_shell.requestRender(); }),
 		  m_keys(engine, m_binding), m_meters(engine, m_binding), m_main(m_shell.open(main)),
-		  m_docking(engine, m_binding, m_shell, resources / "ui" / "panel-window.rml", main.hidden), m_engine(engine),
-		  m_resources(resources), m_hidden(main.hidden),
+		  m_docking(engine, m_binding, m_shell, m_strings, resources / "ui" / "panel-window.rml", main.hidden),
+		  m_engine(engine), m_resources(resources), m_hidden(main.hidden),
 		  m_history(m_binding.on("history.changed",
 			  [this](const engine::Event& event)
 			  {
@@ -782,7 +782,7 @@ namespace gnubase::app
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		m_files.setProjectSetupOpener([this](ui::Window& window) { openProjectSetup(window); });
 		ui::registerLocalization(m_rmlui, m_strings);
-		ui::registerWidgets(m_rmlui, m_strings);
+		ui::registerWidgets(m_rmlui, m_strings, &m_keys);
 		m_rmlui.loadCursors(resources / "cursors");
 		initLua(m_lua, m_shell);
 		addLocalizationFunctions();
@@ -906,12 +906,15 @@ namespace gnubase::app
 					const std::vector<uint64_t> tracks =
 						m_trackList ? m_trackList->selection() : std::vector<uint64_t>();
 					const uint64_t first = tracks.empty() ? 0 : tracks.front();
-					// The track quick controls' remote control drives the selected track (reference manual p. 1088).
+					// The track quick controls' remote control drives the selected track (reference manual p. 1088),
+					// and so do the generic remote's assignments to the selected channel (p. 1094).
 					if (first != m_quickControlRemoteFocus)
 					{
 						m_quickControlRemoteFocus = first;
-						m_binding.send("quickControl.remoteFocus",
-							{{"track", first == 0 ? engine::Json(nullptr) : engine::Json(first)}});
+						const engine::Json focus = {
+							{"track", first == 0 ? engine::Json(nullptr) : engine::Json(first)}};
+						m_binding.send("quickControl.remoteFocus", focus);
+						m_binding.send("genericRemote.focus", focus);
 					}
 					if (const std::shared_ptr<ui::Inspector> inspector = m_inspector.lock())
 						inspector->update(
@@ -5005,11 +5008,11 @@ namespace gnubase::app
 		if (events.empty() && clips.empty())
 			return;
 		ui::WindowSpec spec;
-		spec.title = "Statistics";
+		spec.title = m_strings.text("statistics.title");
 		if (file == "detect-silence.rml")
-			spec.title = "Detect Silence";
+			spec.title = m_strings.text("detectSilence.title");
 		else if (file == "spectrum-analyzer.rml")
-			spec.title = "Spectrum Analyzer";
+			spec.title = m_strings.text("spectrum.title");
 		spec.size = {760, 720};
 		spec.hidden = m_hidden;
 		const ui::Window& window = m_shell.open(spec);
