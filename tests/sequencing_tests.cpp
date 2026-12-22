@@ -1727,7 +1727,10 @@ TEST_CASE(
 {
 	const bool never = GENERATE(false, true); // else Reset on Stop
 	const bool routed = GENERATE(false, true);
-	INFO((never ? "never reset" : "reset on stop") << (routed ? ", routed" : ""));
+	const bool moves = GENERATE(false, true); // the cursor, in the block of the stop: only a MIDI reset keeps it up
+	if (never && moves)
+		return;
+	INFO((never ? "never reset" : "reset on stop") << (routed ? ", routed" : "") << (moves ? ", moves" : ""));
 	Song song(64);
 	run(song.client, "settings.set",
 		{{"key", never ? "midi.neverResetChasedControllers" : "midi.resetOnStop"}, {"value", true}});
@@ -1741,6 +1744,8 @@ TEST_CASE(
 	run(song.client, "audio.render", {{"frames", 640}});
 	CHECK(controllerValues(song.client, 64) == std::vector<int>{127});
 	run(song.client, "transport.stop");
+	if (moves)
+		run(song.client, "transport.locate", {{"position", 2000}});
 	run(song.client, "audio.render", {{"frames", 640}});
 	CHECK(controllerValues(song.client, 64).empty());
 	run(song.client, "transport.play");
