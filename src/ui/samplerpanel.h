@@ -99,6 +99,9 @@ namespace gnubase::ui
 			std::string unit;
 			bool stepped = false;
 			std::vector<std::string> options;
+			// Null for most, such as the envelopes' nodes. Kept, since every project read shows all the parameters,
+			// also while no sampler track is selected, and a search of the panel for each took longer than all else.
+			Rml::ObserverPtr<Rml::Element> control;
 		};
 
 		void ProcessEvent(Rml::Event& event) override;

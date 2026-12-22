@@ -225,3 +225,28 @@ TEST_CASE("documents and the shared style sheets never name a theme", "[unit]")
 		CHECK(text.find("(theme:") == std::string::npos);
 	}
 }
+
+TEST_CASE("the shared style sheets and themes match no element of any kind by the one before it", "[unit]")
+{
+	// Every document gets these sheets (docs/features/themes.md). RmlUi looks for rules by an element's tag, id and
+	// classes, so it checks a rule such as ".row > * + *" for every element of every window, and each check searches
+	// the element's siblings: the options of a long drop-down list, thousands with a sampler track's parameters, took
+	// seconds each time the window was styled again. A flex container's gap needs no such rule.
+	const std::regex anyAfterSibling(R"re([+~]\s*[*:\[])re");
+	const std::filesystem::path resources(GNUBASE_RESOURCES_DIR);
+	size_t checked = 0;
+	for (const char* folder : {"styles", "themes"})
+		for (const std::filesystem::path& file : files(resources / folder, {".rcss"}))
+		{
+			INFO(file);
+			std::string rules = gnubase::test::readText(file);
+			for (size_t at = rules.find("/*"); at != std::string::npos; at = rules.find("/*", at))
+			{
+				const size_t end = rules.find("*/", at + 2);
+				rules.erase(at, end == std::string::npos ? end : end + 2 - at);
+			}
+			CHECK(!std::regex_search(rules, anyAfterSibling));
+			++checked;
+		}
+	CHECK(checked > 4);
+}

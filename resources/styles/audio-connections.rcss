@@ -11,15 +11,15 @@
 	align-items: center;
 }
 
+#audio-connections .connections-row, #audio-connections .bus-heading, #audio-connections .connection-group,
+#add-bus .connections-row
+{
+	column-gap: 6dp;
+}
+
 #audio-connections .connections-row, #add-bus .connections-row
 {
 	margin: 8dp 12dp 0dp 12dp;
-}
-
-#audio-connections .connections-row > * + *, #audio-connections .bus-heading > * + *,
-#audio-connections .connection-group > * + *, #add-bus .connections-row > * + *
-{
-	margin-left: 6dp;
 }
 
 #audio-connections .connections-row .spacer, #audio-connections .bus-device, #add-bus .spacer

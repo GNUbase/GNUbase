@@ -233,26 +233,28 @@ The status line has no context menu, so its grip moves it, and `ui.layout` float
   gives its document the strip's title, copies the strip element's attributes, classes and markup (without its grip)
   onto the document's `#strip` and fills it with the strip's `create`, as a panel's window does: the status line's
   `create` gives the copied fields a `ui::StatusLine` of their own, the info line's and the transport bar's make their
-  content again. The project window makes the floating info line's `ui::InfoLine` again with its event display, and
-  the floating toolbar's quantize panel (`ui::QuantizePanel`), color menu (`ui::ColorMenu`) and track visibility
+  content again. The project window makes the floating info line's `ui::InfoLine` again with its event display, and the
+  floating toolbar's quantize panel (`ui::QuantizePanel`), color menu (`ui::ColorMenu`) and track visibility
   configurations (`ui::TrackVisibility`) in its window's document, which those look in; the event display finds the
   toolbar's controls there too (`EventDisplay::addToolbar`) and follows them with the project window's, so a click, a
-  snap type or a zone toggle in either toolbar shows in both. The
-  strip's element in the docking window hides while it floats and keeps what it shows, so that docking it again needs no
-  refill. The window opens where `ui.layout` last kept it, on a connected monitor (moved onto one, as every window,
-  architecture.md "UI shell"), renders at its monitor's scale and keeps its width, position and monitor there, checked
-  twice a second and when it closes. Closing the window docks the strip where it was docked before. The strip keeps its
-  own context menu when its content has one, such as the transport bar's setup pane, or a copy of it from the docking
-  window's document, such as the info line's and the toolbar's setup panes, with the same three dock items at its top;
-  the window's `#strip-menu` docks it otherwise, as for the status line. The menus that the strip's controls open —
-  a button's `menu` or `tool-menu` attribute — are copied from the docking window's document too, with the menus those
-  open in turn, since a menu is looked for in its button's own document (`ui/popupwidgets.cpp`), which the toolbar's
-  snap type, grid type, nudge, tool and zoom presets menus need. The toggles of a floating strip's window check what
-  they toggle, as the docking window's do, so that the zone toggles show the zones' state wherever the toolbar is. Lua
-  in a floating strip's window, such as the status line's record format opening the project setup, runs its commands in
-  the project window (`AppUi::callingWindow`), whose dialogs don't fit the strip's window; a setup pane's Save Preset
-  there opens its dialog in the docking window for the same reason. Sections that `ui.layout` changes later, and
-  sections dropped for lack of room, reach the floating window too, as they reach the docking one.
+  snap type or a zone toggle in either toolbar shows in both. The strip's element in the docking window hides while it
+  floats and keeps what it shows, so that docking it again needs no refill. The window opens where `ui.layout` last kept
+  it, on a connected monitor (moved onto one, as every window, architecture.md "UI shell"), renders at its monitor's
+  scale and keeps its width, position and monitor there, checked twice a second and when it closes. Closing the window
+  docks the strip where it was docked before. The strip keeps its own context menu when its content has one, such as the
+  transport bar's setup pane, or a copy of it from the docking window's document, such as the info line's and the
+  toolbar's setup panes, with the same three dock items at its top; the window's `#strip-menu` docks it otherwise, as
+  for the status line. The dock items and the grip's tooltip take their text from the string table (`docking.*`), and
+  the Save Preset dialog from `setup.savePreset` and `common.*` ([localization.md](localization.md)). The menus that the
+  strip's controls open — a button's `menu` or `tool-menu` attribute — are copied from the docking window's document
+  too, with the menus those open in turn, since a menu is looked for in its button's own document
+  (`ui/popupwidgets.cpp`), which the toolbar's snap type, grid type, nudge, tool and zoom presets menus need. The
+  toggles of a floating strip's window check what they toggle, as the docking window's do, so that the zone toggles show
+  the zones' state wherever the toolbar is. Lua in a floating strip's window, such as the status line's record format
+  opening the project setup, runs its commands in the project window (`AppUi::callingWindow`), whose dialogs don't fit
+  the strip's window; a setup pane's Save Preset there opens its dialog in the docking window for the same reason.
+  Sections that `ui.layout` changes later, and sections dropped for lack of room, reach the floating window too, as they
+  reach the docking one.
 - **Room for menus (#2443).** A strip's window is a row high, too low for the menus and setup panes its controls and
   its context menu open, such as the toolbar's snap type menu or the transport bar's time format menus. A menu sends
   `menuopen` (`ui::g_menuOpenEvent`) when it opens, with the height its window needs to show it whole where it opens;
@@ -436,3 +438,6 @@ frontmost window that isn't minimized. In the app's UI, `tests/historypanel_test
 `tests/mixerwindow_tests.cpp` and `tests/poolpanel_tests.cpp` check that `window.history`, `window.lowerZoneMixer`,
 `window.pool` and the results of `pool.removeUnused`, `media.removeMissing` and `media.conform` bring a floating
 panel's window to the front, through `Shell::onRaise`.
+
+`tests/localizeddialogs_ui_tests.cpp` audits the docking strip items, grip tooltip and setup preset dialog in pseudo
+mode.
