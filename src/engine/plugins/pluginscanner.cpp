@@ -31,7 +31,7 @@ namespace gnubase::engine::plugins
 		}
 		catch (const remote::LaunchError& error)
 		{
-			return {std::nullopt, error.what()};
+			return {std::nullopt, error.what(), true};
 		}
 
 		remote::Writer request;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The plugin scan (#66): it finds plugins in plugin host processes, blocklists the files whose plugins crash or hang
-// so the scan always finishes, caches what it found by the file's path, size and modification time, and rescans the
-// files whose plugins were reactivated from the blocklist.
+// so the scan always finishes, caches what it found by the file's path, size and modification time, rescans the files
+// whose plugins were reactivated from the blocklist, and keeps the blocklist across restarts and rescans (#2946).
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
@@ -89,6 +89,38 @@ namespace
 		return scanAndWait(client, {{"paths", paths}, {"timeout", timeout}});
 	}
 
+	// What the next startup scan reports. The engine keeps its settings in memory, so it ran none of its own.
+	Json startupScanAndWait(Engine& engine, Client& client)
+	{
+		engine.pluginManager().startStartupScan();
+		const std::optional<Json> scanned = test::waitForEvent(client, "plugins.scanned");
+		INFO("plugins.scanned did not arrive");
+		REQUIRE(scanned.has_value());
+		return scanned.value_or(Json::object());
+	}
+
+	// Whether a scan put an entry with this path on the blocklist.
+	bool scanBlocked(const Json& scan, const std::string& path)
+	{
+		const Json& blocked = scan.at("blocklisted");
+		return std::any_of(
+			blocked.begin(), blocked.end(), [&path](const Json& entry) { return entry.at("path") == path; });
+	}
+
+	// plugins.get's result once the engine knows the plugin, which a scan at startup finds.
+	Json waitUntilKnown(Client& client, const std::string& id)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		Json state = run(client, "plugins.get");
+		while (findPlugin(state, id).is_null() && std::chrono::steady_clock::now() < deadline)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+			state = run(client, "plugins.get");
+		}
+		REQUIRE(!findPlugin(state, id).is_null());
+		return state;
+	}
+
 	void copyRecursive(const std::filesystem::path& from, const std::filesystem::path& to)
 	{
 		std::error_code error;
@@ -107,6 +139,17 @@ namespace
 	void writeFile(const std::filesystem::path& path, const std::string& content)
 	{
 		std::ofstream(path, std::ios::binary | std::ios::trunc) << content;
+	}
+
+	// Copies the CLAP gain test plugin into a folder and returns its path.
+	std::string copyGain(const std::filesystem::path& folder)
+	{
+		std::filesystem::create_directories(folder);
+		const std::filesystem::path source =
+			std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-gain.clap";
+		const std::filesystem::path file = folder / source.filename();
+		copyRecursive(source, file);
+		return file.u8string();
 	}
 
 	// The tests' plugin format names a plugin by its file's stem: "crash.test" is the crash plugin, "gain.test" the
@@ -448,18 +491,183 @@ TEST_CASE("a plugin scan runs at startup and scans the folders of the plugins.fo
 
 	Engine engine(audio::makeBackends(), settingsDir);
 	Client client(engine);
-	Json state;
-	const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
-	while (std::chrono::steady_clock::now() < deadline)
-	{
-		state = run(client, "plugins.get");
-		if (!findPlugin(state, "clap:org.gnubase.test.gain").is_null())
-			break;
-		std::this_thread::sleep_for(std::chrono::milliseconds(50));
-	}
-	const Json plugin = findPlugin(state, "clap:org.gnubase.test.gain");
-	REQUIRE(!plugin.is_null());
+	const Json plugin = findPlugin(waitUntilKnown(client, "clap:org.gnubase.test.gain"), "clap:org.gnubase.test.gain");
 	CHECK(plugin.at("path") == pluginFile.u8string());
 	CHECK(std::find(plugin.at("collections").begin(), plugin.at("collections").end(), "Default") !=
 		plugin.at("collections").end());
+}
+
+TEST_CASE("a plugin blocklisted for crashing twice stays on the blocklist after a restart", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string id = "clap:org.gnubase.test.gain";
+	const std::string path = copyGain(dir.path() / "plugins");
+	const std::filesystem::path settingsDir = dir.path() / "settings";
+	std::filesystem::create_directories(settingsDir);
+	{
+		settings::Store store(settings::userFormat(), settingsDir);
+		REQUIRE(store.set("plugins.folders", Json::array({(dir.path() / "plugins").u8string()})));
+	}
+
+	{
+		Engine engine(audio::makeBackends(), settingsDir);
+		Client client(engine);
+		waitUntilKnown(client, id);
+		plugins::HostManager& hosts = engine.pluginHosts();
+		const std::unique_ptr<plugin::remote::RemotePlugin> remote = hosts.create({id, path, "GNUbase"});
+		REQUIRE(remote->init());
+		const uint64_t instance = hosts.instanceOf(*remote);
+		for (const int repeat : {1, 2})
+		{
+			REQUIRE(hosts.kill(remote->host()->processId()));
+			const std::optional<Json> failed = test::waitForEvent(
+				client, "plugin.failed", [repeat](const Json& data) { return data.at("repeat") == repeat; });
+			REQUIRE(failed.has_value());
+			CHECK(failed.value_or(Json::object()).at("blocklisted") == (repeat == 2));
+			if (repeat == 2)
+				break;
+			run(client, "pluginhost.reload", {{"instance", instance}});
+			REQUIRE(test::waitForEvent(client, "plugin.recovered").has_value());
+		}
+		CHECK(findPlugin(run(client, "plugins.get"), id).at("blocklisted") == true);
+	}
+
+	// The scan at the next start finds the plugin in its cache, which says nothing about how it runs.
+	Engine engine(audio::makeBackends(), settingsDir);
+	Client client(engine);
+	const Json restarted = waitUntilKnown(client, id);
+	while (client.poll())
+	{
+	} // what the startup scan reported, so that the scans below are told apart from it
+	CHECK(findPlugin(restarted, id).at("blocklisted") == true);
+	CHECK(findPlugin(restarted, id).at("collections") == Json::array());
+	const Json entry = findBlocked(restarted, path);
+	REQUIRE(!entry.is_null());
+	CHECK(entry.at("id") == id);
+	CHECK(entry.at("reason") == "crashed");
+
+	// Neither does a scan the user asks for take it off; plugins.reactivate does, and the rescan it starts finds it.
+	REQUIRE(!findFile(scanAndWait(client, {path}, 30000), path).is_null());
+	CHECK(findPlugin(run(client, "plugins.get"), id).at("blocklisted") == true);
+	run(client, "plugins.reactivate", {{"plugins", Json::array({id})}});
+	const std::optional<Json> rescanned = test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(rescanned.has_value());
+	CHECK(findFile(rescanned.value_or(Json::object()), path).at("cached") == false);
+	const Json reactivated = run(client, "plugins.get");
+	CHECK(reactivated.at("blocklist") == Json::array());
+	CHECK(findPlugin(reactivated, id).at("blocklisted") == false);
+}
+
+TEST_CASE("a scan takes only its own entry for a file off the blocklist", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string path = scanPath(dir.path(), "gain.test");
+
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+	// The file failed a scan, and two of its plugins failed while they ran.
+	const Json gain = {{"id", "test:gain"}, {"path", path}, {"reason", "crashed"}};
+	const Json other = {{"id", "test:other"}, {"path", path}, {"reason", "hung"}};
+	run(client, "settings.set",
+		{{"key", "plugins.blocklist"},
+			{"value", Json::array({gain, {{"id", path}, {"path", path}, {"reason", "crashed"}}, other})}});
+
+	REQUIRE(!findFile(scanAndWait(client, {path}, 30000), path).is_null());
+	CHECK(run(client, "plugins.get").at("blocklist") == Json::array({gain, other}));
+
+	// Reactivating one plugin of the file leaves the other's entry alone, also after the rescan.
+	run(client, "plugins.reactivate", {{"plugins", Json::array({"test:gain"})}});
+	REQUIRE(test::waitForEvent(client, "plugins.scanned").has_value());
+	const Json state = run(client, "plugins.get");
+	CHECK(state.at("blocklist") == Json::array({other}));
+	CHECK(findPlugin(state, "test:gain").at("blocklisted") == false);
+}
+
+TEST_CASE("the startup scan does not load an unchanged file that failed a scan again", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path folder = dir.path() / "plugins";
+	const std::string gain = copyGain(folder);
+	const std::filesystem::path brokenFile = folder / "broken.clap";
+	writeFile(brokenFile, "no plugin");
+	const std::string broken = brokenFile.u8string();
+
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+	run(client, "settings.set", {{"key", "plugins.folders"}, {"value", Json::array({folder.u8string()})}});
+	// Entries from before the scan kept a failed file's modification time and size: each is tried once more.
+	run(client, "settings.set",
+		{{"key", "plugins.blocklist"},
+			{"value",
+				Json::array({{{"id", broken}, {"path", broken}, {"reason", "hung"}},
+					{{"id", gain}, {"path", gain}, {"reason", "hung"}}})}});
+
+	const Json first = startupScanAndWait(engine, client);
+	CHECK(scanBlocked(first, broken));
+	CHECK(!findFile(first, gain).is_null());
+	CHECK(!findBlocked(run(client, "plugins.get"), broken).is_null());
+	CHECK(findBlocked(run(client, "plugins.get"), gain).is_null());
+
+	// Unchanged: not tried again, and still listed.
+	const Json second = startupScanAndWait(engine, client);
+	CHECK(!scanBlocked(second, broken));
+	CHECK(!findFile(second, gain).is_null());
+	CHECK(!findBlocked(run(client, "plugins.get"), broken).is_null());
+
+	// A scan the user asks for tries it again.
+	CHECK(scanBlocked(scanAndWait(client, Json::object()), broken));
+
+	// So does the startup scan once the file changed.
+	writeFile(brokenFile, "still no plugin");
+	CHECK(scanBlocked(startupScanAndWait(engine, client), broken));
+	CHECK(!scanBlocked(startupScanAndWait(engine, client), broken));
+
+	// Reactivating tries it at once, and it fails again.
+	run(client, "plugins.reactivate", {{"plugins", Json::array({broken})}});
+	const std::optional<Json> rescanned = test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(rescanned.has_value());
+	CHECK(scanBlocked(rescanned.value_or(Json::object()), broken));
+	CHECK(!scanBlocked(startupScanAndWait(engine, client), broken));
+
+	// An entry that is gone from the list, as a settings file edited by hand leaves it, holds nothing back.
+	run(client, "settings.set", {{"key", "plugins.blocklist"}, {"value", Json::array()}});
+	CHECK(scanBlocked(startupScanAndWait(engine, client), broken));
+
+	// A deleted file stays listed until it is reactivated, which has nothing to scan then.
+	std::filesystem::remove(brokenFile);
+	CHECK(!scanBlocked(startupScanAndWait(engine, client), broken));
+	CHECK(!findBlocked(run(client, "plugins.get"), broken).is_null());
+	run(client, "plugins.reactivate", {{"plugins", Json::array({broken})}});
+	CHECK(run(client, "plugins.get").at("blocklist") == Json::array());
+}
+
+TEST_CASE("the startup scan tries files again whose plugin host could not start", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path folder = dir.path() / "plugins";
+	const std::string gain = copyGain(folder);
+
+	Engine engine;
+	engine.pluginHosts().setExecutable(dir.path() / "no-such-pluginhost");
+	Client client(engine);
+	run(client, "settings.set", {{"key", "plugins.folders"}, {"value", Json::array({folder.u8string()})}});
+	CHECK(scanBlocked(startupScanAndWait(engine, client), gain));
+
+	// That was not the file's fault, so the next start finds its plugin.
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	CHECK(!findFile(startupScanAndWait(engine, client), gain).is_null());
+	CHECK(run(client, "plugins.get").at("blocklist") == Json::array());
+
+	// The same after a real failure, once the user reactivated the file while no host could start.
+	const std::filesystem::path brokenFile = folder / "broken.clap";
+	writeFile(brokenFile, "no plugin");
+	const std::string broken = brokenFile.u8string();
+	CHECK(scanBlocked(startupScanAndWait(engine, client), broken));
+	engine.pluginHosts().setExecutable(dir.path() / "no-such-pluginhost");
+	run(client, "plugins.reactivate", {{"plugins", Json::array({broken})}});
+	REQUIRE(test::waitForEvent(client, "plugins.scanned").has_value());
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	CHECK(scanBlocked(startupScanAndWait(engine, client), broken));
 }
