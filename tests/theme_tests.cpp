@@ -730,6 +730,34 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 	}
 }
 
+TEST_CASE("every theme colors a sample rate the audio device doesn't support", "[unit]")
+{
+	// Project Setup marks the selected sample rate of an internally clocked device that the hardware doesn't support
+	// with the state class `unsupported` (docs/features/project-setup.md, reference manual p. 129).
+	for (const std::string& theme : themes())
+	{
+		INFO("theme " << theme);
+		const nlohmann::json tokens = readJson(themesDir() / theme / "tokens.json");
+		const std::string warning = tokens.at("warning").get<std::string>();
+		std::string color;
+		for (const auto& [selectors, declarations] : rules(gnubase::test::readText(themesDir() / theme / "theme.rcss")))
+		{
+			const size_t first = selectors.find_first_not_of(" \t");
+			const std::string name = selectors.substr(first, selectors.find_last_not_of(" \t\r") + 1 - first);
+			if (name == "select.unsupported")
+			{
+				const size_t at = declarations.find("\tcolor: ");
+				if (at != std::string::npos)
+				{
+					const size_t from = at + 8;
+					color = declarations.substr(from, declarations.find(';', from) - from);
+				}
+			}
+		}
+		CHECK(color == warning);
+	}
+}
+
 TEST_CASE("every theme marks the arranger editor's row that is playing", "[unit]")
 {
 	// The arranger editor (docs/features/arranger.md): the row of the chain step or event playing carries .current and

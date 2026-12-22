@@ -74,7 +74,10 @@ so MCP and Lua scripts can do all it does.
 - **What it shows.** The reference's sections: Project Duration (Start, Length, as timecodes at the project's frame
   rate), Project Frame Rate, Project Time Displays (Time Format, Bar Offset), Record File Format (Sample Rate, Conform
   Audio Files, Bit Depth, Record File Type) and Other Project Settings (Stereo Pan Law, Volume Max). A value the lists
-  don't have, such as a sample rate set through the engine, is added to its list.
+  don't have, such as a sample rate set through the engine, is added to its list. The Sample Rate drop-down marks a
+  selected rate that the current audio device doesn't support in another color (p. 129), through the state class
+  `unsupported` when the device is internally clocked; a device that is externally clocked accepts mismatches and marks
+  none, and no device marks none either. The mark follows the selection as it changes.
 - **OK and Cancel.** OK sends only what changed, with `project.set`, as one `history.transaction` named Project
   Setup; Cancel and Escape drop it. Timecodes are read at the frame rate chosen in the dialog; a Start or Length that
   isn't a timecode, a Bar Offset that isn't a whole number and what the engine refuses (for example FLAC at 32 bit
@@ -97,9 +100,8 @@ so MCP and Lua scripts can do all it does.
 
 ## Not yet
 
-- The reference's Get Frame Rate From Video, Time Offset for the other formats, Author and Company, Hermode tuning,
-  the project location with Show in Explorer, and sample rates the audio device doesn't support shown in another
-  color.
+- The reference's Get Frame Rate From Video, Time Offset for the other formats, Author and Company, Hermode tuning, and
+  the project location with Show in Explorer.
 
 ## Tests
 
@@ -112,7 +114,9 @@ open on an unsaved project with media, and conforms a saved project's audio file
 shows, undone in one step, and doesn't with Conform Audio Files off; an unsaved project whose only file at another rate
 is missing, whether a clip uses it or not, the others at the new rate, takes the new rate without asking for a save; the
 status line shows a new record bit depth, follows undo and opens the dialog with a click; Project > Project Setup...
-opens it, and Escape closes it without a change.
+opens it, and Escape closes it without a change; the Sample Rate drop-down marks the selected rate with `unsupported`
+when the dummy device doesn't support it, follows the selection, and marks nothing while the device is externally
+clocked.
 `tests/projectfiles_tests.cpp`: Run Setup on Create New Project is off by default and opens no dialog, on it opens
 Project Setup for a Create Empty Project and a template, Cancel leaves the new project in place, and `project.new`
 through the engine API or opening an existing project doesn't open it. `tests/preferences_tests.cpp`: the setting is a
