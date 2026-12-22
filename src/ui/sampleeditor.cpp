@@ -9,6 +9,7 @@
 #include "ui/canvas.h"
 #include "ui/cursors.h"
 #include "ui/timeformat.h"
+#include "ui/timelinezoom.h"
 #include "ui/toolbox.h"
 #include "ui/widgets.h"
 
@@ -95,8 +96,9 @@ namespace gnubase::ui
 
 		// What the editor listens to in its root element, and in its document: drags that leave the root, and the
 		// window's size.
-		constexpr std::array<Rml::EventId, 6> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Click,
-			Rml::EventId::Dblclick, Rml::EventId::Change, Rml::EventId::Dragstart, Rml::EventId::Dragend};
+		constexpr std::array<Rml::EventId, 7> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Click,
+			Rml::EventId::Dblclick, Rml::EventId::Change, Rml::EventId::Dragstart, Rml::EventId::Dragend,
+			Rml::EventId::Mousescroll};
 		constexpr std::array<Rml::EventId, 5> g_documentEvents = {Rml::EventId::Mousemove, Rml::EventId::Mouseup,
 			Rml::EventId::Resize, Rml::EventId::Keydown, Rml::EventId::Keyup};
 		// And in the capture phase: the keys and the focus leaving a region's field, before the field takes them.
@@ -765,6 +767,39 @@ namespace gnubase::ui
 		m_gain = view[2];
 		render();
 		ask(false);
+	}
+
+	void SampleEditor::wheel(Rml::Event& event)
+	{
+		Rml::Element* target = event.GetTargetElement();
+		if (!hasEvent() || !(m_scale > 0.0) ||
+			(withClass(target, "se-display", m_root.get()) == nullptr &&
+				withClass(target, "se-ruler", m_root.get()) == nullptr))
+			return;
+		const auto lines = event.GetParameter<float>("wheel_delta_y", 0.0F);
+		// A wheel or trackpad turned across, as some systems also turn it with Shift.
+		const double turned = lines != 0.0F ? lines : event.GetParameter<float>("wheel_delta_x", 0.0F);
+		if (modifier(event, "ctrl_key") || modifier(event, "meta_key"))
+		{
+			zoom(std::pow(TimelineZoom<double>::g_wheelZoom, -turned), frameAt(event));
+		}
+		else
+		{
+			// Scrolling is no step of the zoom history, as in the project window.
+			const double visible = displayWidth() * m_scale;
+			setZoom({std::clamp(m_start + (turned * TimelineZoom<double>::g_wheelScroll * visible), 0.0,
+						 std::max(0.0, static_cast<double>(m_length) - visible)),
+						m_scale, m_gain},
+				false);
+		}
+		event.StopPropagation();
+	}
+
+	bool SampleEditor::canZoom(const std::string& action) const
+	{
+		if (action == "undo" || action == "redo")
+			return hasEvent() && !(action == "undo" ? m_zoomUndo : m_zoomRedo).empty();
+		return hasEvent();
 	}
 
 	void SampleEditor::zoomAction(const std::string& action)
@@ -1617,6 +1652,9 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Mousedown:
 			press(event, *target);
+			break;
+		case Rml::EventId::Mousescroll:
+			wheel(event);
 			break;
 		case Rml::EventId::Dragstart:
 			m_draggedRegion = nullptr;

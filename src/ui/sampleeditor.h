@@ -64,6 +64,10 @@ namespace gnubase::ui
 		uint64_t event() const { return hasEvent() ? m_event : 0; }
 		std::pair<int64_t, int64_t> analysisRange() const { return rangeOrEvent(); }
 		void setTool(SampleTool tool);
+		// The Zoom submenu's actions (p. 623): in, out, full, undo, redo and the others of the Zoom menu's items.
+		// canZoom is false without an event, and for an undo or redo with no step to take.
+		void zoomAction(const std::string& action);
+		bool canZoom(const std::string& action) const;
 		static bool isProcessCommand(const std::string& command);
 		bool canProcess() const;
 		void process(const std::string& operation);
@@ -129,7 +133,8 @@ namespace gnubase::ui
 		void changed(Rml::Event& event, Rml::Element& target);
 		void ask(bool overview);
 		void zoom(double factor, double around);
-		void zoomAction(const std::string& action);
+		// The wheel over the display or the ruler scrolls, with Ctrl (Cmd) it zooms around the mouse (p. 101).
+		void wheel(Rml::Event& event);
 		void setZoom(std::array<double, 3> view, bool remember = true);
 		void fit(double from, double to);
 		void reveal(double from, double to); // scrolls the display to show these frames, at the same zoom

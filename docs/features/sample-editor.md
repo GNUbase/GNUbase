@@ -201,6 +201,12 @@ themes.
   the clip. Full and Selection show the whole clip, as clip-based zoom does without pitch analysis; Selection (Horiz.)
   fits the range and Event fits the event. Vertical zoom magnifies the waveform up to 64 times, independently of the
   overview. Zoom history belongs to the current editor event and adds no project undo steps.
+- **Mouse wheel** (p. 101), over the display or the ruler: it scrolls by a tenth of what shows per line, down to the
+  right, with or without Shift, and with Ctrl (Cmd) zooms by 1.25 per line around the frame under the mouse, as in
+  the audio part editor ([audio-part-editor.md](audio-part-editor.md)). Scrolling isn't a step of the zoom history.
+- **Zoom keys** (pp. 101, 623): in the sample editor's window (the focus zone `sampleEditor`) `zoom.in` and `zoom.out`
+  (H, G), `zoom.full` (Shift+F), `zoom.undo` and `zoom.redo` do what the Zoom menu's items do, and leave the project
+  window's zoom alone.
 - **Hitpoints section** (pp. 636-647): detecting, filtering and editing hitpoints and making slices and more of them,
   in [hitpoints.md](hitpoints.md).
 - **Warp section** (pp. 648-656): Musical Mode, the audio tempo, Auto Adjust, Free Warp and Reset, and Flatten
@@ -330,6 +336,8 @@ within its visible range instead of repeating cached block peaks.
   clip's end, and the view staying without it; Audition playing the event or the selection, once and looped, at its
   volume, its message for a loop that is too short, the buttons following other clients' auditions, the editor's close ending it,
   and the project, locators, cycle and cursor unchanged.
+- `tests/sampleeditor_ui_tests.cpp`: the wheel scrolling and, with Ctrl, zooming around the frame under the mouse over
+  the display and the ruler, within the clip; H, G and Shift+F zooming only the window they are pressed in.
 - `tests/sampleeditor_ui_tests.cpp`: the toolbox on a right click in the waveform display, by the setting and modifiers,
   choosing a tool without changing the selection range.
 - `tests/playback_tests.cpp`: auditioning and scrubbing a media file and a clip with its fades

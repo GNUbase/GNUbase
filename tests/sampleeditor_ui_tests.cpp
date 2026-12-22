@@ -1550,8 +1550,8 @@ TEST_CASE("the sample editor shows the project cursor and Auto-Scroll follows it
 	const auto cursorAt = [&](double frame)
 	{
 		const Json overview = f.box(".se-overview");
-		return !f.has(".se-cursor", "off") && f.near(f.box(".se-cursor").at("x").get<double>(), f.x(frame)) &&
-			f.near(f.box(".se-overview-cursor").at("x").get<double>(),
+		return !f.has(".se-cursor", "off") && Fixture::near(f.box(".se-cursor").at("x").get<double>(), f.x(frame)) &&
+			Fixture::near(f.box(".se-overview-cursor").at("x").get<double>(),
 				overview.at("x").get<double>() + (overview.at("width").get<double>() * frame / g_frames), 2.5);
 	};
 	REQUIRE(f.app.waitUntil([&] { return cursorAt(2000); }));
@@ -1670,4 +1670,87 @@ TEST_CASE("the sample editor's Audition plays the selection or the event, once o
 	const Json after = f.app.call("transport.get");
 	for (const char* kept : {"position", "left", "right", "cycle", "playing"})
 		CHECK(after.at(kept) == transport.at(kept));
+}
+
+TEST_CASE("the wheel scrolls the sample editor and with Ctrl zooms it around the mouse", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const double full = f.editor().scale();
+	const auto wheel = [&](const ui::Target& target, float dx, float dy, const std::vector<std::string>& modifiers)
+	{
+		f.app.ui().wheel(f.window, target, dx, dy, modifiers);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto ruler = [&](double frame)
+	{
+		const Json box = f.box(".se-ruler");
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(std::lround(f.x(frame))),
+				static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2)))}};
+	};
+	// Ctrl (Cmd) and the wheel zoom by 1.25 per line, up in, and the frame under the mouse stays there.
+	for (const bool overRuler : {false, true})
+	{
+		const double before = f.editor().scale();
+		const double x = f.x(3000);
+		wheel(overRuler ? ruler(3000) : f.at(3000), 0.0F, -3.0F, {"ctrl"});
+		CHECK(f.editor().scale() == Catch::Approx(before * std::pow(1.25, -3.0)));
+		CHECK(f.near(f.x(3000), x));
+	}
+	// The wheel alone scrolls a tenth of what shows per line, down to the right, as Shift and the wheel and a wheel
+	// turned across do.
+	const double scale = f.editor().scale();
+	const double visible = f.box(".se-display").at("width").get<double>() / f.dpRatio() * scale;
+	const double start = f.editor().start();
+	wheel(f.at(3000), 0.0F, 1.0F, {});
+	CHECK(f.editor().start() == Catch::Approx(start + (visible * 0.1)));
+	wheel(ruler(3000), 0.0F, 1.0F, {"shift"});
+	CHECK(f.editor().start() == Catch::Approx(start + (visible * 0.2)));
+	wheel(f.at(3000), -2.0F, 0.0F, {});
+	CHECK(f.editor().start() == Catch::Approx(start));
+	CHECK(f.editor().scale() == scale);
+	// Not past the clip's ends, nor out further than the whole clip.
+	wheel(f.at(3000), 0.0F, -100.0F, {});
+	CHECK(f.editor().start() == 0.0);
+	wheel(f.at(500), 0.0F, 100.0F, {});
+	CHECK(f.editor().start() == Catch::Approx(g_frames - visible));
+	// Undo Zoom goes back over the zoom, not the scrolling; over the overview the wheel does nothing.
+	wheel(of(".se-overview"), 0.0F, 1.0F, {"ctrl"});
+	CHECK(f.editor().scale() == scale);
+	f.app.keys().run("zoom.undo", Json::object(), *f.app.shell().find(f.window), nullptr);
+	CHECK(f.editor().scale() == Catch::Approx(full * std::pow(1.25, -3.0)));
+	wheel(f.at(3000), 0.0F, 100.0F, {"ctrl"});
+	CHECK(f.editor().scale() == Catch::Approx(full));
+	CHECK(f.editor().start() == 0.0);
+}
+
+TEST_CASE("the zoom keys act on the sample editor in its window and on the project window in its own", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.app.call("transport.locate", {{"position", g_second + 1000}}); // clip frame 2000
+	const double full = f.editor().scale();
+	const double project = f.display.view().scale;
+	f.app.ui().key(f.window, "H");
+	REQUIRE(f.app.waitUntil([&] { return f.editor().scale() == Catch::Approx(full / 2.0); }));
+	const Json display = f.box(".se-display");
+	CHECK(f.near(f.x(2000), display.at("x").get<double>() + (display.at("width").get<double>() / 2.0)));
+	f.app.ui().key(f.window, "H");
+	REQUIRE(f.app.waitUntil([&] { return f.editor().scale() == Catch::Approx(full / 4.0); }));
+	f.app.ui().key(f.window, "G");
+	REQUIRE(f.app.waitUntil([&] { return f.editor().scale() == Catch::Approx(full / 2.0); }));
+	f.app.ui().key(f.window, "Shift+F");
+	REQUIRE(f.app.waitUntil([&] { return f.editor().scale() == Catch::Approx(full); }));
+	CHECK(f.editor().start() == 0.0);
+	CHECK(f.display.view().scale == project);
+
+	f.app.ui().key(f.app.main().id(), "H");
+	REQUIRE(f.app.waitUntil([&] { return f.display.view().scale == Catch::Approx(project / 2.0); }));
+	f.app.ui().key(f.app.main().id(), "G");
+	REQUIRE(f.app.waitUntil([&] { return f.display.view().scale == Catch::Approx(project); }));
+	f.app.ui().key(f.app.main().id(), "Shift+F");
+	REQUIRE(f.app.waitUntil([&] { return f.display.view().scale != Catch::Approx(project); }));
+	CHECK(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	CHECK(f.editor().scale() == Catch::Approx(full));
 }
