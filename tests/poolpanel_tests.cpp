@@ -579,7 +579,6 @@ TEST_CASE(
 TEST_CASE("window.pool and the pool commands bring its window to the front when it is in one of its own", "[ui]")
 {
 	std::vector<ui::WindowId> raised;
-	const test::TempDir dir;
 	test::UiApp app({1200, 700});
 	app.appUi().showProject();
 	ui::Docking& docking = app.appUi().docking();
@@ -604,13 +603,6 @@ TEST_CASE("window.pool and the pool commands bring its window to the front when 
 	viaMenu("pool.removeUnused");
 	viaMenu("media.removeMissing");
 	viaMenu("media.conform");
-
-	raised.clear();
-	app.keys().run("pool.findMissing", Json::object(), app.main(), nullptr);
-	REQUIRE(app.waitUntil([&] { return app.shell().fileDialogs().size() == 1; }));
-	app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {dir.path()});
-	REQUIRE(app.waitUntil([&] { return !raised.empty(); }));
-	CHECK(raised == std::vector<ui::WindowId>{panel});
 }
 
 TEST_CASE("the pool panel shows why Conform Files from the Media menu failed", "[ui]")
@@ -862,7 +854,7 @@ TEST_CASE("the pool panel shows the Conform Files job's progress and that it was
 	CHECK(media.at("sampleRate") == 44100.0);
 }
 
-TEST_CASE("the pool panel shows what Find Missing Files' job found, and why a job failed", "[ui]")
+TEST_CASE("the pool panel shows why a job failed", "[ui]")
 {
 	const test::TempDir dir;
 	test::UiApp app({1024, 600});
@@ -870,27 +862,6 @@ TEST_CASE("the pool panel shows what Find Missing Files' job found, and why a jo
 	std::filesystem::create_directories(dir.path() / "project");
 	app.call(
 		"project.save", {{"path", (dir.path() / "project" / "Song.dawproject").u8string()}, {"embedMedia", false}});
-	addMissing(app, dir.path() / "lost" / "kick.wav");
-	addMissing(app, dir.path() / "lost" / "snare.wav");
-	std::filesystem::create_directories(dir.path() / "found");
-	test::writeWav(dir.path() / "found" / "kick.wav", {std::vector<float>(48000, 0.25f), 1, 48000});
-
-	// A folder dialog that fails says why, like a command that fails.
-	app.keys().run("pool.findMissing", Json::object(), app.main(), nullptr);
-	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
-	CHECK(app.shell().fileDialogs().begin()->second.kind == ui::FileDialogKind::Folder);
-	app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {}, "no file dialog on this system");
-	REQUIRE(
-		app.waitUntil([&app] { return message(app) == "Find Missing Files failed: no file dialog on this system"; }));
-	CHECK(has(elements(app, "#pool-message").at(0), "error"));
-
-	app.keys().run("pool.findMissing", Json::object(), app.main(), nullptr);
-	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
-	app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {dir.path() / "found"});
-	REQUIRE(app.waitUntil([&app] { return message(app) == "Found 1 of 2 missing files."; }, std::chrono::seconds(30)));
-	CHECK(!has(elements(app, "#pool-message").at(0), "error"));
-	CHECK(!offersStop(app));
-	CHECK(app.call("pool.get").at("missingFiles") == 1);
 
 	// A job that fails says why: the media folder can't be made where a file is.
 	std::ofstream(dir.path() / "project" / "Audio").put('x');
@@ -917,15 +888,15 @@ TEST_CASE("the pool panel asks how a job ended that ended before its command's r
 	const auto line = [&document] { return document.GetElementById("pool-message")->GetInnerRML(); };
 	const auto running = [&document]
 	{ return document.GetElementById("pool-stop")->GetParentNode()->IsClassSet("running"); };
-	addMissing(app, dir.path() / "lost" / "kick.wav");
-	addMissing(app, dir.path() / "lost" / "snare.wav");
-	std::filesystem::create_directories(dir.path() / "found");
-	test::writeWav(dir.path() / "found" / "kick.wav", {std::vector<float>(48000, 0.25f), 1, 48000});
+	std::filesystem::create_directories(dir.path() / "project");
+	app.call(
+		"project.save", {{"path", (dir.path() / "project" / "Song.dawproject").u8string()}, {"embedMedia", false}});
+	addClip(app, writeAudio(dir.path() / "library" / "take.wav", 480));
 
-	// The job ends, and its job.finished goes by, before the panel hears that media.locate started it.
+	// The job ends, and its job.finished goes by, before the panel hears that media.prepareArchive started it.
 	bool finished = false;
 	const ui::Subscription heard = binding.on("job.finished", [&finished](const engine::Event&) { finished = true; });
-	const Json job = app.call("media.locate", {{"folder", (dir.path() / "found").u8string()}}).at("job");
+	const Json job = app.call("media.prepareArchive").at("job");
 	REQUIRE(app.waitUntil(
 		[&binding, &finished]
 		{
@@ -933,21 +904,16 @@ TEST_CASE("the pool panel asks how a job ended that ended before its command's r
 			return finished;
 		}));
 	CHECK(app.call("job.get", {{"job", job.at("id")}}).at("job").at("state") == "done");
-	panel.report("media.locate", {0, {{"job", job}}, {}});
-	CHECK(line() == "Find Missing Files...");
+	panel.report("media.prepareArchive", {0, {{"job", job}}, {}});
+	CHECK(line() == "Prepare Archive...");
 	CHECK(running());
 	REQUIRE(app.waitUntil(
 		[&binding, &line]
 		{
 			binding.update();
-			return line() == "Found 1 of 2 missing files.";
+			return line() == "Copied 1 file into the project folder.";
 		}));
 	CHECK(!running());
-
-	// Files found that changed meanwhile were looked for too.
-	panel.report("media.locate",
-		{0, {{"relinked", Json::array({1})}, {"missing", Json::array()}, {"changed", Json::array({2, 3})}}, {}});
-	CHECK(line() == "Found 1 of 3 missing files.");
 }
 
 TEST_CASE("Media > Insert into Project inserts the selected pool clips at the cursor", "[ui]")

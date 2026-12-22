@@ -716,3 +716,39 @@ TEST_CASE("media.add reads an audio file's sample rate, channels and length", "[
 	const Result partial = client.call("media.add", {{"path", path}, {"sampleRate", 48000.0}});
 	CHECK_THAT(partial.error, ContainsSubstring("together"));
 }
+
+TEST_CASE("a written file is taken once, and not after something else changed it", "[unit]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "take.wav";
+	const std::filesystem::path renamed = dir.path() / "renamed.wav";
+	const WriteOptions options;
+	const std::vector<float> silence(size_t{64} * 2, 0.0F);
+
+	AudioFileWriter::create(file.u8string(), options)->write(silence.data(), 64); // closed by the destructor
+	std::filesystem::rename(file, renamed);
+	CHECK(!takeWrittenFile(file));
+	CHECK(takeWrittenFile(renamed)); // known by itself, not by its name
+	CHECK(!takeWrittenFile(renamed));
+
+	AudioFileWriter::create(file.u8string(), options)->write(silence.data(), 64);
+	std::ofstream(file, std::ios::app) << "changed";
+	CHECK(!takeWrittenFile(file));
+
+	std::ofstream(file) << "made by something else";
+	CHECK(!takeWrittenFile(file));
+
+	const auto write = [&] { AudioFileWriter::create(file.u8string(), options)->write(silence.data(), 64); };
+	write();
+	ageWrittenFiles();
+	CHECK(takeWrittenFile(file, true));
+	write();
+	ageWrittenFiles();
+	CHECK(!takeWrittenFile(file));
+	CHECK(!takeWrittenFile(file, true)); // the note is forgotten all the same
+	write();
+	forgetOlderWrittenFile(file); // a newer note stays
+	ageWrittenFiles();
+	forgetOlderWrittenFile(file);
+	CHECK(!takeWrittenFile(file, true));
+}

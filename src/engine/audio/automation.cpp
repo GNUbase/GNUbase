@@ -41,6 +41,13 @@ namespace gnubase::engine
 		return (1.0 - std::exp(-k * x)) / (1.0 - std::exp(-k));
 	}
 
+	double automationCurveAt(double middle)
+	{
+		// automationBend(0.5, curve) is 1 / (1 + e^(-k / 2)).
+		const double bounded = std::clamp(middle, 1e-6, 1.0 - 1e-6);
+		return std::clamp(2.0 * std::log(bounded / (1.0 - bounded)) / g_curveBend, -1.0, 1.0);
+	}
+
 	namespace
 	{
 		// A stereo channel's balance: the side the pan moves away from is turned down.

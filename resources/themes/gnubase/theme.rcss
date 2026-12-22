@@ -653,6 +653,10 @@
 	{
 		background-color: #f1f4ff;
 	}
+	.event-display .punch-handle
+	{
+		background-color: #ff5270;
+	}
 	.event-display .step-input-cursor, .event-display .step-input-handle
 	{
 		background-color: #10dff2;

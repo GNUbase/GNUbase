@@ -183,22 +183,20 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   nothing selected, and in a name field, a drop-down list or on a focused button, Space does what it otherwise does.
   Only audio clips are auditioned: folder rows are ignored, and a refusal shows in the message line as "Audition failed:
   ..." with `.error`.
-- **Messages.** `#pool-message` says what the last pool command did: how many missing files Find Missing Files found,
-  what Remove Unused Media and Remove Missing Files removed, how many files Conform Files converted, how many files
-  Prepare Archive copied and how many media files and tracks it left alone because they changed meanwhile (`changed`,
-  `changedTracks`, #2001), what Clean Up Media Folders removed from the disk, or why one failed, with the state class
-  `.error`, which the themes color as danger. The app hears the results of `pool.removeUnused`, `media.locate`,
-  `media.removeMissing`, `media.conform` and `media.prepareArchive` (Media > Prepare Archive, [backup.md](backup.md))
-  from the toolbar, the Media menu and the folder dialog alike (`EngineBinding::onResult`,
-  [ui-engine-binding.md](ui-engine-binding.md)) and opens the pool to show them, bringing its window to the front if it
-  is in one of its own, so Conform Files on a project that was never saved says to save it first. For Find Missing Files
-  and Conform Files the result is a job: the line follows its `job.progress` (e.g. "Conform Files: 42 %, slow.wav") and
-  shows what it did from its `job.finished`, or that it failed or was cancelled. A job that ended before its command's
-  result came is asked for with `job.get`. While a job runs, the line's row (`.pool-status`) has the state class
-  `.running`, which shows Stop (`#pool-stop`, as the reference's file search dialog has, p. 751); Stop sends
-  `job.cancel` for it. Stop is only hidden otherwise (`visibility`), so the row keeps its height and the list doesn't
-  move when a job starts. A rename, a move or New Folder that fails says so there too, and so does a folder dialog of
-  Find Missing Files that fails (`AppUi::reportInPool`).
+- **Messages.** `#pool-message` says what the last pool command did: what Remove Unused Media and Remove Missing Files
+  removed, how many files Conform Files converted, how many files Prepare Archive copied and how many media files and
+  tracks it left alone because they changed meanwhile (`changed`, `changedTracks`, #2001), what Clean Up Media Folders
+  removed from the disk, or why one failed, with the state class `.error`, which the themes color as danger. The app
+  hears the results of `pool.removeUnused`, `media.removeMissing`, `media.conform` and `media.prepareArchive`
+  (Media > Prepare Archive, [backup.md](backup.md)) from the toolbar and the Media menu alike
+  (`EngineBinding::onResult`, [ui-engine-binding.md](ui-engine-binding.md)) and opens the pool to show them, bringing
+  its window to the front if it is in one of its own, so Conform Files on a project that was never saved says to save it
+  first. For Conform Files and Prepare Archive the result is a job: the line follows its `job.progress` (e.g. "Conform
+  Files: 42 %, slow.wav") and shows what it did from its `job.finished`, or that it failed or was cancelled. A job that
+  ended before its command's result came is asked for with `job.get`. While a job runs, the line's row (`.pool-status`)
+  has the state class `.running`, which shows Stop (`#pool-stop`, as the reference's file search dialog has, p. 751);
+  Stop sends `job.cancel` for it. Stop is only hidden otherwise (`visibility`), so the row keeps its height and the list
+  doesn't move when a job starts. A rename, a move or New Folder that fails says so there too.
 - **Editing.** The names of folders and clips are fields: what is typed renames them (`poolFolder.set`, `clip.set`)
   with Enter or when the field loses the focus; a name typed away keeps the old one. Clips dragged onto a folder's
   row move into it (`clip.set`, several selected clips in one `history.transaction`). A drag lasts only while the
@@ -206,8 +204,8 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   later click on a folder's name or a drag from outside onto a folder. New Folder adds a folder in the selected
   folder or the selected clip's folder.
 - **Toolbar and Media menu.** Import and Media > Import Medium... (`pool.import`) open the OS's file dialog, then the
-  Import Options dialog with `clipsOnly`; Find Missing Files (`pool.findMissing`) opens the OS's folder dialog and
-  sends `media.locate` with the folder; from the toolbar, the dialogs belong to the window the pool shows in. Remove
+  Import Options dialog with `clipsOnly`; Find Missing Files (`pool.findMissing`) opens the Resolve Missing Files
+  dialog (below); from the toolbar, the dialogs belong to the window the pool shows in. Remove
   Unused Media, Remove Missing Files, Conform Files and Create Folder send `pool.removeUnused`,
   `media.removeMissing`, `media.conform` and `poolFolder.add`.
 - **Inserting clips.** Media > Insert into Project inserts the pool's selected clips at the project cursor, on the first
@@ -226,12 +224,30 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   (`#cleanup-files`), and Remove sends `media.cleanup` with them. The message line then says how many it removed and
   their size, and names the files it couldn't remove (`failed`) with the state class `.error`.
 
+## Resolve Missing Files
+
+`resources/ui/missing-files.rml` (#2823, reference manual pp. 750-752) lists the media files that are missing
+(`pool.get` `missingMedia`, with their names and the paths they had). The app opens it by itself after every
+`project.reset` whose project misses files, so when a project is opened, also one given on the command line
+(`AppUi::showMissingFiles`), and Media > Find Missing Files and the toolbar's button (`pool.findMissing`) open it at any
+time. Close leaves the project open with the files missing. It follows `history.changed`, so undo brings a relinked file
+back into the list, and it closes with its project.
+
+- **Browse for File** asks for a file for the selected missing one and sends `media.relink`: one undo step, refused with
+  the engine's reason if the file's sample rate or channel count differ.
+- **Browse Folder** asks for a folder and starts `media.locate`. The dialog shows the job's progress and, once it is
+  done, how many files it found. Stop and Close cancel the job, which then changes nothing.
+
+The OS's dialogs are the app's: the dialog's Lua calls the UI function `gnubase.ui.chooseMissingPath{media, name}` (no
+`media` for the folder), and hears the answer as the document's event `pathchosen`. MCP and Lua clients do the same with
+`media.relink` and `media.locate`. `tests/missingfiles_ui_tests.cpp` drives the dialog.
+
 ## Not yet
 
 The Trash folder and emptying it, which deletes files from disk (p. 747), and the confirmation the reference asks before
 removing (Remove from Pool is what GNUbase does); renaming files on disk with their clips; the Video folder, regions,
-the Record folder and Set Pool Record Folder; the Resolve Missing Files dialog when a project with missing files opens,
-Browse for File and the Search for File dialog (`media.relink` and `media.locate` do their work); the search section;
+the Record folder and Set Pool Record Folder; the Search for File dialog, which the reference opens from Resolve
+Missing Files with Search Options (`media.locate` does its work); the search section;
 the Musical Mode, Tempo, Sign., Algorithm, Type, Date, Origin Time, Image and Reel Name columns, and with them their
 View/Attributes items; setting a clip's snap point in the sample editor (`clip.set snapPoint` sets it through the API);
 Minimize File, New Version, Reconstruct, pool files and libraries; converting to other bit depths, channels and file
@@ -316,20 +332,18 @@ columns, the Key column only once Root Key turns it on, and `ui.poolColumns` set
 through the Import Options dialog; names sorted in any case, a clip let go outside the panel not moved by a click on a
 folder's name or a drag from outside, a name typed away kept, no reading while another tab shows; Conform Files from the
 Media menu on a project that was never saved opening the pool with the error, and on a saved one showing the job's
-result once it is done, its progress, and Stop, which cancels it without moving the list; Find Missing Files through its
-folder dialog, a failed dialog's message and its job's result; a failed job's message; Media > Clean Up Media Folders
-saying that nothing is unused in an unsaved project, its dialog's text, file list and sizes, Cancel keeping the file,
-Remove deleting it and saying so, and a refused `media.cleanup` (a project file it can't read) named as failed with
-`.error`; and, with a panel and binding of its own, a job that ended before its command's result came (the `job.get`
-path) and found files that changed meanwhile counted among those looked for, and the files Clean Up Media Folders
-couldn't remove (`failed`) named with `.error`. `tests/docking_tests.cpp` checks `Docking::showing`,
-`tests/enginebinding_tests.cpp` `EngineBinding::onResult`.
+result once it is done, its progress, and Stop, which cancels it without moving the list; a failed job's message;
+Media > Clean Up Media Folders saying that nothing is unused in an unsaved project, its dialog's text, file list and
+sizes, Cancel keeping the file, Remove deleting it and saying so, and a refused `media.cleanup` (a project file it can't
+read) named as failed with `.error`; and, with a panel and binding of its own, a job that ended before its command's
+result came (the `job.get` path), and the files Clean Up Media Folders couldn't remove (`failed`) named with `.error`.
+`tests/docking_tests.cpp` checks `Docking::showing`, `tests/enginebinding_tests.cpp` `EngineBinding::onResult`.
 
-`tests/poolpanel_tests.cpp` checks that `window.pool` and the results of `pool.removeUnused`, `media.locate`,
-`media.removeMissing` and `media.conform` bring the pool's window to the front when it is in one of its own. It also
-inserts selected clips through Media > Insert into Project on one track, on separate tracks and without a selected track
-on a new track, with a missing clip, snap-point alignment, one-step undo and the Used column following; and drags clips
-into an audio lane with snap on, below the tracks to a new audio track, and with Shift onto an event to replace its
-clip. It also auditions clips through the toolbar's Audition button and Space with
-`transport.playbackToggleLocalPreview` on and off, checks the button from `audition.changed` including a clip that plays
-to its end, and shows an audition failure in the message line.
+`tests/poolpanel_tests.cpp` checks that `window.pool` and the results of `pool.removeUnused`, `media.removeMissing` and
+`media.conform` bring the pool's window to the front when it is in one of its own. It also inserts selected clips
+through Media > Insert into Project on one track, on separate tracks and without a selected track on a new track, with a
+missing clip, snap-point alignment, one-step undo and the Used column following; and drags clips into an audio lane with
+snap on, below the tracks to a new audio track, and with Shift onto an event to replace its clip. It also auditions
+clips through the toolbar's Audition button and Space with `transport.playbackToggleLocalPreview` on and off, checks the
+button from `audition.changed` including a clip that plays to its end, and shows an audition failure in the message
+line.
