@@ -297,11 +297,13 @@ namespace gnubase::engine
 		return created;
 	}
 
-	void ProjectModel::noteNewFiles(const ProjectChange& change)
+	void ProjectModel::noteNewFiles(const ProjectChange& change, bool internal)
 	{
-		const auto note = [this](const std::string& path)
+		const auto note = [this, internal](const std::string& path)
 		{
-			if (takeWrittenFile(fs::u8path(path)))
+			// A file written before the save or open comes in new only with a step the engine posted itself, which
+			// brings in what a job or the recorder wrote.
+			if (takeWrittenFile(fs::u8path(path), internal))
 				m_newFiles.insert(path);
 		};
 		for (const ObjectChange<MediaFile>& media : change.media)
@@ -315,7 +317,7 @@ namespace gnubase::engine
 	void ProjectModel::resetNewFiles()
 	{
 		m_newFiles.clear();
-		forgetWrittenFiles(); // so that only files completed from now on count, not an export made before
+		ageWrittenFiles(); // so that the user can't bring in an export made before as a new file
 		m_keptFiles.clear();
 		keepUsedFiles(); // also the missing ones, whose names a new file could take
 	}

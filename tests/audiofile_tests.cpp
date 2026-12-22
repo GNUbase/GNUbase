@@ -737,4 +737,18 @@ TEST_CASE("a written file is taken once, and not after something else changed it
 
 	std::ofstream(file) << "made by something else";
 	CHECK(!takeWrittenFile(file));
+
+	const auto write = [&] { AudioFileWriter::create(file.u8string(), options)->write(silence.data(), 64); };
+	write();
+	ageWrittenFiles();
+	CHECK(takeWrittenFile(file, true));
+	write();
+	ageWrittenFiles();
+	CHECK(!takeWrittenFile(file));
+	CHECK(!takeWrittenFile(file, true)); // the note is forgotten all the same
+	write();
+	forgetOlderWrittenFile(file); // a newer note stays
+	ageWrittenFiles();
+	forgetOlderWrittenFile(file);
+	CHECK(!takeWrittenFile(file, true));
 }

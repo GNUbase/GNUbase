@@ -61,14 +61,16 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 - **New files** (reference manual p. 135). `project.newFiles` lists them: the files in the folders `Audio` and `Freeze`
   of the project folder that GNUbase wrote (recordings, renders, freeze files, and the copies that conversions and
   imports make) and that came into the project since it was last saved or opened. Each recorded step adds what it brings
-  in, so a take that was undone, or left the undo history, stays listed, and a recording or render that runs during a
-  save is listed once it is in. A file that something else made, or that was there before the save, such as an original
-  that the user put into `Audio` or a mixdown exported before the save, is never listed: `AudioFileWriter` and the
-  copies note what they write (`noteWrittenFile`), each save and open forgets those notes (`forgetWrittenFiles`), and
-  nothing else counts. An export made after the save and imported from where it is does count. Nor is a file that the
-  saved project uses (also a missing one, whose name a new file may take), one that a template saved since refers to, or
-  one outside those folders, such as a render into a chosen folder. The engine keeps the list in memory, from each save
-  and open.
+  in, so a take that was undone, or left the undo history, stays listed. A file that something else made, or that was
+  there before the save, such as an original that the user put into `Audio` or a mixdown exported before the save, is
+  never listed: `AudioFileWriter` and the copies note what they write (`noteWrittenFile`), and each save and open makes
+  those notes older ones (`ageWrittenFiles`). An older note counts only for a step that the engine posted itself, which
+  brings in what a job or the recorder wrote: a recording or render that runs during a save, a file completed while the
+  save runs, and the files that a job wrote before a save and brings in after it are all listed. A file that such a step
+  uses where it is, as `audioFile.import` and `media.locate` can, has its older note dropped. An export made after the
+  save and imported from where it is does count. Nor is a file listed that the saved project uses (also a missing one,
+  whose name a new file may take), one that a template saved since refers to, or one outside those folders, such as a
+  render into a chosen folder. The engine keeps the list in memory, from each save and open.
 - **Close** (reference manual pp. 132-133). `project.close` discards unsaved changes, as `project.new` does, and leaves
   an empty project without a file, which stands for no project open. It stops a playing project preview and the test
   signal. With the user setting `project.createPreviewWhenClosing`, a project with a file and no unsaved changes first

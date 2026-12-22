@@ -37,6 +37,7 @@ namespace gnubase::engine
 		{
 			uintmax_t size = 0;
 			std::filesystem::file_time_type modified;
+			bool older = false; // ageWrittenFiles
 		};
 
 		std::mutex g_writtenMutex;
@@ -604,7 +605,7 @@ namespace gnubase::engine
 		}
 	}
 
-	bool takeWrittenFile(const std::filesystem::path& file)
+	bool takeWrittenFile(const std::filesystem::path& file, bool takeOlder)
 	{
 		const auto found = written(file);
 		if (!found)
@@ -614,14 +615,27 @@ namespace gnubase::engine
 		if (noted == g_written.end() || noted->second.size != found->second.size ||
 			noted->second.modified != found->second.modified)
 			return false;
+		const bool taken = takeOlder || !noted->second.older;
 		g_written.erase(noted);
-		return true;
+		return taken;
 	}
 
-	void forgetWrittenFiles()
+	void forgetOlderWrittenFile(const std::filesystem::path& file)
+	{
+		const auto identity = files::fileIdentity(file);
+		if (!identity)
+			return;
+		const std::scoped_lock lock(g_writtenMutex);
+		const auto noted = g_written.find(*identity);
+		if (noted != g_written.end() && noted->second.older)
+			g_written.erase(noted);
+	}
+
+	void ageWrittenFiles()
 	{
 		const std::scoped_lock lock(g_writtenMutex);
-		g_written.clear();
+		for (auto& [identity, note] : g_written)
+			note.older = true;
 	}
 
 	std::unique_ptr<AudioFileWriter> AudioFileWriter::create(const std::string& path, const WriteOptions& options)

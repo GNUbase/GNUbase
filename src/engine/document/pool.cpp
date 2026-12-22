@@ -430,6 +430,8 @@ namespace gnubase::engine
 					missing.push_back(media.id);
 					continue;
 				}
+				forgetOlderWrittenFile(
+					*fits); // used where it is, so that an export made before the last save isn't new
 				relink.push_back(
 					{{"media", media.id}, {"path", fits->u8string()}, {"from", media.path}, {"length", frames}});
 				found.push_back(media.id);

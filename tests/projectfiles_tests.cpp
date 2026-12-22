@@ -26,6 +26,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -34,6 +35,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -4794,6 +4796,33 @@ TEST_CASE("a file imported from where it is is no new file, also in the project'
 	CHECK(fs::exists(fs::u8path(exported)));
 }
 
+TEST_CASE("an export from before the save that media.locate finds for a missing file is no new file", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path folder = dir.path() / "Song";
+	const fs::path file = folder / "Song.dawproject";
+	fs::create_directories(folder);
+	const fs::path elsewhere = writeSilence(dir.path() / "elsewhere" / "mix.wav");
+	run(client, "media.add", {{"path", utf8(elsewhere)}});
+	run(client, "project.save", {{"path", utf8(file)}});
+	const Json mix = run(
+		client, "mixdown.export", {{"folder", utf8(folder / "Audio")}, {"name", "mix"}, {"start", 0}, {"end", 4800}})
+						 .at("job");
+	REQUIRE(test::waitForJob(client, mix.at("id").get<uint64_t>()).at("state") == "done");
+	run(client, "project.save");
+
+	fs::remove(elsewhere);
+	const Json locate = run(client, "media.locate", {{"folder", utf8(folder)}}).at("job");
+	const Json located = test::waitForJob(client, locate.at("id").get<uint64_t>());
+	REQUIRE(located.at("state") == "done");
+	CHECK(located.at("result").at("relinked").size() == 1);
+	CHECK(newFiles(client).empty());
+}
+
 TEST_CASE("freeze files and the copies that imports and conversions make are new files, and project.revert deletes "
 		  "those of them that the client names",
 	"[integration]")
@@ -4851,6 +4880,46 @@ TEST_CASE("freeze files and the copies that imports and conversions make are new
 	CHECK(rest.at("deleted").get<std::vector<std::string>>() == latest);
 	CHECK(!fs::exists(fs::u8path(latest.front())));
 	CHECK(fs::exists(converted));
+}
+
+TEST_CASE("a job that writes several files lists all of them as new, also those written before a save while it runs",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const fs::path folder = dir.path() / "Song";
+	fs::create_directories(folder);
+	run(client, "project.save", {{"path", utf8(folder / "Song.dawproject")}});
+	const fs::path one = writeSilence(dir.path() / "one.wav", 44100);
+	const fs::path two = writeSilence(dir.path() / "two.wav", 44100);
+
+	// Held once the second converted file is there, so that the first one is complete.
+	std::promise<void> reached;
+	std::promise<void> release;
+	std::shared_future<void> released = release.get_future().share();
+	std::atomic<bool> held{false};
+	engine.setJobProgressHook(
+		[&](uint64_t, const std::string& kind)
+		{
+			if (kind == "audioFile.import" && fs::exists(folder / "Audio" / "two.wav") && !held.exchange(true))
+			{
+				reached.set_value();
+				released.wait_for(std::chrono::seconds(30));
+			}
+		});
+	const Json job = run(client, "audioFile.import", {{"files", {utf8(one), utf8(two)}}, {"convert", true}}).at("job");
+	const bool there = reached.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+	const Result saved = client.call("project.save", Json::object());
+	release.set_value();
+	const Json done = test::waitForJob(client, job.at("id").get<uint64_t>());
+	engine.setJobProgressHook({});
+	REQUIRE(there);
+	REQUIRE(saved.ok());
+	REQUIRE(done.at("state") == "done");
+
+	CHECK(newFiles(client) ==
+		std::vector<std::string>{utf8(folder / "Audio" / "one.wav"), utf8(folder / "Audio" / "two.wav")});
 }
 
 TEST_CASE("project.close leaves an empty project without a file, saving a preview first when the user setting asks",
