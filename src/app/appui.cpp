@@ -3832,7 +3832,8 @@ namespace gnubase::app
 			return;
 		}
 		document->Show();
-		m_sampleEditor.editor = std::make_unique<ui::SampleEditor>(m_binding, *root);
+		m_sampleEditor.editor =
+			std::make_unique<ui::SampleEditor>(m_binding, *root, [this] { return m_engine.playbackPosition(); });
 		m_sampleEditor.editor->onRegionDrop(
 			[this](const engine::Json& region, float x, float y) { dropSampleRegion(region, x, y); });
 		m_sampleEditor.editor->onSelectedTracks(

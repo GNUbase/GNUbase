@@ -99,6 +99,10 @@ first of them. Without either selected, Open/Close Editor closes it.
 ```
 .sample-editor[tool=range|draw|zoom|play|scrub]   .empty without an event; .no-info, .no-overview, .no-regions
   .toolbar.sample-editor-toolbar
+    #se-auto-scroll               Auto-Scroll (this window's); .checked while on
+    #se-audition                  Audition; .checked while the clip is auditioned
+    #se-audition-loop             Audition Loop; .checked while on
+    #se-audition-volume           Audition Volume, a slider in dB
     button.se-tool[se-tool]       the tools; .checked for the current one
     #se-zero-crossing             Snap to Zero Crossing (the project's snap setting); .checked while on
     #se-snap, #se-show-grid       Snap On/Off (the project's snap setting) and Show/Hide Grid (this window's);
@@ -111,7 +115,8 @@ first of them. Without either selected, Open/Close Editor closes it.
     button.se-layout[layout]      Set up Window Layout: info, overview, regions; .checked while shown
   .info-line.se-info              [field=format|length|selectionStart|selectionEnd|selectionLength|zoom]
   .se-overview                    waveform.se-overview-wave of the whole clip, .se-overview-event,
-                                  .se-overview-selection, .se-overview-snap and .se-overview-view (what the display shows)
+                                  .se-overview-selection, .se-overview-snap, .se-overview-view (what the display shows)
+                                  and .se-overview-cursor
   .se-body
     .se-inspector                 Range: button.se-select[select], #se-set-locators, #se-locate, #se-loop;
                                   Process: #se-basic-commands, #se-process-message, #se-range-region
@@ -119,7 +124,7 @@ first of them. Without either selected, Open/Close Editor closes it.
       .se-canvas                  .se-timeline with #se-level-menu and ruler.se-ruler; .se-wave-area with .se-level
         .se-display               .se-grid with a .se-half-axis.se-grid-line per grid line, waveform.se-wave,
                                   .se-outside (.se-before, .se-after the event), .se-region-shown,
-                                  .se-selection (.off without one), .se-snap-point
+                                  .se-selection (.off without one), .se-snap-point, .se-cursor
       .se-regions                 #se-add-region, #se-remove-region, #se-select-region, #se-play-region and
                                   .se-region-list with a .se-region[region] per region (.selected): .se-region-name,
                                   -start and -end [field], and input.se-region-field while one is typed in
@@ -159,6 +164,18 @@ a single sample. The overlay remains while the shared-copy choice or processing 
 edit is refused, cancelled or finished, or the editor switches to another event. Its color and line width belong to the
 themes.
 
+- **Project cursor**: a line in the display and the overview, at the clip frame that the event's mapping puts at the
+  project's cursor, and not shown where that lies outside the clip. While the project plays it follows
+  `Engine::playbackPosition`, else `transport.changed`.
+- **Auto-Scroll** (pp. 316, 629), off at first and not saved: while the project plays, a cursor that leaves the
+  display goes on at its left edge (Page Scroll). Scrolling so isn't a step of the zoom history.
+- **Audition** (p. 629) plays the clip with its fades in the selection range, or without one in the event, once, or
+  with Audition Loop until it is switched off (`audition.start` with `loop`, [audition.md](audition.md)), without the
+  transport. The button is on while the engine auditions the clip, whoever started it (`audition.changed`), and then
+  ends it; a loop another client starts switches Audition Loop on. Audition Volume (`level`, -40 to 0 dB) and
+  Audition Loop apply from the next audition on, the volume also to the Play tool, Play Region and slices. The
+  audition ends when the editor closes or shows another clip. What the engine refuses, such as a loop of less than
+  0.01 seconds, shows in the Process section.
 - **Snap point** (pp. 626-628): a line at the event's snap point, at its start without one of its own; a drag with any
   tool sets it within the event (`event.setSnapPoint`).
 - **Info line** (p. 614): the clip's sample rate and channels, its length, the selection range and the zoom in samples
@@ -236,7 +253,8 @@ region's handle changes nothing. With Snap Off the positions go where the mouse 
 
 The editor in the lower zone and its inspector in the left zone; Keep Editor Contents and following the project window's
 selection; several events at once (Clip Editing Mode, Clip Display Mode, Activate Clip for Editing); Solo Editor,
-Audition, auto-scroll, the independent track loop, the toolbar's context menu and the waveform display's context menu;
+the Auto-Scroll settings (Stationary Cursor, Suspend Auto-Scroll When Editing), the independent track loop, the
+toolbar's context menu and the waveform display's context menu;
 positions in the project's time format on the info line, and typing them; the clip's snap point when opened from the
 pool. Hooks for other tickets: offline processing (#141) and making a sampler track of the range; what warping doesn't
 have yet is in [warp.md](warp.md).
@@ -307,6 +325,11 @@ within its visible range instead of repeating cached block peaks.
   project's, Show/Hide Grid, the Grid Type menu and Snap On/Off changing `snap.set`; with Snap On a range, a region's
   handles and the snap point landing on the grid lines, and on zero crossings with Snap to Zero Crossing, and off
   where the mouse is.
+- `tests/sampleeditor_ui_tests.cpp`: the project cursor in the display and the overview at another sample rate than the
+  project's, stopped and playing, and hidden outside the clip; Auto-Scroll following it past the right edge, up to the
+  clip's end, and the view staying without it; Audition playing the event or the selection, once and looped, at its
+  volume, its message for a loop that is too short, the buttons following other clients' auditions, the editor's close ending it,
+  and the project, locators, cycle and cursor unchanged.
 - `tests/sampleeditor_ui_tests.cpp`: the toolbox on a right click in the waveform display, by the setting and modifiers,
   choosing a tool without changing the selection range.
 - `tests/playback_tests.cpp`: auditioning and scrubbing a media file and a clip with its fades

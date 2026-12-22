@@ -1538,3 +1538,136 @@ TEST_CASE("the sample editor's grid and snapping follow the event's clip-to-proj
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionStart") == 40 + (240 * 8); }));
 	CHECK(f.view().at("selectionEnd") == 40 + (240 * 12));
 }
+
+TEST_CASE("the sample editor shows the project cursor and Auto-Scroll follows it while playing", "[ui]")
+{
+	Fixture f(24000); // a project sample spans half a clip frame: the mapping's offset and ratio count
+	f.app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
+	f.app.call("audio.stop");                            // which plays only what the test renders
+	const int64_t clipStart = g_second - 2000;
+	f.app.call("transport.locate", {{"position", clipStart + 4000}});
+	f.open();
+	const auto cursorAt = [&](double frame)
+	{
+		const Json overview = f.box(".se-overview");
+		return !f.has(".se-cursor", "off") && f.near(f.box(".se-cursor").at("x").get<double>(), f.x(frame)) &&
+			f.near(f.box(".se-overview-cursor").at("x").get<double>(),
+				overview.at("x").get<double>() + (overview.at("width").get<double>() * frame / g_frames), 2.5);
+	};
+	REQUIRE(f.app.waitUntil([&] { return cursorAt(2000); }));
+	// Outside the clip it doesn't show.
+	f.app.call("transport.locate", {{"position", 0}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".se-cursor", "off") && f.has(".se-overview-cursor", "off"); }));
+
+	f.tool("zoom");
+	f.click(f.at(1000));
+	f.click(f.at(1000));
+	const double start = f.editor().start();
+	const double visible = f.box(".se-display").at("width").get<double>() / f.dpRatio() * f.editor().scale();
+	REQUIRE(start + visible < 4000);
+	const auto play = [&](int64_t frame)
+	{
+		const auto position = f.app.call("transport.get").at("position").get<int64_t>();
+		f.app.call("audio.render", {{"frames", clipStart + (2 * frame) - position}});
+	};
+	f.app.call("transport.locate", {{"position", clipStart + 1000}});
+	f.app.call("transport.play");
+	play(1500);
+	REQUIRE(f.app.waitUntil([&] { return cursorAt(1500); }));
+	// Without Auto-Scroll the view stays when the cursor leaves it.
+	play(4000);
+	REQUIRE(f.app.waitUntil([&] { return cursorAt(4000); }));
+	CHECK(f.editor().start() == start);
+	// With it, the cursor goes on at the left edge, also when it is on already as it leaves on the right.
+	f.click(of("#se-auto-scroll"));
+	CHECK(f.has("#se-auto-scroll", "checked"));
+	CHECK(f.editor().start() == Catch::Approx(4000).margin(1));
+	const auto next = static_cast<int64_t>(4000 + visible + 100);
+	play(next);
+	REQUIRE(f.app.waitUntil([&] { return std::abs(f.editor().start() - static_cast<double>(next)) <= 1.0; }));
+	CHECK(cursorAt(static_cast<double>(next)));
+	// Near the clip's end the last stretch stays.
+	play(g_frames - 100);
+	REQUIRE(f.app.waitUntil([&] { return cursorAt(g_frames - 100); }));
+	CHECK(f.editor().start() == Catch::Approx(g_frames - visible).margin(1));
+	// Stopped, a locate moves the cursor and not the view.
+	f.app.call("transport.stop");
+	const double last = f.editor().start();
+	f.app.call("transport.locate", {{"position", clipStart + 2000}});
+	REQUIRE(f.app.waitUntil([&] { return cursorAt(1000); }));
+	CHECK(f.editor().start() == last);
+}
+
+TEST_CASE("the sample editor's Audition plays the selection or the event, once or looped, at its volume", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const Json project = f.app.call("project.get");
+	f.app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
+	f.app.call("audio.stop");                            // which plays only what the test renders
+	const Json transport = f.app.call("transport.get");
+	const auto on = [&](bool checked)
+	{ return f.app.waitUntil([&] { return f.has("#se-audition", "checked") == checked; }); };
+	// The event without a selection, once.
+	f.click(of("#se-audition"));
+	REQUIRE(on(true));
+	CHECK(f.lastParameters("audition.start") == Json{{"clip", f.clip}, {"position", 1000}, {"end", 5000}});
+	f.app.call("audio.render", {{"frames", 4096}});
+	REQUIRE(on(false));
+	// A loop that the engine refuses as too short says so.
+	f.selection(2000, 2100);
+	f.click(of("#se-audition-loop"));
+	CHECK(f.has("#se-audition-loop", "checked"));
+	f.click(of("#se-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-process-message").find("a loop must be at least") == 0; }));
+	CHECK(!f.has("#se-audition", "checked"));
+	// The selection, looped until the next click, at the volume.
+	f.selection(2000, 3000);
+	const Json slider = f.box("#se-audition-volume");
+	const auto along = [&](double fraction)
+	{
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(slider.at("x").get<double>() + (slider.at("width").get<double>() * fraction)),
+				static_cast<int>(slider.at("y").get<double>() + (slider.at("height").get<double>() / 2))}};
+	};
+	f.drag(along(0.8), along(0.4));
+	f.click(of("#se-audition"));
+	REQUIRE(on(true));
+	CHECK(f.text("#se-process-message").empty());
+	Json looped = f.lastParameters("audition.start");
+	CHECK(looped.at("level").get<double>() < 1.0);
+	CHECK(looped.at("level").get<double>() >= 0.01);
+	looped.erase("level");
+	CHECK(looped == Json{{"clip", f.clip}, {"position", 2000}, {"end", 3000}, {"loop", true}});
+	f.app.call("audio.render", {{"frames", 8192}});
+	CHECK(f.app.call("audition.update").at("mode") == "play");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.has("#se-audition", "checked"));
+	f.click(of("#se-audition"));
+	REQUIRE(on(false));
+	CHECK(f.app.call("audition.update").at("mode") == "off");
+	f.click(of("#se-audition-loop"));
+	CHECK(!f.has("#se-audition-loop", "checked"));
+
+	// Another client's audition of the clip shows, with its loop, and that of another subject doesn't.
+	f.app.call("audition.start", {{"clip", f.clip}, {"position", 0}, {"end", 4000}, {"loop", true}});
+	REQUIRE(on(true));
+	CHECK(f.has("#se-audition-loop", "checked"));
+	f.app.call("audition.start", {{"track", f.track}, {"position", 0}});
+	REQUIRE(on(false));
+	f.app.call("audition.start", {{"clip", f.clip}, {"position", 0}});
+	REQUIRE(on(true));
+	f.app.call("audition.stop");
+	REQUIRE(on(false));
+
+	// Closing the editor ends what it auditions.
+	f.click(of("#se-audition"));
+	REQUIRE(on(true));
+	f.app.call("sampleEditor.close");
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().sampleEditorWindow() == nullptr; }));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("audition.update").at("mode") == "off"; }));
+	CHECK(f.app.call("project.get") == project);
+	const Json after = f.app.call("transport.get");
+	for (const char* kept : {"position", "left", "right", "cycle", "playing"})
+		CHECK(after.at(kept) == transport.at(kept));
+}
