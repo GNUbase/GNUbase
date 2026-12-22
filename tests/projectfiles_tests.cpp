@@ -382,6 +382,74 @@ TEST_CASE(
 	CHECK(run(client, "project.autoSave", {{"due", true}}).at("file").is_null());
 }
 
+TEST_CASE("files written during a selection solo keep the solo states from before it", "[integration]")
+{
+	// Play Selection Solo and Loop Selection Solo solo the selected tracks only while they play (#2747).
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json first = run(client, "track.add", {{"type", "midi"}});
+	const Json second = run(client, "track.add", {{"type", "midi"}});
+	run(client, "channel.set", {{"channel", second.at("channel").at("id").get<ObjectId>()}, {"solo", true}});
+	// A chain to flatten into a new project.
+	const Json event = run(client, "arranger.add", {{"position", 0}, {"end", 4800}});
+	run(client, "arranger.setChain", {{"steps", {{{"event", event.at("event").at("id")}}}}});
+	const auto solos = [&client]
+	{
+		std::vector<bool> states;
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			states.push_back(channel.at("solo").get<bool>());
+		return states;
+	};
+	const std::vector<bool> before = solos();
+	REQUIRE(before.size() == 2);
+	const fs::path file = dir.path() / "Song" / "Song.dawproject";
+	fs::create_directories(file.parent_path());
+	run(client, "project.save", {{"path", utf8(file)}});
+	run(client, "transport.setSelection",
+		{{"start", 4800}, {"end", 9600}, {"tracks", Json::array({first.at("track").at("id")})}});
+	run(client, "transport.playProjectRange", {{"action", "loopSelectionSolo"}});
+	const std::vector<bool> soloed = solos();
+	REQUIRE(soloed != before);
+
+	// Saving during the loop writes the states from before it, and the project doesn't count as changed by it.
+	run(client, "project.save");
+	CHECK(!modified(client));
+	CHECK(solos() == soloed); // the loop goes on as it was
+	const Json flattened = run(client, "arranger.flatten",
+		{{"destination", "newProject"}, {"folder", utf8(dir.path() / "Flattened")}, {"useChainName", true}});
+	REQUIRE(flattened.at("projects").size() == 1);
+	CHECK(solos() == soloed);
+	run(client, "track.add", {{"type", "audio"}});
+	const std::string autoSave = run(client, "project.autoSave").at("file").get<std::string>();
+	const fs::path versions = dir.path() / "Song" / "Song-01.dawproject";
+	CHECK(run(client, "project.saveNewVersion").at("file") == utf8(versions));
+	run(client, "project.saveTemplate", {{"name", "Solo"}});
+	const Json backup = run(client, "project.backup", {{"folder", utf8(dir.path() / "Backup")}, {"name", "Backup"}});
+	const Json finished = test::waitForJob(client, backup.at("job").at("id").get<uint64_t>());
+	REQUIRE(finished.at("state") == "done");
+	run(client, "transport.stop");
+	CHECK(solos() == std::vector<bool>{before[0], before[1], false});
+	CHECK(!modified(client)); // the new version saved the track added after the save
+
+	// Every file has the solo states of before the playback.
+	const std::vector<fs::path> written = {file, fs::u8path(autoSave), versions,
+		dir.path() / "settings" / "Project Templates" / "Solo.dawproject", dir.path() / "Backup" / "Backup.dawproject",
+		fs::u8path(flattened.at("projects")[0].at("file").get<std::string>())};
+	for (const fs::path& path : written)
+	{
+		INFO(utf8(path));
+		REQUIRE(fs::exists(path));
+		run(client, "project.load", {{"path", utf8(path)}});
+		const std::vector<bool> loaded = solos();
+		REQUIRE(loaded.size() >= 2);
+		CHECK(loaded[0] == before[0]);
+		CHECK(loaded[1] == before[1]);
+	}
+}
+
 TEST_CASE("each untitled project auto saves in a series of its own, which the next one leaves alone", "[integration]")
 {
 	// As the reference numbers unsaved projects one by one (UntitledX-xx, manual pp. 134, 1608), so that working on one
@@ -2828,6 +2896,61 @@ TEST_CASE("the start screen creates projects, from templates too, and opens rece
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-recent listitem").size() == 2; }));
 	CHECK(elements(app, "#start-recent listitem")[0].at("text") == "Mix v2.1");
 	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("Open Last Project on Startup opens the last project or shows the start screen", "[ui]")
+{
+	SECTION("off by default, the start screen shows")
+	{
+		test::UiApp app({900, 640});
+		const test::TempDir dir;
+		app.call("project.save", {{"path", utf8(dir.path() / "Saved.dawproject")}});
+		CHECK(app.call("settings.get", {{"key", "project.openLastProjectOnStartup"}}).at("value") == false);
+		app.restart();
+		app.appUi().openStartup();
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+		CHECK(location(app).is_null());
+	}
+
+	SECTION("on, the most recent project opens without the start screen")
+	{
+		test::UiApp app({900, 640});
+		const test::TempDir dir;
+		const fs::path saved = dir.path() / "Saved.dawproject";
+		app.call("project.save", {{"path", utf8(saved)}});
+		app.call("settings.set", {{"key", "project.openLastProjectOnStartup"}, {"value", true}});
+		app.restart();
+		app.appUi().openStartup();
+		REQUIRE(app.waitUntil([&app, &saved] { return location(app) == utf8(fs::absolute(saved)); }));
+		app.shell().step(std::chrono::milliseconds(0));
+		CHECK(!shown(app, "#start-screen"));
+	}
+
+	SECTION("on, the start screen shows when the last project's file is gone")
+	{
+		test::UiApp app({900, 640});
+		const test::TempDir dir;
+		const fs::path older = dir.path() / "Older.dawproject";
+		const fs::path gone = dir.path() / "Gone.dawproject";
+		app.call("project.save", {{"path", utf8(older)}});
+		app.call("project.save", {{"path", utf8(gone)}});
+		REQUIRE(fs::remove(gone));
+		app.call("settings.set", {{"key", "project.openLastProjectOnStartup"}, {"value", true}});
+		app.restart();
+		app.appUi().openStartup();
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+		CHECK(location(app).is_null());
+	}
+
+	SECTION("on, the start screen shows without a recent project")
+	{
+		test::UiApp app({900, 640});
+		app.call("settings.set", {{"key", "project.openLastProjectOnStartup"}, {"value", true}});
+		app.restart();
+		app.appUi().openStartup();
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+		CHECK(location(app).is_null());
+	}
 }
 
 TEST_CASE("Run Setup on Create New Project opens the project setup after creating a new project", "[ui]")

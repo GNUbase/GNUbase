@@ -481,6 +481,23 @@ namespace gnubase::engine
 		void restoreSelectionSolo(CommandContext& context);
 
 	private:
+		// While it lives, m_project has the channels' solo states from before a running selection solo, which what
+		// writes the project to a file takes (#2747); the selection solo goes on after it.
+		class SavedSolo
+		{
+		public:
+			explicit SavedSolo(ProjectModel& model);
+			~SavedSolo();
+			SavedSolo(const SavedSolo&) = delete;
+			SavedSolo& operator=(const SavedSolo&) = delete;
+
+		private:
+			ProjectModel& m_model;
+			std::map<ObjectId, bool> m_playing; // the solo states put back, of the channels that were changed
+		};
+		// Sets the channels' solo states from before a running selection solo into project; returns what they were.
+		std::map<ObjectId, bool> useSavedSolo(Project& project) const;
+
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
 		// fails the project is restored from a copy, so a failed command changes nothing. If it succeeds, what it
 		// changed becomes an undo step, named after the command (see g_actions in the .cpp) or, for a
