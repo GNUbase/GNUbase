@@ -62,11 +62,13 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   of the project folder that GNUbase wrote (recordings, renders, freeze files, and the copies that conversions and
   imports make) and that came into the project since it was last saved or opened. Each recorded step adds what it brings
   in, so a take that was undone, or left the undo history, stays listed, and a recording or render that runs during a
-  save is listed once it is in. A file that was imported from where it is, such as an original that the user put into
-  `Audio`, is never listed: `AudioFileWriter` and the copies note what they write (`noteWrittenFile`), and nothing else
-  counts. Nor is a file that the saved project uses (also a missing one, whose name a new file may take), one that a
-  template saved since refers to, or one outside those folders, such as a render into a chosen folder. The engine keeps
-  the list in memory, from each save and open.
+  save is listed once it is in. A file that something else made, or that was there before the save, such as an original
+  that the user put into `Audio` or a mixdown exported before the save, is never listed: `AudioFileWriter` and the
+  copies note what they write (`noteWrittenFile`), each save and open forgets those notes (`forgetWrittenFiles`), and
+  nothing else counts. An export made after the save and imported from where it is does count. Nor is a file that the
+  saved project uses (also a missing one, whose name a new file may take), one that a template saved since refers to, or
+  one outside those folders, such as a render into a chosen folder. The engine keeps the list in memory, from each save
+  and open.
 - **Close** (reference manual pp. 132-133). `project.close` discards unsaved changes, as `project.new` does, and leaves
   an empty project without a file, which stands for no project open. It stops a playing project preview and the test
   signal. With the user setting `project.createPreviewWhenClosing`, a project with a file and no unsaved changes first
@@ -389,10 +391,10 @@ the question opens once, in the window where it was asked.
 `modified`, save new version numbering (also next to versions in other case, also where only the file system folds it,
 as for `übung-01` next to `Übung`, and of a file saved under a name with a dot), revert, auto save rotation, opening
 auto saves (also of untitled projects and of projects whose file is gone, and under paths in other case or with `.`),
-the project file they were made of, and where their media and next auto saves go, the new files that revert lists,
-keeps and deletes, `project.close` with and without the preview setting, Close Project and the new files question in
-the app's UI, each untitled project's series of auto saves, also after a restart and next to a series in other case,
-which goes once its project is saved as a file, the
+the project file they were made of, and where their media and next auto saves go, the new files that
+revert lists, keeps and deletes, `project.close` with and without the preview setting, Close Project
+and the new files question in the app's UI, each untitled project's series of auto saves, also after
+a restart and next to a series in other case, which goes once its project is saved as a file, the
 untitled auto saves older than a week deleted and the younger ones kept, the engine's own auto saves once the interval
 passed and failing ones with their events and log entries, also when the reason or only the file changes
 (`Engine::advanceClock` moves the clock forward and returns once its tick ran, so no test waits), recent projects across

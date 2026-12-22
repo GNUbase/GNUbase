@@ -107,7 +107,7 @@ transport's record state and the record mode setting.
   and events; a file that can't be created or written is announced with `recording.failed` and its reason, and the
   others go on. Undo removes the events, clips and media files; the files stay on disk. The takes come after
   `transport.stop` or a punch out has returned, once the input still on its way has come in: a client waits for
-  `recording.added` before `project.save`, or the project is saved without them, and `project.load`, `project.new` or
+  `recording.added` before `project.save`, or the project is saved without them, and `project.load`, `project.new`,
   `project.revert` or `project.close` before it drop them (#546, the command descriptions say so). `recording.added`
   follows unless no file could be written, which only `recording.failed` reports. A recording that adds nothing, because
   its project is no longer open or all its tracks are gone, leaves the project unmodified, without an undo step. A

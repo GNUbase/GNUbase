@@ -553,7 +553,7 @@ namespace gnubase::engine
 		// Freeze folder and are no kept files, sorted. None for a project without a file.
 		std::vector<std::string> newFiles() const;
 		// Remembers the media and freeze files that a recorded change brings into the project, if GNUbase wrote them
-		// (takeWrittenFile): a file imported from where it is was made by something else.
+		// (takeWrittenFile): a file that something else made, or that was there before the save, is none of them.
 		void noteNewFiles(const ProjectChange& change);
 		// Starts the new files over, as the project was saved or opened: none has been brought in since, and what the
 		// project uses is kept.

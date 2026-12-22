@@ -104,13 +104,17 @@ namespace gnubase::engine
 		void setFileSizeLimit(uint64_t bytes);
 	}
 
-	// The audio files GNUbase wrote in this run, so that project.newFiles never takes a file that something else made
-	// for one of them. AudioFileWriter notes each file that it completes; whatever else writes one, such as a copy,
-	// notes it here. A file is known by itself, not by its name, so it stays known when it is renamed.
+	// The audio files GNUbase wrote since forgetWrittenFiles, so that project.newFiles never takes a file that
+	// something else made, or one written before the project was saved or opened, for a new one. AudioFileWriter notes
+	// each file that it completes; whatever else writes one, such as a copy, notes it here. A file is known by itself,
+	// not by its name, so it stays known when it is renamed.
 	void noteWrittenFile(const std::filesystem::path& file);
 
 	// Whether file was noted and hasn't changed since. Forgets it, so that it is true once per file written.
 	bool takeWrittenFile(const std::filesystem::path& file);
+
+	// Forgets every noted file, as the project is saved or opened.
+	void forgetWrittenFiles();
 
 	// Reads an audio file as 32-bit float sample frames with the channels interleaved.
 	class AudioFileReader

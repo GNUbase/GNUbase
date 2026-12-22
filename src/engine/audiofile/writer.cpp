@@ -618,6 +618,12 @@ namespace gnubase::engine
 		return true;
 	}
 
+	void forgetWrittenFiles()
+	{
+		const std::scoped_lock lock(g_writtenMutex);
+		g_written.clear();
+	}
+
 	std::unique_ptr<AudioFileWriter> AudioFileWriter::create(const std::string& path, const WriteOptions& options)
 	{
 		check(options);

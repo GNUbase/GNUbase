@@ -315,6 +315,7 @@ namespace gnubase::engine
 	void ProjectModel::resetNewFiles()
 	{
 		m_newFiles.clear();
+		forgetWrittenFiles(); // so that only files completed from now on count, not an export made before
 		m_keptFiles.clear();
 		keepUsedFiles(); // also the missing ones, whose names a new file could take
 	}
@@ -485,9 +486,10 @@ namespace gnubase::engine
 				"The audio files recorded or created since the project was last saved or opened, which project.revert "
 				"can delete: the files that GNUbase wrote into the Audio and Freeze folders of its project folder, "
 				"such as recordings, renders, freeze files and the copies that conversions and imports make, and that "
-				"came into the project since, also if they were removed or undone again. Not a file that was imported "
-				"from where it is, one that the saved project uses or one that a template saved since refers to. None "
-				"for a project without a file.",
+				"came into the project since, also if they were removed or undone again, as an export made since and "
+				"imported from where it is does. Not a file that something else made or that was there before the "
+				"save, one that the saved project uses or one that a template saved since refers to. None for a "
+				"project without a file.",
 				objectSchema({}), objectSchema({{"files", fileList}}, {"files"}), true},
 			[this](CommandContext&) { return Json{{"files", newFiles()}}; });
 

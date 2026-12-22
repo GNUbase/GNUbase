@@ -4764,21 +4764,34 @@ TEST_CASE("a file imported from where it is is no new file, also in the project'
 	fs::create_directories(folder);
 	run(client, "project.save", {{"path", utf8(file)}});
 
-	// The user puts originals into the media folder after the save and imports them, which uses them where they are.
+	// GNUbase writes a mixdown into the media folder, and the project is saved after it.
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const Json mix = run(
+		client, "mixdown.export", {{"folder", utf8(folder / "Audio")}, {"name", "mix"}, {"start", 0}, {"end", 4800}})
+						 .at("job");
+	const Json mixed = test::waitForJob(client, mix.at("id").get<uint64_t>());
+	REQUIRE(mixed.at("state") == "done");
+	const std::string exported = mixed.at("result").at("files").at(0).at("path").get<std::string>();
+	run(client, "project.save");
+
+	// The user puts originals into the media folder after the save and imports them, which uses them where they are,
+	// as the export from before the save is.
 	const fs::path added = writeSilence(folder / "Audio" / "added.wav");
 	const fs::path imported = writeSilence(folder / "Audio" / "imported.wav");
 	run(client, "media.add", {{"path", utf8(added)}});
-	const Json job = run(client, "audioFile.import", {{"files", {utf8(imported)}}, {"copy", true}}).at("job");
+	const Json job = run(client, "audioFile.import", {{"files", {utf8(imported), exported}}, {"copy", true}}).at("job");
 	const Json done = test::waitForJob(client, job.at("id").get<uint64_t>());
 	REQUIRE(done.at("state") == "done");
 	CHECK(done.at("result").at("job").is_null()); // nothing to copy: it is in the project folder
-	CHECK(run(client, "project.get").at("media").size() == 2);
+	CHECK(run(client, "project.get").at("media").size() == 3);
 
 	CHECK(newFiles(client).empty());
 	const Json removed = run(client, "project.revert", {{"deleteNewFiles", true}});
 	CHECK(removed.at("deleted").empty());
 	CHECK(fs::exists(added));
 	CHECK(fs::exists(imported));
+	CHECK(fs::exists(fs::u8path(exported)));
 }
 
 TEST_CASE("freeze files and the copies that imports and conversions make are new files, and project.revert deletes "
@@ -4818,13 +4831,14 @@ TEST_CASE("freeze files and the copies that imports and conversions make are new
 	CHECK(std::count(folders.begin(), folders.end(), "Audio") == 2);
 	CHECK(std::count(folders.begin(), folders.end(), "Freeze") == 1);
 
-	// With files, only those are deleted, and only if they are new.
-	const Json one =
-		run(client, "project.revert", {{"deleteNewFiles", true}, {"files", {created.front(), utf8(copied)}}});
-	CHECK(one.at("deleted") == Json::array({created.front()}));
-	CHECK(one.at("failed").empty());
+	// With files, only those are deleted, and only if they are new. The list is sorted, so Freeze comes last.
+	const Json some = run(client, "project.revert",
+		{{"deleteNewFiles", true}, {"files", {created.front(), created.back(), utf8(copied)}}});
+	CHECK(some.at("deleted") == Json::array({created.front(), created.back()}));
+	CHECK(some.at("failed").empty());
 	CHECK(!fs::exists(fs::u8path(created.front())));
-	CHECK(fs::exists(fs::u8path(created.back())));
+	CHECK(!fs::exists(fs::u8path(created.back())));
+	CHECK(fs::exists(fs::u8path(created.at(1))));
 	CHECK(fs::exists(copied));
 
 	// Without files, every new one.
