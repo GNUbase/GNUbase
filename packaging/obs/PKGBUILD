@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# OBS unpacks the obs_scm archives (_service) next to this file, into $startdir.
+pkgname=kuhbeat
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Open-source digital audio workstation'
+arch=(x86_64)
+url='https://github.com/GNUbase/GNUbase'
+license=(GPL-3.0-or-later)
+depends=(alsa-lib dbus gcc-libs glibc libpipewire)
+# SDL's video, audio and input backends (ext/SDL/docs/README-linux.md), as in CI.
+makedepends=(cmake git ninja jack2
+	fribidi ibus libdecor libdrm libglvnd libpulse libthai libx11 libxcursor libxext libxfixes libxi libxkbcommon
+	libxrandr libxss libxtst mesa systemd wayland wayland-protocols)
+source=(kuhbeat.desktop)
+sha256sums=(SKIP)
+
+prepare() {
+	rm -rf "$pkgname"
+	cp -a "$startdir/$pkgname-$pkgver" "$pkgname"
+	cp -a "$startdir/vst3sdk/." "$pkgname/ext/vst3sdk/"
+}
+
+build() {
+	cd "$pkgname"
+	cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+		-DGNUBASE_WARNINGS_AS_ERRORS=OFF -DGNUBASE_TEST_PLUGINS=OFF
+	cmake --build build --target gnubase gnubase-pluginhost
+}
+
+check() {
+	"$pkgname/build/bin/gnubase" --version
+}
+
+# The program finds its resources next to itself and starts the plugin host from its own folder.
+package() {
+	cd "$pkgname"
+	install -Dm755 build/bin/gnubase "$pkgdir/usr/lib/$pkgname/gnubase"
+	install -Dm755 build/bin/gnubase-pluginhost "$pkgdir/usr/lib/$pkgname/gnubase-pluginhost"
+	cp -r resources "$pkgdir/usr/lib/$pkgname/"
+	install -d "$pkgdir/usr/bin"
+	ln -s "/usr/lib/$pkgname/gnubase" "$pkgdir/usr/bin/$pkgname"
+	install -Dm644 "$srcdir/kuhbeat.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+	install -Dm644 art/icon/programicon.png "$pkgdir/usr/share/pixmaps/$pkgname.png"
+}

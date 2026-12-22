@@ -220,6 +220,7 @@ add_library(gnubase-engine STATIC
 	midi/expressionevent.h
 	midi/functioncommands.cpp midi/functioncommands.h
 	midi/functions.cpp midi/functions.h
+	midi/genericremote.cpp midi/genericremote.h
 	midi/harmony.cpp midi/harmony.h
 	midi/logical.cpp midi/logical.h
 	midi/logicalcommands.cpp midi/logicalcommands.h

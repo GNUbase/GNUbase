@@ -99,21 +99,21 @@ transport's record state and the record mode setting.
   regions of a cut lap; `detail::setFileSizeLimit` lowers the 4 GB for them).
 - **Takes.** A file holds everything recorded from the start of the recording to its end. Each run of consecutive
   project positions is a take: a cycle lap, or what was recorded between punching in and out (`transport.record` with
-  `record: false` or a punch out at the right locator ends a recording, and recording again or a punch in at the left
-  locator starts a new one, see [playback.md](playback.md); a cycle lap that punches out at the right locator and in at
-  the left one goes on in the same file). When the recording ends, the engine runs `recording.add` with each track's
-  file and takes, one undo step named Record: a media file and a clip per file, and an audio event per take at its
-  position, playing its part of the file. `recording.added` announces the media files, clips and events; a file that
-  can't be created or written is announced with `recording.failed` and its reason, and the others go on. Undo removes
-  the events, clips and media files; the files stay on disk. The takes come after `transport.stop` or a punch out has
-  returned, once the input still on its way has come in: a client waits for `recording.added` before `project.save`, or
-  the project is saved without them, and `project.load`, `project.new` or `project.revert` before it drop them (#546,
-  the command descriptions say so). `recording.added` follows unless no file could be written, which only
-  `recording.failed` reports. A recording that adds nothing, because its project is no longer open or all its tracks are
-  gone, leaves the project unmodified, without an undo step. A recording belongs to the project it was started in
-  (`project.revision`'s `project`, which `recording.add` gets as `project`): if another project was opened meanwhile,
-  nothing is added and `recording.failed` says so, and a track removed while it recorded is skipped with
-  `recording.failed` while the other tracks' takes are added.
+  `record: false` or a punch out at the punch out position ends a recording, and recording again or a punch in at the
+  punch in position starts a new one, see [playback.md](playback.md); a cycle lap that punches out at the punch out
+  position and in at the punch in position goes on in the same file). When the recording ends, the engine runs
+  `recording.add` with each track's file and takes, one undo step named Record: a media file and a clip per file, and an
+  audio event per take at its position, playing its part of the file. `recording.added` announces the media files, clips
+  and events; a file that can't be created or written is announced with `recording.failed` and its reason, and the
+  others go on. Undo removes the events, clips and media files; the files stay on disk. The takes come after
+  `transport.stop` or a punch out has returned, once the input still on its way has come in: a client waits for
+  `recording.added` before `project.save`, or the project is saved without them, and `project.load`, `project.new` or
+  `project.revert` before it drop them (#546, the command descriptions say so). `recording.added` follows unless no file
+  could be written, which only `recording.failed` reports. A recording that adds nothing, because its project is no
+  longer open or all its tracks are gone, leaves the project unmodified, without an undo step. A recording belongs to
+  the project it was started in (`project.revision`'s `project`, which `recording.add` gets as `project`): if another
+  project was opened meanwhile, nothing is added and `recording.failed` says so, and a track removed while it recorded
+  is skipped with `recording.failed` while the other tracks' takes are added.
 - **Waveform while recording** (#2709). While a recording runs, the disk thread appends each block it writes to its
   file's `peaks::PeakRecorder` (`PeakCache::record`), so `media.peaks` answers for the growing file under the temporary
   media id the recorder reports. `recording.get` returns the recording in progress, and the recorder broadcasts
@@ -137,14 +137,14 @@ transport's record state and the record mode setting.
   `recording.failed` says so; recording works as without it (#531). The event starts where recording started, with its
   offset after the pre-recorded frames, so resizing its start to the left brings them out. Input from before a gap (a
   lost chunk, a new device) isn't kept.
-- **Lock Record** (#104, p. 356) keeps a recording from ending by accident. `transport.set` with `lockRecord`, which
-  the Transport menu's Lock Record and Unlock Record set, turns it on and off; it stays on for later recordings until
-  it is turned off. The key commands editor lists both in the transport area without default keys, as the reference
-  does (#645). While it is on and the transport records, `transport.stop`, `transport.toggle` and `transport.record`
-  refuse to stop or punch out unless they get `confirmed`, and their reason says which they refused; playback that
-  doesn't record stops as usual. The check reads the audio thread's state (`Transport::recordingNow`), so a stop just
-  after the punch in at the left locator, before the command thread has taken it over, is refused too. The audio
-  thread ignores the automatic punch out at the right locator, so with `audio.stopAfterPunchOut` playback doesn't stop
+- **Lock Record** (#104, p. 356) keeps a recording from ending by accident. `transport.set` with `lockRecord`, which the
+  Transport menu's Lock Record and Unlock Record set, turns it on and off; it stays on for later recordings until it is
+  turned off. The key commands editor lists both in the transport area without default keys, as the reference does
+  (#645). While it is on and the transport records, `transport.stop`, `transport.toggle` and `transport.record` refuse
+  to stop or punch out unless they get `confirmed`, and their reason says which they refused; playback that doesn't
+  record stops as usual. The check reads the audio thread's state (`Transport::recordingNow`), so a stop just after the
+  punch in at the punch in position, before the command thread has taken it over, is refused too. The audio thread
+  ignores the automatic punch out at the punch out position, so with `audio.stopAfterPunchOut` playback doesn't stop
   there either. In the UI, a stop, Start/Stop or Record that the engine refused this way opens
   `resources/ui/lock-record.rml` (`app::AppUi` hears the refusal with `EngineBinding::onResult` and checks
   `transport.get`) in the window whose key, button or menu item sent the command (`KeyCommands::sentFrom`, kept by
@@ -152,7 +152,8 @@ transport's record state and the record mode setting.
   the main window for a command from elsewhere, such as UI Lua; it asks to confirm what was refused: Stop sends
   `transport.stop` with `confirmed`, Punch Out `transport.record` with `record` false and `confirmed`, so playback goes
   on; Cancel goes on recording. Tests: `tests/transport_tests.cpp` (the punch out ignored for any block size, the
-  commands, a stop right after the punch in) and `tests/lockrecord_tests.cpp` (the menu and the dialog in the app's UI).
+  commands, a stop right after the punch in, punch points locked and unlocked) and `tests/lockrecord_tests.cpp` (the
+  menu and the dialog in the app's UI).
 - **Remaining record time** (#104, p. 356). `recording.remainingTime` divides the space available on the disk of the
   record folder (the nearest folder above it that exists, while it doesn't yet) by what the tracks that would record
   write a second: the project's sample rate times the record bit depth's bytes times their channels, uncompressed,
@@ -166,9 +167,9 @@ transport's record state and the record mode setting.
 ## Not yet
 
 Record folders per track (p. 343); the common record modes (Punch In/Out, Re-Record, starting at the left locator or the
-selection, p. 339); punch points apart from the locators (p. 319); adjusting for processing latency on the input,
-including the bus limiter (#71); moving undone recordings' files to the pool's trash; with record folders per track, the
-remaining record time of the fullest disk (p. 356).
+selection, p. 339); adjusting for processing latency on the input, including the bus limiter (#71); moving undone
+recordings' files to the pool's trash; with record folders per track, the remaining record time of the fullest disk (p.
+356).
 
 ## Checks
 

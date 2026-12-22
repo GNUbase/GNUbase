@@ -119,7 +119,9 @@ namespace gnubase::ui
 		widgets::Options splitDestinations(const Json& project, uint64_t own)
 		{
 			widgets::Options options;
-			const Json channels = project.value("channels", Json::array());
+			const auto channels = project.find("channels"); // not a copy: every strip's insert rack asks
+			if (channels == project.end())
+				return options;
 			for (const Json& track : project.at("tracks"))
 			{
 				if (track.at("channel") == 0)
@@ -128,8 +130,8 @@ namespace gnubase::ui
 				if (id == own)
 					continue;
 				const auto channel = std::find_if(
-					channels.begin(), channels.end(), [id](const Json& each) { return each.at("id") == id; });
-				if (channel == channels.end() || channel->at("format") != "mono")
+					channels->begin(), channels->end(), [id](const Json& each) { return each.at("id") == id; });
+				if (channel == channels->end() || channel->at("format") != "mono")
 					continue;
 				if (!routesTo(project, id, own))
 					options.emplace_back(std::to_string(id), track.at("name").get<std::string>());

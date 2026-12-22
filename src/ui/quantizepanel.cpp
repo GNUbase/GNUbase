@@ -195,7 +195,7 @@ namespace gnubase::ui
 		if (layout == Layout::Toolbar)
 		{
 			element.SetInnerRML(std::string(R"(<button id=")") + m_prefix +
-				R"(-apply" class="icon-only" action="apply" )"
+				R"(-apply" class="icon-only" action="apply" command="edit.quantize" )"
 				R"(title="Apply Quantize"><svg class="icon" src="../icons/general-quantize.svg"/></button>)" +
 				std::string(R"(<button id=")") + m_prefix + R"(-presets" menu=")" + m_prefix +
 				R"(-presets-menu" title="Quantize Presets"/><button id=")" + m_prefix +
@@ -204,7 +204,7 @@ namespace gnubase::ui
 				R"(-warp" type="toggle" action="warp" fit="spare" )"
 				R"(title="Warp Quantize On/Off">Warp</button>)" +
 				std::string(R"(<button id=")") + m_prefix +
-				R"(-panel" class="icon-only" action="panel" )"
+				R"(-panel" class="icon-only" action="panel" command="window.quantizePanel" )"
 				R"(title="Open Quantize Panel"><svg class="icon" src="../icons/general-more.svg"/></button>)");
 		}
 		else
@@ -240,8 +240,10 @@ namespace gnubase::ui
 				R"(</div><div id="quantize-grid-display" class="quantize-display"/><div class="quantize-row">)"
 				R"(<button id="quantize-auto-apply" type="toggle" title="Auto Apply Quantize">)"
 				R"(Auto Apply</button><div class="quantize-spacer"/>)"
-				R"(<button id="quantize-reset" action="reset" title="Reset Quantize">Reset</button>)"
-				R"(<button id="quantize-apply" class="primary" action="apply" title="Apply Quantize">Apply</button>)"
+				R"(<button id="quantize-reset" action="reset" command="edit.resetQuantize" title="Reset Quantize">)"
+				R"(Reset</button>)"
+				R"(<button id="quantize-apply" class="primary" action="apply" command="edit.quantize" )"
+				R"(title="Apply Quantize">Apply</button>)"
 				// Several audio tracks (pp. 370-372, 378-380): Slice Rules, or with warp quantizing Warp Marker
 				// Creation Rules, and Crossfades.
 				R"(</div><div id="quantize-tracks" class="quantize-settings">)"
@@ -261,8 +263,8 @@ namespace gnubase::ui
 				R"(title="Nudge Crossfade Left">&lt;</button>)"
 				R"(<button id="quantize-nudge-right" class="icon-only" action="nudgeRight" )"
 				R"(title="Nudge Crossfade Right">&gt;</button>)"
-				R"(<button id="quantize-crossfade-editor" action="crossfadeEditor" title="Open Crossfade Editor">)"
-				R"(Editor</button><div class="quantize-spacer"/>)"
+				R"(<button id="quantize-crossfade-editor" action="crossfadeEditor" command="audio.crossfadeEditor" )"
+				R"(title="Open Crossfade Editor">Editor</button><div class="quantize-spacer"/>)"
 				R"(<button id="quantize-crossfade" action="crossfade" title="Crossfade">Crossfade</button>)"
 				R"(</div></div></div>)");
 			menus += R"(<menu id="quantize-grid-menu">)" + menuItems("grid", noteValues(false), "") +

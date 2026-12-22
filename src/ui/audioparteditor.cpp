@@ -24,6 +24,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -52,9 +53,16 @@ namespace gnubase::ui
 			"Select", "Erase", "Split", "Glue", "Mute", "Zoom", "Play", "Scrub"};
 		constexpr std::array<const char*, 8> g_toolIcons = {
 			"tool-pointer", "tool-erase", "tool-split", "tool-glue", "tool-mute", "tool-zoom", "tool-audition", ""};
-		constexpr std::array<std::pair<const char*, const char*>, 6> g_nudges = {
-			{{"startLeft", "Nudge Start Left"}, {"startRight", "Nudge Start Right"}, {"left", "Move Left"},
-				{"right", "Move Right"}, {"endLeft", "Nudge End Left"}, {"endRight", "Nudge End Right"}}};
+		struct Nudge
+		{
+			const char* action;
+			const char* title;
+			const char* command;
+		};
+		constexpr std::array<Nudge, 6> g_nudges = {{{"startLeft", "Nudge Start Left", "edit.nudgeStartLeft"},
+			{"startRight", "Nudge Start Right", "edit.nudgeStartRight"}, {"left", "Move Left", "edit.nudgeLeft"},
+			{"right", "Move Right", "edit.nudgeRight"}, {"endLeft", "Nudge End Left", "edit.nudgeEndLeft"},
+			{"endRight", "Nudge End Right", "edit.nudgeEndRight"}}};
 		constexpr std::array<const char*, 6> g_nudgeLabels = {
 			"Start &lt;", "Start &gt;", "&lt;", "&gt;", "End &lt;", "End &gt;"};
 		constexpr std::array<std::pair<const char*, const char*>, 17> g_nudgeSteps = {{{"bar", "Bar"}, {"beat", "Beat"},
@@ -75,7 +83,7 @@ namespace gnubase::ui
 			R"(Events + Grid + Cursor</menuitem>)",
 		}};
 		// The Grid Type menu's items (pp. 107-108), as snap.set's grid type names them.
-		constexpr std::array<std::pair<const char*, const char*>, 18> g_gridTypeItems = {{
+		constexpr std::array<std::pair<std::string_view, const char*>, 18> g_gridTypeItems = {{
 			{"bar", R"(<menuitem ape-grid-type="bar" data-i18n="gridType.bar">Bar</menuitem>)"},
 			{"beat", R"(<menuitem ape-grid-type="beat" data-i18n="gridType.beat">Beat</menuitem>)"},
 			{"quantize", R"(<menuitem ape-grid-type="quantize" data-i18n="gridType.quantize">Use Quantize</menuitem>)"},
@@ -199,8 +207,8 @@ namespace gnubase::ui
 		std::string info;
 		std::string nudges;
 		for (size_t i = 0; i < g_nudges.size(); ++i)
-			nudges += std::string(R"(<button class="ape-nudge" ape-nudge=")") + g_nudges[i].first + R"(" title=")" +
-				g_nudges[i].second + R"(">)" + g_nudgeLabels[i] + "</button>";
+			nudges += std::string(R"(<button class="ape-nudge" ape-nudge=")") + g_nudges[i].action + R"(" command=")" +
+				g_nudges[i].command + R"(" title=")" + g_nudges[i].title + R"(">)" + g_nudgeLabels[i] + "</button>";
 		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{
 				 {"start", "Start"}, {"end", "End"}, {"length", "Length"}, {"volume", "Volume"}})
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"("><span class="info-label">)" +
@@ -214,7 +222,8 @@ namespace gnubase::ui
 			R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events">Color</button>)"
 			R"(<button class="ape-nudge-settings" title="Nudge Settings">Nudge Settings</button>)"
 			R"(<button class="ape-nudge-toggle" title="Show Nudge Buttons">...</button>)"
-			R"(<button class="ape-snap icon-only" ape-snap="on" title="Snap On/Off"><svg class="icon" src="../icons/general-snap.svg"/></button>)"
+			R"(<button class="ape-snap icon-only" ape-snap="on" command="edit.snap" title="Snap On/Off">)"
+			R"(<svg class="icon" src="../icons/general-snap.svg"/></button>)"
 			R"(<button class="ape-snap-zero icon-only" ape-snap="zeroCrossing" title="Snap to Zero Crossing">)"
 			R"(<svg class="icon" src="../icons/general-zero-crossing.svg"/></button>)"
 			R"(<button class="ape-snap-type" data-i18n-title="toolbar.snapType" data-i18n="snapType.grid">Grid</button>)"

@@ -375,6 +375,160 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 	CHECK(run(client, "transport.get").at("playing") == true);
 }
 
+TEST_CASE("arranging to an external timecode: the timecode is a time along the chain (#1393)", "[integration]")
+{
+	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	gnubase::midi::DummyBackend& backend = *dummy;
+	backend.addLoopback("Tape");
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+	midi.push_back(std::move(dummy));
+	Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", g_block}, {"inputChannels", 0}});
+
+	// The reference's example (pp. 412-413): arranger events of a minute each, and the chain A-A-B-B-C-C.
+	constexpr int64_t minute = int64_t{60} * 48000;
+	run(client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	std::vector<Json> events;
+	events.reserve(3);
+	for (int64_t i = 0; i < 3; ++i)
+		events.push_back(
+			run(client, "arranger.add", {{"position", i * minute}, {"end", (i + 1) * minute}}).at("event").at("id"));
+	Json steps = Json::array();
+	for (const int event : {0, 0, 1, 1, 2, 2})
+		steps.push_back({{"event", events.at(static_cast<size_t>(event))}});
+	run(client, "arranger.setChain", {{"steps", steps}});
+	run(client, "arranger.setMode", {{"mode", true}});
+	// A ramp file at 10 s, inside A only: where the second A plays at 10 s, its audio is the ramp there, while a cue
+	// that went to the project position 01:10 (inside B) would find silence (#2318).
+	const gnubase::test::TempDir dir;
+	gnubase::test::Audio file;
+	file.channels = 1;
+	file.sampleRate = 48000;
+	constexpr int64_t clipStart = int64_t{10} * 48000;
+	constexpr int64_t clipFrames = int64_t{2} * 48000;
+	for (int64_t f = 0; f < clipFrames; ++f)
+		file.samples.push_back(static_cast<float>(f + 1) / 65536.0f);
+	const std::filesystem::path wav = dir.path() / "ramp.wav";
+	gnubase::test::writeWav(wav, file);
+	const Json audioTrack =
+		run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}}).at("track");
+	const Json media = run(client, "media.add", {{"path", wav.u8string()}}).at("media");
+	const Json clip = run(client, "clip.add", {{"media", media.at("id")}}).at("clip");
+	run(client, "audioEvent.add",
+		{{"track", audioTrack.at("id")}, {"clip", clip.at("id")}, {"position", clipStart}, {"offset", 0},
+			{"length", clipFrames}});
+	run(client, "sync.set",
+		{{"sources",
+			{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}, {"dropOutFrames", 100},
+				{"inhibitRestart", 0}}}});
+	run(client, "audio.render", {{"frames", 64}}); // the settings reach the audio thread
+
+	// Timecode at minutes:seconds:00:00 at 25 fps, two frames of it, long ago: at the next block's first frame.
+	const std::unique_ptr<gnubase::midi::Output> tape = backend.openOutput("Tape");
+	const auto sendTimecode = [&tape](int minutes, int seconds)
+	{
+		const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+		for (const int data : {0x00, 0x10, 0x20 | (seconds & 0xF), 0x30 | (seconds >> 4), 0x40 | (minutes & 0xF),
+				 0x50 | (minutes >> 4), 0x60, 0x72, 0x02})
+		{
+			gnubase::audio::MidiMessage message;
+			message.size = 2;
+			message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+			tape->send(message, past);
+		}
+	};
+	const auto where = [&client] { return run(client, "transport.get"); };
+	const auto step = [&events](int index, int repeat, int event)
+	{ return Json{{"step", index}, {"repeat", repeat}, {"event", events.at(static_cast<size_t>(event))}}; };
+
+	// Renders one block and records where each of its frames played (-1 while stopped).
+	std::vector<int64_t> played;
+	const auto renderBlock = [&]
+	{
+		run(client, "audio.render", {{"frames", g_block}});
+		const Json status = where();
+		const bool playing = status.at("playing").get<bool>();
+		const int64_t position = status.at("position").get<int64_t>();
+		for (int64_t i = 0; i < g_block; ++i)
+			played.push_back(playing ? position - g_block + i : -1);
+	};
+
+	// The master starts at 00:00:10:00 (the manual's step 9): the chain plays its first step at 10 s.
+	sendTimecode(0, 10);
+	for (int i = 0; i < 7; ++i)
+		renderBlock();
+	Json transport = where();
+	REQUIRE(transport.at("playing") == true);
+	CHECK(transport.at("position").get<int64_t>() > 10 * 48000);
+	CHECK(transport.at("position").get<int64_t>() < 11 * 48000);
+	CHECK(transport.at("arranger") == step(0, 0, 0));
+
+	// It locates to 00:01:10:00 (step 10): a time along the chain, so the second A at 10 s, not B at 10 s, which is
+	// where the project's own time 01:10 is.
+	const size_t locateFrom = played.size();
+	sendTimecode(1, 10);
+	for (int i = 0; i < 7; ++i)
+		renderBlock();
+	transport = where();
+	CHECK(transport.at("playing") == true);
+	CHECK(transport.at("position").get<int64_t>() > 10 * 48000);
+	CHECK(transport.at("position").get<int64_t>() < 11 * 48000);
+	CHECK(transport.at("arranger") == step(1, 0, 0));
+
+	// The cue for that chase landed on the second A: every frame played around it is the ramp at its position, and none
+	// is silent. The 64 frames the first render processed come before the played list.
+	const std::vector<float> output = run(client, "audio.capture",
+		{{"channel", 0}, {"start", 64 + static_cast<int64_t>(locateFrom)},
+			{"frames", static_cast<int64_t>(7 * g_block)}})
+										  .at("samples")
+										  .get<std::vector<float>>();
+	REQUIRE(output.size() == 7 * g_block);
+	size_t wrong = 0;
+	size_t first = 0;
+	size_t silent = 0;
+	for (size_t i = 0; i < output.size(); ++i)
+	{
+		const int64_t position = played.at(locateFrom + i);
+		const float expected = position < 0 ? 0.0f : static_cast<float>((position - clipStart) + 1) / 65536.0f;
+		if (output[i] != expected && wrong++ == 0)
+			first = i;
+		if (position >= 0 && output[i] == 0.0f)
+			++silent;
+	}
+	INFO(wrong << " wrong frames, the first at frame " << first << " (position " << played.at(locateFrom + first)
+			   << "): " << output[first]);
+	CHECK(wrong == 0);
+	CHECK(silent == 0);
+	CHECK(run(client, "audio.get").at("playbackDropouts") == 0);
+
+	// The chain's own turn agrees with the timecode: 00:01:59:00 is the end of the second A, 00:02:00:00 B's start, so
+	// playback goes on into B, where one that followed the project's time would jump to 02:00, the start of C.
+	sendTimecode(1, 59);
+	for (int i = 0; i < 7; ++i)
+		renderBlock();
+	transport = where();
+	REQUIRE(transport.at("arranger") == step(1, 0, 0));
+	CHECK(transport.at("position").get<int64_t>() > 59 * 48000);
+	for (int i = 0; i < 6; ++i)
+		renderBlock();
+	transport = where();
+	CHECK(transport.at("playing") == true);
+	CHECK(transport.at("position").get<int64_t>() > minute); // B's event starts at the minute
+	CHECK(transport.at("position").get<int64_t>() < minute + 48000);
+	CHECK(transport.at("arranger") == step(2, 0, 1));
+
+	// A locate to 00:04:30:00: 270 s along the chain, 30 s into the first C.
+	sendTimecode(4, 30);
+	for (int i = 0; i < 7; ++i)
+		renderBlock();
+	transport = where();
+	CHECK(transport.at("playing") == true);
+	CHECK(transport.at("position").get<int64_t>() > (2 * minute) + (minute / 2));
+	CHECK(transport.at("position").get<int64_t>() < (2 * minute) + (minute / 2) + 48000);
+	CHECK(transport.at("arranger") == step(4, 0, 2));
+}
+
 TEST_CASE(
 	"an audio track plays through a lock and a jump of the master without silence or dropouts (#2318)", "[integration]")
 {
