@@ -147,7 +147,8 @@ setting, and the widget library opens the one the keys ask for ([widgets.md](wid
 
 The key editor (and with it the drum editor), the audio part editor and the sample editor have toolboxes of their own,
 `#key-editor-toolbox`, `#ape-toolbox` and `#se-toolbox`, with their toolbars' tools; a right click in each display opens
-the toolbox by the same setting. `ui::Toolbox` (`src/ui/toolbox.h`) builds the menu and follows the setting for all of
+the toolbox by the same setting, and the key editor's other right click its note context menu
+([key-editor.md](key-editor.md)). `ui::Toolbox` (`src/ui/toolbox.h`) builds the menu and follows the setting for all of
 them ([key-editor.md](key-editor.md), [audio-part-editor.md](audio-part-editor.md),
 [sample-editor.md](sample-editor.md)).
 

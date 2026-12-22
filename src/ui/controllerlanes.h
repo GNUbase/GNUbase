@@ -87,6 +87,11 @@ namespace gnubase::ui
 		void setTool(std::string tool, std::string lineMode);
 		// What the lanes' values at the project cursor follow while playing (Engine::playbackPosition, p. 1166).
 		void setPlaybackPosition(std::function<int64_t()> read);
+		// The project cursor in project ticks, as the lanes follow it (transport.changed, and the playback position
+		// while playing): where the note context menu's Paste goes.
+		int64_t cursorTicks() const { return m_time.tempo.toTicks(m_cursor, m_time.sampleRate); }
+		// Called when the project cursor moves, for the note context menu's Paste state.
+		void setCursorChanged(std::function<void()> changed) { m_cursorChanged = std::move(changed); }
 		// Acoustic Feedback for velocity edits (reference manual p. 1259): while the view has acousticFeedback on, a
 		// gesture on the velocity lane calls it with the pitch and MIDI velocity of the note it edits, whenever they
 		// change, and with no pitch once it ends. The key editor plays them as its own feedback.
@@ -360,6 +365,7 @@ namespace gnubase::ui
 		int64_t m_cursor = 0; // the project cursor, samples (transport.changed), or while playing the playback position
 		bool m_playing = false; // transport.changed's
 		std::function<int64_t()> m_playbackPosition;
+		std::function<void()> m_cursorChanged;
 		std::optional<Subscription> m_position; // while playing
 		int m_placed = 0; // the lane list's height as placeDivider set it, dp, 0 for the stylesheet's
 		// Where a drag of the divider started: the mouse's y, px, and the lane list's height, dp.

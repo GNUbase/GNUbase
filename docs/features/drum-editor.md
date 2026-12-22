@@ -192,8 +192,10 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   enters there can be any.
 - **Show Note Length** (p. 1227) shows the notes as boxes of their length, which the object selection tool and the
   drumstick resize at their ends as in the key editor (p. 1242); in its middle the drumstick still deletes the note.
-- **Toolbox** (p. 65): the key editor's `#key-editor-toolbox` ([key-editor.md](key-editor.md)) with the drum editor's
-  tools, the draw tool Drumstick, opened by a right click in the note display as the key editor's is.
+- **Toolbox and context menu** (p. 65): the key editor's `#key-editor-toolbox` ([key-editor.md](key-editor.md)) with the
+  drum editor's tools, the draw tool Drumstick, opened by a right click in the note display as the key editor's is; the
+  other right click opens the same note context menu as the key editor's, without Note Expression, on the clicked
+  diamond or the selection.
 - **Commands** (`app::AppUi`): `editor.openDrum` (MIDI > Open Drum Editor, p. 1221) opens the selected MIDI parts
   in the editor window's drum editor; in the Edit menu, `drumMap.load` (Load Drum Map...) and `drumMap.save` (Save
   Drum Map...) load a `.drm` file into the project and save the drum map of the editor's active track, through the
