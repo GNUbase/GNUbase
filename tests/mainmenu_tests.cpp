@@ -197,7 +197,7 @@ TEST_CASE("main menu items show their keys and run engine commands with their pa
 
 	CHECK(keysOf(app, "menuitem[command=\"history.undo\"]") == keyName("Mod+Z"));
 	CHECK(keysOf(app, "#transport-menu > menuitem[command=\"transport.toggle\"]") == "Space"); // Start/Stop
-	CHECK(keysOf(app, "menuitem[command=\"edit.delete\"]") == "Delete");                       // the first of its keys
+	CHECK(keysOf(app, "menuitem[command=\"edit.delete\"]") == keyName("Delete") + ", " + keyName("Backspace"));
 	CHECK(keysOf(app, "menuitem[command=\"window.studioSetup\"]").empty());
 
 	// Transport > Locators > Go to Right Locator Position: transport.locate with the item's parameters.
@@ -664,10 +664,10 @@ TEST_CASE("the main menu asks each command once per update and writes keys only 
 		menu.update();
 		CHECK(first->GetInnerRML() == "first");
 		CHECK(second->GetInnerRML() == "second");
-		// Mod+2 runs test.first now: only the second item's keys change.
+		// Mod+2 runs test.first now: the first item gains it and the second loses it.
 		keys.bind({"Mod+2", "test.first"});
 		menu.update();
-		CHECK(first->GetInnerRML() == "first");
+		CHECK(first->GetInnerRML() == keyName("Mod+1") + ", " + keyName("Mod+2"));
 		CHECK(second->GetInnerRML().empty());
 	}
 	document->Close();
