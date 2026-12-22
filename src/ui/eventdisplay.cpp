@@ -2221,6 +2221,7 @@ namespace gnubase::ui
 					m_mouse.reset();
 					if (m_drag == Drag::None)
 						setPointer(*m_area, "");
+					showAutomationHandle();
 					break;
 				}
 				// The mouse pointer for what a press there does, with the modifier keys held. A mouseover carries no
@@ -2236,7 +2237,10 @@ namespace gnubase::ui
 		case Rml::EventId::Mouseout:
 			// Left the event lanes: their changes don't change the pointer until the mouse is back.
 			if (target == m_area)
+			{
 				m_mouse.reset();
+				showAutomationHandle();
+			}
 			break;
 		case Rml::EventId::Keydown:
 			// Escape cancels a drag of edges (#732) or a move of events (#799), and does nothing else then.
@@ -2257,6 +2261,7 @@ namespace gnubase::ui
 			areaUp(event);
 			m_drag = Drag::None;
 			showPointer();
+			showAutomationHandle(); // also with the mouse outside the lanes, where showPointer does nothing
 			break;
 		case Rml::EventId::Dblclick:
 			doubleClick(event);
