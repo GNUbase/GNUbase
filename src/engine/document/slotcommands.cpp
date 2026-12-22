@@ -1544,6 +1544,66 @@ namespace gnubase::engine
 				context.emit("plugin.changed", {{"slot", described}});
 				return Json{{"slot", std::move(described)}};
 			});
+		addControl(engine,
+			{"plugin.applyCompare", 1,
+				"Applies a slot's current settings to both of its A and B settings (reference manual p. 564) as a "
+				"background job and returns its job: the live plugin's state, saved with the duplicate state context, "
+				"and the active parameter values go into the other bank, and the active bank stays active. A slot "
+				"that has no banks yet gets both, with A active. Refuses an empty slot. The job fails if the plugin "
+				"cannot save its state; on success its result has the slot, in one undo step named Apply plugin "
+				"settings to A and B that emits plugin.changed.",
+				objectSchema({{"slot", idSchema}}, {"slot"}), jobResult, false},
+			[this, &engine](CommandContext& context)
+			{
+				const Slot& slot = findSlot(m_project, context.parameters());
+				const ObjectId slotId = slot.id;
+				require(!slot.plugin.empty(), "slot " + std::to_string(slotId) + " is empty");
+				const std::string plugin = slot.plugin;
+				const auto saveState = m_slotPresets.saveState;
+				require(static_cast<bool>(saveState), "plugin presets are not available");
+				plugins::SlotInstances::PendingSave saved = saveState(slotId, plugin::StateContext::Duplicate);
+				const auto result =
+					std::make_shared<std::future<plugins::SlotInstances::StateResult>>(std::move(saved.result));
+				return engine.startJob("plugin.applyCompare",
+					[slotId, plugin, generation = saved.generation, result](JobContext& job)
+					{
+						const plugins::SlotInstances::StateResult live = result->get();
+						if (!live.ok)
+							throw std::runtime_error("the plugin cannot save its settings");
+						return job.command("plugin.finishApplyCompare",
+							{{"slot", slotId}, {"plugin", plugin}, {"generation", generation},
+								{"state", toBase64(live.data)}});
+					});
+			});
+		addEdit(engine,
+			{"plugin.finishApplyCompare", 1,
+				"Internal job completion of plugin.applyCompare: stores the state the job saved and the active "
+				"parameter values in the other A/B settings bank, in one undo step named Apply plugin settings to A "
+				"and B. Refuses a slot whose plugin instance changed meanwhile. Emits plugin.changed with the slot and "
+				"returns it. Engine-posted work only.",
+				objectSchema(
+					{{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
+						{"generation", {{"type", "integer"}, {"minimum", 0}}}, {"state", {{"type", "string"}}}},
+					{"slot", "plugin", "generation", "state"}),
+				slotResult, false},
+			"Apply plugin settings to A and B",
+			[this](Project& project, CommandContext& context)
+			{
+				require(context.internal(), "only an A/B settings apply job can finish it");
+				const Json& parameters = context.parameters();
+				Slot& slot = findSlot(project, parameters);
+				require(slot.plugin == parameters.at("plugin").get<std::string>() && m_slotPresets.generation &&
+						m_slotPresets.generation(slot.id) == parameters.at("generation").get<uint64_t>(),
+					"the slot's plugin changed while its settings were applied to A and B");
+				const std::optional<std::vector<uint8_t>> state = fromBase64(parameters.at("state").get<std::string>());
+				require(state.has_value(), "state isn't base64");
+				slot.otherState = std::make_shared<const std::vector<uint8_t>>(*state);
+				slot.otherParameters = slot.parameters;
+				slot.otherValues = reportedParameterValues(project, slot);
+				Json described = describe(project, slot, m_slotStatus);
+				context.emit("plugin.changed", {{"slot", described}});
+				return Json{{"slot", std::move(described)}};
+			});
 		addEdit(engine,
 			{"plugin.finishPresetLoad", 1,
 				"Internal preset load job completion: applies the state and parameter values that plugin.loadPreset, "
