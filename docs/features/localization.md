@@ -297,9 +297,10 @@ mode, and checks the channel settings window's title.
   The analysis job translates its progress and cancelled messages before the job starts, since a call into the engine
   from a progress handler can take the job's end event, which its outer update would then overwrite. The key, drum, list
   and audio part editors' C++-built toolbar and menu text, the editor windows' native titles, undo step names and engine
-  errors still use English; `tests/localizeddialogs_ui_tests.cpp` audits the migrated editor windows and dialogs in
-  pseudo mode, including a selected tempo event, a signature event, a user preset, the length error message and a Detect
-  Silence analysis.
+  errors still use English, except the key editor's note context menu, whose text comes from the table
+  (`keyEditorMenu.*`, `menu.edit.*`, `menu.midi.*` and `toolbar.*`); `tests/localizeddialogs_ui_tests.cpp` audits the
+  migrated editor windows and dialogs in pseudo mode, including a selected tempo event, a signature event, a user
+  preset, the length error message and a Detect Silence analysis.
 - **Profile Manager.** Edit > Profile Manager takes its title, labels, buttons and messages from the table (`profiles.*`
   and `common.*`), and its Import and Export native file dialog titles and filter names too. Profile names stay user
   data: in the list, in the active row's translated suffix and in the next-active and unfinished-switch messages, with

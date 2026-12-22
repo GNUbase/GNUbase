@@ -1580,12 +1580,17 @@ TEST_CASE("a right click in the drum editor's note display opens the toolbox, by
 		f.app.shell().step(std::chrono::milliseconds(0));
 	};
 
-	// Off, as by default: plain right click opens nothing; with a modifier the toolbox opens at the mouse with the drum
-	// editor's tools, the draw tool the Drumstick.
+	const auto noteMenu = [&f] { return f.elements("#key-note-menu").at(0).at("visible").get<bool>(); };
+	// Off, as by default: plain right click opens the note context menu; with a modifier the toolbox opens at the mouse
+	// with the drum editor's tools, the draw tool the Drumstick.
 	rightClick(f.at(8, 38), {});
 	CHECK(!toolbox());
+	CHECK(noteMenu());
+	f.app.ui().key(f.window, "Escape"); // the open menu covers the point
+	f.app.shell().step(std::chrono::milliseconds(0));
 	rightClick(f.at(8, 38), {"shift"});
 	REQUIRE(toolbox());
+	CHECK(!noteMenu());
 	CHECK(f.elements("#key-editor-toolbox > menuitem").size() == 8);
 	CHECK(f.elements("#key-editor-toolbox > menuitem[key-tool=draw]").at(0).value("text", "") == "Drumstick");
 	CHECK(f.elements("#key-editor-toolbox > menuitem[checked]").at(0).at("attributes").at("key-tool") ==
@@ -1595,17 +1600,23 @@ TEST_CASE("a right click in the drum editor's note display opens the toolbox, by
 	CHECK(f.has(".key-tool[key-tool=draw]", "checked"));
 	CHECK(!toolbox());
 
-	// On: a right click without a modifier opens it; with one it opens nothing.
+	// On: a right click without a modifier opens the toolbox; with one the note context menu.
 	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", true}});
 	REQUIRE(f.app.waitUntil(
-		[&f] { return !f.elements(".key-editor-grid").at(0).at("attributes").value("contextmenu", "").empty(); }));
+		[&f]
+		{
+			return f.elements(".key-editor-grid").at(0).at("attributes").value("contextmenu", "") ==
+				"key-editor-toolbox";
+		}));
 	rightClick(f.at(8, 38), {});
 	REQUIRE(toolbox());
+	CHECK(!noteMenu());
 	f.click(of("#key-editor-toolbox > menuitem[key-tool=mute]"));
 	CHECK(tool() == ui::KeyTool::Mute);
 	CHECK(f.has(".key-tool[key-tool=mute]", "checked"));
 	rightClick(f.at(8, 38), {"ctrl"});
 	CHECK(!toolbox());
+	CHECK(noteMenu());
 	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", false}});
 }
 
@@ -1737,4 +1748,81 @@ TEST_CASE("a drag of a drum sound released outside the editor leaves no drop row
 	f.app.ui().move(f.window, of(sound(38) + " .drum-sound-pitch"));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.elements(".drum-sound.drop-target").empty());
+}
+
+TEST_CASE("the drum editor's note context menu edits its clicked notes without changing the selection", "[ui]")
+{
+	Fixture f;
+	f.scroll(36);
+	f.app.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", g_quarter}, {"length", g_sixteenth}, {"pitch", 36}, {"velocity", 0.5}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".drum-note").size() == 1; }));
+	const ui::Target hit = of(".drum-note");
+	const auto selection = [&] { return f.app.call("editor.get", {{"editor", "window"}}).at("selection"); };
+	const auto rightClick = [&](const ui::Target& target)
+	{
+		f.app.ui().click(f.window, target, ui::MouseButton::Right, 1, {});
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto visible = [&](const std::string& which)
+	{
+		const Json found = f.elements(which);
+		return !found.empty() && found.at(0).at("visible").get<bool>();
+	};
+	const auto disabled = [&](const std::string& which)
+	{
+		const Json found = f.elements("#key-note-menu " + which);
+		return found.empty() || found.at(0).at("attributes").contains("disabled");
+	};
+	const auto stepName = [&]
+	{
+		const Json history = f.app.call("history.get");
+		return history.at("steps").at(history.at("steps").size() - 1).at("action").get<std::string>();
+	};
+
+	f.click(hit);
+	REQUIRE(f.app.waitUntil([&] { return selection().size() == 1; }));
+	rightClick(hit);
+	REQUIRE(visible("#key-note-menu"));
+	CHECK(f.elements("#key-note-menu menuitem[note-action=editExpression]").empty());
+	CHECK(!disabled("menuitem[note-action=mute]"));
+	CHECK(disabled("menuitem[note-action=unmute]"));
+	f.click(of("#key-note-menu menuitem[note-action=mute]"));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().at(0).value("mute", false); }));
+	CHECK(selection().size() == 1);
+	CHECK(stepName() == "Change notes");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return !f.partNotes().at(0).value("mute", false); }));
+
+	// Transpose the selected note up by a semitone.
+	rightClick(hit);
+	REQUIRE(visible("#key-note-menu"));
+	f.app.ui().move(f.window, of("#key-note-transpose-submenu"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const std::string transposeUp = "#key-note-menu menuitem[note-action=transpose][semitones=\"1\"]";
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.elements(transposeUp);
+			return !found.empty() && found.at(0).at("visible").get<bool>();
+		}));
+	f.click(of(transposeUp));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().at(0).at("pitch") == 37; }));
+	CHECK(selection().size() == 1);
+	CHECK(stepName() == "Change notes");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().at(0).at("pitch") == 36; }));
+
+	// With nothing selected, Delete removes the clicked note and leaves the selection empty.
+	f.app.call("editor.set", {{"editor", "window"}, {"selection", Json::array()}});
+	REQUIRE(f.app.waitUntil([&] { return selection().empty(); }));
+	rightClick(hit);
+	REQUIRE(visible("#key-note-menu"));
+	f.click(of("#key-note-menu menuitem[note-action=delete]"));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().empty(); }));
+	CHECK(selection().empty());
+	CHECK(stepName() == "Remove notes");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 1; }));
 }
