@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -364,17 +365,26 @@ namespace gnubase::ui
 				m_binding.send("tempo.remove", {{"positions", {*on}}});
 			return;
 		}
+		Drag drag;
+		drag.from = mouse;
+		drag.range = visibleTempo(m_tempo);
 		if (tool == TempoTool::Draw)
 		{
-			addAt(mouse);
+			// A drag draws several events along its path; a click without movement still adds one (p. 1452).
+			select({});
+			drag.draw = true;
+			drag.drawn.push_back(drawnAt(mouse));
+			m_drag = std::move(drag);
+			if (Rml::ElementDocument* document = m_element->GetOwnerDocument())
+			{
+				document->AddEventListener(Rml::EventId::Mousemove, this);
+				document->AddEventListener(Rml::EventId::Mouseup, this);
+			}
 			return;
 		}
 		// The select tool, as on automation tracks: Ctrl or Shift adds to the selection.
 		const bool adds = event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0 ||
 			event.GetParameter<int>("shift_key", 0) != 0;
-		Drag drag;
-		drag.from = mouse;
-		drag.range = visibleTempo(m_tempo);
 		if (on)
 		{
 			// A press selects the event, and a drag moves the selected ones.
@@ -411,6 +421,12 @@ namespace gnubase::ui
 		const Rml::Vector2f from = m_drag->from;
 		if (std::abs(mouse.x - from.x) / ratio() >= g_dragStart || std::abs(mouse.y - from.y) / ratio() >= g_dragStart)
 			m_drag->moved = true;
+		if (m_drag->draw)
+		{
+			if (m_drag->moved)
+				m_drag->drawn.push_back(drawnAt(mouse));
+			return;
+		}
 		if (m_drag->onEvent || !m_drag->moved)
 			return;
 		// A rectangle selects the events in it.
@@ -448,9 +464,9 @@ namespace gnubase::ui
 		m_drag.reset();
 	}
 
-	void TempoCurve::addAt(Rml::Vector2f mouse)
+	TempoCurve::DrawnPoint TempoCurve::drawnAt(Rml::Vector2f mouse) const
 	{
-		// The tempo where the mouse is.
+		// The time and tempo where the mouse is.
 		const Rml::Vector2f offset = m_element->GetAbsoluteOffset(Rml::BoxArea::Content);
 		const double x = (mouse.x - offset.x) / ratio();
 		const double y = (mouse.y - offset.y) / ratio();
@@ -458,8 +474,27 @@ namespace gnubase::ui
 		const double seconds = std::max(0.0, m_start + (x * m_scale));
 		const double snappedSeconds = std::max(0.0, snapped(seconds, std::nullopt, false));
 		const double bpm = rounded(upper - ((upper - lower) * y / std::max(height(), 1.0)));
+		return {snappedSeconds, bpm};
+	}
+
+	void TempoCurve::addAt(Rml::Vector2f mouse)
+	{
+		const DrawnPoint point = drawnAt(mouse);
 		select({});
-		m_binding.send("tempo.add", {{"position", m_tempo.tempo.toTicks(snappedSeconds)}, {"bpm", bpm}});
+		m_binding.send("tempo.add", {{"position", m_tempo.tempo.toTicks(point.seconds)}, {"bpm", point.bpm}});
+	}
+
+	void TempoCurve::addStroke(const std::vector<DrawnPoint>& drawn)
+	{
+		std::map<int64_t, double> events;
+		for (const DrawnPoint& point : drawn)
+			events[m_tempo.tempo.toTicks(point.seconds)] = point.bpm;
+		if (events.empty())
+			return;
+		Json commands = Json::array();
+		for (const auto& [position, bpm] : events)
+			commands.push_back({{"command", "tempo.add"}, {"parameters", {{"position", position}, {"bpm", bpm}}}});
+		m_binding.send("history.transaction", {{"description", "Draw Tempo Curve"}, {"commands", std::move(commands)}});
 	}
 
 	double TempoCurve::snapped(double seconds, std::optional<double> from, bool moving) const
@@ -488,6 +523,22 @@ namespace gnubase::ui
 		const double dx = (mouse.x - drag->from.x) / ratio();
 		const double dy = (mouse.y - drag->from.y) / ratio();
 		const bool dragged = drag->moved || std::abs(dx) >= g_dragStart || std::abs(dy) >= g_dragStart;
+		if (drag->draw)
+		{
+			if (!dragged)
+			{
+				addAt(drag->from);
+			}
+			else
+			{
+				std::vector<DrawnPoint> drawn = drag->drawn;
+				const DrawnPoint last = drawnAt(mouse);
+				if (drawn.empty() || drawn.back().seconds != last.seconds || drawn.back().bpm != last.bpm)
+					drawn.push_back(last);
+				addStroke(drawn);
+			}
+			return;
+		}
 		if (!drag->onEvent)
 		{
 			// A click without a rectangle adds a tempo event there.

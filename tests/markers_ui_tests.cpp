@@ -164,6 +164,24 @@ namespace
 	};
 }
 
+TEST_CASE("marker lines leave out marker tracks hidden in the Visibility tab (#2752)", "[unit]")
+{
+	Fixture fixture;
+	fixture.addMarkers();
+	fixture.call("settings.set", {{"key", "ui.markerLines"}, {"value", "all"}});
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.lines() == std::vector<double>{1.0, 2.0, 4.0, 5.0}; }));
+
+	// Hiding is no undo step and reads no project, yet the lines follow at once; showing the track brings them back.
+	fixture.call("trackVisibility.set", {{"hidden", {fixture.first}}});
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.lines() == std::vector<double>{5.0}; }));
+	fixture.call("settings.set", {{"key", "ui.markerLines"}, {"value", "active"}});
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.lines() == std::vector<double>{5.0}; }));
+	fixture.call("marker.activateTrack", {{"track", fixture.first}}); // the hidden track is active: no lines
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.lines().empty(); }));
+	fixture.call("trackVisibility.set", {{"hidden", Json::array()}});
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.lines() == std::vector<double>{1.0, 2.0, 4.0}; }));
+}
+
 TEST_CASE("marker lines show the active marker track's markers, every track's or none", "[unit]")
 {
 	Fixture fixture;
