@@ -36,6 +36,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -95,6 +96,37 @@ namespace
 		std::unique_ptr<gnubase::plugin::Plugin> m_plugin;
 		std::shared_ptr<Modes> m_modes;
 		gnubase::plugin::ProcessMode m_mode = gnubase::plugin::ProcessMode::Realtime;
+	};
+
+	// A plugin that passes everything on to another one until it has processed blocks blocks, then fails every block
+	// as a plugin whose host process crashed or hung does.
+	class FailsAfter final : public gnubase::plugin::Plugin
+	{
+	public:
+		FailsAfter(std::unique_ptr<gnubase::plugin::Plugin> plugin, int blocks)
+			: m_plugin(std::move(plugin)), m_blocks(blocks)
+		{
+		}
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_plugin->descriptor(); }
+		bool init() override { return m_plugin->init(); }
+		bool activate(double sampleRate, uint32_t minFrames, uint32_t maxFrames) override
+		{
+			return m_plugin->activate(sampleRate, minFrames, maxFrames);
+		}
+		void deactivate() override { m_plugin->deactivate(); }
+		bool startProcessing() noexcept override { return m_plugin->startProcessing(); }
+		void stopProcessing() noexcept override { m_plugin->stopProcessing(); }
+		void reset() noexcept override { (*m_plugin).reset(); }
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
+		{
+			return m_blocks-- > 0 ? m_plugin->process(process) : gnubase::plugin::ProcessStatus::Error;
+		}
+		void* extension(std::string_view id) override { return m_plugin->extension(id); }
+		void onMainThread() override { m_plugin->onMainThread(); }
+
+	private:
+		std::unique_ptr<gnubase::plugin::Plugin> m_plugin;
+		int m_blocks;
 	};
 
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
@@ -280,6 +312,16 @@ namespace
 				{{"folder", folder.path().u8string()}, {"name", "mix"}, {"start", 0}, {"end", 40000},
 					{"sampleFormat", "float32"}, {"conflicts", "overwrite"}});
 			return samplesOf(result.at("files").at(0).at("path").get<std::string>());
+		}
+
+		// Whether the folder that the command writes its files into holds none: a mixdown's folder, freeze's Freeze
+		// folder next to the project, or the media folder's Audio for render in place.
+		bool leavesNoFile(const std::string& command) const
+		{
+			const fs::path written = command == "mixdown.export"
+				? folder.path()
+				: media.path() / (command == "track.freeze" ? "Freeze" : "Audio");
+			return !fs::exists(written) || fs::directory_iterator(written) == fs::directory_iterator();
 		}
 
 		size_t slotNodes()
@@ -2659,6 +2701,114 @@ TEST_CASE("a private render fails if a live active plugin cannot be instantiated
 	CHECK(run(session.client, "history.get") == history);
 	CHECK(run(session.client, "track.renderLocks").at("locks").empty());
 }
+
+TEST_CASE("a private render fails, and leaves no file, when a plugin fails during it (#2754)", "[integration]")
+{
+	Session session;
+	const auto source = session.addTrack("Source");
+	session.insertGain(source.channel, -6);
+	session.engine.setRenderPluginFactory([](const std::string& plugin, uint32_t channels, gnubase::plugin::Host& host)
+		{ return std::make_unique<FailsAfter>(processors::BuiltinFactory(channels).create(plugin, host), 10); });
+	const Json history = run(session.client, "history.get");
+	const Json before = run(session.client, "project.get");
+	const std::string command =
+		GENERATE(std::string("mixdown.export"), std::string("track.freeze"), std::string("track.renderInPlace"));
+	Json parameters = {{"tracks", {source.track}}, {"tail", 0}};
+	if (command == "mixdown.export")
+		parameters = {{"folder", session.folder.path().u8string()}, {"name", "failed"}, {"start", 0}, {"end", 7000}};
+	// The error names the plugin and its channel, as when a plugin can't be made.
+	const std::string error = reject(session.client, command, parameters);
+	CHECK_THAT(error, ContainsSubstring("Gain and pan on Source"));
+	CHECK_THAT(error, ContainsSubstring("failed during the render"));
+	CHECK(session.leavesNoFile(command));
+	CHECK(run(session.client, "history.get") == history);
+	CHECK(run(session.client, "project.get") == before);
+	CHECK(run(session.client, "track.renderLocks").at("locks").empty());
+}
+
+TEST_CASE("a private render doesn't fail for a bypassed plugin that fails during it (#2754)", "[integration]")
+{
+	Session session;
+	const auto source = session.addTrack("Source");
+	const ObjectId slot = session.insertGain(source.channel, -6);
+	// A bypassed slot passes its input on, so the failed plugin leaves no gap in the file.
+	run(session.client, "plugin.set", {{"slot", slot}, {"bypass", true}});
+	session.engine.setRenderPluginFactory([](const std::string& plugin, uint32_t channels, gnubase::plugin::Host& host)
+		{ return std::make_unique<FailsAfter>(processors::BuiltinFactory(channels).create(plugin, host), 10); });
+	const Json result = run(session.client, "mixdown.export",
+		{{"folder", session.folder.path().u8string()}, {"name", "bypassed"}, {"start", 0}, {"end", 7000},
+			{"sampleFormat", "float32"}});
+	CHECK(peakOf(samplesOf(result.at("files").at(0).at("path").get<std::string>())) > 0.1f);
+}
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE(
+	"a private render fails, and leaves no file, when a plugin's host process crashes in it (#2754)", "[integration]")
+{
+	Session session;
+	session.engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const auto source = session.addTrack("Source");
+	const ObjectId slot =
+		run(session.client, "plugin.insert", {{"channel", source.channel}, {"plugin", "builtin:gainPan"}})
+			.at("slot")
+			.at("id")
+			.get<ObjectId>();
+	// Make the slot the test crash plugin, which runs in a plugin host process: save the project and load it back
+	// with the slot's plugin changed.
+	const std::string file = (session.media.path() / "project.dawproject").u8string();
+	run(session.client, "project.save", {{"path", file}, {"embedMedia", false}});
+	std::map<std::string, std::string> entries = gnubase::test::readZip(file);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	for (Json& item : extension.at("project").at("slots"))
+		if (item.at("id") == slot)
+			item["plugin"] = "test:crash";
+	entries["gnubase.json"] = extension.dump();
+	gnubase::test::writeZip(file, entries);
+	run(session.client, "project.load", {{"path", file}});
+	session.activate({source.channel});
+	// The render knows the parameters that the plugin reported, which the document learns from the engine.
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	bool listed = false;
+	while (!listed && std::chrono::steady_clock::now() < deadline)
+	{
+		run(session.client, "audio.updatePlugins");
+		const Json parameters = run(session.client, "parameter.list", {{"channel", source.channel}});
+		for (const Json& parameter : parameters.at("parameters"))
+			listed = listed || parameter.value("name", std::string()) == "Crash";
+		if (!listed)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	REQUIRE(listed);
+	// Its Crash parameter goes On at sample 3000, which crashes the host process in the render's block there. The
+	// live engine doesn't play, so the live plugin lives.
+	constexpr uint32_t crash = 1;
+	const ObjectId lane = run(session.client, "automationLane.add",
+		{{"track", source.track}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", crash}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(session.client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+					{{"position", 3000}, {"value", 1.0}, {"shape", "step"}}}}});
+	const Json history = run(session.client, "history.get");
+	const Json before = run(session.client, "project.get");
+	const std::string command =
+		GENERATE(std::string("mixdown.export"), std::string("track.freeze"), std::string("track.renderInPlace"));
+	INFO(command);
+	Json parameters = {{"tracks", {source.track}}, {"tail", 0}};
+	if (command == "mixdown.export")
+		parameters = {{"folder", session.folder.path().u8string()}, {"name", "crashed"}, {"start", 0}, {"end", 7000}};
+	const std::string error = reject(session.client, command, parameters);
+	CHECK_THAT(error, ContainsSubstring("Gain and pan on Source"));
+	CHECK_THAT(error, ContainsSubstring("failed during the render"));
+	CHECK(session.leavesNoFile(command));
+	CHECK(run(session.client, "history.get") == history);
+	CHECK(run(session.client, "project.get") == before);
+	CHECK(run(session.client, "track.renderLocks").at("locks").empty());
+}
+#endif
 
 TEST_CASE("a private render waits for a live plugin that is still loading", "[integration]")
 {

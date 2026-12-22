@@ -287,6 +287,7 @@ namespace gnubase::ui
 		SDL_SetHint(SDL_HINT_MOUSE_DPI_SCALE_CURSORS, "1");
 		if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
 			throw sdlError("SDL cannot start its video subsystem");
+		m_windowPositionsKnown = std::string(driver()) != "wayland";
 		installSignalHandlers();
 		m_dialogEvent = SDL_RegisterEvents(1);
 		m_wakeEvent = SDL_RegisterEvents(1);
@@ -309,6 +310,11 @@ namespace gnubase::ui
 	{
 		const char* name = SDL_GetCurrentVideoDriver();
 		return name != nullptr ? name : "";
+	}
+
+	bool SdlWindowSystem::windowPositionsKnown() const
+	{
+		return m_windowPositionsKnown;
 	}
 
 	bool SdlWindowSystem::hasAltGr()
