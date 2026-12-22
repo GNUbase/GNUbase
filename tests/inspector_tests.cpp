@@ -1493,7 +1493,15 @@ TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the
 	const int64_t dragPosition = window.historyPosition();
 	window.app.ui().drag(std::nullopt, {control("pre.gain"), 0, std::nullopt},
 		{".inspector textdisplay.inspector-name", 0, std::nullopt});
-	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("pre").at("gain") > -6.0; }));
+	// The drag goes in more than one step, and one still waiting would bring the value back after the undo: wait
+	// until the engine has the value the field shows.
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const auto gain = window.channel(audio).at("pre").at("gain").get<double>();
+			const double shown = std::stod(attribute(window.app, control("pre.gain"), "value"));
+			return gain > -6.0 && gain == Catch::Approx(shown).margin(0.001);
+		}));
 	CHECK(window.historyPosition() == dragPosition + 1);
 	window.call("history.undo");
 	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("pre").at("gain") == -6.0; }));
