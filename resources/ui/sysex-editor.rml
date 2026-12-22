@@ -96,6 +96,14 @@
 		local bytes = {} -- the message as the dialog edits it, F0 first and F7 last
 		local selected = 2 -- the selected byte's index: never the F0's
 		local pending = "" -- the first hex digit typed in the message for the selected byte
+		local hexKeys = {}
+		for digit = 0, 9 do
+			hexKeys[rmlui.key_identifier[tostring(digit)]] = digit
+			hexKeys[rmlui.key_identifier["NUMPAD" .. digit]] = digit
+		end
+		for digit = 10, 15 do
+			hexKeys[rmlui.key_identifier[string.char(65 + digit - 10)]] = digit
+		end
 		local part, controller
 
 		local function escape(text)
@@ -184,9 +192,9 @@
 		end
 
 		function dialog.select(document, event)
+			pending = ""
 			local index = math.tointeger(tonumber(tostring(event.target_element:GetAttribute("index") or "")))
 			if index ~= nil and index > 1 and index <= #bytes then
-				pending = ""
 				selected = index
 				dialog.show(document)
 			end
@@ -197,24 +205,26 @@
 			if selected >= #bytes then
 				return
 			end
-			for char in tostring(event.parameters.text or ""):gmatch(".") do
-				if char:match("%x") then
-					pending = pending .. char
-					if #pending == 2 then
-						local value = tonumber(pending, 16)
-						pending = ""
-						if value ~= nil and value <= 127 then
-							bytes[selected] = value
-							local byte = document:GetElementById("sysex-editor-bytes"):QuerySelector(
-								'.sysex-byte[index="' .. selected .. '"]')
-							if byte ~= nil then
-								byte.inner_rml = string.format("%02X", value)
-							end
-							showValue(document)
-						end
-					end
-				end
+			local digit = hexKeys[tonumber(event.parameters.key_identifier) or 0]
+			if digit == nil then
+				return
 			end
+			event:StopPropagation()
+			pending = pending .. string.format("%X", digit)
+			if #pending < 2 then
+				return
+			end
+			local value = tonumber(pending, 16)
+			pending = ""
+			if value == nil or value > 127 then
+				return
+			end
+			bytes[selected] = value
+			local byte = document:GetElementById("sysex-editor-bytes"):QuerySelector('.sysex-byte[index="' .. selected .. '"]')
+			if byte ~= nil then
+				byte.inner_rml = string.format("%02X", value)
+			end
+			showValue(document)
 		end
 
 		function dialog.typed(document, event, name)
@@ -302,7 +312,7 @@
 					<span class="sysex-column">7</span>
 				</div>
 				<div id="sysex-editor-bytes" onclick="SysexEditor.select(document, event)"
-					ontextinput="SysexEditor.typedMain(document, event)"/>
+					onkeydown="SysexEditor.typedMain(document, event)"/>
 			</div>
 			<div class="fields">
 				<label for="sysex-editor-hex" data-i18n="sysexEditor.hexadecimal">Hexadecimal</label>

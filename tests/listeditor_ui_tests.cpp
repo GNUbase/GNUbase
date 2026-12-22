@@ -584,6 +584,15 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 	CHECK(field("decimal") == "65");
 	CHECK(field("binary") == "1000001");
 
+	// The display has the focus when the dialog opens, so two hexadecimal digits typed in the message itself replace
+	// the selected byte (p. 1258), as the fields do; half a byte changes nothing.
+	f.app.ui().key(f.window, "4");
+	CHECK(bytes() == Bytes{"F0", "41", "10", "F7"});
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	CHECK(field("hex") == "42");
+	CHECK(field("ascii") == "B");
+
 	// A value typed into a field changes the byte and the other fields; one that isn't a byte of 0-127 changes
 	// nothing.
 	typeInto("decimal", "66");
@@ -600,28 +609,64 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
 
 	// A byte typed in the main display replaces the selected byte (p. 1258): two hexadecimal digits, the fields
-	// following it; half a byte, another click, a key that isn't hexadecimal, the F7 and a value above 127 change
-	// nothing.
+	// following it; half a byte, a key that isn't hexadecimal, the F7 and a value above 127 change nothing.
 	f.click(of(byte(2)));
-	f.app.ui().text(f.window, "4");
+	f.app.ui().key(f.window, "4");
 	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
-	f.click(of(byte(2)));
-	f.app.ui().text(f.window, "42");
+	f.app.ui().key(f.window, "2");
 	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
 	CHECK(field("hex") == "42");
 	CHECK(field("ascii") == "B");
-	f.app.ui().text(f.window, "G");
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "G");
 	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
-	f.app.ui().text(f.window, "80");
-	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
-	f.app.ui().text(f.window, "4");
-	f.click(of(byte(3)));
-	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
-	f.click(of(byte(4)));
-	f.app.ui().text(f.window, "4");
+	f.app.ui().key(f.window, "8");
+	f.app.ui().key(f.window, "0");
 	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
 	f.click(of(byte(2)));
-	f.app.ui().text(f.window, "7f");
+	f.app.ui().key(f.window, "Num3");
+	f.app.ui().key(f.window, "Num0");
+	CHECK(bytes() == Bytes{"F0", "30", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	f.click(of(byte(3)));
+	CHECK(bytes() == Bytes{"F0", "30", "10", "F7"});
+	f.click(of(byte(4)));
+	f.app.ui().key(f.window, "4");
+	CHECK(bytes() == Bytes{"F0", "30", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	f.app.ui().key(f.window, "a");
+	CHECK(bytes() == Bytes{"F0", "4A", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "7");
+	f.app.ui().key(f.window, "f");
+	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
+
+	// A click in the display clears a half byte, including one that selects nothing: an address, the F0 and the empty
+	// area below the lines.
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	typeInto("decimal", "10");
+	f.click(of("#sysex-editor-bytes .sysex-address"));
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "0A", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	f.click(of(byte(1)));
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "0A", "10", "F7"});
+	const Json shown = f.box("#sysex-editor-bytes");
+	const int emptyX = static_cast<int>(shown.at("x").get<double>() + (shown.at("width").get<double>() / 2));
+	const int emptyY = static_cast<int>(shown.at("y").get<double>() + shown.at("height").get<double>() - 5);
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	f.click(ui::Target{"", 0, ui::Point{emptyX, emptyY}});
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "0A", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "7");
+	f.app.ui().key(f.window, "F");
 	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
 
 	// Insert adds a byte before the selected one, also before the F7, Delete removes the selected byte; the F0 can't be
