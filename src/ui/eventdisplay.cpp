@@ -2221,6 +2221,7 @@ namespace gnubase::ui
 					m_mouse.reset();
 					if (m_drag == Drag::None)
 						setPointer(*m_area, "");
+					showAutomationHandle();
 					break;
 				}
 				// The mouse pointer for what a press there does, with the modifier keys held. A mouseover carries no
@@ -2260,6 +2261,7 @@ namespace gnubase::ui
 			areaUp(event);
 			m_drag = Drag::None;
 			showPointer();
+			showAutomationHandle(); // also with the mouse outside the lanes, where showPointer does nothing
 			break;
 		case Rml::EventId::Dblclick:
 			doubleClick(event);

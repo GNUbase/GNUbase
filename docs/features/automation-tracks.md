@@ -98,7 +98,7 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 
 | Tool | Click | Drag |
 |---|---|---|
-| Object Selection | On a point: selects it, on one of several selected points only it (Ctrl or Shift: adds or removes it); elsewhere adds a point and ends the selection (Ctrl or Shift: keeps it) | A selected point moves the selection in time and value, and a continuous selection replaces the points where it lands (pp. 877-878), none when the times stay, so a jump's other point does; with the keys held at the press, Ctrl: across or up and down only, Ctrl with Alt or Shift: unsnapped. From an empty spot a rectangle selects the points in it (Ctrl or Shift: adds them) |
+| Object Selection | On a point: selects it, on one of several selected points only it (Ctrl or Shift: adds or removes it); elsewhere, but on a Bézier handle (below), adds a point and ends the selection (Ctrl or Shift: keeps it) | A selected point moves the selection in time and value, and a continuous selection replaces the points where it lands (pp. 877-878), none when the times stay, so a jump's other point does; with the keys held at the press, Ctrl: across or up and down only, Ctrl with Alt or Shift: unsnapped. From an empty spot a rectangle selects the points in it (Ctrl or Shift: adds them) |
 | Draw | Adds a point | Draws a curve: the points drawn, reduced to those that stray more than 2 dp from the line between their neighbours (p. 873), replace the points in its range |
 | Line | | Replaces the points in its range with a line, a parabola (fast at first when drawn rightwards), or a sine, triangle or square wave between the start's and the end's value with periods of the grid as zoom adapts it (p. 874); not on step curves |
 | Erase | Removes the point | |
@@ -106,10 +106,10 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 - **Bézier handle** (pp. 874-875): with the Object Selection tool, the mouse on a ramp segment between two points,
   straight or bent, shows a handle half way along it. Dragging it up or down bends the segment so that the handle
   follows the mouse, as far as `curve` goes (-1 to 1, `engine::automationBend`), previewed while dragging and set in
-  one undo step with `automationPoint.set` on the release. A double click on the handle makes the segment linear again.
-  There is none on a step, from a terminator, between points less than 20 dp apart or whose values are less than 4 dp
-  apart (almost level), and on a volume lane while Trim is on for its track or for all, as Trim is for the trim curve (p. 888), which
-  automation tracks don't edit yet.
+  one undo step with `automationPoint.set` on the release. A click on the handle adds no point, and a double click on
+  it makes the segment linear again. There is none on a step, from a terminator, between points less than 20 dp apart or
+  whose values are less than 4 dp apart (almost level), and on a volume lane while Trim is on for its track or for all,
+  as Trim is for the trim curve (p. 888), which automation tracks don't edit yet.
 - **Automation event editor** (p. 876): with two or more points of one ramp curve selected, a box around them. Its
   top border's middle scales them vertically from the box's bottom, its top corners tilt the left or right part, the
   rest of its top moves them up or down, and its bottom border stretches them in time from the box's left.

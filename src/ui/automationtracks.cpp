@@ -1539,8 +1539,9 @@ namespace gnubase::ui
 			break;
 		}
 		case AutomationGesture::Bend:
+			// The curve comes back from its middle only nearly: a drag to the height it started at sends nothing.
 			if (const auto point = m_dragMoved ? bent(*lane, y) : std::nullopt;
-				point && point->second.curve != lane->points[point->first].curve)
+				point && std::abs(point->second.curve - lane->points[point->first].curve) > 1e-9)
 				sendBend(*lane, point->second, m_dragEvent);
 			break;
 		case AutomationGesture::Erase:
