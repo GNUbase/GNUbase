@@ -27,8 +27,8 @@ events. The UI is one more client of the engine API, next to MCP and Lua, so it 
   an undo right after a drag undoes all of it.
 - **Letting go** (#2873). While a gesture's steps change what automation can write, the engine takes their control for
   held. `endGesture` (for the value widgets `gestureEnded`, which reaches every binding) ends that with
-  `automation.release`, in the last step if that still waits, else in a step after it with the same merge key, so a
-  drag stays one undo step. Commands without a gesture, sent with `send` or `sendStep` with gesture 0, are clicks and
+  `automation.release`, in the last step if that still waits, else in a transaction after it with the same merge key, so
+  a drag stays one undo step; no control waits for its answer. Commands without a gesture, sent with `send` or `sendStep` with gesture 0, are clicks and
   choices, which let go at once: the binding adds `released` to their `channel.set`, `bus.set` and `parameter.set`.
 - **What automation plays** (#2874). The binding keeps the newest `automation.values`. `playing(channel, key)` gives the
   JSON to show a channel's or bus's key from, the played values or else the static ones, `playing(channel, target)` one

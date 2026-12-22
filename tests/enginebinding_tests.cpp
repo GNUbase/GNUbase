@@ -220,6 +220,73 @@ TEST_CASE("the steps of one control go one at a time, the newest of a gesture re
 	CHECK(read("pan") == 0.5);
 }
 
+TEST_CASE("a gesture's end lets go of what it moved, and a command without a gesture lets go at once", "[unit]")
+{
+	engine::Engine engine;
+	ui::EngineBinding binding(engine);
+	engine::Client client(engine);
+	const Json channel = client.call("track.add", {{"type", "audio"}}).value.at("channel").at("id");
+	const auto set = [&channel](double volume)
+	{
+		return Json::array(
+			{Json{{"command", "channel.set"}, {"parameters", {{"channel", channel}, {"volume", volume}}}}});
+	};
+	const auto settled = [&]
+	{ updateUntil(binding, [&] { return binding.waiting() == 0 && !binding.sending("volume"); }); };
+	// The commands of the transactions that ran, by name, and the last command's parameters.
+	const auto ran = [&client]
+	{
+		std::vector<std::vector<std::string>> names;
+		for (const Json& command : client.call("engine.commandLog").value.at("commands"))
+			if (command.at("command") == "history.transaction")
+			{
+				names.emplace_back();
+				for (const Json& each : command.at("parameters").at("commands"))
+					names.back().push_back(each.at("command").get<std::string>());
+			}
+		return names;
+	};
+	using Names = std::vector<std::vector<std::string>>;
+
+	SECTION("after the step in flight")
+	{
+		binding.sendStep(7, "volume", "Change Volume", set(-1.0));
+		settled();
+		const uint64_t before = binding.handed();
+		ui::EngineBinding::gestureEnded(7);
+		ui::EngineBinding::gestureEnded(7); // once
+		CHECK(!binding.sending("volume"));  // it changes no value: the control doesn't wait for it
+		settled();
+		CHECK(!binding.ahead("volume", before));
+		CHECK(ran() == Names{{"channel.set"}, {"automation.release"}});
+		CHECK(client.call("history.get").value.at("position") == 2); // the track and the drag
+	}
+
+	SECTION("with the value that waits")
+	{
+		binding.sendStep(7, "volume", "Change Volume", set(-1.0));
+		binding.sendStep(7, "volume", "Change Volume", set(-2.0));
+		ui::EngineBinding::gestureEnded(7);
+		settled();
+		CHECK(ran() == Names{{"channel.set"}, {"channel.set", "automation.release"}});
+		CHECK(client.call("project.get").value.at("channels").at(0).at("volume") == -2.0);
+	}
+
+	SECTION("clicks and choices go with released, what no automation writes without")
+	{
+		const auto last = [&client] { return client.call("engine.commandLog").value.at("commands").back(); };
+		binding.sendStep(0, "volume", "Change Volume", set(-1.0));
+		settled();
+		CHECK(last().at("parameters").at("commands").at(0).at("parameters").at("released") == true);
+		binding.send("channel.set", {{"channel", channel}, {"mute", true}});
+		settled();
+		CHECK(last().at("parameters").at("released") == true);
+		binding.send("channel.set", {{"channel", channel}, {"solo", true}});
+		settled();
+		CHECK(!last().at("parameters").contains("released"));
+	}
+}
+
 TEST_CASE("a control's steps leave no record behind once a read after their last answer was handed on", "[unit]")
 {
 	engine::Engine engine;

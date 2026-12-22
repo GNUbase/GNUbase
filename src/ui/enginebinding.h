@@ -369,7 +369,9 @@ namespace gnubase::ui
 		struct Touched
 		{
 			std::string what;
-			Step release;
+			std::string merge;
+			std::string description;
+			engine::Json release; // the automation.release command
 		};
 
 		void takeAutomation(const engine::Json& values);

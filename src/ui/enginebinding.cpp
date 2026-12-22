@@ -375,7 +375,7 @@ namespace gnubase::ui
 							  [&what](const Touched& each) { return each.what == what; }),
 				touched.end());
 			Json release = {{"command", "automation.release"}, {"parameters", {{"controls", std::move(controls)}}}};
-			touched.push_back({what, {step.merge, step.description, Json::array({std::move(release)}), step.done}});
+			touched.push_back({what, step.merge, step.description, std::move(release)});
 		}
 		Steps& steps = m_steps[what];
 		// Other keys' older steps go first, even when returning to a control with an earlier step still in flight.
@@ -405,15 +405,17 @@ namespace gnubase::ui
 		m_touched.erase(ended);
 		for (const Touched& each : touched)
 		{
-			std::deque<Step>& waiting = m_steps[each.what].waiting;
-			sendWaitingSteps({}, &each.what);
-			// With the gesture's last value if that still waits, else as a step after it.
-			if (!waiting.empty() && waiting.back().merge == each.release.merge)
-				waiting.back().commands.push_back(each.release.commands.front());
+			// With the gesture's last value if that still waits, else as a command after it, which the engine runs
+			// after the step in flight. It changes no value, so what the control shows and the record of its steps
+			// don't wait for it: an answer to it says nothing of the value then.
+			if (const auto steps = m_steps.find(each.what); steps != m_steps.end() && !steps->second.waiting.empty() &&
+				steps->second.waiting.back().merge == each.merge)
+				steps->second.waiting.back().commands.push_back(each.release);
 			else
-				waiting.push_back(each.release);
-			if (m_steps[each.what].inFlight.empty())
-				sendNextStep(each.what);
+				transmit("history.transaction",
+					{{"description", each.description}, {"merge", each.merge},
+						{"commands", Json::array({each.release})}},
+					{}, false);
 		}
 	}
 
