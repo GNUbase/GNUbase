@@ -406,6 +406,7 @@ namespace gnubase::engine
 				});
 			project.media[media.id] = media;
 			context.emit("media.added", {{"media", toJson(media)}});
+			project.replacedMedia.insert(clip.media);
 			clip.media = media.id;
 			if (parameters.at("operation") != "draw")
 				processWarp(clip.warp, range, media.length);

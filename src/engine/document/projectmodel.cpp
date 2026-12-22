@@ -6967,7 +6967,11 @@ namespace gnubase::engine
 				"without path to the project's file (save). Media files, frozen tracks' freeze files and track "
 				"pictures are copied into it unless embedMedia is false; then the file refers to them where they are, "
 				"relative to itself if they are in its folder. A media or freeze file that is missing is referred to "
-				"by its absolute path, so that the file has no copy of it: the result lists them (missing). A missing "
+				"by its absolute path, so that the file has no copy of it: the result lists them (missing). A media "
+				"file "
+				"that a sample editor edit or offline processing replaced on a clip, and that no clip uses any more, "
+				"is "
+				"left out of the file and of the copies below. A missing "
 				"picture is referred to where it was (by its absolute path while embedding) and isn't listed in "
 				"missing. The file becomes the first of the recent "
 				"projects (project.recent). The files a project records, converts on import, renders, flattens and "
@@ -7007,8 +7011,9 @@ namespace gnubase::engine
 				if (const std::filesystem::path unsaved = unsavedMediaFolder(m_settingsDirectory);
 					!unsaved.empty() && !jobs.runs("project.save") && !isInside(m_file, unsaved))
 				{
+					const std::set<ObjectId> superseded = m_project.supersededMedia();
 					for (const auto& [id, media] : m_project.media)
-						if (isInside(media.path, unsaved))
+						if (superseded.count(id) == 0 && isInside(media.path, unsaved))
 							recordings.push_back({id, media.path, {}, {}});
 					addFreezeCopies(m_project, unsaved, true, recordings);
 				}
@@ -9160,7 +9165,9 @@ namespace gnubase::engine
 				"project itself stays as it is. minimize keeps only the ranges of audio files "
 				"that audio events play, with handles seconds (default 1) before and after, but files that a sampler "
 				"track plays go along whole; removeUnused leaves out clips that no audio event or sampler track uses "
-				"and media that no clip uses. currentVersionsOnly and skipVideo have "
+				"and media that no clip uses. Media files that a sample editor edit or offline processing replaced on "
+				"a "
+				"clip, and that no clip uses any more, are always left out. currentVersionsOnly and skipVideo have "
 				"no effect until clips have versions and projects have video. activate opens the backup once it is "
 				"done, unless the project changed meanwhile. The backup runs as a job: this returns at once, "
 				"job.progress and job.finished events follow, and job.cancel stops it and removes what it wrote. A "
