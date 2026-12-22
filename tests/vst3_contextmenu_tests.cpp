@@ -538,10 +538,10 @@ TEST_CASE("a VST3 context menu's popup gets clean labels, kinds and a limited nu
 	TestListener listener;
 	TestHostMenu hostMenu;
 	TestPopup popup;
+	TestTarget target; // outlives the handler, which holds it while the popup is open
 	pluginhost::vst3::ComponentHandler handler(listener);
 	handler.setHostContextMenu(&hostMenu);
 	handler.setHostMenuPopup(&popup);
-	TestTarget target;
 	const vst::Vst::ParamID param = 7;
 	const auto menu = vst::IPtr<vst::Vst::IContextMenu>::adopt(handler.createContextMenu(nullptr, &param));
 	REQUIRE(menu.get() != nullptr);
