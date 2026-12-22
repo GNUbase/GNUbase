@@ -16,7 +16,8 @@ docking system the panel.
   name, in bold; the description; Key command with the keys, or "none assigned" if the command has none, only for an
   element that runs a command; and Read more in the docs, only if the element has a page. The panel keeps what it shows
   while the mouse is over the panel itself and over elements that have nothing to show: one with only a name counts,
-  such as the panel's own tab, so its link can be reached.
+  such as the panel's own tab, so its link can be reached. In a window of its own, the whole document of that window,
+  its Dock toolbar and empty space included, counts as the panel.
 - **Where the texts come from.** `ui::helpFor` looks at the element under the mouse and then at the elements around it,
   nearest first, and takes from each what the closer ones lack:
 
@@ -49,8 +50,9 @@ docking system the panel.
   name, description, keys as assigned (also after a new binding) and "none assigned", including the tool and the zone
   toggle's implied commands; the panel keeps what it shows while the mouse is in it or crosses its tab, and its link
   opens the page through the app's open-URL hook; the panel in a window of its own follows the mouse in the project
-  window; `window.help` shows and hides the panel and has its menu item; an item that passes parameters shows the help
-  of its submenu and not its command's description; every button, menu item, field and clickable element of every
-  document of `resources/ui`, loaded into a window of its own (a fragment into the body of one, as `AppUi` does), has a
-  description from `help` or from a command that the registry describes; and every `help-link` names a page of
-  `docs/features`. `tests/localization_tests.cpp` checks that every `data-i18n-help` text exists.
+  window and keeps the control's help and link while the mouse crosses its Dock button and empty space; `window.help`
+  shows and hides the panel and has its menu item; an item that passes parameters shows the help of its submenu and not
+  its command's description; every button, menu item, field and clickable element of every document of `resources/ui`,
+  loaded into a window of its own (a fragment into the body of one, as `AppUi` does), has a description from `help` or
+  from a command that the registry describes; and every `help-link` names a page of `docs/features`.
+  `tests/localization_tests.cpp` checks that every `data-i18n-help` text exists.

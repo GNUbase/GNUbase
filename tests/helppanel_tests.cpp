@@ -153,6 +153,21 @@ TEST_CASE("the help panel follows the mouse over other windows too, also in a wi
 	const Json name = app.ui().dom(window->id(), ".help-panel .help-name", 0).at("elements");
 	REQUIRE(name.size() == 1);
 	CHECK(name[0].value("text", std::string()) == "Split");
+
+	// The panel's own window is all part of the panel: its Dock button and the empty part around the text keep the
+	// control's help and link, so the link still opens the control's page.
+	hover(app, "#toolbar #auto-scroll-settings");
+	const Json link = app.ui().dom(window->id(), ".help-panel .help-link", 0).at("elements");
+	REQUIRE(link.size() == 1);
+	CHECK(link[0].at("visible").get<bool>());
+	app.ui().move(window->id(), {"#dock", 0, std::nullopt});
+	app.ui().move(window->id(), {"#panel-content", 0, std::nullopt});
+	const Json shownName = app.ui().dom(window->id(), ".help-panel .help-name", 0).at("elements");
+	REQUIRE(shownName.size() == 1);
+	CHECK(shownName[0].value("text", std::string()) == "Select Auto-Scroll Settings");
+	const Json shownLink = app.ui().dom(window->id(), ".help-panel .help-link", 0).at("elements");
+	REQUIRE(shownLink.size() == 1);
+	CHECK(shownLink[0].at("visible").get<bool>());
 }
 
 TEST_CASE("window.help shows the panel and hides it again", "[ui]")

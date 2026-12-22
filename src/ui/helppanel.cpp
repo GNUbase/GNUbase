@@ -66,6 +66,10 @@ namespace gnubase::ui
 
 		bool inPanel(const Rml::Element* element)
 		{
+			// The document of the help panel's own window is all part of the panel, its toolbar and empty space too.
+			if (const Rml::ElementDocument* document = element->GetOwnerDocument())
+				if (attribute(*document, "panel") == "help")
+					return true;
 			for (; element != nullptr; element = element->GetParentNode())
 				if (element->IsClassSet("help-panel"))
 					return true;
