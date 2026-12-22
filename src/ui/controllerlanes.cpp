@@ -975,7 +975,7 @@ namespace gnubase::ui
 			}
 			m_items.push_back(items(lane));
 			// The ramp whose handle is being dragged shows the bend the drag gives it so far (p. 1182).
-			if (m_bendPreview && i == m_lane)
+			if (m_bendPreview && m_pressed && i == m_lane)
 				for (Item& item : m_items.back())
 					if (item.part == m_pressed->part && item.id == m_pressed->id)
 					{
@@ -2465,7 +2465,7 @@ namespace gnubase::ui
 				child += rampSegments(item);
 				continue;
 			}
-			Rml::Element* line = area->GetChild(child);
+			const Rml::Element* line = area->GetChild(child);
 			if (line != nullptr && rampSegments(item) == 1)
 			{
 				for (int piece = 1; piece < 16; ++piece)
@@ -2482,7 +2482,7 @@ namespace gnubase::ui
 	void ControllerLanes::finishBend(size_t lane, double value)
 	{
 		const std::optional<double> bend = lane < m_lanes.size() ? bentBy(value) : std::nullopt;
-		if (!bend)
+		if (!bend || !m_pressed)
 		{
 			showBend(std::nullopt);
 			return;
