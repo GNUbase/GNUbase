@@ -83,7 +83,7 @@ open one modal dialog, `resources/ui/audio-process.rml`, whose settings start wi
 all are done. Each section is an undo step of its own. The dialog shows the clip's name, "(1 of 2)" with several
 sections, and the job's progress. Cancel, or closing the dialog, cancels the running job; the sections done before stay
 processed. When a job fails or the engine refuses one, for example for a locked event or a frozen track, the dialog
-shows why and stops there; with settings to change, OK goes on with that section.
+shows why and stops there; OK goes on with that section.
 
 Make Processing Permanent asks nothing first: the reference warns there because it can't undo it, GNUbase can.
 
