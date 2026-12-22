@@ -80,6 +80,7 @@ add_executable(gnubase-tests
 	controllernames_ui_tests.cpp
 	converttracks_ui_tests.cpp
 	coverage_tests.cpp
+	cuemixes_tests.cpp
 	dawproject_tests.cpp
 	debugreports.cpp
 	delaycompensation_tests.cpp
