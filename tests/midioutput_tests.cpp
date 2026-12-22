@@ -1031,6 +1031,53 @@ TEST_CASE("Reset on Stop resets instruments and open MIDI ports only when enable
 	CHECK(run(client, "midi.capture").at("captured").empty());
 }
 
+TEST_CASE("a jump and a stop put the pedals that playback left on a MIDI output port back to rest", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	setup.midiTrack({}, toSynth());
+	const ObjectId holding = setup.midiTrack({}, toSynth()); // the port's last track, or not
+	const bool first = GENERATE(false, true);
+	const Json project = run(client, "project.get");
+	const Json parts = project.at("midiParts");
+	REQUIRE(parts.size() == 2);
+	CAPTURE(first, holding);
+	run(client, "controller.add",
+		{{"part", parts[first ? 0 : 1].at("id")},
+			{"controllers",
+				{{{"position", g_quarter / 8}, {"number", 64}, {"value", 1.0}},
+					{{"position", 2 * g_quarter}, {"number", 64}, {"value", 0.0}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 8192}});
+	CHECK(setup.waitForControls(1) == std::vector<std::vector<int>>{{0xB0, 64, 127}});
+	SECTION("a locate while playing")
+	{
+		run(client, "transport.locate", {{"position", 0}});
+	}
+	SECTION("a stop")
+	{
+		run(client, "transport.stop");
+	}
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(setup.waitForControls(2) == std::vector<std::vector<int>>{{0xB0, 64, 127}, {0xB0, 64, 0}});
+}
+
+TEST_CASE("a stop leaves a pedal that MIDI input holds down on a MIDI output port", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const ObjectId channel = setup.midiTrack({}, toSynth());
+	run(client, "transport.play");
+	run(client, "midi.inject", {{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0xB0, 64, 127}}}}}});
+	run(client, "audio.render", {{"frames", 4096}});
+	CHECK(setup.waitForControls(1).size() == 1);
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.inject", {{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0xB0, 7, 100}}}}}});
+	run(client, "audio.render", {{"frames", 4096}});
+	CHECK(setup.waitForControls(2) == std::vector<std::vector<int>>{{0xB0, 64, 127}, {0xB0, 7, 100}});
+}
+
 TEST_CASE("Reset on Stop resets instruments when a count-in is cancelled", "[integration]")
 {
 	Setup setup;

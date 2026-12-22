@@ -53,6 +53,7 @@ namespace gnubase::engine::settings
 	inline constexpr Key<bool> g_midiChasePitchBend{"midi.chasePitchBend"};
 	inline constexpr Key<bool> g_midiChaseBeyondParts{"midi.chaseBeyondParts"};
 	inline constexpr Key<bool> g_midiLatencyCompensationDefault{"midi.latencyCompensationDefault"};
+	inline constexpr Key<bool> g_midiNeverResetChasedControllers{"midi.neverResetChasedControllers"};
 	inline constexpr Key<std::string> g_midiNewControllerEvents{"midi.newControllerEvents"};
 	inline constexpr Key<double> g_midiRecordCatchRange{"midi.recordCatchRange"};
 	inline constexpr Key<bool> g_midiResetOnStop{"midi.resetOnStop"};

@@ -348,6 +348,16 @@ namespace gnubase::engine
 			bool send = false; // sends and the click end only notes they started on this port
 		};
 
+		// What the outputs of a port leave there (ControlReset): the port's, across graphs, the sequencers that play
+		// to it, whose MIDI input may hold a pedal, and which of Program::midiOutputs are its.
+		struct PortControls
+		{
+			int slot = 0;
+			std::shared_ptr<ControlReset> reset;
+			std::vector<std::shared_ptr<MidiSequencer>> sources;
+			std::vector<size_t> outputs;
+		};
+
 		struct Program
 		{
 			Program(const graph::GraphDesc& desc, double sampleRate, uint32_t maxFrames,
@@ -392,6 +402,7 @@ namespace gnubase::engine
 			// The MIDI channels that play to a MIDI output port: their node, the port's slot and the notes they hold
 			// there (MidiPorts::send), in the order of the channels.
 			std::vector<PortOutput> midiOutputs;
+			std::vector<PortControls> portControls;
 			// The channels that left a port, whose notes there end before the first block (MidiPorts::release).
 			std::vector<PortOutput> portReleases;
 			std::vector<int> mainPorts; // the first active main-mix hardware slot, for metering
@@ -481,6 +492,10 @@ namespace gnubase::engine
 		bool updateLatency(const Json& parameters); // audio.updateLatency; true if anything changed
 		// The MIDI channels of the program that play to MIDI output ports, and the releases of those that left one.
 		void attachPorts(const RenderSnapshot& snapshot, Program& program, uint64_t generation);
+		// Audio thread, after the graph: what it played to the MIDI output ports, with the pedals, modulation and
+		// pitch bend that a jump or a stop leaves stuck there put back to rest (ControlReset).
+		void sendToPorts(const Program& program, const graph::TransportBlock& transport, HostTime portTime,
+			double sampleRate) noexcept;
 		std::string midiOutputPort(const RenderChannel& channel) const;
 		// Command thread: the stable event output index of a drum sound's output (RenderChannel::soundOutputs): a
 		// MIDI output port's slot plus one, or g_instrumentOutputBase plus an instrument output's index, which the
@@ -809,6 +824,8 @@ namespace gnubase::engine
 		// By MIDI channel and output slot, the notes of the channels the newest program plays to MIDI output ports,
 		// and those of the channels that left a port, until the audio thread started a program that releases them.
 		std::map<std::tuple<ObjectId, size_t, int>, std::shared_ptr<MidiPorts::HeldNotes>> m_portNotes;
+		std::map<int, std::shared_ptr<ControlReset>> m_portControls; // by output slot, kept: slots never change
+		graph::EventBuffer m_portEvents{graph::g_maxEventsPerBlock}; // audio thread: for sendToPorts
 		std::vector<PendingPortRelease> m_portReleases;
 		struct PortSend
 		{
