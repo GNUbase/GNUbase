@@ -201,8 +201,10 @@ themes.
 Dragging a row out of the sample editor into an audio lane of the project window creates an event of that region
 (reference manual p. 626), using the same clip and its region's start and length. The drop follows the destination's
 snap setting, lane and time base. Captured coordinates are mapped between the windows' desktop bounds and client pixel
-sizes, including different display scales. One undo removes the new event; the original event and region stay intact.
-Escape, a removed region, a release inside the editor, or a drop outside audio lanes creates nothing.
+sizes (`Shell::windowPoint`, including different display scales); where the window system doesn't know where its
+windows are on the desktop, as on native Wayland, the drop creates nothing. One undo removes the new event; the
+original event and region stay intact. Escape, a removed region, a release inside the editor, or a drop outside audio
+lanes creates nothing.
 
 `resources/styles/sampleeditor.rcss` lays it out; the themes color it (`tools/skin/generate.py`).
 
@@ -245,8 +247,10 @@ within its visible range instead of repeating cached block peaks.
 
 - `tests/sampleeditor_ui_tests.cpp`: region drags between native windows create bounded events on linear and musical
   tracks at the drop position, including beat-grid snapping and take lane 1, preserving the clip and region with
-  undo/redo. MIDI lanes, releases outside the project lanes, Escape and a region removed during the drag create no
-  events.
+  undo/redo. MIDI lanes, releases outside the project lanes, Escape, a region removed during the drag, and a release
+  while the window system doesn't know window positions (native Wayland) create no events.
+- `tests/shell_tests.cpp`: window points map through desktop bounds between windows at different display scales while
+  the window system reports known window positions, and not when it doesn't.
 
 - `tests/sampleeditor_ui_tests.cpp`: coarse Draw adds and drags volume points, Ctrl draws several in one undo step,
   points stay inside the event, the overlay reflects the curve, undo/redo restore it and the audio file stays intact. An

@@ -361,7 +361,7 @@ namespace gnubase::engine
 				require(json.contains("number") && json.at("number").is_number_integer() &&
 						json.at("number").get<int64_t>() >= 1 &&
 						json.at("number").get<int64_t>() <= static_cast<int64_t>(g_maxSends),
-					"target.number must be an audio send, 1 to 8");
+					"target.number must be an audio send, 1 to 16");
 				result.number = json.at("number").get<uint8_t>();
 			}
 			return result;
@@ -1492,7 +1492,7 @@ namespace gnubase::engine
 				"The automatable parameters of a channel: on channels with audio the fader's volume (in dB, up to the "
 				"project's maxVolume), pan, panLeft and panRight (-1 to 1, see channel.set) and mute (0 off, 1 on, the "
 				"channel's mute button), audio send controls (sendLevel in dB, sendOn and sendPreFader as stepped "
-				"0/1 values, number 1-8), and on instrument tracks "
+				"0/1 values, number 1-16), and on instrument tracks "
 				"the parameters of their built-in instrument (see "
 				"processor.list), then on channels with audio the channel strip's sections (targets of type strip: the "
 				"pre section's gain, phase and low and high cut, the equalizer's bypass and bands and the gate, "

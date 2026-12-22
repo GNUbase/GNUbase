@@ -1862,7 +1862,7 @@ namespace gnubase::engine
 				}
 			}
 
-			// The first eight sends, whose destinations are found once every channel is there.
+			// The first sixteen sends, whose destinations are found once every channel is there.
 			void readSends(pugi::xml_node sends, Channel& channel)
 			{
 				size_t index = 0;

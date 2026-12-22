@@ -106,6 +106,35 @@ TEST_CASE("arranger mode without a chain or switched off plays linearly and cycl
 	CHECK(play(transport, plan, 100, 64) == path({{150, 250}}, 100));
 }
 
+TEST_CASE("stop after punch out stops a chain's playback with cycle on, as the cycle doesn't play there", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(1u, 64u, 100u);
+	const bool postRoll = GENERATE(false, true);
+	ArrangerPlan plan = abPlan();
+	plan.steps = {{0, 1, ArrangerRepeat::Normal}}; // A, 1000 to 1300
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 1100;
+	settings.right = 1200;
+	settings.cycle = true;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	settings.stopAfterPunchOut = true;
+	settings.postRoll = postRoll;
+	settings.postRollAmount = 50;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(1000));
+	REQUIRE(transport.play());
+	const Samples stop = postRoll ? 1250 : 1200;
+	const std::vector<Samples> played = play(transport, plan, 300, blockSize);
+	std::vector<Samples> expected = path({{1000, stop}}, static_cast<size_t>(stop - 1000));
+	expected.resize(300, -1);
+	CHECK(played == expected); // at the exact sample
+	CHECK(transport.position() == stop);
+	CHECK(transport.sync());
+	CHECK_FALSE(transport.playing());
+}
+
 TEST_CASE("pause after repeats stops at the next step's start", "[unit]")
 {
 	ArrangerPlan plan = abPlan();
