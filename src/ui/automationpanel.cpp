@@ -28,9 +28,16 @@ namespace gnubase::ui
 				element.SetClass(name, set);
 		}
 
+		void setChecked(Rml::Element& element, bool checked)
+		{
+			if (checked && !element.HasAttribute("checked"))
+				element.SetAttribute("checked", "");
+			else if (!checked && element.HasAttribute("checked"))
+				element.RemoveAttribute("checked");
+		}
+
 		// The panel's own markup: the Operations and Settings pages (reference manual pp. 882-883), the view switch,
-		// and the Automation Functions menu button. The write modes, fill and suspend options of the Operations page
-		// come with #122.
+		// the Automation Functions menu button and the write mode, Trim and Fill controls (pp. 884-891).
 		const char* g_panelRml =
 			R"(<div class="automation-panel">)"
 			R"(<div class="automation-tabs">)"
@@ -42,6 +49,15 @@ namespace gnubase::ui
 			R"(<div class="automation-page operations">)"
 			R"(<button class="automation-functions" menu="automation-functions-menu" )"
 			R"(title="Automation Functions">Automation Functions</button>)"
+			R"(<button class="toggle text" mode="touch" title="Touch">Touch</button>)"
+			R"(<button class="toggle text" mode="latch" title="Auto-Latch">Auto-Latch</button>)"
+			R"(<button class="toggle text" mode="crossover" title="Cross-Over">Cross-Over</button>)"
+			R"(<button class="toggle text" setting="trim" title="Trim">Trim</button>)"
+			R"(<button class="toggle text" setting="fillToPunch" title="Fill To Punch">To Punch</button>)"
+			R"(<button class="toggle text" setting="fillToStart" title="Fill To Start">To Start</button>)"
+			R"(<button class="toggle text" setting="fillToEnd" title="Fill To End">To End</button>)"
+			R"(<button class="toggle text" setting="fillLoop" title="Fill To Loop">Loop</button>)"
+			R"(<button class="toggle text" setting="fillGaps" title="Fill To Gaps">Gaps</button>)"
 			R"(</div>)"
 			R"(<div class="automation-page settings">)"
 			R"(<label class="automation-option"><input type="checkbox" setting="showDataOnTracks"/>)"
@@ -162,6 +178,17 @@ namespace gnubase::ui
 					setView(m_root->IsClassSet("vertical") ? "horizontal" : "vertical");
 					return;
 				}
+				if (const auto mode = up->GetAttribute<Rml::String>("mode", ""); !mode.empty())
+				{
+					changeSetting("writeMode", mode);
+					return;
+				}
+				const auto setting = up->GetAttribute<Rml::String>("setting", "");
+				if (setting == "trim" || (setting.rfind("fill", 0) == 0 && setting.size() > 4))
+				{
+					changeSetting(setting, !up->HasAttribute("checked"));
+					return;
+				}
 			}
 			return;
 		}
@@ -200,12 +227,13 @@ namespace gnubase::ui
 		m_showing = true;
 		for (const char* name : {"showDataOnTracks", "virginTerritory", "continueOnTransportJump", "revealOnWrite"})
 			if (Rml::Element* control = settingControl(root, name))
-			{
-				if (settings.value(name, false))
-					control->SetAttribute("checked", "");
-				else
-					control->RemoveAttribute("checked");
-			}
+				setChecked(*control, settings.value(name, false));
+		for (const char* mode : {"touch", "latch", "crossover"})
+			if (Rml::Element* control = root.QuerySelector(std::string("button[mode=\"") + mode + "\"]"))
+				setChecked(*control, settings.value("writeMode", "latch") == mode);
+		for (const char* name : {"trim", "fillToPunch", "fillToStart", "fillToEnd", "fillLoop", "fillGaps"})
+			if (Rml::Element* control = settingControl(root, name))
+				setChecked(*control, settings.value(name, false));
 		for (const char* name : {"lastTouchedParameter", "freezeTrim"})
 			if (Rml::Element* control = settingControl(root, name))
 				if (auto* select = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(control))

@@ -30,8 +30,12 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
 
 ## Operations page
 
-The write modes, fill and suspend options of the top and main sections (pp. 884–892) come with #122. What is here:
-
+- **Write modes, Trim and Fill** (pp. 884–891): the top section's Touch, Auto-Latch and Cross-Over buttons set
+  `automation.set`'s `writeMode` (`touch`, `latch` or `crossover`, pp. 885–887), and Trim toggles its `trim` (p. 888);
+  the Fill buttons To Punch, To Start, To End, Loop and Gaps toggle `fillToPunch`, `fillToStart`, `fillToEnd`,
+  `fillLoop` and `fillGaps` (pp. 890–891). The buttons are `button[mode="..."]` and `button[setting="..."]`, show
+  `.checked` from `automation.get`, and follow `automation.changed` and `project.reset`, whichever client changed the
+  settings.
 - **Automation Functions** (p. 889): the menu button opens `#automation-functions-menu` (in the project window's and
   the panel window's document), whose items run as the panel runs them:
   - Delete All Automation in Project sends `automation.delete`;
@@ -103,9 +107,10 @@ step's `events`, so a fader drag's steps still read no project. In the project w
 
 ## Not yet
 
-The Operations page's write mode, fill options, suspend read/write and show options as its own controls (pp. 884–892;
-the engine's write passes are #122), which also make the Settings page's stored options — Show Data on Tracks and
-Reveal Parameter on Write — act in the panel.
+The Operations page's Read/Write/Suspend buttons (p. 885), its Suspend Read and Suspend Write options (p. 892) and its
+Show options (p. 893) as controls, with the engine support they need; the Fill buttons' one-shot and continuous state
+(pp. 890–891), which needs the engine to consume a one-shot option at the pass's end; and the Settings page's stored
+options Show Data on Tracks and Reveal Parameter on Write, which act in the panel once their behavior exists.
 
 ## Checks
 
@@ -125,10 +130,11 @@ Reveal Parameter on Write — act in the panel.
 - `tests/automationpanel_ui_tests.cpp`: F6, the Project menu and the toolbar's Open Automation Panel button, in its
   Automation Mode section hidden by default, open the panel in the right zone; the section's Automation Follows Events
   toggle and Global Automation Mode menu setting `followsEvents` and `writeMode` and showing a change from another
-  client; the horizontal and vertical views and the two pages, kept in `ui.automationPanel`; the Settings page showing
-  and changing the settings, a refused value shown as the setting is again, an engine change and a new project's
-  settings showing in the panel; the Automation Functions menu deleting all automation in one undo step, undone and
-  redone, filling the selected tracks' gaps with the value before them or the current value, and freezing the trim
-  curves of every track, selected or not, in one undo step that undo takes back, and of the selected tracks only; the
-  parameter selector's touched parameters at the top, Append Automation Track showing the last touched one with
-  `nextAutomationTrack`, and Show at Top moving the touched parameter's automation track to the top.
+  client; the horizontal and vertical views and the two pages, kept in `ui.automationPanel`; the Operations page's
+  write mode, Trim and Fill buttons showing and changing the settings and following a change from another client; the
+  Settings page showing and changing the settings, a refused value shown as the setting is again, an engine change and
+  a new project's settings showing in the panel; the Automation Functions menu deleting all automation in one undo
+  step, undone and redone, filling the selected tracks' gaps with the value before them or the current value, and
+  freezing the trim curves of every track, selected or not, in one undo step that undo takes back, and of the selected
+  tracks only; the parameter selector's touched parameters at the top, Append Automation Track showing the last touched
+  one with `nextAutomationTrack`, and Show at Top moving the touched parameter's automation track to the top.
