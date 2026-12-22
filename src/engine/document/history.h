@@ -46,7 +46,8 @@ namespace gnubase::engine
 	};
 
 	// The parts of a project that are not objects with ids, or keep their order: name, sample rate, tempo and tempo
-	// mode, time signatures, auto fades, the color set, busses, the top-level tracks and the active marker track.
+	// mode, time signatures, auto fades, the color set, busses, cue mixes, the top-level tracks and the active marker
+	// track.
 	struct ProjectSettings
 	{
 		std::string name;
@@ -61,6 +62,7 @@ namespace gnubase::engine
 		std::vector<ProjectColor> colors;
 		ProjectSetup setup; // timeFormat is excluded; ProjectChange records actual format edits separately
 		std::vector<Bus> busses;
+		std::vector<CueMix> cueMixes;
 		std::vector<ObjectId> tracks;
 		ObjectId activeMarkerTrack = 0;
 		Arranger arranger;
