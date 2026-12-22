@@ -24,6 +24,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -75,7 +76,7 @@ namespace gnubase::ui
 			R"(Events + Grid + Cursor</menuitem>)",
 		}};
 		// The Grid Type menu's items (pp. 107-108), as snap.set's grid type names them.
-		constexpr std::array<std::pair<const char*, const char*>, 18> g_gridTypeItems = {{
+		constexpr std::array<std::pair<std::string_view, const char*>, 18> g_gridTypeItems = {{
 			{"bar", R"(<menuitem ape-grid-type="bar" data-i18n="gridType.bar">Bar</menuitem>)"},
 			{"beat", R"(<menuitem ape-grid-type="beat" data-i18n="gridType.beat">Beat</menuitem>)"},
 			{"quantize", R"(<menuitem ape-grid-type="quantize" data-i18n="gridType.quantize">Use Quantize</menuitem>)"},

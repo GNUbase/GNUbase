@@ -243,10 +243,12 @@ namespace gnubase::ui
 		{
 			const Json output = channel.value("output", Json(0));
 			std::optional<engine::ChannelFormat> destination;
+			// Without a copy of the lists: every strip asks for each of its sends' panner controls.
 			for (const char* list : {"busses", "channels"})
-				for (const Json& each : project.value(list, Json::array()))
-					if (each.at("id") == output)
-						destination = engine::formatFromName(each.at("format").get<std::string>());
+				if (const auto found = project.find(list); found != project.end())
+					for (const Json& each : *found)
+						if (each.at("id") == output)
+							destination = engine::formatFromName(each.at("format").get<std::string>());
 			const std::optional<engine::ChannelFormat> format =
 				engine::formatFromName(channel.at("format").get<std::string>());
 			return format && destination && engine::pannerFor(*format, *destination) != engine::Panner::None;
