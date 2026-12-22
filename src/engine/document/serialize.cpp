@@ -999,6 +999,12 @@ namespace gnubase::engine
 			{"panner", send.panner == StereoPanner::Combined ? "combined" : "balance"}, {"linkPan", send.linkPan}};
 	}
 
+	Json toJson(const CueMix& cue)
+	{
+		return {{"id", cue.id}, {"slot", cue.slot}, {"name", cue.name}, {"format", formatName(cue.format)},
+			{"channels", channelCount(cue.format)}, {"ports", cue.ports}};
+	}
+
 	Json toJson(const Channel& channel)
 	{
 		const auto list = [](const std::map<uint32_t, double>& values)
@@ -1024,9 +1030,10 @@ namespace gnubase::engine
 			{"bank", channel.bank ? Json(*channel.bank) : Json(nullptr)},
 			{"midiChannel", channel.midiChannel ? Json(*channel.midiChannel) : Json(nullptr)},
 			{"device", channel.device}, {"midiPort", channel.midiPort}, {"monitor", channel.monitor},
-			{"recordEnable", channel.recordEnable}, {"midiInput", channel.midiInput}, {"mute", channel.mute},
-			{"solo", channel.solo}, {"soloDefeat", channel.soloDefeat}, {"listen", channel.listen},
-			{"slots", channel.slots}, {"preFaderSlots", channel.preFaderSlots}, {"notes", channel.notes},
+			{"recordEnable", channel.recordEnable}, {"midiInput", channel.midiInput},
+			{"latencyCompensation", channel.latencyCompensation}, {"mute", channel.mute}, {"solo", channel.solo},
+			{"soloDefeat", channel.soloDefeat}, {"listen", channel.listen}, {"slots", channel.slots},
+			{"preFaderSlots", channel.preFaderSlots}, {"notes", channel.notes},
 			{"modifiers", toJson(channel.modifiers)}, {"midiInserts", toJson(channel.midiInserts, false)},
 			{"midiSends", toJson(channel.midiSends, true)},
 			{"inputTransformer", midi::toJson(channel.inputTransformer)},
@@ -1037,6 +1044,15 @@ namespace gnubase::engine
 			for (const Send& send : channel.sends)
 				sends.push_back(toJson(send));
 		json["sends"] = std::move(sends);
+		Json cueSends = Json::array();
+		if (channel.format != ChannelFormat::None)
+			for (size_t slot = 0; slot < g_maxCueMixes; ++slot)
+			{
+				const CueSend& send = channel.cueSends[slot];
+				cueSends.push_back({{"cue", slot + 1}, {"on", send.on}, {"level", send.level}, {"pan", send.pan},
+					{"preFader", send.preFader}});
+			}
+		json["cueSends"] = std::move(cueSends);
 		Json routes = Json::array();
 		if (channel.format != ChannelFormat::None)
 		{
@@ -1919,6 +1935,9 @@ namespace gnubase::engine
 		Json busses = Json::array();
 		for (const Bus& bus : project.busses)
 			busses.push_back(toJson(bus));
+		Json cueMixes = Json::array();
+		for (const CueMix& cue : project.cueMixes)
+			cueMixes.push_back(toJson(cue));
 		Json tracks = Json::array();
 		for (const ObjectId id : project.trackOrder())
 			tracks.push_back(toJson(project.trackById.at(id)));
@@ -1934,7 +1953,7 @@ namespace gnubase::engine
 			{"tempoTrackActive", project.tempoTrackActive}, {"tempoTrack", toJson(project.tempoTrack())},
 			{"fixedTempo", project.fixedTempo()}, {"signatures", signatures}, {"autoFades", toJson(project.autoFades)},
 			{"panLaw", panLawName(project.panLaw)}, {"maxVolume", project.maxVolume},
-			{"colors", toJson(project.colors)}, {"busses", busses}, {"tracks", tracks},
+			{"colors", toJson(project.colors)}, {"busses", busses}, {"cueMixes", cueMixes}, {"tracks", tracks},
 			{"channels", toJsonArray(project.channels)}, {"slots", toJsonArray(project.slots)},
 			{"media", toJsonArray(project.media)}, {"clips", clipsJson(project)},
 			{"poolFolders", toJsonArray(project.poolFolders)}, {"audioEvents", toJsonArray(project.audioEvents)},
@@ -2291,6 +2310,7 @@ namespace gnubase::engine
 							sends[s].value("preFader", false)};
 						readSendPanning(saved.sends[s], sends[s]);
 					}
+					linkSendPannersLikeTheFile(saved.sends, sends.size());
 					for (const Json& slot : entry.value("slots", Json::array()))
 						saved.slots.push_back(slotFromJson(slot));
 					if (saved.slots.size() > g_maxSlots)
@@ -2678,6 +2698,17 @@ namespace gnubase::engine
 		const bool hasPan =
 			json.contains("pan") || json.contains("panLeft") || json.contains("panRight") || json.contains("panner");
 		send.linkPan = json.value("linkPan", !hasPan && !send.preFader);
+	}
+
+	void linkSendPannersLikeTheFile(std::array<Send, g_maxSends>& sends, size_t count)
+	{
+		count = std::min(count, g_maxSends);
+		if (count == 0 ||
+			!std::all_of(sends.begin(), sends.begin() + static_cast<std::ptrdiff_t>(count),
+				[](const Send& send) { return send.linkPan; }))
+			return;
+		for (size_t s = count; s < g_maxSends; ++s)
+			sends[s].linkPan = true;
 	}
 
 	Json toJson(const ChannelSections& sections)
@@ -3343,6 +3374,76 @@ namespace gnubase::engine
 			return track;
 		}
 
+		// Cue mixes came with #1865; older files have none.
+		std::vector<CueMix> cueMixesFromJson(const Json& json)
+		{
+			std::vector<CueMix> cues;
+			for (const Json& item : json.value("cueMixes", Json::array()))
+			{
+				CueMix cue;
+				cue.id = item.at("id").get<ObjectId>();
+				const int slot =
+					static_cast<int>(checkedInteger(item, "slot", static_cast<int64_t>(g_maxCueMixes), "cue mix"));
+				if (slot < 1)
+					throw std::invalid_argument("a cue mix's slot must be 1 to " + std::to_string(g_maxCueMixes));
+				cue.slot = static_cast<uint8_t>(slot);
+				if (std::any_of(
+						cues.begin(), cues.end(), [&cue](const CueMix& other) { return other.slot == cue.slot; }))
+					throw std::invalid_argument("cue mix slot " + std::to_string(slot) + " is there twice");
+				cue.name = item.value("name", "Cue " + std::to_string(slot));
+				cue.format = formatFromJson(item);
+				if (cue.format == ChannelFormat::None)
+					throw std::invalid_argument("a cue mix needs an audio format");
+				if (item.contains("ports"))
+					cue.ports = item.at("ports").get<std::vector<std::string>>();
+				if (!cue.ports.empty() && cue.ports.size() != static_cast<size_t>(channelCount(cue.format)))
+					throw std::invalid_argument(
+						"cue mix " + std::to_string(slot) + " needs one port per channel of its format");
+				cues.push_back(std::move(cue));
+			}
+			std::sort(cues.begin(), cues.end(), [](const CueMix& a, const CueMix& b) { return a.slot < b.slot; });
+			return cues;
+		}
+
+		// Cue sends came with #1865; older files have none.
+		void readCueSends(const Json& item, Channel& channel, double maxVolume, const std::string& name)
+		{
+			if (channel.format == ChannelFormat::None)
+				return;
+			for (const Json& send : item.value("cueSends", Json::array()))
+			{
+				const int cue = send.value("cue", 0);
+				if (cue < 1 || cue > static_cast<int>(g_maxCueMixes))
+					continue;
+				CueSend& parsed = channel.cueSends[static_cast<size_t>(cue - 1)];
+				parsed.on = send.value("on", false);
+				parsed.level = checkedNumber(
+					send.value("level", Json(0.0)), g_minChannelVolume, maxVolume, name + " cue send level");
+				parsed.pan = checkedNumber(send.value("pan", Json(0.0)), -1.0, 1.0, name + " cue send pan");
+				parsed.preFader = send.value("preFader", false);
+			}
+		}
+
+		void readBusses(Project& project, const Json& json)
+		{
+			// Files from before ports have only the first four.
+			for (const Json& item : json.at("busses"))
+			{
+				project.busses.push_back({item.at("id").get<ObjectId>(), item.at("name").get<std::string>(),
+					item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
+					item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
+					parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
+					item.value("volume", 0.0), sectionsFromJson(item)});
+				project.busses.back().writeAutomation = item.value("writeAutomation", false);
+				if (item.contains("directRouting"))
+					changeHardwareRouting(project.busses.back(), item.at("directRouting"));
+			}
+			if (std::count_if(
+					project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
+				throw std::invalid_argument("more than one bus is the main mix");
+			keepMainMix(project);
+			project.cueMixes = cueMixesFromJson(json);
+		}
 	}
 
 	Project projectFromJson(const Json& json, std::vector<std::string>* warnings)
@@ -3386,21 +3487,7 @@ namespace gnubase::engine
 		// Files from before the project setup have its defaults.
 		project.setup = projectSetupFromJson(json);
 
-		// Files from before ports have only the first four.
-		for (const Json& item : json.at("busses"))
-		{
-			project.busses.push_back({item.at("id").get<ObjectId>(), item.at("name").get<std::string>(),
-				item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
-				item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
-				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
-				item.value("volume", 0.0), sectionsFromJson(item)});
-			project.busses.back().writeAutomation = item.value("writeAutomation", false);
-			if (item.contains("directRouting"))
-				changeHardwareRouting(project.busses.back(), item.at("directRouting"));
-		}
-		if (std::count_if(project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
-			throw std::invalid_argument("more than one bus is the main mix");
-		keepMainMix(project);
+		readBusses(project, json);
 		// Tracks come from top to bottom, folders before what they contain.
 		for (const Json& item : json.at("tracks"))
 		{
@@ -3506,6 +3593,7 @@ namespace gnubase::engine
 				midi && (midiInput == "none" || midiInput == "chordPads" || midiInput.find("/in/") != std::string::npos)
 				? midiInput
 				: "all";
+			channel.latencyCompensation = midi && item.value("latencyCompensation", true);
 			channel.mute = item.value("mute", false); // files from before mute and solo have neither
 			channel.solo = item.value("solo", false);
 			channel.soloDefeat = item.value("soloDefeat", false); // files from before #109 have neither
@@ -3554,6 +3642,8 @@ namespace gnubase::engine
 					send.value("preFader", false)};
 				readSendPanning(channel.sends[s], send);
 			}
+			linkSendPannersLikeTheFile(channel.sends, sends.size());
+			readCueSends(item, channel, project.maxVolume, name);
 			// Files from before direct routing have the main output alone.
 			if (channel.format != ChannelFormat::None && item.contains("directRouting") &&
 				item.at("directRouting").is_object())
@@ -4107,6 +4197,8 @@ namespace gnubase::engine
 		const auto see = [&highest](ObjectId id) { highest = std::max(highest, id); };
 		for (const Bus& bus : project.busses)
 			see(bus.id);
+		for (const CueMix& cue : project.cueMixes)
+			see(cue.id);
 		for (const auto& [id, track] : project.trackById)
 			see(id);
 		for (const auto& [id, channel] : project.channels)

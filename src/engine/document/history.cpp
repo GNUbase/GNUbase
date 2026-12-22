@@ -15,20 +15,20 @@ namespace gnubase::engine
 		bool operator==(const ProjectSettings& a, const ProjectSettings& b)
 		{
 			return std::tie(a.name, a.sampleRate, a.tempo, a.tempoTrackActive, a.otherTempo, a.signatures, a.autoFades,
-					   a.panLaw, a.maxVolume, a.colors, a.setup, a.busses, a.tracks, a.activeMarkerTrack, a.arranger,
-					   a.rootKey, a.transpose, a.chords, a.chordPads, a.inputTransformer) ==
+					   a.panLaw, a.maxVolume, a.colors, a.setup, a.busses, a.cueMixes, a.tracks, a.activeMarkerTrack,
+					   a.arranger, a.rootKey, a.transpose, a.chords, a.chordPads, a.inputTransformer) ==
 				std::tie(b.name, b.sampleRate, b.tempo, b.tempoTrackActive, b.otherTempo, b.signatures, b.autoFades,
-					b.panLaw, b.maxVolume, b.colors, b.setup, b.busses, b.tracks, b.activeMarkerTrack, b.arranger,
-					b.rootKey, b.transpose, b.chords, b.chordPads, b.inputTransformer);
+					b.panLaw, b.maxVolume, b.colors, b.setup, b.busses, b.cueMixes, b.tracks, b.activeMarkerTrack,
+					b.arranger, b.rootKey, b.transpose, b.chords, b.chordPads, b.inputTransformer);
 		}
 
 		ProjectSettings settings(const Project& project)
 		{
 			ProjectSettings result{project.name, project.sampleRate, project.tempo, project.tempoTrackActive,
 				project.otherTempo, project.signatures, project.autoFades, project.panLaw, project.maxVolume,
-				project.colors, project.setup, project.busses, project.tracks, project.activeMarkerTrack,
-				project.arranger, project.rootKey, project.transpose, project.chords, project.chordPads,
-				project.inputTransformer};
+				project.colors, project.setup, project.busses, project.cueMixes, project.tracks,
+				project.activeMarkerTrack, project.arranger, project.rootKey, project.transpose, project.chords,
+				project.chordPads, project.inputTransformer};
 			// A display choice and the step input position must survive replaying other settings, also while merging or
 			// joining history steps.
 			result.setup.timeFormat.clear();
@@ -235,6 +235,7 @@ namespace gnubase::engine
 			setup.timeFormat = project.setup.timeFormat;
 			project.setup = std::move(setup);
 			project.busses = target.busses;
+			project.cueMixes = target.cueMixes;
 			project.tracks = target.tracks;
 			project.activeMarkerTrack = target.activeMarkerTrack;
 			project.arranger = target.arranger;
@@ -402,6 +403,8 @@ namespace gnubase::engine
 			ProjectSettings after = *change.settingsAfter;
 			before.busses.clear();
 			after.busses.clear();
+			before.cueMixes.clear();
+			after.cueMixes.clear();
 			return before == after;
 		}
 		return false;

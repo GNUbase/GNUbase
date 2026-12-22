@@ -57,6 +57,7 @@ namespace gnubase::engine
 		ObjectId parentChannel = 0; // a group/effect parent's id; stays an id when a mixdown drops downstream channels
 		ChannelSections sections = {};
 		HardwareRouting directRouting = {};
+		bool cue = false; // a cue mix: output to its ports only, without the automatic ports and bus controls
 		// The strip parameters its lanes play: read-enabled and with points (#2339).
 		std::vector<RenderAutomationLane> automation;
 	};
@@ -258,7 +259,7 @@ namespace gnubase::engine
 	// A send with a destination (graph::NodeKind::Send).
 	struct RenderSend
 	{
-		int number = 0;      // 0 to 7, its index in Channel::sends
+		int number = 0;      // 0 to 15, its index in Channel::sends
 		int destination = 0; // an index into RenderSnapshot::channels
 		float gain = 0.0f;   // linear; 0 while it is off or silenced
 		bool preFader = false;
@@ -270,6 +271,18 @@ namespace gnubase::engine
 		double panRight = 1.0;
 		StereoPanner stereo = StereoPanner::Balance;
 		bool linkPan = false;
+		Panner panner = Panner::None;
+	};
+
+	// One of a channel's cue sends (#1865, graph::NodeKind::CueSend): a share of its audio before or after its fader,
+	// into a cue mix's node, at a level and pan.
+	struct RenderCueSend
+	{
+		int slot = 0;        // its index in Channel::cueSends, 0 to g_maxCueMixes - 1
+		int destination = 0; // the index of its cue mix in RenderSnapshot::busses
+		float gain = 0.0f;   // linear; 0 while it is off or silent
+		bool preFader = false;
+		double pan = 0.0;
 		Panner panner = Panner::None;
 	};
 
@@ -365,6 +378,7 @@ namespace gnubase::engine
 		std::vector<std::string> soundOutputs;
 		bool monitor = false; // the monitor and record enable buttons
 		bool recordEnable = false;
+		bool latencyCompensation = false;
 		// MIDI and instrument channels that record while they write automation: the controllers whose input goes to
 		// an automation track instead of the MIDI part (CC Automation Setup, reference manual p. 1184).
 		std::bitset<128> controllersToAutomation;
@@ -398,6 +412,7 @@ namespace gnubase::engine
 		std::vector<RenderSlot> slots;                // from top to bottom
 		ChannelSections sections;                     // the strip's sections before the fader
 		std::vector<RenderSend> sends;                // those with a destination, by number
+		std::vector<RenderCueSend> cueSends;          // those whose cue mix exists, by slot
 		// The media files a sampler (#180) or a drum machine (#182) plays, by slot: the sampler's one, the drum
 		// machine's pads; empty for none.
 		std::vector<std::string> samples;
