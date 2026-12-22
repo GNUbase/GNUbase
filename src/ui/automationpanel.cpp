@@ -254,7 +254,9 @@ namespace gnubase::ui
 						change({{"suspendRead", groups}, {"suspendWrite", groups}});
 					}
 					else
+					{
 						switchAll(all, !checked);
+					}
 					return;
 				}
 				if (const auto suspend = up->GetAttribute<Rml::String>("suspend", ""); !suspend.empty())
