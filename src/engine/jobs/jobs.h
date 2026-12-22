@@ -57,6 +57,30 @@ namespace gnubase::engine
 		virtual Json command(std::string name, Json parameters) = 0;
 	};
 
+	// One of a job's count equal steps, by index: what it reports as its progress is the job's within that step.
+	class StepProgress final : public JobContext
+	{
+	public:
+		StepProgress(JobContext& job, size_t index, size_t count)
+			: m_job(job), m_index(static_cast<double>(index)), m_count(static_cast<double>(count))
+		{
+		}
+		bool cancelled() const override { return m_job.cancelled(); }
+		void progress(double fraction, const std::string& detail) override
+		{
+			m_job.progress((m_index + fraction) / m_count, detail);
+		}
+		Json command(std::string name, Json parameters) override
+		{
+			return m_job.command(std::move(name), std::move(parameters));
+		}
+
+	private:
+		JobContext& m_job;
+		double m_index;
+		double m_count;
+	};
+
 	// The engine's jobs. Each runs on a thread of its own at normal priority, never on an audio thread.
 	class Jobs
 	{

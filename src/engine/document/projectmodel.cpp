@@ -9,6 +9,7 @@
 #include "engine/document/audioquantize.h"
 #include "engine/document/automationtrim.h"
 #include "engine/document/automationwrite.h"
+#include "engine/document/bounce.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
@@ -8273,6 +8274,7 @@ namespace gnubase::engine
 		registerEditorCommands(*this, engine);
 		registerSampleEditorCommands(*this, engine);
 		registerOfflineProcessingCommands(*this, engine);
+		registerBounceCommands(*this, engine);
 		registerSamplerCommands(*this, engine);
 		registerDrumCommands(*this, engine);
 		registerLayeredCommands(*this, engine);

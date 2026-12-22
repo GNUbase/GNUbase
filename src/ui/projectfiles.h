@@ -215,8 +215,8 @@ namespace gnubase::ui
 		// A backup's job ended (job.finished, or job.get for one that ended before backupStarted heard of it): if it is
 		// one of those this UI started, closes its progress and shows in its window, or in the main window if that
 		// went, why it failed, which files it couldn't read and why the backup wasn't opened, if it was to be. Other
-		// clients' backups show nothing (#944). Failed event.closeGaps jobs show no error here: the event display
-		// reports those failures in its edit-refused notification.
+		// clients' backups show nothing (#944). Failed event.closeGaps and event.bounce jobs show no error here: the
+		// event display reports those failures in its edit-refused notification.
 		void backupEnded(const engine::Json& job);
 		// A backup's progress closed, or unloaded with its window, before the backup ended: cancels the backup, which
 		// then shows nothing more. False if progress isn't a running backup's progress.
@@ -287,6 +287,7 @@ namespace gnubase::ui
 		Subscription m_reset;
 		Subscription m_jobStarted;
 		Subscription m_sliceStarted;
+		Subscription m_bounceStarted;
 		Subscription m_jobProgress;
 		Subscription m_jobFinished;
 		Subscription m_autoSaveFailed;

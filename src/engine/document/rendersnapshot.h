@@ -126,6 +126,10 @@ namespace gnubase::engine
 		// fades there play on from where the cut leaves them.
 		time::Samples cutStart = 0;
 		time::Samples cutEnd = 0;
+		// No auto fade at its start or end: it plays its clip from the start, or up to the end, where the file has
+		// the fade (Clip::fadedIn and fadedOut).
+		bool fadedIn = false;
+		bool fadedOut = false;
 	};
 
 	struct RenderNoteRoll

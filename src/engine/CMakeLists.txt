@@ -139,6 +139,7 @@ add_library(gnubase-engine STATIC
 	document/audioquantize.cpp document/audioquantize.h
 	document/automationtrim.cpp document/automationtrim.h
 	document/automationwrite.cpp document/automationwrite.h
+	document/bounce.cpp document/bounce.h
 	document/channelformat.cpp document/channelformat.h
 	document/channelsettings.cpp document/channelsettings.h
 	document/chordpads.cpp document/chordpads.h

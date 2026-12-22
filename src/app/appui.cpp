@@ -243,7 +243,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 108> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 109> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused audio part editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused audio part editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -324,6 +324,10 @@ namespace gnubase::app
 			// Audio parts (docs/features/audio-parts.md).
 			{"audio.eventsToPart", "Puts the selected audio events into an audio part.", nullptr},
 			{"audio.dissolvePart", "Makes the events of the selected audio parts events of their own.", nullptr},
+			// Bounce Selection (docs/features/bounce-selection.md).
+			{"audio.bounceSelection",
+				"Asks whether to replace the selected audio events and parts, and renders them into new files.",
+				nullptr},
 			{"edit.nudgeLeft", "Moves the selected events, or the selection range without its contents, left.",
 				"Mod+Left"},
 			{"edit.nudgeRight", "Moves the selected events, or the selection range without its contents, right.",

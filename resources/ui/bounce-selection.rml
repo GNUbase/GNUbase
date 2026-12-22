@@ -1,0 +1,42 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Asks what Audio > Bounce Selection makes of the selected audio events and parts (docs/features/bounce-selection.md,
+     reference manual p. 246): ui::EventDisplay opens it, and starts event.bounce unless it closes with Cancel. Replace
+     (the result ok) puts new events in their place, No only adds the new files' clips to the pool. -->
+<rml>
+<head>
+	<title>Bounce Selection</title>
+	<style>
+		dialog
+		{
+			width: 360dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+</head>
+<body data-i18n-document-title="bounce.title">
+	<dialog id="bounce-selection-dialog">
+		<div class="dialog-titlebar" data-i18n="bounce.title"/>
+		<div class="row" data-i18n="bounce.question"/>
+		<div class="row buttons">
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="bounce-no" result="no" data-i18n="bounce.no"/>
+			<button id="bounce-replace" class="primary" result="ok" data-i18n="common.replace"/>
+		</div>
+	</dialog>
+</body>
+</rml>

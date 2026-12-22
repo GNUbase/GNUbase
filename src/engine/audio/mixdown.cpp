@@ -1328,6 +1328,18 @@ namespace gnubase::engine
 				else
 					++it;
 			prepared->snapshot = renderSnapshot(*compile(input, snapshot.revision), objects);
+			// event.bounce leaves the auto fades out at the range's start or end where the bounced event has them.
+			for (RenderChannel& channel : prepared->snapshot.channels)
+				for (RenderAudioEvent& event : channel.audioEvents)
+				{
+					const double ratio =
+						snapshot.sampleRate / prepared->snapshot.media.at(static_cast<size_t>(event.media)).sampleRate;
+					const time::Samples finish = event.start + std::llround(static_cast<double>(event.length) * ratio);
+					if (request.value("liveStart", false) && event.start == request.at("start"))
+						event.fadedIn = true;
+					if (request.value("liveEnd", false) && finish == request.at("end"))
+						event.fadedOut = true;
+				}
 		}
 		else
 		{

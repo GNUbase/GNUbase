@@ -525,6 +525,8 @@
 		<menuseparator/>
 		<menuitem command="audio.eventsToPart" data-i18n="menu.audio.eventsToPart">Events to Part</menuitem>
 		<menuitem command="audio.dissolvePart" data-i18n="menu.audio.dissolvePart">Dissolve Part</menuitem>
+		<!-- New files from the selected events and parts (reference manual p. 246, docs/features/bounce-selection.md) -->
+		<menuitem command="audio.bounceSelection" data-i18n="menu.audio.bounceSelection">Bounce Selection...</menuitem>
 		<menuseparator/>
 		<!-- Invert Phase On/Off (reference manual pp. 276-277, docs/features/parts-and-events.md) -->
 		<menuitem command="audio.invertPhase" data-i18n="menu.audio.invertPhaseOnOff">Invert Phase On/Off</menuitem>

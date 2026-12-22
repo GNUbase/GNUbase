@@ -447,6 +447,8 @@ namespace gnubase::ui
 		// and audio.applyStandardFadeOut (the default fades) on the selected audio events.
 		// audio.detectSilence, audio.spectrumAnalyzer and audio.statistics (#147, docs/features/audio-functions.md)
 		// open the Detect Silence dialog, the Spectrum Analyzer and the Statistics window for them.
+		// audio.bounceSelection (#2871, docs/features/bounce-selection.md) asks whether to replace the selected audio
+		// events and parts, then renders them into new files.
 		// audio.removeVolumeCurve (#139, docs/features/volume-curves.md) resets the volume curves in the selection
 		// range, else removes the selected audio events'.
 		// audio.invertPhase (Audio > Invert Phase On/Off, reference manual pp. 276-277) inverts the phase of the
@@ -841,7 +843,8 @@ namespace gnubase::ui
 		void showSelection();
 		// Sends an event.* command for the selection; with selectResult, the events it returns become the selection.
 		void edit(const std::string& command, engine::Json parameters, bool selectResult = false);
-		void finishSliceJob(const engine::Json& job); // reports a Close Gaps job's failure once
+		// Reports the failure of a Close Gaps or Bounce Selection job once, and selects the events a bounce made.
+		void finishSliceJob(const engine::Json& job);
 
 		// Adds range.paste's selectedTrack, the first of useTrackSelection's tracks, and with snap its snap.
 		void pasteOntoSelectedTrack(engine::Json& parameters, bool snap) const;
@@ -954,6 +957,7 @@ namespace gnubase::ui
 		bool openSelectedCrossfade();
 		// The selected audio events, by id.
 		std::vector<uint64_t> selectedAudio() const;
+		std::vector<uint64_t> selectedAudioParts() const;
 		// The selected MIDI parts, by id.
 		std::vector<uint64_t> selectedMidi() const;
 		// A click on one of the Tempo Detection dialog's buttons: tempo.detect with what they say.
@@ -1436,7 +1440,7 @@ namespace gnubase::ui
 		Rml::Element* m_contextMenu = nullptr;
 		Rml::Element* m_notification = nullptr;
 		Rml::Element* m_refusal = nullptr;  // #edit-refused
-		std::set<uint64_t> m_sliceJobs;     // Close Gaps jobs started by this display
+		std::set<uint64_t> m_sliceJobs;     // Close Gaps and Bounce Selection jobs started by this display
 		bool m_toolboxOnRightClick = false; // ui.toolboxOnRightClick
 		bool m_toolboxKnown = false;        // changed since it was asked for
 		bool m_notifies = true;             // ui.toolSwitchNotification

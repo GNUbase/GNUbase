@@ -2265,6 +2265,9 @@ TEST_CASE("the fade editor and Detect Silence dialogs have no untranslated text 
 	click(app, fades, "#fade-editor-cancel");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "fade-editor"); }));
 
+	run(app, "audio.bounceSelection");
+	auditAndCancel(app, "bounce-selection");
+
 	// Detect Silence for the two selected events, whose clip name is user data beside the translated position.
 	display.select({first.get<uint64_t>(), second.get<uint64_t>()});
 	app.shell().step(std::chrono::milliseconds(0));

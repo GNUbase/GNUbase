@@ -63,6 +63,16 @@ namespace gnubase::ui
 		return events;
 	}
 
+	std::vector<uint64_t> EventDisplay::selectedAudioParts() const
+	{
+		std::vector<uint64_t> parts;
+		for (const Shown& shown : m_events)
+			if (m_laneTypes[shown.lane] == "audio" && m_fades.count(shown.id) == 0 &&
+				std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
+				parts.push_back(shown.id);
+		return parts;
+	}
+
 	std::vector<uint64_t> EventDisplay::selectedMidi() const
 	{
 		std::vector<uint64_t> parts;
@@ -380,6 +390,9 @@ namespace gnubase::ui
 			return;
 		if (job.at("state") == "failed")
 			showRefusal(job.at("error").get<std::string>());
+		else if (job.at("state") == "done" && job.at("kind") == "event.bounce" &&
+			!job.at("result").at("events").empty())
+			select(job.at("result").at("events").get<std::vector<uint64_t>>());
 	}
 
 	void EventDisplay::addFadeActions()

@@ -271,7 +271,7 @@ namespace gnubase::engine
 		}
 
 		// Fades of the events' own, or else auto fades: an auto fade only goes where an event has no fade of its own
-		// at that end, never on top of one.
+		// at that end and its file has none there (RenderAudioEvent::fadedIn), never on top of one.
 		void fades(std::vector<Placed>& events, const AutoFades& settings, time::Samples autoLength)
 		{
 			for (Placed& placed : events)
@@ -280,14 +280,14 @@ namespace gnubase::engine
 				if (!placed.fadeIn)
 				{
 					placed.fadeIn = ownFade(placed, false);
-					if (!placed.fadeIn && settings.fadeIn)
+					if (!placed.fadeIn && settings.fadeIn && !placed.event->fadedIn)
 						placed.fadeIn = GainRamp{placed.start, placed.start + std::min(length, autoLength),
 							shapedFade(settings.fadeInShape), false};
 				}
 				if (!placed.fadeOut)
 				{
 					placed.fadeOut = ownFade(placed, true);
-					if (!placed.fadeOut && settings.fadeOut)
+					if (!placed.fadeOut && settings.fadeOut && !placed.event->fadedOut)
 						placed.fadeOut = GainRamp{placed.end - std::min(length, autoLength), placed.end,
 							shapedFade(settings.fadeOutShape), true};
 				}
