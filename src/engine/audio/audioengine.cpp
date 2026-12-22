@@ -205,6 +205,18 @@ namespace gnubase::engine
 				}
 				if (bus.parent >= 0)
 					continue;
+				if (bus.cue)
+				{
+					const int channels = channelCount(bus.format);
+					result[b].assign(static_cast<size_t>(channels), -1);
+					for (int c = 0; c < channels && static_cast<size_t>(c) < bus.ports.size(); ++c)
+					{
+						const auto found = std::find(outputs.begin(), outputs.end(), bus.ports[static_cast<size_t>(c)]);
+						if (found != outputs.end())
+							result[b][static_cast<size_t>(c)] = static_cast<int>(found - outputs.begin());
+					}
+					continue;
+				}
 				const bool input = bus.direction == BusDirection::Input;
 				const std::vector<std::string>& names = input ? inputs : outputs;
 				int& first = next[input ? 0 : 1];
@@ -2333,6 +2345,22 @@ namespace gnubase::engine
 					state->sendPanners[send.number][send.slot].settings.panner = pannerFor(channel.format, target);
 					addSend(send.number, send.slot, 0.0f, send.node.preFader, false);
 				}
+			for (const RenderCueSend& cue : channel.cueSends)
+			{
+				if (cue.preFader && !tap)
+				{
+					tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
+					fader->tapPreFader(tap, m_mutePreSends);
+				}
+				if (!cue.preFader && !post)
+					post = fader->tapPostFader(channelCount(channel.format));
+				while (sendNode < desc.nodes.size() && desc.nodes[sendNode].kind != graph::NodeKind::CueSend)
+					++sendNode;
+				if (sendNode >= desc.nodes.size())
+					break;
+				desc.nodes[sendNode++].processor = std::make_shared<CueSendStrip>(state, static_cast<size_t>(cue.slot),
+					cue.gain, cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan);
+			}
 			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
 			// source, and in from silence otherwise. The slot's channel keeps the gain, by the slot's index there and
@@ -3650,6 +3678,8 @@ namespace gnubase::engine
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 		{
 			const RenderBus& bus = snapshot.busses[b];
+			if (bus.cue)
+				continue;
 			const bool input = bus.direction == BusDirection::Input;
 			if (bus.mainMix)
 				mainMix = bus.id;
