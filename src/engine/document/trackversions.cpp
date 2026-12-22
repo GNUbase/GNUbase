@@ -294,6 +294,14 @@ namespace gnubase::engine
 				const auto found = controllerIds.find(id);
 				controller.id = found != controllerIds.end() ? found->second
 															 : controllerIds.emplace(id, project.newId()).first->second;
+				if (controller.quantizeOrigin)
+				{
+					const auto note = noteIds.find(controller.quantizeOrigin->note);
+					if (note != noteIds.end())
+						controller.quantizeOrigin->note = note->second;
+					else
+						controller.quantizeOrigin.reset();
+				}
 				controllers[controller.id] = std::move(controller);
 			}
 			part.controllers = std::move(controllers);

@@ -265,6 +265,8 @@ namespace gnubase::engine
 					return 0;
 				Clip clip = original->second;
 				clip.media = media(clip.media);
+				if (clip.sourceMedia != 0)
+					clip.sourceMedia = media(clip.sourceMedia);
 				for (const auto& [mine, other] : m_to.clips)
 					if (sameClip(clip, other))
 						return m_clips[id] = mine;

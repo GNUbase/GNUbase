@@ -1602,6 +1602,21 @@ TEST_CASE("the Repeat Events and Import MIDI File dialogs have no untranslated t
 	auditAndCancel(app, "import-midi");
 }
 
+TEST_CASE("the chord track dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const Json part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 3840}}).at("part").at("id");
+	REQUIRE(app.waitUntil([&display, &part] { return showsObject(display, "midiParts", part); }));
+	select(app, display, track, {part.get<uint64_t>()});
+	run(app, "track.createChordEventsSelected");
+	auditAndCancel(app, "create-chord-events");
+	run(app, "track.mapToChordTrackSelected");
+	auditAndCancel(app, "map-to-chord-track");
+}
+
 TEST_CASE("the controller lane preset dialog has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);

@@ -162,6 +162,7 @@ add_library(gnubase-engine STATIC
 	document/mixerviews.cpp document/mixerviews.h
 	document/multichannel.cpp document/multichannel.h
 	document/nudge.cpp document/nudge.h
+	document/offlineprocessing.cpp document/offlineprocessing.h
 	document/omfcommands.cpp document/omfcommands.h
 	document/parameters.cpp
 	document/pool.cpp

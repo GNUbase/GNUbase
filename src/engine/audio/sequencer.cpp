@@ -1793,13 +1793,28 @@ namespace gnubase::engine
 			{
 				pitch = static_cast<uint8_t>(liveInputPitch(sequence.liveInput, position, event.key % 128));
 			}
-			// The sound slot its remote triggers selected, or the default one, plays it with its MIDI modifiers but
-			// the length, before the track's (#175).
+			// The sound slot a matching MIDI 2.0 attribute selects (#1862, #2777), else the one its remote triggers
+			// selected, or the default one, plays it with its MIDI modifiers but the length, before the track's (#175).
+			// An attribute no slot sends plays as a plain note, as in a recording.
 			const std::vector<SoundSlot>& slots = sequence.articulations.slots;
+			int selected = m_inputSlot >= 0 && static_cast<size_t>(m_inputSlot) < slots.size() ? m_inputSlot : 0;
+			if (event.attributeType != 0)
+			{
+				const int matched =
+					midi::slotWithAttribute(sequence.articulations, event.attributeType, event.attributeData);
+				if (matched >= 0)
+				{
+					selected = matched;
+				}
+				else
+				{
+					event.attributeType = 0;
+					event.attributeData = 0;
+				}
+			}
 			if (!slots.empty())
 			{
-				const SoundSlot& slot =
-					slots[m_inputSlot >= 0 && static_cast<size_t>(m_inputSlot) < slots.size() ? m_inputSlot : 0];
+				const SoundSlot& slot = slots[static_cast<size_t>(selected)];
 				pitch = static_cast<uint8_t>(std::clamp(pitch + slot.transpose, slot.minPitch, slot.maxPitch));
 				event.velocity = midi::slotVelocity(slot, event.velocity);
 				if (slot.channel >= 0)

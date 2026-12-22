@@ -814,6 +814,20 @@ namespace gnubase::engine
 		std::vector<time::Samples> created;
 	};
 
+	// One built-in audio process of a clip's offline processing (#141, docs/features/offline-processing.md, reference
+	// manual pp. 575-598): its type (gain, normalize, reverse, silence, fadeIn, fadeOut, invertPhase, dcOffset,
+	// envelope, stereoFlip or pitchShift), whether it is bypassed, the section of the clip it works on in clip frames,
+	// and its own settings as JSON text, as the commands checked them.
+	struct OfflineProcess
+	{
+		ObjectId id = 0;
+		std::string type;
+		bool bypass = false;
+		time::Samples start = 0;
+		time::Samples end = 0;
+		std::string settings = "{}";
+	};
+
 	// What audio events play: for now, a whole media file. Its fades apply to every event that plays it, at the
 	// file's start and end.
 	struct Clip
@@ -830,6 +844,10 @@ namespace gnubase::engine
 		std::vector<Hitpoint> hitpoints; // by position, one at most at each
 		HitpointFilter hitpointFilter;
 		ClipWarp warp;
+		// Offline processing: the processes run in this order on the media file sourceMedia, which no process changes,
+		// and media is the file they render. Without processes, sourceMedia is 0 and media is the original.
+		ObjectId sourceMedia = 0;
+		std::vector<OfflineProcess> processes;
 	};
 
 	struct Project;
@@ -1196,6 +1214,20 @@ namespace gnubase::engine
 			type == ControllerType::Registered || type == ControllerType::Assignable;
 	}
 
+	// Where a controller event was before quantizing moved it with a note (#2812), where quantizing put it, and the
+	// note it followed.
+	struct ControllerQuantizeOrigin
+	{
+		time::Ticks position = 0;
+		time::Ticks movedTo = 0;
+		ObjectId note = 0;
+	};
+
+	inline bool operator==(const ControllerQuantizeOrigin& a, const ControllerQuantizeOrigin& b)
+	{
+		return std::tie(a.position, a.movedTo, a.note) == std::tie(b.position, b.movedTo, b.note);
+	}
+
 	struct Controller
 	{
 		ObjectId id = 0;
@@ -1209,6 +1241,7 @@ namespace gnubase::engine
 		bool muted = false;                            // Articulation: muted (#1684, p. 1289), it selects no sound slot
 		ControllerCurve curve = ControllerCurve::Step; // canCurve types: how it changes from the event before it
 		double bend = 0.0; // canCurve types: -1 to 1, a ramp's curve, 0 straight (p. 1182); positive bulges up
+		std::optional<ControllerQuantizeOrigin> quantizeOrigin; // set while quantizing moved it with a note
 	};
 
 	// Holds notes and controllers on an instrument or MIDI track. Notes and controllers outside it are not played.
@@ -2708,12 +2741,18 @@ namespace gnubase::engine
 				b.created);
 	}
 
+	inline bool operator==(const OfflineProcess& a, const OfflineProcess& b)
+	{
+		return std::tie(a.id, a.type, a.bypass, a.start, a.end, a.settings) ==
+			std::tie(b.id, b.type, b.bypass, b.start, b.end, b.settings);
+	}
+
 	inline bool operator==(const Clip& a, const Clip& b)
 	{
 		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.snapPoint, a.regions, a.hitpoints,
-				   a.hitpointFilter, a.warp) ==
+				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes) ==
 			std::tie(b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.snapPoint, b.regions, b.hitpoints,
-				b.hitpointFilter, b.warp);
+				b.hitpointFilter, b.warp, b.sourceMedia, b.processes);
 	}
 
 	inline bool operator==(const PoolFolder& a, const PoolFolder& b)
@@ -2788,9 +2827,9 @@ namespace gnubase::engine
 	inline bool operator==(const Controller& a, const Controller& b)
 	{
 		return std::tie(a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted,
-				   a.curve, a.bend) ==
+				   a.curve, a.bend, a.quantizeOrigin) ==
 			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted, b.curve,
-				b.bend);
+				b.bend, b.quantizeOrigin);
 	}
 
 	// A MIDI part's own properties, without its notes and controllers.

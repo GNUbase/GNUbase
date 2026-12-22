@@ -159,7 +159,10 @@ namespace
 		note(12, 3 * g_quarter, 2 * g_quarter, 67, 0x0100, g_defaultReleaseVelocity, 0);
 		const auto controller = [&part](ObjectId id, Ticks position, ControllerType type, uint8_t number,
 									uint32_t value, uint8_t channel, Bytes data = {})
-		{ part.controllers[id] = Controller{id, position, type, number, value, channel, std::move(data), {}}; };
+		{
+			part.controllers[id] =
+				Controller{id, position, type, number, value, channel, std::move(data), {}, {}, {}, {}, {}};
+		};
 		controller(20, 0, ControllerType::Program, 5, 130, 0);
 		controller(21, 0, ControllerType::Control, 7, midi::controllerFromMidi1(90), 0);
 		controller(22, g_quarter, ControllerType::PitchBend, 0, midi::pitchBendFromMidi1(0x2100), 1);
@@ -814,9 +817,9 @@ TEST_CASE("MIDI file export leaves poly pressure ramp values in the gap between 
 		0.0, -1, false, {}, {}, {}, {}};
 	part.notes[2] = Note{2, 2 * g_quarter, g_quarter / 2, 60, midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity,
 		{}, 1.0, 0.0, -1, false, {}, {}, {}, {}};
-	Controller from{3, 0, ControllerType::PolyPressure, 60, midi::controllerFromMidi1(0), 0, {}, {}};
+	Controller from{3, 0, ControllerType::PolyPressure, 60, midi::controllerFromMidi1(0), 0, {}, {}, {}, {}, {}, {}};
 	Controller to{4, (2 * g_quarter) + (g_quarter / 4), ControllerType::PolyPressure, 60,
-		midi::controllerFromMidi1(127), 0, {}, {}, false, ControllerCurve::Ramp};
+		midi::controllerFromMidi1(127), 0, {}, {}, false, ControllerCurve::Ramp, {}, {}};
 	part.controllers = {{from.id, from}, {to.id, to}};
 	const midifile::Import imported =
 		midifile::importFile(midifile::read(midifile::write(midifile::exportProject(project, {}))));
@@ -1025,8 +1028,8 @@ TEST_CASE("MIDI file export leaves out muted parts, muted notes and muted contro
 	};
 	const auto controller = [](MidiPart& part, ObjectId id, Ticks position, uint16_t number, bool muted)
 	{
-		part.controllers[id] =
-			Controller{id, position, ControllerType::Control, number, midi::controllerFromMidi1(90), 0, {}, {}, muted};
+		part.controllers[id] = Controller{
+			id, position, ControllerType::Control, number, midi::controllerFromMidi1(90), 0, {}, {}, muted, {}, {}, {}};
 	};
 	MidiPart& played = addPart(project, 3, 0, 4 * g_quarter);
 	note(played, 10, 0, 60, false);

@@ -182,6 +182,7 @@ add_executable(gnubase-tests
 	noteexpression_tests.cpp
 	noteexpression_ui_tests.cpp
 	nudge_tests.cpp
+	offlineprocessing_tests.cpp
 	onscreenkeyboard_tests.cpp
 	parameter_tests.cpp
 	parametercontrollers_tests.cpp
