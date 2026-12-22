@@ -31,6 +31,12 @@ The tempo track, its tempo events and ramps, the project tempo modes and tap tem
   (`transport.get` `start`), `cursor` at the cursor; `project` sets the project tempo (the first tempo event in tempo
   track mode, the fixed tempo otherwise); `display` changes nothing; `auto` sets the project tempo in fixed tempo mode,
   else adds an event at the selection, at the playback start while playing, or at the cursor.
+- **Lock** (p. 162): `track.set` `lock` on the tempo track. While it is on, no command changes the tempo track's
+  events: `tempo.add`, `tempo.set`, `tempo.remove`, a tapped tempo, tempo detection and calculation, time warp, Process
+  Tempo and Bars, tempo track and MIDI file imports, and in tempo track mode `project.set` `tempo`, also inside
+  `history.transaction`. A command that leaves the events as they are, such as an import of the project's own, still
+  runs, and the fixed tempo still changes. Undo and redo aren't edits, and the mode still switches. GNUbase's entry
+  keeps the lock with the track.
 - **The tempo track** is a track type (`tempo`): a project has one at most, without a channel, at the top level. It
   only shows the tempo, which is the project's: removing it keeps the tempo, and its events wait in the project.
 - **Files**: GNUbase's entry keeps the mode and both tempos (`tempoTrackActive`, `tempoTrack`, `fixedTempo`), and the
@@ -83,9 +89,13 @@ The tempo track, its tempo events and ramps, the project tempo modes and tap tem
   them, without searching the list for them (#1406). A tempo typed (`ui::currentTempoCommand`) sets the fixed tempo
   (`project.set` `tempo`), or changes the tempo event at or before the cursor (`tempo.set`), the first one in a project
   without tempo changes.
-- **The tempo track's controls** (p. 162), in the track list (the user setting `ui.trackControls`, all three by
-  default): Activate Tempo Track (`tempoTrack`), Current Tempo (`currentTempo`, a text field that takes a tempo with
+- **The tempo track's controls** (p. 162), in the track list (the user setting `ui.trackControls`, all four by
+  default): Activate Tempo Track (`tempoTrack`), Lock (`tempoLock`, `.checked` while on), Current Tempo (`currentTempo`, a text field that takes a tempo with
   Enter) and Type of New Tempo Points (`tempoType`, a drop-down list for `editing.tempoType`).
+- **Delete and Backspace** (`edit.delete`) remove the tempo events selected on the lane but the first, in one undo
+  step (p. 1452). The project window selects events, markers, a range, tempo events, time signature events or arranger
+  events, one of them at a time, so they remove what was selected last; a lane that isn't shown has none selected. An
+  edit the engine refuses, such as while the track is locked, shows why in the event display's `#edit-refused`.
 - **Select All Events** (p. 1450): the UI command `tempo.selectAll`, in the track list's context menu, selects every
   tempo event on the lane while the tempo track is selected.
 - **Insert Tempo Event at Cursor** (pp. 1452-1453): the UI command `tempo.insertAtCursor`, without a key until the user
@@ -127,10 +137,9 @@ The tempo track, its tempo events and ramps, the project tempo modes and tap tem
 ## Not yet
 
 The tempo event editor's smart controls for tilting, compressing and scaling a selection of events (p. 1450), the
-editor's zoom and auto-scroll, visible tempo limits of the user's own, Lock, tempo recording (p. 1453) and reading the
+editor's zoom and auto-scroll, visible tempo limits of the user's own, tempo recording (p. 1453) and reading the
 reference's own tempo track files. Process Tempo, Process Bars and time warp are [time-warp.md](time-warp.md)'s. Tempo
-detection and tempo from MIDI are [tempo-detection.md](tempo-detection.md)'s. The selected events on the tempo track's
-lane are removed with the erase tool, not with Backspace, which deletes the selected events and parts. The key command
+detection and tempo from MIDI are [tempo-detection.md](tempo-detection.md)'s. The key command
 for Tap Tempo (Shift and Space) is not bound.
 
 ## Tests
@@ -139,7 +148,7 @@ for Tap Tempo (Shift and Space) is not bound.
 linear ones staying when tempo events are added, moved and removed, ramps, the first event, simultaneous moves, events
 at the cursor, `editing.tempoType`, every tap tempo mode, saving and loading, and tempo track files: the round trip with
 time signature events from fixed tempo mode, the tempo modes after an import, undo, the same file exported again, a
-failed export, and files that aren't tempo track files. `tests/transport_tests.cpp`: the playback start in
+failed export, files that aren't tempo track files, and Lock refusing every edit of the events. `tests/transport_tests.cpp`: the playback start in
 `transport.get`. `tests/tempotrack_ui_tests.cpp`: the visible tempos, the tapped tempo, the curve on the tempo track's
 lane with clicks that add, drag and erase events, the draw tool adding one event on a click and several along a drag in
 one undo step, snapped to the grid without duplicates, also in the tempo track editor, the lane and the tempo track
@@ -147,8 +156,9 @@ editor snapping new and moved tempo events to the project's grid and falling bac
 other tempo events and to the cursor with those snap types, the tempo track editor with Mod+T, its toolbar, info line
 and tools, its Current Tempo following the cursor again after a tempo was typed in it, and its rectangle selecting
 events, Shift-click taking a selected one out, Activate Tempo Track in the track list and the transport bar, Tap Tempo,
-also at a selected part, and File > Export and File > Import > Tempo Track through the file dialog.
-`tests/tracklist_tests.cpp`: the track list's commands leaving the tempo track out. `tests/tempocontrols_ui_tests.cpp`
+also at a selected part, File > Export and File > Import > Tempo Track through the file dialog, and Delete and
+Backspace on the project window's lane with the other selections and a locked track.
+`tests/tracklist_tests.cpp`: the track list's commands leaving the tempo track out, and its Lock. `tests/tempocontrols_ui_tests.cpp`
 (#680, #831, #1338, #1406): Current Tempo and the command that changes it, in the transport bar, on the tempo track and
 in the tempo track editor, during playback as well as at the cursor, the Tap Tempo message for every mode, in the
 project window and in the transport panel, the fixed tempo line, selecting events with Shift, Ctrl and a rectangle, also

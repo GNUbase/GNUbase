@@ -110,8 +110,10 @@ namespace gnubase::ui
 		void onSelect(std::function<void()> handler) { m_onSelect = std::move(handler); }
 		// Selects every tempo event (Select All Events, reference manual p. 1450).
 		void selectAll();
-		// Removes the selected tempo events but the first (Backspace and Delete in the tempo track editor).
-		void removeSelected();
+		// Removes the selected tempo events but the first (Backspace and Delete); whether any were selected.
+		bool removeSelected();
+		// Told why the engine refused an edit, such as while the tempo track is locked.
+		void onRefusal(std::function<void(const std::string&)> handler) { m_onRefusal = std::move(handler); }
 
 	private:
 		// A point of a draw stroke: its time in seconds and its tempo in BPM.
@@ -158,6 +160,8 @@ namespace gnubase::ui
 		// The tempo event within reach of a point in pixels, by position.
 		std::optional<int64_t> hit(Rml::Vector2f mouse) const;
 		void select(std::vector<int64_t> positions);
+		// Sends an edit, telling onRefusal if the engine refuses it; done runs after one that went through.
+		void send(const char* command, engine::Json parameters, std::function<void()> done = {});
 
 		EngineBinding& m_binding;
 		Rml::ObserverPtr<Rml::Element> m_element;
@@ -172,6 +176,8 @@ namespace gnubase::ui
 		SnapFunction m_snap;
 		std::vector<int64_t> m_selection;
 		std::function<void()> m_onSelect;
+		std::function<void(const std::string&)> m_onRefusal;
+		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the binding's answers after it went
 		std::optional<Drag> m_drag;
 	};
 
@@ -213,8 +219,8 @@ namespace gnubase::ui
 	// #tempo-value (its tempo, typed) and #tempo-ramp (ramp or jump). #signature-area under the ruler is the time
 	// signature display, a ui::SignatureRow with the editor's tools (pp. 1468-1469); #signature-info shows its first
 	// selected event instead: #signature-position (its bar) and #signature-value (its signature, typed); the
-	// notification #edit-refused says why the engine refused a move or a signature there. Backspace and Delete remove
-	// the selected events. Use it on the UI thread; the engine and the binding must outlive it.
+	// notification #edit-refused says why the engine refused an edit of tempo or time signature events. Backspace and
+	// Delete remove the selected events. Use it on the UI thread; the engine and the binding must outlive it.
 	class TempoEditor final : private Rml::EventListener
 	{
 	public:

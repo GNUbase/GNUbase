@@ -237,7 +237,7 @@ namespace gnubase::engine
 			const auto bar = parameters.at("bar").get<int64_t>();
 			const auto bars = parameters.at("bars").get<int64_t>();
 			require(bar >= 0 && bars >= 1, "bar must not be negative and bars at least 1");
-			require(!signatureTrackLocked(project), "the signature track is locked");
+			require(!trackLocked(project, TrackType::Signature), "the signature track is locked");
 			const std::string type = parameters.at("type").get<std::string>();
 			const time::TimeSignature signature = signatureFrom(parameters);
 			const time::SignatureMap& map = project.signatures;

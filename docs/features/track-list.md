@@ -140,7 +140,7 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   both takes the room from the track list once the event display is at its minimum.
 - **Name and controls widths** (p. 191). The user setting `ui.trackWidths` has the track name's width for every track
   type (`name`, 20 to 400 dp) and each type's controls area width (`controls`, 0 to 800 dp). Defaults are 120 dp,
-  including the transpose track, except marker and ruler controls at 140 dp, tempo at 144 dp so its three controls fit
+  including the transpose track, except marker and ruler controls at 140 dp, tempo at 168 dp so its four controls fit
   on one line, and chord and arranger at 160 dp ([arranger.md](arranger.md)). A missing width uses the setting's default
   for that type, in both the track list and its settings dialog (#857). Widths outside the limits, such as those a later
   GNUbase widened them to, are held at the limits when the settings file is read. The name and controls area are as wide
@@ -209,7 +209,7 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
   [signature-track.md](signature-track.md)), a fixed set (p. 189) that the track controls settings dialog doesn't list
   and keeps as `ui.trackControls` has it. The tempo track's controls are `tempoTrack`, Activate Tempo Track
-  (`project.set` `tempoTrackActive`), `currentTempo`, Current Tempo, a text field with the tempo at the project cursor,
+  (`project.set` `tempoTrackActive`), `tempoLock`, Lock (`track.set` `lock`), `currentTempo`, Current Tempo, a text field with the tempo at the project cursor,
   following it during playback, that takes a tempo typed with Enter, and `tempoType`, Type of New Tempo Points, a
   drop-down list for `editing.tempoType` ([tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`,
   `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)), marker tracks

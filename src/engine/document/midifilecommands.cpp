@@ -412,7 +412,7 @@ namespace gnubase::engine
 		{
 			throw CommandError(error.what());
 		}
-		require(!parameters.value("tempo", true) || !signatureTrackLocked(project) ||
+		require(!parameters.value("tempo", true) || !trackLocked(project, TrackType::Signature) ||
 				imported.signatures == project.signatures,
 			"the signature track is locked: import with tempo false to keep its time signature events");
 		if (singlePart && !imported.tracks.empty())

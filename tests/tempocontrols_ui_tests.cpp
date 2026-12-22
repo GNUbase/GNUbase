@@ -473,7 +473,7 @@ TEST_CASE("the tempo track's Current Tempo and Type of New Tempo Points in the t
 		return found.empty() ? std::string() : found[0].value("value", std::string());
 	};
 	REQUIRE(app.waitUntil([&value] { return value() == "120.000"; }));
-	CHECK(elements(app, row + " button[control]").size() == 1); // Activate Tempo Track
+	CHECK(elements(app, row + " button[control]").size() == 2); // Activate Tempo Track and Lock
 	REQUIRE(elements(app, row + " select.tempo-type").size() == 1);
 
 	// In fixed tempo mode it is the fixed tempo, which it changes; what isn't a tempo goes.

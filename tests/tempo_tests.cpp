@@ -1042,6 +1042,38 @@ TEST_CASE("tempo events ramp or jump, and the first one stays", "[unit]")
 	CHECK(atCursor.at("tempo").at("tempoTrack").size() == 4);
 }
 
+TEST_CASE("the tempo track's Lock refuses every edit that would change its events", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId tempo = addTrack(client, {{"type", "tempo"}});
+	run(client, "project.set", {{"tempoTrackActive", true}});
+	run(client, "tempo.add", point(4, 90.0));
+	run(client, "track.set", {{"track", tempo}, {"lock", true}});
+	const Json events = run(client, "project.get").at("tempoTrack");
+	const auto locked = ContainsSubstring("the tempo track is locked");
+	CHECK_THAT(reject(client, "tempo.add", point(8, 100.0)), locked);
+	CHECK_THAT(reject(client, "tempo.set", {{"events", {{{"position", 0}, {"bpm", 100.0}}}}}), locked);
+	CHECK_THAT(reject(client, "tempo.remove", {{"positions", {4 * g_ticksPerQuarter}}}), locked);
+	CHECK_THAT(reject(client, "tempo.tap", {{"bpm", 100.0}, {"mode", "cursor"}}), locked);
+	// In tempo track mode the project tempo is the track's first event.
+	CHECK_THAT(reject(client, "project.set", {{"tempo", 100.0}}), locked);
+	CHECK_THAT(
+		reject(client, "history.transaction",
+			{{"description", "Draw"}, {"commands", {{{"command", "tempo.add"}, {"parameters", point(8, 100.0)}}}}}),
+		locked);
+	CHECK(run(client, "project.get").at("tempoTrack") == events);
+
+	// The fixed tempo isn't the track's.
+	run(client, "project.set", {{"tempoTrackActive", false}});
+	run(client, "project.set", {{"tempo", 100.0}});
+	CHECK(run(client, "project.get").at("tempoTrack") == events);
+
+	run(client, "track.set", {{"track", tempo}, {"lock", false}});
+	run(client, "tempo.add", point(8, 100.0));
+	CHECK(run(client, "project.get").at("tempoTrack").size() == 3);
+}
+
 TEST_CASE("new tempo events ramp, jump or follow the event before them by the user setting", "[unit]")
 {
 	Engine engine; // with user settings in memory

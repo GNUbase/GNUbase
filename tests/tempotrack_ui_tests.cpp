@@ -720,7 +720,7 @@ TEST_CASE("the tempo track's Activate Tempo Track and the transport bar's switch
 	const auto tempo = app.call("track.add", {{"type", "tempo"}}).at("track").at("id").get<uint64_t>();
 	const std::string button = "#track-list listitem[value=\"" + std::to_string(tempo) + "\"] button.tempoTrack";
 	REQUIRE(app.waitUntil([&app, &button] { return !app.ui().dom(std::nullopt, button, 0).at("elements").empty(); }));
-	CHECK(app.ui().dom(std::nullopt, "#track-list listitem button[control]", 0).at("elements").size() == 1);
+	CHECK(app.ui().dom(std::nullopt, "#track-list listitem button[control]", 0).at("elements").size() == 2); // and Lock
 
 	app.ui().click(std::nullopt, {button, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tempoTrackActive") == true; }));
@@ -735,6 +735,74 @@ TEST_CASE("the tempo track's Activate Tempo Track and the transport bar's switch
 	app.ui().click(std::nullopt, {"#transport-bar #tempo-track", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tempoTrackActive") == false; }));
 	REQUIRE(app.waitUntil([&] { return !checked(button) && !checked("#transport-bar #tempo-track"); }));
+}
+
+TEST_CASE("on the project window's tempo lane, Delete removes the tempo events selected last", "[ui]")
+{
+	test::UiApp app{{1000, 600}};
+	app.appUi().showProject();
+	const uint64_t tempo = app.call("track.add", {{"type", "tempo"}}).at("track").at("id").get<uint64_t>();
+	app.call("project.set", {{"tempoTrackActive", true}});
+	app.call("tempo.add", {{"position", 4 * g_quarter}, {"bpm", 100.0}});
+	app.call("tempo.add", {{"position", 8 * g_quarter}, {"bpm", 140.0}});
+	const uint64_t marker = app.call("marker.add", {{"position", "cursor"}}).at("marker").at("id").get<uint64_t>();
+	ui::TempoCurve& curve = app.appUi().tempoLane()->curve();
+	ui::MarkerLines& markers = *app.appUi().markerLines();
+	const auto points = [&curve]
+	{
+		Rml::ElementList found;
+		curve.element()->QuerySelectorAll(found, ".tempo-point");
+		return found;
+	};
+	REQUIRE(app.waitUntil([&] { return points().size() == 3 && curve.element()->GetOffsetHeight() > 0.0F; }));
+	REQUIRE(app.waitUntil([&markers] { return !markers.loading(); }));
+	const auto events = [&app] { return app.call("project.get").at("tempoTrack"); };
+	const auto click = [&app](Rml::Element& element)
+	{
+		app.ui().click(std::nullopt, centre(element), ui::MouseButton::Left, 1, {});
+		app.shell().step(milliseconds(0));
+	};
+
+	// A marker, then a tempo event: Delete removes the event, which was selected last.
+	markers.pick({marker});
+	click(*points()[1]);
+	REQUIRE(curve.selection() == std::vector<int64_t>{4 * g_quarter});
+	CHECK(markers.selection().empty());
+	app.ui().key(std::nullopt, "Delete");
+	REQUIRE(app.waitUntil([&] { return events().size() == 2; }));
+	CHECK(app.call("project.get").at("markers").size() == 1);
+
+	// And the other way round.
+	REQUIRE(app.waitUntil([&] { return points().size() == 2; }));
+	click(*points()[1]);
+	REQUIRE(!curve.selection().empty());
+	markers.pick({marker});
+	CHECK(curve.selection().empty());
+
+	// Backspace removes all selected ones but the first, in one undo step.
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return points().size() == 3; }));
+	curve.selectAll();
+	CHECK(markers.selection().empty());
+	app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return events().size() == 1; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return points().size() == 3; }));
+
+	// While the track is locked nothing goes, and the display says why.
+	app.call("track.set", {{"track", tempo}, {"lock", true}});
+	curve.selectAll();
+	app.ui().key(std::nullopt, "Delete");
+	const Rml::Element* refusal = curve.element()->GetOwnerDocument()->GetElementById("edit-refused");
+	REQUIRE(refusal != nullptr);
+	REQUIRE(app.waitUntil(
+		[refusal] { return refusal->GetAttribute<Rml::String>("text", "").find("locked") != Rml::String::npos; }));
+	CHECK(events().size() == 3);
+
+	// A lane that goes keeps none selected.
+	app.call("track.remove", {{"track", tempo}});
+	REQUIRE(app.waitUntil([&curve] { return curve.element()->IsClassSet("hidden"); }));
+	CHECK(curve.selection().empty());
 }
 
 TEST_CASE("Tap Tempo sets the tempo the taps beat once they stop", "[ui]")

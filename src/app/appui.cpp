@@ -848,14 +848,15 @@ namespace gnubase::app
 					m_keyboard.reset(); // so too: its notes end
 				if (m_markers && m_shell.find(m_markersWindow) == nullptr)
 					m_markers.reset(); // its project subscriptions and playback watch end with its window
-				// The project window selects events, markers, arranger or time signature events: an event selected
-				// deselects the others.
+				// The project window selects events, markers, arranger, tempo or time signature events: an event
+				// selected deselects the others.
 				if (m_eventDisplay && m_markerLines && m_eventDisplay->selection() != m_eventSelection)
 				{
 					m_eventSelection = m_eventDisplay->selection();
 					if (!m_eventSelection.empty())
 					{
 						m_markerLines->deselect();
+						deselectTempoEvents();
 						if (m_arrangerLane)
 							m_arrangerLane->deselect();
 						if (m_signatureLane)
@@ -867,6 +868,7 @@ namespace gnubase::app
 				if (m_eventDisplay && m_markerLines && !m_eventDisplay->selectedPoints().empty())
 				{
 					m_markerLines->deselect();
+					deselectTempoEvents();
 					if (m_arrangerLane)
 						m_arrangerLane->deselect();
 					if (m_signatureLane && !m_signatureLane->row().selection().empty())
@@ -887,6 +889,7 @@ namespace gnubase::app
 						if (range)
 						{
 							m_markerLines->deselect();
+							deselectTempoEvents();
 							if (m_arrangerLane)
 								m_arrangerLane->deselect();
 							if (m_signatureLane)
@@ -2793,6 +2796,12 @@ namespace gnubase::app
 			m_transportPanel.controls->edit(field);
 	}
 
+	void AppUi::deselectTempoEvents()
+	{
+		if (m_tempoLane && !m_tempoLane->curve().selection().empty())
+			m_tempoLane->curve().setSelection({});
+	}
+
 	void AppUi::releaseProject()
 	{
 		m_markerLines.reset();
@@ -2982,6 +2991,7 @@ namespace gnubase::app
 				// Delete deletes what was selected last.
 				if (selection.empty())
 					return;
+				deselectTempoEvents();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
 				if (m_arrangerLane)
@@ -2993,6 +3003,7 @@ namespace gnubase::app
 		m_signatureLane->onSelect(
 			[this, deselectPoints]
 			{
+				deselectTempoEvents();
 				if (m_markerLines)
 					m_markerLines->deselect();
 				if (m_arrangerLane)
@@ -3001,10 +3012,37 @@ namespace gnubase::app
 				if (m_eventDisplay && m_eventDisplay->range())
 					m_eventDisplay->setRange(std::nullopt);
 			});
+		// And tempo events selected on their lane: everything else goes (#2859).
+		m_tempoLane->curve().onRefusal(
+			[this](const std::string& error)
+			{
+				if (m_eventDisplay)
+					m_eventDisplay->showRefusal(error);
+			});
+		m_tempoLane->curve().onSelect(
+			[this, deselectPoints]
+			{
+				if (m_tempoLane->curve().selection().empty())
+					return;
+				if (m_markerLines)
+					m_markerLines->deselect();
+				if (m_arrangerLane)
+					m_arrangerLane->deselect();
+				if (m_signatureLane)
+					m_signatureLane->row().setSelection({});
+				deselectPoints();
+				if (m_eventDisplay)
+				{
+					m_eventDisplay->select({});
+					if (m_eventDisplay->range())
+						m_eventDisplay->setRange(std::nullopt);
+				}
+			});
 		// And arranger events selected on their lane: the events and the time signature events too (#2076).
 		m_arrangerLane->onSelect(
 			[this, deselectPoints]
 			{
+				deselectTempoEvents();
 				if (m_markerLines)
 					m_markerLines->deselect();
 				if (m_signatureLane)
@@ -3096,6 +3134,7 @@ namespace gnubase::app
 				// clicked in it (#606).
 				if (!m_eventDisplay->selection().empty())
 					m_eventDisplay->select({});
+				deselectTempoEvents();
 				if (m_arrangerLane)
 					m_arrangerLane->deselect();
 				if (m_signatureLane)
@@ -4655,9 +4694,11 @@ namespace gnubase::app
 			m_sampleEditor.editor->process(id.substr(5));
 			return;
 		}
-		// Delete removes the selected markers, time signature or arranger events, which the project
+		// Delete removes the selected markers, tempo, time signature or arranger events, which the project
 		// window selects instead of events.
 		if (id == "edit.delete" && m_markerLines && m_markerLines->removeSelected())
+			return;
+		if (id == "edit.delete" && m_tempoLane && m_tempoLane->curve().removeSelected())
 			return;
 		if (id == "edit.delete" && m_signatureLane && m_signatureLane->row().removeSelected())
 			return;

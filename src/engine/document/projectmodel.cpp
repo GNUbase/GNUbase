@@ -2208,7 +2208,8 @@ namespace gnubase::engine
 			}
 			if (parameters.contains("lock"))
 			{
-				require(track.type == TrackType::Signature, "only the signature track has a lock");
+				require(track.type == TrackType::Signature || track.type == TrackType::Tempo,
+					"only the tempo and signature tracks have a lock");
 				track.lock = parameters.at("lock").get<bool>();
 			}
 			if (parameters.contains("showClickPatterns"))
@@ -6206,7 +6207,20 @@ namespace gnubase::engine
 		}
 
 		if (!action.empty())
+		{
+			// The tempo track's Lock (reference manual p. 162): no edit changes its events while it is on (#2859),
+			// whichever command it is, also in a transaction. The signature track's commands check theirs themselves.
+			handler = [edit = std::move(handler)](Project& project, CommandContext& context)
+			{
+				if (!trackLocked(project, TrackType::Tempo))
+					return edit(project, context);
+				const time::TempoMap events = project.tempoTrack();
+				Json result = edit(project, context);
+				require(project.tempoTrack() == events, "the tempo track is locked");
+				return result;
+			};
 			m_edits[info.name] = {info, handler};
+		}
 		const bool finishesRender = info.name == "track.finishRender";
 		engine.registerCommand(std::move(info),
 			[this, action = std::move(action), handler = std::move(handler), finishesRender, merge = std::move(merge)](
