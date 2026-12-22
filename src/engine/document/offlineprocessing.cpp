@@ -641,6 +641,7 @@ namespace gnubase::engine
 			}
 			const ObjectId original = clip.sourceMedia != 0 ? clip.sourceMedia : clip.media;
 			clip.sourceMedia = stack.empty() ? 0 : original;
+			project.replacedMedia.insert(clip.media); // the last rendering, or the original, which stays the source
 			clip.media = original;
 			if (parameters.contains("rendered"))
 			{
@@ -833,6 +834,7 @@ namespace gnubase::engine
 				Clip& clip = found->second;
 				require(!clip.processes.empty(), "the clip has no offline processing");
 				clip.processes.clear();
+				project.replacedMedia.insert(clip.sourceMedia);
 				clip.sourceMedia = 0;
 				context.emit("clip.changed", {{"clip", toJson(project, clip)}});
 				return Json{{"clip", clip.id}};

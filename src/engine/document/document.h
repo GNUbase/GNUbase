@@ -2436,7 +2436,7 @@ namespace gnubase::engine
 		// Reserves the last signed integer for nextId; throws when Lua could no longer receive a positive id.
 		ObjectId newId();
 
-		// The replacedMedia that no clip uses, which only undo brings back: a saved project leaves these files out.
+		// The replacedMedia that no clip uses or renders from, which only undo brings back: saved files leave them out.
 		std::set<ObjectId> supersededMedia() const;
 
 		// Every track id from top to bottom, folders before the tracks they contain.

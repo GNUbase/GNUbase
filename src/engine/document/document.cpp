@@ -77,7 +77,10 @@ namespace gnubase::engine
 	{
 		std::set<ObjectId> superseded = replacedMedia;
 		for (const auto& [id, clip] : clips)
+		{
 			superseded.erase(clip.media);
+			superseded.erase(clip.sourceMedia);
+		}
 		return superseded;
 	}
 

@@ -692,3 +692,55 @@ TEST_CASE("media.removeMissing removes a processed clip whose source file is mis
 	CHECK(restored.at("sourceMedia") == f.original);
 	CHECK(restored.at("processes").size() == 1);
 }
+
+TEST_CASE("a saved project has a processed clip's source and last rendering, none before (#2831)", "[integration]")
+{
+	Fixture f(ramp());
+	const std::string song = (f.dir.path() / "song.dawproject").u8string();
+	const auto saved = [&f, &song]
+	{
+		f.call("project.save");
+		size_t files = 0;
+		for (const auto& [name, bytes] : test::readZip(song))
+			files += name.rfind("audio/", 0) == 0 ? 1 : 0;
+		CHECK(Json::parse(test::readZip(song).at("gnubase.json")).at("project").at("media").size() == files);
+		return files;
+	};
+
+	f.add("gain", {{"gain", -6.0}});
+	f.add("reverse");
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", f.processId(0)}, {"settings", {{"gain", -12.0}}}});
+	const test::Audio processed = f.played();
+	CHECK(saved() == 2); // the source and the rendering the clip plays
+
+	// Undo still has the renderings in between, and a save then keeps the one the clip plays again.
+	f.call("history.undo");
+	f.call("history.undo");
+	CHECK(f.played().frames() == g_frames);
+	CHECK(saved() == 2);
+	f.call("history.redo");
+	f.call("history.redo");
+	CHECK(test::compareAudio(f.played(), processed, 0.0F).equal);
+
+	// Without processes the clip plays its source alone, and made permanent its rendering alone.
+	f.call("clip.makeProcessingPermanent", {{"clip", f.clip}});
+	CHECK(saved() == 1);
+	f.call("history.undo");
+	CHECK(saved() == 2);
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	CHECK(saved() == 1);
+	CHECK(test::compareAudio(f.played(), ramp(), 0.0F).equal);
+}
+
+TEST_CASE("a loaded project leaves out the source of processing made permanent (#2831)", "[integration]")
+{
+	Fixture f(ramp());
+	const std::string song = (f.dir.path() / "song.dawproject").u8string();
+	f.add("reverse");
+	f.call("project.save");
+	f.call("project.load", {{"path", song}});
+	f.call("clip.makeProcessingPermanent", {{"clip", f.clip}});
+	f.call("project.save");
+	f.call("project.load", {{"path", song}});
+	CHECK(f.call("project.get").at("media").size() == 1);
+}

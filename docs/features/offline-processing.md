@@ -16,7 +16,9 @@ The rendering is a cancellable job (`clip.process`) that writes into the project
 recordings for a project without a file) and ends with the internal edit `clip.applyProcessing`, one undo step. It fails
 if the project changed while it ran. An undo brings the earlier stack and the earlier rendered file back without
 rendering. The source file stays in the pool, also when `pool.removeUnused` runs, and is saved, backed up and archived
-with the project like any media file.
+with the project like any media file. Saved projects and backups leave out the renderings the stack has replaced, and
+the source after the processing was made permanent, unless a clip still uses them ([project-files.md](project-files.md),
+#2831).
 
 All events that play the clip hear its processing, shared copies included. Locked events or parts and frozen tracks
 refuse it. Processes keep the clip's length, so events, regions, hitpoints, fades and warp stay where they are.
