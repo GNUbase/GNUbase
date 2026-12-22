@@ -903,9 +903,9 @@ namespace
 	// to the OMF file is one no clip plays.
 	void writeOmf(const fs::path& path, const std::vector<uint8_t>& kick, bool bigEndian, bool referenceLists,
 		bool wideOffsets = false, bool objectFirst = false, bool classLast = false,
-		bool referenceListAfterValue = false)
+		bool referenceListAfterValue = false, bool large = false)
 	{
-		OmfWriter omf(bigEndian, referenceLists, wideOffsets, objectFirst, classLast, referenceListAfterValue);
+		OmfWriter omf(bigEndian, referenceLists, wideOffsets, objectFirst, classLast, referenceListAfterValue, large);
 		const auto kind = [&omf](const char* id)
 		{
 			const uint32_t definition = omf.add("DDEF");
@@ -1083,20 +1083,24 @@ TEST_CASE("omfFile.import reads 8-byte value offsets, reference list IDs before 
 	"[integration]")
 {
 	const bool bigEndian = GENERATE(false, true);
-	INFO("big-endian " << bigEndian);
+	// The form of files of 4 GiB or more (#2793): the 48-byte label and 8-byte offsets and lengths.
+	const bool large = GENERATE(false, true);
+	INFO("big-endian " << bigEndian << ", large " << large);
 	const test::TempDir dir;
 	writeFile(dir.path() / "source" / "kick.wav", 48000, 1);
 	writeFile(dir.path() / "mix" / "snare.wav", 44100, 2, 44100.0);
 	writeFile(dir.path() / "mix" / "hat.wav", 4800, 1);
 	const std::vector<uint8_t> kick = fileBytes(dir.path() / "source" / "kick.wav");
 	const std::string file = utf8(dir.path() / "mix" / "mix.omf");
-	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, true, true, true, true);
+	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, true, true, true, true, false, large);
 
 	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
 	Client client(engine);
 	const Json result = run(client, "omfFile.import", {{"file", file}});
 	REQUIRE(result.at("tracks").size() == 2);
 	REQUIRE(result.at("events").size() == 3);
+	// The embedded kick, written in two pieces.
+	CHECK(fileBytes(dir.path() / "settings" / "Recordings" / "kick.wav") == kick);
 	const Json project = run(client, "project.get");
 	struct Expected
 	{

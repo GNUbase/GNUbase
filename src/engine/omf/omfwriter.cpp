@@ -148,12 +148,15 @@ namespace gnubase::engine::omf
 				append(bytes, number(operand, 4));
 			put(bytes);
 		};
-		// TOC codes 7 and 8: an 8-byte offset and a 4-byte length.
+		// TOC codes 7 and 8: an 8-byte offset and a 4-byte length. The large form has codes 25 and 26 instead, with an
+		// 8-byte length, and here a filler byte (0xFF) before each.
 		const auto entryWide = [&](uint8_t code, uint64_t offset, uint64_t length)
 		{
 			std::vector<uint8_t> bytes{code};
+			if (m_large)
+				bytes = {0xFF, static_cast<uint8_t>(code + 18)};
 			append(bytes, number(offset, 8));
-			append(bytes, number(length, 4));
+			append(bytes, number(length, m_large ? 8 : 4));
 			put(bytes);
 		};
 		const auto value = [&](const Property& property)
@@ -181,9 +184,9 @@ namespace gnubase::engine::omf
 				put(immediate);
 				return;
 			}
-			else if (m_wideOffsets && property.bytes.size() >= 8)
+			else if ((m_wideOffsets || m_large) && property.bytes.size() >= 8)
 			{
-				// Two pieces, to exercise continuations (TOC code 8) too.
+				// Two pieces, to exercise continuations (TOC codes 8 and 26) too.
 				const size_t half = property.bytes.size() / 2;
 				write(reinterpret_cast<const char*>(property.bytes.data()), static_cast<std::streamsize>(half));
 				if (dataSize > std::numeric_limits<uint32_t>::max())
@@ -204,7 +207,7 @@ namespace gnubase::engine::omf
 			}
 			if (dataSize > std::numeric_limits<uint32_t>::max())
 				throw Error("the OMF file would be larger than 4 GiB: export media file references instead");
-			if (m_wideOffsets)
+			if (m_wideOffsets || m_large)
 				entryWide(7, start, dataSize - start);
 			else
 				entry(5, {start, dataSize - start});
@@ -269,13 +272,19 @@ namespace gnubase::engine::omf
 			if (dataSize + toc.size() > std::numeric_limits<uint32_t>::max())
 				throw Error("the OMF file would be larger than 4 GiB: export media file references instead");
 			std::vector<uint8_t> label = toc;
+			if (m_large) // the extended label, before the label, whose offset and size are then 0
+			{
+				append(label, {0xA5, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7});
+				append(label, number(dataSize, 8));
+				append(label, number(toc.size(), 8));
+			}
 			append(label, {0xA4, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7});
 			append(label, number(0, 2));                  // flags
 			append(label, number(g_blockSize / 1024, 2)); // block size in KiB
 			append(label, number(2, 2));                  // OMF 2.0
-			append(label, number(0, 2));
-			append(label, number(dataSize, 4));
-			append(label, number(toc.size(), 4));
+			append(label, number(m_large ? 1 : 0, 2));
+			append(label, number(m_large ? 0 : dataSize, 4));
+			append(label, number(m_large ? 0 : toc.size(), 4));
 			out.write(reinterpret_cast<const char*>(label.data()), static_cast<std::streamsize>(label.size()));
 			out.close();
 			if (!out)
