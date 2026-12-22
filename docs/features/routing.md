@@ -258,12 +258,12 @@ committed with Return; Remove removes that bus and its children; Main Mix choose
 the corresponding `bus.*` command and takes its usual undo step. There is one connections dialog and one Add Bus dialog,
 including across windows; opening either again brings it to the front.
 
-A port list shows visible device ports using their Show As names and up to three bus assignments in brackets, then the
-number of further assignments. Not Connected disconnects one channel. A current hidden or missing port remains visible
-as Hidden or Missing, and editing another channel keeps that assignment. Editing a bus on automatic ports first resolves
-its other channels to device names, so they keep their connections. Child busses show their inherited ports with
-disabled controls. Each bus expands or collapses, and Expand All and Collapse All change every bus. A collapsed bus
-keeps its first port visible (p. 36).
+A port list shows visible device ports using their Show As names and up to three assignments in brackets, busses first
+and then cue mixes, then the number of further assignments. Not Connected disconnects one channel. A current hidden or
+missing port remains visible as Hidden or Missing, and editing another channel keeps that assignment. Editing a bus on
+automatic ports first resolves its other channels to device names, so they keep their connections. Child busses show
+their inherited ports with disabled controls. Each bus expands or collapses, and Expand All and Collapse All change
+every bus. A collapsed bus keeps its first port visible (p. 36).
 
 Presets lists the standard, hardware and user presets of the page's direction. Choosing one applies it in one undo step;
 Apply Preset reapplies the selected preset after later edits. Save Preset saves the current configuration under the

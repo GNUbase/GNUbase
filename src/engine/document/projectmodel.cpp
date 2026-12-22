@@ -3702,6 +3702,12 @@ namespace gnubase::engine
 			const Json& ports = parameters.at("ports");
 			for (const auto& [from, to] : ports.items())
 				require(to.is_string(), "ports." + from + " must be a string: the name of a port");
+			const auto remap = [&ports](std::vector<std::string>& mapping)
+			{
+				for (std::string& port : mapping)
+					if (const auto to = ports.find(port); to != ports.end())
+						port = to->get<std::string>();
+			};
 			const std::vector<Bus> previous = project.busses;
 			Json changed = Json::array();
 			for (Bus& bus : project.busses)
@@ -3709,20 +3715,26 @@ namespace gnubase::engine
 				if (bus.direction != direction)
 					continue;
 				const Bus before = bus;
-				const auto remap = [&ports](std::vector<std::string>& mapping)
-				{
-					for (std::string& port : mapping)
-						if (const auto to = ports.find(port); to != ports.end())
-							port = to->get<std::string>();
-				};
 				remap(bus.ports);
 				for (HardwareRoute& route : bus.directRouting.destinations)
 					remap(route.ports);
 				if (!(bus == before))
 					changed.push_back(toJson(bus));
 			}
+			const std::vector<CueMix> previousCues = project.cueMixes;
+			Json changedCues = Json::array();
+			for (CueMix& cue : project.cueMixes)
+			{
+				if (direction != BusDirection::Output)
+					break; // cue mixes only play to outputs
+				const CueMix before = cue;
+				remap(cue.ports);
+				if (!(cue == before))
+					changedCues.push_back(toJson(cue));
+			}
 			announceBusses(previous, project.busses, context);
-			return {{"busses", std::move(changed)}};
+			announceCues(previousCues, project.cueMixes, context);
+			return {{"busses", std::move(changed)}, {"cueMixes", std::move(changedCues)}};
 		}
 
 		// The busses of a direction as a preset has them: top-level busses with their child busses. With mainMix, an
@@ -7305,12 +7317,14 @@ namespace gnubase::engine
 		add(engine,
 			{"bus.remapPorts", 1,
 				"Re-routes ports, e.g. missing ones (see audio.ports) after opening a project made on other hardware: "
-				"ports maps port names to the names that replace them in every bus of the direction. Returns the "
-				"busses that changed.",
+				"ports maps port names to the names that replace them in every bus of the direction and, for output, "
+				"in every cue mix. Returns the busses and the cue mixes that changed.",
 				objectSchema({{"direction", directions},
 								 {"ports", {{"type", "object"}, {"additionalProperties", stringSchema}}}},
 					{"direction", "ports"}),
-				{{"type", "object"}, {"properties", {{"busses", {{"type", "array"}}}}}, {"required", {"busses"}}},
+				{{"type", "object"},
+					{"properties", {{"busses", {{"type", "array"}}}, {"cueMixes", {{"type", "array"}}}}},
+					{"required", {"busses", "cueMixes"}}},
 				false},
 			remapPorts);
 		add(engine,
