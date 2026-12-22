@@ -5,7 +5,9 @@
 #include "engine/plugins/hostmanager.h"
 #include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
+#include "ui/docking.h"
 #include "ui/enginebinding.h"
+#include "ui/tracklist.h"
 #include "uiapp.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -678,6 +680,144 @@ TEST_CASE(
 	app.call("history.undo");
 	REQUIRE(app.waitUntil([&] { return preFaderSlots() == 1; }));
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, divider(1)), "at"); }));
+}
+
+TEST_CASE("the insert rack's program, A/B apply, copy and paste setting controls and the Inserts header's FX chain "
+		  "preset menu work in the inspector",
+	"[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const auto insert = [&]
+	{
+		return app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:gainPan"}})
+			.at("slot")
+			.at("id")
+			.get<uint64_t>();
+	};
+	const uint64_t slotId = insert();
+	const uint64_t other = insert();
+	app.appUi().docking().open("inspector");
+	const std::vector<uint64_t> tracks = {guitar.track};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.appUi().trackList()->select(tracks);
+			return app.appUi().trackList()->selection() == tracks;
+		}));
+	const Window window;
+	const std::string section = ".inspector [section=inserts]";
+	const std::string first = section + " .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, section + " .insert:not(.empty)").size() == 2; }));
+
+	const auto targetOf = [](uint64_t slot) { return Json{{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}; };
+	const auto value = [&](uint64_t slot)
+	{
+		return app.call("parameter.get", {{"channel", guitar.channel}, {"target", targetOf(slot)}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const auto setValue = [&](double setting)
+	{
+		app.call("parameter.set", {{"channel", guitar.channel}, {"target", targetOf(slotId)}, {"value", setting}});
+		app.call("audio.render", {{"frames", 64}});
+	};
+	const auto jobDone = [&](const std::string& kind)
+	{
+		const Json jobs = app.call("job.list").at("jobs");
+		return std::any_of(jobs.begin(), jobs.end(),
+			[&](const Json& job) { return job.at("kind") == kind && job.at("state") == "done"; });
+	};
+	const auto lastAction = [&] { return app.call("history.get").at("steps").back().value("action", std::string()); };
+
+	// The sections above Inserts are closed, so that its rows and panels fit a low window.
+	for (const char* above : {"basics", "routing"})
+	{
+		const std::string closed = std::string(".inspector [section=") + above + "]";
+		if (!has(element(app, window, closed), "collapsed"))
+			click(app, window, closed + " .section-header");
+	}
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-panel .insert-step").size() == 2; }));
+
+	// Apply Current Settings copies the active A settings to B (p. 564).
+	setValue(-6.0);
+	CHECK(element(app, window, first + " .insert-ab-apply").at("text") == "A→B");
+	click(app, window, first + " .insert-ab-apply");
+	REQUIRE(app.waitUntil([&] { return lastAction() == "Apply plugin settings to A and B"; }));
+	setValue(3.0);
+	click(app, window, first + " .insert-ab");
+	REQUIRE(app.waitUntil([&] { return value(slotId) == -6.0; }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-ab-apply").at("text") == "B→A"; }));
+
+	// Copy and Paste <plug-in> Setting in the slot's context menu take the settings to another instance (p. 570).
+	click(app, window, first + " .insert-name", ui::MouseButton::Right);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#inspector-insert-menu.open").size() == 1; }));
+	CHECK(element(app, window, "#inspector-insert-menu .insert-menu-copy").at("text") == "Copy Gain and pan Setting");
+	click(app, window, "#inspector-insert-menu .insert-menu-copy");
+	REQUIRE(app.waitUntil([&] { return jobDone("plugin.copySettings"); }));
+	CHECK(value(other) == 0.0);
+	click(app, window, section + " .insert[slot=1] .insert-name", ui::MouseButton::Right);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#inspector-insert-menu.open").size() == 1; }));
+	click(app, window, "#inspector-insert-menu .insert-menu-paste");
+	REQUIRE(app.waitUntil([&] { return value(other) == -6.0; }));
+
+	// Load Previous and Next Program step through the plugin's presets (p. 564).
+	app.call("plugin.savePreset", {{"slot", slotId}, {"name", "Low"}});
+	REQUIRE(app.waitUntil([&] { return jobDone("plugin.savePreset"); }));
+	for (const char* step : {"1", "-1"})
+	{
+		setValue(0.0);
+		click(app, window, first + " .insert-panel .insert-step[step=\"" + step + "\"]");
+		REQUIRE(app.waitUntil([&] { return value(slotId) == -6.0; }));
+	}
+
+	// The Inserts header's menu saves, loads and deletes the channel's inserts as an FX chain preset (pp. 570-571).
+	const std::string header = section + " .section-header";
+	const std::string menu = "#inspector-chain-menu";
+	const std::string loads = menu + " .insert-chain-loads";
+	const std::string load = menu + " .insert-chain-load[preset-name=\"Stage\"]";
+	const std::string remove = menu + " .insert-chain-remove[preset-name=\"Stage\"]";
+	const auto openChainMenu = [&]
+	{
+		click(app, window, header, ui::MouseButton::Right);
+		REQUIRE(app.waitUntil([&] { return elements(app, window, menu + ".open").size() == 1; }));
+	};
+	const auto chainPresets = [&] { return app.call("channel.fxChainPresets").at("presets"); };
+	const auto chooseFromSubmenu = [&](const std::string& submenu, const std::string& item)
+	{
+		REQUIRE(app.waitUntil([&] { return elements(app, window, item).size() == 1; }));
+		app.ui().move(window, {submenu, 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil([&] { return element(app, window, item).value("visible", false); }));
+		click(app, window, item);
+	};
+	openChainMenu();
+	click(app, window, menu + " .insert-chain-save");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#insert-preset-dialog").size() == 1; }));
+	CHECK(element(app, window, "#insert-preset-dialog .dialog-titlebar").at("text") == "Save FX Chain Preset");
+	click(app, window, "#insert-preset-name");
+	app.ui().text(window, "Stage");
+	REQUIRE(app.waitUntil(
+		[&] { return !element(app, window, "#insert-preset-ok").at("attributes").contains("disabled"); }));
+	click(app, window, "#insert-preset-ok");
+	REQUIRE(app.waitUntil([&] { return chainPresets().size() == 1; }));
+
+	app.call("plugin.remove", {{"slot", other}});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, section + " .insert:not(.empty)").size() == 1; }));
+	openChainMenu();
+	chooseFromSubmenu(loads, load);
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, guitar.channel).size() == 2; }));
+	CHECK(lastAction() == "Load FX chain preset");
+
+	openChainMenu();
+	chooseFromSubmenu(menu + " .insert-chain-removes", remove);
+	REQUIRE(app.waitUntil([&] { return chainPresets().empty(); }));
+	openChainMenu();
+	REQUIRE(app.waitUntil([&] { return element(app, window, loads).at("attributes").contains("disabled"); }));
 }
 
 TEST_CASE("the insert rack in the mixer and channel settings window has no untranslated text in pseudo mode", "[ui]")
