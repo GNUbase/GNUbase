@@ -2344,6 +2344,8 @@ namespace gnubase::engine
 		std::map<ObjectId, Channel> channels;
 		std::map<ObjectId, Slot> slots;
 		std::map<ObjectId, MediaFile> media;
+		// The media files that an edit of their audio has taken a clip off (#2831). Not part of undo or the file.
+		std::set<ObjectId> replacedMedia;
 		std::map<ObjectId, Clip> clips;
 		std::map<ObjectId, PoolFolder> poolFolders;
 		std::map<ObjectId, AudioEvent> audioEvents;
@@ -2433,6 +2435,9 @@ namespace gnubase::engine
 
 		// Reserves the last signed integer for nextId; throws when Lua could no longer receive a positive id.
 		ObjectId newId();
+
+		// The replacedMedia that no clip uses, which only undo brings back: a saved project leaves these files out.
+		std::set<ObjectId> supersededMedia() const;
 
 		// Every track id from top to bottom, folders before the tracks they contain.
 		std::vector<ObjectId> trackOrder() const;

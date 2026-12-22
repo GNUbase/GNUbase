@@ -7001,8 +7001,9 @@ namespace gnubase::engine
 				if (const std::filesystem::path unsaved = unsavedMediaFolder(m_settingsDirectory);
 					!unsaved.empty() && !jobs.runs("project.save") && !isInside(m_file, unsaved))
 				{
+					const std::set<ObjectId> superseded = m_project.supersededMedia();
 					for (const auto& [id, media] : m_project.media)
-						if (isInside(media.path, unsaved))
+						if (superseded.count(id) == 0 && isInside(media.path, unsaved))
 							recordings.push_back({id, media.path, {}, {}});
 					addFreezeCopies(m_project, unsaved, true, recordings);
 				}

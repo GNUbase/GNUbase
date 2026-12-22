@@ -44,7 +44,8 @@ namespace
 		}
 
 		// A linear audio track with an event at one second playing frames 1000 to 5000 of a 9600-frame file.
-		Fixture(const std::string& path = "take.wav", int channels = 1)
+		Fixture(const std::string& path = "take.wav", int channels = 1, const std::filesystem::path& settings = {})
+			: engine(gnubase::audio::makeBackends(), settings)
 		{
 			track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<int64_t>();
 			const Json media =
@@ -976,4 +977,92 @@ TEST_CASE("sample editor Draw replaces one channel without moving clip metadata"
 	parameters["channel"] = 0;
 	parameters["samples"] = {0.0};
 	CHECK_THAT(f.fails("sampleEditor.process", parameters), ContainsSubstring("sample count"));
+}
+
+TEST_CASE("a saved project leaves out the files that sample editor edits replaced (#2831)", "[integration]")
+{
+	const test::TempDir dir;
+	const auto source = dir.path() / "source.wav";
+	test::writeWav(source, processAudio());
+	const auto spare = dir.path() / "spare.wav";
+	test::writeWav(spare, processAudio());
+	Fixture f(source.u8string());
+	// A file in the pool that no clip ever used stays.
+	f.call("media.add", {{"path", spare.u8string()}});
+	const std::string song = (dir.path() / "song.dawproject").u8string();
+	f.call("project.save", {{"path", song}});
+
+	process(f, "delete", 2000, 3000, "all");
+	process(f, "delete", 2000, 3000, "all");
+	process(f, "insertSilence", 100, 200, "all");
+	const Json before = f.call("project.get");
+	const test::Audio edited = eventAudio(f);
+	f.call("project.save");
+
+	// The file has the clip's audio and the spare one: neither the original nor the two edits in between.
+	const auto savedAudio = [&song]
+	{
+		size_t files = 0;
+		for (const auto& [name, bytes] : readZip(song))
+			files += name.rfind("audio/", 0) == 0 ? 1 : 0;
+		return files;
+	};
+	CHECK(savedAudio() == 2);
+	const Json gnubase = Json::parse(readZip(song).at("gnubase.json"));
+	CHECK(gnubase.at("media").size() == 2);
+	CHECK(gnubase.at("project").at("media").size() == 2);
+
+	// The session keeps them all, so undo brings back what was there, and saving then keeps that again.
+	CHECK(f.call("project.get").at("media") == before.at("media"));
+	f.call("history.undo");
+	f.call("history.undo");
+	f.call("history.undo");
+	CHECK(test::compareAudio(eventAudio(f), processAudio(), 0.0F).equal);
+	f.call("project.save");
+	CHECK(savedAudio() == 2);
+	f.call("history.redo");
+	f.call("history.redo");
+	f.call("history.redo");
+	CHECK(test::compareAudio(eventAudio(f), edited, 0.0F).equal);
+	f.call("project.save");
+	CHECK(savedAudio() == 2);
+
+	f.call("project.load", {{"path", song}});
+	CHECK(f.call("project.get").at("media").size() == 2);
+	CHECK(test::compareAudio(eventAudio(f), edited, 0.0F).equal);
+}
+
+TEST_CASE("the first save copies no file that a sample editor edit replaced (#2831)", "[integration]")
+{
+	const test::TempDir dir;
+	const auto source = dir.path() / "source.wav";
+	test::writeWav(source, processAudio());
+	// A project without a file writes its edits into the settings folder's Recordings, which the first save copies.
+	Fixture f(source.u8string(), 1, dir.path() / "settings");
+	process(f, "delete", 2000, 3000, "all");
+	process(f, "delete", 2000, 3000, "all");
+	const test::Audio edited = eventAudio(f);
+	const Json saved = f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	REQUIRE(saved.at("job").is_object());
+	CHECK(test::waitForJob(f.client, saved.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const auto copied = [&dir]
+	{
+		size_t files = 0; // the audio files, not the peak files beside them
+		for (const auto& entry : std::filesystem::directory_iterator(dir.path() / "Audio"))
+			files += entry.path().extension() == ".wav" ? 1 : 0;
+		return files;
+	};
+	CHECK(copied() == 1);
+	CHECK(test::compareAudio(eventAudio(f), edited, 0.0F).equal);
+
+	// Undoing the copy's new paths and the last edit brings back the edit in between, still in Recordings, which the
+	// next save copies too.
+	f.call("history.undo");
+	f.call("history.undo");
+	CHECK(eventAudio(f).frames() == 8600);
+	const Json again = f.call("project.save");
+	REQUIRE(again.at("job").is_object());
+	CHECK(test::waitForJob(f.client, again.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(copied() == 2);
+	CHECK(eventAudio(f).frames() == 8600);
 }
