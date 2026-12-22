@@ -1334,6 +1334,19 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	}
 	CHECK(checked >= 9);
 
+	// A zone's tab menu: the item that docking.cpp adds. The panels' titles under it are still English.
+	app.appUi().docking().setVisible("project", "lower", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().click(std::nullopt, {"tab[panel=mixer]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json open = app.ui().dom(std::nullopt, "#tab-menu-lower menuitem[action=float]", 4).at("elements");
+	REQUIRE(open.size() == 1);
+	INFO(open[0].dump());
+	CHECK(open[0].at("visible") == true);
+	CHECK(test::translatedTree(open[0]));
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
 	// The Workspaces and Window menus and the window layout menu, opened from their buttons.
 	for (const auto& [button, menu] : {std::pair{"#menu-bar button[menu=workspaces-menu]", "#workspaces-menu"},
 			 std::pair{"#menu-bar button[menu=window-menu]", "#window-menu"},
@@ -2422,27 +2435,48 @@ TEST_CASE("the Spectrum Analyzer has no untranslated text in pseudo mode", "[ui]
 	const int left = box.at("x").get<int>() + (box.at("width").get<int>() / 3);
 	const int right = box.at("x").get<int>() + ((2 * box.at("width").get<int>()) / 3);
 	const int middle = box.at("y").get<int>() + (box.at("height").get<int>() / 2);
+	// The text of #sa-value, which the audit alone would pass if it were empty.
+	const auto value = [&app, window]
+	{
+		const Json element = app.ui().dom(window, "#sa-value", 1).at("elements").at(0);
+		std::string text = element.value("text", std::string());
+		for (const Json& child : element.value("children", Json::array()))
+			text += child.value("text", std::string());
+		return text;
+	};
+	const auto channel = [&app, window]
+	{ return app.ui().dom(window, "#sa-channel", 0).at("elements").at(0).at("value").get<std::string>(); };
 
 	// The left channel's values under the mouse: channel, frequency, note and level.
 	app.ui().move(window, {"", 0, ui::Point{left, middle}});
 	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(value().empty());
 	auditDialog();
 
 	// Choose the right channel from #sa-channel: the channel name changes.
 	click(app, window, "#sa-channel");
 	app.ui().key(window, "Down");
 	click(app, window, "#sa-channel");
+	CHECK(channel() == "2");
 	app.ui().move(window, {"", 0, ui::Point{right, middle}});
 	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(value().empty());
 	auditDialog();
 
 	// All channels, with a reference right-clicked on another bar: the difference uses its own template.
 	click(app, window, "#sa-channel");
 	app.ui().key(window, "Down");
 	click(app, window, "#sa-channel");
+	CHECK(channel() == "0");
+	app.ui().move(window, {"", 0, ui::Point{right, middle}});
+	app.shell().step(std::chrono::milliseconds(0));
+	const std::string plain = value();
+	CHECK_FALSE(plain.empty());
 	app.ui().click(window, {"", 0, ui::Point{left, middle}}, ui::MouseButton::Right, 1, {});
 	app.ui().move(window, {"", 0, ui::Point{right, middle}});
 	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.ui().dom(window, ".sa-bar.reference", 0).at("elements").size() == 1);
+	CHECK(value().size() > plain.size());
 	auditDialog();
 
 	click(app, window, "#sa-close");

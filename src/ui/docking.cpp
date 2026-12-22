@@ -718,7 +718,7 @@ namespace gnubase::ui
 				Rml::Element* open = menu->AppendChild(document->CreateElement("menuitem"));
 				open->SetAttribute("action", "float");
 				open->SetAttribute("tabs", zoneName);
-				open->SetInnerRML("Open in Separate Window");
+				open->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("docking.openInWindow")));
 				menu->AppendChild(document->CreateElement("menuseparator"));
 			}
 			for (const Panel& panel : m_panels)

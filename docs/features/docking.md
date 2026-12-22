@@ -255,7 +255,6 @@ The status line has no context menu, so its grip moves it, and `ui.layout` float
   the strip's window; a setup pane's Save Preset there opens its dialog in the docking window for the same reason.
   Sections that `ui.layout` changes later, and sections dropped for lack of room, reach the floating window too, as they
   reach the docking one.
-
 - **Room for menus (#2443).** A strip's window is a row high, too low for the menus and setup panes its controls and
   its context menu open, such as the toolbar's snap type menu or the transport bar's time format menus. A menu sends
   `menuopen` (`ui::g_menuOpenEvent`) when it opens, with the height its window needs to show it whole where it opens;
