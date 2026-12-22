@@ -5,6 +5,11 @@ Fedora, Debian, Ubuntu and Arch Linux from the files in this folder. They are co
 change them here and commit them there with `osc commit`, which runs the source services again and rebuilds every
 target. Only the account's owners commit to OBS; the credentials never go into this repository.
 
+New commits on main don't need a commit to OBS: `.github/workflows/obs.yml` triggers a service run after every push
+to main that changes more than docs and Markdown, with the runservice token (only allowed to do that, for this
+package) in the secret `OBS_RUNSERVICE_TOKEN`. Run it by hand from the Actions tab. A new token:
+`osc token --create --operation runservice home:Kuhbeat kuhbeat`, then replace the secret.
+
 - `_service` fetches the sources with `obs_scm`, as `tar_scm` can't fetch Git LFS files (fonts, program icon). OBS
   unpacks its archives into the sources folder before a build, so the recipes copy the sources from there.
 - `ext/vst3sdk` is `update = none` in `.gitmodules`, so a second `obs_scm` fetches the mirror at its pinned commit.
