@@ -147,6 +147,11 @@ namespace gnubase::engine
 		case 0x90U:
 			event.type = data2 == 0 ? Type::NoteOff : Type::NoteOn;
 			event.velocity = midi::velocityFromMidi1(data2 == 0 ? 64 : data2);
+			if (event.type == Type::NoteOn)
+			{
+				event.attributeType = message.attributeType;
+				event.attributeData = message.attributeData;
+			}
 			break;
 		case 0xA0U:
 			event.type = Type::PolyPressure;

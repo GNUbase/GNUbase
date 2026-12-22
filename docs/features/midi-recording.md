@@ -21,13 +21,14 @@ undo step.
   `chordPads`), the keys and pedals held through it are released (`MidiSequencer::thru`), so that no note hangs until
   the next stop.
 - **What records.** A MIDI or instrument track records while the transport records if it is record-enabled and enabled:
-  everything its MIDI input plays, injected or from the ports. The tracks are those armed when recording starts. With
-  the chord track record-enabled, the tracks that only monitor record too, but only into chord events
-  ([chord-track.md](chord-track.md), reference manual p. 1345). Input belongs where the transport plays the frame it
-  comes at, without the record offset that audio input has: the instrument plays it there, and the recording puts it
-  there (`PlayedPositions::recordedAt` at its frame). The acceptance test injects notes through `midi.inject`, records
-  them, and plays them back to find each note at the frame it was played at, for several block sizes
-  (`tests/midirecording_tests.cpp`).
+  everything its MIDI input plays, injected or from the ports, with a MIDI 2.0 input port's note-on attribute kept for
+  the track's articulation map (`recording.add`, [articulation-maps.md](articulation-maps.md)). The tracks are those
+  armed when recording starts. With the chord track record-enabled, the tracks that only monitor record too, but only
+  into chord events ([chord-track.md](chord-track.md), reference manual p. 1345). Input belongs where the transport
+  plays the frame it comes at, without the record offset that audio input has: the instrument plays it there, and the
+  recording puts it there (`PlayedPositions::recordedAt` at its frame). The acceptance test injects notes through
+  `midi.inject`, records them, and plays them back to find each note at the frame it was played at, for several block
+  sizes (`tests/midirecording_tests.cpp`).
 - **Off the audio thread.** After `midi.inject`'s messages and the MIDI thru are in the sequencers' inputs, the audio
   thread hands them to the recorder's disk thread in MIDI chunks (`Recorder` in `src/engine/audio/recorder.h`), one per
   run of consecutive positions, through the same lock-free queue as the audio chunks, so the disk thread sees MIDI and
