@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace gnubase::engine::graph
@@ -235,5 +237,50 @@ namespace gnubase::engine::graph
 		std::vector<ProcessEvent> m_events; // sized to the capacity; the first m_size are in use
 		size_t m_size = 0;
 		size_t m_after = 0; // the current source's next event goes after this many, or 0
+	};
+
+	// The bytes of system exclusive messages on their way from one thread to another (#2829): a ring in which each
+	// message's bytes are contiguous. The writer passes the pointer that write returns, and written() after it, on
+	// with the event, through a queue that publishes them; the reader releases the bytes up to there when it is done
+	// with them. Memory is allocated in the constructor only.
+	class SysexRing
+	{
+	public:
+		// Holds capacity bytes, of messages of at most maxMessage bytes.
+		SysexRing(size_t capacity, size_t maxMessage)
+			: m_bytes(capacity + maxMessage), m_capacity(capacity), m_maxMessage(maxMessage)
+		{
+		}
+
+		// Writer: copies a message in. Returns its bytes there, or nullptr, copying nothing, if it is longer than
+		// maxMessage or the ring has no room for it.
+		const uint8_t* write(const uint8_t* data, size_t size) noexcept
+		{
+			// The acquire makes the reader's last look at the bytes happen before they are overwritten.
+			const uint64_t used = m_written - m_released.load(std::memory_order_acquire);
+			if (size > m_maxMessage || size > m_capacity - used)
+				return nullptr;
+			// A message that starts before the ring's end runs on past it, into the maxMessage bytes there, and the
+			// bytes it would have wrapped around to stay unused. So whether a message fits doesn't depend on where
+			// the ring stands, and two messages never meet there: the ring never holds two that cross its end.
+			uint8_t* const to = m_bytes.data() + (m_written % m_capacity);
+			if (size > 0)
+				std::memcpy(to, data, size);
+			m_written += size;
+			return to;
+		}
+
+		// Writer: the bytes written so far, which is where the last message ends.
+		uint64_t written() const noexcept { return m_written; }
+
+		// Reader: is done with all bytes before end, a value of written().
+		void release(uint64_t end) noexcept { m_released.store(end, std::memory_order_release); }
+
+	private:
+		std::vector<uint8_t> m_bytes;
+		size_t m_capacity;
+		size_t m_maxMessage;
+		uint64_t m_written = 0; // the writer's
+		std::atomic<uint64_t> m_released{0};
 	};
 }
