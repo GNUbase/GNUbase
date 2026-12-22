@@ -253,6 +253,11 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   (`bus.savePreset`), and `project.new` starts the project over with it, so that it stays unchanged and creating a
   project doesn't ask to save it; the busses of the project `project.new` replaces are the last used bus
   configuration, which new empty projects take without a Default preset.
+- **Open Last Project on Startup** (p. 1609). With the user setting `project.openLastProjectOnStartup` on (General
+  page, [preferences.md](preferences.md)), the app at its start opens the most recent of `project.recent` instead of the
+  start screen, when started without a project on the command line and the project's file is still there. Without a
+  recent project, or when its file is gone, the start screen shows as before. File > New Project, Open and the start
+  screen's actions don't use the setting.
 - **Project location** (reference manual pp. 120, 122, 124). Create and Create Empty Project ask for the project's
   folder in a folder dialog (Select Project Folder) and make it, unless the user setting `hub.useDefaultLocation` is on:
   then the project goes into `hub.projectFolderName`, or `Untitled` without one, in `hub.defaultLocation` without
@@ -282,7 +287,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   already, and selects it, Remove User Location takes the selected user location away, and Move Up and Move Down move
   the selected row, which reorders the lists on the Projects page (pp. 124-125). OK sets them, `hub.projectsPageOrder`
   and `hub.userLocations` in the rows' order, Cancel keeps them; either opens the start screen again, whose columns then
-  come in that order. Show Web Content has nothing to show, and Open Hub When Closing Projects waits for Close.
+  come in that order. Its title, headings, labels, buttons and fixed list names come from the string table (`hub.*`,
+  `start.*` and `common.*`), as do the titles of its Browse... and Add User Location... folder dialogs
+  ([localization.md](localization.md)); user locations stay user data in the list. Show Web Content has nothing to show,
+  and Open Hub When Closing Projects waits for Close.
 - **The Project menu's Project Preview items** (reference manual pp. 132-133). Create sends `project.createPreview` and
   stays enabled whether or not Create when Closing Projects is on, since projects can't be closed yet; Set Preview Start
   to Cursor sends `project.setPreviewStart` without a position; Remove sends `project.removePreview` and is disabled
@@ -346,7 +354,7 @@ The reference's hub beyond the start screen, its project location, user location
 sorting, template descriptions and categories, web content and Open Hub When Closing Projects; what Create when Closing
 Projects does, the creation and saving of a preview when a project closes, together with Close; asking whether to keep
 audio recorded since the last save on Revert; Close and several open projects with Activate Project; the time of the
-last edit in auto save names; Open Last Project on Startup.
+last edit in auto save names.
 
 Quit requests (#615): what the OS does with the question's window (the Dock's Quit with the main window minimized, a
 Linux session's logout) is not checked. The tests minimize the window and read SDL's window flags on Windows and macOS
@@ -385,17 +393,18 @@ proposing it there, an error for a project folder that can't be made, the Hub Se
 Project Location fields, hidden until Show Project Location is on, setting the hub's settings, the Hub Settings' user
 locations added, moved and removed and their projects opened, renamed and deleted from the start screen (with
 `project.inLocations`, `project.renameFile` and `project.deleteFile` on their own), the Hub Settings moving the lists of
-the Projects page and the start screen showing them in that order (with `hub.projectsPageOrder` on its own), Save as
-Template's description and category, the start screen's Sorting Options and template category filter sorting and
-filtering its lists, a user location's too, with the selected row kept on its file, and keeping them in `hub.sorting`
-and `hub.templateCategory`, the templates' descriptions under Display File Paths and Template Descriptions (with
-`project.templates`' `description`, `category` and `modified` on their own), the start screen's Audio Driver select
-choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a driver
-without one, its Play Test Signal switching the test signal on and off, the Output Level meter showing it, closing the
-start screen switching it off and the button disabled without a stereo main mix (`tests/audio_tests.cpp` renders the
-signal of `audio.testSignal` on its own), its Select Stereo Output changing the main mix's ports of the open project as
-an undo step and, without a project open, of the project new empty projects take and of the Default output preset,
-offering no pair with a hidden port and the ports' Show As names, disabled without a stereo main mix (with
+the Projects page and the start screen showing them in that order (with `hub.projectsPageOrder` on its own), the Hub
+Settings pseudo-mode audit with a recent project, a template, a user location and both folder dialogs' translated
+titles, Save as Template's description and category, the start screen's Sorting Options and template category filter
+sorting and filtering its lists, a user location's too, with the selected row kept on its file, and keeping them in
+`hub.sorting` and `hub.templateCategory`, the templates' descriptions under Display File Paths and Template Descriptions
+(with `project.templates`' `description`, `category` and `modified` on their own), the start screen's Audio Driver
+select choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a
+driver without one, its Play Test Signal switching the test signal on and off, the Output Level meter showing it,
+closing the start screen switching it off and the button disabled without a stereo main mix (`tests/audio_tests.cpp`
+renders the signal of `audio.testSignal` on its own), its Select Stereo Output changing the main mix's ports of the open
+project as an undo step and, without a project open, of the project new empty projects take and of the Default output
+preset, offering no pair with a hidden port and the ports' Show As names, disabled without a stereo main mix (with
 `audio.ports`' `mainMix` on its own), the recent projects' Play Project Preview playing a preview without opening the
 project, disabled without one, and closing the start screen stopping it, the Project menu's Project Preview items
 creating and removing a preview, setting its start to the cursor, Remove disabled without one and Create enabled while
@@ -424,5 +433,10 @@ opens, new projects and projects forgotten elsewhere (`tests/mainmenu_tests.cpp`
 `ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and
 `tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their
 own.
+
+`tests/projectfiles_tests.cpp` covers startup with `project.openLastProjectOnStartup`: the start screen by default,
+the most recent project opening without it when the setting is on, and the start screen again when its file is gone or
+there is no recent project. `tests/preferences_tests.cpp` checks that the preference is off by default, that it is
+saved in the settings file, and that the General page shows and changes it.
 
 Project object ids stay within Lua's positive integer range. A load refuses ids at or above 9223372036854775807, or a next-id counter above it, with a clear error; the last signed integer is reserved for that counter. Allocation also refuses to pass that limit, so a project cannot create ids that scripts would receive as negative values.

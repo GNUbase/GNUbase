@@ -181,6 +181,11 @@ namespace gnubase::engine::plugins
 		// [command thread] "loading", "active", "inactive", "failed" (it couldn't be made or activated) or
 		// "unavailable" (this build has no such plugin); "" for no slot.
 		std::string status(uint64_t slot) const;
+		// [command thread] The slots whose plugin has failed (PluginSlot::failed): it fails its blocks, or its host
+		// process crashed or hung, so that the slot outputs silence. A private render checks it after each block, to
+		// fail instead of writing the silence. A bypassed slot is left out: it passes its input on, so it leaves no
+		// gap.
+		std::vector<uint64_t> failedSlots() const;
 		// [command thread] How the slots' plugins process their blocks from the next block on, e.g. offline for an
 		// export, so that a host process gives them the offline deadline (PluginSlot::setProcessMode). Plugins made
 		// later are activated in that mode.

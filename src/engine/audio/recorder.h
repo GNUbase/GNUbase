@@ -154,6 +154,8 @@ namespace gnubase::engine
 		std::vector<RecordTrack> tracks;
 		// MIDI recording (docs/features/midi-recording.md).
 		std::vector<MidiRecordTrack> midiTracks;
+		// Whether each MIDI or instrument track moves recorded timestamps later by the current latency.
+		std::map<ObjectId, bool> midiLatencyCompensation;
 		MidiRecordMode midiMode = MidiRecordMode::NewParts;
 		MidiCycleRecordMode midiCycleMode = MidiCycleRecordMode::Mix;
 		MidiRecordFilter midiFilter;
@@ -180,7 +182,8 @@ namespace gnubase::engine
 				format.sampleFormat == other.format.sampleFormat && format.sampleRate == other.format.sampleRate &&
 				strings(format) == strings(other.format) && mode == other.mode &&
 				preRecordFrames == other.preRecordFrames && tracks == other.tracks && midiTracks == other.midiTracks &&
-				midiMode == other.midiMode && midiCycleMode == other.midiCycleMode && midiFilter == other.midiFilter &&
+				midiLatencyCompensation == other.midiLatencyCompensation && midiMode == other.midiMode &&
+				midiCycleMode == other.midiCycleMode && midiFilter == other.midiFilter &&
 				snapToBars == other.snapToBars && catchFrames == other.catchFrames &&
 				retrospective == other.retrospective && pauseFrames == other.pauseFrames &&
 				cycleLeft == other.cycleLeft && cycleRight == other.cycleRight;
@@ -244,7 +247,7 @@ namespace gnubase::engine
 			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs,
 			const float* const* graph = nullptr, size_t graphSources = 0,
 			const std::bitset<g_graphChannels>& graphInputs = {},
-			const std::array<uint32_t, g_graphChannels>* graphLatencies = nullptr) noexcept;
+			const std::array<uint32_t, g_graphChannels>* graphLatencies = nullptr, int64_t midiLatency = 0) noexcept;
 
 		// Command thread, while it calls process itself (an offline render): if the chunks the audio thread sent fill
 		// half the pool, waits until the disk thread has handled all of them, so that no block finds the pool empty.
@@ -290,6 +293,7 @@ namespace gnubase::engine
 			uint64_t deviceFrame = 0;
 			time::Samples position = -1;
 			uint32_t frames = 0;
+			int64_t midiLatency = 0; // MIDI: the latency to compensate when the track's switch is on
 			// audio: every input channel and every graph channel (Recorder::stride), interleaved
 			std::vector<float> samples;
 			bool midi = false; // MIDI input instead
@@ -317,6 +321,7 @@ namespace gnubase::engine
 			time::Samples position = 0;
 			time::Samples offset = 0; // in the file
 			time::Samples length = 0;
+			int64_t latency = 0; // MIDI: the latency compensation when the take started
 		};
 
 		struct Retrospective
@@ -368,6 +373,8 @@ namespace gnubase::engine
 		void clearRecordingState();
 		// Whether a take that starts at start after one that ended at end is a cycle lap, by the latest setup.
 		bool startsLap(time::Samples end, time::Samples start) const;
+		// The latency a track's MIDI input moves later, by the latest setup: latency while its switch is on, else 0.
+		int64_t latencyShift(ObjectId channel, int64_t latency) const noexcept;
 		void keepRetrospective(const MidiInput& input, const Chunk& chunk);
 		// Makes the latest setup up to number the next recording's.
 		void applySetups(uint64_t number);
@@ -381,10 +388,10 @@ namespace gnubase::engine
 		// the block, for the chunks that read it the send delay back.
 		void keepGraph(uint64_t position, uint32_t frames, const float* const* graph, size_t sources) noexcept;
 		void processMidi(const audio::DeviceBlock& block, const PlayedPositions& played,
-			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs) noexcept;
+			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, int64_t midiLatency) noexcept;
 		bool sendMidi(const audio::DeviceBlock& block, const PlayedPositions& played,
 			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, uint32_t offset,
-			uint32_t frames, time::Samples position) noexcept;
+			uint32_t frames, time::Samples position, int64_t midiLatency) noexcept;
 		// The channels of each frame of a chunk: the device's inputs, then the graph's (g_graphChannels).
 		size_t stride() const { return static_cast<size_t>(m_channels) + static_cast<size_t>(g_graphChannels); }
 

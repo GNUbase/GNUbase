@@ -282,6 +282,14 @@ namespace gnubase::ui
 					showNudge();
 				}
 			}));
+		// The Visibility tab's hidden tracks (no undo step, so no project read follows): the in-place editors show
+		// m_project again on every view change, and their marker lines leave out the hidden marker tracks (#2752).
+		m_subscriptions.push_back(m_binding.on("trackVisibility.changed",
+			[this](const engine::Event& event)
+			{
+				if (m_project.is_object() && event.data.contains("hidden"))
+					m_project["trackVisibility"]["hidden"] = event.data.at("hidden");
+			}));
 		m_subscriptions.push_back(m_binding.on(
 			"transport.changed", [this](const engine::Event& event) { followTransport(event.data, event.request); }));
 		m_subscriptions.push_back(
@@ -1032,6 +1040,7 @@ namespace gnubase::ui
 			engine::Pattern pattern = engine::midi::patternFromJson(item, engine::Pattern{});
 			patterns[pattern.id] = std::move(pattern);
 		}
+		const std::string projectRootKey = project.value("rootKey", std::string());
 		for (const Json& part : project.at("midiParts"))
 		{
 			const auto track = part.at("track").get<uint64_t>();
@@ -1048,6 +1057,11 @@ namespace gnubase::ui
 			if (const auto map = drumTracks.find(track); map != drumTracks.end())
 				contents.drumRows = drumRows[map->second];
 			const auto from = m_time.tempo.toTicks(start);
+			const std::string partRootKey = part.value("rootKey", std::string());
+			contents.keySignature = keySignatureForRoot(partRootKey.empty() ? projectRootKey : partRootKey);
+			const time::TimeSignature signature = m_time.signatures.signatureAt(from);
+			contents.beats = signature.numerator;
+			contents.beatType = signature.denominator;
 			const auto pattern = patterns.find(part.value("pattern", uint64_t{0}));
 			if (pattern != patterns.end())
 			{
@@ -1059,18 +1073,18 @@ namespace gnubase::ui
 					const auto at = from + note.position;
 					const double noteStart = m_time.tempo.toSeconds(at);
 					contents.notes.push_back({noteStart, m_time.tempo.toSeconds(at + note.length) - noteStart,
-						static_cast<int>(note.pitch)});
+						static_cast<int>(note.pitch), at, note.length});
 				}
 			}
 			else if (const auto notes = part.find("notes"); notes != part.end())
 			{
 				for (const Json& note : *notes)
 				{
+					const auto noteLength = note.at("length").get<int64_t>();
 					const auto at = from + note.at("position").get<int64_t>();
 					const double noteStart = m_time.tempo.toSeconds(at);
-					contents.notes.push_back(
-						{noteStart, m_time.tempo.toSeconds(at + note.at("length").get<int64_t>()) - noteStart,
-							note.at("pitch").get<int>()});
+					contents.notes.push_back({noteStart, m_time.tempo.toSeconds(at + noteLength) - noteStart,
+						note.at("pitch").get<int>(), at, noteLength});
 				}
 			}
 			if (const auto controllers = part.find("controllers"); controllers != part.end())
@@ -1796,6 +1810,9 @@ namespace gnubase::ui
 		const bool moving = m_drag == Drag::Events && m_dragMoved;
 		const bool repeating = m_drag == Drag::Repeat && m_repeatCount > 0;
 		const TimeSpan repeated = repeating ? selectionBlock().value_or(TimeSpan{}) : TimeSpan{};
+		const int64_t repeatTicks = repeating && repeated.length > 0.0
+			? m_time.tempo.toTicks(repeated.start + repeated.length) - m_time.tempo.toTicks(repeated.start)
+			: 0;
 		const bool preview = moving || repeating;
 		// A drag sets the lanes again on every move: the names and contents stay as they are while the lanes do,
 		// unless the drag moves the selected events, whose names and notes follow the overlay.
@@ -1890,6 +1907,7 @@ namespace gnubase::ui
 						const double end = movedTime(note.start + note.length);
 						note.start = movedTime(note.start);
 						note.length = end - note.start;
+						note.ticks = shiftedTicks ? note.ticks + ticks : m_time.tempo.toTicks(note.start);
 					}
 					for (PartContents::Controller& controller : part.controllers)
 						controller.position = movedTime(controller.position);
@@ -1904,7 +1922,10 @@ namespace gnubase::ui
 						const double delta = copy * repeated.length;
 						part.start = held.start + delta;
 						for (PartContents::Note& note : part.notes)
+						{
 							note.start += delta;
+							note.ticks += copy * repeatTicks;
+						}
 						for (PartContents::Controller& controller : part.controllers)
 							controller.position += delta;
 						addPart(lane, std::move(part));
