@@ -169,7 +169,7 @@ namespace
 	{
 		if (i == 0)
 			return 0xF0;
-		return i + 1 == size ? 0xF7 : static_cast<uint8_t>((position + (i * 7)) % 128);
+		return i + 1 == size ? 0xF7 : static_cast<uint8_t>((position + (int64_t{i} * 7)) % 128);
 	}
 
 	bool isSysexOf(const ProcessEvent& event, int64_t position, uint32_t size)
@@ -712,9 +712,13 @@ TEST_CASE("a graph compiled anew, or a flushed one, plays only its own system ex
 
 TEST_CASE("a message's bytes stay as they are for the whole block that plays it, while the link fills", "[unit]")
 {
-	// Every prefetch block's worth of bytes, so that any byte freed too early is overwritten by the next blocks'.
+	// All the bytes a link has room for per block, which all arrive, and then more than that: the link must lose
+	// messages rather than overwrite bytes that play.
+	const bool fits = GENERATE(true, false);
+	CAPTURE(fits);
 	const auto keeper = std::make_shared<SysexKeeper>();
-	const std::vector<uint32_t> sizes = {40000, 25000, 536};
+	const std::vector<uint32_t> sizes =
+		fits ? std::vector<uint32_t>{40000, 25000, 536} : std::vector<uint32_t>{60000, 50000, 41000};
 	Player player(oneLink(std::make_shared<SysexBurst>(sizes, g_block), keeper), 1);
 	player.fill();
 	for (int block = 0; block < 40; ++block)
@@ -724,12 +728,14 @@ TEST_CASE("a message's bytes stay as they are for the whole block that plays it,
 		// The link takes blocks until it is full, without a byte that the last block's events point at.
 		while (player.graph.prefetch(player.transportAt(player.head, g_block)))
 			player.head += g_block;
-		REQUIRE(keeper->kept == 2 * sizes.size());
 		for (size_t i = 0; i < keeper->kept; ++i)
-			CHECK(isSysexOf(keeper->events[i], sizes[i % sizes.size()], sizes[i % sizes.size()]));
+			CHECK(isSysexOf(keeper->events[i], keeper->events[i].size, keeper->events[i].size));
 	}
 	CHECK(keeper->damaged == 0);
-	CHECK(player.graph.prefetchLostEvents() == 0);
+	const size_t sent = 40 * 2 * sizes.size();
+	CHECK((keeper->messages == sent) == fits);
+	CHECK(keeper->messages > sent / 4);
+	CHECK((player.graph.prefetchLostEvents() == 0) == fits);
 	CHECK(player.graph.prefetchDropouts() == 0);
 }
 
