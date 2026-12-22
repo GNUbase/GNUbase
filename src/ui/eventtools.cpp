@@ -267,6 +267,7 @@ namespace gnubase::ui
 			return;
 		setPointer(*m_area, pointerAt(m_mouse->first, m_mouse->second, m_held));
 		showBendHandle();
+		showAutomationHandle();
 	}
 
 	void EventDisplay::showContextMenus()

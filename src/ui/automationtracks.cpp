@@ -4,6 +4,7 @@
 // engine as automationLane.* and automationPoint.* commands, one undo step each.
 #include "ui/eventdisplay.h"
 
+#include "engine/audio/automation.h"
 #include "engine/document/automationtrim.h"
 
 #include <RmlUi/Core/Context.h>
@@ -25,6 +26,8 @@ namespace gnubase::ui
 		using engine::Json;
 
 		constexpr double g_pointReach = 5.0;    // dp around a point that a press takes
+		constexpr double g_bendWidth = 20.0;    // dp between two points from which their segment has a Bézier handle
+		constexpr double g_bendHeight = 4.0;    // and dp between their values: none on a level line
 		constexpr double g_editorEdge = 6.0;    // dp either side of the automation event editor's borders
 		constexpr double g_editorCorner = 12.0; // dp: its top corners tilt, the middle of its top scales
 		constexpr double g_editorMargin = 10.0; // dp between the editor's box and the points in it
@@ -251,6 +254,7 @@ namespace gnubase::ui
 	{
 		m_lastTouchedParameter = settings.value("lastTouchedParameter", m_lastTouchedParameter);
 		m_followsEvents = settings.value("followsEvents", m_followsEvents);
+		m_trimAll = settings.value("trim", m_trimAll);
 		m_writeMode = settings.value("writeMode", m_writeMode);
 		showAutomationMode();
 	}
@@ -272,8 +276,12 @@ namespace gnubase::ui
 	void EventDisplay::readAutomation(const Json& project)
 	{
 		std::map<uint64_t, bool> linear;
+		std::map<uint64_t, bool> trimming;
 		for (const Json& track : project.at("tracks"))
+		{
 			linear[track.at("id").get<uint64_t>()] = track.at("timeBase") == "linear";
+			trimming[track.at("id").get<uint64_t>()] = track.value("trimAutomation", false);
+		}
 		std::map<uint64_t, AutomationView> lanes;
 		const auto readLane = [&](const Json& json)
 		{
@@ -282,6 +290,7 @@ namespace gnubase::ui
 			lane.track = json.at("track").get<uint64_t>();
 			lane.read = json.at("read").get<bool>();
 			lane.linear = linear[lane.track];
+			lane.trimMode = trimming[lane.track];
 			lane.target = json.at("target");
 			if (const auto targets = m_targets.find(lane.track); targets != m_targets.end())
 				for (const Json& info : targets->second)
@@ -806,19 +815,133 @@ namespace gnubase::ui
 
 	void EventDisplay::preview(size_t lane, std::vector<CurvePoint> points)
 	{
-		const AutomationView* view = automationAt(lane);
-		if (view == nullptr || !alive())
+		Curve* curve = automationCurve(lane);
+		if (curve == nullptr)
 			return;
 		std::stable_sort(points.begin(), points.end(),
 			[](const CurvePoint& a, const CurvePoint& b) { return a.position < b.position; });
+		curve->setPoints(std::move(points), true);
+	}
+
+	Curve* EventDisplay::automationCurve(size_t lane) const
+	{
+		const AutomationView* view = automationAt(lane);
+		if (view == nullptr || !alive())
+			return nullptr;
 		for (int i = 0; i < m_automationArea->GetNumChildren(); ++i)
 			if (const Rml::Element* element = m_automationArea->GetChild(i);
 				element->GetAttribute<Rml::String>("lane", "") == std::to_string(view->id))
-				if (auto* curve = dynamic_cast<Curve*>(element->GetChild(1)))
-				{
-					curve->setPoints(std::move(points), true);
-					return;
-				}
+				return dynamic_cast<Curve*>(element->GetChild(1));
+		return nullptr;
+	}
+
+	std::optional<size_t> EventDisplay::bendAt(
+		const AutomationView& lane, size_t index, double x, double y, bool onHandle) const
+	{
+		// Not on a volume lane while Trim is on, which edits the trim curve rather than the points (p. 888).
+		if (lane.target.value("type", "") == "volume" && (m_trimAll || lane.trimMode))
+			return std::nullopt;
+		for (size_t i = 0; i + 1 < lane.points.size(); ++i)
+		{
+			const CurvePoint& from = lane.points[i];
+			const CurvePoint& to = lane.points[i + 1];
+			const double x0 = (from.position - m_view.start) / m_view.scale;
+			const double x1 = (to.position - m_view.start) / m_view.scale;
+			if (x <= x0 || x >= x1)
+				continue;
+			if (from.shape == engine::AutomationShape::Step || from.terminator || x1 - x0 < g_bendWidth ||
+				std::abs(automationY(index, to.value) - automationY(index, from.value)) < g_bendHeight)
+				return std::nullopt;
+			const auto lineY = [&](double at)
+			{
+				const double bend = engine::automationBend((at - x0) / (x1 - x0), from.curve);
+				return automationY(index, from.value + ((to.value - from.value) * bend));
+			};
+			const double middle = (x0 + x1) / 2.0;
+			// The distance from the line, by its slope there.
+			const bool reached = onHandle
+				? std::abs(x - middle) <= g_pointReach && std::abs(y - lineY(middle)) <= g_pointReach
+				: std::abs(y - lineY(x)) <= g_pointReach * std::hypot(1.0, (lineY(x + 1.0) - lineY(x - 1.0)) / 2.0);
+			return reached ? std::optional<size_t>(i) : std::nullopt;
+		}
+		return std::nullopt;
+	}
+
+	std::optional<std::pair<size_t, CurvePoint>> EventDisplay::bent(const AutomationView& lane, double y) const
+	{
+		const auto found = std::find(lane.ids.begin(), lane.ids.end(), m_dragEvent);
+		const auto i = static_cast<size_t>(found - lane.ids.begin());
+		if (i + 1 >= lane.points.size()) // the point or the one after it went
+			return std::nullopt;
+		CurvePoint point = lane.points[i];
+		const double rise = lane.points[i + 1].value - point.value;
+		const double height = m_laneTops[m_gestureLane + 1] - m_laneTops[m_gestureLane];
+		if (rise == 0.0 || !(height > 0.0))
+			return std::nullopt;
+		// The handle, half way along the segment, moves with the mouse.
+		const double moved = (m_pressY - y) / height;
+		point.curve = engine::automationCurveAt(engine::automationBend(0.5, point.curve) + (moved / rise));
+		point.shape = std::abs(point.curve) < 1e-9 ? engine::AutomationShape::Linear : engine::AutomationShape::Curve;
+		return std::make_pair(i, point);
+	}
+
+	void EventDisplay::sendBend(const AutomationView& lane, const CurvePoint& point, uint64_t id)
+	{
+		const Json change = {{"id", id}, {"shape", shapeName(point.shape)}, {"curve", point.curve}};
+		automationEdit("Bend Automation Curve", lane,
+			Json::array({{{"command", "automationPoint.set"},
+				{"parameters", {{"lane", lane.id}, {"points", Json::array({change})}, {"trim", false}}}}}));
+	}
+
+	void EventDisplay::showAutomationHandle()
+	{
+		if (!alive())
+			return;
+		size_t lane = 0;
+		std::optional<size_t> segment;
+		if (m_drag == Drag::Automation && m_gesture == AutomationGesture::Bend)
+		{
+			lane = m_gestureLane;
+			if (const AutomationView* view = automationAt(lane))
+				if (const auto found = std::find(view->ids.begin(), view->ids.end(), m_dragEvent);
+					found != view->ids.end())
+					segment = static_cast<size_t>(found - view->ids.begin());
+		}
+		else if (m_drag == Drag::None && m_mouse && m_tool == Tool::ObjectSelection &&
+			m_mouse->second + m_view.top >= 0.0)
+		{
+			lane = laneAt(m_mouse->second + m_view.top);
+			if (const AutomationView* view = automationAt(lane))
+				segment = bendAt(*view, lane, m_mouse->first, m_mouse->second, false);
+		}
+		const Curve* shown = segment ? automationCurve(lane) : nullptr;
+		for (int i = 0; i < m_automationArea->GetNumChildren(); ++i)
+			if (auto* curve = dynamic_cast<Curve*>(m_automationArea->GetChild(i)->GetChild(1)))
+				curve->setBendHandle(curve == shown ? segment : std::nullopt);
+	}
+
+	bool EventDisplay::automationDoubleClick(double x, double y)
+	{
+		if (m_tool != Tool::ObjectSelection || y + m_view.top < 0.0)
+			return false;
+		const size_t index = laneAt(y + m_view.top);
+		const AutomationView* lane = automationAt(index);
+		if (lane == nullptr || pointAt(*lane, index, x, y))
+			return false;
+		const std::optional<size_t> segment = bendAt(*lane, index, x, y, true);
+		if (!segment)
+			return false;
+		// A double click on the handle makes the segment linear again (reference manual p. 875).
+		if (lane->points[*segment].shape == engine::AutomationShape::Curve)
+		{
+			CurvePoint point = lane->points[*segment];
+			point.shape = engine::AutomationShape::Linear;
+			point.curve = 0.0;
+			sendBend(*lane, point, lane->ids[*segment]);
+		}
+		m_gesture = AutomationGesture::None;
+		m_drag = Drag::None; // the second press's release does nothing more
+		return true;
 	}
 
 	void EventDisplay::placeAutomation()
@@ -839,6 +962,7 @@ namespace gnubase::ui
 				element->GetChild(c)->SetAttribute("scale", m_view.scale);
 			}
 		}
+		showAutomationHandle(); // the zoom or the points decide whether a segment has one
 		const std::optional<EditorBox> box = editorBox();
 		m_editor->SetClass("shown", box.has_value());
 		if (box)
@@ -1223,6 +1347,12 @@ namespace gnubase::ui
 				selectPoints(std::move(points));
 				return true;
 			}
+			if (const std::optional<size_t> segment = bendAt(*lane, index, x, y, true))
+			{
+				m_dragEvent = lane->ids[*segment];
+				m_gesture = AutomationGesture::Bend;
+				return true;
+			}
 			if (const std::optional<EditorControl> control = editorControlAt(x, y))
 			{
 				m_control = *control;
@@ -1309,6 +1439,14 @@ namespace gnubase::ui
 				preview(m_gestureLane, replaced(*lane, points.front().position, points.back().position, points));
 			break;
 		}
+		case AutomationGesture::Bend:
+			if (const auto point = bent(*lane, y))
+			{
+				std::vector<CurvePoint> points = lane->points;
+				points[point->first] = point->second;
+				preview(m_gestureLane, std::move(points));
+			}
+			break;
 		case AutomationGesture::Erase:
 		case AutomationGesture::None:
 			break;
@@ -1400,6 +1538,11 @@ namespace gnubase::ui
 				*lane, std::move(commands));
 			break;
 		}
+		case AutomationGesture::Bend:
+			if (const auto point = m_dragMoved ? bent(*lane, y) : std::nullopt;
+				point && point->second.curve != lane->points[point->first].curve)
+				sendBend(*lane, point->second, m_dragEvent);
+			break;
 		case AutomationGesture::Erase:
 			if (const std::optional<size_t> point = pointAt(*lane, m_gestureLane, x, y))
 				m_binding.send(

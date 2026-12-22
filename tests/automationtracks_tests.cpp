@@ -4,6 +4,7 @@
 // moving and scaling points, and the static value line.
 #include "uiapp.h"
 
+#include "engine/audio/automation.h"
 #include "engine/engine.h"
 #include "engine/processors/builtin.h"
 #include "ui/automation.h"
@@ -149,12 +150,26 @@ namespace
 				static_cast<int>(std::lround((1.0 - value) * lane.at("height").get<double>()));
 		}
 
-		std::vector<ui::CurvePoint> curve(const char* which, const Json& id) const
+		const ui::Curve& curveElement(const char* which, const Json& id) const
 		{
 			const std::string selector = ".automation-lane[lane=\"" + id.dump() + "\"] curve." + which;
 			const auto* found = dynamic_cast<const ui::Curve*>(display.eventArea().QuerySelector(selector));
 			REQUIRE(found != nullptr);
-			return found->points();
+			return *found;
+		}
+
+		std::vector<ui::CurvePoint> curve(const char* which, const Json& id) const
+		{
+			return curveElement(which, id).points();
+		}
+
+		// The segment of the lane's curve whose Bézier handle shows.
+		std::optional<size_t> handle(const Json& id) const { return curveElement("automation-curve", id).bendHandle(); }
+
+		void hover(int x, int y)
+		{
+			app.ui().move(std::nullopt, {"", 0, ui::Point{x, y}});
+			app.shell().step(std::chrono::milliseconds(0));
 		}
 
 		// Waits until the display has read the lane as the engine has it, so that the next gesture edits what is there
@@ -1587,4 +1602,104 @@ TEST_CASE("a channel's volume automation track shows the curve it plays through 
 	// Unlinked, it goes.
 	f.app.call("linkGroup.remove", {{"group", f.app.call("project.get").at("linkGroups").at(0).at("id")}});
 	REQUIRE(f.app.waitUntil([&] { return f.curve("combined-curve", volume).empty(); }));
+}
+
+TEST_CASE("a linear automation segment's Bézier handle bends it, previews and resets it", "[ui]")
+{
+	Automation f;
+	const Json volume = f.show();
+	// -36 dB and 0 dB, from -60 to 6 dB: 4/11 and 10/11 of the lane's height.
+	f.app.call("automationPoint.add",
+		{{"lane", volume},
+			{"points", {{{"position", 48000}, {"value", -36.0}}, {{"position", 240000}, {"value", 0.0}}}}});
+	f.settle(volume);
+	const double middle = 7.0 / 11.0;
+	const int x = f.x(3.0);
+
+	// Hovering the segment shows the handle (reference manual p. 874); off the segment there is none.
+	CHECK_FALSE(f.handle(volume));
+	f.hover(x, f.y(volume, middle));
+	REQUIRE(f.app.waitUntil([&] { return f.handle(volume) == std::optional<size_t>(0); }));
+	f.hover(x, f.y(volume, 0.1));
+	REQUIRE(f.app.waitUntil([&] { return !f.handle(volume); }));
+
+	// Only the object selection tool has it.
+	f.display.setTool(ui::Tool::Draw);
+	f.hover(x, f.y(volume, middle));
+	CHECK_FALSE(f.handle(volume));
+	f.display.setTool(ui::Tool::ObjectSelection);
+	f.hover(x + 1, f.y(volume, middle));
+	REQUIRE(f.app.waitUntil([&] { return f.handle(volume).has_value(); }));
+
+	// Dragging it bends the segment so that the handle follows the mouse, previewed until the release.
+	const ui::Target from{"", 0, ui::Point{x, f.y(volume, middle)}};
+	const ui::Target to{"", 0, ui::Point{x, f.y(volume, 0.8)}};
+	f.app.ui().press(std::nullopt, from, ui::MouseButton::Left);
+	f.app.ui().move(std::nullopt, to);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const ui::CurvePoint previewed = f.curve("automation-curve", volume).at(0);
+	CHECK(previewed.shape == engine::AutomationShape::Curve);
+	CHECK(middle + ((engine::automationBend(0.5, previewed.curve) - 0.5) * 6.0 / 11.0) == Approx(0.8).margin(0.03));
+	CHECK(f.handle(volume) == std::optional<size_t>(0));
+	CHECK(f.lane(volume).at("points")[0].at("shape") == "linear");
+	f.app.ui().release(std::nullopt, to, ui::MouseButton::Left);
+	REQUIRE(f.app.waitUntil([&] { return f.lane(volume).at("points")[0].at("shape") == "curve"; }));
+	const Json bent = f.lane(volume).at("points");
+	REQUIRE(bent.size() == 2);
+	CHECK(bent[0].at("curve").get<double>() == Approx(previewed.curve));
+	CHECK(bent[0].at("value").get<double>() == Approx(-36.0));
+	CHECK(bent[0].at("position").get<int64_t>() == 48000);
+	CHECK(f.display.selectedPoints().empty());
+	CHECK(f.lane(volume).at("read").get<bool>()); // a tool turns reading on (p. 873)
+	f.settle(volume);
+
+	// One undo step.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.lane(volume).at("points")[0].at("shape") == "linear"; }));
+	CHECK(f.lane(volume).at("points").size() == 2);
+	f.app.call("history.redo");
+	REQUIRE(f.app.waitUntil([&] { return f.lane(volume).at("points")[0].at("shape") == "curve"; }));
+	f.settle(volume);
+
+	// A double click on the handle makes the segment linear again.
+	f.app.ui().click(std::nullopt, to, ui::MouseButton::Left, 2, {});
+	REQUIRE(f.app.waitUntil([&] { return f.lane(volume).at("points")[0].at("shape") == "linear"; }));
+	CHECK(f.lane(volume).at("points")[0].value("curve", 0.0) == 0.0);
+	CHECK(f.lane(volume).at("points").size() == 2);
+	f.settle(volume);
+
+	// Not while Trim is on, which edits the trim curve.
+	f.app.call("track.set", {{"track", f.track}, {"trimAutomation", true}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			f.hover(x + 1, f.y(volume, middle));
+			f.hover(x, f.y(volume, middle));
+			return !f.handle(volume);
+		}));
+	f.app.call("track.set", {{"track", f.track}, {"trimAutomation", false}});
+	REQUIRE(f.app.waitUntil([&] { return f.handle(volume).has_value(); }));
+}
+
+TEST_CASE("step, level and short automation segments have no Bézier handle", "[ui]")
+{
+	Automation f;
+	const Json volume = f.show();
+	// A step, a level line, two points close together and, last, a segment with a handle.
+	f.app.call("automationPoint.add",
+		{{"lane", volume},
+			{"points",
+				{{{"position", 48000}, {"value", -36.0}, {"shape", "step"}}, {{"position", 144000}, {"value", 0.0}},
+					{{"position", 240000}, {"value", 0.0}}, {{"position", 244800}, {"value", -36.0}},
+					{{"position", 336000}, {"value", 0.0}}}}});
+	f.settle(volume);
+	const auto hovered = [&](double seconds, double value)
+	{
+		f.hover(f.x(seconds), f.y(volume, value));
+		return f.handle(volume);
+	};
+	CHECK(hovered(6.0, 7.0 / 11.0) == std::optional<size_t>(3));
+	CHECK_FALSE(hovered(2.0, 4.0 / 11.0));  // the step's line
+	CHECK_FALSE(hovered(4.0, 10.0 / 11.0)); // level
+	CHECK_FALSE(hovered(5.05, 7.0 / 11.0)); // too short
 }

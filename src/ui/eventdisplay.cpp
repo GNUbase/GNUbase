@@ -2236,7 +2236,10 @@ namespace gnubase::ui
 		case Rml::EventId::Mouseout:
 			// Left the event lanes: their changes don't change the pointer until the mouse is back.
 			if (target == m_area)
+			{
 				m_mouse.reset();
+				showAutomationHandle();
+			}
 			break;
 		case Rml::EventId::Keydown:
 			// Escape cancels a drag of edges (#732) or a move of events (#799), and does nothing else then.
