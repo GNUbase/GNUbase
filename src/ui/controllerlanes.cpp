@@ -331,7 +331,7 @@ namespace gnubase::ui
 	{
 		if (!item.ramp)
 			return 0;
-		return item.bend == 0.0 ? 1 : 16;
+		return item.bend == 0.0 && !item.dragged ? 1 : 16;
 	}
 
 	double ControllerLanes::rampAt(const Item& item, double share)
@@ -974,6 +974,14 @@ namespace gnubase::ui
 				rml += "</div>";
 			}
 			m_items.push_back(items(lane));
+			// The ramp whose handle is being dragged shows the bend the drag gives it so far (p. 1182).
+			if (m_bendPreview && i == m_lane)
+				for (Item& item : m_items.back())
+					if (item.part == m_pressed->part && item.id == m_pressed->id)
+					{
+						item.bend = *m_bendPreview;
+						item.dragged = true;
+					}
 			for (const Item& item : m_items.back())
 				rml += std::string(R"(<div class=")") + (notes ? "controller-bar" : "controller-step") +
 					(item.selected ? " selected" : "") + (item.editable ? "" : " inactive") +
@@ -1609,9 +1617,9 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Drag:
 			// The drag events bubble from the pressed element also while the mouse is outside the lanes, where no
-			// mousemove reaches them; only the line tool's modifier keys read them, and the same point twice, as
-			// within the lanes, changes nothing.
-			if (m_gesture == Gesture::Line || m_gesture == Gesture::Divider)
+			// mousemove reaches them; only the line tool's modifier keys, the divider and a ramp's preview read them,
+			// and the same point twice, as within the lanes, changes nothing.
+			if (m_gesture == Gesture::Line || m_gesture == Gesture::Divider || m_gesture == Gesture::Bend)
 				drag(event);
 			break;
 		case Rml::EventId::Mouseup:
@@ -2000,6 +2008,7 @@ namespace gnubase::ui
 		if (m_gesture == Gesture::Divider)
 			placeDivider(m_view.value("lanesHeight", 0)); // back to the height the view has
 		m_gesture = Gesture::None;
+		showBend(std::nullopt);
 	}
 
 	void ControllerLanes::listen(bool on)
@@ -2235,6 +2244,10 @@ namespace gnubase::ui
 		{
 			placeDivider(dividerHeight(event));
 		}
+		else if (m_gesture == Gesture::Bend)
+		{
+			showBend(bentBy(at(event, m_lane).second));
+		}
 		else if (m_gesture == Gesture::Value && m_pressed)
 		{
 			feedback(m_pressed, m_pressed->value + at(event, m_lane).second - m_pressedAt.second);
@@ -2374,7 +2387,10 @@ namespace gnubase::ui
 			return;
 		}
 		if (gesture == Gesture::None || m_lane >= m_lanes.size())
+		{
+			m_bendPreview.reset(); // its lane is gone
 			return;
+		}
 		const std::pair<double, double> end = at(event, m_lane);
 		if (gesture == Gesture::Value)
 		{
@@ -2413,11 +2429,10 @@ namespace gnubase::ui
 	// The curve's middle moves by as much as the mouse went since the press, so a press off the handle's center that
 	// is released in place changes nothing. Its distance from the straight line, as a share of the ramp's travel, up
 	// positive, gives the bend. A ramp whose two values are equal has no travel to bend.
-	void ControllerLanes::finishBend(size_t lane, double value)
+	std::optional<double> ControllerLanes::bentBy(double value) const
 	{
-		if (!m_pressed || lane >= m_lanes.size() || m_pressed->value == m_pressed->rampValue ||
-			value == m_pressedAt.second)
-			return;
+		if (!m_pressed || m_pressed->value == m_pressed->rampValue || value == m_pressedAt.second)
+			return std::nullopt;
 		const double travel = std::abs(m_pressed->value - m_pressed->rampValue);
 		const double middle = rampAt(*m_pressed, 0.5) + (value - m_pressedAt.second);
 		double bend = engine::midi::rampBend((middle - ((m_pressed->value + m_pressed->rampValue) / 2.0)) / travel);
@@ -2425,12 +2440,60 @@ namespace gnubase::ui
 		if (std::abs(bend) < 0.04)
 			bend = 0.0;
 		if (std::abs(bend - m_pressed->bend) < 0.01)
+			return std::nullopt;
+		return bend;
+	}
+
+	// Draws the pressed ramp with the bend, without one as the project has it. It adds what pieces its line lacks and
+	// takes no element away, unlike a render: the element under the mouse gone, its mouseup would be lost.
+	void ControllerLanes::showBend(std::optional<double> bend)
+	{
+		if (bend == m_bendPreview)
 			return;
+		m_bendPreview = bend;
+		Rml::Element* area = m_root.get() != nullptr
+			? m_root.get()->QuerySelector(".controller-lane-area[lane=\"" + std::to_string(m_lane) + "\"]")
+			: nullptr;
+		if (area == nullptr || m_lane >= m_items.size() || !m_pressed)
+			return;
+		// The area's children after its overlays: a step per item, then the lines of the ramps.
+		int child = overlays(*area) + static_cast<int>(m_items[m_lane].size());
+		for (Item& item : m_items[m_lane])
+		{
+			if (item.part != m_pressed->part || item.id != m_pressed->id)
+			{
+				child += rampSegments(item);
+				continue;
+			}
+			Rml::Element* line = area->GetChild(child);
+			if (line != nullptr && rampSegments(item) == 1)
+			{
+				for (int piece = 1; piece < 16; ++piece)
+					area->InsertBefore(line->Clone(), line->GetNextSibling());
+				m_rml.clear(); // the next render builds the lanes anew
+			}
+			item.bend = bend.value_or(m_pressed->bend);
+			item.dragged = true;
+			placeItems();
+			return;
+		}
+	}
+
+	void ControllerLanes::finishBend(size_t lane, double value)
+	{
+		const std::optional<double> bend = lane < m_lanes.size() ? bentBy(value) : std::nullopt;
+		if (!bend)
+		{
+			showBend(std::nullopt);
+			return;
+		}
+		// The preview's elements stay until the project brings the bend back.
+		m_bendPreview.reset();
 		edit("Change controllers",
 			Json::array({{{"command", "controller.set"},
 				{"parameters",
 					{{"part", m_pressed->part},
-						{"controllers", Json::array({{{"id", m_pressed->id}, {"bend", bend}}})}}}}}));
+						{"controllers", Json::array({{{"id", m_pressed->id}, {"bend", *bend}}})}}}}}));
 	}
 
 	// A drag of a value moves the pressed item's value, and with a selected one the values of all selected ones

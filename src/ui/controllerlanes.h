@@ -147,6 +147,7 @@ namespace gnubase::ui
 			int64_t rampFrom = 0;   // project ticks
 			double rampValue = 0.0; // the value at rampFrom
 			double bend = 0.0;      // the ramp's curve, -1 to 1 (p. 1182), which the handle bends
+			bool dragged = false;   // its handle's drag previews a bend: its line is in pieces, also while straight
 			// The handle between the event and the one before it that double-clicking changes the curve type of
 			// (p. 1181): their positions and values place it halfway between them.
 			bool curveHandle = false;
@@ -294,6 +295,8 @@ namespace gnubase::ui
 		static double rampAt(const Item& item, double share);
 		// A drag of the handle on a ramp (p. 1182) moved its middle to where the mouse went: the event's bend.
 		void finishBend(size_t lane, double value);
+		std::optional<double> bentBy(double value) const; // the bend a drag to value gives the pressed ramp
+		void showBend(std::optional<double> bend);
 		void finishPaint(size_t lane);
 		// The line tool (p. 1186): controller.line in its mode from where the drag started to where it ended, with
 		// the modifier keys the drag held shaping the curve; reverse is Ctrl (Cmd) at the release, for the parabola.
@@ -382,6 +385,7 @@ namespace gnubase::ui
 		size_t m_lane = 0;
 		std::pair<double, double> m_pressedAt;
 		std::optional<Item> m_pressed;
+		std::optional<double> m_bendPreview; // the bend a handle drag shows before the release (p. 1182)
 		bool m_snapOff = false;
 		engine::Json m_followedSelection; // the note selection whose pitch the topmost poly pressure lane took
 		bool m_editExisting = false;      // the draw tool with Ctrl+Alt on a poly pressure lane (p. 1180)
