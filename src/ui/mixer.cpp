@@ -5,6 +5,7 @@
 #include "engine/document/channelformat.h"
 #include "platform/log.h"
 #include "platform/text.h"
+#include "ui/channelstrip.h"
 #include "ui/docking.h"
 #include "ui/insertrack.h"
 #include "ui/localization.h"
@@ -219,13 +220,6 @@ namespace gnubase::ui
 			return relativeLuminance(color).value_or(0.0) > 0.179; // where black and white text have the same contrast
 		}
 
-		bool endsWith(const std::string& text, const std::string& end)
-		{
-			return text.size() >= end.size() &&
-				std::equal(end.rbegin(), end.rend(), text.rbegin(),
-					[](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; });
-		}
-
 		// The path of a strip control's value in the channel's JSON, by dots: pre.lowCut.on, or for an EQ band
 		// eq.bands.<band>.gain and for a send sends.<send>.level.
 		std::vector<std::string> paramPath(const std::string& param)
@@ -319,22 +313,22 @@ namespace gnubase::ui
 			bool audio, bool shown, bool hasSends, const std::string& insertsLabel, const std::string& insertsControls)
 		{
 			const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
-			const auto knob = [&number](
-								  const std::string& param, const char* title, double min, double max, double fallback)
+			const auto knob = [&number](const std::string& param, const char* title, channelstrip::Range range)
 			{
-				return R"(<knob param=")" + param + R"(" title=")" + title + R"(" min=")" + number(min) + R"(" max=")" +
-					number(max) + R"(" default=")" + number(fallback) + R"(" step=")" + number((max - min) / 200.0) +
-					R"("/>)";
+				return R"(<knob param=")" + param + R"(" title=")" + title + R"(" min=")" + number(range.minimum) +
+					R"(" max=")" + number(range.maximum) + R"(" default=")" + number(range.fallback) + R"(" step=")" +
+					number((range.maximum - range.minimum) / 200.0) + R"("/>)";
 			};
 			const auto toggle = [](const std::string& param, const char* title, const std::string& label)
 			{
 				return R"(<button type="toggle" class="toggle" param=")" + param + R"(" title=")" + title + R"(">)" +
 					label + "</button>";
 			};
-			const auto frequency = [&number](const std::string& param, const char* title, double min, double fallback)
+			const auto frequency = [&number](const std::string& param, const char* title, channelstrip::Range range)
 			{
-				return R"(<valuefield param=")" + param + R"(" title=")" + title + R"(" min=")" + number(min) +
-					R"(" max="20000" default=")" + number(fallback) + R"(" step="10" decimals="0" unit="Hz"/>)";
+				return R"(<valuefield param=")" + param + R"(" title=")" + title + R"(" min=")" +
+					number(range.minimum) + R"(" max=")" + number(range.maximum) + R"(" default=")" +
+					number(range.fallback) + R"(" step="10" decimals="0" unit="Hz"/>)";
 			};
 			const auto row = [](const std::string& controls)
 			{ return R"(<div class="mixer-row">)" + controls + "</div>"; };
@@ -349,14 +343,13 @@ namespace gnubase::ui
 			};
 
 			std::string eq = toggle("eq.bypass", "Equalizers Bypass", "Bypass");
-			const std::array<double, 4> frequencies = {100.0, 500.0, 2000.0, 8000.0};
 			for (int band = 1; band <= 4; ++band)
 			{
 				const std::string path = "eq.bands." + std::to_string(band) + ".";
 				eq += row(toggle(path + "on", "EQ Band on/off", std::to_string(band)) +
-					knob(path + "gain", "Gain", -24.0, 24.0, 0.0) +
-					frequency(path + "frequency", "Frequency", 20.0, frequencies[static_cast<size_t>(band - 1)]) +
-					knob(path + "q", "Q-Factor", 0.1, 12.0, 1.0) +
+					knob(path + "gain", "Gain", channelstrip::g_eqGain) +
+					frequency(path + "frequency", "Frequency", channelstrip::eqFrequency(band)) +
+					knob(path + "q", "Q-Factor", channelstrip::eqQ(band)) +
 					(band == 1 || band == 4 ? choice(path + "type", "EQ Type") : std::string()));
 			}
 			std::string sends = row(R"(<button control="sendPanning" title="Send Panning">Panning</button>)"
@@ -367,7 +360,7 @@ namespace gnubase::ui
 				std::string controls = toggle(path + "on", "Send on/off", std::to_string(send));
 				controls += R"(<select param=")" + path + R"(destination" title="Send Destination"/>)";
 				controls += toggle(path + "preFader", "Pre-Fader", "Pre");
-				controls += knob(path + "level", "Send Level", g_sendKnobMin, 6.0, 0.0);
+				controls += knob(path + "level", "Send Level", {g_sendKnobMin, 6.0, 0.0});
 				sends.append(R"(<div class="mixer-row" send=")")
 					.append(std::to_string(send))
 					.append(R"(" contextmenu="mixer-send-slot-menu">)")
@@ -376,30 +369,30 @@ namespace gnubase::ui
 				sends += R"(<div class="mixer-row hidden" send-pan=")" + std::to_string(send) + R"(">)";
 				sends += toggle(path + "linkPan", "Link Send Panner to Channel Panner", "Link");
 				sends += choice(path + "panner", "Send Panner");
-				sends += knob(path + "pan", "Send Pan", -1.0, 1.0, 0.0);
-				sends += knob(path + "panLeft", "Send Left Pan", -1.0, 1.0, -1.0);
-				sends += knob(path + "panRight", "Send Right Pan", -1.0, 1.0, 1.0) + "</div>";
+				sends += knob(path + "pan", "Send Pan", {-1.0, 1.0, 0.0});
+				sends += knob(path + "panLeft", "Send Left Pan", {-1.0, 1.0, -1.0});
+				sends += knob(path + "panRight", "Send Right Pan", {-1.0, 1.0, 1.0}) + "</div>";
 			}
 			std::string rml = section("pre", "Pre",
-				knob("pre.gain", "Pre-Gain", -24.0, 24.0, 0.0) + toggle("pre.phase", "Phase", "Ø") +
+				knob("pre.gain", "Pre-Gain", channelstrip::g_preGain) + toggle("pre.phase", "Phase", "Ø") +
 					row(toggle("pre.lowCut.on", "Low-Cut Filter", "LC") + choice("pre.lowCut.slope", "Low-Cut Slope") +
-						frequency("pre.lowCut.frequency", "Low-Cut Frequency", 20.0, 20.0)) +
+						frequency("pre.lowCut.frequency", "Low-Cut Frequency", channelstrip::g_lowCutFrequency)) +
 					row(toggle("pre.highCut.on", "High-Cut Filter", "HC") +
 						choice("pre.highCut.slope", "High-Cut Slope") +
-						frequency("pre.highCut.frequency", "High-Cut Frequency", 50.0, 20000.0)));
+						frequency("pre.highCut.frequency", "High-Cut Frequency", channelstrip::g_highCutFrequency)));
 			if (!insertsControls.empty())
 				rml += section("inserts", insertsLabel, insertsControls);
 			rml += section("eq", "Equalizer", eq) +
 				section("strip", "Strip",
 					row(toggle("strip.gate.on", "Noise Gate", "Gate") +
-						knob("strip.gate.threshold", "Threshold", -80.0, 0.0, -40.0) +
-						knob("strip.gate.range", "Range", -80.0, 0.0, -80.0)) +
+						knob("strip.gate.threshold", "Threshold", channelstrip::g_gateThreshold) +
+						knob("strip.gate.range", "Range", channelstrip::g_gateRange)) +
 						row(toggle("strip.compressor.on", "Compressor", "Comp") +
-							knob("strip.compressor.threshold", "Threshold", -60.0, 0.0, -20.0) +
-							knob("strip.compressor.ratio", "Ratio", 1.0, 20.0, 4.0) +
-							knob("strip.compressor.makeup", "MakeUp Gain", 0.0, 24.0, 0.0)) +
+							knob("strip.compressor.threshold", "Threshold", channelstrip::g_compressorThreshold) +
+							knob("strip.compressor.ratio", "Ratio", channelstrip::g_compressorRatio) +
+							knob("strip.compressor.makeup", "MakeUp Gain", channelstrip::g_compressorMakeup)) +
 						row(toggle("strip.limiter.on", "Limiter", "Limit") +
-							knob("strip.limiter.threshold", "Threshold", -30.0, 0.0, 0.0))) +
+							knob("strip.limiter.threshold", "Threshold", channelstrip::g_limiterThreshold))) +
 				section("sends", "Sends", hasSends ? sends : "");
 			std::string directControls;
 			for (int slot = 1; slot <= g_directRoutes; ++slot)
@@ -443,19 +436,6 @@ namespace gnubase::ui
 				rml += R"("/></div>)";
 			}
 			return rml + "</div>";
-		}
-
-		// The choices of a section's drop-down list (reference manual pp. 474 and 480): a cut filter's slope, or the
-		// type of EQ band 1 or 4.
-		widgets::Options sectionChoices(const std::string& param)
-		{
-			if (endsWith(param, ".panner"))
-				return {{"balance", "Balance"}, {"combined", "Combined"}};
-			if (endsWith(param, ".slope"))
-				return {{"6", "6 dB"}, {"12", "12 dB"}, {"24", "24 dB"}, {"36", "36 dB"}, {"48", "48 dB"}};
-			if (param == "eq.bands.1.type")
-				return {{"bell", "Parametric"}, {"lowShelf", "Low Shelf"}, {"lowCut", "Low Cut"}};
-			return {{"bell", "Parametric"}, {"highShelf", "High Shelf"}, {"highCut", "High Cut"}};
 		}
 
 		// Where a channel plays: its output, its direct routing destinations and its sends' destinations.
@@ -2755,8 +2735,8 @@ namespace gnubase::ui
 				picture->RemoveChild(picture->GetFirstChild());
 			if (!channel.picture.empty())
 			{
-				Rml::Element* image = picture->AppendChild(
-					strip.GetOwnerDocument()->CreateElement(endsWith(channel.picture, ".svg") ? "svg" : "img"));
+				Rml::Element* image = picture->AppendChild(strip.GetOwnerDocument()->CreateElement(
+					gnubase::text::endsWith(channel.picture, ".svg") ? "svg" : "img"));
 				image->SetAttribute("src", channel.picture);
 			}
 		}
@@ -2878,7 +2858,7 @@ namespace gnubase::ui
 		for (Rml::Element* control : controls)
 		{
 			const std::string param = attribute(*control, "param");
-			if (param.rfind("sends.", 0) == 0 && endsWith(param, ".level"))
+			if (param.rfind("sends.", 0) == 0 && gnubase::text::endsWith(param, ".level"))
 				for (const auto& [name, value] : {std::pair{"default", &level}, std::pair{"max", &highest}})
 					if (attribute(*control, name) != *value)
 						control->SetAttribute(name, *value);
@@ -2918,7 +2898,7 @@ namespace gnubase::ui
 										 : outputChoices(m_project, channel.type, channel.id),
 						std::to_string(value.get<uint64_t>()));
 			}
-			else if (param.rfind("directRouting.routes.", 0) == 0 && endsWith(param, ".destination"))
+			else if (param.rfind("directRouting.routes.", 0) == 0 && gnubase::text::endsWith(param, ".destination"))
 			{
 				if (value.is_number())
 				{
@@ -2928,10 +2908,11 @@ namespace gnubase::ui
 						std::to_string(value.get<uint64_t>()));
 				}
 			}
-			else if (control->GetTagName() == "select" && (param.rfind("sends.", 0) != 0 || endsWith(param, ".panner")))
+			else if (control->GetTagName() == "select" &&
+				(param.rfind("sends.", 0) != 0 || gnubase::text::endsWith(param, ".panner")))
 			{
 				if (!value.is_null())
-					widgets::fill(*control, sectionChoices(param),
+					widgets::fill(*control, channelstrip::choices(param),
 						value.is_string() ? value.get<std::string>() : std::to_string(value.get<int>()));
 			}
 			else if (control->GetTagName() == "select")
@@ -4238,7 +4219,7 @@ namespace gnubase::ui
 						setRouting(*channel, param, idAttribute(*option, "value"));
 				}
 				else if (m_routeAll && same && param.rfind("directRouting.routes.", 0) == 0 &&
-					endsWith(param, ".destination"))
+					gnubase::text::endsWith(param, ".destination"))
 				{
 					// The same destination again for the selected channels (reference manual p. 493).
 					if (const MixerChannel* channel = channelOf(control);
@@ -4440,7 +4421,7 @@ namespace gnubase::ui
 						Json value;
 						if (given->GetType() == Rml::Variant::BOOL)
 							value = given->Get<bool>();
-						else if (endsWith(param, ".type") || endsWith(param, ".panner"))
+						else if (gnubase::text::endsWith(param, ".type") || gnubase::text::endsWith(param, ".panner"))
 							value = given->Get<Rml::String>();
 						else
 							value = std::stoull(given->Get<Rml::String>("0"));
