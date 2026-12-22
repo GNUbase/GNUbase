@@ -41,7 +41,7 @@ namespace gnubase::ui
 	// file.open, file.save, file.saveAs, file.saveNewVersion, file.saveTemplate, file.backup, file.revert and
 	// file.close, plus file.quit. They ask through the OS's file dialogs (Shell::showFileDialog) and GNUbase's own
 	// (the documents start-screen.rml, save-template.rml, delete-template.rml, backup-project.rml,
-	// backup-progress.rml, discard-changes.rml, replace-file.rml and project-error.rml in folder),
+	// backup-progress.rml, discard-changes.rml, revert-files.rml, replace-file.rml and project-error.rml in folder),
 	// and do everything with engine commands.
 	// Opening another project, closing, reverting and quitting ask first if the project has unsaved changes, saving
 	// first leaves the text fields being typed in, so that what they send on blur is saved too, and a command that
@@ -194,6 +194,11 @@ namespace gnubase::ui
 		// File > Close Project, once unsaved changes are dealt with: project.close, then the start screen in the main
 		// window.
 		void closeProject(WindowId window);
+		// File > Revert, once unsaved changes are dealt with (reference manual p. 135): asks whether to delete or keep
+		// the new files (project.newFiles, revert-files.rml) if there are any, and reverts with sendRevert, which shows
+		// in the window why it failed or which files couldn't be deleted.
+		void revert(WindowId window);
+		void sendRevert(WindowId window, bool deleteNewFiles);
 		void saveAs(Window& window);
 		// Asks for the backup's options in the window (backup-project.rml) and backs the project up into folder.
 		void backup(Window& window, const std::string& folder);

@@ -4606,6 +4606,30 @@ TEST_CASE(
 
 namespace
 {
+	// Puts a record-enabled stereo audio track into the project, on the main input bus, which doesn't monitor.
+	ObjectId addRecordTrack(Client& client)
+	{
+		run(client, "settings.set", {{"key", "audio.autoMonitoring"}, {"value", "manual"}});
+		const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+		run(client, "channel.set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+		return added.at("track").at("id").get<ObjectId>();
+	}
+
+	// Records a short take on the record-enabled tracks and waits until it is in the project.
+	void recordTake(Client& client)
+	{
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 4800}});
+		run(client, "transport.stop");
+		run(client, "audio.render", {{"frames", 640}}); // the input still on its way
+		REQUIRE(waitForEvent(client, "recording.added"));
+	}
+
+	std::vector<std::string> newFiles(Client& client)
+	{
+		return run(client, "project.newFiles").at("files").get<std::vector<std::string>>();
+	}
+
 	// A silent stereo WAV file of 4800 frames.
 	fs::path writeSilence(const fs::path& file)
 	{
@@ -4617,6 +4641,75 @@ namespace
 		test::writeWav(file, audio);
 		return file;
 	}
+}
+
+TEST_CASE("project.newFiles lists the audio files recorded or created since the last save, which revert deletes only "
+		  "when asked to",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path folder = dir.path() / "Song";
+	const fs::path file = folder / "Song.dawproject";
+	CHECK(newFiles(client).empty()); // no file yet
+
+	// What the saved version uses is not new: a take recorded before the save. Nor is a file that was in the media
+	// folder at the save and comes into the project only afterwards.
+	const fs::path old = writeSilence(folder / "Audio" / "old.wav");
+	run(client, "project.save", {{"path", utf8(file)}});
+	const ObjectId track = addRecordTrack(client);
+	recordTake(client);
+	const std::vector<std::string> first = newFiles(client);
+	REQUIRE(first.size() == 1);
+	run(client, "project.save");
+	CHECK(newFiles(client).empty());
+	run(client, "media.add", {{"path", utf8(old)}});
+	CHECK(newFiles(client).empty());
+
+	// Recording and rendering after the save are new, also a take that was undone. A file that the project doesn't
+	// use is not, whoever put it there.
+	recordTake(client);
+	const Json job = run(client, "track.renderInPlace", {{"tracks", {track}}, {"tail", 0}}).at("job");
+	REQUIRE(test::waitForJob(client, job.at("id").get<uint64_t>()).at("state") == "done");
+	run(client, "history.undo"); // the render, which redo brings back
+	writeSilence(folder / "Audio" / "stray.wav");
+	const std::vector<std::string> created = newFiles(client);
+	REQUIRE(created.size() == 2);
+	CHECK(std::find(created.begin(), created.end(), first.front()) == created.end());
+
+	// A template refers to the files where they are, which stay with it: the take, not the render that was undone.
+	run(client, "project.saveTemplate", {{"name", "Takes"}});
+	CHECK(newFiles(client).size() == 1);
+	run(client, "project.deleteTemplate", {{"name", "Takes"}});
+
+	// Keep, the default, leaves them.
+	recordTake(client);
+	const std::vector<std::string> kept = newFiles(client);
+	REQUIRE(kept.size() == 1); // the undone render left the history with this recording
+	const Json keep = run(client, "project.revert");
+	CHECK(keep.at("deleted").empty());
+	for (const std::string& path : kept)
+		CHECK(fs::exists(fs::u8path(path)));
+	CHECK(newFiles(client).empty()); // the reverted project doesn't use them
+
+	// Delete removes the new ones, and only those.
+	addRecordTrack(client);
+	recordTake(client);
+	const std::vector<std::string> gone = newFiles(client);
+	REQUIRE(!gone.empty());
+	const Json removed = run(client, "project.revert", {{"deleteNewFiles", true}});
+	CHECK(removed.at("deleted").get<std::vector<std::string>>() == gone);
+	CHECK(removed.at("failed").empty());
+	for (const std::string& path : gone)
+		CHECK(!fs::exists(fs::u8path(path)));
+	CHECK(fs::exists(fs::u8path(first.front())));
+	CHECK(fs::exists(fs::u8path(kept.front())));
+	CHECK(fs::exists(old));
+	CHECK(fs::exists(folder / "Audio" / "stray.wav"));
+	CHECK(!modified(client));
 }
 
 TEST_CASE("project.close leaves an empty project without a file, saving a preview first when the user setting asks",
@@ -4722,4 +4815,56 @@ TEST_CASE("File > Close Project asks about unsaved changes and shows the start s
 	app.ui().click(panel, {"#discard-changes", 0, std::nullopt}, gnubase::ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
 	CHECK(tracks() == 0);
+}
+
+TEST_CASE("Revert asks whether to delete or keep new audio files only when there are some", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	app.call("project.save", {{"path", utf8(file)}});
+	const auto revert = [&app] { app.keys().run("file.revert", Json::object(), app.main(), nullptr); };
+	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
+
+	// Without new files, the unsaved changes question is all.
+	app.call("track.add", {{"type", "audio"}});
+	revert();
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&tracks] { return tracks() == 0; }));
+	settle(app);
+	CHECK(!shown(app, "#revert-files-dialog"));
+
+	const fs::path take = writeSilence(dir.path() / "Audio" / "take.wav");
+	const auto change = [&]
+	{
+		app.call("track.add", {{"type", "audio"}});
+		app.call("media.add", {{"path", utf8(take)}});
+		revert();
+		click(app, "#discard-changes");
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#revert-files-dialog"); }));
+	};
+
+	// Cancel leaves the project and its files.
+	change();
+	click(app, "#revert-files-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#revert-files-dialog"); }));
+	settle(app);
+	CHECK(tracks() == 1);
+	CHECK(fs::exists(take));
+
+	// Keep reverts and leaves the file.
+	revert();
+	click(app, "#discard-changes");
+	click(app, "#revert-files-dialog button[result=keep]");
+	REQUIRE(app.waitUntil([&tracks] { return tracks() == 0; }));
+	CHECK(fs::exists(take));
+
+	// Delete reverts and removes it. It was there at the revert, so it is made again.
+	fs::remove(take);
+	app.call("project.save");
+	writeSilence(take);
+	change();
+	click(app, "#revert-files-dialog button[result=delete]");
+	REQUIRE(app.waitUntil([&tracks, &take] { return tracks() == 0 && !fs::exists(take); }));
 }

@@ -515,6 +515,8 @@
 	"files.deleteTemplate": "Delete Template",
 	"files.deleteTemplateNamed": "Delete the template {name}? Its file is deleted.",
 	"files.deleteTemplateQuestion": "Delete the template? Its file is deleted.",
+	"files.keepFiles": "Keep",
+	"files.newFilesQuestion": "These audio files were recorded or created since the last save. Delete them or keep them?",
 	"files.projectName": "Project Name",
 	"files.renameProject": "Rename Project",
 	"files.renameTemplate": "Rename Template",

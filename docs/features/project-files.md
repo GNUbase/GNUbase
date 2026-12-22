@@ -53,7 +53,15 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   file systems fold other letters too (`übung-05` is `Übung-05` there) and macOS also takes the ways Unicode can write
   an accented letter for one name. Such versions don't count for the next number, but they aren't overwritten either:
   Save New Version goes on to the next number while the file system says that number's file exists.
-- **Revert.** `project.revert` opens the project's file again, which discards every change since it was saved.
+- **Revert.** `project.revert` opens the project's file again, which discards every change since it was saved. The
+  audio files recorded or created since then stay, unless `deleteNewFiles` is true: it removes them from the disk, with
+  their peak files, and returns them (`deleted`, and `failed` for those that couldn't be removed). Nothing undoes that.
+- **New files** (reference manual p. 135). `project.newFiles` lists them: the files in the folders `Audio` and `Freeze`
+  of the project folder that the project or a step of its undo history uses, as recordings, renders, conversions and
+  imports write them there. No file is new that was in those folders when the project was last saved or opened, that
+  the saved project uses (also a missing one, whose name a new file may take) or that a template saved since refers to.
+  So a file that something else put there and the project doesn't use is never listed, nor one outside those folders,
+  such as a render into a chosen folder. The engine keeps that list in memory, from each save and open.
 - **Close** (reference manual pp. 132-133). `project.close` discards unsaved changes, as `project.new` does, and leaves
   an empty project without a file, which stands for no project open. It stops a playing project preview and the test
   signal. With the user setting `project.createPreviewWhenClosing`, a project with a file and no unsaved changes first
@@ -188,7 +196,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 | Save as Template... | `file.saveTemplate` | | the Save as Template dialog (`save-template.rml`) for the name, then `project.saveTemplate` |
 | Save New Version | `file.saveNewVersion` | Mod+Alt+S | `project.saveNewVersion`, or Save As for a project without a file |
 | Close Project | `file.close` | Mod+W | `project.close`, then the start screen in the main window |
-| Revert | `file.revert` | | `project.revert`; disabled while the project has no file |
+| Revert | `file.revert` | | `project.revert`, after asking about new files; disabled while the project has no file |
 | Quit | `file.quit` | Mod+Q | quits GNUbase |
 
 - **Recent Projects submenu.** File > Recent Projects (`#recent-projects-menu`) lists the recent projects that still
@@ -196,6 +204,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   ([main-menu.md](main-menu.md)). Choosing one opens it through the same unsaved changes question and load path as File
   > Open and the start screen (`ui::RecentProjectsMenu`). It follows saves, opens, new projects and projects forgotten
   elsewhere.
+- **New files on Revert.** After the unsaved changes question, `file.revert` asks `project.newFiles`. If there are
+  any, the dialog `revert-files.rml` names them and asks: Delete and Keep both revert, with and without
+  `deleteNewFiles`; Cancel or Escape leaves the project and the files as they are. Without new files it reverts at once.
 - **Unsaved changes.** Opening a project (Open, the start screen), creating one, closing, reverting and quitting first
   ask `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the changes,
   and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again once it
@@ -357,8 +368,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 
 The reference's hub beyond the start screen, its project location, user locations, the Projects page's lists' order and
 sorting, template descriptions and categories, web content and Open Hub When Closing Projects; several open projects
-with Activate Project; asking whether to keep audio recorded since the last save on Revert; the time of the last edit
-in auto save names.
+with Activate Project; the time of the last edit in auto save names.
 
 Quit requests (#615): what the OS does with the question's window (the Dock's Quit with the main window minimized, a
 Linux session's logout) is not checked. The tests minimize the window and read SDL's window flags on Windows and macOS
@@ -371,8 +381,8 @@ the question opens once, in the window where it was asked.
 `modified`, save new version numbering (also next to versions in other case, also where only the file system folds it,
 as for `übung-01` next to `Übung`, and of a file saved under a name with a dot), revert, auto save rotation, opening
 auto saves (also of untitled projects and of projects whose file is gone, and under paths in other case or with `.`),
-`project.close` with and without the preview setting, Close
-Project in the app's UI, the project file they were made of, and where their media and next
+the new files that revert lists, keeps and deletes, `project.close` with and without the preview setting, Close
+Project and the new files question in the app's UI, the project file they were made of, and where their media and next
 auto saves go, each untitled project's series of auto
 saves, also after a restart and next to a series in other case, which goes once its project is saved as a file, the
 untitled auto saves older than a week deleted and the younger ones kept, the engine's own auto saves once the interval

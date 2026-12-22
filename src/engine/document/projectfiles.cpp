@@ -6,6 +6,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/media/backup.h"
 #include "engine/settings/store.h"
+#include "platform/files.h"
 #include "platform/log.h"
 
 #include <algorithm>
@@ -229,6 +230,107 @@ namespace gnubase::engine
 		{
 			return context.call("settings.get", {{"key", key}}).at("value");
 		}
+
+		// How the kept files name a file: its absolute path, in any ASCII case.
+		std::string fileKey(const fs::path& file)
+		{
+			std::error_code error;
+			return foldedName(fs::absolute(file, error).lexically_normal());
+		}
+
+		// The files in the folders of a project file's project folder that GNUbase records, imports, renders and
+		// freezes into. A file whose name no string can hold, or a folder that can't be read, is left out, so that
+		// it is never taken for new.
+		std::vector<fs::path> mediaFiles(const fs::path& projectFile)
+		{
+			std::vector<fs::path> files;
+			for (const fs::path& folder :
+				{mediaFolderFor(projectFile), fs::absolute(projectFile).parent_path() / "Freeze"})
+			{
+				std::error_code error;
+				for (fs::recursive_directory_iterator entry(folder, error), end; !error && entry != end;
+					entry.increment(error))
+				{
+					try
+					{
+						if (std::error_code status; entry->is_regular_file(status))
+						{
+							static_cast<void>(entry->path().u8string()); // throws for a name that isn't UTF-16
+							files.push_back(entry->path());
+						}
+					}
+					catch (const std::system_error&) // NOLINT(bugprone-empty-catch): left out
+					{
+					}
+				}
+			}
+			return files;
+		}
+
+		// The media and freeze files that project uses.
+		std::vector<std::string> usedFiles(const Project& project)
+		{
+			std::vector<std::string> files;
+			files.reserve(project.media.size() + project.trackById.size());
+			for (const auto& [id, media] : project.media)
+				files.push_back(media.path);
+			for (const auto& [id, track] : project.trackById)
+				if (track.frozen)
+					files.push_back(track.frozen->path);
+			return files;
+		}
+
+		// The files that exist among paths, by what tells whether two paths are the same file.
+		std::set<files::FileIdentity> identities(const std::vector<std::string>& paths)
+		{
+			std::set<files::FileIdentity> found;
+			for (const std::string& path : paths)
+				if (const auto identity = files::fileIdentity(fs::u8path(path)))
+					found.insert(*identity);
+			return found;
+		}
+	}
+
+	std::vector<std::string> ProjectModel::newFiles() const
+	{
+		std::vector<std::string> created;
+		if (m_file.empty())
+			return created;
+		std::vector<std::string> used = usedFiles(m_project);
+		for (const HistoryStep& step : m_history.steps())
+		{
+			for (const ObjectChange<MediaFile>& change : step.change.media)
+				for (const std::optional<MediaFile>* media : {&change.before, &change.after})
+					if (media->has_value())
+						used.push_back((*media)->path);
+			for (const ObjectChange<Track>& change : step.change.tracks)
+				for (const std::optional<Track>* track : {&change.before, &change.after})
+					if (track->has_value() && (*track)->frozen)
+						used.push_back((*track)->frozen->path);
+		}
+		const std::set<files::FileIdentity> usedIdentities = identities(used);
+		for (const fs::path& file : mediaFiles(fs::u8path(m_file)))
+			if (const auto identity = files::fileIdentity(file);
+				identity && usedIdentities.count(*identity) != 0 && m_keptFiles.count(fileKey(file)) == 0)
+				created.push_back(file.u8string());
+		std::sort(created.begin(), created.end());
+		return created;
+	}
+
+	void ProjectModel::keepFiles()
+	{
+		m_keptFiles.clear();
+		if (m_file.empty())
+			return;
+		for (const fs::path& file : mediaFiles(fs::u8path(m_file)))
+			m_keptFiles.insert(fileKey(file));
+		keepUsedFiles(); // also the missing ones, whose names a new file could take
+	}
+
+	void ProjectModel::keepUsedFiles()
+	{
+		for (const std::string& path : usedFiles(m_project))
+			m_keptFiles.insert(fileKey(fs::u8path(path)));
 	}
 
 	void ProjectModel::opened(Project project, const std::string& file, CommandContext& context)
@@ -272,6 +374,7 @@ namespace gnubase::engine
 		m_autoSavedRevision = m_revision;
 		m_lastSave = m_clock->now();
 		m_autoSaveFailure.reset();
+		keepFiles();
 		if (!m_file.empty() && remember(m_file))
 			context.emit("project.recentChanged");
 	}
@@ -288,6 +391,7 @@ namespace gnubase::engine
 		m_autoSavedRevision = m_revision;
 		m_lastSave = m_clock->now();
 		m_autoSaveFailure.reset(); // it may have moved to another folder
+		keepFiles();
 		context.emit("project.saved", {{"file", m_file}});
 		if (remember(file))
 			context.emit("project.recentChanged");
@@ -383,16 +487,50 @@ namespace gnubase::engine
 				return Json{{"file", m_file}, {"missing", missing}};
 			});
 
+		const Json fileList = {{"type", "array"}, {"items", stringSchema}};
+		addControl(engine,
+			{"project.newFiles", 1,
+				"The audio files recorded or created since the project was last saved or opened, which project.revert "
+				"can delete: the files in the Audio and Freeze folders of its project folder that the project or its "
+				"undo history uses, such as recordings, renders and the files that conversions and imports wrote "
+				"there, but none that was there at the save, that the saved project uses or that a template saved "
+				"since refers to. None for a project without a file.",
+				objectSchema({}), objectSchema({{"files", fileList}}, {"files"}), true},
+			[this](CommandContext&) { return Json{{"files", newFiles()}}; });
+
 		addControl(engine,
 			{"project.revert", 1,
 				"Discards every change since the project was last saved: opens its file again and clears the undo "
-				"history, as project.load does. Fails for a project without a file.",
-				objectSchema({}), Json::object(), false},
+				"history, as project.load does. Fails for a project without a file. With deleteNewFiles, also removes "
+				"the new files (project.newFiles) from the disk, which can't be undone; without it they stay. Returns "
+				"the files deleted and those that couldn't be removed (failed).",
+				objectSchema({{"deleteNewFiles", booleanSchema}}),
+				objectSchema({{"deleted", fileList}, {"failed", fileList}}, {"deleted", "failed"}), false},
 			[this](CommandContext& context)
 			{
 				require(!m_file.empty(), "the project has no file to revert to");
+				const std::vector<std::string> created =
+					context.parameters().value("deleteNewFiles", false) ? newFiles() : std::vector<std::string>();
 				context.call("project.load", {{"path", m_file}});
-				return Json::object();
+				Json deleted = Json::array();
+				Json failed = Json::array();
+				// Never one that the reverted project uses, whatever wrote its file since this run saved it.
+				const std::set<files::FileIdentity> used = identities(usedFiles(m_project));
+				for (const std::string& path : created)
+				{
+					const fs::path file = fs::u8path(path);
+					if (const auto identity = files::fileIdentity(file); !identity || used.count(*identity) != 0)
+						continue;
+					std::error_code error;
+					if (!fs::remove(file, error))
+					{
+						failed.push_back(path);
+						continue;
+					}
+					deleted.push_back(path);
+					fs::remove(fs::u8path(path + ".gbpeaks"), error); // its peak file goes with it
+				}
+				return Json{{"deleted", std::move(deleted)}, {"failed", std::move(failed)}};
 			});
 
 		addControl(engine,
@@ -906,6 +1044,7 @@ namespace gnubase::engine
 				{
 					throw CommandError(error.what());
 				}
+				keepUsedFiles(); // the template refers to them where they are
 				return Json{{"file", file.u8string()}};
 			});
 
