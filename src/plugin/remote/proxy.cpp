@@ -224,6 +224,8 @@ namespace gnubase::plugin::remote
 		rt::assertNotRealtime("RemotePlugin::init");
 		const std::scoped_lock calls(m_callMutex);
 		const std::shared_ptr<Binding> current = binding();
+		if (current->created)
+			return true; // another Create would leave this instance behind in the host, with this proxy as its listener
 		PluginInfo info;
 		std::string error;
 		if (!create(*current, info, error))
