@@ -108,6 +108,12 @@ namespace gnubase::ui
 		void setBounds(WindowId id, const Rect& bounds);
 		// The connected monitors, the primary one first.
 		std::vector<Display> displays() const { return m_windows.displays(); }
+		// The window system the shell uses.
+		WindowSystem& windowSystem() { return m_windows; }
+		// A point in one window's pixels (also outside it, as captured mouse input is) in another window's pixels.
+		// Null when the window system doesn't know where its windows are on the desktop (native Wayland), or for a
+		// window that isn't open or has no size.
+		std::optional<Rml::Vector2f> windowPoint(WindowId from, WindowId to, float x, float y) const;
 
 		// Brings the window in front of the others with the keyboard focus, restoring it if it is minimized
 		// (WindowSystem::raise). Runs onRaise's handler first, for UI tests of hidden windows to see raise requests.

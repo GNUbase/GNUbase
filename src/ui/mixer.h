@@ -58,8 +58,9 @@ namespace gnubase::ui
 	// instead. The mixer, the track list and the inspector use it.
 	engine::Json soloClick(const engine::Json& channel, bool exclusive, bool defeat);
 
-	// Whether any of the project's channels has the state, mute, solo (solo defeat too) or listen: what the Deactivate
-	// All buttons show (reference manual pp. 58, 447).
+	// Whether any of the project's channels has the state, mute, solo (solo defeat too) or listen, or any folder
+	// without a group channel its own mute or solo (#2745): what the Deactivate All buttons show (reference manual
+	// pp. 58, 447).
 	bool anyChannelHas(const engine::Json& project, const std::string& state);
 
 	// Whether the audio of channel from reaches channel to through outputs, sends and the tracks that record a channel
