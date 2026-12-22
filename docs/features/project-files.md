@@ -56,18 +56,25 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 - **Revert.** `project.revert` opens the project's file again, which discards every change since it was saved. The
   audio files recorded or created since then stay, unless `deleteNewFiles` is true: it removes them from the disk, with
   their peak files, and returns them (`deleted`, and `failed` for those that couldn't be removed). Nothing undoes that.
+  With `files`, which the app fills with the files its question named, it removes only those of them that are still new,
+  so that a render that finishes while the question is open stays.
 - **New files** (reference manual p. 135). `project.newFiles` lists them: the files in the folders `Audio` and `Freeze`
-  of the project folder that the project or a step of its undo history uses, as recordings, renders, conversions and
-  imports write them there. No file is new that was in those folders when the project was last saved or opened, that
-  the saved project uses (also a missing one, whose name a new file may take) or that a template saved since refers to.
-  So a file that something else put there and the project doesn't use is never listed, nor one outside those folders,
-  such as a render into a chosen folder. The engine keeps that list in memory, from each save and open.
+  of the project folder that GNUbase wrote (recordings, renders, freeze files, and the copies that conversions and
+  imports make) and that came into the project since it was last saved or opened. Each recorded step adds what it brings
+  in, so a take that was undone, or left the undo history, stays listed, and a recording or render that runs during a
+  save is listed once it is in. A file that was imported from where it is, such as an original that the user put into
+  `Audio`, is never listed: `AudioFileWriter` and the copies note what they write (`noteWrittenFile`), and nothing else
+  counts. Nor is a file that the saved project uses (also a missing one, whose name a new file may take), one that a
+  template saved since refers to, or one outside those folders, such as a render into a chosen folder. The engine keeps
+  the list in memory, from each save and open.
 - **Close** (reference manual pp. 132-133). `project.close` discards unsaved changes, as `project.new` does, and leaves
   an empty project without a file, which stands for no project open. It stops a playing project preview and the test
   signal. With the user setting `project.createPreviewWhenClosing`, a project with a file and no unsaved changes first
-  gets a new preview and is saved (`previewSaved`). A project with unsaved changes isn't written, so that the changes
-  the user discards don't end up in its file, and neither is one without a file; a preview that can't be made, such as
-  of a project without audio, doesn't keep the project open.
+  gets a new preview and is saved (`previewSaved`). Only Close Project does that: opening another project, New Project
+  and Quit make no preview. A project with unsaved changes isn't written, so that the changes the user discards don't
+  end up in its file, and neither is one without a file, or one that misses a media file, freeze file or track picture
+  it uses, whose embedded copy saving would drop; a preview that can't be made, such as of a project without audio,
+  doesn't keep the project open.
 - **Recent projects.** Every file saved (not auto saved) or opened becomes the first of the recent projects, at most 10,
   kept in `recent-projects.json` in the settings folder ([settings.md](settings.md)), so they are the user's, not the
   project's, and several GNUbase processes add to the list without losing each other's entries (`Store::modify`).
@@ -132,7 +139,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   `previewStart`) and counts as a change, as the project file changes, but it isn't an undo step;
   `project.createPreview` then renders from it instead of from a middle section, and `project.preview` reports it as
   `start`, null without one. Create when Closing Projects toggles the user setting `project.createPreviewWhenClosing`:
-  with it, Close Project creates a preview and saves it with the project file (see Close above).
+  with it, Close Project creates a preview and saves it with the project file, only for a project without unsaved
+  changes; opening another project, New Project and Quit make none (see Close above).
 - **Auto save.** `project.autoSave` saves a copy of a project that changed since it was last saved or auto saved into
   the folder `Auto Saves` of its project folder as `<name>-01.bak`, `<name>-02.bak` and so on, up to the user setting
   `project.autoSaveFiles` (5), after which the oldest is overwritten. The name is the one versions take: `Song` for
@@ -208,9 +216,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   any, the dialog `revert-files.rml` names them and asks: Delete and Keep both revert, with and without
   `deleteNewFiles`; Cancel or Escape leaves the project and the files as they are. Without new files it reverts at once.
 - **Unsaved changes.** Opening a project (Open, the start screen), creating one, closing, reverting and quitting first
-  ask `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the changes,
-  and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again once it
-  opens, so it never asks about changes that are gone: if the project was saved meanwhile, the question closes
+  ask `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the
+  changes, and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again
+  once it opens, so it never asks about changes that are gone: if the project was saved meanwhile, the question closes
   unanswered and the command runs at once (#985). Quitting asks the same however it is asked for: File > Quit, the main
   window's close button or Alt+F4, and the OS's quit request (the macOS app menu's and the Dock's Quit), which
   `Shell::onQuitRequest` hands to `ProjectFiles` instead of quitting at once. A project dialog that is open then, such
@@ -381,10 +389,10 @@ the question opens once, in the window where it was asked.
 `modified`, save new version numbering (also next to versions in other case, also where only the file system folds it,
 as for `übung-01` next to `Übung`, and of a file saved under a name with a dot), revert, auto save rotation, opening
 auto saves (also of untitled projects and of projects whose file is gone, and under paths in other case or with `.`),
-the new files that revert lists, keeps and deletes, `project.close` with and without the preview setting, Close
-Project and the new files question in the app's UI, the project file they were made of, and where their media and next
-auto saves go, each untitled project's series of auto
-saves, also after a restart and next to a series in other case, which goes once its project is saved as a file, the
+the project file they were made of, and where their media and next auto saves go, the new files that revert lists,
+keeps and deletes, `project.close` with and without the preview setting, Close Project and the new files question in
+the app's UI, each untitled project's series of auto saves, also after a restart and next to a series in other case,
+which goes once its project is saved as a file, the
 untitled auto saves older than a week deleted and the younger ones kept, the engine's own auto saves once the interval
 passed and failing ones with their events and log entries, also when the reason or only the file changes
 (`Engine::advanceClock` moves the clock forward and returns once its tick ran, so no test waits), recent projects across

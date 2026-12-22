@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -102,6 +103,14 @@ namespace gnubase::engine
 		// For tests: the size in bytes that AIFF and WAV without RF64 may reach instead of 4 GB, or 0 for 4 GB.
 		void setFileSizeLimit(uint64_t bytes);
 	}
+
+	// The audio files GNUbase wrote in this run, so that project.newFiles never takes a file that something else made
+	// for one of them. AudioFileWriter notes each file that it completes; whatever else writes one, such as a copy,
+	// notes it here. A file is known by itself, not by its name, so it stays known when it is renamed.
+	void noteWrittenFile(const std::filesystem::path& file);
+
+	// Whether file was noted and hasn't changed since. Forgets it, so that it is true once per file written.
+	bool takeWrittenFile(const std::filesystem::path& file);
 
 	// Reads an audio file as 32-bit float sample frames with the channels interleaved.
 	class AudioFileReader

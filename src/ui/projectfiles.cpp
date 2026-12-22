@@ -2452,7 +2452,7 @@ namespace gnubase::ui
 				const Json files = result.value.at("files");
 				if (files.empty())
 				{
-					sendRevert(window, false);
+					sendRevert(window, false, files);
 					return;
 				}
 				openDialog(
@@ -2464,23 +2464,25 @@ namespace gnubase::ui
 							return;
 						std::string names;
 						for (const Json& file : files)
-							names += "<div>" +
+							names += "<div data-i18n-user=\"\">" +
 								Rml::StringUtilities::EncodeRml(
 									std::filesystem::u8path(file.get<std::string>()).filename().u8string()) +
 								"</div>";
 						list->SetInnerRML(names);
 					},
-					[this, window](Rml::ElementDocument&, const std::string& answer)
+					// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's copy of the Json; out of memory only
+					[this, window, files](Rml::ElementDocument&, const std::string& answer)
 					{
 						if (answer == "delete" || answer == "keep")
-							sendRevert(window, answer == "delete");
+							sendRevert(window, answer == "delete", files);
 					});
 			});
 	}
 
-	void ProjectFiles::sendRevert(WindowId window, bool deleteNewFiles)
+	void ProjectFiles::sendRevert(WindowId window, bool deleteNewFiles, const Json& files)
 	{
-		m_binding.send("project.revert", {{"deleteNewFiles", deleteNewFiles}},
+		// Only the files that the dialog named: what became new while it was open stays.
+		m_binding.send("project.revert", {{"deleteNewFiles", deleteNewFiles}, {"files", files}},
 			[this, window](const engine::Result& result)
 			{
 				if (!result.ok())

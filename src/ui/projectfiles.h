@@ -198,7 +198,7 @@ namespace gnubase::ui
 		// the new files (project.newFiles, revert-files.rml) if there are any, and reverts with sendRevert, which shows
 		// in the window why it failed or which files couldn't be deleted.
 		void revert(WindowId window);
-		void sendRevert(WindowId window, bool deleteNewFiles);
+		void sendRevert(WindowId window, bool deleteNewFiles, const engine::Json& files);
 		void saveAs(Window& window);
 		// Asks for the backup's options in the window (backup-project.rml) and backs the project up into folder.
 		void backup(Window& window, const std::string& folder);

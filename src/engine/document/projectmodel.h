@@ -549,12 +549,15 @@ namespace gnubase::engine
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
 		// project.saved.
 		void saved(const std::string& file, CommandContext& context);
-		// project.newFiles: the files in the project folder's Audio and Freeze folders that the project or its undo
-		// history uses and that are no kept files, sorted. None for a project without a file.
+		// project.newFiles: those of the files brought in (noteNewFiles) that are in the project folder's Audio or
+		// Freeze folder and are no kept files, sorted. None for a project without a file.
 		std::vector<std::string> newFiles() const;
-		// Starts the new files over, as the project was saved or opened: what is in those folders now, and what the
-		// project uses, are no new files.
-		void keepFiles();
+		// Remembers the media and freeze files that a recorded change brings into the project, if GNUbase wrote them
+		// (takeWrittenFile): a file imported from where it is was made by something else.
+		void noteNewFiles(const ProjectChange& change);
+		// Starts the new files over, as the project was saved or opened: none has been brought in since, and what the
+		// project uses is kept.
+		void resetNewFiles();
 		// Makes what the project uses now no new files, as a template that refers to them is saved.
 		void keepUsedFiles();
 		// Makes the file the first of the recent projects. False if the recent list couldn't be written.
@@ -644,7 +647,8 @@ namespace gnubase::engine
 		std::string m_autoSaveSeriesName;
 		// For a project opened from the auto save of a project file, that file (project.location's autoSaveOf).
 		std::string m_autoSaveOf;
-		std::set<std::string> m_keptFiles;           // no new files (keepFiles), as fileKey names them
+		std::set<std::string> m_newFiles;            // brought in since the save or open (noteNewFiles), by path
+		std::set<std::string> m_keptFiles;           // no new files (keepUsedFiles), as fileKey names them
 		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one
 		std::shared_ptr<settings::Store> m_recent;   // the recent projects
 		AutomationUserSettings m_automationSettings; // the user's automation settings, not part of the project

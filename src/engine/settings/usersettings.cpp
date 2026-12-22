@@ -1533,8 +1533,10 @@ namespace gnubase::engine::settings
 				{"project.autoSaveInterval", "Minutes between auto saves.",
 					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 120}}, 15, true},
 				{"project.createPreviewWhenClosing",
-					"Create when Closing Projects (reference manual pp. 132-133): creates a preview of a project each "
-					"time it closes, and saves the preview with the project file.",
+					"Create when Closing Projects (reference manual pp. 132-133): Close Project (project.close) "
+					"creates a "
+					"preview and saves it with the project file, if the project has a file and no unsaved changes. "
+					"Opening another project, New Project and Quit make none.",
 					Json{{"type", "boolean"}}, false},
 				{"project.openLastProjectOnStartup",
 					"Open Last Project on Startup (reference manual p. 1609): opens the most recent project of "
