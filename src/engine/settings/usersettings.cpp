@@ -807,6 +807,12 @@ namespace gnubase::engine::settings
 					"high cut filters and equalizers glide to a changed setting as they play; quick, each change "
 					"applies at once.",
 					Json{{"type", "string"}, {"enum", {"soft", "quick"}}}, "soft"},
+				{"audio.groupMuteSources",
+					"Group Channels: Mute Sources as well (reference manual p. 1623): muting a group channel also "
+					"mutes "
+					"the channels directly routed to it, and unmuting it unmutes them, including those muted before. "
+					"Mute automation and writing it are unaffected.",
+					Json{{"type", "boolean"}}, false, true},
 				{"audio.lastBusConfiguration",
 					"The bus configuration that was used last, per direction (input, output): each a list of busses "
 					"with their name, format, ports and child busses, and for an output bus whether it is the main "
@@ -1344,6 +1350,12 @@ namespace gnubase::engine::settings
 									{{"showAs", {{"type", "string"}}}, {"visible", {{"type", "boolean"}}},
 										{"inAllInputs", {{"type", "boolean"}}}, {"mpe", mpeSettingSchema()}}}}}},
 					Json::object()},
+				{"midi.latencyCompensationDefault",
+					"ASIO Latency Compensation Active by Default (reference manual p. 1616): the initial state of the "
+					"latency compensation switch of new MIDI and instrument tracks. On by default; changing it leaves "
+					"the "
+					"existing tracks as they are.",
+					Json{{"type", "boolean"}}, true, true},
 				{"midi.recordCatchRange",
 					"MIDI record catch range in ms, 0 to 1000: MIDI input that comes this long before a recording "
 					"starts is recorded at its start, so that the very start isn't lost.",
@@ -1524,6 +1536,15 @@ namespace gnubase::engine::settings
 					"Create when Closing Projects (reference manual pp. 132-133): creates a preview of a project each "
 					"time it closes, and saves the preview with the project file.",
 					Json{{"type", "boolean"}}, false},
+				{"project.openLastProjectOnStartup",
+					"Open Last Project on Startup (reference manual p. 1609): opens the most recent project of "
+					"project.recent when GNUbase starts without a project on the command line, if its file is still "
+					"there; otherwise the start screen shows.",
+					Json{{"type", "boolean"}}, false, true},
+				{"project.runSetupOnCreateNewProject",
+					"Run Setup on Create New Project (reference manual p. 128): opens the Project Setup dialog after "
+					"the user creates a new project.",
+					Json{{"type", "boolean"}}, false, true},
 				// Render in place and freeze (docs/features/render-in-place.md).
 				{"render.freezeTail",
 					"The Freeze Channel Options dialog's Tail Size in seconds (reference manual p. 992), which Freeze "
@@ -1845,7 +1866,9 @@ namespace gnubase::engine::settings
 					"program (Programs: on MIDI tracks their channel.set program and bank, by their device's "
 					"patches with one; on instrument tracks their instrument's programs, instrument.loadProgram), "
 					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
-					"the track's in-place editor), channelConfiguration (audio, group and effect tracks: Channel "
+					"the track's in-place editor), latencyCompensation (MIDI and instrument tracks: ASIO Latency "
+					"Compensation, which moves recorded notes and controllers by the current latency), "
+					"channelConfiguration (audio, group and effect tracks: Channel "
 					"Configuration, which switches the channel between mono and stereo, "
 					"channel.switchMonoStereo), on the tempo track tempoTrack (Activate Tempo "
 					"Track), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), for marker tracks "
@@ -1879,10 +1902,10 @@ namespace gnubase::engine::settings
 												"markerLocate", "markerCycle", "markerZoom", "groupEditing",
 												"signatureLock", "signatureOptions", "arrangerChain", "arrangerItem",
 												"arrangerRepeat", "arrangerMode", "arrangerEditor", "editInPlace",
-												"program", "channelConfiguration"}}}}}}},
+												"latencyCompensation", "program", "channelConfiguration"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
-						{"instrument", {"mute", "solo", "record", "monitor", "read", "write"}},
-						{"midi", {"mute", "solo", "record", "monitor", "read", "write"}},
+						{"instrument", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
+						{"midi", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
 						{"group", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"effect", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"folder", {"mute", "solo", "read", "groupEditing"}},

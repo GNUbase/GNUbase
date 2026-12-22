@@ -91,7 +91,7 @@ namespace gnubase::app
 				engine, *resources, main, out, ui::g_defaultMsaaSamples, options.pseudoLocalized);
 			appUi->showProject();
 			if (options.project.empty())
-				appUi->openStartScreen();
+				appUi->openStartup();
 		}
 		catch (const std::runtime_error& error)
 		{

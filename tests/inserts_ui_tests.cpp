@@ -374,6 +374,23 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 #endif
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+namespace
+{
+	// plugins.scan returns at once: the plugin is known only once its scan is done.
+	void waitForGainPlugin(test::UiApp& app)
+	{
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const Json plugins = app.call("plugins.get").at("plugins");
+				return std::any_of(
+					plugins.begin(), plugins.end(), [](const Json& plugin) { return plugin.at("id") == "test:gain"; });
+			}));
+	}
+}
+#endif
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
 TEST_CASE("the insert rack's effect control panel shows and edits a hosted effect's parameters", "[ui]")
 {
 	test::UiApp app({1280, 800});
@@ -383,7 +400,7 @@ TEST_CASE("the insert rack's effect control panel shows and edits a hosted effec
 	const std::filesystem::path pluginFile = dir.path() / "gain.test";
 	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
 	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
-	waitForScannedPlugin(app, "test:gain");
+	waitForGainPlugin(app);
 
 	app.appUi().showProject();
 	const Added guitar = addTrack(app, "audio", "Guitar");
@@ -468,7 +485,7 @@ TEST_CASE(
 	const std::filesystem::path pluginFile = dir.path() / "gain.test";
 	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
 	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
-	waitForScannedPlugin(app, "test:gain");
+	waitForGainPlugin(app);
 
 	app.appUi().showProject();
 	const Added guitar = addTrack(app, "audio", "Guitar");
