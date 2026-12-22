@@ -80,6 +80,7 @@ add_executable(gnubase-tests
 	controllernames_ui_tests.cpp
 	converttracks_ui_tests.cpp
 	coverage_tests.cpp
+	cuemixes_tests.cpp
 	dawproject_tests.cpp
 	debugreports.cpp
 	delaycompensation_tests.cpp
@@ -103,6 +104,7 @@ add_executable(gnubase-tests
 	fades_ui_tests.cpp
 	fileimport_tests.cpp
 	files_tests.cpp
+	foldermutesolo_ui_tests.cpp
 	fonts_tests.cpp
 	genericremote_tests.cpp
 	graph_tests.cpp

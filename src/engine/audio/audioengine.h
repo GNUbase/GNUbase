@@ -382,6 +382,7 @@ namespace gnubase::engine
 			{
 				ObjectId track = 0;
 				std::bitset<128> controllers;
+				bool latencyCompensation = false;
 			};
 			std::vector<ControllerInput> controllerInput;
 			MidiTap::Instruments instruments;                       // for midi.capture
@@ -748,6 +749,9 @@ namespace gnubase::engine
 		// The device's output latency in frames, for MIDI output, which goes out that far ahead. Written by the
 		// command thread with the record offset, read by the audio thread in each block.
 		std::atomic<uint32_t> m_outputLatency{0};
+		// The latency MIDI recording compensates for: the device's output latency plus the main mix's path latency.
+		// Written by the command thread, read by the audio thread.
+		std::atomic<int64_t> m_midiLatency{0};
 		PlayedPositions m_played; // audio thread; for any record offset
 		bool m_directMonitoring = false;
 		std::string m_silenceReason;                   // the device's, as audio.changed last announced it

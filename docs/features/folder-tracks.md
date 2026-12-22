@@ -86,10 +86,9 @@ manual pp. 160–161, 221–226). Adding, nesting, moving and folding folders is
 ## Not yet
 
 Event details instead of data blocks on folders, and automation instead of data on folders with a group channel
-(p. 222); the Deactivate All buttons of the project window toolbar and the mixer lighting for a folder's mute or
-solo, and the project rule editor seeing them (#2745); phase-coherent warping of the edit group (p. 196); the modified
-folder icon; the folder's channel in the mixer, and moving channels into folders there; Deep Track Folding;
-and a folder's data blocks following an event drag (they move on the drop).
+(p. 222); phase-coherent warping of the edit group (p. 196); the modified folder icon; the folder's channel in the
+mixer, and moving channels into folders there; Deep Track Folding; and a folder's data blocks following an event drag
+(they move on the drop).
 
 ## Checks
 
@@ -102,6 +101,13 @@ and a folder's data blocks following an event drag (they move on the drop).
 - `tests/document_tests.cpp` also: a folder's mute and solo silence and keep the tracks inside it, nested ones too,
   with other soloed channels, solo defeat and a muted track inside, exclusive solo and Deactivate All, the move to the
   group channel and back, refusals and undo and redo; `tests/dawproject_tests.cpp` saves and loads them.
+- A folder's own mute and solo count for the Deactivate All buttons and the project rules (#2745): the buttons of the
+  mixer's toolbar and of the project window's toolbar are `.checked` while a folder without a group channel is muted or
+  soloed (`ui::anyChannelHas` looks at the tracks' `mute` and `solo` too, and both follow the project read that every
+  `track.set` and `channel.deactivateAll` step causes); the rule property `isMuted` finds a muted folder, and the Mute
+  and Solo track operations of `project.applyRules` switch the folder's own buttons with `track.set` (on, off or
+  toggle). `tests/foldermutesolo_ui_tests.cpp` checks both toolbars, undo and redo and the clicks;
+  `tests/projectrules_tests.cpp` the rules.
 - `tests/tracklist_tests.cpp` drives the project window with `ui::Automation`: Move Selected Tracks to New Folder,
   with and without a group channel, the context menu's Enable and Disable Group Channel, disabled while they have
   nothing to do, and the data blocks by `ui.folderData` while the folder is folded and unfolded.

@@ -21,6 +21,11 @@ modes, solo defeat, the Deactivate All buttons and listen.
   silences the sender's audio, not the notes it sends.
 - **Folders without a group channel** have mute and solo of their own, which act on every track inside them as if
   each track's button were on ([folder-tracks.md](folder-tracks.md), #2726).
+- **Group Channels: Mute Sources as well** (p. 1623): with the user setting `audio.groupMuteSources` (off by default),
+  `channel.set` muting a group channel also mutes the channels directly routed to it, and unmuting it unmutes them,
+  in the same undo step, announcing each with `channel.changed`. Channels muted beforehand are unmuted too, since the
+  reference does not remember their earlier state; channels routed indirectly and other groups are unaffected, and
+  mute automation and writing it are unchanged. Folders with a group channel behave as group channels.
 - **Exclusive solo** (p. 466): `channel.set` with `solo: true` and `exclusive: true` turns every other channel's
   solo off in the same undo step, announcing each with `channel.changed`; `exclusive` without `solo: true` changes
   nothing.
@@ -51,26 +56,30 @@ modes, solo defeat, the Deactivate All buttons and listen.
   while the user setting `ui.selectOnSolo` (Select Channel/Track on Solo, p. 1600, off by default) is on; off, it leaves
   the selection as it is.
 - The toolbar's M, S and L buttons (`.mixer-toolbar button[deactivate=<state>]`) are Deactivate All Mute, Solo and
-  Listen States: `.checked` while any channel has the state (solo or solo defeat), a click sends
-  `channel.deactivateAll`.
+  Listen States: `.checked` while any channel has the state (solo or solo defeat) or a folder without a group channel has
+  its own mute or solo (#2745, [folder-tracks.md](folder-tracks.md)), a click sends `channel.deactivateAll`.
 - The track list's S, and the inspector's S and L (not for MIDI channels), take the same clicks and show solo defeat and
   listen too. The track list's S selects its track when `ui.selectOnSolo` is on, and leaves the selection as it is when
   off.
 - The project window's toolbar has the same Deactivate All buttons (p. 58) in its State Buttons section
-  (`#toolbar [section=states] button[deactivate=<state>]`), which `ui::EventDisplay` shows and sends.
+  (`#toolbar [section=states] button[deactivate=<state>]`), which `ui::EventDisplay` shows and sends; they light for a
+  folder's own mute and solo too.
 
 ## Not yet
 
 The control room (#191), and with it PFL, listen on input and output channels, and the listen level and dim in its panel
-rather than in user settings; the toolbar's Activate/Deactivate Read for All Tracks (p. 58); the preference Group
-Channels: Mute Sources as well (p. 1622); solo on directly monitored inputs with dimming.
+rather than in user settings; the toolbar's Activate/Deactivate Read for All Tracks (p. 58); solo on directly
+monitored inputs with dimming.
 
 ## Checks
 
 - `tests/document_tests.cpp`: which channels solo silences through nested groups and an effect channel routed to a
   group, solo defeat with and without solo, exclusive solo, `channel.deactivateAll` for each state and its undo;
   `exclusive` without solo; listening channels feed one `listenBus` node in `graph.get` through their `listen`
-  nodes, which receive their channel nodes, also behind plugin slots; MIDI channels refuse listen.
+  nodes, which receive their channel nodes, also behind plugin slots; MIDI channels refuse listen; Group Channels:
+  Mute Sources as well muting and unmuting a group channel's and a folder's group channel's direct sources with the
+  preference off and on, sources muted beforehand, indirect channels and other groups unaffected, undo and redo and
+  the channels announced.
 - `tests/mixer_tests.cpp` renders a listening track at -20 dB beside another one, sample by sample: the mix glides
   out to the default dim while the track glides in, a new dim and listen level glide in, the mix glides back and the
   track out once listening ends, and the track glides in again and a second listening track beside it.
@@ -80,5 +89,6 @@ Channels: Mute Sources as well (p. 1622); solo on directly monitored inputs with
   buttons, and Select Channel/Track on Solo (`ui.selectOnSolo`) selecting the channel only while it is on;
   `tests/tracklist_tests.cpp` the track list's Ctrl-click, Alt-click and click and hold on S and Select Channel/Track on
   Solo selecting its track only while the preference is on; `tests/preferences_tests.cpp` the preference's flag and
-  default; `tests/inspector_tests.cpp` the inspector's S with its modifiers and L, and the project window toolbar's
-  state buttons.
+  default, Group Channels: Mute Sources as well's definition and saved value, the dialog's check box and a mixer Mute
+  click on a group channel muting its direct source; `tests/inspector_tests.cpp` the inspector's S with its modifiers
+  and L, and the project window toolbar's state buttons.
