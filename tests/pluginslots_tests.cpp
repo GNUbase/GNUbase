@@ -878,7 +878,7 @@ namespace
 		std::atomic<size_t> blocks{0};
 		std::atomic<size_t> changes{0};
 		std::atomic<size_t> mixedUp{0};    // changes whose value is another parameter's
-		std::map<uint32_t, double> values; // audio thread: the values it got
+		std::array<double, 1300> values{}; // audio thread: the last value each id got
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
 		bool init() override { return true; }
@@ -896,7 +896,8 @@ namespace
 					continue;
 				if (std::floor(event.value) != static_cast<double>(event.param))
 					++mixedUp;
-				values[event.param] = event.value;
+				if (event.param < values.size())
+					values[event.param] = event.value;
 				++changes;
 			}
 			const Play wanted = play;
@@ -1041,15 +1042,17 @@ TEST_CASE("presets load into a slot while the audio thread processes it", "[unit
 
 	// The last list is the one that values go to.
 	REQUIRE(slot.loadPreset(presetKey("long")));
-	plugin.values.clear();
+	plugin.values.fill(0.0);
 	slot.setParameters(idValues(0.75));
 	std::vector<float> left(128);
 	std::vector<float> right(128);
 	for (int block = 0; block < 8; ++block)
 		processBlock(slot, left, right);
-	CHECK(plugin.values.size() == 1200);
-	CHECK(std::all_of(plugin.values.begin(), plugin.values.end(),
-		[](const auto& value) { return value.second == value.first + 0.75; }));
+	size_t arrived = 0;
+	for (size_t id = 0; id < plugin.values.size(); ++id)
+		if (plugin.values[id] == static_cast<double>(id) + 0.75)
+			++arrived;
+	CHECK(arrived == 1200);
 	CHECK(plugin.mixedUp == 0);
 }
 
