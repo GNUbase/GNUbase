@@ -129,6 +129,15 @@ TEST_CASE("a project opened with missing media shows Resolve Missing Files, whic
 	click(app, "#media-menu menuitem[command=\"pool.findMissing\"]");
 	REQUIRE(app.waitUntil([&app] { return shown(app) && listed(app) == 2; }));
 
+	// Another project that misses files, loaded while the dialog is open, gets a dialog of its own, which follows it.
+	app.call("project.load", {{"path", file.u8string()}});
+	REQUIRE(app.waitUntil([&app] { return shown(app) && listed(app) == 2; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	app.call("media.relink",
+		{{"files",
+			{{{"media", mediaNamed(app, "kick.wav")}, {"path", (dir.path() / "moved" / "kick.wav").u8string()}}}}});
+	REQUIRE(app.waitUntil([&app] { return listed(app) == 1; }));
+
 	// A project with all its files shows none. The pool, open before it loads, lists them after the app asked for the
 	// missing ones, so by then the dialog would be open.
 	click(app, "#missing-close");

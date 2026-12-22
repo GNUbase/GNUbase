@@ -174,7 +174,7 @@
 			-- Translated once here, as createAnalysisJob does.
 			local searching = gnubase.ui.translate{id="missingFiles.searching",
 				arguments={percent = "\1", detail = "\2"}}
-			dialog.job = createAnalysisJob(show, {
+			local job = createAnalysisJob(show, {
 				cancelled = gnubase.ui.translate{id="missingFiles.cancelled"},
 				progress = function(data)
 					local percent = tostring(math.floor(data.progress * 100))
@@ -182,21 +182,22 @@
 					return (searching:gsub("\1", percent):gsub("\2", function() return detail end))
 				end
 			})
-			gnubase.on("history.changed", dialog.refresh)
+			dialog.job = job
+			-- This document's own handler and job: one that a project.reset closed may unload after the next one has
+			-- loaded, and must leave that one's alone.
+			local function follow() dialog.refresh() end
+			gnubase.on("history.changed", follow)
+			document:AddEventListener("unload", function()
+				gnubase.off("history.changed", follow)
+				job.close()
+			end)
 			document:AddEventListener("pathchosen", chosen)
 			show("")
 			dialog.refresh()
 		end
-
-		function dialog.close()
-			gnubase.off("history.changed", dialog.refresh)
-			if dialog.job then
-				dialog.job.close()
-			end
-		end
 	</script>
 </head>
-<body data-i18n-document-title="missingFiles.title" onshow="MissingFiles.load(document)" onunload="MissingFiles.close()">
+<body data-i18n-document-title="missingFiles.title" onshow="MissingFiles.load(document)">
 	<dialog id="missing-files-dialog">
 		<div class="dialog-titlebar" data-i18n="missingFiles.title"/>
 		<listview id="missing-list" onchange="MissingFiles.update()"/>
