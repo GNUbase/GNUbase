@@ -248,6 +248,80 @@ TEST_CASE("the tempo curve shows the tempo track's events on its lane, where cli
 	REQUIRE(fixture.waitUntil([&curve] { return curve.IsClassSet("hidden"); }));
 }
 
+TEST_CASE("the tempo curve's draw tool adds several tempo events along a drag", "[unit]")
+{
+	Fixture fixture;
+	fixture.call("track.add", {{"type", "audio"}});
+	fixture.call("track.add", {{"type", "tempo"}});
+	fixture.call("project.set", {{"tempoTrackActive", true}});
+	Rml::Element& curve = fixture.curve();
+	REQUIRE(fixture.waitUntil(
+		[&fixture, &curve] { return fixture.lane.curve().tempo().track != 0 && !curve.IsClassSet("hidden"); }));
+	fixture.display.setTool(ui::Tool::Draw);
+	const double height = curve.GetOffsetHeight();
+
+	// A click still adds one event.
+	fixture.click(fixture.at(1.0, height / 2.0));
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.tempoTrack().size() == 2; }));
+	fixture.call("history.undo");
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.tempoTrack().size() == 1; }));
+
+	// A drag from 1 s to 3 s at a falling tempo adds events along the path, in one undo step.
+	fixture.automation.drag(std::nullopt, fixture.at(1.0, 4.0), fixture.at(3.0, height - 4.0));
+	fixture.step();
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.tempoTrack().size() > 2; }));
+	const Json after = fixture.tempoTrack();
+	CHECK(after[0].at("position") == 0);
+	CHECK(after[1].at("position").get<int64_t>() >= 2 * g_quarter);
+	CHECK(after.back().at("position").get<int64_t>() <= 6 * g_quarter);
+	CHECK(after[1].at("bpm").get<double>() > after.back().at("bpm").get<double>());
+	for (size_t i = 1; i < after.size(); ++i)
+		CHECK(after[i].at("position").get<int64_t>() > after[i - 1].at("position").get<int64_t>());
+	CHECK(fixture.call("history.get").at("steps").back().at("action") == "Draw Tempo Curve");
+	fixture.call("history.undo");
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.tempoTrack().size() == 1; }));
+	fixture.call("history.redo");
+	REQUIRE(fixture.waitUntil([&fixture, &after] { return fixture.tempoTrack().size() == after.size(); }));
+}
+
+TEST_CASE("the tempo curve's draw tool snaps its events to the grid without duplicates", "[unit]")
+{
+	Fixture fixture;
+	// Snap on, the grid on beats (p. 1449): at 120 BPM a beat is a quarter note, half a second.
+	fixture.call("snap.set", {{"on", true}, {"format", "barsBeats"}, {"grid", "beat"}});
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.display.snap().on; }));
+	fixture.call("track.add", {{"type", "audio"}});
+	fixture.call("track.add", {{"type", "tempo"}});
+	fixture.call("project.set", {{"tempoTrackActive", true}});
+	fixture.call("tempo.add", {{"position", 4 * g_quarter}, {"bpm", 120.0}, {"ramp", false}});
+	fixture.display.setTool(ui::Tool::Draw);
+	Rml::Element& curve = fixture.curve();
+	REQUIRE(fixture.waitUntil(
+		[&fixture, &curve]
+		{
+			return fixture.lane.curve().tempo().track != 0 && fixture.points().size() == 2 &&
+				!curve.IsClassSet("hidden");
+		}));
+	const double height = curve.GetOffsetHeight();
+
+	// 1.4 s to 2.9 s snap to 1.5, 2.0, 2.5 and 3.0 s: 3, 4, 5 and 6 quarters. The existing event at 4 stays one.
+	fixture.automation.drag(std::nullopt, fixture.at(1.4, 4.0), fixture.at(2.9, height - 4.0));
+	fixture.step();
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.tempoTrack().size() == 5; }));
+	const Json tempo = fixture.tempoTrack();
+	for (size_t i = 1; i < tempo.size(); ++i)
+	{
+		CHECK(tempo[i].at("position").get<int64_t>() % g_quarter == 0);
+		CHECK(tempo[i].at("position").get<int64_t>() > tempo[i - 1].at("position").get<int64_t>());
+	}
+	CHECK(tempo[1].at("position").get<int64_t>() == 3 * g_quarter);
+	CHECK(tempo[2].at("position").get<int64_t>() == 4 * g_quarter);
+	CHECK(tempo[3].at("position").get<int64_t>() == 5 * g_quarter);
+	CHECK(tempo[4].at("position").get<int64_t>() == 6 * g_quarter);
+	CHECK(tempo[1].at("bpm").get<double>() > 120.0);
+	CHECK(tempo[3].at("bpm").get<double>() < 120.0);
+}
+
 TEST_CASE("the tempo track's lane snaps new and moved tempo events to the project's grid", "[unit]")
 {
 	Fixture fixture;
@@ -409,6 +483,56 @@ TEST_CASE("the tempo track editor snaps new and moved tempo events to the projec
 			const int64_t position = app.call("project.get").at("tempoTrack")[1].at("position").get<int64_t>();
 			return std::abs(position - (34 * g_quarter)) < g_quarter / 2;
 		}));
+}
+
+TEST_CASE("the tempo track editor's draw tool adds several events along a drag", "[ui]")
+{
+	test::UiApp app{{1000, 600}};
+	app.appUi().showProject();
+	app.call("project.set", {{"tempoTrackActive", true}, {"length", 20.0}});
+	app.ui().key(std::nullopt, "Mod+T");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().tempoEditor() != nullptr; }));
+	const ui::WindowId window = app.appUi().tempoWindow();
+	Rml::ElementDocument& document = editorDocument(app);
+	REQUIRE(app.waitUntil(
+		[&app, &document]
+		{
+			const ui::TempoCurve* curve = app.appUi().tempoEditor()->curve();
+			Rml::ElementList points;
+			document.QuerySelectorAll(points, ".tempo-point");
+			return curve != nullptr && curve->tempo().active && curve->tempo().length == 20.0 && points.size() == 1;
+		}));
+	app.ui().click(window, {"#tempo-tool-draw", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	CHECK(app.appUi().tempoEditor()->tool() == ui::TempoTool::Draw);
+	Rml::Element* area = document.GetElementById("tempo-curve-area");
+	REQUIRE(area != nullptr);
+	const float ratio = area->GetContext() == nullptr ? 1.0F : area->GetContext()->GetDensityIndependentPixelRatio();
+	const double width = (area->GetClientWidth() / ratio) - 16.0;
+	const double scale = 20.0 / width;
+	const double start = -8.0 * scale;
+	const auto xOf = [&](double seconds)
+	{ return static_cast<int>(std::lround(area->GetAbsoluteLeft() + (((seconds - start) / scale) * ratio))); };
+	const auto yOf = [&](double fromTop)
+	{ return static_cast<int>(std::lround(area->GetAbsoluteTop() + (fromTop * ratio))); };
+	const int top = yOf(4.0);
+	const int bottom = yOf((area->GetClientHeight() / ratio) - 4.0);
+
+	// 4 s to 12 s at a falling tempo: several events along the path, in one undo step.
+	app.ui().drag(window, ui::Target{"", 0, ui::Point{xOf(4.0), top}}, ui::Target{"", 0, ui::Point{xOf(12.0), bottom}});
+	app.shell().step(milliseconds(0));
+	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tempoTrack").size() > 2; }));
+	const Json tempo = app.call("project.get").at("tempoTrack");
+	CHECK(tempo[0].at("position") == 0);
+	CHECK(tempo[1].at("position").get<int64_t>() >= 8 * g_quarter);
+	CHECK(tempo.back().at("position").get<int64_t>() <= 24 * g_quarter);
+	CHECK(tempo[1].at("bpm").get<double>() > tempo.back().at("bpm").get<double>());
+	CHECK(app.call("history.get").at("steps").back().at("action") == "Draw Tempo Curve");
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tempoTrack").size() == 1; }));
+
+	// Mod+T closes it.
+	app.ui().key(window, "Mod+T");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().tempoEditor() == nullptr; }));
 }
 
 TEST_CASE("the tempo track editor switches the tempo mode and edits the tempo events", "[ui]")

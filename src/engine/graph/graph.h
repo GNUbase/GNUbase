@@ -40,6 +40,7 @@ namespace gnubase::engine::graph
 		ListenBus,     // what the listening channels play on the monitoring bus; read after processing
 		Listen,        // a channel's way to the listen bus, which glides it in and out
 		Send,          // a channel's send to a group or effect channel: its share of the channel's audio
+		CueSend,       // a channel's cue send to a cue mix: its share of the channel's audio
 		MidiSend,      // a MIDI send's way to another instrument track: what the send's effect plays there
 		SoundOutput,   // a drum sound's way to another instrument track: what the channel took out for it there
 		VcaMeter,      // a VCA fader's meter: the sum of its channels' outputs, which goes nowhere
@@ -129,7 +130,7 @@ namespace gnubase::engine::graph
 		int destination = 0;
 		bool preFader = false;
 		int bus = -1;        // a child bus destination instead of the channel
-		uint32_t number = 0; // the send's number on its channel, 0 to 7
+		uint32_t number = 0; // the send's number on its channel, 0 to 15
 		uint32_t slot = 0;   // which of the send's two gain slots glides out
 	};
 
@@ -151,16 +152,17 @@ namespace gnubase::engine::graph
 	// output format. A slot whose stereo output is split (#638) has its node in at least stereo and feeds the first
 	// nodes of the two mono channels it is routed to, by channel-mapped connections, instead of the nodes after it in
 	// its own channel; a post-fader slot that splits its output at the end leaves its channel's output silent.
-	// Then a node per send with a destination, by channel and send number: a post-fader send receives its channel's
-	// output in that format; a pre-fader send, in the channel's format, only follows its channel, whose strip hands it
-	// the audio before the fader (ChannelStrip). Each sends to its destination's first node. Then a node per MIDI
-	// send that plays to another instrument track, by channel and slot, which follows the node its channel's sequencer
-	// runs in and sends events to that instrument's first node. Then a meter node per VCA fader with channels, in the
-	// main mix's format (stereo without one), which receives their outputs. While channels listen, a listen node per
-	// listening channel receives its output after the fader, and a listen bus in the main mix's format comes last and
-	// receives the listen nodes. fading: channels that stopped listening and still glide out, which keep their listen
-	// node. fadingSends: sends that went or moved to another destination and still glide out (AudioEngine), each with a
-	// node after its channel's other send nodes.
+	// Then a node per send with a destination, by channel and send number, and a node per cue send: a post-fader send
+	// receives its channel's output in that format; a pre-fader send, in the channel's format, only follows its
+	// channel, whose strip hands it the audio before the fader (ChannelStrip). Each sends to its destination's first
+	// node (a cue mix is an output bus node at its end). Then a node per MIDI send that plays to another instrument
+	// track, by channel and slot, which follows the node its channel's sequencer runs in and sends events to that
+	// instrument's first node. Then a meter node per VCA fader with channels, in the main mix's format (stereo without
+	// one), which receives their outputs. While channels listen, a listen node per listening channel receives its
+	// output after the fader, and a listen bus in the main mix's format comes last and receives the listen nodes.
+	// fading: channels that stopped listening and still glide out, which keep their listen node. fadingSends: sends
+	// that went or moved to another destination and still glide out (AudioEngine), each with a node after its channel's
+	// other send nodes.
 	GraphDesc describe(const RenderSnapshot& snapshot, const std::vector<ObjectId>& fading = {},
 		const std::vector<FadingSend>& fadingSends = {});
 

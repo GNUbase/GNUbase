@@ -63,7 +63,8 @@ presets to preferences and clients can tell them from the settings that have a p
     (`ui.markerLines`).
   - General: Auto Save, Auto Save Interval, Maximum Number of Auto Save Files (`project.autoSave*`), Maximum Undo
     Steps (`editing.maxUndoSteps`, [edit-history.md](edit-history.md), p. 112), Run Setup on Create New Project
-    (`project.runSetupOnCreateNewProject`, [project-setup.md](project-setup.md), p. 128).
+    (`project.runSetupOnCreateNewProject`, [project-setup.md](project-setup.md), p. 128), Open Last Project on Startup
+    (`project.openLastProjectOnStartup`, [project-files.md](project-files.md), p. 1609).
   - MIDI: Chase Events for notes, controllers, program changes and pitch bend, and Chase not limited to Part Boundaries
     (`midi.chase*`); Reset on Stop (`midi.resetOnStop`, [midi-output.md](midi-output.md), p. 1610), which resets
     instruments and open MIDI ports when playback stops. MIDI Filter: the Record section's message types, the channels
@@ -92,7 +93,9 @@ presets to preferences and clients can tell them from the settings that have a p
     Channels, Color Strength and Show Color for Selected Channel (`ui.selectionBrightness`, `ui.colorize*`,
     `ui.colorStrength`, `ui.showSelectedChannelColor`, [colors.md](colors.md)).
   - Audio, the reference's page of the audio system's preferences (p. 1622): Mute Pre-Send when Mute
-    (`audio.mutePreSends`), Default Send Level (`audio.defaultSendLevel`), Auto Monitoring (`audio.autoMonitoring`).
+    (`audio.mutePreSends`), Default Send Level (`audio.defaultSendLevel`), Group Channels: Mute Sources as well
+    (`audio.groupMuteSources`, [solo-mute-listen.md](solo-mute-listen.md)), Auto Monitoring
+    (`audio.autoMonitoring`).
 - **Not preferences.** User settings that have a place of their own stay there, and their definitions say so by leaving
   the preference flag off: Studio Setup's devices and ports, the meter display's scale and alignment level, which the
   display edits, the markers window's options, the tempo track's type of new tempo events and Tap Tempo Mode, the
