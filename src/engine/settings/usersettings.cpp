@@ -858,8 +858,8 @@ namespace gnubase::engine::settings
 					"resizing an event's start to the left brings out what was played before.",
 					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 60}}, 0.0, true},
 				{"audio.stopAfterPunchOut",
-					"Stop after automatic punch out: playback stops when recording punches out at the right locator, "
-					"after the post-roll if it's on (see transport.set), unless it cycles.",
+					"Stop after automatic punch out: playback stops when recording punches out at the punch out "
+					"position, after the post-roll if it's on (see transport.set), unless it cycles.",
 					Json{{"type", "boolean"}}, false, true},
 				{"audio.broadcastDescription",
 					"The description in the Broadcast Wave chunk of recorded Broadcast Wave files, cut to 256 bytes, "

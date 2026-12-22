@@ -100,9 +100,12 @@ transport's record state and the record mode setting.
 - **Takes.** A file holds everything recorded from the start of the recording to its end. Each run of consecutive
   project positions is a take: a cycle lap, or what was recorded between punching in and out (`transport.record` with
   `record: false` or a punch out at the punch out position ends a recording, and recording again or a punch in at the
-  punch in position starts a new one, see [playback.md](playback.md); a cycle lap that punches out at the punch out
-  position and in at the punch in position goes on in the same file). When the recording ends, the engine runs
-  `recording.add` with each track's file and takes, one undo step named Record: a media file and a clip per file, and an
+  punch in position starts a new one, see [playback.md](playback.md)). A punch out that a cycle punches in again
+  after, with `punchIn` on and the punch in position between the locators, doesn't end the recording (p. 337): the lap
+  punched in again goes on in the same file as a take of its own, until `transport.stop`, `transport.record` with
+  `record` false, the cycle or punch in being switched off, or a locate past the right locator while punched out. Such a
+  punch in takes the audio pre-record and the MIDI catch range again, as the one that started the recording did. When
+  the recording ends, the engine runs `recording.add` with each track's file and takes, one undo step named Record: a media file and a clip per file, and an
   audio event per take at its position, playing its part of the file. `recording.added` announces the media files, clips
   and events; a file that can't be created or written is announced with `recording.failed` and its reason, and the
   others go on. Undo removes the events, clips and media files; the files stay on disk. The takes come after

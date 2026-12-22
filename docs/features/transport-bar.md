@@ -17,7 +17,7 @@ are by attributes, which `TransportControls` follows:
 | MIDI Auto Quantize | Automatic MIDI Record Quantize (p. 353), hidden by default | `quantize.set` `autoQuantize`, checked while `quantize.get` says it is on; it follows `quantize.changed` and a new project ([quantize.md](quantize.md)) |
 | Locators | Go to Left/Right Locator Position, the left and right locator | `transport.locate` to `leftLocator` and `rightLocator`; `transport.set` `left`, `right` |
 | Locator Range Duration | Locators to Selection, the range's length | `edit.locatorsToSelection` (the event display's selection); `transport.set` `right` |
-| Punch Points | Punch In, Punch Out | `transport.toggle` `punchIn`, `punchOut` |
+| Punch Points | Punch In, Punch In Position, Lock Punch Points to Locators, Punch Out Position, Punch Out (p. 296) | `transport.toggle` `punchIn`, `punchOut`, `lockPunchToLocators`; `transport.set` `punchInPosition`, `punchOutPosition`. The position fields show only while the lock is off |
 | Transport Controls | Go to Previous Marker/Zero, Go to Next Marker/Project End, Rewind, Forward, Cycle, Stop, Start, Record | `locate.previousMarker`, `locate.nextMarker`, `wind.rewind`, `wind.forward`, `transport.toggle` `cycle`, `transport.stop`, `transport.play`, `transport.toggle` `record` |
 | Time Displays | primary and secondary time format menus and displays, Exchange Time Formats | the project cursor; `transport.locate`; `time.exchangeFormats` |
 | Pre-roll & Post-roll | Activate Pre-roll, Pre-roll Amount, Activate Post-roll, Post-roll Amount (p. 318), hidden by default | `transport.toggle` `preRoll`, `postRoll`; `transport.set` `preRollAmount`, `postRollAmount` |
@@ -102,6 +102,10 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
   stops there, and timecode hours past 2147483647 aren't a position (#457). The event display, info line and marker
   window use the same bound when they turn typed or dragged times into positions. Typing the position a display shows
   locates to it: onto the display's tick when the cursor was between ticks, and back to it during playback.
+- **Punch points** (p. 319). By default they are locked to the locators. Unlocked, the two position fields show and
+  take positions as the locators' do, and the project window's ruler has a handle at each, which dragging moves,
+  snapped to the grid while snap is on (`transport.set` `punchInPosition`, `punchOutPosition`). The handles show
+  whether or not Punch In and Punch Out are on.
 - **The locator range** shows the length from the left to the right locator: in bars and beats counted from zero,
   "1.1.0.0" for a bar and a beat, in the other formats as a time (`ui::formatLength`). A length typed moves the right
   locator.
@@ -215,8 +219,7 @@ transport pop-up window.
 
 ## Not yet
 
-The sections that come with their features: the record modes (#96, #97), retrospective record, the punch positions apart
-from the locators (p. 319) and the Transport menu's Pre-roll & Post-roll items that play around the selection (p. 303),
+The sections that come with their features: the record modes (#96, #97), retrospective record, and the Transport menu's Pre-roll & Post-roll items that play around the selection (p. 303),
 external sync, the markers section (#91), input and output activity and the audio performance meter. Also: the time
 display window's transparency (a studio setup page, p. 313).
 
@@ -233,7 +236,8 @@ selection bounds also over cycle and tempo changes, the solo variants restoring 
 step, and a play stop position stopping at its exact sample.
 `tests/timeformat_tests.cpp`: positions typed in every format read back as the engine converts them, partial and invalid
 text, timecode hours past 2147483647, lengths in bars and beats across a tempo change, and the time context from
-`project.get`. `tests/transportbar_tests.cpp` drives the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)): every
+`project.get`. `tests/punchpoints_ui_tests.cpp` checks the lock switch and the position fields in the transport bar and panel and the
+ruler's handles. `tests/transportbar_tests.cpp` drives the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)): every
 button of the transport bar, all its controls inside a 1024-pixel window at a dp ratio of 0.8, a new transport panel as
 wide as its sections, a window too narrow for the transport bar hiding its last sections whole, the Left and Right
 Divider keeping the sections outside them, and the panel without dividers, the switches following another client's
