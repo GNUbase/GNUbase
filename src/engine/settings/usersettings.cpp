@@ -135,7 +135,9 @@ namespace gnubase::engine::settings
 						{"monitor", text}, {"fittedWidth", size},
 						{"uiScale", {{"type", "number"}, {"exclusiveMinimum", 0}}}}}};
 			const Json panel = {{"type", "object"},
-				{"properties", {{"floating", {{"type", "boolean"}}}, {"bounds", bounds}, {"monitor", text}}}};
+				{"properties",
+					{{"floating", {{"type", "boolean"}}}, {"tabShown", {{"type", "boolean"}}}, {"bounds", bounds},
+						{"monitor", text}}}};
 			return {{"type", "object"},
 				{"properties",
 					{{"windows", {{"type", "object"}, {"additionalProperties", window}}},

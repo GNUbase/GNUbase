@@ -92,6 +92,11 @@ namespace gnubase::ui
 	// GNUbase's default key map, the reference's (manual pp. 1560-1573) for the commands that exist so far.
 	std::vector<KeyBinding> defaultKeyMap();
 
+	// The command that an element runs by its tool, nudge, control, time, field or toggle attribute, e.g. "tool.split"
+	// for tool="split" or "window.leftZone" for toggle="left"; empty when it has none or the attribute names no
+	// command.
+	std::string impliedCommand(const Rml::Element& element);
+
 	// The commands that keys run, and the key map. Used on the UI thread only.
 	class KeyCommands
 	{

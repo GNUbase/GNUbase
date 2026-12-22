@@ -67,13 +67,33 @@ TEST_CASE("the help panel shows what the control under the mouse does", "[ui]")
 	CHECK(shown(app, "#left-zone"));
 	CHECK(!shown(app, ".help-panel .help-content"));
 
-	// A toolbar button: its tooltip names it, and the section it is in says what it does.
+	// A toolbar button: its tooltip names it, its tool attribute implies its command, and the section it is in says
+	// what it does.
 	hover(app, "#toolbar button[tool=split]");
 	REQUIRE(shown(app, ".help-panel .help-content"));
 	CHECK(!shown(app, ".help-panel .help-empty"));
 	CHECK(textOf(app, ".help-panel .help-name") == "Split");
 	CHECK_THAT(textOf(app, ".help-panel .help-description"), ContainsSubstring("tool"));
-	CHECK(!shown(app, ".help-panel .help-command"));
+	REQUIRE(shown(app, ".help-panel .help-command"));
+	const std::vector<std::string> splitKeys = app.keys().keysFor("tool.split");
+	REQUIRE(!splitKeys.empty());
+	CHECK(textOf(app, ".help-panel .help-keys") == splitKeys.front());
+
+	// A zone toggle and a nudge button: the commands their toggle and nudge attributes imply. The toolbar hides
+	// these sections when the window is narrow, so ask helpFor directly.
+	Rml::ElementDocument* project = app.main().context().GetDocument(0);
+	REQUIRE(project != nullptr);
+	Rml::Element* leftZoneToggle = project->GetElementById("show-left-zone");
+	REQUIRE(leftZoneToggle != nullptr);
+	const ui::Help leftZoneHelp = ui::helpFor(*leftZoneToggle, app.keys());
+	CHECK(leftZoneHelp.name == "Show/Hide Left Zone");
+	CHECK(leftZoneHelp.command == "window.leftZone");
+	CHECK(leftZoneHelp.keys == app.keys().keysFor("window.leftZone"));
+	Rml::Element* nudge = project->QuerySelector("button[nudge='edit.nudgeLeft']");
+	REQUIRE(nudge != nullptr);
+	const ui::Help nudgeHelp = ui::helpFor(*nudge, app.keys());
+	CHECK(nudgeHelp.command == "edit.nudgeLeft");
+	CHECK(nudgeHelp.keys == app.keys().keysFor("edit.nudgeLeft"));
 
 	// A menu item: its command's description, and the keys bound to it now.
 	app.ui().click(std::nullopt, {"#menu-bar button[menu=file-menu]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
@@ -111,9 +131,13 @@ TEST_CASE("the help panel keeps what it shows while the mouse is in it, and its 
 	CHECK(textOf(app, ".help-panel .help-name") == "Split");
 	hover(app, "#toolbar #auto-scroll-settings");
 	REQUIRE(shown(app, ".help-panel .help-link"));
+	// The help panel's own tab has only a name: the way to the link crosses it and keeps the link's page.
+	hover(app, "#left-zone tab[panel=help]");
+	CHECK(textOf(app, ".help-panel .help-name") == "Select Auto-Scroll Settings");
+	REQUIRE(shown(app, ".help-panel .help-link"));
 	app.ui().click(std::nullopt, {".help-panel .help-link", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(opened.size() == 1);
-	CHECK_THAT(opened[0], ContainsSubstring("docs/features/"));
+	CHECK_THAT(opened[0], ContainsSubstring("docs/features/event-display.md"));
 	CHECK(textOf(app, ".help-panel .help-name") == "Select Auto-Scroll Settings");
 }
 

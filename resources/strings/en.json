@@ -616,7 +616,7 @@
 	"help.dialog.detectSilence": "Finds the silent passages of the selected audio events and splits the events there or removes the silence.",
 	"help.dialog.discardChanges": "The project has changes that are not saved. Save them, discard them, or cancel.",
 	"help.dialog.drumMaps": "Sets up a drum map: which pitch plays which drum sound, its name, output and instrument.",
-	"help.dialog.editor": "The key editor: edits MIDI notes and controllers in a window of its own.",
+	"help.dialog.editor": "The editor window: edits MIDI notes and controllers in the key, drum or list editor, or an audio part in the audio part editor.",
 	"help.dialog.eventColors": "Sets the colors of this color scheme of the MIDI editors: select a color, then pick it.",
 	"help.dialog.exportMixdown": "Renders the project, or a range of it, to audio files: the channels to export, the format, the name and the folder.",
 	"help.dialog.fadeEditor": "Edits the fade in and fade out of an audio event: their length and curve, and plays the result.",

@@ -41,18 +41,19 @@ namespace gnubase::ui
 	//   its text            the name of a button, menu item or option that has no title;
 	//   help                what it does (data-i18n-help), so a menu, a toolbar section or a document can describe all
 	//                       its items;
-	//   command             a menu item's command, or help-command on any element that runs one (the Lua call of its
-	//                       onclick): the command's description says what it does where no help does, unless the
-	//                       element passes parameters, which give the generic command a meaning of its own; its keys
-	//                       are those bound now (KeyCommands::keysFor);
+	//   command             a menu item's command, help-command on any element that runs one (the Lua call of its
+	//                       onclick), or the command that a tool, nudge, control, time, field or toggle attribute
+	//                       implies (KeyCommands::impliedCommand): the command's description says what it does where
+	//                       no help does, unless the element passes parameters, which give the generic command a
+	//                       meaning of its own; its keys are those bound now (KeyCommands::keysFor);
 	//   help-link           a file of docs/features.
 	// An element that none of them describe gets an empty Help.
 	Help helpFor(const Rml::Element& element, const KeyCommands& keys);
 
 	// Follows the mouse in every window it watches and keeps the help for the element under it, for the help panel
 	// and for anything else that wants it: the panel is a view of this, so MCP's ui_move shows what a hover does in
-	// the panel's DOM. The elements of a help panel (.help-panel) keep what was shown, so that its link can be
-	// reached. Use it on the UI thread; the key commands must outlive it.
+	// the panel's DOM. Elements with only a name, and the elements of a help panel (.help-panel), keep what was shown,
+	// so that its link can be reached. Use it on the UI thread; the key commands must outlive it.
 	class ContextHelp final : private Rml::EventListener
 	{
 	public:

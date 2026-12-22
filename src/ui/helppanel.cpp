@@ -89,13 +89,18 @@ namespace gnubase::ui
 				help.name = label(*up);
 			if (help.command.empty())
 			{
-				help.command = attribute(*up, up->HasAttribute("help-command") ? "help-command" : "command");
+				const bool helpCommand = up->HasAttribute("help-command");
+				help.command = attribute(*up, helpCommand ? "help-command" : "command");
 				if (!help.command.empty())
 				{
 					const engine::Json found = engine::Json::parse(attribute(*up, "parameters"), nullptr, false);
 					if (found.is_object())
 						parameters = found;
 					generic = !parameters.empty();
+				}
+				else if (!helpCommand)
+				{
+					help.command = impliedCommand(*up);
 				}
 			}
 			if (help.description.empty())
@@ -148,7 +153,11 @@ namespace gnubase::ui
 			target->GetContext()->GetHoverElement() != target)
 			return;
 		Help help = helpFor(*target, m_keys);
-		if (help.empty() || help == m_current)
+		// A name alone, such as the help panel's own tab or a track button, doesn't replace what is shown: on the way
+		// from a control to the panel's link the mouse crosses elements like these.
+		if (help.description.empty() && help.command.empty())
+			return;
+		if (help == m_current)
 			return;
 		m_current = std::move(help);
 		// A handler may unsubscribe itself, e.g. a panel that its window closed.

@@ -38,16 +38,16 @@ migrated. The rest of the UI follows in later slices of #52.
   to select pseudo mode before any documents load; the default is English. This does not change headless engine data
   or persist a preference. Existing views are not refreshed when the table's mode changes. Hard-coded UI text remains
   untransformed so that it can be found as surfaces migrate.
-- **RML.** `ui::registerLocalization` (`src/ui/localization.h`) installs a plugin that translates documents before
-  their `onload` handlers, including documents loaded again by live reload. `data-i18n="console.reload"` supplies an
-  element's plain text, `data-i18n-title="console.reloadTip"` its tooltip, and the body's
+- **RML.** `ui::registerLocalization` (`src/ui/localization.h`) installs a plugin that translates documents before their
+  `onload` handlers, including documents loaded again by live reload. `data-i18n="console.reload"` supplies an element's
+  plain text, `data-i18n-title="console.reloadTip"` its tooltip, and the body's
   `data-i18n-document-title="console.title"` its document title. Text is inserted as a text node, so a catalog value
-  cannot inject markup or data-binding expressions. `data-i18n-label="transport.section.locators"` supplies the
-  `label` attribute that docking reads for a section. `data-i18n-help="help.menuBar"` supplies the `help` attribute that the
-  [context help](context-help.md) panel reads, also on a document's `<body>`. These attributes use plain messages without arguments; dynamic
-  messages use Lua or C++ lookup. Elements whose contents are replaced should be leaves. RML that C++ inserts after
-  its document loaded is translated with `ui::localize(element, strings)` (`localization.h`), which the plugin itself
-  uses for a document.
+  cannot inject markup or data-binding expressions. `data-i18n-label="transport.section.locators"` supplies the `label`
+  attribute that docking reads for a section. `data-i18n-help="help.menuBar"` supplies the `help` attribute that the
+  [context help](context-help.md) panel reads, also on a document's `<body>`. These attributes use plain messages
+  without arguments; dynamic messages use Lua or C++ lookup. Elements whose contents are replaced should be leaves. RML
+  that C++ inserts after its document loaded is translated with `ui::localize(element, strings)` (`localization.h`),
+  which the plugin itself uses for a document.
 - **Lua and C++.** `gnubase.ui.translate{id="common.save"}` returns a string; its optional `arguments` table supplies
   named strings. Supplying a nonnegative integer `count` selects plural lookup, for example
   `gnubase.ui.translate{id="selection.tracks", count=2}`. Dynamic RML must escape the returned text as any other text.

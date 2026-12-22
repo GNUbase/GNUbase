@@ -285,20 +285,22 @@ their way to the engine it ignores the echoes, so a quick second change doesn't 
       "sections": {"channel": {"order": ["fader", "routing", "inserts"], "hidden": ["inserts"]}}
     }
   },
-  "panels": {"mixer": {"floating": true, "bounds": {"x": 200, "y": 150, "width": 800, "height": 500}}}
+  "panels": {"mixer": {"floating": true, "bounds": {"x": 200, "y": 150, "width": 800, "height": 500}},
+    "help": {"tabShown": true}}
 }
 ```
 
 The setting has only what the user changed; what it leaves out has its default from the document's attributes and the
 panels' order. A strip's entry is whether it is shown, or what it says and where a movable one is: `place` "top",
-"bottom" or "floating", with the floating window's `bounds` and `monitor`. A set's `order` has the sections it names in
-that order, and puts each one it doesn't name, such as a section new since the set was saved, after the section before
-it in the document. Once a set has `hidden`, it lists every hidden section the set knows, those its `order` or `hidden`
-names, so their defaults no longer count; a section it doesn't know has its default, so an older set or preset keeps the
-transport bar's new dividers hidden. Showing or hiding a section saves the `order` with `hidden`. Panels, zones and
-sections it names that don't exist are ignored, so a layout from a newer GNUbase still loads. The app's top-level
-windows are in it too, with whether they are open, their bounds and monitors, and workspaces keep copies of it by name
-([workspaces.md](workspaces.md)).
+"bottom" or "floating", with the floating window's `bounds` and `monitor`. A panel's `tabShown` says whether its tab
+shows when the panel itself starts with a hidden tab (the help panel): `setTabHidden` and `open` set it, and without it
+the panel's default counts. A set's `order` has the sections it names in that order, and puts each one it doesn't name,
+such as a section new since the set was saved, after the section before it in the document. Once a set has `hidden`, it
+lists every hidden section the set knows, those its `order` or `hidden` names, so their defaults no longer count; a
+section it doesn't know has its default, so an older set or preset keeps the transport bar's new dividers hidden.
+Showing or hiding a section saves the `order` with `hidden`. Panels, zones and sections it names that don't exist are
+ignored, so a layout from a newer GNUbase still loads. The app's top-level windows are in it too, with whether they are
+open, their bounds and monitors, and workspaces keep copies of it by name ([workspaces.md](workspaces.md)).
 
 ## Key commands
 
