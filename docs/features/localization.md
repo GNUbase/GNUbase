@@ -279,6 +279,12 @@ mode, and checks the channel settings window's title.
   controller labels stay user data as a whole row, and MIDI device names stay user data marked option by option, so
   that the Global choice and the tree folders remain audited. `tests/controllernames_ui_tests.cpp` audits the dialog in
   pseudo mode with hidden and visible controllers, a named controller and an opened bank.
+- **MIDI function dialogs.** Transpose Setup, MIDI Merge Options, Dissolve Part, Velocity, Delete Notes and Restrict
+  Polyphony take their titles, field labels, note names, scales, velocity types, options and validation messages from
+  the table (`midiFunctions.*` and `common.*`), including the title bar Lua sets for the chosen function and the OK or
+  Process button. Engine errors stay as the engine words them in a `data-i18n-user` span.
+  `tests/midifunctions_ui_tests.cpp` opens all six dialogs in pseudo mode, audits their titles, text and options, and
+  checks the translated validation message in Restrict Polyphony.
 - **Editor windows and dialogs.** The tempo track editor, the Tempo Detection and Grid Settings dialogs, the Fade
   editor, Detect Silence and the sample editor's Shared Copies dialog take their labels, tooltips, options and messages
   from the table (`tempoEditor.*`, `tempoDetection.*`, `gridSettings.*`, `fadeEditor.*`, `detectSilence.*`, `analysis.*`
@@ -348,6 +354,7 @@ mode, and checks the channel settings window's title.
   640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
   remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
   `tests/lua/ui/scripts.lua`. `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo
-  mode with hidden and visible controllers, a named controller and an opened bank. `tests/profiles_ui_tests.cpp` audits
-  the Profile Manager in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the
-  unfinished-switch message and both file dialogs.
+  mode with hidden and visible controllers, a named controller and an opened bank. `tests/profiles_ui_tests.cpp`
+  audits the Profile Manager in pseudo mode with an added profile, a taken name's error, the Activate Profile message,
+  the unfinished-switch message and both file dialogs. The MIDI function pseudo audit is in
+  `tests/midifunctions_ui_tests.cpp` and covers all six MIDI menu dialogs and their validation message.

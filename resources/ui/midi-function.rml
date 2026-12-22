@@ -65,15 +65,50 @@
 		MidiFunction = {}
 		local dialog = MidiFunction
 
-		local roots = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}
-		local scales = {{"major", "Major"}, {"minor", "Minor"}, {"harmonicMinor", "Harmonic Minor"},
-			{"melodicMinor", "Melodic Minor"}, {"dorian", "Dorian"}, {"phrygian", "Phrygian"}, {"lydian", "Lydian"},
-			{"mixolydian", "Mixolydian"}, {"locrian", "Locrian"}, {"majorPentatonic", "Major Pentatonic"},
-			{"minorPentatonic", "Minor Pentatonic"}, {"blues", "Blues"}, {"wholeTone", "Whole Tone"}}
-		local titles = {transpose = "Transpose Setup", merge = "MIDI Merge Options", dissolve = "Dissolve Part",
-			velocity = "Velocity", deleteNotes = "Delete Notes", restrictPolyphony = "Restrict Polyphony"}
-		local velocityTypes = {{"add", "Add/Subtract"}, {"compress", "Compress/Expand"}, {"limit", "Limit"},
-			{"fixed", "Fixed To"}, {"variance", "Variance"}}
+		local roots = {
+			gnubase.ui.translate{id="midiFunctions.noteC"},
+			gnubase.ui.translate{id="midiFunctions.noteCSharp"},
+			gnubase.ui.translate{id="midiFunctions.noteD"},
+			gnubase.ui.translate{id="midiFunctions.noteDSharp"},
+			gnubase.ui.translate{id="midiFunctions.noteE"},
+			gnubase.ui.translate{id="midiFunctions.noteF"},
+			gnubase.ui.translate{id="midiFunctions.noteFSharp"},
+			gnubase.ui.translate{id="midiFunctions.noteG"},
+			gnubase.ui.translate{id="midiFunctions.noteGSharp"},
+			gnubase.ui.translate{id="midiFunctions.noteA"},
+			gnubase.ui.translate{id="midiFunctions.noteASharp"},
+			gnubase.ui.translate{id="midiFunctions.noteB"}
+		}
+		local scales = {
+			{"major", gnubase.ui.translate{id="midiFunctions.scaleMajor"}},
+			{"minor", gnubase.ui.translate{id="midiFunctions.scaleMinor"}},
+			{"harmonicMinor", gnubase.ui.translate{id="midiFunctions.scaleHarmonicMinor"}},
+			{"melodicMinor", gnubase.ui.translate{id="midiFunctions.scaleMelodicMinor"}},
+			{"dorian", gnubase.ui.translate{id="midiFunctions.scaleDorian"}},
+			{"phrygian", gnubase.ui.translate{id="midiFunctions.scalePhrygian"}},
+			{"lydian", gnubase.ui.translate{id="midiFunctions.scaleLydian"}},
+			{"mixolydian", gnubase.ui.translate{id="midiFunctions.scaleMixolydian"}},
+			{"locrian", gnubase.ui.translate{id="midiFunctions.scaleLocrian"}},
+			{"majorPentatonic", gnubase.ui.translate{id="midiFunctions.scaleMajorPentatonic"}},
+			{"minorPentatonic", gnubase.ui.translate{id="midiFunctions.scaleMinorPentatonic"}},
+			{"blues", gnubase.ui.translate{id="midiFunctions.scaleBlues"}},
+			{"wholeTone", gnubase.ui.translate{id="midiFunctions.scaleWholeTone"}}
+		}
+		local titles = {
+			transpose = gnubase.ui.translate{id="midiFunctions.transposeTitle"},
+			merge = gnubase.ui.translate{id="midiFunctions.mergeTitle"},
+			dissolve = gnubase.ui.translate{id="midiFunctions.dissolveTitle"},
+			velocity = gnubase.ui.translate{id="midiFunctions.velocityTitle"},
+			deleteNotes = gnubase.ui.translate{id="midiFunctions.deleteNotesTitle"},
+			restrictPolyphony = gnubase.ui.translate{id="midiFunctions.restrictPolyphonyTitle"}
+		}
+		local velocityTypes = {
+			{"add", gnubase.ui.translate{id="midiFunctions.velocityAdd"}},
+			{"compress", gnubase.ui.translate{id="midiFunctions.velocityCompress"}},
+			{"limit", gnubase.ui.translate{id="midiFunctions.velocityLimit"}},
+			{"fixed", gnubase.ui.translate{id="midiFunctions.velocityFixed"}},
+			{"variance", gnubase.ui.translate{id="midiFunctions.velocityVariance"}}
+		}
 		-- The fields each velocity type uses.
 		local velocityFields = {add = {amount = true}, compress = {ratio = true}, limit = {lower = true, upper = true},
 			fixed = {amount = true}, variance = {variance = true}}
@@ -150,7 +185,8 @@
 		local function integer(document, id, name)
 			local value = math.tointeger(tonumber(valueOf(document, id)))
 			if value == nil then
-				error(name .. " must be a whole number", 0)
+				error({message = gnubase.ui.translate{id="midiFunctions.wholeNumber",
+					arguments={name = name}}}, 0)
 			end
 			return value
 		end
@@ -159,7 +195,8 @@
 		local function ranged(document, id, name, min, max)
 			local value = integer(document, id, name)
 			if value < min or value > max then
-				error(name .. " must be " .. min .. " to " .. max, 0)
+				error({message = gnubase.ui.translate{id="midiFunctions.range",
+					arguments={name = name, min = tostring(min), max = tostring(max)}}}, 0)
 			end
 			return value
 		end
@@ -193,25 +230,32 @@
 
 		forms.transpose = {
 			fields = function()
-				return field("Transpose by Semitones", text("semitones", "0")) ..
-					field("Scale Correction", check("scale", false)) ..
-					field("Current Scale", rootDropDown("from-root"), dropDown("from-type", scales)) ..
-					field("New Scale", rootDropDown("to-root"), dropDown("to-type", scales)) ..
-					field("Keep Notes in Range", check("range", false)) ..
-					field("Highest Note", text("highest", "127")) ..
-					field("Lowest Note", text("lowest", "0"))
+				return field(gnubase.ui.translate{id="midiFunctions.transposeBy"}, text("semitones", "0")) ..
+					field(gnubase.ui.translate{id="midiFunctions.scaleCorrection"}, check("scale", false)) ..
+					field(gnubase.ui.translate{id="midiFunctions.currentScale"}, rootDropDown("from-root"),
+						dropDown("from-type", scales)) ..
+					field(gnubase.ui.translate{id="midiFunctions.newScale"}, rootDropDown("to-root"),
+						dropDown("to-type", scales)) ..
+					field(gnubase.ui.translate{id="midiFunctions.keepNotesInRange"}, check("range", false)) ..
+					field(gnubase.ui.translate{id="midiFunctions.highestNote"}, text("highest", "127")) ..
+					field(gnubase.ui.translate{id="midiFunctions.lowestNote"}, text("lowest", "0"))
 			end,
 			run = function(document, parameters)
-				parameters.semitones = integer(document, "semitones", "Transpose by Semitones")
+				parameters.semitones = integer(document, "semitones",
+					gnubase.ui.translate{id="midiFunctions.transposeBy"})
 				if checked(document, "scale") then
-					parameters.fromScale = {root = integer(document, "from-root", "Current Scale"),
+					parameters.fromScale = {root = integer(document, "from-root",
+						gnubase.ui.translate{id="midiFunctions.currentScale"}),
 						type = valueOf(document, "from-type")}
-					parameters.toScale = {root = integer(document, "to-root", "New Scale"),
+					parameters.toScale = {root = integer(document, "to-root",
+						gnubase.ui.translate{id="midiFunctions.newScale"}),
 						type = valueOf(document, "to-type")}
 				end
 				if checked(document, "range") then
-					parameters.highest = integer(document, "highest", "Highest Note")
-					parameters.lowest = integer(document, "lowest", "Lowest Note")
+					parameters.highest = integer(document, "highest",
+						gnubase.ui.translate{id="midiFunctions.highestNote"})
+					parameters.lowest = integer(document, "lowest",
+						gnubase.ui.translate{id="midiFunctions.lowestNote"})
 				end
 				gnubase.midi.transpose(parameters)
 			end,
@@ -221,10 +265,10 @@
 		-- MIDI modifiers and MIDI insert effects into the notes, Include Sends their MIDI send effects (p. 1120).
 		forms.merge = {
 			fields = function()
-				return field("Include Inserts", check("inserts", true)) ..
-					field("Include Sends", check("sends", true)) ..
-					field("Erase Destination", check("erase", false)) ..
-					field("Include Chase", check("chase", false))
+				return field(gnubase.ui.translate{id="midiFunctions.includeInserts"}, check("inserts", true)) ..
+					field(gnubase.ui.translate{id="midiFunctions.includeSends"}, check("sends", true)) ..
+					field(gnubase.ui.translate{id="midiFunctions.eraseDestination"}, check("erase", false)) ..
+					field(gnubase.ui.translate{id="midiFunctions.includeChase"}, check("chase", false))
 			end,
 			run = function(document, parameters)
 				local transport = gnubase.transport.get()
@@ -238,10 +282,12 @@
 		-- Optimized Display isn't available with Dissolve to Lanes (p. 1121).
 		forms.dissolve = {
 			fields = function()
-				return field("Separate Channels", radio("channels", "channel", true)) ..
-					field("Separate Pitches", radio("pitches", "pitch", false)) ..
-					field("Dissolve to Lanes", check("lanes", false, update)) ..
-					field("Optimized Display", check("optimize", false))
+				return field(gnubase.ui.translate{id="midiFunctions.separateChannels"},
+						radio("channels", "channel", true)) ..
+					field(gnubase.ui.translate{id="midiFunctions.separatePitches"},
+						radio("pitches", "pitch", false)) ..
+					field(gnubase.ui.translate{id="midiFunctions.dissolveToLanes"}, check("lanes", false, update)) ..
+					field(gnubase.ui.translate{id="midiFunctions.optimizedDisplay"}, check("optimize", false))
 			end,
 			update = function(document)
 				enable(document, "optimize", not checked(document, "lanes"))
@@ -259,12 +305,13 @@
 		-- Velocities in MIDI 1.0 values, 0 to 127, and ratio and variance in percent (pp. 1126-1127).
 		forms.velocity = {
 			fields = function()
-				return field("Type", dropDown("type", velocityTypes, ' class="wide"' .. update)) ..
-					field("Amount", text("amount", "0")) ..
-					field("Ratio (%)", text("ratio", "100")) ..
-					field("Lower", text("lower", "0")) ..
-					field("Upper", text("upper", "127")) ..
-					field("Variance (%)", text("variance", "10"))
+				return field(gnubase.ui.translate{id="midiFunctions.type"},
+						dropDown("type", velocityTypes, ' class="wide"' .. update)) ..
+					field(gnubase.ui.translate{id="midiFunctions.amount"}, text("amount", "0")) ..
+					field(gnubase.ui.translate{id="midiFunctions.ratio"}, text("ratio", "100")) ..
+					field(gnubase.ui.translate{id="midiFunctions.lower"}, text("lower", "0")) ..
+					field(gnubase.ui.translate{id="midiFunctions.upper"}, text("upper", "127")) ..
+					field(gnubase.ui.translate{id="midiFunctions.variance"}, text("variance", "10"))
 			end,
 			update = function(document)
 				local used = velocityFields[valueOf(document, "type")] or {}
@@ -276,20 +323,24 @@
 				local kind = valueOf(document, "type")
 				parameters.type = kind
 				if kind == "add" then
-					parameters.amount = velocityOf(ranged(document, "amount", "Amount", -127, 127))
+					parameters.amount = velocityOf(ranged(document, "amount",
+						gnubase.ui.translate{id="midiFunctions.amount"}, -127, 127))
 				elseif kind == "fixed" then
-					parameters.amount = velocityOf(ranged(document, "amount", "Amount", 0, 127))
+					parameters.amount = velocityOf(ranged(document, "amount",
+						gnubase.ui.translate{id="midiFunctions.amount"}, 0, 127))
 				elseif kind == "compress" then
-					parameters.ratio = ranged(document, "ratio", "Ratio", 0, 300) / 100
+					parameters.ratio = ranged(document, "ratio",
+						gnubase.ui.translate{id="midiFunctions.ratioName"}, 0, 300) / 100
 				elseif kind == "limit" then
-					local lower = ranged(document, "lower", "Lower", 0, 127)
-					local upper = ranged(document, "upper", "Upper", 0, 127)
+					local lower = ranged(document, "lower", gnubase.ui.translate{id="midiFunctions.lower"}, 0, 127)
+					local upper = ranged(document, "upper", gnubase.ui.translate{id="midiFunctions.upper"}, 0, 127)
 					if lower > upper then
-						error("Lower must not be above Upper", 0)
+						error({message = gnubase.ui.translate{id="midiFunctions.lowerAboveUpper"}}, 0)
 					end
 					parameters.lower, parameters.upper = velocityOf(lower), velocityOf(upper)
 				else
-					parameters.variance = ranged(document, "variance", "Variance", 0, 100) / 100
+					parameters.variance = ranged(document, "variance",
+						gnubase.ui.translate{id="midiFunctions.varianceName"}, 0, 100) / 100
 				end
 				gnubase.midi.velocity(parameters)
 			end,
@@ -299,10 +350,14 @@
 		-- counts with both (p. 1140).
 		forms.deleteNotes = {
 			fields = function()
-				return field("Minimum Length", check("length-on", true, update), text("length", "120")) ..
-					field("Minimum Velocity", check("velocity-on", false, update), text("velocity", "10")) ..
-					field("Remove when under", dropDown("when",
-						{{"either", "Length or Velocity"}, {"both", "Length and Velocity"}}, ' class="wide"'))
+				return field(gnubase.ui.translate{id="midiFunctions.minimumLength"},
+						check("length-on", true, update), text("length", "120")) ..
+					field(gnubase.ui.translate{id="midiFunctions.minimumVelocity"},
+						check("velocity-on", false, update), text("velocity", "10")) ..
+					field(gnubase.ui.translate{id="midiFunctions.removeWhen"}, dropDown("when",
+						{{"either", gnubase.ui.translate{id="midiFunctions.lengthOrVelocity"}},
+							{"both", gnubase.ui.translate{id="midiFunctions.lengthAndVelocity"}}},
+						' class="wide"'))
 			end,
 			update = function(document)
 				local length, velocity = checked(document, "length-on"), checked(document, "velocity-on")
@@ -313,13 +368,15 @@
 			run = function(document, parameters)
 				local length, velocity = checked(document, "length-on"), checked(document, "velocity-on")
 				if not length and not velocity then
-					error("Turn on Minimum Length or Minimum Velocity", 0)
+					error({message = gnubase.ui.translate{id="midiFunctions.turnOnMinimum"}}, 0)
 				end
 				if length then
-					parameters.minimumLength = integer(document, "length", "Minimum Length") * dialog.tickScale
+					parameters.minimumLength = integer(document, "length",
+						gnubase.ui.translate{id="midiFunctions.minimumLength"}) * dialog.tickScale
 				end
 				if velocity then
-					parameters.minimumVelocity = velocityOf(ranged(document, "velocity", "Minimum Velocity", 0, 127))
+					parameters.minimumVelocity = velocityOf(ranged(document, "velocity",
+						gnubase.ui.translate{id="midiFunctions.minimumVelocity"}, 0, 127))
 				end
 				if length and velocity then
 					parameters.removeWhen = valueOf(document, "when")
@@ -330,10 +387,10 @@
 
 		forms.restrictPolyphony = {
 			fields = function()
-				return field("Voices", text("voices", "1"))
+				return field(gnubase.ui.translate{id="midiFunctions.voices"}, text("voices", "1"))
 			end,
 			run = function(document, parameters)
-				parameters.voices = integer(document, "voices", "Voices")
+				parameters.voices = integer(document, "voices", gnubase.ui.translate{id="midiFunctions.voices"})
 				gnubase.midi.restrictPolyphony(parameters)
 			end,
 		}
@@ -350,7 +407,8 @@
 				return
 			end
 			element(document, "title").inner_rml = escape(titles[dialog.function_])
-			element(document, "ok").inner_rml = dialog.function_ == "dissolve" and "Process" or "OK"
+			element(document, "ok").inner_rml = escape(dialog.function_ == "dissolve"
+				and gnubase.ui.translate{id="common.process"} or gnubase.ui.translate{id="common.ok"})
 			element(document, "fields").inner_rml = form.fields()
 			dialog.update(document)
 		end
@@ -378,20 +436,22 @@
 			local ok, failure = pcall(form.run, document, parameters)
 			if ok then
 				document:Close()
+			elseif type(failure) == "table" then
+				element(document, "message").inner_rml = escape(failure.message)
 			else
-				element(document, "message").inner_rml = escape(failure)
+				element(document, "message").inner_rml = '<span data-i18n-user="">' .. escape(failure) .. "</span>"
 			end
 		end
 	</script>
 </head>
-<body onshow="MidiFunction.load(document)">
+<body onshow="MidiFunction.load(document)" data-i18n-document-title="midiFunctions.title">
 	<dialog id="midi-function">
-		<div class="dialog-titlebar" id="midi-function-title">MIDI Function</div>
+		<div class="dialog-titlebar" id="midi-function-title" data-i18n="midiFunctions.title">MIDI Function</div>
 		<div id="midi-function-fields"/>
 		<div class="row">
 			<div id="midi-function-message"/>
-			<button id="midi-function-cancel" result="cancel">Cancel</button>
-			<button id="midi-function-ok" class="primary" onclick="MidiFunction.ok(document)">OK</button>
+			<button id="midi-function-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="midi-function-ok" class="primary" onclick="MidiFunction.ok(document)" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>
