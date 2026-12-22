@@ -70,15 +70,15 @@ migrated. The rest of the UI follows in later slices of #52.
 - **Tempo, signature, bar and project file dialogs.** Insert Tempo Event at Cursor, Process Tempo, Calculate Tempo from
   MIDI Events, Set Definition from Tempo, Insert Time Signature Event, Process Bars, Back up Project Options and its
   progress, Prepare Archive, Clean Up Media Folders, Save as Template (also as Rename Template and Rename Project),
-  Delete Template (also as Delete Project), Rename Version, Replace File, Remove Tracks, the Lua confirmation and
-  Unsaved Changes take their titles, labels, buttons and drop-down options from the table (`tempo.*`, `signature.*`,
-  `bars.*`, `note.*`, `backup.*`, `files.*`, `pool.*`, `tracks.*`, `versions.*` and `common.*`). Their Lua messages for
-  text that isn't a tempo or a signature, the start screen's rename and delete titles and messages, Save As's replace
-  question and the pool's counted questions come from it in Lua and C++. File names, template names, the backup's
-  current file and the files Clean Up lists are user data. The confirmation's caller still supplies its own title,
-  message and OK text; those migrate with the caller's document. Engine errors shown in these dialogs stay as the engine
-  words them. Other menus, windows, dialogs and engine error presentation still need migration, so the ticket's
-  acceptance criterion, a pseudo-localized UI without hard-coded text, remains open.
+  Delete Template (also as Delete Project), Rename Version, Replace File, Remove Tracks, the Lua confirmation, Unsaved
+  Changes and Revert's question about new files take their titles, labels, buttons and drop-down options from the table
+  (`tempo.*`, `signature.*`, `bars.*`, `note.*`, `backup.*`, `files.*`, `pool.*`, `tracks.*`, `versions.*` and
+  `common.*`). Their Lua messages for text that isn't a tempo or a signature, the start screen's rename and delete
+  titles and messages, Save As's replace question and the pool's counted questions come from it in Lua and C++. File
+  names, template names, the backup's current file and the files Clean Up lists are user data. The confirmation's caller
+  still supplies its own title, message and OK text; those migrate with the caller's document. Engine errors shown in
+  these dialogs stay as the engine words them. Other menus, windows, dialogs and engine error presentation still need
+  migration, so the ticket's acceptance criterion, a pseudo-localized UI without hard-coded text, remains open.
 - **Quick controls.** The mixer Quick Controls section header and its Show Quick Controls as menu and assignment
   tooltip, and the rack's global (VST) quick control buttons, settings menu, focus tooltips and empty-slot label take
   their text from the table (`quickControls.*`); the instrument panel's parameter quick control menu takes its items
@@ -215,6 +215,9 @@ mode, and checks the channel settings window's title.
   `preset.renameDialogTitle`). `tests/localizeddialogs_ui_tests.cpp` audits the Markers window with its menus, the
   Statistics window's tables, Auto Fades for the project and a track with its length message, the project error
   dialog, Repeat Events, Import MIDI File and both preset name dialogs in pseudo mode.
+- **Resolve Missing Files.** The dialog takes its title, buttons, messages and the titles of the OS's file and folder
+  dialogs from the table (`missingFiles.*`, `common.stop` and `common.close`); file names and paths are user data marked
+  `data-i18n-user`. `tests/missingfiles_ui_tests.cpp` audits the dialog in pseudo mode with a missing file.
 - **Windows dialog.** Window > Windows takes its title, buttons and drop-down options from the table
   (`windowsDialog.*`); the windows' names come from their documents' titles and are listed as user data. The project
   window, the transport panel and the time display give their documents a translated title
@@ -304,6 +307,10 @@ mode, and checks the channel settings window's title.
   each name in a `data-i18n-user` span and an engine error in another. `tests/profiles_ui_tests.cpp` audits the manager
   in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the unfinished-switch
   message and both file dialogs.
+- **Import Options dialog.** The Import Options dialog for audio files (`resources/ui/import-options.rml`) takes its
+  title, labels, drop-down choices and buttons from the table (`importOptions.*` and `common.*`). Its check boxes and
+  the file-import settings they set stay as they are. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo
+  mode with a saved project and two audio files.
 - **Docking strip items and setup preset dialog.** Dock at Top, Dock at Bottom and Float in Window, and the grip's Drag
   to the Top or Bottom tooltip, take their text from the table (`docking.*`), both in `resources/ui/strip-window.rml`
   and in the items `ui::Docking` adds to strip context menus, which takes the table in its constructor, as does Open in
@@ -335,7 +342,7 @@ mode, and checks the channel settings window's title.
   untranslated words and unknown ids in visible text, tooltips and drop-down options while skipping marked user data,
   option by option for a list's options, and negative tests verify that it detects failures. `tests/app_tests.cpp`
   checks startup mode parsing and help. `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar,
-  setup preset, Spectrum Analyzer, project file, pool, CC Automation Setup, export, render, track, link group,
+  setup preset, Spectrum Analyzer, import options, project file, pool, CC Automation Setup, export, render, track, link group,
   snapshot, channel latency, workspace, zoom preset, lock record, Max. Record Time, click pattern, metronome setup,
   Audio Connections, preferences and key commands dialog and window in pseudo mode as a user would, at 1024 by 640 (1200
   by 700 for the mixer dialogs), and audits its document title, text, tooltips and drop-down options with the same

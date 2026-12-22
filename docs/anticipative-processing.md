@@ -33,7 +33,7 @@ The graph (#15) gets a **live** flag per node. The command thread computes it wh
 Every connection from a prefetched node to a live node becomes a **prefetch link**, a single-producer, single-consumer ring:
 
 - An audio link holds the node's channels for *L + P* frames.
-- An event link holds timestamped events, with their offsets converted to stream frames.
+- An event link holds timestamped events, with their offsets converted to stream frames, and its own copy of the bytes of system exclusive messages ([features/prefetch.md](features/prefetch.md)).
 
 The live schedule reads a link like an input: it mixes the link's frames for the current device block, or slices its events into the block. An output bus that only prefetched nodes reach becomes a plain link: the live side copies it to the device.
 

@@ -536,6 +536,18 @@ TEST_CASE("the project file and pool dialogs have no untranslated text in pseudo
 	run(app, "file.revert");
 	auditAndCancel(app, "discard-changes");
 
+	// And about the new files, such as a copy made since the save.
+	app.call("media.add", {{"path", outside.u8string()}, {"copy", true}});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json jobs = app.call("job.list").at("jobs");
+			return std::none_of(jobs.begin(), jobs.end(), [](const Json& job) { return job.at("state") == "running"; });
+		}));
+	run(app, "file.revert");
+	click(app, audit(app, "discard-changes"), "#discard-changes");
+	auditAndCancel(app, "revert-files");
+
 	// The pool's Prepare Archive, for the file from outside, and Clean Up Media Folders, for a file in the media
 	// folder that nothing uses.
 	run(app, "pool.prepareArchive");
@@ -680,6 +692,22 @@ TEST_CASE("the track preset, import and conversion dialogs have no untranslated 
 	auditAndCancel(app, "split-to-mono");
 	run(app, "project.convertMergeToMultiChannel");
 	auditAndCancel(app, "merge-to-multichannel");
+}
+
+TEST_CASE("the Import Options dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("project.save", {{"path", (dir.path() / "Project.dawproject").u8string()}, {"embedMedia", false}});
+	const fs::path first = dir.path() / "kick.wav";
+	const fs::path second = dir.path() / "snare.wav";
+	test::writeWav(first, {std::vector<float>(4800, 0.25F), 2, 48000});
+	test::writeWav(second, {std::vector<float>(4800, 0.25F), 2, 48000});
+	display.importFiles({first.u8string(), second.u8string()});
+	const ui::WindowId window = audit(app, "import-options");
+	click(app, window, "#import-options-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "import-options"); }));
 }
 
 TEST_CASE("the export and render dialogs have no untranslated text in pseudo mode", "[ui]")

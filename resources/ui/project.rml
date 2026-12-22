@@ -242,6 +242,7 @@
 	<menu id="file-menu">
 		<menuitem command="file.new" data-i18n="menu.file.newProject">New Project</menuitem>
 		<menuitem command="file.open" data-i18n="menu.file.open">Open...</menuitem>
+		<menuitem command="file.close" data-i18n="menu.file.close">Close Project</menuitem>
 		<menuitem data-i18n-help="help.recentProjects" id="recent-projects-submenu" disabled><span data-i18n="menu.file.recentProjects">Recent Projects</span>
 			<menu id="recent-projects-menu"/>
 		</menuitem>

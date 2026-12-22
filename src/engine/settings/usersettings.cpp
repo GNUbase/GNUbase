@@ -860,8 +860,8 @@ namespace gnubase::engine::settings
 					"resizing an event's start to the left brings out what was played before.",
 					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 60}}, 0.0, true},
 				{"audio.stopAfterPunchOut",
-					"Stop after automatic punch out: playback stops when recording punches out at the right locator, "
-					"after the post-roll if it's on (see transport.set), unless it cycles.",
+					"Stop after automatic punch out: playback stops when recording punches out at the punch out "
+					"position, after the post-roll if it's on (see transport.set), unless it cycles.",
 					Json{{"type", "boolean"}}, false, true},
 				{"audio.broadcastDescription",
 					"The description in the Broadcast Wave chunk of recorded Broadcast Wave files, cut to 256 bytes, "
@@ -1535,8 +1535,10 @@ namespace gnubase::engine::settings
 				{"project.autoSaveInterval", "Minutes between auto saves.",
 					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 120}}, 15, true},
 				{"project.createPreviewWhenClosing",
-					"Create when Closing Projects (reference manual pp. 132-133): creates a preview of a project each "
-					"time it closes, and saves the preview with the project file.",
+					"Create when Closing Projects (reference manual pp. 132-133): Close Project (project.close) "
+					"creates a "
+					"preview and saves it with the project file, if the project has a file and no unsaved changes. "
+					"Opening another project, New Project and Quit make none.",
 					Json{{"type", "boolean"}}, false},
 				{"project.openLastProjectOnStartup",
 					"Open Last Project on Startup (reference manual p. 1609): opens the most recent project of "

@@ -73,6 +73,17 @@ namespace gnubase::engine
 				text.begin() + 1, text.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
 	}
 
+	std::set<ObjectId> Project::supersededMedia() const
+	{
+		std::set<ObjectId> superseded = replacedMedia;
+		for (const auto& [id, clip] : clips)
+		{
+			superseded.erase(clip.media);
+			superseded.erase(clip.sourceMedia);
+		}
+		return superseded;
+	}
+
 	std::vector<ObjectId> Project::trackOrder() const
 	{
 		std::vector<ObjectId> order;

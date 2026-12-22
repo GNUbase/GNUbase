@@ -38,11 +38,13 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   (`transport.set`). By default `lockPunchToLocators` is on, Lock Punch Points to Locators: the punch points are the
   locators, and `transport.get` reports them as the effective `punchInPosition` and `punchOutPosition`. With the lock
   off they have positions of their own (`punchInPosition`, `punchOutPosition`, in samples or `"cursor"` for the cursor,
-  validated and bounded like the locators), independent of the locators. Punch recording, cycle laps, pre-roll and post-
+  validated and bounded like the locators), independent of the locators; positions given while the lock is on are ignored, and
+  `transport.toggle` with `lockPunchToLocators` switches the lock. Punch recording, cycle laps, pre-roll and post-
   roll, stopping after a punch out, a locate while recording, and Lock Record all use the effective punch points. With
   `punchIn`, playback that reaches the punch in position starts recording there, at the exact sample, also on every
-  cycle lap; with `punchOut`, recording that reaches the punch out position ends there and playback goes on. With the
-  user setting `audio.stopAfterPunchOut` (the reference's Stop after Automatic Punch Out preference, off by default; the
+  cycle lap; with `punchOut`, recording that reaches the punch out position ends there and playback goes on. In a cycle
+  that punches in again the recording stays open instead, and its takes come with `recording.added` when it ends
+  ([recording.md](recording.md)), so a client waits for that event before `project.save`. With the user setting `audio.stopAfterPunchOut` (the reference's Stop after Automatic Punch Out preference, off by default; the
   engine hands it to the transport) playback stops after an automatic punch out, `postRollAmount` samples later if
   `postRoll` is on, unless it cycles (cycle on with the locators apart, which arranger mode ignores); it stops at that exact sample, the rest of the block silent as after Pause After
   Repeats, and the cursor goes there (or back to the start with `returnToStart`). Recording again during the post-roll

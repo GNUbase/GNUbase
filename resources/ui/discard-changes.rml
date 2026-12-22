@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Asks before unsaved changes are lost (docs/features/project-files.md): ui::ProjectFiles opens it when the project
-     has unsaved changes and another project is to be opened, the project reverted or GNUbase quit, and goes on only
-     if it closes with Discard (the result ok). -->
+     has unsaved changes and another project is to be opened, the project closed or reverted, or GNUbase quit, and goes
+     on only if it closes with Discard (the result ok). -->
 <rml>
 <head>
 	<title>Unsaved Changes</title>

@@ -563,6 +563,8 @@ namespace gnubase::ui
 			Automation,    // on an automation track (automationtracks.cpp)
 			TimeWarp,      // the time warp tool's, on release (eventtimewarp.cpp)
 			Repeat,        // repeats the selection to the right, m_repeatCount times (#2009)
+			PunchIn,       // the ruler's punch in handle
+			PunchOut,      // its punch out handle
 		};
 
 		// An automation lane of the project as the display shows it: points in seconds, values from 0 (bottom) to 1.
@@ -572,6 +574,7 @@ namespace gnubase::ui
 			uint64_t track = 0;
 			bool read = true;
 			bool linear = false;            // its track's time base
+			bool trimMode = false;          // its track's trim mode (track.set's trimAutomation)
 			engine::Json target;            // as automationLane.add takes it
 			engine::Json info;              // its entry of automationLane.targets, null until it is in
 			std::vector<uint64_t> ids;      // the points', by position
@@ -588,6 +591,7 @@ namespace gnubase::ui
 			Line,   // the line tool
 			Erase,  // removes the point under the mouse
 			Editor, // a smart control of the automation event editor
+			Bend,   // drags a segment's Bézier handle
 			None,
 		};
 		enum class EditorControl : uint8_t
@@ -1168,6 +1172,15 @@ namespace gnubase::ui
 			const AutomationView& lane, const std::vector<std::pair<uint64_t, CurvePoint>>& moved) const;
 		// Shows these points on the display lane's curve while dragging.
 		void preview(size_t lane, std::vector<CurvePoint> points);
+		Curve* automationCurve(size_t lane) const; // the display lane's, or null
+		// The linear or bent ramp segment under x and y dp whose Bézier handle is available, as the index of its
+		// first point (reference manual p. 874); with onHandle only where the handle is.
+		std::optional<size_t> bendAt(const AutomationView& lane, size_t index, double x, double y, bool onHandle) const;
+		// The start point of the pressed handle's segment as a drag to y dp bends it, its index and itself.
+		std::optional<std::pair<size_t, CurvePoint>> bent(const AutomationView& lane, double y) const;
+		void sendBend(const AutomationView& lane, const CurvePoint& point, uint64_t id);
+		void showAutomationHandle();                    // the Bézier handle under the mouse, or the dragged one
+		bool automationDoubleClick(double x, double y); // whether it took the double click
 		// The lane's points with those from start to end, seconds, replaced by these.
 		static std::vector<CurvePoint> replaced(
 			const AutomationView& lane, double start, double end, const std::vector<CurvePoint>& points);
@@ -1252,6 +1265,7 @@ namespace gnubase::ui
 		int64_t m_stepTicks = 0;
 		void followChordPads(const engine::Json& pads);
 		void placeStepCursor();
+		void placePunchHandles();
 
 		TimeContext m_time;
 		std::vector<EventLanes::Lane> m_tracks; // events in seconds, heights before zoom
@@ -1319,6 +1333,11 @@ namespace gnubase::ui
 		std::string m_folderMode = "always"; // ui.folderData
 		int64_t m_left = 0;                  // the locators, in samples
 		int64_t m_right = 0;
+		// The punch points and their handles in the ruler, in and out, which show while the points are unlocked from
+		// the locators (reference manual p. 319).
+		std::array<int64_t, 2> m_punch{};
+		std::array<Rml::Element*, 2> m_punchHandles{};
+		bool m_punchLocked = true;
 		bool m_sizingMovesContents = false;
 		double m_resizeFrom = 0.0;      // the pressed event's edge when a drag of edges started, in seconds
 		int m_repeatCount = 0;          // copies a Drag::Repeat makes, which the selected events show
@@ -1469,6 +1488,7 @@ namespace gnubase::ui
 		std::set<uint64_t> m_writingLanes;              // automation.writing: the lanes a write pass runs on
 		std::string m_lastTouchedParameter = "off"; // automation.set's lastTouchedParameter, from automation.changed
 		bool m_followsEvents = false;               // automation.set's followsEvents, from automation.changed
+		bool m_trimAll = false;                     // and its trim: every track in trim mode
 		std::string m_writeMode = "latch";          // and its writeMode
 		std::vector<uint64_t> m_laneAutomation;     // each display lane's automation lane, or 0
 		std::vector<int> m_laneTakes;               // each display lane's track lane, or -1

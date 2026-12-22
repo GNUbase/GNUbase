@@ -1,0 +1,222 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Resolve Missing Files dialog (#2823, docs/features/pool.md, reference manual pp. 750-752): app::AppUi opens it
+     when a project with missing media files opens and for Media > Find Missing Files. Its Lua lists the files of
+     pool.get's missingMedia. Browse for File relinks the selected one with media.relink, Browse Folder looks for all of
+     them with media.locate, a job that Stop or closing the dialog cancels. The OS's dialogs are the app's
+     (ui.chooseMissingPath), which answers with the document's pathchosen event. -->
+<rml>
+<head>
+	<title>Resolve Missing Files</title>
+	<style>
+		dialog
+		{
+			width: 560dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#missing-list
+		{
+			margin: 8dp 12dp 0 12dp;
+			height: 200dp;
+		}
+
+		#missing-list listitem
+		{
+			display: flex;
+			overflow: hidden;
+		}
+
+		.missing-name
+		{
+			width: 160dp;
+			margin-right: 8dp;
+			overflow: hidden;
+		}
+
+		.missing-path
+		{
+			flex: 1;
+			overflow: hidden;
+		}
+
+		#missing-message
+		{
+			min-height: 20dp;
+		}
+
+		.buttons button
+		{
+			margin-right: 6dp;
+		}
+
+		#missing-close
+		{
+			margin-left: auto;
+			margin-right: 0;
+		}
+	</style>
+	<script src="analysis-job.lua"/>
+	<script>
+		MissingFiles = {}
+		local dialog = MissingFiles
+		dialog.refreshes = 0
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function element(id)
+			return dialog.document:GetElementById(id)
+		end
+
+		local function setDisabled(id, off)
+			if off then
+				element(id):SetAttribute("disabled", "")
+			else
+				element(id):RemoveAttribute("disabled")
+			end
+		end
+
+		local function show(message)
+			element("missing-message").inner_rml = escape(message)
+		end
+
+		local function selected()
+			return math.tointeger(tonumber(tostring(element("missing-list"):GetAttribute("value") or "")))
+		end
+
+		function dialog.update()
+			local media = selected()
+			setDisabled("missing-browse-file", dialog.searching or not (media and dialog.names[media]))
+			setDisabled("missing-browse-folder", dialog.searching or next(dialog.names) == nil)
+			setDisabled("missing-stop", not dialog.searching)
+		end
+
+		-- The missing files, with the selection kept, or the first one.
+		function dialog.refresh()
+			dialog.refreshes = dialog.refreshes + 1
+			local refresh = dialog.refreshes
+			local missing = gnubase.pool.get().missingMedia
+			local paths = {}
+			for _, media in ipairs(gnubase.project.get().media) do
+				paths[media.id] = media.path
+			end
+			-- A command hands on the events that came meanwhile before it returns, so a newer refresh may have run inside
+			-- the two reads above: what they gave is older than what it shows.
+			if refresh ~= dialog.refreshes then
+				return
+			end
+			local keep = selected()
+			local names, rows = {}, {}
+			for _, id in ipairs(missing) do
+				local path = paths[id] or ""
+				names[id] = path:match("[^/\\]*$")
+				rows[#rows + 1] = '<listitem value="' .. id .. '" data-i18n-user=""><span class="missing-name">' ..
+					escape(names[id]) .. '</span><span class="missing-path">' .. escape(path) .. "</span></listitem>"
+			end
+			dialog.names = names
+			local list = element("missing-list")
+			list.inner_rml = table.concat(rows)
+			list:SetAttribute("value", tostring(names[keep] and keep or missing[1] or ""))
+			local message = element("missing-message").inner_rml
+			if #missing == 0 and message == "" then
+				show(dialog.none)
+			elseif #missing > 0 and message == escape(dialog.none) then
+				show("")
+			end
+			dialog.update()
+		end
+
+		function dialog.chooseFile()
+			local media = selected()
+			if media then
+				gnubase.ui.chooseMissingPath{media = media, name = dialog.names[media]}
+			end
+		end
+
+		function dialog.chooseFolder()
+			gnubase.ui.chooseMissingPath{}
+		end
+
+		local function searched(done, result)
+			dialog.searching = false
+			if done then
+				show(gnubase.ui.translate{id="missingFiles.found",
+					count = #result.relinked + #result.missing + #result.changed,
+					arguments={found = tostring(#result.relinked)}})
+			else
+				show(tostring(result))
+			end
+			dialog.refresh()
+		end
+
+		-- The file or folder that the OS's dialog gave, or why it failed.
+		local function chosen(event)
+			local path, error = event.parameters.path, tostring(event.parameters.error or "")
+			local media = math.tointeger(tonumber(event.parameters.media))
+			if error ~= "" then
+				show(error)
+			elseif media ~= 0 then
+				local ok, refused = pcall(gnubase.media.relink, {files = {{media = media, path = path}}})
+				show(ok and "" or tostring(refused))
+				dialog.refresh()
+			elseif not dialog.searching then
+				dialog.searching = true
+				dialog.job.start(gnubase.media.locate, {folder = path}, searched)
+				dialog.update()
+			end
+		end
+
+		function dialog.stop()
+			dialog.job.stop()
+		end
+
+		function dialog.load(document)
+			dialog.document, dialog.names, dialog.searching = document, {}, false
+			dialog.none = gnubase.ui.translate{id="missingFiles.none"}
+			-- Translated once here, as createAnalysisJob does.
+			local searching = gnubase.ui.translate{id="missingFiles.searching",
+				arguments={percent = "\1", detail = "\2"}}
+			local job = createAnalysisJob(show, {
+				cancelled = gnubase.ui.translate{id="missingFiles.cancelled"},
+				progress = function(data)
+					local percent = tostring(math.floor(data.progress * 100))
+					local detail = tostring(data.detail or "")
+					return (searching:gsub("\1", percent):gsub("\2", function() return detail end))
+				end
+			})
+			dialog.job = job
+			-- This document's own handler and job: one that a project.reset closed may unload after the next one has
+			-- loaded, and must leave that one's alone.
+			local function follow() dialog.refresh() end
+			gnubase.on("history.changed", follow)
+			document:AddEventListener("unload", function()
+				gnubase.off("history.changed", follow)
+				job.close()
+			end)
+			document:AddEventListener("pathchosen", chosen)
+			show("")
+			dialog.refresh()
+		end
+	</script>
+</head>
+<body data-i18n-document-title="missingFiles.title" onshow="MissingFiles.load(document)">
+	<dialog id="missing-files-dialog">
+		<div class="dialog-titlebar" data-i18n="missingFiles.title"/>
+		<listview id="missing-list" onchange="MissingFiles.update()"/>
+		<div class="row" id="missing-message"></div>
+		<div class="row buttons">
+			<button id="missing-browse-file" onclick="MissingFiles.chooseFile()" data-i18n="missingFiles.browseFile"/>
+			<button id="missing-browse-folder" onclick="MissingFiles.chooseFolder()"
+				data-i18n="missingFiles.browseFolder"/>
+			<button id="missing-stop" onclick="MissingFiles.stop()" data-i18n="common.stop"/>
+			<button id="missing-close" class="primary" result="close" data-i18n="common.close"/>
+		</div>
+	</dialog>
+</body>
+</rml>
