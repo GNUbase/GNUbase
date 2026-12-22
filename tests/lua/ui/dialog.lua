@@ -37,6 +37,13 @@ test.case("a dialog renames a track: simulated input, the dialog's Lua and the e
 	local field = ui.wait{selector = "#name"}.elements[1]
 	test.equal(field.value, "Audio 01") -- the dialog's data model has the name from the engine
 
+	-- Text typed while no text field has the focus would never arrive from a user's keyboard.
+	ui.click{selector = "#ok"}
+	ui.wait{selector = "#name", visible = false}
+	test.raises(function() ui.text{text = "Bass"} end, "no text field")
+	ui.click{selector = "#rename"}
+	ui.wait{selector = "#name"}
+
 	ui.click{selector = "#name"}
 	ui.key{keys = "Mod+A"}
 	ui.text{text = "Bass"}

@@ -860,6 +860,19 @@ TEST_CASE("a text field turns SDL's text input and IME on for its window", "[ui]
 
 	name.Blur();
 	CHECK_FALSE(SDL_TextInputActive(sdl));
+
+	// Automation types only while SDL's text input is on, as the user does.
+	ui::Automation automation(*gpu.shell);
+	CHECK_THROWS_AS(automation.text(window.id(), "y"), std::runtime_error);
+	CHECK(name.GetValue() == "abx");
+	name.Focus();
+	automation.text(window.id(), "y");
+	CHECK(name.GetValue() != "abx");
+
+	// A focused field that stops being one without losing the focus turns the text input off too.
+	name.SetAttribute("type", "button");
+	CHECK(!SDL_TextInputActive(sdl));
+	CHECK_THROWS_AS(automation.text(window.id(), "z"), std::runtime_error);
 }
 
 TEST_CASE("text fields copy to and paste from SDL's clipboard", "[ui]")

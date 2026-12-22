@@ -549,6 +549,21 @@ namespace gnubase::ui
 	{
 		Window& shown = resolve(window);
 		Rml::Context& context = updated(shown);
+		// The OS sends the app no text while the window's text input is off, so an element that only a test can type
+		// into would work in the test and not for the user (#2863).
+		if (!m_shell.windowSystem().textInputActive(shown.id()))
+		{
+			std::string focus = "nothing";
+			if (const Rml::Element* element = context.GetFocusElement())
+			{
+				focus = element->GetTagName();
+				if (!element->GetId().empty())
+					focus += "#" + element->GetId();
+			}
+			throw std::runtime_error(
+				"no text field has the keyboard focus, so typing wouldn't arrive (the focus is on " + focus +
+				"): click a text field first");
+		}
 		context.ProcessTextInput(text);
 		m_shell.inputHandled();
 		shown.requestRender();

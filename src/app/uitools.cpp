@@ -357,8 +357,8 @@ namespace gnubase::app
 				})});
 
 		tools.push_back({"ui_text",
-			"Types text into the element with the keyboard focus, e.g. a text field that ui_click focused. Returns "
-			"that element.",
+			"Types text into the text field with the keyboard focus, e.g. one that ui_click focused, and returns it. "
+			"Fails, typing nothing, while no text field has the focus: the user's typing never arrives then.",
 			object({{"window", windowProperty()}, {"text", {{"type", "string"}}}}, {"text"}), focusResult, false,
 			run([](ui::Automation& ui, const Json& arguments)
 				{ return ui.text(windowOf(arguments), arguments.at("text").get<std::string>()); })});
