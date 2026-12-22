@@ -865,7 +865,7 @@ namespace gnubase::testformat
 			TestPlugin(const Entry& entry, plugin::Host& host, bool triggerOnScan)
 				: m_descriptor(describe(entry)), m_entry(entry), m_instrument(entry.descriptor().instrument),
 				  m_hardRealtime(entry.hardRealtime), m_triggerOnScan(triggerOnScan), m_host(host),
-				  m_core(entry.create(*this)), m_inputChannels(entry.channels), m_outputChannels(entry.channels)
+				  m_core(entry.create(*this))
 			{
 			}
 
@@ -1410,8 +1410,8 @@ namespace gnubase::testformat
 			HostTrackInfo* m_hostTrackInfo = nullptr;
 			HostGui* m_hostGui = nullptr;
 			uint32_t m_reportedLatency = 0; // as for a CLAP host, no latency until the plugin says so
-			uint32_t m_inputChannels = testplugins::g_channels;
-			uint32_t m_outputChannels = testplugins::g_channels;
+			uint32_t m_inputChannels = m_entry.channels;
+			uint32_t m_outputChannels = m_entry.channels;
 			ChannelLayout m_inputLayout = ChannelLayout::Stereo;
 			ChannelLayout m_outputLayout = ChannelLayout::Stereo;
 			std::unique_ptr<testplugins::TestPlugin> m_core;

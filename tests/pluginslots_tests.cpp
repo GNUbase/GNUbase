@@ -1999,6 +1999,8 @@ namespace
 	Json insertHosted(Engine& engine, Client& client, ObjectId channel, const std::string& plugin)
 	{
 		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		// A block that is late on a busy machine isn't silence here.
+		engine.pluginHosts().setDeadlines(gnubase::plugin::remote::Deadlines{}.patient());
 		gnubase::plugin::Descriptor descriptor;
 		descriptor.id = plugin;
 		descriptor.format = "test";

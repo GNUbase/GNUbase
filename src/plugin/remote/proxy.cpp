@@ -888,6 +888,9 @@ namespace gnubase::plugin::remote
 			if (reply.ok && read(reader, out))
 			{
 				const std::scoped_lock lock(m_mutex);
+				// Again: a rescan that asked the plugin before it had the values may have put its older ones back.
+				for (const Event& event : in)
+					mirror(event, nextBlock());
 				for (size_t i = before; i < out.size(); ++i)
 					mirror(out[i], nextBlock());
 			}
