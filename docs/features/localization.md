@@ -303,6 +303,10 @@ mode, and checks the channel settings window's title.
   each name in a `data-i18n-user` span and an engine error in another. `tests/profiles_ui_tests.cpp` audits the manager
   in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the unfinished-switch
   message and both file dialogs.
+- **Import Options dialog.** The Import Options dialog for audio files (`resources/ui/import-options.rml`) takes its
+  title, labels, drop-down choices and buttons from the table (`importOptions.*` and `common.*`). Its check boxes and
+  the file-import settings they set stay as they are. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo
+  mode with a saved project and two audio files.
 - **Docking strip items and setup preset dialog.** Dock at Top, Dock at Bottom and Float in Window, and the grip's Drag
   to the Top or Bottom tooltip, take their text from the table (`docking.*`), both in `resources/ui/strip-window.rml`
   and in the items `ui::Docking` adds to strip context menus, which takes the table in its constructor, as does Open in
@@ -334,7 +338,7 @@ mode, and checks the channel settings window's title.
   untranslated words and unknown ids in visible text, tooltips and drop-down options while skipping marked user data,
   option by option for a list's options, and negative tests verify that it detects failures. `tests/app_tests.cpp`
   checks startup mode parsing and help. `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar,
-  setup preset, Spectrum Analyzer, project file, pool, CC Automation Setup, export, render, track, link group,
+  setup preset, Spectrum Analyzer, import options, project file, pool, CC Automation Setup, export, render, track, link group,
   snapshot, channel latency, workspace, zoom preset, lock record, Max. Record Time, click pattern, metronome setup,
   Audio Connections, preferences and key commands dialog and window in pseudo mode as a user would, at 1024 by 640 (1200
   by 700 for the mixer dialogs), and audits its document title, text, tooltips and drop-down options with the same
