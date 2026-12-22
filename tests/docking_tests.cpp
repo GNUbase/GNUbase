@@ -998,6 +998,8 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	CHECK(lowerHeight == 200);
 	const std::vector<std::string> inspectorOrder = docking.sections("project", "inspector");
 	CHECK(inspectorOrder.front() == inspector.back());
+	// The channel strip's sections are hidden by default; notepad was hidden above.
+	const std::vector<std::string> hidden{"pre", "eq", "strip", "notepad"};
 
 	// The project window's document and the panel window's are loaded again, once for each file that changes. What
 	// the panels' create returned for the old documents goes, and they fill the new ones.
@@ -1021,7 +1023,10 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 		CHECK(docking.sections("project", "inspector") == inspectorOrder);
 		CHECK(sections(app, ".inspector [sections=inspector]", true) == inspectorOrder);
 		for (const Json& section : elements(app, ".inspector [sections=inspector] > [section]"))
-			CHECK(has(section, "hidden") == (section.at("attributes").at("section") == "notepad"));
+		{
+			const auto id = section.at("attributes").at("section").get<std::string>();
+			CHECK(has(section, "hidden") == (std::count(hidden.begin(), hidden.end(), id) == 1));
+		}
 		CHECK(shown(app, "#lower-zone"));
 	}
 
