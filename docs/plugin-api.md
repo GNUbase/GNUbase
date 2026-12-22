@@ -346,12 +346,24 @@ What the proxy does with each call, and what crosses the process boundary:
 | ports, note ports and parameter infos after a rescan | control connection | fetched again (`Describe`) when the plugin asks for a rescan, by `RemotePlugin::refresh` as a job; the cache is replaced: parameter infos when their ids stay the same or the plugin is inactive, ports while inactive |
 | `saveState`, `loadState`, presets | control connection | jobs on the host manager's job thread; a message larger than a ring message goes in parts, up to 256 MiB |
 | `gui*` | control connection | the windows live in the host process; the editor commands run them as jobs |
-| `requestRestart`, `rescan*`, `latencyChanged`, `tailChanged`, `voiceInfoChanged`, `markStateDirty`, `guiRequestResize`, `guiClosed`, `guiKeyUnhandled`, host context menus | control connection, host process to engine | notifications, or requests the engine answers; a restart request reaches the engine's `Host` at once, the others with `RemotePlugin::refresh` (#64 has restart, rescans, latency, tail and state dirty) |
+| `requestRestart`, `rescan*`, `latencyChanged`, `tailChanged`, `voiceInfoChanged`, `markStateDirty`, `guiRequestResize`, `guiClosed`, `guiKeyUnhandled` | control connection, host process to engine | notifications; a restart request reaches the engine's `Host` at once, the others with `RemotePlugin::refresh` (#64 has restart, rescans, latency, tail and state dirty) |
+| `populateHostContextMenu`, `performHostContextMenuAction`, `hostContextMenuCanPopup`, `hostContextMenuPopup`, `popUpHostMenu` | control connection, host process to engine | questions the engine answers, see "The host's menus across processes" |
+| `hostMenuClosed` | control connection, engine to host process | sent without waiting for the reply |
 | `trackInfo`, `trackInfoChanged` | control connection, engine to host process | the engine sends the channel's info with the plugin's creation and pushes changes; the stub caches it for `HostTrackInfo` and calls the plugin's `TrackInfoListener` |
 | `requestCallback`, timers, file descriptors, LV2 workers | none | served in the host process |
 | output events (values, gestures, MIDI, note ends) | audio connection | with the block's stream frame |
 
 `Event` and `Transport` are fixed-layout records that the IPC copies as they are; `Process` and `AudioBuffer` hold pointers and are rebuilt on each side from the shared memory.
+
+### The host's menus across processes
+
+A plugin that asks for GNUbase's menu wants the answer at once, so these calls are **questions**: the one case where the host process waits for the engine.
+
+- `Create` tells the host process whether the engine's `Host` has `HostContextMenu` and `HostMenuPopup`; the stub offers the plugin only those.
+- The stub sends the question with an id of its own and waits for the `Answer` with that id, for one second at most (`g_answerTimeout`). That is shorter than the engine's deadline for quick calls, so the engine and a host process that wait for each other both go on. Requests of the engine that arrive meanwhile are kept and handled in order once the plugin's call has returned. Without an answer in time the plugin gets no menu, and an answer that comes later is dropped.
+- In the engine, the plugin control thread only puts the question aside; `RemotePlugin::refresh` answers it on the host manager's job thread before anything else, and leaves out questions whose plugin has given up already. A question that a plugin asks while that thread waits for the plugin's host process, e.g. in its `init`, therefore goes unanswered, and so does one whose host process has died.
+- The entries from a host process are checked: at most 1024, labels of at most 1024 bytes, and every submenu that begins ends (`validMenu`).
+- No side waits while the menu is open. `hostMenuClosed` goes to the host process without waiting for a reply, and does nothing once the plugin has failed. The stub passes it on only for the instance's open popup, and a choice only if it is one of the entries the plugin offered and enabled, so a popup from before a move or a reload reaches no plugin. A popup without entries of the plugin replaces the open one there too, and closing the editor drops it.
 
 ### The plugin block record
 
@@ -524,10 +536,9 @@ Each step comes with its tests first.
 3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`,
    `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render`,
    `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui`,
-   `TrackInfoListener`, `LowLatency` and `NoteExpressions` follow; the extension-id coverage test checks every plugin
-   extension except
-   `MenuPopup`, which the proxy doesn't offer yet, while `HostGui` waits for editors (#69), and `HostContextMenu`,
-   `HostMenuPopup` and `MenuPopup` for their way through the host process (#2741)). Tests run a built-in plugin through proxy
+   `TrackInfoListener`, `LowLatency`, `NoteExpressions` and `MenuPopup` follow; the extension-id coverage test checks
+   every plugin extension, while `HostGui` waits for editors (#69), and the engine's side of `HostContextMenu` and
+   `HostMenuPopup` for the parameter menu it shows (#2741)). Tests run a built-in plugin through proxy
    and stub in one process and compare its output with the direct path, bit for bit.
 4. **New: plugin slots in the document and graph:** insert, instrument and MIDI effect slots in the document model and DAWproject, the plugin slot node (`graph::Processor` hosting a `plugin::Plugin`), sleeping on silence, bypass with crossfade, activation. Tested with built-in plugins.
 5. **Built-in plugins (#114):** the existing built-in processors behind the API (`processors::BuiltinFactory`), then the mixing set. Still open: `LowLatency` for the limiter's look-ahead.

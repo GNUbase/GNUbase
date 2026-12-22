@@ -239,8 +239,10 @@ On a host without `HostMenuPopup`, `popup` fails while the menu holds plugin ent
 entries with `getItem` and show a menu of its own. Calls off the adapter's main thread fail, and a host without
 `HostContextMenu` gives the plugin no menu (null from `createContextMenu`).
 
-The host's menu does not cross plugin host processes yet (#2741), as with the CLAP adapter's host context menu.
+In a plugin host process, all of this goes to the engine as questions on the control connection
+([plugin-api.md](../plugin-api.md), "The host's menus across processes").
 
 The tests in `tests/vst3_contextmenu_tests.cpp` cover the item mapping, actions, popups with and without plugin entries,
 labels, limits, the targets' lifetime, failures and the main-thread refusals on the component handler, and through the
-adapter test plugin and its parameter trigger the way to the host and back.
+adapter test plugin and its parameter trigger the way to the host and back, in process and in every hosting mode, there
+also with an engine that doesn't answer and a host process that dies while the menu is open.

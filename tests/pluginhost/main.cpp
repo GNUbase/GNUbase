@@ -38,6 +38,7 @@ namespace
 		create.string("test:hang");
 		create.string("");
 		create.u8(0); // no track info
+		create.u8(0); // no menus
 		const uint32_t instance = host->newInstance();
 		if (!host->request(plugin::remote::Message::Create, instance, create.data(), 10s).ok)
 			return 5;

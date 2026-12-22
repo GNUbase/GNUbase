@@ -22,7 +22,7 @@ namespace gnubase::plugin::remote
 {
 	// The version of these messages. Hosts refuse an engine with another version in the handshake; the IPC transport
 	// checks its own version when the host opens the connection.
-	inline constexpr uint32_t g_protocolVersion = 10;
+	inline constexpr uint32_t g_protocolVersion = 11;
 	inline constexpr uint16_t g_messageVersion = 1;
 
 	// Control messages. Every one starts with a ControlHeader.
@@ -30,20 +30,20 @@ namespace gnubase::plugin::remote
 	enum class Message : uint16_t
 	{
 		// Engine to host, each answered with a Reply.
-		Hello = 1,                // protocol and API version; Reply: the host's versions and process id
-		Create = 2,               // id, file path, u8 has track info, [TrackInfo]; Reply: PluginInfo after init()
-		Activate = 3,             // sample rate, min and max frames, the audio connection's name; Reply: PluginInfo
-		Deactivate = 4,           // Reply: nothing
-		Destroy = 5,              // Reply: nothing; an unknown instance is fine, e.g. one whose Create failed
-		SaveState = 6,            // StateContext; Reply: the bytes
-		LoadState = 7,            // StateContext, the bytes; Reply: PluginInfo, which the state may have changed
-		ParamToText = 8,          // parameter id, value; Reply: the text
-		TextToParam = 9,          // parameter id, text; Reply: the value
-		FlushParams = 10,         // events; Reply: the output events. Refused while the instance processes
-		Describe = 11,            // Reply: PluginInfo as it is now, e.g. after the plugin asked for a rescan
-		SetProcessMode = 12,      // ProcessMode; Reply: nothing. Only while inactive
-		KeySwitches = 13,         // Reply: a count, then each key switch's name and key (KeySwitches::keySwitches)
-		NoteNames = 14,           // Reply: a count, then each name's name, port, channel and key (NoteNames::noteNames)
+		Hello = 1,           // protocol and API version; Reply: the host's versions and process id
+		Create = 2,          // id, file path, u8 has track info, [TrackInfo], HostMenus; Reply: PluginInfo after init()
+		Activate = 3,        // sample rate, min and max frames, the audio connection's name; Reply: PluginInfo
+		Deactivate = 4,      // Reply: nothing
+		Destroy = 5,         // Reply: nothing; an unknown instance is fine, e.g. one whose Create failed
+		SaveState = 6,       // StateContext; Reply: the bytes
+		LoadState = 7,       // StateContext, the bytes; Reply: PluginInfo, which the state may have changed
+		ParamToText = 8,     // parameter id, value; Reply: the text
+		TextToParam = 9,     // parameter id, text; Reply: the value
+		FlushParams = 10,    // events; Reply: the output events. Refused while the instance processes
+		Describe = 11,       // Reply: PluginInfo as it is now, e.g. after the plugin asked for a rescan
+		SetProcessMode = 12, // ProcessMode; Reply: nothing. Only while inactive
+		KeySwitches = 13,    // Reply: a count, then each key switch's name and key (KeySwitches::keySwitches)
+		NoteNames = 14,      // Reply: a count, then each name's name, port, channel and key (NoteNames::noteNames)
 		ConfigureAudioPorts = 15, // AudioPortRequest list; Reply: 1 if the plugin took them, 0 if it refused
 		SetAudioPortActive = 16,  // input, index, active; Reply: 1 if the plugin switched the port, 0 if not
 		ContextMenu = 17,         // parameter id; Reply: 1 if the plugin has entries, then each MenuItem
@@ -67,13 +67,41 @@ namespace gnubase::plugin::remote
 		GuiHide = 35,             // Reply: 1 if the editor is hidden, 0 if not
 		SetLowLatency = 36,       // enabled; Reply: 1 if the plugin took the mode, 0 if not. Only while inactive
 		NoteExpressions = 37,     // port, channel; Reply: a count, then each NoteExpressionInfo
+		HostMenuClosed = 38,      // popup id, chosen, action (MenuPopup::hostMenuClosed); Reply: nothing
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns
 		Notify = 101, // Notification, then its detail
 
+		// Host to engine, each a question for an instance that the engine answers with an Answer; an empty one means
+		// no. The host's main thread waits for it, for g_answerTimeout at most.
+		HostMenuPopulate = 102,  // parameter id; Answer: 1 if there are entries, then each MenuItem
+		HostMenuPerform = 103,   // parameter id and action; Answer: 1 if the engine performed it
+		HostMenuCanPopup = 104,  // Answer: 1 if it can
+		HostMenuPopup = 105,     // parameter id, x, y; Answer: 1 if it shows (HostContextMenu::hostContextMenuPopup)
+		HostMenuPopupWith = 106, // parameter id, x, y, each MenuItem; Answer: the popup's id (HostMenuPopup), 0 if none
+
+		// Engine to host, with the id of the question. Not answered itself; the host drops one that comes too late.
+		Answer = 150,
+
 		// A part of a message larger than a ring message; the message's last part has the message's own type.
 		Fragment = 200,
+	};
+
+	// How long a plugin that asks for the host's menu waits for the engine: shorter than Deadlines::query, so a request
+	// of the engine that waits for the host's main thread meanwhile is still answered in time.
+	inline constexpr std::chrono::milliseconds g_answerTimeout{1000};
+
+	constexpr bool isQuestion(Message type) noexcept
+	{
+		return type >= Message::HostMenuPopulate && type <= Message::HostMenuPopupWith;
+	}
+
+	// The engine's menu extensions, which Create passes on so the plugin is only offered what the engine has.
+	enum HostMenus : uint8_t
+	{
+		OffersContextMenu = 1, // HostContextMenu
+		OffersMenuPopup = 2,   // HostMenuPopup
 	};
 
 	// The error of a FlushParams the host refuses because its audio thread hasn't handled a Stop yet, or started.
@@ -323,6 +351,10 @@ namespace gnubase::plugin::remote
 
 	// The most entries a plugin's context menu may have. The menu is built for display, not for large data.
 	inline constexpr uint32_t g_maxMenuItems = 1024;
+	// The longest label, in bytes, of an entry a plugin adds to the host's menu.
+	inline constexpr size_t g_maxMenuLabel = 1024;
+	// Whether a plugin's entries may go into the host's menu: within these limits, and every submenu that begins ends.
+	bool validMenu(const std::vector<MenuItem>& items);
 	// The most remote control pages a plugin may have.
 	inline constexpr uint32_t g_maxRemoteControlsPages = 1024;
 

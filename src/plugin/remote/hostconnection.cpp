@@ -95,12 +95,12 @@ namespace gnubase::plugin::remote
 			std::this_thread::sleep_for(1ms);
 	}
 
-	void HostConnection::listen(uint32_t instance, Listener listener)
+	void HostConnection::listen(uint32_t instance, Listener listener, QuestionListener questions)
 	{
 		rt::assertNotRealtime("HostConnection::listen");
 		const std::scoped_lock lock(m_dispatchMutex);
 		if (listener)
-			m_listeners[instance] = std::move(listener);
+			m_listeners[instance] = {std::move(listener), std::move(questions)};
 		else
 			m_listeners.erase(instance);
 	}
@@ -220,6 +220,15 @@ namespace gnubase::plugin::remote
 		return send(type, instance, id, body, std::chrono::steady_clock::now() + timeout, error);
 	}
 
+	bool HostConnection::answer(
+		uint32_t instance, uint32_t question, const std::vector<uint8_t>& body, std::chrono::milliseconds timeout)
+	{
+		rt::assertNotRealtime("HostConnection::answer");
+		std::string error;
+		return !exited() &&
+			send(Message::Answer, instance, question, body, std::chrono::steady_clock::now() + timeout, error);
+	}
+
 	void HostConnection::received(const ControlMessage& message)
 	{
 		if (message.type == Message::Reply)
@@ -260,7 +269,14 @@ namespace gnubase::plugin::remote
 				return;
 			const std::scoped_lock lock(m_dispatchMutex);
 			if (const auto found = m_listeners.find(message.header.instance); found != m_listeners.end())
-				found->second(static_cast<Notification>(notification), detail, extra);
+				found->second.first(static_cast<Notification>(notification), detail, extra);
+		}
+		else if (isQuestion(message.type) && !message.tooLarge)
+		{
+			const std::scoped_lock lock(m_dispatchMutex);
+			if (const auto found = m_listeners.find(message.header.instance);
+				found != m_listeners.end() && found->second.second)
+				found->second.second(message.type, message.header.request, message.body);
 		}
 		// Other types are from a newer minor version: ignored.
 	}

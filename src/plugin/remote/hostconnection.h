@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace gnubase::plugin::remote
@@ -61,6 +62,9 @@ namespace gnubase::plugin::remote
 		// What a plugin instance asks of the engine. Called on the plugin control thread; must be quick, must not block
 		// and must not send requests, whose replies that thread reads.
 		using Listener = std::function<void(Notification notification, uint32_t detail, uint32_t extra)>;
+		// A question of a plugin instance (isQuestion) and its id for answer(). Called like Listener, so it leaves the
+		// answer to another thread.
+		using QuestionListener = std::function<void(Message type, uint32_t question, std::vector<uint8_t> body)>;
 
 		// Starts a host process and shakes hands with it. Throws LaunchError. On Linux a host ends when the thread that
 		// started it ends (platform::endWithParent), so call it from a thread that lives as long as the host, such as
@@ -106,9 +110,14 @@ namespace gnubase::plugin::remote
 		// whose Create timed out but may still succeed. False if it could not be sent.
 		bool post(Message type, uint32_t instance, const std::vector<uint8_t>& body, std::chrono::milliseconds timeout);
 
-		// [any, not real-time] Sets who gets the notifications of an instance; an empty function removes it. Once it
-		// returns, the previous listener is not running and is not called again. Must not be called from a listener.
-		void listen(uint32_t instance, Listener listener);
+		// Answers a question of an instance. False if it could not be sent.
+		bool answer(
+			uint32_t instance, uint32_t question, const std::vector<uint8_t>& body, std::chrono::milliseconds timeout);
+
+		// [any, not real-time] Sets who gets the notifications and questions of an instance; an empty listener removes
+		// both. Once it returns, the previous listeners are not running and are not called again. Must not be called
+		// from a listener.
+		void listen(uint32_t instance, Listener listener, QuestionListener questions = {});
 
 	private:
 		struct Pending
@@ -134,8 +143,8 @@ namespace gnubase::plugin::remote
 		std::mutex m_mutex; // guards everything below
 		std::condition_variable m_replied;
 		std::map<uint32_t, Pending*> m_pending;
-		std::mutex m_dispatchMutex;               // held while a listener runs, and by listen()
-		std::map<uint32_t, Listener> m_listeners; // guarded by m_dispatchMutex
+		std::mutex m_dispatchMutex; // held while a listener runs, and by listen()
+		std::map<uint32_t, std::pair<Listener, QuestionListener>> m_listeners; // guarded by m_dispatchMutex
 		uint32_t m_nextRequest = 1;
 
 		std::atomic<uint32_t> m_nextInstance{1};

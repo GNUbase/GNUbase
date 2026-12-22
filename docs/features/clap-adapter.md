@@ -112,9 +112,9 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 Embedded editors on macOS and X11, key forwarding (`guiKeyUnhandled`), resize hints through the wrapper and Wayland
 transient handles wait for #69. Also not mapped: `audio-ports-config` (a plugin's list of whole port configurations;
 layouts are requested through `configurable-audio-ports` only), the thread pool ([plugin-api.md](../plugin-api.md), open
-questions), and the GNUbase low-latency extension (#154 decides how plugins opt in). The remote stub and the engine do
-not implement `HostContextMenu` and `HostMenuPopup` yet, so a plugin in a host process is not offered the host's context
-menu (#2741). The engine's remote proxy now carries configurable ports, port activation, voices, track info, context
+questions), and the GNUbase low-latency extension (#154 decides how plugins opt in). The engine's plugin slots do not
+implement `HostContextMenu` and `HostMenuPopup` yet, so a plugin in a project is not offered the host's context menu;
+the way there through a host process exists (#2741). The engine's remote proxy now carries configurable ports, port activation, voices, track info, context
 menus, presets, remote controls, gui and low-latency for the adapters that implement them (#283, #72).
 
 ## Tests

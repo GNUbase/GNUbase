@@ -10,6 +10,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -51,6 +52,9 @@ namespace gnubase::pluginhost
 		bool scan(plugin::remote::Reader& request, plugin::remote::Writer& reply, std::string& error);
 		void send(plugin::remote::Message type, const plugin::remote::ControlHeader& header,
 			const std::vector<uint8_t>& body);
+		bool ask(plugin::remote::Message question, uint32_t instance, const std::vector<uint8_t>& body,
+			std::vector<uint8_t>& answer);
+		ipc::ReadStatus next(plugin::remote::ControlMessage& message);
 		void reply(const plugin::remote::ControlHeader& header, bool ok, const std::string& error,
 			const std::vector<uint8_t>& body);
 		bool releaseStubs();
@@ -60,6 +64,9 @@ namespace gnubase::pluginhost
 		plugin::remote::MessageWriter m_writer;
 		plugin::remote::MessageReader m_reader;
 		plugin::remote::ControlMessage m_message;
+		// Requests that arrived while a plugin waited for an answer of the engine, in order.
+		std::deque<plugin::remote::ControlMessage> m_waiting;
+		uint32_t m_question = 0; // the id of the last question
 		bool m_serving = false;
 		EditorFrames m_editorFrames; // before the stubs, which own frames, and the plugin files
 		Formats m_formats;           // before the stubs: plugin files stay loaded until their instances are gone

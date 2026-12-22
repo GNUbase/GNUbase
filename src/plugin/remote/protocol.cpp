@@ -258,12 +258,13 @@ namespace gnubase::plugin::remote
 	{
 		PluginInfo info;
 		info.descriptor = plugin.descriptor();
-		for (const std::string_view id : {AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(),
-				 AudioPortsActivation::extensionId(), NotePorts::extensionId(), NoteNames::extensionId(),
-				 Params::extensionId(), State::extensionId(), Presets::extensionId(), Latency::extensionId(),
-				 Tail::extensionId(), Render::extensionId(), KeySwitches::extensionId(), Voices::extensionId(),
-				 ContextMenu::extensionId(), RemoteControls::extensionId(), Gui::extensionId(),
-				 TrackInfoListener::extensionId(), LowLatency::extensionId(), NoteExpressions::extensionId()})
+		for (const std::string_view id :
+			{AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(), AudioPortsActivation::extensionId(),
+				NotePorts::extensionId(), NoteNames::extensionId(), Params::extensionId(), State::extensionId(),
+				Presets::extensionId(), Latency::extensionId(), Tail::extensionId(), Render::extensionId(),
+				KeySwitches::extensionId(), Voices::extensionId(), ContextMenu::extensionId(), MenuPopup::extensionId(),
+				RemoteControls::extensionId(), Gui::extensionId(), TrackInfoListener::extensionId(),
+				LowLatency::extensionId(), NoteExpressions::extensionId()})
 		{
 			if (plugin.extension(id) != nullptr)
 				info.extensions.emplace_back(id);
@@ -484,6 +485,23 @@ namespace gnubase::plugin::remote
 			item.checked = reader.u8() != 0;
 		}
 		return reader.ok();
+	}
+
+	bool validMenu(const std::vector<MenuItem>& items)
+	{
+		if (items.size() > g_maxMenuItems)
+			return false;
+		size_t open = 0;
+		for (const MenuItem& item : items)
+		{
+			if (item.label.size() > g_maxMenuLabel)
+				return false;
+			if (item.kind == MenuItem::Kind::BeginSubmenu)
+				++open;
+			else if (item.kind == MenuItem::Kind::EndSubmenu && open-- == 0)
+				return false;
+		}
+		return open == 0;
 	}
 
 	void write(Writer& writer, const TrackInfo& info)
