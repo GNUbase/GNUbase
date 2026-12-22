@@ -4515,10 +4515,13 @@ namespace gnubase::engine
 					const uint64_t slot = channel.instrumentSlot->id;
 					const std::vector<plugins::PluginParameter> parameters = m_slots->pluginParameters(slot);
 					const bool rescanned = rescans.count(slot) != 0;
-					if (parameters.empty() && !rescanned)
+					Json noteNames = Json::array();
+					for (const plugin::NoteName& each : m_slots->noteNames(slot))
+						noteNames.push_back({{"key", each.key}, {"name", each.name}});
+					if (parameters.empty() && !rescanned && noteNames.empty())
 						continue;
 					Json entry = {{"slot", slot}, {"generation", m_slots->slotGeneration(slot)},
-						{"parameters", reportedParametersJson(parameters)}};
+						{"parameters", reportedParametersJson(parameters)}, {"noteNames", std::move(noteNames)}};
 					if (rescanned)
 						entry["rescan"] = true;
 					slots.push_back(std::move(entry));

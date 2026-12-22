@@ -8691,10 +8691,13 @@ namespace gnubase::engine
 				{"automatable", booleanSchema}, {"hidden", booleanSchema}, {"readOnly", booleanSchema},
 				{"value", numberSchema}, {"interpolated", {{"type", "boolean"}}}},
 			{"id", "value"});
-		const Json slotParameters =
-			objectSchema({{"slot", idSchema}, {"generation", {{"type", "integer"}, {"minimum", 0}}},
-							 {"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}}},
-				{"slot", "parameters"});
+		const Json slotParameters = objectSchema(
+			{{"slot", idSchema}, {"generation", {{"type", "integer"}, {"minimum", 0}}},
+				{"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}},
+				{"noteNames",
+					arraySchema(objectSchema(
+						{{"key", {{"type", "integer"}}}, {"name", {{"type", "string"}}}}, {"key", "name"}))}},
+			{"slot", "parameters"});
 		addEdit(engine,
 			{"plugin.parameters", 1,
 				"What the plugins of the slots reported of their parameters and their values when the engine made "
@@ -8707,7 +8710,9 @@ namespace gnubase::engine
 				"plugin interpolates linearly between changes (VST3), so automation sends it breakpoints. A slot that "
 				"is gone is skipped, and so is a list whose generation isn't the slot's plugin instance's now, such "
 				"as a rescan that was on its way when undo put the slot's earlier state back. A hosted instrument's "
-				"slot has its channel's id (#73).",
+				"slot has its channel's id (#73); its noteNames are the keys the instrument names, such as a drum "
+				"kit's "
+				"pads, which the drum editor takes as the instrument's sounds (reference manual p. 1234).",
 				objectSchema({{"slots", arraySchema(slotParameters)}}, {"slots"}), {{"type", "object"}}, false},
 			"Plugin parameters",
 			[this](Project& project, CommandContext& context)
@@ -8743,6 +8748,23 @@ namespace gnubase::engine
 					if (const auto generation = slot.find("generation"); generation != slot.end() &&
 						m_slotPresets.generation && m_slotPresets.generation(id) != generation->get<uint64_t>())
 						continue; // the slot's plugin instance was made again since, e.g. by undo
+					if (const auto names = slot.find("noteNames"); instrumentSlot && names != slot.end())
+					{
+						InstrumentNoteNames read{hosted->instrument, {}};
+						// ponytail: a key's first name, whatever port and channel; per channel if a kit ever needs it.
+						for (const Json& each : *names)
+							if (const int key = each.at("key").get<int>(); key >= 0 && key <= 127)
+								read.names.emplace(key, each.at("name").get<std::string>());
+						const auto old = project.instrumentNoteNames.find(id);
+						if (old == project.instrumentNoteNames.end()
+								? !read.names.empty()
+								: old->second.names != read.names || old->second.plugin != read.plugin)
+						{
+							project.instrumentNoteNames[id] = std::move(read);
+							++project.noteNamesRevision;
+							changed = true;
+						}
+					}
 					const std::map<uint32_t, double>& setValues =
 						instrumentSlot ? hosted->instrumentParameters : project.slots.at(id).parameters;
 					const bool rescan = slot.value("rescan", false);

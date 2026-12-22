@@ -587,6 +587,13 @@ namespace gnubase::engine
 		std::map<uint32_t, SlotParameterValue> otherValues;
 	};
 
+	// The keys a plugin instrument names (NoteNames), as it reported them (plugin.parameters).
+	struct InstrumentNoteNames
+	{
+		std::string plugin; // whose they are: names of an instrument the channel no longer plays don't count
+		std::map<int, std::string> names; // by key, 0-127
+	};
+
 	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it (docs/plugin-api.md,
 	// "Parameters and automation"). The document learns them with the engine's plugin.parameters command, so that
 	// parameter.list, automation lanes and their texts reach plugins that aren't built in; not part of the project file
@@ -2392,6 +2399,10 @@ namespace gnubase::engine
 		// they change values (plugin.parameters, automation.pluginChanges); not part of the file, while undo of the
 		// commands that change them puts them back.
 		std::map<ObjectId, std::vector<PluginParameter>> pluginParameters;
+		// The keys the plugin instruments name, by their channel's id (plugin.parameters): the sounds their pads play
+		// (reference manual p. 1234). Neither in the file nor part of undo; the revision counts their changes.
+		std::map<ObjectId, InstrumentNoteNames> instrumentNoteNames;
+		uint64_t noteNamesRevision = 0;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
 		// Arranger mode, its jump mode and the active chain (0: the first one): settings saved with the project, not

@@ -111,7 +111,7 @@ The extensions of the draft (`src/plugin/extensions.h`):
 | `Latency`, `HostLatency` | both | the plugin's latency and its changes |
 | `Tail`, `HostTail` | both | how long the plugin sounds after its input went quiet, and its changes |
 | `Render` | plugin | the plugin depends on real time, so offline and prefetch blocks must come in real time |
-| `NoteNames` | plugin | names of keys, e.g. a drum kit |
+| `NoteNames` | plugin | names of keys, e.g. a drum kit; an instrument's are its sounds in the drum editor (p. 1234) |
 | `KeySwitches` | plugin | GNUbase extension, see "GNUbase extensions" |
 | `Voices`, `HostVoices` | both | how many voices the plugin plays and can play, for per-note modulators (pp. 1049–1077); its changes |
 | `Gui`, `HostGui` | both | the editor, see below; key presses the editor didn't handle go to GNUbase's key commands |
