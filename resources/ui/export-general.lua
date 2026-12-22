@@ -101,12 +101,13 @@ function mixdown.autoNameChanged(document)
 	if checked(document, "mixdown-auto-name") and not numbered(name) then setField(document, "mixdown-name", name .. "_01") end
 end
 
--- The name of the next export, if Auto Update Name is on and the name has a number: Mix_07 is followed by Mix_08.
+-- The name of the next export, if Auto Update Name is on: Mix_07 is followed by Mix_08, and Mix by Mix_01.
 local function nextName(document)
-	local stem, digits = numbered(valueOf(document, "mixdown-name"))
-	if stem and checked(document, "mixdown-auto-name") then
-		return stem .. string.format("%0" .. #digits .. "d", tonumber(digits) + 1)
-	end
+	if not checked(document, "mixdown-auto-name") then return nil end
+	local name = valueOf(document, "mixdown-name")
+	local stem, digits = numbered(name)
+	if not stem then return name .. "_01" end
+	return stem .. string.format("%0" .. #digits .. "d", tonumber(digits) + 1)
 end
 
 -- Auto Update Name outlives the dialog: the project's next name, for the dialogs that follow while GNUbase runs.
@@ -126,7 +127,7 @@ function mixdown.useProjectFolder(document, audio)
 	local location = gnubase.project.location()
 	local folder = location.mediaFolder
 	if not audio and location.folder then
-		folder = location.folder .. package.config:sub(1, 1) .. gnubase.ui.translate{id="mixdown.defaultName"}
+		folder = location.folder .. package.config:sub(1, 1) .. "Mixdown"
 	end
 	if not folder then
 		document:GetElementById("mixdown-message").inner_rml = escape(gnubase.ui.translate{id="mixdown.errorNoProject"})

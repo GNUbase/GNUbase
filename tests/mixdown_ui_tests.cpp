@@ -1158,9 +1158,11 @@ TEST_CASE("mixdown naming schemes are saved, loaded and deleted in the dialog", 
 	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("Add attributes"));
 	CHECK(app.call("mixdown.namingSchemes").at("presets").empty());
 	choose(app, "#mixdown-scheme-attribute", 1); // Free Text
+	REQUIRE(element(app, "#mixdown-scheme-attribute").at("value") == "freeText");
 	type(app, "#mixdown-scheme-text", "take");
 	click(app, "#mixdown-scheme-add");
 	choose(app, "#mixdown-scheme-attribute", 3); // Channel Name
+	REQUIRE(element(app, "#mixdown-scheme-attribute").at("value") == "channelName");
 	click(app, "#mixdown-scheme-add");
 	type(app, "#mixdown-scheme-separator", "_");
 	type(app, "#mixdown-scheme-name", "Stems <1>");
@@ -1179,7 +1181,9 @@ TEST_CASE("mixdown naming schemes are saved, loaded and deleted in the dialog", 
 	click(app, "#mixdown-scheme-clear");
 	type(app, "#mixdown-scheme-separator", "+");
 	choose(app, "#mixdown-scheme-preset", -1);
+	REQUIRE(element(app, "#mixdown-scheme-preset").at("value") == "");
 	choose(app, "#mixdown-scheme-preset", 1);
+	REQUIRE(element(app, "#mixdown-scheme-preset").at("value") == "Stems <1>");
 	CHECK_THAT(
 		element(app, "#mixdown-scheme-result").value("text", std::string()), ContainsSubstring("take | Channel Name"));
 	CHECK(element(app, "#mixdown-scheme-separator").at("value") == "_");
@@ -1257,5 +1261,13 @@ TEST_CASE("mixdown name and path options use the project's name and folders", "[
 	REQUIRE(app.waitUntil([&] { return open(app); }));
 	CHECK(element(app, "#mixdown-name").at("value") == "My Song_04");
 	CHECK(element(app, "#mixdown-auto-name").at("attributes").contains("checked"));
+
+	// A name without a number is exported as it is, and the next one is numbered.
+	click(app, "#mixdown-name-project");
+	click(app, "#mixdown-keep-open");
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-name").at("value") == "My Song_01"; }));
+	REQUIRE(app.waitUntil([&] { return !element(app, "#mixdown-export").at("attributes").contains("disabled"); }));
+	CHECK(std::filesystem::exists(dir.path() / "Mixdown" / "My Song.wav"));
 	click(app, "#mixdown-cancel");
 }

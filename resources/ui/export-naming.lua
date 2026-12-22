@@ -104,12 +104,17 @@ function mixdown.applyScheme(document, settings)
 	check(document, "mixdown-realtime", settings.realTime == true)
 end
 
+local function enable(document, id, value)
+	local control = document:GetElementById(id)
+	if value then control:RemoveAttribute("disabled") else control:SetAttribute("disabled", "") end
+end
+
 -- Saved naming schemes (reference manual p. 1487) are user settings, like the file format presets.
 function mixdown.refreshSchemes(document, selected)
 	local st = mixdown.queueState(document)
 	selected = selected or valueOf(document, "mixdown-scheme-preset")
 	local report = gnubase.mixdown.namingSchemes()
-	st.schemes, st.formatFilling = report.presets, true
+	st.schemes, st.schemesReadOnly, st.formatFilling = report.presets, report.readOnly, true
 	local select = Element.As.ElementFormControlSelect(document:GetElementById("mixdown-scheme-preset"))
 	select:RemoveAll()
 	select:Add(escape(gnubase.ui.translate{id="mixdown.customScheme"}), "")
@@ -120,12 +125,8 @@ function mixdown.refreshSchemes(document, selected)
 		if preset.name == selected then select.selection = index + 1; found = true end
 	end
 	if not found then select.selection = 1 end
-	local function enable(id, value)
-		local control = document:GetElementById(id)
-		if value then control:RemoveAttribute("disabled") else control:SetAttribute("disabled", "") end
-	end
-	enable("mixdown-scheme-save", not report.readOnly)
-	enable("mixdown-scheme-delete", found and not report.readOnly)
+	enable(document, "mixdown-scheme-save", not report.readOnly)
+	enable(document, "mixdown-scheme-delete", found and not report.readOnly)
 	st.formatFilling = false
 end
 
@@ -138,12 +139,12 @@ function mixdown.selectScheme(document)
 			showScheme(document, preset.scheme)
 			set(document, "mixdown-scheme-name", preset.name)
 			check(document, "mixdown-scheme-use", true)
-			mixdown.refreshSchemes(document, selected)
+			enable(document, "mixdown-scheme-delete", not st.schemesReadOnly)
 			mixdown.changed(document)
 			return
 		end
 	end
-	mixdown.refreshSchemes(document, "")
+	enable(document, "mixdown-scheme-delete", false)
 end
 
 local function schemeAction(document, command, parameters, selected)

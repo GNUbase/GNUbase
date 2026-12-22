@@ -261,7 +261,8 @@ and export include this file. Unreadable preset entries are reported in `problem
   `mixdown.namingSchemesChanged`.
 - **Name and path options** (pp. 1481-1482). Set to Project Name puts the name of the project file, or of the project
   when it has no file, in the Name field. Auto Update Name numbers the name (`Mixdown_01`, or the number it has) and counts
-  up by one after every export the dialog starts, as the reference does. The next numbered name and the option are
+  up by one after every export the dialog starts, as the reference does; a name without a number (after Set to Project
+  Name, or a typed one) is exported as it is and followed by `_01`. The next numbered name and the option are
   remembered per project (its file, else its name) while GNUbase runs, also when the dialog closes after the export
   (Keep Dialog Open off): the next dialog starts with that name and the option checked. An export without the option
   forgets them. Use Project Mixdown Folder sets the path to the `Mixdown`

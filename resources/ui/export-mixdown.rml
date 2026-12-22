@@ -140,7 +140,7 @@
 					'</span>') ..
 				field(gnubase.ui.translate{id="mixdown.path"},
 					'<div class="path-control"><input type="text" class="text" id="mixdown-folder" value="' ..
-					escape(folder .. package.config:sub(1, 1) .. defaultName) .. '"/>' ..
+					escape(folder .. package.config:sub(1, 1) .. "Mixdown") .. '"/>' ..
 					'<button id="mixdown-browse-folder" onclick="ExportMixdown.browseFolder()">...</button></div>') ..
 				field(gnubase.ui.translate{id="mixdown.pathOptions"},
 					'<button id="mixdown-use-mixdown-folder" onclick="ExportMixdown.useProjectFolder(document, false)">' ..
