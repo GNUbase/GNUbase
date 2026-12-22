@@ -40,7 +40,7 @@ test.case("a dialog renames a track: simulated input, the dialog's Lua and the e
 	-- Text typed while no text field has the focus would never arrive from a user's keyboard.
 	ui.click{selector = "#ok"}
 	ui.wait{selector = "#name", visible = false}
-	test.raises(function() ui.text{text = "Bass"} end, "no text field")
+	test.raises(function() ui.text{text = "Bass"} end, "text input is off")
 	ui.click{selector = "#rename"}
 	ui.wait{selector = "#name"}
 

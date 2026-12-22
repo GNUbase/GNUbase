@@ -339,20 +339,20 @@ TEST_CASE("ui_text fails while the window's text input is off, as a user's typin
 
 	SECTION("no element has the focus")
 	{
-		CHECK(fixture.fail("ui_text", {{"text", "drums"}}).find("no text field") != std::string::npos);
+		CHECK(fixture.fail("ui_text", {{"text", "drums"}}).find("text input is off") != std::string::npos);
 	}
 	SECTION("an element that is no text field has it")
 	{
 		REQUIRE(fixture.main->GetElementById("handle")->Focus());
 		const std::string error = fixture.fail("ui_text", {{"text", "drums"}});
-		CHECK(error.find("no text field") != std::string::npos);
+		CHECK(error.find("text input is off") != std::string::npos);
 		CHECK(error.find("div#handle") != std::string::npos);
 	}
 	SECTION("the text field lost it")
 	{
 		search->Focus();
 		search->Blur();
-		fixture.fail("ui_text", {{"text", "drums"}});
+		CHECK(fixture.fail("ui_text", {{"text", "drums"}}).find("text input is off") != std::string::npos);
 	}
 	CHECK(!recorder.events.contains("textinput"));
 	CHECK(fixture.call("ui_dom", {{"selector", "#search"}}).at("elements")[0].at("value").get<std::string>().empty());

@@ -267,7 +267,9 @@ namespace gnubase::ui
 			m_ime.OnDestroy(input);
 			if (input != m_active)
 				return;
-			// The field went without losing the focus, e.g. one that stopped being a text field.
+			// The focused field's widget went without a blur: its document closed, or the field stopped being a text
+			// field. One that changed into another kind of text field, e.g. a password field, has a new widget that
+			// gets no focus event, so the text input stays off until the field loses the focus and gets it again.
 			m_active = nullptr;
 			SDL_StopTextInput(m_window);
 		}

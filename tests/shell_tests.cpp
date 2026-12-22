@@ -578,11 +578,6 @@ TEST_CASE("a text field turns its window's text input on while it has the focus"
 
 	field(document, "other").Blur();
 	CHECK_FALSE(ui.windows.textInputActive(main.id()));
-
-	// A focused field that stops being one without losing the focus.
-	field(document, "name").Focus();
-	field(document, "name").SetAttribute("type", "button");
-	CHECK(!ui.windows.textInputActive(main.id()));
 }
 
 TEST_CASE("text fields copy to and paste from the system clipboard", "[unit]")

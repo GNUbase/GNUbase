@@ -180,7 +180,8 @@ namespace gnubase::ui
 		// text input, and its input method editor (IME) for languages such as Japanese, on and off for the window.
 		// Valid until the window is destroyed.
 		virtual Rml::TextInputHandler* textInputHandler(WindowId window) = 0;
-		// Whether the window's text input is on, i.e. whether typing reaches it: the OS sends no text otherwise.
+		// Whether the window's text input is on, i.e. whether typing reaches GNUbase while the window has the keyboard
+		// focus: the OS sends no text otherwise.
 		virtual bool textInputActive(WindowId window) const = 0;
 
 		// The system clipboard, as text.

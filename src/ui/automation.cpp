@@ -560,9 +560,8 @@ namespace gnubase::ui
 				if (!element->GetId().empty())
 					focus += "#" + element->GetId();
 			}
-			throw std::runtime_error(
-				"no text field has the keyboard focus, so typing wouldn't arrive (the focus is on " + focus +
-				"): click a text field first");
+			throw std::runtime_error("the window's text input is off, so typing wouldn't arrive (the focus is on " +
+				focus + "): click a text field first");
 		}
 		context.ProcessTextInput(text);
 		m_shell.inputHandled();
