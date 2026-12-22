@@ -83,6 +83,7 @@ message as `data` into one (p. 1258).
                                     .tool-rectangle (.shown while it is dragged), the selection rectangle, and
                                     .list-editor-trim-line (.shown while it is dragged), the trim tool's line
     .list-row.list-filler           the empty rest of the event display, where drawing can start
+  .list-row.list-cursor-row         over the body: in its event display div.project-cursor, the project cursor
 ```
 
 Code places the events in percent of the event display, which fits the stretch it shows into its width, and sets the
@@ -139,6 +140,10 @@ doesn't have (#1580).
   (`Engine::playbackPosition`, which `app::AppUi` hands the editors), and moves the arrow only when it points at
   another row. A click there moves the cursor to the event's start (`transport.locate`), a double click also starts or
   stops playback (`transport.toggle`); neither selects, draws or erases.
+- **Project cursor** (p. 1245, #2833). A line over the event display at the project cursor, on the ruler's time axis,
+  also while playing: the list editor places it as it moves the arrow, and as a zoom or scroll changes the stretch
+  shown, outside which it is away. It lies over the body in the rows' columns (div.list-row.list-cursor-row with
+  div.project-cursor, .off outside the stretch), and the mouse passes through it. It is view state: no engine state.
 - **Filters bar** (pp. 1250, 1254). A click on a type hides or shows it; with Ctrl (Cmd) it shows that type alone, and
   a second time all of them. The Focus menu shows only events of the first selected event's type (Event Types), also of
   its pitch, controller or parameter number (Event Types and Subtype), or of its channel (Event Channels); SysEx and
@@ -254,7 +259,7 @@ doesn't have (#1580).
 
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
 editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysEx Editor's main display, which takes it
-in its hexadecimal field instead; the project cursor in the event display (p. 1245); key commands other than Delete
+in its hexadecimal field instead; key commands other than Delete
 and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history; the status line's Track
 Loop Start/End, as there is no independent track loop yet; windows of their own for the key and list editors, which
 share the editor window.
@@ -325,7 +330,8 @@ share the editor window.
   distance, held at 16383, and typed empty taking both away in one undo step; a click without a drag at the end of a
   note off the grid, and an Alt-click and a click on the SysEx message off it, changing nothing; the auditioning
   column's arrow at the event at or before the cursor, a click there locating to an event, a double click starting and
-  stopping playback, and the arrow following the playback position; the ruler over the event display showing its
+  stopping playback, and the arrow following the playback position; the project cursor over the event display on the
+  ruler's axis, moving with `transport.locate`, a zoom, a scroll and playback; the ruler over the event display showing its
   stretch, the zoom tool zooming in around a click and with Alt out, no further than the parts' range, Ctrl and the
   wheel zooming around the mouse, Shift and the wheel scrolling as far as the parts' end, a drag in the ruler's lower
   half zooming in and out around where it started and one in its upper half not, zooming in at the least stretch keeping

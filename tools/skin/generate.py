@@ -924,7 +924,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display event-lanes.folder-data", {"color": mix(c["surface"], c["accent"], .3),
                                                     "stroke-color": "transparent"}),
         (".event-display ruler", {"background-color": c["surface"]}),
-        (".event-display .project-cursor", {"background-color": c["text"]}),
+        (".event-display .project-cursor, .list-editor .project-cursor", {"background-color": c["text"]}),
         # The chord pads' step input cursor and its handle in the ruler, in blue (reference manual p. 1369)
         (".event-display .step-input-cursor, .event-display .step-input-handle", {"background-color": c["accent"]}),
         (".event-display .cross-hair-vertical, .event-display .cross-hair-horizontal",

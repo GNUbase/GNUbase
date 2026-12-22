@@ -2133,6 +2133,54 @@ TEST_CASE("the auditioning column points at the event at the cursor, locates to 
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("transport.get").at("playing") == false; }));
 }
 
+TEST_CASE("the event display shows the project cursor on the ruler's axis, also zoomed and while playing", "[ui]")
+{
+	// #2833, reference manual p. 1245.
+	Fixture f;
+	const ui::TimeContext time = ui::projectTime(f.app.call("project.get"));
+	const auto locate = [&](int64_t ticks)
+	{ f.app.call("transport.locate", {{"position", time.tempo.toSamples(ticks, time.sampleRate)}}); };
+	const std::string line = ".list-cursor-row .project-cursor";
+	const std::string lane = ".list-filler .list-event-lane";
+	// Where the line lies, as a share of the event display's width, whose box is the ruler's time axis.
+	const auto share = [&]
+	{
+		const Json shown = f.box(lane);
+		return (f.box(line).at("x").get<double>() - shown.at("x").get<double>()) / shown.at("width").get<double>();
+	};
+	const auto at = [&](double expected)
+	{ return f.elements(line).at(0).at("visible") == true && std::abs(share() - expected) < 0.005; };
+
+	const Json ruler = f.box(".list-editor-header ruler.list-ruler");
+	CHECK(ruler.at("x").get<double>() == f.box(lane).at("x").get<double>());
+	CHECK(ruler.at("width").get<double>() == f.box(lane).at("width").get<double>());
+	REQUIRE(f.app.waitUntil([&] { return at(0.0); }));
+	locate(g_quarter);
+	REQUIRE(f.app.waitUntil([&] { return at(0.25); }));
+
+	// Zoomed in by 2 around three quarters of the width, the display shows 1.5 to 3.5 quarters: the cursor at a quarter
+	// is off it, the one at 2.5 quarters in the middle.
+	f.tool("zoom");
+	f.click(f.at(lane, 0.75));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(line).at(0).at("visible") == false; }));
+	locate((2 * g_quarter) + (g_quarter / 2));
+	REQUIRE(f.app.waitUntil([&] { return at(0.5); }));
+	// Scrolling takes it along: a tenth of the stretch per line.
+	f.app.ui().wheel(f.window, f.at(lane, 0.5), 0.0F, -1.0F, {"shift"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return at(0.6); }));
+
+	// It follows playback, over the whole range again.
+	f.click(f.at(lane, 0.5), 1, {"alt"});
+	locate(0);
+	REQUIRE(f.app.waitUntil([&] { return at(0.0); }));
+	f.app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
+	f.app.call("audio.start");
+	f.app.call("transport.play");
+	REQUIRE(f.app.waitUntil([&] { return share() > 0.05; }));
+	f.app.call("transport.stop");
+}
+
 namespace
 {
 	// #2138: a gesture's undo step has one name, whether it reaches one part, one command on its own, or two, a

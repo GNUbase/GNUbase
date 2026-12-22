@@ -649,7 +649,7 @@
 	{
 		background-color: #101426;
 	}
-	.event-display .project-cursor
+	.event-display .project-cursor, .list-editor .project-cursor
 	{
 		background-color: #f1f4ff;
 	}
