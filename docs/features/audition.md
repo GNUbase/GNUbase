@@ -92,7 +92,8 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
   player gives during playback.
 - **Looping** splits a block at the loop's end into a segment for each pass, as the transport's cycle does, and the
   cues name the loop as a cycle, so that a voice waits at its start for each pass ahead. Each pass needs a voice of
-  its own, which limits how short a loop can be (`Audition::shortestLoop`).
+  its own, which limits how short a loop can be (`Audition::shortestLoop`). The exact cue at the start covers the
+  passes of the first 0.1 seconds, so that a short loop doesn't depend on how soon the cue thread's first cue comes.
 - **Scrubbing** can't stream from disk, since it goes backwards and at any speed. The command thread reads the
   track's front layer between the two positions from its clips (each clip frame to the nearest, with the events'
   volume and fades), reads that through at the speed it takes, with linear interpolation, and hands the result to
@@ -106,7 +107,8 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
 
 - `tests/playback_tests.cpp`: a loop repeating sample by sample with its level and sections, longer than a block and
   with several passes in one, not ended by `audition.update`, leaving the transport as it was, and its errors; a short
-  loop going on through hundreds of passes while cued as the cue thread does.
+  loop going on through hundreds of passes while cued as the cue thread does; the shortest loop playing its first 0.1
+  seconds without a gap before any cue of the cue thread.
 - `tests/playback_tests.cpp`: preview gain and section edges within blocks, preserved gap timing, invalid and empty
   masks, with nonzero stereo audio in the muted gaps.
 - `tests/playback_tests.cpp`: an audition with an end announcing mode `off` once when it has played to there, also in

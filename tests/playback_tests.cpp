@@ -971,6 +971,39 @@ TEST_CASE("a short looped audition keeps its streams ahead while the cue thread 
 	CHECK_FALSE(audition.ended());
 }
 
+TEST_CASE("the shortest looped audition repeats without a gap before the cue thread's first cue", "[integration]")
+{
+	// The cue thread may take a while to open the streams of the next passes: those of the first 0.1 seconds are there
+	// when the audition starts.
+	const gnubase::test::TempDir dir;
+	PlaylistEntry entry;
+	entry.end = 4000;
+	entry.media = 1;
+	Playlist playlist;
+	playlist.layers.push_back({entry});
+	const Playback::Track track{2, std::make_shared<const Playlist>(std::move(playlist))};
+	constexpr uint32_t frames = 256;
+	const gnubase::time::Samples length = Audition::shortestLoop(48000.0, frames);
+	REQUIRE(length == 480);
+	Audition audition;
+	audition.play({3, 0, 0}, track, {{1, writeRamp(dir, "mono", 1, 4000)}}, 48000.0, 1000, 1000 + length, 1, frames,
+		1.0f, std::nullopt, {}, true);
+	REQUIRE(audition.waitUntilBuffered(gnubase::test::g_waitTimeout));
+	std::vector<float> output(frames);
+	const std::vector<int> ports{0};
+	const std::array<float*, 1> out{output.data()};
+	size_t wrong = 0;
+	for (int64_t block = 0; (block + 1) * frames <= 4800; ++block)
+	{
+		std::fill(output.begin(), output.end(), 0.0f);
+		audition.process(out.data(), 1, ports, frames);
+		for (int64_t i = 0; i < frames; ++i)
+			if (output[static_cast<size_t>(i)] != ramp(1000 + (((block * frames) + i) % length), 0) && wrong++ == 0)
+				UNSCOPED_INFO("first wrong in block " << block << ", frame " << i);
+	}
+	CHECK(wrong == 0);
+}
+
 TEST_CASE("an audition that another replaced before its end is not ended by the first one's end", "[integration]")
 {
 	const gnubase::test::TempDir dir;

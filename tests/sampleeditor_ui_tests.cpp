@@ -1601,6 +1601,12 @@ TEST_CASE("the sample editor shows the project cursor and Auto-Scroll follows it
 TEST_CASE("the sample editor's Audition plays the selection or the event, once or looped, at its volume", "[ui]")
 {
 	Fixture f;
+	const Json media = f.app.call("project.get").at("clips").at(0).at("media");
+	const Json otherClip = f.app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const Json otherEvent =
+		f.app.call("audioEvent.add", {{"track", f.track}, {"clip", otherClip}, {"position", 3 * g_second}})
+			.at("event")
+			.at("id");
 	f.open();
 	const Json project = f.app.call("project.get");
 	f.app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
@@ -1659,6 +1665,14 @@ TEST_CASE("the sample editor's Audition plays the selection or the event, once o
 	REQUIRE(on(true));
 	f.app.call("audition.stop");
 	REQUIRE(on(false));
+
+	// Showing another clip ends what it auditions, here a loop.
+	f.app.call("audition.start", {{"clip", f.clip}, {"position", 0}, {"end", 4000}, {"loop", true}});
+	REQUIRE(on(true));
+	f.app.call("sampleEditor.open", {{"event", otherEvent}});
+	REQUIRE(on(false));
+	CHECK(f.view().at("clip") == otherClip);
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("audition.update").at("mode") == "off"; }));
 
 	// Closing the editor ends what it auditions.
 	f.click(of("#se-audition"));

@@ -334,8 +334,8 @@ within its visible range instead of repeating cached block peaks.
 - `tests/sampleeditor_ui_tests.cpp`: the project cursor in the display and the overview at another sample rate than the
   project's, stopped and playing, and hidden outside the clip; Auto-Scroll following it past the right edge, up to the
   clip's end, and the view staying without it; Audition playing the event or the selection, once and looped, at its
-  volume, its message for a loop that is too short, the buttons following other clients' auditions, the editor's close ending it,
-  and the project, locators, cycle and cursor unchanged.
+  volume, its message for a loop that is too short, the buttons following other clients' auditions, another clip in the
+  editor and the editor's close ending it, and the project, locators, cycle and cursor unchanged.
 - `tests/sampleeditor_ui_tests.cpp`: the wheel scrolling and, with Ctrl, zooming around the frame under the mouse over
   the display and the ruler, within the clip; H, G and Shift+F zooming only the window they are pressed in.
 - `tests/sampleeditor_ui_tests.cpp`: the toolbox on a right click in the waveform display, by the setting and modifiers,

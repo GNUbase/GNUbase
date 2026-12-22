@@ -27,6 +27,7 @@ namespace gnubase::engine
 		constexpr double g_maxScrubSeconds = 0.1;
 		constexpr double g_maxScrubMaterial = 4.0; // seconds of the track one scrub plays at most
 		constexpr double g_shortestLoopSeconds = 0.01;
+		constexpr double g_loopCueSeconds = 0.1;                    // the passes cued before a loop starts
 		constexpr uint32_t g_loopsPerBlock = 4;                     // a loop is longer than a block divided by this
 		constexpr size_t g_maxPasses = size_t{g_loopsPerBlock} + 1; // of a loop in one block, the cut ones too
 
@@ -112,10 +113,13 @@ namespace gnubase::engine
 			state->players.back()->prepareFor(sampleRate, maxFrames);
 		}
 		m_playback.setTracks(std::move(tracks), std::move(mediaPaths), sampleRate);
-		// Exactly at the position before the audio thread starts reading, as a transport start does.
+		// Exactly at the position before the audio thread starts reading, as a transport start does. A loop's next
+		// passes get their voices here too: a short one needs them before the cue thread may have opened any.
 		Playback::Cue cue;
 		cue.position = position;
 		cue.window = maxFrames;
+		if (loop)
+			cue.window = std::max<time::Samples>(cue.window, std::llround(sampleRate * g_loopCueSeconds));
 		cue.settings = loopSettings(position, end, loop);
 		cue.playsOn = playsOn;
 		m_playback.cue(cue);
@@ -631,10 +635,9 @@ namespace gnubase::engine
 				"sample editor plays its clip; the result's clip is then the clip, and media its media file. Ends what "
 				"was auditioned before. With loop, which needs an end, it goes back from there to position without a "
 				"gap, on and on until audition.stop, and the result has loop true; from position to end must then be "
-				"at least 0.01 seconds, and a quarter of the device's block. Optional level (0 to 1, default 1) sets "
-				"the preview gain. Optional events (ids "
-				"of "
-				"the track's audio events, at least one) plays only those events of the track, with their fades and "
+				"at least 0.01 seconds, and more than a quarter of the device's block. Optional level (0 to 1, default "
+				"1) sets the preview gain. Optional events (ids of the track's audio events, at least one) plays only "
+				"those events of the track, with their fades and "
 				"crossfade curves, as the crossfade editor's Play Fade Out, Play Crossfade and Play Fade In buttons "
 				"audition a crossfade's parts (reference manual p. 392). For a clip or media "
 				"file, optional sections (ordered, nonoverlapping start/end ranges in source frames) mute everything "
