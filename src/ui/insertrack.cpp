@@ -203,7 +203,9 @@ namespace gnubase::ui
 		  m_presetsChanged(
 			  binding.on("plugin.presetsChanged", [this](const engine::Event& event) { presetsChanged(event); })),
 		  m_pluginChanged(binding.on("plugin.changed", [this](const engine::Event& event) { pluginChanged(event); })),
-		  m_historyChanged(binding.on("history.changed", [this](const engine::Event& event) { historyChanged(event); }))
+		  m_historyChanged(
+			  binding.on("history.changed", [this](const engine::Event& event) { historyChanged(event); })),
+		  m_automationPlays(binding.on("automation.values", [this](const engine::Event&) { showPlaying(); }))
 	{
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		if (document != nullptr)
@@ -692,37 +694,73 @@ namespace gnubase::ui
 						settings->SetInnerRML(label);
 				}
 			}
-			for (const Json* parameterPtr : parameters)
-			{
-				const Json& parameter = *parameterPtr;
-				const uint32_t parameterId = hosted ? parameter.at("target").at("parameter").get<uint32_t>()
-													: parameter.at("id").get<uint32_t>();
-				const std::string id = std::to_string(parameterId);
-				std::string control = name;
-				control += "-parameter-";
-				control += id;
-				double value = parameter.value("value", parameter.at("default").get<double>());
-				if (loaded)
-					for (const Json& set : slot->at("parameters"))
-						if (set.at("parameter").get<uint32_t>() == parameterId)
-							value = set.at("value").get<double>();
-				if (Rml::Element* select = panel->QuerySelector("select[control=" + control + "]"))
-				{
-					widgets::Options options;
-					const Json& names = parameter.at("options");
-					for (size_t option = 0; option < names.size(); ++option)
-						options.emplace_back(std::to_string(option), names[option].get<std::string>());
-					widgets::fill(*select, options, std::to_string(std::lround(value)));
-				}
-				else if (Rml::Element* field = panel->QuerySelector("valuefield[control=" + control + "]"))
-				{
-					setAttribute(*field, "value",
-						fieldValue(stepKey(channelId, control), widgets::format(static_cast<float>(value)), read));
-				}
-			}
+			if (loaded)
+				showParameters(*panel, name, channelId, *slot, parameters, read);
 		}
 		showDivider(container, preFaderSlots);
 		m_showing = false;
+	}
+
+	void InsertRack::showParameters(Rml::Element& panel, const std::string& name, uint64_t channelId, const Json& slot,
+		const std::vector<const Json*>& parameters, uint64_t read)
+	{
+		for (const Json* parameterPtr : parameters)
+		{
+			const Json& parameter = *parameterPtr;
+			const uint32_t parameterId = parameter.contains("target")
+				? parameter.at("target").at("parameter").get<uint32_t>()
+				: parameter.at("id").get<uint32_t>();
+			const std::string id = std::to_string(parameterId);
+			std::string control = name;
+			control += "-parameter-";
+			control += id;
+			double value = parameter.value("value", parameter.at("default").get<double>());
+			for (const Json& set : slot.at("parameters"))
+				if (set.at("parameter").get<uint32_t>() == parameterId)
+					value = set.at("value").get<double>();
+			value =
+				m_binding.playing(channelId, {{"type", "plugin"}, {"slot", slot.at("id")}, {"parameter", parameterId}})
+					.value_or(value);
+			if (Rml::Element* select = panel.QuerySelector("select[control=" + control + "]"))
+			{
+				widgets::Options options;
+				const Json& names = parameter.at("options");
+				for (size_t option = 0; option < names.size(); ++option)
+					options.emplace_back(std::to_string(option), names[option].get<std::string>());
+				widgets::fill(*select, options, std::to_string(std::lround(value)));
+			}
+			else if (Rml::Element* field = panel.QuerySelector("valuefield[control=" + control + "]"))
+			{
+				setAttribute(*field, "value",
+					fieldValue(stepKey(channelId, control), widgets::format(static_cast<float>(value)), read));
+			}
+		}
+	}
+
+	void InsertRack::showPlaying()
+	{
+		if (!m_root || m_openPanels.empty())
+			return;
+		Rml::ElementList boxes;
+		m_root->QuerySelectorAll(boxes, ".insert.open[channel]");
+		for (Rml::Element* box : boxes)
+		{
+			const auto channelId = std::stoull(box->GetAttribute<Rml::String>("channel", "0"));
+			const int index = box->GetAttribute<int>("slot", -1);
+			const Json* channel = m_binding.moved(channelId).count("values") != 0 ? projectChannel(channelId) : nullptr;
+			const Json* slot = channel != nullptr ? slotAt(*channel, index) : nullptr;
+			Rml::Element* panel = box->QuerySelector(".insert-panel");
+			if (slot == nullptr || panel == nullptr)
+				continue;
+			m_showing = true;
+			showParameters(*panel, "inserts-" + std::to_string(index), channelId, *slot,
+				parametersOf(channelId, slot->at("id").get<uint64_t>(),
+					builtinEffect(m_processors, slot->at("plugin").get<std::string>())),
+				m_binding.handed());
+			m_showing = false;
+			if (Rml::Context* context = m_root->GetContext())
+				context->RequestNextUpdate(0);
+		}
 	}
 
 	void InsertRack::showDivider(Rml::Element& container, int gap)

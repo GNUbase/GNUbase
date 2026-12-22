@@ -97,10 +97,12 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_document; // the root's, which hears where the mouse button goes up
 		std::vector<Parameter> m_padParameters;    // pad 0's, from processor.list
 		std::vector<Parameter> m_globalParameters; // the drum machine's own
-		std::map<uint32_t, double> m_values;       // the channel's
-		std::map<int, std::string> m_names;        // the pads' names (drum.setPad), else their clips'
-		std::map<int, int> m_sounds;               // the notes whose General MIDI sounds copies go by (DrumPad::sound)
-		std::map<int, std::string> m_colors;       // the pads' colors, "#rrggbb"
+		// Reads m_values from m_channel, with what the automation plays now (automation.values).
+		void readValues();
+		std::map<uint32_t, double> m_values; // the channel's
+		std::map<int, std::string> m_names;  // the pads' names (drum.setPad), else their clips'
+		std::map<int, int> m_sounds;         // the notes whose General MIDI sounds copies go by (DrumPad::sound)
+		std::map<int, std::string> m_colors; // the pads' colors, "#rrggbb"
 		std::vector<std::pair<std::string, std::string>> m_colorSet; // No Color and the project's color set (Set Color)
 		std::vector<std::string> m_padNames; // without these: the General MIDI sounds', from processor.list
 		uint64_t m_track = 0;

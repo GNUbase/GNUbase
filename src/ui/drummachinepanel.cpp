@@ -339,6 +339,15 @@ namespace gnubase::ui
 		return m_stepOwner + "channel " + m_channel.value("id", Json()).dump() + " instrument " + std::to_string(id);
 	}
 
+	void DrumMachinePanel::readValues()
+	{
+		m_values.clear();
+		if (m_channel.is_object())
+			for (const Json& item :
+				m_binding.playing(m_channel, "instrumentParameters").value("instrumentParameters", Json::array()))
+				m_values[item.at("parameter").get<uint32_t>()] = item.at("value").get<double>();
+	}
+
 	void DrumMachinePanel::update(uint64_t track, const Json& project, uint64_t loads, uint64_t read)
 	{
 		m_read = read;
@@ -357,14 +366,11 @@ namespace gnubase::ui
 		}
 		m_track = channel != nullptr ? track : 0;
 		m_channel = channel != nullptr ? *channel : Json();
-		std::map<uint32_t, double> values;
 		std::map<int, std::string> names;
 		std::map<int, int> sounds;
 		std::map<int, std::string> colors;
 		if (channel != nullptr)
 		{
-			for (const Json& item : channel->value("instrumentParameters", Json::array()))
-				values[item.at("parameter").get<uint32_t>()] = item.at("value").get<double>();
 			for (const Json& pad : channel->value("pads", Json::array()))
 			{
 				std::string name = pad.value("name", std::string());
@@ -378,7 +384,7 @@ namespace gnubase::ui
 					colors[pad.value("pad", 0)] = std::move(color);
 			}
 		}
-		m_values = std::move(values);
+		readValues();
 		m_names = std::move(names);
 		m_sounds = std::move(sounds);
 		m_colors = std::move(colors);

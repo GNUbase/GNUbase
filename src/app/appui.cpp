@@ -1910,6 +1910,8 @@ namespace gnubase::app
 				m_canUndo = position > 0;
 				m_canRedo = position < result.value.at("steps").size();
 			});
+		// What the automation plays at the cursor already; the binding hands it on as the event automation.values.
+		m_binding.send("automation.values");
 
 		watchLockRecord();
 		// The status line's remaining record time changes as the disk fills up, also by other programs.

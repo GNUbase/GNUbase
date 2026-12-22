@@ -1267,6 +1267,32 @@ namespace gnubase::ui
 							showLevel(*slider, row, &*channel, project);
 				}
 			}));
+		// The automation moves Volume, Pan and Mute (reference manual p. 873, #2874).
+		m_subscriptions.push_back(m_binding.on("automation.values",
+			[this](const engine::Event&)
+			{
+				if (!alive())
+					return;
+				for (int i = 0; i < m_view->GetNumChildren() && static_cast<size_t>(i) < m_tracks.size(); ++i)
+				{
+					const Row& row = m_tracks[static_cast<size_t>(i)];
+					if (m_binding.moved(row.channel).empty())
+						continue;
+					const Json* channel = channelOf(row);
+					if (channel == nullptr)
+						continue;
+					Rml::Element* element = m_view->GetChild(i);
+					for (const char* control : {"volume", "pan"})
+						if (Rml::Element* slider =
+								element->QuerySelector(std::string("slider[control=") + control + "]"))
+							showLevel(*slider, row, channel, m_display.project());
+					if (Rml::Element* mute = element->QuerySelector("[control=mute]");
+						mute != nullptr && pendingClick(row.id, "mute") == nullptr)
+						setClass(*mute, "checked", m_binding.playing(*channel, "mute").value("mute", false));
+					if (Rml::Context* context = m_view->GetContext())
+						context->RequestNextUpdate(0);
+				}
+			}));
 		m_subscriptions.push_back(m_binding.on("project.reset",
 			[this, readVisibility](const engine::Event&)
 			{
@@ -2087,7 +2113,7 @@ namespace gnubase::ui
 				else if (channel == nullptr && (name == "mute" || name == "solo"))
 					on = track.value(name, false); // a folder without a group channel (#2726)
 				else
-					on = channel != nullptr && channel->value(name, false);
+					on = channel != nullptr && m_binding.playing(*channel, name).value(name, false);
 				bool defeated = channel != nullptr && channel->value("soloDefeat", false);
 				// A click whose command is out shows what it sent: this read may be from before it (#1852).
 				if (const PendingClick* pending = pendingClick(row.id, name))
@@ -2198,7 +2224,7 @@ namespace gnubase::ui
 		}
 		if (channel == nullptr)
 			return;
-		const Json given = channel->value(param, Json());
+		const Json given = m_binding.playing(*channel, param).value(param, Json());
 		double number = 0.0;
 		if (given.is_number())
 			number = given.get<double>();

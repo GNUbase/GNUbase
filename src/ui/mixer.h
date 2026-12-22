@@ -278,6 +278,12 @@ namespace gnubase::ui
 		void showStates();
 		void buildStrips(const std::vector<const MixerChannel*>& strips);
 		void updateStrip(Rml::Element& strip, const MixerChannel& channel);
+		// A strip's fader, one of its toggles and a control with param, as the automation plays them if it does.
+		void showFader(Rml::Element& strip, const MixerChannel& channel);
+		void showButton(Rml::Element& strip, uint64_t channel, const engine::Json& json, const std::string& control);
+		void showParam(Rml::Element& control, const std::string& param, const engine::Json& value);
+		// The controls that the last automation.values moved.
+		void showPlaying();
 		void requestHardwarePorts();
 		void showHardwareRouting(Rml::Element& strip, const engine::Json& bus);
 		void changeHardwareRoute(Rml::Element& control, const Rml::Event& event);

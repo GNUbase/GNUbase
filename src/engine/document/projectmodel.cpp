@@ -6282,6 +6282,7 @@ namespace gnubase::engine
 						merge ? merge(context.parameters()) : std::string());
 				publish();
 				announceWriting(context);
+				announceAutomationValues(context);
 				if (m_changeFollower)
 					m_changeFollower(context);
 				if (m_applyingRender != 0)
@@ -6520,6 +6521,11 @@ namespace gnubase::engine
 	void ProjectModel::compileAndPublish()
 	{
 		m_snapshots.publish(compile(m_project, ++m_revision, &m_snapshots.latest(), m_openedRevision));
+		const RenderSnapshot& snapshot = m_snapshots.latest();
+		const auto plays = [](const auto& each) { return !each.automation.empty(); };
+		m_playsAutomation = !snapshot.faders.empty() ||
+			std::any_of(snapshot.channels.begin(), snapshot.channels.end(), plays) ||
+			std::any_of(snapshot.busses.begin(), snapshot.busses.end(), plays);
 	}
 
 	Json ProjectModel::undoOrRedo(CommandContext& context, Direction direction, Only only)
@@ -6604,6 +6610,7 @@ namespace gnubase::engine
 			context.emit("trackLayout.changed", std::move(now));
 		announceHistory(context);
 		publish();
+		announceAutomationValues(context);
 		if (m_changeFollower)
 			m_changeFollower(context);
 		return {{"position", m_history.position()}};
@@ -8241,6 +8248,7 @@ namespace gnubase::engine
 		registerSignatureCommands(engine);
 		registerAutomationCommands(engine);
 		registerParameterCommands(engine);
+		registerAutomationValueCommands(engine);
 		registerQuickControlCommands(engine);
 		registerSlotCommands(engine);
 		midi::registerQuantizeCommands(*this, engine);

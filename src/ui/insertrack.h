@@ -93,6 +93,11 @@ namespace gnubase::ui
 		uint64_t trackOfChannel(uint64_t channel) const;
 		std::string stepKey(uint64_t channel, const std::string& name) const;
 		std::string fieldValue(const std::string& key, const std::string& value, uint64_t read) const;
+		// The parameters in a slot's control panel, as the automation plays them if it does.
+		void showParameters(Rml::Element& panel, const std::string& name, uint64_t channel, const engine::Json& slot,
+			const std::vector<const engine::Json*>& parameters, uint64_t read);
+		// Those of the open panels whose channel's playing values the last automation.values changed.
+		void showPlaying();
 		std::string panelRml(
 			const std::string& slot, const std::vector<const engine::Json*>& parameters, bool hosted, bool settingsB);
 		static std::string panelKey(const std::string& pluginId, const engine::Json* builtinPlugin, bool hosted,
@@ -143,6 +148,7 @@ namespace gnubase::ui
 		Subscription m_presetsChanged;
 		Subscription m_pluginChanged;
 		Subscription m_historyChanged;
+		Subscription m_automationPlays; // automation.values
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

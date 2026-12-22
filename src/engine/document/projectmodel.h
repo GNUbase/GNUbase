@@ -12,6 +12,7 @@
 #include "platform/rt/snapshotpublisher.h"
 #include "plugin/extensions.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -362,6 +363,12 @@ namespace gnubase::engine
 		// stop or jump punches the write passes out, so that changes playback made just before it join the pass that
 		// command ends (#70). Each item is an automation.pluginChanges parameter object.
 		void setPluginChangesInput(std::function<std::vector<Json>()> take) { m_pluginChangesInput = std::move(take); }
+		// Announces automation.values if what the automation plays at the project cursor changed since the last
+		// announcement (#2874): after edits and transport commands, and from automation.syncValues while the device
+		// plays.
+		void announceAutomationValues(CommandContext& context);
+		// Any thread: whether a lane plays, so that the values are worth announcing while playback runs.
+		bool playsAutomation() const { return m_playsAutomation; }
 		// Engine wires the audio engine's MIDI remote control input here: the track quick controls' remote control
 		// listens on the input port with this key (backend/in/id), or on none for "" (#195).
 		void setQuickControlRemoteInput(std::function<void(const std::string&)> setter)
@@ -534,6 +541,11 @@ namespace gnubase::engine
 		void registerFadeCommands(Engine& engine);                   // fadeedits.cpp: fades, crossfades and auto fades
 		void registerWarpCommands(Engine& engine);      // warp.cpp: musical mode, definition grid, warp markers (#144)
 		void registerParameterCommands(Engine& engine); // parameters.cpp: parameter.list, parameter.get, parameter.set
+		void registerAutomationValueCommands(Engine& engine); // automationvalues.cpp
+		// automation.values' channels, as its description says.
+		Json automationValues(CommandContext& context) const;
+		Json m_announcedValues = Json::array(); // as automation.values last announced them
+		std::atomic<bool> m_playsAutomation{false};
 		void registerQuickControlCommands(Engine& engine); // parameters.cpp: quickControl.* (#195)
 		void registerSlotCommands(Engine& engine);         // slotcommands.cpp: plugin.*
 		void registerEventEditCommands(Engine& engine);    // eventedits.cpp: event.*, parts and events (#85)

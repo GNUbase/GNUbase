@@ -177,6 +177,8 @@ namespace gnubase::engine
 		using TransportHook = std::function<void(
 			CommandContext& context, const std::string& command, const Json& before, const Json& status)>;
 		void setTransportHook(TransportHook hook) { m_transportHook = std::move(hook); }
+		// Before a device starts: whether any automation plays, for the cue thread to post automation.syncValues.
+		void setPlaysAutomation(std::function<bool()> plays) { m_playsAutomation = std::move(plays); }
 		// Temporarily solos the tracks of a selection for Play Selection Solo and restores the solo state when playback
 		// stops: the project document's, wired in Engine.
 		using SelectionSolo = std::function<void(CommandContext& context, const std::vector<ObjectId>& tracks)>;
@@ -999,8 +1001,9 @@ namespace gnubase::engine
 		std::function<void()> m_cueStartHook;
 		std::mutex m_locateCuedHookMutex; // guards m_locateCuedHook
 		std::function<void()> m_locateCuedHook;
-		TransportHook m_transportHook;      // setTransportHook
-		SelectionSolo m_selectionSoloBegin; // setSelectionSolo
+		TransportHook m_transportHook;           // setTransportHook
+		std::function<bool()> m_playsAutomation; // setPlaysAutomation
+		SelectionSolo m_selectionSoloBegin;      // setSelectionSolo
 		std::function<void(CommandContext&)> m_selectionSoloRestore;
 		// The project window's current selection, for the selection start modes and Play Project Range; -1 without one.
 		time::Samples m_selectionStart = -1;

@@ -133,6 +133,14 @@ moved on, it is dropped before it opens or extends a pass, so it can't erase the
 gesture's end is never dropped: a stale end still releases the lane, as of now, where the locate ended the pass, not at
 its old sample (#2541).
 
+- **Letting go of a control** (#2873, pp. 885, 894). `automation.release` does what `released` does without sending a
+  value: its `controls` name the controls as the parameters of `channel.set`, `bus.set` and `parameter.set` do. The UI
+  sends it when a drag, wheel turns or a held arrow key end, in the undo step of the gesture, and sends clicks, choices
+  and typed values with `released` ([ui-engine-binding.md](ui-engine-binding.md)). `parameter.set`'s `held` false is
+  for controls that can't tell when they are let go, such as the generic remote's
+  ([generic-remote.md](generic-remote.md)): their pass ends at a jump without blocking the lane, and in touch mode it
+  goes on until playback stops or jumps.
+
 - **Write modes** (`automation.set`'s `writeMode`, a setting like `followsEvents`, default latch; reference manual pp.
   885-887) say how a pass ends at a punch out: touch returns the parameter to the previously set value (a point at the
   punch out with the previous curve's value there, or a terminator point where that is a gap, which is the static
@@ -360,6 +368,19 @@ value. All of this allocates nothing on the audio thread.
   merges its own part and lane before its events reach the instrument; the instrument track's own parts and lane merge
   likewise. A controller's setting applies to every MIDI track that uses it.
 
+- **What plays at the cursor** (#2874, pp. 871, 873; `src/engine/document/automationvalues.cpp`). `automation.values`
+  lists the channels and busses whose lanes read, with the value that each target plays at the project cursor and, as
+  `shown`, the channel's keys as `project.get` has them with those values in them. The values come from the curves of
+  the newest render snapshot, so they are what plays: a frozen or silent track's lanes give none, a MIDI track's
+  instrument lanes show on the instrument's channel, and a target in a gap isn't listed. Only a fader shows its own
+  curve, without its VCA faders' (`RenderSnapshot::faders`). The event `automation.values` announces the list whenever
+  it changed, after edits, undo and transport commands, and while the device plays about 25 times a second: the cue
+  thread posts `automation.syncValues` then, if any lane plays, so the audio thread does nothing for it. The project,
+  its revision and its undo history stay as they are, and `parameter.get` keeps giving the static value. The mixer, the
+  inspector, the track list, the insert slots' control panels and the panels of built-in instruments show these values
+  ([ui-engine-binding.md](ui-engine-binding.md)); a control being dragged keeps the mouse's value, and a drag starts
+  from the value shown.
+
 ## DAWproject
 
 - In DAWproject, automation of volume, configured audio send levels, pan, mute and MIDI controllers (poly pressure as
@@ -371,10 +392,16 @@ The CC Automation Setup settings are GNUbase-only data too and stay in that entr
 
 ## Not yet
 
-Nothing of the CC automation input (#2502, #2542) is left open.
+Nothing of the CC automation input (#2502, #2542) is left open. Quick controls show their parameters' static values, not
+what automation plays, and `quickControl.set` writes no automation.
 
 ## Checks
 
+- `tests/automationvalues_tests.cpp`: `automation.values` and its event after a locate, an edit, an undo, suspended
+  reading, in a gap and for a bus and a channel with a VCA fader, without changing the project; `automation.release` in
+  touch and latch mode and `parameter.set`'s `held`; and in the app a fader dragged in touch mode punches out on
+  release, faders, wheel turns and mute clicks write again after a cycle lap, and faders, panners and mute buttons
+  follow their lanes.
 - `tests/ccautomation_tests.cpp`: the CC Automation Setup settings' defaults, changes that are no undo step, the refusal
   of a global Use Global Settings, of a controller number out of range and of a controller listed twice, the refusal of
   a `editing.defaultCcAutomation` that lists a controller twice, the fallback to the factory settings when a stored
