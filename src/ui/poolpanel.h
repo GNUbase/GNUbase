@@ -59,11 +59,11 @@ namespace gnubase::ui
 		}
 
 		// Shows in the message line (#pool-message, with the class error for a failure) what a pool command did:
-		// pool.removeUnused, media.locate, media.removeMissing, media.conform or media.prepareArchive, wherever in the
-		// UI it was sent, or media.cleanup, which the panel sends itself. media.locate, media.conform and
-		// media.prepareArchive start jobs: the line follows the job's progress and shows its result once it is done.
-		// While one runs, the line's row (.pool-status) has the class running, which shows Stop (#pool-stop), and Stop
-		// cancels it (reference manual p. 751).
+		// pool.removeUnused, media.removeMissing, media.conform or media.prepareArchive, wherever in the UI it was
+		// sent, or media.cleanup, which the panel sends itself. media.conform and media.prepareArchive start jobs: the
+		// line follows the job's progress and shows its result once it is done. While one runs, the line's row
+		// (.pool-status) has the class running, which shows Stop (#pool-stop), and Stop cancels it (reference manual p.
+		// 751).
 		void report(const std::string& command, const engine::Result& result);
 
 		// Media > Prepare Archive (pool.prepareArchive): asks in the panel's window before media.prepareArchive copies
