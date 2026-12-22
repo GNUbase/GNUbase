@@ -1079,7 +1079,8 @@ TEST_CASE("omfFile.import puts the clips of an OMF file's audio tracks on new tr
 	CHECK(media.at("events").empty());
 }
 
-TEST_CASE("omfFile.import reads 8-byte value offsets, reference list IDs before values and object-first references",
+TEST_CASE("omfFile.import reads 8-byte value offsets, reference list IDs before values, object-first references and "
+		  "the form of files of 4 GiB or more",
 	"[integration]")
 {
 	const bool bigEndian = GENERATE(false, true);

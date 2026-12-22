@@ -20,8 +20,9 @@ namespace gnubase::engine::omf
 		// the byte order of the file. The major version says which order that is: 2 is OMF 2.0, 1 is OMF 1.0.
 		constexpr std::array<uint8_t, 8> g_magic = {0xA4, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7};
 		constexpr uint64_t g_labelSize = 24;
-		// Files of 4 GiB or more have a second label of the same size before it, and a size of 0 in the label itself:
-		// these 8 bytes, then the table of contents' offset and size (64 bits each).
+		// Files of 4 GiB or more have a second label of the same size before it, and a minor version of 1 and a size of
+		// 0 in the label itself. The second one is these 8 bytes, then the table of contents' offset and size (64 bits
+		// each).
 		constexpr std::array<uint8_t, 8> g_extendedMagic = {0xA5, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7};
 		// Bento's own objects: the properties that name properties and types, and the type of an object's list of
 		// references.

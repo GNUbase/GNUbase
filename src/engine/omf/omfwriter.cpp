@@ -272,7 +272,7 @@ namespace gnubase::engine::omf
 			if (dataSize + toc.size() > std::numeric_limits<uint32_t>::max())
 				throw Error("the OMF file would be larger than 4 GiB: export media file references instead");
 			std::vector<uint8_t> label = toc;
-			if (m_large) // the extended label, before the label, whose offset and size are then 0
+			if (m_large) // the extended label, before the label, which then has minor version 1, offset and size 0
 			{
 				append(label, {0xA5, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7});
 				append(label, number(dataSize, 8));

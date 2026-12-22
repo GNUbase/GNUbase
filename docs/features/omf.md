@@ -64,15 +64,15 @@ they played unwarped.
 `src/engine/omf/omf.cpp` reads the file; the command (`src/engine/document/omfcommands.cpp`) turns what it finds into
 the project. An OMF 2.0 file is a Bento container: the values of its objects' properties lie anywhere in the file, and a
 table of contents at its end, found through the 24-byte label that ends the file, says which object, property and type
-each value belongs to. Files of 4 GiB or more give the table's size as 0 in that label and have its 64-bit offset and
-size in an extended label of 24 bytes before it. Property and type names are objects of their own that hold the name;
-references between objects are keys into a list of (key, object) pairs that the referencing object, or an object its
-reference list names, holds; a reference list's ID entry comes before the value it belongs to (or after it in older
-files), and pairs with the object before the key are read too. Values have 4-byte or 8-byte offsets (table of contents
-codes 5 to 8, and 25 and 26 with 8-byte lengths), in pieces that a continuation entry may extend; filler bytes (0xFF)
-are skipped. Everything is in the byte order the label's version number shows. The reader keeps the values' places in
-the file and reads them when they are asked for, so embedded media are copied from the OMF file in chunks and never held
-in memory.
+each value belongs to. Files of 4 GiB or more have a minor version of 1 and give the table's size as 0 in that label,
+and have its 64-bit offset and size in an extended label of 24 bytes before it. Property and type names are objects of
+their own that hold the name; references between objects are keys into a list of (key, object) pairs that the
+referencing object, or an object its reference list names, holds; a reference list's ID entry comes before the value it
+belongs to (or after it in older files), and pairs with the object before the key are read too. Values have 4-byte or
+8-byte offsets (table of contents codes 5 to 8, and 25 and 26 with 8-byte lengths), in pieces that a continuation entry
+may extend; filler bytes (0xFF) are skipped. Everything is in the byte order the label's version number shows. The
+reader keeps the values' places in the file and reads them when they are asked for, so embedded media are copied from
+the OMF file in chunks and never held in memory.
 
 From the composition mobs it takes the mob slots with a track description: their segment's data kind says whether a
 track is audio. An audio track's segment is a sequence of components with lengths in the slot's edit rate: source clips
@@ -99,8 +99,9 @@ class before or after the other properties, and in the form of files of 4 GiB or
 label and codes 25 and 26).
 
 The reader was written from the format's description and checked against files built by the tests (both byte orders,
-references in the object and in a reference list, its ID before or after the value, a table of contents in 1 KiB
-blocks, 8-byte value offsets, object-first reference pairs, classes after their properties, clips in an effect and in a
-nested scope, a selector, and a Mac locator's file name), not yet against files from other applications, and neither
-was the export: a file another reader handles that this one doesn't, or an exported file another application can't
-read, is a bug to report with the file.
+references in the object and in a reference list, its ID before or after the value, a table of contents in 1 KiB blocks,
+8-byte value offsets, object-first reference pairs, classes after their properties, clips in an effect and in a nested
+scope, a selector, a Mac locator's file name, and the extended label with 8-byte lengths, of which only small files were
+read, none of 4 GiB or more), not yet against files from other applications, and neither was the export: a file another
+reader handles that this one doesn't, or an exported file another application can't read, is a bug to report with the
+file.
