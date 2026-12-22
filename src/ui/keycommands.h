@@ -123,6 +123,11 @@ namespace gnubase::ui
 		std::vector<std::string> keysFor(
 			const std::string& command, const engine::Json& parameters = engine::Json::object()) const;
 
+		// The tooltip text of an element whose title attribute is title: the keys bound to the command that the
+		// element runs, in parentheses as keyName writes them and all of them separated by ", ", or "!" at the end
+		// when it has none (reference manual p. 1554). Controls whose command the UI doesn't know keep title.
+		std::string tooltipText(const Rml::Element& element, const std::string& title) const;
+
 		// Runs the command that the keys, pressed in the window, are bound to. The focus zones are the elements with a
 		// focuszone attribute around the focused element: the innermost zone's binding counts first, then the outer
 		// zones', then the one for everywhere. A UI command gets the zone of its binding, or for one bound everywhere

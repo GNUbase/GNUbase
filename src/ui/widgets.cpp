@@ -147,12 +147,12 @@ namespace gnubase::ui
 		return false;
 	}
 
-	void registerWidgets(RmlUi& rmlui, const StringTable& strings)
+	void registerWidgets(RmlUi& rmlui, const StringTable& strings, const KeyCommands* keys)
 	{
 		rmlui.registerElement<Button>("button");
 		rmlui.registerElement<Button>("menuitem");
 		registerValueWidgets(rmlui);
-		registerPopupWidgets(rmlui);
+		registerPopupWidgets(rmlui, keys);
 		registerViewWidgets(rmlui);
 		registerColorWidgets(rmlui, strings);
 		registerFadeWidgets(rmlui);

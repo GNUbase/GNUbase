@@ -375,6 +375,10 @@
 	{
 		decorator: svg-ninepatch(dropdown-open.svg, 6 6 6 6);
 	}
+	select.unsupported
+	{
+		color: #ffb000;
+	}
 	select:disabled
 	{
 		decorator: svg-ninepatch(field-disabled.svg, 6 6 6 6);

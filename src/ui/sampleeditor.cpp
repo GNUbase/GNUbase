@@ -275,7 +275,7 @@ namespace gnubase::ui
 			R"(<button id="se-warp-reset">Reset</button>)";
 		root.SetInnerRML(R"(<div class="sample-editor empty"><div class="toolbar sample-editor-toolbar">)" + tools +
 			R"(<button id="se-zero-crossing">Snap to Zero Crossing</button>)"
-			R"(<button id="se-snap" title="Snap On/Off">Snap</button>)"
+			R"(<button id="se-snap" command="edit.snap" title="Snap On/Off">Snap</button>)"
 			R"(<button id="se-show-grid" title="Show/Hide Grid">Grid</button>)"
 			R"(<button id="se-grid-type" menu="se-grid-type-menu" title="Grid Type">Bar</button>)"
 			R"(<button id="se-zoom-menu" menu="se-zoom-actions">Zoom</button>)"

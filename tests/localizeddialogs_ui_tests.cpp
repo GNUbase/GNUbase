@@ -1913,6 +1913,16 @@ TEST_CASE(
 	REQUIRE(app.waitUntil(
 		[&] { return app.ui().dom(panel, "#device-controls .device-control", 0).at("elements").size() == 3; }));
 	audit(app, "midi-device-panel", "#midi-device-panel");
+	// Edit Panel shows the panel's controls as rows, and its message.
+	click(app, panel, "#edit-panel");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "midi-panel-editor"); }));
+	const ui::WindowId editor = shownDocument(app, "midi-panel-editor").first;
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(editor, ".control-row", 0).at("elements").size() == 3; }));
+	click(app, editor, "#add-control");
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(editor, ".control-row", 0).at("elements").size() == 4; }));
+	audit(app, "midi-panel-editor", "#midi-panel-editor");
+	click(app, editor, "#panel-editor-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-panel-editor"); }));
 	click(app, panel, "knob[control=\"1\"]");
 	app.ui().key(std::nullopt, "Up");
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", banks}, {"output", ""}});

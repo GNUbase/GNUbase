@@ -472,6 +472,96 @@ namespace gnubase::ui
 		return names;
 	}
 
+	std::string KeyCommands::tooltipText(const Rml::Element& element, const std::string& title) const
+	{
+		if (title.empty())
+			return title;
+		const auto attribute = [&element](const char* name) { return element.GetAttribute<Rml::String>(name, ""); };
+		std::string command;
+		Json parameters = Json::object();
+		if (const std::string explicitCommand = attribute("command"); !explicitCommand.empty())
+		{
+			const std::string text = attribute("parameters");
+			const Json parsed = Json::parse(text.empty() ? "{}" : text, nullptr, false);
+			if (!parsed.is_object())
+				return title;
+			command = explicitCommand;
+			parameters = parsed;
+		}
+		else if (const std::string tool = attribute("tool"); !tool.empty())
+		{
+			command = "tool." + tool;
+		}
+		else if (const std::string nudge = attribute("nudge"); !nudge.empty())
+		{
+			command = nudge;
+		}
+		else if (const std::string control = attribute("control"); !control.empty())
+		{
+			if (control == "editInPlace")
+				command = "editor.editInPlace";
+			else if (control == "tempoTrack")
+				command = "tempo.toggleTrack";
+		}
+		else if (const std::string time = attribute("time"); !time.empty())
+		{
+			if (time == "left")
+				command = "enter.leftLocator";
+			else if (time == "right")
+				command = "enter.rightLocator";
+			else if (time == "position")
+				command = "enter.position";
+			else if (time == "length")
+				command = "enter.length";
+		}
+		else if (const std::string field = attribute("field"); !field.empty())
+		{
+			if (field == "tempo")
+				command = "enter.tempo";
+			else if (field == "signature")
+				command = "enter.signature";
+			else if (field == "tempoTrack")
+				command = "tempo.toggleTrack";
+		}
+		else if (const std::string toggle = attribute("toggle"); !toggle.empty())
+		{
+			if (toggle == "channel")
+				command = "window.channelZone";
+			else if (toggle == "left")
+				command = "window.leftZone";
+			else if (toggle == "right")
+				command = "window.rightZone";
+			else if (toggle == "lower")
+				command = "window.lowerZone";
+			else if (toggle == "infoLine")
+				command = "window.infoLine";
+			else if (toggle == "overviewLine")
+				command = "window.overviewLine";
+			else if (toggle == "statusLine")
+				command = "window.statusLine";
+			else if (toggle == "transportBar")
+				command = "window.transportBar";
+			else if (toggle == "toolbar")
+				command = "window.toolbar";
+			else if (toggle == "menuBar")
+				command = "window.menuBar";
+		}
+		if (command.empty() ||
+			(m_engineCommands.count(command) == 0 && m_uiCommands.count(command) == 0 && !isMacro(command)))
+			return title;
+		const std::vector<std::string> keys = keysFor(command, parameters);
+		if (keys.empty())
+			return title + "!";
+		std::string text = title + " (";
+		for (size_t index = 0; index < keys.size(); ++index)
+		{
+			if (index != 0)
+				text += ", ";
+			text += keys[index];
+		}
+		return text + ")";
+	}
+
 	std::optional<std::pair<KeyCommands::Bound, Rml::Element*>> KeyCommands::find(
 		Window& window, const KeyPress& keys) const
 	{

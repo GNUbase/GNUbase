@@ -148,6 +148,14 @@ namespace gnubase::engine::omf
 				append(bytes, number(operand, 4));
 			put(bytes);
 		};
+		// TOC codes 7 and 8: an 8-byte offset and a 4-byte length.
+		const auto entryWide = [&](uint8_t code, uint64_t offset, uint64_t length)
+		{
+			std::vector<uint8_t> bytes{code};
+			append(bytes, number(offset, 8));
+			append(bytes, number(length, 4));
+			put(bytes);
+		};
 		const auto value = [&](const Property& property)
 		{
 			const uint64_t start = dataSize;
@@ -173,6 +181,22 @@ namespace gnubase::engine::omf
 				put(immediate);
 				return;
 			}
+			else if (m_wideOffsets && property.bytes.size() >= 8)
+			{
+				// Two pieces, to exercise continuations (TOC code 8) too.
+				const size_t half = property.bytes.size() / 2;
+				write(reinterpret_cast<const char*>(property.bytes.data()), static_cast<std::streamsize>(half));
+				if (dataSize > std::numeric_limits<uint32_t>::max())
+					throw Error("the OMF file would be larger than 4 GiB: export media file references instead");
+				entryWide(7, start, dataSize - start);
+				const uint64_t second = dataSize;
+				write(reinterpret_cast<const char*>(property.bytes.data() + half),
+					static_cast<std::streamsize>(property.bytes.size() - half));
+				if (dataSize > std::numeric_limits<uint32_t>::max())
+					throw Error("the OMF file would be larger than 4 GiB: export media file references instead");
+				entryWide(8, second, dataSize - second);
+				return;
+			}
 			else
 			{
 				write(reinterpret_cast<const char*>(property.bytes.data()),
@@ -180,7 +204,10 @@ namespace gnubase::engine::omf
 			}
 			if (dataSize > std::numeric_limits<uint32_t>::max())
 				throw Error("the OMF file would be larger than 4 GiB: export media file references instead");
-			entry(5, {start, dataSize - start});
+			if (m_wideOffsets)
+				entryWide(7, start, dataSize - start);
+			else
+				entry(5, {start, dataSize - start});
 		};
 		try
 		{
@@ -188,26 +215,42 @@ namespace gnubase::engine::omf
 			{
 				const auto object = static_cast<uint32_t>(g_firstObject + i);
 				const auto keys = m_keys.find(object);
-				for (size_t p = 0; p < m_objects[i].size(); ++p)
+				const std::vector<Property>& properties = m_objects[i];
+				const auto writeProperty = [&](size_t p, bool first)
 				{
-					const Property& property = m_objects[i][p];
+					const Property& property = properties[p];
 					const uint32_t name = nameId(property.name, g_propertyName);
 					const uint32_t type = nameId(property.type, g_typeName);
-					if (p == 0)
+					if (first)
 						entry(1, {object, name, type});
 					else
 						entry(2, {name, type});
-					value(property);
-					if (p == 0 && m_referenceLists && keys != m_keys.end())
+					const bool references = property.type == "omfi:ObjRef" || property.type == "omfi:ObjRefArray";
+					const bool listHere = m_referenceLists && keys != m_keys.end();
+					if (listHere && !m_referenceListAfterValue && references)
 						entry(15, {object + g_listOffset});
+					value(property);
+					if (listHere && m_referenceListAfterValue && first)
+						entry(15, {object + g_listOffset});
+				};
+				if (m_classLast && properties.size() > 1)
+				{
+					for (size_t p = 1; p < properties.size(); ++p)
+						writeProperty(p, p == 1);
+					writeProperty(0, false);
+				}
+				else
+				{
+					for (size_t p = 0; p < properties.size(); ++p)
+						writeProperty(p, p == 0);
 				}
 				if (keys == m_keys.end())
 					continue;
 				Property pairs;
 				for (const auto& [target, key] : keys->second)
 				{
-					append(pairs.bytes, number(key, 4));
-					append(pairs.bytes, number(target, 4));
+					append(pairs.bytes, number(m_objectFirst ? target : key, 4));
+					append(pairs.bytes, number(m_objectFirst ? key : target, 4));
 				}
 				if (m_referenceLists)
 					entry(1, {object + g_listOffset, g_references, g_referenceData});
