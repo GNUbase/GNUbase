@@ -6435,6 +6435,7 @@ namespace gnubase::engine
 				change.stepPositionBefore.reset();
 				change.stepPositionAfter.reset();
 			}
+			noteNewFiles(change, context.internal());
 			if (change.empty())
 			{
 				m_history.removeLast();
@@ -6453,6 +6454,7 @@ namespace gnubase::engine
 			return;
 		}
 		ProjectChange change = known ? std::move(*known) : difference(before, m_project);
+		noteNewFiles(change, context.internal());
 		if (change.empty())
 		{
 			tieUnfrozenFiles(0);

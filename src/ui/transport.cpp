@@ -758,7 +758,7 @@ namespace gnubase::ui
 			show(); // the text typed goes
 		else if (time == "position")
 			m_binding.send("transport.locate", {{"position", samples(*seconds)}});
-		else if (time == "left" || time == "right" || amount)
+		else if (time == "left" || time == "right" || time == "punchInPosition" || time == "punchOutPosition" || amount)
 			m_binding.send("transport.set", {{time, samples(*seconds)}});
 		else if (time == "length")
 			m_binding.send("transport.set", {{"right", samples(left + *seconds)}});
@@ -788,14 +788,13 @@ namespace gnubase::ui
 		const std::string time = attribute(element, "time");
 		const double rate = m_time.sampleRate;
 		const double left = static_cast<double>(m_status.value("left", int64_t{0})) / rate;
-		const double right = static_cast<double>(m_status.value("right", int64_t{0})) / rate;
-		double from = right; // the range's length moves the right locator
+		// What the display turns: the range's length moves the right locator.
+		const std::string setting = time == "length" ? "right" : time;
+		double from = static_cast<double>(m_status.value(setting, int64_t{0})) / rate;
 		if (time == "position")
 			from = static_cast<double>(m_position) / rate;
-		else if (time == "left")
-			from = left;
 		else if (isAmount(time)) // where the amount ends
-			from = amountStart(time) + (static_cast<double>(m_status.value(time, int64_t{0})) / rate);
+			from += amountStart(time);
 		double to = from + static_cast<double>(steps); // by seconds in seconds and samples
 		switch (format(attribute(element, "format", "primary")))
 		{
@@ -833,9 +832,8 @@ namespace gnubase::ui
 		}
 		else
 		{
-			const std::string locator = time == "left" ? "left" : "right";
-			m_status[locator] = samples(time == "length" ? std::max(to, left) : to);
-			sendTransport("transport.set", {{locator, m_status[locator]}});
+			m_status[setting] = samples(time == "length" ? std::max(to, left) : to);
+			sendTransport("transport.set", {{setting, m_status[setting]}});
 		}
 	}
 
@@ -1002,6 +1000,9 @@ namespace gnubase::ui
 		for (Rml::Element* element : all("[format=timeDisplay]"))
 			for (int size = 0; size <= g_largestSize; ++size)
 				element->SetClass("size-" + std::to_string(size), size == m_size);
+		// The punch positions have their fields while unlocked from the locators (reference manual p. 319).
+		for (Rml::Element* element : all("[time=punchInPosition], [time=punchOutPosition]"))
+			element->SetClass("locked", m_status.value("lockPunchToLocators", true));
 		// Each time display's format as a state class, so that the stylesheets give it the width of the format's widest
 		// text and running the transport doesn't change it (#1335).
 		for (Rml::Element* element : all("[time]"))
@@ -1052,13 +1053,10 @@ namespace gnubase::ui
 				changed =
 					setText(*element, formatTime(format, static_cast<double>(m_position) / rate, m_time)) || changed;
 			}
-			else if (time == "left")
+			else if (time == "left" || time == "right" || time == "punchInPosition" || time == "punchOutPosition")
 			{
-				changed = setText(*element, formatTime(format, left, m_time)) || changed;
-			}
-			else if (time == "right")
-			{
-				changed = setText(*element, formatTime(format, right, m_time)) || changed;
+				const double at = static_cast<double>(m_status.value(time, int64_t{0})) / rate;
+				changed = setText(*element, formatTime(format, at, m_time)) || changed;
 			}
 			else if (time == "length")
 			{

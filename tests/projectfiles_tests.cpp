@@ -26,6 +26,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -34,6 +35,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -3824,8 +3826,7 @@ TEST_CASE("the Project menu's Project Preview items create, start, remove and to
 	click(app, remove);
 	REQUIRE(app.waitUntil([&app] { return !app.call("project.preview").at("available").get<bool>(); }));
 
-	// Create when Closing Projects is a user setting. Create stays enabled while it is on: projects cannot be
-	// closed yet, so the setting would otherwise leave the user no way to make a preview.
+	// Create when Closing Projects is a user setting. Create stays enabled while it is on.
 	open();
 	click(app, toggle);
 	REQUIRE(app.waitUntil([&app]
@@ -4603,4 +4604,528 @@ TEST_CASE(
 	CHECK(!shown(app, "#backup-progress-dialog"));
 	handleEarlierEvents(app);
 	CHECK(!shown(app, "#project-error-dialog"));
+}
+
+namespace
+{
+	// Puts a record-enabled stereo audio track into the project, on the main input bus, which doesn't monitor.
+	ObjectId addRecordTrack(Client& client)
+	{
+		run(client, "settings.set", {{"key", "audio.autoMonitoring"}, {"value", "manual"}});
+		const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+		run(client, "channel.set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+		return added.at("track").at("id").get<ObjectId>();
+	}
+
+	// Records a short take on the record-enabled tracks and waits until it is in the project.
+	void recordTake(Client& client)
+	{
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 4800}});
+		run(client, "transport.stop");
+		run(client, "audio.render", {{"frames", 640}}); // the input still on its way
+		REQUIRE(waitForEvent(client, "recording.added"));
+	}
+
+	std::vector<std::string> newFiles(Client& client)
+	{
+		return run(client, "project.newFiles").at("files").get<std::vector<std::string>>();
+	}
+
+	// A silent stereo WAV file of 4800 frames, written by the test, as a file of the user's: not by GNUbase.
+	fs::path writeSilence(const fs::path& file, int sampleRate = 48000)
+	{
+		test::Audio audio;
+		audio.channels = 2;
+		audio.sampleRate = sampleRate;
+		audio.samples.assign(size_t{4800} * 2, 0.0f);
+		fs::create_directories(file.parent_path());
+		test::writeWav(file, audio);
+		return file;
+	}
+}
+
+TEST_CASE("project.newFiles lists the audio files recorded or created since the last save, which revert deletes only "
+		  "when asked to",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path folder = dir.path() / "Song";
+	const fs::path file = folder / "Song.dawproject";
+	CHECK(newFiles(client).empty()); // no file yet
+
+	// What the saved version uses is not new: a take recorded before the save. Nor is a file that was in the media
+	// folder at the save, which GNUbase didn't write, and comes into the project only afterwards.
+	const fs::path old = writeSilence(folder / "Audio" / "old.wav");
+	run(client, "project.save", {{"path", utf8(file)}});
+	const ObjectId track = addRecordTrack(client);
+	recordTake(client);
+	const std::vector<std::string> first = newFiles(client);
+	REQUIRE(first.size() == 1);
+	run(client, "project.save");
+	CHECK(newFiles(client).empty());
+	run(client, "media.add", {{"path", utf8(old)}});
+	CHECK(newFiles(client).empty());
+
+	// Recording and rendering after the save are new, also a take that was undone. A file that the project doesn't
+	// use is not, whoever put it there.
+	recordTake(client);
+	const Json job = run(client, "track.renderInPlace", {{"tracks", {track}}, {"tail", 0}}).at("job");
+	REQUIRE(test::waitForJob(client, job.at("id").get<uint64_t>()).at("state") == "done");
+	run(client, "history.undo"); // the render, which redo brings back
+	writeSilence(folder / "Audio" / "stray.wav");
+	const std::vector<std::string> created = newFiles(client);
+	REQUIRE(created.size() == 2);
+	CHECK(std::find(created.begin(), created.end(), first.front()) == created.end());
+
+	// A template refers to the files where they are, which stay with it: the take, not the render that was undone.
+	run(client, "project.saveTemplate", {{"name", "Takes"}});
+	CHECK(newFiles(client).size() == 1);
+	run(client, "project.deleteTemplate", {{"name", "Takes"}});
+
+	// Keep, the default, leaves them.
+	recordTake(client);
+	const std::vector<std::string> kept = newFiles(client);
+	REQUIRE(kept.size() == 2); // also the undone render, which left the history with this recording
+	const Json keep = run(client, "project.revert");
+	CHECK(keep.at("deleted").empty());
+	for (const std::string& path : kept)
+		CHECK(fs::exists(fs::u8path(path)));
+	CHECK(newFiles(client).empty()); // the reverted project doesn't use them
+
+	// Delete removes the new ones, and only those.
+	addRecordTrack(client);
+	recordTake(client);
+	const std::vector<std::string> gone = newFiles(client);
+	REQUIRE(!gone.empty());
+	const Json removed = run(client, "project.revert", {{"deleteNewFiles", true}});
+	CHECK(removed.at("deleted").get<std::vector<std::string>>() == gone);
+	CHECK(removed.at("failed").empty());
+	for (const std::string& path : gone)
+		CHECK(!fs::exists(fs::u8path(path)));
+	CHECK(fs::exists(fs::u8path(first.front())));
+	CHECK(fs::exists(fs::u8path(kept.front())));
+	CHECK(fs::exists(old));
+	CHECK(fs::exists(folder / "Audio" / "stray.wav"));
+	CHECK(!modified(client));
+}
+
+TEST_CASE("project.newFiles lists takes that were undone and dropped from the history, and a take that was recording "
+		  "during the save",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path file = dir.path() / "Song" / "Song.dawproject";
+	fs::create_directories(file.parent_path());
+	run(client, "project.save", {{"path", utf8(file)}});
+	addRecordTrack(client);
+
+	// Recording after the undo drops the undone step, and the first take with it.
+	recordTake(client);
+	const std::vector<std::string> first = newFiles(client);
+	REQUIRE(first.size() == 1);
+	run(client, "history.undo");
+	recordTake(client);
+	const std::vector<std::string> both = newFiles(client);
+	CHECK(both.size() == 2);
+	CHECK(std::find(both.begin(), both.end(), first.front()) != both.end());
+
+	// The file of a take that is recording is there at the save, but the take comes into the project after it.
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+	run(client, "project.save");
+	CHECK(newFiles(client).empty());
+	run(client, "audio.render", {{"frames", 4800}});
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 640}});
+	REQUIRE(waitForEvent(client, "recording.added"));
+	const std::vector<std::string> across = newFiles(client);
+	REQUIRE(across.size() == 1);
+	const Json removed = run(client, "project.revert", {{"deleteNewFiles", true}});
+	CHECK(removed.at("deleted").get<std::vector<std::string>>() == across);
+	CHECK(!fs::exists(fs::u8path(across.front())));
+	for (const std::string& path : both)
+		CHECK(fs::exists(fs::u8path(path)));
+}
+
+TEST_CASE("a file imported from where it is is no new file, also in the project's media folder", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const fs::path folder = dir.path() / "Song";
+	const fs::path file = folder / "Song.dawproject";
+	fs::create_directories(folder);
+	run(client, "project.save", {{"path", utf8(file)}});
+
+	// GNUbase writes a mixdown into the media folder, and the project is saved after it.
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const Json mix = run(
+		client, "mixdown.export", {{"folder", utf8(folder / "Audio")}, {"name", "mix"}, {"start", 0}, {"end", 4800}})
+						 .at("job");
+	const Json mixed = test::waitForJob(client, mix.at("id").get<uint64_t>());
+	REQUIRE(mixed.at("state") == "done");
+	const std::string exported = mixed.at("result").at("files").at(0).at("path").get<std::string>();
+	run(client, "project.save");
+
+	// The user puts originals into the media folder after the save and imports them, which uses them where they are,
+	// as the export from before the save is.
+	const fs::path added = writeSilence(folder / "Audio" / "added.wav");
+	const fs::path imported = writeSilence(folder / "Audio" / "imported.wav");
+	run(client, "media.add", {{"path", utf8(added)}});
+	const Json job = run(client, "audioFile.import", {{"files", {utf8(imported), exported}}, {"copy", true}}).at("job");
+	const Json done = test::waitForJob(client, job.at("id").get<uint64_t>());
+	REQUIRE(done.at("state") == "done");
+	CHECK(done.at("result").at("job").is_null()); // nothing to copy: it is in the project folder
+	CHECK(run(client, "project.get").at("media").size() == 3);
+
+	CHECK(newFiles(client).empty());
+	const Json removed = run(client, "project.revert", {{"deleteNewFiles", true}});
+	CHECK(removed.at("deleted").empty());
+	CHECK(fs::exists(added));
+	CHECK(fs::exists(imported));
+	CHECK(fs::exists(fs::u8path(exported)));
+}
+
+TEST_CASE("an export from before the save that media.locate finds for a missing file is no new file", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path folder = dir.path() / "Song";
+	const fs::path file = folder / "Song.dawproject";
+	fs::create_directories(folder);
+	const fs::path elsewhere = writeSilence(dir.path() / "elsewhere" / "mix.wav");
+	run(client, "media.add", {{"path", utf8(elsewhere)}});
+	run(client, "project.save", {{"path", utf8(file)}});
+	const Json mix = run(
+		client, "mixdown.export", {{"folder", utf8(folder / "Audio")}, {"name", "mix"}, {"start", 0}, {"end", 4800}})
+						 .at("job");
+	REQUIRE(test::waitForJob(client, mix.at("id").get<uint64_t>()).at("state") == "done");
+	run(client, "project.save");
+
+	fs::remove(elsewhere);
+	const Json locate = run(client, "media.locate", {{"folder", utf8(folder)}}).at("job");
+	const Json located = test::waitForJob(client, locate.at("id").get<uint64_t>());
+	REQUIRE(located.at("state") == "done");
+	CHECK(located.at("result").at("relinked").size() == 1);
+	CHECK(newFiles(client).empty());
+}
+
+TEST_CASE("freeze files and the copies that imports and conversions make are new files, and project.revert deletes "
+		  "those of them that the client names",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path folder = dir.path() / "Song";
+	const fs::path file = folder / "Song.dawproject";
+	fs::create_directories(folder);
+	run(client, "project.save", {{"path", utf8(file)}});
+	const fs::path copied = writeSilence(dir.path() / "copied.wav");
+	const fs::path converted = writeSilence(dir.path() / "converted.wav", 44100);
+
+	const auto finished = [&client](const Json& job)
+	{
+		Json done = test::waitForJob(client, job.at("id").get<uint64_t>());
+		REQUIRE(done.at("state") == "done");
+		return done.at("result");
+	};
+	const Json import =
+		finished(run(client, "audioFile.import", {{"files", {utf8(copied)}}, {"copy", true}}).at("job"));
+	finished(import.at("job")); // the copy
+	finished(run(client, "audioFile.import", {{"files", {utf8(converted)}}, {"convert", true}}).at("job"));
+	finished(run(client, "track.freeze", {{"tracks", {import.at("tracks").at(0)}}, {"tail", 0}}).at("job"));
+
+	// The copy, the converted file and the freeze file, not the originals.
+	const std::vector<std::string> created = newFiles(client);
+	REQUIRE(created.size() == 3);
+	std::vector<fs::path> folders(created.size());
+	std::transform(created.begin(), created.end(), folders.begin(),
+		[](const std::string& path) { return fs::u8path(path).parent_path().filename(); });
+	CHECK(std::count(folders.begin(), folders.end(), "Audio") == 2);
+	CHECK(std::count(folders.begin(), folders.end(), "Freeze") == 1);
+
+	// With files, only those are deleted, and only if they are new. The list is sorted, so Freeze comes last.
+	const Json some = run(client, "project.revert",
+		{{"deleteNewFiles", true}, {"files", {created.front(), created.back(), utf8(copied)}}});
+	CHECK(some.at("deleted") == Json::array({created.front(), created.back()}));
+	CHECK(some.at("failed").empty());
+	CHECK(!fs::exists(fs::u8path(created.front())));
+	CHECK(!fs::exists(fs::u8path(created.back())));
+	CHECK(fs::exists(fs::u8path(created.at(1))));
+	CHECK(fs::exists(copied));
+
+	// Without files, every new one.
+	const Json again =
+		finished(run(client, "audioFile.import", {{"files", {utf8(converted)}}, {"convert", true}}).at("job"));
+	CHECK(again.at("job").is_null());
+	const std::vector<std::string> latest = newFiles(client);
+	REQUIRE(latest.size() == 1);
+	const Json rest = run(client, "project.revert", {{"deleteNewFiles", true}});
+	CHECK(rest.at("deleted").get<std::vector<std::string>>() == latest);
+	CHECK(!fs::exists(fs::u8path(latest.front())));
+	CHECK(fs::exists(converted));
+}
+
+TEST_CASE("a job that writes several files lists all of them as new, also those written before a save while it runs",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const fs::path folder = dir.path() / "Song";
+	fs::create_directories(folder);
+	run(client, "project.save", {{"path", utf8(folder / "Song.dawproject")}});
+	const fs::path one = writeSilence(dir.path() / "one.wav", 44100);
+	const fs::path two = writeSilence(dir.path() / "two.wav", 44100);
+
+	// Held once the second converted file is there, so that the first one is complete.
+	std::promise<void> reached;
+	std::promise<void> release;
+	std::shared_future<void> released = release.get_future().share();
+	std::atomic<bool> held{false};
+	engine.setJobProgressHook(
+		[&](uint64_t, const std::string& kind)
+		{
+			if (kind == "audioFile.import" && fs::exists(folder / "Audio" / "two.wav") && !held.exchange(true))
+			{
+				reached.set_value();
+				released.wait_for(std::chrono::seconds(30));
+			}
+		});
+	const Json job = run(client, "audioFile.import", {{"files", {utf8(one), utf8(two)}}, {"convert", true}}).at("job");
+	const bool there = reached.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+	const Result saved = client.call("project.save", Json::object());
+	release.set_value();
+	const Json done = test::waitForJob(client, job.at("id").get<uint64_t>());
+	engine.setJobProgressHook({});
+	REQUIRE(there);
+	REQUIRE(saved.ok());
+	REQUIRE(done.at("state") == "done");
+
+	CHECK(newFiles(client) ==
+		std::vector<std::string>{utf8(folder / "Audio" / "one.wav"), utf8(folder / "Audio" / "two.wav")});
+}
+
+TEST_CASE("project.close leaves an empty project without a file, saving a preview first when the user setting asks",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path file = dir.path() / "Song.dawproject";
+	const ObjectId media = run(client, "media.add", {{"path", utf8(writeSilence(dir.path() / "silence.wav"))}})
+							   .at("media")
+							   .at("id")
+							   .get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}})
+							   .at("track")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	run(client, "project.save", {{"path", utf8(file)}});
+
+	const auto closed = [&client](bool preview)
+	{
+		CHECK(run(client, "project.close").at("previewSaved") == preview);
+		CHECK(trackCount(client) == 0);
+		CHECK(run(client, "project.location").at("file").is_null());
+		CHECK(!modified(client));
+	};
+	const auto hasPreview = [&client, &file]
+	{
+		run(client, "project.load", {{"path", utf8(file)}});
+		return run(client, "project.preview").at("available").get<bool>();
+	};
+
+	closed(false); // the setting is off
+	CHECK(!hasPreview());
+	run(client, "settings.set", {{"key", "project.createPreviewWhenClosing"}, {"value", true}});
+
+	// Unsaved changes are discarded, as project.new does: the file stays as it was saved.
+	run(client, "track.add", {{"type", "midi"}});
+	const std::string saved = test::readText(file);
+	closed(false);
+	CHECK(test::readText(file) == saved);
+
+	CHECK(!hasPreview());
+	closed(true);
+	CHECK(hasPreview());
+	CHECK(trackCount(client) == 1);
+
+	closed(true);
+	closed(false); // a project without a file has nowhere to keep one
+
+	// It stops a playing preview and the test signal.
+	run(client, "project.load", {{"path", utf8(file)}});
+	run(client, "project.playPreview", {{"file", utf8(file)}});
+	run(client, "audio.testSignal", {{"enabled", true}});
+	CHECK(run(client, "project.preview").at("playing") == true);
+	CHECK(run(client, "audio.get").at("testSignal").at("playing") == true);
+	run(client, "project.close");
+	CHECK(run(client, "project.preview").at("playing") == false);
+	CHECK(run(client, "audio.get").at("testSignal").at("playing") == false);
+
+	// A project that misses a file it uses isn't written: saving it would drop the copy that its file embeds.
+	run(client, "project.load", {{"path", utf8(file)}});
+	const std::string used = run(client, "project.get").at("media").at(0).at("path").get<std::string>();
+	REQUIRE(fs::remove(fs::u8path(used)));
+	const std::string before = test::readText(file);
+	closed(false);
+	CHECK(test::readText(file) == before);
+}
+
+TEST_CASE("File > Close Project asks about unsaved changes and shows the start screen", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.save", {{"path", utf8(file)}});
+	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
+	const auto closeStartScreen = [&app]
+	{
+		click(app, "#start-screen button[result=cancel]");
+		REQUIRE(app.waitUntil([&app] { return !shown(app, "#start-screen"); }));
+	};
+
+	// A clean project closes without a question.
+	fileMenu(app, "file.close");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(question(app) == nullptr);
+	CHECK(location(app).is_null());
+	CHECK(tracks() == 0);
+	closeStartScreen();
+
+	// A modified one asks first. Cancel keeps the project and its changes; Discard closes it.
+	app.call("project.load", {{"path", utf8(file)}});
+	app.call("track.add", {{"type", "audio"}});
+	app.keys().run("file.close", Json::object(), app.main(), nullptr);
+	click(app, "#discard-changes-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return question(app) == nullptr; }));
+	settle(app);
+	CHECK(!shown(app, "#start-screen"));
+	CHECK(tracks() == 2);
+	CHECK(app.call("project.revision").at("modified") == true);
+
+	app.ui().key(std::nullopt, "Mod+W");
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(tracks() == 0);
+	CHECK(location(app).is_null());
+	closeStartScreen();
+
+	// From a panel's own window it asks there, as Open and Quit do, and the start screen opens in the main window.
+	const gnubase::ui::WindowId panel = panelWindow(app).id();
+	app.call("track.add", {{"type", "audio"}});
+	app.ui().key(panel, "Mod+W");
+	REQUIRE(app.waitUntil(
+		[&app, panel] { return app.ui().dom(panel, "#discard-changes-dialog", 0).at("elements").size() == 1; }));
+	app.ui().click(panel, {"#discard-changes", 0, std::nullopt}, gnubase::ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(tracks() == 0);
+}
+
+TEST_CASE("Revert asks whether to delete or keep new audio files only when there are some", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	app.call("project.save", {{"path", utf8(file)}});
+	const auto revert = [&app] { app.keys().run("file.revert", Json::object(), app.main(), nullptr); };
+	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
+
+	// Without new files, the unsaved changes question is all.
+	app.call("track.add", {{"type", "audio"}});
+	revert();
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&tracks] { return tracks() == 0; }));
+	settle(app);
+	CHECK(!shown(app, "#revert-files-dialog"));
+
+	// A file from outside the project folder, added with a copy into its media folder: a new file.
+	const test::TempDir elsewhere;
+	const fs::path original = writeSilence(elsewhere.path() / "take.wav");
+	const auto copy = [&app, &original]
+	{
+		app.call("media.add", {{"path", utf8(original)}, {"copy", true}});
+		REQUIRE(app.waitUntil(
+			[&app]
+			{
+				const Json jobs = app.call("job.list").at("jobs");
+				return std::none_of(
+					jobs.begin(), jobs.end(), [](const Json& job) { return job.at("state") == "running"; });
+			}));
+	};
+	const fs::path take = dir.path() / "Audio" / "take.wav";
+	const auto change = [&]
+	{
+		app.call("track.add", {{"type", "audio"}});
+		copy();
+		REQUIRE(fs::exists(take));
+		revert();
+		click(app, "#discard-changes");
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#revert-files-dialog"); }));
+	};
+
+	// Cancel in the unsaved changes question leaves the project and its new files.
+	app.call("track.add", {{"type", "audio"}});
+	copy();
+	revert();
+	click(app, "#discard-changes-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return question(app) == nullptr; }));
+	settle(app);
+	CHECK(!shown(app, "#revert-files-dialog"));
+	CHECK(tracks() == 1);
+	CHECK(fs::exists(take));
+	app.call("project.save");
+	fs::remove(take);
+	app.call("project.revert");
+
+	// Cancel in the question about the new files does too.
+	app.call("project.save");
+	change();
+	click(app, "#revert-files-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#revert-files-dialog"); }));
+	settle(app);
+	CHECK(fs::exists(take));
+
+	// Keep reverts and leaves the file.
+	const size_t saved = tracks() - 1;
+	revert();
+	click(app, "#discard-changes");
+	click(app, "#revert-files-dialog button[result=keep]");
+	REQUIRE(app.waitUntil([&tracks, saved] { return tracks() == saved; }));
+	CHECK(fs::exists(take));
+
+	// Delete reverts and removes the files that the question named, not one that became new while it was open.
+	fs::remove(take);
+	change();
+	const fs::path later = dir.path() / "Audio" / "take-2.wav";
+	copy();
+	REQUIRE(fs::exists(later));
+	click(app, "#revert-files-dialog button[result=delete]");
+	REQUIRE(app.waitUntil([&tracks, &take, saved] { return tracks() == saved && !fs::exists(take); }));
+	settle(app);
+	CHECK(fs::exists(later));
 }

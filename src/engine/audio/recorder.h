@@ -167,6 +167,10 @@ namespace gnubase::engine
 		// ended at the right one is a cycle lap (recording.add's cycle).
 		time::Samples cycleLeft = -1;
 		time::Samples cycleRight = -1;
+		// The punch points while recording punches out and in again inside that cycle, else -1: a take that starts at
+		// the punch in position where the one before ended at the punch out position is a cycle lap too.
+		time::Samples punchIn = -1;
+		time::Samples punchOut = -1;
 
 		bool operator==(const RecordSetup& other) const
 		{
@@ -186,7 +190,8 @@ namespace gnubase::engine
 				midiCycleMode == other.midiCycleMode && midiFilter == other.midiFilter &&
 				snapToBars == other.snapToBars && catchFrames == other.catchFrames &&
 				retrospective == other.retrospective && pauseFrames == other.pauseFrames &&
-				cycleLeft == other.cycleLeft && cycleRight == other.cycleRight;
+				cycleLeft == other.cycleLeft && cycleRight == other.cycleRight && punchIn == other.punchIn &&
+				punchOut == other.punchOut;
 		}
 	};
 
@@ -287,7 +292,8 @@ namespace gnubase::engine
 			PlayedLap lap; // PlayedPositions::lapAt
 		};
 
-		// Consecutive device frames, recorded at consecutive positions from position, or not recorded (-1).
+		// Consecutive device frames, recorded at consecutive positions from position, or not recorded: -1, or
+		// g_punchedOut between a cycle's punch out and the punch in that follows.
 		struct Chunk
 		{
 			uint64_t deviceFrame = 0;
@@ -359,6 +365,10 @@ namespace gnubase::engine
 		bool drain(bool mayBegin);
 		void handle(const Chunk& chunk);
 		void begin(const Chunk& chunk);
+		// The pre-record frames that came in just before the chunk, if none is missing in between.
+		size_t historyBefore(const Chunk& chunk) const;
+		// Writes that many of them into the files.
+		void writeHistory(size_t frames);
 		void write(const float* samples, uint32_t frames);
 		// m_files[index] is full: the frames in m_trackSamples go into a new file for its track.
 		void goOn(size_t index, uint32_t frames);
@@ -367,6 +377,8 @@ namespace gnubase::engine
 		void fail(const std::string& reason);
 		void handleMidi(const Chunk& chunk);
 		void beginMidi(const Chunk& chunk);
+		// Adds the catch range's input before the chunk to its take.
+		void catchInput(const Chunk& chunk);
 		void endMidi();
 		Json recordingJson() const;                 // holding m_mutex
 		void announceRecording(bool force = false); // holding m_mutex
@@ -413,10 +425,13 @@ namespace gnubase::engine
 		std::unique_ptr<rt::SpscQueue<Chunk*>> m_filled;   // audio thread to disk thread, both kinds in order
 
 		// Audio thread.
-		bool m_sending = false;        // the last chunk sent was recorded: the disk thread waits for the end
-		bool m_midiSending = false;    // the same for MIDI
-		time::Samples m_midiNext = -1; // where the recorded MIDI run that was handed over last goes on, or -1
-		uint64_t m_midiNextFrame = 0;  // ... at this device frame
+		// The disk thread waits for the end: the last chunk sent was recorded, or punched out with the recording open.
+		bool m_sending = false;
+		bool m_midiSending = false; // the same for MIDI
+		// Where the recorded MIDI run that was handed over last goes on, or -1 or g_punchedOut after one that wasn't
+		// recorded.
+		time::Samples m_midiNext = -1;
+		uint64_t m_midiNextFrame = 0; // ... at this device frame
 		// The graph's fed audio: its frames per channel, a power of two, and the record offset send reads it back by.
 		size_t m_graphStride = 0;
 		int64_t m_sendDelay = 0;
@@ -449,6 +464,7 @@ namespace gnubase::engine
 		std::set<std::string> m_taken; // the names taken in the folder (createFreeFile)
 		std::vector<Take> m_takes;
 		bool m_cycled = false;             // a take began a cycle lap
+		bool m_punchedOut = false;         // since the last take's frames, by a punch out that keeps the recording open
 		time::Samples m_written = 0;       // frames in each file
 		uint64_t m_deviceEnd = 0;          // the device frame after the last one recorded
 		std::vector<float> m_history;      // pre-record: the last frames not recorded, a ring of m_historyPorts
@@ -462,6 +478,7 @@ namespace gnubase::engine
 		bool m_midiRecording = false;
 		std::vector<Take> m_midiTakes; // their offsets are the device frames they started at
 		bool m_midiCycled = false;     // a take began a cycle lap
+		bool m_midiPunchedOut = false; // the last take ended at such a punch out
 		std::map<ObjectId, MidiTakeBuilder> m_midiBuilders;
 		// MIDI recordings that ended while an audio recording still runs (its input comes later by the record
 		// offset): recording.add gets them with it, as one undo step.
