@@ -1198,6 +1198,18 @@ namespace gnubase::engine
 			return nullptr;
 		}
 
+		// How a lane's write pass ends: on/off switches, such as the mute, a send's and the strip sections' ones,
+		// always latch, whatever the write mode (reference manual p. 887).
+		AutomationWriteMode writeModeOf(const Project& project, const AutomationLane& lane, AutomationWriteMode mode)
+		{
+			const AutomationTargetType type = lane.target.type;
+			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
+			const bool onOff = type == AutomationTargetType::Mute || type == AutomationTargetType::SendOn ||
+				type == AutomationTargetType::SendPreFader ||
+				(parameter && parameter->stepped && parameter->maximum - parameter->minimum == 1.0);
+			return onOff ? AutomationWriteMode::Latch : mode;
+		}
+
 		// The value a lane's curve has at a position, from its points alone, as a write pass sees the curve it
 		// writes over (reference manual pp. 870-871): steps hold their value, linear ramps and curves bend to the
 		// next point, and points at one position have the last one's value from there on. Before the first point the
@@ -5407,8 +5419,9 @@ namespace gnubase::engine
 						releaseAutomationLane(project, context, track->first, {type, 0, number, 0, 0});
 					}
 		// The pre, eq and strip keys release the lanes of their sections' parameters; named, they are controls even
-		// without lanes, so they never release every control of the channel.
-		any = any || parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip");
+		// without lanes, so they never release every control of the channel; nor do sends without these.
+		any = any || parameters.contains("sends") || parameters.contains("pre") || parameters.contains("eq") ||
+			parameters.contains("strip");
 		for (const auto& [id, lane] : project.automation)
 			if (lane.track == track->first && lane.target.type == AutomationTargetType::Strip &&
 				parameters.contains(stripKey(lane.target.parameter)))
@@ -5459,9 +5472,7 @@ namespace gnubase::engine
 			// end carries its sample (#70). In latch and cross-over mode a release must not punch the pass out, so the
 			// pass goes on, but its control is no longer held: a jump from here blocks only passes whose control is
 			// held (p. 894).
-			const AutomationWriteMode mode = lane->target.type == AutomationTargetType::Mute
-				? AutomationWriteMode::Latch
-				: m_automationSettings.writeMode;
+			const AutomationWriteMode mode = writeModeOf(project, *lane, m_automationSettings.writeMode);
 			if (mode == AutomationWriteMode::Touch)
 				punchOutLane(project, context, *lane, pass->second, context.call("transport.get"), false, write);
 			else
@@ -5612,10 +5623,8 @@ namespace gnubase::engine
 			writeTrim(project, *lane, pass.before, pass.trimCurve);
 		}
 		// Cross-Over: the pass ends as soon as a re-touched control crosses the previous curve (p. 887). The first
-		// write of a pass never crosses it. On/off switches like the mute always latch, whatever the write mode.
-		const AutomationWriteMode mode = lane->target.type == AutomationTargetType::Mute
-			? AutomationWriteMode::Latch
-			: m_automationSettings.writeMode;
+		// write of a pass never crosses it.
+		const AutomationWriteMode mode = writeModeOf(project, *lane, m_automationSettings.writeMode);
 		bool crossed = false;
 		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at && previous)
 		{
@@ -5738,11 +5747,9 @@ namespace gnubase::engine
 			}
 			addPoint(position, value, shape, terminator);
 		};
-		// On/off switches like the mute always latch, whatever the write mode (p. 887), and so does a control still
-		// held.
-		const AutomationWriteMode mode = lane.target.type == AutomationTargetType::Mute || held
-			? AutomationWriteMode::Latch
-			: m_automationSettings.writeMode;
+		// A control still held latches.
+		const AutomationWriteMode mode =
+			held ? AutomationWriteMode::Latch : writeModeOf(project, lane, m_automationSettings.writeMode);
 		// The shape the previous curve (in trim mode the previous trim curve, 0 before its first point) goes on with
 		// from a position: a point returning to it there keeps its steps.
 		const auto previousShape = [&](int64_t position)

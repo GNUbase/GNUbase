@@ -273,6 +273,27 @@ namespace gnubase::ui
 			return *value;
 		}
 
+		// Shows a value on a strip's control with param.
+		void showParam(Rml::Element& control, const std::string& param, const Json& value)
+		{
+			if (control.GetTagName() == "select")
+			{
+				if (!value.is_null())
+					widgets::fill(control, channelstrip::choices(param),
+						value.is_string() ? value.get<std::string>() : std::to_string(value.get<int>()));
+			}
+			else if (value.is_boolean())
+			{
+				setChecked(control, value.get<bool>());
+			}
+			else if (value.is_number())
+			{
+				const std::string text = widgets::format(value.get<float>());
+				if (attribute(control, "value") != text)
+					control.SetAttribute("value", text);
+			}
+		}
+
 		// What a strip control's gesture changes, as EngineBinding::sendStep names it: the mixer's step owner, then
 		// e.g. "channel 5 volume". Each mixer has an owner of its own, so the others follow its steps (#716).
 		std::string stepKey(const std::string& owner, uint64_t channel, const std::string& param)
@@ -2739,26 +2760,6 @@ namespace gnubase::ui
 		button->SetClass("checked", checked);
 		if (control == "solo")
 			button->SetClass("defeated", defeated);
-	}
-
-	void Mixer::showParam(Rml::Element& control, const std::string& param, const Json& value)
-	{
-		if (control.GetTagName() == "select")
-		{
-			if (!value.is_null())
-				widgets::fill(control, channelstrip::choices(param),
-					value.is_string() ? value.get<std::string>() : std::to_string(value.get<int>()));
-		}
-		else if (value.is_boolean())
-		{
-			setChecked(control, value.get<bool>());
-		}
-		else if (value.is_number())
-		{
-			const std::string text = widgets::format(value.get<float>());
-			if (attribute(control, "value") != text)
-				control.SetAttribute("value", text);
-		}
 	}
 
 	void Mixer::showPlaying()

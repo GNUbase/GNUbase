@@ -63,8 +63,15 @@ namespace
 		return nullptr;
 	}
 
-	const Json g_volume = {{"type", "volume"}};
-	const Json g_mute = {{"type", "mute"}};
+	Json volumeTarget()
+	{
+		return {{"type", "volume"}};
+	}
+
+	Json muteTarget()
+	{
+		return {{"type", "mute"}};
+	}
 }
 
 TEST_CASE("automation.values gives what reading lanes play at the cursor and changes nothing", "[unit]")
@@ -92,15 +99,15 @@ TEST_CASE("automation.values gives what reading lanes play at the cursor and cha
 	};
 	run(client, "audio.setDevice", {{"blockSize", 64}});
 	const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
-	const Json channel = track.at("channel");
+	const Json& channel = track.at("channel");
 	CHECK(run(client, "automation.values").at("channels").empty());
 	CHECK(events() == 0); // nothing plays, nothing to say
 	const auto call = [&](const std::string& command, const Json& parameters)
 	{ return run(client, command, parameters); };
 	const auto add = [&](const Json& target, const Json& points)
 	{ return addLane(call, "track", track.at("id"), target, points); };
-	const Json volume = add(g_volume, {point(4800, 0.0, "step"), point(9600, -12.0, "step")});
-	add(g_mute, {point(0, 0.0, "step"), point(9600, 1.0, "step")});
+	const Json volume = add(volumeTarget(), {point(4800, 0.0, "step"), point(9600, -12.0, "step")});
+	add(muteTarget(), {point(0, 0.0, "step"), point(9600, 1.0, "step")});
 	const Json gain = {{"type", "strip"}, {"parameter", 0}};
 	add(gain, {point(0, 0.0), point(9600, 6.0)});
 	run(client, "channel.set", {{"channel", channel}, {"volume", -30.0}});
@@ -111,8 +118,8 @@ TEST_CASE("automation.values gives what reading lanes play at the cursor and cha
 		const Json project = run(client, "project.get");
 		run(client, "transport.locate", {{"position", 9600}});
 		const Json values = run(client, "automation.values");
-		CHECK(valueOf(values, g_volume).get<double>() == Approx(-12.0));
-		CHECK(valueOf(values, g_mute) == 1.0);
+		CHECK(valueOf(values, volumeTarget()).get<double>() == Approx(-12.0));
+		CHECK(valueOf(values, muteTarget()) == 1.0);
 		CHECK(valueOf(values, gain).get<double>() == Approx(6.0));
 		CHECK(last() == values);
 		// The channel's keys as project.get has them, with the played values.
@@ -134,18 +141,18 @@ TEST_CASE("automation.values gives what reading lanes play at the cursor and cha
 	SECTION("a changed curve, a suspended lane and a gap are announced")
 	{
 		run(client, "transport.locate", {{"position", 6000}});
-		CHECK(valueOf(last(), g_volume).get<double>() == Approx(0.0).margin(1e-9));
+		CHECK(valueOf(last(), volumeTarget()).get<double>() == Approx(0.0).margin(1e-9));
 		call("automationPoint.add", {{"lane", volume}, {"points", Json::array({point(5000, -3.0, "step")})}});
-		CHECK(valueOf(last(), g_volume).get<double>() == Approx(-3.0));
+		CHECK(valueOf(last(), volumeTarget()).get<double>() == Approx(-3.0));
 		run(client, "history.undo");
-		CHECK(valueOf(last(), g_volume).get<double>() == Approx(0.0).margin(1e-9));
+		CHECK(valueOf(last(), volumeTarget()).get<double>() == Approx(0.0).margin(1e-9));
 		run(client, "automationLane.set", {{"lane", volume}, {"suspendRead", true}});
-		CHECK(valueOf(last(), g_volume) == nullptr);
-		CHECK(valueOf(last(), g_mute) == 0.0);
+		CHECK(valueOf(last(), volumeTarget()) == nullptr);
+		CHECK(valueOf(last(), muteTarget()) == 0.0);
 		run(client, "automationLane.set", {{"lane", volume}, {"suspendRead", false}});
 		run(client, "automation.set", {{"virginTerritory", true}});
 		run(client, "transport.locate", {{"position", 100}}); // before the first point: the static value plays
-		CHECK(valueOf(last(), g_volume) == nullptr);
+		CHECK(valueOf(last(), volumeTarget()) == nullptr);
 		run(client, "project.new");
 		CHECK(last().at("channels").empty());
 	}
@@ -168,6 +175,28 @@ TEST_CASE("automation.values gives what reading lanes play at the cursor and cha
 		run(client, "transport.stop");
 	}
 
+	SECTION("a running device announces the values as it plays")
+	{
+		add({{"type", "pan"}}, {point(0, -1.0), point(480000000, 1.0)}); // moves for hours
+		run(client, "audio.start");
+		run(client, "transport.play");
+		double before = -1.0;
+		for (int announcement = 0; announcement < 5; ++announcement)
+		{
+			// The first ones waiting are from before the lane, without its value.
+			const auto next = test::waitForEvent(client, "automation.values",
+				[&](const Json& data)
+				{
+					const Json value = valueOf(data, {{"type", "pan"}});
+					return value.is_number() && value.get<double>() > before;
+				});
+			REQUIRE(next.has_value());
+			before = valueOf(next.value_or(Json()), {{"type", "pan"}}).get<double>();
+		}
+		run(client, "transport.stop");
+		run(client, "audio.stop");
+	}
+
 	SECTION("a VCA fader's volume isn't in the value of the channel it controls, and a bus has its own")
 	{
 		const Json bus = run(client, "project.get").at("busses").at(0).at("id");
@@ -179,7 +208,7 @@ TEST_CASE("automation.values gives what reading lanes play at the cursor and cha
 		run(client, "channel.set", {{"channel", vca}, {"volume", -10.0}});
 		run(client, "transport.locate", {{"position", 9600}});
 		const Json values = run(client, "automation.values");
-		CHECK(valueOf(values, g_volume).get<double>() == Approx(-12.0));
+		CHECK(valueOf(values, volumeTarget()).get<double>() == Approx(-12.0));
 		CHECK(valueOf(values, gain, "bus").get<double>() == Approx(-6.0));
 	}
 }
@@ -190,9 +219,9 @@ TEST_CASE("automation.release lets go of controls without a value", "[unit]")
 	engine::Client client(engine);
 	run(client, "audio.setDevice", {{"blockSize", 64}});
 	const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
-	const Json channel = track.at("channel");
+	const Json& channel = track.at("channel");
 	addLane([&](const std::string& command, const Json& parameters) { return run(client, command, parameters); },
-		"track", track.at("id"), g_volume, Json::array({point(0, 0.0)}), true);
+		"track", track.at("id"), volumeTarget(), Json::array({point(0, 0.0)}), true);
 	const auto writing = [&] { return !run(client, "automation.get").at("writingLanes").empty(); };
 	const auto release = [&](const Json& control)
 	{
@@ -232,7 +261,7 @@ TEST_CASE("automation.release lets go of controls without a value", "[unit]")
 	{
 		drag(-12.0);
 		const Json history = run(client, "history.get");
-		release({{"channel", channel}, {"target", g_volume}});
+		release({{"channel", channel}, {"target", volumeTarget()}});
 		CHECK(run(client, "history.get") == history);
 		CHECK(writing());
 		run(client, "audio.render", {{"frames", 24000}});
@@ -244,10 +273,12 @@ TEST_CASE("automation.release lets go of controls without a value", "[unit]")
 
 	SECTION("a change with held false doesn't block the lane at the lap, as the generic remote's")
 	{
-		run(client, "parameter.set", {{"channel", channel}, {"target", g_volume}, {"value", -12.0}, {"held", false}});
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", volumeTarget()}, {"value", -12.0}, {"held", false}});
 		CHECK(writing());
 		run(client, "audio.render", {{"frames", 24000}});
-		run(client, "parameter.set", {{"channel", channel}, {"target", g_volume}, {"value", -6.0}, {"held", false}});
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", volumeTarget()}, {"value", -6.0}, {"held", false}});
 		CHECK(writing());
 	}
 	run(client, "transport.stop");
@@ -300,7 +331,7 @@ namespace
 TEST_CASE("a fader dragged with the mouse punches out on release in Touch mode, and the curve returns", "[ui]")
 {
 	App f;
-	f.lane(g_volume, Json::array({point(0, 0.0)}), true);
+	f.lane(volumeTarget(), Json::array({point(0, 0.0)}), true);
 	f.app.call("automation.set", {{"writeMode", "touch"}});
 	const auto position = [&] { return f.app.call("history.get").at("position").get<int64_t>(); };
 	const int64_t before = position();
@@ -325,7 +356,7 @@ TEST_CASE("a fader dragged with the mouse punches out on release in Touch mode, 
 TEST_CASE("a fader let go before the cycle jumps writes again when touched in the next lap", "[ui]")
 {
 	App f;
-	f.lane(g_volume, Json::array({point(0, 0.0)}), true);
+	f.lane(volumeTarget(), Json::array({point(0, 0.0)}), true);
 	f.app.call("transport.set", {{"left", 0}, {"right", 24000}, {"cycle", true}});
 	f.app.call("transport.play");
 	f.render(4800);
@@ -343,7 +374,7 @@ TEST_CASE("a fader let go before the cycle jumps writes again when touched in th
 	drag(-1);
 	REQUIRE(f.app.waitUntil([&] { return f.writing(); }));
 	// Also a wheel turn, whose gesture ends as the mouse leaves the fader, and a click on a button.
-	f.lane(g_mute, Json::array({point(0, 0.0, "step")}), true);
+	f.lane(muteTarget(), Json::array({point(0, 0.0, "step")}), true);
 	f.app.ui().wheel({}, {f.fader, 0, std::nullopt}, 0.0F, 1.0F);
 	f.app.ui().click({}, {f.strip + " button[control=mute]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at("writingLanes").size() == 2; }));
@@ -364,9 +395,9 @@ TEST_CASE("faders, knobs and buttons move with their lanes, during playback and 
 	const std::string field = ".inspector valuefield[control=volume]";
 	const std::string listed = "#track-list button[control=mute]";
 	REQUIRE(f.app.waitUntil([&] { return f.count(field) == 1; }));
-	f.lane(g_volume, {point(0, -6.0), point(9600, -6.0, "step"), point(9600, -20.0, "step")});
+	f.lane(volumeTarget(), {point(0, -6.0), point(9600, -6.0, "step"), point(9600, -20.0, "step")});
 	f.lane({{"type", "pan"}}, {point(0, 0.0, "step"), point(9600, 0.5, "step")});
-	f.lane(g_mute, {point(0, 0.0, "step"), point(9600, 1.0, "step")});
+	f.lane(muteTarget(), {point(0, 0.0, "step"), point(9600, 1.0, "step")});
 	const std::string pan = f.strip + " [param=pan]";
 	const std::string mute = f.strip + " button[control=mute]";
 	const auto shows = [&](double volume, double panned, bool muted)
