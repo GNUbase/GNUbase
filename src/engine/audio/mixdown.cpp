@@ -49,6 +49,9 @@ namespace gnubase::engine
 		constexpr double g_maxTailSeconds = 30.0;
 		// Quick export's tail ends after the last sample that a 24-bit file doesn't hold as 0.
 		constexpr float g_audible = 0.5f / 8388608.0f;
+		// How much of what is before a real-time export's range renders in real time; the rest renders as fast as it
+		// can.
+		constexpr double g_realTimeLeadSeconds = 30.0;
 		constexpr size_t g_chunk = 4096; // frames per read and write of the second pass
 
 		void require(bool condition, const std::string& message)
@@ -245,6 +248,32 @@ namespace gnubase::engine
 			return result;
 		}
 
+		// Where a render of a range from start begins so that what still sounds from before it is in it (reference
+		// manual p. 1490): at the first thing that plays into it. Nothing tells how far back a sound can reach: an
+		// instrument doesn't report its release, a pedal holds notes past their ends, an echo with full feedback never
+		// ends, and automation changes how long effects ring.
+		time::Samples leadStart(const RenderSnapshot& snapshot, time::Samples start)
+		{
+			// Arranger mode plays its chain, not the timeline before the range.
+			if (snapshot.arranger->plays())
+				return start;
+			time::Samples first = start;
+			for (const RenderChannel& channel : snapshot.channels)
+			{
+				for (const RenderAudioEvent& event : channel.audioEvents)
+					if (!event.muted)
+						first = std::min(first, event.start);
+				// Both lists are sorted; MIDI sends may play the notes as they are without the track's modifiers.
+				for (const auto* notes : {&channel.notes, &channel.preNotes})
+					if (!notes->empty())
+						first = std::min(first, notes->front().start);
+				for (const auto* controllers : {&channel.controllers, &channel.preControllers})
+					if (!controllers->empty())
+						first = std::min(first, controllers->front().position);
+			}
+			return std::max<time::Samples>(first, 0);
+		}
+
 		// A bus or channel being exported.
 		struct Target
 		{
@@ -266,7 +295,7 @@ namespace gnubase::engine
 			std::vector<float> converted;
 			std::shared_ptr<PreFaderTap> tap; // where its audio comes from when rendered from inside its strip
 			bool silent = false;              // a channel whose last post-fader slot splits its output away
-			uint32_t skip = 0;                // leading frames of the path's latency to leave out of the file
+			uint64_t skip = 0;                // leading frames to leave out: before the range, and the path's latency
 			uint64_t remaining = 0;           // frames of the range and tail still to write
 			float peak = 0.0f;
 			int64_t frames = 0;   // in the part file
@@ -803,10 +832,11 @@ namespace gnubase::engine
 	Json AudioEngine::mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch)
 	{
 		// Renders [start, end) and tail frames more of the targets, which have objects and paths, into their files:
-		// what they output, or with point, what their channel's strip has there (render in place and freeze). The
-		// transport, its settings and the device are as before afterwards.
+		// what they output, or with point, what their channel's strip has there (render in place and freeze). It plays
+		// from begin, at or before start, and leaves out what comes before start. The transport, its settings and the
+		// device are as before afterwards.
 		const auto exportRange = [this, job, batch, &project](CommandContext& context, std::vector<Target>& targets,
-									 time::Samples start, time::Samples end, time::Samples tail,
+									 time::Samples begin, time::Samples start, time::Samples end, time::Samples tail,
 									 const FileFormat& format, std::optional<RenderPoint> point)
 		{
 			require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
@@ -962,8 +992,8 @@ namespace gnubase::engine
 					sent(m_transport.set(plain));
 					if (playing)
 						sent(m_transport.stop());
-					cue(start, false, m_device->format().blockSize, true);
-					sent(m_transport.locate(start));
+					cue(begin, false, m_device->format().blockSize, true);
+					sent(m_transport.locate(begin));
 					play();
 					const graph::CompiledGraph& graph = m_programs->latest().graph;
 					const RenderSnapshot& renderedSnapshot = m_snapshots.latest();
@@ -980,6 +1010,7 @@ namespace gnubase::engine
 						const auto state = m_channelStates.find(channel.id);
 						return state != m_channelStates.end() ? state->second->sections.latency(lookAhead) : 0;
 					};
+					const auto lead = static_cast<uint64_t>(start - begin);
 					uint32_t longestLatency = 0;
 					for (Target& target : targets)
 					{
@@ -1015,13 +1046,16 @@ namespace gnubase::engine
 							const int node = graph.find(target.object);
 							latency = node >= 0 ? graph.pathLatency(node) : 0;
 						}
-						target.skip = latency;
+						target.skip = lead + latency;
 						target.remaining = static_cast<uint64_t>(end - start + tail);
 						longestLatency = std::max(longestLatency, latency);
 					}
 					uint64_t done = 0;
-					const uint64_t total = static_cast<uint64_t>(end - start + tail) + longestLatency;
-					const auto began = std::chrono::steady_clock::now();
+					const uint64_t total = lead + static_cast<uint64_t>(end - start + tail) + longestLatency;
+					// The frames that a real-time export renders as fast as it can.
+					const uint64_t unpaced =
+						lead - std::min(lead, static_cast<uint64_t>(g_realTimeLeadSeconds * projectRate));
+					auto began = std::chrono::steady_clock::now();
 					render(total,
 						[&](uint32_t frames)
 						{
@@ -1041,11 +1075,14 @@ namespace gnubase::engine
 							done += frames;
 							// Real time: a block is ready when its last frame would have played, so the export takes
 							// as long as playback does. Cancelling stops the wait.
-							if (format.realTime)
+							if (done <= unpaced)
+								began = std::chrono::steady_clock::now();
+							else if (format.realTime)
 							{
 								const auto due = began +
 									std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-										std::chrono::duration<double>(static_cast<double>(done) / projectRate));
+										std::chrono::duration<double>(
+											static_cast<double>(done - unpaced) / projectRate));
 								while (std::chrono::steady_clock::now() < due)
 								{
 									if (job != nullptr)
@@ -1056,16 +1093,12 @@ namespace gnubase::engine
 							}
 							for (Target& target : targets)
 							{
-								uint32_t begin = 0;
-								if (target.skip > 0)
-								{
-									begin = std::min(target.skip, frames);
-									target.skip -= begin;
-								}
-								if (begin >= frames)
+								const auto from = static_cast<uint32_t>(std::min<uint64_t>(target.skip, frames));
+								target.skip -= from;
+								if (from >= frames)
 									continue;
 								const auto count =
-									static_cast<uint32_t>(std::min<uint64_t>(frames - begin, target.remaining));
+									static_cast<uint32_t>(std::min<uint64_t>(frames - from, target.remaining));
 								if (count == 0)
 									continue;
 								target.remaining -= count;
@@ -1082,7 +1115,7 @@ namespace gnubase::engine
 									if (!target.silent)
 										for (int c = 0; c < target.sourceChannels; ++c)
 										{
-											const float* source = audio(c) + begin;
+											const float* source = audio(c) + from;
 											for (uint32_t i = 0; i < count; ++i)
 												target.block[i] += source[i];
 										}
@@ -1097,7 +1130,7 @@ namespace gnubase::engine
 								{
 									for (size_t c = 0; c < channels; ++c)
 									{
-										const float* source = audio(target.firstChannel + static_cast<int>(c)) + begin;
+										const float* source = audio(target.firstChannel + static_cast<int>(c)) + from;
 										for (uint32_t i = 0; i < count; ++i)
 											target.block[(i * channels) + c] = source[i];
 									}
@@ -1247,7 +1280,8 @@ namespace gnubase::engine
 					target.created = static_cast<bool>(detail::openFile(target.path.u8string(), "wbx"));
 				}
 			}
-			Json result = exportRange(context, targets, start, end, tail, format, point);
+			const time::Samples begin = parameters.value("leadIn", false) ? leadStart(snapshot, start) : start;
+			Json result = exportRange(context, targets, begin, start, end, tail, format, point);
 			reserved.done = true;
 			return result;
 		}
@@ -1475,9 +1509,13 @@ namespace gnubase::engine
 				"its path (the plugin slots, strip look-ahead and longest path into its node, or with point the "
 				"latency up to that point), so it starts at start and lines up with the project timeline. tail "
 				"renders up to that many seconds (0 to 60) after end, ending after the last sample a 24-bit file "
-				"doesn't hold as silence. namingScheme names the files by attributes instead (see "
+				"doesn't hold as silence. What still sounds at start from before it, such as reverb, echoes and "
+				"releases, is in the files (reference manual p. 1490): the render plays from the first event, note or "
+				"controller before start and leaves out what comes before start; mute an event to keep its tail out. "
+				"In arranger mode it plays from start. namingScheme names the files by attributes instead (see "
 				"mixdown.namingPreview); name stays the one the name attribute adds. realTime (default false) "
-				"renders as slowly as playback would take, with the plugins in real-time mode instead of offline "
+				"renders as slowly as playback would take, from up to 30 s before start, with the plugins in real-time "
+				"mode instead of offline "
 				"mode, for plugins that need time to settle (reference manual p. 1485). The transport and its "
 				"settings are as before afterwards; a device "
 				"continues running, and separate plugin instances render in offline mode (or in real-time mode with "
@@ -1493,8 +1531,9 @@ namespace gnubase::engine
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)
 			{
-				return engine.startJob(
-					"mixdown.export", mixdownWork(context.parameters(), context.call("project.get")));
+				Json request = context.parameters();
+				request["leadIn"] = true; // what sounds into the range; render in place and freeze leave it out
+				return engine.startJob("mixdown.export", mixdownWork(request, context.call("project.get")));
 			});
 		engine.registerCommand(
 			{"mixdown.namingPreview", 1,

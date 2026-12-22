@@ -3,7 +3,9 @@
 Rendering tracks into audio files that play on the timeline (#116, reference manual pp. 219-220, 1471-1477): render in
 place puts what a track plays onto a new audio track, freeze plays a rendered file instead of a track's instrument and
 plugins. Both render with the offline renderer of the mixdown export ([mixdown.md](mixdown.md)), so a file is
-bit-identical to `mixdown.export` of the same channel and range.
+bit-identical to `mixdown.export` of the same channel and range, but for one thing: a mixdown has what still sounds into
+the range from events before it (#2860). A render in place leaves that out, since the source track still plays those
+events and their tails; a freeze starts at the project's start.
 
 ## Background jobs and track locks
 

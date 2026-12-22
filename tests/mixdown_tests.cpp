@@ -1307,3 +1307,188 @@ TEST_CASE("cancelling a real-time mixdown stops it at once and removes its files
 	CHECK(job.at("state") == "cancelled");
 	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
 }
+
+namespace
+{
+	// Tails into a range (reference manual p. 1490, #2860): the track plays frames 1000 to 5800, and the default delay
+	// repeats that 24000 frames later, so the range hears nothing but the first echo, from its middle on.
+	constexpr int64_t g_tailStart = 26001;
+	constexpr int64_t g_tailEnd = 28500;
+
+	void insertDelay(Session& project, ObjectId channel)
+	{
+		const Json slot = run(project.client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:delay"}})
+							  .at("slot")
+							  .at("id");
+		gnubase::test::waitForPlugin(project.client, slot);
+	}
+
+	std::vector<float> stereoSlice(const std::vector<float>& samples, int64_t start, int64_t end)
+	{
+		REQUIRE(static_cast<int64_t>(samples.size()) >= end * 2);
+		return {samples.begin() + (start * 2), samples.begin() + (end * 2)};
+	}
+
+	// The range of an export of the whole project from its start, which skips the path's latency as well.
+	std::vector<float> rangeOfWhole(Session& project, int64_t start, int64_t end)
+	{
+		const std::string whole =
+			project.exportedFile({{"name", "whole"}, {"start", 0}, {"end", end}, {"sampleFormat", "float32"}});
+		return stereoSlice(readFile(whole).samples, start, end);
+	}
+}
+
+TEST_CASE("a mixdown has the tail of an event before its range, as playback does (#2860)", "[integration]")
+{
+	Session project;
+	const ObjectId channel = project.addTrack("Ramp", 1000, 4800);
+	const std::string through = GENERATE("insert", "send");
+	CAPTURE(through);
+	if (through == "insert")
+	{
+		insertDelay(project, channel);
+	}
+	else
+	{
+		const ObjectId effect =
+			run(project.client, "track.add", {{"type", "effect"}}).at("channel").at("id").get<ObjectId>();
+		run(project.client, "channel.set",
+			{{"channel", channel},
+				{"sends", Json::array({{{"send", 1}, {"destination", effect}, {"on", true}, {"level", 0.0}}})}});
+		insertDelay(project, effect);
+	}
+	// The channel strip and the master hold sound of their own: filters ring and compressors release.
+	const Json strip = {{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"gain", 6.0}}}}}},
+		{"strip", {{"compressor", {{"on", true}, {"threshold", -24.0}}}}}};
+	Json settings = strip;
+	settings["channel"] = channel;
+	run(project.client, "channel.set", settings);
+	settings = strip;
+	const Json state = run(project.client, "project.get");
+	for (const Json& bus : state.at("busses"))
+		if (bus.at("mainMix") == true)
+			settings["bus"] = bus.at("id");
+	run(project.client, "bus.set", settings);
+	const std::vector<float> playback = stereoSlice(rendered(project, 0, g_tailEnd), g_tailStart, g_tailEnd);
+	REQUIRE(peakOf(playback) > 0.01F);
+
+	Json range = {{"sampleFormat", "float32"}};
+	if (GENERATE(true, false))
+		range.update({{"start", g_tailStart}, {"end", g_tailEnd}});
+	else
+		run(project.client, "transport.set", {{"left", g_tailStart}, {"right", g_tailEnd}});
+	const Json file = project.exportMixdown(range).at("files").at(0);
+	// Nothing of what is rendered before the range gets into the file.
+	CHECK(file.at("frames") == g_tailEnd - g_tailStart);
+	CHECK(firstDifference(readFile(file.at("path").get<std::string>()).samples, playback) == -1);
+}
+
+TEST_CASE("a mixdown has the release and the held notes from before its range (#2860)", "[integration]")
+{
+	Session project;
+	const Json added = run(project.client, "track.add",
+		{{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}, {"name", "Synth"}});
+	const Json part = run(
+		project.client, "midiPart.add", {{"track", added.at("track").at("id")}, {"position", 0}, {"length", 96000}});
+	// In samples at 120 bpm: a note from 0 to 12000, and one from 24000 to 48000.
+	run(project.client, "note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes",
+				{{{"position", 0}, {"length", 860160}, {"pitch", 60}, {"velocity", 0.8}},
+					{{"position", 1720320}, {"length", 1720320}, {"pitch", 64}, {"velocity", 0.8}}}}});
+	const auto [start, end] = GENERATE(std::pair<int64_t, int64_t>{12100, 14000}, // in the first one's release
+		std::pair<int64_t, int64_t>{30000, 33000});                               // while the second one sounds
+	CAPTURE(start);
+	const std::vector<float> expected = rangeOfWhole(project, start, end);
+	REQUIRE(peakOf(expected) > 0.01F);
+	const std::string range = project.exportedFile({{"start", start}, {"end", end}, {"sampleFormat", "float32"}});
+	CHECK(firstDifference(readFile(range).samples, expected) == -1);
+}
+
+TEST_CASE("a mixdown's tails from before its range line up behind a path's latency (#2860)", "[integration]")
+{
+	Session project;
+	const ObjectId delayed = project.addTrack("Delayed", 1000, 4800);
+	const ObjectId other = project.addTrack("Other", 27000, 4800);
+	insertDelay(project, delayed);
+	const Json limiter = run(project.client, "plugin.insert", {{"channel", delayed}, {"plugin", "builtin:limiter"}});
+	gnubase::test::waitForPlugin(project.client, limiter.at("slot").at("id"));
+	const std::vector<float> expected = rangeOfWhole(project, g_tailStart, g_tailEnd);
+	REQUIRE(peakOf(expected) > 0.01F);
+	const Json range = {{"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
+	CHECK(firstDifference(readFile(project.exportedFile(range)).samples, expected) == -1);
+
+	// Several channels, a file per speaker: each has its own tail and latency.
+	Json split = range;
+	split.update({{"channels", {delayed, other}}, {"channelMode", "split"}, {"tail", 0.5}});
+	Json whole = split;
+	whole.update({{"start", 0}, {"name", "whole"}});
+	const Json files = project.exportMixdown(split).at("files");
+	const Json wholes = project.exportMixdown(whole).at("files");
+	REQUIRE(files.size() == 4);
+	REQUIRE(wholes.size() == 4);
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		CAPTURE(i);
+		const std::vector<float> all = readFile(wholes[i].at("path").get<std::string>()).samples;
+		REQUIRE(static_cast<int64_t>(all.size()) > g_tailStart);
+		const std::vector<float> samples = readFile(files[i].at("path").get<std::string>()).samples;
+		CHECK(peakOf(samples) > 0.01F);
+		CHECK(firstDifference(samples, {all.begin() + g_tailStart, all.end()}) == -1);
+	}
+}
+
+TEST_CASE("a muted event before a mixdown's range leaves no tail in it (#2860)", "[integration]")
+{
+	Session project;
+	insertDelay(project, project.addTrack("Ramp", 1000, 4800));
+	const Json event = run(project.client, "project.get").at("audioEvents").at(0).at("id");
+	run(project.client, "event.set", {{"events", {event}}, {"mute", true}});
+	const Json range = {{"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
+	CHECK(peakOf(readFile(project.exportedFile(range)).samples) == 0.0F);
+	run(project.client, "event.set", {{"events", {event}}, {"mute", false}});
+	CHECK(peakOf(readFile(project.exportedFile(range)).samples) > 0.01F);
+}
+
+TEST_CASE("a real-time mixdown plays what is before its range in real time too (#2860)", "[integration]")
+{
+	Session project;
+	insertDelay(project, project.addTrack("Ramp", 1000, 4800));
+	Json range = {{"name", "offline"}, {"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
+	const std::vector<float> offline = readFile(project.exportedFile(range)).samples;
+	REQUIRE(peakOf(offline) > 0.01F);
+	range.update({{"name", "realtime"}, {"realTime", true}});
+	const auto begin = std::chrono::steady_clock::now();
+	const std::string realTime = project.exportedFile(range);
+	// From the event's start at 1000 to the range's end: 0.57 s, of which the range is 0.05 s.
+	CHECK(std::chrono::steady_clock::now() - begin >= std::chrono::milliseconds(550));
+	CHECK(firstDifference(readFile(realTime).samples, offline) == -1);
+}
+
+TEST_CASE("cancelling a mixdown before it reaches its range leaves no files (#2860)", "[integration]")
+{
+	Session project;
+	project.addTrack("Ramp", 0);
+	const double rate = run(project.client, "project.get").at("sampleRate").get<double>();
+	// A minute of what is before the range, half of it in real time: the job ends only by its cancellation.
+	const auto start = static_cast<int64_t>(rate * 60.0);
+	const Json finished = gnubase::test::whileHeld(project.engine, project.client, "mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "late"}, {"start", start}, {"end", start + 1000},
+			{"realTime", true}},
+		[&](uint64_t job) { run(project.client, "job.cancel", {{"job", job}}); });
+	CHECK(finished.at("state") == "cancelled");
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+}
+
+TEST_CASE("a mixdown in arranger mode plays its chain from the range's start (#2860)", "[integration]")
+{
+	// What comes before a position in the chain isn't what is before it on the timeline.
+	Session project;
+	insertDelay(project, project.addTrack("Ramp", 1000, 4800));
+	const Json event = run(project.client, "arranger.add", {{"position", 0}, {"end", 1720320 * 4}}).at("event");
+	run(project.client, "arranger.setChain", {{"addEvents", {event.at("id")}}});
+	const Json range = {{"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
+	CHECK(peakOf(readFile(project.exportedFile(range)).samples) > 0.01F);
+	run(project.client, "arranger.setMode", {{"mode", true}});
+	CHECK(peakOf(readFile(project.exportedFile(range)).samples) == 0.0F);
+}
