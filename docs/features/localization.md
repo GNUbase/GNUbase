@@ -269,6 +269,10 @@ mode, and checks the channel settings window's title.
   voices, grid positions and channel labels come from the table, the last with their numbers as named arguments. The
   color picker's labels come from `colorPicker.*`. `tests/color_tests.cpp` audits the project colors setup dialog on
   all three tabs with an inserted color and the event colors setup dialog for all six schemes in pseudo mode.
+- **Chord track dialogs.** Create Chord Events and Map to Chord Track take their titles, labels, buttons and mapping
+  modes from the table (`chordTrack.*` and `common.*`). Neither dialog has user data or text built in C++ or Lua.
+  `tests/localizeddialogs_ui_tests.cpp` opens both from Project > Chord Track for a selected MIDI part in pseudo mode
+  and audits their titles, labels and drop-down options.
 - **MIDI Controller Setup.** `resources/ui/midi-controller-setup.rml` takes its title, labels, buttons, tree folders and
   Global choice from the table (`controllerSetup.*` and `common.*`). Its Lua translates the Control Changes, Registered
   Controllers and Assignable Controllers folders and the Bank entries with the bank number as a named argument;

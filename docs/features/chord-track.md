@@ -132,12 +132,13 @@ chord track is muted. The notes themselves stay as they are.
   (`chordAudition`).
 - **Add Track** has Chord, once per project: a second one is refused with the engine's message.
 - **Project > Chord Track**: Chords to MIDI (`track.chordsToMidiSelected`: `chord.toMidi` onto the first selected MIDI
-  or instrument track), Create Chord Events (`track.createChordEventsSelected`: `chord.fromAudio` from audio events,
-  and `chord.fromMidi` from MIDI parts with the options of the Create Chord Events dialog, `create-chord-events.rml`),
-  Map to Chord Track (`track.mapToChordTrackSelected`, with the mapping mode of `map-to-chord-track.rml`) and Assign
-  Voices to Notes (`track.assignVoicesSelected`). They take the selected MIDI parts and audio events (pp. 1341-1344),
-  or with none selected those of the selected tracks; audio events in audio parts never count (p. 1344), and selected
-  audio parts are a selection of nothing, not a reason to fall back to the tracks.
+  or instrument track), Create Chord Events (`track.createChordEventsSelected`: `chord.fromAudio` from audio events, and
+  `chord.fromMidi` from MIDI parts with the options of the Create Chord Events dialog, `create-chord-events.rml`), Map
+  to Chord Track (`track.mapToChordTrackSelected`, with the mapping mode of `map-to-chord-track.rml`) and Assign Voices
+  to Notes (`track.assignVoicesSelected`). They take the selected MIDI parts and audio events (pp. 1341-1344), or with
+  none selected those of the selected tracks; audio events in audio parts never count (p. 1344), and selected audio
+  parts are a selection of nothing, not a reason to fall back to the tracks. Both dialogs take their titles, labels,
+  buttons and mapping modes from the string table (`chordTrack.*`, [localization.md](localization.md)).
 - **The Inspector's Chords section** has a MIDI or instrument track's Follow Chord Track, the voice and master of
   Single Voice, This Track's Voicings and Live Input while the project has a chord track; the chord track's own
   **Chord Track section** has Adaptive Voicings, Automatic Scales, Acoustic Feedback, the voicing library and its
@@ -153,17 +154,20 @@ track, timeline order, voicings and scales, the settings, undo, the track's remo
 a bar long off the bar line, Follow Chord Track over reference progressions, on drum-mapped tracks, with Mute Chord
 Track, Shift Chords, voicing libraries, This Track's Voicings and Single Voice with a master, follow settings that go
 with their track and come with its copy, Create Chord Events with Detect Arpeggios and Interpret Sustain Pedal, Map to
-Chord Track and Assign Voices to Notes, each note moved to its chord's voicing and given that voicing's voice, chord events from a synthesized audio file and after its removal, recorded chord
-events, also a cycle recording's laps and from a track that only monitors (whose input stays in its retrospective
-buffer, which a later recording's catch range and an insert of the buffer don't make chord events from again), Live
-Input (also two keys on one note) and auditioning on the dummy device with the note probe, note-offs that don't fit, a
-held chord on a removed or frozen audition track and the refusal to audition on a frozen one, Acoustic Feedback (also on
-a MIDI track's channel), and saving and loading, also of a hand-edited file. `tests/chordtrack_ui_tests.cpp`: Add
-Track's Chord page and its refusal of a second one, drawing, typing, dragging, double-clicking and erasing chord events
-on the lane, the scale lane, the track list's chord track controls, Project > Chord Track's items and dialogs, whose
-options reach the commands, on the selected parts (a selected audio part counts as one, also for Map to Chord Track and
-Assign Voices to Notes with a MIDI track selected) or the selected tracks' parts and loose audio events, pressing chord
-and scale events with Acoustic Feedback, and the Inspector's chord settings.
+Chord Track and Assign Voices to Notes, each note moved to its chord's voicing and given that voicing's voice, chord
+events from a synthesized audio file and after its removal, recorded chord events, also a cycle recording's laps and
+from a track that only monitors (whose input stays in its retrospective buffer, which a later recording's catch range
+and an insert of the buffer don't make chord events from again), Live Input (also two keys on one note) and auditioning
+on the dummy device with the note probe, note-offs that don't fit, a held chord on a removed or frozen audition track
+and the refusal to audition on a frozen one, Acoustic Feedback (also on a MIDI track's channel), and saving and loading,
+also of a hand-edited file. `tests/chordtrack_ui_tests.cpp`: Add Track's Chord page and its refusal of a second one,
+drawing, typing, dragging, double-clicking and erasing chord events on the lane, the scale lane, the track list's chord
+track controls, Project > Chord Track's items and dialogs, whose options reach the commands, on the selected parts (a
+selected audio part counts as one, also for Map to Chord Track and Assign Voices to Notes with a MIDI track selected) or
+the selected tracks' parts and loose audio events, pressing chord and scale events with Acoustic Feedback, and the
+Inspector's chord settings. `tests/localizeddialogs_ui_tests.cpp` opens the Create Chord Events and Map to Chord Track
+dialogs from Project > Chord Track for a selected MIDI part in pseudo mode and audits their titles, labels and drop-down
+options.
 
 ## Not yet
 
