@@ -1044,11 +1044,12 @@ TEST_CASE("a plugin instrument's named keys are its sounds in use", "[integratio
 	f.call("channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
 	const auto announced = gnubase::test::waitForEvent(
 		f.client, "editor.changed", [](const Json& view) { return view.at("soundsInUse").is_array(); });
-	REQUIRE(announced);
-	CHECK(announced->at("soundsInUse") == Json::array({36, 38}));
-	CHECK(announced->at("soundNames").at(36) == "Kick");
-	CHECK(announced->at("soundNames").at(38) == "Snare");
-	CHECK(announced->at("soundNames").at(40) == "");
+	REQUIRE(announced.has_value());
+	const Json view = announced.value_or(Json());
+	CHECK(view.at("soundsInUse") == Json::array({36, 38}));
+	CHECK(view.at("soundNames").at(36) == "Kick");
+	CHECK(view.at("soundNames").at(38) == "Snare");
+	CHECK(view.at("soundNames").at(40) == "");
 
 	// Create Drum Map from Instrument (p. 1238), for a MIDI track playing to it.
 	const Json midi = f.call("track.add", {{"type", "midi"}}).at("track");

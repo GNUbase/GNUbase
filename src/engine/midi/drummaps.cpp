@@ -135,8 +135,8 @@ namespace gnubase::engine::midi
 			require(track.type == TrackType::Midi || track.type == TrackType::Instrument,
 				"only MIDI and instrument tracks have a drum map");
 			const std::optional<InstrumentSounds> instrument = instrumentSounds(project, id);
-			require(
-				instrument.has_value(), "track " + std::to_string(id) + " plays no instrument that tells its sounds");
+			if (!instrument)
+				throw CommandError("track " + std::to_string(id) + " plays no instrument that tells its sounds");
 			require(!instrument->names.empty(), "the instrument of track " + std::to_string(id) + " has no sounds");
 			DrumMap map = emptyDrumMap();
 			map.name = project.trackById.at(instrument->track).name;
