@@ -1196,6 +1196,20 @@ namespace gnubase::engine
 			type == ControllerType::Registered || type == ControllerType::Assignable;
 	}
 
+	// Where a controller event was before quantizing moved it with a note (#2812), where quantizing put it, and the
+	// note it followed.
+	struct ControllerQuantizeOrigin
+	{
+		time::Ticks position = 0;
+		time::Ticks movedTo = 0;
+		ObjectId note = 0;
+	};
+
+	inline bool operator==(const ControllerQuantizeOrigin& a, const ControllerQuantizeOrigin& b)
+	{
+		return std::tie(a.position, a.movedTo, a.note) == std::tie(b.position, b.movedTo, b.note);
+	}
+
 	struct Controller
 	{
 		ObjectId id = 0;
@@ -1209,6 +1223,7 @@ namespace gnubase::engine
 		bool muted = false;                            // Articulation: muted (#1684, p. 1289), it selects no sound slot
 		ControllerCurve curve = ControllerCurve::Step; // canCurve types: how it changes from the event before it
 		double bend = 0.0; // canCurve types: -1 to 1, a ramp's curve, 0 straight (p. 1182); positive bulges up
+		std::optional<ControllerQuantizeOrigin> quantizeOrigin; // set while quantizing moved it with a note
 	};
 
 	// Holds notes and controllers on an instrument or MIDI track. Notes and controllers outside it are not played.
@@ -2788,9 +2803,9 @@ namespace gnubase::engine
 	inline bool operator==(const Controller& a, const Controller& b)
 	{
 		return std::tie(a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted,
-				   a.curve, a.bend) ==
+				   a.curve, a.bend, a.quantizeOrigin) ==
 			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted, b.curve,
-				b.bend);
+				b.bend, b.quantizeOrigin);
 	}
 
 	// A MIDI part's own properties, without its notes and controllers.

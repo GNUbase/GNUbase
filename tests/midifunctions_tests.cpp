@@ -55,8 +55,8 @@ namespace
 		PartBuilder& controller(
 			ObjectId id, Ticks position, ControllerType type, int number, uint32_t value, int channel = 0)
 		{
-			part.controllers[id] = Controller{
-				id, position, type, static_cast<uint16_t>(number), value, static_cast<uint8_t>(channel), {}, {}};
+			part.controllers[id] = Controller{id, position, type, static_cast<uint16_t>(number), value,
+				static_cast<uint8_t>(channel), {}, {}, {}, {}, {}, {}};
 			return *this;
 		}
 
