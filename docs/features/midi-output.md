@@ -56,8 +56,9 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
   Preferences MIDI page to request that reset when playback or a count-in stops. Both Stop and Start/Stop use it,
   including a stop followed by a restart before another audio block. Automatic stops, such as Stop after Automatic Punch
   Out, reset on the first stopped block. With the preference off, stopping still ends notes as before and puts back
-  only the pedals, modulation and pitch bend that playback left away from rest ([playback.md](playback.md)). Automatic resets queue hardware messages through the same sender as playback; the audio
-  thread never opens ports, locks or sends to the hardware itself.
+  only the pedals, modulation and pitch bend that playback left away from rest ([playback.md](playback.md)). Automatic
+  resets queue hardware messages through the same sender as playback; the audio thread never opens ports, locks or
+  sends to the hardware itself.
 - **The events** are the ones the track's channel sends to an instrument: its parts' and its input's, after its MIDI
   modifiers, inserts and mute, on the track's MIDI channel (`midiChannel`, [mixer.md](mixer.md)), with the note-offs it
   sends where playback stops or jumps, and its program, bank, MIDI volume and pan. They become MIDI 1.0 messages as
