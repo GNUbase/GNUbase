@@ -135,6 +135,39 @@ namespace gnubase::engine
 		return parameters;
 	}
 
+	const char* automationGroup(const AutomationTarget& target)
+	{
+		switch (target.type)
+		{
+		case AutomationTargetType::Volume:
+			return "volume";
+		case AutomationTargetType::Pan:
+		case AutomationTargetType::PanLeft:
+		case AutomationTargetType::PanRight:
+			return "pan";
+		case AutomationTargetType::Mute:
+			return "mute";
+		case AutomationTargetType::SendLevel:
+		case AutomationTargetType::SendOn:
+		case AutomationTargetType::SendPreFader:
+			return "sends";
+		case AutomationTargetType::Plugin:
+			return "inserts";
+		case AutomationTargetType::Strip:
+			if (isPreSection(target.parameter))
+				return "others";
+			return target.parameter < StripParameter::GateOn ? "eq" : "dynamics";
+		case AutomationTargetType::Instrument:
+		case AutomationTargetType::MidiEffect:
+		case AutomationTargetType::Controller:
+		case AutomationTargetType::PitchBend:
+		case AutomationTargetType::ChannelPressure:
+		case AutomationTargetType::PolyPressure:
+			break;
+		}
+		return "others";
+	}
+
 	const processors::ParameterInfo* findStripParameter(uint32_t id)
 	{
 		const std::vector<processors::ParameterInfo>& list = stripParameters();

@@ -5480,6 +5480,9 @@ namespace gnubase::engine
 	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
 		const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write)
 	{
+		// Suspend Write (p. 892) keeps the parameter's group out of every pass, also of lanes not there yet.
+		if (project.automationSettings.suspendWrite.count(automationGroup(target)) != 0)
+			return false;
 		AutomationLane* lane = laneOf(project, trackId, target);
 		// trackId is a bus when no track has it (#2339); a bus has the default track's musical time base.
 		const bool onBus = project.trackById.count(trackId) == 0;
@@ -5880,6 +5883,41 @@ namespace gnubase::engine
 			writeTrim(project, lane, pass.before, pass.trimCurve);
 		m_automationPasses.erase(lane.id);
 		context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+		// A one-shot fill option is off again after its pass, once no lane of it writes any more (pp. 891-892).
+		if (held ||
+			std::any_of(m_automationPasses.begin(), m_automationPasses.end(),
+				[](const auto& each) { return each.second.active; }))
+			return;
+		bool spent = false;
+		for (const FillSetting& fill : g_fillSettings)
+			if (m_automationSettings.*fill.once)
+			{
+				m_automationSettings.*fill.on = false;
+				m_automationSettings.*fill.once = false;
+				spent = true;
+			}
+		if (spent)
+			context.emit("automation.changed", automationSettingsJson());
+	}
+
+	Json ProjectModel::automationSettingsJson() const
+	{
+		const AutomationUserSettings& settings = m_automationSettings;
+		Json result = toJson(m_project.automationSettings);
+		result.update({{"followsEvents", settings.followsEvents}, {"virginTerritory", m_project.virginTerritory},
+			{"writeMode", automationWriteModeName(settings.writeMode)}, {"trim", settings.trim}});
+		for (const FillSetting& fill : g_fillSettings)
+		{
+			result[fill.name] = settings.*fill.on;
+			result[fill.onceName] = settings.*fill.once;
+		}
+		Json writing = Json::array();
+		for (const auto& [id, pass] : m_automationPasses)
+			if (pass.active)
+				writing.push_back(id);
+		result["writingLanes"] = std::move(writing);
+		result["writingDeltas"] = writingDeltas();
+		return result;
 	}
 
 	std::vector<ObjectId> ProjectModel::punchOutPasses(
@@ -8436,7 +8474,9 @@ namespace gnubase::engine
 		// fill options of the Operations page (#122, reference manual pp. 884-891) are the user's, kept across
 		// projects; virginTerritory and the Settings page's options (pp. 893-894) are the project's.
 		const Json writeModeSchema = enumSchema({"touch", "latch", "crossover"});
-		const Json settingsProperties = {{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema},
+		const Json groupsSchema =
+			arraySchema(enumSchema({"volume", "pan", "eq", "dynamics", "sends", "inserts", "mute", "others"}));
+		Json settingsProperties = {{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema},
 			{"writeMode", writeModeSchema}, {"trim", booleanSchema}, {"fillToPunch", booleanSchema},
 			{"fillToStart", booleanSchema}, {"fillToEnd", booleanSchema}, {"fillLoop", booleanSchema},
 			{"fillGaps", booleanSchema}, {"showDataOnTracks", booleanSchema},
@@ -8445,12 +8485,11 @@ namespace gnubase::engine
 			{"returnTime", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 10.0}}},
 			{"reductionLevel", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 100.0}}},
 			{"spikeDetectionRange", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 200.0}}},
-			{"freezeTrim", enumSchema({"manually", "onPassEnd", "onLeavingTrimMode"})}};
-		const Json settings = objectSchema(settingsProperties,
-			{"followsEvents", "virginTerritory", "writeMode", "trim", "fillToPunch", "fillToStart", "fillToEnd",
-				"fillLoop", "fillGaps", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite",
-				"lastTouchedParameter", "returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim"});
-		const Json settingsResult = {{"type", "object"},
+			{"freezeTrim", enumSchema({"manually", "onPassEnd", "onLeavingTrimMode"})}, {"suspendRead", groupsSchema},
+			{"suspendWrite", groupsSchema}};
+		for (const FillSetting& fill : g_fillSettings)
+			settingsProperties[fill.onceName] = booleanSchema;
+		Json settingsResult = {{"type", "object"},
 			{"properties",
 				{{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema}, {"writeMode", writeModeSchema},
 					{"trim", booleanSchema}, {"fillToPunch", booleanSchema}, {"fillToStart", booleanSchema},
@@ -8468,23 +8507,14 @@ namespace gnubase::engine
 				{"followsEvents", "virginTerritory", "writeMode", "trim", "fillToPunch", "fillToStart", "fillToEnd",
 					"fillLoop", "fillGaps", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite",
 					"lastTouchedParameter", "returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim",
-					"writingLanes", "writingDeltas"}}};
-		const auto settingsJson = [this]()
+					"suspendRead", "suspendWrite", "writingLanes", "writingDeltas"}}};
+		for (const char* name : {"suspendRead", "suspendWrite"})
+			settingsResult["properties"][name] = groupsSchema;
+		for (const FillSetting& fill : g_fillSettings)
 		{
-			const AutomationUserSettings& settings = m_automationSettings;
-			Json result = toJson(m_project.automationSettings);
-			result.update({{"followsEvents", settings.followsEvents}, {"virginTerritory", m_project.virginTerritory},
-				{"writeMode", automationWriteModeName(settings.writeMode)}, {"trim", settings.trim},
-				{"fillToPunch", settings.fillToPunch}, {"fillToStart", settings.fillToStart},
-				{"fillToEnd", settings.fillToEnd}, {"fillLoop", settings.fillLoop}, {"fillGaps", settings.fillGaps}});
-			Json writing = Json::array();
-			for (const auto& [id, pass] : m_automationPasses)
-				if (pass.active)
-					writing.push_back(id);
-			result["writingLanes"] = std::move(writing);
-			result["writingDeltas"] = writingDeltas();
-			return result;
-		};
+			settingsResult["properties"][fill.onceName] = booleanSchema;
+			settingsResult["required"].push_back(fill.onceName);
+		}
 		addControl(engine,
 			{"automation.get", 1,
 				"The automation settings. followsEvents (default false): when an audio event or MIDI part moves, the "
@@ -8504,7 +8534,16 @@ namespace gnubase::engine
 				"curve (automationLane.set's trim), kept apart from the curve until it is frozen, see freezeTrim. "
 				"fillToPunch, fillToStart, fillToEnd, "
 				"fillLoop and fillGaps (default false; pp. 890-891): the fill options, what a punch out writes across "
-				"their sections of a lane. The rest are the automation panel's Settings page (reference manual "
+				"their sections of a lane. fillToPunchOnce, fillToStartOnce, fillToEndOnce, fillLoopOnce and "
+				"fillGapsOnce (default false; pp. 891-892): the fill option is one shot, on for the next write pass "
+				"only and off, with this flag, once no lane writes any more; without it, it stays on (continuous "
+				"fill). suspendRead and suspendWrite (default none; p. 892): the parameter groups whose automation "
+				"doesn't play, or isn't written, on any track or bus, as if each of their lanes had "
+				"automationLane.set's flag, and also lanes added later: volume, pan, eq (the equalizer's "
+				"parameters), dynamics (the channel strip's gate, compressor and limiter), sends, inserts (the "
+				"plugins in insert slots), mute and others (the pre section, instruments, MIDI effects and MIDI "
+				"controllers). They are saved with the project. The rest are the automation panel's Settings page "
+				"(reference manual "
 				"pp. 893-894), saved with the project: showDataOnTracks (default true), whether audio waveforms or "
 				"MIDI "
 				"events show on automation tracks; continueOnTransportJump (default false), whether writing automation "
@@ -8529,19 +8568,22 @@ namespace gnubase::engine
 				"showDataOnTracks and revealOnWrite have no effect yet: they are stored until the behavior "
 				"they belong to exists.",
 				objectSchema({}), settingsResult, true},
-			[settingsJson](CommandContext&) { return settingsJson(); });
+			[this](CommandContext&) { return automationSettingsJson(); });
 		// Only a change of virginTerritory or the Settings page's options changes the project (project.revision): the
 		// rest are the user's settings.
 		// A transaction can run it, and if the transaction fails, addEdit puts them back.
 		CommandInfo setInfo{"automation.set", 1,
 			"Changes the automation settings (see automation.get). The user's settings (followsEvents, the write "
-			"mode, trim and the fill options) stay when a new project starts; virginTerritory and the Settings page's "
-			"options are saved with the project. None is an undo step, and run on its own only a change of the "
+			"mode, trim and the fill options) stay when a new project starts; virginTerritory, the Settings page's "
+			"options, suspendRead and suspendWrite are saved with the project. What is given changes: suspendRead "
+			"and suspendWrite replace their lists, a fill option switched off loses its one-shot flag, and "
+			"suspending the writing of a group punches its running write passes out. None is an undo step, and run on "
+			"its own only a change of the "
 			"project's changes the project (project.revision); in a transaction, the transaction counts as a "
 			"change.",
 			// What is given changes; the rest stays as it is.
 			objectSchema(settingsProperties), settingsResult, false};
-		Handler set = [this, settingsJson](Project& project, CommandContext& context)
+		Handler set = [this](Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
 			AutomationUserSettings& settings = m_automationSettings;
@@ -8551,12 +8593,20 @@ namespace gnubase::engine
 			if (parameters.contains("writeMode"))
 				settings.writeMode = automationWriteModeFromName(parameters.at("writeMode").get<std::string>());
 			settings.trim = parameters.value("trim", settings.trim);
-			settings.fillToPunch = parameters.value("fillToPunch", settings.fillToPunch);
-			settings.fillToStart = parameters.value("fillToStart", settings.fillToStart);
-			settings.fillToEnd = parameters.value("fillToEnd", settings.fillToEnd);
-			settings.fillLoop = parameters.value("fillLoop", settings.fillLoop);
-			settings.fillGaps = parameters.value("fillGaps", settings.fillGaps);
-			Json result = settingsJson();
+			for (const FillSetting& fill : g_fillSettings)
+			{
+				settings.*fill.on = parameters.value(fill.name, settings.*fill.on);
+				settings.*fill.once = settings.*fill.on && parameters.value(fill.onceName, settings.*fill.once);
+			}
+			std::vector<ObjectId> suspended;
+			for (const auto& [id, pass] : m_automationPasses)
+				if (pass.active &&
+					project.automationSettings.suspendWrite.count(automationGroup(project.automation.at(id).target)) !=
+						0)
+					suspended.push_back(id);
+			for (const ObjectId id : suspended)
+				endPassOfLane(project, context, id);
+			Json result = automationSettingsJson();
 			context.emit("automation.changed", result);
 			return result;
 		};

@@ -469,3 +469,56 @@ TEST_CASE("automation.syncLaps punches out the passes a cycle lap ended, without
 		CHECK(offline.writing(offline.lane(volumeTarget())));
 	}
 }
+
+TEST_CASE("a one-shot fill option is off again once its pass ends (pp. 891-892)", "[unit]")
+{
+	Offline offline;
+	const Json volume = run(offline.client, "automationLane.add",
+		{{"track", offline.track}, {"target", volumeTarget()},
+			{"write",
+				true}}).at("lane");
+	run(offline.client, "automationLane.add", {{"track", offline.track}, {"target", preGainTarget()}, {"write", true}});
+	const auto settings = [&] { return run(offline.client, "automation.get"); };
+
+	// Without the option on there is no one shot.
+	CHECK(run(offline.client, "automation.set", {{"fillToEndOnce", true}}).at("fillToEndOnce") == false);
+	run(offline.client, "automation.set", {{"fillToEnd", true}, {"fillToEndOnce", true}, {"fillToStart", true}});
+
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	run(offline.client, "parameter.set", {{"channel", offline.channel}, {"target", preGainTarget()}, {"value", 4.0}});
+	// One lane punches out while the other still writes: the pass goes on.
+	run(offline.client, "automationLane.set", {{"lane", volume.at("id")}, {"write", false}});
+	CHECK(settings().at("fillToEnd") == true);
+	CHECK(settings().at("fillToEndOnce") == true);
+	run(offline.client, "transport.stop");
+	CHECK(settings().at("fillToEnd") == false);
+	CHECK(settings().at("fillToEndOnce") == false);
+	CHECK(settings().at("fillToStart") == true); // continuous fill stays on
+	// The last lane's pass still filled to the end.
+	CHECK(offline.lane(preGainTarget()).at("points").back().at("position").get<int64_t>() > 4800);
+
+	// Switching an option off takes its one shot with it.
+	run(offline.client, "automation.set", {{"fillLoop", true}, {"fillLoopOnce", true}});
+	CHECK(run(offline.client, "automation.set", {{"fillLoop", false}}).at("fillLoopOnce") == false);
+}
+
+TEST_CASE("Suspend Write of a parameter group punches it out and keeps it out of passes (p. 892)", "[unit]")
+{
+	Offline offline;
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	CHECK(offline.writing(offline.lane(volumeTarget())));
+
+	run(offline.client, "automation.set", {{"suspendWrite", {"volume", "mute"}}});
+	CHECK(!offline.writing(offline.lane(volumeTarget())));
+	const Json points = offline.lane(volumeTarget()).at("points");
+	run(offline.client, "audio.render", {{"frames", 4800}});
+	// Neither the lane there is nor one not there yet is written; other groups are.
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -12.0}, {"mute", true}});
+	CHECK(offline.lane(volumeTarget()).at("points") == points);
+	CHECK(offline.lane({{"type", "mute"}}) == nullptr);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"pan", 0.5}});
+	CHECK(offline.lane({{"type", "pan"}}) != nullptr);
+}

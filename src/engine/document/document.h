@@ -1811,12 +1811,6 @@ namespace gnubase::engine
 		std::map<ObjectId, AutomationPoint> trim;
 	};
 
-	// Whether a lane's curve plays: read on and not suspended.
-	inline bool readsAutomation(const AutomationLane& lane)
-	{
-		return lane.read && !lane.suspendRead;
-	}
-
 	// Linked channels (reference manual pp. 457-461, docs/features/link-groups.md): a change to one of them goes to the
 	// others, for the settings the group links. A channel is in one link group at most. A VCA fader that controls the
 	// group (pp. 515-519) adds its volume to theirs and passes its mute, solo, listen, monitor and record buttons on.
@@ -2258,7 +2252,26 @@ namespace gnubase::engine
 		double reductionLevel = 50.0;             // percent, 0 to 100
 		double spikeDetectionRange = 0.0;         // milliseconds, 0 to 200
 		std::string freezeTrim = "manually";      // manually, onPassEnd, onLeavingTrimMode
+		// The Operations page's Suspend Read and Suspend Write (p. 892): the parameter groups (g_automationGroups)
+		// whose lanes don't play, or aren't written, whatever the lanes' own flags say.
+		std::set<std::string> suspendRead;
+		std::set<std::string> suspendWrite;
 	};
+
+	// The automation panel's parameter groups (reference manual p. 892).
+	inline constexpr std::array<const char*, 8> g_automationGroups = {
+		"volume", "pan", "eq", "dynamics", "sends", "inserts", "mute", "others"};
+
+	// The group of a target: the equalizer's and the channel strip's (dynamics) sections, the audio sends, the
+	// plugins in insert slots; others: the pre section, instruments, MIDI effects and MIDI controllers.
+	const char* automationGroup(const AutomationTarget& target);
+
+	// Whether a lane's curve plays: read on, and neither the lane's nor its group's reading suspended.
+	inline bool readsAutomation(const AutomationLane& lane, const AutomationSettings& settings)
+	{
+		return lane.read && !lane.suspendRead &&
+			(settings.suspendRead.empty() || settings.suspendRead.count(automationGroup(lane.target)) == 0);
+	}
 
 	// Where MIDI controller data that a record-enabled track receives while it writes automation goes (reference
 	// manual p. 1184): into its MIDI part or onto an automation track of the controller.

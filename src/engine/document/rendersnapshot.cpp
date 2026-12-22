@@ -805,7 +805,8 @@ namespace gnubase::engine
 			// tracks' mute lanes don't play (compile leaves them out).
 			std::set<ObjectId> automated;
 			for (const auto& [id, lane] : project.automation)
-				if (lane.target.type == AutomationTargetType::Mute && readsAutomation(lane) && !lane.points.empty() &&
+				if (lane.target.type == AutomationTargetType::Mute &&
+					readsAutomation(lane, project.automationSettings) && !lane.points.empty() &&
 					!folderHas(project, lane.track, &Track::mute))
 					automated.insert(lane.track);
 			for (size_t i = 0; i < count; ++i)
@@ -1506,11 +1507,11 @@ namespace gnubase::engine
 		{
 			const Channel& each = project.channels.at(id);
 			const auto lane = std::find_if(project.automation.begin(), project.automation.end(),
-				[&each](const auto& entry)
+				[&each, &project](const auto& entry)
 				{
 					const AutomationLane& candidate = entry.second;
 					return candidate.track == each.track && candidate.target.type == AutomationTargetType::Volume &&
-						readsAutomation(candidate) && !candidate.points.empty();
+						readsAutomation(candidate, project.automationSettings) && !candidate.points.empty();
 				});
 			if (lane == project.automation.end())
 				factor *= volumeGain(each.volume);
@@ -2120,7 +2121,7 @@ namespace gnubase::engine
 			if (lane.bus != 0)
 			{
 				// A bus's strip parameters (#2339): playedPoints' gaps are the sections' static values.
-				if (readsAutomation(lane) && !lane.points.empty())
+				if (readsAutomation(lane, project.automationSettings) && !lane.points.empty())
 					snapshot->busses[static_cast<size_t>(busIndex.at(lane.bus))].automation.push_back(
 						{lane.target, playedPoints(project, lane, 0.0, false)});
 				continue;
@@ -2144,7 +2145,8 @@ namespace gnubase::engine
 				channel = instrument != nullptr && !instrument->frozen ? trackChannel.find(instrument->id)
 																	   : trackChannel.end();
 			}
-			if (!readsAutomation(lane) || lane.points.empty() || (channel == trackChannel.end() && !vca) ||
+			if (!readsAutomation(lane, project.automationSettings) || lane.points.empty() ||
+				(channel == trackChannel.end() && !vca) ||
 				(track.frozen && !afterFreeze(lane.target, *track.frozen, project.channels.at(track.channel))))
 				continue;
 			// A muted folder wins over the mute lanes of the tracks inside it (#2726).
