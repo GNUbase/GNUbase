@@ -451,6 +451,8 @@ namespace gnubase::engine
 					missing.push_back(media.id);
 					continue;
 				}
+				// Used where it is: an export made before the last save is no new file.
+				forgetOlderWrittenFile(*fits);
 				relink.push_back(
 					{{"media", media.id}, {"path", fits->u8string()}, {"from", media.path}, {"length", frames}});
 				found.push_back(media.id);

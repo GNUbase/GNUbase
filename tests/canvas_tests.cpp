@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -706,6 +707,50 @@ TEST_CASE("a curve leaves its gaps empty: after a terminator, and in virgin terr
 	// terminator.
 	curve.SetAttribute("start", 6000);
 	CHECK(lines() == Lines{{50.0F, 150.0F}});
+}
+
+TEST_CASE("a curve's Bezier handle is a square half way along its segment, on its line", "[unit]")
+{
+	OneWindow fixture;
+	fixture.show("curve { width: 400dp; height: 100dp; color: #ff0000; stroke-color: #0000ff; stroke-width: 2dp; }",
+		R"(<curve id="curve" scale="10"/>)");
+	auto& curve = fixture.element<ui::Curve>("curve");
+	curve.setVirginTerritory(true); // nothing but the segment
+	std::vector<ui::CurvePoint> points{
+		{1000.0, 0.2, engine::AutomationShape::Linear, 0.0}, {3000.0, 0.8, engine::AutomationShape::Linear, 0.0}};
+	for (const bool bend : {false, true})
+	{
+		if (bend)
+			points[0] = {1000.0, 0.2, engine::AutomationShape::Curve, 0.8};
+		curve.setPoints(points);
+		curve.setBendHandle(std::nullopt);
+		const std::vector<Rml::Vertex> line = fixture.draw();
+		CHECK(count(line, red()) == 0);
+		curve.setBendHandle(0);
+		const std::vector<float> square = extent(fixture.draw(), red());
+		CHECK(square[2] - square[0] == 7.0F);
+		CHECK(square[3] - square[1] == 7.0F);
+		const float middle = (square[0] + square[2]) / 2.0F;
+		const std::vector<float> drawn = extent(line, blue());
+		CHECK(middle == Approx((drawn[0] + drawn[2]) / 2.0F).margin(1.0F));
+		// The line's height there: of its vertices nearest to the middle, or half way up a straight one.
+		float height = (drawn[1] + drawn[3]) / 2.0F;
+		if (bend)
+		{
+			float sum = 0.0F;
+			int found = 0;
+			for (const Rml::Vertex& vertex : line)
+				if (vertex.colour == blue() && std::abs(vertex.position.x - middle) <= 2.0F)
+				{
+					sum += vertex.position.y;
+					++found;
+				}
+			REQUIRE(found > 0);
+			CHECK(std::abs((sum / static_cast<float>(found)) - height) > 10.0F); // well off the straight line
+			height = sum / static_cast<float>(found);
+		}
+		CHECK((square[1] + square[3]) / 2.0F == Approx(height).margin(2.0F));
+	}
 }
 
 TEST_CASE("a ruler's default scale counts in decimal steps of 1, 2 and 5", "[unit]")

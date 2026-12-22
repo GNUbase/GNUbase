@@ -104,6 +104,20 @@ namespace gnubase::ui
 		Rml::Element* target = m_target.get();
 		if (target == nullptr)
 			return;
+		if (!m_otherMenu.empty())
+		{
+			if (m_onRightClick)
+			{
+				target->SetAttribute("contextmenu", m_id);
+				target->SetAttribute("modifiercontextmenu", m_otherMenu);
+			}
+			else
+			{
+				target->SetAttribute("contextmenu", m_otherMenu);
+				target->SetAttribute("modifiercontextmenu", m_id);
+			}
+			return;
+		}
 		// Where the context menu would be, an empty attribute: no menu, nor one of the elements around the target
 		// (docs/features/widgets.md).
 		if (m_onRightClick)
@@ -116,6 +130,12 @@ namespace gnubase::ui
 			target->SetAttribute("contextmenu", "");
 			target->SetAttribute("modifiercontextmenu", m_id);
 		}
+	}
+
+	void Toolbox::setOtherMenu(std::string id)
+	{
+		m_otherMenu = std::move(id);
+		apply();
 	}
 
 	void Toolbox::check(const std::string& value)

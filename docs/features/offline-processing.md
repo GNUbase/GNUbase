@@ -16,7 +16,9 @@ The rendering is a cancellable job (`clip.process`) that writes into the project
 recordings for a project without a file) and ends with the internal edit `clip.applyProcessing`, one undo step. It fails
 if the project changed while it ran. An undo brings the earlier stack and the earlier rendered file back without
 rendering. The source file stays in the pool, also when `pool.removeUnused` runs, and is saved, backed up and archived
-with the project like any media file.
+with the project like any media file. Saved projects and backups leave out the renderings the stack has replaced, and
+the source after the processing was made permanent, unless a clip still uses them ([project-files.md](project-files.md),
+#2831).
 
 All events that play the clip hear its processing, shared copies included. Locked events or parts and frozen tracks
 refuse it. Processes keep the clip's length, so events, regions, hitpoints, fades and warp stay where they are.
@@ -27,7 +29,7 @@ refuse it. Processes keep the clip's length, so events, regions, hitpoints, fade
 | `clip.setProcess` | Changes its `settings`, its section, or `bypass`, which plays the clip without it | pp. 586-587 |
 | `clip.removeProcess` | Removes one process, or with `all` every one | p. 587 |
 | `clip.moveProcess` | Moves a process to another `index` | p. 587 |
-| `clip.makeProcessingPermanent` | The rendered file is the clip's for good: the processes and `sourceMedia` go, the source stays in the pool | pp. 588-589 |
+| `clip.makeProcessingPermanent` | The rendered file is the clip's for good: the processes and `sourceMedia` go. Unless another clip uses the source, it stays in the pool only until the project closes, and saved projects leave it out | pp. 588-589 |
 
 Each of the first four returns a job whose result has `clip`, `media` and `processes`. The clip's JSON (`project.get`,
 `clip.changed`) has `sourceMedia` and `processes`, each with `id`, `type`, `bypass`, `start`, `end` and `settings`.
@@ -81,4 +83,5 @@ Each of the first four returns a job whose result has `clip`, `media` and `proce
 stale revision, making processing permanent with undo, saving and loading the stack with `pool.removeUnused` keeping the
 source, processes left out of a project file with warnings and new ids, sections and envelope points moving with
 `media.conform` and `media.relinkResampled`, relinking a source to another length refused, and `media.removeMissing`
-removing a processed clip whose source is missing.
+removing a processed clip whose source is missing. It also checks that saved projects and backups leave out the
+replaced renderings, and the source after the processing was made permanent, also in a loaded project (#2831).

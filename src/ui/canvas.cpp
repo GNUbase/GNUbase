@@ -1266,6 +1266,12 @@ namespace gnubase::ui
 			changed();
 	}
 
+	void Curve::setBendHandle(std::optional<size_t> point)
+	{
+		if (std::exchange(m_bendHandle, point) != point)
+			changed();
+	}
+
 	void Curve::build(const Frame& frame, Rml::TexturedMeshList& meshes)
 	{
 		const Colour colour = stroke();
@@ -1388,6 +1394,20 @@ namespace gnubase::ui
 				quad(mesh, static_cast<float>(px - (size / 2.0)), static_cast<float>(py - (size / 2.0)),
 					static_cast<float>(px + (size / 2.0)), static_cast<float>(py + (size / 2.0)),
 					handle.selected ? colour : body);
+			}
+		}
+		if (m_bendHandle && *m_bendHandle + 1 < m_points.size())
+		{
+			const CurvePoint& from = m_points[*m_bendHandle];
+			const CurvePoint& to = m_points[*m_bendHandle + 1];
+			const double px = x((from.position + to.position) / 2.0);
+			const double py = y(from.value + ((to.value - from.value) * engine::automationBend(0.5, from.curve)));
+			// A ring, apart from the points' squares: color around stroke-color.
+			for (const auto& [dp, paint] : {std::pair{7.0, fill()}, std::pair{3.0, colour}})
+			{
+				const double size = std::round(dp * frame.dpRatio);
+				quad(mesh, static_cast<float>(px - (size / 2.0)), static_cast<float>(py - (size / 2.0)),
+					static_cast<float>(px + (size / 2.0)), static_cast<float>(py + (size / 2.0)), paint);
 			}
 		}
 		meshes.push_back({std::move(mesh), {}});

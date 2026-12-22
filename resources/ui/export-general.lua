@@ -83,6 +83,59 @@ function mixdown.filterChannels(document)
 	end
 end
 
+-- Name and path shortcuts (reference manual pp. 1481-1482).
+local function setField(document, id, value)
+	document:GetElementById(id):SetAttribute("value", value)
+	mixdown.changed(document)
+end
+
+function mixdown.nameFromProject(document)
+	setField(document, "mixdown-name", gnubase.project.location().name)
+end
+
+-- The name's number, if it has one: Mix_07 is Mix_ and 07.
+local function numbered(name) return name:match("^(.*_)(%d+)$") end
+
+function mixdown.autoNameChanged(document)
+	local name = valueOf(document, "mixdown-name")
+	if checked(document, "mixdown-auto-name") and not numbered(name) then setField(document, "mixdown-name", name .. "_01") end
+end
+
+-- The name of the next export, if Auto Update Name is on: Mix_07 is followed by Mix_08, and Mix by Mix_01.
+local function nextName(document)
+	if not checked(document, "mixdown-auto-name") then return nil end
+	local name = valueOf(document, "mixdown-name")
+	local stem, digits = numbered(name)
+	if not stem then return name .. "_01" end
+	return stem .. string.format("%0" .. #digits .. "d", tonumber(digits) + 1)
+end
+
+-- Auto Update Name outlives the dialog: the project's next name, for the dialogs that follow while GNUbase runs.
+local function projectKey()
+	local location = gnubase.project.location()
+	return (location.file or "") .. "|" .. location.name
+end
+
+-- The name and the option a new dialog starts with: the remembered ones for this project, else the project's own.
+function mixdown.startName(name)
+	local remembered = mixdown.remembered
+	if remembered and remembered.key == projectKey() then return remembered.name, true end
+	return name, false
+end
+
+function mixdown.useProjectFolder(document, audio)
+	local location = gnubase.project.location()
+	local folder = location.mediaFolder
+	if not audio and location.folder then
+		folder = location.folder .. package.config:sub(1, 1) .. "Mixdown"
+	end
+	if not folder then
+		document:GetElementById("mixdown-message").inner_rml = escape(gnubase.ui.translate{id="mixdown.errorNoProject"})
+		return
+	end
+	setField(document, "mixdown-folder", folder)
+end
+
 function mixdown.exportFinished(document, job)
 	local st = mixdown.queueState(document)
 	if st and job.id == st.exportJob and job.state ~= "running" then
@@ -92,8 +145,11 @@ function mixdown.exportFinished(document, job)
 end
 
 function mixdown.exportAccepted(document, result)
+	local following = nextName(document)
+	mixdown.remembered = following and {key = projectKey(), name = following} or nil
 	if not checked(document, "mixdown-keep-open") then document:Close(); return end
 	local st = mixdown.queueState(document)
+	if following then setField(document, "mixdown-name", following) end
 	st.exportJob = result.job.id
 	document:GetElementById("mixdown-export"):SetAttribute("disabled", "")
 	-- Keep the settings nonmodal so they do not block the progress dialog.
