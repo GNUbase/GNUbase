@@ -13,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -329,6 +330,42 @@ TEST_CASE("Project > Project Setup... opens the dialog, and Escape closes it as 
 	CHECK(closed(app));
 	CHECK(app.call("project.get").at("barOffset") == 0);
 	CHECK(app.call("history.get").at("steps").empty());
+}
+
+TEST_CASE("the project setup dialog marks sample rates the audio device doesn't support", "[ui]")
+{
+	// Reference manual p. 129: a sample rate the hardware doesn't support is indicated by a different color; an
+	// externally clocked device accepts mismatches.
+	test::UiApp app({900, 700});
+	const auto hasClass = [&app](const std::string& selector, const std::string& name)
+	{
+		const Json classes = element(app, selector).value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), name) != classes.end();
+	};
+	openDialog(app);
+	CHECK(element(app, "#setup-sample-rate").at("value") == "48000");
+	CHECK(!hasClass("#setup-sample-rate", "unsupported"));
+	choose(app, "#setup-sample-rate", 2); // 96000, supported by the dummy device
+	CHECK(element(app, "#setup-sample-rate").at("value") == "96000");
+	CHECK(!hasClass("#setup-sample-rate", "unsupported"));
+	choose(app, "#setup-sample-rate", -4); // 32000, which the dummy device doesn't support
+	CHECK(element(app, "#setup-sample-rate").at("value") == "32000");
+	CHECK(hasClass("#setup-sample-rate", "unsupported"));
+	choose(app, "#setup-sample-rate", 2); // 48000, supported again
+	CHECK(element(app, "#setup-sample-rate").at("value") == "48000");
+	CHECK(!hasClass("#setup-sample-rate", "unsupported"));
+	click(app, "#setup-cancel");
+	CHECK(closed(app));
+	CHECK(app.call("project.get").at("sampleRate") == 48000.0);
+
+	// An externally clocked device accepts sample rate mismatches, so no rate is marked.
+	app.call("audio.set", {{"externallyClocked", true}});
+	openDialog(app);
+	choose(app, "#setup-sample-rate", -2); // 32000
+	CHECK(element(app, "#setup-sample-rate").at("value") == "32000");
+	CHECK(!hasClass("#setup-sample-rate", "unsupported"));
+	click(app, "#setup-cancel");
+	CHECK(closed(app));
 }
 
 TEST_CASE("the project setup dialog conforms the audio files to a new sample rate", "[ui]")

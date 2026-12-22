@@ -27,11 +27,11 @@ namespace gnubase::ui
 	//
 	// The panel: the Quantize Presets menu (#quantize-presets), which shows the preset the settings are (quantize.get),
 	// or No Preset, with a name field to save the settings as a preset and to rename or remove the user preset shown;
-	// Soft Quantize and the strength (Position for a groove); for a grid its type, Quantize Tuplet, Quantize Swing
-	// (straight grids without tuplets only) and Catch Range, for a groove Velocity, Length, Pre-Q, Max. Move and Orig.
-	// Position; Safe Range and Rough Quantize; the grid display, a bar of the grid or groove's positions with the
-	// catch range around them; Auto Apply Quantize, Reset Quantize and Apply Quantize. The toolbar's section: Apply
-	// Quantize, the Quantize Presets menu, Soft Quantize and Open Quantize Panel.
+	// Soft Quantize and the strength (Position for a groove), Move MIDI Controllers; for a grid its type, Quantize
+	// Tuplet, Quantize Swing (straight grids without tuplets only) and Catch Range, for a groove Velocity, Length,
+	// Pre-Q, Max. Move and Orig. Position; Safe Range and Rough Quantize; the grid display, a bar of the grid or
+	// groove's positions with the catch range around them; Auto Apply Quantize, Reset Quantize and Apply Quantize. The
+	// toolbar's section: Apply Quantize, the Quantize Presets menu, Soft Quantize and Open Quantize Panel.
 	//
 	// Apply and Reset run the UI commands edit.quantize and edit.resetQuantize through run, as the Edit menu does, so
 	// they quantize what it quantizes. With Auto Apply on, every change of the settings quantizes again (p. 375),

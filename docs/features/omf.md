@@ -66,31 +66,39 @@ they played unwarped.
 the project. An OMF 2.0 file is a Bento container: the values of its objects' properties lie anywhere in the file, and a
 table of contents at its end, found through the 24-byte label that ends the file, says which object, property and type
 each value belongs to. Property and type names are objects of their own that hold the name; references between objects
-are keys into a list of (key, object) pairs that the referencing object, or an object its reference list names, holds.
-Everything is in the byte order the label's version number shows. The reader keeps the values' places in the file and
-reads them when they are asked for, so embedded media are copied from the OMF file in chunks and never held in memory.
+are keys into a list of (key, object) pairs that the referencing object, or an object its reference list names, holds;
+a reference list's ID entry comes before the value it belongs to (or after it in older files), and pairs with the
+object before the key are read too. Values have 4-byte or 8-byte offsets (table of contents codes 5 to 8), in pieces
+that a continuation entry may extend. Everything is in the byte order the label's version number shows. The reader
+keeps the values' places in the file and reads them when they are asked for, so embedded media are copied from the OMF
+file in chunks and never held in memory.
 
 From the composition mobs it takes the mob slots with a track description: their segment's data kind says whether a
 track is audio. An audio track's segment is a sequence of components with lengths in the slot's edit rate: source clips
 play, transitions move back by their length, since they overlap the components around them, and fillers and anything
-else only take time; a nested scope plays its last segment and an effect its input (argument -1). A source clip refers
-to a mob and a track in it by ID; the clip's start time counts in that track's edit rate from its origin. The chain is
-followed through master mobs down to the source mob whose media descriptor has a sample rate, a file. Its media is
-embedded when a media data object (`WAVE` or `AIFC`) has its mob ID, and otherwise found through its locators' path
-names.
+else only take time; a nested scope plays its last segment, an effect its input (argument -1) and a selector its
+selected alternate. A source clip refers to a mob and a track in it by ID; the clip's start time counts in that
+track's edit rate from its origin. The chain is followed through master mobs down to the source mob whose media
+descriptor has a sample rate, a file. Its media is embedded when a media data object (`WAVE` or `AIFC`) has its mob
+ID, and otherwise found through its locators' path names, or for Mac locators their file names.
 
 The export (`src/engine/omf/omfwriter.cpp` writes the container) puts a composition mob with a track for each exported
 track at the project's sample rate, whose clips refer to a master mob for each pool clip (named after it), which plays
-its media file's source mob. Mob IDs are a random major number for each export and the mob's number, since an ID names a
-mob across files. A source mob's media descriptor (`WAVD` or `AIFD`) holds in its Summary the media file's header up to
-the samples, which readers take the media's format from. Media files in other formats are embedded as WAV files at their
-sample rate and channels, whose headers describe them; when not embedded, a WAV header of their format describes them
-and they are referenced. Its IsOMFI says whether the samples are in the OMF file (embedded) or behind its locator
+its media file's source mob. Mob IDs are a random major number for each export and the mob's number, since an ID names
+a mob across files. A source mob's media descriptor (`WAVD` or `AIFD`) holds in its Summary the media file's header up
+to the samples, which readers take the media's format from. Media files in other formats are embedded as WAV files at
+their sample rate and channels, whose headers describe them; when not embedded, a WAV header of their format describes
+them and they are referenced. Its IsOMFI says whether the samples are in the OMF file (embedded) or behind its locator
 (referenced). Embedded media are copied into the file in chunks when it is saved; the 32-bit offsets of the container
-limit a file to 4 GiB. A header object lists the mobs and the media data. The import's tests write their files with the
-same writer, in both byte orders and with references in the object and in a reference list.
+limit a file to 4 GiB. A header object lists the mobs and the media data. The import's tests
+(`tests/audioimport_tests.cpp`) write their files with the same writer, in both byte orders, with references in the
+object and in a reference list (the list's ID before the value or after the object's first value), 8-byte value offsets
+(codes 7 and 8, with continuation pieces), reference data pairs in either order and the object class before or after
+the other properties.
 
 The reader was written from the format's description and checked against files built by the tests (both byte orders,
-references in the object and in a reference list, a table of contents in 1 KiB blocks, clips in an effect and in a
-nested scope), not yet against files from other applications, and neither was the export: a file another reader
-handles that this one doesn't, or an exported file another application can't read, is a bug to report with the file.
+references in the object and in a reference list, its ID before or after the value, a table of contents in 1 KiB
+blocks, 8-byte value offsets, object-first reference pairs, classes after their properties, clips in an effect and in a
+nested scope, a selector, and a Mac locator's file name), not yet against files from other applications, and neither
+was the export: a file another reader handles that this one doesn't, or an exported file another application can't
+read, is a bug to report with the file.

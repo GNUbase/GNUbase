@@ -47,6 +47,13 @@ namespace gnubase::engine
 				throw CommandError(message);
 		}
 
+		// Releases a load's rescan hold when its job's work ends, whether its finish command ran or it failed.
+		struct LoadHoldRelease
+		{
+			plugins::SlotInstances::LoadHold& hold;
+			~LoadHoldRelease() { hold.release(); }
+		};
+
 		Json objectSchema(Json properties, const std::vector<std::string>& required = {})
 		{
 			return {{"type", "object"}, {"properties", std::move(properties)}, {"required", required},
@@ -967,9 +974,10 @@ namespace gnubase::engine
 			const auto result =
 				std::make_shared<std::future<plugins::SlotInstances::PresetResult>>(std::move(pending.result));
 			return engine.startJob(kind,
-				[slotId, plugin, generation = pending.generation, result, failure = std::move(failure),
-					identity = std::move(identity)](JobContext& job)
+				[slotId, plugin, generation = pending.generation, result, hold = std::move(pending.hold),
+					failure = std::move(failure), identity = std::move(identity)](JobContext& job) mutable
 				{
+					const LoadHoldRelease release{hold};
 					const plugins::SlotInstances::PresetResult loaded = result->get();
 					if (!loaded.ok)
 						throw std::runtime_error(failure);
@@ -1416,12 +1424,18 @@ namespace gnubase::engine
 				const auto savedResult =
 					std::make_shared<std::future<plugins::SlotInstances::StateResult>>(std::move(saved.result));
 				std::shared_ptr<std::future<plugins::SlotInstances::PresetResult>> loadedResult;
+				plugins::SlotInstances::LoadHold loadedHold;
 				if (loaded)
+				{
 					loadedResult =
 						std::make_shared<std::future<plugins::SlotInstances::PresetResult>>(std::move(loaded->result));
+					loadedHold = std::move(loaded->hold);
+				}
 				return engine.startJob("plugin.compare",
-					[slotId, plugin, generation = saved.generation, first, savedResult, loadedResult](JobContext& job)
+					[slotId, plugin, generation = saved.generation, first, savedResult, loadedResult,
+						hold = std::move(loadedHold)](JobContext& job) mutable
 					{
+						const LoadHoldRelease release{hold};
 						const plugins::SlotInstances::StateResult live = savedResult->get();
 						if (!live.ok)
 							throw std::runtime_error("the plugin cannot save its settings");

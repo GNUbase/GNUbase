@@ -52,6 +52,23 @@ namespace gnubase::engine
 		constexpr auto g_followCueWait = std::chrono::milliseconds(500);
 		// Rounds of the offline wait for the samplers' samples (10 minutes of 30 s) before a render gives up (#1343).
 		constexpr int g_offlineSampleRounds = 20;
+
+		// A cue at a time of the external timecode (#2318): while arranger mode plays a chain, a time along the chain,
+		// so the cue goes to the step, repeat and position where the follower will move playback (#1393).
+		void placeAtTimecode(Playback::Cue& cue, time::Samples timecode)
+		{
+			cue.position = timecode;
+			cue.enter = timecode;
+			if (cue.arranger == nullptr || !cue.arranger->plays())
+				return;
+			const ArrangerPlace place = arrangerAtChainTime(*cue.arranger, timecode);
+			ArrangerState state;
+			state.step = place.step;
+			state.repeat = place.repeat;
+			cue.arrangerState = arrangerIdentity(*cue.arranger, state);
+			cue.position = place.position;
+			cue.enter = place.position;
+		}
 		constexpr size_t g_offlineMidi = 1024;                 // MIDI messages per block another device renders
 		constexpr int64_t g_maxCaptureRead = int64_t{1} << 20; // frames one audio.capture returns at most
 		constexpr int64_t g_maxThreads = 64;
@@ -128,7 +145,9 @@ namespace gnubase::engine
 				"startMode": {"type": "string",
 					"enum": ["cursor", "cycleStart", "selection", "selectionOrCycleStart"]},
 				"returnToStart": {"type": "boolean"}, "punchIn": {"type": "boolean"},
-				"punchOut": {"type": "boolean"}, "preRoll": {"type": "boolean"}, "preRollAmount": {"type": "integer"},
+				"punchOut": {"type": "boolean"}, "lockPunchToLocators": {"type": "boolean"},
+				"punchInPosition": {"type": "integer"}, "punchOutPosition": {"type": "integer"},
+				"preRoll": {"type": "boolean"}, "preRollAmount": {"type": "integer"},
 				"postRoll": {"type": "boolean"}, "postRollAmount": {"type": "integer"},
 				"metronome": {"type": "boolean"},
 				"audioRecordMode": {"type": "string", "enum": ["keepHistory", "cycleHistoryReplace", "replace"]},
@@ -141,9 +160,10 @@ namespace gnubase::engine
 				"arranger": {"type": "object", "properties": {"step": {"type": "integer"},
 					"repeat": {"type": "integer"}, "event": {"type": "integer"}}}},
 			"required": ["playing", "recording", "countingIn", "position", "start", "left", "right", "cycle", "startMode",
-				"returnToStart", "punchIn", "punchOut", "preRoll", "preRollAmount", "postRoll", "postRollAmount",
-				"metronome", "audioRecordMode", "midiRecordMode", "midiCycleRecordMode", "lockRecord", "recordWaiting",
-				"laps", "locates", "arrangerJumps", "arrangerJumpFrom", "arranger"]})");
+				"returnToStart", "punchIn", "punchOut", "lockPunchToLocators", "punchInPosition", "punchOutPosition",
+				"preRoll", "preRollAmount", "postRoll", "postRollAmount", "metronome", "audioRecordMode",
+				"midiRecordMode", "midiCycleRecordMode", "lockRecord", "recordWaiting", "laps", "locates",
+				"arrangerJumps", "arrangerJumpFrom", "arranger"]})");
 		}
 
 		Json noParameters()
@@ -314,7 +334,7 @@ namespace gnubase::engine
 	}
 
 	void AudioEngine::cue(time::Samples position, bool playing, time::Samples window, bool wait, time::Samples enter,
-		time::Samples playsOn, bool starting)
+		time::Samples playsOn, bool starting, bool timecode)
 	{
 		Playback::Cue cue;
 		cue.position = position;
@@ -344,6 +364,8 @@ namespace gnubase::engine
 		cue.enter = enter;
 		cue.playsOn = playsOn;
 		cue.starting = starting;
+		if (timecode)
+			placeAtTimecode(cue, position);
 		m_playback.cue(cue);
 		if (wait)
 			m_playback.waitUntilBuffered(g_startWait);
@@ -380,10 +402,16 @@ namespace gnubase::engine
 					if (Json events = padEvents(); !events.is_null() && m_engine != nullptr)
 						m_engine->post("chordPads.remoteInput", {{"events", std::move(events)}});
 					// What came in on the quick controls' remote control inputs goes there too (#195).
-					if (Json events = quickControlRemoteEvents(); !events.is_null() && m_engine != nullptr)
+					if (RemoteEvents remote = remoteControlEvents(); m_engine != nullptr)
 					{
-						m_engine->post("quickControl.remoteInput", {{"events", events}});
-						m_engine->post("quickControl.globalRemoteInput", {{"events", std::move(events)}});
+						if (!remote.controlChanges.is_null())
+						{
+							m_engine->post("quickControl.remoteInput", {{"events", remote.controlChanges}});
+							m_engine->post(
+								"quickControl.globalRemoteInput", {{"events", std::move(remote.controlChanges)}});
+						}
+						if (!remote.messages.is_null())
+							m_engine->post("genericRemote.remoteInput", {{"events", std::move(remote.messages)}});
 					}
 					// What the slots' plugins changed themselves and their gestures, for touch automation (#70).
 					postPluginChanges();
@@ -477,10 +505,9 @@ namespace gnubase::engine
 						if (chaseSequence != 0 && plan != nullptr)
 						{
 							Playback::Cue follow = cue;
-							follow.position = chaseTarget;
 							follow.playing = true;
 							follow.starting = true;
-							follow.enter = chaseTarget;
+							placeAtTimecode(follow, chaseTarget);
 							m_playback.cue(follow);
 							chaseAnswer = {chaseSequence, chaseTarget};
 						}
@@ -661,13 +688,18 @@ namespace gnubase::engine
 		return events;
 	}
 
-	Json AudioEngine::quickControlRemoteEvents()
+	AudioEngine::RemoteEvents AudioEngine::remoteControlEvents()
 	{
-		Json events;
+		RemoteEvents events;
 		MidiPorts::RemoteControlEvent event;
 		while (m_midi.takeRemoteControl(event))
-			events.push_back({{"channel", event.channel}, {"controller", event.controller}, {"value", event.value},
-				{"port", event.port}});
+		{
+			if (event.status == 0xB0)
+				events.controlChanges.push_back({{"channel", event.channel}, {"controller", event.controller},
+					{"value", event.value}, {"port", event.port}});
+			events.messages.push_back({{"status", event.status}, {"channel", event.channel},
+				{"data1", event.controller}, {"data2", event.value}, {"port", event.port}});
+		}
 		return events;
 	}
 
@@ -762,7 +794,7 @@ namespace gnubase::engine
 			// it lands on plays with voices, not silence; answer it once they are buffered, before the block.
 			const auto [chaseTarget, chaseSequence] = m_sync.cueTarget();
 			if (chaseSequence != 0)
-				cue(chaseTarget, true, block, false, chaseTarget, -1, true);
+				cue(chaseTarget, true, block, false, chaseTarget, -1, true, true);
 			m_audition.cue(block, false);
 			m_playback.waitUntilBuffered(g_offlineWait);
 			m_audition.waitUntilBuffered(g_offlineWait);
@@ -1483,7 +1515,7 @@ namespace gnubase::engine
 			std::promise<plugins::SlotInstances::PresetResult> promise;
 			std::future<plugins::SlotInstances::PresetResult> result = promise.get_future();
 			promise.set_value({});
-			return {0, std::move(result)};
+			return {0, std::move(result), {}};
 		}
 		return m_slots->load(slot, std::move(action));
 	}
@@ -2804,7 +2836,7 @@ namespace gnubase::engine
 		m_playback.beginBlock();
 		m_sync.follow(m_midi.timecode(), static_cast<int64_t>(block.position), block.frames,
 			m_outputLatency.load(std::memory_order_relaxed), m_transport, program.sampleRate, program.frameRate,
-			program.startTime);
+			program.startTime, program.arranger.get());
 		graph::TransportBlock transport = m_transport.advance(block.frames, program.arranger.get());
 		const bool midiPlaying = transport.playing || transport.countInFrames != 0;
 		const bool reset = m_midiReset.exchange(false, std::memory_order_acq_rel);
@@ -4434,7 +4466,9 @@ namespace gnubase::engine
 				"on "
 				"its own when a plugin is ready after it was loaded or activated, failed, asked to be restarted or "
 				"asked for a parameter rescan; a slot's audio passes its plugin unchanged until then. Emits "
-				"plugin.changed for the slots whose plugin's status changed. Left out of engine.commandLog.",
+				"plugin.changed for the slots whose plugin's status changed. Each list plugin.parameters then "
+				"gets carries the generation of the slot's plugin instance it came from. Left out of "
+				"engine.commandLog.",
 				noParameters(), {{"type", "object"}}, false},
 			[this](CommandContext& context)
 			{
@@ -4458,7 +4492,8 @@ namespace gnubase::engine
 						const bool rescanned = rescans.count(slot.id) != 0;
 						if (parameters.empty() && !rescanned)
 							continue;
-						Json entry = {{"slot", slot.id}, {"parameters", reportedParametersJson(parameters)}};
+						Json entry = {{"slot", slot.id}, {"generation", m_slots->slotGeneration(slot.id)},
+							{"parameters", reportedParametersJson(parameters)}};
 						if (rescanned)
 							entry["rescan"] = true;
 						slots.push_back(std::move(entry));
@@ -4473,7 +4508,8 @@ namespace gnubase::engine
 					const bool rescanned = rescans.count(slot) != 0;
 					if (parameters.empty() && !rescanned)
 						continue;
-					Json entry = {{"slot", slot}, {"parameters", reportedParametersJson(parameters)}};
+					Json entry = {{"slot", slot}, {"generation", m_slots->slotGeneration(slot)},
+						{"parameters", reportedParametersJson(parameters)}};
 					if (rescanned)
 						entry["rescan"] = true;
 					slots.push_back(std::move(entry));
@@ -4615,11 +4651,14 @@ namespace gnubase::engine
 				if (Json events = padEvents(); !events.is_null())
 					context.call("chordPads.remoteInput", {{"events", std::move(events)}});
 				// Nor what came in on the quick controls' remote control inputs (#195).
-				if (Json events = quickControlRemoteEvents(); !events.is_null())
+				RemoteEvents remote = remoteControlEvents();
+				if (!remote.controlChanges.is_null())
 				{
-					context.call("quickControl.remoteInput", {{"events", events}});
-					context.call("quickControl.globalRemoteInput", {{"events", std::move(events)}});
+					context.call("quickControl.remoteInput", {{"events", remote.controlChanges}});
+					context.call("quickControl.globalRemoteInput", {{"events", std::move(remote.controlChanges)}});
 				}
+				if (!remote.messages.is_null())
+					context.call("genericRemote.remoteInput", {{"events", std::move(remote.messages)}});
 				// Nor what the slots' plugins changed themselves, which touch automation writes (#70).
 				for (const Json& change : takePluginChanges())
 					context.call("automation.pluginChanges", change);
@@ -4953,7 +4992,9 @@ namespace gnubase::engine
 			{"start", m_transport.playbackStart()}, {"left", settings.left}, {"right", settings.right},
 			{"cycle", settings.cycle}, {"startMode", startModeName(settings.startMode)},
 			{"returnToStart", settings.returnToStart}, {"punchIn", settings.punchIn}, {"punchOut", settings.punchOut},
-			{"preRoll", settings.preRoll}, {"preRollAmount", settings.preRollAmount}, {"postRoll", settings.postRoll},
+			{"lockPunchToLocators", settings.lockPunchToLocators}, {"punchInPosition", settings.punchInPoint()},
+			{"punchOutPosition", settings.punchOutPoint()}, {"preRoll", settings.preRoll},
+			{"preRollAmount", settings.preRollAmount}, {"postRoll", settings.postRoll},
 			{"postRollAmount", settings.postRollAmount}, {"metronome", settings.metronome},
 			{"audioRecordMode", g_audioRecordModes.at(static_cast<size_t>(settings.audioRecordMode))},
 			{"midiRecordMode", g_midiRecordModes.at(static_cast<size_t>(settings.midiRecordMode))},
@@ -5336,10 +5377,13 @@ namespace gnubase::engine
 		};
 		locator("left", settings.left);
 		locator("right", settings.right);
+		locator("punchInPosition", settings.punchInPosition);
+		locator("punchOutPosition", settings.punchOutPosition);
 		settings.cycle = parameters.value("cycle", settings.cycle);
 		settings.returnToStart = parameters.value("returnToStart", settings.returnToStart);
 		settings.punchIn = parameters.value("punchIn", settings.punchIn);
 		settings.punchOut = parameters.value("punchOut", settings.punchOut);
+		settings.lockPunchToLocators = parameters.value("lockPunchToLocators", settings.lockPunchToLocators);
 		settings.preRoll = parameters.value("preRoll", settings.preRoll);
 		settings.postRoll = parameters.value("postRoll", settings.postRoll);
 		for (const auto& [name, value] : {std::pair{"preRollAmount", &settings.preRollAmount},
@@ -5580,8 +5624,8 @@ namespace gnubase::engine
 		command("transport.record",
 			"Starts recording (record true, the default): playback starts as with transport.play if it stood, and "
 			"recording where playback would start without the pre-roll; or recording punches in where it plays. With "
-			"punchIn before the left locator, recording starts at the left locator instead. From stop, with the "
-			"metronome's count-in on (metronome.set countIn), the metronome counts in first and playback starts at "
+			"punchIn before the punch in position, recording starts at the punch in position instead. From stop, with "
+			"the metronome's count-in on (metronome.set countIn), the metronome counts in first and playback starts at "
 			"the exact sample where the count-in ends; transport.stop ends a count-in. record false punches out "
 			"and playback goes on, while lockRecord is on only with confirmed; the takes come later, with "
 			"recording.added, as "
@@ -5601,8 +5645,8 @@ namespace gnubase::engine
 			"With setting, switches that on or off instead: cycle, "
 			"punchIn, punchOut, preRoll, postRoll, metronome (see transport.set), or record (on as transport.record, "
 			"off punches out, or cancels a recording that waits for its own start; with punchIn on, playback still "
-			"punches in at the left locator). While lockRecord is on, it neither stops nor punches out a recording "
-			"unless it gets confirmed.",
+			"punches in at the punch in position). While lockRecord is on, it neither stops nor punches out a "
+			"recording unless it gets confirmed.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"setting": {"type": "string",
 				"enum": ["cycle", "punchIn", "punchOut", "preRoll", "postRoll", "metronome", "record"]},
 				"confirmed": {"type": "boolean"}}})",
@@ -5661,9 +5705,12 @@ namespace gnubase::engine
 			"left one, playback skips the range instead. startMode: cursor, cycleStart (the left locator), selection "
 			"(the selection's start, refused without one) or selectionOrCycleStart (the selection's start, or the left "
 			"locator without one; see transport.setSelection). "
-			"returnToStart: on stop, return to where playback started. punchIn: playback that reaches the left "
-			"locator starts recording there. punchOut: recording that reaches the right locator ends there and "
-			"playback goes on, or stops with the user setting audio.stopAfterPunchOut, unless it cycles. preRoll and "
+			"returnToStart: on stop, return to where playback started. lockPunchToLocators: Lock Punch Points to "
+			"Locators, on by default: while it is on, the punch points are the locators; while it is off, "
+			"punchInPosition and punchOutPosition (samples, 0 to 2^48, or \"cursor\" for the cursor position) are "
+			"the punch points, independent of the locators. punchIn: playback that reaches the punch in position "
+			"starts recording there. punchOut: recording that reaches the punch out position ends there and playback "
+			"goes on, or stops with the user setting audio.stopAfterPunchOut, unless it cycles. preRoll and "
 			"preRollAmount (samples, up to an hour at 768 kHz): playback starts that much before the cursor. postRoll "
 			"and postRollAmount (the same): after an automatic punch out with audio.stopAfterPunchOut, playback goes "
 			"on that much longer before it stops. Recording that "
@@ -5676,14 +5723,16 @@ namespace gnubase::engine
 			"replace. midiCycleRecordMode: what a MIDI cycle recording makes of its laps (see recording.add): mix "
 			"(the default), overwrite, keepLast, stacked or mixStacked. lockRecord: Lock Record, which "
 			"keeps a recording from stopping or punching out by accident: transport.stop, transport.record and "
-			"transport.toggle stop it or punch out only with confirmed, and recording ignores the punch out at "
-			"the right locator; it stays on until it is set off. A count-in isn't a recording yet: they end it "
-			"without confirmed.",
+			"transport.toggle stop it or punch out only with confirmed, and recording ignores the automatic punch out; "
+			"it stays on until it is set off. A count-in isn't a recording yet: they end it without confirmed.",
 			R"({"type": "object", "additionalProperties": false, "properties": {
 				"left": {"type": ["integer", "string"], "minimum": 0, "maximum": 281474976710656},
 				"right": {"type": ["integer", "string"], "minimum": 0, "maximum": 281474976710656},
+				"punchInPosition": {"type": ["integer", "string"], "minimum": 0, "maximum": 281474976710656},
+				"punchOutPosition": {"type": ["integer", "string"], "minimum": 0, "maximum": 281474976710656},
 				"cycle": {"type": "boolean"}, "startMode": {"type": "string"}, "returnToStart": {"type": "boolean"},
-				"punchIn": {"type": "boolean"}, "punchOut": {"type": "boolean"}, "preRoll": {"type": "boolean"},
+				"punchIn": {"type": "boolean"}, "punchOut": {"type": "boolean"},
+				"lockPunchToLocators": {"type": "boolean"}, "preRoll": {"type": "boolean"},
 				"preRollAmount": {"type": "integer", "minimum": 0, "maximum": 2764800000}, "postRoll": {"type": "boolean"},
 				"postRollAmount": {"type": "integer", "minimum": 0, "maximum": 2764800000},
 				"metronome": {"type": "boolean"},
@@ -5745,8 +5794,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"transport.update", 1,
 				"Takes over what the audio thread changed on its own: recording that punched in or out at the "
-				"locators, and playback that stopped after a punch out, and announces it with transport.changed. The "
-				"engine runs it itself when the audio thread played or recorded differently or applied a request; "
+				"punch points, and playback that stopped after a punch out, and announces it with transport.changed. "
+				"The engine runs it itself when the audio thread played or recorded differently or applied a request; "
 				"runs that change nothing stay out of engine.commandLog.",
 				noParameters(), transportSchema(), false},
 			[this](CommandContext& context)
@@ -5770,7 +5819,7 @@ namespace gnubase::engine
 				"After a locate the cursor is where it goes, even before the audio thread has applied it. countingIn: "
 				"the metronome counts in before a recording from stop (see transport.record); meanwhile playing is "
 				"true, and recording is whether recording starts where playback starts. recordWaiting: a recording "
-				"waits for where it starts, the end of the pre-roll or the punch in at the left locator; meanwhile "
+				"waits for where it starts, the end of the pre-roll or the punch in position; meanwhile "
 				"recording is false, and transport.toggle with record cancels it. laps: how often cycle playback "
 				"jumped from the right locator to the left one so far, counted on: a write pass that sees it change "
 				"has reached the right locator (reference manual p. 885). locates: how many locates were sent so far, "

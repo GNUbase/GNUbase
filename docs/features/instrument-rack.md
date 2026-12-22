@@ -454,4 +454,5 @@ are listed, set, undone and redone, survive a project round trip, and take the p
 plays a part's note and injected MIDI into it and receives what it played and its rendered audio, loads a project file
 with a hosted instrument's state and reads the state's parameter values back, creates a standalone rack return playing a
 hosted instrument and plays a note from its MIDI track into it, and renders a latency tone beside a plain tone to check
-that instrument latency is delay-compensated.
+that instrument latency is delay-compensated, and lists, saves, loads, steps and removes its presets through its
+channel id.

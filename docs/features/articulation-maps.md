@@ -109,11 +109,12 @@ removed).
   VST3 adapter sends VST 3's integer note expression (`kMidi2NoteOnAttributeStart` plus the type) for the voice's id.
   MIDI 1.0 outputs keep playing the map's key switches and controllers as before; the attribute output sends nothing
   where the slot changes. A slot may have one attribute output; `off` must be false.
-- **Incoming articulation attributes** (#1862). A note recorded with a MIDI 2.0 note-on attribute (`midi.inject`'s
-  message `attribute`, or the MIDI 2.0 note-on packet of a plugin output) selects the sound slot whose attribute
-  output sends that type and data: `recording.add` takes the slot's attribute articulations onto the note, and its
-  direction articulations as directions from the note's start to its end. A note without a matching slot plays as a
-  plain note.
+- **Incoming articulation attributes** (#1862, #2777). A note with a MIDI 2.0 note-on attribute (`midi.inject`'s
+  message `attribute`, a MIDI 2.0 input port's note-on, or the MIDI 2.0 note-on packet of a plugin output) selects the
+  sound slot whose attribute output sends that type and data. A MIDI 2.0 input port carries the attribute in
+  `audio::MidiMessage` through the port path; live monitoring plays the note with that slot's MIDI modifiers, and an
+  attribute no slot sends plays as a plain note. `recording.add` takes the slot's attribute articulations onto the note,
+  and its direction articulations as directions from the note's start to its end.
 - **Add-on slots and the other MIDI modifiers** (#1113, pp. 1271-1272, 1281). A note plays the best slot that isn't an
   add-on, as above, and besides it each add-on slot whose articulations are all in effect for it
   (`midi::addOnSlots`): where the add-ons differ from those of the note before, the off events of those that end and
@@ -184,36 +185,38 @@ removed).
   selected MIDI or instrument track. With that track, Import Key Switches beside Add Map, checked, makes Add Map import
   the track's key switches (p. 1285, the reference's Add Map dialog has it). On the right the selected map: its name,
   Remote Trigger (Key Switch or Program Change) and latch; its groups; its articulations with their type and group; its
-  sound slots with their articulations (names separated by commas) and remote trigger; the output mapping (status, data
-  1, data 2, on or off events) and MIDI modifiers (channel 1-16 or empty for the notes' own, length and velocity in
-  percent, transpose) of the slot picked with its radio button, which an add-on slot doesn't have (`.add-on-modifiers`
-  says so instead). Each change goes to `articulationMap.set` at once, text fields with Enter or when they lose the
-  focus; a change the engine refuses shows its message and the field as it was, and so does an import or export that
-  fails. While it is open it follows `articulationMap.added`, `changed` and `removed` and `project.reset`, so it shows
-  the maps after an import, an undo or a change through MCP or Lua, and selects a map that comes; it unsubscribes its
-  handlers when it closes (`gnubase.off`), as the profile manager and the workspaces organizer do. Like them it opens
-  once (`AppUi::openOnce`): opening it again, from another window's inspector or the UI command through MCP, brings the
-  open one to the front, so that one set of handlers follows the engine. Opened again for another track, it is that
-  track's setup: it selects the track's map, if it has one, and Assign to Track assigns to it (the setup's `track`
-  attribute and its `trackchange` event). Opened again without a MIDI or instrument track selected, it has no track, as
-  when it opens without one, and hides Assign to Track. Opened again for the same track, it keeps the map it shows. A
-  new or loaded project (`project.reset`) drops its track too, since object ids are per project: Assign to Track would
-  otherwise assign to whatever track has that id in the new project. The maps list has a search field (by name) and Show
-  only Maps used in this Project, and marks the maps the project's tracks use with P (p. 1267), which follow
-  `track.added`, `track.changed` and `track.removed` and Assign to Track (#1667). Where they leave the selected map out,
-  the first map listed is selected, or none with none listed. The sound slot actions (p. 1273, #1113) act on the slot
-  picked with its radio button: Add Sound Slot and Add Sound Slot (Add-on) (marked Add-on in its row) add a slot with
-  the articulations checked in the articulation combinations, named after them; Duplicate (without the trigger), Move
-  Up, Move Down, As Default, Cut, Copy and Paste (after the picked slot) send the slots to `articulationMap.set`, and
-  pick the slot they move or add once the engine took the change (an add-on slot isn't the default: it stays picked);
-  Copy and Cut keep a copy of the slot, down to its output mapping, which later changes of the slot leave as it was
-  (#1667); Remote Trigger's Transpose Up and Down change the picked slot's trigger by a semitone, and Transpose All (by
-  semitones or octaves, optionally of all maps in the project), Reassign All (from a start key, all, white or black
-  keys, Skip First Slot) and Remove All run `articulationMap.remoteTriggers`. The articulation combinations (pp.
-  1275-1276) list a check box for each articulation of the map by group, the picked slot's checked, written again when a
-  group or an articulation changes or the picked slot's articulations are typed (#1667); Apply to Slot gives the picked
-  slot the checked ones, and the search shows only the articulations whose names have one of its terms, separated by
-  `OR` or `|`. The MIDI modifiers have Attack Compensation, Separation and the pitch and velocity ranges too.
+  sound slots with their articulations (names separated by commas) and remote trigger; the output mapping (status note,
+  controller, program or attribute; data 1 and data 2; on or off events, which an attribute output doesn't show, its
+  Data 1 being its type 16-31 and its Data 2 its 16-bit data, and switching status keeps both in range) and MIDI
+  modifiers (channel 1-16 or empty for the notes' own, length and velocity in percent, transpose) of the slot picked
+  with its radio button, which an add-on slot doesn't have (`.add-on-modifiers` says so instead). Each change goes to
+  `articulationMap.set` at once, text fields with Enter or when they lose the focus; a change the engine refuses shows
+  its message and the field as it was, and so does an import or export that fails. While it is open it follows
+  `articulationMap.added`, `changed` and `removed` and `project.reset`, so it shows the maps after an import, an undo or
+  a change through MCP or Lua, and selects a map that comes; it unsubscribes its handlers when it closes
+  (`gnubase.off`), as the profile manager and the workspaces organizer do. Like them it opens once (`AppUi::openOnce`):
+  opening it again, from another window's inspector or the UI command through MCP, brings the open one to the front, so
+  that one set of handlers follows the engine. Opened again for another track, it is that track's setup: it selects the
+  track's map, if it has one, and Assign to Track assigns to it (the setup's `track` attribute and its `trackchange`
+  event). Opened again without a MIDI or instrument track selected, it has no track, as when it opens without one, and
+  hides Assign to Track. Opened again for the same track, it keeps the map it shows. A new or loaded project
+  (`project.reset`) drops its track too, since object ids are per project: Assign to Track would otherwise assign to
+  whatever track has that id in the new project. The maps list has a search field (by name) and Show only Maps used in
+  this Project, and marks the maps the project's tracks use with P (p. 1267), which follow `track.added`,
+  `track.changed` and `track.removed` and Assign to Track (#1667). Where they leave the selected map out, the first map
+  listed is selected, or none with none listed. The sound slot actions (p. 1273, #1113) act on the slot picked with its
+  radio button: Add Sound Slot and Add Sound Slot (Add-on) (marked Add-on in its row) add a slot with the articulations
+  checked in the articulation combinations, named after them; Duplicate (without the trigger), Move Up, Move Down, As
+  Default, Cut, Copy and Paste (after the picked slot) send the slots to `articulationMap.set`, and pick the slot they
+  move or add once the engine took the change (an add-on slot isn't the default: it stays picked); Copy and Cut keep a
+  copy of the slot, down to its output mapping, which later changes of the slot leave as it was (#1667); Remote
+  Trigger's Transpose Up and Down change the picked slot's trigger by a semitone, and Transpose All (by semitones or
+  octaves, optionally of all maps in the project), Reassign All (from a start key, all, white or black keys, Skip First
+  Slot) and Remove All run `articulationMap.remoteTriggers`. The articulation combinations (pp. 1275-1276) list a check
+  box for each articulation of the map by group, the picked slot's checked, written again when a group or an
+  articulation changes or the picked slot's articulations are typed (#1667); Apply to Slot gives the picked slot the
+  checked ones, and the search shows only the articulations whose names have one of its terms, separated by `OR` or `|`.
+  The MIDI modifiers have Attack Compensation, Separation and the pitch and velocity ranges too.
 - **Inspector** ([inspector.md](inspector.md), p. 1263): MIDI and instrument tracks' Articulation Map section chooses
   the track's map, or No Map (`track.set articulationMap`), and opens the setup.
 - **Articulations lane** (`ui::ControllerLanes`, pp. 1287-1289): the lane type `articulations` of the key, drum and
@@ -302,54 +305,54 @@ changing several maps' remote trigger mode and latch at once; Import Key Switche
 and from plugins, which waits for instrument tracks that host plugins (#73): the `KeySwitches` extension already reaches
 plugins in host processes and VST3's `IKeyswitchController` (#1988), but the import asks a new instance of the track's
 built-in instrument; the Add Map dialog with the map's name; importing the reference's own files and other applications'
-maps; the setup's output mapping controls for attribute outputs (the engine API has them); MIDI 2.0 input ports passing
-note-on attributes to tracks (#1871), and live monitoring using them to select sound slots.
+maps; MIDI 2.0 input attributes on Windows, which wait for the Windows MIDI Services backend (#1871).
 
 ## Checks
 
 - `tests/articulationmaps_ui_tests.cpp` drives the app with `ui::Automation`: the inspector's section opens the setup,
   which adds a map, renames it, adds an articulation and a slot with it, a remote trigger, an output mapping and a
   transpose, shows a refused change's message, assigns the map to the track; the inspector takes it off again, and the
-  MIDI menu's setup removes it. Its second test case shows changes from elsewhere (an add, a rename, an undo), exports
-  and imports a map, which the setup selects, shows why an import and an export failed, and offers a map's name with a
-  slash as a file name without it. Its third test case opens the setup, the profile manager and the workspaces organizer
-  twice each and counts their Lua handlers (`gnubase.on`): one set while open, none after. Its fourth test case
-  opens the setup for one track, another and the first again, and assigns the map it selected to the last. Its fifth
-  opens it again for the same track, which keeps the map browsed to, then without a track, which hides Assign to
-  Track, then for the track again. Its sixth opens it fresh without a track, which hides Assign to Track, then for
-  the track and starts a new project, which drops the track, then for a track of the new project. Its seventh to
-  tenth test cases check the Articulations lane: the sound slots each note plays in their color, a direction and an
-  attribute drawn and removed with the draw and erase tools; a reset's own width, and the lane in the drum editor;
-  the key editor's Articulations field setting and clearing the selected notes' attributes; the list editor's
-  Articulation events without a channel, a direction renamed and notes' attributes typed and cleared. Its eleventh to
-  fourteenth (#1498): a slot color's light or dark class, a cleared color and a width a kept element no longer has,
-  and the articulations' names beside their rows; no second direction where the row's starts, and Select All Events
-  on Lane selecting the directions; only the parts whose track has the lane's map shown and edited; the lane in the
-  in-place editor. Its test case for #1113 checks the maps list's P mark, Show only Maps used in this Project and
-  search, an add-on slot added from a checked combination, the combinations' search with OR, Attack Compensation and
-  the maximum velocity typed, Move Up and Down, Copy, Paste and Cut, Transpose Up, Reassign All, Transpose All and
-  Remove All. The one after it (#1667): the P marks after `track.set` and Assign to Track, a search that leaves the
-  selected map out, the combinations after an articulation's rename and a slot's articulations typed, Apply to Slot,
-  As Default refused for an add-on slot, Duplicate, As Default, the clipboard after an output mapping is added,
-  Transpose Down, Reassign All on white keys with Skip First Slot and Transpose All by an octave of all maps. The ones
-  after it (#1580): groups collapsed and expanded with the lane's buttons, which the other lanes don't have, and their
-  names, an attribute erased in a collapsed row, the sound slots lane hidden and shown; directions and attributes' notes
-  selected with the object selection tool and Shift, Delete and Backspace removing the selected directions and
-  attributes but not the notes, and Reset from a direction's pop-up menu, from its arrow and a right click, checked on a
-  reset, and no arrows for the other tools; the warning sign in the info line and the list editor; the info line's and
-  the list editor's pop-up menus, the list editor's opening on a click and keeping its checks while it renders. Two more
-  (#1658): an attribute deleted while the note's other one stays, Shift adding and removing an attribute of a selected
-  note, all attributes of a note selected elsewhere, and the lane's `.focused` while it has the keyboard focus;
-  the info line's pop-up menu changing only the selected notes of tracks with the first one's map, also of a track
-  with another map. The last ones (#1684, #1688): the mute tool muting and unmuting a direction and an attribute,
-  `.muted`, and the slots the notes play then; the attribute selection in `editor.get` and `editor.set`, a new
-  selection of the note selecting all its attributes, Shift removing one of all, Delete with the lane's frame; a press
-  on a reset selecting it and its arrow beside it; the list editor's menu opening for another row's cell and not while
-  a cell is edited, and closing on a second click on its cell after the rows rendered anew (#1799); a direction lasting
-  on the lane through a muted one, which keeps its own span, and the note display's selection changes keeping the lane's
-  attributes selected of the notes that stay (#1762). One more (#1114): Add Map with Import Key Switches checked
-  imports the test synth's key switches, unchecked it adds an empty map; without a track the option is hidden.
-  `tests/scripting_tests.cpp` checks empty Lua tables as lists and `gnubase.off`.
+  MIDI menu's setup removes it. Its attribute output test switches a mapping to Attribute, types its type and data, sees
+  a refused type, finds Event Mode hidden and switches back to Note. Its second test case shows changes from elsewhere
+  (an add, a rename, an undo), exports and imports a map, which the setup selects, shows why an import and an export
+  failed, and offers a map's name with a slash as a file name without it. Its third test case opens the setup, the
+  profile manager and the workspaces organizer twice each and counts their Lua handlers (`gnubase.on`): one set while
+  open, none after. Its fourth test case opens the setup for one track, another and the first again, and assigns the map
+  it selected to the last. Its fifth opens it again for the same track, which keeps the map browsed to, then without a
+  track, which hides Assign to Track, then for the track again. Its sixth opens it fresh without a track, which hides
+  Assign to Track, then for the track and starts a new project, which drops the track, then for a track of the new
+  project. Its seventh to tenth test cases check the Articulations lane: the sound slots each note plays in their color,
+  a direction and an attribute drawn and removed with the draw and erase tools; a reset's own width, and the lane in the
+  drum editor; the key editor's Articulations field setting and clearing the selected notes' attributes; the list
+  editor's Articulation events without a channel, a direction renamed and notes' attributes typed and cleared. Its
+  eleventh to fourteenth (#1498): a slot color's light or dark class, a cleared color and a width a kept element no
+  longer has, and the articulations' names beside their rows; no second direction where the row's starts, and Select All
+  Events on Lane selecting the directions; only the parts whose track has the lane's map shown and edited; the lane in
+  the in-place editor. Its test case for #1113 checks the maps list's P mark, Show only Maps used in this Project and
+  search, an add-on slot added from a checked combination, the combinations' search with OR, Attack Compensation and the
+  maximum velocity typed, Move Up and Down, Copy, Paste and Cut, Transpose Up, Reassign All, Transpose All and Remove
+  All. The one after it (#1667): the P marks after `track.set` and Assign to Track, a search that leaves the selected
+  map out, the combinations after an articulation's rename and a slot's articulations typed, Apply to Slot, As Default
+  refused for an add-on slot, Duplicate, As Default, the clipboard after an output mapping is added, Transpose Down,
+  Reassign All on white keys with Skip First Slot and Transpose All by an octave of all maps. The ones after it (#1580):
+  groups collapsed and expanded with the lane's buttons, which the other lanes don't have, and their names, an attribute
+  erased in a collapsed row, the sound slots lane hidden and shown; directions and attributes' notes selected with the
+  object selection tool and Shift, Delete and Backspace removing the selected directions and attributes but not the
+  notes, and Reset from a direction's pop-up menu, from its arrow and a right click, checked on a reset, and no arrows
+  for the other tools; the warning sign in the info line and the list editor; the info line's and the list editor's
+  pop-up menus, the list editor's opening on a click and keeping its checks while it renders. Two more (#1658): an
+  attribute deleted while the note's other one stays, Shift adding and removing an attribute of a selected note, all
+  attributes of a note selected elsewhere, and the lane's `.focused` while it has the keyboard focus; the info line's
+  pop-up menu changing only the selected notes of tracks with the first one's map, also of a track with another map. The
+  last ones (#1684, #1688): the mute tool muting and unmuting a direction and an attribute, `.muted`, and the slots the
+  notes play then; the attribute selection in `editor.get` and `editor.set`, a new selection of the note selecting all
+  its attributes, Shift removing one of all, Delete with the lane's frame; a press on a reset selecting it and its arrow
+  beside it; the list editor's menu opening for another row's cell and not while a cell is edited, and closing on a
+  second click on its cell after the rows rendered anew (#1799); a direction lasting on the lane through a muted one,
+  which keeps its own span, and the note display's selection changes keeping the lane's attributes selected of the notes
+  that stay (#1762). One more (#1114): Add Map with Import Key Switches checked imports the test synth's key switches,
+  unchecked it adds an empty map; without a track the option is hidden. `tests/scripting_tests.cpp` checks empty Lua
+  tables as lists and `gnubase.off`.
 - `tests/articulationmaps_tests.cpp`: maps added, copied, changed and removed with their errors and undo, a track's map;
   directions and attributes; playback through the slots' output events and MIDI modifiers, the closest slot and resets;
   export and import round trip with errors; maps, the tracks' maps and articulations saved and loaded; remote triggers
@@ -407,6 +410,8 @@ note-on attributes to tracks (#1871), and live monitoring using them to select s
 - `tests/articulationmaps_tests.cpp` also checks the MIDI 2.0 attribute output: its validation and refusal of bad
   types, data, off events and second attribute outputs, its saving and loading with old maps unchanged, a note reaching
   a test instrument plugin with its slot's attribute while MIDI 1.0 captures the key switch, incoming `midi.inject`
-  attribute validation, and recorded attributes selecting the map's slot and setting the note's articulations.
-  `tests/clap_adapter_tests.cpp` checks the CLAP adapter sends a note's attribute as a MIDI 2.0 note-on packet, and
-  `tests/vst3_adapter_tests.cpp` checks the VST3 adapter sends it as VST3's integer note expression.
+  attribute validation, recorded attributes selecting the map's slot and setting the note's articulations, live
+  monitoring selecting the slot whose attribute a note-on carries, and a MIDI 2.0 input port's note-on attribute
+  recorded into the map's slot. `tests/clap_adapter_tests.cpp` checks the CLAP adapter sends a note's attribute as a
+  MIDI 2.0 note-on packet, and `tests/vst3_adapter_tests.cpp` checks the VST3 adapter sends it as VST3's integer note
+  expression.

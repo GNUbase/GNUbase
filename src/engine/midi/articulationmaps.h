@@ -46,6 +46,9 @@ namespace gnubase::engine::midi
 	// The attribute the slot's output mapping sends, or {0, 0}; a map has at most one attribute output per slot.
 	NoteAttribute slotAttribute(const SoundSlot& slot) noexcept;
 
+	// The first sound slot whose output mapping sends the attribute, or -1. Real-time safe.
+	int slotWithAttribute(const ArticulationMap& map, uint8_t type, uint16_t data) noexcept;
+
 	// Whether two slots have articulations of a group in common. Real-time safe.
 	bool shareGroup(const ArticulationMap& map, const SoundSlot& a, const SoundSlot& b) noexcept;
 

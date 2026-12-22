@@ -22,8 +22,9 @@ project window.
   for keys) throw `std::invalid_argument` naming the command, so a typo fails the tests instead of shipping a dead
   item. The transport controls check their buttons and the time display's context menu the same way
   ([transport-bar.md](transport-bar.md)).
-- **Keys.** Each command item gets a `.menu-keys` element with the first key bound to the command with those
-  parameters (`KeyCommands::keysFor`), as the platform writes it: Ctrl+Z, or Cmd+Z on macOS.
+- **Keys.** Each command item gets a `.menu-keys` element with the keys bound to the command with those parameters
+  (`KeyCommands::keysFor`), all of them separated by ", " as tooltips show them, each as the platform writes it: Ctrl+Z,
+  or Cmd+Z on macOS.
 - **Checked.** An item is `checked` (the theme's `menuitem.checked`) while `KeyCommands::checked` says so, what
   `KeyCommands::checkWhen` set for its command: Transport > Audio Record Mode and MIDI Record Mode check the modes that
   `transport.changed` reports as set (#531). Items of commands without `checkWhen` keep the state others give them,

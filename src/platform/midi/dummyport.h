@@ -11,7 +11,8 @@ namespace gnubase::midi
 {
 	// MIDI ports without hardware, for tests and headless runs. It starts without ports. A loopback is an output and
 	// an input that share a name and an id: what is sent to the output arrives at the input at once, stamped with the
-	// time it was sent at. Adding and removing loopbacks simulates plugging devices in and out.
+	// time it was sent at, with its MIDI 2.0 note-on attribute when it is a MIDI 2.0 loopback. Adding and removing
+	// loopbacks simulates plugging devices in and out.
 	class DummyBackend : public Backend
 	{
 	public:
@@ -23,9 +24,9 @@ namespace gnubase::midi
 		std::unique_ptr<Input> openInput(const std::string& id, Receiver receiver) override;
 		std::unique_ptr<Output> openOutput(const std::string& id) override;
 
-		// The loopback's id is its name. Open ports of a removed loopback stay silent, its outputs also once it is
-		// added again, as a real device's do.
-		void addLoopback(const std::string& name);
+		// The loopback's id is its name, and midi2 whether its ports say they speak MIDI 2.0. Open ports of a removed
+		// loopback stay silent, its outputs also once it is added again, as a real device's do.
+		void addLoopback(const std::string& name, bool midi2 = false);
 		void removeLoopback(const std::string& name);
 
 		struct State;

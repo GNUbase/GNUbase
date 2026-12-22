@@ -82,6 +82,8 @@ namespace gnubase::engine::midi
 		// Audio events: quantizes their audio by time stretch, moving their clips' warp markers to the grid (warp
 		// quantizing, #145), instead of moving the events.
 		bool warpQuantize = false;
+		// MIDI: moves the controller events within each quantized note's span by the shift of its start (#2812).
+		bool moveControllers = false;
 	};
 
 	Json toJson(const QuantizeSettings& settings);

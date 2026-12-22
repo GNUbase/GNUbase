@@ -25,7 +25,8 @@ namespace gnubase::rt
 // processors and compiles it (CompiledGraph), and hands it to the audio thread with rt::SnapshotPublisher. The audio
 // thread processes one block at a time: every node after the nodes it receives from, on its own or with a worker
 // pool (#212). At each node, the audio inputs whose paths are shorter than its longest one are delayed so that all of
-// them line up (#71).
+// them line up (#71). Nodes that no live input reaches can be prefetched: processed ahead of the device in larger
+// blocks and played back from links (#192, docs/anticipative-processing.md).
 namespace gnubase::engine::graph
 {
 	enum class NodeKind : uint8_t
@@ -62,7 +63,41 @@ namespace gnubase::engine::graph
 		ChannelFormat output = ChannelFormat::None;
 		uint32_t identity = g_autoIdentity; // its ordinal among its kind and object, or its place in the graph
 		bool toDevice = false; // an output bus that plays on the device: no parent bus, no parent channel (#71)
+		// Anticipative processing (#192): whether the node must run in the device's block, because live input reaches
+		// it (a monitored channel, an input bus), because it takes events from outside the graph (events(node)), or
+		// because something other than the graph reads its buffers or events after process, as the audio thread's
+		// meters and recorders do. A node for which this is false is prefetched when the graph has a prefetch setup and
+		// no live node sends to it; whatever receives from a live node is live too.
+		bool live = true;
+		// A prefetched node that the audio thread reads after process (an output bus that plays on the device) gets
+		// a link to the live side, like a node that live nodes receive from.
+		bool linked = false;
 	};
+
+	// How far ahead the prefetched nodes run (#192): they process blocks of block frames, and the device plays
+	// blocks * block frames behind them, the prefetch latency. Zero blocks: nothing is prefetched.
+	struct PrefetchDesc
+	{
+		uint32_t block = 0;
+		uint32_t blocks = 0;
+
+		uint32_t latency() const { return block * blocks; }
+	};
+
+	// The prefetch levels, from the shortest lead to the longest (#192, #1866): 2, 4, 8 and 16 blocks of 512 frames at
+	// 48 kHz. Extra is for heavy projects, twice High.
+	enum class PrefetchLevel : uint8_t
+	{
+		Low,
+		Normal,
+		High,
+		Extra,
+	};
+
+	const char* toString(PrefetchLevel level);
+
+	// The setup for a level: blocks of 512 frames at 48 kHz, scaled with the sample rate.
+	PrefetchDesc prefetchFor(PrefetchLevel level, double sampleRate);
 
 	// From the node at index from to the node at index to. port -1: the audio as such; a side-chain input's audio
 	// has its index among the side-chain inputs (0 for the first). Events use -1.
@@ -106,6 +141,7 @@ namespace gnubase::engine::graph
 		std::vector<Connection> events;          // events one node outputs reach another
 		std::vector<ChannelMap> channelMaps;     // audio connections that map channels
 		double centerGain = 0.70794578438413791; // where mono reaches L and R without C: -3 dB, or the pan law's
+		PrefetchDesc prefetch;                   // none: every node is live
 	}; // The graph of a render snapshot: a node per bus in bus order, then a node per channel in track order. Channels
 	// receive audio from their input bus and send it to their output bus or group channel; an audio track that records
 	// a channel or an output bus takes that one's node, after its fader, as another input; MIDI channels send events
@@ -196,6 +232,32 @@ namespace gnubase::engine::graph
 		EventBuffer& events(int node) const;
 		// Audio thread, after process: the events the node sent in the block.
 		const EventBuffer& eventsOut(int node) const { return m_eventsOut[static_cast<size_t>(node)]; }
+
+		// Anticipative processing (#192). With a prefetch setup, the nodes that are not live (NodeDesc::live) run ahead
+		// of the device: prefetch processes one block of them, at the transport it is given for the stream frames
+		// ahead, and queues what the live nodes and the audio thread read in links; process takes the frames of its
+		// block from them. The caller keeps the lead at prefetchLatency() and the transport it gives right for the
+		// frames it is for, or flushes the links when playback jumps (flushPrefetch). All of it is real-time safe.
+		// The prefetch block is the setup's, also when it is longer than maxFrames; the lead is at least maxFrames, so
+		// that process finds a whole device block queued: blocks are added to a setup whose latency is shorter.
+		// Today the prefetch side shares the nodes' buffers with the live side, so both run on one thread: an offline
+		// render alternates them, and a thread of its own for prefetch needs buffers of its own first.
+		bool prefetched(int node) const { return !m_nodes[static_cast<size_t>(node)].live; }
+		bool prefetching() const { return m_prefetchBlock > 0 && !m_links.empty(); }
+		uint32_t prefetchBlock() const { return m_prefetchBlock; }
+		// Frames the prefetched nodes run ahead of the device: 0 without prefetched nodes.
+		uint32_t prefetchLatency() const { return prefetching() ? m_prefetchBlock * m_prefetchBlocks : 0; }
+		// Frames processed ahead of what process has played; below zero after a prefetch dropout, until prefetch
+		// catches up.
+		int64_t prefetchLead() const noexcept;
+		// Processes the next block of the prefetched nodes (prefetchBlock() frames) for the stream frames that follow
+		// the last one. Returns false, doing nothing, when the links have no room for it.
+		bool prefetch(const TransportBlock& transport) const noexcept;
+		// Drops what the links hold and starts them at the frames process plays next, as a locate does: the caller
+		// fills them again. Neither side may run meanwhile.
+		void flushPrefetch() const noexcept;
+		// Blocks that process found the links short of its frames for: it played silence for the prefetched nodes.
+		uint64_t prefetchDropouts() const noexcept { return m_prefetchDropouts.load(std::memory_order_relaxed); }
 
 		// Audio thread. Processes a block of up to maxFrames frames, which plays where transport says, with subnormal
 		// numbers flushed to zero on every thread. With workers, the nodes are tasks on the pool, which lends at most
@@ -343,9 +405,31 @@ namespace gnubase::engine::graph
 			size_t firstChannel = 0;              // into m_channels
 			uint32_t pathLatency = 0;
 			bool toDevice = false; // an output bus that plays on the device
+			bool live = true;      // processed in the device's block; otherwise prefetched
+		};
+
+		// A prefetched node's way to the live side (#192): its audio, a ring of capacity frames per channel, and its
+		// events, stamped with their stream frames. The prefetch side writes frames from the head on and the live side
+		// reads from the tail on; the counters in the graph say how far.
+		struct LinkEvent
+		{
+			uint64_t frame = 0;
+			ProcessEvent event;
+		};
+		struct PrefetchLink
+		{
+			int node = 0;
+			int channels = 0; // 0: no audio
+			uint32_t capacity = 0;
+			std::vector<float> samples; // channels rings, one after the other
+			std::vector<LinkEvent> events;
+			std::atomic<uint64_t> eventsHead{0};
+			std::atomic<uint64_t> eventsTail{0};
 		};
 
 		void processNode(size_t index, uint32_t frames, const TransportBlock& transport) const noexcept;
+		// Audio thread: fills the prefetched nodes' buffers and events from their links for the next frames frames.
+		void pullLinks(uint32_t frames) const noexcept;
 		void mix(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, const Node& to,
 			uint32_t frames) const noexcept;
 		void mixInto(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, float* const* target,
@@ -365,6 +449,15 @@ namespace gnubase::engine::graph
 		std::vector<int> m_order;
 		uint32_t m_outputLatency = 0; // the longest path latency into any device output bus: all of them are this late
 		size_t m_width = 0;
+		size_t m_liveCount = 0;
+		std::vector<int> m_liveOrder;       // the live nodes, in processing order
+		std::vector<int> m_prefetchedNodes; // the prefetched nodes
+		uint32_t m_prefetchBlock = 0;
+		uint32_t m_prefetchBlocks = 0;
+		std::vector<std::unique_ptr<PrefetchLink>> m_links;
+		mutable std::atomic<uint64_t> m_prefetchHead{0}; // stream frames the prefetch side has queued
+		mutable std::atomic<uint64_t> m_prefetchTail{0}; // and the live side has played
+		mutable std::atomic<uint64_t> m_prefetchDropouts{0};
 		std::vector<std::shared_ptr<Processor>> m_processors; // kept alive while the graph exists
 
 		// The audio thread's scratch memory: sized here, never resized.
