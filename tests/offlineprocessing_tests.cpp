@@ -744,3 +744,23 @@ TEST_CASE("a loaded project leaves out the source of processing made permanent (
 	f.call("project.load", {{"path", song}});
 	CHECK(f.call("project.get").at("media").size() == 1);
 }
+
+TEST_CASE("a backup has a processed clip's source and last rendering, none before (#2831)", "[integration]")
+{
+	Fixture f(ramp());
+	f.add("gain", {{"gain", -6.0}});
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", f.processId(0)}, {"settings", {{"gain", -12.0}}}});
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", f.processId(0)}, {"settings", {{"gain", -18.0}}}});
+	const test::Audio processed = f.played();
+
+	const auto folder = f.dir.path() / "backup";
+	const Json result = f.run("project.backup", {{"folder", folder.u8string()}});
+	size_t files = 0; // the audio files, not the peak files beside them
+	for (const auto& entry : std::filesystem::directory_iterator(folder / "Audio"))
+		files += entry.path().extension() == ".wav" ? 1 : 0;
+	CHECK(files == 2);
+
+	f.call("project.load", {{"path", result.at("file")}});
+	CHECK(f.call("project.get").at("media").size() == 2);
+	CHECK(test::compareAudio(f.played(), processed, 0.0F).equal);
+}

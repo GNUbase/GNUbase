@@ -823,8 +823,10 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"clip.makeProcessingPermanent", 1,
 				"Makes a clip's offline processing permanent (reference manual pp. 588-589): the rendered file is "
-				"the clip's file for good, the processes and the link to the original file are gone, and the original "
-				"stays in the pool. One undo step, which brings the processes back. Emits clip.changed.",
+				"the clip's file for good, the processes and the link to the original file are gone. Unless another "
+				"clip uses the original file, it stays in the pool only until the project closes, and saved projects "
+				"and "
+				"backups leave it out. One undo step, which brings the processes back. Emits clip.changed.",
 				objectSchema({{"clip", integer}}, {"clip"}), objectSchema({{"clip", integer}}, {"clip"}), false},
 			"Make offline processing permanent",
 			[](Project& project, CommandContext& context)
