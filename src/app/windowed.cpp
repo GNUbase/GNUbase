@@ -92,6 +92,8 @@ namespace gnubase::app
 			appUi->showProject();
 			if (options.project.empty())
 				appUi->openStartup();
+			else
+				appUi->showMissingFiles(); // loaded before the UI was there to hear it open
 		}
 		catch (const std::runtime_error& error)
 		{
