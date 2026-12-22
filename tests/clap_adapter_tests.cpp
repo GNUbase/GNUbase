@@ -3166,6 +3166,7 @@ TEST_CASE("a CLAP plugin's host context menu callbacks reach the host's HostCont
 	std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
 	REQUIRE(plugin != nullptr);
 	REQUIRE(plugin->init());
+	CHECK(plugin::extension<plugin::MenuPopup>(*plugin) == nullptr); // this host offers no popup for its entries
 	recorder::askHostContextMenu();
 	{
 		const std::scoped_lock lock(recorder::g_record.mutex);
