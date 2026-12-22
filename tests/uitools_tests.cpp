@@ -354,8 +354,8 @@ TEST_CASE("ui_text fails while the window's text input is off, as a user's typin
 		search->Blur();
 		fixture.fail("ui_text", {{"text", "drums"}});
 	}
-	CHECK(recorder.events.count("textinput") == 0);
-	CHECK(fixture.call("ui_dom", {{"selector", "#search"}}).at("elements")[0].at("value") == "");
+	CHECK(!recorder.events.contains("textinput"));
+	CHECK(fixture.call("ui_dom", {{"selector", "#search"}}).at("elements")[0].at("value").get<std::string>().empty());
 }
 
 TEST_CASE("ui_key presses keys with modifiers, and ui_text types into the focused field", "[unit]")
