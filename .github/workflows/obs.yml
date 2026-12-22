@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Rebuilds the Linux packages on the openSUSE Build Service (packaging/obs/README.md) after every push to main:
+# the runservice token in the OBS_RUNSERVICE_TOKEN secret makes OBS rerun the package's _service, which fetches main.
+name: Linux packages (OBS)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**.md']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  trigger:
+    if: github.repository == 'GNUbase/GNUbase'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Trigger the service run
+        env:
+          TOKEN: ${{ secrets.OBS_RUNSERVICE_TOKEN }}
+        run: >-
+          curl -sS --fail-with-body -X POST -H "Authorization: Token $TOKEN"
+          "https://api.opensuse.org/trigger/runservice?project=home:Kuhbeat&package=kuhbeat"
