@@ -28,7 +28,8 @@ The container is read by GNUbase (`aacreader.cpp`), as FAAD2 only decodes blocks
 movie box (`moov`): the first audio track's sample entry, whose `esds` box holds the decoder's configuration, and its
 sample tables (`stsz`, `stsc`, `stco`/`co64`), which give each block's place in the file. The box is read into memory
 when the file is opened, the blocks are read and decoded one at a time. An ADTS stream is scanned once for its frame
-headers, after an ID3v2 tag if there is one.
+headers, after an ID3v2 tag if there is one, and stops before an APEv2 tag and ID3v1 tag at the end of the file when
+taggers wrote them there.
 
 ## Gapless
 
@@ -37,6 +38,8 @@ whole block. The reader removes both, so a loop stays a loop and a file has the 
 order, the first that the file has:
 
 1. **iTunSMPB**, iTunes' gapless tag in the metadata: the encoder delay and the number of frames of audio, both exact.
+   Its `meta` box is read as an ISO full box (four bytes of version and flags) and as QuickTime's shorter layout, and
+   a damaged or unreadable tag is ignored so that the next source decides.
 2. **The edit list** (`elst`): its first piece of audio, from where it starts in the media (exact) for as long as it
    plays. That length is in the movie's time scale, which is often milliseconds, so it is exact to a millisecond at
    best, and to the sample for the usual quarter-second and whole-second lengths that divide evenly. Empty edits before
@@ -66,5 +69,7 @@ sample description version 2 of old QuickTime files.
 `tests/aacreader_tests.cpp` decodes small fixtures in `tests/data` (mono and stereo, 44.1 and 48 kHz, M4A and ADTS) and
 compares them with the output of a reference decoder (the `.wav` files next to them, 16-bit) within a tolerance, checks
 the lengths (a quarter second is 11025 and 12000 frames, with and without an edit list or tag), seeking against a
-sequential read, and cut off and damaged files. Their encoding is in the comment at the top of the test file.
+sequential read, cut off and damaged files (including a `co64` offset near 2^64 and an out-of-range iTunSMPB length), an
+unreadable or QuickTime-style tag falling back to the edit list, and an ADTS stream with APEv2 and ID3v1 tags appended.
+Their encoding is in the comment at the top of the test file.
 `tests/audioimport_tests.cpp` imports an M4A and an ADTS file.

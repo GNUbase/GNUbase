@@ -272,6 +272,8 @@ namespace gnubase::engine::detail
 			const uint32_t runCount = runs.u32(4);
 			if (samples == 0 || samples > g_maxUnits || chunkCount == 0 || runCount == 0)
 				throw ParseError("the audio has no blocks");
+			if (static_cast<uint64_t>(samples) * std::max(sampleSize, uint32_t{1}) > fileSize)
+				throw ParseError("the file is cut off in its audio data");
 			const View sizeList = sampleSize == 0 ? sizes.sub(12, static_cast<uint64_t>(samples) * 4) : View{};
 			const View offsetList = offsets.sub(8, static_cast<uint64_t>(chunkCount) * offsetBytes);
 			const View runList = runs.sub(8, static_cast<uint64_t>(runCount) * 12);
@@ -287,7 +289,7 @@ namespace gnubase::engine::detail
 				for (uint32_t i = 0; i < inChunk && stream.units.size() < samples; ++i)
 				{
 					const uint32_t size = sampleSize != 0 ? sampleSize : sizeList.u32(stream.units.size() * 4ULL);
-					if (offset + size > fileSize)
+					if (offset > fileSize || size > fileSize - offset)
 						throw ParseError("the file is cut off in its audio data");
 					stream.units.push_back({offset, size});
 					offset += size;
@@ -327,18 +329,14 @@ namespace gnubase::engine::detail
 
 		// iTunes' gapless tag: text of hexadecimal numbers, the second the encoder delay in frames, the fourth the
 		// number of frames of audio. Exact, unlike an edit list in the movie's time scale of milliseconds.
-		bool readGaplessTag(const View& moov, Stream& stream)
+		bool readGaplessItems(const View& list, Stream& stream)
 		{
-			const std::optional<View> udta = findBox(moov, fourcc("udta"));
-			const std::optional<View> meta = udta ? findBox(*udta, fourcc("meta")) : std::nullopt;
-			const std::optional<View> list = meta ? findBox(meta->from(4), fourcc("ilst")) : std::nullopt;
-			if (!list)
-				return false;
-			bool found = false;
-			forEachBox(*list,
+			std::optional<uint64_t> skip;
+			std::optional<uint64_t> length;
+			forEachBox(list,
 				[&](uint32_t type, const View& item)
 				{
-					if (type != fourcc("----") || found)
+					if (type != fourcc("----") || skip)
 						return;
 					const std::optional<View> name = findBox(item, fourcc("name"));
 					const std::optional<View> data = findBox(item, fourcc("data"));
@@ -361,11 +359,46 @@ namespace gnubase::engine::detail
 					}
 					if (numbers[3] == 0)
 						return;
-					stream.skip = {numbers[1], 0, true};
-					stream.length = {numbers[3], 0, true};
-					found = true;
+					skip = numbers[1];
+					length = numbers[3];
 				});
-			return found;
+			if (!skip || !length)
+				return false;
+			stream.skip = {*skip, 0, true};
+			stream.length = {*length, 0, true};
+			return true;
+		}
+
+		bool readGaplessInMeta(const View& meta, size_t skip, Stream& stream)
+		{
+			try
+			{
+				const std::optional<View> list = findBox(meta.from(skip), fourcc("ilst"));
+				return list && readGaplessItems(*list, stream);
+			}
+			catch (const ParseError&)
+			{
+				return false;
+			}
+		}
+
+		// The tag is optional: a damaged or unusual one falls back to the edit list or the sample table rather than
+		// refusing the file. The meta box comes both as an ISO full box, with four bytes of version and flags, and as
+		// QuickTime's, without them.
+		bool readGaplessTag(const View& moov, Stream& stream)
+		{
+			try
+			{
+				const std::optional<View> udta = findBox(moov, fourcc("udta"));
+				const std::optional<View> meta = udta ? findBox(*udta, fourcc("meta")) : std::nullopt;
+				if (!meta)
+					return false;
+				return readGaplessInMeta(*meta, 4, stream) || readGaplessInMeta(*meta, 0, stream);
+			}
+			catch (const ParseError&)
+			{
+				return false;
+			}
 		}
 
 		// The first audio track of the movie box; false if it has none.
@@ -503,14 +536,58 @@ namespace gnubase::engine::detail
 			return tag[0] == 0xffU && (tag[1] & 0xf6U) == 0xf0U ? start : -1;
 		}
 
+		uint32_t littleU32(const uint8_t* bytes)
+		{
+			return static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8U) |
+				(static_cast<uint32_t>(bytes[2]) << 16U) | (static_cast<uint32_t>(bytes[3]) << 24U);
+		}
+
+		// Where the ADTS audio ends: before an ID3v1 tag and an APEv2 tag, in that order at the end of the file, as
+		// taggers write them after raw AAC streams.
+		int64_t adtsEnd(std::FILE* file, int64_t fileSize)
+		{
+			int64_t end = fileSize;
+			if (end >= 128)
+			{
+				std::array<uint8_t, 3> tag{};
+				if (seekFile(file, end - 128, SEEK_SET) && std::fread(tag.data(), 1, tag.size(), file) == tag.size() &&
+					std::memcmp(tag.data(), "TAG", 3) == 0)
+					end -= 128;
+			}
+			if (end >= 32)
+			{
+				std::array<uint8_t, 32> footer{};
+				if (seekFile(file, end - 32, SEEK_SET) &&
+					std::fread(footer.data(), 1, footer.size(), file) == footer.size() &&
+					std::memcmp(footer.data(), "APETAGEX", 8) == 0)
+				{
+					const uint32_t size = littleU32(footer.data() + 12);
+					const uint32_t flags = littleU32(footer.data() + 20);
+					if (size < 32U || size > static_cast<uint64_t>(end))
+						throw ParseError("the tag at the end of the file is damaged");
+					end -= static_cast<int64_t>(size);
+					if ((flags & 0x80000000U) != 0 && end >= 32)
+					{
+						std::array<uint8_t, 8> header{};
+						if (seekFile(file, end - 32, SEEK_SET) &&
+							std::fread(header.data(), 1, header.size(), file) == header.size() &&
+							std::memcmp(header.data(), "APETAGEX", 8) == 0)
+							end -= 32;
+					}
+				}
+			}
+			return end;
+		}
+
 		Stream readAdts(std::FILE* file, int64_t fileSize)
 		{
 			Stream stream;
 			stream.adts = true;
+			const int64_t end = adtsEnd(file, fileSize);
 			int64_t at = adtsStart(file);
 			if (at < 0)
 				throw ParseError("not an AAC file");
-			while (at < fileSize)
+			while (at < end)
 			{
 				std::array<uint8_t, 9> bytes{};
 				if (!seekFile(file, at, SEEK_SET))
@@ -518,14 +595,9 @@ namespace gnubase::engine::detail
 				const size_t got = std::fread(bytes.data(), 1, bytes.size(), file);
 				const AdtsFrame frame = adtsFrameAt(bytes);
 				if (frame.length == 0)
-				{
-					// An ID3v1 tag ends a file that way; anything else is damage.
-					if (!stream.units.empty() && fileSize - at == 128 && std::memcmp(bytes.data(), "TAG", 3) == 0)
-						break;
 					throw ParseError(
 						stream.units.empty() ? "not an AAC file" : "damaged AAC data at byte " + std::to_string(at));
-				}
-				if (got < frame.headerSize || at + frame.length > fileSize)
+				if (got < frame.headerSize || at + frame.length > end)
 					throw ParseError("the file is cut off in the middle of a frame");
 				if (frame.blocks != 1)
 					throw ParseError("frames with several blocks are not supported");
@@ -574,11 +646,14 @@ namespace gnubase::engine::detail
 			}
 		}
 
-		int64_t framesOf(const Span& span, double sampleRate)
+		int64_t framesOf(const Span& span, double sampleRate, int64_t limit)
 		{
 			if (span.scale == 0)
-				return static_cast<int64_t>(span.ticks);
-			return std::llround(static_cast<double>(span.ticks) * sampleRate / span.scale);
+				return span.ticks >= static_cast<uint64_t>(limit) ? limit : static_cast<int64_t>(span.ticks);
+			const double frames = static_cast<double>(span.ticks) * sampleRate / static_cast<double>(span.scale);
+			if (!(frames < static_cast<double>(limit)))
+				return limit;
+			return std::min<int64_t>(static_cast<int64_t>(std::llround(frames)), limit);
 		}
 
 		class AacReader final : public AudioFileReader
@@ -616,10 +691,10 @@ namespace gnubase::engine::detail
 				const auto blocks = static_cast<int64_t>(m_stream.units.size() * m_unitFrames);
 				int64_t end = blocks;
 				if (m_stream.total.known)
-					end = std::min(end, framesOf(m_stream.total, m_info.sampleRate));
-				const int64_t start = m_stream.skip.known ? framesOf(m_stream.skip, m_info.sampleRate) : 0;
+					end = std::min(end, framesOf(m_stream.total, m_info.sampleRate, blocks));
+				const int64_t start = m_stream.skip.known ? framesOf(m_stream.skip, m_info.sampleRate, blocks) : 0;
 				if (m_stream.length.known)
-					end = std::min(end, start + framesOf(m_stream.length, m_info.sampleRate));
+					end = std::min(end, start + framesOf(m_stream.length, m_info.sampleRate, blocks - start));
 				m_skip = std::max<int64_t>(start, static_cast<int64_t>(m_unitFrames));
 				m_info.frames = end - m_skip;
 				if (m_info.frames <= 0)

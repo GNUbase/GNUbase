@@ -23,10 +23,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -72,6 +75,57 @@ namespace
 		std::ofstream(std::filesystem::u8path(path), std::ios::binary)
 			.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 		return path;
+	}
+
+	uint32_t readBigEndian(const std::vector<char>& bytes, size_t at)
+	{
+		return (static_cast<uint32_t>(static_cast<uint8_t>(bytes[at])) << 24U) |
+			(static_cast<uint32_t>(static_cast<uint8_t>(bytes[at + 1])) << 16U) |
+			(static_cast<uint32_t>(static_cast<uint8_t>(bytes[at + 2])) << 8U) |
+			static_cast<uint32_t>(static_cast<uint8_t>(bytes[at + 3]));
+	}
+
+	void writeBigEndian(std::vector<char>& bytes, size_t at, uint32_t value)
+	{
+		bytes[at] = static_cast<char>((value >> 24U) & 0xffU);
+		bytes[at + 1] = static_cast<char>((value >> 16U) & 0xffU);
+		bytes[at + 2] = static_cast<char>((value >> 8U) & 0xffU);
+		bytes[at + 3] = static_cast<char>(value & 0xffU);
+	}
+
+	// The offset of a box of the given type among the boxes from begin to end; bytes.size() if there is none.
+	size_t boxAt(const std::vector<char>& bytes, size_t begin, size_t end, const char* type)
+	{
+		size_t at = begin;
+		while (at + 8 <= end)
+		{
+			const uint32_t size = readBigEndian(bytes, at);
+			if (size < 8 || size > end - at)
+				break;
+			if (std::memcmp(bytes.data() + at + 4, type, 4) == 0)
+				return at;
+			at += size;
+		}
+		return bytes.size();
+	}
+
+	// The offsets of the boxes along a path from the file's start, such as moov, trak, mdia, minf, stbl.
+	std::vector<size_t> boxPath(const std::vector<char>& bytes, std::initializer_list<const char*> path)
+	{
+		std::vector<size_t> offsets;
+		size_t begin = 0;
+		size_t end = bytes.size();
+		for (const char* type : path)
+		{
+			const size_t box = boxAt(bytes, begin, end, type);
+			if (box == bytes.size())
+				return {};
+			offsets.push_back(box);
+			// meta is a full box: four bytes of version and flags precede its children.
+			begin = box + (std::string_view(type) == "meta" ? 12 : 8);
+			end = box + readBigEndian(bytes, box);
+		}
+		return offsets;
 	}
 
 	struct Fixture
@@ -225,4 +279,107 @@ TEST_CASE("a file cut off or damaged fails with an error, not a crash", "[integr
 	const auto reader = AudioFileReader::open(write(dir, "damaged.m4a", damaged));
 	CHECK(reader->info().frames == 11025);
 	CHECK(readAll(*reader).frames() == 11025);
+
+	// A co64 entry near 2^64 makes offset + size wrap around in a naive check.
+	std::vector<char> co64 = m4a;
+	const std::vector<size_t> stcoPath = boxPath(co64, {"moov", "trak", "mdia", "minf", "stbl", "stco"});
+	REQUIRE(!stcoPath.empty());
+	const size_t stco = stcoPath.back();
+	REQUIRE(readBigEndian(co64, stco) == 20);
+	const std::vector<char> co64Box = {'\0', '\0', '\0', '\x18', 'c', 'o', '6', '4', '\0', '\0', '\0', '\0', '\0', '\0',
+		'\0', '\x01', '\xff', '\xff', '\xff', '\xff', '\xff', '\xff', '\xff', '\x00'};
+	co64.erase(co64.begin() + static_cast<std::ptrdiff_t>(stco), co64.begin() + static_cast<std::ptrdiff_t>(stco + 20));
+	co64.insert(co64.begin() + static_cast<std::ptrdiff_t>(stco), co64Box.begin(), co64Box.end());
+	for (size_t i = 0; i + 1 < stcoPath.size(); ++i)
+		writeBigEndian(co64, stcoPath[i], readBigEndian(co64, stcoPath[i]) + 4);
+	CHECK_THROWS_WITH(
+		AudioFileReader::open(write(dir, "co64.m4a", co64)), ContainsSubstring("cut off in its audio data"));
+
+	// A constant sample size with more blocks than the file can hold must not reserve their table.
+	std::vector<char> many = m4a;
+	const std::vector<size_t> stszPath = boxPath(many, {"moov", "trak", "mdia", "minf", "stbl", "stsz"});
+	REQUIRE(!stszPath.empty());
+	writeBigEndian(many, stszPath.back() + 12, 1);
+	writeBigEndian(many, stszPath.back() + 16, 0xfffff0);
+	CHECK_THROWS_WITH(
+		AudioFileReader::open(write(dir, "many.m4a", many)), ContainsSubstring("cut off in its audio data"));
+}
+
+TEST_CASE("an unreadable optional tag doesn't refuse the file", "[integration]")
+{
+	const test::TempDir dir;
+
+	// A damaged ilst item falls back to the edit list.
+	std::vector<char> damaged = bytesOf(dataFile("aac-stereo-44100.m4a"));
+	const std::vector<size_t> ilstPath = boxPath(damaged, {"moov", "udta", "meta", "ilst"});
+	REQUIRE(!ilstPath.empty());
+	writeBigEndian(damaged, ilstPath.back() + 8, 0x7ffffff0);
+	CHECK(AudioFileReader::open(write(dir, "damaged-tag.m4a", damaged))->info().frames == 11025);
+
+	// QuickTime's meta box has no version and flags, and its iTunSMPB tag still sets the length.
+	std::vector<char> quickTime = bytesOf(dataFile("aac-stereo-44100-itunsmpb.m4a"));
+	const std::vector<size_t> metaPath = boxPath(quickTime, {"moov", "udta", "meta"});
+	REQUIRE(!metaPath.empty());
+	REQUIRE(readBigEndian(quickTime, metaPath.back() + 8) == 0);
+	quickTime.erase(quickTime.begin() + static_cast<std::ptrdiff_t>(metaPath.back() + 8),
+		quickTime.begin() + static_cast<std::ptrdiff_t>(metaPath.back() + 12));
+	for (const size_t box : metaPath)
+		writeBigEndian(quickTime, box, readBigEndian(quickTime, box) - 4);
+	CHECK(AudioFileReader::open(write(dir, "quicktime-meta.m4a", quickTime))->info().frames == 10000);
+}
+
+TEST_CASE("an iTunSMPB tag whose length is out of range is clamped to the stream", "[integration]")
+{
+	const test::TempDir dir;
+	std::vector<char> bytes = bytesOf(dataFile("aac-stereo-44100-itunsmpb.m4a"));
+	const std::string length = "0000000000002710";
+	const std::string huge = "7fffffffffffffff";
+	const auto at = std::search(bytes.begin(), bytes.end(), length.begin(), length.end());
+	REQUIRE(at != bytes.end());
+	std::copy(huge.begin(), huge.end(), at);
+	CHECK(AudioFileReader::open(write(dir, "huge-tag.m4a", bytes))->info().frames == 11025);
+}
+
+TEST_CASE("a raw AAC file ending in an APEv2 and an ID3v1 tag decodes", "[integration]")
+{
+	const test::TempDir dir;
+	const std::vector<char> adts = bytesOf(dataFile("aac-stereo-44100.aac"));
+	const std::string item("\x04\x00\x00\x00\x00\x00\x00\x00Title\0test", 18);
+	const uint32_t size = static_cast<uint32_t>(item.size() + 32);
+	const auto tagBytes = [](uint32_t tagSize, uint32_t flags)
+	{
+		std::vector<char> bytes(32, '\0');
+		std::memcpy(bytes.data(), "APETAGEX", 8);
+		bytes[8] = '\xd0'; // version 2000
+		bytes[9] = '\x07';
+		bytes[12] = static_cast<char>(tagSize & 0xffU);
+		bytes[13] = static_cast<char>((tagSize >> 8U) & 0xffU);
+		bytes[14] = static_cast<char>((tagSize >> 16U) & 0xffU);
+		bytes[15] = static_cast<char>((tagSize >> 24U) & 0xffU);
+		bytes[16] = '\x01'; // one item
+		bytes[20] = static_cast<char>(flags & 0xffU);
+		bytes[21] = static_cast<char>((flags >> 8U) & 0xffU);
+		bytes[22] = static_cast<char>((flags >> 16U) & 0xffU);
+		bytes[23] = static_cast<char>((flags >> 24U) & 0xffU);
+		return bytes;
+	};
+
+	std::vector<char> tagged = adts;
+	const auto append = [&tagged](const std::vector<char>& bytes)
+	{ tagged.insert(tagged.end(), bytes.begin(), bytes.end()); };
+	append(tagBytes(size, 0xa0000000U)); // a header is present, and this is one
+	append(std::vector<char>(item.begin(), item.end()));
+	append(tagBytes(size, 0x80000000U)); // a header is present
+	append(std::vector<char>(128, '\0'));
+	std::memcpy(tagged.data() + (tagged.size() - 128), "TAG", 3);
+	const auto reader = AudioFileReader::open(write(dir, "tagged.aac", tagged));
+	CHECK(reader->info().frames == 11264);
+	CHECK(readAll(*reader).frames() == 11264);
+
+	// A footer alone, without a header or an ID3v1 tag.
+	std::vector<char> footerOnly = adts;
+	footerOnly.insert(footerOnly.end(), item.begin(), item.end());
+	const std::vector<char> footer = tagBytes(size, 0);
+	footerOnly.insert(footerOnly.end(), footer.begin(), footer.end());
+	CHECK(AudioFileReader::open(write(dir, "footer.aac", footerOnly))->info().frames == 11264);
 }
