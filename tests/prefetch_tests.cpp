@@ -732,7 +732,7 @@ TEST_CASE("a message's bytes stay as they are for the whole block that plays it,
 			CHECK(isSysexOf(keeper->events[i], keeper->events[i].size, keeper->events[i].size));
 	}
 	CHECK(keeper->damaged == 0);
-	const size_t sent = 40 * 2 * sizes.size();
+	const size_t sent = sizes.size() * 2 * 40;
 	CHECK((keeper->messages == sent) == fits);
 	CHECK(keeper->messages > sent / 4);
 	CHECK((player.graph.prefetchLostEvents() == 0) == fits);
