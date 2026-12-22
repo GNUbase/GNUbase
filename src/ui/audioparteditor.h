@@ -136,6 +136,8 @@ namespace gnubase::ui
 			MuteRectangle,
 			ZoomRectangle, // the Zoom tool: a click zooms by 2 at the release, a rectangle to its time
 			Zoom,          // a drag in the ruler
+			PartStart,     // a part border in the ruler
+			PartEnd,
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -199,6 +201,8 @@ namespace gnubase::ui
 		// Solo Editor and its mode (p. 693): editor.set soloEditor and soloEditorMode.
 		void makeSoloMenu();
 		void renderPartBorders();
+		bool draggingBorder() const;
+		double partEdgeAt(Rml::Vector2f mouse) const;
 		void renderSolo();
 		void renderNudge();
 		void renderSnap();
@@ -278,6 +282,9 @@ namespace gnubase::ui
 		std::optional<Subscription> m_auditionSubscription;
 		bool m_partBorders = false;   // Show Part Borders
 		bool m_auditioning = false;   // the Audition button's audition goes on
+		bool m_auditionLoop = false;  // Audition Loop (p. 694): the next auditions loop
+		uint64_t m_draggedPart = 0;   // the part whose border is dragged
+		double m_partEdge = 0.0;      // where the border was at the press, in seconds
 		uint64_t m_auditionTrack = 0; // the track it auditions
 
 		Gesture m_gesture = Gesture::None;

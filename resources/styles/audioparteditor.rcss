@@ -87,6 +87,10 @@
 	white-space: nowrap;
 	overflow: hidden;
 	padding: 0 3dp;
+	/* Dragged to resize the part. */
+	pointer-events: auto;
+	cursor: ew-resize;
+	drag: drag;
 }
 
 .ape-part-border[edge=end]

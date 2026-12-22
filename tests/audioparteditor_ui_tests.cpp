@@ -3594,6 +3594,33 @@ TEST_CASE("the Audition button unchecks by itself when its section has played", 
 	CHECK(f.ran("audition.stop").size() == stops);
 }
 
+TEST_CASE("with Audition Loop on, the Audition button's section loops until a second click", "[ui]")
+{
+	Fixture f;
+	f.app.call("audio.setDevice", {{"blockSize", 128}, {"inputChannels", 0}});
+	f.open();
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	CHECK_FALSE(f.has(".ape-audition-loop", "checked"));
+	f.click(of(".ape-audition-loop"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-audition-loop", "checked"); }));
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 1 && f.has(".ape-audition", "checked"); }));
+	CHECK(f.ran("audition.start").at(0).at("parameters").at("loop") == true);
+	// Twice the section's half a second: a looped audition doesn't end by itself.
+	f.app.call("audio.render", {{"frames", 48000}});
+	f.app.call("transport.get");
+	CHECK(f.has(".ape-audition", "checked"));
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.stop").size() == 1 && !f.has(".ape-audition", "checked"); }));
+	// Off again, the next audition plays once.
+	f.click(of(".ape-audition-loop"));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-audition-loop", "checked"); }));
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 2; }));
+	CHECK_FALSE(f.ran("audition.start").at(1).at("parameters").contains("loop"));
+}
+
 TEST_CASE("the Audition button plays the tracks of all selected events", "[ui]")
 {
 	Fixture f;
@@ -3964,6 +3991,45 @@ TEST_CASE("Show Part Borders grays out the other parts and marks the active part
 	f.click(of(".ape-part-borders-toggle"));
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".audio-part-editor", "part-borders"); }));
 	CHECK_FALSE(f.has(".ape-part-borders-toggle", "checked"));
+}
+
+TEST_CASE("dragging a part border in the audio part editor's ruler resizes the active part", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(".ape-part-borders-toggle"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".audio-part-editor", "part-borders"); }));
+	const auto part = [&] { return f.app.call("project.get").at("audioParts").at(0); };
+	// The seconds the display shows, as the ruler says.
+	const auto range = [&]
+	{
+		const Json attributes = f.elements(".ape-ruler").at(0).at("attributes");
+		return std::stod(attributes.value("end", "nan")) - std::stod(attributes.value("start", "nan"));
+	};
+	// Drags a border by seconds.
+	const auto drag = [&](const std::string& edge, double seconds)
+	{
+		const Json box = f.box(".ape-part-border[edge=" + edge + "]");
+		const ui::Point from{static_cast<int>(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0)),
+			static_cast<int>(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0))};
+		const double width = f.box(".ape-display").at("width").get<double>();
+		const ui::Point to{from.x + static_cast<int>(std::lround(seconds / range() * width)), from.y};
+		f.drag({"", 0, from}, {"", 0, to});
+	};
+	// The end goes from 2 to 1.5 seconds; the events keep their time.
+	drag("end", -0.5);
+	REQUIRE(f.app.waitUntil([&] { return part().at("length").get<int64_t>() == g_second * 3 / 2; }));
+	CHECK(f.event(f.second).at("position") == g_second);
+	// The display shows the part's range, which is shorter now.
+	REQUIRE(f.app.waitUntil([&] { return std::abs(range() - 1.5) < 0.02; }));
+	// The start goes from 0 to half a second, snapped to the grid, in one undo step.
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-part-border[edge=start]", "hidden"); }));
+	drag("start", 0.52);
+	REQUIRE(f.app.waitUntil([&] { return part().at("position").get<int64_t>() == g_second / 2; }));
+	CHECK(part().at("length").get<int64_t>() == g_second);
+	CHECK(f.event(f.first).at("position") == 0);
+	f.app.call("history.undo");
+	CHECK(part().at("position").get<int64_t>() == 0);
 }
 
 TEST_CASE("a part border outside the stretch the audio part editor shows is hidden", "[ui]")

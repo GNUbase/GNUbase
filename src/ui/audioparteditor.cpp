@@ -231,6 +231,7 @@ namespace gnubase::ui
 			R"(<button class="ape-part-borders-toggle" title="Show Part Borders">Part Borders</button>)"
 			R"(<div class="ape-quantize toolbar-quantize"/>)"
 			R"(<button class="ape-audition icon-only" ape-audition="" title="Audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
+			R"(<button class="ape-audition-loop icon-only" ape-audition-loop="" title="Audition Loop"><svg class="icon" src="../icons/transport-loop.svg"/></button>)"
 			R"(<slider class="ape-audition-volume" title="Audition Volume" min="-40" max="0" default="0" step="0.5" value="0"/>)"
 			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info">Info</button>)"
 			R"(</div><div class="toolbar ape-nudge-buttons hidden">)" +
@@ -1734,6 +1735,8 @@ namespace gnubase::ui
 		m_auditionTrack = tracks.front(); // the result names the first of several
 		renderAudition();
 		Json parameters = {{"position", position}, {"end", end}};
+		if (m_auditionLoop)
+			parameters["loop"] = true;
 		if (tracks.size() == 1)
 			parameters["track"] = tracks.front();
 		else
@@ -1857,16 +1860,34 @@ namespace gnubase::ui
 					name = each.at("name").get<std::string>();
 		for (const char* edge : {"start", "end"})
 		{
+			const bool start = edge[0] == 's';
 			Rml::Element* border = root->QuerySelector(std::string(".ape-part-border[edge=") + edge + "]");
 			if (border == nullptr)
 				continue;
 			double at = 0.0;
 			if (part != m_parts.end())
-				at = edge[0] == 's' ? part->second.start : part->second.end;
+				at = start ? part->second.start : part->second.end;
+			if (m_dragged && m_draggedPart == active && m_gesture == (start ? Gesture::PartStart : Gesture::PartEnd))
+				at = partEdgeAt(m_draggedTo);
 			setClass(border, "hidden", part == m_parts.end() || at < m_zoom.from() || at > m_zoom.to());
 			border->SetInnerRML(Rml::StringUtilities::EncodeRml(name));
 			border->SetProperty(Rml::PropertyId::Left, percent((at - m_zoom.from()) / m_zoom.length() * 100.0));
 		}
+	}
+
+	bool AudioPartEditor::draggingBorder() const
+	{
+		return m_gesture == Gesture::PartStart || m_gesture == Gesture::PartEnd;
+	}
+
+	// Where the dragged part border goes for the mouse, snapped, not past the part's other edge.
+	double AudioPartEditor::partEdgeAt(Rml::Vector2f mouse) const
+	{
+		const double to = std::max(0.0, snap(at(mouse).first - m_resizeGrab, m_partEdge));
+		const auto part = m_parts.find(m_draggedPart);
+		if (part == m_parts.end())
+			return to;
+		return m_gesture == Gesture::PartStart ? std::min(to, part->second.end) : std::max(to, part->second.start);
 	}
 
 	const AudioPartEditor::Event* AudioPartEditor::eventOf(Rml::Element* element) const
@@ -2148,6 +2169,11 @@ namespace gnubase::ui
 			{
 				audition();
 			}
+			else if (Rml::Element* loop = withAttribute(event.GetTargetElement(), "ape-audition-loop", m_root.get()))
+			{
+				m_auditionLoop = !m_auditionLoop;
+				setClass(loop, "checked", m_auditionLoop);
+			}
 			if (event.GetCurrentElement() == m_nudgeMenu.get())
 				nudgeSetting(*event.GetTargetElement());
 			if (event.GetCurrentElement() == m_snapTypeMenu.get() || event.GetCurrentElement() == m_gridTypeMenu.get())
@@ -2206,7 +2232,8 @@ namespace gnubase::ui
 			wheel(event);
 			break;
 		case Rml::EventId::Keydown:
-			if ((resizing() || rectangleGesture()) && event.GetParameter("key_identifier", 0) == Rml::Input::KI_ESCAPE)
+			if ((resizing() || rectangleGesture() || draggingBorder()) &&
+				event.GetParameter("key_identifier", 0) == Rml::Input::KI_ESCAPE)
 			{
 				cancel();
 				render();
@@ -2245,7 +2272,8 @@ namespace gnubase::ui
 			clearResize();
 		if (gesture == Gesture::Audition)
 			m_binding.send("audition.stop");
-		return rectangle || sized || gesture == Gesture::Move || gesture == Gesture::MoveVertical;
+		return rectangle || sized || gesture == Gesture::Move || gesture == Gesture::MoveVertical ||
+			gesture == Gesture::PartStart || gesture == Gesture::PartEnd;
 	}
 
 	void AudioPartEditor::listen(bool document)
@@ -2293,6 +2321,24 @@ namespace gnubase::ui
 			m_zoomPressY = y;
 			m_zoomLength = m_zoom.length();
 			m_zoomBefore = {m_zoom.from(), m_zoom.length()};
+			return;
+		}
+		// Show Part Borders' markers move the active part's start or end (p. 702).
+		if (const Rml::Element* border = withAttribute(target, "edge", root);
+			border != nullptr && border->IsClassSet("ape-part-border"))
+		{
+			const uint64_t active = m_view.value("activePart", uint64_t{0});
+			const auto part = m_parts.find(active);
+			if (part == m_parts.end() || !part->second.editable)
+				return;
+			const bool start = attribute(*border, "edge") == "start";
+			m_pressed.reset();
+			m_pressedMouse = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+			m_dragged = false;
+			m_gesture = start ? Gesture::PartStart : Gesture::PartEnd;
+			m_draggedPart = active;
+			m_partEdge = start ? part->second.start : part->second.end;
+			m_resizeGrab = at(event).first - m_partEdge;
 			return;
 		}
 		if (!inside(target, root->QuerySelector(".ape-display")))
@@ -2469,6 +2515,15 @@ namespace gnubase::ui
 					{{"track", m_auditioned}, {"position", std::max<int64_t>(0, samples(at(event).first))}});
 			return;
 		}
+		if (draggingBorder())
+		{
+			if (dragged(event))
+			{
+				m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+				renderPartBorders();
+			}
+			return;
+		}
 		if (!dragged(event) || !m_pressed)
 			return; // a click only selects
 		m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
@@ -2515,6 +2570,25 @@ namespace gnubase::ui
 		if (rectangleGesture())
 		{
 			releaseRectangle(event);
+			return;
+		}
+		if (draggingBorder())
+		{
+			if (dragged(event))
+			{
+				const double to =
+					partEdgeAt({event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)});
+				const int64_t delta = samples(to) - samples(m_partEdge);
+				if (delta != 0)
+					edit("Resize",
+						Json::array({{{"command", "event.resize"},
+							{"parameters",
+								{{"events", {m_draggedPart}},
+									{"edge", m_gesture == Gesture::PartStart ? "start" : "end"}, {"delta", delta}}}}}));
+			}
+			listen(false);
+			m_gesture = Gesture::None;
+			renderPartBorders();
 			return;
 		}
 		if (resizing())

@@ -52,6 +52,8 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
     button.ape-part-borders-toggle  Show Part Borders; .checked while on
     .ape-quantize                   the Quantize section (ui::QuantizePanel, ids #ape-quantize-*)
     button.ape-audition             Audition; .checked while its audition goes on
+    button.ape-audition-loop        Audition Loop; .checked while on
+    slider.ape-audition-volume      Audition Volume
   .toolbar.ape-nudge-buttons        .hidden until the points show them; button.ape-nudge[ape-nudge]
   .info-line.ape-info               the first selected event: textdisplay[field=start|end|length|volume]; .empty
                                     without, .multiple with several selected
@@ -146,8 +148,10 @@ it, which may be older than it, leaves that selection as it is.
 - **Show Part Borders** (p. 695, `.ape-part-borders-toggle`; a setting of this editor, not saved): the editor gets
   `.part-borders`, the events of the parts other than the active one are grayed out (`.other-part`, dimmed like the
   events outside the part editing mode, and without their own colors), and the ruler shows the active part's start and
-  end as `.ape-part-border[edge=start|end]`, each with the part's name, while they are in the shown range. The manual
-  lets the borders be moved to resize the part (p. 1143): not yet.
+  end as `.ape-part-border[edge=start|end]`, each with the part's name, while they are in the shown range. A drag of
+  one resizes the active part (p. 702), if the part editing mode reaches it: `event.resize` of the part with that
+  `edge` and normal sizing, so that the events keep their time, snapped as a move is, in one undo step. The border
+  follows the mouse, no further than the part's other edge; Escape ends the drag without its effect.
 - **Info line** (p. 698): start, end and length in the ruler's time format, and the volume in dB. A start typed moves
   every selected event by as much as the first one's changes, an end or length resizes their ends, a volume changes
   theirs by as much. Show/Hide Info on the toolbar hides or shows the line without changing the selection. Its on/off
@@ -189,6 +193,9 @@ it, which may be older than it, leaves that selection as it is.
 - **Audition Volume** (p. 694): the slider next to the Audition button, -40 to 0 dB, is the `level` that the Audition
   button's and the play tool's `audition.start` pass (none at 0 dB) from the next audition on, not one that plays: the
   engine can't change the level of a playing audition.
+- **Audition Loop** (pp. 694, 700): with `.ape-audition-loop` on (a setting of this editor, not saved), the Audition
+  button's `audition.start` passes `loop`, so that its section plays over and over until a second click. It counts
+  from the next audition on, and the play tool doesn't follow it.
 - **Nudge** (pp. 695-696): Nudge Settings opens the project's nudge grid menu: Link to Grid (the default), Link to
   Primary Time Format, or a time format and step of its own. Choosing a time format disables both links. Choosing a step
   with Link to Grid changes the snap grid; otherwise it changes that format's nudge step (`nudge.set`,
@@ -277,9 +284,8 @@ it, which may be older than it, leaves that selection as it is.
 The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
 change a playing audition's level). The setup panes of the toolbar and the info line (p. 1575), which only the project
 window and the key, drum and in-place editors have so far ([docking.md](docking.md)); Solo Editor following the editor's
-focus (p. 1222; it soloes while it is on), Audition Loop (the engine's audition has no loop yet), auto-scroll and
-Link Project and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time
-Warp tools; moving the part borders to resize the part; the quantize panel's audio sections (Slice, Create Warp Markers,
+focus (p. 1222; it soloes while it is on), auto-scroll and Link Project and Lower Zone Editor Cursors; the Combine
+Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools; the quantize panel's audio sections (Slice, Create Warp Markers,
 Crossfade and the hitpoint tracks) on the editor's selection, and the independent track loop; the toolbar's
 context menu and the part display's context menu (the manual describes neither); the zoom tool's rectangle zooming
 vertically too (p. 101: with Zoom Tool Standard Mode off; the editor has no vertical zoom) and zoom presets; shared copies of audio parts (audio parts have none yet). The waveforms follow a change of
