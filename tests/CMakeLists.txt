@@ -166,6 +166,7 @@ add_executable(gnubase-tests
 	midirecording_tests.cpp
 	midirules_ui_tests.cpp
 	miditap_tests.cpp
+	missingfiles_ui_tests.cpp
 	mixdown_tests.cpp
 	mixdown_ui_tests.cpp
 	mixer_tests.cpp
