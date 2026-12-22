@@ -66,8 +66,10 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
     asks the host for that callback. The plugin's `on_main_thread` runs only after it asked for a callback itself.
   - `clap_host_context_menu` maps the host's `HostContextMenu`: `populate` adds the host's entries to the plugin's
     builder (a checked entry as CLAP's check entry), `perform` and `popup` pass on the action and the position (the
-    screen index is ignored), and `can_popup` asks the host. Calls off the main thread answer false without reaching
-    the host, and the extension is offered only when the host has `HostContextMenu`.
+    screen index is ignored), and `can_popup` asks the host. If the plugin has entries of its own for the target and
+    the host has `HostMenuPopup`, `popup` shows them below the host's, and the chosen one runs with the plugin's
+    `perform`. Calls off the main thread answer false without reaching the host, and the extension is offered only when
+    the host has `HostContextMenu`.
   - Timers and file descriptor watches are the host process's own (`HostTimers` and `HostFileDescriptors` in the plugin
     API): the main loop registers them, fires `on_timer`, and polls ready descriptors for `on_fd`, so they never cross
     to the engine. On Windows the adapter offers no `posix-fd-support`, since Windows has no POSIX descriptors.
@@ -78,9 +80,9 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 Embedded editors and parenting, real editor windows and frames, key forwarding (`guiKeyUnhandled`), resize hints
 through the wrapper, Wayland transient handles and the UI's `HostGui` receiver wait for #69. Also not mapped:
 the host's log, and the GNUbase low-latency extension (#154 decides how plugins opt in). The remote stub and the engine
-do not implement `HostContextMenu` yet, so a plugin in a host process is not offered the host's context menu. The
-engine's remote proxy now carries configurable ports, port activation, voices, track info, context menus, presets,
-remote controls, gui and low-latency for the adapters that implement them (#283, #72).
+do not implement `HostContextMenu` and `HostMenuPopup` yet, so a plugin in a host process is not offered the host's
+context menu (#2741). The engine's remote proxy now carries configurable ports, port activation, voices, track info,
+context menus, presets, remote controls, gui and low-latency for the adapters that implement them (#283, #72).
 
 ## Tests
 

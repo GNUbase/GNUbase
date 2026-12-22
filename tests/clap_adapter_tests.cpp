@@ -74,6 +74,7 @@ namespace
 								public plugin::HostAudioPorts,
 								public plugin::HostNotePorts,
 								public plugin::HostContextMenu,
+								public plugin::HostMenuPopup,
 								public plugin::HostVoices,
 								public plugin::HostGui,
 								public plugin::HostTimers,
@@ -88,6 +89,8 @@ namespace
 		{
 			if (!offerHostContextMenu && id == plugin::HostContextMenu::extensionId())
 				return nullptr;
+			if (offerMenuPopup && id == plugin::HostMenuPopup::extensionId())
+				return static_cast<plugin::HostMenuPopup*>(this);
 			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostState,
 				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostVoices, plugin::HostContextMenu,
 				plugin::HostGui, plugin::HostTimers, plugin::HostFileDescriptors, plugin::HostTrackInfo>(this, id);
@@ -162,6 +165,15 @@ namespace
 			lastPopupY = y;
 			return allowContextPopup;
 		}
+		uint32_t popUpHostMenu(
+			uint32_t param, const std::vector<plugin::MenuItem>& items, int32_t x, int32_t y) override
+		{
+			menuPopupItems = items;
+			lastPopupParam = param;
+			lastPopupX = x;
+			lastPopupY = y;
+			return allowContextPopup ? ++menuPopups : 0;
+		}
 		uint32_t registerTimer(uint32_t periodMs) override
 		{
 			timerPeriod = periodMs;
@@ -217,6 +229,9 @@ namespace
 		std::atomic<bool> guiClosedDestroyed{false};
 		std::atomic<bool> allowGuiRequests{true};
 		std::atomic<bool> offerHostContextMenu{true};
+		bool offerMenuPopup = false;
+		uint32_t menuPopups = 0;
+		std::vector<plugin::MenuItem> menuPopupItems;
 		std::atomic<bool> populateHostMenu{true};
 		mutable std::atomic<bool> allowContextPopup{true};
 		mutable std::atomic<int> contextCanPopups{0};
@@ -915,6 +930,17 @@ namespace
 			}
 			items.push_back(std::move(item));
 			return true;
+		}
+
+		// Has the host show its menu for a parameter, or with CLAP_INVALID_ID for the plugin. Without the record's
+		// lock: the host asks for the plugin's entries.
+		bool popUpHostMenu(clap_id id)
+		{
+			const auto* menu = hostExtension<clap_host_context_menu_t>(CLAP_EXT_CONTEXT_MENU);
+			clap_context_menu_target_t param{};
+			param.kind = CLAP_CONTEXT_MENU_TARGET_KIND_PARAM;
+			param.id = id;
+			return menu != nullptr && menu->popup(g_host, id == CLAP_INVALID_ID ? nullptr : &param, 0, 5, 6);
 		}
 
 		void askHostContextMenu()
@@ -2963,6 +2989,59 @@ TEST_CASE("a CLAP plugin's context menu maps its entries and actions", "[integra
 	REQUIRE(plugin != nullptr);
 	REQUIRE(plugin->init());
 	CHECK(plugin::extension<plugin::ContextMenu>(*plugin) == nullptr);
+}
+
+TEST_CASE("a CLAP plugin's own menu entries go into the host's popup, and the chosen one runs", "[integration]")
+{
+	recorder::g_record.contextMenuPopulateFails = false;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	host.offerMenuPopup = true;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	auto* menu = plugin::extension<plugin::MenuPopup>(*plugin);
+	REQUIRE(menu != nullptr);
+	const auto performed = []
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		const uint32_t action = recorder::g_record.contextMenuPerformAction;
+		recorder::g_record.contextMenuPerformAction = 0;
+		return action;
+	};
+	performed();
+
+	REQUIRE(recorder::popUpHostMenu(7));
+	CHECK(host.lastPopupParam == 7);
+	CHECK(host.lastPopupX == 5);
+	CHECK(host.lastPopupY == 6);
+	REQUIRE(host.menuPopupItems.size() == 1);
+	CHECK(host.menuPopupItems[0].label == "Param Checked");
+	CHECK(host.menuPopupItems[0].action == 14);
+	menu->hostMenuClosed(host.menuPopups + 1, true, 14); // another popup's id
+	CHECK(performed() == 0);
+	menu->hostMenuClosed(host.menuPopups, true, 14);
+	CHECK(performed() == 14);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.contextMenuPerformParam == 7);
+	}
+	menu->hostMenuClosed(host.menuPopups, true, 14); // closed already
+	CHECK(performed() == 0);
+	REQUIRE(recorder::popUpHostMenu(7));
+	menu->hostMenuClosed(host.menuPopups, false, 0);
+	CHECK(performed() == 0);
+	host.allowContextPopup = false;
+	CHECK(!recorder::popUpHostMenu(7));
+	host.allowContextPopup = true;
+
+	// A plugin without entries of its own gets the host's menu alone.
+	CHECK(host.contextPopups == 0);
+	recorder::g_record.contextMenuPopulateFails = true;
+	CHECK(recorder::popUpHostMenu(CLAP_INVALID_ID));
+	recorder::g_record.contextMenuPopulateFails = false;
+	CHECK(host.contextPopups == 1);
+	CHECK(host.lastPopupParam == plugin::g_noParam);
 }
 
 TEST_CASE("a CLAP plugin's host context menu callbacks reach the host's HostContextMenu", "[integration]")

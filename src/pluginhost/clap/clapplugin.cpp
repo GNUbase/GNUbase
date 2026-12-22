@@ -682,6 +682,7 @@ namespace gnubase::pluginhost::clap
 		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
 		m_hostGui = plugin::extension<plugin::HostGui>(m_host);
 		m_hostContextMenu = plugin::extension<plugin::HostContextMenu>(m_host);
+		m_hostMenuPopup = plugin::extension<plugin::HostMenuPopup>(m_host);
 		m_hostTimers = plugin::extension<plugin::HostTimers>(m_host);
 		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
 #ifndef _WIN32
@@ -836,6 +837,7 @@ namespace gnubase::pluginhost::clap
 			(id == plugin::ContextMenu::extensionId() &&
 				(m_contextMenu == nullptr || m_contextMenu->populate == nullptr ||
 					m_contextMenu->perform == nullptr)) ||
+			(id == plugin::MenuPopup::extensionId() && m_hostMenuPopup == nullptr) ||
 			(id == plugin::Gui::extensionId() && m_gui == nullptr) ||
 			(id == plugin::Timers::extensionId() && m_timerSupport == nullptr) ||
 			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr) ||
@@ -845,8 +847,9 @@ namespace gnubase::pluginhost::clap
 			return nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
-			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::ContextMenu, plugin::Gui,
-			plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener>(this, id);
+			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::ContextMenu,
+			plugin::MenuPopup, plugin::Gui, plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener>(
+			this, id);
 	}
 
 	void ClapPlugin::onMainThread()
@@ -2097,6 +2100,15 @@ namespace gnubase::pluginhost::clap
 		return m_contextMenu->perform(m_plugin, target, action);
 	}
 
+	void ClapPlugin::hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept
+	{
+		if (popup == 0 || popup != m_popup)
+			return;
+		m_popup = 0;
+		if (chosen)
+			static_cast<void>(performContextMenuAction(m_popupParam, action));
+	}
+
 	// ---- Editors ----
 
 	bool ClapPlugin::guiIsApiSupported(plugin::WindowApi api, bool floating) const
@@ -2343,7 +2355,23 @@ namespace gnubase::pluginhost::clap
 		uint32_t param = plugin::g_noParam;
 		if (!menuTargetParam(target, param))
 			return false;
-		return m_hostContextMenu->hostContextMenuPopup(param, x, y);
+		try
+		{
+			// The plugin's own entries go with GNUbase's, if it has any and the host can show them.
+			std::vector<plugin::MenuItem> items;
+			if (m_hostMenuPopup == nullptr || !populateContextMenu(param, items) || items.empty())
+				return m_hostContextMenu->hostContextMenuPopup(param, x, y);
+			const uint32_t popup = m_hostMenuPopup->popUpHostMenu(param, items, x, y);
+			if (popup == 0)
+				return false; // a popup that is still open stays
+			m_popup = popup;
+			m_popupParam = param;
+			return true;
+		}
+		catch (const std::exception&)
+		{
+			return false;
+		}
 	}
 
 	bool ClapPlugin::registerFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept
