@@ -1515,7 +1515,7 @@ namespace gnubase::engine
 			std::promise<plugins::SlotInstances::PresetResult> promise;
 			std::future<plugins::SlotInstances::PresetResult> result = promise.get_future();
 			promise.set_value({});
-			return {0, std::move(result)};
+			return {0, std::move(result), {}};
 		}
 		return m_slots->load(slot, std::move(action));
 	}
@@ -4466,7 +4466,9 @@ namespace gnubase::engine
 				"on "
 				"its own when a plugin is ready after it was loaded or activated, failed, asked to be restarted or "
 				"asked for a parameter rescan; a slot's audio passes its plugin unchanged until then. Emits "
-				"plugin.changed for the slots whose plugin's status changed. Left out of engine.commandLog.",
+				"plugin.changed for the slots whose plugin's status changed. Each list plugin.parameters then "
+				"gets carries the generation of the slot's plugin instance it came from. Left out of "
+				"engine.commandLog.",
 				noParameters(), {{"type", "object"}}, false},
 			[this](CommandContext& context)
 			{
@@ -4490,7 +4492,8 @@ namespace gnubase::engine
 						const bool rescanned = rescans.count(slot.id) != 0;
 						if (parameters.empty() && !rescanned)
 							continue;
-						Json entry = {{"slot", slot.id}, {"parameters", reportedParametersJson(parameters)}};
+						Json entry = {{"slot", slot.id}, {"generation", m_slots->slotGeneration(slot.id)},
+							{"parameters", reportedParametersJson(parameters)}};
 						if (rescanned)
 							entry["rescan"] = true;
 						slots.push_back(std::move(entry));
@@ -4505,7 +4508,8 @@ namespace gnubase::engine
 					const bool rescanned = rescans.count(slot) != 0;
 					if (parameters.empty() && !rescanned)
 						continue;
-					Json entry = {{"slot", slot}, {"parameters", reportedParametersJson(parameters)}};
+					Json entry = {{"slot", slot}, {"generation", m_slots->slotGeneration(slot)},
+						{"parameters", reportedParametersJson(parameters)}};
 					if (rescanned)
 						entry["rescan"] = true;
 					slots.push_back(std::move(entry));

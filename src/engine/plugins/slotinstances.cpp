@@ -174,6 +174,9 @@ namespace gnubase::engine::plugins
 		std::shared_ptr<std::atomic<bool>> restart = std::make_shared<std::atomic<bool>>(false);
 		std::shared_ptr<EngineHost> host; // the plugin's, outlives it
 		std::atomic<uint32_t> rescans{0}; // HostParams::Rescan flags not yet posted to the document
+		// Preset and state loads whose job hasn't released its hold yet: their rescans wait, as the finish command
+		// brings the loaded parameters into the document.
+		std::atomic<uint32_t> pendingLoads{0};
 
 		// Set by jobs, read by the command thread.
 		mutable std::mutex mutex;
@@ -314,6 +317,8 @@ namespace gnubase::engine::plugins
 			const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
 			if (!processor || !processor->refreshParameters(what))
 				return;
+			if (instance->pendingLoads.load(std::memory_order_acquire) != 0)
+				return; // the load's finish command brings its parameters to the document; don't pre-empt it
 			instance->rescans.fetch_or(what, std::memory_order_release);
 			m_shared->changed();
 		}
@@ -701,11 +706,15 @@ namespace gnubase::engine::plugins
 		if (found == m_instances.end())
 		{
 			promise->set_value({});
-			return {0, std::move(future)};
+			return {0, std::move(future), {}};
 		}
 		const std::shared_ptr<Instance> instance = found->second;
 		const uint64_t generation = instance->generation;
 		const std::shared_ptr<Shared> shared = m_shared;
+		instance->pendingLoads.fetch_add(1, std::memory_order_acq_rel);
+		// Decrements once when the job that waits for the load lets this go, keeping the instance alive meanwhile.
+		std::shared_ptr<void> token(instance.get(),
+			[instance](void*) noexcept { instance->pendingLoads.fetch_sub(1, std::memory_order_acq_rel); });
 		try
 		{
 			static_cast<void>(shared->jobs.run(
@@ -733,8 +742,9 @@ namespace gnubase::engine::plugins
 		catch (...)
 		{
 			promise->set_exception(std::current_exception());
+			return {generation, std::move(future), {}};
 		}
-		return {generation, std::move(future)};
+		return {generation, std::move(future), LoadHold(std::move(token))};
 	}
 
 	SlotInstances::PendingSave SlotInstances::saveState(uint64_t slot, plugin::StateContext context)
