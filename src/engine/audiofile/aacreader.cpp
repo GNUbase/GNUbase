@@ -18,8 +18,8 @@
 #include <vector>
 
 // AAC decoding is FAAD2's. What it doesn't do is GNUbase's: finding the blocks of an M4A or MP4 file in its sample
-// tables, and of an ADTS stream in its frame headers, and the gapless length. The tables of a file are read when it is
-// opened, and the blocks one by one when they are decoded.
+// tables and movie fragments, and of an ADTS stream in its frame headers, and the gapless length. Where the blocks are
+// is read when the file is opened, and the blocks one by one when they are decoded.
 namespace gnubase::engine::detail
 {
 	namespace
@@ -53,6 +53,8 @@ namespace gnubase::engine::detail
 		// them that a header is among them (encoders send one at least every second or so).
 		constexpr size_t g_prerollUnits = 4;
 		constexpr size_t g_sbrPrerollUnits = 32;
+		// SBR's decoder delays its output by 481 frames of the core, two output frames each.
+		constexpr int64_t g_sbrDelayFrames = 962;
 
 		// A bounds-checked window on bytes read from a file; a read beyond it is a damaged file.
 		struct View
@@ -761,6 +763,11 @@ namespace gnubase::engine::detail
 				m_info.channels = frame.channels;
 				m_unitFrames = second.samples / second.channels;
 				m_prerollUnits = second.sbr != NO_SBR ? g_sbrPrerollUnits : g_prerollUnits;
+				// Main and LTP (which LD can use too) predict a block from all the output before it, so a decoder
+				// started in the middle gives wrong audio: only the first block is on their grid.
+				if (frame.object_type == MAIN || frame.object_type == LTP || frame.object_type == ER_LTP ||
+					frame.object_type == LD)
+					m_gridUnits = g_maxUnits;
 				if (frame.channels <= 8)
 				{
 					std::array<uint32_t, 8> speakers{};
@@ -775,12 +782,14 @@ namespace gnubase::engine::detail
 				int64_t end = blocks;
 				if (m_stream.total.known)
 					end = std::min(end, framesOf(m_stream.total, m_info.sampleRate));
-				// iTunes counts HE-AAC's gapless numbers in frames of the core, half the output rate.
-				const int64_t scale = m_stream.tagTotal != 0 && m_stream.total.known &&
-						static_cast<int64_t>(2 * m_stream.tagTotal) == framesOf(m_stream.total, m_info.sampleRate)
-					? 2
-					: 1;
-				const int64_t start = m_stream.skip.known ? scale * framesOf(m_stream.skip, m_info.sampleRate) : 0;
+				// iTunes counts HE-AAC's gapless numbers in frames of the core, half the output rate, and leaves the
+				// SBR decoder's delay out of them, which FAAD2 leaves in its output.
+				const bool coreRate = m_stream.tagTotal != 0 && m_stream.total.known &&
+					static_cast<int64_t>(2 * m_stream.tagTotal) == framesOf(m_stream.total, m_info.sampleRate);
+				const int64_t scale = coreRate ? 2 : 1;
+				const int64_t delay = coreRate ? g_sbrDelayFrames : 0;
+				const int64_t start =
+					m_stream.skip.known ? (scale * framesOf(m_stream.skip, m_info.sampleRate)) + delay : 0;
 				if (m_stream.length.known)
 					end = std::min(end, start + (scale * framesOf(m_stream.length, m_info.sampleRate)));
 				m_skip = std::max<int64_t>(start, static_cast<int64_t>(m_unitFrames));
@@ -881,7 +890,7 @@ namespace gnubase::engine::detail
 			{
 				if (m_unit >= m_stream.units.size())
 					return false;
-				if (m_unit % g_gridUnits == 0)
+				if (m_unit % m_gridUnits == 0)
 					restartDecoder();
 				const auto channels = static_cast<size_t>(m_info.channels);
 				NeAACDecFrameInfo frame{};
@@ -900,7 +909,7 @@ namespace gnubase::engine::detail
 			{
 				const auto streamFrame = static_cast<size_t>(frame + m_skip);
 				const size_t target = streamFrame / m_unitFrames;
-				m_unit = target - (target % g_gridUnits);
+				m_unit = target - (target % m_gridUnits);
 				m_drop = streamFrame - (m_unit * m_unitFrames);
 				m_bufferFrames = 0;
 				m_bufferPos = 0;
@@ -917,6 +926,7 @@ namespace gnubase::engine::detail
 			size_t m_unit = 0; // the next block to decode
 			size_t m_unitFrames = 0;
 			size_t m_prerollUnits = g_prerollUnits;
+			size_t m_gridUnits = g_gridUnits;
 			size_t m_drop = 0; // frames still to drop from the decoded blocks
 			int64_t m_skip = 0;
 			int64_t m_position = 0;
