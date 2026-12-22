@@ -80,20 +80,6 @@ namespace
 		return ".mixer-channel[channel=" + std::to_string(channel) + "]";
 	}
 
-#ifndef GNUBASE_NO_TEST_PLUGINS
-	// plugins.scan scans on its own thread and returns at once: wait until it has registered the plugin.
-	void waitForScannedPlugin(test::UiApp& app, const std::string& id)
-	{
-		REQUIRE(app.waitUntil(
-			[&]
-			{
-				const Json plugins = app.call("plugins.get").at("plugins");
-				return std::any_of(
-					plugins.begin(), plugins.end(), [&](const Json& plugin) { return plugin.at("id") == id; });
-			}));
-	}
-#endif
-
 	void type(test::UiApp& app, Window window, const std::string& selector, const std::string& text)
 	{
 		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
