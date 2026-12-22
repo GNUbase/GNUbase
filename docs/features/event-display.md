@@ -107,9 +107,12 @@ its name at the start of each piece of it that shows, as the lane shows those pi
 names and notes follow the selection overlay, and a repeat drag shows them on each copy too. Muted events' names and
 notes draw in `.muted-events` layers (`<event-names class="muted-events">` and `<part-contents class="muted-events">`),
 which the themes dim. Event Opacity applies to the bodies of every event the display draws: selected and muted ones and
-folders' data blocks too. With Part Data Mode Scores, `<part-contents>` draws the notes as noteheads with stems on a
-five-line staff centred on their diatonic range, in the theme's muted color, with ledger lines past the staff and the
-noteheads inside each part's box. A display that opens starts with the preferences stored then.
+folders' data blocks too. With Part Data Mode Scores, `<part-contents>` draws the notes as notation on a five-line
+staff in the theme's muted color, with ledger lines past the staff and the noteheads inside each part's box: the clef
+is chosen from the part's range, whole and half notes have hollow noteheads, shorter notes have flags or beams grouped
+by the time signature at the part's start, and notes are spelled by the key of the part's root key or else the
+project's, with sharps, flats and double accidentals before the noteheads. The ticks the display gives the notes keep
+their lengths through the tempo map. A display that opens starts with the preferences stored then.
 
 ## Ruler and time formats
 
@@ -205,12 +208,12 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
   drag, click and edge; auto-scroll in both modes, suspended and off, while the dummy device plays; zoom presets through
   the user settings; the cross-hair cursor; the time format; the command ids; the names of events and parts and MIDI
   parts' notes and controllers in seconds, as each event display preference and the lanes' heights say, the waveforms'
-  brightness and smallest height, an audio event's own name with and without its clip's, drum symbols on a track
-  with a drum map in the map's order, and the Scores part data mode; names and notes following a drag, muted ones in
-  the theme's muted layer, pattern events' pattern notes, names and contents on a track's lanes while shown, the name
-  at the start of each piece of an audio event partly behind another, and a preference changed before the display's
-  settings.get answers (#1313, #1830); a take being recorded with its growing waveform and its replacement by the
-  project's events.
+  brightness and smallest height, an audio event's own name with and without its clip's, drum symbols on a track with a
+  drum map in the map's order, the Scores part data mode, and the project and part root keys and the time signature
+  reaching notation; names and notes following a drag, muted ones in the theme's muted layer, pattern events' pattern
+  notes, names and contents on a track's lanes while shown, the name at the start of each piece of an audio event partly
+  behind another, and a preference changed before the display's settings.get answers (#1313, #1830); a take being
+  recorded with its growing waveform and its replacement by the project's events.
 - `tests/settings_tests.cpp`: `zoom.savePreset`, `zoom.renamePreset` and `zoom.removePreset` change one preset of
   `ui.zoomPresets` at a time and keep what another GNUbase process saved; `zoom.applyPresets` applies removals and
   renames together, including a swap, a chain and a refusal that changes nothing.
