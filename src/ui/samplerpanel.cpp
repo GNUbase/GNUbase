@@ -464,7 +464,7 @@ namespace gnubase::ui
 				m_parameters.push_back({item.at("id").get<uint32_t>(), item.at("name").get<std::string>(),
 					item.at("minimum").get<double>(), item.at("maximum").get<double>(),
 					item.at("default").get<double>(), item.value("unit", std::string()), item.value("stepped", false),
-					item.value("options", std::vector<std::string>())});
+					item.value("options", std::vector<std::string>()), {}});
 		}
 		Rml::Element* list = find("sampler-sections");
 		if (list == nullptr)
@@ -517,6 +517,14 @@ namespace gnubase::ui
 			rml += "</div>";
 		}
 		list->SetInnerRML(rml);
+		std::map<uint32_t, Rml::Element*> controls;
+		Rml::ElementList found;
+		list->QuerySelectorAll(found, "[parameter]");
+		for (Rml::Element* control : found)
+			controls[control->GetAttribute<uint32_t>("parameter", 0)] = control;
+		for (Parameter& each : m_parameters)
+			if (const auto control = controls.find(each.id); control != controls.end())
+				each.control = control->second->GetObserverPtr();
 		// The envelopes' node parameters follow their node counts (docs/features/sampler-track.md).
 		const std::array<const char*, 3> counts = {
 			"Pitch envelope node count", "Filter envelope node count", "Amp envelope node count"};
@@ -667,7 +675,7 @@ namespace gnubase::ui
 		m_showing = true;
 		for (const Parameter& each : m_parameters)
 		{
-			Rml::Element* control = find("sampler-parameter-" + std::to_string(each.id));
+			Rml::Element* control = each.control.get();
 			if (control == nullptr)
 				continue;
 			const double shown = value(each.name);
@@ -696,7 +704,7 @@ namespace gnubase::ui
 			const bool quality = each.name == "Quality" || each.name == "Turntable";
 			if (!quality && each.name != "Formant")
 				continue;
-			if (Rml::Element* control = find("sampler-parameter-" + std::to_string(each.id)))
+			if (Rml::Element* control = each.control.get())
 			{
 				if (quality ? warped : !formants)
 					control->SetAttribute("disabled", "");
