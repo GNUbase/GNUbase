@@ -1808,7 +1808,7 @@ namespace gnubase::engine
 		{
 			if (channel.type != TrackType::Midi && channel.type != TrackType::Instrument)
 				continue;
-			const std::shared_ptr<MidiSequencer> sequencer = sequencers.at(channel.id);
+			const std::shared_ptr<MidiSequencer>& sequencer = sequencers.at(channel.id);
 			auto sequence = std::make_unique<MidiSequence>();
 			sequence->notes = channel.notes;
 			sequence->controllers = channel.controllers;

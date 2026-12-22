@@ -1039,7 +1039,7 @@ TEST_CASE("a jump and a stop put the pedals that playback left on a MIDI output 
 	const ObjectId holding = setup.midiTrack({}, toSynth()); // the port's last track, or not
 	const bool first = GENERATE(false, true);
 	const Json project = run(client, "project.get");
-	const Json parts = project.at("midiParts");
+	const Json& parts = project.at("midiParts");
 	REQUIRE(parts.size() == 2);
 	CAPTURE(first, holding);
 	run(client, "controller.add",

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/audio/transportjumps.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "testutils/testutils.h"
@@ -1495,6 +1496,54 @@ TEST_CASE("a cycle jump, a locate and a stop put the pedals, modulation and pitc
 		run(song.client, "audio.render", {{"frames", 64}});
 		CHECK(capturedMessages(song.client).size() == 5);
 	}
+}
+
+TEST_CASE("a pedal goes up at a jump in a full block, and what doesn't fit goes back to rest in the next one", "[unit]")
+{
+	using gnubase::engine::graph::ProcessEvent;
+	const auto event = [](ProcessEvent::Type type, uint8_t key, uint32_t value, uint32_t offset)
+	{
+		ProcessEvent made;
+		made.type = type;
+		made.key = key;
+		made.value = value;
+		made.offset = offset;
+		return made;
+	};
+	ControlReset reset;
+	const ControlBits live{};
+	const graph::TransportSegment segment{0, 64, 0, false};
+	graph::TransportBlock transport;
+	transport.playing = true;
+	transport.segments = &segment;
+	transport.segmentCount = 1;
+	graph::EventBuffer events(3);
+	events.add(event(ProcessEvent::Type::Controller, 64, 0xFFFFFFFFU, 10));
+	events.add(event(ProcessEvent::Type::PitchBend, 0, 0xFFFFFFFFU, 10));
+	reset.follow(events, transport, live, false);
+	CHECK(reset.resets().empty());
+
+	transport.playing = false; // a stop, in a block that notes fill
+	events.clear();
+	for (uint8_t key = 60; key < 63; ++key)
+		events.add(event(ProcessEvent::Type::NoteOn, key, 0, 0));
+	reset.follow(events, transport, live, false);
+	CHECK(reset.resets().size() == 2);
+	reset.addTo(events);
+	REQUIRE(events.size() == 3);
+	CHECK(events[0].type == ProcessEvent::Type::Controller);
+	CHECK(events[0].key == 64);
+	CHECK(events[0].value == 0);
+
+	events.clear();
+	reset.follow(events, transport, live, false);
+	reset.addTo(events);
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].type == ProcessEvent::Type::PitchBend);
+	CHECK(events[0].value == 0x80000000U);
+	events.clear();
+	reset.follow(events, transport, live, false);
+	CHECK(reset.resets().empty());
 }
 
 TEST_CASE("a jump leaves the controls its chase sets, and those that MIDI input holds", "[integration]")
