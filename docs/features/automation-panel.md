@@ -30,12 +30,22 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
 
 ## Operations page
 
+- **Read, Write and Suspend for all tracks** (p. 885): the top section's R, W and A buttons (`button[all="read"]`,
+  `"write"`, `"suspend"`). R is `.checked` while there are automation lanes and all of them read; a click turns every
+  lane's `read` on, or off. W is `.checked` while every track with a channel and every bus has Write Automation; a click
+  sets `writeAutomation` on all of them, and turning it off also clears the lanes' own `write`. Both send one
+  `history.transaction` built from `project.get`. A suspends the reading and the writing of every parameter group, or
+  of none when it is `.checked`.
+- **Suspend Read and Suspend Write** (p. 892): a column of buttons each (`button[suspend="suspendRead"][group="eq"]`
+  and so on), one per parameter group of [automation.md](automation.md) and Set All (`group="all"`), which suspends
+  every group, or none when any is suspended.
 - **Write modes, Trim and Fill** (pp. 884–891): the top section's Touch, Auto-Latch and Cross-Over buttons set
   `automation.set`'s `writeMode` (`touch`, `latch` or `crossover`, pp. 885–887), and Trim toggles its `trim` (p. 888);
-  the Fill buttons To Punch, To Start, To End, Loop and Gaps toggle `fillToPunch`, `fillToStart`, `fillToEnd`,
-  `fillLoop` and `fillGaps` (pp. 890–891). The buttons are `button[mode="..."]` and `button[setting="..."]`, show
-  `.checked` from `automation.get`, and follow `automation.changed` and `project.reset`, whichever client changed the
-  settings.
+  the column headed Fill has To Punch, To Start, To End, Loop and Gaps for `fillToPunch`, `fillToStart`, `fillToEnd`,
+  `fillLoop` and `fillGaps` (pp. 890–892). A click turns a Fill option on for the next pass (with its `...Once` flag), a
+  second one keeps it on and shows a lock (`.locked`), a third turns it off. The buttons are `button[mode="..."]` and
+  `button[setting="..."]`, show `.checked` from `automation.get`, and follow `automation.changed` and `project.reset`,
+  whichever client changed the settings.
 - **Automation Functions** (p. 889): the menu button opens `#automation-functions-menu` (in the project window's and
   the panel window's document), whose items run as the panel runs them:
   - Delete All Automation in Project sends `automation.delete`;
@@ -107,10 +117,8 @@ step's `events`, so a fader drag's steps still read no project. In the project w
 
 ## Not yet
 
-The Operations page's Read/Write/Suspend buttons (p. 885), its Suspend Read and Suspend Write options (p. 892) and its
-Show options (p. 893) as controls, with the engine support they need; the Fill buttons' one-shot and continuous state
-(pp. 890–891), which needs the engine to consume a one-shot option at the pass's end; and the Settings page's stored
-options Show Data on Tracks and Reveal Parameter on Write, which act in the panel once their behavior exists.
+The Operations page's Show options (p. 893), and the Settings page's stored options Show Data on Tracks and Reveal
+Parameter on Write, which act in the panel once their behavior exists.
 
 ## Checks
 
@@ -127,11 +135,15 @@ options Show Data on Tracks and Reveal Parameter on Write, which act in the pane
   channel's MIDI volume in its CC 7 lane, also on a track set to another MIDI channel, and a pitch bend lane keeping
   the terminator's value, one undo step that undo takes back, a mute lane's filled gap in steps, leaving the curve's
   end, the tracks not given and, with nothing to fill, the history and the project's revision as they were.
+- `tests/automationwrite_tests.cpp`: a one-shot fill option off again once no lane writes, and Suspend Write punching a
+  group out and keeping it out of passes; `tests/automation_tests.cpp`: Suspend Read of a group not playing, saved with
+  the project.
 - `tests/automationpanel_ui_tests.cpp`: F6, the Project menu and the toolbar's Open Automation Panel button, in its
   Automation Mode section hidden by default, open the panel in the right zone; the section's Automation Follows Events
   toggle and Global Automation Mode menu setting `followsEvents` and `writeMode` and showing a change from another
   client; the horizontal and vertical views and the two pages, kept in `ui.automationPanel`; the Operations page's
-  write mode, Trim and Fill buttons showing and changing the settings and following a change from another client; the
+  write mode, Trim and Fill buttons showing and changing the settings and following a change from another client, a Fill
+  button going on for one pass, locked and off; its R, W, A and Suspend buttons acting on all tracks; the
   Settings page showing and changing the settings, a refused value shown as the setting is again, an engine change and
   a new project's settings showing in the panel; the Automation Functions menu deleting all automation in one undo
   step, undone and redone, filling the selected tracks' gaps with the value before them or the current value, and
