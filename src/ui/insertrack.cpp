@@ -1210,10 +1210,15 @@ namespace gnubase::ui
 		for (const Json& preset : m_chainPresets)
 		{
 			const std::string name = Rml::StringUtilities::EncodeRml(preset.value("name", std::string()));
-			const std::string label =
-				R"(" preset-name=")" + name + R"("><span data-i18n-user="">)" + name + "</span></menuitem>";
-			loads += R"(<menuitem class="insert-chain-load)" + label;
-			removes += R"(<menuitem class="insert-chain-remove)" + label;
+			std::string label = R"(" preset-name=")";
+			label += name;
+			label += R"("><span data-i18n-user="">)";
+			label += name;
+			label += "</span></menuitem>";
+			loads += R"(<menuitem class="insert-chain-load)";
+			loads += label;
+			removes += R"(<menuitem class="insert-chain-remove)";
+			removes += label;
 		}
 		const std::string disabled = m_chainPresets.empty() ? R"( disabled="")" : "";
 		m_chainMenu->SetInnerRML(R"(<menuitem class="insert-chain-save">)" + text("inserts.chainSaveItem") +
