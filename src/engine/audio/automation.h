@@ -206,10 +206,15 @@ namespace gnubase::engine
 		// kept after the values set again and before the new ones.
 		// chaseSendLevels: a newly attached tap needs all send controls again, without resending other parameters or
 		// MIDI.
+		// keepsControls: Never Reset Chased Controllers, with which a stop resets no control that a lane would set
+		// again.
 		void play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
 			const std::vector<ObjectId>& slots, graph::EventBuffer& source, graph::EventBuffer& fader,
 			graph::EventBuffer& plugins, uint32_t smoothing = 0, graph::EventBuffer* sentAgain = nullptr,
-			ObjectId midiOutput = 0, bool chaseSendLevels = false) noexcept;
+			ObjectId midiOutput = 0, bool chaseSendLevels = false, bool keepsControls = false) noexcept;
+		// Audio thread, before a block's play: a MIDI reset in it put the pedals, modulation and pitch bend to rest,
+		// which a stop's or a locate's values in that block don't undo.
+		void midiReset() noexcept { m_midiReset = true; }
 
 	private:
 		rt::SnapshotPublisher<ChannelAutomation> m_automation;
@@ -232,8 +237,9 @@ namespace gnubase::engine
 		std::shared_ptr<std::atomic<bool>> m_buttonMuted = std::make_shared<std::atomic<bool>>(false);
 
 		// Audio thread.
-		uint64_t m_played = 0; // the revision played last
-		bool m_quiet = false;  // the quiet of the automation played last
+		uint64_t m_played = 0;    // the revision played last
+		bool m_quiet = false;     // the quiet of the automation played last
+		bool m_midiReset = false; // see midiReset
 		// The revision played last while not silent; 0 when playback moved, or ran while the track was soloed out or
 		// disabled, or the processors changed while silent, so that the program and MIDI lanes all go out again once
 		// it is heard.
@@ -627,8 +633,8 @@ namespace gnubase::engine
 		// chases the track with the others. It learns from it which pedals are down; where the track is muted at the
 		// position playback lands, by its button or its mute lane, its mute keeps the values for unmuting.
 		void chaseFrom(std::shared_ptr<const graph::EventBuffer> chased) { m_chased = std::move(chased); }
-		// Command thread, before the graph compiles, MIDI tracks: the kinds of controller events its channel sends
-		// again when it is heard again after playback moved while it was silent (channelChaseKinds, as
+		// Command thread, before the graph compiles, MIDI and instrument tracks: the kinds of controller events its
+		// channel sends again when it is heard again after playback moved while it was silent (channelChaseKinds, as
 		// chaseKindEvent), and the sequencer whose chase settings the one that chases the track has. In that block,
 		// that sequencer chases those kinds after the channel's values, so the strip forgets what its mute dropped of
 		// those it chases (AutomationPlayer::heardAgain).

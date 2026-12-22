@@ -1254,6 +1254,10 @@ namespace gnubase::engine
 		graph::EventBuffer* const unmodified = sequence.pre ? &m_preOut : &m_own;
 		graph::EventBuffer& source = sequence.sends.pre ? *unmodified : *played;
 		graph::EventBuffer& sent = played == &m_chainA ? m_chainB : m_chainA;
+		// A routed track's chase isn't among its own events (MidiSequence::chaseIntoStrip), but among those that the
+		// sequencer without the modifiers plays.
+		if (&source != &m_preOut)
+			source.merge(*m_stripChase);
 		// The sends after the inserts start afresh with the effects after an insert that changed.
 		const bool afresh = changes && !sequence.sends.pre;
 		// Sends to other instrument tracks get every event: the controllers, pitch bend and sustain too.
@@ -1401,8 +1405,8 @@ namespace gnubase::engine
 		}
 		out.nextSource();
 		m_heldLive = m_live->held();
-		for (const std::shared_ptr<const LiveControls>& source : sequence.liveSources)
-			source->addTo(m_heldLive);
+		for (const MidiSequence::LiveSource& source : sequence.liveSources)
+			source.controls->addTo(m_heldLive, source.throughStrip);
 
 		const uint8_t chase = m_chase.load(std::memory_order_relaxed);
 		// A chase still to send in the old sequence is found again in the new one, its parameters left out (#2331).
@@ -2307,6 +2311,8 @@ namespace gnubase::engine
 		m_thruDown.fill(false);
 		m_thruPedals.fill(false);
 		m_thruHolds = false;
+		// Modulation and pitch bend stay where they are until a jump or a stop, as nothing holds them any more.
+		m_live->clear();
 	}
 
 	void InstrumentChannel::releaseNotesOf(MidiSequencer& departed,

@@ -125,7 +125,8 @@ namespace gnubase::engine
 	}
 
 	// The controls that a track's MIDI input holds away from rest, which its player still holds: a jump leaves them.
-	// Written by the track's sequencer, read where its events arrive, maybe on another audio thread. Real-time safe.
+	// Written by the track's sequencer and strip, read where its events arrive, maybe on another audio thread.
+	// Real-time safe.
 	class LiveControls
 	{
 	public:
@@ -151,9 +152,14 @@ namespace gnubase::engine
 			return bits;
 		}
 
-		// Adds them to bits.
-		void addTo(ControlBits& bits) const noexcept
+		// Whether the track's strip drops what its input plays: muted, soloed out or disabled.
+		void setSilent(bool silent) noexcept { m_silent.store(silent, std::memory_order_relaxed); }
+
+		// Adds them to bits; throughStrip: where the events come through the track's strip, none while it is silent.
+		void addTo(ControlBits& bits, bool throughStrip) const noexcept
 		{
+			if (throughStrip && m_silent.load(std::memory_order_relaxed))
+				return;
 			const ControlBits own = held();
 			for (size_t i = 0; i < bits.size(); ++i)
 				bits.at(i) = static_cast<uint16_t>(bits.at(i) | own.at(i));
@@ -161,6 +167,7 @@ namespace gnubase::engine
 
 	private:
 		std::array<std::atomic<uint16_t>, std::tuple_size_v<ControlBits>> m_bits{};
+		std::atomic<bool> m_silent{false};
 	};
 
 	// Where MIDI events arrive, at an instrument or a MIDI output port: finds the controls that playback left away

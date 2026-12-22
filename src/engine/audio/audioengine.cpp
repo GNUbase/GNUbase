@@ -1871,7 +1871,7 @@ namespace gnubase::engine
 						std::any_of(source.midiSendOutputs.begin(), source.midiSendOutputs.end(), [&](int output)
 							{ return output >= 0 && snapshot.channels[static_cast<size_t>(output)].id == channel.id; });
 					if (sends || sources[channel.id].count(source.id) != 0)
-						sequence->liveSources.push_back(sequencers.at(source.id)->liveControls());
+						sequence->liveSources.push_back({sequencers.at(source.id)->liveControls(), !sends});
 				}
 			sequencer->setSequence(std::move(sequence));
 			sequencer->setChase(m_chase);
@@ -2314,8 +2314,10 @@ namespace gnubase::engine
 			if (const auto instrument = m_instruments.find(channel.id);
 				instrument != m_instruments.end() && instrument->second.channel->hasInstrument())
 				sourceStrip->playsInstrument(instrument->second.channel);
-			if (const auto sequencer = m_sequencers.find(channel.id);
-				channel.type == TrackType::Midi && sequencer != m_sequencers.end())
+			const auto sequencer = m_sequencers.find(channel.id);
+			if (channel.type == TrackType::Instrument && sequencer != m_sequencers.end())
+				sourceStrip->chasedWhenHeard({}, sequencer->second);
+			if (channel.type == TrackType::Midi && sequencer != m_sequencers.end())
 			{
 				if (channel.output.kind == RenderTarget::Kind::Channel)
 					sourceStrip->chaseFrom(sequencer->second->stripChase());
@@ -2821,7 +2823,7 @@ namespace gnubase::engine
 			m_portEvents.clear();
 			ControlBits live{};
 			for (const std::shared_ptr<MidiSequencer>& source : port.sources)
-				source->liveControls()->addTo(live);
+				source->liveControls()->addTo(live, true);
 			for (const size_t index : port.outputs)
 			{
 				const PortOutput& output = program.midiOutputs[index];
@@ -2941,6 +2943,7 @@ namespace gnubase::engine
 				tap->forget();
 			for (const auto& state : program.midiStates)
 			{
+				state->automation.midiReset();
 				state->midiHeld.fill(false);
 				state->midiRoutedHeld.clear();
 				state->midiPedals = {};

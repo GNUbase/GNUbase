@@ -942,9 +942,10 @@ namespace gnubase::engine
 	void AutomationPlayer::play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
 		const std::vector<ObjectId>& slots, graph::EventBuffer& source, graph::EventBuffer& fader,
 		graph::EventBuffer& plugins, uint32_t smoothing, graph::EventBuffer* sentAgain, ObjectId midiOutput,
-		bool chaseSendLevels) noexcept
+		bool chaseSendLevels, bool keepsControls) noexcept
 	{
 		const ChannelAutomation& automation = m_automation.acquire();
+		const bool midiReset = std::exchange(m_midiReset, false);
 		m_quiet = automation.quiet;
 		m_readingSends = automation.readingSends;
 		if (sentAgain != nullptr)
@@ -1052,14 +1053,20 @@ namespace gnubase::engine
 			const bool stops = m_jumps.playing();
 			const bool moved = m_jumps.stopped(transport.position, true);
 			// A stop puts modulation, pitch bend and the pedals back to rest where nothing sets them (ControlReset):
-			// the lanes that have them do.
-			const auto held = [stops](const PlayedLane& lane)
-			{ return stops && lane.kind == Kind::Midi && playsControl(lane); };
+			// the lanes that have them do. After a MIDI reset in this block they stay at rest, as the sequencer
+			// doesn't chase then either.
+			const auto goesOut = [&](const PlayedLane& lane)
+			{
+				if (again(lane))
+					return true;
+				if (lane.kind != Kind::Midi || !playsControl(lane))
+					return moved;
+				return !midiReset && (moved || (stops && !keepsControls));
+			};
 			if (changed || moved || stops || chaseSendLevels)
 				for (const PlayedLane& lane : automation.lanes)
 				{
-					if ((silent && midi(lane)) || !(moved || again(lane) || held(lane)) ||
-						!chases(automation.lanes, lane, transport.position))
+					if ((silent && midi(lane)) || !goesOut(lane) || !chases(automation.lanes, lane, transport.position))
 						continue;
 					const std::optional<Outputs> out = outputs(lane);
 					const std::optional<double> value =
@@ -1477,7 +1484,7 @@ namespace gnubase::engine
 		m_state->pluginEvents.clear();
 		m_state->automation.play(context.transport, m_processors, m_slots, m_sourceEvents, m_faderEvents,
 			m_state->pluginEvents, m_smoothing, m_sentAgain.capacity() > 0 ? &m_sentAgain : nullptr, m_midiOutput,
-			m_sendLevels && m_chaseSendLevels);
+			m_sendLevels && m_chaseSendLevels, m_chaser && m_chaser->keepsControls());
 		if (context.frames != 0)
 			m_chaseSendLevels = false;
 		if (m_sendLevels)
@@ -1530,6 +1537,8 @@ namespace gnubase::engine
 		if (context.channels == 0)
 		{
 			muteMidi(context.eventsOut, context.transport);
+			if (m_chaser)
+				m_chaser->liveControls()->setSilent(m_state->midiMuted || m_state->midiSilenced);
 			meterMidi(context);
 			if (m_soundPorts)
 			{

@@ -216,11 +216,18 @@ namespace gnubase::engine
 		// included, so it doesn't carry a fixed table of every possible kind.
 		mutable ChaseScratch chaseScratch;
 		// A MIDI track routed to an instrument: its chase goes to stripChase() instead of its output, so its strip
-		// knows which pedals are down, and a mute button keeps the values for unmuting (ChannelStrip).
+		// knows which pedals are down, and a mute button keeps the values for unmuting (ChannelStrip), and to its MIDI
+		// sends to other destinations, which nothing else chases.
 		bool chaseIntoStrip = false;
 		// An instrument track's: what the input of the other tracks that play to its instrument holds, those routed to
-		// it and those whose MIDI sends lead there (MidiSequencer::liveControls).
-		std::vector<std::shared_ptr<const LiveControls>> liveSources;
+		// it, whose strips may drop it, and those whose MIDI sends lead there, which don't pass a strip
+		// (MidiSequencer::liveControls).
+		struct LiveSource
+		{
+			std::shared_ptr<const LiveControls> controls;
+			bool throughStrip = true;
+		};
+		std::vector<LiveSource> liveSources;
 		std::vector<uint32_t> noteOrder;  // filled in by setSequence: indices into notes with a length, by pitch, then
 										  // start
 		std::vector<ChaseLane> noteLanes; // filled in by setSequence: runs of noteOrder, by channel and pitch
