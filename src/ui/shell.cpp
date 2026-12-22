@@ -135,6 +135,27 @@ namespace gnubase::ui
 		return it == m_open.end() ? nullptr : it->second.get();
 	}
 
+	std::optional<Rml::Vector2f> Shell::windowPoint(WindowId from, WindowId to, float x, float y) const
+	{
+		if (!m_windows.windowPositionsKnown())
+			return std::nullopt;
+		const auto source = m_open.find(from);
+		const auto target = m_open.find(to);
+		if (source == m_open.end() || target == m_open.end())
+			return std::nullopt;
+		const Rect fromRect = m_windows.bounds(from);
+		const Rect toRect = m_windows.bounds(to);
+		const Size fromPixels = source->second->pixelSize();
+		const Size toPixels = target->second->pixelSize();
+		if (fromPixels.width <= 0 || fromPixels.height <= 0 || toPixels.width <= 0 || toPixels.height <= 0 ||
+			fromRect.width <= 0 || fromRect.height <= 0 || toRect.width <= 0 || toRect.height <= 0)
+			return std::nullopt;
+		const double screenX = fromRect.x + (static_cast<double>(x) * fromRect.width / fromPixels.width);
+		const double screenY = fromRect.y + (static_cast<double>(y) * fromRect.height / fromPixels.height);
+		return Rml::Vector2f(static_cast<float>((screenX - toRect.x) * toPixels.width / toRect.width),
+			static_cast<float>((screenY - toRect.y) * toPixels.height / toRect.height));
+	}
+
 	std::vector<Window*> Shell::windows()
 	{
 		std::vector<Window*> result;
