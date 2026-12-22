@@ -595,6 +595,11 @@ namespace gnubase::engine
 		m_jobs->setProgressHook(std::move(hook));
 	}
 
+	void Engine::renderBeforeNextGraph(uint64_t frames)
+	{
+		m_audio->renderBeforeNextGraph(frames);
+	}
+
 	void Engine::setCueStartHook(std::function<void()> hook)
 	{
 		m_audio->setCueStartHook(std::move(hook));

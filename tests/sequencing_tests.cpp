@@ -1860,6 +1860,34 @@ TEST_CASE(
 	CHECK(controllersPlayed(song.client, false).empty());
 }
 
+TEST_CASE("a MIDI track unmuted and routed to another instrument in one change is heard there, also after a block of "
+		  "the graph from before",
+	"[integration]")
+{
+	Song song(64);
+	const ObjectId channel = channelOf(song.client, song.midi);
+	// The MIDI track starts on an instrument track made after it, and moves to the song's: in the graph from before,
+	// which has no edge between them, the song's instrument doesn't wait for the MIDI track.
+	const ObjectId other = idOf(run(song.client, "track.add", {{"type", "instrument"}}), "track");
+	run(song.client, "channel.set", {{"channel", channelOf(song.client, other)}, {"instrument", "noteProbe"}});
+	run(song.client, "channel.set", {{"channel", channel}, {"output", channelOf(song.client, other)}});
+	song.addControllers(
+		1, {{{"position", 0}, {"type", "program"}, {"number", 9}}, {{"position", 0}, {"number", 7}, {"value", 1.0}}});
+	run(song.client, "channel.set", {{"channel", channel}, {"program", 5}, {"midiVolume", 50}, {"midiPan", 20}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "channel.set", {{"channel", channel}, {"mute", true}});
+	run(song.client, "transport.play");
+	CHECK(controllersPlayed(song.client).empty());
+
+	// Heard again after playback moved while it was muted: the block of the graph from before sends nothing, and the
+	// new instrument gets the channel's values and then the part's, chased.
+	song.engine.renderBeforeNextGraph(64);
+	run(song.client, "channel.set",
+		{{"channel", channel}, {"mute", false}, {"output", channelOf(song.client, song.instrument)}});
+	CHECK(controllersPlayed(song.client, false) ==
+		ControllerBytes{{0xC0, 5}, {0xB0, 7, 50}, {0xB0, 10, 20}, {0xB0, 7, 127}, {0xC0, 9}});
+}
+
 TEST_CASE("a MIDI track heard again chases its pitch bend and sustain pedal", "[integration]")
 {
 	const int blockSize = GENERATE(17, 64);

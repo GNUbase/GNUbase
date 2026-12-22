@@ -34,7 +34,10 @@ the project (#491).
   doesn't send its controller, pitch bend and channel pressure automation, its MIDI volume and pan (CC 7 and CC 10) and
   its program either: its automation is marked `silent` (`channelAutomation` in `src/engine/audio/automation.cpp`) and
   `AutomationPlayer` plays none of its MIDI lanes, so a muted or disabled MIDI track doesn't change the instrument that
-  other tracks play. Once it is heard again, its automation curves send their values at once, but its MIDI volume, pan
+  other tracks play. A MIDI track that one change unmutes (or enables, or solos) and moves to another destination gets
+  its new automation only after the new graph is published (`AudioEngine::rebuild`), so that a block of the
+  graph from before still plays it silent and it is heard again, chase included, on the new destination.
+  Once it is heard again, its automation curves send their values at once, but its MIDI volume, pan
   and program only what changed while it was silent (a new program with the MIDI volume and pan after it), so a program
   change or CC 7 a part played before it went silent stays; if playback started, located, jumped or stopped somewhere
   else meanwhile, or ran while it was soloed out or disabled, or the instrument changed, it sends them all, as a jump

@@ -20,6 +20,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Automation playback (#120): the audio thread turns a channel's automation curves into parameter events for each
@@ -398,6 +399,9 @@ namespace gnubase::engine
 		// so a recording keeps the same feed while gain ramps and filter tails finish.
 		bool busGraphCapture = false;
 		uint64_t busProject = 0;
+		// Command thread, MIDI tracks: where the last graph sent the track's events, an instrument's channel (0 for
+		// none) and a MIDI output port.
+		std::pair<ObjectId, std::string> midiDestination;
 		float monitorGain = -1.0f; // audio thread: the input's gain after the last block, -1 before the first
 		// and the output's, 0 while the channel is silent: soloed out or on a disabled track (RenderChannel::quiet;
 		// the mute button mutes through the fader)

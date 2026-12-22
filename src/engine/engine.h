@@ -357,6 +357,10 @@ namespace gnubase::engine
 		// there: uncaught, a std::exception ends the job as failed, JobCancelled as cancelled. Empty for none. Any
 		// thread.
 		void setJobProgressHook(std::function<void(uint64_t job, const std::string& kind)> hook);
+		// For tests: the next graph build processes this many frames with the graph from before, as the audio thread
+		// may between the command thread publishing what goes with a new graph and the graph itself. Only on the dummy
+		// device while it is stopped. Set it between commands.
+		void renderBeforeNextGraph(uint64_t frames);
 		// For tests: calls hook on the audio engine's cue thread whenever a device start starts it (each one:
 		// audio.start, audio.setDevice on a running device, a reset, a reconnect, a fallback, the restart after an
 		// offline mixdown), when the thread first runs and before it reads anything, e.g. to hold it back until what

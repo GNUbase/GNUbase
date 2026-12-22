@@ -1162,7 +1162,8 @@ namespace gnubase::engine
 		const uint64_t generation = ++m_generation;
 		attachSlots(snapshot, desc);
 		attachMidi(snapshot, desc, generation);
-		attachStrips(snapshot, desc, going);
+		HeldAutomation held;
+		attachStrips(snapshot, desc, going, held);
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
 			monitorDirectly(snapshot, desc, ports);
@@ -1342,10 +1343,15 @@ namespace gnubase::engine
 									g_maxRecordOffset),
 				std::memory_order_relaxed);
 		m_revision = snapshot.revision;
+		if (const uint64_t frames = std::exchange(m_oldGraphFrames, 0);
+			frames != 0 && m_programs && m_dummy != nullptr && !m_dummy->running())
+			m_dummy->render(*this, frames);
 		if (m_programs)
 			m_programs->publish(std::move(program));
 		else
 			m_programs = std::make_unique<rt::SnapshotPublisher<Program>>(std::move(program));
+		for (auto& [state, automation] : held)
+			state->automation.setAutomation(std::move(automation));
 		if (m_slots)
 			m_slots->retire(generation);
 	}
@@ -2193,8 +2199,8 @@ namespace gnubase::engine
 		return going;
 	}
 
-	void AudioEngine::attachStrips(
-		const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going)
+	void AudioEngine::attachStrips(const RenderSnapshot& snapshot, graph::GraphDesc& desc,
+		const std::vector<GoingSend>& going, HeldAutomation& held)
 	{
 		std::map<ObjectId, std::shared_ptr<ChannelState>> states;
 		const size_t firstChannel = snapshot.busses.size();
@@ -2225,8 +2231,26 @@ namespace gnubase::engine
 							(lane.glides() && lane.target == old.target && lane.points.empty() && old.points.empty() &&
 								lane.staticValue != old.staticValue);
 			}
+			// A silent MIDI track that moves to another destination gets its new automation once its new graph plays:
+			// a block of the graph from before would hear it again on the old destination, and the new one would miss
+			// the chase (#1175).
+			bool moved = false;
+			if (channel.type == TrackType::Midi)
+			{
+				const std::pair<ObjectId, std::string> destination{channel.output.kind == RenderTarget::Kind::Channel
+						? snapshot.channels[static_cast<size_t>(channel.output.index)].id
+						: 0,
+					midiOutputPort(channel)};
+				moved = state->midiDestination != destination && state->automation.latest().silent;
+				state->midiDestination = destination;
+			}
 			if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
-				state->automation.setAutomation(std::move(automation));
+			{
+				if (moved)
+					held.emplace_back(state, std::move(automation));
+				else
+					state->automation.setAutomation(std::move(automation));
+			}
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
