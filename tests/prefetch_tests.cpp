@@ -268,10 +268,19 @@ namespace
 				event.size = static_cast<uint32_t>(message.size());
 				context.eventsOut.add(event);
 			}
+			if (withoutData)
+			{
+				ProcessEvent event;
+				event.type = ProcessEvent::Type::SysEx;
+				event.size = 5;
+				context.eventsOut.add(event);
+			}
 			ProcessEvent note;
 			note.type = ProcessEvent::Type::NoteOn;
 			context.eventsOut.add(note);
 		}
+
+		bool withoutData = false; // also sends a message of 5 bytes that has no data, before the note
 
 	private:
 		int64_t m_every;
@@ -404,16 +413,28 @@ namespace
 			return block;
 		}
 
+		// Queues the next prefetch block, as the prefetch thread will. False, queuing nothing, if the links are full.
+		bool prefetchOne()
+		{
+			const TransportBlock transport = transportAt(head, graph.prefetchBlock());
+			const gnubase::rt::ScopedRealtimeContext realtime;
+			if (!graph.prefetch(transport))
+				return false;
+			head += graph.prefetchBlock();
+			return true;
+		}
+
+		void flush()
+		{
+			const gnubase::rt::ScopedRealtimeContext realtime;
+			graph.flushPrefetch();
+		}
+
 		void fill()
 		{
 			while (graph.prefetching() && graph.prefetchLead() < static_cast<int64_t>(graph.prefetchLatency()))
-			{
-				const TransportBlock transport = transportAt(head, graph.prefetchBlock());
-				const gnubase::rt::ScopedRealtimeContext realtime;
-				if (!graph.prefetch(transport))
+				if (!prefetchOne())
 					break;
-				head += graph.prefetchBlock();
-			}
 		}
 
 		void play(uint32_t block, uint32_t total, bool filled = true)
@@ -533,7 +554,10 @@ TEST_CASE("a live node's parallel cycle waits for none of the prefetched nodes",
 	for (uint64_t played = 0; played < 512; played += 64)
 	{
 		const TransportBlock transport = prefetched.transportAt(played, 64);
-		prefetched.graph.process(64, transport, &pool);
+		{
+			const gnubase::rt::ScopedRealtimeContext realtime;
+			prefetched.graph.process(64, transport, &pool);
+		}
 		out.insert(out.end(), prefetched.graph.audio(7)[0], prefetched.graph.audio(7)[0] + 64);
 		prefetched.fill();
 	}
@@ -583,7 +607,12 @@ TEST_CASE("a full event buffer keeps note-offs that cross a link, dropping note-
 		transport.position = static_cast<int64_t>(head);
 		transport.segments = &segment;
 		transport.segmentCount = 1;
-		REQUIRE(graph.prefetch(transport));
+		bool queued = false;
+		{
+			const gnubase::rt::ScopedRealtimeContext realtime;
+			queued = graph.prefetch(transport);
+		}
+		REQUIRE(queued);
 	}
 	const TransportSegment segment = {0, deviceBlock, 0, false};
 	TransportBlock transport;
@@ -591,7 +620,10 @@ TEST_CASE("a full event buffer keeps note-offs that cross a link, dropping note-
 	transport.position = 0;
 	transport.segments = &segment;
 	transport.segmentCount = 1;
-	graph.process(deviceBlock, transport);
+	{
+		const gnubase::rt::ScopedRealtimeContext realtime;
+		graph.process(deviceBlock, transport);
+	}
 	CHECK(recorder->received == 1024);
 	CHECK(recorder->noteOffs == 1);
 }
@@ -601,11 +633,11 @@ TEST_CASE("prefetch stops when the links are full, and flushing starts them at w
 	Player player(project({g_block, g_blocks}, false), 7);
 	player.fill();
 	// The links hold the lead and one block more: the ring is full a block after the lead.
-	CHECK(player.graph.prefetch(player.transportAt(player.head, g_block)));
+	CHECK(player.prefetchOne());
 	CHECK(player.graph.prefetchLead() == static_cast<int64_t>(g_block * (g_blocks + 1)));
-	CHECK(!(player.graph.prefetch(player.transportAt(player.head + g_block, g_block))));
+	CHECK(!player.prefetchOne());
 
-	player.graph.flushPrefetch();
+	player.flush();
 	CHECK(player.graph.prefetchLead() == 0);
 
 	// Playback jumps to a position whose first frames have no note-on (the next is at 1040): the links fill again from
@@ -613,7 +645,7 @@ TEST_CASE("prefetch stops when the links are full, and flushing starts them at w
 	Player jumped(positional({g_block, g_blocks}), 3);
 	jumped.play(32, 64);
 	REQUIRE(jumped.graph.prefetchLead() > 0);
-	jumped.graph.flushPrefetch();
+	jumped.flush();
 	jumped.head = jumped.played = 1010;
 	jumped.out.clear();
 	jumped.outRight.clear();
@@ -692,7 +724,7 @@ TEST_CASE("a graph compiled anew, or a flushed one, plays only its own system ex
 	Player jumped(sysex({g_block, g_blocks}), 4);
 	jumped.play(32, 96);
 	REQUIRE(jumped.graph.prefetchLead() > SysexClock::g_every);
-	jumped.graph.flushPrefetch();
+	jumped.flush();
 	jumped.head = jumped.played = 1010;
 	jumped.out.clear();
 	jumped.play(32, 512);
@@ -726,8 +758,9 @@ TEST_CASE("a message's bytes stay as they are for the whole block that plays it,
 		CAPTURE(block);
 		player.play(g_maxFrames, g_maxFrames, false);
 		// The link takes blocks until it is full, without a byte that the last block's events point at.
-		while (player.graph.prefetch(player.transportAt(player.head, g_block)))
-			player.head += g_block;
+		while (player.prefetchOne())
+		{
+		}
 		for (size_t i = 0; i < keeper->kept; ++i)
 			CHECK(isSysexOf(keeper->events[i], keeper->events[i].size, keeper->events[i].size));
 	}
@@ -744,12 +777,15 @@ TEST_CASE("a message longer than a link takes is lost and counted, and what foll
 	const auto keeper = std::make_shared<SysexKeeper>();
 	const auto longest = static_cast<uint32_t>(g_maxLinkedSysex);
 	const std::vector<uint32_t> sizes = {longest + 1, longest};
-	Player player(oneLink(std::make_shared<SysexBurst>(sizes, 1 << 20), keeper), 1);
+	const auto burst = std::make_shared<SysexBurst>(sizes, 1 << 20);
+	burst->withoutData = true; // and a message without data, which crosses as an empty one
+	Player player(oneLink(burst, keeper), 1);
 	player.play(g_maxFrames, 1024);
 	CHECK(player.graph.prefetchLostEvents() == 1);
-	CHECK(keeper->messages == 1);
+	CHECK(keeper->messages == 2);
 	CHECK(keeper->damaged == 0);
-	CHECK(keeper->events.front().size == longest);
+	CHECK(keeper->events[0].size == longest);
+	CHECK(keeper->events[1].size == 0);
 	CHECK(keeper->notes == 1);
 }
 
@@ -780,9 +816,10 @@ TEST_CASE("flushing gives a link back the room of the messages it drops", "[unit
 		// Once with played bytes in the ring, once with none.
 		if (jump % 2 == 0)
 			player.play(g_maxFrames, g_maxFrames);
-		while (player.graph.prefetch(player.transportAt(player.head, g_block)))
-			player.head += g_block;
-		player.graph.flushPrefetch();
+		while (player.prefetchOne())
+		{
+		}
+		player.flush();
 		player.played = player.head;
 	}
 	CHECK(player.graph.prefetchLostEvents() == 0);
@@ -792,19 +829,43 @@ TEST_CASE("flushing gives a link back the room of the messages it drops", "[unit
 	CHECK(keeper->damaged == 0);
 }
 
-TEST_CASE("events that find a link full after dropouts are counted", "[unit]")
+TEST_CASE("events that find a link full after dropouts are counted, and the rest play late", "[unit]")
 {
 	const auto keeper = std::make_shared<SysexKeeper>();
-	const std::vector<uint32_t> sizes(g_maxEventsPerBlock - 1, 2); // with the note, a whole buffer of events
+	// With the note, a whole buffer of events, and long enough for the link's ring to take five such blocks.
+	constexpr uint32_t size = 64;
+	const std::vector<uint32_t> sizes(g_maxEventsPerBlock - 1, size);
 	Player player(oneLink(std::make_shared<SysexBurst>(sizes, g_block), keeper), 1);
 	player.play(g_maxFrames, 256, false);
 	REQUIRE(player.graph.prefetchLead() == -256);
 	// The link catches up four blocks and holds three more, with room for the events of three.
 	int blocks = 0;
-	for (; player.graph.prefetch(player.transportAt(player.head, g_block)); ++blocks)
-		player.head += g_block;
+	while (player.prefetchOne())
+		++blocks;
 	CHECK(blocks == 7);
 	CHECK(player.graph.prefetchLostEvents() == 4 * g_maxEventsPerBlock);
+	CHECK(keeper->messages == 0);
+
+	// The three blocks' events play late, at the start of the next block, which takes a node's buffer of them.
+	player.play(g_maxFrames, g_maxFrames, false);
+	CHECK(keeper->messages == sizes.size());
+	CHECK(keeper->notes == 1);
+	REQUIRE(keeper->kept == keeper->events.size());
+	for (const ProcessEvent& event : keeper->events)
+	{
+		CHECK(event.offset == 0);
+		CHECK(isSysexOf(event, size, size));
+	}
+
+	// Their room is free again: the link takes block after block, more than its ring holds at once, and loses nothing
+	// more. The first of them plays the last block that found the link full.
+	constexpr size_t after = 8;
+	player.play(g_block, after * g_block);
+	CHECK(keeper->messages == after * sizes.size()); // the late ones and all but that first block's
+	CHECK(keeper->notes == after);
+	CHECK(keeper->damaged == 0);
+	CHECK(player.graph.prefetchLostEvents() == 4 * g_maxEventsPerBlock);
+	CHECK(player.graph.prefetchDropouts() == 2);
 }
 
 TEST_CASE("the ring of message bytes keeps each message whole and takes exactly its capacity", "[unit]")

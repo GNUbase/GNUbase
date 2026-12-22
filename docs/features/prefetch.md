@@ -39,10 +39,12 @@ which is today's behavior. The setting, the prefetch threads and the transport h
   block played at its next `process` (or `flushPrefetch`), so they stay valid for the whole block, also while
   `prefetch` fills the link. A link takes messages of up to 64 KiB (`g_maxLinkedSysex`, what a plugin takes in a
   block too) and has room for 64 KiB per prefetch block, for the blocks it holds and those the last device block
-  came from: about 1.2 MB at the extra level. A new graph's links start empty, like the rest of them.
+  came from, plus the spare room: at the extra level about 1.2 MB with device blocks up to one prefetch block, more
+  with longer ones (about 2.2 MB at 8192 frames at 48 kHz). A new graph's links start empty, like the rest of them.
 - **Lost events.** `prefetchLostEvents()` counts the events that `prefetch` drops: messages that are longer than
   64 KiB or find no room for their bytes, and events of any type that find the link's event ring full, which takes
-  dropouts that let events pile up. The events after them still arrive.
+  dropouts that let events pile up. The events after them still arrive. It doesn't count what a receiving node's
+  input drops because more events reach it in one block than its buffer takes, as late ones can.
 - **Flushing.** `flushPrefetch()` starts the links at the frames that play next, for a locate; the caller fills them
   again.
 - **Levels.** `prefetchFor(level, sampleRate)` gives the block and the number of blocks: 2, 4, 8 and 16 blocks of 512
