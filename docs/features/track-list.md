@@ -21,7 +21,10 @@ the project (#491).
   silence over one audio block, and back, so switching doesn't click; the mute button mutes through the fader's mute
   instead, gliding over 5 ms like mute automation, so that switching between the two is seamless. A soloed-out or
   disabled MIDI track's notes and controllers are left out of the snapshot, as a muted part's are, so they don't reach
-  its instrument. A muted MIDI track's play into its strip, whose mute drops them, and so do the events of the MIDI
+  its instrument. In the block in which it goes silent, its strip ends the notes and releases the pedals it holds on its
+  instrument or MIDI output port, as a mute does, and drops what still comes (`ChannelState::midiSilenced`); heard
+  again, the chase below sets the pedals to where its parts have them by then, or, if playback neither moved nor ran,
+  the strip presses them again. A muted MIDI track's play into its strip, whose mute drops them, and so do the events of the MIDI
   input it monitors: the reference manual (p. 466) only says that mute silences a channel, and a muted audio track
   doesn't pass its input either. Its mute ends the notes that sound and releases the pedals that hold notes, and
   unmuting sends the latest controllers, programs and pitch bends that the mute dropped, after the channel's values that
@@ -394,7 +397,8 @@ events refresh the choices, without adding project reads on level changes. The c
   instruments, with undo; disabled tracks in the snapshot and which types refuse it; `track.duplicate` with a
   channel, events, automation, MIDI notes, a folder with its routing, undo and the marker track limit.
 - `tests/mixer_tests.cpp` renders muted and soloed tracks and the glide; `tests/sequencing_tests.cpp` plays a muted, a
-  disabled and a soloed MIDI track into an instrument, and checks that muted, soloed-out and disabled ones send it no
+  disabled and a soloed MIDI track into an instrument, that soloing another track or disabling one ends its notes and
+  pedals at once, there and on a MIDI output port (`tests/midioutput_tests.cpp`), and checks that muted, soloed-out and disabled ones send it no
   automation (controller, pitch bend and channel pressure), MIDI volume, pan or program, and that one heard again keeps
   its part's program and CC 7 and sends what changed meanwhile, each once, also while the transport stands, nothing for
   values changed back by undo, and after playback started, located or jumped meanwhile (also a cycle jump) the channel's
