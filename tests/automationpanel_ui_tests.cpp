@@ -515,16 +515,18 @@ TEST_CASE("the automation panel's Operations page shows and changes the write mo
 		CHECK(!isChecked(fill(name)));
 
 	// The mode buttons choose the global write mode (pp. 885-887).
-	for (const auto& [mode, chosen] :
-		{std::pair{"touch", "touch"}, std::pair{"crossover", "crossover"}, std::pair{"latch", "latch"}})
+	const auto chooseMode = [&](const char* mode)
 	{
 		click(f.app, std::string("button[mode=\"") + mode + "\"]");
-		REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at("writeMode") == mode; }));
-		REQUIRE(f.app.waitUntil([&] { return isChecked(std::string("button[mode=\"") + chosen + "\"]"); }));
+		REQUIRE(f.app.waitUntil([&, mode] { return f.app.call("automation.get").at("writeMode") == mode; }));
+		REQUIRE(f.app.waitUntil([&, mode] { return isChecked(std::string("button[mode=\"") + mode + "\"]"); }));
 		for (const char* other : {"touch", "latch", "crossover"})
-			if (std::string(other) != chosen)
+			if (std::string(other) != mode)
 				CHECK(!isChecked(std::string("button[mode=\"") + other + "\"]"));
-	}
+	};
+	chooseMode("touch");
+	chooseMode("crossover");
+	chooseMode("latch");
 
 	// Trim is a toggle of its own (p. 888).
 	click(f.app, "button[setting=\"trim\"]");
