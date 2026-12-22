@@ -2,8 +2,8 @@
 // The automation panel (#123, docs/features/automation-panel.md, reference manual pp. 882-894) in the app's project
 // window, driven with ui::Automation as MCP's UI tools drive it: opening it with F6, Project > Automation and the
 // toolbar's Open Automation Panel button in the right zone, the horizontal and vertical views and the Operations and
-// Settings pages, the Settings page's options, the Automation Functions menu, and the last touched parameters in the
-// parameter selector.
+// Settings pages, the Operations page's write mode, Trim and Fill (labelled Fill) buttons, the Settings page's
+// options, the Automation Functions menu, and the last touched parameters in the parameter selector.
 #include "uiapp.h"
 
 #include "engine/engine.h"
@@ -513,6 +513,16 @@ TEST_CASE("the automation panel's Operations page shows and changes the write mo
 	CHECK(!isChecked("button[setting=\"trim\"]"));
 	for (const char* name : {"fillToPunch", "fillToStart", "fillToEnd", "fillLoop", "fillGaps"})
 		CHECK(!isChecked(fill(name)));
+
+	// The Fill buttons sit in a group of their own labelled Fill (pp. 883-884), Loop and Gaps titled Fill Loop and
+	// Fill Gaps (p. 891).
+	const Json labels = elements(f.app, ".automation-group-label");
+	REQUIRE(labels.size() == 1);
+	CHECK(labels.at(0).value("text", "") == "Fill");
+	for (const char* name : {"fillToPunch", "fillToStart", "fillToEnd", "fillLoop", "fillGaps"})
+		CHECK(elements(f.app, ".automation-group " + fill(name)).size() == 1);
+	CHECK(elements(f.app, fill("fillLoop")).at(0).at("attributes").value("title", "") == "Fill Loop");
+	CHECK(elements(f.app, fill("fillGaps")).at(0).at("attributes").value("title", "") == "Fill Gaps");
 
 	// The mode buttons choose the global write mode (pp. 885-887).
 	const auto chooseMode = [&](const char* mode)

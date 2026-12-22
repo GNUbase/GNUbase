@@ -53,11 +53,14 @@ namespace gnubase::ui
 			R"(<button class="toggle text" mode="latch" title="Auto-Latch">Auto-Latch</button>)"
 			R"(<button class="toggle text" mode="crossover" title="Cross-Over">Cross-Over</button>)"
 			R"(<button class="toggle text" setting="trim" title="Trim">Trim</button>)"
+			R"(<div class="automation-group">)"
+			R"(<span class="automation-group-label">Fill</span>)"
 			R"(<button class="toggle text" setting="fillToPunch" title="Fill To Punch">To Punch</button>)"
 			R"(<button class="toggle text" setting="fillToStart" title="Fill To Start">To Start</button>)"
 			R"(<button class="toggle text" setting="fillToEnd" title="Fill To End">To End</button>)"
-			R"(<button class="toggle text" setting="fillLoop" title="Fill To Loop">Loop</button>)"
-			R"(<button class="toggle text" setting="fillGaps" title="Fill To Gaps">Gaps</button>)"
+			R"(<button class="toggle text" setting="fillLoop" title="Fill Loop">Loop</button>)"
+			R"(<button class="toggle text" setting="fillGaps" title="Fill Gaps">Gaps</button>)"
+			R"(</div>)"
 			R"(</div>)"
 			R"(<div class="automation-page settings">)"
 			R"(<label class="automation-option"><input type="checkbox" setting="showDataOnTracks"/>)"
@@ -122,8 +125,9 @@ namespace gnubase::ui
 			m_root->AddEventListener(Rml::EventId::Click, this);
 			m_root->AddEventListener(Rml::EventId::Change, this);
 		}
-		// The Settings page follows the settings, whichever client changed them; the panel's own state follows
-		// ui.automationPanel, so MCP and Lua switch the view and the page too.
+		// The Operations page's write mode, Trim and Fill controls and the Settings page follow the settings, whichever
+		// client changed them; the panel's own state follows ui.automationPanel, so MCP and Lua switch the view and the
+		// page too.
 		m_subscriptions.push_back(
 			m_binding.on("automation.changed", [this](const engine::Event& event) { showSettings(event.data); }));
 		// Another project brings its own virgin territory and Settings page options.

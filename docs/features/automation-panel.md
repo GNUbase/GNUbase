@@ -33,9 +33,10 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
 - **Write modes, Trim and Fill** (pp. 884–891): the top section's Touch, Auto-Latch and Cross-Over buttons set
   `automation.set`'s `writeMode` (`touch`, `latch` or `crossover`, pp. 885–887), and Trim toggles its `trim` (p. 888);
   the Fill buttons To Punch, To Start, To End, Loop and Gaps toggle `fillToPunch`, `fillToStart`, `fillToEnd`,
-  `fillLoop` and `fillGaps` (pp. 890–891). The buttons are `button[mode="..."]` and `button[setting="..."]`, show
-  `.checked` from `automation.get`, and follow `automation.changed` and `project.reset`, whichever client changed the
-  settings.
+  `fillLoop` and `fillGaps` (pp. 890–891) and sit in a group of their own labelled Fill (`.automation-group`,
+  pp. 883–884), with Loop and Gaps titled Fill Loop and Fill Gaps (p. 891). The buttons are `button[mode="..."]` and
+  `button[setting="..."]`, show `.checked` from `automation.get`, and follow `automation.changed` and `project.reset`,
+  whichever client changed the settings.
 - **Automation Functions** (p. 889): the menu button opens `#automation-functions-menu` (in the project window's and
   the panel window's document), whose items run as the panel runs them:
   - Delete All Automation in Project sends `automation.delete`;
@@ -130,11 +131,11 @@ options Show Data on Tracks and Reveal Parameter on Write, which act in the pane
 - `tests/automationpanel_ui_tests.cpp`: F6, the Project menu and the toolbar's Open Automation Panel button, in its
   Automation Mode section hidden by default, open the panel in the right zone; the section's Automation Follows Events
   toggle and Global Automation Mode menu setting `followsEvents` and `writeMode` and showing a change from another
-  client; the horizontal and vertical views and the two pages, kept in `ui.automationPanel`; the Operations page's
-  write mode, Trim and Fill buttons showing and changing the settings and following a change from another client; the
-  Settings page showing and changing the settings, a refused value shown as the setting is again, an engine change and
-  a new project's settings showing in the panel; the Automation Functions menu deleting all automation in one undo
-  step, undone and redone, filling the selected tracks' gaps with the value before them or the current value, and
+  client; the horizontal and vertical views and the two pages, kept in `ui.automationPanel`; the Operations page's write
+  mode, Trim and Fill buttons under a Fill heading showing and changing the settings and following a change from another
+  client; the Settings page showing and changing the settings, a refused value shown as the setting is again, an engine
+  change and a new project's settings showing in the panel; the Automation Functions menu deleting all automation in one
+  undo step, undone and redone, filling the selected tracks' gaps with the value before them or the current value, and
   freezing the trim curves of every track, selected or not, in one undo step that undo takes back, and of the selected
   tracks only; the parameter selector's touched parameters at the top, Append Automation Track showing the last touched
   one with `nextAutomationTrack`, and Show at Top moving the touched parameter's automation track to the top.
