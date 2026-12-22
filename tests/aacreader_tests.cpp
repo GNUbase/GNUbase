@@ -345,7 +345,7 @@ TEST_CASE("a raw AAC file ending in an APEv2 and an ID3v1 tag decodes", "[integr
 	const test::TempDir dir;
 	const std::vector<char> adts = bytesOf(dataFile("aac-stereo-44100.aac"));
 	const std::string item("\x04\x00\x00\x00\x00\x00\x00\x00Title\0test", 18);
-	const uint32_t size = static_cast<uint32_t>(item.size() + 32);
+	const auto size = static_cast<uint32_t>(item.size() + 32);
 	const auto tagBytes = [](uint32_t tagSize, uint32_t flags)
 	{
 		std::vector<char> bytes(32, '\0');
