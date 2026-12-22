@@ -4991,6 +4991,7 @@ namespace gnubase::engine
 			{"automation.punchOut", "Punch out automation write"},
 			{"automation.writeInput", "Write controller automation"},
 			{"automation.syncLaps", "Punch out automation write"},
+			{"automation.release", "Punch out automation write"},
 			{"automation.freezeTrim", "Freeze trim automation"},
 			{"midiFile.import", "Import MIDI file"},
 			{"audioFile.import", "Import audio files"},

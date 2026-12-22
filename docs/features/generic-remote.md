@@ -54,7 +54,8 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   thread, as it does the quick controls' control changes. Messages tagged with another port are ignored, so changing
   the input drops what the old port queued. A run of messages changes parameters in one undo step
   (`genericRemote.setParameters`, an edit named Remote control that sets each with `parameter.set`, so the changes write
-  automation as other changes of the parameter do, p. 1081); a command runs as if called, and one that fails announces
+  automation as other changes of the parameter do, p. 1081, but with `held` false, as a MIDI control has no release: a
+  cycle lap or a locate ends their write pass without blocking the lane, #2873); a command runs as if called, and one that fails announces
   `genericRemote.failed` with the control, command and error while the other messages go on. Nothing runs on an audio
   thread but the queueing, which the real-time rules allow (no allocation, a lock-free queue).
 - **Not yet:** the Studio Setup page for the table (Import and Export of the reference's setup files, the Bank menu and

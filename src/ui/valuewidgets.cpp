@@ -2,6 +2,7 @@
 // The widgets with a number (ui/widgets.h): knobs, faders, sliders, value fields and meters.
 #include "ui/widgets.h"
 
+#include "ui/enginebinding.h"
 #include "ui/metercolors.h"
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
@@ -55,7 +56,9 @@ namespace gnubase::ui
 		// value attribute and sends a change event with the value as a float and the gesture it belongs to as an
 		// integer: the changes of one drag, of wheel turns until the mouse leaves, of an arrow key until it is released
 		// and a typed value have the same gesture, and the next gesture has a higher one, so that a document can make
-		// each gesture one undo step (history.transaction's merge). During a drag it shows the drag's value: a value
+		// each gesture one undo step (history.transaction's merge). The end of a gesture goes to the engine bindings
+		// (EngineBinding::gestureEnded) and as the event gestureend, with the gesture, to the document, which let go of
+		// the control for the automation it writes (#2873). During a drag it shows the drag's value: a value
 		// set meanwhile, such as the engine's answer to an earlier step, shows when the drag ends, unless the drag
 		// changed the value after it came (#716).
 		class ValueControl : public Rml::Element
@@ -71,6 +74,8 @@ namespace gnubase::ui
 			{
 				for (const Rml::EventId id : g_gestureEvents)
 					RemoveEventListener(id, &m_listener);
+				if (m_gesturing) // it went in the middle of a gesture
+					EngineBinding::gestureEnded(m_gesture);
 			}
 
 			ValueControl(const ValueControl&) = delete;
@@ -204,7 +209,15 @@ namespace gnubase::ui
 			}
 
 			// The next change starts another gesture.
-			void endGesture() { m_gesturing = false; }
+			void endGesture()
+			{
+				if (!std::exchange(m_gesturing, false))
+					return;
+				EngineBinding::gestureEnded(m_gesture);
+				Rml::Dictionary parameters;
+				parameters["gesture"] = m_gesture;
+				DispatchEvent("gestureend", parameters);
+			}
 
 			// Whether the user can change it now.
 			virtual bool active() const { return !HasAttribute("disabled"); }

@@ -7,8 +7,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <initializer_list>
 #include <iterator>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <variant>
@@ -16,6 +19,8 @@
 
 namespace gnubase::ui
 {
+	using engine::Json;
+
 	bool changedOnly(const engine::Event& historyChanged, std::initializer_list<std::string_view> names)
 	{
 		const auto events = historyChanged.data.find("events");
@@ -216,6 +221,41 @@ namespace gnubase::ui
 		m_binding = nullptr;
 	}
 
+	namespace
+	{
+		// Every binding there is, for gestureEnded. Only on the UI thread.
+		std::vector<EngineBinding*>& bindings()
+		{
+			static std::vector<EngineBinding*> all;
+			return all;
+		}
+
+		// The parameters of a command if it changes what automation can write, else null.
+		Json* writtenBy(const std::string& command, Json& parameters)
+		{
+			const auto names = [&parameters](std::initializer_list<const char*> keys)
+			{
+				return std::any_of(
+					keys.begin(), keys.end(), [&parameters](const char* key) { return parameters.contains(key); });
+			};
+			const bool written = command == "parameter.set" ||
+				(command == "bus.set" && names({"pre", "eq", "strip"})) ||
+				(command == "channel.set" &&
+					names({"volume", "pan", "panLeft", "panRight", "mute", "sends", "pre", "eq", "strip"}));
+			return written ? &parameters : nullptr;
+		}
+
+		// Lets go of the controls that a command, or each command of a transaction, changes.
+		void letGo(const std::string& command, Json& parameters)
+		{
+			if (command == "history.transaction")
+				for (Json& each : parameters.at("commands"))
+					letGo(each.at("command").get<std::string>(), each["parameters"]);
+			else if (Json* written = writtenBy(command, parameters))
+				(*written)["released"] = true;
+		}
+	}
+
 	EngineBinding::EngineBinding(engine::Engine& engine, std::function<void()> woken, std::function<void()> handled)
 		: m_client(engine, "ui",
 			  [this, woken = std::move(woken)]
@@ -228,12 +268,19 @@ namespace gnubase::ui
 		for (const engine::CommandInfo& info : engine.commands())
 			if (info.query)
 				m_queries.insert(info.name);
+		bindings().push_back(this);
+	}
+
+	EngineBinding::~EngineBinding()
+	{
+		bindings().erase(std::remove(bindings().begin(), bindings().end(), this), bindings().end());
 	}
 
 	engine::RequestId EngineBinding::send(
 		std::string command, engine::Json parameters, std::function<void(const engine::Result&)> done)
 	{
 		sendWaitingSteps(command);
+		letGo(command, parameters);
 		return transmit(std::move(command), std::move(parameters), std::move(done), false);
 	}
 
@@ -312,6 +359,24 @@ namespace gnubase::ui
 	{
 		Step step{gesture != 0 ? (merge.empty() ? what : merge) + " " + std::to_string(gesture) : std::string(),
 			std::move(description), std::move(commands), std::move(done)};
+		Json controls = Json::array();
+		for (Json& each : step.commands)
+		{
+			const std::string command = each.at("command").get<std::string>();
+			if (gesture == 0)
+				letGo(command, each["parameters"]);
+			else if (const Json* written = writtenBy(command, each["parameters"]))
+				controls.push_back(*written);
+		}
+		if (!controls.empty())
+		{
+			std::vector<Touched>& touched = m_touched[gesture];
+			touched.erase(std::remove_if(touched.begin(), touched.end(),
+							  [&what](const Touched& each) { return each.what == what; }),
+				touched.end());
+			Json release = {{"command", "automation.release"}, {"parameters", {{"controls", std::move(controls)}}}};
+			touched.push_back({what, {step.merge, step.description, Json::array({std::move(release)}), step.done}});
+		}
 		Steps& steps = m_steps[what];
 		// Other keys' older steps go first, even when returning to a control with an earlier step still in flight.
 		// Leave this key's own queue alone so an ongoing gesture keeps coalescing its waiting value.
@@ -329,6 +394,80 @@ namespace gnubase::ui
 			steps.waiting.push_back(std::move(step));
 		if (steps.inFlight.empty())
 			sendNextStep(what);
+	}
+
+	void EngineBinding::endGesture(int gesture)
+	{
+		const auto ended = m_touched.find(gesture);
+		if (ended == m_touched.end())
+			return;
+		const std::vector<Touched> touched = std::move(ended->second);
+		m_touched.erase(ended);
+		for (const Touched& each : touched)
+		{
+			std::deque<Step>& waiting = m_steps[each.what].waiting;
+			sendWaitingSteps({}, &each.what);
+			// With the gesture's last value if that still waits, else as a step after it.
+			if (!waiting.empty() && waiting.back().merge == each.release.merge)
+				waiting.back().commands.push_back(each.release.commands.front());
+			else
+				waiting.push_back(each.release);
+			if (m_steps[each.what].inFlight.empty())
+				sendNextStep(each.what);
+		}
+	}
+
+	void EngineBinding::gestureEnded(int gesture)
+	{
+		for (EngineBinding* binding : bindings())
+			binding->endGesture(gesture);
+	}
+
+	const Json& EngineBinding::playing(const Json& channel, const std::string& key) const
+	{
+		const auto found = m_automated.find(channel.value("id", uint64_t{0}));
+		return found != m_automated.end() && found->second.at("shown").contains(key) ? found->second.at("shown")
+																					 : channel;
+	}
+
+	std::optional<double> EngineBinding::playing(uint64_t channel, const Json& target) const
+	{
+		if (const auto found = m_automated.find(channel); found != m_automated.end())
+			for (const Json& each : found->second.at("values"))
+				if (each.at("target") == target)
+					return each.at("value").get<double>();
+		return std::nullopt;
+	}
+
+	const std::set<std::string>& EngineBinding::moved(uint64_t channel) const
+	{
+		static const std::set<std::string> none;
+		const auto found = m_moved.find(channel);
+		return found != m_moved.end() ? found->second : none;
+	}
+
+	void EngineBinding::takeAutomation(const Json& values)
+	{
+		std::map<uint64_t, Json> automated;
+		for (const Json& item : values.at("channels"))
+			automated[item.at(item.contains("bus") ? "bus" : "channel").get<uint64_t>()] = item;
+		m_moved.clear();
+		// What differs from the other one: the keys of both, as a lane that stops playing takes its key away.
+		const auto compare = [this](const auto& items, const auto& others)
+		{
+			for (const auto& [id, item] : items)
+			{
+				const auto other = others.find(id);
+				if (other == others.end() || item.at("values") != other->second.at("values"))
+					m_moved[id].insert("values");
+				for (const auto& [key, value] : item.at("shown").items())
+					if (other == others.end() || other->second.at("shown").value(key, Json()) != value)
+						m_moved[id].insert(key);
+			}
+		};
+		compare(automated, m_automated);
+		compare(m_automated, automated);
+		m_automated = std::move(automated);
 	}
 
 	void EngineBinding::sendNextStep(const std::string& what)
@@ -520,6 +659,8 @@ namespace gnubase::ui
 			--m_awaited;
 		if (waiting.command == "project.get" && result.ok()) // a failed one leaves the views with their older read
 			m_projectRead = m_handed;
+		if (waiting.command == "automation.values" && result.ok()) // the state that the event of that name follows
+			dispatch({"automation.values", result.value});
 		if (waiting.done)
 			waiting.done(result);
 		else if (!result.ok())
@@ -548,6 +689,8 @@ namespace gnubase::ui
 	bool EngineBinding::dispatch(const engine::Event& event)
 	{
 		++m_handed;
+		if (event.name == "automation.values") // before the views, which show it
+			takeAutomation(event.data);
 		// A step's events come before its answer and show what it changed: for a view that follows them, the engine
 		// took the step with the first one (ahead).
 		if (event.request != 0)
