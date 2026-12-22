@@ -630,6 +630,7 @@
 	"help.dialog.midiDevicePanel": "The panel of a MIDI device: its controls, which send MIDI messages to the device.",
 	"help.dialog.midiDevices": "Manages the MIDI devices that the project knows: their ports, channels, banks and patches.",
 	"help.dialog.midiExportOptions": "Chooses how the MIDI file is written: the format, the tracks, the resolution and what it contains.",
+	"help.dialog.midiPanelEditor": "Edits a panel of a MIDI device: its name, its MIDI channel and its controls with the MIDI messages they send.",
 	"help.dialog.midiFunction": "Sets the options of the MIDI function and runs it on the selected parts or notes with OK.",
 	"help.dialog.mixer": "The mixer: a channel strip for each track, bus and output, with the faders, the meters, the sends and the inserts.",
 	"help.dialog.mixerSnapshotRecall": "Chooses what recalling a mixer snapshot sets: which channels and which of their settings.",
