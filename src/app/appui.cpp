@@ -768,6 +768,7 @@ namespace gnubase::app
 						  document->Close();
 				  m_projectDialogs.clear();
 				  ++m_resets;
+				  showMissingFiles();
 			  })),
 		  m_pluginFailedEvent(
 			  m_binding.on("plugin.failed", [this](const engine::Event& event) { showPluginFailed(event.data); })),
@@ -1213,10 +1214,10 @@ namespace gnubase::app
 				return drums;
 			}});
 		m_docking.addKeyCommands(m_keys);
-		// What the pool's commands did, sent from its toolbar, the Media menu or Find Missing Files, shows in the
-		// pool, which opens for it: its window comes to the front if it is in one of its own.
+		// What the pool's commands did, sent from its toolbar or the Media menu, shows in the pool, which opens for
+		// it: its window comes to the front if it is in one of its own.
 		for (const char* command :
-			{"pool.removeUnused", "media.locate", "media.removeMissing", "media.conform", "media.prepareArchive"})
+			{"pool.removeUnused", "media.removeMissing", "media.conform", "media.prepareArchive"})
 			m_poolResults.push_back(m_binding.onResult(
 				command, [this, command](const engine::Result& result) { reportInPool(command, result); }));
 
@@ -1285,8 +1286,14 @@ namespace gnubase::app
 		};
 		m_keys.enableWhen("pool.insertOneTrack", hasPoolSelection);
 		m_keys.enableWhen("pool.insertSeparateTracks", hasPoolSelection);
-		m_keys.add({"pool.findMissing", "Chooses a folder to look for the pool's missing files in.",
-			[this](ui::Window& window, Rml::Element* /*zone*/) { chooseMissingFolder(window); }});
+		m_keys.add({"pool.findMissing", "Opens the Resolve Missing Files dialog, which finds the missing media files.",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openMissingFiles(window); }});
+		m_lua.addFunction("ui.chooseMissingPath",
+			[this](const engine::Json& parameters)
+			{
+				chooseMissingPath(parameters.value("media", uint64_t{0}), parameters.value("name", std::string()));
+				return engine::Json::object();
+			});
 		m_keys.add({"pool.prepareArchive",
 			"Copies the media from outside the project folder into it, after asking in the pool, which opens for it.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
@@ -4421,22 +4428,56 @@ namespace gnubase::app
 			});
 	}
 
-	void AppUi::chooseMissingFolder(ui::Window& window)
+	void AppUi::openMissingFiles(ui::Window& window)
 	{
+		// It lists the open project's media: it closes with it.
+		m_projectDialogs.push_back(openOnce(window, "missing-files.rml", m_missingFiles).GetObserverPtr());
+	}
+
+	void AppUi::showMissingFiles()
+	{
+		m_binding.send("pool.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok() && !result.value.at("missingMedia").empty())
+					openMissingFiles(m_main);
+			});
+	}
+
+	void AppUi::chooseMissingPath(uint64_t media, const std::string& name)
+	{
+		auto* document = dynamic_cast<Rml::ElementDocument*>(m_missingFiles.get());
+		if (document == nullptr)
+			return;
 		ui::FileDialog dialog;
-		dialog.kind = ui::FileDialogKind::Folder;
-		dialog.title = "Find Missing Files";
-		dialog.parent = window.id();
+		if (media == 0)
+		{
+			dialog.kind = ui::FileDialogKind::Folder;
+			dialog.title = m_strings.text("missingFiles.folderTitle");
+		}
+		else
+		{
+			dialog.title = m_strings.text("missingFiles.fileTitle", {{"name", name}});
+			dialog.filters = {{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"}, {"All files", "*"}};
+		}
+		dialog.parent = m_main.id();
+		for (const ui::Window* window : m_shell.windows())
+			if (&window->context() == document->GetContext())
+				dialog.parent = window->id();
+		// Not chooseProjectFile: it only logs why the OS's dialog failed, while this dialog shows it.
 		m_shell.showFileDialog(dialog,
-			[this](const ui::FileDialogResult& result)
+			[this, media, asked = document, resets = m_resets](const ui::FileDialogResult& result)
 			{
 				if (!result.error.empty())
-				{
-					logging::warning("The folder dialog failed: {}", result.error);
-					reportInPool("media.locate", {0, nullptr, result.error});
-				}
-				if (!result.files.empty())
-					m_binding.send("media.locate", {{"folder", result.files.front().u8string()}});
+					logging::warning("The file dialog failed: {}", result.error);
+				if (resets != m_resets || asked != m_missingFiles.get() || asked->GetParentNode() == nullptr ||
+					(result.error.empty() && result.files.empty()))
+					return;
+				Rml::Dictionary chosen;
+				chosen["media"] = Rml::Variant(std::to_string(media));
+				chosen["error"] = Rml::Variant(result.error);
+				chosen["path"] = Rml::Variant(result.files.empty() ? std::string() : result.files.front().u8string());
+				asked->DispatchEvent("pathchosen", chosen);
 			});
 	}
 

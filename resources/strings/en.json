@@ -1292,6 +1292,18 @@
 	"midiFunctions.velocityVariance": "Variance",
 	"midiFunctions.voices": "Voices",
 	"midiFunctions.wholeNumber": "{name} must be a whole number",
+	"missingFiles.browseFile": "Browse for File...",
+	"missingFiles.browseFolder": "Browse Folder...",
+	"missingFiles.cancelled": "The search was cancelled.",
+	"missingFiles.fileTitle": "Browse for {name}",
+	"missingFiles.folderTitle": "Find Missing Files",
+	"missingFiles.found": {
+		"one": "Found {found} of {count} missing file.",
+		"other": "Found {found} of {count} missing files."
+	},
+	"missingFiles.none": "No files are missing.",
+	"missingFiles.searching": "Searching {percent}% {detail}",
+	"missingFiles.title": "Resolve Missing Files",
 	"mixdown.addAttribute": "Add Attribute",
 	"mixdown.addToQueue": "Add to Queue",
 	"mixdown.attributeChannelName": "Channel Name",

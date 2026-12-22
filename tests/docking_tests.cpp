@@ -258,7 +258,6 @@ TEST_CASE("opening a panel in a window of its own brings that window to the fron
 
 TEST_CASE("the app's panel commands and pool results raise a floating panel's window", "[ui]")
 {
-	const test::TempDir dir;
 	test::UiApp app({1200, 700});
 	app.appUi().showProject();
 	ui::Docking& docking = app.appUi().docking();
@@ -285,9 +284,9 @@ TEST_CASE("the app's panel commands and pool results raise a floating panel's wi
 	REQUIRE(docking.windowOf("pool") != nullptr);
 	const ui::WindowId pool = docking.windowOf("pool")->id();
 	ui::EngineBinding& binding = app.appUi().binding();
-	for (const auto& [command, parameters] : std::vector<std::pair<std::string, Json>>{
-			 {"pool.removeUnused", Json::object()}, {"media.locate", {{"folder", dir.path().u8string()}}},
-			 {"media.removeMissing", Json::object()}, {"media.conform", Json::object()}})
+	for (const auto& [command, parameters] :
+		std::vector<std::pair<std::string, Json>>{{"pool.removeUnused", Json::object()},
+			{"media.removeMissing", Json::object()}, {"media.conform", Json::object()}})
 	{
 		INFO(command);
 		clear();
