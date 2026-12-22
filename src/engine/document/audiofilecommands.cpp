@@ -236,8 +236,7 @@ namespace gnubase::engine
 				"Internal import job edit: adds the files an audioFile.import job prepared as one undo step named "
 				"Import audio files. outputs has one array of paths per file in files: the file's converted or split "
 				"files, or the file itself. written says that the job wrote the files themselves, as audioCd.import "
-				"does. "
-				"Engine-posted work only; clients use audioFile.import.",
+				"does. Engine-posted work only; clients use audioFile.import.",
 				finishProperties, importResult, false},
 			"Import audio files",
 			[this, &jobs](Project& project, CommandContext& context)
