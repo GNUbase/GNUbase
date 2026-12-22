@@ -97,6 +97,7 @@ namespace gnubase::engine
 	Json toJson(const Channel& channel);
 	Json toJson(const Send& send);
 	void readSendPanning(Send& send, const Json& json);
+	Json toJson(const CueMix& cue);
 	// After the first `count` sends came from a file: files from before sixteen sends (#1864) have eight or fewer. When
 	// all of those have their panner linked to the channel's, the others are linked too, so that the Link button of
 	// the sends stays lit.

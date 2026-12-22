@@ -166,6 +166,7 @@ namespace gnubase::engine
 					bus.parent = busses.at(static_cast<size_t>(bus.parent));
 			for (auto& channel : result.channels)
 			{
+				channel.cueSends.clear(); // cue mixes are monitoring outputs, not part of a mixdown
 				if (channel.input >= 0)
 					channel.input = busses.at(static_cast<size_t>(channel.input));
 				if (channel.inputMix.kind != RenderTarget::Kind::None)
