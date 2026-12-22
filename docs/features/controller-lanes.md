@@ -262,7 +262,8 @@ the next event that plays, while the muted one keeps its own span, as a muted di
   named controllers and the Continuous Controllers to add a lane, Remove This Lane of the lane it opened for, and Cut,
   Copy, Paste and Paste at Origin (p. 1160) for the selected controller events, which paste on that lane at the project
   cursor, in the part there, or where they were copied from; whatever was copied last pastes, so notes copied in the
-  note display with Mod+C (`keyEditor.copy`, p. 1180) paste as modulation of the lane's controller.
+  note display with Mod+C (`keyEditor.copy`, p. 1180) paste as modulation of the lane's controller. Cut, Copy and Paste
+  show their key commands in `.menu-keys` elements, as the main menu's command items do.
 - **Bars are thin**: a press on a note lane that misses a bar takes the note starting nearest in the grid cell.
 - **Acoustic Feedback** (p. 1259): while the key editor's `acousticFeedback` is on, a value drag on the velocity lane
   plays the pressed note at its own velocity, then at that velocity moved by as far as the mouse went, which the

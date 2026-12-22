@@ -67,6 +67,10 @@ namespace gnubase::ui
 
 		// Enables or disables the item's element, if it changed.
 		static void enable(Rml::Element& element, bool enabled);
+		// Shows the keys of a menuitem whose key-command attribute names a command, in its .menu-keys element, as the
+		// items with a command attribute show theirs.
+		void showItemKeys(Rml::Element& item);
+		void showMenuKeys(Rml::Element& menu);
 
 		// The focus zone the items of the menu bar's menus run in: the focused element's, or while a menu or the menu
 		// bar has the focus, the zone of the element that had it before. Null without a zone.

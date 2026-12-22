@@ -224,9 +224,12 @@ namespace gnubase::ui
 			return rml;
 		}
 
-		std::string actionItem(const char* action, const char* text)
+		std::string actionItem(const char* action, const char* text, const char* command = nullptr)
 		{
-			return std::string(R"(<menuitem lane-action=")") + action + R"(">)" + text + "</menuitem>";
+			const std::string commandAttribute =
+				command != nullptr ? std::string(R"( key-command=")") + command + R"(")" : std::string();
+			return std::string(R"(<menuitem lane-action=")") + action + R"(")" + commandAttribute + ">" + text +
+				"</menuitem>";
 		}
 
 		// The controls on the Articulations lane (pp. 1287-1288): their action, title and icon.
@@ -463,9 +466,9 @@ namespace gnubase::ui
 			// Cut, Copy, Paste and Paste at Origin for the selected controller events (p. 1160).
 			{"controller-lane-context-menu",
 				typeItems(m_hidden, m_parameterControllers, m_names, m_device) + "<menuseparator/>" +
-					actionItem("remove", "Remove This Lane") + "<menuseparator/>" + actionItem("cut", "Cut") +
-					actionItem("copy", "Copy") + actionItem("paste", "Paste") +
-					actionItem("pasteAtOrigin", "Paste at Origin")},
+					actionItem("remove", "Remove This Lane") + "<menuseparator/>" +
+					actionItem("cut", "Cut", "keyEditor.cut") + actionItem("copy", "Copy", "keyEditor.copy") +
+					actionItem("paste", "Paste", "keyEditor.paste") + actionItem("pasteAtOrigin", "Paste at Origin")},
 			// The event pop-up menu of a direction on the Articulations lane (p. 1290), Reset checked on a reset.
 			{"controller-articulation-menu", R"(<menuitem type="toggle" lane-action="reset">Reset</menuitem>)"},
 			// A poly pressure lane's pitch menu (p. 1180), which render fills.

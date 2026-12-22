@@ -23,7 +23,10 @@ project window.
   item. The transport controls check their buttons and the time display's context menu the same way
   ([transport-bar.md](transport-bar.md)).
 - **Keys.** Each command item gets a `.menu-keys` element with the first key bound to the command with those
-  parameters (`KeyCommands::keysFor`), as the platform writes it: Ctrl+Z, or Cmd+Z on macOS.
+  parameters (`KeyCommands::keysFor`), as the platform writes it: Ctrl+Z, or Cmd+Z on macOS. Items of other menus, such
+  as the key editor's note menu and the controller lane context menu, carry a `key-command` attribute instead of
+  `command`; their `.menu-keys` element shows the keys of that command the same way, filled when the menu opens and
+  when the bindings change.
 - **Checked.** An item is `checked` (the theme's `menuitem.checked`) while `KeyCommands::checked` says so, what
   `KeyCommands::checkWhen` set for its command: Transport > Audio Record Mode and MIDI Record Mode check the modes that
   `transport.changed` reports as set (#531). Items of commands without `checkWhen` keep the state others give them,
