@@ -843,6 +843,238 @@ TEST_CASE("a plugin's output parameter change keeps the DontRecord flag for the 
 	CHECK(!change.record);
 }
 
+namespace
+{
+	// A plugin whose presets "short" and "long" each come with a parameter list of their own: "short" has the ids 0 to
+	// 299, "long" 1299 down to 100, and any other preset keeps the list. Every value of a parameter has its id before
+	// the decimal point, so the plugin sees a value that got to another parameter. Each block it plays what play asks
+	// for on parameter 200, which both lists have.
+	class PresetListPlugin final : public gnubase::plugin::Plugin,
+								   public gnubase::plugin::Params,
+								   public gnubase::plugin::Presets
+	{
+	public:
+		enum class Play : uint8_t
+		{
+			Nothing,
+			Begin,
+			Value,
+			End,
+			Gesture, // begin, value and end
+		};
+
+		static constexpr uint32_t g_played = 200;
+
+		std::atomic<Play> play{Play::Nothing};
+		std::atomic<size_t> blocks{0};
+		std::atomic<size_t> changes{0};
+		std::atomic<size_t> mixedUp{0};    // changes whose value is another parameter's
+		std::map<uint32_t, double> values; // audio thread: the values it got
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
+		{
+			using gnubase::plugin::EventType;
+			for (const gnubase::plugin::Event& event : process.eventsIn)
+			{
+				if (event.type != EventType::ParamValue)
+					continue;
+				if (std::floor(event.value) != static_cast<double>(event.param))
+					++mixedUp;
+				values[event.param] = event.value;
+				++changes;
+			}
+			const Play wanted = play;
+			const auto push = [&process](EventType type)
+			{
+				gnubase::plugin::Event event;
+				event.type = type;
+				event.param = g_played;
+				event.value = g_played;
+				process.eventsOut.push(event);
+			};
+			if (wanted == Play::Begin || wanted == Play::Gesture)
+				push(EventType::ParamGestureBegin);
+			if (wanted == Play::Value || wanted == Play::Gesture)
+				push(EventType::ParamValue);
+			if (wanted == Play::End || wanted == Play::Gesture)
+				push(EventType::ParamGestureEnd);
+			++blocks;
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Params, gnubase::plugin::Presets>(this, id);
+		}
+
+		uint32_t paramCount() const override { return m_long ? 1200 : 300; }
+		bool paramInfo(uint32_t index, gnubase::plugin::ParamInfo& info) const override
+		{
+			if (index >= paramCount())
+				return false;
+			info.id = m_long ? 1299 - index : index;
+			info.name = "Parameter " + std::to_string(info.id);
+			info.maximum = 2000.0;
+			info.defaultValue = info.id + 0.125;
+			return true;
+		}
+		bool paramValue(uint32_t param, double& value) const override
+		{
+			value = param + 0.125;
+			return true;
+		}
+		bool paramValueToText(uint32_t /*param*/, double /*value*/, std::string& /*text*/) const override
+		{
+			return false;
+		}
+		bool paramTextToValue(uint32_t /*param*/, std::string_view /*text*/, double& /*value*/) const override
+		{
+			return false;
+		}
+		bool paramChangesInterpolated() const override { return false; }
+		void flushParams(
+			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
+		{
+		}
+
+		std::vector<gnubase::plugin::PresetInfo> presets() override { return {}; }
+		bool loadPreset(const gnubase::plugin::PresetInfo& preset) override
+		{
+			if (preset.key == "short" || preset.key == "long")
+				m_long = preset.key == "long";
+			return true;
+		}
+
+	private:
+		gnubase::plugin::Descriptor m_descriptor{
+			"test:presetlist", "test", "org.gnubase.test.presetlist", "GNUbase Preset List", "GNUbase", "1", {}};
+		bool m_long = false; // main thread
+	};
+
+	gnubase::plugin::PresetInfo presetKey(const char* key)
+	{
+		gnubase::plugin::PresetInfo preset;
+		preset.name = key;
+		preset.key = key;
+		return preset;
+	}
+
+	// Values for the parameters 0 to 1299, each its id and the fraction.
+	std::map<uint32_t, double> idValues(double fraction)
+	{
+		std::map<uint32_t, double> values;
+		for (uint32_t id = 0; id < 1300; ++id)
+			values[id] = id + fraction;
+		return values;
+	}
+}
+
+TEST_CASE("presets load into a slot while the audio thread processes it", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> queue{64};
+	auto made = std::make_unique<PresetListPlugin>();
+	PresetListPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &queue);
+	REQUIRE(slot.activate(48000.0, 128));
+	plugin.play = PresetListPlugin::Play::Gesture;
+
+	// The audio thread processes without a pause and the command thread sets values all the while; this one, the
+	// plugin's main thread, loads presets that keep the parameter list or change it. The sanitizers report a table
+	// that is replaced or freed under the audio thread.
+	std::atomic<bool> stop{false};
+	std::thread audio(
+		[&slot, &stop]
+		{
+			std::vector<float> left(128);
+			std::vector<float> right(128);
+			while (!stop)
+				processBlock(slot, left, right);
+		});
+	std::thread command(
+		[&slot, &stop]
+		{
+			const std::array<std::map<uint32_t, double>, 2> values{idValues(0.25), idValues(0.5)};
+			for (size_t i = 0; !stop; ++i)
+			{
+				slot.setParameters(values[i % values.size()]);
+				static_cast<void>(slot.parameters());
+			}
+		});
+	const std::array<const char*, 4> presets{"same", "long", "same", "short"};
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+	size_t loads = 0;
+	bool loaded = true;
+	size_t unknownGestures = 0;
+	while ((loads < 400 || plugin.blocks < 400 || plugin.changes == 0) && std::chrono::steady_clock::now() < deadline)
+	{
+		loaded = slot.loadPreset(presetKey(presets[loads % presets.size()])) && loaded;
+		++loads;
+		plugins::ParameterChange change;
+		while (queue.tryPop(change))
+			if (change.gesture == 0)
+				++unknownGestures;
+	}
+	stop = true;
+	audio.join();
+	command.join();
+	CHECK(loaded);
+	CHECK(loads >= 400);
+	CHECK(plugin.blocks >= 400);
+	CHECK(plugin.changes > 0);
+	CHECK(plugin.mixedUp == 0);
+	CHECK(unknownGestures == 0);
+
+	// The last list is the one that values go to.
+	REQUIRE(slot.loadPreset(presetKey("long")));
+	plugin.values.clear();
+	slot.setParameters(idValues(0.75));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	for (int block = 0; block < 8; ++block)
+		processBlock(slot, left, right);
+	CHECK(plugin.values.size() == 1200);
+	CHECK(std::all_of(plugin.values.begin(), plugin.values.end(),
+		[](const auto& value) { return value.second == value.first + 0.75; }));
+	CHECK(plugin.mixedUp == 0);
+}
+
+TEST_CASE("a gesture stays open while a preset loads into its plugin, and values that waited are dropped", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> queue{8};
+	auto made = std::make_unique<PresetListPlugin>();
+	PresetListPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &queue);
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const auto played = [&](PresetListPlugin::Play play)
+	{
+		plugin.play = play;
+		processBlock(slot, left, right);
+		plugins::ParameterChange change;
+		REQUIRE(queue.tryPop(change));
+		return change.gesture;
+	};
+	const uint64_t gesture = played(PresetListPlugin::Play::Begin);
+	CHECK(gesture != 0);
+	for (const char* const preset : {"same", "long", "short"})
+	{
+		INFO("preset " << preset);
+		slot.setParameters(idValues(0.25)); // the preset's values replace these before a block has them
+		REQUIRE(slot.loadPreset(presetKey(preset)));
+		CHECK(played(PresetListPlugin::Play::Value) == gesture);
+		CHECK(plugin.changes == 0);
+	}
+	CHECK(played(PresetListPlugin::Play::End) == gesture);
+	CHECK(played(PresetListPlugin::Play::Value) == 0);
+}
+
 TEST_CASE(
 	"events that don't fit a plugin's event lists are dropped, and the log says so once while it drops them", "[unit]")
 {
