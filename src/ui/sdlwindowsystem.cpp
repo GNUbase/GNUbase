@@ -265,8 +265,11 @@ namespace gnubase::ui
 		void OnDestroy(Rml::TextInputContext* input) override
 		{
 			m_ime.OnDestroy(input);
-			if (input == m_active)
-				m_active = nullptr;
+			if (input != m_active)
+				return;
+			// The field went without losing the focus, e.g. one that stopped being a text field.
+			m_active = nullptr;
+			SDL_StopTextInput(m_window);
 		}
 
 		// The IME's text while the user composes it, e.g. kana before they become kanji.
@@ -613,6 +616,11 @@ namespace gnubase::ui
 	{
 		const auto it = m_textInputs.find(window);
 		return it == m_textInputs.end() ? nullptr : it->second.get();
+	}
+
+	bool SdlWindowSystem::textInputActive(WindowId window) const
+	{
+		return SDL_TextInputActive(sdlWindow(window));
 	}
 
 	std::string SdlWindowSystem::clipboardText() const

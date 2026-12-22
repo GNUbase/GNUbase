@@ -59,7 +59,7 @@ namespace gnubase::test
 		ui::WindowId focused() const { return m_focused; }
 
 		// Whether one of the window's text fields has the focus, so the OS's text input would be on.
-		bool textInputActive(ui::WindowId window) const;
+		bool textInputActive(ui::WindowId window) const override;
 
 		// The file dialogs shown so far, by id, and answering one as the user would: choosing files, cancelling
 		// (no files) or failing (an error).
