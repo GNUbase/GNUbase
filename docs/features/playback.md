@@ -38,7 +38,8 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   (`transport.set`). By default `lockPunchToLocators` is on, Lock Punch Points to Locators: the punch points are the
   locators, and `transport.get` reports them as the effective `punchInPosition` and `punchOutPosition`. With the lock
   off they have positions of their own (`punchInPosition`, `punchOutPosition`, in samples or `"cursor"` for the cursor,
-  validated and bounded like the locators), independent of the locators. Punch recording, cycle laps, pre-roll and post-
+  validated and bounded like the locators), independent of the locators; positions given while the lock is on are ignored, and
+  `transport.toggle` with `lockPunchToLocators` switches the lock. Punch recording, cycle laps, pre-roll and post-
   roll, stopping after a punch out, a locate while recording, and Lock Record all use the effective punch points. With
   `punchIn`, playback that reaches the punch in position starts recording there, at the exact sample, also on every
   cycle lap; with `punchOut`, recording that reaches the punch out position ends there and playback goes on. With the

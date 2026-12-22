@@ -449,6 +449,7 @@ namespace gnubase::engine
 		std::set<std::string> m_taken; // the names taken in the folder (createFreeFile)
 		std::vector<Take> m_takes;
 		bool m_cycled = false;             // a take began a cycle lap
+		bool m_punchedOut = false;         // since the last take's frames, by a punch out that keeps the recording open
 		time::Samples m_written = 0;       // frames in each file
 		uint64_t m_deviceEnd = 0;          // the device frame after the last one recorded
 		std::vector<float> m_history;      // pre-record: the last frames not recorded, a ring of m_historyPorts
@@ -462,6 +463,7 @@ namespace gnubase::engine
 		bool m_midiRecording = false;
 		std::vector<Take> m_midiTakes; // their offsets are the device frames they started at
 		bool m_midiCycled = false;     // a take began a cycle lap
+		bool m_midiPunchedOut = false; // the last take ended at such a punch out
 		std::map<ObjectId, MidiTakeBuilder> m_midiBuilders;
 		// MIDI recordings that ended while an audio recording still runs (its input comes later by the record
 		// offset): recording.add gets them with it, as one undo step.

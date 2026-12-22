@@ -28,7 +28,9 @@ make each lap a take of its own: a run of consecutive project positions.
   reports and the Transport menu's MIDI Record Mode submenu sets below the MIDI record modes, decides what becomes of
   a MIDI cycle recording's laps. The recorder marks each note and controller event with the take it was recorded in
   (`take` in `recording.add`'s notes and controllers), and `recording.add` gets the mode as `cycleMode`, and `cycle`
-  if the recording ran in cycle mode: a take started at the left locator where the one before ended at the right one.
+  if the recording ran in cycle mode: a take started at the left locator where the one before ended at the right one,
+  or, when recording punches out and in again inside the cycle, at the punch in position where the one before ended at
+  the punch out position.
   The modes apply only then and only to several takes (p. 352): a recording of a single take, and a linear one whose
   takes a locate started, go by the MIDI record mode alone, whatever the cycle record mode is.
   - `mix` (the default) puts every lap into one part, by the MIDI record mode.
@@ -48,8 +50,10 @@ make each lap a take of its own: a run of consecutive project positions.
   through `recording.add`; `tests/mainmenu_tests.cpp` sets the mode from the menu.
 - **Real time.** Nothing changes on the audio thread: the recorder's disk thread numbers the takes as it already
   splits them, and a take that got no frames before the next one started gives its place to it, so the numbers are
-  those of the takes `recording.add` gets. It tells a cycle lap from a locate by the locators in its setup, which
-  the engine updates with the transport's settings.
+  those of the takes `recording.add` gets. It tells a cycle lap from a locate by the bounds of a lap in its setup, the
+  locators or the punch points inside them, which the engine updates with the transport's settings. The audio thread
+  marks the frames between such a punch out and the next punch in (`PlayedPositions::recorderAt`), so that the
+  recording stays open.
 
 ## Not yet
 

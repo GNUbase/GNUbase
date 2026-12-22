@@ -902,8 +902,14 @@ namespace gnubase::engine
 		if (const TransportSettings& transport = m_transport.settings();
 			transport.cycle && transport.left < transport.right)
 		{
-			setup.cycleLeft = transport.left;
-			setup.cycleRight = transport.right;
+			// Where a lap's take starts and ends: at the punch points when recording punches out and in again in the
+			// cycle.
+			const time::Samples in = transport.punchInPoint();
+			const time::Samples out = transport.punchOutPoint();
+			const bool punches = transport.punchIn && transport.punchOut && !transport.lockRecord &&
+				transport.left <= in && in < out && out <= transport.right;
+			setup.cycleLeft = punches ? in : transport.left;
+			setup.cycleRight = punches ? out : transport.right;
 		}
 		setup.midiFilter = MidiRecordFilter::fromJson(m_settings.value("midi.recordFilter"));
 		setup.snapToBars = m_settings.get(settings::g_midiSnapPartsToBars);
@@ -5643,12 +5649,13 @@ namespace gnubase::engine
 		command("transport.toggle",
 			"Stops playback if it plays (including MIDI reset with midi.resetOnStop on), otherwise starts it. "
 			"With setting, switches that on or off instead: cycle, "
-			"punchIn, punchOut, preRoll, postRoll, metronome (see transport.set), or record (on as transport.record, "
+			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome (see transport.set), or record (on "
+			"as transport.record, "
 			"off punches out, or cancels a recording that waits for its own start; with punchIn on, playback still "
 			"punches in at the punch in position). While lockRecord is on, it neither stops nor punches out a "
 			"recording unless it gets confirmed.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"setting": {"type": "string",
-				"enum": ["cycle", "punchIn", "punchOut", "preRoll", "postRoll", "metronome", "record"]},
+				"enum": ["cycle", "punchIn", "punchOut", "lockPunchToLocators", "preRoll", "postRoll", "metronome", "record"]},
 				"confirmed": {"type": "boolean"}}})",
 			[this, unlocked](const Json& parameters)
 			{
@@ -5672,6 +5679,8 @@ namespace gnubase::engine
 						value = &settings.punchIn;
 					else if (setting == "punchOut")
 						value = &settings.punchOut;
+					else if (setting == "lockPunchToLocators")
+						value = &settings.lockPunchToLocators;
 					else if (setting == "preRoll")
 						value = &settings.preRoll;
 					else if (setting == "postRoll")
@@ -5708,7 +5717,8 @@ namespace gnubase::engine
 			"returnToStart: on stop, return to where playback started. lockPunchToLocators: Lock Punch Points to "
 			"Locators, on by default: while it is on, the punch points are the locators; while it is off, "
 			"punchInPosition and punchOutPosition (samples, 0 to 2^48, or \"cursor\" for the cursor position) are "
-			"the punch points, independent of the locators. punchIn: playback that reaches the punch in position "
+			"the punch points, independent of the locators; while locked, punchInPosition and punchOutPosition given "
+			"here are ignored. punchIn: playback that reaches the punch in position "
 			"starts recording there. punchOut: recording that reaches the punch out position ends there and playback "
 			"goes on, or stops with the user setting audio.stopAfterPunchOut, unless it cycles. preRoll and "
 			"preRollAmount (samples, up to an hour at 768 kHz): playback starts that much before the cursor. postRoll "
