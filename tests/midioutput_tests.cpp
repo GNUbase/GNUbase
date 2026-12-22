@@ -1062,6 +1062,34 @@ TEST_CASE("a jump and a stop put the pedals that playback left on a MIDI output 
 	CHECK(setup.waitForControls(2) == std::vector<std::vector<int>>{{0xB0, 64, 127}, {0xB0, 64, 0}});
 }
 
+TEST_CASE(
+	"soloing another track or disabling a MIDI track ends its notes and pedals on a MIDI output port", "[integration]")
+{
+	const bool solo = GENERATE(false, true);
+	CAPTURE(solo);
+	Setup setup;
+	Client& client = setup.client;
+	setup.midiTrack({{0, 2 * g_quarter, 60}}, toSynth());
+	const ObjectId other = setup.midiTrack({{0, 2 * g_quarter, 67}}, toSynth());
+	const Json project = run(client, "project.get");
+	run(client, "controller.add",
+		{{"part", project.at("midiParts")[0].at("id")},
+			{"controllers", {{{"position", g_quarter / 8}, {"number", 64}, {"value", 1.0}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 8192}});
+	CHECK(setup.wait(2).size() == 2);
+	CHECK(setup.waitForControls(1).size() == 1);
+	if (solo)
+		run(client, "channel.set", {{"channel", other}, {"solo", true}});
+	else
+		run(client, "track.set", {{"track", project.at("midiParts")[0].at("track")}, {"enabled", false}});
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(setup.waitForControls(2) == std::vector<std::vector<int>>{{0xB0, 64, 127}, {0xB0, 64, 0}});
+	const std::vector<Arrived> notes = setup.wait(3);
+	REQUIRE(notes.size() == 3);
+	CHECK(notes[2].bytes == std::vector<int>{0x80, 60});
+}
+
 TEST_CASE("a stop leaves a pedal that MIDI input holds down on a MIDI output port", "[integration]")
 {
 	Setup setup;

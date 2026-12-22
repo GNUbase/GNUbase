@@ -1681,6 +1681,10 @@ namespace gnubase::engine
 	{
 		using Type = graph::ProcessEvent::Type;
 		ChannelState& state = *m_state;
+		// Soloed out or disabled: the track sends nothing, as while a mute mutes it. That is when its automation says
+		// so, in the block in which its automation raises the heard-again flag for the chase, also where a strip of
+		// the graph from before still runs and its sequencer still plays the parts.
+		const bool quiet = state.automation.quietNow();
 		// Another project's track on this channel: what the old one's mute kept isn't this one's, and the pedals that
 		// hold the old one's notes go up at the block's start, before this one's events, as a mute releases them: the
 		// next project may play the same instrument (project.revert), which would keep them down.
@@ -1689,6 +1693,7 @@ namespace gnubase::engine
 		{
 			state.midiProject = m_project;
 			state.midiDropped.clear();
+			state.midiQuietPedals = {};
 			for (const std::array<uint32_t, 3>& values : state.midiPedals)
 				release = release ||
 					std::any_of(values.begin(), values.end(),
@@ -1747,7 +1752,7 @@ namespace gnubase::engine
 				state.midiHeld[note(event)] = false;
 				return true;
 			}
-			if (state.midiMuted)
+			if (state.midiMuted || state.midiSilenced)
 			{
 				state.midiDropped.drop(event);
 				return false;
@@ -1766,6 +1771,16 @@ namespace gnubase::engine
 		// the instrument; also a value that the track's MIDI input sent into the mute, as at a jump.
 		if (state.midiDropped.waiting() && state.automation.heardNow() != HeardAgain::No)
 		{
+			// The pedals that silencing the track released: its parts may have moved them where it wasn't heard, so
+			// only the chase knows where they are, but those that MIDI input holds.
+			if (state.automation.heardNow() == HeardAgain::Quiet)
+			{
+				const ControlBits live = m_chaser ? m_chaser->liveControls()->held() : ControlBits{};
+				for (size_t control = 0; control < state.midiQuietPedals.size(); ++control)
+					for (uint8_t channel = 0; channel < 16; ++channel)
+						if ((state.midiQuietPedals.at(control) & ~live.at(control) & (1U << channel)) != 0)
+							state.midiDropped.forget(controlAtRest(control, channel, 0));
+			}
 			if (m_chaser)
 				for (const graph::ProcessEvent& kind : m_channelKinds)
 					if (m_chaser->chasesKindOf(kind))
@@ -1791,7 +1806,7 @@ namespace gnubase::engine
 		}
 		const auto take = [&state, &track](const graph::ProcessEvent& event) noexcept
 		{
-			if (state.midiMuted)
+			if (state.midiMuted || state.midiSilenced)
 			{
 				state.midiDropped.drop(event);
 				return;
@@ -1849,8 +1864,8 @@ namespace gnubase::engine
 				}
 			}
 		};
-		if (!release && !state.midiMuted && !state.midiDropped.waiting() && chased == nullptr &&
-			std::none_of(m_faderEvents.begin(), m_faderEvents.end(), isMute))
+		if (!release && !quiet && !state.midiMuted && !state.midiSilenced && !state.midiDropped.waiting() &&
+			chased == nullptr && std::none_of(m_faderEvents.begin(), m_faderEvents.end(), isMute))
 		{
 			for (const graph::ProcessEvent& event : out)
 			{
@@ -1961,16 +1976,77 @@ namespace gnubase::engine
 			}
 			return false;
 		};
-		// A soloed-out or disabled track sends nothing: what its mute dropped waits until it is heard again. That is
-		// when its automation says so, in the block in which its automation raises the heard-again flag for the chase,
-		// also where a strip of the graph from before, which is silent (m_silent), still runs.
-		const bool quiet = state.automation.quietNow();
+		// Ends the notes that sound at offset and then releases the pedals that hold notes.
+		const auto silence = [&state, &out, &makeRoom, &jumped, &pedal](uint32_t offset) noexcept
+		{
+			size_t ends = static_cast<size_t>(std::count(state.midiHeld.begin(), state.midiHeld.end(), true)) +
+				state.midiRoutedHeld.size();
+			for (const std::array<uint32_t, 3>& values : state.midiPedals)
+				ends += static_cast<size_t>(std::count_if(
+					values.begin(), values.end(), [](uint32_t value) { return midi::controllerToMidi1(value) != 0; }));
+			makeRoom(ends);
+			for (size_t n = 0; n < g_midiNotes; ++n)
+				if (state.midiHeld[n])
+				{
+					graph::ProcessEvent off;
+					off.offset = offset;
+					off.type = Type::NoteOff;
+					off.channel = static_cast<uint8_t>(n / 128);
+					off.key = static_cast<uint8_t>(n % 128);
+					out.addEnd(off);
+					state.midiHeld[n] = false;
+				}
+			for (graph::ProcessEvent off : state.midiRoutedHeld)
+			{
+				off.type = Type::NoteOff;
+				off.offset = offset;
+				off.velocity = 0;
+				out.addEnd(off);
+			}
+			state.midiRoutedHeld.clear();
+			// A pedal it releases goes back to its value when it unmutes, unless the track changes it
+			// meanwhile; not one released at a jump, which was down before the jump: the jump's chase sets
+			// the pedals that are down where playback lands.
+			const bool atJump = jumped == static_cast<int64_t>(offset);
+			for (size_t channel = 0; channel < state.midiPedals.size(); ++channel)
+				for (const uint8_t controller : {uint8_t{64}, uint8_t{66}, uint8_t{69}})
+					if (const uint32_t value = state.midiPedals[channel][pedal(controller)];
+						midi::controllerToMidi1(value) != 0)
+					{
+						graph::ProcessEvent up;
+						up.offset = offset;
+						up.type = Type::Controller;
+						up.channel = static_cast<uint8_t>(channel);
+						up.key = controller;
+						up.value = 0;
+						out.addEnd(up);
+						up.value = value;
+						if (!atJump)
+							state.midiDropped.drop(up);
+					}
+			state.midiPedals = {};
+		};
 		jumpsUntil(0);
+		if (quiet && !state.midiSilenced)
+		{
+			state.midiQuietPedals = {};
+			if (!state.midiMuted)
+			{
+				for (size_t channel = 0; channel < state.midiPedals.size(); ++channel)
+					for (size_t control = 0; control < state.midiQuietPedals.size(); ++control)
+						if (midi::controllerToMidi1(state.midiPedals[channel].at(control)) != 0)
+							state.midiQuietPedals.at(control) =
+								static_cast<uint16_t>(state.midiQuietPedals.at(control) | (1U << channel));
+				silence(0);
+			}
+		}
+		state.midiSilenced = quiet;
+		// What was dropped meanwhile waits until the track is heard again.
 		if (!state.midiMuted && !quiet)
 			resendAt = 0;
 		const graph::ProcessEvent* mute = m_faderEvents.begin();
-		// Mutes or unmutes at the mute events up to offset. A mute ends the notes that sound and then releases the
-		// pedals that hold notes at its sample; unmuting sends the latest values of what the mute dropped.
+		// Mutes or unmutes at the mute events up to offset. A mute silences the track at its sample; unmuting sends the
+		// latest values of what the mute dropped.
 		const auto muteUntil = [&](uint32_t offset) noexcept
 		{
 			for (; mute != m_faderEvents.end() && mute->offset <= offset; ++mute)
@@ -1983,52 +2059,8 @@ namespace gnubase::engine
 				if (muted && !state.midiMuted)
 				{
 					resendAt = -1; // unmuted at this sample: what waits stays
-					size_t ends = static_cast<size_t>(std::count(state.midiHeld.begin(), state.midiHeld.end(), true)) +
-						state.midiRoutedHeld.size();
-					for (const std::array<uint32_t, 3>& values : state.midiPedals)
-						ends += static_cast<size_t>(std::count_if(values.begin(), values.end(),
-							[](uint32_t value) { return midi::controllerToMidi1(value) != 0; }));
-					makeRoom(ends);
-					for (size_t n = 0; n < g_midiNotes; ++n)
-						if (state.midiHeld[n])
-						{
-							graph::ProcessEvent off;
-							off.offset = mute->offset;
-							off.type = Type::NoteOff;
-							off.channel = static_cast<uint8_t>(n / 128);
-							off.key = static_cast<uint8_t>(n % 128);
-							out.addEnd(off);
-							state.midiHeld[n] = false;
-						}
-					for (graph::ProcessEvent off : state.midiRoutedHeld)
-					{
-						off.type = Type::NoteOff;
-						off.offset = mute->offset;
-						off.velocity = 0;
-						out.addEnd(off);
-					}
-					state.midiRoutedHeld.clear();
-					// A pedal it releases goes back to its value when it unmutes, unless the track changes it
-					// meanwhile; not one released at a jump, which was down before the jump: the jump's chase sets
-					// the pedals that are down where playback lands.
-					const bool atJump = jumped == static_cast<int64_t>(mute->offset);
-					for (size_t channel = 0; channel < state.midiPedals.size(); ++channel)
-						for (const uint8_t controller : {uint8_t{64}, uint8_t{66}, uint8_t{69}})
-							if (const uint32_t value = state.midiPedals[channel][pedal(controller)];
-								midi::controllerToMidi1(value) != 0)
-							{
-								graph::ProcessEvent up;
-								up.offset = mute->offset;
-								up.type = Type::Controller;
-								up.channel = static_cast<uint8_t>(channel);
-								up.key = controller;
-								up.value = 0;
-								out.addEnd(up);
-								up.value = value;
-								if (!atJump)
-									state.midiDropped.drop(up);
-							}
-					state.midiPedals = {};
+					if (!quiet)
+						silence(mute->offset);
 				}
 				const bool unmutes = !muted && state.midiMuted;
 				state.midiMuted = muted;

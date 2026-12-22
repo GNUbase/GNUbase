@@ -1563,6 +1563,42 @@ TEST_CASE("a mute after a jump or a stop doesn't bring back the pedal it release
 	CHECK(capturedMessages(song.client).empty());
 }
 
+TEST_CASE(
+	"soloing another track or disabling a MIDI track ends its notes and releases its pedals at once", "[integration]")
+{
+	const int blockSize = GENERATE(64, 333);
+	const bool solo = GENERATE(false, true);
+	const bool released = GENERATE(false, true); // the part releases the pedal while the track is silent
+	INFO("block size " << blockSize << (solo ? ", solo" : ", disabled") << (released ? ", released meanwhile" : ""));
+	Song song(blockSize);
+	const auto [part, other] = song.addMidiTrack();
+	song.add(1, {400, 3000, 64});
+	song.add(part, {400, 3000, 67});
+	song.addControllers(1,
+		{{{"position", ticks(100)}, {"number", 64}, {"value", 1.0}},
+			{{"position", ticks(released ? 1300 : 6000)}, {"number", 64}, {"value", 0.0}}});
+	const auto silence = [&song, solo, track = other](bool on)
+	{
+		if (solo)
+			run(song.client, "channel.set", {{"channel", channelOf(song.client, track)}, {"solo", on}});
+		else
+			run(song.client, "track.set", {{"track", song.midi}, {"enabled", !on}});
+	};
+	run(song.client, "audio.render", {{"frames", 1}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 1000}});
+	const std::vector<Played> before = captured(song.client);
+	REQUIRE(before.size() == 3);
+	const int64_t start = before[0].position - 100;
+	silence(true);
+	run(song.client, "audio.render", {{"frames", 600}});
+	CHECK(captured(song.client) == std::vector<Played>{{start + 1000, {0x80, 64, 0}}, {start + 1000, {0xB0, 64, 0}}});
+	silence(false);
+	run(song.client, "audio.render", {{"frames", 1000}});
+	CHECK(captured(song.client) == std::vector<Played>{{start + 1600, {0xB0, 64, released ? 0 : 127}}});
+}
+
 TEST_CASE("a stop leaves modulation where the track's automation has it", "[integration]")
 {
 	Song song(64);

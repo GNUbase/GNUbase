@@ -427,6 +427,11 @@ namespace gnubase::engine
 		// sostenuto, hold 2) on each MIDI channel, which a mute releases where it is down (above 0 in MIDI 1.0) and
 		// unmuting sets again, also a continuous pedal's half pedal; and what the mute dropped, which unmuting sends.
 		bool midiMuted = false;
+		// Audio thread, MIDI tracks: whether the last block silenced the track because it is soloed out or disabled
+		// (AutomationPlayer::quietNow), which its strip does as a mute, and per pedal the MIDI channels where that
+		// released it: chased when the track is heard again after playback moved or ran.
+		bool midiSilenced = false;
+		std::array<uint16_t, 3> midiQuietPedals{};
 		std::array<bool, g_midiNotes> midiHeld{};
 		graph::EventBuffer midiRoutedHeld{g_midiNotes}; // notes on ports, retaining their output for mute's note-offs
 		std::array<std::array<uint32_t, 3>, 16> midiPedals{};
