@@ -424,7 +424,7 @@ namespace
 			return true;
 		}
 
-		void flush()
+		void flush() const
 		{
 			const gnubase::rt::ScopedRealtimeContext realtime;
 			graph.flushPrefetch();
