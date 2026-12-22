@@ -157,6 +157,12 @@ namespace gnubase::ui
 		engine::RequestId send(std::string command, engine::Json parameters = engine::Json::object(),
 			std::function<void(const engine::Result&)> done = {});
 
+		// Sends a command, like send, but not the steps that wait first: for state that isn't the project, such as
+		// transport.setSelection, which the UI keeps current while a drag's steps wait, and which no undo step or
+		// project change depends on.
+		engine::RequestId sendState(std::string command, engine::Json parameters = engine::Json::object(),
+			std::function<void(const engine::Result&)> done = {});
+
 		// Sends a command, like send, for a view that asks again and again, e.g. once a second: done's run doesn't
 		// make every window draw, so done asks for a draw itself when it changed what an element shows
 		// (Rml::Context::RequestNextUpdate(0)), and an idle UI stays idle. onResult's handlers still draw every window.

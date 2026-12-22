@@ -126,8 +126,9 @@ namespace gnubase::app
 			[this](const engine::Json&)
 			{
 				ui::FileDialog dialog;
-				dialog.title = "Import Profile";
-				dialog.filters = {{"GNUbase profiles", "json"}, {"All files", "*"}};
+				dialog.title = m_strings.text("profiles.importTitle");
+				dialog.filters = {
+					{m_strings.text("profiles.filter"), "json"}, {m_strings.text("profiles.allFiles"), "*"}};
 				dialog.parent = m_main.id();
 				m_shell.showFileDialog(dialog,
 					[this](const ui::FileDialogResult& result)
@@ -145,8 +146,8 @@ namespace gnubase::app
 				const std::string name = parameters.value("name", std::string());
 				ui::FileDialog dialog;
 				dialog.kind = ui::FileDialogKind::Save;
-				dialog.title = "Export Profile";
-				dialog.filters = {{"GNUbase profiles", "json"}};
+				dialog.title = m_strings.text("profiles.exportTitle");
+				dialog.filters = {{m_strings.text("profiles.filter"), "json"}};
 				dialog.location = std::filesystem::u8path(name + ".json");
 				dialog.parent = m_main.id();
 				m_shell.showFileDialog(dialog,

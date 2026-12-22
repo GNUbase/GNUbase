@@ -40,9 +40,10 @@ it: events in a part are cut to the part, a muted part's are left out, and where
 the stack plays (`stackKey`, as in `makePlaylist`), so a short event over a long one cuts a gap into it. A muted event
 plays nothing; with `editing.treatMutedAudioLikeDeleted` off it also silences what lies behind it. `range` (`start`
 and `end` in sample frames, the From Left to Right Locator option) exports only what lies in it, moved to the file's
-start. With `embedMedia` (the default, Export All to One File) WAV and AIFF media files go into the OMF file as they
-are; without it (Export Media File References), and for media files of other formats, the file refers to them by
-their path. A media file that can't be read is refused before anything is written.
+start. With `embedMedia` (the default, Export All to One File) the media files go into the OMF file: WAV and AIFF files
+as they are, and media files in other formats decoded to WAV at their sample rate and channels, so the file is
+self-contained; without it (Export Media File References) the file refers to them by their path. A media file that can't
+be read is refused before anything is written.
 
 - `copyMedia` (Copy Media) copies the media files the OMF file refers to into `mediaFolder` (the Media Destination
   Path), by default the folder "<file's name> Media" next to the OMF file (Subfolder Next to Exported File), each once
@@ -82,11 +83,12 @@ The export (`src/engine/omf/omfwriter.cpp` writes the container) puts a composit
 track at the project's sample rate, whose clips refer to a master mob for each pool clip (named after it), which plays
 its media file's source mob. Mob IDs are a random major number for each export and the mob's number, since an ID names a
 mob across files. A source mob's media descriptor (`WAVD` or `AIFD`) holds in its Summary the media file's header up to
-the samples, which readers take the media's format from; a media file in another format gets a WAV header of its sample
-rate, channels and sample format, and is referenced. Its IsOMFI says whether the samples are in the OMF file (embedded)
-or behind its locator (referenced). Embedded media are copied into the file in chunks when it is saved; the 32-bit
-offsets of the container limit a file to 4 GiB. A header object lists the mobs and the media data. The import's tests
-write their files with the same writer, in both byte orders and with references in the object and in a reference list.
+the samples, which readers take the media's format from. Media files in other formats are embedded as WAV files at their
+sample rate and channels, whose headers describe them; when not embedded, a WAV header of their format describes them
+and they are referenced. Its IsOMFI says whether the samples are in the OMF file (embedded) or behind its locator
+(referenced). Embedded media are copied into the file in chunks when it is saved; the 32-bit offsets of the container
+limit a file to 4 GiB. A header object lists the mobs and the media data. The import's tests write their files with the
+same writer, in both byte orders and with references in the object and in a reference list.
 
 The reader was written from the format's description and checked against files built by the tests (both byte orders,
 references in the object and in a reference list, a table of contents in 1 KiB blocks, clips in an effect and in a

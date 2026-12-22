@@ -992,7 +992,8 @@ TEST_CASE("Media > Insert into Project inserts the selected pool clips at the cu
 	};
 	const auto events = [&app] { return app.call("project.get").at("audioEvents"); };
 
-	// On one track: all at the cursor, aligned by their snap points, also the missing clip.
+	// On one track: the first aligned at the cursor by its snap point, each next one after the one before, also the
+	// missing clip.
 	selectClips({ca, cb, cg});
 	REQUIRE(app.waitUntil([&app] { return app.keys().canRun("pool.insertOneTrack", app.main(), nullptr); }));
 	REQUIRE(app.keys().canRun("pool.insertSeparateTracks", app.main(), nullptr));
@@ -1015,8 +1016,8 @@ TEST_CASE("Media > Insert into Project inserts the selected pool clips at the cu
 	};
 	CHECK(eventOf(a).at("position") == 47000);
 	CHECK(eventOf(a).at("snapPoint") == 1000);
-	CHECK(eventOf(b).at("position") == 48000);
-	CHECK(eventOf(gone).at("position") == 48000);
+	CHECK(eventOf(b).at("position") == 51800);
+	CHECK(eventOf(gone).at("position") == 61400);
 	REQUIRE(app.waitUntil(
 		[&] { return cell(app, ca, "used") == "1" && cell(app, cb, "used") == "1" && cell(app, cg, "used") == "1"; }));
 	// One undo step takes them all back, and the Used column follows.
@@ -1036,7 +1037,7 @@ TEST_CASE("Media > Insert into Project inserts the selected pool clips at the cu
 	CHECK(eventOf(a).at("track") == track);
 	CHECK(eventOf(a).at("position") == 47000);
 	CHECK(eventOf(b).at("track") != track);
-	CHECK(eventOf(b).at("position") == 48000);
+	CHECK(eventOf(b).at("position") == 48000); // on a track of its own it starts at the cursor
 	app.call("history.undo");
 	REQUIRE(app.waitUntil([&events] { return events().empty(); }));
 	CHECK(app.call("project.get").at("tracks").size() == 1);
@@ -1054,9 +1055,20 @@ TEST_CASE("Media > Insert into Project inserts the selected pool clips at the cu
 	CHECK(eventOf(a).at("track") == added);
 	CHECK(eventOf(b).at("track") == added);
 	CHECK(eventOf(a).at("position") == 47000);
-	CHECK(eventOf(b).at("position") == 48000);
+	CHECK(eventOf(b).at("position") == 51800);
 	app.call("history.undo");
 	REQUIRE(app.waitUntil([&events] { return events().empty(); }));
+
+	// With a MIDI track selected above an audio track, the audio track takes the clips instead of a new track.
+	const uint64_t midi = app.call("track.add", {{"type", "midi"}, {"index", 0}}).at("track").at("id").get<uint64_t>();
+	selectClips({ca});
+	app.appUi().trackList()->select({midi, track});
+	REQUIRE(app.waitUntil(
+		[&app, midi, track] { return app.appUi().trackList()->selection() == std::vector<uint64_t>{midi, track}; }));
+	insert("pool.insertOneTrack");
+	REQUIRE(app.waitUntil([&events] { return events().size() == 1; }));
+	CHECK(eventOf(a).at("track") == track);
+	CHECK(app.call("project.get").at("tracks").size() == 2);
 }
 
 TEST_CASE("pool clips drag into audio lanes, below the tracks and onto events with Shift", "[ui]")

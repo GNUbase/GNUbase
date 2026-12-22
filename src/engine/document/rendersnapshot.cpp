@@ -729,6 +729,9 @@ namespace gnubase::engine
 				for (RenderSend& send : channel.sends)
 					if (quiet && send.preFader)
 						send.gain = 0.0f;
+				for (RenderCueSend& send : channel.cueSends)
+					if (quiet && send.preFader)
+						send.gain = 0.0f;
 			}
 		}
 	}
@@ -1492,7 +1495,7 @@ namespace gnubase::engine
 		{
 			busIndex[bus.id] = static_cast<int>(snapshot->busses.size());
 			snapshot->busses.push_back({bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels,
-				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting});
+				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting, false, {}});
 		}
 		for (size_t i = 0; i < project.busses.size(); ++i)
 			if (project.busses[i].parent != 0)
@@ -1503,6 +1506,22 @@ namespace gnubase::engine
 				else
 					snapshot->busses[i].parentChannel = parent;
 			}
+		// Cue mixes are output busses of a kind (#1865): their number finds the node a cue send plays into.
+		std::array<int, g_maxCueMixes> cueBus;
+		cueBus.fill(-1);
+		for (const CueMix& cue : project.cueMixes)
+		{
+			if (cue.slot == 0 || cue.slot > g_maxCueMixes)
+				continue;
+			cueBus[cue.slot - 1] = static_cast<int>(snapshot->busses.size());
+			RenderBus bus;
+			bus.id = cue.id;
+			bus.direction = BusDirection::Output;
+			bus.format = cue.format;
+			bus.ports = cue.ports;
+			bus.cue = true;
+			snapshot->busses.push_back(std::move(bus));
+		}
 		std::map<ObjectId, int> mediaIndex;
 		for (const auto& [id, media] : project.media)
 		{
@@ -1622,6 +1641,7 @@ namespace gnubase::engine
 						render.inputTransformer.push_back(module.rules);
 			render.monitor = channel.monitor;
 			render.recordEnable = channel.recordEnable;
+			render.latencyCompensation = channel.latencyCompensation;
 			if (render.recordEnable && track.writeAutomation &&
 				(track.type == TrackType::Midi || track.type == TrackType::Instrument))
 				for (size_t controller = 0; controller < 128; ++controller)
@@ -1775,7 +1795,8 @@ namespace gnubase::engine
 							static_cast<size_t>(target->second));
 				}
 			}
-			const std::array<Send, g_maxSends>& sends = project.channels.at(render.id).sends;
+			const Channel& sourceChannel = project.channels.at(render.id);
+			const std::array<Send, g_maxSends>& sends = sourceChannel.sends;
 			for (size_t s = 0; s < sends.size() && render.format != ChannelFormat::None; ++s)
 			{
 				const auto bus = busIndex.find(sends[s].destination);
@@ -1794,6 +1815,16 @@ namespace gnubase::engine
 								   : snapshot->channels[static_cast<size_t>(destination->second)].format)});
 				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 					static_cast<size_t>(destination->second));
+			}
+			for (size_t slot = 0; slot < g_maxCueMixes && render.format != ChannelFormat::None; ++slot)
+			{
+				const int bus = cueBus[slot];
+				if (bus < 0)
+					continue;
+				const CueSend& send = sourceChannel.cueSends[slot];
+				render.cueSends.push_back({static_cast<int>(slot), bus,
+					send.on ? static_cast<float>(volumeGain(send.level)) : 0.0f, send.preFader, send.pan,
+					pannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format)});
 			}
 			// A slot's split output's destinations, as the indices of their channels, now that every channel is
 			// indexed; a destination that went is 0 and the split is off.
@@ -1961,6 +1992,14 @@ namespace gnubase::engine
 		std::vector<RoutedLane> routed;
 		for (const auto& [id, lane] : project.automation)
 		{
+			if (lane.bus != 0)
+			{
+				// A bus's strip parameters (#2339): playedPoints' gaps are the sections' static values.
+				if (readsAutomation(lane) && !lane.points.empty())
+					snapshot->busses[static_cast<size_t>(busIndex.at(lane.bus))].automation.push_back(
+						{lane.target, playedPoints(project, lane, 0.0, false)});
+				continue;
+			}
 			auto channel = trackChannel.find(lane.track);
 			const Track& track = project.trackById.at(lane.track);
 			const bool vca = track.type == TrackType::Vca && lane.target.type == AutomationTargetType::Volume;

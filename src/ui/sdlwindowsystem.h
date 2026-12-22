@@ -36,6 +36,10 @@ namespace gnubase::ui
 		void destroyWindow(WindowId window) override;
 		Rect bounds(WindowId window) const override;
 		void setBounds(WindowId window, const Rect& bounds) override;
+		bool windowPositionsKnown() const override;
+		// Overrides what windowPositionsKnown reports, for tests to check native Wayland's fallback on a driver that
+		// has window positions.
+		void setWindowPositionsKnown(bool known) { m_windowPositionsKnown = known; }
 		void raise(WindowId window) override;
 		void minimize(WindowId window) override;
 		void restore(WindowId window) override;
@@ -101,5 +105,6 @@ namespace gnubase::ui
 		uint64_t m_keyboardGainedAt = 0; // when, in SDL's nanoseconds
 		WindowId m_altHeldOnGaining = 0; // the window whose Alt was held as it got the keyboard, until Alt is released
 		std::set<WindowId> m_leftHeld;   // the windows whose left mouse button went down and not up yet
+		bool m_windowPositionsKnown = true;
 	};
 }
