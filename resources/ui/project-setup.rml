@@ -142,7 +142,7 @@
 
 		-- A select of choices with current selected; current is added when the choices lack it, so that the select
 		-- never falls back to another value the user didn't choose.
-		local function dropDown(id, choices, current)
+		local function dropDown(id, choices, current, onChange)
 			local found = false
 			for _, choice in ipairs(choices) do
 				found = found or choice[1] == current
@@ -155,7 +155,8 @@
 				options[#options + 1] = '<option value="' .. escape(choice[1]) .. '"' ..
 					(choice[1] == current and " selected" or "") .. ">" .. escape(choice[2]) .. "</option>"
 			end
-			return '<select id="' .. id .. '">' .. table.concat(options) .. "</select>"
+			local handler = onChange ~= nil and ' onchange="' .. onChange .. '"' or ""
+			return '<select id="' .. id .. '"' .. handler .. ">" .. table.concat(options) .. "</select>"
 		end
 
 		-- A form control's value: the value attribute that RmlUi keeps up to date.
@@ -168,12 +169,41 @@
 			return gnubase.ui.formatTimecode{seconds = seconds, frameRate = frameRate}.text
 		end
 
+		-- Whether the current audio device supports a sample rate. Without a device or with an externally clocked one,
+		-- any rate is accepted (reference manual p. 129).
+		local function rateSupported(rate)
+			if setup.deviceRates == nil then
+				return true
+			end
+			for _, supported in ipairs(setup.deviceRates) do
+				if math.abs(supported - rate) < 0.5 then
+					return true
+				end
+			end
+			return false
+		end
+
+		-- Marks the selected sample rate in the drop-down when the audio device doesn't support it (p. 129).
+		function setup.rateChanged(document)
+			local select = document:GetElementById("setup-sample-rate")
+			if select == nil then
+				return
+			end
+			local rate = tonumber(select:GetAttribute("value"))
+			select:SetClass("unsupported", rate ~= nil and not rateSupported(rate))
+		end
+
 		-- Reads the project and fills the dialog.
 		function setup.load(document)
 			local project = gnubase.project.get()
 			setup.project = project
 			setup.start = timecode(project.startTime, project.frameRate)
 			setup.length = timecode(project.length, project.frameRate)
+			local device = gnubase.audio.get().device
+			setup.deviceRates = nil
+			if device ~= nil and not device.externallyClocked and type(device.sampleRates) == "table" then
+				setup.deviceRates = device.sampleRates
+			end
 			local rates = {}
 			for _, rate in ipairs(sampleRates) do
 				rates[#rates + 1] = {numberText(rate),
@@ -194,7 +224,8 @@
 			document:GetElementById("setup-right").inner_rml =
 				section(gnubase.ui.translate{id="projectSetup.recordFileFormat"}) ..
 				field(gnubase.ui.translate{id="projectSetup.sampleRate"},
-					dropDown("setup-sample-rate", rates, numberText(project.sampleRate))) ..
+					dropDown("setup-sample-rate", rates, numberText(project.sampleRate),
+						"ProjectSetup.rateChanged(document)")) ..
 				field(gnubase.ui.translate{id="projectSetup.conformAudioFiles"},
 					'<input type="checkbox" id="setup-conform" checked/>') ..
 				field(gnubase.ui.translate{id="projectSetup.bitDepth"},
@@ -206,6 +237,7 @@
 					dropDown("setup-pan-law", panLaws, project.panLaw)) ..
 				field(gnubase.ui.translate{id="projectSetup.volumeMax"},
 					dropDown("setup-max-volume", maxVolumes, numberText(project.maxVolume)))
+			setup.rateChanged(document)
 		end
 
 		-- What changed, as project.set's parameters, and the errors of fields that can't be read.

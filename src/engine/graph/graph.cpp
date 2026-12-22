@@ -404,6 +404,29 @@ namespace gnubase::engine::graph
 		return graph;
 	}
 
+	const char* toString(PrefetchLevel level)
+	{
+		switch (level)
+		{
+		case PrefetchLevel::Low:
+			return "low";
+		case PrefetchLevel::Normal:
+			return "normal";
+		case PrefetchLevel::High:
+			return "high";
+		case PrefetchLevel::Extra:
+			return "extra";
+		}
+		return "low";
+	}
+
+	PrefetchDesc prefetchFor(PrefetchLevel level, double sampleRate)
+	{
+		constexpr std::array<uint32_t, 4> blocks = {2, 4, 8, 16};
+		const auto block = static_cast<uint32_t>(std::max(1.0, std::round(512.0 * sampleRate / 48000.0)));
+		return {block, blocks[std::min<size_t>(static_cast<size_t>(level), blocks.size() - 1)]};
+	}
+
 	std::vector<int> processingOrder(const GraphDesc& graph)
 	{
 		const int size = static_cast<int>(graph.nodes.size());
@@ -456,7 +479,7 @@ namespace gnubase::engine::graph
 			  m_ready(graph.m_nodes.size()), m_cost(graph.m_nodes.size(), 0), m_rank(graph.m_nodes.size(), 0)
 		{
 			for (size_t i = 0; i < graph.m_nodes.size(); ++i)
-				if (graph.m_nodes[i].senders == 0)
+				if (graph.m_nodes[i].live && graph.m_nodes[i].senders == 0)
 					m_roots.push_back(static_cast<int>(i));
 		}
 
@@ -520,7 +543,7 @@ namespace gnubase::engine::graph
 		{
 			const std::vector<Node>& nodes = m_graph.m_nodes;
 			auto idleSince = std::chrono::steady_clock::time_point::max();
-			while (m_done.load(std::memory_order_acquire) < nodes.size())
+			while (m_done.load(std::memory_order_acquire) < m_graph.m_liveCount)
 			{
 				int index = 0;
 				if (!m_ready.tryPop(index))
@@ -573,6 +596,10 @@ namespace gnubase::engine::graph
 	{
 		rt::assertNotRealtime("compiling a processing graph");
 
+		// A graph that prefetches prepares its processors, and sizes its buffers, for the longer of the device's block
+		// and the prefetch block: the prefetched nodes process blocks of their own, however short the device's are.
+		const bool prefetching = graph.prefetch.block > 0 && graph.prefetch.blocks > 0;
+		const uint32_t bufferFrames = prefetching ? std::max(maxFrames, graph.prefetch.block) : maxFrames;
 		size_t channels = 0;
 		size_t sideChainBuses = 0;
 		m_nodes.reserve(graph.nodes.size());
@@ -590,10 +617,23 @@ namespace gnubase::engine::graph
 			channels += static_cast<size_t>(std::max(node.channels, node.outputChannels));
 			if (desc.processor)
 			{
-				desc.processor->prepareFor(sampleRate, maxFrames);
+				desc.processor->prepareFor(sampleRate, bufferFrames);
 				m_processors.push_back(desc.processor);
 			}
 			m_nodes.push_back(std::move(node));
+		}
+		// Anticipative processing: a node is prefetched when it isn't live itself and none of its senders is.
+		std::vector<std::vector<int>> senderNodes(m_nodes.size());
+		for (const std::vector<Connection>* connections : {&graph.audio, &graph.events})
+			for (const Connection& connection : *connections)
+				senderNodes[static_cast<size_t>(connection.to)].push_back(connection.from);
+		for (size_t i = 0; i < m_nodes.size(); ++i)
+			m_nodes[i].live = !prefetching || graph.nodes[i].live;
+		for (const int index : m_order)
+		{
+			Node& node = m_nodes[static_cast<size_t>(index)];
+			for (const int sender : senderNodes[static_cast<size_t>(index)])
+				node.live = node.live || m_nodes[static_cast<size_t>(sender)].live;
 		}
 		// Side-chain connections first, by node and side-chain input, so that each input gets its bus in the order of
 		// its sources' node indices.
@@ -692,7 +732,9 @@ namespace gnubase::engine::graph
 			senders.insert(senders.end(), node.eventInputs.begin(), node.eventInputs.end());
 			std::sort(senders.begin(), senders.end());
 			senders.erase(std::unique(senders.begin(), senders.end()), senders.end());
-			node.senders = static_cast<int>(senders.size());
+			// A live node's prefetched senders are done before the cycle starts: their links hold what they sent.
+			node.senders = static_cast<int>(std::count_if(senders.begin(), senders.end(),
+				[this](int sender) { return m_nodes[static_cast<size_t>(sender)].live; }));
 			for (const int sender : senders)
 				m_nodes[static_cast<size_t>(sender)].receivers.push_back(static_cast<int>(i));
 		}
@@ -800,21 +842,24 @@ namespace gnubase::engine::graph
 		m_delayStorage->positions.assign(delaySlots, 0u);
 		m_resolvedPrevious.assign(delayStates, {});
 
-		// The most nodes at one depth: they are independent, so that many threads can work at once.
+		// The most live nodes at one depth: they are independent, so that many threads can work at once. Prefetched
+		// nodes are not scheduled, so they neither take a place at a depth nor push their receivers deeper.
 		std::vector<size_t> depth(m_nodes.size(), 0);
 		std::vector<size_t> atDepth(m_nodes.size() + 1, 0);
 		for (const int index : m_order)
 		{
 			const auto i = static_cast<size_t>(index);
+			if (!m_nodes[i].live)
+				continue;
 			for (const int receiver : m_nodes[i].receivers)
 				depth[static_cast<size_t>(receiver)] = std::max(depth[static_cast<size_t>(receiver)], depth[i] + 1);
 			m_width = std::max(m_width, ++atDepth[depth[i]]);
 		}
 
-		m_samples.assign(channels * maxFrames, 0.0f);
+		m_samples.assign(channels * bufferFrames, 0.0f);
 		m_channels.resize(channels);
 		for (size_t c = 0; c < channels; ++c)
-			m_channels[c] = m_samples.data() + (c * maxFrames);
+			m_channels[c] = m_samples.data() + (c * bufferFrames);
 		m_sideChainBuses.assign(sideChainBuses, AudioBus{});
 		for (const Node& node : m_nodes)
 			for (size_t bus = 0; bus < node.sideChains.size(); ++bus)
@@ -825,6 +870,52 @@ namespace gnubase::engine::graph
 			}
 		m_eventsIn.assign(m_nodes.size(), EventBuffer(g_maxEventsPerBlock));
 		m_eventsOut.assign(m_nodes.size(), EventBuffer(g_maxEventsPerBlock));
+
+		for (const int index : m_order)
+			(m_nodes[static_cast<size_t>(index)].live ? m_liveOrder : m_prefetchedNodes).push_back(index);
+		m_liveCount = m_liveOrder.size();
+		if (!m_prefetchedNodes.empty())
+		{
+			// A link for each prefetched node that a live node receives from, or that is linked: audio for what it
+			// sends as audio, events for what it sends as events.
+			// The lead covers at least a device block: with fewer blocks, process would find the links short of its
+			// frames and play silence for the prefetched nodes in every block.
+			m_prefetchBlock = graph.prefetch.block;
+			m_prefetchBlocks = std::max(graph.prefetch.blocks, (maxFrames + m_prefetchBlock - 1) / m_prefetchBlock);
+			const uint32_t capacity = m_prefetchBlock * (m_prefetchBlocks + 1);
+			std::vector<char> audioLink(m_nodes.size(), 0);
+			std::vector<char> eventLink(m_nodes.size(), 0);
+			const auto prefetchedInput = [this](const Node& receiver, int input)
+			{ return receiver.live && !m_nodes[static_cast<size_t>(input)].live; };
+			for (size_t i = 0; i < m_nodes.size(); ++i)
+			{
+				if (!m_nodes[i].live && graph.nodes[i].linked)
+					audioLink[i] = 1;
+				for (const int input : m_nodes[i].audioInputs)
+					if (prefetchedInput(m_nodes[i], input))
+						audioLink[static_cast<size_t>(input)] = 1;
+				for (const SideChainBus& bus : m_nodes[i].sideChains)
+					for (const SideChainSource& source : bus.inputs)
+						if (prefetchedInput(m_nodes[i], source.from))
+							audioLink[static_cast<size_t>(source.from)] = 1;
+				for (const int input : m_nodes[i].eventInputs)
+					if (prefetchedInput(m_nodes[i], input))
+						eventLink[static_cast<size_t>(input)] = 1;
+			}
+			for (size_t i = 0; i < m_nodes.size(); ++i)
+			{
+				if (audioLink[i] == 0 && eventLink[i] == 0)
+					continue;
+				auto link = std::make_unique<PrefetchLink>();
+				link->node = static_cast<int>(i);
+				link->channels = audioLink[i] != 0 ? m_nodes[i].outputChannels : 0;
+				link->capacity = capacity;
+				link->samples.assign(static_cast<size_t>(link->channels) * capacity, 0.0f);
+				if (eventLink[i] != 0)
+					link->events.resize(g_maxEventsPerBlock * (m_prefetchBlocks + 1));
+				m_links.push_back(std::move(link));
+			}
+		}
 		m_scheduler = std::make_unique<Scheduler>(*this);
 	}
 
@@ -1059,6 +1150,7 @@ namespace gnubase::engine::graph
 		carryDelayLines();
 		// The same mode on every thread, whichever processes a node: subnormal numbers become zero.
 		const rt::ScopedDenormalsDisabled denormals;
+		pullLinks(frames);
 		const size_t usable = m_width > 1 ? m_width - 1 : 0; // workers besides this thread
 		const size_t helpers = workers != nullptr ? std::min(workers->workers(), usable) : 0;
 		if (helpers > 0)
@@ -1067,10 +1159,114 @@ namespace gnubase::engine::graph
 			return;
 		}
 		const auto start = std::chrono::steady_clock::now();
-		for (const int index : m_order)
+		for (const int index : m_liveOrder)
 			processNode(static_cast<size_t>(index), frames, transport);
 		m_scheduler->processedAlone(static_cast<uint64_t>(
 			std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()));
+	}
+
+	int64_t CompiledGraph::prefetchLead() const noexcept
+	{
+		return static_cast<int64_t>(
+			m_prefetchHead.load(std::memory_order_acquire) - m_prefetchTail.load(std::memory_order_acquire));
+	}
+
+	bool CompiledGraph::prefetch(const TransportBlock& transport) const noexcept
+	{
+		if (!prefetching())
+			return false;
+		const uint64_t head = m_prefetchHead.load(std::memory_order_relaxed);
+		const uint64_t tail = m_prefetchTail.load(std::memory_order_acquire);
+		const uint32_t frames = m_prefetchBlock;
+		const uint32_t capacity = frames * (m_prefetchBlocks + 1);
+		if (head + frames > tail + capacity)
+			return false;
+		carryDelayLines();
+		const rt::ScopedDenormalsDisabled denormals;
+		for (const int index : m_prefetchedNodes)
+			processNode(static_cast<size_t>(index), frames, transport);
+		for (const std::unique_ptr<PrefetchLink>& link : m_links)
+		{
+			for (int c = 0; c < link->channels; ++c)
+			{
+				const float* in =
+					m_channels[m_nodes[static_cast<size_t>(link->node)].firstChannel + static_cast<size_t>(c)];
+				float* ring = link->samples.data() + (static_cast<size_t>(c) * capacity);
+				for (uint32_t i = 0; i < frames; ++i)
+					ring[(head + i) % capacity] = in[i];
+			}
+			if (link->events.empty())
+				continue;
+			uint64_t written = link->eventsHead.load(std::memory_order_relaxed);
+			const uint64_t read = link->eventsTail.load(std::memory_order_acquire);
+			for (const ProcessEvent& event : m_eventsOut[static_cast<size_t>(link->node)])
+			{
+				// A system exclusive message's bytes belong to the block that made it: a link can't carry them.
+				if (event.type == ProcessEvent::Type::SysEx || written - read >= link->events.size())
+					continue;
+				LinkEvent& slot = link->events[written % link->events.size()];
+				slot.frame = head + event.offset;
+				slot.event = event;
+				++written;
+			}
+			link->eventsHead.store(written, std::memory_order_release);
+		}
+		m_prefetchHead.store(head + frames, std::memory_order_release);
+		return true;
+	}
+
+	void CompiledGraph::flushPrefetch() const noexcept
+	{
+		m_prefetchTail.store(m_prefetchHead.load(std::memory_order_relaxed), std::memory_order_release);
+		for (const std::unique_ptr<PrefetchLink>& link : m_links)
+			link->eventsTail.store(link->eventsHead.load(std::memory_order_relaxed), std::memory_order_release);
+	}
+
+	void CompiledGraph::pullLinks(uint32_t frames) const noexcept
+	{
+		if (m_links.empty())
+			return;
+		const uint64_t tail = m_prefetchTail.load(std::memory_order_relaxed);
+		const uint64_t head = m_prefetchHead.load(std::memory_order_acquire);
+		const bool queued = head >= tail + frames;
+		if (!queued)
+			m_prefetchDropouts.fetch_add(1, std::memory_order_relaxed);
+		for (const std::unique_ptr<PrefetchLink>& link : m_links)
+		{
+			float* const* audio = m_channels.data() + m_nodes[static_cast<size_t>(link->node)].firstChannel;
+			for (int c = 0; c < link->channels; ++c)
+			{
+				if (!queued)
+				{
+					std::memset(audio[c], 0, frames * sizeof(float));
+					continue;
+				}
+				const float* ring = link->samples.data() + (static_cast<size_t>(c) * link->capacity);
+				for (uint32_t i = 0; i < frames; ++i)
+					audio[c][i] = ring[(tail + i) % link->capacity];
+			}
+			if (link->events.empty())
+				continue;
+			EventBuffer& out = m_eventsOut[static_cast<size_t>(link->node)];
+			out.clear();
+			uint64_t read = link->eventsTail.load(std::memory_order_relaxed);
+			const uint64_t written = link->eventsHead.load(std::memory_order_acquire);
+			for (; read < written; ++read)
+			{
+				LinkEvent& slot = link->events[read % link->events.size()];
+				if (slot.frame >= tail + frames)
+					break;
+				// An event that came after its frame played (a dropout) plays at the start of the next block.
+				slot.event.offset = slot.frame > tail ? static_cast<uint32_t>(slot.frame - tail) : 0;
+				// A full buffer drops note-ons first, so a note-off still arrives and the note doesn't hang.
+				if (endsNotes(slot.event))
+					out.addEnd(slot.event);
+				else
+					out.add(slot.event);
+			}
+			link->eventsTail.store(read, std::memory_order_release);
+		}
+		m_prefetchTail.store(tail + frames, std::memory_order_release);
 	}
 
 	uint64_t CompiledGraph::busyNanoseconds(size_t thread) const

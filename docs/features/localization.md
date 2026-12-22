@@ -269,12 +269,22 @@ mode, and checks the channel settings window's title.
   voices, grid positions and channel labels come from the table, the last with their numbers as named arguments. The
   color picker's labels come from `colorPicker.*`. `tests/color_tests.cpp` audits the project colors setup dialog on
   all three tabs with an inserted color and the event colors setup dialog for all six schemes in pseudo mode.
+- **Chord track dialogs.** Create Chord Events and Map to Chord Track take their titles, labels, buttons and mapping
+  modes from the table (`chordTrack.*` and `common.*`). Neither dialog has user data or text built in C++ or Lua.
+  `tests/localizeddialogs_ui_tests.cpp` opens both from Project > Chord Track for a selected MIDI part in pseudo mode
+  and audits their titles, labels and drop-down options.
 - **MIDI Controller Setup.** `resources/ui/midi-controller-setup.rml` takes its title, labels, buttons, tree folders and
   Global choice from the table (`controllerSetup.*` and `common.*`). Its Lua translates the Control Changes, Registered
   Controllers and Assignable Controllers folders and the Bank entries with the bank number as a named argument;
   controller labels stay user data as a whole row, and MIDI device names stay user data marked option by option, so
   that the Global choice and the tree folders remain audited. `tests/controllernames_ui_tests.cpp` audits the dialog in
   pseudo mode with hidden and visible controllers, a named controller and an opened bank.
+- **MIDI function dialogs.** Transpose Setup, MIDI Merge Options, Dissolve Part, Velocity, Delete Notes and Restrict
+  Polyphony take their titles, field labels, note names, scales, velocity types, options and validation messages from
+  the table (`midiFunctions.*` and `common.*`), including the title bar Lua sets for the chosen function and the OK or
+  Process button. Engine errors stay as the engine words them in a `data-i18n-user` span.
+  `tests/midifunctions_ui_tests.cpp` opens all six dialogs in pseudo mode, audits their titles, text and options, and
+  checks the translated validation message in Restrict Polyphony.
 - **Editor windows and dialogs.** The tempo track editor, the Tempo Detection and Grid Settings dialogs, the Fade
   editor, Detect Silence and the sample editor's Shared Copies dialog take their labels, tooltips, options and messages
   from the table (`tempoEditor.*`, `tempoDetection.*`, `gridSettings.*`, `fadeEditor.*`, `detectSilence.*`, `analysis.*`
@@ -346,8 +356,9 @@ mode, and checks the channel settings window's title.
   renaming, a refused name and removing. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640,
   audits its three tabs with an inserted color, and opens the event colors setup dialog for all six schemes at 1024 by
   640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
-  stay in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
-  `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo mode with hidden and visible
-  controllers, a named controller and an opened bank. `tests/profiles_ui_tests.cpp` audits the Profile Manager in pseudo
-  mode with an added profile, a taken name's error, the Activate Profile message, the unfinished-switch message and both
-  file dialogs.
+  remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
+  `tests/lua/ui/scripts.lua`. `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo
+  mode with hidden and visible controllers, a named controller and an opened bank. `tests/profiles_ui_tests.cpp`
+  audits the Profile Manager in pseudo mode with an added profile, a taken name's error, the Activate Profile message,
+  the unfinished-switch message and both file dialogs. The MIDI function pseudo audit is in
+  `tests/midifunctions_ui_tests.cpp` and covers all six MIDI menu dialogs and their validation message.

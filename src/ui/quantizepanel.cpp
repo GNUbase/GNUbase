@@ -195,7 +195,7 @@ namespace gnubase::ui
 		if (layout == Layout::Toolbar)
 		{
 			element.SetInnerRML(std::string(R"(<button id=")") + m_prefix +
-				R"(-apply" class="icon-only" action="apply" )"
+				R"(-apply" class="icon-only" action="apply" command="edit.quantize" )"
 				R"(title="Apply Quantize"><svg class="icon" src="../icons/general-quantize.svg"/></button>)" +
 				std::string(R"(<button id=")") + m_prefix + R"(-presets" menu=")" + m_prefix +
 				R"(-presets-menu" title="Quantize Presets"/><button id=")" + m_prefix +
@@ -204,7 +204,7 @@ namespace gnubase::ui
 				R"(-warp" type="toggle" action="warp" fit="spare" )"
 				R"(title="Warp Quantize On/Off">Warp</button>)" +
 				std::string(R"(<button id=")") + m_prefix +
-				R"(-panel" class="icon-only" action="panel" )"
+				R"(-panel" class="icon-only" action="panel" command="window.quantizePanel" )"
 				R"(title="Open Quantize Panel"><svg class="icon" src="../icons/general-more.svg"/></button>)");
 		}
 		else
@@ -223,7 +223,9 @@ namespace gnubase::ui
 				R"(title="Soft Quantize">Soft Quantize</button>)" +
 				number("quantize-strength", "strength", 100, "%", "Quantize Strength") +
 				R"(<button id="quantize-warp" type="toggle" action="warp" title="Warp Quantize On/Off">Warp</button>)"
-				R"(</div><div id="quantize-grid-settings" class="quantize-settings">)" +
+				R"(</div><div class="quantize-row"><button id="quantize-move-controllers" type="toggle" )"
+				R"(action="moveControllers" title="Move MIDI Controllers">Move MIDI Controllers</button></div>)"
+				R"(<div id="quantize-grid-settings" class="quantize-settings">)" +
 				field("Grid Type", menuButton("quantize-grid", "Grid Type")) +
 				field("Quantize Tuplet", menuButton("quantize-tuplet", "Quantize Tuplet")) +
 				field("Quantize Swing", number("quantize-swing", "swing", 100, "%", "Quantize Swing")) +
@@ -240,8 +242,10 @@ namespace gnubase::ui
 				R"(</div><div id="quantize-grid-display" class="quantize-display"/><div class="quantize-row">)"
 				R"(<button id="quantize-auto-apply" type="toggle" title="Auto Apply Quantize">)"
 				R"(Auto Apply</button><div class="quantize-spacer"/>)"
-				R"(<button id="quantize-reset" action="reset" title="Reset Quantize">Reset</button>)"
-				R"(<button id="quantize-apply" class="primary" action="apply" title="Apply Quantize">Apply</button>)"
+				R"(<button id="quantize-reset" action="reset" command="edit.resetQuantize" title="Reset Quantize">)"
+				R"(Reset</button>)"
+				R"(<button id="quantize-apply" class="primary" action="apply" command="edit.quantize" )"
+				R"(title="Apply Quantize">Apply</button>)"
 				// Several audio tracks (pp. 370-372, 378-380): Slice Rules, or with warp quantizing Warp Marker
 				// Creation Rules, and Crossfades.
 				R"(</div><div id="quantize-tracks" class="quantize-settings">)"
@@ -261,8 +265,8 @@ namespace gnubase::ui
 				R"(title="Nudge Crossfade Left">&lt;</button>)"
 				R"(<button id="quantize-nudge-right" class="icon-only" action="nudgeRight" )"
 				R"(title="Nudge Crossfade Right">&gt;</button>)"
-				R"(<button id="quantize-crossfade-editor" action="crossfadeEditor" title="Open Crossfade Editor">)"
-				R"(Editor</button><div class="quantize-spacer"/>)"
+				R"(<button id="quantize-crossfade-editor" action="crossfadeEditor" command="audio.crossfadeEditor" )"
+				R"(title="Open Crossfade Editor">Editor</button><div class="quantize-spacer"/>)"
 				R"(<button id="quantize-crossfade" action="crossfade" title="Crossfade">Crossfade</button>)"
 				R"(</div></div></div>)");
 			menus += R"(<menu id="quantize-grid-menu">)" + menuItems("grid", noteValues(false), "") +
@@ -424,6 +428,8 @@ namespace gnubase::ui
 				set({{"settings", {{"soft", !button->HasAttribute("checked")}}}});
 			else if (action == "warp")
 				set({{"settings", {{"warpQuantize", !button->HasAttribute("checked")}}}});
+			else if (action == "moveControllers")
+				set({{"settings", {{"moveControllers", !button->HasAttribute("checked")}}}});
 			else if (m_audio && action == "slice")
 				m_audio("quantize.slice",
 					{{"range", fieldValue("quantize-range")}, {"offset", fieldValue("quantize-offset")},
@@ -598,6 +604,7 @@ namespace gnubase::ui
 		setFlag(find(m_prefix + "-soft"), "checked", soft);
 		const bool warp = m_settings.value("warpQuantize", false);
 		setFlag(find(m_prefix + "-warp"), "checked", warp);
+		setFlag(find("quantize-move-controllers"), "checked", m_settings.value("moveControllers", false));
 		if (m_layout == Layout::Toolbar)
 			return;
 		// Warp quantizing several tracks creates warp markers instead of slicing them (p. 378).

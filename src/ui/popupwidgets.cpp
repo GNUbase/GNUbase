@@ -2,6 +2,7 @@
 // The widgets that pop up (ui/widgets.h): menus and context menus, tooltips and dialogs.
 #include "ui/widgets.h"
 
+#include "ui/keycommands.h"
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
 
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -562,11 +564,15 @@ namespace gnubase::ui
 		}
 
 		// A document's tooltip: the title attribute of the element under the mouse, or of its nearest ancestor with
-		// one, shown under the mouse once the mouse has rested there; the state class .shown while it's shown.
+		// one, with the keys of the command it runs appended (#2798), shown under the mouse once the mouse has rested
+		// there; the state class .shown while it's shown.
 		class Tooltip final : public Rml::Element
 		{
 		public:
 			using Rml::Element::Element;
+
+			// The key commands whose bindings the tooltips show.
+			void setKeys(const KeyCommands* keys) { m_keys = keys; }
 
 			// The mouse is over the element now, at a point in the window's pixels.
 			void hover(Rml::Element* element, Rml::Vector2f at)
@@ -580,7 +586,7 @@ namespace gnubase::ui
 				const Rml::Element* old = m_titled.get();
 				if (titled != nullptr && IsClassSet("shown") &&
 					(old == nullptr || old->GetOwnerDocument() == nullptr) &&
-					titled->GetAttribute<Rml::String>("title", "") == m_shownTitle)
+					titled->GetAttribute<Rml::String>("title", "") == m_baseTitle)
 				{
 					m_titled = titled->GetObserverPtr();
 					m_tracking = true;
@@ -605,6 +611,7 @@ namespace gnubase::ui
 				m_tracking = false;
 				m_looking = false;
 				m_shownTitle.clear();
+				m_baseTitle.clear();
 				SetClass("shown", false);
 			}
 
@@ -650,19 +657,35 @@ namespace gnubase::ui
 						if (IsClassSet("shown"))
 						{
 							m_shownTitle.clear();
+							m_baseTitle.clear();
 							SetClass("shown", false);
 						}
 						return;
 					}
 				}
 				if (IsClassSet("shown"))
+				{
+					if (m_keys != nullptr && m_keys->bindingsRevision() != m_shownRevision)
+					{
+						m_shownRevision = m_keys->bindingsRevision();
+						const Rml::String text = m_keys->tooltipText(*titled, m_baseTitle);
+						if (text != m_shownTitle)
+						{
+							m_shownTitle = text;
+							SetInnerRML(Rml::StringUtilities::EncodeRml(m_shownTitle));
+							GetContext()->RequestNextUpdate(0.0);
+						}
+					}
 					return;
+				}
 				if (const double wait = m_due - now(); wait > 0.0)
 				{
 					GetContext()->RequestNextUpdate(wait);
 					return;
 				}
-				m_shownTitle = titled->GetAttribute<Rml::String>("title", "");
+				m_baseTitle = titled->GetAttribute<Rml::String>("title", "");
+				m_shownRevision = m_keys != nullptr ? m_keys->bindingsRevision() : 0;
+				m_shownTitle = m_keys != nullptr ? m_keys->tooltipText(*titled, m_baseTitle) : m_baseTitle;
 				SetInnerRML(Rml::StringUtilities::EncodeRml(m_shownTitle));
 				SetClass("shown", true);
 				// Under the mouse where it rests now, not where it entered the element.
@@ -701,8 +724,11 @@ namespace gnubase::ui
 				hover(hovered, m_mouse);
 			}
 
+			const KeyCommands* m_keys = nullptr;
 			Rml::ObserverPtr<Rml::Element> m_titled; // whose title is shown, or waits to be
-			Rml::String m_shownTitle;                // the title shown, while the tooltip shows
+			Rml::String m_baseTitle;                 // its title attribute, while the tooltip shows
+			Rml::String m_shownTitle;                // the text shown, while the tooltip shows
+			uint64_t m_shownRevision = 0;            // of the key commands' bindings the shown text has
 			// hover() set m_titled and hide() hasn't cleared it: if m_titled is empty, its element is gone or not
 			// hovered
 			bool m_tracking = false;
@@ -918,11 +944,16 @@ namespace gnubase::ui
 		class Popups final : public Rml::Plugin
 		{
 		public:
+			explicit Popups(const KeyCommands* keys) : m_keys(keys) {}
+
 			int GetEventClasses() override { return EVT_DOCUMENT; }
 
 			void OnDocumentLoad(Rml::ElementDocument* document) override
 			{
-				m_tooltips[document] = document->AppendChild(document->CreateElement("tooltip"))->GetObserverPtr();
+				Rml::Element* tooltip = document->AppendChild(document->CreateElement("tooltip"));
+				if (auto* element = dynamic_cast<Tooltip*>(tooltip))
+					element->setKeys(m_keys);
+				m_tooltips[document] = tooltip->GetObserverPtr();
 				Rml::ElementList menus;
 				document->GetElementsByTagName(menus, "menu");
 				for (Rml::Element* menu : menus)
@@ -1199,6 +1230,7 @@ namespace gnubase::ui
 
 			Listener m_listener{[this](Rml::Event& event) { handle(event); }};
 			std::unordered_map<const Rml::ElementDocument*, Rml::ObserverPtr<Rml::Element>> m_tooltips;
+			const KeyCommands* m_keys;
 		};
 	}
 
@@ -1221,13 +1253,13 @@ namespace gnubase::ui
 		return dialog != nullptr && dialog->close(result);
 	}
 
-	void registerPopupWidgets(RmlUi& rmlui)
+	void registerPopupWidgets(RmlUi& rmlui, const KeyCommands* keys)
 	{
 		Rml::RegisterEventType(g_dialogCloseEvent, false, true, Rml::DefaultActionPhase::None);
 		rmlui.registerElement<Menu>("menu");
 		rmlui.registerElement<Tooltip>("tooltip");
 		rmlui.registerElement<Notification>("notification");
 		rmlui.registerElement<Dialog>("dialog");
-		rmlui.registerPlugin(std::make_unique<Popups>());
+		rmlui.registerPlugin(std::make_unique<Popups>(keys));
 	}
 }

@@ -6,6 +6,7 @@
 #include "engine/midi/chords.h"
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/keycommands.h"
@@ -823,5 +824,84 @@ TEST_CASE("The MIDI menu's dialogs open one at a time", "[ui]")
 		CHECK(f.elements(selector).size() == 1);
 		f.click(std::string(command) == "project.addTrack" ? "#add-track-cancel" : "#auto-fades-cancel");
 		CHECK(f.app.waitUntil([&] { return f.elements(selector).empty(); }));
+	}
+}
+
+TEST_CASE("the MIDI function dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 720}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t part = app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}})
+							  .at("part")
+							  .at("id")
+							  .get<uint64_t>();
+	REQUIRE(app.waitUntil(
+		[&display, part]
+		{
+			const Json parts = display.project().value("midiParts", Json::array());
+			return std::any_of(parts.begin(), parts.end(), [part](const Json& each) { return each.at("id") == part; });
+		}));
+	display.select({part});
+	app.shell().step(std::chrono::milliseconds(0));
+
+	const auto dialog = [&app]() { return app.ui().dom(std::nullopt, "#midi-function", 32).at("elements"); };
+	const auto audit = [&app, &dialog]
+	{
+		const Json elements = dialog();
+		REQUIRE(elements.size() == 1);
+		INFO(elements[0].dump());
+		CHECK(test::translatedTree(elements[0]));
+		const Json windows = app.ui().windows().at("windows");
+		for (const Json& window : windows)
+			for (const Json& document : window.at("documents"))
+				if (document.at("source").get<std::string>().find("midi-function.rml") != std::string::npos)
+				{
+					CHECK(test::translated(document.at("title").get<std::string>()));
+					return;
+				}
+		FAIL("the MIDI function dialog's document is gone");
+	};
+	const auto open = [&app](const std::string& command) -> void
+	{
+		INFO(command);
+		app.keys().run(command, Json::object(), app.main(), nullptr);
+		REQUIRE(
+			app.waitUntil([&app] { return !app.ui().dom(std::nullopt, "#midi-function", 0).at("elements").empty(); }));
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto cancel = [&app]() -> void
+	{
+		app.ui().click(std::nullopt, {"#midi-function-cancel", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(
+			app.waitUntil([&app] { return app.ui().dom(std::nullopt, "#midi-function", 0).at("elements").empty(); }));
+	};
+
+	for (const char* command : {"midi.transposeSetup", "midi.mergeInLoop", "midi.dissolvePart",
+			 "midi.functionsVelocity", "midi.functionsDeleteNotes", "midi.functionsRestrictPolyphony"})
+	{
+		INFO(command);
+		open(command);
+		audit();
+		if (std::string(command) == "midi.functionsRestrictPolyphony")
+		{
+			// The dialog's own validation message is translated too.
+			app.ui().click(std::nullopt, {"#midi-function-voices", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+			app.ui().key(std::nullopt, "Mod+A");
+			app.ui().text(std::nullopt, "many");
+			app.shell().step(std::chrono::milliseconds(0));
+			app.ui().click(std::nullopt, {"#midi-function-ok", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+			REQUIRE(app.waitUntil(
+				[&app]
+				{
+					const Json message = app.ui().dom(std::nullopt, "#midi-function-message", 0).at("elements");
+					return !message.empty() && !message[0].value("text", std::string()).empty();
+				}));
+			const Json message = app.ui().dom(std::nullopt, "#midi-function-message", 0).at("elements");
+			CHECK(message[0].value("text", std::string()).find("midiFunctions.") == std::string::npos);
+			audit();
+		}
+		cancel();
 	}
 }

@@ -1,0 +1,841 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Non-destructive offline processing (#141, reference manual pp. 575-598): a clip's stack of built-in processes. A job
+// renders the stack from the clip's source file into a new float WAV file and clip.applyProcessing points the clip at
+// it, as one undo step. The source file is never written, so removing the processes makes the clip play it again.
+#include "engine/document/offlineprocessing.h"
+
+#include "engine/analysis/analysis.h"
+#include "engine/audio/fades.h"
+#include "engine/audiofile/audiofile.h"
+#include "engine/document/document.h"
+#include "engine/document/projectmodel.h"
+#include "engine/document/serialize.h"
+#include "engine/dsp/timestretch.h"
+#include "engine/engine.h"
+#include "engine/jobs/jobs.h"
+#include "engine/media/backup.h"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <functional>
+#include <initializer_list>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace gnubase::engine
+{
+	namespace
+	{
+		constexpr size_t g_block = 65536;
+
+		std::vector<std::string> processTypes()
+		{
+			return {"gain", "normalize", "reverse", "silence", "fadeIn", "fadeOut", "invertPhase", "dcOffset",
+				"envelope", "stereoFlip", "pitchShift"};
+		}
+
+		std::vector<std::string> flipModes()
+		{
+			return {"flipLeftRight", "leftToStereo", "rightToStereo", "merge", "subtract"};
+		}
+
+		void require(bool condition, const std::string& message)
+		{
+			if (!condition)
+				throw CommandError(message);
+		}
+
+		Json objectSchema(Json properties, const std::vector<std::string>& required = {})
+		{
+			return {{"type", "object"}, {"properties", std::move(properties)}, {"required", required},
+				{"additionalProperties", false}};
+		}
+
+		double dbToGain(double db)
+		{
+			return std::pow(10.0, db / 20.0);
+		}
+
+		// Settings
+
+		void allowOnly(const Json& settings, std::initializer_list<const char*> keys, const std::string& type)
+		{
+			require(settings.is_object(), "settings must be an object");
+			for (auto setting = settings.begin(); setting != settings.end(); ++setting)
+				require(std::find(keys.begin(), keys.end(), setting.key()) != keys.end(),
+					type + " has no setting " + setting.key());
+		}
+
+		double numberSetting(const Json& settings, const char* key, double fallback, double low, double high)
+		{
+			if (!settings.contains(key))
+				return fallback;
+			const Json& value = settings.at(key);
+			require(value.is_number() && value.get<double>() >= low && value.get<double>() <= high,
+				std::string(key) + " must be a number from " + Json(low).dump() + " to " + Json(high).dump());
+			return value.get<double>();
+		}
+
+		std::string nameSetting(
+			const Json& settings, const char* key, const std::string& fallback, const std::vector<std::string>& names)
+		{
+			std::string name = fallback;
+			if (settings.contains(key))
+			{
+				require(settings.at(key).is_string(), std::string(key) + " must be a string");
+				name = settings.at(key).get<std::string>();
+			}
+			require(std::find(names.begin(), names.end(), name) != names.end(),
+				std::string(key) + " must be one of " + Json(names).dump());
+			return name;
+		}
+
+		bool boolSetting(const Json& settings, const char* key, bool fallback)
+		{
+			if (!settings.contains(key))
+				return fallback;
+			require(settings.at(key).is_boolean(), std::string(key) + " must be true or false");
+			return settings.at(key).get<bool>();
+		}
+
+		// The settings of a process with everything filled in, or CommandError if they don't fit the type, the clip's
+		// channels or its length.
+		Json normalizedSettings(const std::string& type, const Json& given, int channels, time::Samples length)
+		{
+			Json settings = given.is_null() ? Json::object() : given;
+			if (type == "gain")
+			{
+				allowOnly(settings, {"gain"}, type);
+				return {{"gain", numberSetting(settings, "gain", 0.0, -50.0, 20.0)}};
+			}
+			if (type == "normalize")
+			{
+				allowOnly(settings, {"mode", "level"}, type);
+				const std::string mode = nameSetting(settings, "mode", "peak", {"peak", "loudness"});
+				return mode == "peak"
+					? Json{{"mode", mode}, {"level", numberSetting(settings, "level", 0.0, -50.0, 0.0)}}
+					: Json{{"mode", mode}, {"level", numberSetting(settings, "level", -23.0, -34.0, 0.0)}};
+			}
+			if (type == "fadeIn" || type == "fadeOut")
+			{
+				allowOnly(settings, {"shape"}, type);
+				const std::string shape = nameSetting(settings, "shape", "linear", fadeShapeNames());
+				return {{"shape", shape}};
+			}
+			if (type == "invertPhase")
+			{
+				allowOnly(settings, {"channels"}, type);
+				const std::string which = nameSetting(settings, "channels", "all", {"all", "left", "right"});
+				require(which == "all" || channels >= 2, "only stereo audio has a left and a right channel");
+				return {{"channels", which}};
+			}
+			if (type == "stereoFlip")
+			{
+				allowOnly(settings, {"mode"}, type);
+				require(channels == 2, "Stereo Flip needs stereo audio");
+				return {{"mode", nameSetting(settings, "mode", "flipLeftRight", flipModes())}};
+			}
+			if (type == "envelope")
+			{
+				allowOnly(settings, {"points"}, type);
+				require(
+					settings.contains("points") && settings.at("points").is_array() && !settings.at("points").empty(),
+					"an envelope needs points: [{position, volume, curve}]");
+				std::vector<Json> points;
+				for (const Json& item : settings.at("points"))
+				{
+					allowOnly(item, {"position", "volume", "curve"}, "an envelope point");
+					require(item.contains("position") && item.at("position").is_number_integer() &&
+							item.at("position") >= 0 && item.at("position") <= length,
+						"a point's position must be a clip frame from 0 to " + std::to_string(length));
+					points.push_back({{"position", item.at("position")},
+						{"volume", numberSetting(item, "volume", 0.0, g_minEventVolume, 20.0)},
+						{"curve", numberSetting(item, "curve", 0.0, -1.0, 1.0)}});
+				}
+				std::stable_sort(points.begin(), points.end(),
+					[](const Json& a, const Json& b) { return a.at("position") < b.at("position"); });
+				return {{"points", points}};
+			}
+			if (type == "pitchShift")
+			{
+				allowOnly(settings, {"semitones", "cents", "timeCorrection", "preset", "formants"}, type);
+				require(boolSetting(settings, "timeCorrection", true),
+					"a pitch shift without time correction changes the clip's length, which offline processing "
+					"doesn't support yet: use time correction");
+				const std::vector<std::string> presets = dsp::stretchPresetNames();
+				return {
+					{"semitones",
+						numberSetting(settings, "semitones", 0.0, -dsp::g_maxPitchSemitones, dsp::g_maxPitchSemitones)},
+					{"cents", numberSetting(settings, "cents", 0.0, -100.0, 100.0)}, {"timeCorrection", true},
+					{"preset", nameSetting(settings, "preset", "quality", presets)},
+					{"formants", boolSetting(settings, "formants", false)}};
+			}
+			allowOnly(settings, {}, type); // reverse, silence and dcOffset have none
+			return Json::object();
+		}
+
+		// Rendering
+
+		struct Progress
+		{
+			time::Samples done = 0;
+			time::Samples total = 1;
+		};
+
+		// One stage: reads the stage's input file in blocks, writes its output file (32-bit float WAV, the input's
+		// format), and reports progress.
+		class Stage
+		{
+		public:
+			Stage(const MediaFile& input, const std::string& output, JobContext& job, Progress& progress)
+				: m_input(input), m_job(job), m_progress(progress), m_reader(AudioFileReader::open(input.path))
+			{
+				require(m_reader->info().channels == input.channels && m_reader->info().sampleRate == input.sampleRate,
+					"the audio file's format changed");
+				WriteOptions options;
+				options.sampleFormat = SampleFormat::Float32;
+				options.sampleRate = input.sampleRate;
+				options.channels = input.channels;
+				m_writer = AudioFileWriter::create(output, options);
+			}
+
+			size_t channels() const { return static_cast<size_t>(m_input.channels); }
+
+			// Throws when the job was cancelled.
+			void checkCancelled() { m_job.checkCancelled(); }
+
+			// Frames from to to, as they are.
+			void copy(time::Samples from, time::Samples to)
+			{
+				transform(from, to, [](float*, size_t, time::Samples) {});
+			}
+
+			// Frames from to to, changed by change(interleaved frames, count, the clip frame of the first).
+			template <typename Change> void transform(time::Samples from, time::Samples to, Change change)
+			{
+				m_reader->seek(from);
+				std::vector<float> buffer(g_block * channels());
+				for (time::Samples at = from; at < to;)
+				{
+					const size_t count = read(buffer, at, to);
+					change(buffer.data(), count, at);
+					m_writer->write(buffer.data(), count);
+					at += static_cast<time::Samples>(count);
+					advance(count);
+				}
+			}
+
+			// Frames from to to, in reverse order.
+			void reverse(time::Samples from, time::Samples to)
+			{
+				std::vector<float> buffer(g_block * channels());
+				for (time::Samples at = to; at > from;)
+				{
+					const auto wanted = static_cast<size_t>(std::min<time::Samples>(g_block, at - from));
+					m_job.checkCancelled();
+					m_reader->seek(at - static_cast<time::Samples>(wanted));
+					require(m_reader->read(buffer.data(), wanted) == wanted, "file ends before the requested range");
+					for (size_t i = 0; i < wanted / 2; ++i)
+						std::swap_ranges(buffer.begin() + static_cast<std::ptrdiff_t>(i * channels()),
+							buffer.begin() + static_cast<std::ptrdiff_t>((i + 1) * channels()),
+							buffer.begin() + static_cast<std::ptrdiff_t>((wanted - 1 - i) * channels()));
+					m_writer->write(buffer.data(), wanted);
+					at -= static_cast<time::Samples>(wanted);
+					advance(wanted);
+				}
+			}
+
+			// What a pass over frames from to to measures; the stage's output isn't touched.
+			double peak(time::Samples from, time::Samples to)
+			{
+				double largest = 0.0;
+				scan(from, to,
+					[&largest](const float* frames, size_t count, size_t channels)
+					{
+						for (size_t i = 0; i < count * channels; ++i)
+							largest = std::max(largest, static_cast<double>(std::fabs(frames[i])));
+					});
+				return largest;
+			}
+
+			std::vector<double> means(time::Samples from, time::Samples to)
+			{
+				std::vector<double> sums(channels(), 0.0);
+				scan(from, to,
+					[&sums](const float* frames, size_t count, size_t channels)
+					{
+						for (size_t i = 0; i < count; ++i)
+							for (size_t c = 0; c < channels; ++c)
+								sums[c] += static_cast<double>(frames[(i * channels) + c]);
+					});
+				for (double& sum : sums)
+					sum /= static_cast<double>(to - from);
+				return sums;
+			}
+
+			// The frames from to to, a vector for each channel. ponytail: all in memory, which a very long clip's
+			// loudness and pitch shift need; streamed measuring and stretching if that matters.
+			std::vector<std::vector<float>> channelsOf(time::Samples from, time::Samples to)
+			{
+				std::vector<std::vector<float>> audio(channels());
+				for (auto& channel : audio)
+					channel.reserve(static_cast<size_t>(to - from));
+				scan(from, to,
+					[&audio](const float* frames, size_t count, size_t channels)
+					{
+						for (size_t i = 0; i < count; ++i)
+							for (size_t c = 0; c < channels; ++c)
+								audio[c].push_back(frames[(i * channels) + c]);
+					});
+				return audio;
+			}
+
+			void write(const std::vector<std::vector<float>>& audio)
+			{
+				const size_t frames = audio.front().size();
+				std::vector<float> buffer(g_block * channels());
+				for (size_t at = 0; at < frames; at += g_block)
+				{
+					m_job.checkCancelled();
+					const size_t count = std::min(g_block, frames - at);
+					for (size_t i = 0; i < count; ++i)
+						for (size_t c = 0; c < channels(); ++c)
+							buffer[(i * channels()) + c] = audio[c][at + i];
+					m_writer->write(buffer.data(), count);
+					advance(count);
+				}
+			}
+
+			void close() { m_writer->close(); }
+
+		private:
+			size_t read(std::vector<float>& buffer, time::Samples at, time::Samples to)
+			{
+				m_job.checkCancelled();
+				const auto wanted = static_cast<size_t>(std::min<time::Samples>(g_block, to - at));
+				const size_t count = m_reader->read(buffer.data(), wanted);
+				require(count != 0, "file ends before the requested range");
+				return count;
+			}
+
+			template <typename Feed> void scan(time::Samples from, time::Samples to, Feed feed)
+			{
+				m_reader->seek(from);
+				std::vector<float> buffer(g_block * channels());
+				for (time::Samples at = from; at < to;)
+				{
+					const size_t count = read(buffer, at, to);
+					feed(buffer.data(), count, channels());
+					at += static_cast<time::Samples>(count);
+				}
+			}
+
+			void advance(size_t frames)
+			{
+				m_progress.done += static_cast<time::Samples>(frames);
+				m_job.progress(
+					0.95 * static_cast<double>(m_progress.done) / static_cast<double>(m_progress.total), m_input.path);
+			}
+
+			MediaFile m_input;
+			JobContext& m_job;
+			Progress& m_progress;
+			std::unique_ptr<AudioFileReader> m_reader;
+			std::unique_ptr<AudioFileWriter> m_writer;
+		};
+
+		// Runs one process over its section of the input. Frames before and after it pass unchanged.
+		void renderStage(Stage& stage, const OfflineProcess& process, const MediaFile& input)
+		{
+			const Json settings = Json::parse(process.settings);
+			const std::string& type = process.type;
+			const time::Samples start = process.start;
+			const time::Samples end = process.end;
+			const size_t channels = stage.channels();
+			const auto frameCount = static_cast<double>(end - start);
+			// Multiplies each frame's channels by gain(frame in the section, count since its start).
+			const auto scale = [&](const std::function<double(time::Samples)>& gain)
+			{
+				stage.transform(start, end,
+					[&](float* frames, size_t count, time::Samples first)
+					{
+						for (size_t i = 0; i < count; ++i)
+						{
+							const auto factor = static_cast<float>(gain(first + static_cast<time::Samples>(i)));
+							for (size_t c = 0; c < channels; ++c)
+								frames[(i * channels) + c] *= factor;
+						}
+					});
+			};
+			stage.copy(0, start);
+			if (type == "gain")
+			{
+				const double gain = dbToGain(settings.at("gain").get<double>());
+				scale([gain](time::Samples) { return gain; });
+			}
+			else if (type == "normalize")
+			{
+				const double level = settings.at("level").get<double>();
+				double gain = 1.0;
+				if (settings.at("mode") == "peak")
+				{
+					if (const double peak = stage.peak(start, end); peak > 0.0)
+						gain = dbToGain(level) / peak;
+				}
+				else if (const auto loudness =
+							 analysis::integratedLoudness(stage.channelsOf(start, end), input.sampleRate))
+				{
+					gain = dbToGain(level - *loudness); // none for audio shorter than 0.4 s: left as it is
+				}
+				scale([gain](time::Samples) { return gain; });
+			}
+			else if (type == "reverse")
+			{
+				stage.reverse(start, end);
+			}
+			else if (type == "silence")
+			{
+				scale([](time::Samples) { return 0.0; });
+			}
+			else if (type == "fadeIn" || type == "fadeOut")
+			{
+				const FadeShape shape =
+					fadeShapeFromName(settings.at("shape").get<std::string>()).value_or(FadeShape::Linear);
+				if (type == "fadeIn")
+					scale([&](time::Samples frame)
+						{ return fadeGain(shape, static_cast<double>(frame - start) / frameCount); });
+				else
+					scale([&](time::Samples frame)
+						{ return fadeGain(shape, 1.0 - (static_cast<double>(frame - start + 1) / frameCount)); });
+			}
+			else if (type == "invertPhase")
+			{
+				const std::string which = settings.at("channels").get<std::string>();
+				const size_t only = which == "left" ? 0 : 1;
+				stage.transform(start, end,
+					[&](float* frames, size_t count, time::Samples)
+					{
+						for (size_t i = 0; i < count; ++i)
+							for (size_t c = 0; c < channels; ++c)
+								if (which == "all" || c == only)
+									frames[(i * channels) + c] = -frames[(i * channels) + c];
+					});
+			}
+			else if (type == "dcOffset")
+			{
+				const std::vector<double> offsets = stage.means(start, end);
+				stage.transform(start, end,
+					[&](float* frames, size_t count, time::Samples)
+					{
+						for (size_t i = 0; i < count; ++i)
+							for (size_t c = 0; c < channels; ++c)
+								frames[(i * channels) + c] =
+									static_cast<float>(static_cast<double>(frames[(i * channels) + c]) - offsets[c]);
+					});
+			}
+			else if (type == "envelope")
+			{
+				std::vector<GainPoint> points;
+				for (const Json& point : settings.at("points"))
+				{
+					const double volume = point.at("volume").get<double>();
+					points.push_back({point.at("position").get<time::Samples>(),
+						volume <= g_minEventVolume ? 0.0 : dbToGain(volume), point.at("curve").get<double>()});
+				}
+				scale([&points](time::Samples frame) { return curveGain(points, static_cast<double>(frame)); });
+			}
+			else if (type == "stereoFlip")
+			{
+				const std::string mode = settings.at("mode").get<std::string>();
+				stage.transform(start, end,
+					[&mode](float* frames, size_t count, time::Samples)
+					{
+						for (size_t i = 0; i < count; ++i)
+						{
+							float& left = frames[i * 2];
+							float& right = frames[(i * 2) + 1];
+							if (mode == "flipLeftRight")
+								std::swap(left, right);
+							else if (mode == "leftToStereo")
+								right = left;
+							else if (mode == "rightToStereo")
+								left = right;
+							else
+								left = right = mode == "merge" ? (left + right) * 0.5F : (right - left) * 0.5F;
+						}
+					});
+			}
+			else if (type == "pitchShift")
+			{
+				dsp::StretchSettings stretch;
+				stretch.channels = input.channels;
+				stretch.sampleRate = input.sampleRate;
+				stretch.preset = dsp::stretchPresetFromString(settings.at("preset").get<std::string>())
+									 .value_or(dsp::StretchPreset::Quality);
+				stretch.semitones = settings.at("semitones").get<double>();
+				stretch.cents = settings.at("cents").get<double>();
+				stretch.preserveFormants = settings.at("formants").get<bool>();
+				const std::vector<std::vector<float>> shifted =
+					dsp::stretch(stage.channelsOf(start, end), stretch, [&stage] { stage.checkCancelled(); });
+				require(shifted.front().size() == static_cast<size_t>(end - start),
+					"the pitch shift changed the section's length");
+				stage.write(shifted);
+			}
+			else
+			{
+				throw std::invalid_argument("unknown offline process " + type);
+			}
+			stage.copy(end, input.length);
+			stage.close();
+		}
+
+		// The stack's active processes, in order, from the source file into one new file each; the last one is the
+		// result, the others are deleted as the next is made. Then clip.applyProcessing makes it the clip's file.
+		Json renderStack(JobContext& job, const MediaFile& source, const std::vector<OfflineProcess>& stack,
+			const std::filesystem::path& folder, Json parameters)
+		{
+			std::vector<std::string> written;
+			try
+			{
+				const auto active = std::count_if(
+					stack.begin(), stack.end(), [](const OfflineProcess& process) { return !process.bypass; });
+				Progress progress{0, source.length * std::max<std::ptrdiff_t>(1, active)};
+				job.progress(0.0, source.path);
+				MediaFile current = source;
+				for (const OfflineProcess& process : stack)
+				{
+					if (process.bypass)
+						continue;
+					job.checkCancelled();
+					std::filesystem::create_directories(folder);
+					MediaFile next = source;
+					next.path = createFreeFile(folder, "Processed.wav").u8string();
+					written.push_back(next.path);
+					{
+						Stage stage(current, next.path, job, progress);
+						renderStage(stage, process, current);
+					}
+					if (written.size() > 1)
+					{
+						removeFiles({written.front()});
+						written.erase(written.begin());
+					}
+					current = next;
+				}
+				job.checkCancelled();
+				if (!written.empty())
+					parameters["rendered"] = {{"path", current.path}, {"sampleRate", current.sampleRate},
+						{"channels", current.channels}, {"length", current.length}};
+				return job.command("clip.applyProcessing", parameters);
+			}
+			catch (const AudioFileError& error)
+			{
+				removeFiles(written);
+				throw CommandError(error.what());
+			}
+			catch (const std::invalid_argument& error)
+			{
+				removeFiles(written);
+				throw CommandError(error.what());
+			}
+			catch (...)
+			{
+				removeFiles(written);
+				throw;
+			}
+		}
+
+		// Commands
+
+		const Clip& clipOf(const Project& project, const Json& parameters)
+		{
+			const auto id = parameters.at("clip").get<ObjectId>();
+			const auto found = project.clips.find(id);
+			require(found != project.clips.end(), "no clip " + std::to_string(id));
+			return found->second;
+		}
+
+		// Processing changes what every event of the clip plays: none may be locked, nor on a frozen track or in a
+		// locked part.
+		void requireEditable(const Project& project, const Clip& clip)
+		{
+			forEveryAudioEvent(project,
+				[&](const AudioEvent& event)
+				{
+					if (event.clip != clip.id)
+						return;
+					require(!event.lock, "an audio event that plays the clip is locked");
+					require(!project.trackById.at(event.track).frozen, "a track that plays the clip is frozen");
+				});
+			forEveryEventAndPart(
+				project, [](const auto&, bool) {},
+				[&](const AudioPart& part, bool)
+				{
+					if (part.lock)
+						forEveryAudioEvent(project,
+							[&](const AudioEvent& event)
+							{
+								require(event.clip != clip.id || event.part != part.id,
+									"an audio part that plays the clip is locked");
+							});
+				},
+				[](const auto&, bool) {});
+		}
+
+		std::vector<OfflineProcess>::iterator processOf(Clip& clip, const Json& parameters)
+		{
+			const auto id = parameters.at("process").get<ObjectId>();
+			const auto found = std::find_if(clip.processes.begin(), clip.processes.end(),
+				[id](const OfflineProcess& process) { return process.id == id; });
+			require(found != clip.processes.end(),
+				"clip " + std::to_string(clip.id) + " has no process " + std::to_string(id));
+			return found;
+		}
+
+		// Starts the job that renders stack as clip's processes. The stack is checked; the source file is the clip's
+		// own while it has no processes, else its sourceMedia.
+		Json startRender(ProjectModel& model, Engine& engine, CommandContext& context, const Clip& clip,
+			std::vector<OfflineProcess> stack)
+		{
+			const Project& project = model.project();
+			requireEditable(project, clip);
+			const MediaFile source = project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
+			const bool render =
+				std::any_of(stack.begin(), stack.end(), [](const OfflineProcess& process) { return !process.bypass; });
+			std::filesystem::path folder;
+			if (render)
+			{
+				folder = model.file().empty() ? unsavedMediaFolder(engine.settingsDirectory())
+											  : mediaFolderFor(std::filesystem::u8path(model.file()));
+				require(!folder.empty(), "there is no folder for the processed audio: save the project first");
+			}
+			Json processes = Json::array();
+			for (const OfflineProcess& process : stack)
+				processes.push_back(toJson(process));
+			const Json parameters = {{"clip", clip.id}, {"revision", context.call("project.revision").at("revision")},
+				{"processes", std::move(processes)}};
+			return engine.startJob("clip.process",
+				[source, stack = std::move(stack), folder = std::move(folder), parameters](JobContext& job)
+				{ return renderStack(job, source, stack, folder, parameters); });
+		}
+
+		Json applyProcessing(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			require(context.internal(), "only a processing job can apply its result");
+			require(context.call("project.revision").at("revision") == parameters.at("revision"),
+				"project changed meanwhile; process again");
+			const auto found = project.clips.find(parameters.at("clip").get<ObjectId>());
+			require(found != project.clips.end(), "no clip");
+			Clip& clip = found->second;
+			std::vector<OfflineProcess> stack;
+			for (const Json& item : parameters.at("processes"))
+			{
+				stack.push_back(offlineProcessFromJson(item, 0));
+				if (stack.back().id == 0)
+					stack.back().id = project.newId();
+			}
+			const ObjectId original = clip.sourceMedia != 0 ? clip.sourceMedia : clip.media;
+			clip.sourceMedia = stack.empty() ? 0 : original;
+			clip.media = original;
+			if (parameters.contains("rendered"))
+			{
+				const Json& file = parameters.at("rendered");
+				const MediaFile media{project.newId(), file.at("path").get<std::string>(),
+					file.at("sampleRate").get<double>(), file.at("channels").get<int>(),
+					file.at("length").get<time::Samples>()};
+				project.media[media.id] = media;
+				context.emit("media.added", {{"media", toJson(media)}});
+				clip.media = media.id;
+			}
+			clip.processes = std::move(stack);
+			context.emit("clip.changed", {{"clip", toJson(project, clip)}});
+			return {{"clip", clip.id}, {"media", clip.media}, {"processes", toJson(project, clip).at("processes")}};
+		}
+	}
+
+	bool isOfflineProcessType(const std::string& type)
+	{
+		const std::vector<std::string> types = processTypes();
+		return std::find(types.begin(), types.end(), type) != types.end();
+	}
+
+	std::string normalizedOfflineSettings(
+		const std::string& type, const std::string& settings, int channels, time::Samples length)
+	{
+		return normalizedSettings(type, Json::parse(settings), channels, length).dump();
+	}
+
+	void registerOfflineProcessingCommands(ProjectModel& model, Engine& engine)
+	{
+		const Json integer = {{"type", "integer"}};
+		const Json boolean = {{"type", "boolean"}};
+		const Json processJson = {{"type", "object"}};
+		const Json jobResult = objectSchema({{"job", Jobs::schema()}}, {"job"});
+		const std::string settingsText =
+			"settings by type (what isn't given has its default): gain {gain: dB, -50 to 20, 0}; normalize {mode: "
+			"peak or loudness, level: dBFS -50 to 0 (0) or LUFS -34 to 0 (-23); loudness leaves audio shorter than "
+			"0.4 s as it is}; reverse, silence and dcOffset have none; fadeIn and fadeOut {shape: a fade shape "
+			"name, linear}; invertPhase {channels: all, left or right}; envelope {points: [{position: clip frame, "
+			"volume: dB, curve: -1 to 1}], the clip's gain along them}; stereoFlip {mode: flipLeftRight, "
+			"leftToStereo, rightToStereo, merge (the mean) or subtract (half of right minus left)}; pitchShift "
+			"{semitones, cents, timeCorrection: true (the only one for now: the clip keeps its length), preset: a "
+			"stretch preset name, formants: keeps the spectral envelope}. ";
+		const std::string jobText =
+			"Renders the clip's processes, in order, from its source file into one new 32-bit float WAV file in the "
+			"media folder (the folder of recordings for a project without a file: save it first if there is none) "
+			"as a cancellable job; the source file is never written. Returns a job; its result has clip, media (the "
+			"file the clip plays now) and processes. One undo step. All events that play the clip hear it: shared "
+			"copies are processed together. Locked or frozen events refuse, and so does a change of the project "
+			"while the job runs. Emits media.added and clip.changed. Not usable inside history.transaction. ";
+
+		model.addEdit(engine,
+			{"clip.applyProcessing", 1,
+				"Internal offline processing job edit: makes processes the clip's stack and the rendered file the "
+				"clip's "
+				"media at revision. Engine-posted work only; clients use clip.addProcess and its siblings.",
+				objectSchema({{"clip", integer}, {"revision", integer}, {"processes", {{"type", "array"}}},
+								 {"rendered", {{"type", "object"}}}},
+					{"clip", "revision", "processes"}),
+				objectSchema({{"clip", integer}, {"media", integer}, {"processes", {{"type", "array"}}}},
+					{"clip", "media", "processes"}),
+				false},
+			"Offline processing",
+			[](Project& project, CommandContext& context) { return applyProcessing(project, context); });
+
+		engine.registerCommand(
+			{"clip.addProcess", 1,
+				"Adds a built-in audio process to a clip's offline processing (reference "
+				"manual pp. 575-598) at index (default: the end of the stack, whose processes run in order on the "
+				"clip's original audio). type: " +
+					Json(processTypes()).dump() + "; " + settingsText +
+					"start and end, in clip frames, are the section it works on "
+					"(default: the whole clip). " +
+					jobText,
+				objectSchema({{"clip", integer}, {"type", {{"type", "string"}, {"enum", processTypes()}}},
+								 {"settings", processJson}, {"start", integer}, {"end", integer}, {"index", integer}},
+					{"clip", "type"}),
+				jobResult, false},
+			[&model, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const Project& project = model.project();
+				const Clip& clip = clipOf(project, parameters);
+				const MediaFile& media = project.media.at(clip.media);
+				OfflineProcess process;
+				process.type = parameters.at("type").get<std::string>();
+				process.start = parameters.value("start", time::Samples{0});
+				process.end = parameters.value("end", media.length);
+				require(process.start >= 0 && process.start < process.end && process.end <= media.length,
+					"start and end must be within the clip (0 to " + std::to_string(media.length) +
+						"), start before end");
+				process.settings = normalizedSettings(
+					process.type, parameters.value("settings", Json::object()), media.channels, media.length)
+									   .dump();
+				std::vector<OfflineProcess> stack = clip.processes;
+				const auto index = parameters.value("index", static_cast<int64_t>(stack.size()));
+				require(index >= 0 && index <= static_cast<int64_t>(stack.size()),
+					"index must be from 0 to " + std::to_string(stack.size()));
+				stack.insert(stack.begin() + index, std::move(process));
+				return startRender(model, engine, context, clip, std::move(stack));
+			});
+
+		engine.registerCommand(
+			{"clip.setProcess", 1,
+				"Changes a process of a clip's offline processing (reference manual pp. 586-587): its settings (all "
+				"of them: what isn't given has its default), the section it works on with start and end, or bypass, "
+				"which plays the clip without it. " +
+					settingsText + jobText,
+				objectSchema({{"clip", integer}, {"process", integer}, {"settings", processJson}, {"start", integer},
+								 {"end", integer}, {"bypass", boolean}},
+					{"clip", "process"}),
+				jobResult, false},
+			[&model, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Clip clip = clipOf(model.project(), parameters);
+				const MediaFile& media = model.project().media.at(clip.media);
+				OfflineProcess& process = *processOf(clip, parameters);
+				process.bypass = parameters.value("bypass", process.bypass);
+				process.start = parameters.value("start", process.start);
+				process.end = parameters.value("end", process.end);
+				require(process.start >= 0 && process.start < process.end && process.end <= media.length,
+					"start and end must be within the clip (0 to " + std::to_string(media.length) +
+						"), start before end");
+				process.settings = normalizedSettings(process.type,
+					parameters.contains("settings") ? parameters.at("settings") : Json::parse(process.settings),
+					media.channels, media.length)
+									   .dump();
+				return startRender(model, engine, context, clip, clip.processes);
+			});
+
+		engine.registerCommand(
+			{"clip.removeProcess", 1,
+				"Removes a process from a clip's offline processing, or with all, every one: the audio is then as if "
+				"the process had never been added; without processes the clip plays its original file again, "
+				"bit for bit (reference manual p. 587). " +
+					jobText,
+				objectSchema({{"clip", integer}, {"process", integer}, {"all", boolean}}, {"clip"}), jobResult, false},
+			[&model, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Clip clip = clipOf(model.project(), parameters);
+				require(parameters.contains("process") != parameters.value("all", false),
+					"give a process to remove, or all");
+				if (parameters.contains("process"))
+				{
+					clip.processes.erase(processOf(clip, parameters));
+				}
+				else
+				{
+					require(!clip.processes.empty(), "the clip has no offline processing");
+					clip.processes.clear();
+				}
+				return startRender(model, engine, context, clip, clip.processes);
+			});
+
+		engine.registerCommand(
+			{"clip.moveProcess", 1,
+				"Moves a process of a clip's offline processing to index in the stack (reference manual p. 587): the "
+				"processes run in order. " +
+					jobText,
+				objectSchema(
+					{{"clip", integer}, {"process", integer}, {"index", integer}}, {"clip", "process", "index"}),
+				jobResult, false},
+			[&model, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Clip clip = clipOf(model.project(), parameters);
+				const OfflineProcess moved = *processOf(clip, parameters);
+				const auto index = parameters.at("index").get<int64_t>();
+				require(index >= 0 && index < static_cast<int64_t>(clip.processes.size()),
+					"index must be from 0 to " + std::to_string(clip.processes.size() - 1));
+				clip.processes.erase(processOf(clip, parameters));
+				clip.processes.insert(clip.processes.begin() + index, moved);
+				return startRender(model, engine, context, clip, clip.processes);
+			});
+
+		model.addEdit(engine,
+			{"clip.makeProcessingPermanent", 1,
+				"Makes a clip's offline processing permanent (reference manual pp. 588-589): the rendered file is "
+				"the clip's file for good, the processes and the link to the original file are gone, and the original "
+				"stays in the pool. One undo step, which brings the processes back. Emits clip.changed.",
+				objectSchema({{"clip", integer}}, {"clip"}), objectSchema({{"clip", integer}}, {"clip"}), false},
+			"Make offline processing permanent",
+			[](Project& project, CommandContext& context)
+			{
+				const auto found = project.clips.find(context.parameters().at("clip").get<ObjectId>());
+				require(found != project.clips.end(), "no clip");
+				Clip& clip = found->second;
+				require(!clip.processes.empty(), "the clip has no offline processing");
+				clip.processes.clear();
+				clip.sourceMedia = 0;
+				context.emit("clip.changed", {{"clip", toJson(project, clip)}});
+				return Json{{"clip", clip.id}};
+			});
+	}
+}

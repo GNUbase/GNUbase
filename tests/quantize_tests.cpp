@@ -559,8 +559,11 @@ TEST_CASE("note values and quantize settings read and write JSON", "[unit]")
 	settings.groove = grooveAt({0, quarters(1)});
 	settings.groove->points[1].velocity = 1234;
 	settings.preQuantize = NoteValue{16, NoteValueKind::Straight};
+	settings.moveControllers = true;
 	const QuantizeSettings back = quantizeSettingsFromJson(toJson(settings));
 	CHECK(toJson(back) == toJson(settings));
+	CHECK(back.moveControllers == true);
+	CHECK(quantizeSettingsFromJson({{"strength", 0.5}}, settings).moveControllers);
 	REQUIRE(back.groove.has_value());
 	CHECK(back.groove.value_or(Groove{}).points.at(1).velocity == 1234);
 
@@ -642,6 +645,51 @@ namespace
 			return result;
 		}
 
+		// The part's controller events, sorted by position.
+		std::vector<Json> controllers(ObjectId part)
+		{
+			const Json project = run(client, "project.get");
+			std::vector<Json> result;
+			for (const Json& p : project.at("midiParts"))
+				if (p.at("id") == part)
+					for (const Json& controller : p.at("controllers"))
+						result.push_back(controller);
+			std::sort(result.begin(), result.end(),
+				[](const Json& a, const Json& b) { return a.at("position") < b.at("position"); });
+			return result;
+		}
+
+		std::vector<Ticks> controllerPositions(ObjectId part)
+		{
+			std::vector<Ticks> result;
+			for (const Json& controller : controllers(part))
+				result.push_back(controller.at("position").get<Ticks>());
+			return result;
+		}
+
+		std::vector<ObjectId> addControllers(ObjectId part, const std::vector<Ticks>& positions)
+		{
+			Json items = Json::array();
+			for (const Ticks position : positions)
+				items.push_back({{"position", position}, {"number", 1}, {"value", 0.5}, {"channel", 0}});
+			const Json added = run(client, "controller.add", {{"part", part}, {"controllers", items}});
+			std::vector<ObjectId> ids;
+			for (const Json& controller : added.at("controllers"))
+				ids.push_back(controller.at("id").get<ObjectId>());
+			return ids;
+		}
+
+		// The controller.changed payloads the client received since it last asked.
+		std::vector<Json> controllerChanges()
+		{
+			std::vector<Json> changes;
+			while (const auto message = client.poll())
+				if (const auto* event = std::get_if<Event>(&*message);
+					event != nullptr && event->name == "controller.changed")
+					changes.push_back(event->data);
+			return changes;
+		}
+
 		size_t historySteps() { return run(client, "history.get").at("steps").size(); }
 	};
 }
@@ -667,6 +715,145 @@ TEST_CASE("quantize.apply quantizes a part on the project's grid in one undo ste
 	CHECK(f.positions(part) == std::vector<Ticks>{g_sixteenth * 3 / 10, g_sixteenth * 18 / 10});
 	run(f.client, "history.redo");
 	CHECK(f.positions(part) == std::vector<Ticks>{g_sixteenth / 2, g_sixteenth * 3 / 2});
+}
+
+TEST_CASE("quantize.apply moves MIDI controllers with their notes when Move MIDI Controllers is on", "[integration]")
+{
+	Fixture f;
+	const ObjectId part = f.addPart(0);
+	const std::vector<ObjectId> notes = f.addNotes(part, {quarters(3, 10), quarters(13, 10)});
+	// One controller inside each note's span, one at the first note's end (outside it) and one between the notes.
+	const Ticks insideFirst = quarters(35, 100);
+	const Ticks atEnd = quarters(55, 100);
+	const Ticks outside = quarters(8, 10);
+	const Ticks insideSecond = quarters(135, 100);
+	const std::vector<ObjectId> controllers = f.addControllers(part, {insideFirst, atEnd, outside, insideSecond});
+	REQUIRE(controllers.size() == 4);
+	f.controllerChanges();
+
+	SECTION("off leaves the controllers where they are, also on reset")
+	{
+		run(f.client, "quantize.apply", {{"part", part}, {"settings", {{"grid", "1/4"}}}});
+		CHECK(f.positions(part) == std::vector<Ticks>{0, quarters(1)});
+		CHECK(f.controllerPositions(part) == std::vector<Ticks>{insideFirst, atEnd, outside, insideSecond});
+		run(f.client, "quantize.reset", {{"part", part}});
+		CHECK(f.positions(part) == std::vector<Ticks>{quarters(3, 10), quarters(13, 10)});
+		CHECK(f.controllerPositions(part) == std::vector<Ticks>{insideFirst, atEnd, outside, insideSecond});
+	}
+
+	SECTION("undo and redo are one step with the notes")
+	{
+		run(f.client, "quantize.apply", {{"part", part}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+		CHECK(f.positions(part) == std::vector<Ticks>{0, quarters(1)});
+		CHECK(f.controllerPositions(part) ==
+			std::vector<Ticks>{insideFirst - quarters(3, 10), atEnd, outside, insideSecond - quarters(3, 10)});
+		run(f.client, "history.undo");
+		CHECK(f.positions(part) == std::vector<Ticks>{quarters(3, 10), quarters(13, 10)});
+		CHECK(f.controllerPositions(part) == std::vector<Ticks>{insideFirst, atEnd, outside, insideSecond});
+		run(f.client, "history.redo");
+		CHECK(f.positions(part) == std::vector<Ticks>{0, quarters(1)});
+		CHECK(f.controllerPositions(part) ==
+			std::vector<Ticks>{insideFirst - quarters(3, 10), atEnd, outside, insideSecond - quarters(3, 10)});
+	}
+
+	SECTION("on moves the controllers inside the note spans by the notes' shift and reset puts them back")
+	{
+		const size_t steps = f.historySteps();
+		const Json result = run(
+			f.client, "quantize.apply", {{"part", part}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+		CHECK(f.positions(part) == std::vector<Ticks>{0, quarters(1)});
+		CHECK(f.controllerPositions(part) ==
+			std::vector<Ticks>{insideFirst - quarters(3, 10), atEnd, outside, insideSecond - quarters(3, 10)});
+		CHECK(result.at("controllers").size() == 2);
+		CHECK(f.historySteps() == steps + 1);
+		const std::vector<Json> changes = f.controllerChanges();
+		REQUIRE(changes.size() == 1);
+		CHECK(changes[0].at("part") == part);
+		CHECK(changes[0].at("controllers").size() == 2);
+		const Json moved = f.controllers(part);
+		REQUIRE(moved.size() == 4);
+		CHECK(moved[0].at("quantizeOrigin").at("position") == insideFirst);
+		CHECK(moved[0].at("quantizeOrigin").at("movedTo") == insideFirst - quarters(3, 10));
+		CHECK(moved[0].at("quantizeOrigin").at("note") == notes[0]);
+
+		run(f.client, "quantize.reset", {{"part", part}});
+		CHECK(f.positions(part) == std::vector<Ticks>{quarters(3, 10), quarters(13, 10)});
+		CHECK(f.controllerPositions(part) == std::vector<Ticks>{insideFirst, atEnd, outside, insideSecond});
+		for (const Json& controller : f.controllers(part))
+			CHECK(!controller.contains("quantizeOrigin"));
+	}
+
+	SECTION("only the controllers of the quantized notes move")
+	{
+		run(f.client, "quantize.apply",
+			{{"part", part}, {"notes", {notes[1]}}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+		CHECK(f.positions(part) == std::vector<Ticks>{quarters(3, 10), quarters(1)});
+		CHECK(f.controllerPositions(part) ==
+			std::vector<Ticks>{insideFirst, atEnd, outside, insideSecond - quarters(3, 10)});
+	}
+
+	SECTION("ends and lengths do not move controllers")
+	{
+		run(f.client, "quantize.set", {{"settings", {{"moveControllers", true}}}});
+		run(f.client, "quantize.ends", {{"part", part}, {"settings", {{"grid", "1/4"}}}});
+		run(f.client, "quantize.lengths", {{"part", part}, {"length", "1/8"}});
+		CHECK(f.controllerPositions(part) == std::vector<Ticks>{insideFirst, atEnd, outside, insideSecond});
+	}
+
+	SECTION("an overlapping note that starts last owns the controller")
+	{
+		const ObjectId overlap = f.addPart(0);
+		const std::vector<ObjectId> both = f.addNotes(overlap, {quarters(3, 10), quarters(35, 100)});
+		run(f.client, "note.set", {{"part", overlap}, {"notes", {{{"id", both[0]}, {"length", quarters(1, 2)}}}}});
+		f.addControllers(overlap, {quarters(4, 10)});
+		f.controllerChanges();
+		run(f.client, "quantize.apply",
+			{{"part", overlap}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+		// The second note starts at 0.35 quarters and moves to 0, by 0.35; the first moves by 0.3.
+		CHECK(f.positions(overlap) == std::vector<Ticks>{0, 0});
+		CHECK(f.controllerPositions(overlap) == std::vector<Ticks>{quarters(5, 100)});
+		const Json moved = f.controllers(overlap);
+		REQUIRE(moved.size() == 1);
+		CHECK(moved[0].at("quantizeOrigin").at("note") == both[1]);
+	}
+
+	SECTION("a controller changed by hand stays on reset")
+	{
+		run(f.client, "quantize.apply", {{"part", part}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+		const std::vector<Json> moved = f.controllers(part);
+		run(f.client, "controller.set",
+			{{"part", part}, {"controllers", {{{"id", moved[0].at("id")}, {"position", quarters(3, 10)}}}}});
+		run(f.client, "quantize.reset", {{"part", part}});
+		CHECK(f.positions(part) == std::vector<Ticks>{quarters(3, 10), quarters(13, 10)});
+		CHECK(f.controllerPositions(part) == std::vector<Ticks>{quarters(3, 10), atEnd, outside, insideSecond});
+	}
+
+	SECTION("a second quantize keeps the original position for reset")
+	{
+		run(f.client, "quantize.apply", {{"part", part}, {"settings", {{"grid", "1/8"}, {"moveControllers", true}}}});
+		run(f.client, "quantize.apply", {{"part", part}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+		CHECK(f.positions(part) == std::vector<Ticks>{0, quarters(1)});
+		// The note that moved over the controller at its old end now takes it along too.
+		CHECK(f.controllerPositions(part) ==
+			std::vector<Ticks>{quarters(5, 100), quarters(5, 100), outside, insideSecond - quarters(3, 10)});
+		run(f.client, "quantize.reset", {{"part", part}});
+		CHECK(f.controllerPositions(part) == std::vector<Ticks>{insideFirst, atEnd, outside, insideSecond});
+	}
+
+	SECTION("a saved project keeps the controller origins and resets them")
+	{
+		const test::TempDir dir;
+		const std::string file = (dir.path() / "controllers.dawproject").u8string();
+		run(f.client, "quantize.apply", {{"part", part}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+		run(f.client, "project.save", {{"path", file}});
+		run(f.client, "project.new");
+		run(f.client, "project.load", {{"path", file}});
+		const ObjectId loaded = run(f.client, "project.get").at("midiParts")[0].at("id").get<ObjectId>();
+		CHECK(f.controllerPositions(loaded) ==
+			std::vector<Ticks>{insideFirst - quarters(3, 10), atEnd, outside, insideSecond - quarters(3, 10)});
+		run(f.client, "quantize.reset", {{"part", loaded}});
+		CHECK(f.controllerPositions(loaded) == std::vector<Ticks>{insideFirst, atEnd, outside, insideSecond});
+	}
 }
 
 TEST_CASE("quantize commands take a part's notes, several parts or the project's settings", "[integration]")

@@ -1618,6 +1618,21 @@ TEST_CASE("the Repeat Events and Import MIDI File dialogs have no untranslated t
 	auditAndCancel(app, "import-midi");
 }
 
+TEST_CASE("the chord track dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const Json part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 3840}}).at("part").at("id");
+	REQUIRE(app.waitUntil([&display, &part] { return showsObject(display, "midiParts", part); }));
+	select(app, display, track, {part.get<uint64_t>()});
+	run(app, "track.createChordEventsSelected");
+	auditAndCancel(app, "create-chord-events");
+	run(app, "track.mapToChordTrackSelected");
+	auditAndCancel(app, "map-to-chord-track");
+}
+
 TEST_CASE("the controller lane preset dialog has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
@@ -1929,6 +1944,16 @@ TEST_CASE(
 	REQUIRE(app.waitUntil(
 		[&] { return app.ui().dom(panel, "#device-controls .device-control", 0).at("elements").size() == 3; }));
 	audit(app, "midi-device-panel", "#midi-device-panel");
+	// Edit Panel shows the panel's controls as rows, and its message.
+	click(app, panel, "#edit-panel");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "midi-panel-editor"); }));
+	const ui::WindowId editor = shownDocument(app, "midi-panel-editor").first;
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(editor, ".control-row", 0).at("elements").size() == 3; }));
+	click(app, editor, "#add-control");
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(editor, ".control-row", 0).at("elements").size() == 4; }));
+	audit(app, "midi-panel-editor", "#midi-panel-editor");
+	click(app, editor, "#panel-editor-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-panel-editor"); }));
 	click(app, panel, "knob[control=\"1\"]");
 	app.ui().key(std::nullopt, "Up");
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", banks}, {"output", ""}});

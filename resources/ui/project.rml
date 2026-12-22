@@ -109,7 +109,7 @@
 	<!-- The toolbar's sections, which its setup pane #toolbar-setup shows, hides and orders (reference manual p. 1575). -->
 	<div id="toolbar" class="toolbar" strip="toolbar" sections="toolbar" fit="room" contextmenu="toolbar-setup">
 		<div class="toolbar-section" section="tools" data-i18n-label="toolbar.section.tools">
-			<button id="combine-selection-tools" type="toggle" class="icon-only" data-i18n-title="toolbar.combineTools"><svg class="icon" src="../icons/tool-combine-selection.svg"/></button>
+			<button id="combine-selection-tools" command="tool.combineSelectionTools" type="toggle" class="icon-only" data-i18n-title="toolbar.combineTools"><svg class="icon" src="../icons/tool-combine-selection.svg"/></button>
 			<button tool="objectSelection" tool-menu="object-selection-menu" class="icon-only" data-i18n-title="toolbar.objectSelection"><svg class="icon" src="../icons/tool-pointer.svg"/></button>
 			<button tool="rangeSelection" class="icon-only" data-i18n-title="toolbar.rangeSelection"><svg class="icon" src="../icons/tool-range.svg"/></button>
 			<button tool="comp" class="icon-only" data-i18n-title="toolbar.comp"><svg class="icon" src="../icons/tool-comp.svg"/></button>
@@ -131,17 +131,17 @@
 		<div class="toolbar-section" section="automationMode" data-i18n-label="toolbar.section.automationMode" default="hidden">
 			<button id="automation-follows-events" type="toggle" class="icon-only" data-i18n-title="toolbar.automationFollowsEvents"><svg class="icon" src="../icons/automation-follows-events.svg"/></button>
 			<button id="global-automation-mode" menu="automation-mode-menu" data-i18n-title="toolbar.globalAutomationMode" data-i18n="automationMode.latch">Auto-Latch</button>
-			<button id="open-automation-panel" class="icon-only" data-i18n-title="toolbar.openAutomationPanel" onclick="gnubase.ui.command{command = 'window.automation'}"><svg class="icon" src="../icons/layout-automation.svg"/></button>
+			<button id="open-automation-panel" command="window.automation" class="icon-only" data-i18n-title="toolbar.openAutomationPanel" onclick="gnubase.ui.command{command = 'window.automation'}"><svg class="icon" src="../icons/layout-automation.svg"/></button>
 		</div>
 		<div class="toolbar-section" section="autoScroll" data-i18n-label="toolbar.section.autoScroll">
-			<button id="auto-scroll" type="toggle" data-i18n-title="toolbar.autoScroll" data-i18n="toolbar.autoScroll"/>
+			<button id="auto-scroll" command="view.autoScroll" type="toggle" data-i18n-title="toolbar.autoScroll" data-i18n="toolbar.autoScroll"/>
 			<button id="auto-scroll-settings" class="icon-only" menu="auto-scroll-menu" data-i18n-title="toolbar.autoScrollSettings"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
 		</div>
 		<div class="toolbar-section" section="zoomPresets" data-i18n-label="toolbar.section.zoomPresets">
 			<button id="zoom-presets" class="icon-only" menu="zoom-presets-menu" data-i18n-title="toolbar.zoomPresets"><svg class="icon" src="../icons/tool-zoom.svg"/></button>
 		</div>
 		<div class="toolbar-section" section="snap" data-i18n-label="toolbar.section.snap">
-			<button id="snap" type="toggle" class="icon-only" data-i18n-title="toolbar.snap"><svg class="icon" src="../icons/general-snap.svg"/></button>
+			<button id="snap" command="edit.snap" type="toggle" class="icon-only" data-i18n-title="toolbar.snap"><svg class="icon" src="../icons/general-snap.svg"/></button>
 			<button id="snap-type" menu="snap-type-menu" data-i18n-title="toolbar.snapType" data-i18n="snapType.grid">Grid</button>
 			<button id="snap-zero-crossing" type="toggle" class="icon-only" data-i18n-title="toolbar.snapZeroCrossing"><svg class="icon" src="../icons/general-zero-crossing.svg"/></button>
 		</div>
@@ -205,8 +205,8 @@
 				<div id="track-list" class="track-list" contextmenu="track-list-menu" resizable="trackList" size="280">
 					<!-- The global track controls (reference manual p. 67) -->
 					<div class="track-list-header">
-						<button id="add-track" class="icon-only" data-i18n-title="toolbar.addTrack" onclick="gnubase.ui.command{command = 'project.addTrack'}"><svg class="icon" src="../icons/general-add.svg"/></button>
-						<button id="track-controls-settings" class="icon-only" data-i18n-title="toolbar.trackControlsSettings" onclick="gnubase.ui.command{command = 'track.controlsSettings'}"><svg class="icon" src="../icons/general-settings.svg"/></button>
+						<button id="add-track" command="project.addTrack" class="icon-only" data-i18n-title="toolbar.addTrack" onclick="gnubase.ui.command{command = 'project.addTrack'}"><svg class="icon" src="../icons/general-add.svg"/></button>
+						<button id="track-controls-settings" command="track.controlsSettings" class="icon-only" data-i18n-title="toolbar.trackControlsSettings" onclick="gnubase.ui.command{command = 'track.controlsSettings'}"><svg class="icon" src="../icons/general-settings.svg"/></button>
 					</div>
 					<!-- The track controls preset in use, and Switch Presets (reference manual p. 191) -->
 					<div class="track-list-footer">
@@ -232,7 +232,7 @@
 		<div id="right-zone" zone="right" focuszone="right" size="240" default="hidden"/>
 	</div>
 	<div id="status-line" class="strip status-line" strip="statusLine" default="hidden">
-		<span id="record-format" class="status-field" data-i18n-title="toolbar.recordFormat" onclick="gnubase.ui.command{command = 'window.projectSetup'}"/>
+		<span id="record-format" command="window.projectSetup" class="status-field" data-i18n-title="toolbar.recordFormat" onclick="gnubase.ui.command{command = 'window.projectSetup'}"/>
 		<span id="record-time" class="status-field" data-i18n-title="toolbar.maxRecordTime"/>
 		<span id="lost-device" class="status-field hidden"/>
 		<span id="silent-device" class="status-field hidden"/>

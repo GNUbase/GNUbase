@@ -106,6 +106,7 @@ add_executable(gnubase-tests
 	files_tests.cpp
 	foldermutesolo_ui_tests.cpp
 	fonts_tests.cpp
+	genericremote_tests.cpp
 	graph_tests.cpp
 	harmony_tests.cpp
 	history_tests.cpp
@@ -180,6 +181,7 @@ add_executable(gnubase-tests
 	noteexpression_tests.cpp
 	noteexpression_ui_tests.cpp
 	nudge_tests.cpp
+	offlineprocessing_tests.cpp
 	onscreenkeyboard_tests.cpp
 	parameter_tests.cpp
 	parametercontrollers_tests.cpp
@@ -199,6 +201,7 @@ add_executable(gnubase-tests
 	pool_tests.cpp
 	poolpanel_tests.cpp
 	preferences_tests.cpp
+	prefetch_tests.cpp
 	profiles_tests.cpp
 	profiles_ui_tests.cpp
 	processor_tests.cpp

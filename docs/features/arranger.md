@@ -265,6 +265,7 @@ removing them; the inspector's chain list moving steps dragged before or after a
 selected ones together and inserting an event dragged from the Arranger Events list, a drag back onto the step pressed
 or out of the list doing nothing.
 `tests/theme_tests.cpp`: every theme fills a selected arranger event.
+`tests/syncinput_tests.cpp`: arranging to an external timecode (see above).
 
 Both real-time comparisons in `tests/arranger_tests.cpp` retry runs that report playback dropouts, with at most five
 attempts and a fresh song and audio file per attempt. Each retry emits a warning. The chain-edit comparison makes its
@@ -273,4 +274,14 @@ adopts it while B plays; an attempt that misses that stretch, or is still making
 because a busy machine held up the test, is retried like one with dropouts. It compares only a capture with the edit
 made in time and without dropouts; exhausting the attempts fails the test (#1893, #1900).
 
-Not yet: arranging to an external timecode (pp. 412-413), which needs external sync (#197).
+## Arranging to an external timecode
+
+With external sync following MIDI timecode ([sync.md](sync.md), pp. 412-413), the timecode is a time along the chain:
+the steps one after the other, each as long as its event times its repeats. The master's start, a locate of it and a
+drift of more than a frame move playback to the step, repeat and position where that time falls
+(`arrangerAtChainTime`, `arrangerChainTime`, `SyncOutput::follow`). The example of the manual, events of a minute each
+and the chain A-A-B-B-C-C: 00:00:10:00 plays the first A at 10 s, 00:01:10:00 the second A at 10 s and 00:02:10:00 the
+first B at 10 s. The chain's own turns agree with the timecode, so they are left alone. A step that repeats forever
+holds all the time after it, a step that pauses is timed like one that doesn't, and after the chain playback goes on
+linearly. `tests/arranger_tests.cpp` tests the mapping and `tests/syncinput_tests.cpp` plays that example and checks
+the audio of the second A after the locate.
