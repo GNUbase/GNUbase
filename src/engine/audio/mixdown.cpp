@@ -49,9 +49,6 @@ namespace gnubase::engine
 		constexpr double g_maxTailSeconds = 30.0;
 		// Quick export's tail ends after the last sample that a 24-bit file doesn't hold as 0.
 		constexpr float g_audible = 0.5f / 8388608.0f;
-		// How much of what is before a real-time export's range renders in real time; the rest renders as fast as it
-		// can.
-		constexpr double g_realTimeLeadSeconds = 30.0;
 		constexpr size_t g_chunk = 4096; // frames per read and write of the second pass
 
 		void require(bool condition, const std::string& message)
@@ -246,32 +243,6 @@ namespace gnubase::engine
 					remapSideChain(instrumentSlot->sideChain);
 			}
 			return result;
-		}
-
-		// Where a render of a range from start begins so that what still sounds from before it is in it (reference
-		// manual p. 1490): at the first thing that plays into it. Nothing tells how far back a sound can reach: an
-		// instrument doesn't report its release, a pedal holds notes past their ends, an echo with full feedback never
-		// ends, and automation changes how long effects ring.
-		time::Samples leadStart(const RenderSnapshot& snapshot, time::Samples start)
-		{
-			// Arranger mode plays its chain, not the timeline before the range.
-			if (snapshot.arranger->plays())
-				return start;
-			time::Samples first = start;
-			for (const RenderChannel& channel : snapshot.channels)
-			{
-				for (const RenderAudioEvent& event : channel.audioEvents)
-					if (!event.muted)
-						first = std::min(first, event.start);
-				// Both lists are sorted; MIDI sends may play the notes as they are without the track's modifiers.
-				for (const auto* notes : {&channel.notes, &channel.preNotes})
-					if (!notes->empty())
-						first = std::min(first, notes->front().start);
-				for (const auto* controllers : {&channel.controllers, &channel.preControllers})
-					if (!controllers->empty())
-						first = std::min(first, controllers->front().position);
-			}
-			return std::max<time::Samples>(first, 0);
 		}
 
 		// A bus or channel being exported.
@@ -829,6 +800,13 @@ namespace gnubase::engine
 		};
 	}
 
+	double realTimeDue(uint64_t done, uint64_t lead, double rate)
+	{
+		const uint64_t paced = std::min(lead, static_cast<uint64_t>(g_realTimeLeadSeconds * rate));
+		const uint64_t unpaced = lead - paced;
+		return done > unpaced ? static_cast<double>(done - unpaced) / rate : 0.0;
+	}
+
 	Json AudioEngine::mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch)
 	{
 		// Renders [start, end) and tail frames more of the targets, which have objects and paths, into their files:
@@ -1052,9 +1030,6 @@ namespace gnubase::engine
 					}
 					uint64_t done = 0;
 					const uint64_t total = lead + static_cast<uint64_t>(end - start + tail) + longestLatency;
-					// The frames that a real-time export renders as fast as it can.
-					const uint64_t unpaced =
-						lead - std::min(lead, static_cast<uint64_t>(g_realTimeLeadSeconds * projectRate));
 					auto began = std::chrono::steady_clock::now();
 					render(total,
 						[&](uint32_t frames)
@@ -1074,15 +1049,16 @@ namespace gnubase::engine
 							}
 							done += frames;
 							// Real time: a block is ready when its last frame would have played, so the export takes
-							// as long as playback does. Cancelling stops the wait.
+							// as long as playback does; the clock starts where the paced part does. Cancelling stops
+							// the wait.
 							if (format.realTime)
 							{
-								if (done <= unpaced)
+								const double seconds = realTimeDue(done, lead, projectRate);
+								if (seconds == 0.0)
 									began = std::chrono::steady_clock::now();
 								const auto due = began +
 									std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-										std::chrono::duration<double>(
-											static_cast<double>(done - std::min(done, unpaced)) / projectRate));
+										std::chrono::duration<double>(seconds));
 								while (std::chrono::steady_clock::now() < due)
 								{
 									if (job != nullptr)
@@ -1280,7 +1256,11 @@ namespace gnubase::engine
 					target.created = static_cast<bool>(detail::openFile(target.path.u8string(), "wbx"));
 				}
 			}
-			const time::Samples begin = parameters.value("leadIn", false) ? leadStart(snapshot, start) : start;
+			// With leadIn from the project's start, so that the files have what still sounds from before the range and
+			// every free-running state as an export from 0 has them (reference manual p. 1490): nothing tells how far
+			// back either reaches. Arranger mode plays its chain, not the timeline before the range.
+			const bool fromZero = parameters.value("leadIn", false) && !snapshot.arranger->plays();
+			const time::Samples begin = fromZero ? std::min<time::Samples>(start, 0) : start;
 			Json result = exportRange(context, targets, begin, start, end, tail, format, point);
 			reserved.done = true;
 			return result;
@@ -1510,10 +1490,12 @@ namespace gnubase::engine
 				"latency up to that point), so it starts at start and lines up with the project timeline. tail "
 				"renders up to that many seconds (0 to 60) after end, ending after the last sample a 24-bit file "
 				"doesn't hold as silence. What still sounds at start from before it, such as reverb, echoes and "
-				"releases, is in the files (reference manual p. 1490): the render plays from the first event, note or "
-				"controller before start and leaves out what comes before start; mute an event to keep its tail out. "
-				"In arranger mode it plays from start. namingScheme names the files by attributes instead (see "
-				"mixdown.namingPreview); name stays the one the name attribute adds. realTime (default false) "
+				"releases, is in the files (reference manual p. 1490): the render plays from the project's start and "
+				"leaves out what comes before start, so a late range takes about as long as the project up to its end; "
+				"mute an event to keep its tail out. In arranger mode it plays from start. namingScheme names the "
+				"files "
+				"by attributes instead (see mixdown.namingPreview); name stays the one the name attribute adds. "
+				"realTime (default false) "
 				"renders as slowly as playback would take, from up to 30 s before start, with the plugins in real-time "
 				"mode instead of offline "
 				"mode, for plugins that need time to settle (reference manual p. 1485). The transport and its "
