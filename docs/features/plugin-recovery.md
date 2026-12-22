@@ -31,8 +31,13 @@ keeps playing. `plugin.recovered` follows with the `instance` and plugin id when
 with, the state a move between host processes saved, and every state that `State::saveState` returned. Reloading loads
 those bytes, so the plugin comes back where it was when the state was saved, not at its defaults. Parameter changes
 made after that state was saved are dropped, because the state has their values. If the engine never saved a state, the
-reloaded plugin gets the parameter values the engine's mirror last knew, with its first block. A reloaded plugin gets a
-reset with its first block, so no note hangs.
+reloaded plugin gets the parameter values the engine's mirror last knew with its first blocks, as many per block as it
+has room for beside the block's own events; a state saved before the plugin processes has them all. A reloaded plugin
+gets a reset with its first block, so no note hangs.
+
+A plugin that failed before or while it was activated, or whose slot was deactivated or prepared for another sample
+rate since, is not active after the reload. The proxy then asks the engine for a restart (`Host::requestRestart`), and
+the slot activates it for the current sample rate and block size, unless the slot is switched off.
 
 The state is the same one the plugin manager and the project's slots keep for a plugin; storing it in the project
 file is #72. A plugin host process that is stuck in a plugin can't save a state itself, which is why the engine keeps
@@ -76,6 +81,8 @@ UI's only part in the recovery: it does everything through engine commands and e
   new host, and checks the repeat count, the `blocklisted` flag and the entry in `plugins.get`. "a crash of a host that
   runs several plugins is counted against none of them" and "a hang counts against the plugin that caused it, not the
   others of its host" put two plugins in one processor and check that only the culprit, if any, is counted.
+- `tests/pluginslots_tests.cpp`: a plugin that crashed in `activate` or failed while its slot was off processes after
+  the reload, a switched-off one stays off, and a plugin with 5000 parameters gets every value back.
 - `tests/pluginrecovery_ui_tests.cpp`: the project window shows the notice for a failed plugin, Reload sends
   `pluginhost.reload`, the plugin recovers in a new host process and the notice closes, with the engine still running.
   "a failed reload's error stays in the plugin notice" makes the reload fail and checks that the error shows in the

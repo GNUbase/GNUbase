@@ -62,6 +62,9 @@ namespace gnubase::plugin::remote
 				[](const ParamInfo& x, const ParamInfo& y) { return x.id == y.id; });
 		}
 
+		// The parameter values a block or a flush has room for: the host's event list keeps the rest for ends.
+		constexpr size_t g_maxValues = g_maxEvents - (g_maxEvents / 8);
+
 		// Ends the marking of the parameters that change during a move or a rescan, however it ends.
 		class Tracking
 		{
@@ -355,7 +358,7 @@ namespace gnubase::plugin::remote
 			logging::warning("Cannot activate the plugin {}: {}", m_id, error);
 			return false;
 		}
-		applyInfo(info, false);
+		applyInfo(info, current->resync); // values that still go to it are newer than its own
 		fetchRemoteControls(*current);
 		m_flags = 0;
 		m_processing = false;
@@ -851,16 +854,22 @@ namespace gnubase::plugin::remote
 		}
 	}
 
-	bool RemotePlugin::resync(Binding& binding, const EventList* in, uint32_t& count) noexcept
+	bool RemotePlugin::resync(Binding& binding, const EventList& in, uint32_t& count) noexcept
 	{
 		// The parameters that changed while the instance moved, at the block's start, with the mirror's values.
 		if (!binding.resync.exchange(false, std::memory_order_acq_rel))
 			return true;
-		(void)in;
+		size_t room = g_maxValues - std::min(in.size(), g_maxValues);
 		for (const auto& [id, index] : m_paramIndex)
 		{
 			if (!m_dirty[index].load())
 				continue;
+			if (room == 0)
+			{
+				binding.resync.store(true, std::memory_order_release); // the rest goes with the next blocks
+				return true;
+			}
+			--room;
 			if (m_rescanning.load())
 				m_changed[index].store(true);
 			if (!m_dirty[index].exchange(false))
@@ -881,26 +890,34 @@ namespace gnubase::plugin::remote
 	{
 		if (!binding.resync.exchange(false, std::memory_order_acq_rel))
 			return true; // the audio thread sent them
-		EventList events(m_paramIndex.size() + 1, 0, 0);
+		EventList events(g_maxValues, 0, 0);
+		do
 		{
-			const std::scoped_lock lock(m_mutex);
-			for (const auto& [id, index] : m_paramIndex)
+			events.clear();
 			{
-				if (!m_dirty[index].exchange(false, std::memory_order_relaxed))
-					continue;
-				Event event;
-				event.type = EventType::ParamValue;
-				event.param = id;
-				event.value = m_values[index].load(std::memory_order_relaxed);
-				events.push(event);
+				const std::scoped_lock lock(m_mutex);
+				for (const auto& [id, index] : m_paramIndex)
+				{
+					if (events.size() == events.capacity())
+						break;
+					if (!m_dirty[index].exchange(false, std::memory_order_relaxed))
+						continue;
+					Event event;
+					event.type = EventType::ParamValue;
+					event.param = id;
+					event.value = m_values[index].load(std::memory_order_relaxed);
+					events.push(event);
+				}
 			}
-		}
-		if (events.empty())
-			return true;
-		Writer writer;
-		write(writer, events);
-		if (call(binding, Message::FlushParams, writer.data(), m_deadlines.query).ok)
-			return true;
+			if (events.empty())
+				return true;
+			Writer writer;
+			write(writer, events);
+			if (!call(binding, Message::FlushParams, writer.data(), m_deadlines.query).ok)
+				break;
+			if (events.size() < events.capacity())
+				return true;
+		} while (true);
 		// It started processing meanwhile: its first block takes them.
 		const std::scoped_lock lock(m_mutex);
 		for (const Event& event : events)
@@ -1034,7 +1051,7 @@ namespace gnubase::plugin::remote
 			if (sent)
 				sentMessage(sizeof(TransportSegment));
 		}
-		sent = sent && resync(binding, &in, count) && sendActivations(audio, count) && sendEvents(audio, in, count);
+		sent = sent && resync(binding, in, count) && sendActivations(audio, count) && sendEvents(audio, in, count);
 		if (!sent) // the host doesn't read its event ring
 		{
 			fail(Failure::Protocol, true);
@@ -1825,6 +1842,8 @@ namespace gnubase::plugin::remote
 	{
 		rt::assertNotRealtime("RemotePlugin::saveState");
 		const std::scoped_lock calls(m_callMutex);
+		if (!m_processing.load(std::memory_order_acquire))
+			flushResync(*binding()); // values that wait for a block belong to the state
 		Writer writer;
 		writer.u8(static_cast<uint8_t>(context));
 		const HostConnection::Reply reply = call(*binding(), Message::SaveState, writer.data(), m_deadlines.job);
@@ -1947,7 +1966,11 @@ namespace gnubase::plugin::remote
 			return true;
 		}
 
-		// From the state's saving on, every parameter that changes is marked, so the new instance gets it.
+		// From the state's saving on, every parameter that changes is marked, so the new instance gets it. So are those
+		// that the old one still waits for.
+		if (!m_processing.load(std::memory_order_acquire))
+			flushResync(*old);
+		if (!old->resync)
 		{
 			const std::scoped_lock lock(m_mutex);
 			for (size_t i = 0; i < m_paramIndex.size(); ++i)
@@ -2040,7 +2063,7 @@ namespace gnubase::plugin::remote
 	bool RemotePlugin::reload(std::shared_ptr<HostConnection> host, std::string& error)
 	{
 		rt::assertNotRealtime("RemotePlugin::reload");
-		const std::scoped_lock calls(m_callMutex);
+		std::unique_lock calls(m_callMutex);
 		if (failure() == Failure::None)
 		{
 			error = "the plugin didn't fail";
@@ -2080,7 +2103,7 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 
-		// Take over between two blocks. A plugin without a saved state gets the mirror's values with its first block.
+		// Take over between two blocks. A plugin without a saved state gets the mirror's values with its first blocks.
 		if (!restoring)
 		{
 			const std::scoped_lock lock(m_mutex);
@@ -2109,6 +2132,12 @@ namespace gnubase::plugin::remote
 		release(*old);
 		sendTrackInfo(*fresh);
 		m_epoch.fetch_add(1, std::memory_order_acq_rel);
+		// One that failed before it was active, or was deactivated since, stays inactive here: the engine activates it
+		// if it wants it active. Outside m_callMutex, as in refresh.
+		const bool wasActive = old->active;
+		calls.unlock();
+		if (!wasActive && m_host != nullptr)
+			m_host->requestRestart();
 		return true;
 	}
 }

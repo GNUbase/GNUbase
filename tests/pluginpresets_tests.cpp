@@ -1384,8 +1384,7 @@ TEST_CASE("listing a hosted plugin's presets leaves only the slot's instance in 
 	engine.pluginManager().noteLoaded({"test:synth", "", "GNUbase"}, descriptor);
 	Client client(engine);
 	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
-	const ObjectId channel =
-		run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId channel = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id").get<ObjectId>();
 	run(client, "channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
 	engine.pluginHosts().run([] {}).get(); // the slot's instance is made
 	CHECK(presetsReady(client, channel, "test:synth").at("presets").size() == 2);

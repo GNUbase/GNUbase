@@ -288,7 +288,7 @@ namespace gnubase::plugin::remote
 			uint32_t inputChannels = 0;
 			uint32_t outputChannels = 0;
 			bool started = false;            // audio thread: the instance processes (Start sent)
-			std::atomic<bool> resync{false}; // the dirty parameters still go to it (moveTo)
+			std::atomic<bool> resync{false}; // the dirty parameters still go to it (moveTo, reload)
 		};
 
 		std::shared_ptr<Binding> binding() const;
@@ -309,8 +309,9 @@ namespace gnubase::plugin::remote
 		void rescanValues(const std::vector<double>& values);
 		void mirror(const Event& event, bool markDirty = false) noexcept;
 		bool has(std::string_view extension) const;
-		bool resync(Binding& binding, const EventList* in, uint32_t& count) noexcept;
-		bool flushResync(Binding& binding);
+		// [audio] Sends dirty parameters before the block's own events, as many as the block has room for besides them.
+		bool resync(Binding& binding, const EventList& in, uint32_t& count) noexcept;
+		bool flushResync(Binding& binding); // [main] sends them to an instance that doesn't process
 		// What became of a block: the plugin's status, Error unless it was answered in time; whether it went to the
 		// host, and whether it went but its answer came too late, which the next block's wait drops.
 		struct Exchanged

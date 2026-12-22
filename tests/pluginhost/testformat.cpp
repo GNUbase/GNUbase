@@ -561,6 +561,72 @@ namespace gnubase::testformat
 			return descriptor;
 		}
 
+		// test:activatecrash: crashes while it is activated for a sample rate below 48 kHz.
+		class ActivateCrash final : public testplugins::TestPlugin
+		{
+		public:
+			ActivateCrash() : TestPlugin({}) {}
+
+			void activate(double sampleRate, uint32_t maxFrames) override
+			{
+				if (sampleRate < 48000.0)
+					testplugins::crashNow();
+				TestPlugin::activate(sampleRate, maxFrames);
+			}
+		};
+
+		const testplugins::Descriptor& activateCrashDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.activatecrash",
+				"GNUbase Test Activate Crash", "Crashes while it is activated below 48 kHz", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createActivateCrash(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<ActivateCrash>();
+		}
+
+		// test:manyparams: more parameters than a block or a flush has room for (remote::g_maxEvents). The parameters
+		// 1 to 5000 do nothing; Stall (id 0) blocks for that many milliseconds when it is set.
+		class ManyParams final : public testplugins::TestPlugin
+		{
+		public:
+			ManyParams() : TestPlugin(params()) {}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id == 0)
+					std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(value));
+			}
+
+		private:
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				std::vector<testplugins::ParamInfo> params(5001);
+				for (uint32_t i = 0; i < params.size(); ++i)
+				{
+					params[i].id = i;
+					params[i].name = i == 0 ? "Stall" : "Parameter";
+					params[i].maxValue = 10000.0;
+				}
+				return params;
+			}
+		};
+
+		const testplugins::Descriptor& manyParamsDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.manyparams", "GNUbase Test Many Parameters", "Has 5001 parameters", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createManyParams(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<ManyParams>();
+		}
+
 		const std::array g_entries{
 			Entry{"analyzer", testplugins::analyzerPluginDescriptor, testplugins::analyzerCreatePlugin},
 			Entry{"gain", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin},
@@ -578,6 +644,8 @@ namespace gnubase::testformat
 			Entry{"sidechaininstrument", testplugins::sidechaininstrumentPluginDescriptor,
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
+			Entry{"activatecrash", activateCrashDescriptor, createActivateCrash},
+			Entry{"manyparams", manyParamsDescriptor, createManyParams},
 			Entry{"editor", editorDescriptor, createEditorRequests},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
 			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},

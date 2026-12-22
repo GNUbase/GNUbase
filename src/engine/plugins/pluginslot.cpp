@@ -300,6 +300,7 @@ namespace gnubase::engine::plugins
 		m_plugin->deactivate();
 		m_active = false;
 		m_started = false;
+		m_failed.store(false, std::memory_order_relaxed); // its next blocks say whether it still fails
 		{
 			// No graph processes the slot: this thread takes over the current table for the audio thread.
 			const std::scoped_lock lock(m_parameterDataMutex);
