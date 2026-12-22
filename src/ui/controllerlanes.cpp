@@ -1180,6 +1180,7 @@ namespace gnubase::ui
 			return;
 		// .sized lifts the stylesheet's maximum height; .lanes-sized on the editor lets the list take the room it asks
 		// for.
+		m_placed = height;
 		setClass(list, "sized", height > 0);
 		setClass(root->GetParentNode(), "lanes-sized", height > 0);
 		if (height > 0)
@@ -2187,6 +2188,11 @@ namespace gnubase::ui
 
 	int ControllerLanes::maxHeight() const
 	{
+		return std::clamp(room(), 1, g_maxLanesHeight);
+	}
+
+	int ControllerLanes::room() const
+	{
 		Rml::Element* root = m_root.get();
 		Rml::Element* editor = root != nullptr ? root->GetParentNode() : nullptr;
 		Rml::Element* list = root != nullptr ? root->QuerySelector(".controller-lane-list") : nullptr;
@@ -2202,7 +2208,25 @@ namespace gnubase::ui
 			(body->GetAbsoluteOffset(Rml::BoxArea::Margin).y - editor->GetAbsoluteOffset(Rml::BoxArea::Content).y);
 		rest -= root->GetBox().GetSize(Rml::BoxArea::Margin).y - list->GetBox().GetSize(Rml::BoxArea::Border).y;
 		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
-		return std::clamp(static_cast<int>(std::floor(rest / ratio)) - g_minNoteDisplay, 1, g_maxLanesHeight);
+		return static_cast<int>(std::floor(rest / ratio)) - g_minNoteDisplay;
+	}
+
+	bool ControllerLanes::fit()
+	{
+		// The divider's minimum for the note display holds for the drag, and after it while the editor has room for
+		// that and the footer; in a lower editor the list keeps 1 dp, as a drag there does (maxHeight), and the note
+		// display gives way gradually. Not in the in-place editor, whose lanes keep their track's lane.
+		const Rml::Element* root = m_root.get();
+		const int asked = m_view.value("lanesHeight", 0);
+		if (root == nullptr || asked <= 0 || m_gesture == Gesture::Divider || root->IsClassSet("lanes-hidden") ||
+			root->Closest(".in-place-editor") != nullptr)
+			return false;
+		const int available = room();
+		const int height = std::min(asked, std::max(available, 1));
+		if (height == m_placed)
+			return false;
+		placeDivider(height);
+		return true;
 	}
 
 	void ControllerLanes::drag(Rml::Event& event)
@@ -2342,7 +2366,11 @@ namespace gnubase::ui
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
 		if (gesture == Gesture::Divider)
 		{
-			setView({{"lanesHeight", dividerHeight(event)}});
+			// Keep the dragged height until the view brings it back: the draw of this step runs fit, which would
+			// else find the old height and flash the lanes back to it.
+			const int height = dividerHeight(event);
+			m_view["lanesHeight"] = height;
+			setView({{"lanesHeight", height}});
 			return;
 		}
 		if (gesture == Gesture::None || m_lane >= m_lanes.size())

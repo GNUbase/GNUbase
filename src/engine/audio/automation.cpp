@@ -1379,6 +1379,28 @@ namespace gnubase::engine
 		stored.store(gain, std::memory_order_relaxed);
 	}
 
+	CueSendStrip::CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain,
+		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan)
+		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)),
+		  m_panning{panner, StereoPanner::Balance, false, law}, m_pan(pan)
+	{
+	}
+
+	void CueSendStrip::process(const graph::ProcessContext& context) noexcept
+	{
+		if (m_tap)
+			for (int c = 0; c < std::min(context.channels, m_tap->channels()); ++c)
+				std::memcpy(context.audio[c], m_tap->channel(c), context.frames * sizeof(float));
+		if (context.frames == 0)
+			return;
+		std::atomic<float>& stored = m_state->cueSends[m_slot].gain;
+		float gain = stored.load(std::memory_order_relaxed);
+		ChannelStrip::glide(context, context.channels, gain, m_gain);
+		stored.store(gain, std::memory_order_relaxed);
+		if (m_panning.panner != Panner::None)
+			applyGains(context, m_panning, 0, context.frames, 1.0, m_pan, -1.0, 1.0);
+	}
+
 	SideChainStrip::SideChainStrip(std::shared_ptr<ChannelState> state, size_t source, float gain,
 		std::shared_ptr<PreFaderTap> tap, bool fromSilence)
 		: m_state(std::move(state)), m_source(source), m_gain(gain), m_tap(std::move(tap)), m_fromSilence(fromSilence)

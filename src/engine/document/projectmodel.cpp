@@ -2675,6 +2675,30 @@ namespace gnubase::engine
 			}
 		}
 
+		// channel.set's cue sends: each changes what it has of the send to the cue mix with its number.
+		void setCueSends(const Project& project, Channel& changed, const Json& cueSends)
+		{
+			require(changed.format != ChannelFormat::None, "a MIDI channel has no cue sends");
+			for (const Json& item : cueSends)
+			{
+				const auto slot = item.at("cue").get<int64_t>();
+				requireRange(slot, 1, static_cast<int64_t>(g_maxCueMixes), "cue");
+				require(std::any_of(project.cueMixes.begin(), project.cueMixes.end(),
+							[slot](const CueMix& cue) { return cue.slot == slot; }),
+					"no cue mix in slot " + std::to_string(slot));
+				CueSend& send = changed.cueSends[static_cast<size_t>(slot - 1)];
+				send.on = item.value("on", send.on);
+				if (item.contains("level"))
+					send.level = std::clamp(item.at("level").get<double>(), g_minChannelVolume, project.maxVolume);
+				if (item.contains("pan"))
+				{
+					send.pan = item.at("pan").get<double>();
+					require(send.pan >= -1.0 && send.pan <= 1.0, "pan must be from -1 to 1");
+				}
+				send.preFader = item.value("preFader", send.preFader);
+			}
+		}
+
 		// channel.set's directRouting: summing and the routes, each if given its slot (1 to 8), destination and active.
 		// Slot 1's destination mirrors the channel's output.
 		void setDirectRouting(const Project& project, Channel& changed, const Json& routing)
@@ -3230,6 +3254,8 @@ namespace gnubase::engine
 			}
 			if (parameters.contains("sends"))
 				setSends(project, changed, parameters.at("sends"));
+			if (parameters.contains("cueSends"))
+				setCueSends(project, changed, parameters.at("cueSends"));
 			if (parameters.contains("directRouting"))
 			{
 				setDirectRouting(project, changed, parameters.at("directRouting"));
@@ -3244,6 +3270,22 @@ namespace gnubase::engine
 			const Channel before = channel;
 			channel = changed;
 			const std::set<ObjectId> soloed = passOn(project, before, channel.id, parameters, context);
+			// Group Channels: Mute Sources as well (reference manual p. 1623): the group channel's mute button mutes
+			// the channels directly routed to it, and unmuting it unmutes them, also those muted before. Mute
+			// automation doesn't do this.
+			if (parameters.contains("mute") && channel.mute != before.mute)
+			{
+				const TrackType channelType = project.trackById.at(channel.track).type;
+				const bool groupChannel = channelType == TrackType::Group || channelType == TrackType::Folder;
+				if (groupChannel &&
+					context.call("settings.get", {{"key", "audio.groupMuteSources"}}).at("value").get<bool>())
+					for (auto& [id, source] : project.channels)
+						if (id != channel.id && source.output == channel.id && source.mute != channel.mute)
+						{
+							source.mute = channel.mute;
+							context.emit("channel.changed", {{"channel", toJson(source)}});
+						}
+			}
 			// Exclusive solo (reference manual p. 466): with solo on, every other channel's solo goes off, but for
 			// those the solo went on to.
 			if (parameters.value("exclusive", false) && parameters.value("solo", false))
@@ -3333,6 +3375,24 @@ namespace gnubase::engine
 			for (const Bus& bus : previous)
 				if (find(current, bus.id) == current.end())
 					context.emit("bus.removed", {{"bus", bus.id}});
+		}
+
+		void announceCues(
+			const std::vector<CueMix>& previous, const std::vector<CueMix>& current, CommandContext& context)
+		{
+			const auto find = [](const std::vector<CueMix>& cues, ObjectId id)
+			{ return std::find_if(cues.begin(), cues.end(), [id](const CueMix& cue) { return cue.id == id; }); };
+			for (const CueMix& cue : current)
+			{
+				const auto match = find(previous, cue.id);
+				if (match == previous.end())
+					context.emit("cue.added", {{"cue", toJson(cue)}});
+				else if (!(*match == cue))
+					context.emit("cue.changed", {{"cue", toJson(cue)}});
+			}
+			for (const CueMix& cue : previous)
+				if (find(current, cue.id) == current.end())
+					context.emit("cue.removed", {{"cue", cue.id}, {"slot", cue.slot}});
 		}
 
 		void checkBus(const Project& project, const Bus& bus)
@@ -3489,6 +3549,87 @@ namespace gnubase::engine
 			keepMainMix(project);
 			disconnect(project, gone, context);
 			announceBusses(previous, project.busses, context);
+			return Json::object();
+		}
+
+		void checkCuePorts(const CueMix& cue)
+		{
+			require(cue.ports.empty() || cue.ports.size() == static_cast<size_t>(channelCount(cue.format)),
+				"a cue mix needs one port per channel of its format");
+		}
+
+		CueMix& findCue(Project& project, int64_t slot)
+		{
+			const auto found = std::find_if(project.cueMixes.begin(), project.cueMixes.end(),
+				[slot](const CueMix& cue) { return cue.slot == slot; });
+			require(found != project.cueMixes.end(), "no cue mix in slot " + std::to_string(slot));
+			return *found;
+		}
+
+		Json addCue(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			require(project.cueMixes.size() < g_maxCueMixes, "the project already has eight cue mixes");
+			CueMix cue;
+			cue.id = project.newId();
+			std::array<bool, g_maxCueMixes> used{};
+			for (const CueMix& existing : project.cueMixes)
+				if (existing.slot >= 1 && existing.slot <= g_maxCueMixes)
+					used[existing.slot - 1] = true;
+			for (size_t slot = 0; slot < used.size(); ++slot)
+				if (!used[slot])
+				{
+					cue.slot = static_cast<uint8_t>(slot + 1);
+					break;
+				}
+			cue.format = channelFormat(parameters, ChannelFormat::Stereo);
+			cue.ports = parameters.value("ports", std::vector<std::string>());
+			checkCuePorts(cue);
+			cue.name = parameters.value("name", "Cue " + std::to_string(cue.slot));
+			project.cueMixes.push_back(cue);
+			std::sort(project.cueMixes.begin(), project.cueMixes.end(),
+				[](const CueMix& a, const CueMix& b) { return a.slot < b.slot; });
+			Json result = {{"cue", toJson(cue)}};
+			context.emit("cue.added", result);
+			return result;
+		}
+
+		Json setCue(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			CueMix& cue = findCue(project, parameters.at("slot").get<int64_t>());
+			if (parameters.contains("name"))
+				cue.name = parameters.at("name").get<std::string>();
+			if (parameters.contains("format") || parameters.contains("channels"))
+				cue.format = channelFormat(parameters, cue.format);
+			if (parameters.contains("ports"))
+				cue.ports = parameters.at("ports").get<std::vector<std::string>>();
+			else if (!cue.ports.empty() && cue.ports.size() != static_cast<size_t>(channelCount(cue.format)))
+				cue.ports.clear();
+			checkCuePorts(cue);
+			Json result = {{"cue", toJson(cue)}};
+			context.emit("cue.changed", result);
+			return result;
+		}
+
+		Json removeCue(Project& project, CommandContext& context)
+		{
+			const int64_t slot = context.parameters().at("slot").get<int64_t>();
+			const CueMix& cue = findCue(project, slot);
+			const ObjectId id = cue.id;
+			project.cueMixes.erase(std::remove_if(project.cueMixes.begin(), project.cueMixes.end(),
+									   [slot](const CueMix& other) { return other.slot == slot; }),
+				project.cueMixes.end());
+			for (auto& [channelId, channel] : project.channels)
+			{
+				CueSend& send = channel.cueSends[static_cast<size_t>(slot - 1)];
+				if (send == CueSend{})
+					continue;
+				send = CueSend{};
+				context.emit("channel.changed", {{"channel", toJson(channel)}});
+				(void)channelId;
+			}
+			context.emit("cue.removed", {{"cue", id}, {"slot", slot}});
 			return Json::object();
 		}
 
@@ -4647,6 +4788,8 @@ namespace gnubase::engine
 				channel.volume = std::min(channel.volume, maxVolume);
 				for (Send& send : channel.sends)
 					send.level = std::min(send.level, maxVolume);
+				for (CueSend& send : channel.cueSends)
+					send.level = std::min(send.level, maxVolume);
 				if (!(channel == before))
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
@@ -4721,6 +4864,9 @@ namespace gnubase::engine
 			{"bus.rename", "Rename busses"},
 			{"bus.remapPorts", "Remap ports"},
 			{"bus.applyPreset", "Apply bus preset"},
+			{"cue.add", "Add cue mix"},
+			{"cue.set", "Change cue mix"},
+			{"cue.remove", "Remove cue mix"},
 			{"track.add", "Add track"},
 			{"track.set", "Change track"},
 			{"track.move", "Move track"},
@@ -4926,6 +5072,7 @@ namespace gnubase::engine
 				if (!(current.transpose == previous.transpose))
 					context.emit("transpose.changed", transposeJson(project));
 				announceBusses(previous.busses, current.busses, context);
+				announceCues(previous.cueMixes, current.cueMixes, context);
 				reordered = current.tracks != previous.tracks;
 				activated = current.activeMarkerTrack != previous.activeMarkerTrack;
 			}
@@ -5810,6 +5957,34 @@ namespace gnubase::engine
 			m_savedRevision = m_revision;
 		if (autoSaved)
 			m_autoSavedRevision = m_revision;
+	}
+
+	std::map<ObjectId, bool> ProjectModel::useSavedSolo(Project& project) const
+	{
+		std::map<ObjectId, bool> replaced;
+		if (!m_selectionSoloActive)
+			return replaced;
+		for (auto& [id, channel] : project.channels)
+		{
+			const auto found = m_selectionSoloBefore.find(id);
+			if (found == m_selectionSoloBefore.end() || channel.solo == found->second)
+				continue;
+			replaced.emplace(id, channel.solo);
+			channel.solo = found->second;
+		}
+		return replaced;
+	}
+
+	ProjectModel::SavedSolo::SavedSolo(ProjectModel& model)
+		: m_model(model), m_playing(model.useSavedSolo(model.m_project))
+	{
+	}
+
+	ProjectModel::SavedSolo::~SavedSolo()
+	{
+		for (const auto& [id, solo] : m_playing)
+			if (const auto found = m_model.m_project.channels.find(id); found != m_model.m_project.channels.end())
+				found->second.solo = solo;
 	}
 
 	void ProjectModel::restoreSelectionSolo(CommandContext& context)
@@ -6808,6 +6983,7 @@ namespace gnubase::engine
 				std::vector<std::string> missing;
 				try
 				{
+					const SavedSolo savedSolo(*this);
 					missing = saveDawProject(m_project, path, options);
 				}
 				catch (const std::exception& error)
@@ -7195,6 +7371,32 @@ namespace gnubase::engine
 				return Json::object();
 			});
 
+		const Json cueSlot = {{"type", "integer"}, {"minimum", 1}, {"maximum", static_cast<int>(g_maxCueMixes)}};
+		add(engine,
+			{"cue.add", 1,
+				"Adds a cue mix, one of up to eight cue channels that play cue sends to its device ports: the first "
+				"free "
+				"slot from 1 to 8, format (default stereo) and ports (one device port name per channel; none for "
+				"silence), as bus.add takes them. Without a name it is named Cue n. Sends start off; channel.set "
+				"cueSends sets them.",
+				objectSchema(
+					{{"name", stringSchema}, {"format", formats}, {"channels", integerSchema}, {"ports", portNames}}),
+				resultSchema({"cue"}), false},
+			addCue);
+		add(engine,
+			{"cue.set", 1,
+				"Changes a cue mix by its slot: its name, format (channels) and ports, as cue.add takes them. Changing "
+				"the format keeps ports only if they still match the new channel count, and clears them otherwise.",
+				objectSchema({{"slot", cueSlot}, {"name", stringSchema}, {"format", formats},
+								 {"channels", integerSchema}, {"ports", portNames}},
+					{"slot"}),
+				resultSchema({"cue"}), false},
+			setCue);
+		add(engine,
+			{"cue.remove", 1, "Removes the cue mix in a slot and clears every channel's cue send to it.",
+				objectSchema({{"slot", cueSlot}}, {"slot"}), noResult, false},
+			removeCue);
+
 		addEdit(engine,
 			{"instrument.createRack", 1,
 				"Creates a rack instrument in an instance folder under the top-level Rack Instruments folder, "
@@ -7235,7 +7437,7 @@ namespace gnubase::engine
 				"the instrument's default quick controls, as quickControl.loadDefaults gives them. tracks moves "
 				"those tracks, each listed once, into a new folder, in that order, as track.move does (Move Selected "
 				"Tracks to New Folder); for a group track, their channels play into its channel (Group Track to "
-				"Selected Tracks), and for an effect track, they send to its channel with send (1 to 8), or else "
+				"Selected Tracks), and for an effect track, they send to its channel with send (1 to 16), or else "
 				"their first send without a destination, switched on, after the fader and at the user setting "
 				"audio.defaultSendLevel (Effect Track to Selected Tracks, Add Effect Track to Send). New audio "
 				"channels' send panner links start from audio.linkSendPanners; existing tracks are unchanged. Tracks "
@@ -7481,7 +7683,10 @@ namespace gnubase::engine
 				"change what the track's MIDI input plays, before it plays and records it. monitor and "
 				"recordEnable stay off on a frozen track and on a MIDI track that plays a frozen instrument track "
 				"(track.freeze): they can't be turned on, nor such a track routed to one with them on, and linked "
-				"channels and VCA faders don't pass them on to it. mute silences a channel; "
+				"channels and VCA faders don't pass them on to it. mute silences a channel; with the user setting "
+				"audio.groupMuteSources on, muting a group channel (a group track or a folder's group channel) also "
+				"mutes the channels directly routed to it, and unmuting it unmutes them, including those muted before, "
+				"in the same undo step and with channel.changed for each; mute automation is unaffected. "
 				"while any channel is "
 				"soloed (solo), only the soloed ones, the channels they play through (groups, instruments) and the "
 				"channels that play into them are heard; exclusive with solo true turns every other channel's solo "
@@ -7532,7 +7737,7 @@ namespace gnubase::engine
 				"only, 0 to 16, 16 by default) is how many of the channel's plugin slots, from the top, are before "
 				"the fader; the slots below it run after the fader (reference manual pp. 477, 544). sends (audio "
 				"channels only) "
-				"changes the channel's eight sends, each by its send number (1 to 8) and only in what it has: "
+				"changes the channel's sixteen sends, each by its send number (1 to 16) and only in what it has: "
 				"destination (a group/effect channel or its child bus, 0 for none), on, level (dB, from -144 to the "
 				"project's "
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
@@ -7542,6 +7747,13 @@ namespace gnubase::engine
 				"channel's "
 				"pan values and mode; setting pan, panLeft, panRight or panner while linked fails: unlink first. "
 				"A send pan edit never changes the dry signal. A send starts off and without a destination. "
+				"cueSends (audio channels only) changes the channel's sends to the cue mixes, each by its cue slot (1 "
+				"to 8) "
+				"and only in what it has: on, level (dB, clamped like the fader), pan (-1 to 1) and preFader (before "
+				"the "
+				"fader and the mute button, after the strip's sections, default after the fader). A cue send starts "
+				"off, "
+				"at 0 dB, centered and after the fader. "
 				"directRouting (audio channels only; each object changes only what it has, as project.get shows it) "
 				"changes the channel's direct routing after the fader and panner: summing (default false: one slot "
 				"plays; true: all active slots play together), routes [{slot (1 to 8), destination (slot 1 mirrors "
@@ -7556,7 +7768,7 @@ namespace gnubase::engine
 				"destination's track clears the destination and the inputs of the tracks that recorded from it. A "
 				"send's level and on glide over one audio block. While playback runs, a change of volume, pan, "
 				"panLeft, panRight, "
-				"mute, a send control (sendLevel, sendOn or sendPreFader, number 1-8) or a section parameter that "
+				"mute, a send control (sendLevel, sendOn or sendPreFader, number 1-16) or a section parameter that "
 				"pre, eq or strip changes "
 				"(strip, as parameter.list names them) is written as a point of its lane's write pass while the "
 				"lane or the track writes (automationLane.set, track.set's writeAutomation). A VCA track's channel has "
@@ -7614,6 +7826,11 @@ namespace gnubase::engine
 									{"panLeft", numberSchema}, {"panRight", numberSchema}, {"linkPan", booleanSchema},
 									{"panner", enumSchema({"balance", "combined"})}},
 								{"send"}))},
+						{"cueSends",
+							arraySchema(
+								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
+												 {"pan", numberSchema}, {"preFader", booleanSchema}},
+									{"cue"}))},
 						{"directRouting",
 							{{"type", "object"},
 								{"properties",
@@ -8081,8 +8298,8 @@ namespace gnubase::engine
 				"gets another effect); controller (target.number 0-127), pitchBend (0.5 is no bend), "
 				"channelPressure and polyPressure (target.number the pitch, 0-127), all 0 to 1, on MIDI and "
 				"instrument tracks, with target.channel 0-15 (default 0). "
-				"sendLevel is an audio send level in dB, with target.number 1-8. sendOn and sendPreFader are stepped "
-				"send controls, 0 off/post-fader and 1 on/pre-fader, with target.number 1-8. "
+				"sendLevel is an audio send level in dB, with target.number 1-16. sendOn and sendPreFader are stepped "
+				"send controls, 0 off/post-fader and 1 on/pre-fader, with target.number 1-16. "
 				"A track has one lane per target. read (default true): the curve plays; without it, or without points, "
 				"the parameter keeps its static value. write (default false): parameter changes on the lane's target "
 				"while playback runs are written as points of a write pass at the project cursor (see automation.set's "
@@ -8960,6 +9177,7 @@ namespace gnubase::engine
 						"choose an empty or a new folder: " + options.folder + " isn't empty");
 				}
 				auto project = std::make_shared<Project>(m_project); // the project as it is now, for the job's thread
+				useSavedSolo(*project);
 				if (parameters.contains("name"))
 				{
 					options.name = parameters.at("name").get<std::string>();

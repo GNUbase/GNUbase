@@ -232,7 +232,7 @@ namespace
 				.at("id");
 		window.list.select({audio});
 		REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Source"));
-		REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 8);
+		REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 16);
 		window.showAudioSends();
 		const std::string destination = ".inspector select[control=send-1-destination]";
 		const Json choices = test::selectOptions(window.app, destination);
@@ -331,7 +331,7 @@ TEST_CASE("the project window builds its inspector and mixer without malformed m
 		window.list.select({audio});
 		REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Audio"));
 		REQUIRE(window.app.waitUntil(
-			[&] { return elements(window.app, ".inspector [section=sends] .audio-send").size() == 8; }));
+			[&] { return elements(window.app, ".inspector [section=sends] .audio-send").size() == 16; }));
 	}
 	const std::string log = test::readText(file);
 	INFO(log);
@@ -347,7 +347,7 @@ TEST_CASE("the inspector send context menu adds an effect for the selected track
 	const uint64_t second = window.addTrack({{"type", "group"}, {"name", "Second"}});
 	window.list.select({first, second});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "First"));
-	REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 8);
+	REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 16);
 	window.showAudioSends();
 	if (menu)
 	{
