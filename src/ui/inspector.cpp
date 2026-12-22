@@ -49,6 +49,8 @@ namespace gnubase::ui
 	{
 		using engine::Json;
 
+		constexpr int g_sends = 16; // engine::g_maxSends
+
 		// An arranger step's repeat modes (reference manual p. 407), as arranger.setChain takes them.
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_arrangerModes = {{
 			{"normal", "Normal"},
@@ -79,6 +81,8 @@ namespace gnubase::ui
 			R"(<button type="toggle" class="toggle timeBase" control="timeBase" title="Switch Time Base">L</button>)"
 			R"(<button type="toggle" class="toggle editInPlace" control="editInPlace" title="Edit In-Place">)"
 			R"(<svg class="icon" src="../icons/tool-draw.svg"/></button>)"
+			R"(<button type="toggle" class="toggle latencyCompensation" control="latencyCompensation" )"
+			R"(title="ASIO Latency Compensation">C</button>)"
 			R"(<button class="inspector-retrospective" title="Retrospective Recording">)"
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
 			R"(</div>)"
@@ -275,11 +279,11 @@ namespace gnubase::ui
 			return rml + "</div>";
 		}
 
-		std::string expressionLabel(size_t index)
+		std::string expressionLabel(size_t index, const ControllerNames& names, const std::string& device)
 		{
 			const size_t firstController = plugin::expressionId(plugin::NoteExpression::MidiControlFirst);
 			if (index >= firstController)
-				return "CC " + std::to_string(index - firstController);
+				return names.label("controller", static_cast<int>(index - firstController), device, false);
 			if (index == plugin::expressionId(plugin::NoteExpression::MidiPitchBend))
 				return "Pitchbend";
 			if (index == plugin::expressionId(plugin::NoteExpression::MidiPolyPressure))
@@ -293,7 +297,7 @@ namespace gnubase::ui
 		// (#2120) and its input's short name (the In column), of which a click selects one, that one's Parameter
 		// Details: its Parameter Color (#2120), a color of the project's color set, its input (Input), MIDI Learn, and
 		// its range (Max. Value and Min. Value), and the Global section's Show Additional Functions.
-		std::string noteExpressionRml()
+		std::string noteExpressionRml(const ControllerNames& names)
 		{
 			std::string rml = R"(<button class="section-header">Note Expression</button><div class="section-body">)"
 							  R"(<div class="inspector-buttons"><button type="toggle" class="toggle text bypass")"
@@ -304,7 +308,7 @@ namespace gnubase::ui
 				rml += R"(<div class="inspector-row list-item" expression=")" + std::to_string(i) +
 					R"("><button type="toggle" class="toggle" control="noteExpression-visible" title="Visibility"/>)"
 					R"(<span class="expression-in"/><span class="expression-name">)" +
-					expressionLabel(i) + "</span></div>";
+					Rml::StringUtilities::EncodeRml(expressionLabel(i, names, "")) + "</span></div>";
 			}
 			rml += R"(</div><div class="inspector-list-title">Parameter Details</div>)";
 			rml += row("expressionColor", "Color",
@@ -343,13 +347,14 @@ namespace gnubase::ui
 
 		// The inputs Input offers: the controllers but those the MIDI Controller Setup hides (#2120, p. 1302), and the
 		// input set.
-		Options expressionInputs(const std::bitset<128>& hidden, const std::string& input)
+		Options expressionInputs(const std::bitset<128>& hidden, const std::string& input, const ControllerNames& names,
+			const std::string& device)
 		{
 			Options options = {{"none", "Off"}, {"pitchBend", "Pitchbend"}, {"aftertouch", "Aftertouch"},
 				{"polyPressure", "Poly Pressure"}};
 			for (size_t number = 0; number < hidden.size(); ++number)
 				if (const std::string value = "cc" + std::to_string(number); !hidden.test(number) || value == input)
-					options.emplace_back(value, "CC " + std::to_string(number));
+					options.emplace_back(value, names.label("controller", static_cast<int>(number), device, false));
 			return options;
 		}
 
@@ -600,9 +605,9 @@ namespace gnubase::ui
 		std::function<void(uint64_t track)> editChannel, std::function<void(uint64_t track)> setupArticulations,
 		std::function<void(uint64_t track, bool project)> openInputTransformer, std::function<void()> openArranger)
 		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("inspector")),
-		  m_root(root.GetObserverPtr()), m_arrangerDrop(g_arrangerDrop), m_editChannel(std::move(editChannel)),
-		  m_setupArticulations(std::move(setupArticulations)), m_openInputTransformer(std::move(openInputTransformer)),
-		  m_openArranger(std::move(openArranger)),
+		  m_names(binding, [this] { m_stale = true; }), m_root(root.GetObserverPtr()), m_arrangerDrop(g_arrangerDrop),
+		  m_editChannel(std::move(editChannel)), m_setupArticulations(std::move(setupArticulations)),
+		  m_openInputTransformer(std::move(openInputTransformer)), m_openArranger(std::move(openArranger)),
 		  // Another project replaces the edits in progress: the ids they were for may be the new project's too.
 		  m_reset(binding.on("project.reset",
 			  [this](const engine::Event&)
@@ -723,7 +728,7 @@ namespace gnubase::ui
 		if (Rml::Element* section = root.QuerySelector("[section=sends]"))
 		{
 			std::string rml = R"(<button class="section-header">Sends</button><div class="section-body">)";
-			for (int number = 1; number <= 8; ++number)
+			for (int number = 1; number <= g_sends; ++number)
 			{
 				const std::string prefix = "send-" + std::to_string(number) + "-";
 				rml.append(R"(<div class="audio-send" send=")").append(std::to_string(number));
@@ -748,7 +753,7 @@ namespace gnubase::ui
 			if (Rml::Element* section = root.QuerySelector(sends ? "[section=midiSends]" : "[section=midiInserts]"))
 				section->SetInnerRML(midiEffectsRml(sends));
 		if (Rml::Element* section = root.QuerySelector("[section=noteExpression]"))
-			section->SetInnerRML(noteExpressionRml());
+			section->SetInnerRML(noteExpressionRml(m_names));
 		if (Rml::Element* section = root.QuerySelector("[section=inserts]"))
 			section->SetInnerRML(m_insertRack->sectionRml());
 		if (Rml::Element* section = root.QuerySelector("[section=quickControls]"))
@@ -904,7 +909,7 @@ namespace gnubase::ui
 				destinations.push_back(choice);
 		if (m_addEffectTrack)
 			destinations.emplace_back("add", "Add Effect Track to Send");
-		for (int number = 1; number <= 8; ++number)
+		for (int number = 1; number <= g_sends; ++number)
 		{
 			const Json& send = m_channel.at("sends").at(number - 1);
 			for (const std::string field : {"destination", "on", "preFader", "level"})
@@ -962,7 +967,7 @@ namespace gnubase::ui
 		if (row == nullptr || !m_channel.is_object())
 			return;
 		const int number = row->GetAttribute<int>("send", 0);
-		if (number < 1 || number > 8)
+		if (number < 1 || number > g_sends)
 			return;
 		const auto name = control.GetAttribute<Rml::String>("control", "");
 		const std::string field = name.substr(name.find_last_of('-') + 1);
@@ -1423,7 +1428,7 @@ namespace gnubase::ui
 			// preserves null choices (Any or Off) through the binding's JSON merge patch.
 			const std::string id = channel->at("id").dump();
 			for (const char* name : {"input", "midiInput", "midiOutput", "output", "midiChannel", "device", "patch",
-					 "mute", "recordEnable", "monitor"})
+					 "mute", "recordEnable", "monitor", "latencyCompensation"})
 			{
 				const bool midiRouting = std::string(name) == "midiInput" || std::string(name) == "midiOutput";
 				const std::string key = midiRouting
@@ -1505,6 +1510,8 @@ namespace gnubase::ui
 		available("[section=quickControls]", channel != nullptr);
 		// Edit In-Place (p. 1259), checked while the track's in-place editor is open.
 		available("button[control=editInPlace]", noteTrack);
+		// ASIO Latency Compensation (reference manual pp. 193, 350).
+		available("button[control=latencyCompensation]", noteTrack);
 		if (Rml::Element* button = element("button[control=editInPlace]"))
 		{
 			if (m_inPlace.count(m_track) != 0)
@@ -1653,16 +1660,19 @@ namespace gnubase::ui
 			showVersions(*track);
 		if (channel != nullptr)
 		{
-			for (const auto& [control, key] :
-				{std::pair{"mute", "mute"}, std::pair{"record", "recordEnable"}, std::pair{"monitor", "monitor"}})
+			for (const auto& [control, key] : {std::pair{"mute", "mute"}, std::pair{"record", "recordEnable"},
+					 std::pair{"monitor", "monitor"}, std::pair{"latencyCompensation", "latencyCompensation"}})
 				if (Rml::Element* button = element("button[control=" + std::string(control) + "]"))
 				{
 					if (channel->value(key, false))
 						button->SetAttribute("checked", "");
 					else
 						button->RemoveAttribute("checked");
-					const bool disabled = frozenLocked &&
-						(std::string_view(control) == "record" || std::string_view(control) == "monitor");
+					const bool disabled =
+						(frozenLocked &&
+							(std::string_view(control) == "record" || std::string_view(control) == "monitor" ||
+								std::string_view(control) == "latencyCompensation")) ||
+						(std::string_view(control) == "latencyCompensation" && !noteTrack);
 					if (disabled != button->HasAttribute("disabled"))
 					{
 						if (disabled)
@@ -1937,6 +1947,8 @@ namespace gnubase::ui
 				selected = input;
 		}
 		const Json hidden = setup.value("hidden", Json::array());
+		// The names of the track's MIDI device go before the global ones (#1870).
+		const std::string device = m_channel.is_object() ? m_channel.value("device", std::string()) : std::string();
 		Rml::ElementList rows;
 		m_root->QuerySelectorAll(rows, "[section=noteExpression] [expression]");
 		for (Rml::Element* row : rows)
@@ -1957,7 +1969,8 @@ namespace gnubase::ui
 				else
 					visible->RemoveAttribute("checked");
 			}
-			const std::string name = (used ? "*" : "") + expressionLabel(index);
+			const std::string name =
+				Rml::StringUtilities::EncodeRml((used ? "*" : "") + expressionLabel(index, m_names, device));
 			if (Rml::Element* label = row->QuerySelector(".expression-name");
 				label != nullptr && label->GetInnerRML() != name)
 				label->SetInnerRML(name);
@@ -1984,7 +1997,8 @@ namespace gnubase::ui
 				item->RemoveAttribute("checked");
 		}
 		if (Rml::Element* input = control("input"))
-			widgets::fill(*input, expressionInputs(m_hiddenControllers, selected.at("input").get<std::string>()),
+			widgets::fill(*input,
+				expressionInputs(m_hiddenControllers, selected.at("input").get<std::string>(), m_names, device),
 				selected.at("input").get<std::string>());
 		// Parameter Color (p. 1301): Default, the theme's, or a color of the project's color set, which the swatch
 		// shows; a color no longer in the set is listed as it is.
@@ -2821,7 +2835,7 @@ namespace gnubase::ui
 					m_sendNumber = row->GetAttribute<int>("send", 0);
 					m_sendChannel = m_channel.at("id").get<uint64_t>();
 					m_sendTracks = m_selected;
-					if (m_sendNumber >= 1 && m_sendNumber <= 8)
+					if (m_sendNumber >= 1 && m_sendNumber <= g_sends)
 					{
 						const bool pre = m_channel.at("sends").at(m_sendNumber - 1).at("preFader").get<bool>();
 						m_sendPre = fieldValue(stepKey(m_stepOwner, m_sendChannel,
@@ -2861,7 +2875,7 @@ namespace gnubase::ui
 			if (m_sendMenu && target->Closest("menu") == m_sendMenu.get() && !target->HasAttribute("disabled"))
 			{
 				const Json* channel = findIn(m_project, "channels", m_sendChannel);
-				if (channel != nullptr && m_sendNumber >= 1 && m_sendNumber <= 8)
+				if (channel != nullptr && m_sendNumber >= 1 && m_sendNumber <= g_sends)
 				{
 					if (target->IsClassSet("send-pre"))
 						setSend(m_sendChannel, m_sendNumber, "preFader", m_sendPre);
@@ -3485,7 +3499,7 @@ namespace gnubase::ui
 		}
 		std::string key = name;
 		Json value;
-		if (name == "mute" || name == "monitor" || name == "record")
+		if (name == "mute" || name == "monitor" || name == "record" || name == "latencyCompensation")
 		{
 			if (control.HasAttribute("disabled"))
 			{

@@ -4,7 +4,7 @@ Listing, reading and setting a channel's automatable parameters by value or disp
 
 - **Parameters** are what automation lanes can target and what has a static value: on channels with audio the fader's
 `volume` (dB, from -144 to the project's `maxVolume`), `pan`, `panLeft` and `panRight` (-1 to 1; see
-[mixer.md](mixer.md)), audio send levels (`sendLevel`, `number` 1-8, in dB; [routing.md](routing.md)), `mute` (0 off, 1
+[mixer.md](mixer.md)), audio send levels (`sendLevel`, `number` 1-16, in dB; [routing.md](routing.md)), `mute` (0 off, 1
 on: the mute button, stepped; also on MIDI tracks, where its automation silences the track's notes and controllers,
 [automation.md](automation.md)), on instrument tracks the parameters of their built-in instrument
 ([processors.md](processors.md)), on channels with audio the channel strip's sections (`{"type": "strip", "parameter":

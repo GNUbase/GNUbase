@@ -931,7 +931,7 @@ namespace gnubase::engine
 		Json json = {{"id", bus.id}, {"name", bus.name}, {"direction", directionName(bus.direction)},
 			{"format", formatName(bus.format)}, {"channels", channelCount(bus.format)}, {"ports", bus.ports},
 			{"parent", bus.parent}, {"parentChannels", bus.parentChannels}, {"mainMix", bus.mainMix},
-			{"volume", bus.volume}};
+			{"volume", bus.volume}, {"writeAutomation", bus.writeAutomation}};
 		json.update(toJson(bus.sections));
 		if (bus.parent == 0 && bus.direction == BusDirection::Output)
 		{
@@ -1024,9 +1024,10 @@ namespace gnubase::engine
 			{"bank", channel.bank ? Json(*channel.bank) : Json(nullptr)},
 			{"midiChannel", channel.midiChannel ? Json(*channel.midiChannel) : Json(nullptr)},
 			{"device", channel.device}, {"midiPort", channel.midiPort}, {"monitor", channel.monitor},
-			{"recordEnable", channel.recordEnable}, {"midiInput", channel.midiInput}, {"mute", channel.mute},
-			{"solo", channel.solo}, {"soloDefeat", channel.soloDefeat}, {"listen", channel.listen},
-			{"slots", channel.slots}, {"preFaderSlots", channel.preFaderSlots}, {"notes", channel.notes},
+			{"recordEnable", channel.recordEnable}, {"midiInput", channel.midiInput},
+			{"latencyCompensation", channel.latencyCompensation}, {"mute", channel.mute}, {"solo", channel.solo},
+			{"soloDefeat", channel.soloDefeat}, {"listen", channel.listen}, {"slots", channel.slots},
+			{"preFaderSlots", channel.preFaderSlots}, {"notes", channel.notes},
 			{"modifiers", toJson(channel.modifiers)}, {"midiInserts", toJson(channel.midiInserts, false)},
 			{"midiSends", toJson(channel.midiSends, true)},
 			{"inputTransformer", midi::toJson(channel.inputTransformer)},
@@ -1252,6 +1253,58 @@ namespace gnubase::engine
 			{"lane", part.lane}, {"shared", part.shared}};
 	}
 
+	Json toJson(const NoteLyric& lyric)
+	{
+		Json json = Json::object();
+		if (!lyric.text.empty())
+			json["text"] = lyric.text;
+		if (lyric.hyphen)
+			json["hyphen"] = true;
+		if (lyric.extender)
+			json["extender"] = true;
+		if (!lyric.language.empty())
+			json["language"] = lyric.language;
+		if (!lyric.phonemes.empty())
+			json["phonemes"] = lyric.phonemes;
+		return json;
+	}
+
+	NoteLyric lyricFromJson(const Json& json, const std::string& name)
+	{
+		if (!json.is_object())
+			throw std::invalid_argument(name + " must be an object");
+		NoteLyric lyric;
+		const auto text = [&json, &name](const char* key)
+		{
+			const std::string value = json.value(key, std::string());
+			if (value.size() > 256)
+				throw std::invalid_argument(name + "." + key + " must be at most 256 bytes");
+			return value;
+		};
+		try
+		{
+			lyric.text = text("text");
+			lyric.language = text("language");
+			lyric.phonemes = text("phonemes");
+			lyric.hyphen = json.value("hyphen", false);
+			lyric.extender = json.value("extender", false);
+		}
+		catch (const Json::type_error&)
+		{
+			throw std::invalid_argument(name + " has a value of the wrong type");
+		}
+		return lyric;
+	}
+
+	Json lyricSchema()
+	{
+		const Json text = {{"type", "string"}};
+		const Json flag = {{"type", "boolean"}};
+		return {{"type", "object"}, {"additionalProperties", false},
+			{"properties",
+				{{"text", text}, {"hyphen", flag}, {"extender", flag}, {"language", text}, {"phonemes", text}}}};
+	}
+
 	Json toJson(const Note& note)
 	{
 		Json json = {{"id", note.id}, {"position", note.position}, {"length", note.length}, {"pitch", note.pitch},
@@ -1272,6 +1325,8 @@ namespace gnubase::engine
 			json["articulations"] = note.articulations;
 		if (!note.mutedArticulations.empty())
 			json["mutedArticulations"] = note.mutedArticulations;
+		if (!note.lyric.empty())
+			json["lyric"] = toJson(note.lyric);
 		if (!note.expressions.empty())
 		{
 			Json& points = json["expressions"] = Json::array();
@@ -1649,9 +1704,12 @@ namespace gnubase::engine
 				list.push_back(toJson(*point));
 			return list;
 		};
-		return {{"id", lane.id}, {"track", lane.track}, {"target", toJson(lane.target)}, {"read", lane.read},
+		Json json = {{"id", lane.id}, {"track", lane.track}, {"target", toJson(lane.target)}, {"read", lane.read},
 			{"write", lane.write}, {"suspendRead", lane.suspendRead}, {"suspendWrite", lane.suspendWrite},
 			{"points", sortedJson(lane.points)}, {"trim", sortedJson(lane.trim)}};
+		if (lane.bus != 0) // a bus's lane has track 0 (#2339)
+			json["bus"] = lane.bus;
+		return json;
 	}
 
 	Json toJson(const std::vector<ProjectColor>& colors)
@@ -2220,6 +2278,7 @@ namespace gnubase::engine
 							sends[s].value("preFader", false)};
 						readSendPanning(saved.sends[s], sends[s]);
 					}
+					linkSendPannersLikeTheFile(saved.sends, sends.size());
 					for (const Json& slot : entry.value("slots", Json::array()))
 						saved.slots.push_back(slotFromJson(slot));
 					if (saved.slots.size() > g_maxSlots)
@@ -2239,6 +2298,7 @@ namespace gnubase::engine
 			AutomationLane lane;
 			lane.id = item.at("id").get<ObjectId>();
 			lane.track = item.at("track").get<ObjectId>();
+			lane.bus = item.value("bus", ObjectId{0}); // a bus's lane has track 0 (#2339)
 			lane.read = item.at("read").get<bool>();
 			// Files from before the write modes (#122) have none of these.
 			lane.write = item.value("write", false);
@@ -2246,9 +2306,21 @@ namespace gnubase::engine
 			lane.suspendWrite = item.value("suspendWrite", false);
 			const std::string name = "automation lane " + std::to_string(lane.id);
 			const auto found = project.trackById.find(lane.track);
-			if (found == project.trackById.end() || project.channels.count(found->second.channel) == 0)
+			const bool onBus = lane.track == 0 && lane.bus != 0;
+			if (onBus)
+			{
+				if (std::none_of(project.busses.begin(), project.busses.end(),
+						[&lane](const Bus& bus) { return bus.id == lane.bus; }))
+					throw std::invalid_argument(name + " is on no bus");
+				if (item.at("target").at("type") != "strip")
+					throw std::invalid_argument(name + " is on a bus but its target isn't a strip parameter");
+			}
+			else if (found == project.trackById.end() || project.channels.count(found->second.channel) == 0)
+			{
 				throw std::invalid_argument(name + " is on no track with a channel");
-			const Track& track = found->second;
+			}
+			static const Track noTrack;
+			const Track& track = onBus ? noTrack : found->second;
 
 			const Json& target = item.at("target");
 			const std::optional<AutomationTargetType> type =
@@ -2296,7 +2368,7 @@ namespace gnubase::engine
 			case AutomationTargetType::Strip:
 			{
 				// A parameter of a newer build stays, without playing, like an instrument's that is gone.
-				fits = project.channels.at(track.channel).format != ChannelFormat::None;
+				fits = onBus || project.channels.at(track.channel).format != ChannelFormat::None;
 				const processors::ParameterInfo* parameter = findStripParameter(lane.target.parameter);
 				minimum = parameter != nullptr ? parameter->minimum : std::numeric_limits<double>::lowest();
 				maximum = parameter != nullptr ? parameter->maximum : std::numeric_limits<double>::max();
@@ -2594,6 +2666,17 @@ namespace gnubase::engine
 		const bool hasPan =
 			json.contains("pan") || json.contains("panLeft") || json.contains("panRight") || json.contains("panner");
 		send.linkPan = json.value("linkPan", !hasPan && !send.preFader);
+	}
+
+	void linkSendPannersLikeTheFile(std::array<Send, g_maxSends>& sends, size_t count)
+	{
+		count = std::min(count, g_maxSends);
+		if (count == 0 ||
+			!std::all_of(sends.begin(), sends.begin() + static_cast<std::ptrdiff_t>(count),
+				[](const Send& send) { return send.linkPan; }))
+			return;
+		for (size_t s = count; s < g_maxSends; ++s)
+			sends[s].linkPan = true;
 	}
 
 	Json toJson(const ChannelSections& sections)
@@ -3148,6 +3231,8 @@ namespace gnubase::engine
 			note.mutedArticulations = mutedArticulationsFrom(Json::object(), note, noteName);
 			note.expressions = expressionsFromJson(n.value("expressions", Json::array()), noteName + " expressions",
 				std::numeric_limits<time::Ticks>::max(), true);
+			if (n.contains("lyric")) // projects from before #1860 have none
+				note.lyric = lyricFromJson(n.at("lyric"), noteName + " lyric");
 			return note;
 		}
 
@@ -3308,6 +3393,7 @@ namespace gnubase::engine
 				item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
 				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
 				item.value("volume", 0.0), sectionsFromJson(item)});
+			project.busses.back().writeAutomation = item.value("writeAutomation", false);
 			if (item.contains("directRouting"))
 				changeHardwareRouting(project.busses.back(), item.at("directRouting"));
 		}
@@ -3419,6 +3505,7 @@ namespace gnubase::engine
 				midi && (midiInput == "none" || midiInput == "chordPads" || midiInput.find("/in/") != std::string::npos)
 				? midiInput
 				: "all";
+			channel.latencyCompensation = midi && item.value("latencyCompensation", true);
 			channel.mute = item.value("mute", false); // files from before mute and solo have neither
 			channel.solo = item.value("solo", false);
 			channel.soloDefeat = item.value("soloDefeat", false); // files from before #109 have neither
@@ -3467,6 +3554,7 @@ namespace gnubase::engine
 					send.value("preFader", false)};
 				readSendPanning(channel.sends[s], send);
 			}
+			linkSendPannersLikeTheFile(channel.sends, sends.size());
 			// Files from before direct routing have the main output alone.
 			if (channel.format != ChannelFormat::None && item.contains("directRouting") &&
 				item.at("directRouting").is_object())

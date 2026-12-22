@@ -1165,6 +1165,18 @@ namespace gnubase::engine::plugins
 		return found->second->status;
 	}
 
+	std::vector<uint64_t> SlotInstances::failedSlots() const
+	{
+		std::vector<uint64_t> failed;
+		for (const auto& [slot, instance] : m_instances)
+		{
+			const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
+			if (processor && processor->failed() && !processor->bypassed())
+				failed.push_back(slot);
+		}
+		return failed;
+	}
+
 	void SlotInstances::wake() const noexcept
 	{
 		m_shared->wakes.release();

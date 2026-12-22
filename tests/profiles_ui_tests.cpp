@@ -4,6 +4,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 
@@ -143,5 +144,83 @@ TEST_CASE("the Profile Manager opens after the start when a profile switch could
 			const Json message = elements(app, "#profile-message");
 			return !message.empty() && message.at(0).value("text", "").find("didn't finish") != std::string::npos;
 		}));
+	click(app, "#profile-close");
+}
+
+TEST_CASE("the Profile Manager has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1000, 700}, true);
+	app.appUi().showProject();
+	click(app, "#menu-bar button[menu=edit-menu]");
+	click(app, "#edit-menu menuitem[command=window.profiles]");
+	REQUIRE(app.waitUntil([&app] { return listed(app) == std::vector<std::string>{"Default*"}; }));
+	typeName(app, "Studio");
+	click(app, "#profile-new");
+	REQUIRE(app.waitUntil([&app] { return listed(app) == std::vector<std::string>{"Default*", "Studio"}; }));
+	const auto audit = [&app]
+	{
+		const Json elements = app.ui().dom(std::nullopt, "#profiles-dialog", 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements[0].dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	audit();
+
+	// A taken name's error is the engine's text, marked as user data.
+	typeName(app, "Studio");
+	click(app, "#profile-new");
+	REQUIRE(app.waitUntil(
+		[&app] { return !elements(app, "#profile-message").at(0).value("text", std::string()).empty(); }));
+	audit();
+
+	// Activate Profile names the profile in a translated message.
+	click(app, "#profiles-list listitem[profile=Studio]");
+	click(app, "#profile-activate");
+	REQUIRE(app.waitUntil([&app] { return app.call("profile.list").at("next") == "Studio"; }));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return elements(app, "#profile-message").at(0).value("text", std::string()).find("Studio") !=
+				std::string::npos;
+		}));
+	audit();
+
+	// Export and Import open native file dialogs with translated titles and filter names.
+	click(app, "#profiles-list listitem[profile=Default]");
+	const auto checkDialog = [&app](const std::string& button)
+	{
+		click(app, button);
+		REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+		const auto dialog = app.shell().fileDialogs().begin()->second;
+		CHECK(test::translated(dialog.title));
+		for (const auto& filter : dialog.filters)
+		{
+			INFO(filter.name);
+			CHECK(test::translated(filter.name));
+		}
+		REQUIRE(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {}));
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	checkDialog("#profile-export");
+	checkDialog("#profile-import");
+	click(app, "#profile-close");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#profiles-dialog").empty(); }));
+}
+
+TEST_CASE("the Profile Manager's unfinished switch message has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1000, 700}, true);
+	std::filesystem::create_directories(app.engine().settingsDirectory() / "profile-switch" / "active");
+	app.appUi().showProject();
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json message = elements(app, "#profile-message");
+			return !message.empty() && message.at(0).value("text", std::string()).find("Default") != std::string::npos;
+		}));
+	const Json elements = app.ui().dom(std::nullopt, "#profiles-dialog", 32).at("elements");
+	REQUIRE(elements.size() == 1);
+	INFO(elements[0].dump());
+	CHECK(test::translatedTree(elements[0]));
 	click(app, "#profile-close");
 }

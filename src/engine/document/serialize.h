@@ -97,6 +97,10 @@ namespace gnubase::engine
 	Json toJson(const Channel& channel);
 	Json toJson(const Send& send);
 	void readSendPanning(Send& send, const Json& json);
+	// After the first `count` sends came from a file: files from before sixteen sends (#1864) have eight or fewer. When
+	// all of those have their panner linked to the channel's, the others are linked too, so that the Link button of
+	// the sends stays lit.
+	void linkSendPannersLikeTheFile(std::array<Send, g_maxSends>& sends, size_t count);
 	// A channel's strip sections as its pre, eq and strip objects, and back: sectionsFromJson changes what the JSON
 	// has and throws std::invalid_argument for values out of range.
 	Json toJson(const ChannelSections& sections);
@@ -134,6 +138,11 @@ namespace gnubase::engine
 	Json toJson(const AudioEvent& event);
 	Json toJson(const AudioPart& part);
 	Json toJson(const Note& note);
+	// A note's lyrics (#1860) as {text, hyphen, extender, language, phonemes}, the defaults left out, and back: name
+	// names it in errors. Throws std::invalid_argument for values of a wrong type or longer than 256 bytes.
+	Json toJson(const NoteLyric& lyric);
+	NoteLyric lyricFromJson(const Json& json, const std::string& name);
+	Json lyricSchema();
 	// A note's expression points (Note::expressions) from [{type, position, value}], sorted by position; name names
 	// them in errors. Throws std::invalid_argument for unknown types, negative positions, positions past longest (the
 	// longest project, longestProjectTicks, so that the note's start plus one can't overflow: #1831) and values out of

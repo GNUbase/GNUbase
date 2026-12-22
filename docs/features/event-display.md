@@ -93,7 +93,7 @@ follows `settings.changed`:
 | `ui.smallestTrackHeightForName` | 28 dp | lanes lower than this show no names |
 | `ui.appendClipName` | off | Append Clip Name to Event Name (p. 1604): an audio event with a name of its own shows its clip's after it in brackets, "Lead (take)" |
 | `ui.waveformBrightness` | 50 % | the waveforms' `brightness` |
-| `ui.partDataMode` | Lines | MIDI parts show their notes as lines (`<part-contents>`), or nothing with Off |
+| `ui.partDataMode` | Lines | MIDI parts show their notes as lines (`<part-contents>`), as notation on a staff with Scores, or nothing with Off |
 | `ui.showControllers` | on | MIDI parts show their controllers, pitch bend and pressure as bars under the notes |
 | `ui.noteBrightness` | 50 % | the notes' `brightness` |
 | `ui.controllerBrightness` | 50 % | the controllers' `controller-brightness` |
@@ -107,8 +107,12 @@ its name at the start of each piece of it that shows, as the lane shows those pi
 names and notes follow the selection overlay, and a repeat drag shows them on each copy too. Muted events' names and
 notes draw in `.muted-events` layers (`<event-names class="muted-events">` and `<part-contents class="muted-events">`),
 which the themes dim. Event Opacity applies to the bodies of every event the display draws: selected and muted ones and
-folders' data blocks too. A display that opens starts with the preferences stored then. Open: the part data mode Scores,
-which waits for a score editor's notation (#1313).
+folders' data blocks too. With Part Data Mode Scores, `<part-contents>` draws the notes as notation on a five-line
+staff in the theme's muted color, with ledger lines past the staff and the noteheads inside each part's box: the clef
+is chosen from the part's range, whole and half notes have hollow noteheads, shorter notes have flags or beams grouped
+by the time signature at the part's start, and notes are spelled by the key of the part's root key or else the
+project's, with sharps, flats and double accidentals before the noteheads. The ticks the display gives the notes keep
+their lengths through the tempo map. A display that opens starts with the preferences stored then.
 
 ## Ruler and time formats
 
@@ -204,23 +208,26 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
   drag, click and edge; auto-scroll in both modes, suspended and off, while the dummy device plays; zoom presets through
   the user settings; the cross-hair cursor; the time format; the command ids; the names of events and parts and MIDI
   parts' notes and controllers in seconds, as each event display preference and the lanes' heights say, the waveforms'
-  brightness and smallest height, an audio event's own name with and without its clip's, and drum symbols on a track
-  with a drum map in the map's order; names and notes following a drag, muted ones in the theme's muted layer, pattern
-  events' pattern notes, names and contents on a track's lanes while shown, the name at the start of each piece of an
-  audio event partly behind another, and a preference changed before the display's settings.get answers (#1313, #1830);
-  a take being recorded with its growing waveform and its replacement by the project's events.
+  brightness and smallest height, an audio event's own name with and without its clip's, drum symbols on a track with a
+  drum map in the map's order, the Scores part data mode, and the project and part root keys and the time signature
+  reaching notation; names and notes following a drag, muted ones in the theme's muted layer, pattern events' pattern
+  notes, names and contents on a track's lanes while shown, the name at the start of each piece of an audio event partly
+  behind another, and a preference changed before the display's settings.get answers (#1313, #1830); a take being
+  recorded with its growing waveform and its replacement by the project's events.
 - `tests/settings_tests.cpp`: `zoom.savePreset`, `zoom.renamePreset` and `zoom.removePreset` change one preset of
   `ui.zoomPresets` at a time and keep what another GNUbase process saved; `zoom.applyPresets` applies removals and
   renames together, including a swap, a chain and a refusal that changes nothing.
 - `tests/canvas_tests.cpp`: `<event-names>` at their events' top left, cut to fit, also cutting multi-byte UTF-8 between
   characters, hidden when truncated and only near the view; `<part-contents>` over the part's pitch range, clipped to
   the part, with controllers as bars; a drum part's notes as diamonds, inside its box and part at a monitor scale of 2
-  too; brightness, controller brightness and body opacity; the default theme's Highlight Borders outline of selected
-  events; `event-inset` on `<fade-lines>`' lines, handles and volume controls (#1830, #1332).
+  too; a scores part's noteheads, stems, staff and ledger lines; brightness, controller brightness and body opacity;
+  the default theme's Highlight Borders outline of selected events; `event-inset` on `<fade-lines>`' lines, handles
+  and volume controls (#1830, #1332).
 - `tests/preferences_tests.cpp`, `tests/lua/settings.lua`: the preferences' defaults and limits, on their pages.
 - `tests/uiapp_tests.cpp` shows the project window in the app's own window through SDL_GPU: the cursor's box 150 dp from
   the lanes as MCP's `ui_dom` reports it, a golden image (`tests/golden/ui/event-display.png`), drum symbols on tracks
-  with the GM map (`event-drum-symbols.png`), and zooming with Ctrl and the wheel through the UI tools. It drives the
+  with the GM map (`event-drum-symbols.png`), parts' notes as notation in Scores mode (`event-scores.png`), and zooming
+  with Ctrl and the wheel through the UI tools. It drives the
   menus with clicks, keys and text as MCP's UI tools do: the time format menu from its arrow and a right click in the
   ruler, every format, the checked one; zoom presets added through the dialog (and cancelled with Escape), listed and
   applied, Zoom Full, a cycle marker from the engine listed and zoomed to, presets renamed and deleted in the organize

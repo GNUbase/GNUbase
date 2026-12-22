@@ -200,7 +200,7 @@ TEST_CASE("the track list shows a row per track, and its controls change the tra
 	// own (markertrack_ui_tests.cpp). Audio and group tracks also have the Channel Configuration button (#169), and
 	// tracks with a channel have Write Automation by default (#122).
 	CHECK(elements(tracks.app, row(audio) + " button[control]").size() == 7);
-	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 6);
+	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 7);
 	CHECK(elements(tracks.app, row(audio) + " button.write").size() == 1);
 	CHECK(elements(tracks.app, row(instrument) + " button.record").size() == 1);
 	CHECK(elements(tracks.app, row(group) + " button.mute").size() == 1);
@@ -1943,7 +1943,7 @@ TEST_CASE("the track controls settings dialog chooses and orders each track type
 	tracks.click("#visible-controls > [value=read]");
 	tracks.click("#controls-remove");
 	tracks.click("#controls-reset");
-	CHECK(elements(tracks.app, "#visible-controls > listitem").size() == 6);
+	CHECK(elements(tracks.app, "#visible-controls > listitem").size() == 7);
 	tracks.click("#controls-ok");
 	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
 
@@ -1953,7 +1953,8 @@ TEST_CASE("the track controls settings dialog chooses and orders each track type
 			return controls(audio) ==
 				std::vector<std::string>{"mute", "solo", "record", "read", "write", "timeBase", "channelConfiguration"};
 		}));
-	CHECK(controls(midi) == std::vector<std::string>{"mute", "solo", "record", "monitor", "read", "write"});
+	CHECK(controls(midi) ==
+		std::vector<std::string>{"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"});
 	CHECK(signatureControls() == 2);
 	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("audio") ==
 		Json{"mute", "solo", "record", "read", "write", "timeBase", "channelConfiguration"});
@@ -2018,6 +2019,60 @@ TEST_CASE("the track controls settings dialog offers MIDI Channel for MIDI track
 		tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("midi").back() == "midiChannel");
 	CHECK(tracks.app.waitUntil(
 		[&] { return elements(tracks.app, row(midi) + " select[control=midiChannel]").size() == 1; }));
+}
+
+TEST_CASE("the track list shows ASIO Latency Compensation on MIDI and instrument tracks", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	const uint64_t instrument = tracks.add({{"type", "instrument"}});
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	tracks.rows(3);
+	CHECK(tracks.channel(midi).at("latencyCompensation") == true);
+	CHECK(tracks.channel(instrument).at("latencyCompensation") == true);
+	CHECK(tracks.channel(audio).at("latencyCompensation") == false);
+
+	// The track controls settings dialog offers it for MIDI and instrument tracks only (reference manual p. 193).
+	const auto open = [&tracks] { return !elements(tracks.app, "#track-controls-dialog").empty(); };
+	tracks.click("#track-controls-settings");
+	REQUIRE(tracks.app.waitUntil(open));
+	CHECK(elements(tracks.app, "#hidden-controls > [value=latencyCompensation]").empty()); // audio
+	for (const char* type : {"midi", "instrument"})
+	{
+		INFO(type);
+		tracks.click(std::string("#controls-types > [value=") + type + "]");
+		CHECK(elements(tracks.app, "#hidden-controls > [value=latencyCompensation]").empty());
+		CHECK(elements(tracks.app, "#visible-controls > [value=latencyCompensation]").size() == 1);
+	}
+	tracks.click("#controls-ok");
+	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
+
+	for (const uint64_t track : {midi, instrument})
+	{
+		INFO(tracks.track(track).at("type"));
+		REQUIRE(tracks.app.waitUntil(
+			[&] { return elements(tracks.app, row(track) + " button.latencyCompensation").size() == 1; }));
+		REQUIRE(tracks.app.waitUntil(
+			[&] { return !elements(tracks.app, row(track) + " button.latencyCompensation.checked").empty(); }));
+	}
+	CHECK(elements(tracks.app, row(audio) + " button.latencyCompensation").empty());
+
+	tracks.click(row(midi) + " button.latencyCompensation");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(midi).at("latencyCompensation") == false; }));
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return elements(tracks.app, row(midi) + " button.latencyCompensation.checked").empty(); }));
+	tracks.click(row(midi) + " button.latencyCompensation");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(midi).at("latencyCompensation") == true; }));
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return !elements(tracks.app, row(midi) + " button.latencyCompensation.checked").empty(); }));
+
+	// Where it does not apply, such as when a control layout lists it for audio tracks, it is disabled.
+	Json controls = tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	controls["audio"].push_back("latencyCompensation");
+	tracks.app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return elements(tracks.app, row(audio) + " button.latencyCompensation").size() == 1; }));
+	CHECK(elements(tracks.app, row(audio) + " button.latencyCompensation[disabled]").size() == 1);
 }
 
 TEST_CASE("the track controls settings dialog offers Programs for MIDI and instrument tracks", "[ui]")
@@ -3215,9 +3270,9 @@ TEST_CASE(
 	settle();
 
 	// A drop-down list in a row's controls opens over the rows below it: no row keeps it under the next ones, for the
-	// eye or the mouse.
+	// eye or the mouse. It goes first so it opens at the controls' column, over the folder toggles below.
 	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
-	controls["midi"].push_back("midiChannel");
+	controls["midi"].insert(controls["midi"].begin(), "midiChannel");
 	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
 	const std::string channel = row(drums) + " select[control=midiChannel]";
 	REQUIRE(app.waitUntil([&] { return app.ui().dom(std::nullopt, channel, 0).at("elements").size() == 1; }));
@@ -3649,6 +3704,48 @@ TEST_CASE("Write Automation on tracks and automation tracks shows whether it is 
 	REQUIRE(app.waitUntil([&] { return !has(write, "writing") && !has(laneWrite, "writing"); }));
 	CHECK(has(write, "checked"));
 	CHECK(has(laneWrite, "checked"));
+}
+
+// #2461: the automation track turns red while it is written, and its delta indicator shows how far the new value is
+// from the previously automated one (reference manual p. 872).
+TEST_CASE("an automation track that is written turns red and shows the delta to the previous curve", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	tracks.rows(1);
+	const auto channel = tracks.channel(audio).at("id");
+	const Json lane = app.call("automationLane.add", {{"track", audio}, {"target", {{"type", "volume"}}}});
+	app.call("automationPoint.add",
+		{{"lane", lane.at("lane").at("id")}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	app.call("track.set", {{"track", audio}, {"writeAutomation", true}});
+	tracks.click(row(audio) + " .automation-toggle");
+	const std::string automationRow = row(audio) + " .automation-row";
+	const std::string delta = automationRow + " .automation-delta";
+	const auto has = [&app](const std::string& selector, const char* state)
+	{
+		const Json found = elements(app, selector);
+		return found.size() == 1 && hasClass(found.at(0), state);
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, delta).size() == 1; }));
+	CHECK(!has(automationRow, "writing"));
+	CHECK(has(delta, "hidden"));
+
+	app.call("transport.play");
+	app.call("channel.set", {{"channel", channel}, {"volume", -3.0}});
+	REQUIRE(app.waitUntil([&] { return has(automationRow, "writing"); }));
+	REQUIRE(app.waitUntil([&] { return !has(delta, "hidden"); }));
+	CHECK(elements(app, delta).at(0).value("text", "") == "+3.0 dB");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".event-display .automation-lane.writing").size() == 1; }));
+
+	// The deviation follows the value written.
+	app.call("channel.set", {{"channel", channel}, {"volume", -9.0}});
+	REQUIRE(app.waitUntil([&] { return elements(app, delta).at(0).value("text", "") == "-3.0 dB"; }));
+
+	// Stopped, the track is no longer red, and the indicator is gone.
+	app.call("transport.stop");
+	REQUIRE(app.waitUntil([&] { return !has(automationRow, "writing") && has(delta, "hidden"); }));
+	CHECK(elements(app, ".event-display .automation-lane.writing").empty());
 }
 
 // #122: enabling Write Automation turns reading on for the track's existing lanes (reference manual p. 871), in one

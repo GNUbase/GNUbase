@@ -1267,10 +1267,18 @@ TEST_CASE("events show their names and MIDI parts their notes and controllers, a
 	CHECK(held.notes[0].start == Approx(1.0));
 	CHECK(held.notes[0].length == Approx(0.5));
 	CHECK(held.notes[0].pitch == 60);
+	CHECK(held.notes[0].ticks == 2 * g_quarter);
+	CHECK(held.notes[0].lengthTicks == g_quarter);
 	CHECK(held.notes[1].start == Approx(1.5));
 	CHECK(held.notes[1].pitch == 64);
+	CHECK(held.notes[1].ticks == 3 * g_quarter);
+	CHECK(held.notes[1].lengthTicks == g_quarter);
 	CHECK(held.controllers[0].position == Approx(1.5));
 	CHECK(held.controllers[0].value == Approx(0.75));
+	// Notation reads the part's key and time signature for its spelling and beams (#2782).
+	CHECK(held.keySignature == 0);
+	CHECK(held.beats == 4);
+	CHECK(held.beatType == 4);
 
 	// Lanes lower than the smallest heights show no names, then no data; a higher track shows them again.
 	fixture.call("settings.set", {{"key", "ui.smallestTrackHeightForName"}, {"value", 41}});
@@ -1291,6 +1299,16 @@ TEST_CASE("events show their names and MIDI parts their notes and controllers, a
 	CHECK(contents->lanes()[1].parts[0].notes.size() == 2);
 	fixture.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "off"}});
 	REQUIRE(fixture.waitUntil([&] { return contents->lanes()[1].parts.empty(); }));
+	// Scores mode shows the part's notes as notation on a staff, with its controllers if Show Controllers is on.
+	fixture.call("settings.set", {{"values", {{"ui.partDataMode", "scores"}, {"ui.showControllers", true}}}});
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return contents->lanes()[1].parts.size() == 1 && contents->lanes()[1].parts[0].scores &&
+				contents->lanes()[1].parts[0].notes.size() == 2 &&
+				contents->lanes()[1].parts[0].controllers.size() == 1;
+		}));
+	CHECK(!contents->lanes()[1].parts[0].drums);
 
 	// The others reach the canvases' attributes and a state of the event display for the style sheets.
 	fixture.call("settings.set",
@@ -1386,9 +1404,16 @@ TEST_CASE("a MIDI part on a track with a drum map shows drum symbols while drum 
 	fixture.call("settings.set", {{"values", {{"ui.partDataMode", "off"}, {"ui.noteBrightness", 80}}}});
 	REQUIRE(fixture.waitUntil([&] { return contents->GetAttribute<double>("brightness", 0.0) == Approx(0.8); }));
 	CHECK(drums(true));
-	// Without Use Drum Editor it follows Part Data Mode like any other part.
+	// Without Use Drum Editor it follows Part Data Mode like any other part, Scores included.
 	fixture.call("settings.set", {{"key", "editing.useDrumEditor"}, {"value", false}});
 	REQUIRE(fixture.waitUntil([&] { return contents->lanes().size() == 2 && contents->lanes()[1].parts.empty(); }));
+	fixture.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "scores"}});
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return contents->lanes().size() == 2 && contents->lanes()[1].parts.size() == 1 &&
+				contents->lanes()[1].parts[0].scores && !contents->lanes()[1].parts[0].drums;
+		}));
 	fixture.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "lines"}});
 	REQUIRE(fixture.waitUntil([&] { return drums(false); }));
 
@@ -1520,7 +1545,8 @@ TEST_CASE("dragged events show their names and part contents where the drag move
 				names->lanes()[1].names[0].text == "Keys" && contents->lanes().size() == 2 &&
 				contents->lanes()[1].parts.size() == 1 && std::abs(contents->lanes()[1].parts[0].start - 2.0) < 1e-6 &&
 				!contents->lanes()[1].parts[0].notes.empty() &&
-				std::abs(contents->lanes()[1].parts[0].notes[0].start - 2.0) < 1e-6;
+				std::abs(contents->lanes()[1].parts[0].notes[0].start - 2.0) < 1e-6 &&
+				contents->lanes()[1].parts[0].notes[0].ticks == 4 * g_quarter;
 		}));
 	context.ProcessMouseButtonUp(0, 0);
 	fixture.step();
@@ -1596,6 +1622,40 @@ TEST_CASE("pattern events show the notes of the pattern they play", "[unit]")
 	CHECK(part.notes[0].pitch == 60);
 	CHECK(part.notes[1].start == Approx(0.25));
 	CHECK(part.notes[1].pitch == 60);
+	// The pattern's notes carry their ticks too, for their note values and beams (#2782).
+	CHECK(part.notes[0].lengthTicks > 0);
+	CHECK(part.notes[1].ticks > part.notes[0].ticks);
+	CHECK(part.notes[1].lengthTicks > 0);
+}
+
+TEST_CASE("notation takes the key and time signature from the project and the part", "[unit]")
+{
+	// #2782: notation spells notes by the project's root key, or the part's when it has one, and beams them by the
+	// time signature at the part's start.
+	Fixture fixture;
+	fixture.addEvents();
+	const Json project = fixture.call("project.get");
+	const Json part = project.at("midiParts").at(0).at("id");
+	fixture.call("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	auto* contents = dynamic_cast<ui::PartContents*>(&fixture.element(".event-area part-contents"));
+	REQUIRE(contents != nullptr);
+	const auto partOf = [&]() -> const ui::PartContents::Part& { return contents->lanes()[1].parts[0]; };
+	REQUIRE(fixture.waitUntil([&] { return contents->lanes().size() == 2 && contents->lanes()[1].parts.size() == 1; }));
+	CHECK(partOf().keySignature == 0);
+	CHECK(partOf().beats == 4);
+	CHECK(partOf().beatType == 4);
+
+	fixture.call("project.set", {{"rootKey", "F"}});
+	REQUIRE(fixture.waitUntil([&] { return partOf().keySignature == -1; }));
+	fixture.call("midiPart.set", {{"part", part}, {"rootKey", "G"}});
+	REQUIRE(fixture.waitUntil([&] { return partOf().keySignature == 1; }));
+	// The project's root key comes back when the part has none of its own.
+	fixture.call("project.set", {{"rootKey", "F#"}});
+	fixture.call("midiPart.set", {{"part", part}, {"rootKey", ""}});
+	REQUIRE(fixture.waitUntil([&] { return partOf().keySignature == 6; }));
+	fixture.call("signature.add", {{"bar", 0}, {"numerator", 3}, {"denominator", 4}});
+	REQUIRE(fixture.waitUntil([&] { return partOf().beats == 3 && partOf().beatType == 4; }));
 }
 
 TEST_CASE("names and part contents show on a track's lanes while they are shown", "[unit]")

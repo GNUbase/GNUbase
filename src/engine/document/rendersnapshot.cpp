@@ -185,11 +185,12 @@ namespace gnubase::engine
 							continue;
 						if (output.status == OutputStatus::Note)
 							channel.notes.push_back({keySwitch, std::max<time::Samples>(keySwitch + 1, 1), output.data1,
-								midi::velocityFromMidi1(output.data2), on, true, 0});
+								midi::velocityFromMidi1(static_cast<uint8_t>(output.data2)), on, true, 0});
 						else if (output.status == OutputStatus::Controller)
 							channel.controllers.push_back({controllers, ControllerType::Control, output.data1,
-								midi::controllerFromMidi1(output.data2), on, {}, g_soundSlotPart});
-						else
+								midi::controllerFromMidi1(static_cast<uint8_t>(output.data2)), on, {},
+								g_soundSlotPart});
+						else if (output.status == OutputStatus::Program)
 							channel.controllers.push_back({controllers, ControllerType::Program, output.data1, g_noBank,
 								on, {}, g_soundSlotPart});
 					}
@@ -408,9 +409,15 @@ namespace gnubase::engine
 					slot != nullptr ? std::min(milliseconds(project, slot->attack), noteStart) : time::Samples{0};
 				channel.notes.push_back({noteStart - early, toSamples(project, noteEnd) - early, pitch, velocity,
 					playedChannel(note, sound, slot, trackChannel), false, 0, soundOutput(channel, sound)});
+				RenderNote& rendered = channel.notes.back();
+				if (slot != nullptr)
+				{
+					const midi::NoteAttribute attribute = midi::slotAttribute(*slot);
+					rendered.attributeType = attribute.type;
+					rendered.attributeData = attribute.data;
+				}
 				if (rolled)
 				{
-					RenderNote& rendered = channel.notes.back();
 					rendered.roll.seed = midi::rollSeed(part.id, id);
 					rendered.roll.probability = note.probability;
 					rendered.roll.velocityVariance = note.velocityVariance;
@@ -1485,7 +1492,7 @@ namespace gnubase::engine
 		{
 			busIndex[bus.id] = static_cast<int>(snapshot->busses.size());
 			snapshot->busses.push_back({bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels,
-				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting});
+				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting, {}});
 		}
 		for (size_t i = 0; i < project.busses.size(); ++i)
 			if (project.busses[i].parent != 0)
@@ -1615,6 +1622,7 @@ namespace gnubase::engine
 						render.inputTransformer.push_back(module.rules);
 			render.monitor = channel.monitor;
 			render.recordEnable = channel.recordEnable;
+			render.latencyCompensation = channel.latencyCompensation;
 			if (render.recordEnable && track.writeAutomation &&
 				(track.type == TrackType::Midi || track.type == TrackType::Instrument))
 				for (size_t controller = 0; controller < 128; ++controller)
@@ -1954,6 +1962,14 @@ namespace gnubase::engine
 		std::vector<RoutedLane> routed;
 		for (const auto& [id, lane] : project.automation)
 		{
+			if (lane.bus != 0)
+			{
+				// A bus's strip parameters (#2339): playedPoints' gaps are the sections' static values.
+				if (readsAutomation(lane) && !lane.points.empty())
+					snapshot->busses[static_cast<size_t>(busIndex.at(lane.bus))].automation.push_back(
+						{lane.target, playedPoints(project, lane, 0.0, false)});
+				continue;
+			}
 			auto channel = trackChannel.find(lane.track);
 			const Track& track = project.trackById.at(lane.track);
 			const bool vca = track.type == TrackType::Vca && lane.target.type == AutomationTargetType::Volume;

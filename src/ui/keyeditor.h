@@ -132,7 +132,8 @@ namespace gnubase::ui
 		// quarter more or fewer (#1716), others for any other ticks (#1768). True when it built them, so that the
 		// window updates again (Shell::afterUpdate). The first scroll to the notes waits for that layout too, and
 		// is true when it scrolled. It places the expression editor again for a grid of another width, and is true
-		// then.
+		// then. It also fits the lane list that the divider sized to what the editor leaves the note display's
+		// minimum (ControllerLanes::fit, #2749), and is true when that changed the list's height.
 		bool fitLines(const Rml::Context& updated);
 
 		// Scrolls the note display so that the pitch is in the middle; false before the display has its size. The
@@ -175,6 +176,7 @@ namespace gnubase::ui
 			bool mute = false;                                // muted, dimmed (#679)
 			std::vector<std::string> articulations;           // its attributes (#1112)
 			engine::Json expressions = engine::Json::array(); // its expression points (#176), by position
+			std::string lyric;                                // its syllable as it is typed (#1860), or empty
 		};
 
 		struct Part
@@ -467,6 +469,7 @@ namespace gnubase::ui
 		void addNotes(const Part& part, const std::vector<std::pair<int64_t, int>>& starts, int64_t length,
 			std::optional<double> velocity = std::nullopt);
 		void editInfo(const std::string& field, const std::string& text);
+		void enterLyrics(const Note& first, const std::string& text);
 		// The articulation map of a note's track, or null.
 		const engine::Json* articulationMap(const Note& note) const;
 		// The info line's pop-up menu of the attributes (#1580, p. 1290): an attribute chosen goes to every selected

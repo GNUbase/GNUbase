@@ -3861,6 +3861,64 @@ TEST_CASE("a drag of the divider in a low lower-zone key editor keeps the contro
 	CHECK(bottom(".controller-lanes-footer") <= bottom(".key-editor") + 0.5);
 }
 
+TEST_CASE("a lower zone made lower after a drag of the divider keeps the note display's minimum, then gives way "
+		  "with the footer inside",
+	"[ui]")
+{
+	// The divider's minimum for the note display (80 dp) holds after the drag too, while the editor has room for it
+	// and the lanes' footer; the view's lanesHeight stays, and the lanes get their height back with the room (#2749).
+	Fixture f({1024, 768});
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	f.app.setDpRatio(1.0F);
+	f.app.appUi().showProject();
+	f.app.appUi().docking().setSize("project", "lower", 560.0);
+	f.window = f.app.main().id();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#lower-zone .controller-lane").size() == 1; }));
+	const auto box = [&f](const std::string& selector) { return f.box("#lower-zone " + selector); };
+	const auto height = [&box](const std::string& selector) { return box(selector).at("height").get<double>(); };
+	const auto bottom = [&box](const std::string& selector)
+	{
+		const Json found = box(selector);
+		return found.at("y").get<double>() + found.at("height").get<double>();
+	};
+	const auto lanesHeight = [&f]
+	{ return f.app.call("editor.get", {{"editor", "lower"}}).at("lanesHeight").get<int>(); };
+	const auto footerInside = [&] { return bottom(".controller-lanes-footer") <= bottom(".key-editor") + 0.5; };
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const Json divider = box(".controller-lanes-divider");
+	const int x = divider.at("x").get<int>() + (divider.at("width").get<int>() / 2);
+	const int y = divider.at("y").get<int>() + (divider.at("height").get<int>() / 2);
+	f.drag({"", 0, ui::Point{x, y}}, {"", 0, ui::Point{x, 2}});
+	REQUIRE(f.app.waitUntil([&] { return lanesHeight() > 0; }));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(height(".controller-lane-list") - lanesHeight()) <= 1; }));
+	const int asked = lanesHeight();
+	const double editor = height(".key-editor");
+	CHECK(height(".key-editor-body") >= 79.5);
+	CHECK(footerInside());
+
+	// 80 dp lower: the note display keeps its minimum and the lanes give way, the view's height unchanged.
+	f.app.appUi().docking().setSize("project", "lower", 480.0);
+	REQUIRE(f.app.waitUntil([&] { return height(".key-editor") < editor - 70; }));
+	REQUIRE(f.app.waitUntil([&] { return height(".key-editor-body") >= 79.5 && footerInside(); }));
+	CHECK(height(".controller-lane-list") < asked - 40);
+	CHECK(lanesHeight() == asked);
+
+	// Lower than the editor holds the minimum and the footer: the note display gives way, the footer stays inside.
+	f.app.appUi().docking().setSize("project", "lower", 200.0);
+	REQUIRE(f.app.waitUntil([&] { return height(".key-editor") < editor - 250; }));
+	REQUIRE(f.app.waitUntil([&] { return height(".key-editor-body") < 79.5 && footerInside(); }));
+	CHECK(height(".controller-lanes-footer") >= 22 - 0.5);
+	CHECK(height(".controller-lane-list") <= 22 + 0.5); // 1 dp asked, the list's scrollbar keeps 22
+
+	// Higher again: the lanes have the height they were dragged to.
+	f.app.appUi().docking().setSize("project", "lower", 560.0);
+	REQUIRE(f.app.waitUntil([&] { return std::abs(height(".controller-lane-list") - asked) <= 1; }));
+	CHECK(height(".key-editor-body") >= 79.5);
+	CHECK(footerInside());
+}
+
 TEST_CASE("the editor window's key editor and the in-place editor keep their controller lanes' height", "[ui]")
 {
 	// The lanes give way only in a low editor (#1775): in the editor window of 1200 x 800 dp the note display has its
@@ -4305,12 +4363,59 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "lengthQuantize",
 			"insertVelocity", "eventColors", "expression", "transpositions"});
 	CHECK(docking.sections("editorWindow", "keyEditorInfoLine") ==
-		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "velocity", "releaseVelocity",
-			"channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel", "curveType"});
+		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "lyric", "velocity",
+			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
+			"curveType"});
 	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 10);
 	f.app.call("editor.set", {{"editor", "window"}, {"content", "drum"}});
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "drumEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "drumEditorToolbar") ==
 		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "lengthQuantize",
 			"insertVelocity", "eventColors", "drumMap", "pitchVisibility", "solo", "names", "noteLength", "gridType"});
+}
+
+TEST_CASE("lyrics typed on the info line go over the notes from the selected one on", "[ui]")
+{
+	// #1860, docs/features/lyrics.md: the notes show their syllables, the Lyric field sets those of several notes, and
+	// the selection moves on to the note after the last, where typing goes on.
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}, {g_quarter, 62, g_quarter},
+		{2 * g_quarter, 64, g_quarter}, {3 * g_quarter, 65, g_quarter}});
+	// The info line clips what doesn't fit the editor window, and Lyric comes after the fields of the notes' time and
+	// pitch: Start and End, which this test doesn't use, make room for it, as a user's Setup would.
+	for (const char* section : {"start", "end"})
+		f.app.appUi().docking().setSectionHidden("editorWindow", "keyEditorInfoLine", section, true);
+	REQUIRE(f.app.waitUntil([&f] { return !f.elements(".key-editor-info textdisplay[field=lyric]").empty(); }));
+	const auto type = [&f](const std::string& text)
+	{
+		f.click(of(".key-editor-info textdisplay[field=lyric]"), 2);
+		f.app.ui().key(f.window, "Mod+A");
+		f.app.ui().text(f.window, text);
+		f.app.ui().key(f.window, "Enter");
+	};
+	const auto typed = [&f](size_t index)
+	{
+		const Json lyric = f.partNotes().at(index).value("lyric", Json::object());
+		return lyric.value("text", std::string()) + (lyric.value("hyphen", false) ? "-" : "");
+	};
+
+	f.click(of(noteSelector(ids[0])));
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{ids[0]}; }));
+	type("hel-lo wor");
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{ids[3]}; }));
+	CHECK(typed(0) == "hel-");
+	CHECK(typed(1) == "lo");
+	CHECK(typed(2) == "wor");
+	CHECK(typed(3).empty());
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note-lyric").size() == 3; }));
+	CHECK(f.elements(noteSelector(ids[2]) + " .key-note-lyric").at(0).at("text") == "wor");
+
+	// The last note takes a syllable of its own; the selection stays on it. An empty text takes it away.
+	type("ld");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note-lyric").size() == 4; }));
+	CHECK(typed(3) == "ld");
+	CHECK(f.selection() == std::vector<uint64_t>{ids[3]});
+	type(" ");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note-lyric").size() == 3; }));
+	CHECK(typed(3).empty());
 }

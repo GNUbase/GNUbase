@@ -168,10 +168,18 @@ Further rules:
 | 24 | `value` | double | velocity, plain parameter value, modulation amount or expression value |
 | 32 | `expression` | uint32 | expression id of a `NoteExpression` event |
 | 36 | `output` | uint32 | internal MIDI effect routing; built-in effects keep the note's output index |
-| 40 | `data` | uint32[4] | MIDI bytes, a universal MIDI packet, or the sysex offset and size |
+| 40 | `data` | uint32[4] | MIDI bytes, a universal MIDI packet, the sysex offset and size, or a `NoteOn`'s MIDI 2.0 note-on attribute in `data[0]` (bits 16-23 its type, bits 0-15 its data) |
 
 - **Namespaces:** `space` makes the record extensible without changing its layout. Events of GNUbase's own extensions, such as articulations (#175), get a namespace of their own with its own types, a fixed id defined next to the extension. A receiver ignores events of namespaces it doesn't know, and the IPC passes every event on as it is, so a new namespace changes neither the record nor the protocol.
-- **Notes:** `NoteOn`, `NoteOff`, `NoteChoke`, and `NoteEnd` as an output (a voice ended, so the host can free its per-voice modulation). Notes are matched by note id, port, channel and key, with -1 as a wildcard, as in CLAP. Velocities are 0 to 1.
+- **Notes:** `NoteOn`, `NoteOff`, `NoteChoke`, and `NoteEnd` as an output (a voice ended, so the host can free its
+  per-voice modulation). Notes are matched by note id, port, channel and key, with -1 as a wildcard, as in CLAP.
+  Velocities are 0 to 1. A `NoteOn` may carry a MIDI 2.0 note-on attribute (#1862), the orchestral articulation
+  profile's classification (0x10-0x1F) and 16-bit data, packed into `data[0]` by `packNoteAttribute()`, and read with
+  `noteAttributeType()` and `noteAttributeData()`.
+- **MIDI 2.0 note-on attributes in the adapters (#1862):** the CLAP adapter sends a `NoteOn` with an attribute as a MIDI
+  2.0 note-on packet when the plugin's note input port supports the MIDI 2.0 dialect. The VST3 adapter sends it as VST
+  3's integer note expression `kMidi2NoteOnAttributeStart` plus the type, for the voice's note id. The engine keeps MIDI
+  1.0 outputs on the map's key switches and controllers.
 - **Per-note expressions:** `NoteExpression` events with a 32-bit expression id. Ids below `g_firstPluginExpression` (0x10000) are the common set of CLAP, VST3 and MPE (#176): volume, pan, tuning, vibrato, expression, brightness and pressure (`expressionId(NoteExpression::Pan)`), numbered as VST3 numbers its predefined types. Ids from `g_firstPluginExpression` on are the plugin's own, such as VST3's custom note expressions, which the plugin describes with names and ranges in an extension of #176.
 - **Parameters:** `ParamValue`, `ParamMod`, and as outputs `ParamGestureBegin` and `ParamGestureEnd`.
 - **MIDI:** `Midi` (MIDI 1.0 bytes), `Midi2` (one universal MIDI packet) and `Sysex` (the bytes are in the list's byte arena, the event holds offset and size).

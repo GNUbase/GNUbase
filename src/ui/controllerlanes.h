@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/engine.h"
+#include "ui/controllernames.h"
 #include "ui/enginebinding.h"
 #include "ui/timeformat.h"
 
@@ -34,10 +35,6 @@ namespace gnubase::time
 namespace gnubase::ui
 {
 	class StringTable;
-
-	// The name a controller lane's header shows for a controller type and number, such as "Modulation (CC 1)" or
-	// "Pitchbend" (p. 1161); the key editor's info line's Type field shows it too (p. 1181).
-	std::string laneDisplayName(const std::string& type, int number);
 
 	// A controller event's value 0-1 in MIDI 1.0's units, as the list editor's cells and the key editor's info line
 	// show them (docs/features/list-editor.md): controllers and pressure 0-127, pitch bend -8192 to 8191, a
@@ -104,10 +101,19 @@ namespace gnubase::ui
 		// itself take no width then (headers-out), so that the lanes' areas span their lanes under the grid. null
 		// takes the headers back into the editor. The host must outlive the lanes or be reset with null.
 		void setHeaderHost(Rml::Element* host);
+		// The name a lane's header shows for a controller type and number, such as "Modulation (CC 1)", "Vibrato (CC
+		// 1)" for a controller the user named (#1870) or "Pitchbend" (p. 1161): the name of the MIDI device that the
+		// active part's track names goes before the global one. The key editor's info line's Type field shows it too
+		// (p. 1181).
+		std::string displayName(const std::string& type, int number) const;
 		// Places the headers in their host as the lane list is now: the host's top and height in the row, as the
 		// list's, and each header at its lane's height, scrolled with the list. Call it once a frame while a host is
 		// set.
 		void placeHeaders();
+		// After the update of the root's window: keeps the lane list that the divider sized to what the editor now
+		// leaves the note display's minimum (#2749), the view's lanesHeight unchanged. True when it changed the
+		// list's height, so that the window updates again.
+		bool fit();
 
 	private:
 		struct Part
@@ -199,6 +205,8 @@ namespace gnubase::ui
 		// The menus without the controllers of ui.hiddenControllers and with those of ui.parameterControllers (p.
 		// 1165), from the settings' values by key; a setting not among them stays.
 		void setControllers(const engine::Json& values);
+		// Fills the menus again, as the hidden controllers, the names or the track's device changed them.
+		void refreshMenus();
 		void followPlayback(); // watches the playback position while playing
 		void openPresetDialog(const char* file);
 		void dialogEvent(Rml::Event& event);
@@ -222,6 +230,9 @@ namespace gnubase::ui
 		int dividerHeight(const Rml::Event& event) const;
 		// The most the lane list can have, dp: what the editor has less its other rows and the note display's minimum.
 		int maxHeight() const;
+		// What the editor leaves the lane list when the note display keeps its minimum, dp: below 1 when the editor
+		// has no room for both that and the lanes' footer.
+		int room() const;
 		// The Articulations lane's area (#1112, pp. 1287-1289): the sound slots lane, then a row per articulation of
 		// laneMap with its directions and attributes. Its items, in the order of the area's rows, go into items.
 		std::string articulationArea(std::vector<Item>& items) const;
@@ -309,6 +320,8 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
+		ControllerNames m_names; // the names of MIDI controllers (#1870)
+		std::string m_device;    // the MIDI device of the track whose names the lanes show: the active part's track's
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_headerHost; // the .track-lane-headers in the track list's row, if any
 		std::string m_headersRml;                    // the headers as last set into the host
@@ -348,6 +361,7 @@ namespace gnubase::ui
 		bool m_playing = false; // transport.changed's
 		std::function<int64_t()> m_playbackPosition;
 		std::optional<Subscription> m_position; // while playing
+		int m_placed = 0; // the lane list's height as placeDivider set it, dp, 0 for the stylesheet's
 		// Where a drag of the divider started: the mouse's y, px, and the lane list's height, dp.
 		std::pair<float, float> m_dividerFrom;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // lane, create, setup, context, direction, pitch menus

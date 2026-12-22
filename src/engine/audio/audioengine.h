@@ -143,6 +143,8 @@ namespace gnubase::engine
 		// Command thread: the MIDI input port (key backend/in/id) whose control changes go to the quick controls'
 		// remote control, or "" for none (#195).
 		void setQuickControlRemoteInput(const std::string& key) { m_midi.setRemoteControlInput(key); }
+		// Command thread: the same for the global (VST) quick controls' remote control.
+		void setQuickControlGlobalRemoteInput(const std::string& key) { m_midi.setGlobalRemoteControlInput(key); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		// Any thread: stretches the samplers' warped samples asked for from now on with stretch
@@ -378,6 +380,7 @@ namespace gnubase::engine
 			{
 				ObjectId track = 0;
 				std::bitset<128> controllers;
+				bool latencyCompensation = false;
 			};
 			std::vector<ControllerInput> controllerInput;
 			MidiTap::Instruments instruments;                       // for midi.capture
@@ -738,6 +741,9 @@ namespace gnubase::engine
 		// The device's output latency in frames, for MIDI output, which goes out that far ahead. Written by the
 		// command thread with the record offset, read by the audio thread in each block.
 		std::atomic<uint32_t> m_outputLatency{0};
+		// The latency MIDI recording compensates for: the device's output latency plus the main mix's path latency.
+		// Written by the command thread, read by the audio thread.
+		std::atomic<int64_t> m_midiLatency{0};
 		PlayedPositions m_played; // audio thread; for any record offset
 		bool m_directMonitoring = false;
 		std::string m_silenceReason;                   // the device's, as audio.changed last announced it

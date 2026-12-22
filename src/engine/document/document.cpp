@@ -660,6 +660,30 @@ namespace gnubase::engine
 		return moved;
 	}
 
+	NoteLyric lyricFromTyped(const std::string& typed, const NoteLyric& before)
+	{
+		NoteLyric lyric = before;
+		lyric.text = typed;
+		lyric.hyphen = false;
+		lyric.extender = false;
+		if (typed == "_")
+		{
+			lyric.text.clear();
+			lyric.extender = true;
+		}
+		else if (typed.size() > 1 && typed.back() == '-')
+		{
+			lyric.text.pop_back();
+			lyric.hyphen = true;
+		}
+		return lyric;
+	}
+
+	std::string lyricTyped(const NoteLyric& lyric)
+	{
+		return lyric.extender && lyric.text.empty() ? "_" : lyric.text + (lyric.hyphen ? "-" : "");
+	}
+
 	Note splitNote(Note& note, time::Ticks at)
 	{
 		Note rest = note;
@@ -668,6 +692,9 @@ namespace gnubase::engine
 		rest.length = note.length - at;
 		rest.origin.reset();
 		rest.expressions = expressionsFrom(note.expressions, at);
+		// The rest holds the syllable (#1860).
+		rest.lyric = {};
+		rest.lyric.extender = !note.lyric.text.empty() || note.lyric.extender;
 		note.length = at;
 		note.origin.reset();
 		note.expressions.erase(std::remove_if(note.expressions.begin(), note.expressions.end(),

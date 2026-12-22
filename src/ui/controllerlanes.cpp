@@ -52,21 +52,6 @@ namespace gnubase::ui
 			{"articulations", "Articulations"},
 		}};
 
-		// Controllers the menus list by name; the Continuous Controllers submenu has all those the MIDI Controller
-		// Setup doesn't hide.
-		constexpr std::array<std::pair<int, const char*>, 5> g_namedControllers = {{
-			{1, "Modulation"},
-			{7, "Volume"},
-			{10, "Pan"},
-			{11, "Expression"},
-			{64, "Sustain"},
-		}};
-
-		// The registered controllers MIDI defines, by number (#177).
-		constexpr std::array<const char*, 7> g_registeredNames = {"Pitch Bend Sensitivity", "Fine Tuning",
-			"Coarse Tuning", "Tuning Program Change", "Tuning Bank Select", "Modulation Depth Range",
-			"MPE Configuration"};
-
 		// The registered (RPN) and assignable (NRPN) controllers' lane types, as their menus are titled (p. 1165).
 		constexpr std::array<std::pair<const char*, const char*>, 2> g_parameterKinds = {{
 			{"registered", "Registered Controllers"},
@@ -85,27 +70,16 @@ namespace gnubase::ui
 			return type == "controller" || type == "polyPressure" || type == "registered" || type == "assignable";
 		}
 
-		std::string laneName(const std::string& type, int number)
+		// The name of a lane's type and number, with the names of the MIDI device whose track the lanes show (#1870).
+		std::string laneName(
+			const std::string& type, int number, const ControllerNames& names, const std::string& device)
 		{
 			if (type == "articulation")
 				return "Articulation";
 			if (type == "sysEx")
 				return "SysEx";
-			if (type == "registered" || type == "assignable")
-			{
-				std::string text = (type == "registered" ? "RPN " : "NRPN ") + std::to_string(number / 128) + "/" +
-					std::to_string(number % 128);
-				if (type == "registered" && number >= 0 && static_cast<size_t>(number) < g_registeredNames.size())
-					return std::string(g_registeredNames.at(static_cast<size_t>(number))) + " (" + text + ")";
-				return text;
-			}
-			if (type == "controller")
-			{
-				for (const auto& [each, name] : g_namedControllers)
-					if (each == number)
-						return std::string(name) + " (CC " + std::to_string(number) + ")";
-				return "CC " + std::to_string(number);
-			}
+			if (type == "registered" || type == "assignable" || type == "controller")
+				return names.label(type, number, device);
 			if (type == "polyPressure")
 				return "Poly Pressure " + engine::midi::pitchName(number);
 			for (const auto& [each, name] : g_types)
@@ -192,7 +166,8 @@ namespace gnubase::ui
 
 		// A lane type's items for a menu: the types, named controllers and every controller by sixteen, but those the
 		// MIDI Controller Setup hides, and the registered and assignable controllers it shows (p. 1165).
-		std::string typeItems(const std::bitset<128>& hidden, const Json& parameters)
+		std::string typeItems(const std::bitset<128>& hidden, const Json& parameters, const ControllerNames& names,
+			const std::string& device)
 		{
 			std::string rml;
 			// The rhombus before an item's name shows while the controller has events (markEvents, p. 1161).
@@ -205,9 +180,10 @@ namespace gnubase::ui
 			for (const auto& [type, name] : g_types)
 				rml += item(type, 0, name);
 			rml += "<menuseparator/>";
-			for (const auto& [number, name] : g_namedControllers)
-				if (!hidden.test(static_cast<size_t>(number)))
-					rml += item("controller", number, laneName("controller", number));
+			// The controllers that have a name, the standard one or one of the user's (#1870).
+			for (int number = 0; number < 128; ++number)
+				if (!hidden.test(static_cast<size_t>(number)) && !names.name("controller", number, device).empty())
+					rml += item("controller", number, laneName("controller", number, names, device));
 			if (!hidden.all())
 			{
 				rml += "<menuitem>" + mark + "Continuous Controllers<menu>";
@@ -216,7 +192,7 @@ namespace gnubase::ui
 					std::string items;
 					for (int number = group; number < group + 16; ++number)
 						if (!hidden.test(static_cast<size_t>(number)))
-							items += item("controller", number, laneName("controller", number));
+							items += item("controller", number, laneName("controller", number, names, device));
 					if (!items.empty())
 						rml.append("<menuitem>")
 							.append(mark)
@@ -234,7 +210,7 @@ namespace gnubase::ui
 			{
 				std::string items;
 				for (const Json& number : parameters.value(type, Json::array()))
-					items += item(type, number.get<int>(), laneName(type, number.get<int>()));
+					items += item(type, number.get<int>(), laneName(type, number.get<int>(), names, device));
 				if (!items.empty())
 					rml.append(R"(<menuitem lane-kinds=")")
 						.append(type)
@@ -321,9 +297,9 @@ namespace gnubase::ui
 		}
 	}
 
-	std::string laneDisplayName(const std::string& type, int number)
+	std::string ControllerLanes::displayName(const std::string& type, int number) const
 	{
-		return laneName(type, number);
+		return laneName(type, number, m_names, m_device);
 	}
 
 	int64_t controllerValueMidi1(double value)
@@ -366,8 +342,13 @@ namespace gnubase::ui
 
 	ControllerLanes::ControllerLanes(
 		EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view)
-		: m_binding(binding), m_strings(strings), m_root(root.GetObserverPtr()), m_name(std::move(view)),
-		  m_menuSuffix(menuIdSuffix(m_name))
+		: m_binding(binding), m_strings(strings), m_names(binding,
+													  [this]
+													  {
+														  refreshMenus();
+														  render();
+													  }),
+		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_menuSuffix(menuIdSuffix(m_name))
 	{
 		root.SetInnerRML(R"(<div class="controller-lanes-divider"/><div class="controller-lane-list"/>)"
 						 R"(<div class="controller-lanes-footer">)"
@@ -462,14 +443,14 @@ namespace gnubase::ui
 	{
 		return {{
 			{"controller-lane-menu",
-				typeItems(m_hidden, m_parameterControllers) + "<menuseparator/>" +
+				typeItems(m_hidden, m_parameterControllers, m_names, m_device) + "<menuseparator/>" +
 					actionItem("selectAll", "Select All Events on Lane") + actionItem("remove", "Remove This Lane") +
 					"<menuseparator/>" + actionItem("applyProbability", "Apply MIDI Play Probability") +
 					actionItem("resetProbability", "Reset MIDI Play Probability") +
 					actionItem("applyVariance", "Apply MIDI Velocity Variance") +
 					actionItem("resetVariance", "Reset MIDI Velocity Variance")},
 			{"controller-create-menu",
-				typeItems(m_hidden, m_parameterControllers) + "<menuseparator/>" +
+				typeItems(m_hidden, m_parameterControllers, m_names, m_device) + "<menuseparator/>" +
 					actionItem("showUsed", "Show Used Controllers") +
 					actionItem("velocityOnly", "Show Velocity Lane Only") +
 					actionItem("toggle", "Show/Hide Controller Lanes")},
@@ -477,7 +458,7 @@ namespace gnubase::ui
 			// What a right click below a lane's name opens (pp. 1160, 1261): the lanes to add, this one to remove, and
 			// Cut, Copy, Paste and Paste at Origin for the selected controller events (p. 1160).
 			{"controller-lane-context-menu",
-				typeItems(m_hidden, m_parameterControllers) + "<menuseparator/>" +
+				typeItems(m_hidden, m_parameterControllers, m_names, m_device) + "<menuseparator/>" +
 					actionItem("remove", "Remove This Lane") + "<menuseparator/>" + actionItem("cut", "Cut") +
 					actionItem("copy", "Copy") + actionItem("paste", "Paste") +
 					actionItem("pasteAtOrigin", "Paste at Origin")},
@@ -522,6 +503,11 @@ namespace gnubase::ui
 		}
 		if (parameters != values.end())
 			m_parameterControllers = *parameters;
+		refreshMenus();
+	}
+
+	void ControllerLanes::refreshMenus()
+	{
 		// The setup and pitch menus, which render fills, stay.
 		const auto items = menus();
 		for (size_t i = 0; i < items.size() && i < m_menus.size(); ++i)
@@ -702,6 +688,12 @@ namespace gnubase::ui
 					m_pitchbendGrid = part.grid;
 					break;
 				}
+			// The names of that track's MIDI device (#1870).
+			if (std::string device = ControllerNames::deviceOf(project, m_gridTrack); device != m_device)
+			{
+				m_device = std::move(device);
+				refreshMenus();
+			}
 		}
 		// The controller event editor (p. 1187) stays only while its lane still has selected events in its range.
 		if (m_editor && !editorValid())
@@ -890,7 +882,7 @@ namespace gnubase::ui
 			header += R"(" menu="controller-lane-menu)";
 			header += m_menuSuffix;
 			header += R"(">)";
-			header += Rml::StringUtilities::EncodeRml(laneName(lane.type, lane.number));
+			header += Rml::StringUtilities::EncodeRml(laneName(lane.type, lane.number, m_names, m_device));
 			header += "</button>";
 			// The value at the project cursor below the menu (p. 1166), which showValues fills.
 			if (lane.type != "articulations")
@@ -1188,6 +1180,7 @@ namespace gnubase::ui
 			return;
 		// .sized lifts the stylesheet's maximum height; .lanes-sized on the editor lets the list take the room it asks
 		// for.
+		m_placed = height;
 		setClass(list, "sized", height > 0);
 		setClass(root->GetParentNode(), "lanes-sized", height > 0);
 		if (height > 0)
@@ -2195,6 +2188,11 @@ namespace gnubase::ui
 
 	int ControllerLanes::maxHeight() const
 	{
+		return std::clamp(room(), 1, g_maxLanesHeight);
+	}
+
+	int ControllerLanes::room() const
+	{
 		Rml::Element* root = m_root.get();
 		Rml::Element* editor = root != nullptr ? root->GetParentNode() : nullptr;
 		Rml::Element* list = root != nullptr ? root->QuerySelector(".controller-lane-list") : nullptr;
@@ -2210,7 +2208,25 @@ namespace gnubase::ui
 			(body->GetAbsoluteOffset(Rml::BoxArea::Margin).y - editor->GetAbsoluteOffset(Rml::BoxArea::Content).y);
 		rest -= root->GetBox().GetSize(Rml::BoxArea::Margin).y - list->GetBox().GetSize(Rml::BoxArea::Border).y;
 		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
-		return std::clamp(static_cast<int>(std::floor(rest / ratio)) - g_minNoteDisplay, 1, g_maxLanesHeight);
+		return static_cast<int>(std::floor(rest / ratio)) - g_minNoteDisplay;
+	}
+
+	bool ControllerLanes::fit()
+	{
+		// The divider's minimum for the note display holds for the drag, and after it while the editor has room for
+		// that and the footer; in a lower editor the list keeps 1 dp, as a drag there does (maxHeight), and the note
+		// display gives way gradually. Not in the in-place editor, whose lanes keep their track's lane.
+		const Rml::Element* root = m_root.get();
+		const int asked = m_view.value("lanesHeight", 0);
+		if (root == nullptr || asked <= 0 || m_gesture == Gesture::Divider || root->IsClassSet("lanes-hidden") ||
+			root->Closest(".in-place-editor") != nullptr)
+			return false;
+		const int available = room();
+		const int height = std::min(asked, std::max(available, 1));
+		if (height == m_placed)
+			return false;
+		placeDivider(height);
+		return true;
 	}
 
 	void ControllerLanes::drag(Rml::Event& event)
@@ -2350,7 +2366,11 @@ namespace gnubase::ui
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
 		if (gesture == Gesture::Divider)
 		{
-			setView({{"lanesHeight", dividerHeight(event)}});
+			// Keep the dragged height until the view brings it back: the draw of this step runs fit, which would
+			// else find the old height and flash the lanes back to it.
+			const int height = dividerHeight(event);
+			m_view["lanesHeight"] = height;
+			setView({{"lanesHeight", height}});
 			return;
 		}
 		if (gesture == Gesture::None || m_lane >= m_lanes.size())

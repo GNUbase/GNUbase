@@ -27,6 +27,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -324,6 +325,9 @@ namespace gnubase::ui
 			// Edit In-Place (reference manual pp. 194, 1261).
 			if (control == "editInPlace")
 				return type == "midi" || type == "instrument";
+			// ASIO Latency Compensation (reference manual p. 193): disabled where it does not apply.
+			if (control == "latencyCompensation")
+				return true;
 			// Switch Time Base (reference manual pp. 179-180, 229).
 			if (control == "timeBase")
 				return type == "audio" || type == "instrument" || type == "midi" || type == "group" || type == "effect";
@@ -410,6 +414,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.control.channelConfiguration");
 			if (control == "editInPlace")
 				return strings.text("trackControls.control.editInPlace");
+			if (control == "latencyCompensation")
+				return strings.text("trackControls.control.latencyCompensation");
 			throw std::out_of_range("no track control " + control);
 		}
 
@@ -446,6 +452,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.activateMarkerTrackShort");
 			if (control == "groupEditing")
 				return strings.text("trackControls.groupEditingShort");
+			if (control == "latencyCompensation")
+				return strings.text("trackControls.latencyCompensationShort");
 			throw std::out_of_range("no track control " + control);
 		}
 
@@ -526,7 +534,8 @@ namespace gnubase::ui
 				{"arrangerEditor", {"", true}}, {"addPositionMarker", {"+", false}}, {"addCycleMarker", {"[+]", false}},
 				{"activateMarkerTrack", {"", true}}, {"groupEditing", {"", true}},
 				{"channelConfiguration", {"2", false}},
-				{"editInPlace", {R"(<svg class="icon" src="../icons/tool-draw.svg"/>)", false}}};
+				{"editInPlace", {R"(<svg class="icon" src="../icons/tool-draw.svg"/>)", false}},
+				{"latencyCompensation", {"", true}}};
 			const Look& look = looks.at(control);
 			const std::string title = encode(controlTitle(strings, control));
 			const std::string content = look.letter ? encode(controlShort(strings, control)) : look.content;
@@ -1224,6 +1233,9 @@ namespace gnubase::ui
 				m_writing.clear();
 				for (const Json& lane : event.data.at("writingLanes"))
 					m_writing.insert(lane.get<uint64_t>());
+				m_writingDeltas.clear();
+				for (const Json& each : event.data.at("writingDeltas"))
+					m_writingDeltas[each.at("lane").get<uint64_t>()] = each.at("delta").get<double>();
 				showState();
 				place();
 			}));
@@ -1263,6 +1275,7 @@ namespace gnubase::ui
 				m_automationCopied = false; // the engine's automation clipboard is empty again
 				m_pendingClicks.clear(); // the old project's tracks' clicks, whose ids the new one's may have (#1852)
 				m_writing.clear();       // and the lanes its write passes ran on
+				m_writingDeltas.clear();
 				// A height drag under way was the old project's: its release sends nothing to the new one.
 				if (m_drag == Drag::Height)
 					m_drag = Drag::None;
@@ -2112,8 +2125,9 @@ namespace gnubase::ui
 				}
 				// Read needs automation lanes to read; a freeze locks Record Enable and Monitor (reference manual
 				// p. 220).
-				const bool disabled =
-					(name == "read" && lanes.empty()) || ((name == "record" || name == "monitor") && locked);
+				const bool disabled = (name == "read" && lanes.empty()) ||
+					((name == "record" || name == "monitor") && locked) ||
+					(name == "latencyCompensation" && (locked || (row.type != "midi" && row.type != "instrument")));
 				if (disabled != button->HasAttribute("disabled"))
 				{
 					if (disabled)
@@ -2431,7 +2445,8 @@ namespace gnubase::ui
 				R"(<button class="toggle automation-write" automation-control="write" title="Write Automation">)"
 				R"(<svg class="icon" src="../icons/track-write-automation.svg"/></button>)"
 				R"(<button class="automation-append icon-only" automation-control="append" )"
-				R"(title="Append Automation Track"><svg class="icon" src="../icons/general-add.svg"/></button></div>)";
+				R"(title="Append Automation Track"><svg class="icon" src="../icons/general-add.svg"/></button>)"
+				R"(<span class="automation-delta" title="Deviation from the automated value"></span></div>)";
 		}
 		if (rows->GetAttribute<Rml::String>("rows", "") != rml)
 		{
@@ -2455,6 +2470,25 @@ namespace gnubase::ui
 				const PendingClick* pending = pendingClick(automation[at], "laneWrite");
 				setClass(*write, "checked", pending != nullptr ? pending->checked : json->value("write", false));
 				setClass(*write, "writing", m_writing.count(automation[at]) != 0);
+			}
+			// The automation track turns red while it is written, and its delta indicator shows how far the new value
+			// is from the previously automated one (reference manual p. 872).
+			const bool writing = m_writing.count(automation[at]) != 0;
+			setClass(*element, "writing", writing);
+			if (Rml::Element* delta = element->QuerySelector(".automation-delta"))
+			{
+				const auto found = m_writingDeltas.find(automation[at]);
+				const bool shown = writing && found != m_writingDeltas.end() && json != nullptr;
+				setClass(*delta, "hidden", !shown);
+				if (shown)
+				{
+					const std::string type = json->at("target").value("type", std::string());
+					char text[32];
+					std::snprintf(text, sizeof(text), type == "volume" || type == "sendLevel" ? "%+.1f dB" : "%+.2f",
+						found->second);
+					if (delta->GetInnerRML() != text)
+						delta->SetInnerRML(text);
+				}
 			}
 		}
 	}

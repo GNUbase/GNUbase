@@ -213,6 +213,22 @@ TEST_CASE("the drag delay and Constraint Direction are preferences", "[unit]")
 	CHECK(entryOf(list, "ui.toolModifiers").at("preference") == true);
 }
 
+TEST_CASE("Playback Toggle Triggers Local Preview is a preference, on by default", "[unit]")
+{
+	const test::TempDir dir;
+	engine::Engine engine(audio::makeBackends(), dir.path());
+	engine::Client client(engine);
+	const Json list = run(client, "settings.list");
+	CHECK(entryOf(list, "transport.playbackToggleLocalPreview").at("preference") == true);
+	CHECK(entryOf(list, "transport.playbackToggleLocalPreview").at("schema").at("type") == "boolean");
+	CHECK(entryOf(list, "transport.playbackToggleLocalPreview").at("default") == true);
+	CHECK(setting(client, "transport.playbackToggleLocalPreview") == true);
+	CHECK(
+		run(client, "settings.set", {{"key", "transport.playbackToggleLocalPreview"}, {"value", false}}).at("value") ==
+		false);
+	CHECK(setting(client, "transport.playbackToggleLocalPreview") == false);
+}
+
 TEST_CASE("Select Channel/Track on Solo is a preference, off by default", "[unit]")
 {
 	const test::TempDir dir;
@@ -224,6 +240,42 @@ TEST_CASE("Select Channel/Track on Solo is a preference, off by default", "[unit
 	CHECK(setting(client, "ui.selectOnSolo") == false);
 	CHECK(run(client, "settings.set", {{"key", "ui.selectOnSolo"}, {"value", true}}).at("value") == true);
 	CHECK(setting(client, "ui.selectOnSolo") == true);
+}
+
+TEST_CASE("ASIO Latency Compensation Active by Default is a preference, on by default and saved", "[unit]")
+{
+	const test::TempDir dir;
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		const Json list = run(client, "settings.list");
+		CHECK(entryOf(list, "midi.latencyCompensationDefault").at("preference") == true);
+		CHECK(entryOf(list, "midi.latencyCompensationDefault").at("schema").at("type") == "boolean");
+		CHECK(setting(client, "midi.latencyCompensationDefault") == true);
+		CHECK(run(client, "settings.set", {{"key", "midi.latencyCompensationDefault"}, {"value", false}}).at("value") ==
+			false);
+	}
+	engine::Engine restarted(audio::makeBackends(), dir.path());
+	engine::Client again(restarted);
+	CHECK(setting(again, "midi.latencyCompensationDefault") == false);
+}
+
+TEST_CASE("the preferences dialog shows ASIO Latency Compensation Active by Default on Record > MIDI", "[ui]")
+{
+	// Reference manual p. 1616.
+	test::UiApp app({1000, 760});
+	openDialog(app);
+	page(app, "record-midi");
+	REQUIRE(checked(app, "#pref-midi-latencyCompensationDefault"));
+	click(app, "#pref-midi-latencyCompensationDefault");
+	CHECK(!checked(app, "#pref-midi-latencyCompensationDefault"));
+	click(app, "#preferences-ok");
+	REQUIRE(closed(app));
+	CHECK(app.call("settings.get", {{"key", "midi.latencyCompensationDefault"}}).at("value") == false);
+	const Json midi = app.call("track.add", {{"type", "midi"}});
+	CHECK(midi.at("channel").at("latencyCompensation") == false);
+	const Json instrument = app.call("track.add", {{"type", "instrument"}});
+	CHECK(instrument.at("channel").at("latencyCompensation") == false);
 }
 
 TEST_CASE("the event display's preferences are user settings with their defaults and limits", "[unit]")
@@ -244,7 +296,7 @@ TEST_CASE("the event display's preferences are user settings with their defaults
 		CHECK(setting(client, key) == value);
 		CHECK(entryOf(list, key).at("preference") == true);
 	}
-	// Percentages from 0 to 100, heights from 0 to 400 dp, and the part data modes there are.
+	// Percentages from 0 to 100, heights from 0 to 400 dp, and the part data modes there are: Off, Lines and Scores.
 	for (const char* key : {"ui.eventOpacity", "ui.waveformBrightness", "ui.noteBrightness", "ui.controllerBrightness"})
 	{
 		INFO(key);
@@ -256,8 +308,11 @@ TEST_CASE("the event display's preferences are user settings with their defaults
 		INFO(key);
 		CHECK_THAT(reject(client, "settings.set", {{"key", key}, {"value", 401}}), ContainsSubstring(key));
 	}
-	CHECK_THAT(reject(client, "settings.set", {{"key", "ui.partDataMode"}, {"value", "scores"}}),
+	CHECK(entryOf(list, "ui.partDataMode").at("schema").at("enum") == Json::array({"off", "lines", "scores"}));
+	CHECK_THAT(reject(client, "settings.set", {{"key", "ui.partDataMode"}, {"value", "bars"}}),
 		ContainsSubstring("ui.partDataMode"));
+	run(client, "settings.set", {{"key", "ui.partDataMode"}, {"value", "scores"}});
+	CHECK(setting(client, "ui.partDataMode") == "scores");
 	run(client, "settings.set", {{"values", {{"ui.partDataMode", "off"}, {"ui.noteBrightness", 80}}}});
 	CHECK(setting(client, "ui.partDataMode") == "off");
 	CHECK(setting(client, "ui.noteBrightness") == 80);
@@ -426,6 +481,64 @@ TEST_CASE("the preferences dialog shows each preference and changes it through t
 	CHECK(element(app, "#pref-audio-broadcastDescription").at("value") == "Changed <&\">"); // #580
 }
 
+TEST_CASE("Open Last Project on Startup is a preference, off by default and saved in the settings file", "[unit]")
+{
+	const test::TempDir dir;
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		const Json list = run(client, "settings.list");
+		CHECK(entryOf(list, "project.openLastProjectOnStartup").at("preference") == true);
+		CHECK(entryOf(list, "project.openLastProjectOnStartup").at("schema").at("type") == "boolean");
+		CHECK(entryOf(list, "project.openLastProjectOnStartup").at("default") == false);
+		CHECK(setting(client, "project.openLastProjectOnStartup") == false);
+		CHECK(run(client, "settings.set", {{"key", "project.openLastProjectOnStartup"}, {"value", true}}).at("value") ==
+			true);
+		CHECK(setting(client, "project.openLastProjectOnStartup") == true);
+	}
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		CHECK(setting(client, "project.openLastProjectOnStartup") == true);
+	}
+}
+
+TEST_CASE("the General page shows and changes Open Last Project on Startup", "[ui]")
+{
+	test::UiApp app({1000, 760});
+	openDialog(app);
+	page(app, "general");
+	CHECK(!checked(app, "#pref-project-openLastProjectOnStartup"));
+	click(app, "#pref-project-openLastProjectOnStartup");
+	CHECK(checked(app, "#pref-project-openLastProjectOnStartup"));
+	click(app, "#preferences-ok");
+	CHECK(closed(app));
+	CHECK(app.call("settings.get", {{"key", "project.openLastProjectOnStartup"}}).at("value") == true);
+	openDialog(app);
+	page(app, "general");
+	CHECK(checked(app, "#pref-project-openLastProjectOnStartup"));
+	click(app, "#preferences-cancel");
+	CHECK(closed(app));
+}
+
+TEST_CASE("the General page shows and changes Run Setup on Create New Project", "[ui]")
+{
+	test::UiApp app({1000, 760});
+	openDialog(app);
+	page(app, "general");
+	CHECK(!checked(app, "#pref-project-runSetupOnCreateNewProject"));
+	click(app, "#pref-project-runSetupOnCreateNewProject");
+	CHECK(checked(app, "#pref-project-runSetupOnCreateNewProject"));
+	click(app, "#preferences-ok");
+	CHECK(closed(app));
+	CHECK(app.call("settings.get", {{"key", "project.runSetupOnCreateNewProject"}}).at("value") == true);
+	openDialog(app);
+	page(app, "general");
+	CHECK(checked(app, "#pref-project-runSetupOnCreateNewProject"));
+	click(app, "#preferences-cancel");
+	CHECK(closed(app));
+}
+
 TEST_CASE("the preferences dialog's Apply, Cancel and Defaults", "[ui]")
 {
 	test::UiApp app({1000, 760});
@@ -573,6 +686,67 @@ TEST_CASE("the Maximum Undo Steps preference limits the history", "[ui]")
 	CHECK(closed(app));
 }
 
+TEST_CASE("the MIDI file export options are preferences, saved and restored", "[integration]")
+{
+	const test::TempDir dir;
+	const Json defaults = {{"midi.exportType0", false}, {"midi.exportResolution", 480},
+		{"midi.exportLocatorRange", false}, {"midi.exportMarkers", true}, {"midi.exportInspectorPatch", true},
+		{"midi.exportInspectorVolumePan", true}, {"midi.exportAutomation", true}, {"midi.exportInserts", true},
+		{"midi.exportSends", true}};
+	const Json changed = {{"midi.exportType0", true}, {"midi.exportResolution", 960}, {"midi.exportLocatorRange", true},
+		{"midi.exportMarkers", false}, {"midi.exportInspectorPatch", false}, {"midi.exportInspectorVolumePan", false},
+		{"midi.exportAutomation", false}, {"midi.exportInserts", false}, {"midi.exportSends", false}};
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		const Json list = run(client, "settings.list");
+		for (const auto& [key, value] : defaults.items())
+		{
+			INFO(key);
+			CHECK(entryOf(list, key).at("preference") == true);
+			CHECK(setting(client, key) == value);
+		}
+		CHECK_THAT(reject(client, "settings.set", {{"key", "midi.exportResolution"}, {"value", 23}}),
+			ContainsSubstring("midi.exportResolution"));
+		CHECK_THAT(reject(client, "settings.set", {{"key", "midi.exportResolution"}, {"value", 961}}),
+			ContainsSubstring("midi.exportResolution"));
+		run(client, "settings.set", {{"values", changed}});
+		for (const auto& [key, value] : changed.items())
+		{
+			INFO(key);
+			CHECK(setting(client, key) == value);
+		}
+	}
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		for (const auto& [key, value] : changed.items())
+		{
+			INFO(key);
+			CHECK(setting(client, key) == value);
+		}
+	}
+}
+
+TEST_CASE("the MIDI File preferences page shows and changes the export options", "[ui]")
+{
+	test::UiApp app({1000, 760});
+	openDialog(app);
+	page(app, "midi-midi-file");
+	CHECK(shown(app, "#pref-midi-exportResolution") == "480");
+	CHECK(!checked(app, "#pref-midi-exportType0"));
+	CHECK(checked(app, "#pref-midi-exportMarkers"));
+	CHECK(checked(app, "#pref-midi-exportInspectorPatch"));
+	type(app, "#pref-midi-exportResolution", "96");
+	click(app, "#pref-midi-exportType0");
+	click(app, "#pref-midi-exportAutomation");
+	click(app, "#preferences-ok");
+	CHECK(closed(app));
+	CHECK(app.call("settings.get", {{"key", "midi.exportResolution"}}).at("value") == 96);
+	CHECK(app.call("settings.get", {{"key", "midi.exportType0"}}).at("value") == true);
+	CHECK(app.call("settings.get", {{"key", "midi.exportAutomation"}}).at("value") == false);
+}
+
 TEST_CASE("the Maximum Undo Steps preference is saved in the settings file", "[integration]")
 {
 	const test::TempDir dir;
@@ -592,6 +766,29 @@ TEST_CASE("the Maximum Undo Steps preference is saved in the settings file", "[i
 		for (int i = 0; i < 3; ++i)
 			run(client, "track.add", {{"type", "audio"}});
 		CHECK(run(client, "history.get").at("steps").size() == 2);
+	}
+}
+
+TEST_CASE("Run Setup on Create New Project is a preference, off by default and saved in the settings file", "[unit]")
+{
+	const test::TempDir dir;
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		const Json list = run(client, "settings.list");
+		CHECK(entryOf(list, "project.runSetupOnCreateNewProject").at("preference") == true);
+		CHECK(entryOf(list, "project.runSetupOnCreateNewProject").at("schema").at("type") == "boolean");
+		CHECK(entryOf(list, "project.runSetupOnCreateNewProject").at("default") == false);
+		CHECK(setting(client, "project.runSetupOnCreateNewProject") == false);
+		CHECK(
+			run(client, "settings.set", {{"key", "project.runSetupOnCreateNewProject"}, {"value", true}}).at("value") ==
+			true);
+		CHECK(setting(client, "project.runSetupOnCreateNewProject") == true);
+	}
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		CHECK(setting(client, "project.runSetupOnCreateNewProject") == true);
 	}
 }
 
@@ -618,7 +815,8 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	click(app, "#preferences-save-preset");
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value").at("General") ==
 		Json({{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
-			{"project.autoSaveInterval", 15}}));
+			{"project.autoSaveInterval", 15}, {"project.openLastProjectOnStartup", false},
+			{"project.runSetupOnCreateNewProject", false}}));
 	click(app, "#preferences-cancel");
 	CHECK(closed(app));
 	CHECK(app.call("settings.get", {{"key", "project.autoSaveFiles"}}).at("value") == 5);
@@ -647,7 +845,8 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value") ==
 		Json({{"General",
 			{{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
-				{"project.autoSaveInterval", 15}}}}));
+				{"project.autoSaveInterval", 15}, {"project.openLastProjectOnStartup", false},
+				{"project.runSetupOnCreateNewProject", false}}}}));
 	CHECK(element(app, "#preferences-preset").at("value") == "");
 
 	// Delete without a chosen preset says why and leaves the name field alone.
@@ -939,4 +1138,64 @@ TEST_CASE("Metering - Appearance edits each scale's meter color handles, which t
 	// OK keeps the other scales' handles as they are, and the dialog closes.
 	click(app, "#preferences-ok");
 	CHECK(closed(app));
+}
+
+TEST_CASE("Group Channels: Mute Sources as well is a preference, off by default and saved", "[integration]")
+{
+	const test::TempDir dir;
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		const Json list = run(client, "settings.list");
+		CHECK(entryOf(list, "audio.groupMuteSources").at("preference") == true);
+		CHECK(entryOf(list, "audio.groupMuteSources").at("schema").at("type") == "boolean");
+		CHECK(setting(client, "audio.groupMuteSources") == false);
+		CHECK(run(client, "settings.set", {{"key", "audio.groupMuteSources"}, {"value", true}}).at("value") == true);
+	}
+	engine::Engine restarted(audio::makeBackends(), dir.path());
+	engine::Client again(restarted);
+	CHECK(setting(again, "audio.groupMuteSources") == true);
+}
+
+TEST_CASE(
+	"the preferences dialog shows Group Channels: Mute Sources as well and a mixer mute click mutes sources", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Json group = app.call("track.add", {{"type", "group"}, {"name", "Group"}});
+	const Json source = app.call("track.add", {{"type", "audio"}, {"name", "Source"}});
+	const uint64_t groupChannel = group.at("channel").at("id").get<uint64_t>();
+	const uint64_t sourceChannel = source.at("channel").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", sourceChannel}, {"output", groupChannel}});
+
+	// The dialog shows the preference on the Audio page and changes it.
+	openDialog(app);
+	page(app, "audio");
+	CHECK(!checked(app, "#pref-audio-groupMuteSources"));
+	click(app, "#pref-audio-groupMuteSources");
+	click(app, "#preferences-ok");
+	CHECK(closed(app));
+	CHECK(app.call("settings.get", {{"key", "audio.groupMuteSources"}}).at("value") == true);
+
+	// A Mute click on the group channel in the mixer mutes the channel directly routed to it too.
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	const ui::WindowId window = app.appUi().mixerWindow(1);
+	const auto inWindow = [&app, window](const std::string& selector)
+	{ return app.ui().dom(window, selector, 0).at("elements"); };
+	const auto muteButton = [](uint64_t channel)
+	{ return ".mixer-channel[channel=" + std::to_string(channel) + "] button[control=mute]"; };
+	const auto sourceMuteOff = [&app, sourceChannel]() -> bool
+	{
+		const Json project = app.call("project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == sourceChannel)
+				return channel.at("mute") == false;
+		return false;
+	};
+	REQUIRE(app.waitUntil([&] { return inWindow(muteButton(groupChannel)).size() == 1; }));
+	REQUIRE(sourceMuteOff());
+	app.ui().click(window, {muteButton(groupChannel), 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !sourceMuteOff(); }));
 }

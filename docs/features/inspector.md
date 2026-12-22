@@ -146,7 +146,7 @@ no editor is displayed in the lower zone.
                                    .midi-effect-panel with [control=midiInserts-0-parameter-rate] etc.
     [section=midiSends]            the same with midiSends-, button[control=midiSends-pre] and per slot
                                    select[control=midiSends-0-output]
-    [section=sends]                eight audio sends: .audio-send[send=1..8], select[control=send-1-destination],
+    [section=sends]                sixteen audio sends: .audio-send[send=1..16], select[control=send-1-destination],
                                    button[control=send-1-on], button[control=send-1-preFader] and
                                    valuefield[control=send-1-level]; context menu #inspector-send-menu
     [section=noteExpression]       MIDI and instrument tracks: button[control=noteExpression-bypass], a row per
@@ -193,23 +193,24 @@ no editor is displayed in the lower zone.
   ([colors.md](colors.md)). What a track doesn't have gets the class `unavailable` and doesn't show: the sections of
   tracks without a channel (marker and ruler tracks, folders without a group channel), record, monitor and input on
   tracks other than audio tracks, inserts, volume and pan on MIDI tracks, which have no audio.
-- **Basics** (pp. 170–182): the channel's switches, fader and panner, sent with `channel.set` (`mute`, `solo`,
-  `listen`, `recordEnable`, `monitor`, `volume`, `pan`; S and L as in the mixer,
-  [solo-mute-listen.md](solo-mute-listen.md)), and Switch Time Base (pp. 179–181, 229) on audio, instrument, MIDI,
-  group, effect and VCA fader tracks, checked when linear (`track.set` `timeBase`, [time-base.md](time-base.md)).
-  Edit In-Place (p. 1259) on MIDI and instrument tracks opens and closes the track's in-place editor, checked while it
-  is open (`editor.inPlace`, [in-place-editor.md](in-place-editor.md)). Freeze Channel (pp. 220, 991–993) on audio and
-  instrument tracks opens the Freeze Channel Options dialog for the shown track — the active one, whatever else is
-  selected (p. 220) — or the Unfreeze Channel Options dialog while it is frozen, and is checked while the track is
-  frozen ([render-in-place.md](render-in-place.md)). Retrospective Recording on MIDI and instrument
-  tracks opens a pop-up menu (pp. 354-356): Insert as Linear Recording and Insert as Cycle Recording
-  (`midi.insertRetrospective`, `cycle`) and Empty Retrospective Record Buffer (`midi.clearRetrospective`) for the
-  track ([midi-recording.md](midi-recording.md)).
-  The volume goes up to the project's `maxVolume` (`project.set`). A drag, wheel turns or a held arrow key on the
-  volume or the pan are one undo step ([edit-history.md](edit-history.md), gestures), sent step by step so that they
-  are heard, one at a time; while they are on their way the fields keep their own values rather than the engine's
-  older ones (#716, [ui-engine-binding.md](ui-engine-binding.md)). Record Enable and Monitor are disabled while a
-  freeze locks them, on a frozen track or a MIDI track that plays into a frozen instrument track (p. 220,
+- **Basics** (pp. 170–182): the channel's switches, fader and panner, sent with `channel.set` (`mute`, `solo`, `listen`,
+  `recordEnable`, `monitor`, `volume`, `pan`; S and L as in the mixer, [solo-mute-listen.md](solo-mute-listen.md)), and
+  Switch Time Base (pp. 179–181, 229) on audio, instrument, MIDI, group, effect and VCA fader tracks, checked when
+  linear (`track.set` `timeBase`, [time-base.md](time-base.md)). Edit In-Place (p. 1259) on MIDI and instrument tracks
+  opens and closes the track's in-place editor, checked while it is open (`editor.inPlace`,
+  [in-place-editor.md](in-place-editor.md)). Freeze Channel (pp. 220, 991–993) on audio and instrument tracks opens the
+  Freeze Channel Options dialog for the shown track — the active one, whatever else is selected (p. 220) — or the
+  Unfreeze Channel Options dialog while it is frozen, and is checked while the track is frozen
+  ([render-in-place.md](render-in-place.md)). ASIO Latency Compensation on MIDI and instrument tracks switches
+  `channel.set`'s `latencyCompensation`, checked while on and disabled on other tracks and while a freeze locks the
+  track ([midi-recording.md](midi-recording.md)). Retrospective Recording on MIDI and instrument tracks opens a pop-up
+  menu (pp. 354-356): Insert as Linear Recording and Insert as Cycle Recording (`midi.insertRetrospective`, `cycle`) and
+  Empty Retrospective Record Buffer (`midi.clearRetrospective`) for the track ([midi-recording.md](midi-recording.md)).
+  The volume goes up to the project's `maxVolume` (`project.set`). A drag, wheel turns or a held arrow key on the volume
+  or the pan are one undo step ([edit-history.md](edit-history.md), gestures), sent step by step so that they are heard,
+  one at a time; while they are on their way the fields keep their own values rather than the engine's older ones (#716,
+  [ui-engine-binding.md](ui-engine-binding.md)). Record Enable and Monitor are disabled while a freeze locks them, on a
+  frozen track or a MIDI track that plays into a frozen instrument track (p. 220,
   [render-in-place.md](render-in-place.md)).
 - **Choices ahead of the engine** (#2230). Input and Output Routing, MIDI channel, device, bank and program, and the
   mute, record and monitor buttons send individual steps through `EngineBinding::sendStep`, keeping their chosen values
@@ -232,7 +233,7 @@ no editor is displayed in the lower zone.
   Transformer (pp. 1097, 1393, [midi-rules.md](midi-rules.md)): Off, Project or Track (`channel.set` `inputTransformer`
   `mode`) and, while it isn't off, Open Panel..., which opens the project input transformer or the track's and leaves
   the mode as it was.
-- **Audio Sends** (pp. 552-557, [routing.md](routing.md)): eight send slots on audio channels, with qualified group,
+- **Audio Sends** (pp. 552-557, [routing.md](routing.md)): sixteen send slots on audio channels, with qualified group,
   effect and child destinations that cannot feed back, On, Pre and level. The section starts collapsed. Its context menu
   moves a send to pre- or post-fader and opens Add Effect Track to Send for the selected tracks; the destination list
   offers the latter too. Level gestures are one undo step, keep their values while the engine answers and use cached
@@ -309,16 +310,18 @@ no editor is displayed in the lower zone.
   Effect at its top, which removes the slot's effect (`plugin.remove`). The new effect's control panel opens (p. 563). A
   loaded slot's name or its edit button opens and closes its control panel below it: a drop-down list for each parameter
   with options, a value field for the others, sent with `parameter.set` (a drag, wheel turns or a held arrow key on a
-  value are one undo step). Bypass and Activate per slot are `plugin.set` `bypass` and `active`; bypassed and
-  deactivated slots are dimmed. A slot's context menu `#inspector-insert-menu` selects an effect for the slot (the same
-  selector, with No Effect when it is loaded) or removes it (`plugin.remove`); on a parameter of the control panel it
-  also adds that parameter to the track's quick controls (p. 1009, [quick-controls.md](quick-controls.md)). A loaded
-  slot's split row (#638, [plugin-slots.md](plugin-slots.md)) has the Split switch and the L and R destination lists:
-  the switch sends `plugin.set` `split` with the two mono tracks the lists show (the first two of the offered ones while
-  the split was off) or `split: null` to turn it off, and a list sends `plugin.set` `split` for its side, keeping the
-  other; the lists are disabled while the split is off and offer the project's mono tracks except the slot's own channel
-  and the ones whose audio comes back to it, which would close a loop. At the top of a loaded slot's control panel, the
-  Preset Management pop-up (`.insert-presets`) lists its plugin presets and saves, loads and removes them through
+  value are one undo step); a slot holding a third-party effect shows the parameters `parameter.list` reports for it,
+  with the plugin's unit, once its plugin is ready and again after a preset load or A/B switch (p. 563). Bypass and
+  Activate per slot are `plugin.set` `bypass` and `active`; bypassed and deactivated slots are dimmed. A slot's context
+  menu `#inspector-insert-menu` selects an effect for the slot (the same selector, with No Effect when it is loaded) or
+  removes it (`plugin.remove`); on a parameter of the control panel it also adds that parameter to the track's quick
+  controls (p. 1009, [quick-controls.md](quick-controls.md)). A loaded slot's split row (#638,
+  [plugin-slots.md](plugin-slots.md)) has the Split switch and the L and R destination lists: the switch sends
+  `plugin.set` `split` with the two mono tracks the lists show (the first two of the offered ones while the split was
+  off) or `split: null` to turn it off, and a list sends `plugin.set` `split` for its side, keeping the other; the lists
+  are disabled while the split is off and offer the project's mono tracks except the slot's own channel and the ones
+  whose audio comes back to it, which would close a loop. At the top of a loaded slot's control panel, the Preset
+  Management pop-up (`.insert-presets`) lists its plugin presets and saves, loads and removes them through
   `plugin.presets`, `plugin.loadPreset`, `plugin.savePreset` and `plugin.removePreset`
   ([plugin-slots.md](plugin-slots.md)), and the A/B settings switch (`.insert-ab`) shows the active bank (A or B) and
   sends `plugin.compare` to switch, one undo step each (pp. 565–566).
@@ -408,8 +411,11 @@ document, doesn't open, waits for #517.
   in the command log, leaves no undo step and shows the engine's value again. While a dragged note's last velocity step
   is out, another note selected in an in-place editor shows its own velocity and the dragged one the drag's; wheel turns
   on the velocity of one note, then of the next with the mouse still over the field, are two undo steps.
-- `tests/inserts_ui_tests.cpp`: the insert rack's effect control panel switches a slot between its A and B settings
-  with `plugin.compare`, shows the active bank on its A/B switch, keeps each bank's parameter values, and follows undo.
+- `tests/inserts_ui_tests.cpp`: the insert rack's effect control panel switches a slot between its A and B settings with
+  `plugin.compare`, shows the active bank on its A/B switch, keeps each bank's parameter values, and follows undo; a
+  slot holding a scanned third-party effect shows and edits its reported Gain through `parameter.set`, follows another
+  client's change and undo, names the parameter for Quick Controls in its context menu, and shows the value a loaded
+  preset brings.
 - `tests/rangeinfoline_ui_tests.cpp`: the info line of a selection range, its labels and fields and the others
   unavailable; Range Start, Range Length and Range End setting the range with no undo step, a start past the end and an
   end before the start changing nothing; Top Track and Bottom Track taking tracks in and out, not past the other edge;

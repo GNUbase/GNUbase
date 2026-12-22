@@ -3852,7 +3852,9 @@ TEST_CASE("Quantize and Reset Quantize act on the selected events of the audio p
 	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == off; }));
 	f.click(of(eventSelector(f.first)));
 	f.selects({f.first});
-	CHECK(f.app.keys().canRun("edit.quantize", *window, editorZone));
+	// The command's target is the selection of the view the app took from the engine, which follows the editor's and
+	// the engine's selection a step later: a command run before it has no events to act on.
+	REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("edit.quantize", *window, editorZone); }));
 	CHECK(f.app.keys().canRun("edit.resetQuantize", *window, editorZone));
 	const size_t before = f.steps();
 	f.app.keys().run("edit.quantize", Json::object(), *window, editorZone);
@@ -3887,6 +3889,13 @@ TEST_CASE("the audio part editor's toolbar applies quantize to the selected even
 	f.selects({f.first});
 	for (const char* id : {"apply", "presets", "soft", "warp", "panel"})
 		CHECK(f.elements(std::string("#ape-quantize-") + id).size() == 1);
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* editorZone = window->context().GetDocument(0)->GetElementById("main-zone");
+	REQUIRE(editorZone != nullptr);
+	// The button runs the command on the selection of the view the app took from the engine, which follows the editor's
+	// selection a step later: a click before it has no events to act on.
+	REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("edit.quantize", *window, editorZone); }));
 	f.click(of("#ape-quantize-apply"));
 	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == 0; }));
 	CHECK(f.event(f.second).at("position") == g_second + off);

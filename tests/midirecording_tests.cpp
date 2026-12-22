@@ -839,6 +839,172 @@ TEST_CASE("MIDI and instrument tracks have record enable, monitor and a MIDI inp
 		ContainsSubstring("only MIDI and instrument tracks"));
 }
 
+TEST_CASE("MIDI and instrument tracks have latency compensation, saved, undone and refused elsewhere", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json midi = run(client, "track.add", {{"type", "midi"}});
+	const ObjectId midiChannel = midi.at("channel").at("id").get<ObjectId>();
+	const Json instrument = run(client, "track.add", {{"type", "instrument"}});
+	const ObjectId instrumentChannel = instrument.at("channel").at("id").get<ObjectId>();
+	const Json audio = run(client, "track.add", {{"type", "audio"}});
+	CHECK(midi.at("channel").at("latencyCompensation") == true); // the preference is on by default
+	CHECK(instrument.at("channel").at("latencyCompensation") == true);
+	CHECK(audio.at("channel").at("latencyCompensation") == false);
+
+	const auto channelOf = [&client](ObjectId id)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == id)
+				return channel;
+		return Json();
+	};
+	CHECK(run(client, "channel.set", {{"channel", midiChannel}, {"latencyCompensation", false}})
+			  .at("channel")
+			  .at("latencyCompensation") == false);
+	CHECK(channelOf(midiChannel).at("latencyCompensation") == false);
+	run(client, "history.undo");
+	CHECK(channelOf(midiChannel).at("latencyCompensation") == true);
+	run(client, "history.redo");
+	CHECK(channelOf(midiChannel).at("latencyCompensation") == false);
+	CHECK_THAT(
+		reject(client, "channel.set", {{"channel", audio.at("channel").at("id")}, {"latencyCompensation", true}}),
+		ContainsSubstring("only MIDI and instrument tracks"));
+	const Json group = run(client, "track.add", {{"type", "group"}});
+	CHECK_THAT(
+		reject(client, "channel.set", {{"channel", group.at("channel").at("id")}, {"latencyCompensation", true}}),
+		ContainsSubstring("only MIDI and instrument tracks"));
+
+	// Saved with the project and loaded back.
+	const std::string file = (dir.path() / "latency.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(channelOf(midiChannel).at("latencyCompensation") == false);
+	CHECK(channelOf(instrumentChannel).at("latencyCompensation") == true);
+
+	// The preference is the initial value of new tracks alone; existing tracks keep theirs.
+	run(client, "settings.set", {{"key", "midi.latencyCompensationDefault"}, {"value", false}});
+	const Json newer = run(client, "track.add", {{"type", "midi"}});
+	CHECK(newer.at("channel").at("latencyCompensation") == false);
+	CHECK(channelOf(instrumentChannel).at("latencyCompensation") == true);
+}
+
+TEST_CASE("latency compensation moves recorded notes and controllers later by the output latency", "[integration]")
+{
+	const bool on = GENERATE(true, false);
+	INFO("latency compensation " << on);
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	run(client, "audio.updateLatency", {{"outputLatency", 128}});
+	CHECK(run(client, "audio.get").at("device").at("recordOffset") == 128);
+	if (!on)
+		run(client, "channel.set", {{"channel", setup.channel}, {"latencyCompensation", false}});
+	CHECK(run(client, "transport.record").at("recording") == true);
+	setup.inject({message(1000, {0x90, 60, 100}), message(2000, {0xB0, 1, 64}), message(3000, {0x80, 60, 0})});
+	run(client, "audio.render", {{"frames", 4000}});
+	REQUIRE(setup.stop().is_object());
+
+	const int64_t shift = on ? 128 : 0;
+	const auto start = run(client, "audio.get").at("position").get<int64_t>();
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 5000}});
+	std::vector<std::vector<int64_t>> notes;
+	std::vector<int64_t> controller;
+	const Json capture = run(client, "midi.capture");
+	for (const Json& captured : capture.at("captured"))
+	{
+		const auto status = captured.at("bytes").at(0).get<int64_t>() & 0xF0;
+		const auto position = captured.at("position").get<int64_t>();
+		if (status == 0x90 || status == 0x80)
+			notes.push_back({status, captured.at("bytes").at(1).get<int64_t>(), position});
+		else if (status == 0xB0 && captured.at("bytes").at(1) == 1)
+			controller.push_back(position);
+	}
+	CHECK(
+		notes == std::vector<std::vector<int64_t>>{{0x90, 60, start + 1000 + shift}, {0x80, 60, start + 3000 + shift}});
+	REQUIRE(controller.size() == 1);
+	CHECK(controller[0] == start + 2000 + shift);
+}
+
+TEST_CASE("cycle recording keeps latency-compensated notes across laps", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	run(client, "audio.updateLatency", {{"outputLatency", 128}});
+	run(client, "transport.set", {{"left", 0}, {"right", 4 * g_beat}, {"cycle", true}});
+	run(client, "transport.record");
+	setup.inject({message(g_beat, {0x90, 60, 100}), message(2 * g_beat, {0x80, 60, 0}),
+		message((4 * g_beat) + (2 * g_beat), {0x90, 62, 100}), message((4 * g_beat) + (3 * g_beat), {0x80, 62, 0})});
+	run(client, "audio.render", {{"frames", 8 * g_beat}});
+	REQUIRE(setup.stop().is_object());
+	const auto start = run(client, "audio.get").at("position").get<int64_t>();
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4 * g_beat}});
+	std::vector<std::vector<int64_t>> notes;
+	for (const std::vector<int64_t>& played : notesPlayed(client))
+		if (played[0] == 0x90)
+			notes.push_back(played);
+	CHECK(notes ==
+		std::vector<std::vector<int64_t>>{{0x90, 60, start + g_beat + 128}, {0x90, 62, start + (2 * g_beat) + 128}});
+}
+
+TEST_CASE("dummy loopback latency compensates MIDI by output latency through playback", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"captureSeconds", 1}, {"inputLatency", 100}, {"outputLatency", 128}, {"loopback", true}});
+	CHECK(run(client, "audio.get").at("device").at("recordOffset") == 228);
+	CHECK(run(client, "transport.record").at("recording") == true);
+	setup.inject({message(1000, {0x90, 60, 100}), message(3000, {0x80, 60, 0})});
+	run(client, "audio.render", {{"frames", 4000}});
+	REQUIRE(setup.stop().is_object());
+	const auto start = run(client, "audio.get").at("position").get<int64_t>();
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 5000}});
+	CHECK(notesPlayed(client) == std::vector<std::vector<int64_t>>{{0x90, 60, start + 1128}, {0x80, 60, start + 3128}});
+}
+
+TEST_CASE("retrospective recording keeps latency-compensated MIDI positions", "[integration]")
+{
+	const bool on = GENERATE(true, false);
+	INFO("latency compensation " << on);
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	run(client, "audio.updateLatency", {{"outputLatency", 128}});
+	run(client, "channel.set", {{"channel", setup.channel}, {"recordEnable", false}, {"latencyCompensation", on}});
+	const auto now = run(client, "audio.get").at("position").get<int64_t>();
+	run(client, "transport.locate", {{"position", 8 * g_beat}});
+	run(client, "transport.play");
+	setup.inject({message(now + g_beat, {0x90, 60, 100}), message(now + (2 * g_beat), {0x80, 60, 0})});
+	run(client, "audio.render", {{"frames", 3 * g_beat}});
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.insertRetrospective", {{"track", setup.track}});
+	const int64_t shift = on ? 128 : 0;
+	const auto start = run(client, "audio.get").at("position").get<int64_t>();
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", (10 * g_beat) + 512}});
+	CHECK(notesPlayed(client) ==
+		std::vector<std::vector<int64_t>>{
+			{0x90, 60, start + (9 * g_beat) + shift}, {0x80, 60, start + (10 * g_beat) + shift}});
+}
+
 TEST_CASE("the MIDI record mode is a transport setting", "[unit]")
 {
 	Engine engine;

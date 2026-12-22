@@ -63,15 +63,18 @@ The tempo track, its tempo events and ramps, the project tempo modes and tap tem
   click on an event selects it, Ctrl or Shift adds it and a click on a selected one with them takes it out, as on
   automation tracks, and a drag moves the selected ones in time and tempo (`tempo.set`); a drag elsewhere selects the
   events in a rectangle (`.tool-rectangle`, with Ctrl or Shift added to the selection), and a click there adds an event
-  with the tempo where the mouse is (`tempo.add`) (p. 1450). The draw tool adds events, the erase tool removes them but
-  the first. The curve shows the tempos from 20 BPM below the slowest event to 20 above the fastest, in tens.
+  with the tempo where the mouse is (`tempo.add`) (p. 1450). The draw tool adds one event where it clicks and several
+  along a drag, each with the time under the mouse and the tempo its height gives, in one undo step ("Draw Tempo Curve",
+  `history.transaction` of `tempo.add`s), keeping one event per time position and changing an event there; the erase
+  tool removes events but the first. The curve shows the tempos from 20 BPM below the slowest event to 20 above the
+  fastest, in tens.
 - **Snapping** (pp. 1449, 1452): with Snap On/Off on (`snap.get`), new tempo events added by a click or the draw tool
-  and moved tempo events snap horizontally to the project's snap type and grid, as the event display snaps
-  (`engine::snap`); the vertical tempo is unchanged. Other tempo events attract with the event-based snap types, and on
-  the lane the event display's events, snap points and markers do too; the tempo track editor also uses the project's
-  markers. Moving several events snaps the pressed event (or the first selected event that can move) and keeps the
-  others' distance to it. Both follow changes of the snap settings while they are open; with snap off events stay where
-  the mouse puts them.
+  (each event of a draw stroke) and moved tempo events snap horizontally to the project's snap type and grid, as the
+  event display snaps (`engine::snap`); the vertical tempo is unchanged. Other tempo events attract with the event-based
+  snap types, and on the lane the event display's events, snap points and markers do too; the tempo track editor also
+  uses the project's markers. Moving several events snaps the pressed event (or the first selected event that can move)
+  and keeps the others' distance to it. Both follow changes of the snap settings while they are open; with snap off
+  events stay where the mouse puts them.
 - **Current Tempo** (pp. 162, 1446, 1449): the transport bar's tempo field, the tempo track's control and the tempo
   track editor's field show the same tempo, `ui::currentTempo`: the fixed tempo, or in tempo track mode the tempo the
   project plays at the project cursor, which all three follow during playback. The track list's field reads the time
@@ -123,13 +126,12 @@ The tempo track, its tempo events and ramps, the project tempo modes and tap tem
 
 ## Not yet
 
-The tempo event editor's smart controls for tilting, compressing and scaling a selection of events (p. 1450), drawing
-several events in one drag with the draw tool, the editor's zoom and auto-scroll, visible tempo limits of the user's
-own, Lock, tempo recording (p. 1453) and reading the reference's own tempo track files. Process Tempo, Process Bars and
-time warp are [time-warp.md](time-warp.md)'s. Tempo detection and tempo from MIDI are
-[tempo-detection.md](tempo-detection.md)'s. The selected events on the tempo track's lane are removed with the erase
-tool, not with Backspace, which deletes the selected events and parts. The key command for Tap Tempo (Shift and Space)
-is not bound.
+The tempo event editor's smart controls for tilting, compressing and scaling a selection of events (p. 1450), the
+editor's zoom and auto-scroll, visible tempo limits of the user's own, Lock, tempo recording (p. 1453) and reading the
+reference's own tempo track files. Process Tempo, Process Bars and time warp are [time-warp.md](time-warp.md)'s. Tempo
+detection and tempo from MIDI are [tempo-detection.md](tempo-detection.md)'s. The selected events on the tempo track's
+lane are removed with the erase tool, not with Backspace, which deletes the selected events and parts. The key command
+for Tap Tempo (Shift and Space) is not bound.
 
 ## Tests
 
@@ -138,25 +140,25 @@ linear ones staying when tempo events are added, moved and removed, ramps, the f
 at the cursor, `editing.tempoType`, every tap tempo mode, saving and loading, and tempo track files: the round trip with
 time signature events from fixed tempo mode, the tempo modes after an import, undo, the same file exported again, a
 failed export, and files that aren't tempo track files. `tests/transport_tests.cpp`: the playback start in
-`transport.get`.
-`tests/tempotrack_ui_tests.cpp`: the visible tempos, the tapped tempo, the curve on the tempo track's lane with clicks
-that add, drag and erase events, the lane and the tempo track editor snapping new and moved tempo events to the
-project's grid and falling back when snap is off, the lane snapping to other tempo events and to the cursor with those
-snap types, the tempo track editor with Mod+T, its toolbar, info line and tools,
-its Current Tempo following the cursor again after a tempo was typed in it, and its rectangle selecting events,
-Shift-click taking a selected one out, Activate Tempo Track in the track list and the transport bar, Tap Tempo, also at
-a selected part, and File > Export and File > Import > Tempo Track through the file dialog. `tests/tracklist_tests.cpp`:
-the track list's commands leaving the tempo track out. `tests/tempocontrols_ui_tests.cpp` (#680, #831, #1338, #1406):
-Current Tempo and the command that changes it, in the transport bar, on the tempo track and in the tempo track editor,
-during playback as well as at the cursor, the Tap Tempo message for every mode, in the project window and in the
-transport panel, the fixed tempo line, selecting events with Shift, Ctrl and a rectangle, also taking a selected event
-out with either, the Tap Tempo Mode menu with the message and `.tapping` while tapping, also with the user setting
-changed after the bar opened, the tempo track's Current Tempo and Type of New Tempo Points, the cursor watch that comes
-and goes with the tempo track's Current Tempo field and the frames of a playback reading the time context the display
-keeps without building one, the field following the cursor after tracks are added and removed during playback, Insert
-Tempo Event at Cursor with the dialog's message for a tempo it can't take, and Select All Events.
-`tests/transportbar_tests.cpp`: a drag and a wheel gesture on the tempo field, in fixed tempo mode and in tempo track
-mode, each one undo step.
+`transport.get`. `tests/tempotrack_ui_tests.cpp`: the visible tempos, the tapped tempo, the curve on the tempo track's
+lane with clicks that add, drag and erase events, the draw tool adding one event on a click and several along a drag in
+one undo step, snapped to the grid without duplicates, also in the tempo track editor, the lane and the tempo track
+editor snapping new and moved tempo events to the project's grid and falling back when snap is off, the lane snapping to
+other tempo events and to the cursor with those snap types, the tempo track editor with Mod+T, its toolbar, info line
+and tools, its Current Tempo following the cursor again after a tempo was typed in it, and its rectangle selecting
+events, Shift-click taking a selected one out, Activate Tempo Track in the track list and the transport bar, Tap Tempo,
+also at a selected part, and File > Export and File > Import > Tempo Track through the file dialog.
+`tests/tracklist_tests.cpp`: the track list's commands leaving the tempo track out. `tests/tempocontrols_ui_tests.cpp`
+(#680, #831, #1338, #1406): Current Tempo and the command that changes it, in the transport bar, on the tempo track and
+in the tempo track editor, during playback as well as at the cursor, the Tap Tempo message for every mode, in the
+project window and in the transport panel, the fixed tempo line, selecting events with Shift, Ctrl and a rectangle, also
+taking a selected event out with either, the Tap Tempo Mode menu with the message and `.tapping` while tapping, also
+with the user setting changed after the bar opened, the tempo track's Current Tempo and Type of New Tempo Points, the
+cursor watch that comes and goes with the tempo track's Current Tempo field and the frames of a playback reading the
+time context the display keeps without building one, the field following the cursor after tracks are added and removed
+during playback, Insert Tempo Event at Cursor with the dialog's message for a tempo it can't take, and Select All
+Events. `tests/transportbar_tests.cpp`: a drag and a wheel gesture on the tempo field, in fixed tempo mode and in tempo
+track mode, each one undo step.
 
 `tests/mcp_tests.cpp` checks that file exports are not read-only tools and that a file-writing query without required
 parameters cannot be read as a resource. `tests/engine_tests.cpp` checks their query and file-writing flags, and

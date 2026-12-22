@@ -195,7 +195,8 @@ namespace gnubase::ui
 				if (!points.empty())
 					commands.push_back({{"command", "automationPoint.remove"},
 						{"parameters",
-							{{"lane", lane}, {"points", std::vector<uint64_t>(points.begin(), points.end())}}}});
+							{{"lane", lane}, {"points", std::vector<uint64_t>(points.begin(), points.end())},
+								{"trim", false}}}});
 			selectPoints({});
 			m_binding.send("history.transaction",
 				{{"description", "Delete Automation Points"}, {"commands", std::move(commands)}});
@@ -207,6 +208,15 @@ namespace gnubase::ui
 			{
 				showAutomationSettings(event.data);
 				requestProject();
+			}));
+		// The automation track of a lane that is written turns red (reference manual p. 872).
+		m_subscriptions.push_back(m_binding.on("automation.writing",
+			[this](const engine::Event& event)
+			{
+				m_writingLanes.clear();
+				for (const Json& lane : event.data.at("writingLanes"))
+					m_writingLanes.insert(lane.get<uint64_t>());
+				showAutomationLanes();
 			}));
 		// The last touched parameters: the parameter selector lists them at the top (p. 880), and Show at Top moves
 		// the touched parameter's automation track to the top of the track's.
@@ -227,8 +237,12 @@ namespace gnubase::ui
 						showAutomationSettings(result.value);
 				});
 		};
-		m_subscriptions.push_back(
-			m_binding.on("project.reset", [readSettings](const engine::Event&) { readSettings(); }));
+		m_subscriptions.push_back(m_binding.on("project.reset",
+			[this, readSettings](const engine::Event&)
+			{
+				m_writingLanes.clear(); // the old project's write passes
+				readSettings();
+			}));
 		readSettings();
 		requestTouched();
 	}
@@ -744,6 +758,7 @@ namespace gnubase::ui
 			const AutomationView& lane = *automationAt(shown[k]);
 			Rml::Element* element = m_automationArea->GetChild(static_cast<int>(k));
 			element->SetAttribute("lane", std::to_string(lane.id));
+			element->SetClass("writing", m_writingLanes.count(lane.id) != 0); // red while a write pass runs (p. 872)
 			element->SetClass("off", !lane.read);                // the curve is grayed out (reference manual p. 870)
 			element->SetClass("trimmed", !lane.trimmed.empty()); // the curve lighter, the trimmed one darker (p. 888)
 			// The static value line: while the lane has no points or doesn't read.
@@ -1147,8 +1162,8 @@ namespace gnubase::ui
 			if (lane.points[i].position >= start && lane.points[i].position <= end)
 				removed.push_back(lane.ids[i]);
 		if (!removed.empty())
-			commands.push_back(
-				{{"command", "automationPoint.remove"}, {"parameters", {{"lane", lane.id}, {"points", removed}}}});
+			commands.push_back({{"command", "automationPoint.remove"},
+				{"parameters", {{"lane", lane.id}, {"points", removed}, {"trim", false}}}});
 		Json added = Json::array();
 		for (const CurvePoint& point : points)
 		{
@@ -1160,7 +1175,7 @@ namespace gnubase::ui
 		}
 		if (!added.empty())
 			commands.push_back({{"command", "automationPoint.add"},
-				{"parameters", {{"lane", lane.id}, {"points", std::move(added)}}}});
+				{"parameters", {{"lane", lane.id}, {"points", std::move(added)}, {"trim", false}}}});
 		automationEdit("Draw Automation", lane, std::move(commands));
 	}
 
@@ -1374,20 +1389,21 @@ namespace gnubase::ui
 			Json commands = Json::array();
 			if (const std::set<uint64_t> replaced = covered(*lane, moved); !replaced.empty())
 				commands.push_back({{"command", "automationPoint.remove"},
-					{"parameters", {{"lane", lane->id}, {"points", replaced}}}});
+					{"parameters", {{"lane", lane->id}, {"points", replaced}, {"trim", false}}}});
 			Json changes = Json::array();
 			for (const auto& [id, point] : moved)
 				changes.push_back({{"id", id}, {"position", pointPosition(*lane, point.position)},
 					{"value", targetValue(lane->info, point.value)}});
-			commands.push_back(
-				{{"command", "automationPoint.set"}, {"parameters", {{"lane", lane->id}, {"points", changes}}}});
+			commands.push_back({{"command", "automationPoint.set"},
+				{"parameters", {{"lane", lane->id}, {"points", changes}, {"trim", false}}}});
 			automationEdit(gesture == AutomationGesture::Move ? "Move Automation Points" : "Edit Automation Points",
 				*lane, std::move(commands));
 			break;
 		}
 		case AutomationGesture::Erase:
 			if (const std::optional<size_t> point = pointAt(*lane, m_gestureLane, x, y))
-				m_binding.send("automationPoint.remove", {{"lane", lane->id}, {"points", {lane->ids[*point]}}});
+				m_binding.send(
+					"automationPoint.remove", {{"lane", lane->id}, {"points", {lane->ids[*point]}}, {"trim", false}});
 			break;
 		case AutomationGesture::None:
 			break;

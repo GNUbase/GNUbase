@@ -58,8 +58,9 @@ namespace gnubase::ui
 	// instead. The mixer, the track list and the inspector use it.
 	engine::Json soloClick(const engine::Json& channel, bool exclusive, bool defeat);
 
-	// Whether any of the project's channels has the state, mute, solo (solo defeat too) or listen: what the Deactivate
-	// All buttons show (reference manual pp. 58, 447).
+	// Whether any of the project's channels has the state, mute, solo (solo defeat too) or listen, or any folder
+	// without a group channel its own mute or solo (#2745): what the Deactivate All buttons show (reference manual
+	// pp. 58, 447).
 	bool anyChannelHas(const engine::Json& project, const std::string& state);
 
 	// Whether the audio of channel from reaches channel to through outputs, sends and the tracks that record a channel
@@ -256,6 +257,7 @@ namespace gnubase::ui
 		void showSendMenu(Rml::Element& row);
 		void sendMenuClick(bool addEffect);
 		void showDirectRoutingMenu(Rml::Element& section);
+		void showPannerMenu(Rml::Element& control);
 		// The channels Copy and Paste of the Functions menu work on, in the mixer's order: the selected ones, or the
 		// channel settings window's, with settings to copy (not MIDI or VCA channels or busses). showFunctions
 		// disables those and the menu's Save and Load Selected Channels while there are none.
@@ -435,6 +437,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_sendSource;         // the send row whose menu opened, while it still exists
 		Rml::ObserverPtr<Rml::Element> m_directSource;       // the Direct Routing section whose menu opened
 		Rml::ObserverPtr<Rml::Element> m_quickSource;        // the Quick Controls header whose menu opened
+		Rml::ObserverPtr<Rml::Element> m_pannerSource;       // the pan control whose menu opened
 		int m_sendNumber = 0;
 		bool m_sendPre = false; // the position named when the menu opened, even if another client changes the send
 		std::string m_view;

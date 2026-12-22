@@ -5,6 +5,7 @@
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/controllernames.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/mpeinput.h"
 #include "platform/files.h"
@@ -806,6 +807,12 @@ namespace gnubase::engine::settings
 					"high cut filters and equalizers glide to a changed setting as they play; quick, each change "
 					"applies at once.",
 					Json{{"type", "string"}, {"enum", {"soft", "quick"}}}, "soft"},
+				{"audio.groupMuteSources",
+					"Group Channels: Mute Sources as well (reference manual p. 1623): muting a group channel also "
+					"mutes "
+					"the channels directly routed to it, and unmuting it unmutes them, including those muted before. "
+					"Mute automation and writing it are unaffected.",
+					Json{{"type", "boolean"}}, false, true},
 				{"audio.lastBusConfiguration",
 					"The bus configuration that was used last, per direction (input, output): each a list of busses "
 					"with their name, format, ports and child busses, and for an output bus whether it is the main "
@@ -1225,6 +1232,14 @@ namespace gnubase::engine::settings
 					"Where playback starts or jumps, or the cursor moves while stopped, MIDI tracks send each "
 					"channel's last program change before that position.",
 					Json{{"type", "boolean"}}, true, true},
+				{"midi.controllerNames",
+					"The names of MIDI controllers (#1870, docs/features/controller-names.md), which controller lanes, "
+					"the controller menus, the list editor, the inspector and MIDI learn show instead of the "
+					"standard ones: for each kind, controller (CC, 0 to 127), registered (RPN) or assignable (NRPN, "
+					"0 to 16383, bank * 128 + index), the names by number as a decimal string. A MIDI device's own "
+					"controllerNames (midi.devices) go before these. midiController.setName and "
+					"midiController.resetName change them.",
+					midi::controllerNamesSchema(), Json::object()},
 				{"midi.devices",
 					"The installed MIDI devices (midiDevice.install), by name: each has banks, an optional "
 					"bankAssignment and an optional output, the MIDI output port it is connected to. Each bank has a "
@@ -1234,8 +1249,46 @@ namespace gnubase::engine::settings
 					"while they are empty. bankAssignment gives MIDI channels \"1\" to \"16\" a bank by its index "
 					"(midiDevice.set). A "
 					"MIDI track that names a device (channel.set device) chooses its program and bank by patch, and "
-					"plays to the device's output when it plays to neither an instrument nor a port of its own.",
+					"plays to the device's output when it plays to neither an instrument nor a port of its own. A "
+					"device's optional controllerNames are the names it gives MIDI controllers, as "
+					"midi.controllerNames "
+					"has them (midiController.setName).",
 					midi::devicesSchema(), Json::object()},
+				{"midi.exportAutomation",
+					"Export Automation (reference manual p. 1611): File > Export > MIDI File includes automation as "
+					"MIDI controller events.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportInspectorPatch",
+					"Export Inspector Patch (reference manual p. 1611): File > Export > MIDI File includes each "
+					"track's Inspector patch as bank select and program change events.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportInspectorVolumePan",
+					"Export Inspector Volume/Pan (reference manual p. 1611): File > Export > MIDI File includes each "
+					"track's Inspector MIDI volume and pan as CC 7 and CC 10 events.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportInserts",
+					"Export Inserts (reference manual p. 1611): File > Export > MIDI File includes MIDI modifiers and "
+					"MIDI inserts.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportLocatorRange",
+					"Export Locator Range (reference manual p. 1612): File > Export > MIDI File exports only the range "
+					"between the left and right locators, moved to the file's start.",
+					Json{{"type", "boolean"}}, false, true},
+				{"midi.exportMarkers",
+					"Export Markers (reference manual p. 1611): File > Export > MIDI File includes markers as standard "
+					"MIDI file marker events.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportResolution",
+					"Export Resolution (reference manual pp. 1611-1612): the exported MIDI file's ticks per quarter "
+					"note, 24 to 960 (midiFile.export ppq).",
+					Json{{"type", "integer"}, {"minimum", 24}, {"maximum", 960}}, 480, true},
+				{"midi.exportSends",
+					"Export Sends (reference manual p. 1611): File > Export > MIDI File includes MIDI sends.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportType0",
+					"Export as Type 0 (reference manual p. 1611): File > Export > MIDI File writes all data to one "
+					"track, on different MIDI channels, instead of a type 1 file with a track per track.",
+					Json{{"type", "boolean"}}, false, true},
 				{"midi.importAutomation",
 					"Import Controller as Automation Tracks (reference manual p. 365): importing a MIDI file in the "
 					"project window moves its continuous controllers into automation lanes (midiFile.import "
@@ -1297,6 +1350,12 @@ namespace gnubase::engine::settings
 									{{"showAs", {{"type", "string"}}}, {"visible", {{"type", "boolean"}}},
 										{"inAllInputs", {{"type", "boolean"}}}, {"mpe", mpeSettingSchema()}}}}}},
 					Json::object()},
+				{"midi.latencyCompensationDefault",
+					"ASIO Latency Compensation Active by Default (reference manual p. 1616): the initial state of the "
+					"latency compensation switch of new MIDI and instrument tracks. On by default; changing it leaves "
+					"the "
+					"existing tracks as they are.",
+					Json{{"type", "boolean"}}, true, true},
 				{"midi.recordCatchRange",
 					"MIDI record catch range in ms, 0 to 1000: MIDI input that comes this long before a recording "
 					"starts is recorded at its start, so that the very start isn't lost.",
@@ -1477,6 +1536,15 @@ namespace gnubase::engine::settings
 					"Create when Closing Projects (reference manual pp. 132-133): creates a preview of a project each "
 					"time it closes, and saves the preview with the project file.",
 					Json{{"type", "boolean"}}, false},
+				{"project.openLastProjectOnStartup",
+					"Open Last Project on Startup (reference manual p. 1609): opens the most recent project of "
+					"project.recent when GNUbase starts without a project on the command line, if its file is still "
+					"there; otherwise the start screen shows.",
+					Json{{"type", "boolean"}}, false, true},
+				{"project.runSetupOnCreateNewProject",
+					"Run Setup on Create New Project (reference manual p. 128): opens the Project Setup dialog after "
+					"the user creates a new project.",
+					Json{{"type", "boolean"}}, false, true},
 				// Render in place and freeze (docs/features/render-in-place.md).
 				{"render.freezeTail",
 					"The Freeze Channel Options dialog's Tail Size in seconds (reference manual p. 992), which Freeze "
@@ -1527,6 +1595,11 @@ namespace gnubase::engine::settings
 					Json{{"type", "string"},
 						{"enum", {"auto", "selection", "playbackStart", "cursor", "project", "display"}}},
 					"auto"},
+				{"transport.playbackToggleLocalPreview",
+					"Playback Toggle Triggers Local Preview (reference manual p. 1616): while on, Space with an audio "
+					"clip selected in the pool starts or stops the clip's local preview instead of toggling transport "
+					"playback.",
+					Json{{"type", "boolean"}}, true, true},
 				{"transport.userFramesPerSecond",
 					"The frame rate of the user frames time format, fps (User) (reference manual pp. 69-70, 1616): "
 					"frames per second from 1 to 1000, 30 by default. The event display, the editors and their info "
@@ -1583,8 +1656,9 @@ namespace gnubase::engine::settings
 					"draws them, less dims them, more lightens them.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}, 50, true},
 				{"ui.partDataMode",
-					"How MIDI parts in the event display show their notes: as lines (lines) or not at all (off).",
-					Json{{"type", "string"}, {"enum", {"off", "lines"}}}, "lines", true},
+					"How MIDI parts in the event display show their notes: as lines (lines), as notation on a staff "
+					"(scores), or not at all (off).",
+					Json{{"type", "string"}, {"enum", {"off", "lines", "scores"}}}, "lines", true},
 				{"ui.showControllers",
 					"Whether MIDI parts in the event display show their controllers and other events that aren't "
 					"notes, as bars from their bottom edge.",
@@ -1792,7 +1866,9 @@ namespace gnubase::engine::settings
 					"program (Programs: on MIDI tracks their channel.set program and bank, by their device's "
 					"patches with one; on instrument tracks their instrument's programs, instrument.loadProgram), "
 					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
-					"the track's in-place editor), channelConfiguration (audio, group and effect tracks: Channel "
+					"the track's in-place editor), latencyCompensation (MIDI and instrument tracks: ASIO Latency "
+					"Compensation, which moves recorded notes and controllers by the current latency), "
+					"channelConfiguration (audio, group and effect tracks: Channel "
 					"Configuration, which switches the channel between mono and stereo, "
 					"channel.switchMonoStereo), on the tempo track tempoTrack (Activate Tempo "
 					"Track), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), for marker tracks "
@@ -1826,10 +1902,10 @@ namespace gnubase::engine::settings
 												"markerLocate", "markerCycle", "markerZoom", "groupEditing",
 												"signatureLock", "signatureOptions", "arrangerChain", "arrangerItem",
 												"arrangerRepeat", "arrangerMode", "arrangerEditor", "editInPlace",
-												"program", "channelConfiguration"}}}}}}},
+												"latencyCompensation", "program", "channelConfiguration"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
-						{"instrument", {"mute", "solo", "record", "monitor", "read", "write"}},
-						{"midi", {"mute", "solo", "record", "monitor", "read", "write"}},
+						{"instrument", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
+						{"midi", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
 						{"group", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"effect", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"folder", {"mute", "solo", "read", "groupEditing"}},
