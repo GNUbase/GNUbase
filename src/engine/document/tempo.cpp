@@ -723,9 +723,9 @@ namespace gnubase::engine
 				"Imports a file that tempo.export wrote (File > Import > Tempo Track): its tempo events replace the "
 				"tempo track's and its time signature events the project's. A file with tempo changes makes the "
 				"tempo track active; the fixed tempo stays. Refused while the signature track is locked (track.set "
-				"lock), unless the file's time signature events are the project's. One undo step. Returns the tempo as "
-				"tempo.changed reports "
-				"it and the time signature events as signature.changed does.",
+				"lock), unless the file's time signature events are the project's, and while the tempo track is "
+				"locked, unless the file's tempo events are the project's. One undo step. Returns the tempo as "
+				"tempo.changed reports it and the time signature events as signature.changed does.",
 				pathSchema,
 				{{"type", "object"},
 					{"properties", {{"tempo", {{"type", "object"}}}, {"signatures", {{"type", "array"}}}}},

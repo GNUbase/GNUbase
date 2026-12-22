@@ -377,6 +377,22 @@ TEST_CASE("the transport bar's tempo field is the tempo at the cursor in tempo t
 	type(app, "#transport-bar #tempo", "95");
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("fixedTempo") == 95.0; }));
 	CHECK(app.call("project.get").at("tempoTrack")[1].at("bpm") == 90.0);
+
+	// A tempo a locked tempo track refuses doesn't stay in the field. The mode switches last, so that the field
+	// showing its tempo means that the bar has read every change before.
+	const auto track = app.call("track.add", {{"type", "tempo"}}).at("track").at("id").get<uint64_t>();
+	app.call("track.set", {{"track", track}, {"lock", true}});
+	app.call("project.set", {{"tempoTrackActive", true}});
+	REQUIRE(app.waitUntil([&app] { return attributeOf(app, "#transport-bar #tempo", "value") == "90"; }));
+	// The clicks that open the field read the project too: that answer is in before the tempo is typed.
+	app.ui().click(std::nullopt, {"#transport-bar #tempo", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.call("project.get");
+	app.shell().step(milliseconds(0));
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, "80");
+	app.ui().key(std::nullopt, "Enter");
+	REQUIRE(app.waitUntil([&app] { return attributeOf(app, "#transport-bar #tempo", "value") == "90"; }));
+	CHECK(tempo(app)[1].at("bpm") == 90.0);
 }
 
 TEST_CASE("the Tap Tempo Mode menu shows the mode the user setting has", "[ui]")

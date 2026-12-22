@@ -242,6 +242,9 @@ namespace gnubase::ui
 		void show();
 		bool showCurrentTempo(); // #current-tempo; whether its text changed
 		void place();
+		// Sends a typed edit; a refused one says why (refused).
+		void send(const std::string& command, engine::Json parameters);
+		void refused(const std::string& error); // #edit-refused says why, and the fields show the project's again
 		engine::SnapGrid snapGrid() const;
 		double snapped(double seconds, std::optional<double> from, const std::vector<time::Samples>& magnets) const;
 

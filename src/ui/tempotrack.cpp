@@ -717,28 +717,14 @@ namespace gnubase::ui
 						m_signatures->setSelection({});
 					show();
 				});
-			// The fields then show the project's again.
-			m_curve->onRefusal(
-				[this](const std::string& error)
-				{
-					logging::warning("An edit of tempo events failed: {}", error);
-					if (Rml::Element* refused = m_document ? m_document->GetElementById("edit-refused") : nullptr)
-						refused->SetAttribute("text", error);
-					show();
-				});
+			m_curve->onRefusal([this](const std::string& error) { refused(error); });
 		}
 		if (Rml::Element* area = document.GetElementById("signature-area"))
 		{
 			m_signatures = std::make_unique<SignatureRow>(binding, *area);
 			m_signatures->setTool([this] { return m_tool; });
 			// A move or a signature the engine refuses says why, as in the project window (#729).
-			m_signatures->onRefusal(
-				[this](const std::string& error)
-				{
-					logging::warning("An edit of time signature events failed: {}", error);
-					if (Rml::Element* refused = m_document ? m_document->GetElementById("edit-refused") : nullptr)
-						refused->SetAttribute("text", error);
-				});
+			m_signatures->onRefusal([this](const std::string& error) { refused(error); });
 			m_signatures->onSelect(
 				[this]
 				{
@@ -800,6 +786,24 @@ namespace gnubase::ui
 			for (const Rml::EventId id :
 				{Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Keydown, Rml::EventId::Resize})
 				document->RemoveEventListener(id, this);
+	}
+
+	void TempoEditor::send(const std::string& command, Json parameters)
+	{
+		m_binding.send(command, std::move(parameters),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && !result.ok())
+					refused(result.error);
+			});
+	}
+
+	void TempoEditor::refused(const std::string& error)
+	{
+		logging::warning("An edit in the tempo track editor failed: {}", error);
+		if (Rml::Element* notification = m_document ? m_document->GetElementById("edit-refused") : nullptr)
+			notification->SetAttribute("text", error);
+		show(); // the fields show the project's values again
 	}
 
 	void TempoEditor::requestProject()
@@ -1093,7 +1097,7 @@ namespace gnubase::ui
 			if (number && rounded(bpm) != rounded(currentTempo(tempo.time, m_cursor)))
 			{
 				const auto [command, parameters] = currentTempoCommand(tempo.time, tempo.active, m_cursor, bpm);
-				m_binding.send(command, parameters);
+				send(command, parameters);
 			}
 			// Enter ends the typing: the field shows Current Tempo again, which the change updates, and what isn't a
 			// tempo goes, so that it keeps following the cursor (#831), as the track list's field does.
@@ -1111,7 +1115,7 @@ namespace gnubase::ui
 					events.push_back(
 						{{"bar", bar}, {"numerator", signature->first}, {"denominator", signature->second}});
 				if (!events.empty())
-					m_binding.send("signature.set", {{"events", events}});
+					send("signature.set", {{"events", events}});
 			}
 			return;
 		}
@@ -1123,7 +1127,7 @@ namespace gnubase::ui
 			Json events = Json::array();
 			for (const int64_t position : selection)
 				events.push_back({{"position", position}, {"bpm", rounded(bpm)}});
-			m_binding.send("tempo.set", {{"events", events}});
+			send("tempo.set", {{"events", events}});
 		}
 		else if (id == "tempo-ramp" && (value == "ramp" || value == "jump"))
 		{
@@ -1132,7 +1136,7 @@ namespace gnubase::ui
 				if (position != 0) // nothing ramps to the first
 					events.push_back({{"position", position}, {"ramp", value == "ramp"}});
 			if (!events.empty())
-				m_binding.send("tempo.set", {{"events", events}});
+				send("tempo.set", {{"events", events}});
 		}
 	}
 }

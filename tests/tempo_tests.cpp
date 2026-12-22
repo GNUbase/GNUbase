@@ -1062,6 +1062,9 @@ TEST_CASE("the tempo track's Lock refuses every edit that would change its event
 		reject(client, "history.transaction",
 			{{"description", "Draw"}, {"commands", {{{"command", "tempo.add"}, {"parameters", point(8, 100.0)}}}}}),
 		locked);
+	CHECK_THAT(reject(client, "tempo.warp", {{"position", 4 * g_ticksPerQuarter}, {"to", 120000}}), locked);
+	CHECK_THAT(
+		reject(client, "tempo.process", {{"start", 0}, {"end", 8 * g_ticksPerQuarter}, {"newLength", 5.0}}), locked);
 	CHECK(run(client, "project.get").at("tempoTrack") == events);
 
 	// The fixed tempo isn't the track's.
@@ -1072,6 +1075,59 @@ TEST_CASE("the tempo track's Lock refuses every edit that would change its event
 	run(client, "track.set", {{"track", tempo}, {"lock", false}});
 	run(client, "tempo.add", point(8, 100.0));
 	CHECK(run(client, "project.get").at("tempoTrack").size() == 3);
+}
+
+TEST_CASE("the tempo track's Lock is saved with the project", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "locked.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = addTrack(client, {{"type", "tempo"}});
+	run(client, "track.set", {{"track", track}, {"lock", true}});
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	const Json tracks = run(client, "project.get").at("tracks");
+	const auto tempo =
+		std::find_if(tracks.begin(), tracks.end(), [](const Json& each) { return each.at("type") == "tempo"; });
+	REQUIRE(tempo != tracks.end());
+	CHECK(tempo->at("lock") == true);
+	CHECK_THAT(reject(client, "tempo.add", point(8, 100.0)), ContainsSubstring("the tempo track is locked"));
+}
+
+TEST_CASE("the tempo track's Lock also keeps imports off its events", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string plainMidi = (dir.path() / "plain.mid").u8string();
+	const std::string changedMidi = (dir.path() / "changed.mid").u8string();
+	const std::string plainTempo = (dir.path() / "plain.xml").u8string();
+	const std::string changedTempo = (dir.path() / "changed.xml").u8string();
+	Engine engine;
+	Client client(engine);
+	run(client, "project.set", {{"tempoTrackActive", true}});
+	run(client, "midiFile.export", {{"path", plainMidi}});
+	run(client, "tempo.export", {{"path", plainTempo}});
+	run(client, "tempo.add", point(4, 90.0));
+	run(client, "midiFile.export", {{"path", changedMidi}});
+	run(client, "tempo.export", {{"path", changedTempo}});
+
+	run(client, "project.new");
+	const ObjectId track = addTrack(client, {{"type", "tempo"}});
+	run(client, "track.set", {{"track", track}, {"lock", true}});
+	const Json before = run(client, "project.get").at("tempoTrack");
+	const auto locked = ContainsSubstring("the tempo track is locked");
+	CHECK_THAT(reject(client, "tempo.import", {{"path", changedTempo}}), locked);
+	CHECK_THAT(reject(client, "midiFile.import", {{"path", changedMidi}}), locked);
+	CHECK(run(client, "project.get").at("tempoTrack") == before);
+	run(client, "tempo.import", {{"path", plainTempo}});
+	run(client, "midiFile.import", {{"path", plainMidi}});
+	run(client, "midiFile.import", {{"path", changedMidi}, {"tempo", false}});
+	CHECK(run(client, "project.get").at("tempoTrack") == before);
+
+	run(client, "track.set", {{"track", track}, {"lock", false}});
+	run(client, "midiFile.import", {{"path", changedMidi}});
+	CHECK(run(client, "project.get").at("tempoTrack") != before);
 }
 
 TEST_CASE("new tempo events ramp, jump or follow the event before them by the user setting", "[unit]")

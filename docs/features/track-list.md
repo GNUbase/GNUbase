@@ -209,16 +209,16 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
   [signature-track.md](signature-track.md)), a fixed set (p. 189) that the track controls settings dialog doesn't list
   and keeps as `ui.trackControls` has it. The tempo track's controls are `tempoTrack`, Activate Tempo Track
-  (`project.set` `tempoTrackActive`), `tempoLock`, Lock (`track.set` `lock`), `currentTempo`, Current Tempo, a text field with the tempo at the project cursor,
-  following it during playback, that takes a tempo typed with Enter, and `tempoType`, Type of New Tempo Points, a
-  drop-down list for `editing.tempoType` ([tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`,
-  `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)), marker tracks
-  `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom`
-  ([markers.md](markers.md)). The defaults: mute, solo, record, monitor, read and write on audio tracks; mute, solo,
-  read, write and latency compensation on instrument and MIDI tracks, and mute, solo, read and write on group and effect
-  tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write and trim); all
-  three on the tempo track; all four on ruler tracks; all six on marker tracks. A track a freeze locks has Record Enable
-  and Monitor disabled, also a MIDI track that plays into a frozen instrument track (p. 220,
+  (`project.set` `tempoTrackActive`), `tempoLock`, Lock (`track.set` `lock`), `currentTempo`, Current Tempo, a text
+  field with the tempo at the project cursor, following it during playback, that takes a tempo typed with Enter, and
+  `tempoType`, Type of New Tempo Points, a drop-down list for `editing.tempoType` ([tempo-track.md](tempo-track.md));
+  ruler tracks have `timeFormat`, `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)),
+  marker tracks `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and
+  `markerZoom` ([markers.md](markers.md)). The defaults: mute, solo, record, monitor, read and write on audio tracks;
+  mute, solo, read, write and latency compensation on instrument and MIDI tracks, and mute, solo, read and write on
+  group and effect tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write
+  and trim); all four on the tempo track; all four on ruler tracks; all six on marker tracks. A track a freeze locks
+  has Record Enable and Monitor disabled, also a MIDI track that plays into a frozen instrument track (p. 220,
   [render-in-place.md](render-in-place.md)).
 - **Latency compensation** (p. 193). `latencyCompensation` is the ASIO Latency Compensation switch of MIDI and
   instrument tracks (`channel.set`'s `latencyCompensation`, `.checked` while on, `disabled` on tracks where it does not

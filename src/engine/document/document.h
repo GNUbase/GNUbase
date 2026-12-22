@@ -1414,7 +1414,8 @@ namespace gnubase::engine
 		int activeVersion = 1; // the ID of the active version
 		// Folders: Group Editing mode (reference manual p. 274, #1579). Last, so that Track{...} can leave it out.
 		bool groupEditing = false;
-		// The signature track: Lock (reference manual p. 163), while the signature.* commands don't change the events.
+		// The tempo and signature tracks: Lock (reference manual pp. 162-163), while no command changes the tempo
+		// track's events or the time signature events.
 		bool lock = false;
 		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
 		bool showClickPatterns = false;
