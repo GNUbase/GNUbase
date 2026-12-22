@@ -107,6 +107,18 @@ TEST_CASE("the transport bar unlocks the punch points and takes their positions"
 	checkFields(app, std::nullopt);
 }
 
+TEST_CASE("the lock switch leaves the transport bar's sections their room at 1280 dp", "[ui]")
+{
+	// The position fields take none while locked, so Tempo & Time Signature stays shown.
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.8F);
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(visible(app, "#lock-punch"));
+	CHECK(visible(app, "#signature"));
+}
+
 TEST_CASE("the transport panel unlocks the punch points and takes their positions", "[ui]")
 {
 	test::UiApp app({1024, 700});

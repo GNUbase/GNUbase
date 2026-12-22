@@ -426,6 +426,8 @@ TEST_CASE(
 			for (int i = 0; i < section->GetNumChildren(); ++i)
 			{
 				Rml::Element* control = section->GetChild(i);
+				if (!control->IsVisible(true)) // the punch position fields while locked to the locators
+					continue;
 				INFO(control->GetId());
 				const Rml::Vector2f middle(control->GetAbsoluteLeft() + (control->GetOffsetWidth() / 2.0F),
 					control->GetAbsoluteTop() + (control->GetOffsetHeight() / 2.0F));
