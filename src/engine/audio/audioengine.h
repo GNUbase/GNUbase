@@ -145,6 +145,8 @@ namespace gnubase::engine
 		void setQuickControlRemoteInput(const std::string& key) { m_midi.setRemoteControlInput(key); }
 		// Command thread: the same for the global (VST) quick controls' remote control.
 		void setQuickControlGlobalRemoteInput(const std::string& key) { m_midi.setGlobalRemoteControlInput(key); }
+		// Command thread: the MIDI input port whose channel messages go to the generic remote (#194), or "" for none.
+		void setGenericRemoteInput(const std::string& key) { m_midi.setGenericRemoteInput(key); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		// Any thread: stretches the samplers' warped samples asked for from now on with stretch
@@ -566,9 +568,15 @@ namespace gnubase::engine
 		// What the chord pads' remote keys did since the last call, as chordPads.remoteInput takes it; null for
 		// nothing. Only one thread at a time: the cue thread, or the command thread while it doesn't run.
 		Json padEvents();
-		// The control changes the quick controls' remote control input received since the last call, as
-		// quickControl.remoteInput takes them; null for none. Only one thread at a time, like padEvents.
-		Json quickControlRemoteEvents();
+		// What the remote control inputs received since the last call: the control changes of the quick controls'
+		// inputs, as quickControl.remoteInput takes them, and the channel messages of the generic remote's input
+		// (#194), as genericRemote.remoteInput takes them; null for none. Only one thread at a time, like padEvents.
+		struct RemoteEvents
+		{
+			Json controlChanges;
+			Json messages;
+		};
+		RemoteEvents remoteControlEvents();
 		// [cue thread] Sends what the slots' plugins changed themselves to the command thread, which applies it
 		// (automation.pluginChanges), one command per gesture or run of changes without one.
 		void postPluginChanges();

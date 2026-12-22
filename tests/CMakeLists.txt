@@ -106,6 +106,7 @@ add_executable(gnubase-tests
 	files_tests.cpp
 	foldermutesolo_ui_tests.cpp
 	fonts_tests.cpp
+	genericremote_tests.cpp
 	graph_tests.cpp
 	harmony_tests.cpp
 	history_tests.cpp

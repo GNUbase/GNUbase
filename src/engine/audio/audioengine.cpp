@@ -383,10 +383,16 @@ namespace gnubase::engine
 					if (Json events = padEvents(); !events.is_null() && m_engine != nullptr)
 						m_engine->post("chordPads.remoteInput", {{"events", std::move(events)}});
 					// What came in on the quick controls' remote control inputs goes there too (#195).
-					if (Json events = quickControlRemoteEvents(); !events.is_null() && m_engine != nullptr)
+					if (RemoteEvents remote = remoteControlEvents(); m_engine != nullptr)
 					{
-						m_engine->post("quickControl.remoteInput", {{"events", events}});
-						m_engine->post("quickControl.globalRemoteInput", {{"events", std::move(events)}});
+						if (!remote.controlChanges.is_null())
+						{
+							m_engine->post("quickControl.remoteInput", {{"events", remote.controlChanges}});
+							m_engine->post(
+								"quickControl.globalRemoteInput", {{"events", std::move(remote.controlChanges)}});
+						}
+						if (!remote.messages.is_null())
+							m_engine->post("genericRemote.remoteInput", {{"events", std::move(remote.messages)}});
 					}
 					// What the slots' plugins changed themselves and their gestures, for touch automation (#70).
 					postPluginChanges();
@@ -664,13 +670,18 @@ namespace gnubase::engine
 		return events;
 	}
 
-	Json AudioEngine::quickControlRemoteEvents()
+	AudioEngine::RemoteEvents AudioEngine::remoteControlEvents()
 	{
-		Json events;
+		RemoteEvents events;
 		MidiPorts::RemoteControlEvent event;
 		while (m_midi.takeRemoteControl(event))
-			events.push_back({{"channel", event.channel}, {"controller", event.controller}, {"value", event.value},
-				{"port", event.port}});
+		{
+			if (event.status == 0xB0)
+				events.controlChanges.push_back({{"channel", event.channel}, {"controller", event.controller},
+					{"value", event.value}, {"port", event.port}});
+			events.messages.push_back({{"status", event.status}, {"channel", event.channel},
+				{"data1", event.controller}, {"data2", event.value}, {"port", event.port}});
+		}
 		return events;
 	}
 
@@ -4618,11 +4629,14 @@ namespace gnubase::engine
 				if (Json events = padEvents(); !events.is_null())
 					context.call("chordPads.remoteInput", {{"events", std::move(events)}});
 				// Nor what came in on the quick controls' remote control inputs (#195).
-				if (Json events = quickControlRemoteEvents(); !events.is_null())
+				RemoteEvents remote = remoteControlEvents();
+				if (!remote.controlChanges.is_null())
 				{
-					context.call("quickControl.remoteInput", {{"events", events}});
-					context.call("quickControl.globalRemoteInput", {{"events", std::move(events)}});
+					context.call("quickControl.remoteInput", {{"events", remote.controlChanges}});
+					context.call("quickControl.globalRemoteInput", {{"events", std::move(remote.controlChanges)}});
 				}
+				if (!remote.messages.is_null())
+					context.call("genericRemote.remoteInput", {{"events", std::move(remote.messages)}});
 				// Nor what the slots' plugins changed themselves, which touch automation writes (#70).
 				for (const Json& change : takePluginChanges())
 					context.call("automation.pluginChanges", change);
