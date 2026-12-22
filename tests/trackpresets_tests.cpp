@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -280,6 +281,16 @@ TEST_CASE("track.renamePreset and track.removePreset change the user track prese
 	const Added vocals = add(client, {{"type", "audio"}, {"name", "Vocals"}});
 	const Added other = add(client, {{"type", "audio"}, {"name", "Other"}});
 	run(client, "channel.set", {{"channel", vocals.channel}, {"volume", -4.0}});
+	std::mutex mutex;
+	std::vector<std::string> announced;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			if (event.name != "track.presetsChanged")
+				return;
+			const std::scoped_lock lock(mutex);
+			announced.push_back(event.data.at("name").get<std::string>());
+		});
 	run(client, "track.savePreset", {{"tracks", {vocals.track}}, {"name", "Vox"}});
 	run(client, "track.savePreset", {{"tracks", {vocals.track}}, {"name", "Bass"}});
 	const fs::path folder = dir.path() / "settings" / "Track Presets";
@@ -308,6 +319,12 @@ TEST_CASE("track.renamePreset and track.removePreset change the user track prese
 	// Renaming to the same name changes nothing.
 	CHECK(run(client, "track.renamePreset", {{"name", "Lead"}, {"newName", "Lead"}}).is_object());
 	CHECK(fs::exists(folder / "Lead.dawproject"));
+	// A change of letter case only is a rename, also where the file system ignores case.
+	run(client, "track.renamePreset", {{"name", "Lead"}, {"newName", "lead"}});
+	presets = run(client, "track.presets").at("presets");
+	REQUIRE(presets.size() == 2);
+	CHECK(presets[1].at("name") == "lead");
+	run(client, "track.renamePreset", {{"name", "lead"}, {"newName", "Lead"}});
 
 	CHECK(run(client, "track.removePreset", {{"name", "Lead"}}).is_object());
 	CHECK(!fs::exists(folder / "Lead.dawproject"));
@@ -317,6 +334,8 @@ TEST_CASE("track.renamePreset and track.removePreset change the user track prese
 	CHECK_THAT(reject(client, "track.removePreset", {{"name", "Lead"}}), ContainsSubstring("Lead"));
 	CHECK_THAT(reject(client, "track.removePreset", {{"name", "a/b"}}), ContainsSubstring("name"));
 	CHECK(run(client, "history.get").at("steps").size() == steps + 1);
+	const std::scoped_lock lock(mutex);
+	CHECK(announced == std::vector<std::string>{"Vox", "Bass", "Lead", "lead", "Lead", "Lead"});
 }
 
 TEST_CASE("a MIDI track's preset keeps its channel or its patch, which loading it leaves as the track has it", "[unit]")

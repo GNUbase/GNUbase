@@ -22,13 +22,15 @@ they are.
   their patch (program and bank), or with `keep` `channel` or `patch` only one of them (p. 238): the file has the other
   at its default and says which one it kept (the project's `presetKeeps`, in GNUbase's entry of the file), so that
   loading the preset leaves the other as the track has it and new tracks from it have the default. `keep` without a MIDI
-  track among the tracks is refused, so a preset of audio tracks never says it keeps one.
+  track among the tracks is refused, so a preset of audio tracks never says it keeps one. Saving announces
+  `track.presetsChanged` with `name`.
 - **Listing them.** `track.presets` lists the presets by name with their file and the types of their tracks, top to
   bottom, and of a preset that keeps only one of a MIDI track's channel and patch which one (`keeps`), which the Load
   dialog shows after its name ("Keys (Patch only)"). A file that isn't a readable DAWproject file is left out.
 - **Renaming and removing them.** `track.renamePreset` `{name, newName}` renames the preset's file and
   `track.removePreset` `{name}` deletes it, from the settings folder's `Track Presets` directory. Renaming to the same
-  name changes nothing; both refuse an unknown preset or an invalid name, and a rename onto another preset. Neither
+  name changes nothing, while a change of letter case only renames, also on file systems that ignore case; both refuse
+  an unknown preset or an invalid name, and a rename onto another preset. Neither
   changes the project or the undo history. Both announce `track.presetsChanged` (with the new name for a rename).
   Media files that a load extracted next to the preset stay and `media.cleanup` removes them when nothing uses them
   ([pool.md](pool.md)).

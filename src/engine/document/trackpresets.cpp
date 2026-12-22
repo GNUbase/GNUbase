@@ -1600,7 +1600,8 @@ namespace gnubase::engine
 				"patch (program and bank) only the channel or only the patch (p. 238), the other left at its default, "
 				"which loading the preset leaves as the track has it; without it both. Refused without a MIDI track "
 				"among tracks. Changes nothing in the project. "
-				"Returns the preset's file and the media files that are missing.",
+				"Announces track.presetsChanged with name. Returns the preset's file and the media files that are "
+				"missing.",
 				objectSchema({{"tracks", idsSchema}, {"name", stringSchema},
 								 {"keep", {{"type", "string"}, {"enum", {"channel", "patch"}}}}},
 					{"tracks", "name"}),
@@ -1648,6 +1649,7 @@ namespace gnubase::engine
 				}
 				const fs::path file = presetFile(engine, name);
 				Json missing = save(preset, file, true); // with the samples (#1503)
+				context.emit("track.presetsChanged", {{"name", name}});
 				return Json{{"file", file.u8string()}, {"missing", std::move(missing)}};
 			});
 		engine.registerCommand(
@@ -1715,9 +1717,11 @@ namespace gnubase::engine
 				const std::string targetProblem = fileNameProblem(newName);
 				require(targetProblem.empty(), targetProblem);
 				const fs::path renamed = presetFile(engine, newName);
-				if (fs::equivalent(file, renamed, error))
+				if (name == newName)
 					return Json::object();
-				require(!fs::exists(renamed, error), "there already is a track preset " + newName);
+				// Where the file system ignores letter case, a change of case only finds the preset itself.
+				require(!fs::exists(renamed, error) || fs::equivalent(file, renamed, error),
+					"there already is a track preset " + newName);
 				fs::rename(file, renamed, error);
 				require(!error, "cannot rename the track preset: " + error.message());
 				context.emit("track.presetsChanged", {{"name", newName}});
