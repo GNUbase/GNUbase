@@ -1075,14 +1075,14 @@ namespace gnubase::engine
 							done += frames;
 							// Real time: a block is ready when its last frame would have played, so the export takes
 							// as long as playback does. Cancelling stops the wait.
-							if (done <= unpaced)
-								began = std::chrono::steady_clock::now();
-							else if (format.realTime)
+							if (format.realTime)
 							{
+								if (done <= unpaced)
+									began = std::chrono::steady_clock::now();
 								const auto due = began +
 									std::chrono::duration_cast<std::chrono::steady_clock::duration>(
 										std::chrono::duration<double>(
-											static_cast<double>(done - unpaced) / projectRate));
+											static_cast<double>(done - std::min(done, unpaced)) / projectRate));
 								while (std::chrono::steady_clock::now() < due)
 								{
 									if (job != nullptr)
