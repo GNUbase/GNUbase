@@ -112,7 +112,7 @@ namespace gnubase::ui
 
 	void MainMenu::showItemKeys(Rml::Element& item)
 	{
-		const std::string command = item.GetAttribute<Rml::String>("key-command", "");
+		const auto command = item.GetAttribute<Rml::String>("key-command", "");
 		const std::vector<std::string> keys = m_keys.keysFor(command);
 		std::string joined;
 		for (size_t index = 0; index < keys.size(); ++index)
