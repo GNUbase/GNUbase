@@ -723,6 +723,7 @@ namespace gnubase::testformat
 								 public Voices,
 								 public LowLatency,
 								 public ContextMenu,
+								 public MenuPopup,
 								 public RemoteControls,
 								 public Gui,
 								 public TrackInfoListener,
@@ -814,8 +815,8 @@ namespace gnubase::testformat
 				if (id == RemoteControls::extensionId() && !m_entry.remoteControls)
 					return nullptr;
 				return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params,
-					State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui,
-					TrackInfoListener, LowLatency>(this, id);
+					State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup, RemoteControls,
+					Gui, TrackInfoListener, LowLatency>(this, id);
 			}
 
 			// AudioPorts: one stereo output, one stereo input for effects, and a side-chain input if the entry asks
@@ -941,6 +942,13 @@ namespace gnubase::testformat
 				else
 					return false;
 				return true;
+			}
+
+			// MenuPopup: its entries in a popup would be those of its ContextMenu.
+			void hostMenuClosed(uint32_t /*popup*/, bool chosen, uint32_t action) noexcept override
+			{
+				if (chosen)
+					performContextMenuAction(g_noParam, action);
 			}
 
 			// RemoteControls: one page of the plugin's first parameters, as an editor offers them to a hardware
