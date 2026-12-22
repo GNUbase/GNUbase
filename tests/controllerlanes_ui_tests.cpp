@@ -2651,8 +2651,10 @@ TEST_CASE("dragging the handle on a ramp previews the curve before the release",
 	f.app.ui().move(f.window, f.at(0, 4, 0.1));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(height() > curved);
-	f.app.ui().press(f.window, f.spare(), ui::MouseButton::Left, {});
-	f.app.ui().release(f.window, f.spare(), ui::MouseButton::Left, {});
+	// In the lane before its first event, at the height of the last move: the way there keeps the preview, so only the
+	// press ends it.
+	f.app.ui().press(f.window, f.at(0, 1, 0.1), ui::MouseButton::Left, {});
+	f.app.ui().release(f.window, f.at(0, 1, 0.1), ui::MouseButton::Left, {});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(height() == curved);
 	CHECK(drawn());
