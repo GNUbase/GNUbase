@@ -107,6 +107,7 @@ namespace gnubase::engine
 			output.close();
 			if (!output)
 				throw std::runtime_error("can't write " + to.u8string());
+			noteWrittenFile(to);
 		}
 
 		// A range of sample frames in a file, and where it starts in the minimized file.

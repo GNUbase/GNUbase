@@ -211,6 +211,7 @@ add_executable(gnubase-tests
 	projectrules_tests.cpp
 	projectrules_ui_tests.cpp
 	projectsetup_tests.cpp
+	punchpoints_ui_tests.cpp
 	quantize_tests.cpp
 	quantize_ui_tests.cpp
 	queuerender_tests.cpp

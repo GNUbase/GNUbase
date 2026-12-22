@@ -563,6 +563,8 @@ namespace gnubase::ui
 			Automation,    // on an automation track (automationtracks.cpp)
 			TimeWarp,      // the time warp tool's, on release (eventtimewarp.cpp)
 			Repeat,        // repeats the selection to the right, m_repeatCount times (#2009)
+			PunchIn,       // the ruler's punch in handle
+			PunchOut,      // its punch out handle
 		};
 
 		// An automation lane of the project as the display shows it: points in seconds, values from 0 (bottom) to 1.
@@ -1263,6 +1265,7 @@ namespace gnubase::ui
 		int64_t m_stepTicks = 0;
 		void followChordPads(const engine::Json& pads);
 		void placeStepCursor();
+		void placePunchHandles();
 
 		TimeContext m_time;
 		std::vector<EventLanes::Lane> m_tracks; // events in seconds, heights before zoom
@@ -1330,6 +1333,11 @@ namespace gnubase::ui
 		std::string m_folderMode = "always"; // ui.folderData
 		int64_t m_left = 0;                  // the locators, in samples
 		int64_t m_right = 0;
+		// The punch points and their handles in the ruler, in and out, which show while the points are unlocked from
+		// the locators (reference manual p. 319).
+		std::array<int64_t, 2> m_punch{};
+		std::array<Rml::Element*, 2> m_punchHandles{};
+		bool m_punchLocked = true;
 		bool m_sizingMovesContents = false;
 		double m_resizeFrom = 0.0;      // the pressed event's edge when a drag of edges started, in seconds
 		int m_repeatCount = 0;          // copies a Drag::Repeat makes, which the selected events show
