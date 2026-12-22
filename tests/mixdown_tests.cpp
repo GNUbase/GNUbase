@@ -1569,7 +1569,7 @@ TEST_CASE("cancelling a real-time mixdown before it reaches its range leaves no 
 		std::atomic<int> events{0};
 	};
 	const auto hold = std::make_shared<Hold>();
-	std::future<void> there = hold->there.get_future();
+	const std::future<void> there = hold->there.get_future();
 	project.engine.setJobProgressHook(
 		[hold, stopAt](uint64_t, const std::string& kind)
 		{
