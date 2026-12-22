@@ -3244,6 +3244,22 @@ namespace gnubase::engine
 			const Channel before = channel;
 			channel = changed;
 			const std::set<ObjectId> soloed = passOn(project, before, channel.id, parameters, context);
+			// Group Channels: Mute Sources as well (reference manual p. 1623): the group channel's mute button mutes
+			// the channels directly routed to it, and unmuting it unmutes them, also those muted before. Mute
+			// automation doesn't do this.
+			if (parameters.contains("mute") && channel.mute != before.mute)
+			{
+				const TrackType channelType = project.trackById.at(channel.track).type;
+				const bool groupChannel = channelType == TrackType::Group || channelType == TrackType::Folder;
+				if (groupChannel &&
+					context.call("settings.get", {{"key", "audio.groupMuteSources"}}).at("value").get<bool>())
+					for (auto& [id, source] : project.channels)
+						if (id != channel.id && source.output == channel.id && source.mute != channel.mute)
+						{
+							source.mute = channel.mute;
+							context.emit("channel.changed", {{"channel", toJson(source)}});
+						}
+			}
 			// Exclusive solo (reference manual p. 466): with solo on, every other channel's solo goes off, but for
 			// those the solo went on to.
 			if (parameters.value("exclusive", false) && parameters.value("solo", false))
@@ -5812,6 +5828,34 @@ namespace gnubase::engine
 			m_autoSavedRevision = m_revision;
 	}
 
+	std::map<ObjectId, bool> ProjectModel::useSavedSolo(Project& project) const
+	{
+		std::map<ObjectId, bool> replaced;
+		if (!m_selectionSoloActive)
+			return replaced;
+		for (auto& [id, channel] : project.channels)
+		{
+			const auto found = m_selectionSoloBefore.find(id);
+			if (found == m_selectionSoloBefore.end() || channel.solo == found->second)
+				continue;
+			replaced.emplace(id, channel.solo);
+			channel.solo = found->second;
+		}
+		return replaced;
+	}
+
+	ProjectModel::SavedSolo::SavedSolo(ProjectModel& model)
+		: m_model(model), m_playing(model.useSavedSolo(model.m_project))
+	{
+	}
+
+	ProjectModel::SavedSolo::~SavedSolo()
+	{
+		for (const auto& [id, solo] : m_playing)
+			if (const auto found = m_model.m_project.channels.find(id); found != m_model.m_project.channels.end())
+				found->second.solo = solo;
+	}
+
 	void ProjectModel::restoreSelectionSolo(CommandContext& context)
 	{
 		if (!m_selectionSoloActive)
@@ -6808,6 +6852,7 @@ namespace gnubase::engine
 				std::vector<std::string> missing;
 				try
 				{
+					const SavedSolo savedSolo(*this);
 					missing = saveDawProject(m_project, path, options);
 				}
 				catch (const std::exception& error)
@@ -7235,7 +7280,7 @@ namespace gnubase::engine
 				"the instrument's default quick controls, as quickControl.loadDefaults gives them. tracks moves "
 				"those tracks, each listed once, into a new folder, in that order, as track.move does (Move Selected "
 				"Tracks to New Folder); for a group track, their channels play into its channel (Group Track to "
-				"Selected Tracks), and for an effect track, they send to its channel with send (1 to 8), or else "
+				"Selected Tracks), and for an effect track, they send to its channel with send (1 to 16), or else "
 				"their first send without a destination, switched on, after the fader and at the user setting "
 				"audio.defaultSendLevel (Effect Track to Selected Tracks, Add Effect Track to Send). New audio "
 				"channels' send panner links start from audio.linkSendPanners; existing tracks are unchanged. Tracks "
@@ -7481,7 +7526,10 @@ namespace gnubase::engine
 				"change what the track's MIDI input plays, before it plays and records it. monitor and "
 				"recordEnable stay off on a frozen track and on a MIDI track that plays a frozen instrument track "
 				"(track.freeze): they can't be turned on, nor such a track routed to one with them on, and linked "
-				"channels and VCA faders don't pass them on to it. mute silences a channel; "
+				"channels and VCA faders don't pass them on to it. mute silences a channel; with the user setting "
+				"audio.groupMuteSources on, muting a group channel (a group track or a folder's group channel) also "
+				"mutes the channels directly routed to it, and unmuting it unmutes them, including those muted before, "
+				"in the same undo step and with channel.changed for each; mute automation is unaffected. "
 				"while any channel is "
 				"soloed (solo), only the soloed ones, the channels they play through (groups, instruments) and the "
 				"channels that play into them are heard; exclusive with solo true turns every other channel's solo "
@@ -7532,7 +7580,7 @@ namespace gnubase::engine
 				"only, 0 to 16, 16 by default) is how many of the channel's plugin slots, from the top, are before "
 				"the fader; the slots below it run after the fader (reference manual pp. 477, 544). sends (audio "
 				"channels only) "
-				"changes the channel's eight sends, each by its send number (1 to 8) and only in what it has: "
+				"changes the channel's sixteen sends, each by its send number (1 to 16) and only in what it has: "
 				"destination (a group/effect channel or its child bus, 0 for none), on, level (dB, from -144 to the "
 				"project's "
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
@@ -7556,7 +7604,7 @@ namespace gnubase::engine
 				"destination's track clears the destination and the inputs of the tracks that recorded from it. A "
 				"send's level and on glide over one audio block. While playback runs, a change of volume, pan, "
 				"panLeft, panRight, "
-				"mute, a send control (sendLevel, sendOn or sendPreFader, number 1-8) or a section parameter that "
+				"mute, a send control (sendLevel, sendOn or sendPreFader, number 1-16) or a section parameter that "
 				"pre, eq or strip changes "
 				"(strip, as parameter.list names them) is written as a point of its lane's write pass while the "
 				"lane or the track writes (automationLane.set, track.set's writeAutomation). A VCA track's channel has "
@@ -8081,8 +8129,8 @@ namespace gnubase::engine
 				"gets another effect); controller (target.number 0-127), pitchBend (0.5 is no bend), "
 				"channelPressure and polyPressure (target.number the pitch, 0-127), all 0 to 1, on MIDI and "
 				"instrument tracks, with target.channel 0-15 (default 0). "
-				"sendLevel is an audio send level in dB, with target.number 1-8. sendOn and sendPreFader are stepped "
-				"send controls, 0 off/post-fader and 1 on/pre-fader, with target.number 1-8. "
+				"sendLevel is an audio send level in dB, with target.number 1-16. sendOn and sendPreFader are stepped "
+				"send controls, 0 off/post-fader and 1 on/pre-fader, with target.number 1-16. "
 				"A track has one lane per target. read (default true): the curve plays; without it, or without points, "
 				"the parameter keeps its static value. write (default false): parameter changes on the lane's target "
 				"while playback runs are written as points of a write pass at the project cursor (see automation.set's "
@@ -8960,6 +9008,7 @@ namespace gnubase::engine
 						"choose an empty or a new folder: " + options.folder + " isn't empty");
 				}
 				auto project = std::make_shared<Project>(m_project); // the project as it is now, for the job's thread
+				useSavedSolo(*project);
 				if (parameters.contains("name"))
 				{
 					options.name = parameters.at("name").get<std::string>();

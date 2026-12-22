@@ -297,11 +297,16 @@ mode, and checks the channel settings window's title.
   title, labels, drop-down choices and buttons from the table (`importOptions.*` and `common.*`). Its check boxes and
   the file-import settings they set stay as they are. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo
   mode with a saved project and two audio files.
-- **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
-  and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
-  plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
-  arguments, reserved counts, catalog validation and the shipped English catalog. It also checks that unknown ids remain
-  visible and warn once across both lookup kinds and mode changes. `tests/localization_tests.cpp` scans literal
+- **Hub Settings.** `resources/ui/hub-settings.rml` takes its title, headings, labels, buttons and fixed Projects page
+  list names from the table (`hub.*`, `start.*` and `common.*`), and its Browse... and Add User Location... folder
+  dialogs take their titles from it too. User location paths in the list stay user data, marked `data-i18n-user` on
+  their rows, so the fixed Recent Projects and Project Templates rows remain audited. `tests/projectfiles_tests.cpp`
+  audits the dialog in pseudo mode with a recent project, a template and a user location, and opens both folder dialogs.
+- **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments,
+  Unicode and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count,
+  pseudo-localized plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and
+  unused arguments, reserved counts, catalog validation and the shipped English catalog. It also checks that unknown ids
+  remain visible and warn once across both lookup kinds and mode changes. `tests/localization_tests.cpp` scans literal
   `text`/`plural` calls, Lua `translate` calls and RML localization attributes in UI sources and feature documentation
   against the English table. Keep lookup ids literal; in Lua, put the literal `id` first. The same file checks safe RML
   text insertion, nested localized elements, unknown ids and Lua argument validation, and runs the console in pseudo

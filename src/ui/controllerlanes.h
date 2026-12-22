@@ -110,6 +110,10 @@ namespace gnubase::ui
 		// list's, and each header at its lane's height, scrolled with the list. Call it once a frame while a host is
 		// set.
 		void placeHeaders();
+		// After the update of the root's window: keeps the lane list that the divider sized to what the editor now
+		// leaves the note display's minimum (#2749), the view's lanesHeight unchanged. True when it changed the
+		// list's height, so that the window updates again.
+		bool fit();
 
 	private:
 		struct Part
@@ -226,6 +230,9 @@ namespace gnubase::ui
 		int dividerHeight(const Rml::Event& event) const;
 		// The most the lane list can have, dp: what the editor has less its other rows and the note display's minimum.
 		int maxHeight() const;
+		// What the editor leaves the lane list when the note display keeps its minimum, dp: below 1 when the editor
+		// has no room for both that and the lanes' footer.
+		int room() const;
 		// The Articulations lane's area (#1112, pp. 1287-1289): the sound slots lane, then a row per articulation of
 		// laneMap with its directions and attributes. Its items, in the order of the area's rows, go into items.
 		std::string articulationArea(std::vector<Item>& items) const;
@@ -354,6 +361,7 @@ namespace gnubase::ui
 		bool m_playing = false; // transport.changed's
 		std::function<int64_t()> m_playbackPosition;
 		std::optional<Subscription> m_position; // while playing
+		int m_placed = 0; // the lane list's height as placeDivider set it, dp, 0 for the stylesheet's
 		// Where a drag of the divider started: the mouse's y, px, and the lane list's height, dp.
 		std::pair<float, float> m_dividerFrom;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // lane, create, setup, context, direction, pitch menus

@@ -178,6 +178,7 @@ namespace gnubase::engine
 				readSendPanning(settings.sends[s], sends[s]);
 				saved.sendNames[s] = sends[s].value("destinationName", std::string());
 			}
+			linkSendPannersLikeTheFile(settings.sends, sends.size());
 			const Json slots = entry.value("slots", Json::array());
 			for (const Json& slot : slots)
 				settings.slots.push_back(readSlot(slot));
