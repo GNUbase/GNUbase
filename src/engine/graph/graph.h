@@ -44,6 +44,7 @@ namespace gnubase::engine::graph
 		MidiSend,      // a MIDI send's way to another instrument track: what the send's effect plays there
 		SoundOutput,   // a drum sound's way to another instrument track: what the channel took out for it there
 		VcaMeter,      // a VCA fader's meter: the sum of its channels' outputs, which goes nowhere
+		DirectRoute,   // the switch of one of a channel's automated direct routing destinations (identity: the slot)
 	};
 
 	const char* toString(NodeKind kind);

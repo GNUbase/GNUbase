@@ -33,9 +33,11 @@ namespace gnubase::engine
 	// along curves in straight pieces of this length (and along straight ramps exactly), instrument parameters get
 	// their value at each of these frames, and MIDI controllers get theirs where their MIDI 1.0 value changes.
 	inline constexpr uint32_t g_automationInterval = 64;
-	// Send level, On and pre/post events travel with the fader's events, below the strip's parameter ids.
+	// Send level, On and pre/post events and the direct routing switches travel with the fader's events, below the
+	// strip's parameter ids.
 	inline constexpr uint32_t g_sendEvents = 128;
-	inline constexpr size_t g_sendControls = 3 * g_maxSends;
+	inline constexpr size_t g_directRouteControls = 3 * g_maxSends; // the first of the switches' controls, per slot
+	inline constexpr size_t g_sendControls = g_directRouteControls + g_maxDirectRoutes;
 
 	// From 0 to 1 as x goes from 0 to 1, bent by curve (-1 to 1): how a curve segment of automation ramps (see
 	// AutomationShape::Curve). (1 - e^(-kx)) / (1 - e^(-k)) with k = 6 * curve.
@@ -758,6 +760,29 @@ namespace gnubase::engine
 		std::shared_ptr<PreFaderTap> m_controls;
 		bool m_audible = true;
 		bool m_fading = false;
+	};
+
+	// The processor of an automated direct routing destination (graph::NodeKind::DirectRoute, reference manual
+	// p. 493): the channel's output, which is its input, scaled by the slot's switch, which the source strip writes
+	// into the controls.
+	class DirectRouteSwitch : public graph::Processor
+	{
+	public:
+		DirectRouteSwitch(std::shared_ptr<PreFaderTap> controls, size_t slot)
+			: m_controls(std::move(controls)), m_control(static_cast<int>(g_directRouteControls + slot))
+		{
+		}
+		void process(const graph::ProcessContext& context) noexcept override
+		{
+			const float* on = m_controls->channel(m_control);
+			for (int c = 0; c < context.channels; ++c)
+				for (uint32_t frame = 0; frame < context.frames; ++frame)
+					context.audio[c][frame] *= on[frame];
+		}
+
+	private:
+		std::shared_ptr<PreFaderTap> m_controls;
+		int m_control = 0;
 	};
 
 	// The processor of a cue send node (#1865, graph::NodeKind::CueSend): its tap is immediately before or after the

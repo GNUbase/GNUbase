@@ -2025,3 +2025,146 @@ TEST_CASE(
 	for (const int threads : {2, 4})
 		CHECK(renderSixteenSends(pre, threads) == output);
 }
+
+namespace
+{
+	Json directRoute(int number)
+	{
+		return {{"type", "directRoute"}, {"number", number}};
+	}
+
+	// Slot 2 of the track's direct routing: the effect channel.
+	Json slot2(Json changes)
+	{
+		changes["slot"] = 2;
+		return {{"routes", Json::array({std::move(changes)})}};
+	}
+
+	Json routesOf(Client& client, ObjectId id)
+	{
+		return channel(client, id).at("directRouting").at("routes");
+	}
+
+	// The values of the track's lane of a direct routing slot, in time order.
+	std::vector<double> switches(Client& client, ObjectId trackId, int number)
+	{
+		const Json lanes = run(client, "automationLane.list", {{"track", trackId}}).at("lanes");
+		std::vector<std::pair<double, double>> points;
+		for (const Json& lane : lanes)
+			if (lane.at("target") == directRoute(number))
+				for (const Json& point : lane.at("points"))
+					points.emplace_back(point.at("position").get<double>(), point.at("value").get<double>());
+		std::sort(points.begin(), points.end());
+		std::vector<double> values;
+		values.reserve(points.size());
+		for (const auto& [position, value] : points)
+			values.push_back(value);
+		return values;
+	}
+}
+
+TEST_CASE("direct routing switches are stepped automation targets", "[integration][direct-route-automation]")
+{
+	Sends mixer;
+	const Json targets = run(mixer.client, "automationLane.targets", {{"track", mixer.trackId}}).at("targets");
+	const auto found = std::find_if(
+		targets.begin(), targets.end(), [](const Json& item) { return item.at("target") == directRoute(2); });
+	REQUIRE(found != targets.end());
+	CHECK(found->at("group") == "Direct Routing");
+	CHECK(found->at("stepped") == true);
+	for (const int number : {0, 9})
+		CHECK(
+			!mixer.client.call("automationLane.add", {{"track", mixer.trackId}, {"target", directRoute(number)}}).ok());
+
+	// As channel.set: a slot needs a destination, and without Summing Mode activating one switches to it.
+	CHECK_THAT(
+		reject(mixer.client, "parameter.set", {{"channel", mixer.track}, {"target", directRoute(2)}, {"value", 1.0}}),
+		ContainsSubstring("destination"));
+	mixer.set({{"directRouting", slot2({{"destination", mixer.effect}})}});
+	run(mixer.client, "parameter.set", {{"channel", mixer.track}, {"target", directRoute(2)}, {"value", 1.0}});
+	CHECK(routesOf(mixer.client, mixer.track)[0].at("active") == false);
+	CHECK(routesOf(mixer.client, mixer.track)[1].at("active") == true);
+
+	run(mixer.client, "automationLane.add", {{"track", mixer.trackId}, {"target", directRoute(2)}});
+	const Json before = run(mixer.client, "project.get");
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "direct-routes.dawproject").u8string();
+	run(mixer.client, "project.save", {{"path", path}});
+	run(mixer.client, "project.load", {{"path", path}});
+	CHECK(run(mixer.client, "project.get") == before);
+}
+
+TEST_CASE("direct routing switch automation switches destinations from its points on",
+	"[integration][direct-route-automation]")
+{
+	const int blockSize = GENERATE(64, 127);
+	const bool reading = GENERATE(false, true);
+	Sends mixer(blockSize);
+	run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"volume", -6.0}});
+	mixer.set({{"directRouting", slot2({{"destination", mixer.effect}})}});
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}});
+	for (const int number : {1, 2})
+	{
+		const Json lane = run(mixer.client, "automationLane.add",
+			{{"track", mixer.trackId}, {"target", directRoute(number)}, {"read", reading}})
+							  .at("lane")
+							  .at("id");
+		const double first = number == 1 ? 1.0 : 0.0;
+		run(mixer.client, "automationPoint.add",
+			{{"lane", lane},
+				{"points",
+					{{{"position", 0}, {"value", first}}, {{"position", 300}, {"value", 1.0 - first}},
+						{{"position", 700}, {"value", first}}}}});
+	}
+	// A reading switch puts every configured destination behind a gate; without one, only the active ones connect.
+	const Json nodes = run(mixer.client, "graph.get").at("nodes");
+	CHECK(std::count_if(nodes.begin(), nodes.end(),
+			  [](const Json& node) { return node.at("kind") == "directRoute"; }) == (reading ? 2 : 0));
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 1100}});
+	// The main output until 300, the effect channel (at -6 dB) until 700, then the main output again; each switch
+	// declicks over 5 ms.
+	checkGain(mixer.output(1000),
+		[reading](size_t frame)
+		{
+			double effect = 0.0;
+			if (reading && frame >= 300 && frame < 700)
+				effect = std::min(1.0, static_cast<double>(frame - 300) / 240.0);
+			if (reading && frame >= 700)
+				effect = std::max(0.0, 1.0 - (static_cast<double>(frame - 700) / 240.0));
+			return (1.0 - effect) + (effect * gain(-6.0));
+		});
+}
+
+TEST_CASE("direct routing switches are recorded in write passes, for every channel they go to",
+	"[integration][direct-route-automation]")
+{
+	const std::string mode = GENERATE("touch", "latch");
+	const bool parameter = GENERATE(false, true);
+	Sends mixer;
+	const Json added = run(mixer.client, "track.add", {{"type", "audio"}});
+	const ObjectId other = channelOf(added);
+	const ObjectId otherTrack = trackOf(added);
+	for (const ObjectId id : {mixer.track, other})
+		run(mixer.client, "channel.set", {{"channel", id}, {"directRouting", slot2({{"destination", mixer.effect}})}});
+	for (const ObjectId id : {mixer.trackId, otherTrack})
+		run(mixer.client, "track.set", {{"track", id}, {"writeAutomation", true}});
+	run(mixer.client, "automation.set", {{"writeMode", mode}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	if (parameter)
+		run(mixer.client, "parameter.set",
+			{{"channel", mixer.track}, {"target", directRoute(2)}, {"value", 1.0}, {"quickLink", {other}}});
+	else
+		run(mixer.client, "channel.set",
+			{{"channel", mixer.track}, {"directRouting", slot2({{"active", true}})}, {"quickLink", {other}}});
+	// Releasing the button keeps the switch, in touch mode too: switches latch.
+	run(mixer.client, "channel.set", {{"channel", mixer.track}, {"released", true}});
+	CHECK(!run(mixer.client, "automation.get").at("writingLanes").empty());
+	run(mixer.client, "transport.stop");
+	for (const ObjectId id : {mixer.trackId, otherTrack})
+	{
+		CHECK(switches(mixer.client, id, 1) == std::vector<double>{0.0});
+		CHECK(switches(mixer.client, id, 2) == std::vector<double>{1.0});
+	}
+}

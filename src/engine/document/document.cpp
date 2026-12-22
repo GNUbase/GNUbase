@@ -539,6 +539,21 @@ namespace gnubase::engine
 			routing.actives = static_cast<uint8_t>(routing.actives & static_cast<uint8_t>(-routing.actives));
 	}
 
+	bool switchDirectRoute(Channel& channel, size_t slot, bool on)
+	{
+		const auto bit = static_cast<uint8_t>(1u << slot);
+		if (on && (slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1]) == 0)
+			return false;
+		if (on && !channel.directRouting.summing)
+			channel.directRouting.actives = 0;
+		if (on)
+			channel.directRouting.actives |= bit;
+		else
+			channel.directRouting.actives &= static_cast<uint8_t>(~bit);
+		normalizeDirectRouting(channel.directRouting);
+		return true;
+	}
+
 	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel)
 	{
 		std::map<ObjectId, size_t> seen;

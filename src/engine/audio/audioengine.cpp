@@ -2314,6 +2314,19 @@ namespace gnubase::engine
 			std::shared_ptr<PreFaderTap> post;
 			std::shared_ptr<PreFaderTap> positions;
 			std::shared_ptr<PreFaderTap> levels;
+			const auto controls = [&levels, &sourceStrip]() -> const std::shared_ptr<PreFaderTap>&
+			{
+				if (!levels)
+				{
+					levels = std::make_shared<PreFaderTap>(static_cast<int>(g_sendControls));
+					sourceStrip->tapSendLevels(levels);
+				}
+				return levels;
+			};
+			if (switchesDirectRoutes(channel))
+				for (graph::NodeDesc& gate : desc.nodes)
+					if (gate.kind == graph::NodeKind::DirectRoute && gate.object == channel.id)
+						gate.processor = std::make_shared<DirectRouteSwitch>(controls(), gate.identity);
 			const auto addSend = [&](size_t number, size_t slot, float gain, bool preFader, bool fromSilence,
 									 bool on = false, const RenderSend* settings = nullptr)
 			{
@@ -2329,11 +2342,7 @@ namespace gnubase::engine
 					positions = std::make_shared<PreFaderTap>(3);
 					fader->tapSendPans(positions);
 				}
-				if (!levels)
-				{
-					levels = std::make_shared<PreFaderTap>(static_cast<int>(g_sendControls));
-					sourceStrip->tapSendLevels(levels);
-				}
+				controls();
 				RenderSend& saved = state->sendPanners[number][slot].settings;
 				if (settings != nullptr)
 					saved = *settings;
@@ -2651,7 +2660,7 @@ namespace gnubase::engine
 				: channel.outputs.size() == 1 && channel.outputs.front().kind == RenderTarget::Kind::Bus &&
 					channel.outputs.front().index == channel.output.index;
 			return channel.type == TrackType::Audio && channel.input >= 0 &&
-				channel.output.kind == RenderTarget::Kind::Bus && mainOnly &&
+				channel.output.kind == RenderTarget::Kind::Bus && mainOnly && !switchesDirectRoutes(channel) &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
 		}

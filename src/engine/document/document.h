@@ -1336,12 +1336,19 @@ namespace gnubase::engine
 		SendLevel,       // number: audio send 1-16; level in dB
 		SendOn,          // number: audio send 1-16; 0 off, 1 on
 		SendPreFader,    // number: audio send 1-16; 0 post-fader, 1 pre-fader
+		DirectRoute,     // number: direct routing slot 1-8; 0 off, 1 on
 	};
 
 	inline bool isSendAutomation(AutomationTargetType type)
 	{
 		return type == AutomationTargetType::SendLevel || type == AutomationTargetType::SendOn ||
 			type == AutomationTargetType::SendPreFader;
+	}
+
+	// On/off switches that always latch, whatever the write mode (reference manual pp. 493, 887).
+	inline bool isLatchingAutomation(AutomationTargetType type)
+	{
+		return type == AutomationTargetType::Mute || type == AutomationTargetType::DirectRoute;
 	}
 
 	struct AutomationTarget
@@ -2620,6 +2627,9 @@ namespace gnubase::engine
 	// Direct routing's active slots after a change: the first slot is active when none is, and unless summing only the
 	// first active slot plays.
 	void normalizeDirectRouting(DirectRouting& routing);
+	// Switches a direct routing slot (0 to 7) on or off as channel.set does: without Summing Mode, on switches to it.
+	// False, changing nothing, for one to switch on that has no destination.
+	bool switchDirectRoute(Channel& channel, size_t slot, bool on);
 
 	// A later direct routing slot that has the same destination as an earlier slot of its channel (#108): both slot
 	// numbers (1 to 8) and the destination, none when every slot's destination is distinct or 0. Slot 1 is the output.

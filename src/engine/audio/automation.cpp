@@ -271,7 +271,8 @@ namespace gnubase::engine
 				event.parameterValue = value;
 				event.ramp = (lane.target.type == AutomationTargetType::Mute ||
 								 lane.target.type == AutomationTargetType::SendOn ||
-								 lane.target.type == AutomationTargetType::SendPreFader)
+								 lane.target.type == AutomationTargetType::SendPreFader ||
+								 lane.target.type == AutomationTargetType::DirectRoute)
 					? std::max(ramp, out.declick)
 					: ramp;
 				event.key = out.key;
@@ -737,6 +738,13 @@ namespace gnubase::engine
 					automation->readingSends[index + send.number] = true;
 			}
 		}
+		// The switches' static values, also seeded for automation that reaches an older graph first.
+		if (switchesDirectRoutes(channel))
+			for (const RenderDirectRoute& route : channel.directRoutes)
+				lanes.push_back(
+					{{AutomationTargetType::DirectRoute, 0, static_cast<uint8_t>(route.slot + 1), 0, 0}, Kind::Fader,
+						g_sendEvents + static_cast<uint32_t>(g_directRouteControls) + static_cast<uint32_t>(route.slot),
+						route.on ? 1.0 : 0.0, 0.0, 1.0, {}});
 		// Lanes of one target play side by side, each its own points: lanes of one controller on several MIDI
 		// channels, which a MIDI track set to a channel plays on its own (rendersnapshot.cpp), as it plays the parts'
 		// events of several channels. The first takes the static value; a lane added below has none.
@@ -977,7 +985,9 @@ namespace gnubase::engine
 				return programChanged;
 			if (lane.kind == Kind::Midi && lane.points.empty())
 				return programChanged || lane.revision > heard;
-			return changed || (chaseSendLevels && isSendAutomation(lane.target.type));
+			return changed ||
+				(chaseSendLevels &&
+					(isSendAutomation(lane.target.type) || lane.target.type == AutomationTargetType::DirectRoute));
 		};
 		// Not heard: a silent MIDI track, or an instrument track that is soloed out or disabled, whose sequencer may
 		// miss its parts' events too.
