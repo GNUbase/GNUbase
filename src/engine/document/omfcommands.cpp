@@ -6,6 +6,7 @@
 #include "engine/document/omfcommands.h"
 
 #include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/resampler.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
@@ -342,6 +343,14 @@ namespace gnubase::engine
 			const auto now = static_cast<uint32_t>(std::time(nullptr));
 
 			omf::Writer omf;
+			// Media files converted to WAV for embedding, removed when the export ends, whether it succeeds or not.
+			struct TemporaryFiles
+			{
+				std::vector<std::string> paths;
+				~TemporaryFiles() { removeFiles(paths); }
+			} temporary;
+			const fs::path outputFolder = file.parent_path();
+			std::set<std::string> convertedNames;
 			const uint32_t sound = omf.add("DDEF");
 			omf.text(sound, "OMFI:DDEF:DataKindID", "omfi:data:Sound");
 			const auto component = [&](const char* type, int64_t length)
@@ -417,13 +426,34 @@ namespace gnubase::engine
 					[](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
 				const bool wave = extension == ".wav" || extension == ".wave";
 				const bool aiff = extension == ".aif" || extension == ".aiff" || extension == ".aifc";
-				// The descriptor's Summary is the media file's own header. Media in other formats are described by a
-				// WAV header of their format and referenced: they can't be embedded.
+				// The descriptor's Summary is the media file's own header. Media in other formats than WAV and AIFF
+				// can't be embedded as they are: embedded, they are decoded to a WAV file at their sample rate and
+				// channels; only referenced, a WAV header of their format describes them.
 				std::vector<uint8_t> summary = wave || aiff ? headerOf(path, aiff) : std::vector<uint8_t>{};
 				const bool own = !summary.empty();
-				if (!own)
-					summary = waveHeaderOf(media);
 				const bool asAiff = aiff && own;
+				bool embeddable = own;
+				fs::path dataPath = path;
+				if (!own && embed)
+				{
+					try
+					{
+						if (convertedNames.empty())
+							convertedNames = takenNames(outputFolder);
+						dataPath = createFreeFile(
+							outputFolder, fs::u8path(path.filename().u8string() + ".wav"), convertedNames);
+						temporary.paths.push_back(dataPath.u8string());
+						convertSampleRate(media.path, {dataPath.u8string()}, media.sampleRate);
+						summary = headerOf(dataPath, false);
+						embeddable = !summary.empty();
+					}
+					catch (const std::exception& error)
+					{
+						throw CommandError("can't read the media file " + media.path + ": " + error.what());
+					}
+				}
+				if (!embeddable)
+					summary = waveHeaderOf(media);
 				const auto [source, id] = mob(
 					"SMOB", path.stem().u8string(), {slot(media.sampleRate, 1, "", component("FILL", media.length))});
 				const uint32_t description = omf.add(asAiff ? "AIFD" : "WAVD");
@@ -432,7 +462,7 @@ namespace gnubase::engine
 				omf.set(description, asAiff ? "OMFI:AIFD:Summary" : "OMFI:WAVD:Summary", "omfi:DataValue",
 					std::move(summary));
 				omf.reference(source, "OMFI:SMOB:MediaDescription", description);
-				const bool embedded = embed && own;
+				const bool embedded = embed && embeddable;
 				std::string locatorPath = media.path;
 				if (!embedded && !copyFolder.empty())
 				{
@@ -457,7 +487,7 @@ namespace gnubase::engine
 				{
 					const uint32_t data = omf.add(asAiff ? "AIFC" : "WAVE");
 					omf.uid(data, "OMFI:MDAT:MobID", major, id);
-					omf.setFile(data, asAiff ? "OMFI:AIFC:Data" : "OMFI:WAVE:Data", "omfi:DataValue", path);
+					omf.setFile(data, asAiff ? "OMFI:AIFC:Data" : "OMFI:WAVE:Data", "omfi:DataValue", dataPath);
 					mediaData.push_back(data);
 				}
 				else
@@ -667,8 +697,9 @@ namespace gnubase::engine
 				"setting editing.treatMutedAudioLikeDeleted off it also silences what lies behind it. An empty tracks "
 				"exports no track. range {start, end} in sample frames (From Left to Right "
 				"Locator) exports only that, moved to the file's start. embedMedia (default true, Export All to One "
-				"File) puts the WAV and AIFF media files into the OMF file; false (Export Media File References), and "
-				"for other formats, the file refers to them by their path. copyMedia (default false, Copy Media) "
+				"File) puts the media files into the OMF file: WAV and AIFF files as they are, media files in other "
+				"formats decoded to WAV at their sample rate and channels; false (Export Media File References) "
+				"refers to them by their path. copyMedia (default false, Copy Media) "
 				"copies the media files the file refers to into mediaFolder (default: the folder <file's name> Media "
 				"next to it), under free names, and refers to the copies. fades (default true, Use Fade Curves) "
 				"writes the events' fades: linear, S-curve and exponential ones as fades of the amplitude, "

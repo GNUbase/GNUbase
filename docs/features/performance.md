@@ -11,3 +11,6 @@ Measuring the engine's load while it plays, and benchmarks (#24).
   block, plus report-only microseconds per instance and block and the graph's real-time factor, with no budget and no
   failing threshold. CI uploads its output and JSON on Linux as the `pluginhosts-benchmark-linux` artifact. The
   measurements are in [plugin-hosting.md](plugin-hosting.md#performance).
+- Timing tests in Catch2 carry the `[benchmark]` label (#76): they report measurements for regressions without
+  enforcing budgets, CI's test runs (including the sanitizer and LTO jobs, and macOS UI tests) and `tools/ci-local.sh`
+  exclude them with `-LE benchmark`, and they run on demand with `ctest --preset <preset> -L benchmark`.

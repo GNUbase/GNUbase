@@ -142,6 +142,10 @@ namespace gnubase::engine
 	// curves. maxVolume is the project's, in dB.
 	std::unique_ptr<ChannelAutomation> channelAutomation(const RenderChannel& channel, double maxVolume);
 
+	// What an input or output bus's automation plays (#2339): a lane for each parameter of its strip's sections, with
+	// the bus's settings as static values and the points of its lanes.
+	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus);
+
 	// The instrument parameters that a channel's automation lanes target. A drum machine's pads (#182) have lanes for
 	// these alone; their other values come with its samples (processors::DrumMachine::setPadValues).
 	std::set<uint32_t> automatedInstrumentParameters(const RenderChannel& channel);
@@ -388,8 +392,6 @@ namespace gnubase::engine
 		// across graph rebuilds, so a bus.set volume while playing ramps instead of jumping. It starts at unity gain
 		// (0 dB), so a bus's first graph doesn't fade in from silence.
 		ParameterRamp busVolume{1.0, 1.0, 1.0, 0, 0};
-		ChannelSections busSections; // audio thread: the settings the last bus graph took over
-		bool busSectionsSet = false;
 		// Command thread: once processing is used in this project, keep graph capture even after defaults return,
 		// so a recording keeps the same feed while gain ramps and filter tails finish.
 		bool busGraphCapture = false;
@@ -455,6 +457,11 @@ namespace gnubase::engine
 			bool quiet = false;  // audio thread: the last block's solo/disable gate for the unattenuated pre tap
 		};
 		std::array<std::array<SendGain, 2>, g_maxSends> sends;
+		struct CueGain
+		{
+			std::atomic<float> gain{-1.0f}; // audio thread: the send's gain after the last block, -1 before the first
+		};
+		std::array<CueGain, g_maxCueMixes> cueSends;
 		struct SendPan
 		{
 			RenderSend settings;                // command thread only; each graph copies its settings
@@ -751,6 +758,27 @@ namespace gnubase::engine
 		bool m_fading = false;
 	};
 
+	// The processor of a cue send node (#1865, graph::NodeKind::CueSend): its tap is immediately before or after the
+	// fader, before the channel panner and post-fader inserts. It scales it by the cue send's gain, gliding from the
+	// gain of the last block, which the channel's state keeps across graphs by cue slot, and pans it for its cue mix's
+	// format.
+	class CueSendStrip : public graph::Processor
+	{
+	public:
+		CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain, std::shared_ptr<PreFaderTap> tap,
+			Panner panner, PanLaw law, double pan);
+
+		void process(const graph::ProcessContext& context) noexcept override;
+
+	private:
+		std::shared_ptr<ChannelState> m_state;
+		size_t m_slot = 0;
+		float m_gain = 0.0f;
+		std::shared_ptr<PreFaderTap> m_tap;
+		Panning m_panning;
+		double m_pan = 0.0;
+	};
+
 	// The processor of a side-chain source's node (#74, graph::NodeKind::Send): a source after the channel's fader
 	// gets the channel's output, one before it the channel's PreFaderTap. It scales the audio by the source's gain,
 	// gliding over a block from the gain of the last block, which the slot's channel state keeps across graphs by
@@ -792,16 +820,17 @@ namespace gnubase::engine
 		double m_sampleRate = 48000.0;
 	};
 
-	// An input or output bus's sections, fader and meter (#636). Settings belong to this graph; the DSP and ramps
-	// stay in ChannelState. Only changed values are sent on its first block, so another graph doesn't restart them.
+	// An input or output bus's sections, fader and meter (#636). The DSP, its ramps and the automation that plays the
+	// sections' settings and lanes (busAutomation, #2339) stay in ChannelState, so another graph doesn't restart them.
 	// The meter measures after the pre section with MeterPosition::Input, else after the fader: a bus has no panner.
+	// lookAhead: the limiter's look-ahead counts in the bus's latency, while it is on or a lane could turn it on.
 	class BusStrip : public graph::Processor
 	{
 	public:
-		BusStrip(std::shared_ptr<ChannelState> state, double volume, const ChannelSections& sections = {},
+		BusStrip(std::shared_ptr<ChannelState> state, double volume, bool lookAhead = false,
 			MeterPosition meterPosition = MeterPosition::PostPanner);
 		void process(const graph::ProcessContext& context) noexcept override;
-		uint32_t latency() const override { return m_state->sections.latency(m_values.limiter.on); }
+		uint32_t latency() const override { return m_state->sections.latency(m_lookAhead); }
 
 	protected:
 		void prepare(double sampleRate, uint32_t maxFrames) override;
@@ -809,10 +838,16 @@ namespace gnubase::engine
 	private:
 		std::shared_ptr<ChannelState> m_state;
 		double m_volume = 0.0; // dB
-		ChannelSections m_values;
+		bool m_lookAhead = false;
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;
-		graph::EventBuffer m_settings; // compiled off the audio thread, pre gain as a linear gain
-		graph::EventBuffer m_changes;  // the changed values, played once by this graph
+		// The automation's events of a block: the sections' parameters go to the fader's, the others (none for a
+		// bus) to the source's and the plugins'.
+		graph::EventBuffer m_faderEvents;
+		graph::EventBuffer m_sourceEvents;
+		graph::EventBuffer m_pluginEvents;
+		// No source and no slots; members, as MSVC's debug vectors allocate when they are made.
+		std::vector<const void*> m_noProcessors;
+		std::vector<ObjectId> m_noSlots;
 		double m_sampleRate = 48000.0;
 		uint32_t m_smoothing = 0;
 		bool m_set = false;

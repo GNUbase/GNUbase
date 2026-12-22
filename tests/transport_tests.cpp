@@ -1599,6 +1599,16 @@ TEST_CASE("selection start modes start playback at the selection or the left loc
 		ContainsSubstring("tracks"));
 	CHECK_THAT(reject(client, "transport.setSelection", {{"start", 10}, {"end", nullptr}}),
 		ContainsSubstring("start and end"));
+
+	// It changes what Play Project Range plays, so it isn't a query: the command log shows which selection was set.
+	const std::vector<CommandInfo> commands = engine.commands();
+	CHECK(std::any_of(commands.begin(), commands.end(),
+		[](const CommandInfo& info) { return info.name == "transport.setSelection" && !info.query; }));
+	run(client, "transport.setSelection", {{"start", 7000}, {"end", 8000}, {"tracks", Json::array()}});
+	const Json log = run(client, "engine.commandLog").at("commands");
+	REQUIRE_FALSE(log.empty());
+	CHECK(log.back().at("command") == "transport.setSelection");
+	CHECK(log.back().at("parameters").at("start") == 7000);
 }
 
 TEST_CASE("Play Project Range plays from the selection and stops at its bounds", "[integration]")

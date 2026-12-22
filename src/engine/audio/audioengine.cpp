@@ -205,6 +205,18 @@ namespace gnubase::engine
 				}
 				if (bus.parent >= 0)
 					continue;
+				if (bus.cue)
+				{
+					const int channels = channelCount(bus.format);
+					result[b].assign(static_cast<size_t>(channels), -1);
+					for (int c = 0; c < channels && static_cast<size_t>(c) < bus.ports.size(); ++c)
+					{
+						const auto found = std::find(outputs.begin(), outputs.end(), bus.ports[static_cast<size_t>(c)]);
+						if (found != outputs.end())
+							result[b][static_cast<size_t>(c)] = static_cast<int>(found - outputs.begin());
+					}
+					continue;
+				}
 				const bool input = bus.direction == BusDirection::Input;
 				const std::vector<std::string>& names = input ? inputs : outputs;
 				int& first = next[input ? 0 : 1];
@@ -843,6 +855,9 @@ namespace gnubase::engine
 	{
 		if (!m_device)
 			return;
+		m_midiLatency.store(std::clamp<int64_t>(static_cast<int64_t>(m_device->latency().output) + m_recordLatency, 0,
+								g_maxRecordOffset),
+			std::memory_order_relaxed);
 		RecordSetup setup;
 		if (m_describeRecording)
 			setup = m_describeRecording();
@@ -870,6 +885,9 @@ namespace gnubase::engine
 		// pp. 472-473). A source with fewer channels gives the others its last one, so a mono input fills a stereo
 		// track.
 		const RenderSnapshot& snapshot = m_snapshots.latest();
+		for (const RenderChannel& channel : snapshot.channels)
+			if (channel.type == TrackType::Midi || channel.type == TrackType::Instrument)
+				setup.midiLatencyCompensation[channel.id] = channel.latencyCompensation;
 		const std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		const std::vector<RecordSource> sources = recordSources(snapshot);
 		const int deviceChannels = m_device->format().inputChannels;
@@ -1219,6 +1237,7 @@ namespace gnubase::engine
 			{
 				controllerInput.track = found->track;
 				controllerInput.controllers = found->controllersToAutomation;
+				controllerInput.latencyCompensation = found->latencyCompensation;
 			}
 			program->controllerInput.push_back(controllerInput);
 		}
@@ -1277,6 +1296,10 @@ namespace gnubase::engine
 					recordLatency = std::max(recordLatency, program->graph.pathLatency(static_cast<int>(b)));
 		m_recordLatency = recordLatency;
 		m_recordOffset.store(recordOffset(), std::memory_order_relaxed);
+		if (m_device != nullptr)
+			m_midiLatency.store(std::clamp<int64_t>(static_cast<int64_t>(m_device->latency().output) + recordLatency, 0,
+									g_maxRecordOffset),
+				std::memory_order_relaxed);
 		m_revision = snapshot.revision;
 		if (m_programs)
 			m_programs->publish(std::move(program));
@@ -2322,6 +2345,22 @@ namespace gnubase::engine
 					state->sendPanners[send.number][send.slot].settings.panner = pannerFor(channel.format, target);
 					addSend(send.number, send.slot, 0.0f, send.node.preFader, false);
 				}
+			for (const RenderCueSend& cue : channel.cueSends)
+			{
+				if (cue.preFader && !tap)
+				{
+					tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
+					fader->tapPreFader(tap, m_mutePreSends);
+				}
+				if (!cue.preFader && !post)
+					post = fader->tapPostFader(channelCount(channel.format));
+				while (sendNode < desc.nodes.size() && desc.nodes[sendNode].kind != graph::NodeKind::CueSend)
+					++sendNode;
+				if (sendNode >= desc.nodes.size())
+					break;
+				desc.nodes[sendNode++].processor = std::make_shared<CueSendStrip>(state, static_cast<size_t>(cue.slot),
+					cue.gain, cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan);
+			}
 			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
 			// source, and in from silence otherwise. The slot's channel keeps the gain, by the slot's index there and
@@ -2384,10 +2423,31 @@ namespace gnubase::engine
 				if (state->busProject != snapshot.opened)
 					state->busGraphCapture = false;
 				state->busProject = snapshot.opened;
-				if (bus != snapshot.busses.end() && (bus->volume != 0.0 || !(bus->sections == ChannelSections{})))
+				if (bus != snapshot.busses.end() &&
+					(bus->volume != 0.0 || !(bus->sections == ChannelSections{}) || !bus->automation.empty()))
 					state->busGraphCapture = true;
-				node.processor = std::make_shared<BusStrip>(state, bus != snapshot.busses.end() ? bus->volume : 0.0,
-					bus != snapshot.busses.end() ? bus->sections : ChannelSections{}, m_meterPosition);
+				// The sections' settings and lanes play as a channel's strip's do (#2339); a pre gain or fader set to
+				// another value glides there, and the limiter's look-ahead counts while it is on or a lane could
+				// turn it on.
+				const RenderBus none;
+				const RenderBus& renderBus = bus != snapshot.busses.end() ? *bus : none;
+				std::unique_ptr<ChannelAutomation> automation = busAutomation(renderBus);
+				if (kept != m_channelStates.end())
+					for (PlayedLane& lane : automation->lanes)
+						for (const PlayedLane& old : state->automation.latest().lanes)
+							lane.smooth = lane.smooth ||
+								(lane.glides() && lane.target == old.target && lane.points.empty() &&
+									old.points.empty() && lane.staticValue != old.staticValue);
+				if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
+					state->automation.setAutomation(std::move(automation));
+				const bool lookAhead = renderBus.sections.limiter.on ||
+					std::any_of(renderBus.automation.begin(), renderBus.automation.end(),
+						[](const RenderAutomationLane& lane)
+						{
+							return lane.target ==
+								AutomationTarget{AutomationTargetType::Strip, StripParameter::LimiterOn, 0, 0, 0};
+						});
+				node.processor = std::make_shared<BusStrip>(state, renderBus.volume, lookAhead, m_meterPosition);
 			}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::Listen)
@@ -2830,7 +2890,7 @@ namespace gnubase::engine
 		// it is recorded (MidiSequencer::process).
 		m_recorder.process(block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.sequencers,
 			m_midiInput, m_recordGraph.data(), program.recordSources.size(), program.recordInputs,
-			&program.recordLatencies);
+			&program.recordLatencies, m_midiLatency.load(std::memory_order_relaxed));
 		m_tap.capture(block.position, program.instruments);
 		m_playback.endBlock();
 		output(block, program);
@@ -3013,9 +3073,11 @@ namespace gnubase::engine
 				// recordedAt is -1 for the frames before a punch in or after a punch out in the block that crosses
 				// them: the recorder keeps those out of the part, and the lane takes only what recording played.
 				const auto frame = static_cast<int64_t>(block.position + event.offset);
-				const time::Samples position = m_played.recordedAt(frame);
-				if (position < 0)
+				const time::Samples recorded = m_played.recordedAt(frame);
+				if (recorded < 0)
 					continue;
+				const time::Samples position =
+					recorded + (target.latencyCompensation ? m_midiLatency.load(std::memory_order_relaxed) : 0);
 				ControllerAutomationInput message;
 				message.track = target.track;
 				message.position = position;
@@ -3080,6 +3142,7 @@ namespace gnubase::engine
 		m_programs.reset();
 		m_recordLatency = 0;
 		m_recordOffset.store(0, std::memory_order_relaxed);
+		m_midiLatency.store(0, std::memory_order_relaxed);
 		m_directMonitoring = false;
 		m_played = PlayedPositions();
 		m_recorder.prepare(0, 0); // ends a recording
@@ -3558,6 +3621,9 @@ namespace gnubase::engine
 		// The audio thread takes it at its next block, for the MIDI output.
 		const uint32_t outputLatency = m_device->latency().output;
 		const bool outputChanged = outputLatency != m_outputLatency.exchange(outputLatency, std::memory_order_relaxed);
+		m_midiLatency.store(
+			std::clamp<int64_t>(static_cast<int64_t>(outputLatency) + m_recordLatency, 0, g_maxRecordOffset),
+			std::memory_order_relaxed);
 		const int64_t offset = recordOffset();
 		if (offset == m_recordOffset.load(std::memory_order_relaxed))
 			return set || silence || outputChanged;
@@ -3612,6 +3678,8 @@ namespace gnubase::engine
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 		{
 			const RenderBus& bus = snapshot.busses[b];
+			if (bus.cue)
+				continue;
 			const bool input = bus.direction == BusDirection::Input;
 			if (bus.mainMix)
 				mainMix = bus.id;
@@ -5636,8 +5704,7 @@ namespace gnubase::engine
 				"startMode) and transport.playProjectRange use: start and end in project samples, end at least start, "
 				"or both null for nothing selected; tracks are the selected tracks, by id, that Play Selection Solo "
 				"and Loop Selection Solo solo. Returns the selection as set. It changes the transport's selection, not "
-				"the "
-				"project, so it counts as a query: it neither ends nor waits behind a user's gesture steps.",
+				"the project: no undo step, and engine.commandLog shows it.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 				"start": {"type": ["integer", "null"], "minimum": 0, "maximum": 281474976710656},
 				"end": {"type": ["integer", "null"], "minimum": 0, "maximum": 281474976710656},
@@ -5646,7 +5713,7 @@ namespace gnubase::engine
 				"start": {"type": ["integer", "null"]}, "end": {"type": ["integer", "null"]},
 				"tracks": {"type": "array", "items": {"type": "integer"}}},
 				"required": ["start", "end", "tracks"]})"),
-				true},
+				false},
 			[this](CommandContext& context) { return setSelection(context.parameters()); });
 		engine.registerCommand(
 			{"transport.playProjectRange", 1,

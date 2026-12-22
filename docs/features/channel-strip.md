@@ -23,8 +23,7 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
   affects device output, bus recordings and mixdown. Child busses process at their own graph nodes, before their output
   parent or after their input parent. User bus-configuration presets, Default presets and the last used configuration
   keep the sections of parent and child busses, including when a new project or a restarted engine restores them. Older
-  configurations omit sections and load with them off; invalid section settings are refused. Bus sections are not
-  automation targets yet.
+  configurations omit sections and load with them off; invalid section settings are refused.
 - **Pre** (pp. 473–474): `gain` (-24 to +24 dB), `phase` (inverts the polarity), and a `lowCut` (20 Hz to 20 kHz) and
   a `highCut` (50 Hz to 20 kHz), each `on` with its `frequency` and `slope` (default 12 dB per octave).
 - **Equalizer** (pp. 479–480): four bands, each `on` with its `type`, `frequency` (20 Hz to 20 kHz), `gain` (±24 dB)
@@ -73,6 +72,25 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
   it moved, as `channel.set` does; the pre section's stays the channel's own, as with `channel.set` ([link-groups.md](link-groups.md)). A frozen
   track still plays the lanes of the sections after the plugin slots; its freeze file has the pre section's.
 
+- **Bus automation** (#2339): the pre, equalizer and strip parameters of input and output busses have automation lanes,
+  with the same ids, ranges and step curves as a channel's (`parameter.list`'s `strip` targets). A bus has no track, so
+  its lanes are its own: `automationLane.add` takes `bus` instead of `track` (target type `strip` only, one lane per
+  parameter), `automationLane.list` and `automationLane.targets` take `bus` (the targets are grouped Pre, Equalizer and
+  Strip with the bus's lane for each), and `project.get`'s `automation` lists them with `track` 0 and their `bus`; the
+  track-wise lists of lanes leave them out. Their points are musical (ticks), so they follow the tempo map. The lane
+  is saved with the project and goes with its bus (`bus.remove` takes the lanes away in the same undo step; undo brings
+  them back). Playing: the bus's `BusStrip` plays its `ChannelState::automation` like a channel's strip does, with
+  the bus's settings as the static values (`busAutomation`, `RenderBus::automation`): a lane that reads and has points
+  plays its curve before the bus fader, the others keep the setting, which glides to a new value over 5 ms for the pre
+  gain, and the limiter's look-ahead counts in the bus's latency while the limiter is on or a lane of its switch
+  plays. Writing: `bus.set`'s `pre`, `eq` and `strip` keys write the parameters they change as points of their lanes'
+  write passes while playback runs, as `channel.set` does ([automation.md](automation.md)), with `released` ending a
+  touch-mode pass; `bus.set`'s `writeAutomation` is the bus's W (saved with the project): every parameter of the bus
+  writes, a parameter without a lane gets one, reading, at its first write, turning it on turns reading on for the
+  bus's lanes in the same undo step and turning it off punches out the passes of the lanes that don't write
+  themselves. `automation.punchOut` takes a `bus` as it takes a track. A bus's lanes don't follow events and don't
+  link; they are in GNUbase's own entry of the project file, not in the DAWproject export.
+
 ## In the mixer
 
 The mixer's strips (`ui::Mixer`) have three more sections of the docking set `channel`, hidden by default and shown
@@ -96,17 +114,21 @@ every undo step, whichever client changed them.
 
 Bus controls follow `bus.sections.changed` and `bus.volume.changed` in place, so each drag step needs no full project
 read. Bus strips have the same section defaults, cut slopes, EQ types and controls as audio channels. Their sends,
-panner and channel state buttons stay absent. MIDI and VCA strips have no Pre/EQ/Strip controls.
+panner and channel state buttons stay absent. MIDI and VCA strips have no Pre/EQ/Strip controls. A bus strip has the
+Read and Write buttons of the automation row, without trim (#2339): R switches every lane of the bus in one undo step
+and is disabled without lanes; W sends `bus.set`'s `writeAutomation`, or `automation.punchOut` of the bus while its
+lanes write ([mixer-window.md](mixer-window.md)).
 
 ## Not yet
 
 The strip's other modules (tools: de-esser and envelope shaper; saturation), the tube and vintage compressors and the
 maximizer and standard limiter, moving modules in the signal flow, side-chains, auto release and auto makeup, gain
 reduction and gate state LEDs, the EQ curve display and note names for frequencies, EQ and strip presets, pre-fader
-and post-fader insert slots, bus section automation, and the sections in the inspector. The channel settings window
-shows them for one channel ([channel-settings.md](channel-settings.md)). The mixers' Routing section is in
-[mixer-window.md](mixer-window.md). The sends are in [routing.md](routing.md). Mapping the equalizer onto DAWproject's
-`Equalizer` device comes with DAWproject devices.
+and post-fader insert slots, the sections in the inspector, and automation tracks for bus lanes in the project window and
+in the project-wide automation functions, which skip them (#2761). The channel settings window shows them for one channel
+([channel-settings.md](channel-settings.md)). The mixers' Routing section is in [mixer-window.md](mixer-window.md). The
+sends are in [routing.md](routing.md). Mapping the equalizer onto DAWproject's `Equalizer` device comes with DAWproject
+devices.
 
 ## Checks
 
@@ -121,6 +143,12 @@ shows them for one channel ([channel-settings.md](channel-settings.md)). The mix
   what comes out of it; the limiter's latency, and that the limiter delays its channel only while that latency counts
   its look-ahead; and that a change takes effect at once, not glides, while the user setting `audio.eqTransition` is
   quick.
+- `tests/busautomation_tests.cpp`: a bus's lanes: added, refused (twice, other targets, a track and a bus, no such
+  bus, values out of range), listed, listed as targets, undone and redone, saved and loaded, and taken away with their
+  bus; an output bus's pre gain lane steps the level of the sine it passes and the static value plays again with reading
+  off, and a lane that reads takes over from the bus's setting; a lane that writes, and the bus's W, write `bus.set`'s
+  changes at the cursor while playback runs, undone in one step, with W turning reading on and off punching out, and
+  saved.
 - Bus checks in `tests/channelstrip_tests.cpp` cover input and output section validation, atomic rejection, undo/redo,
   save/load and defaults in older files, and compare each processing core with the equivalent channel settings,
   including bit-exact bypass and the limiter's delay at two sample rates. `tests/mixer_tests.cpp` checks that bus pre
