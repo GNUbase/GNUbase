@@ -17,7 +17,7 @@ nothing if it fails.
 | `event.copy` | Copies, moved like `event.move`; `shared` makes shared copies of parts | p. 270 |
 | `event.duplicate` | `count` copies one after the other from the end of the last event; `shared` as above | pp. 270–272 |
 | `event.fillLoop` | Copies on the grid of the events' length from `start` to `end` (default the locators), the last cut | p. 272 |
-| `event.resize` | Moves the `edge` (start or end) by `delta` or `ticks`; `mode` normal or moveContents | pp. 264–268 |
+| `event.resize` | Moves the `edge` (start or end) by `delta` or `ticks`; `mode` normal, moveContents or timeStretch | pp. 264–268 |
 | `event.previewResize` | What `event.resize` with the same parameters would make of the events, changing nothing | p. 265 |
 | `event.split` | Splits at `positions` (project samples): the events, or every unlocked event a position cuts | pp. 268–269 |
 | `event.glue` | Glues events of one track into the first | p. 269 |
@@ -48,7 +48,18 @@ nothing if it fails.
   Normal sizing reveals or hides content: a part's start moved later moves its notes and controllers back, so they keep
   their time. Sizing moves contents moves the content with the edge: an audio event's offset, a part's notes. A part's
   notes and controllers that end up before its start are removed (they aren't kept hidden; parts have no offset yet).
-  The reference's sizing applies time stretch waits for time stretching in the project window.
+- **Sizing applies time stretch** (`timeStretch`, p. 266, #2872) stretches the content to the new length instead.
+  - An audio event keeps its section of its clip and plays it slower or faster at the same pitch, through the `stretch`
+    of its clip's warp ([warp.md](warp.md)). A clip that another event, an inactive track version or a sampler plays
+    too is copied first, one copy for the events the command stretches alike, so nothing else changes. The edge stops
+    where a section of the audio would play more than 4 times or less than a quarter as long, the real-time stretcher's
+    range, warp markers and the project's tempo in musical mode included. Its fades are stretched with the audio they
+    fade, its crossfades' lengths too.
+  - A MIDI part's notes, controllers and note expression keep their places in proportion to the part, those hidden
+    beyond its end too. Like the other modes that change its contents, this takes a shared copy out of its group. A
+    pattern event sizes normally: its pattern plays at the project's tempo.
+  - An audio part's events move in proportion and are stretched with it, as far as all of them can be; it leaves its
+    group of shared copies. Hidden audio that would come before the project start is cut off.
 - **Splitting** an audio event gives the piece before the split its fade in, the piece after it its fade out; an event
   that crossfaded from it now crossfades from the piece it overlaps. A MIDI part's notes stay in the part they start in,
   sticking out of it, or with `splitNotes` (the reference's Split MIDI Events preference) are cut in two. Events and
@@ -128,7 +139,7 @@ modifiers, which change the keys below):
 | Constraint Direction modifier (Ctrl/Cmd by default) while dragging | Keeps a move or copy across or up and down, whichever the mouse went further | pp. 256, 271 |
 | Left, Right | Selects the event before or after the selected one on its track | p. 253 |
 | Up, Down | Steps the track selection above or below, and selects the first event on the new track; an empty track keeps the selected events, and at the first or last track nothing changes | pp. 218, 253 |
-| Drag within 6 dp of an event's lower left or right corner, the lower half of its lane | Resizes the selection: normal sizing, or sizing moves contents (`setSizingMovesContents`); Escape cancels the drag | p. 265 |
+| Drag within 6 dp of an event's lower left or right corner, the lower half of its lane | Resizes the selection: normal sizing, sizing moves contents or sizing applies time stretch (`setSizing`); Escape cancels the drag | pp. 265-266 |
 | Drag of the repeat handle to the right; with Shift | Repeats the selection: real copies, shared ones with Shift (see below) | p. 271 |
 | Alt and a drag of the last selected event's lower right corner to the right; with Shift too | The same: real copies, shared ones with Alt and Shift | p. 271 |
 | Alt and a click | Splits the event there | p. 268 |
@@ -212,7 +223,8 @@ while the mouse keeps the snap grid (p. 258).
   pressed event went sends nothing, and so does one the display didn't see: the next press ends the drag. Either way
   the preview goes, and no later project asks it again. Escape cancels the drag: the events show their size again,
   the release sends nothing, and the key commands don't get the Escape. A part's notes show as the answer has them,
-  moved with the start by sizing that moves the contents. Every step copies the whole project, on the command thread
+  moved with the start by sizing that moves the contents. An audio event whose clip a time stretch would copy names
+  the clip it plays now, as the copy isn't there yet. Every step copies the whole project, on the command thread
   and in the display.
 - **An info tip during drags** (#799, pp. 69, 256, 265). While events are moved or copied (once the drag delay has
   passed and the mouse moved) and while an edge is dragged, a tip at the mouse (`.drag-info`, with the tooltip's
@@ -240,10 +252,12 @@ Not yet: the info line (#89, which `event.get` feeds).
 - `tests/eventedit_tests.cpp`: every command on audio events and MIDI parts, in samples and ticks, undo, locks and
   the errors; real and shared copies, edits reaching every shared copy and undone together, real copies and the last
   copy; transactions in which parts become or stop being shared, edit parts that aren't shared, and undo and redo as
-  one step; only shared parts copied for the comparison; resizing both edges in both modes and its limits; splitting
+  one step; only shared parts copied for the comparison; resizing both edges in every mode and its limits, with time
+  stretch notes, expression and controllers in proportion, clips copied only when something else plays them, fades,
+  the stretcher's range and an audio part's events; splitting
   at the cursor and the locators, with and without splitting notes; gluing; filling the locators, also with a partial
   last round that copies only some items; `event.get`; `event.previewResize` agreeing with `event.resize` at the
-  clip's limits, in both modes, for parts and audio parts, and changing, announcing and recording nothing.
+  clip's limits, in every mode, for parts and audio parts, and changing, announcing and recording nothing.
 - `tests/document_tests.cpp`: positions and lengths at and past the longest project, refused by the commands and cut
   by loading, a native project and a DAWproject from elsewhere, resizes kept within it, markers refused past it on
   linear and musical marker tracks (#686), and the playlist of a clip at a far lower rate than the project's (#1906).

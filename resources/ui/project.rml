@@ -953,7 +953,7 @@
 	<menu id="object-selection-menu">
 		<menuitem sizing="normal" data-i18n="objectSelection.normal">Normal Sizing</menuitem>
 		<menuitem sizing="moveContents" data-i18n="objectSelection.moveContents">Sizing Moves Contents</menuitem>
-		<menuitem disabled="" data-i18n="objectSelection.timeStretch">Sizing Applies Time Stretch</menuitem>
+		<menuitem sizing="timeStretch" data-i18n="objectSelection.timeStretch">Sizing Applies Time Stretch</menuitem>
 	</menu>
 	<menu id="line-menu">
 		<menuitem line-mode="line" data-i18n="lineMode.line">Line</menuitem>

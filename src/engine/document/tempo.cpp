@@ -359,12 +359,12 @@ namespace gnubase::engine
 				material.start =
 					static_cast<double>(time::toSamples(audio.position, project.tempo, project.sampleRate)) /
 					project.sampleRate;
-				material.end = material.start + (static_cast<double>(audio.length) / media.sampleRate);
+				const double rate = media.sampleRate / clip.warp.stretch; // the clip frames played in a second
+				material.end = material.start + (static_cast<double>(audio.length) / rate);
 				for (const Hitpoint& hitpoint : detectHitpoints(media))
 					if (hitpoint.position >= audio.offset && hitpoint.position < audio.offset + audio.length)
-						material.pulses.push_back(
-							{static_cast<double>(hitpoint.position - audio.offset) / media.sampleRate,
-								std::pow(10.0, hitpoint.peak / 20.0)});
+						material.pulses.push_back({static_cast<double>(hitpoint.position - audio.offset) / rate,
+							std::pow(10.0, hitpoint.peak / 20.0)});
 				return material;
 			}
 			const auto part = project.midiParts.find(id);

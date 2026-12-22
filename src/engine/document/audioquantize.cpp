@@ -171,6 +171,9 @@ namespace gnubase::engine
 					move.to = to + ((move.from - from) * (after->second - to) / (after->first - from));
 			}
 			// Each marker's target: the clip frame from which the warp plays it there, between the markers around it.
+			// The clip's stretch takes its part of the stretcher's range.
+			const double least = dsp::g_minRealtimeRatio / clip.warp.stretch;
+			const double most = dsp::g_maxRealtimeRatio / clip.warp.stretch;
 			for (const Move& move : moves)
 			{
 				WarpMarker& marker = markers[move.index];
@@ -190,16 +193,16 @@ namespace gnubase::engine
 				{
 					const time::Samples ends = std::next(each) == next ? after.position : std::next(each)->position;
 					const auto section = static_cast<double>(ends - each->position);
-					leastAfter += static_cast<time::Samples>(std::ceil(section * dsp::g_minRealtimeRatio));
-					mostAfter += static_cast<time::Samples>(std::floor(section * dsp::g_maxRealtimeRatio));
+					leastAfter += static_cast<time::Samples>(std::ceil(section * least));
+					mostAfter += static_cast<time::Samples>(std::floor(section * most));
 				}
-				const time::Samples lowest = std::max({before.target + 1,
-					before.target + static_cast<time::Samples>(std::ceil(fromBefore * dsp::g_minRealtimeRatio)),
-					after.target - mostAfter});
+				const time::Samples lowest = std::max(
+					{before.target + 1, before.target + static_cast<time::Samples>(std::ceil(fromBefore * least)),
+						after.target - mostAfter});
 				time::Samples low = lowest;
-				time::Samples high = std::min({after.target - 1,
-					before.target + static_cast<time::Samples>(std::floor(fromBefore * dsp::g_maxRealtimeRatio)),
-					after.target - leastAfter});
+				time::Samples high = std::min(
+					{after.target - 1, before.target + static_cast<time::Samples>(std::floor(fromBefore * most)),
+						after.target - leastAfter});
 				if (low > high)
 					continue;
 				const auto playsAt = [&](time::Samples target)

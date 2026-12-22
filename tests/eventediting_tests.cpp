@@ -574,7 +574,7 @@ TEST_CASE("a drag of an event's edge shows the size the release gives it at ever
 	CHECK(f.audioEvents()[0].at("offset") == 0);
 
 	// Sizing moves contents: the clip moves with the start, earlier as well.
-	f.display.setSizingMovesContents(true);
+	f.display.setSizing(ui::SizingMode::MoveContents);
 	press(202, 35);
 	move(232, 35);
 	f.step();
@@ -616,7 +616,22 @@ TEST_CASE("a drag of an event's edge shows the size the release gives it at ever
 	f.call("history.undo");
 	REQUIRE(settled());
 	REQUIRE(drawsAudioEvent(f, 1.5, 2.8, 0));
-	f.display.setSizingMovesContents(false);
+	// With time stretch (#2872) the same section plays to the new end, also where normal sizing would stop.
+	f.display.setSizing(ui::SizingMode::TimeStretch);
+	press(278, 35);
+	move(408, 35);
+	f.step();
+	REQUIRE(f.waitUntil([&f] { return drawsAudioEvent(f, 1.5, 4.1, 0); }));
+	context.ProcessMouseButtonUp(0, 0);
+	f.step();
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].value("playedLength", 0) == 124800; }));
+	CHECK(f.audioEvents()[0].at("length") == 62400);
+	REQUIRE(settled());
+	CHECK(drawsAudioEvent(f, 1.5, 4.1, 0));
+	f.call("history.undo");
+	REQUIRE(settled());
+	REQUIRE(drawsAudioEvent(f, 1.5, 2.8, 0));
+	f.display.setSizing(ui::SizingMode::Normal);
 
 	// Snapped to beats, the end (1.5 to 2.8 seconds) at 3.03 seconds goes to 3; Ctrl (Disable Snapping) pressed and
 	// released without moving the mouse unsnaps and snaps it again.
@@ -971,9 +986,11 @@ TEST_CASE("a drag of an event's edge ends without its effect when its release is
 // The project window draws a MIDI part's notes (#1313): while its edge is dragged, as the release leaves them (#799).
 TEST_CASE("a drag of a MIDI part's start shows its notes where the release puts them", "[unit]")
 {
-	// With sizing that moves the contents, the note goes with the start a quarter second later; without, it stays.
-	const bool moves = GENERATE(true, false);
-	CAPTURE(moves);
+	// The start goes a quarter second later: with sizing that moves the contents, the note goes with it, with time
+	// stretch (#2872) it keeps its place in proportion, with normal sizing it stays.
+	const auto [sizing, note] = GENERATE(std::pair{ui::SizingMode::MoveContents, 1.75},
+		std::pair{ui::SizingMode::TimeStretch, 1.6875}, std::pair{ui::SizingMode::Normal, 1.5});
+	CAPTURE(note);
 	Fixture f;
 	f.call("note.add",
 		{{"part", f.part},
@@ -990,18 +1007,18 @@ TEST_CASE("a drag of a MIDI part's start shows its notes where the release puts 
 	};
 	REQUIRE(f.waitUntil([&drawn] { return drawn(1.0, 1.5); }));
 	f.display.select({f.part});
-	f.display.setSizingMovesContents(moves);
+	f.display.setSizing(sizing);
 	f.automation.press(std::nullopt, f.at(102, 75), ui::MouseButton::Left);
 	f.automation.move(std::nullopt, f.at(127, 75));
-	REQUIRE(f.waitUntil([&drawn, moves] { return drawn(1.25, moves ? 1.75 : 1.5); }));
+	REQUIRE(f.waitUntil([&drawn, note = note] { return drawn(1.25, note); }));
 	CHECK(f.parts()[0].at("position") == 2 * g_quarter); // nothing changed yet
 	f.automation.release(std::nullopt, f.at(127, 75), ui::MouseButton::Left);
 	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == (5 * g_quarter) / 2; }));
 	REQUIRE(f.waitUntil(
-		[&f, &drawn, moves]
+		[&f, &drawn, note = note]
 		{
 			return f.binding.waiting("project.get") == 0 && f.display.project().at("midiParts") == f.parts() &&
-				drawn(1.25, moves ? 1.75 : 1.5);
+				drawn(1.25, note);
 		}));
 }
 
@@ -2094,8 +2111,8 @@ TEST_CASE("the object selection tool selects with a rectangle and sets the curso
 	f.click(150, 60, {"alt", "shift"});
 	REQUIRE(f.waitUntil([&f] { return f.display.cursor() == 1.5; }));
 	CHECK(f.parts().size() == 1);
-	f.display.setSizingMovesContents(true);
-	CHECK(f.display.sizingMovesContents());
+	f.display.setSizing(ui::SizingMode::MoveContents);
+	CHECK(f.display.sizing() == ui::SizingMode::MoveContents);
 }
 
 TEST_CASE("the split tool splits where it clicks, with Alt into equal pieces", "[unit]")

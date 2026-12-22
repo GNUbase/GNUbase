@@ -8,6 +8,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -535,6 +536,161 @@ TEST_CASE("event.resize moves the start or the end, revealing content or moving 
 	CHECK(midi.at("notes")[0].at("position") == g_quarter);
 }
 
+// Sizing Applies Time Stretch (#2872).
+TEST_CASE("event.resize with time stretch moves and stretches a MIDI part's contents", "[unit]")
+{
+	Fixture f;
+	const int64_t track = f.track("midi");
+	const int64_t part = f.part(track); // a bar at bar 2, a note on every quarter
+	const Json notes = f.midi(part).at("notes");
+	f.call("note.set",
+		{{"part", part},
+			{"notes",
+				{{{"id", notes[1].at("id")},
+					{"expressions", {{{"type", "volume"}, {"position", g_quarter / 2}, {"value", 0.5}}}}}}}});
+	const auto controller = [](int64_t position) -> Json
+	{ return {{"position", position}, {"type", "control"}, {"number", 1}, {"value", 0.5}}; };
+	f.call("controller.add", {{"part", part}, {"controllers", {controller(3 * g_quarter), controller(5 * g_quarter)}}});
+	const int64_t copy = f.call("event.copy", {{"events", {part}}, {"ticks", 4 * g_bar}, {"shared", true}})
+							 .at("events")[0]
+							 .get<int64_t>();
+	const Json before = f.midi(part);
+
+	// To two bars: everything at twice its distance from the start, twice as long; hidden controllers too.
+	f.call("event.resize", {{"events", {part}}, {"edge", "end"}, {"ticks", g_bar}, {"mode", "timeStretch"}});
+	const Json longer = f.midi(part);
+	CHECK(longer.at("position") == g_bar);
+	CHECK(longer.at("length") == 2 * g_bar);
+	REQUIRE(longer.at("notes").size() == 4);
+	for (int64_t i = 0; i < 4; ++i)
+	{
+		CHECK(longer.at("notes")[static_cast<size_t>(i)].at("position") == 2 * i * g_quarter);
+		CHECK(longer.at("notes")[static_cast<size_t>(i)].at("length") == 2 * g_quarter);
+	}
+	CHECK(longer.at("notes")[1].at("expressions")[0].at("position") == g_quarter);
+	CHECK(longer.at("controllers")[0].at("position") == 6 * g_quarter);
+	CHECK(longer.at("controllers")[1].at("position") == 10 * g_quarter);
+	// The shared copy keeps its own.
+	CHECK(f.midi(copy).at("notes")[1].at("position") == g_quarter);
+	CHECK(longer.at("shared") == 0);
+	f.call("history.undo");
+	CHECK(f.midi(part) == before);
+
+	// The start, half a bar later: the contents squeezed towards the end.
+	f.call("event.resize", {{"events", {part}}, {"edge", "start"}, {"ticks", g_bar / 2}, {"mode", "timeStretch"}});
+	CHECK(f.midi(part).at("position") == g_bar + (g_bar / 2));
+	CHECK(f.midi(part).at("length") == g_bar / 2);
+	CHECK(f.midi(part).at("notes")[3].at("position") == 3 * g_quarter / 2);
+	CHECK(f.midi(part).at("notes")[3].at("length") == g_quarter / 2);
+}
+
+TEST_CASE("event.resize with time stretch stretches audio events, on a copy of a clip others play", "[unit]")
+{
+	Fixture f;
+	const int64_t track = f.track("audio", GENERATE("linear", "musical"));
+	const int64_t event = f.audioEvent(track); // from 1 to 3 seconds on a linear track
+	const Json first = f.audio(event);
+	const int64_t other =
+		f.call("event.copy", {{"events", {event}}, {"delta", 20 * g_second}}).at("events")[0].get<int64_t>();
+	f.call("audioEvent.setFades", {{"event", event}, {"fadeIn", {{"length", 1000}}}, {"fadeOut", {{"length", 2000}}}});
+	const Json untouched = f.audio(other);
+	const Json clips = f.call("project.get").at("clips");
+	const Json before = f.audio(event);
+	const auto start = [&f, event] { return f.call("event.get", {{"events", {event}}}).at("events")[0].at("start"); };
+	const auto stretch = [&f](const Json& clip) { return f.object("clips", clip).at("warp").at("stretch"); };
+	const auto startWas = start().get<int64_t>();
+
+	// Its end to twice its length: the same section, half as fast, by a clip of its own.
+	f.call("event.resize", {{"events", {event}}, {"edge", "end"}, {"delta", 2 * g_second}, {"mode", "timeStretch"}});
+	const Json longer = f.audio(event);
+	CHECK(longer.at("clip") != before.at("clip"));
+	CHECK(stretch(longer.at("clip")) == 2.0);
+	CHECK(longer.at("position") == before.at("position"));
+	CHECK(longer.at("offset") == before.at("offset"));
+	CHECK(longer.at("length") == before.at("length"));
+	CHECK(longer.at("playedLength") == 4 * g_second);
+	CHECK(longer.at("fadeIn").at("length") == 2000);
+	CHECK(longer.at("fadeOut").at("length") == 4000);
+	CHECK(f.audio(other) == untouched);
+	CHECK(f.object("clips", before.at("clip")) == clips[0]);
+
+	// Again, now on its own clip: back to the length it had, from the start, whose end stays.
+	f.call("event.resize", {{"events", {event}}, {"edge", "start"}, {"delta", 2 * g_second}, {"mode", "timeStretch"}});
+	CHECK(f.audio(event).at("clip") == longer.at("clip"));
+	CHECK(stretch(longer.at("clip")) == 1.0);
+	CHECK(start() == startWas + (2 * g_second));
+	CHECK(f.audio(event).at("fadeIn").at("length") == 1000);
+	CHECK(f.count("clips") == 2);
+	f.call("history.undo");
+	CHECK(f.audio(event) == longer);
+
+	// The stretcher's range stops the edge: 4 times as long, a quarter as long.
+	f.call("event.resize", {{"events", {event}}, {"edge", "end"}, {"delta", 100 * g_second}, {"mode", "timeStretch"}});
+	CHECK(f.audio(event).at("playedLength") == 8 * g_second);
+	f.call(
+		"event.resize", {{"events", {event}}, {"edge", "start"}, {"delta", 100 * g_second}, {"mode", "timeStretch"}});
+	CHECK(f.audio(event).at("playedLength") == g_second / 2);
+	CHECK(start() == startWas + (8 * g_second) - (g_second / 2));
+
+	f.call("history.undo");
+	f.call("history.undo");
+	f.call("history.undo");
+	CHECK(f.audio(event) == before);
+	CHECK(f.call("project.get").at("clips") == clips);
+	// Both events at once: the clip has no other, and one stretch.
+	f.call("event.resize",
+		{{"events", {event, other}}, {"edge", "end"}, {"delta", 2 * g_second}, {"mode", "timeStretch"}});
+	CHECK(f.count("clips") == 1);
+	CHECK(f.audio(event).at("playedLength") == 4 * g_second);
+	CHECK(f.audio(other).at("playedLength") == 4 * g_second);
+	CHECK(first.at("clip") == f.audio(other).at("clip"));
+}
+
+TEST_CASE("event.resize with time stretch stretches an audio part's events with it", "[unit]")
+{
+	Fixture f;
+	const int64_t track = f.track("audio", "linear");
+	const int64_t event = f.audioEvent(track); // from 1 to 3 seconds
+	const int64_t second =
+		f.call("event.split", {{"events", {event}}, {"positions", {2 * g_second}}}).at("events")[0].get<int64_t>();
+	f.call("event.move", {{"events", {second}}, {"delta", g_second}}); // from 3 to 4 seconds
+	const int64_t part = f.call("event.toPart", {{"events", {event, second}}}).at("events")[0].get<int64_t>();
+	const Json before = f.call("project.get");
+
+	// From 1-4 seconds to 1-7.
+	f.call("event.resize", {{"events", {part}}, {"edge", "end"}, {"delta", 3 * g_second}, {"mode", "timeStretch"}});
+	CHECK(f.object("audioParts", part).at("position") == g_second);
+	CHECK(f.object("audioParts", part).at("length") == 6 * g_second);
+	CHECK(f.audio(event).at("position") == g_second);
+	CHECK(f.audio(event).at("playedLength") == 2 * g_second);
+	CHECK(f.audio(second).at("position") == 5 * g_second);
+	CHECK(f.audio(second).at("playedLength") == 2 * g_second);
+	CHECK(f.count("clips") == 1); // both play it, stretched alike
+	f.call("history.undo");
+	CHECK(f.call("project.get") == before);
+
+	// The start, from 1 to 2.5 seconds: half as long.
+	f.call(
+		"event.resize", {{"events", {part}}, {"edge", "start"}, {"delta", 3 * g_second / 2}, {"mode", "timeStretch"}});
+	CHECK(f.audio(event).at("position") == 5 * g_second / 2);
+	CHECK(f.audio(event).at("playedLength") == g_second / 2);
+	CHECK(f.audio(second).at("position") == 7 * g_second / 2);
+	f.call("history.undo");
+
+	// Audio hidden before the part's start goes no further than the project start.
+	f.call("event.resize", {{"events", {part}}, {"edge", "start"}, {"delta", g_second / 2}});
+	f.call(
+		"event.resize", {{"events", {part}}, {"edge", "start"}, {"delta", -3 * g_second / 2}, {"mode", "timeStretch"}});
+	CHECK(f.object("audioParts", part).at("position") == 0);
+	CHECK(f.audio(event).at("position") == 0);
+	CHECK(f.audio(event).at("offset") == 5 * g_second / 2);
+	CHECK(f.audio(second).at("position") == (3 * g_second / 2) * 8 / 5);
+
+	CHECK_THAT(f.fails("event.resize",
+				   {{"events", {part, second}}, {"edge", "end"}, {"delta", g_second}, {"mode", "timeStretch"}}),
+		ContainsSubstring("with its part"));
+}
+
 TEST_CASE("event.previewResize tells what event.resize would make of the events and changes nothing", "[unit]")
 {
 	Fixture f;
@@ -580,6 +736,15 @@ TEST_CASE("event.previewResize tells what event.resize would make of the events 
 	CHECK(agrees({{"events", {part}}, {"edge", "start"}, {"ticks", g_quarter}}) == 1);
 	// An audio part comes with its events.
 	CHECK(agrees({{"events", {audioPart}}, {"edge", "end"}, {"delta", -g_second}}) == 2);
+	const Json stretched = {
+		{"events", {event, part, audioPart}}, {"edge", "end"}, {"delta", g_second}, {"mode", "timeStretch"}};
+	CHECK(agrees(stretched) == 4);
+	// The clip that a stretch would copy isn't there yet: the event names the one it plays.
+	f.call("event.copy", {{"events", {event}}, {"delta", 20 * g_second}});
+	const Json shared = f.call("event.previewResize", stretched).at("audioEvents")[0];
+	CHECK(shared.at("clip") == f.audio(event).at("clip"));
+	CHECK(shared.at("playedLength") == 3 * g_second);
+	f.call("history.undo");
 
 	// The preview itself changed nothing, announced nothing and left no undo step.
 	const Json project = f.call("project.get");

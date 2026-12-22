@@ -145,10 +145,10 @@ namespace gnubase::engine
 
 		// Real-time warping stretches audio up to 4 times and squeezes it to a quarter (dsp::WarpReader): no section
 		// between two markers, or a marker and the clip's end, may go beyond.
-		void checkRatio(const WarpMarker& from, const WarpMarker& to)
+		void checkRatio(const WarpMarker& from, const WarpMarker& to, double stretch)
 		{
-			const double ratio =
-				static_cast<double>(to.target - from.target) / static_cast<double>(to.position - from.position);
+			const double ratio = stretch * static_cast<double>(to.target - from.target) /
+				static_cast<double>(to.position - from.position);
 			require(ratio >= dsp::g_minRealtimeRatio && ratio <= dsp::g_maxRealtimeRatio,
 				"warp markers can stretch the audio up to 4 times as long and squeeze it to a quarter: the audio "
 				"from " +
@@ -268,11 +268,11 @@ namespace gnubase::engine
 				"warp markers can't pass each other: the marker at " + std::to_string(marker.position) +
 					" must go after " + std::to_string(before.target));
 			if (!asBefore(before, marker))
-				checkRatio(before, marker);
+				checkRatio(before, marker, warp.stretch);
 			before = marker;
 		}
 		if (const WarpMarker end{length, length}; !asBefore(before, end))
-			checkRatio(before, end);
+			checkRatio(before, end, warp.stretch);
 	}
 
 	EventWarp::EventWarp(const Project& project, const AudioEvent& event)
@@ -286,7 +286,7 @@ namespace gnubase::engine
 	EventWarp::EventWarp(const ClipWarp& warp, double definitionTempo, double mediaLength, double mediaSampleRate,
 		double sampleRate, const time::TempoMap& tempo, time::Position eventPosition, double eventOffset,
 		double eventLength)
-		: m_tempo(&tempo), m_sampleRate(sampleRate), m_ratio(sampleRate / mediaSampleRate),
+		: m_tempo(&tempo), m_sampleRate(sampleRate), m_ratio(sampleRate / mediaSampleRate), m_stretch(warp.stretch),
 		  m_framesPerBeat(mediaSampleRate * 60.0 / (definitionTempo > 0.0 ? definitionTempo : 1.0)),
 		  m_eventOffset(eventOffset), m_eventLength(eventLength), m_musical(warp.musical),
 		  m_markers(markerMap(warp, mediaLength))
@@ -325,8 +325,15 @@ namespace gnubase::engine
 	{
 		const double warpedAt = warpedFrame(frame);
 		if (!m_musical)
-			return (warpedAt - m_startFrame) * m_ratio;
-		return samplesAt(beatAt(warpedAt) - m_startBeat) - m_startSamples;
+			return (warpedAt - m_startFrame) * m_ratio * m_stretch;
+		return samplesAt((beatAt(warpedAt) - m_startBeat) * m_stretch) - m_startSamples;
+	}
+
+	double EventWarp::unstretchedLength() const
+	{
+		const double end = warpedFrame(m_eventOffset + m_eventLength);
+		return m_musical ? (beatAt(end) - m_startBeat) * static_cast<double>(time::g_ticksPerQuarter)
+						 : (end - m_startFrame) * m_ratio;
 	}
 
 	double EventWarp::frameAt(double samples) const
@@ -418,7 +425,7 @@ namespace gnubase::engine
 
 	bool warped(const Clip& clip)
 	{
-		return clip.warp.musical || !clip.warp.markers.empty();
+		return clip.warp.musical || !clip.warp.markers.empty() || clip.warp.stretch != 1.0;
 	}
 
 	namespace
@@ -436,7 +443,9 @@ namespace gnubase::engine
 			return warp.tempo;
 		// The events that play decide, so that they play as before. Without one, inactive track versions' events do:
 		// they play the clip as soon as their version is active (#1461, #1534).
-		return tempo.bpmAt(starts.playing.value_or(starts.inactive.value_or(0)));
+		// The audio of a stretched clip is that much faster than it plays (#2872).
+		const double bpm = tempo.bpmAt(starts.playing.value_or(starts.inactive.value_or(0)));
+		return warp.stretch == 1.0 ? bpm : std::clamp(bpm * warp.stretch, 1.0, g_maxTempo);
 	}
 
 	double definitionTempo(const Project& project, const Clip& clip)
@@ -479,6 +488,33 @@ namespace gnubase::engine
 				definitionTempo(clip.warp, project.tempo, found != starts.end() ? found->second : ClipEventStarts{});
 		}
 		return tempos;
+	}
+
+	StretchRoom stretchRoom(const Project& project, const AudioEvent& event)
+	{
+		const Clip& clip = project.clips.at(event.clip);
+		const EventWarp warp(project, event);
+		double shortest = 1.0;
+		double longest = 1.0;
+		const auto count = [&shortest, &longest](double ratio)
+		{
+			shortest = std::min(shortest, ratio);
+			longest = std::max(longest, ratio);
+		};
+		const std::vector<dsp::WarpPoint> map =
+			markerMap(clip.warp, static_cast<double>(mediaOf(project, clip).length));
+		for (size_t i = 1; i < map.size(); ++i)
+			count((map[i].target - map[i - 1].target) / (map[i].source - map[i - 1].source));
+		// In musical mode the tempo stretches the audio too: on average over the event.
+		const auto length = static_cast<double>(event.length);
+		if (clip.warp.musical)
+			count(
+				warp.offset(static_cast<double>(event.offset) + length) / (length * warp.ratio() * clip.warp.stretch));
+		// A little within the range, so that rounding in the warp map doesn't leave it.
+		constexpr double inside = 1e-9;
+		return {clip.warp.musical, warp.unstretchedLength(),
+			std::min(clip.warp.stretch, dsp::g_minRealtimeRatio / shortest * (1.0 + inside)),
+			std::max(clip.warp.stretch, dsp::g_maxRealtimeRatio / longest * (1.0 - inside))};
 	}
 
 	double definitionBeatAt(const Project& project, const Clip& clip, double frame)
@@ -544,12 +580,12 @@ namespace gnubase::engine
 				{"beats",
 					{{"type", "array"},
 						{"items", objectSchema({{"beat", integer}, {"frame", integer}}, {"beat", "frame"})}}},
-				{"markers", markersSchema}, {"preset", preset},
+				{"markers", markersSchema}, {"stretch", number}, {"preset", preset},
 				{"quantizeOrigin",
 					objectSchema(
 						{{"original", markersSchema}, {"quantized", markersSchema}}, {"original", "quantized"})},
 				{"created", ids}},
-			{"musical", "tempo", "beatsPerBar", "gridStart", "beats", "markers", "preset"});
+			{"musical", "tempo", "beatsPerBar", "gridStart", "beats", "markers", "stretch", "preset"});
 		const Json resultSchema = objectSchema({{"clip", integer}, {"warp", warpSchema}}, {"clip", "warp"});
 		const std::string warpText =
 			"A clip's warp has musical (musical mode: its beats follow the project's tempo), its definition: tempo "
@@ -557,8 +593,11 @@ namespace gnubase::engine
 			"precede the audio) and beats "
 			"(the beats, counted in quarters from the grid start, that Auto Adjust or Manual Adjust put elsewhere "
 			"than the tempo would, each at a clip frame), its free warp markers (each plays the audio at its "
-			"position where the clip frame target would play without it) and preset, the time stretch algorithm of "
-			"real-time warping; after warp quantizing also quantizeOrigin, the markers before it (original) and as it "
+			"position where the clip frame target would play without it), stretch (how many times as long all of it "
+			"plays on top of the others, 0.25 to 4, as event.resize with mode timeStretch sets it) and preset, the "
+			"time "
+			"stretch algorithm of real-time warping; after warp quantizing also quantizeOrigin, the markers before it "
+			"(original) and as it "
 			"left them (quantized), and created, the positions of the markers quantize.createWarpMarkers made. Emits "
 			"clip.changed. Returns the clip's id and its warp.";
 		const std::string markerRules =
@@ -572,7 +611,8 @@ namespace gnubase::engine
 				"editor, the pool's Musical Mode column, reference manual pp. 616, 648-650): musical turns musical "
 				"mode on or off, which in a clip without a tempo takes the project's at the start of its first event "
 				"on the active track versions, or without one there on an inactive version, so that nothing changes "
-				"until the tempo does; tempo (1-999 BPM); bars and beats, its length from the "
+				"until the tempo does, and ends the clip's stretch, which its tempo takes the place of; tempo (1-999 "
+				"BPM); bars and beats, its length from the "
 				"grid start to its end in bars and quarters, which sets the tempo that makes it that long; "
 				"beatsPerBar (1-64); gridStart (a clip frame, 0 or more; the edited beats move with it); preset (the "
 				"algorithm preset of real-time warping). What isn't given stays. " +
@@ -617,9 +657,11 @@ namespace gnubase::engine
 						"that length makes a tempo of " + std::to_string(warp.tempo) + " BPM, not 1 to 999");
 					warp.beats.clear();
 				}
-				warp.musical = parameters.value("musical", warp.musical);
+				const bool was = std::exchange(warp.musical, parameters.value("musical", warp.musical));
 				if (warp.musical)
 					defineTempo(project, clip);
+				if (warp.musical && !was) // in the tempo it got, or replaced by following the project's
+					warp.stretch = 1.0;
 				checkBeats(warp, length);
 				return warpResult(project, clip, context);
 			});
@@ -890,8 +932,9 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"event.unstretch", 1,
 				"Removes all real-time stretching from the clips of audio events (Unstretch Audio, reference manual "
-				"pp. 657-658): turns musical mode off and removes their free warp markers, keeping their "
-				"definitions. Every event of those clips plays its audio unstretched again. Emits clip.changed for "
+				"pp. 657-658): turns musical mode off and removes their free warp markers and their stretch, keeping "
+				"their definitions. Every event of those clips plays its audio unstretched again. Emits clip.changed "
+				"for "
 				"each clip that changes. Returns the clips changed.",
 				objectSchema({{"events", ids}}, {"events"}), objectSchema({{"clips", ids}}, {"clips"}), false},
 			"Unstretch audio",
@@ -906,6 +949,7 @@ namespace gnubase::engine
 					clip.warp.musical = false;
 					clip.warp.markers.clear();
 					clip.warp.created.clear();
+					clip.warp.stretch = 1.0;
 					context.emit("clip.changed", {{"clip", toJson(project, clip)}});
 					clips.push_back(clip.id);
 				}

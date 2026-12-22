@@ -1816,7 +1816,7 @@ namespace gnubase::ui
 				.first;
 		parameters["events"] = m_selection;
 		parameters["edge"] = drag == Drag::ResizeStart ? "start" : "end";
-		parameters["mode"] = m_sizingMovesContents ? "moveContents" : "normal";
+		parameters["mode"] = g_sizingModes.at(static_cast<size_t>(m_sizing));
 		parameters["zeroCrossing"] = m_snap.zeroCrossing;
 		return parameters;
 	}

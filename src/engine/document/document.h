@@ -798,7 +798,8 @@ namespace gnubase::engine
 	// How a clip's audio is warped in real time (#144, docs/features/warp.md). Its definition is its tempo (BPM of
 	// quarter notes; 0 until one is set or musical mode is turned on), beats per bar, the clip frame of its first beat
 	// and the beats edited from there. In musical mode its beats follow the project's tempo. Its warp markers move
-	// sections of its audio in time. preset is the time stretch algorithm (dsp::stretchPresetNames()).
+	// sections of its audio in time. stretch is how many times as long all of it plays, on top of the others: sizing an
+	// event applies it (#2872). preset is the time stretch algorithm (dsp::stretchPresetNames()).
 	struct ClipWarp
 	{
 		bool musical = false;
@@ -807,6 +808,7 @@ namespace gnubase::engine
 		time::Samples gridStart = 0;
 		std::vector<BeatEdit> beats;     // by beat, frames increasing
 		std::vector<WarpMarker> markers; // by position, targets increasing
+		double stretch = 1.0;            // from 0.25 to 4, the real-time stretcher's range
 		std::string preset = "quality";
 		std::optional<WarpQuantizeOrigin> quantizeOrigin;
 		// The positions of the markers that quantize.createWarpMarkers made (#1579), for the Reset of the Warp Marker
@@ -2775,10 +2777,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const ClipWarp& a, const ClipWarp& b)
 	{
-		return std::tie(a.musical, a.tempo, a.beatsPerBar, a.gridStart, a.beats, a.markers, a.preset, a.quantizeOrigin,
-				   a.created) ==
-			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.preset, b.quantizeOrigin,
-				b.created);
+		return std::tie(a.musical, a.tempo, a.beatsPerBar, a.gridStart, a.beats, a.markers, a.stretch, a.preset,
+				   a.quantizeOrigin, a.created) ==
+			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.stretch, b.preset,
+				b.quantizeOrigin, b.created);
 	}
 
 	inline bool operator==(const OfflineProcess& a, const OfflineProcess& b)
