@@ -150,6 +150,8 @@ namespace gnubase::ui
 		m_stepCursor = &add(timeline, "div", "step-input-cursor");
 		m_stepCursor->SetClass("hidden", true);
 		add(*m_stepCursor, "div", "step-input-handle");
+		m_punchHandles = {&add(timeline, "div", "punch-handle punch-in hidden"),
+			&add(timeline, "div", "punch-handle punch-out hidden")};
 		for (const Rml::EventId id : g_rootEvents)
 			root.AddEventListener(id, this);
 		// On the document, for files dropped on the track list too.
@@ -1220,6 +1222,8 @@ namespace gnubase::ui
 		setCursor(status.at("position").get<int64_t>());
 		m_left = status.value("left", m_left);
 		m_right = status.value("right", m_right);
+		m_punch = {status.value("punchInPosition", m_punch[0]), status.value("punchOutPosition", m_punch[1])};
+		m_punchLocked = status.value("lockPunchToLocators", m_punchLocked);
 		const bool playing = status.at("playing").get<bool>();
 		if (playing && !m_position)
 		{
@@ -1281,6 +1285,19 @@ namespace gnubase::ui
 		m_stepInput = pads.value("stepInput", false);
 		m_stepTicks = pads.value("stepPosition", int64_t{0});
 		placeStepCursor();
+	}
+
+	void EventDisplay::placePunchHandles()
+	{
+		if (!alive())
+			return;
+		for (size_t i = 0; i < m_punchHandles.size(); ++i)
+		{
+			Rml::Element* handle = m_punchHandles.at(i);
+			handle->SetClass("hidden", m_punchLocked);
+			const double seconds = static_cast<double>(m_punch.at(i)) / m_time.sampleRate;
+			handle->SetProperty(Rml::PropertyId::Left, dp((seconds - m_view.start) / m_view.scale));
+		}
 	}
 
 	void EventDisplay::placeStepCursor()
@@ -1444,6 +1461,7 @@ namespace gnubase::ui
 			static_cast<double>(m_display.dataHeight), m_display.waveformBrightness / 100.0});
 		setCursor(m_cursorSample);
 		placeStepCursor();
+		placePunchHandles();
 		showRange();
 		placeAutomation();
 		placeCurveEditor();
@@ -2146,6 +2164,7 @@ namespace gnubase::ui
 		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = m_dragInfo = nullptr;
 		m_automationArea = m_editor = m_curveEditor = nullptr;
 		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
+		m_punchHandles = {};
 		m_toolbars.clear(); // the project window's toolbar goes with its document
 		m_toolbox = m_contextMenu = m_notification = m_refusal = nullptr;
 		m_alive.reset(); // the binding's answers that arrive later find it expired
@@ -2307,7 +2326,13 @@ namespace gnubase::ui
 		m_dragY = y;
 		m_dragView = m_view;
 		m_dragZoomed = false;
-		if (&target == m_ruler)
+		if (&target == m_punchHandles[0] || &target == m_punchHandles[1])
+		{
+			const bool in = &target == m_punchHandles[0];
+			m_drag = in ? Drag::PunchIn : Drag::PunchOut;
+			m_dragTime = static_cast<double>(m_punch.at(in ? 0 : 1)) / m_time.sampleRate;
+		}
+		else if (&target == m_ruler)
 		{
 			// The lower half moves the project cursor there, and zooms when dragged down or up.
 			if (y < m_ruler->GetAbsoluteTop() + (m_ruler->GetClientHeight() / 2.0F))
@@ -2382,6 +2407,15 @@ namespace gnubase::ui
 			view.scale = std::clamp(m_dragView.scale * std::pow(2.0, -dy / g_dragZoomDistance), g_minScale, g_maxScale);
 			view.start = m_dragTime - (m_dragAt * view.scale);
 			break;
+		case Drag::PunchIn:
+		case Drag::PunchOut:
+		{
+			const double to = std::max(0.0, snapped(m_dragTime + (dx * m_view.scale), m_dragTime));
+			m_binding.send("transport.set",
+				{{m_drag == Drag::PunchIn ? "punchInPosition" : "punchOutPosition",
+					positionSamples(to, m_time.sampleRate)}});
+			return;
+		}
 		case Drag::OverviewMove:
 			view.start += seconds;
 			break;
