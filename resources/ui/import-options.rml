@@ -37,41 +37,41 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="importOptions.title">
 	<dialog id="import-options-dialog">
-		<div class="dialog-titlebar">Import Options</div>
+		<div class="dialog-titlebar" data-i18n="importOptions.title"/>
 		<div class="row">
-			<label for="import-copy">Copy Files to Project Folder</label>
+			<label for="import-copy" data-i18n="importOptions.copy"/>
 			<input type="checkbox" id="import-copy"/>
 		</div>
 		<div class="row">
-			<label for="import-convert">Convert to Project Sample Rate</label>
+			<label for="import-convert" data-i18n="importOptions.convert"/>
 			<input type="checkbox" id="import-convert"/>
 		</div>
 		<div class="row">
-			<label for="import-split">Split Channels</label>
+			<label for="import-split" data-i18n="importOptions.split"/>
 			<input type="checkbox" id="import-split"/>
 		</div>
 		<div class="row">
-			<label for="import-name-format">Name Format</label>
-			<select id="import-name-format">
-				<option value="dash">Name-L</option>
-				<option value="underscore">Name_L</option>
-				<option value="dot">Name.L</option>
-				<option value="space">Name L</option>
+			<label for="import-name-format" data-i18n="importOptions.nameFormat"/>
+			<select id="import-name-format" data-i18n-title="importOptions.nameFormat">
+				<option value="dash" data-i18n="importOptions.nameDash"/>
+				<option value="underscore" data-i18n="importOptions.nameUnderscore"/>
+				<option value="dot" data-i18n="importOptions.nameDot"/>
+				<option value="space" data-i18n="importOptions.nameSpace"/>
 			</select>
 		</div>
 		<div class="row">
-			<label for="import-one-track">Import Files on One Track</label>
+			<label for="import-one-track" data-i18n="importOptions.oneTrack"/>
 			<input type="checkbox" id="import-one-track"/>
 		</div>
 		<div class="row">
-			<label for="import-do-not-ask">Do not ask again</label>
+			<label for="import-do-not-ask" data-i18n="importOptions.doNotAsk"/>
 			<input type="checkbox" id="import-do-not-ask"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>
