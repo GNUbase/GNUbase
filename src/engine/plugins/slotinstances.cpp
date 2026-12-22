@@ -271,7 +271,8 @@ namespace gnubase::engine::plugins
 					set({current, "inactive"});
 					break;
 				case Action::Reactivate:
-					current->deactivate();
+					if (current->active() || sampleRate <= 0.0) // else its reload may have activated it already
+						current->deactivate();
 					set({current, sampleRate > 0.0 && current->activate(sampleRate, maxFrames) ? "active" : "failed"});
 					break;
 				case Action::LowLatency:

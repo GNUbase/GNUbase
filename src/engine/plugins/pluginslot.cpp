@@ -294,7 +294,12 @@ namespace gnubase::engine::plugins
 	{
 		rt::assertNotRealtime("PluginSlot::deactivate");
 		if (!m_active)
+		{
+			// A failed plugin is activated by its reload, unless it hears that the slot doesn't want that any more.
+			if (auto* remote = dynamic_cast<plugin::remote::RemotePlugin*>(m_plugin.get()))
+				remote->deactivate();
 			return;
+		}
 		if (m_started)
 			m_plugin->stopProcessing();
 		m_plugin->deactivate();
@@ -444,9 +449,18 @@ namespace gnubase::engine::plugins
 			return false;
 		if (m_active && activeFor(sampleRate, maxFrames))
 			return true;
-		deactivate();
-		m_plugin->setProcessMode(m_mode.load(std::memory_order_relaxed));
-		m_active = m_plugin->activate(sampleRate, 1, maxFrames);
+		const plugin::ProcessMode mode = m_mode.load(std::memory_order_relaxed);
+		auto* remote = dynamic_cast<plugin::remote::RemotePlugin*>(m_plugin.get());
+		if (!m_active && remote != nullptr && remote->activeFor(sampleRate, maxFrames, mode))
+		{
+			m_active = true; // its reload activated it
+		}
+		else
+		{
+			deactivate();
+			m_plugin->setProcessMode(mode);
+			m_active = m_plugin->activate(sampleRate, 1, maxFrames);
+		}
 		// The ports as activate left them: a plugin may change them while inactive, and a remote one reads them again.
 		allocate(true, maxFrames);
 		allocate(false, maxFrames);

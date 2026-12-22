@@ -25,19 +25,29 @@ unchanged.
 `pluginhost.reload` takes the `instance` from `plugin.failed` and returns at once. The host manager creates the plugin
 again on its job thread, in a new host process, and the proxy takes the instance over between two blocks, so the slot
 keeps playing. `plugin.recovered` follows with the `instance` and plugin id when the plugin runs again, or
-`plugin.reloadFailed` with the `error` when it can't be reloaded; the plugin stays failed then.
+`plugin.reloadFailed` with the `error` when it can't be reloaded or activated; the plugin stays failed then.
 
 `RemotePlugin` keeps the bytes of the last state the engine knew of every remote plugin: the state a plugin was loaded
 with, the state a move between host processes saved, and every state that `State::saveState` returned. Reloading loads
 those bytes, so the plugin comes back where it was when the state was saved, not at its defaults. Parameter changes
-made after that state was saved are dropped, because the state has their values. If the engine never saved a state, the
-reloaded plugin gets the parameter values the engine's mirror last knew with its first blocks, as many per block as it
-has room for beside the block's own events; a state saved before the plugin processes has them all. A reloaded plugin
-gets a reset with its first block, so no note hangs.
+made after that state was saved are dropped. If the engine never saved a state, the reloaded plugin gets all the
+parameter values the engine's mirror last knew. They are flushed into the new instance before its first block; what its
+host doesn't take then goes with the first blocks, as many per block as have room beside the block's own events. A
+reloaded plugin gets a reset with its first block, so no note hangs.
 
-A plugin that failed before or while it was activated, or whose slot was deactivated or prepared for another sample
-rate since, is not active after the reload. The proxy then asks the engine for a restart (`Host::requestRestart`), and
-the slot activates it for the current sample rate and block size, unless the slot is switched off.
+A saved state can lack values that waited in the engine, were in a block not answered in time, or were flushed while
+the plugin didn't process: a plugin may take flushed values over only with its next block, as VST3 processors do. The
+proxy notes the block each value went out with and the last block the plugin processed. It keeps the values that a
+state may lack beside the state and sends them again after a reload; a move between host processes sends them to the
+new instance too. The saved bytes themselves, as a preset or a project gets them, still lack what a VST3 plugin hasn't
+processed yet.
+
+The proxy remembers the sample rate and block size the slot last asked for, also when that activation crashed or came
+while the plugin was failed, and forgets them when the slot is deactivated. `RemotePlugin::reload` activates the new
+instance for them itself, so a plugin that crashes again or refuses is reported with `plugin.reloadFailed`. If the
+plugin wasn't active before, the proxy then asks the engine for a restart (`Host::requestRestart`): the slot takes over
+the active plugin, or activates it anew if it wants another sample rate by then. A plugin whose slot is switched off is
+reloaded without being activated.
 
 The state is the same one the plugin manager and the project's slots keep for a plugin; storing it in the project
 file is #72. A plugin host process that is stuck in a plugin can't save a state itself, which is why the engine keeps
@@ -59,8 +69,9 @@ reload for it. `plugins.reactivate` takes it off the list again (reference manua
 blocklist.
 
 The count is per plugin id for as long as GNUbase runs. Reloading a plugin does not reset it: a plugin that fails
-again after a reload reaches the limit, which is what keeps a plugin that crashes on every load from being reloaded
-forever. It starts again when GNUbase restarts.
+again after a reload reaches the limit. A reload that fails itself, because the plugin crashes while it is created,
+loads its state or is activated, is reported with `plugin.reloadFailed` and not counted. The count starts again when
+GNUbase restarts.
 
 ## The notice in the project window
 
@@ -81,8 +92,10 @@ UI's only part in the recovery: it does everything through engine commands and e
   new host, and checks the repeat count, the `blocklisted` flag and the entry in `plugins.get`. "a crash of a host that
   runs several plugins is counted against none of them" and "a hang counts against the plugin that caused it, not the
   others of its host" put two plugins in one processor and check that only the culprit, if any, is counted.
-- `tests/pluginslots_tests.cpp`: a plugin that crashed in `activate` or failed while its slot was off processes after
-  the reload, a switched-off one stays off, and a plugin with 5000 parameters gets every value back.
+- `tests/pluginslots_tests.cpp`: a plugin that crashes again or refuses in the reload's activation is reported as not
+  reloaded and leaves no instance behind. At a sample rate it takes, it processes after the reload, and with its slot
+  off it stays off. A plugin with 5000 parameters gets every value back. Values that wait for a late plugin survive its
+  move, and flushed values that a plugin's state lacks survive a move and a reload.
 - `tests/pluginrecovery_ui_tests.cpp`: the project window shows the notice for a failed plugin, Reload sends
   `pluginhost.reload`, the plugin recovers in a new host process and the notice closes, with the engine still running.
   "a failed reload's error stays in the plugin notice" makes the reload fail and checks that the error shows in the

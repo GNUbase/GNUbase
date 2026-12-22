@@ -63,6 +63,8 @@ namespace gnubase::testformat
 			bool remoteControls = true;              // RemoteControls extension
 			bool customRemotePage = false;           // RemoteControls: remotePage instead of the first 8 parameters
 			std::array<uint32_t, 8> remotePage{};    // the page's parameter ids, 0 for an unused control
+			double maximumRate = 0.0;                // activate refuses a higher sample rate, unless 0
+			uint32_t channels = 2;                   // of each main port
 		};
 
 		// test:stall's parameters.
@@ -561,7 +563,7 @@ namespace gnubase::testformat
 			return descriptor;
 		}
 
-		// test:activatecrash: crashes while it is activated for a sample rate below 48 kHz.
+		// test:activatecrash: crashes while it is activated for a sample rate below 48 kHz, and refuses one above.
 		class ActivateCrash final : public testplugins::TestPlugin
 		{
 		public:
@@ -627,6 +629,65 @@ namespace gnubase::testformat
 			return std::make_unique<ManyParams>();
 		}
 
+		// test:lateparams: its state has the parameter values its last block had, as a VST3 processor's does.
+		class LateParams final : public testplugins::TestPlugin
+		{
+		public:
+			LateParams() : TestPlugin(params()) {}
+
+			void process(const testplugins::ProcessBlock& block) override
+			{
+				TestPlugin::process(block);
+				takeOver();
+			}
+			std::vector<uint8_t> saveState() const override { return {m_processed.begin(), m_processed.end()}; }
+			bool loadState(const uint8_t* data, size_t size) override
+			{
+				if (size != m_processed.size())
+					return false;
+				for (uint32_t i = 0; i < size; ++i)
+					setParam(i + 1, data[i]);
+				takeOver();
+				return true;
+			}
+
+		private:
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				std::vector<testplugins::ParamInfo> params(8);
+				for (uint32_t i = 0; i < params.size(); ++i)
+				{
+					params[i].id = i + 1;
+					params[i].name = "Parameter";
+					params[i].maxValue = 255.0;
+				}
+				return params;
+			}
+			void takeOver()
+			{
+				for (uint32_t i = 0; i < m_processed.size(); ++i)
+				{
+					double value = 0.0;
+					paramValue(i + 1, value);
+					m_processed[i] = static_cast<uint8_t>(value);
+				}
+			}
+
+			std::array<std::atomic<uint8_t>, 8> m_processed{};
+		};
+
+		const testplugins::Descriptor& lateParamsDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.lateparams",
+				"GNUbase Test Late Parameters", "Saves the parameter values of its last block", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createLateParams(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<LateParams>();
+		}
+
 		const std::array g_entries{
 			Entry{"analyzer", testplugins::analyzerPluginDescriptor, testplugins::analyzerCreatePlugin},
 			Entry{"gain", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin},
@@ -644,8 +705,12 @@ namespace gnubase::testformat
 			Entry{"sidechaininstrument", testplugins::sidechaininstrumentPluginDescriptor,
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
-			Entry{"activatecrash", activateCrashDescriptor, createActivateCrash},
+			Entry{"activatecrash", activateCrashDescriptor, createActivateCrash, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, 48000.0},
 			Entry{"manyparams", manyParamsDescriptor, createManyParams},
+			Entry{"lateparams", lateParamsDescriptor, createLateParams},
+			Entry{"toowide", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin, false, false, 0, 0, 0, 0,
+				false, 0, true, false, {}, 0.0, 300},
 			Entry{"editor", editorDescriptor, createEditorRequests},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
 			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},
@@ -800,7 +865,7 @@ namespace gnubase::testformat
 			TestPlugin(const Entry& entry, plugin::Host& host, bool triggerOnScan)
 				: m_descriptor(describe(entry)), m_entry(entry), m_instrument(entry.descriptor().instrument),
 				  m_hardRealtime(entry.hardRealtime), m_triggerOnScan(triggerOnScan), m_host(host),
-				  m_core(entry.create(*this))
+				  m_core(entry.create(*this)), m_inputChannels(entry.channels), m_outputChannels(entry.channels)
 			{
 			}
 
@@ -823,6 +888,8 @@ namespace gnubase::testformat
 
 			bool activate(double sampleRate, uint32_t /*minFrames*/, uint32_t maxFrames) override
 			{
+				if (m_entry.maximumRate > 0.0 && sampleRate > m_entry.maximumRate)
+					return false;
 				m_core->activate(sampleRate, maxFrames);
 				// As a CLAP plugin does: a latency that changed is reported while activating.
 				const uint32_t latency = m_core->latency();

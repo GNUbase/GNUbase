@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -139,6 +140,9 @@ namespace gnubase::plugin::remote
 		bool setProcessMode(ProcessMode mode) override;
 		bool activate(double sampleRate, uint32_t minFrames, uint32_t maxFrames) override;
 		void deactivate() override;
+		// [main] Whether it is active for these, and asked for no restart since: as reload() leaves a plugin that
+		// wasn't active before.
+		bool activeFor(double sampleRate, uint32_t maxFrames, ProcessMode mode);
 		bool startProcessing() noexcept override;
 		void stopProcessing() noexcept override;
 		void reset() noexcept override;
@@ -227,16 +231,20 @@ namespace gnubase::plugin::remote
 
 		// [main] Moves the instance to another host process with its state, e.g. because the hosting mode changed: it
 		// is created there, activated if it is active, gets the saved state, and takes over between two blocks, so it
-		// may be processing meanwhile. Parameter changes that reach the old instance after its state was saved, in
-		// events or from the plugin itself, are passed on to the new one with its first block, and the mirror keeps
-		// them. The new instance starts without the old one's audio history, so delay lines and reverb tails start
-		// again from silence. The old instance is destroyed. On failure it stays where it is and `error` says why.
+		// may be processing meanwhile. Parameter changes that the state may lack, because they waited, were in a block
+		// not answered in time or came after it was saved, in events or from the plugin itself, are passed on to the
+		// new one with its first blocks, and the mirror keeps them. The new instance starts without the old one's audio
+		// history, so delay lines and reverb tails start again from silence. The old instance is destroyed. On failure
+		// it stays where it is and `error` says why.
 		bool moveTo(std::shared_ptr<HostConnection> host, std::string& error);
 
 		// [main] Reloads a failed plugin: it is created again in `host`, gets the state the engine last saved of it
-		// (or, without one, the parameter values the mirror holds), is activated if it was active and takes over
-		// between two blocks. recover() clears the failure once the manager that owns the instance says it may. On
-		// failure the plugin stays failed and `error` says why.
+		// and the parameter values that state may lack (or, without one, all the mirror holds), is activated and takes
+		// over between two blocks. It is activated if it was active or if activate() was called and failed since, for
+		// what that asked for, but not after deactivate(). If it wasn't active before, the engine's Host then gets a
+		// restart request, so its slot goes on with the active plugin. recover() clears the failure once the manager
+		// that owns the instance says it may. On failure, also of the activation, the plugin stays failed and `error`
+		// says why.
 		bool reload(std::shared_ptr<HostConnection> host, std::string& error);
 		// [main] Clears a failure after reload() replaced the instance. The manager calls it once its record points at
 		// the new host, so its monitor never sees a live plugin with a failed instance.
@@ -299,7 +307,8 @@ namespace gnubase::plugin::remote
 		bool activateIn(Binding& binding, PluginInfo& info, std::string& error);
 		bool applyMode(Binding& binding, std::chrono::milliseconds timeout); // under m_callMutex
 		bool loadIn(Binding& binding, const std::vector<uint8_t>& state, PluginInfo& info, std::string& error);
-		void release(Binding& binding);
+		// Destroys the instance in its host, unless that is gone, hangs or `failed` with the plugin.
+		void release(Binding& binding, bool failed);
 		void publish(Binding* binding);
 		void idle() noexcept;   // [audio] ends a block's use of m_live
 		void awaitIdle() const; // [main] waits until the block under way, if any, has ended
@@ -307,7 +316,14 @@ namespace gnubase::plugin::remote
 		void applyInfo(PluginInfo info, bool keepValues);
 		void setParams(const PluginInfo& info);
 		void rescanValues(const std::vector<double>& values);
-		void mirror(const Event& event, bool markDirty = false) noexcept;
+		// Stores a parameter event's value, and the block it is in unless that is 0 because no block has it yet.
+		void mirror(const Event& event, uint64_t block, bool markDirty = false) noexcept;
+		// The block after the last processed one: a value flushed between blocks counts as processed with it.
+		uint64_t nextBlock() const noexcept { return m_processed.load(std::memory_order_acquire) + 1; }
+		// Whether the instance may lack the parameter's value: it waits, or changed after the block `processed`.
+		bool unprocessed(uint32_t index, uint64_t processed) const noexcept;
+		std::map<uint32_t, double> unprocessedValues() const;       // [main] those the instance may lack now, by id
+		void markUnprocessed(Binding& binding, uint64_t processed); // [main] makes them go to the binding's instance
 		bool has(std::string_view extension) const;
 		// [audio] Sends dirty parameters before the block's own events, as many as the block has room for besides them.
 		bool resync(Binding& binding, const EventList& in, uint32_t& count) noexcept;
@@ -364,6 +380,9 @@ namespace gnubase::plugin::remote
 		// The last state the engine saved of the instance, for reloading it after a failure (#65). Under m_callMutex.
 		std::vector<uint8_t> m_lastState;
 		bool m_hasState = false;
+		std::map<uint32_t, double> m_lastUnprocessed; // the values that state may lack
+		// What activate() asked for last, also of a failed plugin, until deactivate(). Under m_callMutex.
+		bool m_wantedActive = false;
 		double m_sampleRate = 0.0;
 		uint32_t m_minFrames = 0;
 		uint32_t m_maxFrames = 0;
@@ -384,11 +403,14 @@ namespace gnubase::plugin::remote
 		std::vector<RemoteControlsPage> m_remoteControls;
 
 		// The parameter mirror: ids sorted, with their index in m_info.params; values written by the audio thread and
-		// read anywhere. While a move runs, every parameter that changes is marked dirty.
+		// read anywhere. A dirty value waits for a block (Binding::resync).
 		std::vector<std::pair<uint32_t, uint32_t>> m_paramIndex;
 		std::unique_ptr<std::atomic<double>[]> m_values;
 		std::unique_ptr<std::atomic<bool>[]> m_dirty;
-		std::atomic<bool> m_tracking{false};
+		// The block (m_sequence) each value was last sent, reported or flushed with, and the last block the plugin
+		// processed for sure: its state may lack the values of later ones.
+		std::unique_ptr<std::atomic<uint64_t>[]> m_changedIn;
+		std::atomic<uint64_t> m_processed{0};
 		// While a rescan runs, every parameter that changes is marked, so the values it fetched don't replace newer
 		// ones.
 		std::unique_ptr<std::atomic<bool>[]> m_changed;
@@ -396,6 +418,7 @@ namespace gnubase::plugin::remote
 		// Whether the last value or text conversion got no answer from the host.
 		mutable std::atomic<bool> m_textUnanswered{false};
 
+		std::atomic<bool> m_restartRequested{false}; // by the plugin, since it was last activated
 		// Notifications that wait for refresh(): a bit per Notification, and the rescans' flags.
 		std::atomic<uint32_t> m_notifications{0};
 		std::atomic<uint32_t> m_paramRescan{0};

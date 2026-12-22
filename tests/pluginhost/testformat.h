@@ -24,8 +24,10 @@
 // test:rescan only this format has too: its Command parameter (id 1), set to 1, renames its Target parameter
 // (id 2) and asks for an Info rescan, and set to 2, changes Target's value and asks for a Values rescan;
 // test:editor, which asks its host through HostGui to resize (1), show (2), hide (3) or close (4) its editor;
-// test:activatecrash, which crashes while it is activated below 48 kHz; and test:manyparams, with 5000 parameters (ids
-// 1 to 5000) and Stall (id 0) as test:stall has it.
+// test:activatecrash, which crashes while it is activated below 48 kHz and refuses to be above; test:manyparams, with
+// 5000 parameters (ids 1 to 5000) and Stall (id 0) as test:stall has it; test:lateparams, whose state has a value of
+// its parameters 1 to 8 only once it processed a block with it; and test:toowide, whose ports have more channels than
+// the engine takes.
 //
 // Like a format adapter, it passes on what a plugin asks of its host: a restart request, a changed latency when the
 // plugin is activated, and a values rescan after a state was loaded.

@@ -139,10 +139,12 @@ namespace gnubase::engine::plugins
 		std::vector<plugin::RemoteControlsPage> remoteControlsPages() const;
 
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
-		// already. Returns whether it is active.
+		// already, also from the reload of a failed remote plugin. Returns whether it is active.
 		bool activate(double sampleRate, uint32_t maxFrames);
 		// [main] Deactivates the plugin; then the slot outputs silence.
 		void deactivate();
+		// [main] Whether activate() succeeded, until deactivate().
+		bool active() const noexcept { return m_active; }
 		// [main] Deactivates and destroys the plugin, e.g. a remote one's instance in its host process.
 		void destroy();
 		// [any] Whether the plugin is active for blocks of up to maxFrames at the sample rate.

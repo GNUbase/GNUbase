@@ -65,16 +65,22 @@ namespace
 		return result.value;
 	}
 
-	// An audio track that monitors a sine of the peak level in dBFS on the device input, rendered offline.
-	ObjectId monitorSine(Client& client, double frequency, double dbfs)
+	// An offline device with a sine of the peak level in dBFS on its input.
+	void setSineDevice(Client& client, double frequency, double dbfs)
 	{
-		const ObjectId channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
-		run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
 		run(client, "audio.setDevice",
 			{{"sampleRate", 48000.0}, {"captureSeconds", 60},
 				{"input",
 					{{"processor", "sine"},
 						{"parameters", {{"Frequency", frequency}, {"Level", std::pow(10.0, dbfs / 20.0)}}}}}});
+	}
+
+	// An audio track that monitors a sine of the peak level in dBFS on the device input, rendered offline.
+	ObjectId monitorSine(Client& client, double frequency, double dbfs)
+	{
+		const ObjectId channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+		setSineDevice(client, frequency, dbfs);
 		return channel;
 	}
 
@@ -2013,13 +2019,56 @@ namespace
 		return failed ? failed->at("instance").get<uint64_t>() : 0;
 	}
 
-	void reload(Client& client, uint64_t instance)
+	// Reloads the instance and returns the name of the first event that tells how that went.
+	std::string reload(Client& client, uint64_t instance)
 	{
 		run(client, "pluginhost.reload", {{"instance", instance}});
-		const std::optional<Json> recovered = gnubase::test::waitForEvent(
-			client, "plugin.recovered", [instance](const Json& data) { return data.at("instance") == instance; });
-		INFO("no plugin.recovered");
-		REQUIRE(recovered.has_value());
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			const std::optional<Message> message = client.wait(std::chrono::milliseconds(100));
+			const Event* const event = message ? std::get_if<Event>(&*message) : nullptr;
+			if (event != nullptr && (event->name == "plugin.recovered" || event->name == "plugin.reloadFailed") &&
+				event->data.at("instance") == instance)
+				return event->name;
+		}
+		return "no event";
+	}
+
+	// Kills the plugin's host process and waits until the plugin has failed.
+	void killHost(plugins::HostManager& hosts, const gnubase::plugin::remote::RemotePlugin& plugin)
+	{
+		REQUIRE(hosts.kill(plugin.host()->processId()));
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (
+			plugin.failure() == gnubase::plugin::remote::Failure::None && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		REQUIRE(plugin.failure() != gnubase::plugin::remote::Failure::None);
+	}
+
+	// Reloads the instance without an engine; the error, or "" if it recovered.
+	std::string reload(plugins::HostManager& hosts, uint64_t instance)
+	{
+		REQUIRE(hosts.reloadInstance(instance).empty());
+		hosts.run([] {}).get();
+		const std::vector<plugins::PluginRecovery> recoveries = hosts.takeRecoveries();
+		REQUIRE(recoveries.size() == 1);
+		CHECK(recoveries[0].recovered == recoveries[0].error.empty());
+		return recoveries[0].error;
+	}
+
+	// How many plugin instances live in the host process.
+	size_t instancesIn(gnubase::plugin::remote::HostConnection& host)
+	{
+		namespace remote = gnubase::plugin::remote;
+		remote::Writer request;
+		request.u8(static_cast<uint8_t>(gnubase::plugin::StateContext::Project));
+		size_t instances = 0;
+		const uint32_t next = host.newInstance();
+		for (uint32_t id = 1; id < next; ++id)
+			instances +=
+				host.request(remote::Message::SaveState, id, request.data(), std::chrono::seconds(30)).ok ? 1 : 0;
+		return instances;
 	}
 
 	std::vector<uint8_t> savedState(gnubase::plugin::Plugin& plugin)
@@ -2078,14 +2127,164 @@ TEST_CASE("a plugin that crashed in activate processes after a reload at another
 	const uint64_t instance = failedInstance(client, "test:activatecrash");
 	waitForPlugin(client, slot, "failed");
 
-	monitorSine(client, 500.0, -24.0); // at 48 kHz, where it activates
-	run(client, "audio.updatePlugins");
-	engine.pluginHosts().run([] {}).get(); // a failed plugin isn't activated
-	CHECK(status(client, slot) == "failed");
-	reload(client, instance);
+	// At the same sample rate it crashes again: it never recovered.
+	CHECK(reload(client, instance) == "plugin.reloadFailed");
+	waitForPlugin(client, slot, "failed");
+
+	// At 48 kHz it activates. Off and on again, the slot shows when it tried that with the failed plugin.
+	run(client, "plugin.set", {{"slot", slot}, {"active", false}});
+	waitForPlugin(client, slot, "inactive");
+	setSineDevice(client, 500.0, -24.0);
+	run(client, "plugin.set", {{"slot", slot}, {"active", true}});
+	waitForPlugin(client, slot, "failed");
+	CHECK(reload(client, instance) == "plugin.recovered");
 	waitForPlugin(client, slot);
 	CHECK(peakDb(client) > -30.0);
 	CHECK(status(client, slot) == "active");
+}
+
+TEST_CASE("a plugin that crashed in activate is not activated by a reload once its slot is off", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId channel = monitorSine(client, 500.0, -24.0);
+	run(client, "audio.setDevice", {{"sampleRate", 44100.0}, {"captureSeconds", 60}});
+	const Json slot = insertHosted(engine, client, channel, "test:activatecrash");
+	const uint64_t instance = failedInstance(client, "test:activatecrash");
+	waitForPlugin(client, slot, "failed");
+	run(client, "plugin.set", {{"slot", slot}, {"active", false}});
+	waitForPlugin(client, slot, "inactive");
+	CHECK(reload(client, instance) == "plugin.recovered"); // activated, it would crash
+	CHECK(status(client, slot) == "inactive");
+}
+
+TEST_CASE("a reload whose plugin refuses to activate fails and leaves no instance behind", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	TestHost host;
+	const auto plugin = hosts.create({"test:activatecrash", "", "GNUbase"}, &host);
+	REQUIRE(plugin->init());
+	const uint64_t instance = hosts.instanceOf(*plugin);
+	CHECK(!plugin->activate(96000.0, 1, 128));
+	CHECK(plugin->failure() == gnubase::plugin::remote::Failure::None);
+	killHost(hosts, *plugin);
+	const auto other = hosts.create({"test:gain", "", "GNUbase"}); // the reload shares its process
+	REQUIRE(other->init());
+
+	CHECK_THAT(reload(hosts, instance), ContainsSubstring("cannot be activated"));
+	CHECK(plugin->failure() != gnubase::plugin::remote::Failure::None);
+	CHECK(host.restarts == 0);
+	CHECK(instancesIn(*other->host()) == 1);
+
+	CHECK(!plugin->activate(48000.0, 1, 128)); // it has failed, but a reload activates it for this
+	CHECK(reload(hosts, instance).empty());
+	CHECK(plugin->host() == other->host());
+	CHECK(plugin->activeFor(48000.0, 128, gnubase::plugin::ProcessMode::Realtime));
+	CHECK(host.restarts == 1);
+}
+
+TEST_CASE("a plugin whose info the engine refuses stays uninitialized, without an instance", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	const auto plugin = hosts.create({"test:toowide", "", "GNUbase"});
+	CHECK(!plugin->init());
+	CHECK(!plugin->init());
+	CHECK(instancesIn(*plugin->host()) == 0);
+}
+
+TEST_CASE("flushed values that a plugin's state lacks until it processes survive a move and a reload", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	auto created = hosts.create({"test:lateparams", "", "GNUbase"});
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin& remote = *created;
+	const uint64_t instance = hosts.instanceOf(remote);
+	plugins::PluginSlot slot(std::move(created));
+	slot.setProcessMode(gnubase::plugin::ProcessMode::Offline);
+	const auto flush = [&remote](uint32_t param, double value)
+	{
+		gnubase::plugin::EventList in(1);
+		gnubase::plugin::EventList out(1);
+		gnubase::plugin::Event event;
+		event.type = gnubase::plugin::EventType::ParamValue;
+		event.param = param;
+		event.value = value;
+		in.push(event);
+		remote.flushParams(in, out);
+	};
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+
+	flush(1, 11.0);
+	CHECK(savedState(remote) == std::vector<uint8_t>{0, 0, 0, 0, 0, 0, 0, 0});
+	REQUIRE(hosts.setMode(plugins::HostingMode::PerInstance).get().empty());
+	flush(2, 22.0);
+	CHECK(savedState(remote) == std::vector<uint8_t>{0, 0, 0, 0, 0, 0, 0, 0});
+	flush(3, 33.0); // after the state was saved, so the reload drops it
+	killHost(hosts, remote);
+	CHECK(reload(hosts, instance).empty());
+	REQUIRE(slot.activate(48000.0, 128));
+	processBlock(slot, left, right);
+	CHECK(savedState(remote) == std::vector<uint8_t>{11, 22, 0, 0, 0, 0, 0, 0});
+	double value = 0.0;
+	CHECK((remote.paramValue(2, value) && value == 22.0));
+	CHECK((remote.paramValue(3, value) && value == 0.0));
+}
+
+TEST_CASE("values that wait for a late plugin survive its move while it processes", "[integration]")
+{
+	const std::map<uint32_t, double> values = manyValues();
+	std::map<uint32_t, double> all = values;
+	all[0] = 300.0;
+	const std::vector<uint8_t> wanted = manyParamsState(all);
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.hang = std::chrono::minutes(1);
+	plugins::HostManager hosts(options);
+	auto created = hosts.create({"test:manyparams", "", "GNUbase"});
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin& remote = *created;
+	plugins::PluginSlot slot(std::move(created));
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	slot.setParameters({{0, 300.0}});
+	processBlock(slot, left, right); // stalls the plugin
+	slot.setParameters(all);
+	for (int block = 0; block < 12; ++block)
+		processBlock(slot, left, right);
+
+	// The values wait, in blocks the plugin hasn't processed or in the engine, while its state is saved. The audio
+	// thread goes on during the move.
+	std::atomic<bool> stop{false};
+	std::thread audio(
+		[&slot, &stop]
+		{
+			std::vector<float> threadLeft(128);
+			std::vector<float> threadRight(128);
+			while (!stop)
+				processBlock(slot, threadLeft, threadRight);
+		});
+	const std::vector<std::string> errors = hosts.setMode(plugins::HostingMode::PerInstance).get();
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	bool arrived = false;
+	while (!arrived && remote.failure() == gnubase::plugin::remote::Failure::None &&
+		std::chrono::steady_clock::now() < deadline)
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		arrived = savedState(remote) == wanted;
+	}
+	stop = true;
+	audio.join();
+	CHECK(errors.empty());
+	CHECK(arrived);
+	CHECK(remote.failure() == gnubase::plugin::remote::Failure::None);
 }
 
 TEST_CASE("a plugin that failed while its slot was off comes back active or stays off as the slot is", "[integration]")
@@ -2107,7 +2306,7 @@ TEST_CASE("a plugin that failed while its slot was off comes back active or stay
 			run(client, "plugin.set", {{"slot", slot}, {"active", true}});
 			waitForPlugin(client, slot, "failed");
 		}
-		reload(client, instance);
+		CHECK(reload(client, instance) == "plugin.recovered");
 		if (!active)
 		{
 			run(client, "audio.updatePlugins");
@@ -2121,7 +2320,8 @@ TEST_CASE("a plugin that failed while its slot was off comes back active or stay
 TEST_CASE("a reload without a saved state brings back more parameter values than a block has room for", "[integration]")
 {
 	const std::vector<uint8_t> wanted = manyParamsState(manyValues());
-	for (const auto& [active, saved] : {std::pair{true, false}, std::pair{false, false}, std::pair{false, true}})
+	for (const auto& [active, saved] :
+		{std::pair{true, false}, std::pair{true, true}, std::pair{false, false}, std::pair{false, true}})
 	{
 		INFO("active " << active << ", saved " << saved);
 		Engine engine;
@@ -2147,9 +2347,9 @@ TEST_CASE("a reload without a saved state brings back more parameter values than
 			slot.deactivate();
 		REQUIRE(hosts.kill(remote.host()->processId()));
 		CHECK(failedInstance(client, "test:manyparams") == instance);
-		reload(client, instance);
-		CHECK(host.restarts == (active ? 0 : 1)); // an active one goes on, without a gap
-		if (saved)                                // a state saved before the first block has the values too
+		CHECK(reload(client, instance) == "plugin.recovered");
+		CHECK(host.restarts == 0); // an active one goes on, without a gap, and an inactive one stays so
+		if (saved)                 // a state saved before the first block has the values too
 			CHECK(sameBytes(savedState(remote), wanted));
 		CHECK(slot.activate(48000.0, 128));
 		for (int block = 0; block < 3; ++block)
