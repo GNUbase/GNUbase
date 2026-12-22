@@ -73,6 +73,10 @@ namespace gnubase::ui
 		{
 			if (mode == MarkerLineMode::Off || (mode == MarkerLineMode::Active && marker.track != markers.active))
 				continue;
+			const auto track = std::find_if(markers.tracks.begin(), markers.tracks.end(),
+				[&marker](const ProjectMarkers::Track& item) { return item.id == marker.track; });
+			if (track != markers.tracks.end() && track->hidden)
+				continue;
 			times.push_back(marker.start);
 			if (marker.cycle)
 				times.push_back(marker.end);
@@ -101,12 +105,15 @@ namespace gnubase::ui
 		result.time = projectTime(project, userFramesPerSecond);
 		result.active = project.value("activeMarkerTrack", uint64_t{0});
 		std::map<uint64_t, bool> linear;
+		// Marker tracks are never inside a folder, so only their own entry in the hidden list counts.
+		const Json hiddenIds = project.value("trackVisibility", Json::object()).value("hidden", Json::array());
 		for (const Json& track : project.at("tracks"))
 		{
 			ProjectMarkers::Track item;
 			item.id = track.at("id").get<uint64_t>();
 			item.marker = track.at("type") == "marker";
 			item.linear = track.at("timeBase") == "linear";
+			item.hidden = std::find(hiddenIds.begin(), hiddenIds.end(), item.id) != hiddenIds.end();
 			item.name = track.value("name", "");
 			linear[item.id] = item.linear;
 			result.tracks.push_back(std::move(item));
@@ -172,6 +179,9 @@ namespace gnubase::ui
 					if (!changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 						requestProject();
 				}));
+		// Hiding or showing a marker track isn't an undo step and causes no project read of its own.
+		m_subscriptions.push_back(
+			m_binding.on("trackVisibility.changed", [this](const engine::Event&) { requestProject(); }));
 		m_subscriptions.push_back(m_binding.on("settings.changed",
 			[this](const engine::Event& event)
 			{

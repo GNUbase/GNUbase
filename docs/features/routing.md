@@ -8,12 +8,13 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 ## In the engine
 
 - **Sends** (pp. 552–557). Every audio channel (audio, instrument, group and effect channels, folders' group
-  channels) has eight sends, `Channel::sends` in `src/engine/document/document.h`, in `project.get` as its `sends`
-  array; MIDI channels have none (an empty array). Each has a `destination` (a group or effect channel, 0 for none),
-  `on`, a `level` in dB from -144 (silence) to the project's maximum volume, and `preFader`. A send starts off, at
-  0 dB, after the fader and without a destination, as in the reference, where a send is switched on after choosing
-  its destination (p. 555).
-- **`channel.set` `sends`** changes them: a list of objects, each with its `send` number (1 to 8) and only what it
+  channels) has sixteen sends (the reference manual has eight, p. 542; GNUbase has sixteen, #1864), `Channel::sends` in
+  `src/engine/document/document.h`, in `project.get` as its `sends` array; MIDI channels have none
+  (an empty array). Each has a `destination` (a group or effect channel, 0 for none), `on`, a `level` in dB
+  from -144 (silence) to the project's maximum volume, and `preFader`. A send starts off, at 0 dB, after the fader
+  and without a destination, as in the reference, where a send is switched on after choosing its destination
+  (p. 555). Projects from before sixteen sends have eight: they load unchanged, the new sends empty.
+- **`channel.set` `sends`** changes them: a list of objects, each with its `send` number (1 to 16) and only what it
   changes, like the equalizer's bands. The level stops at its ends, like the fader; a lower maximum volume
   (`project.set` `maxVolume`) brings send levels above it down in the same undo step. Every change is an undo step.
 - **Send panners** (pp. 556–557). Each send has pan (-1 to 1, center 0), panner (balance or combined), panLeft and
@@ -28,7 +29,7 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   normalized send Pan with the effective channel pan when linked, centered when that panner is bypassed. XML imports
   send Pan unlinked, or centered if absent; link state and combined left/right settings stay in the native entry. The
   Audio preferences page exposes Activate Link Panners for New Tracks (audio.linkSendPanners, initially false): it
-  defaults all eight links of new audio, instrument, group and effect tracks without changing existing tracks. Older
+  defaults all sixteen links of new audio, instrument, group and effect tracks without changing existing tracks. Older
   native files without send pan fields load post-fader sends linked, retaining their channel pan, and pre-fader sends
   unlinked.
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
@@ -88,7 +89,7 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   channel with the send given by `send` (Add Effect Track to Send, p. 553), or else its first send without a
   destination, switched on, after the fader, at the user setting `audio.defaultSendLevel`. All in one undo step.
   Tracks that can't be routed are left out, as the reference routes those that can: tracks without an audio channel
-  (MIDI, marker and ruler tracks, VCA tracks, folders without a group channel) and, without `send`, tracks whose eight
+  (MIDI, marker and ruler tracks, VCA tracks, folders without a group channel) and, without `send`, tracks whose sixteen
   sends all have a destination. A selected folder stands for its group channel, not for the tracks inside it, which
   are routed only when they are selected themselves. Tracks whose routing would close a loop are left out too, such
   as the group channel of the project's Group or FX folder that the new track goes into.
@@ -111,7 +112,7 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   channel the channels that send to it ([solo-mute-listen.md](solo-mute-listen.md)).
 - **DAWproject** has sends: each send with a destination is a `Send` in its channel's `Sends`, with `destination`,
   `type` `pre` or `post`, a `Volume` as a linear gain and `Enable`. A project read from `project.xml` alone gets its
-  first eight sends as sends 1 to 8, in order; GNUbase's extra entry keeps their numbers.
+  first sixteen sends as sends 1 to 16, in order; GNUbase's extra entry keeps their numbers.
 
 ## In the audio graph
 
@@ -164,27 +165,28 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 
 ## In the mixer
 
-The Sends section's Panning button switches between levels and send panners. Link switches all eight panners together;
+The Sends section's Panning button switches between levels and send panners. Link switches all sixteen panners together;
 each send also has its own link button. Linked pan controls display the channel settings and stay disabled until
 unlinked. Ctrl/Cmd-click centers an unlinked balance panner; combined left/right controls reset to -1 and 1, preserving
 the full stereo spread. The controls use the engine API and cached channel events; pan gestures do not reread the
 project.
 
 The mixer's strips have a Sends section (`.mixer-sends`, docking set `channel`, hidden by default and shown with Set
-up Window Layout), with a row per send: its on switch, its destination (a drop-down list of No Destination and the
-other group and effect channels, without those whose audio comes back to the channel, which the engine would refuse as
-a loop: `ui::routesTo`), Pre for a pre-fader send and a knob for its level, whose drag is one undo step
-(#716). They send `channel.set` and show the engine's values after every undo step, as the strip's other sections do
-([channel-strip.md](channel-strip.md)). Ctrl-click on a send's knob sets the default send level, also one below the
-knob's range, so it gives a send the level `track.add` gives it. The knob goes from -60 dB to the project's maximum
-volume, as the fader does, whatever the default send level is, so a drag changes the level as fast; a knob whose send
-is below -60 dB stands at its lowest level, and a drag or the wheel takes it on from there. The destination list
-ends with Add Effect Track to Send (p. 554), which opens the add track dialog's effect page for that send, as in the
-channel settings window ([channel-settings.md](channel-settings.md)). Output lists in the inspector and the add track
-dialog offer effect channels too; the inspector's leaves out the channels that would close a loop, as the destination
-lists do. The Routing section's Input list offers an audio track an input bus, an output bus or a group or effect
-channel, and leaves out those whose audio would come back to the track (`ui::routesTo`), so that the engine never
-refuses a choice the list makes; the inspector's Input Routing is the same list.
+up Window Layout), with a row per send (sixteen, #1864; the section is at most 432 dp tall, as tall as eight sends
+were, and gives way to the fader in a short window down to 100 dp, scrolling inside): its on switch, its destination
+(a drop-down list of No Destination and the other group and effect channels, without those whose audio comes back to
+the channel, which the engine would refuse as a loop: `ui::routesTo`), Pre for a pre-fader send and a knob for its
+level, whose drag is one undo step (#716). They send `channel.set` and show the engine's values after every undo step,
+as the strip's other sections do ([channel-strip.md](channel-strip.md)). Ctrl-click on a send's knob sets the default
+send level, also one below the knob's range, so it gives a send the level `track.add` gives it. The knob goes from -60
+dB to the project's maximum volume, as the fader does, whatever the default send level is, so a drag changes the level
+as fast; a knob whose send is below -60 dB stands at its lowest level, and a drag or the wheel takes it on from there.
+The destination list ends with Add Effect Track to Send (p. 554), which opens the add track dialog's effect page for
+that send, as in the channel settings window ([channel-settings.md](channel-settings.md)). Output lists in the
+inspector and the add track dialog offer effect channels too; the inspector's leaves out the channels that would close
+a loop, as the destination lists do. The Routing section's Input list offers an audio track an input bus, an output
+bus or a group or effect channel, and leaves out those whose audio would come back to the track (`ui::routesTo`), so
+that the engine never refuses a choice the list makes; the inspector's Input Routing is the same list.
 
 Right-clicking a send row or any of its controls opens its slot menu in the lower-zone mixer, docked or in a window of
 its own, separate mixer windows and channel settings. Move to Pre-Fader or Move to Post-Fader names the position that
@@ -218,7 +220,7 @@ The track list's context menu has Group Track to Selected Tracks and Effect Trac
 and its Add Track passes the selected tracks as `tracks`. The group and effect pages have Add to Project 'Group' or
 'FX' Folder (`projectFolder`).
 
-The inspector's Sends section offers the eight audio sends on audio, instrument, group and effect channels and folders
+The inspector's Sends section offers the sixteen audio sends on audio, instrument, group and effect channels and folders
 with a group channel. Each slot has a qualified destination list, On, Pre and a level field. The lists exclude feedback
 through outputs, off sends and recording inputs, using the cached project. Level gestures are one undo step and keep
 their displayed value while the engine answers; level-only edits add no project reads. Ctrl/Cmd-click uses the current
@@ -301,7 +303,7 @@ track, device, port and preset names as user data with the fixed choices beside 
 `tests/localizeddialogs_ui_tests.cpp` audits all three pages, a user preset, hidden and missing ports, child busses and
 the context menu.
 
-Audio sends expose sendLevel (dB), sendOn (0 off, 1 on) and sendPreFader (0 post, 1 pre), each with number 1-8, in
+Audio sends expose sendLevel (dB), sendOn (0 off, 1 on) and sendPreFader (0 post, 1 pre), each with number 1-16, in
 parameter.list and the automation parameter chooser's Sends group. On and pre/post lanes are stepped curves. On
 transitions and pre/post crossfades run over 5 ms to avoid clicks, starting at the point's sample without rebuilding the
 graph. Pre/post playback mixes the two unpanned taps with the ramp's complementary weights. Pre-fader taps stay before
@@ -359,8 +361,14 @@ destinations are hardware ports), live automated send-control readback and contr
   group and effect channels, playing and stopped, with zero or stale ramps and with all insert slots occupied; replacing
   a tap on an unchanged instrument preserves its program and static MIDI volume/pan.
 
-- `tests/automationtracks_tests.cpp`: the parameter selector includes all eight sends and selects Send 8 level at
+- `tests/automationtracks_tests.cpp`: the parameter selector includes all sixteen sends and selects Send 16 level at
   1024x600 and 1024x684 in Debug and Release.
+
+- `tests/routing_tests.cpp` (#1864): all sixteen sends, each to its own effect channel at its own level, are heard
+  at those levels pre- and post-fader and render bit-identically on 1, 2 and 4 threads; send 16 is automated and the
+  numbers 0 and 17 are refused. `tests/dawproject_tests.cpp` round-trips sends 1, 9 and 16 through the entry and
+  through `project.xml` alone, and loads an entry that has eight sends. `tests/mixerwindow_tests.cpp`: the send
+  menus of send 16 in the mixer, the lower zone and channel settings.
 
 - `tests/routing_tests.cpp`: send-level parameter discovery and validation, native save/load, pre/post-fader automation
   with and without inserts at two block sizes, independent sends, unread lanes, virgin territory, Off, locate chase,
@@ -368,16 +376,16 @@ destinations are hardware ports), live automated send-control readback and contr
   Volume automation on XML-only load.
 
 - `tests/mixerwindow_tests.cpp`: send-slot menus on the lower-zone mixer, separate mixer and channel settings at
-  1024x600 and 1024x684, including the eighth send, explicit pre/post positions after another client's change, undo,
+  1024x600 and 1024x684, including send 16, explicit pre/post positions after another client's change, undo,
   effect creation in the source window, preserving other sends and channels, cancelling a removed source or a menu from
   the previous project with reused ids, listener cleanup on closing a window, and no malformed RML. These mouse-driven
   cases run in Debug and Release.
 - `tests/mixerwindow_tests.cpp` also hosts a mixer without document scripts or menu declarations, operates the send menu
   and checks its removal with the component, at 1024x600 and 1024x684 in Debug and Release.
 - `tests/mixerwindow_tests.cpp` covers the lower-zone mixer's floating panel in the send-menu cases, including the
-  eighth send and the source-window effect dialog. Its section setup test covers Show All, Reset All, keyboard reorder,
-  saving and recalling a preset, new channels, live reload, redocking and saved layout, with separate F3 layout
-  unchanged. The tests use 1024x600 and 1024x684 in Debug and Release.
+  sixteenth send and the source-window effect dialog. Its section setup test covers Show All, Reset All, keyboard
+  reorder, saving and recalling a preset, new channels, live reload, redocking and saved layout, with separate F3
+  layout unchanged. The tests use 1024x600 and 1024x684 in Debug and Release.
 - `tests/inspector_tests.cpp`: audio sends, child destination labels and feedback exclusion, On and pre/post edits with
   undo, the configured default send level, delayed level gestures with no project reads, selected-track effect creation
   and the section unavailable on MIDI tracks.
