@@ -110,10 +110,12 @@ namespace
 	class TestHost final : public gnubase::plugin::Host
 	{
 	public:
-		void requestRestart() override {}
+		void requestRestart() override { ++restarts; }
 		void requestProcess() override {}
 		void requestCallback() override {}
 		void* extension(std::string_view /*id*/) override { return nullptr; }
+
+		std::atomic<int> restarts{0};
 	};
 
 	// A plugin with parameters 0 to count - 1 that keeps the last value each got in a block; one that doesn't
@@ -2123,7 +2125,8 @@ TEST_CASE("a reload without a saved state brings back more parameter values than
 		Client client(engine);
 		plugins::HostManager& hosts = engine.pluginHosts();
 		hosts.setExecutable(GNUBASE_PLUGINHOST);
-		auto created = hosts.create({"test:manyparams", "", "GNUbase"});
+		TestHost host;
+		auto created = hosts.create({"test:manyparams", "", "GNUbase"}, &host);
 		REQUIRE(created->init());
 		gnubase::plugin::remote::RemotePlugin& remote = *created;
 		const uint64_t instance = hosts.instanceOf(remote);
@@ -2142,7 +2145,8 @@ TEST_CASE("a reload without a saved state brings back more parameter values than
 		REQUIRE(hosts.kill(remote.host()->processId()));
 		CHECK(failedInstance(client, "test:manyparams") == instance);
 		reload(client, instance);
-		if (saved) // a state saved before the first block has the values too
+		CHECK(host.restarts == (active ? 0 : 1)); // an active one goes on, without a gap
+		if (saved)                                // a state saved before the first block has the values too
 			CHECK(sameBytes(savedState(remote), wanted));
 		CHECK(slot.activate(48000.0, 128));
 		for (int block = 0; block < 3; ++block)

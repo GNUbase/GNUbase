@@ -891,7 +891,7 @@ namespace gnubase::plugin::remote
 		if (!binding.resync.exchange(false, std::memory_order_acq_rel))
 			return true; // the audio thread sent them
 		EventList events(g_maxValues, 0, 0);
-		do
+		while (true)
 		{
 			events.clear();
 			{
@@ -917,7 +917,7 @@ namespace gnubase::plugin::remote
 				break;
 			if (events.size() < events.capacity())
 				return true;
-		} while (true);
+		}
 		// It started processing meanwhile: its first block takes them.
 		const std::scoped_lock lock(m_mutex);
 		for (const Event& event : events)
@@ -2070,6 +2070,7 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		const std::shared_ptr<Binding> old = binding();
+		const bool wasActive = old->active;
 		auto fresh = std::make_shared<Binding>();
 		fresh->host = std::move(host);
 		PluginInfo info;
@@ -2134,7 +2135,6 @@ namespace gnubase::plugin::remote
 		m_epoch.fetch_add(1, std::memory_order_acq_rel);
 		// One that failed before it was active, or was deactivated since, stays inactive here: the engine activates it
 		// if it wants it active. Outside m_callMutex, as in refresh.
-		const bool wasActive = old->active;
 		calls.unlock();
 		if (!wasActive && m_host != nullptr)
 			m_host->requestRestart();
