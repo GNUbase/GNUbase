@@ -4490,7 +4490,8 @@ TEST_CASE(
 	CHECK(f.selection().empty());
 	CHECK(stepName() == "Remove notes");
 	f.app.call("history.undo");
-	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 3; }));
+	// The display gets the note back later than the engine: wait for it before clicking it.
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
 
 	// With two notes selected, a right click on one of them acts on the selection.
 	select(ids[0]);
@@ -4582,7 +4583,7 @@ TEST_CASE("the note context menu cuts, copies and pastes notes", "[ui]")
 	std::sort(pasted.begin(), pasted.end());
 	CHECK(pasted == std::vector<std::pair<int64_t, int>>{{8 * g_sixteenth, 60}, {12 * g_sixteenth, 64}});
 	f.app.call("history.undo");
-	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
 
 	// Cut takes the selected notes, records the step Cut, and undo puts them back.
 	rightClick(of(noteSelector(ids[0])));
@@ -4594,7 +4595,7 @@ TEST_CASE("the note context menu cuts, copies and pastes notes", "[ui]")
 	CHECK(stepName() == "Cut");
 	CHECK(f.app.call("note.clipboard").at("notes") == 2);
 	f.app.call("history.undo");
-	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
 	f.app.call("editor.set", {{"editor", "window"}, {"selection", Json::array()}});
 	REQUIRE(f.app.waitUntil([&] { return f.selection().empty(); }));
 
@@ -4608,7 +4609,7 @@ TEST_CASE("the note context menu cuts, copies and pastes notes", "[ui]")
 	CHECK(f.app.call("note.clipboard").at("notes") == 1);
 	CHECK(stepName() == "Cut");
 	f.app.call("history.undo");
-	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
 }
 
 TEST_CASE("the note context menu quantizes, transposes, sets articulations and opens note expression", "[ui]")
