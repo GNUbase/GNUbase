@@ -9,6 +9,7 @@
 #include "engine/engine.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <set>
 #include <string>
@@ -45,6 +46,10 @@ namespace gnubase::engine
 			m_cuePlaying = !state->players.empty();
 			m_cueSerial = state->serial;
 			m_cueStart = state->start;
+			m_cueLoop = {};
+			m_cueLoop.left = state->start;
+			m_cueLoop.right = state->end;
+			m_cueLoop.cycle = state->loop;
 		}
 		m_states.publish(std::move(state));
 	}
@@ -53,7 +58,7 @@ namespace gnubase::engine
 		std::map<ObjectId, std::string> mediaPaths, double sampleRate, time::Samples position, time::Samples end,
 		int channels, uint32_t maxFrames, float level,
 		std::optional<std::vector<std::pair<time::Samples, time::Samples>>> sections,
-		const std::vector<Playback::Track>& together)
+		const std::vector<Playback::Track>& together, bool loop)
 	{
 		// Where the audition before plays on from until this one is out, if one plays.
 		time::Samples playsOn = -1;
@@ -75,6 +80,7 @@ namespace gnubase::engine
 		state->channels = channels;
 		state->start = position;
 		state->end = end;
+		state->loop = loop;
 		state->maxFrames = maxFrames;
 		state->level = level;
 		state->sections = std::move(sections);
@@ -94,6 +100,9 @@ namespace gnubase::engine
 		cue.position = position;
 		cue.window = maxFrames;
 		cue.playsOn = playsOn;
+		cue.settings.left = position;
+		cue.settings.right = end;
+		cue.settings.cycle = loop;
 		m_playback.cue(cue);
 		startCued();
 		m_playback.waitUntilBuffered(g_startWait);
@@ -288,6 +297,7 @@ namespace gnubase::engine
 		cue.starting = reading && played != m_cueSerial;
 		cue.position = played == m_cueSerial ? position : m_cueStart;
 		cue.window = window;
+		cue.settings = m_cueLoop;
 		m_playback.cue(cue);
 	}
 
@@ -313,14 +323,19 @@ namespace gnubase::engine
 		if (!state.players.empty() && m_position < state.end)
 		{
 			const uint32_t count = std::min(frames, state.maxFrames);
-			// Up to the end, where the position stays, so that the streams aren't read any further.
-			const auto audible = static_cast<size_t>(std::min<time::Samples>(count, state.end - m_position));
-			const graph::TransportSegment segment{0, count, m_position};
+			// Up to the end, where the position stays, so that the streams aren't read any further. A loop goes on at
+			// its start instead, at most once a block, as it is at least a block long.
+			const auto left = static_cast<size_t>(std::min<time::Samples>(count, state.end - m_position));
+			const bool wraps = state.loop && left < count;
+			const size_t audible = state.loop ? count : left;
+			std::array<graph::TransportSegment, 2> segments{};
+			segments[0] = {0, wraps ? static_cast<uint32_t>(left) : count, m_position};
+			segments[1] = {static_cast<uint32_t>(left), static_cast<uint32_t>(count - left), state.start};
 			graph::TransportBlock transport;
 			transport.playing = true;
 			transport.position = m_position;
-			transport.segments = &segment;
-			transport.segmentCount = 1;
+			transport.segments = segments.data();
+			transport.segmentCount = wraps ? 2 : 1;
 			m_playback.beginBlock();
 			for (const std::shared_ptr<TrackPlayer>& player : state.players)
 			{
@@ -355,7 +370,9 @@ namespace gnubase::engine
 			}
 			m_playback.endBlock();
 			m_position += static_cast<time::Samples>(audible);
-			if (m_position >= state.end)
+			if (state.loop && m_position >= state.end)
+				m_position -= state.end - state.start;
+			else if (m_position >= state.end)
 				m_ended.store(state.serial, std::memory_order_relaxed); // the cue thread has the command thread end it
 		}
 		else if (state.scrub)
@@ -391,6 +408,7 @@ namespace gnubase::engine
 		startParameters["properties"]["tracks"] = Json::parse(R"({"type":"array","minItems":1,"maxItems":1024,
 			"items":{"type":"integer","minimum":1}})");
 		startParameters["properties"]["end"] = {{"type", "integer"}};
+		startParameters["properties"]["loop"] = {{"type", "boolean"}};
 		startParameters["properties"]["level"] = {{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
 		startParameters["properties"]["events"] = Json::parse(R"({"type":"array","minItems":1,"maxItems":4096,
 			"items":{"type":"integer","minimum":1}})");
@@ -585,7 +603,10 @@ namespace gnubase::engine
 				"file on its own: position and end are then its sample frames, from 0 to its length, without the "
 				"events that play it. Or, instead of either, a clip: its media file so, with the clip's fades, as the "
 				"sample editor plays its clip; the result's clip is then the clip, and media its media file. Ends what "
-				"was auditioned before. Optional level (0 to 1, default 1) sets the preview gain. Optional events (ids "
+				"was auditioned before. With loop true, which needs end, it plays from position to end over and over "
+				"until audition.stop, as the audio part editor's Audition Loop does; the two must be at least a device "
+				"block apart, and sections can't go with it. "
+				"Optional level (0 to 1, default 1) sets the preview gain. Optional events (ids "
 				"of "
 				"the track's audio events, at least one) plays only those events of the track, with their fades and "
 				"crossfade curves, as the crossfade editor's Play Fade Out, Play Crossfade and Play Fade In buttons "
@@ -596,9 +617,17 @@ namespace gnubase::engine
 			[this, source, report](CommandContext& context)
 			{
 				const Source given = source(context.parameters());
+				const bool loop = context.parameters().value("loop", false);
+				if (loop)
+				{
+					require(given.end.has_value(), "a loop needs an end");
+					require(!given.sections, "a loop can't have sections");
+					require(*given.end - given.position >= m_device->format().blockSize,
+						"a loop must be at least one device block long");
+				}
 				m_audition.play(given.subject, given.playback, m_mediaPaths, m_snapshots.latest().sampleRate,
 					given.position, given.end.value_or(g_maxPosition + 1), given.channels, m_device->format().blockSize,
-					context.parameters().value("level", 1.0f), given.sections, given.together);
+					context.parameters().value("level", 1.0f), given.sections, given.together, loop);
 				return report(context);
 			});
 		engine.registerCommand(

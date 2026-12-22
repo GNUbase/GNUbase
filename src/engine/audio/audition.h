@@ -50,12 +50,13 @@ namespace gnubase::engine
 
 		// Command thread: plays the subject from position on, streamed from its clips, up to end (exclusive, a
 		// position of source's playlist), then nothing until stop. channels: the main mix's; maxFrames: the device's
-		// block size. together: further tracks that play with source, each from its own playlist.
+		// block size. together: further tracks that play with source, each from its own playlist. loop: from position
+		// to end over and over until stop; end - position must be at least maxFrames.
 		void play(const Subject& subject, const Playback::Track& source, std::map<ObjectId, std::string> mediaPaths,
 			double sampleRate, time::Samples position, time::Samples end, int channels, uint32_t maxFrames,
 			float level = 1.0f,
 			std::optional<std::vector<std::pair<time::Samples, time::Samples>>> sections = std::nullopt,
-			const std::vector<Playback::Track>& together = {});
+			const std::vector<Playback::Track>& together = {}, bool loop = false);
 
 		// Command thread: plays the subject from where the audio thread got to in the last scrub of it (where that
 		// one starts if it hasn't played yet), to position, forwards or backwards, in seconds (default: the time since
@@ -115,6 +116,7 @@ namespace gnubase::engine
 			std::vector<std::shared_ptr<TrackPlayer>> players;
 			time::Samples start = 0;
 			time::Samples end = 0;
+			bool loop = false;
 			uint32_t maxFrames = 0;
 			float level = 1.0f;
 			std::optional<std::vector<std::pair<time::Samples, time::Samples>>> sections;
@@ -148,6 +150,7 @@ namespace gnubase::engine
 		bool m_cuePlaying = false;
 		uint64_t m_cueSerial = 0;
 		time::Samples m_cueStart = 0;
+		TransportSettings m_cueLoop; // the loop as a cycle, so that its start is cued before the audio thread is there
 
 		rt::SnapshotPublisher<State> m_states;
 		// Audio thread.

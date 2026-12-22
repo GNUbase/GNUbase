@@ -852,6 +852,44 @@ TEST_CASE("auditioning up to an end plays the track to there and then nothing", 
 	}
 }
 
+TEST_CASE("a looped audition plays from its start again at its end, without a gap", "[integration]")
+{
+	const int blockSize = GENERATE(64, 100);
+	INFO("block size " << blockSize);
+	const gnubase::test::TempDir dir;
+	Song song(blockSize);
+	const TestTrack track = song.addTrack(2);
+	const ObjectId clip = song.addClip(writeRamp(dir, "stereo", 2, 4000));
+	song.add({track.id, 0, 0, 4000, 2}, clip);
+	const auto error = [&song, &track](Json parameters)
+	{
+		parameters["track"] = track.id;
+		return song.client.call("audition.start", parameters).error;
+	};
+
+	CHECK_THAT(error({{"position", 100}, {"loop", true}}), ContainsSubstring("a loop needs an end"));
+	CHECK_THAT(error({{"position", 100}, {"end", 110}, {"loop", true}}),
+		ContainsSubstring("a loop must be at least one device block long"));
+	// The loop's end is in the middle of a block.
+	run(song.client, "audition.start", {{"track", track.id}, {"position", 100}, {"end", 1000}, {"loop", true}});
+	run(song.client, "audio.render", {{"frames", 3000}});
+	run(song.client, "audition.update"); // it never ends by itself
+	CHECK(run(song.client, "audition.stop") == Json{{"track", 0}, {"media", 0}, {"clip", 0}, {"mode", "off"}});
+	for (int channel = 0; channel < 2; ++channel)
+	{
+		const std::vector<float> output = song.capture(channel, 3000);
+		size_t wrong = 0;
+		for (int64_t i = 0; i < 3000; ++i)
+		{
+			const float expected = ramp(100 + (i % 900), channel);
+			if (output[static_cast<size_t>(i)] != expected && wrong++ == 0)
+				UNSCOPED_INFO("channel " << channel << ", frame " << i << ": " << output[static_cast<size_t>(i)]
+										 << " instead of " << expected);
+		}
+		CHECK(wrong == 0);
+	}
+}
+
 TEST_CASE("an audition up to its end ends there and says so, once", "[integration]")
 {
 	const gnubase::test::TempDir dir;

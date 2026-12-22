@@ -12,6 +12,10 @@ Crossfade and Play Fade In buttons audition the crossfade's parts on its track t
   `audition.stop`, as the play tool does while the mouse is pressed. With `end` (samples, after `position`) it plays
   up to there and then stops, as the sample editor's Play back Slice does ([hitpoints.md](hitpoints.md)): see
   **The end** below.
+- `audition.start` with `loop` true, which needs `end`, plays from `position` to `end` over and over until
+  `audition.stop`, as the audio part editor's Audition Loop does ([audio-part-editor.md](audio-part-editor.md)). The
+  two must be at least a device block apart, and `sections` don't go with it. A looped audition never ends by itself.
+  The streams are cued as for the transport's cycle, the start before the audio thread is back there.
 - `audition.start` with `tracks` (ids of audio tracks, one to 1024, instead of `track`) plays all of them together
   from `position`, each from its own events, as the audio part editor's Audition button plays the tracks of its
   selected events. The result's `track` is the first of them; `events` and `sections` don't go with it.
@@ -100,6 +104,8 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
 
 - `tests/playback_tests.cpp`: preview gain and section edges within blocks, preserved gap timing, invalid and empty
   masks, with nonzero stereo audio in the muted gaps.
+- `tests/playback_tests.cpp`: a looped audition, sample by sample, with its end in the middle of a block, and the
+  errors of `loop`.
 - `tests/playback_tests.cpp`: an audition with an end announcing mode `off` once when it has played to there, also in
   the middle of a block, and not before or without an end; an audition that replaced one before its end not ended by
   the first's end; several tracks played together, sample by sample, and the errors of `tracks`.
