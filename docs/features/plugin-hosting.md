@@ -163,13 +163,18 @@ plugin, when the parameter id is null) from the host's `HostContextMenu` extensi
 entries, separators and submenus map to VST3's item flags, and each entry's target runs the host's action for the
 parameter. `popup` asks GNUbase to show its own menu at the click (`hostContextMenuCanPopup`, `hostContextMenuPopup`),
 as the host's menu in [plugin-api.md](../plugin-api.md) covers. A plugin adds, reads and removes its own entries through
-the menu with its own target; while the menu holds plugin entries, `popup` fails, so the plugin reads the host's entries
-with `getItem` and builds and shows its own menu. Calls off the adapter's main thread fail, and a host without
-`HostContextMenu` gets no menu (null from `createContextMenu`). The host's menu does not cross plugin host processes
-yet, as with the CLAP adapter's host context menu.
+the menu with its own target. While the menu holds plugin entries, `popup` goes to the host's `HostMenuPopup`, which
+shows them below GNUbase's own; the entries' actions are indices into the targets, since two targets may use the same
+tag. An entry without a target is shown disabled, a group end without a start is left out, and a group left open is
+closed. `popup` returns at once. The component handler holds the targets until the popup closes, a new one replaces it or
+the plugin terminates, so they outlive the menu and the editor, which the plugin may let go of right after `popup`; when
+the user chose one of the plugin's entries, its target runs with its tag (`MenuPopup::hostMenuClosed`). On a host
+without `HostMenuPopup`, `popup` fails while the menu holds plugin entries, so the plugin can read the host's entries
+with `getItem` and show a menu of its own. Calls off the adapter's main thread fail, and a host without
+`HostContextMenu` gives the plugin no menu (null from `createContextMenu`).
 
-The tests in `tests/vst3_contextmenu_tests.cpp` ("a VST3 component handler offers the host's context menu through
-IComponentHandler3", "a VST3 context menu refuses popup while it holds plugin items" and "a VST3 plugin's context menu
-request reaches the host's HostContextMenu through the adapter") cover the item mapping, actions, popup, plugin entries,
-popup refusal with plugin entries, failures and the main-thread refusals, the last through the adapter test plugin and
-its parameter trigger.
+The host's menu does not cross plugin host processes yet (#2741), as with the CLAP adapter's host context menu.
+
+The tests in `tests/vst3_contextmenu_tests.cpp` cover the item mapping, actions, popups with and without plugin entries,
+the targets' lifetime, failures and the main-thread refusals on the component handler, and through the adapter test
+plugin and its parameter trigger.

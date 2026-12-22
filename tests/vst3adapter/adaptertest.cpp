@@ -494,6 +494,21 @@ namespace
 		uint32_t m_notes = 0;
 	};
 
+	// The target of the controller's own entry in the host's menu: reports its tag in MenuResult.
+	class OwnMenuTarget final : public vst::U::Implements<vst::U::Directly<sv::IContextMenuTarget>>
+	{
+	public:
+		explicit OwnMenuTarget(std::string& result) : m_result(result) {}
+		tresult PLUGIN_API executeMenuItem(vst::int32 tag) override
+		{
+			m_result += ";mine=" + std::to_string(tag);
+			return kResultOk;
+		}
+
+	private:
+		std::string& m_result;
+	};
+
 	// ---- The controller: parameters, units, programs, key switches, MIDI mapping, edits ----
 
 	class Controller final : public vst::U::Implements<
@@ -848,6 +863,14 @@ namespace
 						m_menuResult += std::to_string(execResult == kResultOk ? 1 : 0);
 						m_menuResult += ";popup=";
 						m_menuResult += std::to_string(popupResult == kResultOk ? 1 : 0);
+						// The SDK's way: an entry of its own, the popup, and no reference kept to the target or the
+						// menu.
+						sv::IContextMenuItem own{};
+						copy(own.name, "Mine");
+						own.tag = 9;
+						const auto target = vst::IPtr<sv::IContextMenuTarget>::adopt(new OwnMenuTarget(m_menuResult));
+						const bool shown = menu->addItem(own, target) == kResultOk && menu->popup(56, 78) == kResultOk;
+						m_menuResult += shown ? ";own=1" : ";own=0";
 					}
 				}
 			}

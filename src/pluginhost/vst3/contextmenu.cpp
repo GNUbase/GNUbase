@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <exception>
+#include <iterator>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -53,6 +55,30 @@ namespace gnubase::pluginhost::vst3
 			out[std::min<size_t>(text.size(), 127)] = 0;
 		}
 
+		// A plugin's label as UTF-8. String128 may lack its terminator; of invalid UTF-16 only the ASCII characters
+		// stay.
+		std::string labelOf(const vst::Vst::IContextMenuItem& item)
+		{
+			vst::Vst::String128 name{};
+			std::copy(std::begin(item.name), std::end(item.name) - 1, std::begin(name));
+			try
+			{
+				return vst::Vst::StringConvert::convert(name);
+			}
+			catch (const std::range_error&)
+			{
+				std::string text;
+				for (size_t i = 0; name[i] != 0; ++i)
+					text += name[i] > 0 && name[i] < 0x80 ? static_cast<char>(name[i]) : '?';
+				return text;
+			}
+		}
+
+		bool hasFlags(const vst::Vst::IContextMenuItem& item, vst::int32 flags) noexcept
+		{
+			return (item.flags & flags) == flags;
+		}
+
 		// The target of GNUbase's own entries: runs the host's action for the parameter.
 		class HostTarget final : public vst::U::Implements<vst::U::Directly<vst::Vst::IContextMenuTarget>>
 		{
@@ -79,8 +105,9 @@ namespace gnubase::pluginhost::vst3
 		class ContextMenu final : public vst::U::Implements<vst::U::Directly<vst::Vst::IContextMenu>>
 		{
 		public:
-			ContextMenu(plugin::HostContextMenu& host, uint32_t param, std::thread::id mainThread)
-				: m_host(host), m_param(param), m_mainThread(mainThread)
+			ContextMenu(
+				plugin::HostContextMenu& host, ComponentHandler& handler, uint32_t param, std::thread::id mainThread)
+				: m_host(host), m_handler(handler), m_param(param), m_mainThread(mainThread)
 			{
 				auto target = std::make_unique<HostTarget>(host, param, mainThread);
 				m_hostTarget = vst::IPtr<vst::Vst::IContextMenuTarget>::adopt(target.release());
@@ -172,15 +199,68 @@ namespace gnubase::pluginhost::vst3
 			{
 				if (!onMainThread(m_mainThread) || !m_host.hostContextMenuCanPopup())
 					return vst::kResultFalse;
-				for (const Entry& entry : m_items)
+				if (std::none_of(m_items.begin(), m_items.end(), [](const Entry& entry) { return entry.plugin; }))
+					return m_host.hostContextMenuPopup(m_param, x, y) ? vst::kResultOk : vst::kResultFalse;
+				if (!m_handler.canPopUpMenu())
+					return vst::kResultFalse;
+				try
 				{
-					if (entry.plugin)
-						return vst::kResultFalse;
+					return popUpWithPluginItems(x, y) ? vst::kResultOk : vst::kResultFalse;
 				}
-				return m_host.hostContextMenuPopup(m_param, x, y) ? vst::kResultOk : vst::kResultFalse;
+				catch (const std::exception&)
+				{
+					return vst::kResultFalse;
+				}
 			}
 
 		private:
+			// GNUbase shows its own entries; the plugin's go with it, each with its target's index as its action.
+			bool popUpWithPluginItems(vst::UCoord x, vst::UCoord y)
+			{
+				using Item = vst::Vst::IContextMenuItem;
+				std::vector<plugin::MenuItem> items;
+				std::vector<MenuTarget> targets;
+				size_t open = 0;
+				for (const Entry& entry : m_items)
+				{
+					if (!entry.plugin)
+						continue;
+					plugin::MenuItem item;
+					// A group's end contains a separator's flag, and its start a disabled entry's.
+					if (hasFlags(entry.item, Item::kIsGroupEnd))
+					{
+						if (open == 0)
+							continue;
+						--open;
+						item.kind = plugin::MenuItem::Kind::EndSubmenu;
+					}
+					else if (hasFlags(entry.item, Item::kIsGroupStart))
+					{
+						++open;
+						item.kind = plugin::MenuItem::Kind::BeginSubmenu;
+						item.label = labelOf(entry.item);
+					}
+					else if (hasFlags(entry.item, Item::kIsSeparator))
+					{
+						item.kind = plugin::MenuItem::Kind::Separator;
+					}
+					else
+					{
+						item.action = static_cast<uint32_t>(targets.size());
+						item.label = labelOf(entry.item);
+						// Nothing can happen on an entry without a target.
+						item.enabled = !hasFlags(entry.item, Item::kIsDisabled) && entry.target != nullptr;
+						item.checked = hasFlags(entry.item, Item::kIsChecked);
+						targets.push_back({entry.target, entry.item.tag});
+					}
+					items.push_back(std::move(item));
+				}
+				plugin::MenuItem end;
+				end.kind = plugin::MenuItem::Kind::EndSubmenu;
+				items.insert(items.end(), open, end);
+				return m_handler.popUpMenu(m_param, items, std::move(targets), x, y);
+			}
+
 			struct Entry
 			{
 				vst::Vst::IContextMenuItem item{};
@@ -189,6 +269,7 @@ namespace gnubase::pluginhost::vst3
 			};
 
 			plugin::HostContextMenu& m_host;
+			ComponentHandler& m_handler;
 			uint32_t m_param = plugin::g_noParam;
 			std::thread::id m_mainThread;
 			vst::IPtr<vst::Vst::IContextMenuTarget> m_hostTarget;
@@ -207,7 +288,7 @@ namespace gnubase::pluginhost::vst3
 			std::vector<plugin::MenuItem> items;
 			if (!m_hostContextMenu->populateHostContextMenu(param, items))
 				return nullptr;
-			auto menu = std::make_unique<ContextMenu>(*m_hostContextMenu, param, m_mainThread);
+			auto menu = std::make_unique<ContextMenu>(*m_hostContextMenu, *this, param, m_mainThread);
 			menu->addHostItems(items);
 			return menu.release();
 		}
@@ -215,5 +296,35 @@ namespace gnubase::pluginhost::vst3
 		{
 			return nullptr;
 		}
+	}
+
+	bool ComponentHandler::popUpMenu(uint32_t param, const std::vector<plugin::MenuItem>& items,
+		std::vector<MenuTarget> targets, vst::UCoord x, vst::UCoord y)
+	{
+		const uint32_t popup = m_hostMenuPopup != nullptr ? m_hostMenuPopup->popUpHostMenu(param, items, x, y) : 0;
+		if (popup == 0)
+			return false; // a popup that is still open stays
+		m_popup = popup;
+		m_popupTargets.swap(targets); // the replaced popup's go here, once the handler has its new state
+		return true;
+	}
+
+	void ComponentHandler::menuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept
+	{
+		if (popup == 0 || popup != m_popup)
+			return;
+		// The targets leave the handler first: the chosen one may open another popup.
+		m_popup = 0;
+		std::vector<MenuTarget> targets;
+		targets.swap(m_popupTargets);
+		if (chosen && action < targets.size() && targets[action].target != nullptr)
+			targets[action].target->executeMenuItem(targets[action].tag);
+	}
+
+	void ComponentHandler::dropMenu() noexcept
+	{
+		m_popup = 0;
+		std::vector<MenuTarget> targets;
+		targets.swap(m_popupTargets);
 	}
 }

@@ -43,7 +43,8 @@ namespace gnubase::tests::vst3adapter
 		HostUnsupported = 18,   // read only: 1 if it says IMidiLearn is not supported, otherwise 0
 		Menu = 19,              // hidden: setting it to 1 makes the controller ask its component handler for
 								// IComponentHandler3, take the host's menu for Gain with createContextMenu, run the
-								// first entry's target and pop it up; MenuResult reports what it saw
+								// first entry's target and pop it up, then again with an entry of its own; MenuResult
+								// reports what it saw, and the tag of its own entry once that is chosen
 		MenuResult = 20,        // read only: the items and results of the last Menu trigger, as text
 		ContextState = 21,      // read only: the process context's state flags / 2^19 at the start of each process call
 		ContextMusic = 22,      // read only: projectTimeMusic
