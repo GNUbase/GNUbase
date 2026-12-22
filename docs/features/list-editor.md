@@ -71,19 +71,20 @@ message as `data` into one (p. 1258).
                                     timeFormat; button.list-ruler-format at its right end, menu
                                     #list-ruler-format-menu (menuitem[list-format], [checked] for the current one),
                                     which a right click in the ruler (its contextmenu) opens too
-  .list-editor-body                 scrolls vertically
-    .list-editor-rows               a .list-row[part][note|controller][type] per event shown (.selected, .inactive
-                                    outside the part editing mode, .muted for a muted note or direction, .at-cursor
-                                    for the auditioning column's arrow):
-                                    span.list-audition with svg.list-audition-arrow, span.list-type,
-                                    textdisplay.list-cell[field=start|
-                                    end|length|subtype|value|secondary|channel|attributes] (disabled where the type
-                                    has no such value), .list-event-lane with the .list-event (.list-event[color]
-                                    in the event colors' color), .list-value-lane with the .list-value bar; and
-                                    .tool-rectangle (.shown while it is dragged), the selection rectangle, and
-                                    .list-editor-trim-line (.shown while it is dragged), the trim tool's line
-    .list-row.list-filler           the empty rest of the event display, where drawing can start
-  .list-row.list-cursor-row         over the body: in its event display div.project-cursor, the project cursor
+  .list-editor-events               holds the body and the cursor row over it
+    .list-editor-body                 scrolls vertically
+      .list-editor-rows               a .list-row[part][note|controller][type] per event shown (.selected, .inactive
+                                      outside the part editing mode, .muted for a muted note or direction, .at-cursor
+                                      for the auditioning column's arrow):
+                                      span.list-audition with svg.list-audition-arrow, span.list-type,
+                                      textdisplay.list-cell[field=start|
+                                      end|length|subtype|value|secondary|channel|attributes] (disabled where the type
+                                      has no such value), .list-event-lane with the .list-event (.list-event[color]
+                                      in the event colors' color), .list-value-lane with the .list-value bar; and
+                                      .tool-rectangle (.shown while it is dragged), the selection rectangle, and
+                                      .list-editor-trim-line (.shown while it is dragged), the trim tool's line
+      .list-row.list-filler           the empty rest of the event display, where drawing can start
+    .list-row.list-cursor-row         over the body: in its event display div.project-cursor, the project cursor
 ```
 
 Code places the events in percent of the event display, which fits the stretch it shows into its width, and sets the
@@ -259,10 +260,9 @@ doesn't have (#1580).
 
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
 editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysEx Editor's main display, which takes it
-in its hexadecimal field instead; key commands other than Delete
-and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history; the status line's Track
-Loop Start/End, as there is no independent track loop yet; windows of their own for the key and list editors, which
-share the editor window.
+in its hexadecimal field instead; key commands other than Delete and Backspace, such as zooming with H and G; the zoom
+tool's rectangle and the zoom history; the status line's Track Loop Start/End, as there is no independent track loop
+yet; windows of their own for the key and list editors, which share the editor window.
 
 ## Checks
 
@@ -331,8 +331,8 @@ share the editor window.
   note off the grid, and an Alt-click and a click on the SysEx message off it, changing nothing; the auditioning
   column's arrow at the event at or before the cursor, a click there locating to an event, a double click starting and
   stopping playback, and the arrow following the playback position; the project cursor over the event display on the
-  ruler's axis, moving with `transport.locate`, a zoom, a scroll and playback; the ruler over the event display showing its
-  stretch, the zoom tool zooming in around a click and with Alt out, no further than the parts' range, Ctrl and the
+  ruler's axis, moving with `transport.locate`, a zoom, a scroll and playback; the ruler over the event display showing
+  its stretch, the zoom tool zooming in around a click and with Alt out, no further than the parts' range, Ctrl and the
   wheel zooming around the mouse, Shift and the wheel scrolling as far as the parts' end, a drag in the ruler's lower
   half zooming in and out around where it started and one in its upper half not, zooming in at the least stretch keeping
   it in place, the stretch keeping its length inside the parts' range as a part shortens and the whole range following a

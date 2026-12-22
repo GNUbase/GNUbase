@@ -1612,15 +1612,12 @@ namespace gnubase::ui
 								{"controllers", Json::array({{{"id", controller}, {"curve", curve}}})}}}}}));
 			}
 			break;
+		// Only the divider and a ramp's handle have `drag` (controllerlanes.rcss): their drag events bubble to the
+		// lanes' root also while the mouse is outside the lanes, where no mousemove reaches it. The same point twice,
+		// as within the lanes, changes nothing.
 		case Rml::EventId::Mousemove:
-			drag(event);
-			break;
 		case Rml::EventId::Drag:
-			// The drag events bubble from the pressed element also while the mouse is outside the lanes, where no
-			// mousemove reaches them; only the line tool's modifier keys, the divider and a ramp's preview read them,
-			// and the same point twice, as within the lanes, changes nothing.
-			if (m_gesture == Gesture::Line || m_gesture == Gesture::Divider || m_gesture == Gesture::Bend)
-				drag(event);
+			drag(event);
 			break;
 		case Rml::EventId::Mouseup:
 			if (event.GetParameter("button", 0) == 0)

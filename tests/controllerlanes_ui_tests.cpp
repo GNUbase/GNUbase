@@ -2609,16 +2609,21 @@ TEST_CASE("dragging the handle on a ramp previews the curve before the release",
 	const double straight = height();
 
 	f.app.ui().press(f.window, of(handle), ui::MouseButton::Left, {});
-	f.app.ui().move(f.window, f.at(0, 4, 0.8));
+	f.app.ui().move(f.window, f.at(0, 4, 0.65));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(drawn());
+	CHECK(height() < straight);
+	// Out over the window's toolbar, where no mousemove reaches the lanes: the preview follows to the full bend.
+	const double inside = height();
+	f.app.ui().move(f.window, f.spare());
+	f.app.shell().step(std::chrono::milliseconds(0));
 	const double curved = height();
-	CHECK(curved < straight);
+	CHECK(curved < inside);
 	CHECK(f.steps() == steps);
 	CHECK(bend() == 0.0);
-	f.app.ui().release(f.window, f.at(0, 4, 0.8), ui::MouseButton::Left, {});
+	f.app.ui().release(f.window, f.spare(), ui::MouseButton::Left, {});
 	f.expectStep(steps, "Change controllers");
-	CHECK(bend() > 0.5);
+	CHECK(bend() == 1.0);
 	CHECK(drawn());
 	f.settle();
 	CHECK(height() == curved);
@@ -2639,6 +2644,19 @@ TEST_CASE("dragging the handle on a ramp previews the curve before the release",
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.steps() == steps + 1);
 	CHECK(height() == curved);
+
+	// A drag whose mouseup never came (released outside the window) ends without its bend at the next press.
+	f.click(f.spare()); // so that the next press on the handle is not the second of a double click
+	f.app.ui().press(f.window, of(handle), ui::MouseButton::Left, {});
+	f.app.ui().move(f.window, f.at(0, 4, 0.1));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(height() > curved);
+	f.app.ui().press(f.window, f.spare(), ui::MouseButton::Left, {});
+	f.app.ui().release(f.window, f.spare(), ui::MouseButton::Left, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(height() == curved);
+	CHECK(drawn());
+	CHECK(f.steps() == steps + 1);
 }
 
 TEST_CASE("a click off the center of a ramp's handle doesn't bend it", "[ui]")

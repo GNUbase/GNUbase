@@ -1168,7 +1168,10 @@ namespace gnubase::ui
 		if (share == m_cursorShare)
 			return false;
 		m_cursorShare = share;
-		setClass(line, "off", share < 0.0 || share > 1.0);
+		const bool off = share < 0.0 || share > 1.0;
+		if (off && line->IsClassSet("off"))
+			return false; // away as before: nothing to draw
+		setClass(line, "off", off);
 		line->SetProperty(Rml::PropertyId::Left, percent(share * 100.0));
 		return true;
 	}

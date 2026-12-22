@@ -206,14 +206,13 @@ the next event that plays, while the muted one keeps its own span, as a muted di
   toggles the later event's curve type between Step and Ramp with `controller.set`, one undo step "Change controllers".
   Only the object selection tool takes the handle's presses, so the other tools paint, draw and mute through it. The
   handle of a ramp sits on its curve, and dragging it up or down bends the ramp (p. 1182): the line and the handle show
-  the bend while the drag goes on, as view state only, and on release
-  `controller.set` with the `bend` that puts the curve's middle as far from where it was as the mouse went since
-  the press (`midi::rampBend`), one undo step "Change controllers", back to a straight line at the middle; a click or
-  double click on the handle, also a few pixels off its center, bends nothing; a bent ramp's line (`.controller-ramp`) is 16 pieces
-  along the curve, and a drag of a step's handle, or of a ramp between equal values, changes nothing. The
-  key editor's info line shows the selected event's Curve Type as a drop-down list of Step and Ramp; changing it
-  sets the selected controller events that can curve, several at once in one undo step "Change controllers", and the
-  field is unavailable for a type that cannot curve.
+  the bend while the drag goes on, as view state only, and on release `controller.set` with the `bend` that puts the
+  curve's middle as far from where it was as the mouse went since the press (`midi::rampBend`), one undo step "Change
+  controllers", back to a straight line at the middle; a click or double click on the handle, also a few pixels off its
+  center, bends nothing; a bent ramp's line (`.controller-ramp`) is 16 pieces along the curve, and a drag of a step's
+  handle, or of a ramp between equal values, changes nothing. The key editor's info line shows the selected event's
+  Curve Type as a drop-down list of Step and Ramp; changing it sets the selected controller events that can curve,
+  several at once in one undo step "Change controllers", and the field is unavailable for a type that cannot curve.
 - **The pitchbend lane's semitones grid** (pp. 1173-1176): while the shown parts' track has Show Semitones Grid on,
   the lane's area shows a line at each semitone of its range, labelled with its value, the middle one stronger; the
   grid is the active part's track's, else the first part's. Beside the lane's name are Snap Pitchbend Events, which
@@ -287,9 +286,11 @@ the next event that plays, while the muted one keeps its own span, as a muted di
 
 ## Not yet
 
-SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); a channel per lane (the reference manual pp. 1157-1188 has none: its lanes show the events of every channel, as
-ours do); Freeze MIDI Modifiers applying play probability and velocity variance. Recording stays plain control changes (p. 1159). The drum editor ([drum-editor.md](drum-editor.md)) and
-the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key editor's lanes.
+SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); a channel per lane (the reference manual pp.
+1157-1188 has none: its lanes show the events of every channel, as ours do); Freeze MIDI Modifiers applying play
+probability and velocity variance. Recording stays plain control changes (p. 1159). The drum editor
+([drum-editor.md](drum-editor.md)) and the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key
+editor's lanes.
 
 ## Checks
 
@@ -339,9 +340,9 @@ the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key edit
   key editor's info line showing the selected controller event's Type, Start, Value, Channel and Curve Type, and the
   note's fields again when a note is selected last; the Curve Type drop-down list setting the curve type of several
   selected controller events in one undo step, dragging the handle on a ramp up, down and back to the middle bending it
-  into a curve drawn in pieces, its line and handle following the drag before the release
-  without an undo step, and a step's handle refusing the drag, double-clicking the handle between two events toggling it on a modulation
-  and a poly pressure lane, and the draw tool painting through the handle; the Controller Lane Setup menu's Type of New
+  into a curve drawn in pieces, its line and handle following the drag before the release without an undo step, and a
+  step's handle refusing the drag, double-clicking the handle between two events toggling it on a modulation and a poly
+  pressure lane, and the draw tool painting through the handle; the Controller Lane Setup menu's Type of New
   Controller Events setting and the line a ramp event draws; Ctrl painting only where the mouse went; poly pressure
   lanes taking the selected note's pitch (with two notes selected, a new lane and the topmost one taking the first
   selected note's pitch, in either order, #864) and program change lanes; the poly pressure pitch menu's pitches and
