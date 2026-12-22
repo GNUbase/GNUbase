@@ -4568,7 +4568,16 @@ TEST_CASE("the note context menu cuts, copies and pastes notes", "[ui]")
 	CHECK(f.partNotes().size() == 3);
 	CHECK(f.selection().size() == 2);
 
-	// Paste lands the copies at the clicked position, keeping their spacing, as new notes.
+	// A cursor outside the editable parts disables Paste.
+	f.app.call("transport.locate", {{"position", 4 * 24000}}); // past the one-bar part at 120 BPM, 48000 Hz
+	rightClick(f.at(8, 60));
+	REQUIRE(visible("#key-note-menu"));
+	REQUIRE(f.app.waitUntil([&] { return disabled("menuitem[note-action=paste]"); }));
+	f.app.ui().key(f.window, "Escape");
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// Paste lands the copies at the project cursor, away from the click, keeping their spacing, as new notes.
+	f.app.call("transport.locate", {{"position", 24000}}); // a quarter at 120 BPM, 48000 samples a second
 	rightClick(f.at(8, 60));
 	REQUIRE(visible("#key-note-menu"));
 	REQUIRE(f.app.waitUntil([&] { return !disabled("menuitem[note-action=paste]"); }));
@@ -4581,7 +4590,7 @@ TEST_CASE("the note context menu cuts, copies and pastes notes", "[ui]")
 		if (note.at("id") != ids[0] && note.at("id") != ids[1] && note.at("id") != ids[2])
 			pasted.emplace_back(note.at("position").get<int64_t>(), note.at("pitch").get<int>());
 	std::sort(pasted.begin(), pasted.end());
-	CHECK(pasted == std::vector<std::pair<int64_t, int>>{{8 * g_sixteenth, 60}, {12 * g_sixteenth, 64}});
+	CHECK(pasted == std::vector<std::pair<int64_t, int>>{{g_quarter, 60}, {2 * g_quarter, 64}});
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
 
@@ -4610,6 +4619,43 @@ TEST_CASE("the note context menu cuts, copies and pastes notes", "[ui]")
 	CHECK(stepName() == "Cut");
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
+
+	// A new project empties the lane clipboard without laneClipboard.changed: an editor that outlives it, such as the
+	// lower zone's, has Paste disabled then, also with an editable part at the cursor.
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	f.app.appUi().showProject();
+	f.window = f.app.main().id();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#lower-zone .key-note").size() == 3; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			ui::MidiEditor* editor = f.app.appUi().lowerZoneEditor();
+			return editor != nullptr && editor->keyEditor() != nullptr &&
+				f.elements("#lower-zone .key-editor").size() == 1;
+		}));
+	rightClick(f.at(4, 60));
+	REQUIRE(visible("#key-note-menu"));
+	REQUIRE(f.app.waitUntil([&] { return !disabled("menuitem[note-action=paste]"); }));
+	f.app.ui().key(f.window, "Escape");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.call("project.new");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".editor-part").empty(); }));
+	const uint64_t track = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t part =
+		f.app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}, {"name", "New"}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	f.app.call("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	f.app.call("transport.locate", {{"position", 24000}});
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#lower-zone .key-note").size() == 1; }));
+	rightClick(f.at(8, 60));
+	REQUIRE(visible("#key-note-menu"));
+	REQUIRE(f.app.waitUntil([&] { return disabled("menuitem[note-action=paste]"); }));
 }
 
 TEST_CASE("the note context menu quantizes, transposes, sets articulations and opens note expression", "[ui]")
@@ -4727,4 +4773,43 @@ TEST_CASE("the note context menu quantizes, transposes, sets articulations and o
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-expression-editor", "off"); }));
 	REQUIRE(f.app.waitUntil([&] { return !f.elements(".key-expression-editor .key-expression-step").empty(); }));
 	CHECK(f.selection().empty());
+
+	// Convert to Note Expression turns the track's controller event under the clicked note into its expression point.
+	const Json inputs = Json::array({{{"type", "cc74"}, {"input", "cc1"}, {"min", 0.0}, {"max", 1.0}}});
+	f.app.call("noteExpression.set", {{"track", f.track}, {"inputs", inputs}});
+	f.app.call("controller.add",
+		{{"part", f.part}, {"controllers", {{{"position", 90}, {"number", 1}, {"value", 1.0}, {"channel", 0}}}}});
+	const auto controllers = [&]
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& part : project.at("midiParts"))
+			if (part.at("id") == f.part)
+				return part.value("controllers", Json::array());
+		return Json::array();
+	};
+	const auto hasPoint = [&](const std::string& type)
+	{
+		const Json note = f.note(off);
+		if (note.is_null())
+			return false;
+		for (const Json& point : note.value("expressions", Json::array()))
+			if (point.at("type") == type)
+				return std::abs(point.at("value").get<double>() - 1.0) < 0.01 && point.at("position") == 30;
+		return false;
+	};
+	REQUIRE(controllers().size() == 1);
+	rightClick(of(noteSelector(off)));
+	REQUIRE(visible("#key-note-menu"));
+	CHECK(!disabled("menuitem[note-action=convertToNoteExpression]"));
+	choose("#key-note-expression-submenu", "menuitem[note-action=convertToNoteExpression]");
+	REQUIRE(f.app.waitUntil([&] { return hasPoint("cc74") && controllers().empty(); }));
+	CHECK(stepName() == "Convert to note expression");
+	CHECK(f.selection().empty());
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return controllers().size() == 1 && !hasPoint("cc74"); }));
+	const Json restored = f.note(off);
+	REQUIRE(!restored.is_null());
+	const Json expressions = restored.value("expressions", Json::array());
+	CHECK(expressions.size() == 1);
+	CHECK(expressions.at(0).at("type") == "tuning");
 }

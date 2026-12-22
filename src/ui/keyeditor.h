@@ -71,7 +71,8 @@ namespace gnubase::ui
 	// inPlace:<track>) the keyboard sits in its track's row of the track list instead, beside the editor, which
 	// setKeysHost gives it; the grid then takes the whole width. A right click in the note display opens
 	// the toolbox #key-editor-toolbox, the toolbar's tools at the mouse, as in the event display (p. 65): with
-	// the user setting ui.toolboxOnRightClick, else with a modifier key; the key editor has no context menu yet.
+	// the user setting ui.toolboxOnRightClick, else with a modifier key; the other right click opens the note context
+	// menu #key-note-menu.
 	// show() gives it the project and the engine's editor view
 	// whenever they change; the selection is the view's (editor.set selection), and every edit goes to the engine as
 	// note.* commands, those of several parts in one history.transaction. Use it on the UI thread; the binding must
@@ -214,7 +215,7 @@ namespace gnubase::ui
 		// note clicked (if it isn't selected) or on the selection, without changing the selection. rightPress records
 		// what the right click was on and refreshes the menu; updateNoteMenu disables the items that cannot run now;
 		// noteMenuAction runs an item's action, noteMenuNotes resolves the notes it acts on, and pastePart is the
-		// editable part the Paste lands in. renderNoteMenu fills the Articulations submenu.
+		// editable part at the project cursor that Paste lands in. renderNoteMenu fills the Articulations submenu.
 		void rightPress(Rml::Event& event);
 		void renderNoteMenu();
 		void updateNoteMenu();

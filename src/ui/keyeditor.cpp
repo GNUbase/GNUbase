@@ -584,6 +584,7 @@ namespace gnubase::ui
 		m_lanes =
 			std::make_unique<ControllerLanes>(binding, m_strings, *root.QuerySelector(".controller-lanes"), m_name);
 		m_lanes->setFeedback([this](std::optional<int> pitch, int velocity) { sound(pitch, velocity); });
+		m_lanes->setCursorChanged([this] { updateNoteMenu(); });
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		std::string items;
@@ -855,6 +856,8 @@ namespace gnubase::ui
 			}));
 		m_subscriptions.push_back(
 			m_binding.on("rangeClipboard.changed", [this](const engine::Event&) { askClipboard(); }));
+		// A new project empties the lane clipboard without laneClipboard.changed, and an editor outlives it.
+		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { askClipboard(); }));
 		askClipboard();
 	}
 
@@ -2759,7 +2762,7 @@ namespace gnubase::ui
 
 	const KeyEditor::Part* KeyEditor::pastePart() const
 	{
-		return partAt(std::llround(m_noteMenuAt.first));
+		return partAt(m_lanes->cursorTicks());
 	}
 
 	void KeyEditor::renderNoteMenu()
@@ -2893,13 +2896,13 @@ namespace gnubase::ui
 		const std::vector<const Note*> notes = noteMenuNotes();
 		if (action == "paste")
 		{
-			const Part* part = pastePart();
+			const int64_t at = m_lanes->cursorTicks();
+			const Part* part = partAt(at);
 			if (part == nullptr)
 				return;
-			const int64_t position = std::max<int64_t>(snap(m_noteMenuAt.first, false) - part->start, 0);
 			edit("Paste",
-				Json::array(
-					{{{"command", "note.paste"}, {"parameters", {{"part", part->id}, {"position", position}}}}}));
+				Json::array({{{"command", "note.paste"},
+					{"parameters", {{"part", part->id}, {"position", at - part->start}}}}}));
 			return;
 		}
 		if (notes.empty())

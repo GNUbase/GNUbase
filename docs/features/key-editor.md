@@ -275,15 +275,16 @@ keys, so Delete deletes the notes, not the project window's selected events.
   Up, Move Down, Move Up More and Move Down More), Note Expression (Edit Note Expression, Convert to Note Expression;
   not in the drum editor) and Articulations (the track's map's attributes of the first target note, checked when it has
   them). Items that cannot run are disabled: an empty target for the note edits, nothing copied for Paste, no unmuted or
-  muted note for Mute or Unmute, a pitch outside 0-127 for a transposition, or no editable part. Paste puts the copied
-  notes at the clicked time, in the part there, as new notes keeping their spacing and every field. Cut and Delete act
-  on the notes of every part in one undo step ("Cut", "Remove notes"); Copy changes nothing in the project; Mute and
-  Unmute are one `note.set` step ("Change notes"); Quantize is `quantize.apply` on the target notes ("Quantize");
-  Transpose is `note.move` ("Change notes"); Edit Note Expression opens the expression editor on the clicked note or the
-  selection without selecting it; Convert to Note Expression is `noteExpression.convert` on their parts; choosing an
-  attribute toggles it with `note.set` ("Change notes"). The menu's text comes from the string table (`keyEditorMenu.*`,
-  `menu.edit.*`, `menu.midi.*` and `toolbar.*`). The drum editor has the same context menu without Note Expression,
-  finding its diamonds by time and row under the mouse when a scrolled one doesn't hit-test as its note.
+  muted note for Mute or Unmute, a pitch outside 0-127 for a transposition, or no editable part at the project cursor
+  for Paste. Paste puts the copied notes at the project cursor, in the editable part there, as new notes keeping their
+  spacing and every field. Cut and Delete act on the notes of every part in one undo step ("Cut", "Remove notes"); Copy
+  changes nothing in the project; Mute and Unmute are one `note.set` step ("Change notes"); Quantize is `quantize.apply`
+  on the target notes ("Quantize"); Transpose is `note.move` ("Change notes"); Edit Note Expression opens the expression
+  editor on the clicked note or the selection without selecting it; Convert to Note Expression is
+  `noteExpression.convert` on their parts; choosing an attribute toggles it with `note.set` ("Change notes"). The menu's
+  text comes from the string table (`keyEditorMenu.*`, `menu.edit.*`, `menu.midi.*` and `toolbar.*`). The drum editor
+  has the same context menu without Note Expression, finding its diamonds by time and row under the mouse when a
+  scrolled one doesn't hit-test as its note.
 - **Event Colors** (pp. 1133-1134, [colors.md](colors.md)): the toolbar's `#key-event-colors` opens
   `#key-event-colors-menu`, which sets the view's `eventColors`: Velocity (at first), Pitch, Channel, Part, Grid Match,
   Sound Slot, Voice or Scale/Chords, and Setup for the schemes with colors of their own but Part and Sound Slot. The
@@ -429,6 +430,7 @@ the info line's Range Start, Range End and Range Length (p. 1199).
   the rows scrolling under a resting mouse, and clears off the note display or out of the window; the in-place editor
   lights the key in the track row's keyboard.
 - `tests/keyeditor_ui_tests.cpp` and `tests/drumeditor_ui_tests.cpp`: the note display's context menu on clicked and
-  selected notes (Cut, Copy, Paste, Delete, Mute, Unmute, Quantize, Transpose, articulation and expression actions), its
-  disabled states, undo steps and unchanged selection; in the drum editor the menu without Note Expression, on its
+  selected notes (Cut, Copy, Paste at the project cursor, Delete, Mute, Unmute, Quantize, Transpose, articulation and
+  expression actions, Convert to Note Expression), its disabled states (Paste with the cursor outside the parts and
+  after a new project), undo steps and unchanged selection; in the drum editor the menu without Note Expression, on its
   notes.
