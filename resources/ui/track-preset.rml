@@ -3,8 +3,9 @@
      the document's mode and tracks. Save names a preset of the selected tracks (track.savePreset), with MIDI tracks
      their channel and patch or only one of them (p. 238); Load applies the
      preset chosen to them (track.loadPreset), listing only the presets of their types; Add adds the tracks of the
-     preset chosen below the first of them, or at the bottom (track.addFromPreset). The engine's message shows when it
-     refuses, and after Save the media files that are missing (track.savePreset's missing). -->
+     preset chosen below the first of them, or at the bottom (track.addFromPreset). Load and Add also rename and remove
+     the chosen preset (track.renamePreset, track.removePreset). The engine's message shows when it refuses, and after
+     Save the media files that are missing (track.savePreset's missing). -->
 <rml>
 <head>
 	<title>Track Preset</title>
@@ -26,9 +27,19 @@
 			margin-right: 8dp;
 		}
 
-		#preset-name, #preset-list, #preset-keep
+		#preset-name, #preset-list, #preset-keep, #preset-rename-name
 		{
 			flex: 1;
+		}
+
+		#preset-manage-row button, #preset-rename-row button
+		{
+			margin-left: 6dp;
+		}
+
+		#preset-manage-row.hidden, #preset-rename-row.hidden
+		{
+			display: none;
 		}
 
 		.buttons
@@ -55,9 +66,43 @@
 			return result ~= nil and tostring(result) or ""
 		end
 
+		-- Load lists the presets for the selected tracks' types, in their order (reference manual p. 241), with
+		-- what a preset that keeps only one of them keeps of MIDI tracks.
+		function dialog.refresh(document, preferred)
+			local keeps = {channel = gnubase.ui.translate{id="preset.keepsChannel"},
+				patch = gnubase.ui.translate{id="preset.keepsPatch"}}
+			local entries = {}
+			for _, preset in ipairs(gnubase.track.presets().presets) do
+				if dialog.mode == "add" or table.concat(preset.tracks, ",") == table.concat(dialog.types, ",") then
+					entries[#entries + 1] = preset
+				end
+			end
+			local selected = nil
+			if preferred ~= nil then
+				for _, preset in ipairs(entries) do
+					if preset.name == preferred then
+						selected = preferred
+					end
+				end
+			end
+			if selected == nil and #entries > 0 then
+				selected = entries[1].name
+			end
+			local options = {}
+			for _, preset in ipairs(entries) do
+				local mark = preset.name == selected and " selected" or ""
+				options[#options + 1] = '<option value="' .. escape(preset.name) .. '"' .. mark ..
+					' data-i18n-user="">' .. escape(preset.name) .. escape(keeps[preset.keeps] or "") .. "</option>"
+			end
+			document:GetElementById("preset-row").inner_rml =
+				'<label for="preset-list">' .. escape(gnubase.ui.translate{id="preset.preset"}) ..
+				'</label><select id="preset-list">' .. table.concat(options) .. "</select>"
+		end
+
 		function dialog.load(document)
 			dialog.mode = document:GetAttribute("mode") or "save"
 			dialog.saved = false
+			dialog.renaming = nil
 			dialog.tracks = {}
 			for id in (document:GetAttribute("tracks") or ""):gmatch("%d+") do
 				dialog.tracks[#dialog.tracks + 1] = math.tointeger(tonumber(id))
@@ -65,6 +110,8 @@
 			local titles = {save = gnubase.ui.translate{id="preset.saveTitle"},
 				load = gnubase.ui.translate{id="preset.loadTitle"}, add = gnubase.ui.translate{id="preset.addTitle"}}
 			document:GetElementById("preset-title").inner_rml = escape(titles[dialog.mode])
+			document:GetElementById("preset-manage-row"):SetClass("hidden", dialog.mode == "save")
+			document:GetElementById("preset-rename-row"):SetClass("hidden", true)
 			local types = {}
 			if dialog.mode ~= "add" then
 				local byId = {}
@@ -75,6 +122,7 @@
 					types[index] = byId[id]
 				end
 			end
+			dialog.types = types
 			local keepRow = document:GetElementById("preset-keep-row")
 			keepRow:SetClass("row", false)
 			keepRow.inner_rml = ""
@@ -98,23 +146,67 @@
 				document:GetElementById("preset-name"):Focus()
 				return
 			end
-			-- Load lists the presets for the selected tracks' types, in their order (reference manual p. 241), with
-			-- what a preset that keeps only one of them keeps of MIDI tracks.
-			local keeps = {channel = gnubase.ui.translate{id="preset.keepsChannel"},
-				patch = gnubase.ui.translate{id="preset.keepsPatch"}}
-			local options = {}
-			for _, preset in ipairs(gnubase.track.presets().presets) do
-				if dialog.mode == "add" or table.concat(preset.tracks, ",") == table.concat(types, ",") then
-					options[#options + 1] = '<option value="' .. escape(preset.name) .. '" data-i18n-user="">' ..
-						escape(preset.name) .. escape(keeps[preset.keeps] or "") .. "</option>"
-				end
+			dialog.refresh(document)
+		end
+
+		function dialog.startRename(document)
+			local name = value(document, "preset-list")
+			if name == "" then
+				document:GetElementById("preset-message").inner_rml =
+					escape(gnubase.ui.translate{id="preset.noPreset"})
+				return
 			end
-			document:GetElementById("preset-row").inner_rml =
-				'<label for="preset-list">' .. escape(gnubase.ui.translate{id="preset.preset"}) ..
-				'</label><select id="preset-list">' .. table.concat(options) .. "</select>"
+			dialog.renaming = name
+			document:GetElementById("preset-message").inner_rml = ""
+			document:GetElementById("preset-rename-name"):SetAttribute("value", name)
+			document:GetElementById("preset-rename-row"):SetClass("hidden", false)
+			document:GetElementById("preset-rename-name"):Focus()
+		end
+
+		function dialog.finishRename(document)
+			local oldName = dialog.renaming
+			if oldName == nil then
+				return
+			end
+			local newName = value(document, "preset-rename-name")
+			local ok, problem = pcall(gnubase.track.renamePreset, {name = oldName, newName = newName})
+			if not ok then
+				document:GetElementById("preset-message").inner_rml = escape(problem)
+				return
+			end
+			dialog.renaming = nil
+			document:GetElementById("preset-rename-row"):SetClass("hidden", true)
+			document:GetElementById("preset-message").inner_rml = ""
+			dialog.refresh(document, newName)
+		end
+
+		function dialog.cancelRename(document)
+			dialog.renaming = nil
+			document:GetElementById("preset-rename-row"):SetClass("hidden", true)
+			document:GetElementById("preset-message").inner_rml = ""
+		end
+
+		function dialog.remove(document)
+			local name = value(document, "preset-list")
+			if name == "" then
+				document:GetElementById("preset-message").inner_rml =
+					escape(gnubase.ui.translate{id="preset.noPreset"})
+				return
+			end
+			local ok, problem = pcall(gnubase.track.removePreset, {name = name})
+			if not ok then
+				document:GetElementById("preset-message").inner_rml = escape(problem)
+				return
+			end
+			document:GetElementById("preset-message").inner_rml = ""
+			dialog.refresh(document)
 		end
 
 		function dialog.confirm(document)
+			if dialog.renaming ~= nil then
+				dialog.finishRename(document)
+				return
+			end
 			if dialog.saved then
 				document:Close()
 				return
@@ -162,6 +254,20 @@
 	<dialog id="track-preset-dialog">
 		<div class="dialog-titlebar" id="preset-title" data-i18n="preset.title"/>
 		<div class="row" id="preset-row"/>
+		<div id="preset-manage-row" class="hidden">
+			<div class="row">
+				<button id="preset-rename" onclick="TrackPreset.startRename(document)" data-i18n="preset.renameDialogTitle">Rename Preset</button>
+				<button id="preset-remove" onclick="TrackPreset.remove(document)" data-i18n="common.remove">Remove</button>
+			</div>
+		</div>
+		<div id="preset-rename-row" class="hidden">
+			<div class="row">
+				<label for="preset-rename-name" data-i18n="common.name">Name</label>
+				<input type="text" id="preset-rename-name"/>
+				<button id="preset-rename-ok" onclick="TrackPreset.finishRename(document)" data-i18n="common.ok">OK</button>
+				<button id="preset-rename-cancel" onclick="TrackPreset.cancelRename(document)" data-i18n="common.cancel">Cancel</button>
+			</div>
+		</div>
 		<div id="preset-keep-row"/>
 		<div class="row" id="preset-message"/>
 		<div class="row buttons">

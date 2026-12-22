@@ -212,8 +212,9 @@ namespace
 		test::FakeUi ui{{{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1080}, 1.0F}}};
 		ui::WindowId main = ui.shell.open({}).id();
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
-		ui::Docking docking{
-			engine, binding, ui.shell, std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
+		ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
+		ui::Docking docking{engine, binding, ui.shell, strings,
+			std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
 	};
 }
 
@@ -998,6 +999,8 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	CHECK(lowerHeight == 200);
 	const std::vector<std::string> inspectorOrder = docking.sections("project", "inspector");
 	CHECK(inspectorOrder.front() == inspector.back());
+	// The channel strip's sections are hidden by default; notepad was hidden above.
+	const std::vector<std::string> hidden{"pre", "eq", "strip", "notepad"};
 
 	// The project window's document and the panel window's are loaded again, once for each file that changes. What
 	// the panels' create returned for the old documents goes, and they fill the new ones.
@@ -1021,7 +1024,10 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 		CHECK(docking.sections("project", "inspector") == inspectorOrder);
 		CHECK(sections(app, ".inspector [sections=inspector]", true) == inspectorOrder);
 		for (const Json& section : elements(app, ".inspector [sections=inspector] > [section]"))
-			CHECK(has(section, "hidden") == (section.at("attributes").at("section") == "notepad"));
+		{
+			const auto id = section.at("attributes").at("section").get<std::string>();
+			CHECK(has(section, "hidden") == (std::count(hidden.begin(), hidden.end(), id) == 1));
+		}
 		CHECK(shown(app, "#lower-zone"));
 	}
 
@@ -1815,8 +1821,9 @@ namespace
 		ui::Window& mainWindow = ui.shell.open({});
 		ui::WindowId main = mainWindow.id();
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
-		ui::Docking docking{
-			engine, binding, ui.shell, std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
+		ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
+		ui::Docking docking{engine, binding, ui.shell, strings,
+			std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
 		Rml::ElementDocument* document = nullptr;
 		std::shared_ptr<int> alive = std::make_shared<int>(0);
 	};

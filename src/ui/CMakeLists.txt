@@ -24,6 +24,7 @@ add_library(gnubase-ui STATIC
 	automationtracks.cpp
 	canvas.cpp
 	canvas.h
+	channelstrip.h
 	chordpads.cpp
 	chordpads.h
 	clickpatterneditor.cpp

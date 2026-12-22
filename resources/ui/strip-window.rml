@@ -21,9 +21,9 @@
 <body data-i18n-help="help.dialog.stripWindow" class="docking">
 	<div id="strip" class="strip"/>
 	<menu id="strip-menu">
-		<menuitem type="toggle" strip-place="top">Dock at Top</menuitem>
-		<menuitem type="toggle" strip-place="bottom">Dock at Bottom</menuitem>
-		<menuitem type="toggle" strip-place="floating">Float in Window</menuitem>
+		<menuitem type="toggle" strip-place="top" data-i18n="docking.dockTop">Dock at Top</menuitem>
+		<menuitem type="toggle" strip-place="bottom" data-i18n="docking.dockBottom">Dock at Bottom</menuitem>
+		<menuitem type="toggle" strip-place="floating" data-i18n="docking.float">Float in Window</menuitem>
 	</menu>
 </body>
 </rml>

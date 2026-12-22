@@ -29,6 +29,7 @@ namespace Rml
 namespace gnubase::ui
 {
 	class KeyCommands;
+	class StringTable;
 
 	// Asks the docking system to arrange element's sections (Docking::arrangeSections) through the event
 	// g_sectionsAddedEvent, which bubbles to the document: for code that builds containers of sections or setup panes
@@ -125,8 +126,8 @@ namespace gnubase::ui
 	public:
 		// panelWindow is the document for panels in windows of their own, with an element #panel-content; hiddenWindows
 		// opens those windows hidden, for tests.
-		Docking(engine::Engine& engine, EngineBinding& binding, Shell& shell, std::filesystem::path panelWindow,
-			bool hiddenWindows = false);
+		Docking(engine::Engine& engine, EngineBinding& binding, Shell& shell, const StringTable& strings,
+			std::filesystem::path panelWindow, bool hiddenWindows = false);
 		~Docking() override;
 		Docking(const Docking&) = delete;
 		Docking& operator=(const Docking&) = delete;
@@ -381,6 +382,7 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		Shell& m_shell;
+		const StringTable& m_strings;
 		std::filesystem::path m_panelWindow;
 		bool m_hiddenWindows = false;
 		// g_documentReloadEvent, made once: the destructor removes listeners without allocating

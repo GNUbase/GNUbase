@@ -2317,6 +2317,40 @@ namespace gnubase::engine
 		}
 	};
 
+	// One layer of a layered instrument (#1854, docs/features/layered-instruments.md): an instrument track that plays
+	// the notes of the layered instrument's source that this filter lets through, as it receives them from the source.
+	struct InstrumentLayer
+	{
+		ObjectId track = 0;
+		int keyLow = 0; // the note range that passes, MIDI keys 0 to 127
+		int keyHigh = 127;
+		int velocityLow = 1; // the velocity range that passes, MIDI 1.0 velocities 1 to 127
+		int velocityHigh = 127;
+		int transpose = 0;          // semitones added to a note that passes, which plays nothing beyond 0 to 127
+		uint16_t channels = 0xFFFF; // the MIDI channels that pass: bit n is channel n + 1
+
+		bool operator==(const InstrumentLayer& other) const
+		{
+			return std::tie(track, keyLow, keyHigh, velocityLow, velocityHigh, transpose, channels) ==
+				std::tie(other.track, other.keyLow, other.keyHigh, other.velocityLow, other.velocityHigh,
+					other.transpose, other.channels);
+		}
+	};
+
+	// Several instruments played from one track: the MIDI track source holds the parts, the instrument tracks of the
+	// layers play them, in the folder track with a group channel that sums them. Identified by its folder's id.
+	struct LayeredInstrument
+	{
+		ObjectId folder = 0;
+		ObjectId source = 0;
+		std::vector<InstrumentLayer> layers;
+
+		bool operator==(const LayeredInstrument& other) const
+		{
+			return folder == other.folder && source == other.source && layers == other.layers;
+		}
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct Project
 	{
@@ -2370,6 +2404,7 @@ namespace gnubase::engine
 		std::map<ObjectId, DrumMap> drumMaps; // a new project has the GM Map (#129)
 		std::map<ObjectId, ArticulationMap> articulationMaps; // (#175)
 		std::map<ObjectId, Pattern> patterns;                 // the pattern editor's (#181)
+		std::vector<LayeredInstrument> layered;               // the layered instruments (#1854)
 		// The project input transformer's modules, which the MIDI and instrument tracks whose input transformer is in
 		// project mode share (#178).
 		midi::InputTransformerModules inputTransformer;
