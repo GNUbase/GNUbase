@@ -5,7 +5,8 @@
      applies it; one without starts at once. Its Lua runs clip.addProcess, or clip.removeProcess with all, for one
      section after the other, since a running job fails when the project changes, and closes once all are done. A clip
      that fails stops it with the job's error; OK goes on with that clip. Cancel, or closing it otherwise, cancels the
-     running job; the clips done before stay processed. -->
+     running job; the clips done before stay processed. When something outside the selection uses an event's clip too, it
+     asks first whether the selected events get new versions of the clip or all its users change (#2870, p. 575). -->
 <rml>
 <head>
 	<title>Audio Process</title>
@@ -15,7 +16,7 @@
 			width: 400dp;
 		}
 
-		#audio-process-clip, #audio-process-fields, .row
+		#audio-process-clip, #audio-process-fields, #audio-process-question, .row
 		{
 			margin: 8dp 12dp 0 12dp;
 		}
@@ -40,6 +41,21 @@
 		.row
 		{
 			display: flex;
+		}
+
+		#audio-process-question, #audio-process-new-version, #audio-process-continue, .asking #audio-process-ok
+		{
+			display: none;
+		}
+
+		.asking #audio-process-question
+		{
+			display: block;
+		}
+
+		.asking #audio-process-new-version, .asking #audio-process-continue
+		{
+			display: inline-block;
 		}
 
 		#audio-process-message
@@ -161,10 +177,29 @@
 			end
 		end
 
+		-- The clips of the selected events that something else uses too: another event, a sampler track or a drum pad.
+		local function sharedClips(document)
+			local selected, shared = {}, {}
+			if tostring(document:GetAttribute("clips") or "") ~= "" then
+				return shared -- the pool's clips are processed for all their users
+			end
+			for _, source in ipairs(dialog.sources) do
+				selected[source.clip] = (selected[source.clip] or 0) + 1
+			end
+			for _, clip in ipairs(gnubase.pool.get().clips) do
+				shared[clip.id] = selected[clip.id] ~= nil and clip.used > selected[clip.id]
+			end
+			return shared
+		end
+
 		-- The sections to process, by clip and start. Sections of a clip that overlap, as shared copies of an event
-		-- have, become one, so that none is processed twice; Remove Processing takes each processed clip once.
-		local function sections(document)
-			local sources = analysisSources(document)
+		-- have, become one, so that none is processed twice; Remove Processing takes each processed clip once. Each
+		-- event of a clip in versions gets a section, and a new version of the clip, of its own.
+		local function sections(versions)
+			local sources = dialog.sources
+			for _, source in ipairs(sources) do
+				source.event = versions[source.clip] and source.id or nil
+			end
 			if dialog.process == "remove" then
 				local processed = {}
 				for _, clip in ipairs(gnubase.project.get().clips) do
@@ -173,7 +208,7 @@
 				local clips = {}
 				for _, source in ipairs(sources) do
 					if processed[source.clip] then
-						processed[source.clip] = false
+						processed[source.clip] = source.event ~= nil
 						clips[#clips + 1] = source
 					end
 				end
@@ -187,7 +222,7 @@
 			for _, source in ipairs(sources) do
 				local previous = found[#found]
 				local finish = source.offset + source.length
-				if previous and previous.clip == source.clip and source.offset < previous.finish then
+				if previous and previous.clip == source.clip and not source.event and source.offset < previous.finish then
 					previous.finish = math.max(previous.finish, finish)
 				else
 					source.finish = finish
@@ -195,6 +230,27 @@
 				end
 			end
 			return found
+		end
+
+		local function setSections(versions)
+			dialog.sections = sections(versions)
+			-- Translated once here: looking strings up from a job event handler would dispatch events again.
+			dialog.indexText = {}
+			for index = 1, #dialog.sections do
+				dialog.indexText[index] = gnubase.ui.translate{id = "audioProcess.index",
+					arguments = {index = tostring(index), count = tostring(#dialog.sections)}}
+			end
+		end
+
+		-- Whether a section's event still plays its clip: in a shared copy of an audio part, it got its new version with
+		-- its counterpart in another copy.
+		local function current(section)
+			for _, event in ipairs(section.event and gnubase.project.get().audioEvents or {}) do
+				if event.id == section.event then
+					return event.clip == section.clip
+				end
+			end
+			return true
 		end
 
 		local function show(document)
@@ -206,25 +262,59 @@
 		-- Processes the section at index, and then the next one.
 		local function run(document)
 			local section = dialog.sections[dialog.index]
-			local command, parameters = gnubase.clip.removeProcess, {clip = section.clip, all = true}
-			if dialog.process ~= "remove" then
-				command = gnubase.clip.addProcess
-				parameters = {clip = section.clip, type = dialog.process, settings = dialog.settings,
-					start = section.offset, ["end"] = section.finish}
-			end
-			show(document)
-			dialog.job.start(command, parameters, function(ok, failure)
-				if not ok then
-					element(document, "message").inner_rml =
-						'<span data-i18n-user="">' .. escape(failure) .. "</span>"
-					enable(element(document, "ok"), #dialog.form > 0)
-				elseif dialog.index == #dialog.sections then
+			local function proceed()
+				if dialog.index == #dialog.sections then
 					document:Close()
 				else
 					dialog.index = dialog.index + 1
 					run(document)
 				end
+			end
+			if not current(section) then
+				proceed()
+				return
+			end
+			local command, parameters = gnubase.clip.removeProcess, {all = true}
+			if dialog.process ~= "remove" then
+				command = gnubase.clip.addProcess
+				parameters = {type = dialog.process, settings = dialog.settings, start = section.offset,
+					["end"] = section.finish}
+			end
+			if section.event then
+				parameters.event, parameters.sharedCopies = section.event, "newVersion"
+			else
+				parameters.clip = section.clip
+			end
+			show(document)
+			dialog.job.start(command, parameters, function(ok, failure)
+				if ok then
+					proceed()
+					return
+				end
+				element(document, "message").inner_rml = '<span data-i18n-user="">' .. escape(failure) .. "</span>"
+				enable(element(document, "ok"), #dialog.form > 0)
 			end)
+		end
+
+		-- Starts, or asks for New Version or Continue first when something else uses one of the clips.
+		local function start(document)
+			for _, section in ipairs(dialog.sections) do
+				if dialog.shared[section.clip] then
+					element(document, "message").inner_rml = ""
+					document:GetElementById("audio-process"):SetClass("asking", true)
+					return
+				end
+			end
+			run(document)
+		end
+
+		function dialog.answer(document, newVersion)
+			document:GetElementById("audio-process"):SetClass("asking", false)
+			if newVersion then
+				setSections(dialog.shared)
+			end
+			dialog.shared = {} -- answered for all sections
+			run(document)
 		end
 
 		function dialog.ok(document)
@@ -240,23 +330,19 @@
 				dialog.last[dialog.process] = shown
 			end
 			enable(element(document, "ok"), false)
-			run(document)
+			start(document)
 		end
 
 		function dialog.load(document)
 			dialog.process = tostring(document:GetAttribute("process"))
 			dialog.filled = false
 			dialog.index = 1
-			dialog.sections = sections(document)
+			dialog.sources = analysisSources(document)
+			dialog.shared = sharedClips(document)
+			setSections({})
 			if #dialog.sections == 0 then
 				document:Close()
 				return
-			end
-			-- Translated once here: looking strings up from a job event handler would dispatch events again.
-			dialog.indexText = {}
-			for index = 1, #dialog.sections do
-				dialog.indexText[index] = gnubase.ui.translate{id = "audioProcess.index",
-					arguments = {index = tostring(index), count = tostring(#dialog.sections)}}
 			end
 			local marker = "\1"
 			local progress = gnubase.ui.translate{id = "audioProcess.processing", arguments = {percent = marker}}
@@ -308,10 +394,14 @@
 		<div class="dialog-titlebar" id="audio-process-title" data-i18n="menu.audio.processes">Processes</div>
 		<div id="audio-process-clip"/>
 		<div id="audio-process-fields" onchange="AudioProcess.update(document)"/>
+		<div id="audio-process-question" data-i18n="sampleEditor.sharedCopiesQuestion">Another event or instrument uses this
+			clip. Create a new version for this event, or continue to edit all shared copies?</div>
 		<div class="row">
 			<div id="audio-process-message"/>
 			<button id="audio-process-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
 			<button id="audio-process-ok" class="primary" onclick="AudioProcess.ok(document)" data-i18n="common.ok">OK</button>
+			<button id="audio-process-new-version" onclick="AudioProcess.answer(document, true)" data-i18n="sampleEditor.newVersion">New Version</button>
+			<button id="audio-process-continue" onclick="AudioProcess.answer(document, false)" data-i18n="sampleEditor.continue">Continue</button>
 		</div>
 	</dialog>
 </body>

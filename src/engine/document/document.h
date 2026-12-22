@@ -1505,6 +1505,15 @@ namespace gnubase::engine
 			forEveryInstrumentClip(entry.second, visit);
 	}
 
+	// How many audio events, those of inactive track versions included, sampler tracks and drum pads play a clip.
+	template <typename P> size_t clipUsers(const P& project, ObjectId clip)
+	{
+		size_t users = 0;
+		forEveryAudioEvent(project, [&](const auto& event) { users += event.clip == clip ? 1 : 0; });
+		forEverySamplerClip(project, [&](ObjectId id) { users += id == clip ? 1 : 0; });
+		return users;
+	}
+
 	// Whether tracks of a type can be disabled (reference manual p. 219): audio, instrument and MIDI tracks.
 	inline bool canDisable(TrackType type)
 	{

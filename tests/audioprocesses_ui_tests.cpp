@@ -121,6 +121,25 @@ namespace
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
+		// Waits for the question about a shared clip and answers it: new-version, continue or cancel.
+		void answer(const std::string& button)
+		{
+			REQUIRE(app.waitUntil([&] { return !elements("#audio-process.asking").empty(); }));
+			CHECK(elements("#audio-process-question").at(0).at("visible") == true);
+			CHECK(elements("#audio-process-ok").at(0).at("visible") == false);
+			click("#audio-process-" + button);
+		}
+
+		// The clip an audio event plays.
+		uint64_t clipOf(uint64_t id)
+		{
+			const Json project = app.call("project.get");
+			for (const Json& each : project.at("audioEvents"))
+				if (each.at("id") == id)
+					return each.at("clip").get<uint64_t>();
+			FAIL("no event " << id);
+		}
+
 		void waitClosed()
 		{
 			REQUIRE(app.waitUntil(
@@ -513,7 +532,121 @@ TEST_CASE("the audio processes take the pool's clips and the audio part editor's
 	REQUIRE(f.app.waitUntil([&] { return editor() != nullptr && editor()->selection() == std::vector{second}; }));
 	REQUIRE(f.canRun("audio.processReverse", editor()->zone()));
 	f.app.keys().run("audio.processReverse", Json::object(), f.app.main(), editor()->zone());
+	f.answer("continue"); // the part's first event plays the clip too
 	REQUIRE(f.app.waitUntil([&] { return f.processes(f.clip) == 1; }));
 	f.waitClosed();
 	checkReversed(f.played(f.clip), 6000, 7000);
+}
+
+TEST_CASE("processing one event of a shared clip asks for New Version, Continue or Cancel", "[ui]")
+{
+	Fixture f;
+	const uint64_t copy = f.addEvent(f.clip, 48000, 1000, 4000);
+	const Json before = f.app.call("project.get");
+	const size_t steps = f.undoSteps();
+	const std::string answer = GENERATE("new-version", "continue", "cancel");
+	CAPTURE(answer);
+	f.display.select({f.event});
+	f.menu("audio.processReverse");
+	f.answer(answer);
+	f.waitClosed();
+
+	const uint64_t played = f.clipOf(f.event);
+	CHECK(f.clipOf(copy) == f.clip);
+	CHECK((played != f.clip) == (answer == "new-version"));
+	if (answer != "cancel")
+		checkReversed(f.played(played), 1000, 5000);
+	if (answer != "continue")
+		CHECK(f.clipJson(f.clip) == before.at("clips").at(0));
+	CHECK(f.undoSteps() == steps + (answer == "cancel" ? 0 : 1));
+	if (answer != "cancel")
+		f.app.call("history.undo");
+	CHECK(f.app.call("project.get").at("clips") == before.at("clips"));
+	CHECK(f.app.call("project.get").at("audioEvents") == before.at("audioEvents"));
+}
+
+TEST_CASE("New Version gives each selected event of a shared clip its own, and leaves unshared clips in place", "[ui]")
+{
+	Fixture f;
+	const uint64_t second = f.addEvent(f.clip, 48000, 4000, 2000); // overlaps the first event's section
+	const uint64_t other = f.addClip("other");
+	const uint64_t alone = f.addEvent(other, 96000, 0, 2000);
+	const Json drums = f.app.call("drum.create", {{"kit", false}}).at("track").at("id");
+	f.app.call("drum.loadPad", {{"track", drums}, {"pad", 36}, {"clip", f.clip}});
+	const Json original = f.clipJson(f.clip);
+	f.display.select({f.event, second, alone});
+
+	// With settings the question comes after OK.
+	f.run("audio.processGain");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#audio-process-gain").empty(); }));
+	CHECK(f.elements("#audio-process.asking").empty());
+	f.click("#audio-process-ok");
+	f.answer("new-version");
+	f.waitClosed();
+	const uint64_t first = f.clipOf(f.event);
+	CHECK(first != f.clip);
+	CHECK(f.clipOf(second) != f.clip);
+	CHECK(f.clipOf(second) != first);
+	CHECK(f.clipOf(alone) == other);
+	CHECK(f.processes(first) == 1);
+	CHECK(f.processes(f.clipOf(second)) == 1);
+	CHECK(f.processes(other) == 1);
+	CHECK(f.clipJson(f.clip) == original); // the drum pad's
+
+	// The new versions have no other user: Remove Processing asks nothing.
+	f.run("audio.removeProcessing");
+	REQUIRE(f.app.waitUntil([&] { return f.processes(first) == 0 && f.processes(other) == 0; }));
+	f.waitClosed();
+}
+
+TEST_CASE("Remove Processing for one event of a shared clip leaves the other copies processed", "[ui]")
+{
+	Fixture f;
+	const uint64_t copy = f.addEvent(f.clip, 48000, 1000, 4000);
+	f.display.select({f.event, copy}); // all of the clip's users: no question
+	f.run("audio.processReverse");
+	REQUIRE(f.app.waitUntil([&] { return f.processes(f.clip) == 1; }));
+	f.waitClosed();
+	const Json processed = f.clipJson(f.clip);
+
+	f.display.select({f.event});
+	f.run("audio.removeProcessing");
+	f.answer("new-version");
+	f.waitClosed();
+	CHECK(f.processes(f.clipOf(f.event)) == 0);
+	checkReversed(f.played(f.clipOf(f.event)), 0, 0); // the ramp as it was
+	CHECK(f.clipOf(copy) == f.clip);
+	CHECK(f.clipJson(f.clip) == processed);
+}
+
+TEST_CASE("New Version for an event and its counterpart in a shared part processes them once", "[ui]")
+{
+	Fixture f;
+	const uint64_t outside = f.addEvent(f.clip, 192000, 1000, 4000);
+	const Json part = f.app.call("event.toPart", {{"events", {f.event}}}).at("events").at(0);
+	const Json copy =
+		f.app.call("event.copy", {{"events", {part}}, {"delta", 48000}, {"shared", true}}).at("events").at(0);
+	uint64_t counterpart = 0;
+	const Json project = f.app.call("project.get");
+	for (const Json& each : project.at("audioEvents"))
+		if (each.at("part") == copy)
+			counterpart = each.at("id").get<uint64_t>();
+	REQUIRE(counterpart != 0);
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", {part, copy}}});
+	f.app.call("editor.set", {{"editor", "window"}, {"eventSelection", {f.event, counterpart}}});
+	const auto editor = [&]() -> const ui::AudioPartEditor*
+	{
+		ui::MidiEditor* window = f.app.appUi().editorWindow();
+		return window != nullptr ? window->audioPartEditor() : nullptr;
+	};
+	REQUIRE(f.app.waitUntil([&] { return editor() != nullptr && editor()->selection().size() == 2; }));
+	f.app.keys().run("audio.processReverse", Json::object(), f.app.main(), editor()->zone());
+	f.answer("new-version");
+	f.waitClosed();
+	const uint64_t version = f.clipOf(f.event);
+	CHECK(version != f.clip);
+	CHECK(f.clipOf(counterpart) == version);
+	CHECK(f.processes(version) == 1);
+	CHECK(f.clipOf(outside) == f.clip);
+	CHECK(f.processes(f.clip) == 0);
 }

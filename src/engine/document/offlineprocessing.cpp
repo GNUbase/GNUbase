@@ -551,22 +551,33 @@ namespace gnubase::engine
 
 		// Commands
 
+		// The clip a command names, itself or by an audio event that plays it.
 		const Clip& clipOf(const Project& project, const Json& parameters)
 		{
+			require(parameters.contains("clip") != parameters.contains("event"),
+				"give a clip, or an audio event that plays it");
+			if (parameters.contains("event"))
+			{
+				const auto event = project.audioEvents.find(parameters.at("event").get<ObjectId>());
+				require(event != project.audioEvents.end(), "no audio event " + parameters.at("event").dump());
+				return project.clips.at(event->second.clip);
+			}
 			const auto id = parameters.at("clip").get<ObjectId>();
 			const auto found = project.clips.find(id);
 			require(found != project.clips.end(), "no clip " + std::to_string(id));
 			return found->second;
 		}
 
-		// Processing changes what every event of the clip plays: none may be locked, nor on a frozen track or in a
-		// locked part.
-		void requireEditable(const Project& project, const Clip& clip)
+		// Processing changes what every event of the clip plays, or with a new version only that event: none of them
+		// may be locked, nor on a frozen track or in a locked part.
+		void requireEditable(const Project& project, const Clip& clip, ObjectId newVersion)
 		{
+			const auto affected = [&](const AudioEvent& event)
+			{ return newVersion != 0 ? event.id == newVersion : event.clip == clip.id; };
 			forEveryAudioEvent(project,
 				[&](const AudioEvent& event)
 				{
-					if (event.clip != clip.id)
+					if (!affected(event))
 						return;
 					require(!event.lock, "an audio event that plays the clip is locked");
 					require(!project.trackById.at(event.track).frozen, "a track that plays the clip is frozen");
@@ -579,7 +590,7 @@ namespace gnubase::engine
 						forEveryAudioEvent(project,
 							[&](const AudioEvent& event)
 							{
-								require(event.clip != clip.id || event.part != part.id,
+								require(!affected(event) || event.part != part.id,
 									"an audio part that plays the clip is locked");
 							});
 				},
@@ -597,12 +608,20 @@ namespace gnubase::engine
 		}
 
 		// Starts the job that renders stack as clip's processes. The stack is checked; the source file is the clip's
-		// own while it has no processes, else its sourceMedia.
+		// own while it has no processes, else its sourceMedia. The command's sharedCopies says whether they become
+		// those of a new version of the clip for its event only (reference manual pp. 387-388, 575).
 		Json startRender(ProjectModel& model, Engine& engine, CommandContext& context, const Clip& clip,
 			std::vector<OfflineProcess> stack)
 		{
 			const Project& project = model.project();
-			requireEditable(project, clip);
+			const Json& given = context.parameters();
+			const std::string sharedCopies = given.value("sharedCopies", std::string());
+			require(sharedCopies != "newVersion" || given.contains("event"),
+				"a new version is for one audio event: give the event");
+			require(!given.contains("event") || !sharedCopies.empty() || clipUsers(project, clip.id) <= 1,
+				"choose sharedCopies: newVersion or all");
+			const ObjectId newVersion = sharedCopies == "newVersion" ? given.at("event").get<ObjectId>() : 0;
+			requireEditable(project, clip, newVersion);
 			const MediaFile source = project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
 			const bool render =
 				std::any_of(stack.begin(), stack.end(), [](const OfflineProcess& process) { return !process.bypass; });
@@ -616,11 +635,13 @@ namespace gnubase::engine
 			Json processes = Json::array();
 			for (const OfflineProcess& process : stack)
 				processes.push_back(toJson(process));
-			const Json parameters = {{"clip", clip.id}, {"revision", context.call("project.revision").at("revision")},
+			Json parameters = {{"clip", clip.id}, {"revision", context.call("project.revision").at("revision")},
 				{"processes", std::move(processes)}};
+			if (newVersion != 0)
+				parameters["event"] = newVersion;
 			return engine.startJob("clip.process",
-				[source, stack = std::move(stack), folder = std::move(folder), parameters](JobContext& job)
-				{ return renderStack(job, source, stack, folder, parameters); });
+				[source, stack = std::move(stack), folder = std::move(folder), parameters = std::move(parameters)](
+					JobContext& job) { return renderStack(job, source, stack, folder, parameters); });
 		}
 
 		Json applyProcessing(Project& project, CommandContext& context)
@@ -631,12 +652,19 @@ namespace gnubase::engine
 				"project changed meanwhile; process again");
 			const auto found = project.clips.find(parameters.at("clip").get<ObjectId>());
 			require(found != project.clips.end(), "no clip");
-			Clip& clip = found->second;
+			const bool newVersion = parameters.contains("event");
+			Clip clip = found->second;
+			if (newVersion)
+			{
+				clip.id = project.newId();
+				for (ClipRegion& region : clip.regions)
+					region.id = project.newId();
+			}
 			std::vector<OfflineProcess> stack;
 			for (const Json& item : parameters.at("processes"))
 			{
 				stack.push_back(offlineProcessFromJson(item, 0));
-				if (stack.back().id == 0)
+				if (newVersion || stack.back().id == 0)
 					stack.back().id = project.newId();
 			}
 			const ObjectId original = clip.sourceMedia != 0 ? clip.sourceMedia : clip.media;
@@ -654,8 +682,16 @@ namespace gnubase::engine
 				clip.media = media.id;
 			}
 			clip.processes = std::move(stack);
-			context.emit("clip.changed", {{"clip", toJson(project, clip)}});
-			return {{"clip", clip.id}, {"media", clip.media}, {"processes", toJson(project, clip).at("processes")}};
+			project.clips[clip.id] = clip;
+			const Json changed = toJson(project, clip);
+			context.emit(newVersion ? "clip.added" : "clip.changed", {{"clip", changed}});
+			if (newVersion)
+			{
+				AudioEvent& event = project.audioEvents.at(parameters.at("event").get<ObjectId>());
+				event.clip = clip.id;
+				context.emit("audioEvent.changed", {{"event", toJson(event)}});
+			}
+			return {{"clip", clip.id}, {"media", clip.media}, {"processes", changed.at("processes")}};
 		}
 	}
 
@@ -690,17 +726,24 @@ namespace gnubase::engine
 			"Renders the clip's processes, in order, from its source file into one new 32-bit float WAV file in the "
 			"media folder (the folder of recordings for a project without a file: save it first if there is none) "
 			"as a cancellable job; the source file is never written. Returns a job; its result has clip, media (the "
-			"file the clip plays now) and processes. One undo step. All events that play the clip hear it: shared "
-			"copies are processed together. Locked or frozen events refuse, and so does a change of the project "
-			"while the job runs. Emits media.added and clip.changed. Not usable inside history.transaction. ";
+			"file the clip plays now) and processes. One undo step. Give the clip, whose shared copies are processed "
+			"together, or an audio event that plays it. With an event, sharedCopies is required when another event, "
+			"sampler track or drum pad uses the clip (reference manual pp. 387-388, 575): newVersion gives only this "
+			"event a new version of the clip with the processing, whose id is the result's clip and whose processes "
+			"have ids of their own; all processes the clip for all its users. Locked or frozen events that would "
+			"change refuse, and so does a change of the project while the job runs. Emits media.added and "
+			"clip.changed, or for a new version clip.added and audioEvent.changed. Not usable inside "
+			"history.transaction. ";
+		const Json sharedCopies = {{"type", "string"}, {"enum", {"newVersion", "all"}}};
 
 		model.addEdit(engine,
 			{"clip.applyProcessing", 1,
 				"Internal offline processing job edit: makes processes the clip's stack and the rendered file the "
 				"clip's "
-				"media at revision. Engine-posted work only; clients use clip.addProcess and its siblings.",
-				objectSchema({{"clip", integer}, {"revision", integer}, {"processes", {{"type", "array"}}},
-								 {"rendered", {{"type", "object"}}}},
+				"media at revision, or with event those of a new version of the clip for that event. Engine-posted "
+				"work only; clients use clip.addProcess and its siblings.",
+				objectSchema({{"clip", integer}, {"event", integer}, {"revision", integer},
+								 {"processes", {{"type", "array"}}}, {"rendered", {{"type", "object"}}}},
 					{"clip", "revision", "processes"}),
 				objectSchema({{"clip", integer}, {"media", integer}, {"processes", {{"type", "array"}}}},
 					{"clip", "media", "processes"}),
@@ -717,9 +760,10 @@ namespace gnubase::engine
 					"start and end, in clip frames, are the section it works on "
 					"(default: the whole clip). " +
 					jobText,
-				objectSchema({{"clip", integer}, {"type", {{"type", "string"}, {"enum", processTypes()}}},
-								 {"settings", processJson}, {"start", integer}, {"end", integer}, {"index", integer}},
-					{"clip", "type"}),
+				objectSchema({{"clip", integer}, {"event", integer}, {"sharedCopies", sharedCopies},
+								 {"type", {{"type", "string"}, {"enum", processTypes()}}}, {"settings", processJson},
+								 {"start", integer}, {"end", integer}, {"index", integer}},
+					{"type"}),
 				jobResult, false},
 			[&model, &engine](CommandContext& context)
 			{
@@ -751,9 +795,10 @@ namespace gnubase::engine
 				"of them: what isn't given has its default), the section it works on with start and end, or bypass, "
 				"which plays the clip without it. " +
 					settingsText + jobText,
-				objectSchema({{"clip", integer}, {"process", integer}, {"settings", processJson}, {"start", integer},
-								 {"end", integer}, {"bypass", boolean}},
-					{"clip", "process"}),
+				objectSchema(
+					{{"clip", integer}, {"event", integer}, {"sharedCopies", sharedCopies}, {"process", integer},
+						{"settings", processJson}, {"start", integer}, {"end", integer}, {"bypass", boolean}},
+					{"process"}),
 				jobResult, false},
 			[&model, &engine](CommandContext& context)
 			{
@@ -780,7 +825,9 @@ namespace gnubase::engine
 				"the process had never been added; without processes the clip plays its original file again, "
 				"bit for bit (reference manual p. 587). " +
 					jobText,
-				objectSchema({{"clip", integer}, {"process", integer}, {"all", boolean}}, {"clip"}), jobResult, false},
+				objectSchema({{"clip", integer}, {"event", integer}, {"sharedCopies", sharedCopies},
+					{"process", integer}, {"all", boolean}}),
+				jobResult, false},
 			[&model, &engine](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
@@ -804,8 +851,9 @@ namespace gnubase::engine
 				"Moves a process of a clip's offline processing to index in the stack (reference manual p. 587): the "
 				"processes run in order. " +
 					jobText,
-				objectSchema(
-					{{"clip", integer}, {"process", integer}, {"index", integer}}, {"clip", "process", "index"}),
+				objectSchema({{"clip", integer}, {"event", integer}, {"sharedCopies", sharedCopies},
+								 {"process", integer}, {"index", integer}},
+					{"process", "index"}),
 				jobResult, false},
 			[&model, &engine](CommandContext& context)
 			{
