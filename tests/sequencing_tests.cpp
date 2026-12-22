@@ -1888,6 +1888,30 @@ TEST_CASE("a MIDI track unmuted and routed to another instrument in one change i
 		ControllerBytes{{0xC0, 5}, {0xB0, 7, 50}, {0xB0, 10, 20}, {0xB0, 7, 127}, {0xC0, 9}});
 }
 
+TEST_CASE("unmuting a MIDI track sends its values also where another track of the instrument sent later ones",
+	"[integration]")
+{
+	Song song(64);
+	// The MIDI track: CC 2 and a bank select, which play into its mute. The other track, later: CC 2 and a program.
+	song.addControllers(
+		1, {{{"position", 0}, {"number", 2}, {"value", 0.25}}, {{"position", 0}, {"number", 0}, {"value", 1.0}}});
+	const int other = song.addMidiTrack().first;
+	song.addControllers(other,
+		{{{"position", ticks(1000)}, {"number", 2}, {"value", 1.0}},
+			{{"position", ticks(1000)}, {"type", "program"}, {"number", 9}}});
+	const ObjectId channel = channelOf(song.client, song.midi);
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "channel.set", {{"channel", channel}, {"mute", true}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 1100}});
+	CHECK(controllersPlayed(song.client) == ControllerBytes{{0xB0, 2, 127}, {0xC0, 9}});
+
+	// The track's own values win at its unmute, by decision (#1140); the bank select goes out without the other track's
+	// program (automation.md).
+	run(song.client, "channel.set", {{"channel", channel}, {"mute", false}});
+	CHECK(controllersPlayed(song.client) == ControllerBytes{{0xB0, 0, 127}, {0xB0, 2, 32}});
+}
+
 TEST_CASE("a MIDI track heard again chases its pitch bend and sustain pedal", "[integration]")
 {
 	const int blockSize = GENERATE(17, 64);

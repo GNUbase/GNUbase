@@ -322,10 +322,14 @@ the old track's mute kept and releases the pedals that are down at the block's s
 a mute does, as the next project may play the same instrument (`project.revert`); in a full block the block's last
 values whose places the releases take wait for unmuting at their place among the block's events, so a later event of
 their kind replaces them (a pedal's release after its press); the rest of the channel's MIDI state stays, so the notes
-the old track let through still end with their note-offs or a mute. It only knows its own track's events: if another
-track playing the same instrument changed one of these controllers meanwhile, unmuting sets the muted track's value,
-where a chase would take the later of the two. Direct monitoring can't follow automation, so a track with mute
-automation is monitored through the graph instead ([latency-and-monitoring.md](latency-and-monitoring.md)). Processors
+the old track let through still end with their note-offs or a mute. The muted track's own latest values win at its
+unmute: if another track playing the same instrument changed one of these controllers meanwhile, unmuting sets the muted
+track's value, where a chase would take the later of the two, and a kept bank select goes out without that track's later
+program, so the instrument keeps that program and takes the bank with its next program change. This is decided (#1140):
+the reference manual chases when positioning and soloing (pp. 330-331, 1609-1610) and says nothing about what a track
+sends when it is unmuted, and the strip knows only its own track's events. Direct monitoring can't follow automation, so
+a track with mute automation is monitored through the graph instead
+([latency-and-monitoring.md](latency-and-monitoring.md)). Processors
 that don't glide get the value of each grid point at that point: instrument parameters and plugin parameters of formats
 without interpolated changes as parameter events, MIDI effect parameters as parameter events that the track's sequencer
 hands to the effect in the slot at their sample (`midi::g_effectEvents`), MIDI controller lanes as controller,
