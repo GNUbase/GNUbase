@@ -478,6 +478,20 @@ namespace gnubase::app
 				openDialog(callingWindow(), "midi-device-panel.rml", {{"device", device->get<std::string>()}});
 				return Json::object();
 			});
+		// The device panel's Edit Panel (MIDI Devices pp. 10-12): one panel of the device in the Edit Panel window.
+		m_lua.addFunction("ui.openPanelEditor",
+			[this](const Json& parameters)
+			{
+				const auto device = parameters.is_object() ? parameters.find("device") : parameters.end();
+				const auto panel = parameters.is_object() ? parameters.find("panel") : parameters.end();
+				if (device == parameters.end() || !device->is_string() || panel == parameters.end() ||
+					!panel->is_string())
+					throw std::invalid_argument(
+						"ui.openPanelEditor needs a table with a device and a panel, their names");
+				openDialog(callingWindow(), "midi-panel-editor.rml",
+					{{"device", device->get<std::string>()}, {"panel", panel->get<std::string>()}});
+				return Json::object();
+			});
 		m_keys.add({"project.inputTransformer",
 			"Opens the project input transformer, which changes what MIDI input plays on the tracks that use it.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
