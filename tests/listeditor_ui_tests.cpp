@@ -599,6 +599,31 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 	typeInto("hex", "G");
 	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
 
+	// A byte typed in the main display replaces the selected byte (p. 1258): two hexadecimal digits, the fields
+	// following it; half a byte, another click, a key that isn't hexadecimal, the F7 and a value above 127 change
+	// nothing.
+	f.click(of(byte(2)));
+	f.app.ui().text(f.window, "4");
+	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().text(f.window, "42");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	CHECK(field("hex") == "42");
+	CHECK(field("ascii") == "B");
+	f.app.ui().text(f.window, "G");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	f.app.ui().text(f.window, "80");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	f.app.ui().text(f.window, "4");
+	f.click(of(byte(3)));
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	f.click(of(byte(4)));
+	f.app.ui().text(f.window, "4");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().text(f.window, "7f");
+	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
+
 	// Insert adds a byte before the selected one, also before the F7, Delete removes the selected byte; the F0 can't be
 	// selected, the F7 not deleted, and a ninth byte starts the next line.
 	f.click(of(byte(3)));
