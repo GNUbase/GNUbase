@@ -49,6 +49,54 @@ Each of the first four returns a job whose result has `clip`, `media` and `proce
 | `stereoFlip` | `mode`: `flipLeftRight`, `leftToStereo`, `rightToStereo`, `merge` (the mean of both) or `subtract` (half of right minus left, on both) | p. 595 |
 | `pitchShift` | `semitones`, `cents`, `timeCorrection` (only `true`: the clip keeps its length), `preset` (a stretch preset, `quality`), `formants` | pp. 592-594 |
 
+## In the UI
+
+Audio > Processes (#2867) applies the processes above except `envelope`, and Audio > Remove Processing takes every
+process of the selected clips away. `src/app/appaudioprocesses.cpp` finds what they work on:
+
+| Where the command runs | What it processes |
+|---|---|
+| The project window | The selected audio events, each on the section of its clip that it plays |
+| The audio part editor, while it has the focus | Its selected events, the same way |
+| The pool, while it has the focus | The selected clips as a whole |
+| The sample editor, Process section > Processes | The selection range, or without one the event's section |
+
+An event's offset and length are frames of its source, warped or not, so a warped event processes the source frames it
+plays. Sections of a clip that overlap, as those of shared copies do, are processed once, as one section. All events
+that play the clip hear the result.
+
+| UI command | What it does |
+|---|---|
+| `audio.processFadeIn`, `audio.processFadeOut` | Asks for the curve shape |
+| `audio.processGain` | Asks for the gain |
+| `audio.processInvertPhase` | Asks for the channels; applies at once when every clip is mono (p. 591) |
+| `audio.processNormalize` | Asks for the peak level or the loudness |
+| `audio.processPitchShift` | Asks for semitones, cents, the preset and Keep Formants |
+| `audio.processStereoFlip` | Asks for the mode; enabled when every clip is stereo |
+| `audio.processRemoveDcOffset`, `audio.processReverse`, `audio.processSilence` | Applies at once |
+| `audio.removeProcessing` | `clip.removeProcess` with `all` for each processed clip |
+| `audio.makeProcessingPermanent` | `clip.makeProcessingPermanent` for each processed clip, as one undo step |
+
+They are disabled without a selection they apply to, the last two also without a processed clip in it. All but the last
+open one modal dialog, `resources/ui/audio-process.rml`, whose settings start with those last used for the process
+(p. 576). It runs one job after the other, because a job fails when the project changes while it runs, and closes when
+all are done. Each section is an undo step of its own. The dialog shows the clip's name, "(1 of 2)" with several
+sections, and the job's progress. Cancel, or closing the dialog, cancels the running job; the sections done before stay
+processed. When a job fails or the engine refuses one, for example for a locked event or a frozen track, the dialog
+shows why and stops there; with settings to change, OK goes on with that section.
+
+Make Processing Permanent asks nothing first: the reference warns there because it can't undo it, GNUbase can.
+
+```
+#audio-process                  audio-process.rml, attributes process, events or clips, and start and end
+  #audio-process-title          the process
+  #audio-process-clip           the clip processed, and "(1 of 2)" with several sections
+  #audio-process-fields         a .field per setting: #audio-process-shape, -gain, -channels, -mode, -peak, -loudness,
+                                -semitones, -cents, -preset, -formants
+  #audio-process-message        the progress, or why it failed
+  #audio-process-cancel, #audio-process-ok
+```
+
 ## Other edits and files
 
 - `track.splitToMono` gives the mono clips no processes and no source: their files are split from the processed audio.
@@ -75,9 +123,17 @@ Each of the first four returns a job whose result has `clip`, `media` and `proce
   processed clip until its processing is made permanent.
 - Processing a clip for one event only (New Version of a shared copy), a selection range over several events, favorites
   and batches, Auto Apply and Audition.
-- The offline processing window and its key commands.
+- The offline processing window with the process list, the envelope process in the UI, and their key commands.
+- One undo step for a process applied to several clips.
 
 ## Tests
+
+`tests/audioprocesses_ui_tests.cpp` drives the UI: Reverse and Normalize from the Audio menu on the part of the clip that
+the event plays, with undo; the type, settings and section that each command sends; the last used settings; overlapping
+sections processed once and several clips one after the other; progress and Cancel with a held job; the refusal for a
+locked event and a frozen track; disabled items; Remove Processing and Make Processing Permanent with undo; the sample
+editor's range, and its edits after making the processing permanent; a warped event; the pool's clips and the audio part
+editor's events. `tests/localizeddialogs_ui_tests.cpp` audits the dialog's text.
 
 `tests/offlineprocessing_tests.cpp` checks the engine: every built-in process, the refusals, job cancellation and a
 stale revision, making processing permanent with undo, saving and loading the stack with `pool.removeUnused` keeping the

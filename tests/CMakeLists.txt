@@ -50,6 +50,7 @@ add_executable(gnubase-tests
 	audiopart_tests.cpp
 	audioparteditor_tests.cpp
 	audioparteditor_ui_tests.cpp
+	audioprocesses_ui_tests.cpp
 	audioquantize_tests.cpp
 	audioquantize_ui_tests.cpp
 	automation_tests.cpp

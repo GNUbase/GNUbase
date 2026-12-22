@@ -114,7 +114,7 @@ first of them. Without either selected, Open/Close Editor closes it.
                                   .se-overview-selection, .se-overview-snap and .se-overview-view (what the display shows)
   .se-body
     .se-inspector                 Range: button.se-select[select], #se-set-locators, #se-locate, #se-loop;
-                                  Process: #se-basic-commands, #se-process-message, #se-range-region
+                                  Process: #se-basic-commands, #se-processes, #se-process-message, #se-range-region
     .se-main
       .se-canvas                  .se-timeline with #se-level-menu and ruler.se-ruler; .se-wave-area with .se-level
         .se-display               .se-grid with a .se-half-axis.se-grid-line per grid line, waveform.se-wave,
@@ -169,8 +169,10 @@ themes.
   its start, and from there to its end; Loop Selection sets the locators to it, turns cycle on and plays from its
   start.
 - **Process section** (pp. 619-620): Basic Commands (Cut, Copy, Paste, Delete, Insert Silence), Event or Range as
-  Region. Detect Silence, Spectrum Analyzer and Statistics open separate windows on the captured range, or the event
-  without one ([audio-functions.md](audio-functions.md)).
+  Region. Processes applies the audio processes to the captured range, or the event without one, and has Remove
+  Processing and Make Processing Permanent ([offline-processing.md](offline-processing.md)). Detect Silence, Spectrum
+  Analyzer and Statistics open separate windows on the captured range, or the event without one
+  ([audio-functions.md](audio-functions.md)).
 - **Layout and axes** (pp. 621-622): the ruler stays above the waveform and follows its horizontal zoom and scroll,
   using the project's time format, tempo, sample rate and the event's clip-to-project mapping; fps (User) uses
   `transport.userFramesPerSecond` and follows changes to it. The level scale beside each channel shows percentages or
@@ -238,7 +240,7 @@ The editor in the lower zone and its inspector in the left zone; Keep Editor Con
 selection; several events at once (Clip Editing Mode, Clip Display Mode, Activate Clip for Editing); Solo Editor,
 Audition, auto-scroll, the independent track loop, the toolbar's context menu and the waveform display's context menu;
 positions in the project's time format on the info line, and typing them; the clip's snap point when opened from the
-pool. Hooks for other tickets: offline processing (#141) and making a sampler track of the range; what warping doesn't
+pool. Hooks for other tickets: plug-ins as offline processes (#141) and making a sampler track of the range; what warping doesn't
 have yet is in [warp.md](warp.md).
 
 ## Checks
