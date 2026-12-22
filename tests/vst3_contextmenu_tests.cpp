@@ -664,7 +664,7 @@ TEST_CASE("a VST3 plugin's own menu entry goes through the adapter to the host's
 	// which the next instance reports.
 	triggerMenu(*plugin);
 	REQUIRE(host.ownPopups == 2);
-	plugin.reset();
+	plugin = nullptr;
 	const std::unique_ptr<plugin::Plugin> next = factory->create(factory->descriptor(0).id, host);
 	REQUIRE(next != nullptr);
 	REQUIRE(next->init());

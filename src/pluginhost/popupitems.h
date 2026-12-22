@@ -27,7 +27,11 @@ namespace gnubase::pluginhost
 			return 1;
 		if (first < 0xc2 || first > 0xf4)
 			return 0;
-		const size_t length = first < 0xe0 ? 2 : (first < 0xf0 ? 3 : 4);
+		size_t length = 2;
+		if (first >= 0xf0)
+			length = 4;
+		else if (first >= 0xe0)
+			length = 3;
 		if (text.size() < length)
 			return 0;
 		for (size_t i = 1; i < length; ++i)

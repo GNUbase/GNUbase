@@ -2363,7 +2363,7 @@ namespace gnubase::pluginhost::clap
 			std::vector<plugin::MenuItem> items;
 			if (m_hostMenuPopup != nullptr && populateContextMenu(param, items))
 				items = popupItems(std::move(items));
-			if (items.empty())
+			if (m_hostMenuPopup == nullptr || items.empty())
 			{
 				if (!m_hostContextMenu->hostContextMenuPopup(param, x, y))
 					return false;
