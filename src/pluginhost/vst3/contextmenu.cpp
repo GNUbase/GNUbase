@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "pluginhost/popupitems.h"
 #include "pluginhost/vst3/hostobjects.h"
 
 #include "public.sdk/source/vst/utility/stringconvert.h"
@@ -7,7 +8,6 @@
 #include <exception>
 #include <iterator>
 #include <memory>
-#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -55,24 +55,33 @@ namespace gnubase::pluginhost::vst3
 			out[std::min<size_t>(text.size(), 127)] = 0;
 		}
 
-		// A plugin's label as UTF-8. String128 may lack its terminator; of invalid UTF-16 only the ASCII characters
-		// stay.
+		// A plugin's label as UTF-8. String128 may lack its terminator, and the converter lets some invalid UTF-16
+		// through: unpaired surrogates become question marks, and one at the end that a pair was cut at is left out.
 		std::string labelOf(const vst::Vst::IContextMenuItem& item)
 		{
-			vst::Vst::String128 name{};
-			std::copy(std::begin(item.name), std::end(item.name) - 1, std::begin(name));
-			try
+			const auto isHigh = [](char16_t unit) { return unit >= 0xd800 && unit < 0xdc00; };
+			const auto isLow = [](char16_t unit) { return unit >= 0xdc00 && unit < 0xe000; };
+			std::u16string text;
+			for (size_t i = 0; i + 1 < std::size(item.name) && item.name[i] != 0; ++i)
+				text += static_cast<char16_t>(item.name[i]);
+			if (!text.empty() && isHigh(text.back()))
+				text.pop_back();
+			for (size_t i = 0; i < text.size(); ++i)
 			{
-				return vst::Vst::StringConvert::convert(name);
+				if (isHigh(text[i]) && isLow(text[i + 1])) // the last one isn't high
+					++i;
+				else if (isHigh(text[i]) || isLow(text[i]))
+					text[i] = u'?';
 			}
-			catch (const std::range_error&)
-			{
-				std::string text;
-				for (size_t i = 0; name[i] != 0; ++i)
-					text += name[i] > 0 && name[i] < 0x80 ? static_cast<char>(name[i]) : '?';
-				return text;
-			}
+			return vst::Vst::StringConvert::convert(text);
 		}
+
+		// The bits that only a group's start and end have: the SDK's flags for them contain a disabled entry's and a
+		// separator's as well, which a plugin may leave out.
+		constexpr vst::int32 g_groupStart =
+			vst::Vst::IContextMenuItem::kIsGroupStart & ~vst::Vst::IContextMenuItem::kIsDisabled;
+		constexpr vst::int32 g_groupEnd =
+			vst::Vst::IContextMenuItem::kIsGroupEnd & ~vst::Vst::IContextMenuItem::kIsSeparator;
 
 		bool hasFlags(const vst::Vst::IContextMenuItem& item, vst::int32 flags) noexcept
 		{
@@ -200,7 +209,12 @@ namespace gnubase::pluginhost::vst3
 				if (!onMainThread(m_mainThread) || !m_host.hostContextMenuCanPopup())
 					return vst::kResultFalse;
 				if (std::none_of(m_items.begin(), m_items.end(), [](const Entry& entry) { return entry.plugin; }))
-					return m_host.hostContextMenuPopup(m_param, x, y) ? vst::kResultOk : vst::kResultFalse;
+				{
+					if (!m_host.hostContextMenuPopup(m_param, x, y))
+						return vst::kResultFalse;
+					m_handler.dropMenu(); // it replaced one with the plugin's items
+					return vst::kResultOk;
+				}
 				if (!m_handler.canPopUpMenu())
 					return vst::kResultFalse;
 				try
@@ -220,23 +234,17 @@ namespace gnubase::pluginhost::vst3
 				using Item = vst::Vst::IContextMenuItem;
 				std::vector<plugin::MenuItem> items;
 				std::vector<MenuTarget> targets;
-				size_t open = 0;
 				for (const Entry& entry : m_items)
 				{
 					if (!entry.plugin)
 						continue;
 					plugin::MenuItem item;
-					// A group's end contains a separator's flag, and its start a disabled entry's.
-					if (hasFlags(entry.item, Item::kIsGroupEnd))
+					if (hasFlags(entry.item, g_groupEnd))
 					{
-						if (open == 0)
-							continue;
-						--open;
 						item.kind = plugin::MenuItem::Kind::EndSubmenu;
 					}
-					else if (hasFlags(entry.item, Item::kIsGroupStart))
+					else if (hasFlags(entry.item, g_groupStart))
 					{
-						++open;
 						item.kind = plugin::MenuItem::Kind::BeginSubmenu;
 						item.label = labelOf(entry.item);
 					}
@@ -255,10 +263,7 @@ namespace gnubase::pluginhost::vst3
 					}
 					items.push_back(std::move(item));
 				}
-				plugin::MenuItem end;
-				end.kind = plugin::MenuItem::Kind::EndSubmenu;
-				items.insert(items.end(), open, end);
-				return m_handler.popUpMenu(m_param, items, std::move(targets), x, y);
+				return m_handler.popUpMenu(m_param, popupItems(std::move(items)), std::move(targets), x, y);
 			}
 
 			struct Entry

@@ -703,10 +703,12 @@ namespace gnubase::plugin
 		static constexpr std::string_view extensionId() { return "gnubase.host-menu-popup"; }
 
 		// [main] Shows GNUbase's entries for the parameter (or the whole plugin: g_noParam) and `items` below them, at
-		// a position in the editor's window, in its pixels. Submenus in `items` are balanced. Returns at once, without
-		// waiting for the user: the popup's id, which is never 0 and which no other popup of this plugin gets, or 0 if
-		// GNUbase shows none. A plugin has one popup at a time: a new one replaces it, and the plugin hears nothing
-		// more of the old one.
+		// a position in the editor's window, in its pixels. Submenus in `items` are balanced, labels are valid UTF-8,
+		// and neither the items nor a label's bytes are more than 1024. Returns at once, without waiting for the user:
+		// the popup's id, which is never 0 and which no other popup of this plugin gets, or 0 if GNUbase shows none,
+		// and then a popup that is still open stays. A plugin has one popup at a time: a new one replaces it, also one
+		// without entries of the plugin (HostContextMenu::hostContextMenuPopup), and closing the editor closes it. The
+		// plugin then ignores what it hears of the old one.
 		virtual uint32_t popUpHostMenu(uint32_t param, const std::vector<MenuItem>& items, int32_t x, int32_t y) = 0;
 
 	protected:

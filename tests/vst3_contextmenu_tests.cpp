@@ -7,8 +7,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -162,8 +165,9 @@ namespace
 		return text;
 	}
 
-	// The in-process host of the VST3 module: only the editor's parameter menu, for the adapter test plugin.
-	class MenuHost final : public plugin::Host, public plugin::HostContextMenu
+	// The in-process host of the VST3 module: only the editor's parameter menu, for the adapter test plugin, and with
+	// `offerPopup` also the popup with a plugin's own entries.
+	class MenuHost final : public plugin::Host, public plugin::HostContextMenu, public plugin::HostMenuPopup
 	{
 	public:
 		void requestRestart() override {}
@@ -171,7 +175,19 @@ namespace
 		void requestCallback() override {}
 		void* extension(std::string_view id) override
 		{
+			if (offerPopup && id == plugin::HostMenuPopup::extensionId())
+				return static_cast<plugin::HostMenuPopup*>(this);
 			return offerMenu ? plugin::provide<plugin::HostContextMenu>(this, id) : nullptr;
+		}
+
+		uint32_t popUpHostMenu(
+			uint32_t param, const std::vector<plugin::MenuItem>& items, int32_t x, int32_t y) override
+		{
+			ownItems = items;
+			popupParam = param;
+			popupX = x;
+			popupY = y;
+			return ++ownPopups;
 		}
 
 		bool populateHostContextMenu(uint32_t param, std::vector<plugin::MenuItem>& items) override
@@ -209,6 +225,9 @@ namespace
 		}
 
 		bool offerMenu = true;
+		bool offerPopup = false;
+		std::vector<plugin::MenuItem> ownItems;
+		uint32_t ownPopups = 0;
 		uint32_t populated = 0xfffffffeu;
 		uint32_t performedParam = 0xfffffffeu;
 		uint32_t performedAction = 0;
@@ -512,6 +531,144 @@ TEST_CASE("a VST3 context menu's popup shows the plugin's own items and calls th
 	CHECK(alive == 0);
 	handler.menuClosed(popup.popups, true, 0);
 	CHECK(calls.size() == 1);
+}
+
+TEST_CASE("a VST3 context menu's popup gets clean labels, kinds and a limited number of items", "[unit]")
+{
+	TestListener listener;
+	TestHostMenu hostMenu;
+	TestPopup popup;
+	pluginhost::vst3::ComponentHandler handler(listener);
+	handler.setHostContextMenu(&hostMenu);
+	handler.setHostMenuPopup(&popup);
+	TestTarget target;
+	const vst::Vst::ParamID param = 7;
+	const auto menu = vst::IPtr<vst::Vst::IContextMenu>::adopt(handler.createContextMenu(nullptr, &param));
+	REQUIRE(menu.get() != nullptr);
+	const auto add = [&](const vst::Vst::IContextMenuItem& item)
+	{ REQUIRE(menu->addItem(item, &target) == vst::kResultOk); };
+	// An item whose label holds these UTF-16 units from `at` on, after as many x.
+	const auto label = [](size_t at, std::initializer_list<int> units)
+	{
+		vst::Vst::IContextMenuItem item{};
+		std::fill_n(item.name, at, static_cast<vst::Vst::TChar>('x'));
+		for (const int unit : units)
+			item.name[at++] = static_cast<vst::Vst::TChar>(unit);
+		return item;
+	};
+
+	SECTION("invalid UTF-16")
+	{
+		add(label(1, {0xd83d}));                       // a high surrogate at the end
+		add(label(1, {0xde00, 'b'}));                  // a low one alone
+		add(label(1, {0xd83d, 0xd83d, 0xde00}));       // a high one before a pair
+		add(label(126, {0xd83d, 0xde00}));             // a pair that no terminator follows
+		add(label(125, {0xd83d, 0xde00, 'b'}));        // one that just fits
+		add(label(0, {0xe4, 0x20ac, 0xd83d, 0xde00})); // 2, 3 and 4 bytes
+		REQUIRE(menu->popup(1, 2) == vst::kResultOk);
+		const std::string expected[] = {"x", "x?b", "x?\xf0\x9f\x98\x80", std::string(126, 'x'),
+			std::string(125, 'x') + "\xf0\x9f\x98\x80", "\xc3\xa4\xe2\x82\xac\xf0\x9f\x98\x80"};
+		REQUIRE(popup.items.size() == std::size(expected));
+		for (size_t i = 0; i < std::size(expected); ++i)
+		{
+			CAPTURE(i);
+			CHECK(popup.items[i].label == expected[i]);
+		}
+	}
+
+	SECTION("a group's start and end by their own flags alone")
+	{
+		using Item = vst::Vst::IContextMenuItem;
+		add(menuItem("Group", 0, Item::kIsGroupStart & ~Item::kIsDisabled));
+		add(menuItem("Entry", 1, 0));
+		add(menuItem("", 0, Item::kIsGroupEnd & ~Item::kIsSeparator));
+		REQUIRE(menu->popup(1, 2) == vst::kResultOk);
+		REQUIRE(popup.items.size() == 3);
+		CHECK(popup.items[0].kind == plugin::MenuItem::Kind::BeginSubmenu);
+		CHECK(popup.items[0].label == "Group");
+		CHECK(popup.items[1].kind == plugin::MenuItem::Kind::Entry);
+		CHECK(popup.items[2].kind == plugin::MenuItem::Kind::EndSubmenu);
+	}
+
+	SECTION("too many items")
+	{
+		add(menuItem("Group", 0, vst::Vst::IContextMenuItem::kIsGroupStart));
+		for (int i = 0; i < 1100; ++i)
+			add(menuItem("Entry", i, 0));
+		REQUIRE(menu->popup(1, 2) == vst::kResultOk);
+		REQUIRE(popup.items.size() == 1024);
+		CHECK(popup.items[1022].action == 1021);
+		CHECK(popup.items[1023].kind == plugin::MenuItem::Kind::EndSubmenu);
+	}
+}
+
+TEST_CASE("a VST3 context menu's popup without plugin items replaces the open one with some", "[unit]")
+{
+	TestListener listener;
+	TestHostMenu hostMenu;
+	TestPopup popup;
+	pluginhost::vst3::ComponentHandler handler(listener);
+	handler.setHostContextMenu(&hostMenu);
+	handler.setHostMenuPopup(&popup);
+	int alive = 0;
+	std::vector<vst::int32> calls;
+	const vst::Vst::ParamID param = 7;
+	{
+		const auto menu = vst::IPtr<vst::Vst::IContextMenu>::adopt(handler.createContextMenu(nullptr, &param));
+		auto target = std::make_unique<CountedTarget>(alive, calls);
+		const auto owned = vst::IPtr<vst::Vst::IContextMenuTarget>::adopt(target.release());
+		REQUIRE(menu->addItem(menuItem("Mine", 9, 0), owned) == vst::kResultOk);
+		REQUIRE(menu->popup(1, 2) == vst::kResultOk);
+	}
+	const auto plain = vst::IPtr<vst::Vst::IContextMenu>::adopt(handler.createContextMenu(nullptr, &param));
+	hostMenu.popupResult = false;
+	CHECK(plain->popup(1, 2) == vst::kResultFalse);
+	CHECK(alive == 1); // refused: the open one stays
+	hostMenu.popupResult = true;
+	CHECK(plain->popup(1, 2) == vst::kResultOk);
+	CHECK(alive == 0);
+	handler.menuClosed(popup.popups, true, 0);
+	CHECK(calls.empty());
+}
+
+TEST_CASE("a VST3 plugin's own menu entry goes through the adapter to the host's popup and back", "[integration]")
+{
+	const std::unique_ptr<pluginhost::Format> format = pluginhost::makeVst3Format();
+	const std::unique_ptr<plugin::Factory> factory = format->load(GNUBASE_VST3_ADAPTERTEST);
+	REQUIRE(factory->count() > 0);
+	MenuHost host;
+	host.offerPopup = true;
+	std::unique_ptr<plugin::Plugin> plugin = factory->create(factory->descriptor(0).id, host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	auto* menu = plugin::extension<plugin::MenuPopup>(*plugin);
+	REQUIRE(menu != nullptr);
+
+	triggerMenu(*plugin);
+	const std::string shown = std::string(g_hostMenuResult) + ";own=1";
+	CHECK(menuResult(*plugin) == shown);
+	CHECK(host.popups == 1); // the first one, without the plugin's entry
+	REQUIRE(host.ownPopups == 1);
+	CHECK(host.popupParam == Gain);
+	CHECK(host.popupX == 56);
+	CHECK(host.popupY == 78);
+	REQUIRE(host.ownItems.size() == 1);
+	CHECK(host.ownItems[0].label == "Mine");
+	CHECK(host.ownItems[0].enabled);
+	menu->hostMenuClosed(host.ownPopups + 1, true, host.ownItems[0].action); // another popup's id
+	CHECK(menuResult(*plugin) == shown);
+	menu->hostMenuClosed(host.ownPopups, true, host.ownItems[0].action);
+	CHECK(menuResult(*plugin) == shown + ";mine=9");
+
+	// The plugin goes while its popup is open: the adapter lets go of the target before the controller terminates,
+	// which the next instance reports.
+	triggerMenu(*plugin);
+	REQUIRE(host.ownPopups == 2);
+	plugin.reset();
+	const std::unique_ptr<plugin::Plugin> next = factory->create(factory->descriptor(0).id, host);
+	REQUIRE(next != nullptr);
+	REQUIRE(next->init());
+	CHECK(menuResult(*next) == "none");
 }
 
 TEST_CASE(

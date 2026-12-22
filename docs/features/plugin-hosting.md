@@ -165,16 +165,26 @@ parameter. `popup` asks GNUbase to show its own menu at the click (`hostContextM
 as the host's menu in [plugin-api.md](../plugin-api.md) covers. A plugin adds, reads and removes its own entries through
 the menu with its own target. While the menu holds plugin entries, `popup` goes to the host's `HostMenuPopup`, which
 shows them below GNUbase's own; the entries' actions are indices into the targets, since two targets may use the same
-tag. An entry without a target is shown disabled, a group end without a start is left out, and a group left open is
-closed. `popup` returns at once. The component handler holds the targets until the popup closes, a new one replaces it or
-the plugin terminates, so they outlive the menu and the editor, which the plugin may let go of right after `popup`; when
-the user chose one of the plugin's entries, its target runs with its tag (`MenuPopup::hostMenuClosed`). On a host
-without `HostMenuPopup`, `popup` fails while the menu holds plugin entries, so the plugin can read the host's entries
-with `getItem` and show a menu of its own. Calls off the adapter's main thread fail, and a host without
+tag. An entry without a target is shown disabled, and unpaired surrogates in a label become question marks.
+`src/pluginhost/popupitems.h`, shared with the CLAP adapter, prepares the entries for the host: a group end without a
+start is left out, a group left open is closed, and the menu is cut at 1024 items.
+
+`popup` returns before the user has chosen. This deviates from the SDK's example on purpose, whose comment expects the
+call to wait for the user: waiting would block the main thread of the host process and every plugin in it. The component
+handler therefore holds the targets, which outlive the menu that the plugin releases right after `popup`, until the
+popup closes, a new one replaces it (also one without plugin entries) or the plugin terminates. When the user chose one
+of the plugin's entries, its target runs with its tag (`MenuPopup::hostMenuClosed`).
+
+The SDK allows `executeMenuItem` only while the plugin's view exists. Closing the editor must therefore drop the targets,
+and a later choice is ignored. The adapter has no editors yet: #69 calls `ComponentHandler::dropMenu` for this before it
+removes the view.
+
+On a host without `HostMenuPopup`, `popup` fails while the menu holds plugin entries, so the plugin can read the host's
+entries with `getItem` and show a menu of its own. Calls off the adapter's main thread fail, and a host without
 `HostContextMenu` gives the plugin no menu (null from `createContextMenu`).
 
 The host's menu does not cross plugin host processes yet (#2741), as with the CLAP adapter's host context menu.
 
 The tests in `tests/vst3_contextmenu_tests.cpp` cover the item mapping, actions, popups with and without plugin entries,
-the targets' lifetime, failures and the main-thread refusals on the component handler, and through the adapter test
-plugin and its parameter trigger.
+labels, limits, the targets' lifetime, failures and the main-thread refusals on the component handler, and through the
+adapter test plugin and its parameter trigger the way to the host and back.

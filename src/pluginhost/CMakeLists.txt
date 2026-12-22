@@ -2,6 +2,7 @@
 # The VST3 adapter (vst3/vst3format.h): the only code that talks to VST3 plugins, with the VST3 SDK's interfaces and
 # module loader.
 add_library(gnubase-pluginhost-vst3 STATIC
+	popupitems.h
 	vst3/contextmenu.cpp
 	vst3/hostobjects.cpp vst3/hostobjects.h
 	vst3/presetfile.cpp vst3/presetfile.h
@@ -15,7 +16,8 @@ gnubase_target_defaults(gnubase-pluginhost-vst3)
 # The CLAP adapter (clap/clapformat.h): the only code that talks to CLAP plugins, with the CLAP SDK's headers.
 add_library(gnubase-pluginhost-clap STATIC
 	clap/clapformat.cpp clap/clapformat.h
-	clap/clapplugin.cpp clap/clapplugin.h)
+	clap/clapplugin.cpp clap/clapplugin.h
+	popupitems.h)
 target_include_directories(gnubase-pluginhost-clap PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(gnubase-pluginhost-clap PUBLIC gnubase-plugin gnubase-platform clap-sdk
 	PRIVATE gnubase-plugin-remote ${CMAKE_DL_LIBS})

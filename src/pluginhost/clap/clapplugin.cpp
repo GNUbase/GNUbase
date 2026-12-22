@@ -2,6 +2,7 @@
 #include "pluginhost/clap/clapplugin.h"
 
 #include "plugin/remote/protocol.h"
+#include "pluginhost/popupitems.h"
 
 #include <algorithm>
 #include <cctype>
@@ -2138,6 +2139,7 @@ namespace gnubase::pluginhost::clap
 
 	void ClapPlugin::guiDestroy()
 	{
+		m_popup = 0; // the editor's popup goes with it
 		if (m_gui != nullptr && m_guiCreated && m_gui->destroy != nullptr)
 			m_gui->destroy(m_plugin);
 		m_guiCreated = false;
@@ -2359,8 +2361,15 @@ namespace gnubase::pluginhost::clap
 		{
 			// The plugin's own entries go with GNUbase's, if it has any and the host can show them.
 			std::vector<plugin::MenuItem> items;
-			if (m_hostMenuPopup == nullptr || !populateContextMenu(param, items) || items.empty())
-				return m_hostContextMenu->hostContextMenuPopup(param, x, y);
+			if (m_hostMenuPopup != nullptr && populateContextMenu(param, items))
+				items = popupItems(std::move(items));
+			if (items.empty())
+			{
+				if (!m_hostContextMenu->hostContextMenuPopup(param, x, y))
+					return false;
+				m_popup = 0; // it replaced one with the plugin's entries
+				return true;
+			}
 			const uint32_t popup = m_hostMenuPopup->popUpHostMenu(param, items, x, y);
 			if (popup == 0)
 				return false; // a popup that is still open stays

@@ -136,7 +136,7 @@ namespace gnubase::pluginhost::clap
 		std::vector<plugin::RemoteControlsPage> remoteControlsPages() override;
 		bool populateContextMenu(uint32_t param, std::vector<plugin::MenuItem>& items) override;
 		bool performContextMenuAction(uint32_t param, uint32_t action) override;
-		// MenuPopup: the plugin's entries in the popup are those of its ContextMenu.
+		// MenuPopup: the plugin's entries in the popup are those of its ContextMenu. guiDestroy drops an open popup.
 		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override;
 		// Gui: floating editors only; embedded windows and parenting wait for #69.
 		bool guiIsApiSupported(plugin::WindowApi api, bool floating) const override;

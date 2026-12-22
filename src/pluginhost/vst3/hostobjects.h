@@ -182,15 +182,17 @@ namespace gnubase::pluginhost::vst3
 			vst::IPlugView* plugView, const vst::Vst::ParamID* paramID) override;
 
 		// [main] GNUbase's popup with a plugin's own entries, null while the host has none. The handler holds the
-		// targets of the open popup, whose items' actions are indices into them, until it closes: the plugin releases
-		// its menu right after IContextMenu::popup, and may close its editor meanwhile.
+		// targets of the open popup, whose items' actions are indices into them, until it closes, since the plugin
+		// releases its menu right after IContextMenu::popup.
 		void setHostMenuPopup(plugin::HostMenuPopup* popup) { m_hostMenuPopup = popup; }
 		bool canPopUpMenu() const { return m_hostMenuPopup != nullptr; }
 		bool popUpMenu(uint32_t param, const std::vector<plugin::MenuItem>& items, std::vector<MenuTarget> targets,
 			vst::UCoord x, vst::UCoord y);
 		// [main] The popup closed: calls the chosen entry's target and lets go of all of them.
 		void menuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept;
-		// [main] Lets go of the open popup's targets, before the plugin terminates.
+		// [main] Lets go of the open popup's targets, so that a later choice is ignored: when another popup replaced
+		// it, and before the plugin terminates. A target may be called only while the plugin's view exists, so closing
+		// the editor must call this before it removes the view, once the adapter has editors (#69).
 		void dropMenu() noexcept;
 
 	private:

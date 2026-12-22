@@ -642,6 +642,7 @@ namespace
 			uint32_t lastFdFlags = 0;
 			// Context menus.
 			bool contextMenuPopulateFails = false;
+			std::vector<ClapMenuItem> contextMenuItems; // a parameter's entries, instead of the usual one
 			bool contextMenuTargetNull = true;
 			uint32_t contextMenuTargetKind = 0;
 			uint32_t contextMenuTargetId = 0;
@@ -842,6 +843,20 @@ namespace
 				return false;
 			if (target != nullptr && target->kind == CLAP_CONTEXT_MENU_TARGET_KIND_PARAM)
 			{
+				for (const ClapMenuItem& item : g_record.contextMenuItems)
+				{
+					const clap_context_menu_entry_t entry{item.label.c_str(), item.enabled, item.action};
+					const clap_context_menu_submenu_t submenu{item.label.c_str(), item.enabled};
+					const void* data = nullptr;
+					if (item.kind == CLAP_CONTEXT_MENU_ITEM_ENTRY)
+						data = &entry;
+					else if (item.kind == CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU)
+						data = &submenu;
+					if (!builder->add_item(builder, item.kind, data))
+						return false;
+				}
+				if (!g_record.contextMenuItems.empty())
+					return true;
 				const clap_context_menu_check_entry_t check{"Param Checked", true, false, 14};
 				return builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY, &check);
 			}
@@ -3042,6 +3057,106 @@ TEST_CASE("a CLAP plugin's own menu entries go into the host's popup, and the ch
 	recorder::g_record.contextMenuPopulateFails = false;
 	CHECK(host.contextPopups == 1);
 	CHECK(host.lastPopupParam == plugin::g_noParam);
+
+	// The host's menu alone replaces a popup with entries, but not when the host refuses it.
+	for (const bool shown : {false, true})
+	{
+		REQUIRE(recorder::popUpHostMenu(7));
+		recorder::g_record.contextMenuPopulateFails = true;
+		host.allowContextPopup = shown;
+		CHECK(recorder::popUpHostMenu(CLAP_INVALID_ID) == shown);
+		host.allowContextPopup = true;
+		recorder::g_record.contextMenuPopulateFails = false;
+		menu->hostMenuClosed(host.menuPopups, true, 14);
+		CHECK(performed() == (shown ? 0U : 14U));
+	}
+
+	// Closing the editor drops the popup: a later choice is ignored.
+	auto* gui = plugin::extension<plugin::Gui>(*plugin);
+	REQUIRE(gui != nullptr);
+	REQUIRE(gui->guiCreate(plugin::WindowApi::X11, true));
+	REQUIRE(recorder::popUpHostMenu(7));
+	gui->guiDestroy();
+	menu->hostMenuClosed(host.menuPopups, true, 14);
+	CHECK(performed() == 0);
+}
+
+TEST_CASE("a CLAP plugin's menu entries are balanced, limited and valid UTF-8 in the host's popup", "[integration]")
+{
+	recorder::g_record.contextMenuPopulateFails = false;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	host.offerMenuPopup = true;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	using Kind = plugin::MenuItem::Kind;
+	constexpr uint32_t entry = CLAP_CONTEXT_MENU_ITEM_ENTRY;
+	constexpr uint32_t begin = CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU;
+	constexpr uint32_t end = CLAP_CONTEXT_MENU_ITEM_END_SUBMENU;
+	// The items the host is asked to show for these of the plugin.
+	const auto popUp = [&host](std::vector<recorder::ClapMenuItem> items)
+	{
+		{
+			const std::scoped_lock lock(recorder::g_record.mutex);
+			recorder::g_record.contextMenuItems = std::move(items);
+		}
+		const bool shown = recorder::popUpHostMenu(7);
+		{
+			const std::scoped_lock lock(recorder::g_record.mutex);
+			recorder::g_record.contextMenuItems.clear();
+		}
+		REQUIRE(shown);
+		return host.menuPopupItems;
+	};
+
+	SECTION("an end without a start is left out, and an open group is closed")
+	{
+		const auto items = popUp({{end, ""}, {begin, "Outer"}, {begin, "Inner"}, {entry, "Entry", true, false, 5}});
+		REQUIRE(items.size() == 5);
+		CHECK(items[0].kind == Kind::BeginSubmenu);
+		CHECK(items[0].label == "Outer");
+		CHECK(items[1].kind == Kind::BeginSubmenu);
+		CHECK(items[2].kind == Kind::Entry);
+		CHECK(items[2].action == 5);
+		CHECK(items[3].kind == Kind::EndSubmenu);
+		CHECK(items[4].kind == Kind::EndSubmenu);
+	}
+
+	SECTION("nothing but an end leaves the host's menu alone")
+	{
+		popUp({{end, ""}});
+		CHECK(host.menuPopups == 0);
+		CHECK(host.contextPopups == 1);
+	}
+
+	SECTION("the entries beyond the limit are left out, with room for the open groups' ends")
+	{
+		std::vector<recorder::ClapMenuItem> many(1022, {entry, "Entry", true, false, 1});
+		many.insert(many.begin(), {begin, "Group"});
+		many.push_back({begin, "No room for its end"});
+		many.push_back({entry, "Inside it"});
+		many.push_back({end, ""});
+		const auto items = popUp(many);
+		REQUIRE(items.size() == 1024);
+		CHECK(items[0].kind == Kind::BeginSubmenu);
+		CHECK(items[1022].kind == Kind::Entry);
+		CHECK(items[1023].kind == Kind::EndSubmenu);
+	}
+
+	SECTION("labels are cut at a character, and invalid bytes replaced")
+	{
+		const auto items = popUp({{entry, std::string(1023, 'a') + "\xc3\xa4"}, {entry, std::string(5000, 'b')},
+			{begin, "\xc3\xa4 \xe2\x82\xac \xf0\x9f\x98\x80"}, {entry, "a\xc3"}, {entry, "\xa4 \xff"},
+			{entry, "\xc0\xaf \xed\xa0\x80 \xf4\x90\x80\x80"}});
+		REQUIRE(items.size() == 7);
+		CHECK(items[0].label == std::string(1023, 'a'));
+		CHECK(items[1].label == std::string(1024, 'b'));
+		CHECK(items[2].label == "\xc3\xa4 \xe2\x82\xac \xf0\x9f\x98\x80");
+		CHECK(items[3].label == "a?");
+		CHECK(items[4].label == "? ?");
+		CHECK(items[5].label == "?? ??? ????"); // overlong, a surrogate, and beyond Unicode
+	}
 }
 
 TEST_CASE("a CLAP plugin's host context menu callbacks reach the host's HostContextMenu", "[integration]")

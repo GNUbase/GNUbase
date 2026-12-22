@@ -45,7 +45,8 @@ namespace gnubase::tests::vst3adapter
 								// IComponentHandler3, take the host's menu for Gain with createContextMenu, run the
 								// first entry's target and pop it up, then again with an entry of its own; MenuResult
 								// reports what it saw, and the tag of its own entry once that is chosen
-		MenuResult = 20,        // read only: the items and results of the last Menu trigger, as text
+		MenuResult = 20,        // read only: the items and results of the last Menu trigger, as text; before one,
+								// "none", or that a controller terminated while the host still held a menu target
 		ContextState = 21,      // read only: the process context's state flags / 2^19 at the start of each process call
 		ContextMusic = 22,      // read only: projectTimeMusic
 		ContextBar = 23,        // read only: barPositionMusic

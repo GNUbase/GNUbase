@@ -68,8 +68,10 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
     builder (a checked entry as CLAP's check entry), `perform` and `popup` pass on the action and the position (the
     screen index is ignored), and `can_popup` asks the host. If the plugin has entries of its own for the target and
     the host has `HostMenuPopup`, `popup` shows them below the host's, and the chosen one runs with the plugin's
-    `perform`. Calls off the main thread answer false without reaching the host, and the extension is offered only when
-    the host has `HostContextMenu`.
+    `perform`, unless the editor was destroyed or another popup opened meanwhile. The entries are prepared as for VST3
+    (`src/pluginhost/popupitems.h`): balanced submenus, at most 1024 items, and labels of at most 1024 bytes, cut at a
+    character, with a question mark for each byte that isn't valid UTF-8. Calls off the main thread answer false
+    without reaching the host, and the extension is offered only when the host has `HostContextMenu`.
   - Timers and file descriptor watches are the host process's own (`HostTimers` and `HostFileDescriptors` in the plugin
     API): the main loop registers them, fires `on_timer`, and polls ready descriptors for `on_fd`, so they never cross
     to the engine. On Windows the adapter offers no `posix-fd-support`, since Windows has no POSIX descriptors.
