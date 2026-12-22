@@ -77,6 +77,7 @@ front, named in both orders; each order undoes its bringing to the front, so tha
   selection tool, as in the reference's toolbar): a click on a take brings it to the front (`event.toFront`), Shift
   and a click selects it, and a drag on a lane of a track whose lanes show comps the range dragged, its edges
   snapped (`event.comp`), showing it as `.tool-rectangle` while dragging. Its pointer is the OS's arrow.
+- **Bounce Selection** makes one continuous event of the comped takes ([bounce-selection.md](bounce-selection.md)).
 
 Tests: `tests/eventediting_tests.cpp` shows a track's lanes, checks that the track's lane shows only the take in
 front and that a muted take covers nothing, and covers what lies behind it with `editing.treatMutedAudioLikeDeleted`
@@ -91,5 +92,5 @@ The reference's Show Lanes button among the track controls, and the lanes' own h
 (p. 227); reordering and sizing lanes; clicking a take twice to toggle; the comp tool on the main track (moving,
 resizing all takes with the same edges, adjusting and gluing splits, auditioning with Ctrl, p. 228) and merging
 adjacent takes of matching material in a comp; To Front and Set to Region in the event context menu and the stacked
-event's handle (p. 226), which needs regions in the pool; Clean Up Lanes, Delete Overlaps, Bounce Selection and
-Create Tracks from Lanes (p. 227); the comp tool in the audio part editor.
+event's handle (p. 226), which needs regions in the pool; Clean Up Lanes, Delete Overlaps and Create
+Tracks from Lanes (p. 227); the comp tool in the audio part editor.

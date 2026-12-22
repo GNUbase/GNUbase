@@ -20,6 +20,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -233,6 +234,8 @@ TEST_CASE("a bounced event sounds bit-identical to the event it replaces, and un
 		s.run("project.save");
 		s.run("project.load", {{"path", (s.folder.path() / "song.dawproject").u8string()}});
 		CHECK(s.run("project.get").at("clips") == saved.at("clips"));
+		gnubase::test::waitForPlugin(s.client, slot);
+		CHECK(difference(s.mix(), mix) == 0.0f);
 	}
 }
 
@@ -289,6 +292,97 @@ TEST_CASE("events of a track that overlap or follow each other bounce into one f
 	CHECK(alone.at("length") == 1000);
 	CHECK(s.run("project.get").at("audioEvents").size() == 2);
 	CHECK(difference(s.mix(), mix) == 0.0f);
+}
+
+TEST_CASE("the pieces of a split bounce into one file at another sample rate too", "[integration]")
+{
+	Session s;
+	const ObjectId event = s.event(s.clip(2, 44100), 0);
+	// The first piece is 944 whole frames of the clip, so it ends at 1027, a sample before the second one starts.
+	s.run("event.split", {{"events", {event}}, {"positions", {1028}}});
+	Json pieces = Json::array();
+	const Json split = s.run("project.get");
+	for (const Json& piece : split.at("audioEvents"))
+		pieces.push_back(piece.at("id"));
+	REQUIRE(pieces.size() == 2);
+	const std::vector<float> mix = s.mix();
+
+	CHECK(s.bounce(pieces).at("events").size() == 1);
+	CHECK(s.run("project.get").at("audioEvents").size() == 1);
+	CHECK(difference(s.mix(), mix) == 0.0f);
+}
+
+TEST_CASE("an event bounced in one shared copy of an audio part is bounced in the others", "[integration]")
+{
+	Session s;
+	const ObjectId clip = s.clip();
+	const ObjectId first = s.event(clip, 1000, 0, 2000);
+	const ObjectId second = s.event(clip, 4000, 500, 3000);
+	s.run("audioEvent.set", {{"event", first}, {"volume", -6.0}});
+	const Json part = s.run("event.toPart", {{"events", {first, second}}}).at("events").at(0);
+	const Json copy = s.run("event.duplicate", {{"events", {part}}, {"shared", true}}).at("events").at(0);
+	const Json bounced = GENERATE(false, true) ? copy : part; // the copy was added last
+	CAPTURE(bounced);
+	const auto eventsIn = [&s](const Json& id)
+	{
+		std::vector<Json> events;
+		const Json project = s.run("project.get");
+		for (const Json& event : project.at("audioEvents"))
+			if (event.at("part") == id)
+				events.push_back(event);
+		return events;
+	};
+	const std::vector<Json> inPart = eventsIn(bounced);
+	const auto quiet =
+		std::find_if(inPart.begin(), inPart.end(), [](const Json& event) { return event.at("volume") == -6.0; });
+	REQUIRE(quiet != inPart.end());
+	const Json before = s.run("project.get");
+	const std::vector<float> mix = s.mix();
+
+	const Json result = s.bounce(Json::array({quiet->at("id")}));
+
+	REQUIRE(result.at("events").size() == 1);
+	CHECK(s.object("audioEvents", result.at("events").at(0)).at("part") == bounced);
+	for (const Json& id : {part, copy})
+	{
+		const std::vector<Json> events = eventsIn(id);
+		CHECK(events.size() == 2);
+		CHECK(std::count_if(events.begin(), events.end(),
+				  [&result](const Json& event) { return event.at("clip") == result.at("clips").at(0); }) == 1);
+	}
+	CHECK(difference(s.mix(), mix) == 0.0f);
+	s.run("history.undo");
+	CHECK(s.run("project.get") == before);
+}
+
+TEST_CASE("a sample edit at an end of a bounced clip brings the auto fade there back", "[integration]")
+{
+	Session s;
+	s.run("autoFades.set", {{"fadeIn", true}, {"fadeOut", true}, {"crossfades", true}, {"length", 20}});
+	const Json bounced = s.bounce({s.event(s.clip(), 1000)});
+	const Json event = bounced.at("events").at(0);
+	const Json clip = bounced.at("clips").at(0);
+	const auto [start, end, fadedIn, fadedOut] = GENERATE(std::tuple(0, 2050, false, true),
+		std::tuple(2000, 3000, true, true), std::tuple(3950, 6000, true, false), std::tuple(0, 10, false, true));
+	const bool draw = end == 10;
+	CAPTURE(start, end);
+	Json parameters = {{"event", event}, {"operation", draw ? "draw" : "delete"}, {"start", start}, {"end", end}};
+	if (draw)
+	{
+		parameters["channel"] = 0;
+		parameters["samples"] = std::vector<float>(10, 0.5f);
+	}
+	const Json done = s.job("sampleEditor.process", parameters);
+	INFO(done.dump());
+	REQUIRE(done.at("state") == "done");
+
+	const Json edited = s.object("clips", clip);
+	CHECK(edited.value("fadedIn", false) == fadedIn);
+	CHECK(edited.value("fadedOut", false) == fadedOut);
+	const auto length = s.object("audioEvents", event).at("length").get<size_t>();
+	const std::vector<float> mix = s.mix();
+	CHECK(std::abs(mix.at(size_t{2} * 1000)) < 0.01f);
+	CHECK(std::abs(mix.at(2 * (1000 + length - 1))) < 0.01f);
 }
 
 TEST_CASE("an audio part bounces into one event as long as the part", "[integration]")

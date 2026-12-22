@@ -1431,10 +1431,9 @@ namespace gnubase::engine
 			return {{"events", idsOf(items)}};
 		}
 
-		Json removeEvents(Project& project, CommandContext& context)
+		Json removeCommand(Project& project, CommandContext& context)
 		{
-			for (const Item& item : itemsFrom(project, context.parameters(), true))
-				removeItem(project, item, 0, context);
+			removeEvents(project, context.parameters().at("events").get<std::vector<ObjectId>>(), context);
 			return Json::object();
 		}
 
@@ -3868,6 +3867,12 @@ namespace gnubase::engine
 		}
 	}
 
+	void removeEvents(Project& project, const std::vector<ObjectId>& events, CommandContext& context)
+	{
+		for (const Item& item : itemsFrom(project, {{"events", events}}, true))
+			removeItem(project, item, 0, context);
+	}
+
 	void syncSharedParts(const SharedParts& before, Project& project, CommandContext& context)
 	{
 		// The first part of each group whose contents changed is what the group now holds.
@@ -4133,7 +4138,7 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"event.remove", 1, "Removes audio events and MIDI parts. Locked ones can't be removed.",
 				schema({{"events", events()}}, {"events"}), {{"type", "object"}}, false},
-			"Delete", removeEvents);
+			"Delete", removeCommand);
 
 		addEdit(engine,
 			{"event.get", 1,

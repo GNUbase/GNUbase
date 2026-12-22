@@ -50,7 +50,8 @@ namespace gnubase::engine
 		};
 
 		// What goes into one file: an audio part's events, or events that overlap or follow each other on a track (in
-		// the same part, for events in one).
+		// the same part, for events in one), up to one sample apart: a split rounds the first piece to whole frames of
+		// its clip.
 		struct Group
 		{
 			ObjectId part = 0; // the audio part bounced as a whole, or 0
@@ -182,7 +183,7 @@ namespace gnubase::engine
 				const AudioEvent& event = project.audioEvents.at(id);
 				const Played& at = played.at(id);
 				const bool joins = previous != 0 && project.audioEvents.at(previous).track == event.track &&
-					project.audioEvents.at(previous).part == event.part && at.start <= groups.back().end;
+					project.audioEvents.at(previous).part == event.part && at.start <= groups.back().end + 1;
 				if (!joins)
 					groups.push_back({0, event.track, at.start, at.end, {}});
 				groups.back().events.push_back(id);
@@ -474,7 +475,7 @@ namespace gnubase::engine
 					continue;
 				require(project.media.at(clip.media).length == bounce.event.length,
 					"the bounced file isn't as long as its events");
-				model.runEdit("event.remove", project, {{"events", bounce.sources}}, context);
+				removeEvents(project, bounce.sources, context);
 				AudioEvent event = bounce.event;
 				event.id = project.newId();
 				event.clip = clip.id;
@@ -508,11 +509,13 @@ namespace gnubase::engine
 				"to, and refused without that folder), without the track's plugins, strip and fader, and adds a clip "
 				"of each to the pool. events are audio events and audio parts, by id: a part makes one file of all "
 				"its events, as long as the part, and so do events of one track that overlap or follow each other "
-				"without a gap, such as comped takes; other events make a file each. A file is named after the audio "
-				"part or its first event. With replace true a new event that plays the new clip takes the place of "
+				"at most one sample apart, such as comped takes; other events make a file each. A file is named after "
+				"the audio part or its first event. With replace true a new event that plays the new clip takes the "
+				"place of "
 				"each file's events or part, at the front one's place in the stack and on its lane; it sounds "
 				"bit-identical to them. Where they crossfade with an event that isn't bounced, by a crossfade or an "
-				"auto crossfade, the fade and the crossfade there stay on the new event instead of in the file. "
+				"auto crossfade, the fade and the crossfade there stay on the new event instead of in the file, and "
+				"the samples there can differ by rounding. "
 				"Muted events make a muted event with their audio; a muted event among others that play is silent. "
 				"replace false (the default) leaves the events alone. Refused for tracks that are disabled or "
 				"frozen, with replace for locked events and parts, and like mixdown.export without an audio device, "
