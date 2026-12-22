@@ -69,15 +69,15 @@ migrated. The rest of the UI follows in later slices of #52.
 - **Tempo, signature, bar and project file dialogs.** Insert Tempo Event at Cursor, Process Tempo, Calculate Tempo from
   MIDI Events, Set Definition from Tempo, Insert Time Signature Event, Process Bars, Back up Project Options and its
   progress, Prepare Archive, Clean Up Media Folders, Save as Template (also as Rename Template and Rename Project),
-  Delete Template (also as Delete Project), Rename Version, Replace File, Remove Tracks, the Lua confirmation and
-  Unsaved Changes take their titles, labels, buttons and drop-down options from the table (`tempo.*`, `signature.*`,
-  `bars.*`, `note.*`, `backup.*`, `files.*`, `pool.*`, `tracks.*`, `versions.*` and `common.*`). Their Lua messages for
-  text that isn't a tempo or a signature, the start screen's rename and delete titles and messages, Save As's replace
-  question and the pool's counted questions come from it in Lua and C++. File names, template names, the backup's
-  current file and the files Clean Up lists are user data. The confirmation's caller still supplies its own title,
-  message and OK text; those migrate with the caller's document. Engine errors shown in these dialogs stay as the engine
-  words them. Other menus, windows, dialogs and engine error presentation still need migration, so the ticket's
-  acceptance criterion, a pseudo-localized UI without hard-coded text, remains open.
+  Delete Template (also as Delete Project), Rename Version, Replace File, Remove Tracks, the Lua confirmation, Unsaved
+  Changes and Revert's question about new files take their titles, labels, buttons and drop-down options from the table
+  (`tempo.*`, `signature.*`, `bars.*`, `note.*`, `backup.*`, `files.*`, `pool.*`, `tracks.*`, `versions.*` and
+  `common.*`). Their Lua messages for text that isn't a tempo or a signature, the start screen's rename and delete
+  titles and messages, Save As's replace question and the pool's counted questions come from it in Lua and C++. File
+  names, template names, the backup's current file and the files Clean Up lists are user data. The confirmation's caller
+  still supplies its own title, message and OK text; those migrate with the caller's document. Engine errors shown in
+  these dialogs stay as the engine words them. Other menus, windows, dialogs and engine error presentation still need
+  migration, so the ticket's acceptance criterion, a pseudo-localized UI without hard-coded text, remains open.
 - **Quick controls.** The mixer Quick Controls section header and its Show Quick Controls as menu and assignment
   tooltip, and the rack's global (VST) quick control buttons, settings menu, focus tooltips and empty-slot label take
   their text from the table (`quickControls.*`); the instrument panel's parameter quick control menu takes its items

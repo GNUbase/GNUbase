@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
+#include "platform/files.h"
 
 #include <FLAC/stream_encoder.h>
 
@@ -10,7 +11,11 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -25,6 +30,30 @@ namespace gnubase::engine
 		// end of the file", so a file cut short by a crash still has the frames on the disk (#581).
 		constexpr uint64_t g_unknownSize = g_max32;
 		std::atomic<uint64_t> g_sizeLimit{g_max32}; // detail::setFileSizeLimit
+
+		// What tells whether a written file is still the one noteWrittenFile saw: a file system may give the number of
+		// a deleted file to another one.
+		struct Written
+		{
+			uintmax_t size = 0;
+			std::filesystem::file_time_type modified;
+			bool older = false; // ageWrittenFiles
+		};
+
+		std::mutex g_writtenMutex;
+		std::map<files::FileIdentity, Written> g_written; // noteWrittenFile, under g_writtenMutex
+
+		std::optional<std::pair<files::FileIdentity, Written>> written(const std::filesystem::path& file)
+		{
+			const std::optional<files::FileIdentity> identity = files::fileIdentity(file);
+			std::error_code sizeError;
+			std::error_code timeError;
+			const uintmax_t size = std::filesystem::file_size(file, sizeError);
+			const std::filesystem::file_time_type modified = std::filesystem::last_write_time(file, timeError);
+			if (!identity || sizeError || timeError)
+				return std::nullopt;
+			return std::pair{*identity, Written{size, modified}};
+		}
 
 		// Whether a file of size bytes fits AIFF or WAV without RF64, with the pad byte that closing adds to an odd
 		// size: the headers are of even size, so the file is odd when its data is (#2096).
@@ -150,6 +179,7 @@ namespace gnubase::engine
 			}
 
 			uint64_t size() const { return m_size; }
+			const std::string& path() const { return m_path; }
 
 		private:
 			[[noreturn]] void fail() const
@@ -278,6 +308,7 @@ namespace gnubase::engine
 				bytes.integer(rf64 ? g_max32 : dataBytes, 4);
 				m_output.writeAt(m_dataSize, bytes.data());
 				m_output.finish();
+				noteWrittenFile(std::filesystem::u8path(m_output.path()));
 			}
 
 		private:
@@ -415,6 +446,7 @@ namespace gnubase::engine
 				bytes.integer(soundBytes, 4);
 				m_output.writeAt(m_soundSize, bytes.data());
 				m_output.finish();
+				noteWrittenFile(std::filesystem::u8path(m_output.path()));
 			}
 
 		private:
@@ -484,6 +516,7 @@ namespace gnubase::engine
 				if (!finished || std::fflush(m_file.get()) != 0)
 					throw AudioFileError("can't complete " + m_path);
 				m_file.reset();
+				noteWrittenFile(std::filesystem::u8path(m_path));
 			}
 
 		private:
@@ -561,6 +594,48 @@ namespace gnubase::engine
 					rejected("broadcast information with fields longer than their chunk allows");
 			}
 		}
+	}
+
+	void noteWrittenFile(const std::filesystem::path& file)
+	{
+		if (const auto found = written(file))
+		{
+			const std::scoped_lock lock(g_writtenMutex);
+			g_written.insert_or_assign(found->first, found->second);
+		}
+	}
+
+	bool takeWrittenFile(const std::filesystem::path& file, bool takeOlder)
+	{
+		const auto found = written(file);
+		if (!found)
+			return false;
+		const std::scoped_lock lock(g_writtenMutex);
+		const auto noted = g_written.find(found->first);
+		if (noted == g_written.end() || noted->second.size != found->second.size ||
+			noted->second.modified != found->second.modified)
+			return false;
+		const bool taken = takeOlder || !noted->second.older;
+		g_written.erase(noted);
+		return taken;
+	}
+
+	void forgetOlderWrittenFile(const std::filesystem::path& file)
+	{
+		const auto identity = files::fileIdentity(file);
+		if (!identity)
+			return;
+		const std::scoped_lock lock(g_writtenMutex);
+		const auto noted = g_written.find(*identity);
+		if (noted != g_written.end() && noted->second.older)
+			g_written.erase(noted);
+	}
+
+	void ageWrittenFiles()
+	{
+		const std::scoped_lock lock(g_writtenMutex);
+		for (auto& [identity, note] : g_written)
+			note.older = true;
 	}
 
 	std::unique_ptr<AudioFileWriter> AudioFileWriter::create(const std::string& path, const WriteOptions& options)

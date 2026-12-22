@@ -536,6 +536,18 @@ TEST_CASE("the project file and pool dialogs have no untranslated text in pseudo
 	run(app, "file.revert");
 	auditAndCancel(app, "discard-changes");
 
+	// And about the new files, such as a copy made since the save.
+	app.call("media.add", {{"path", outside.u8string()}, {"copy", true}});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json jobs = app.call("job.list").at("jobs");
+			return std::none_of(jobs.begin(), jobs.end(), [](const Json& job) { return job.at("state") == "running"; });
+		}));
+	run(app, "file.revert");
+	click(app, audit(app, "discard-changes"), "#discard-changes");
+	auditAndCancel(app, "revert-files");
+
 	// The pool's Prepare Archive, for the file from outside, and Clean Up Media Folders, for a file in the media
 	// folder that nothing uses.
 	run(app, "pool.prepareArchive");

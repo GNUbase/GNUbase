@@ -107,13 +107,13 @@ transport's record state and the record mode setting.
   and events; a file that can't be created or written is announced with `recording.failed` and its reason, and the
   others go on. Undo removes the events, clips and media files; the files stay on disk. The takes come after
   `transport.stop` or a punch out has returned, once the input still on its way has come in: a client waits for
-  `recording.added` before `project.save`, or the project is saved without them, and `project.load`, `project.new` or
-  `project.revert` before it drop them (#546, the command descriptions say so). `recording.added` follows unless no file
-  could be written, which only `recording.failed` reports. A recording that adds nothing, because its project is no
-  longer open or all its tracks are gone, leaves the project unmodified, without an undo step. A recording belongs to
-  the project it was started in (`project.revision`'s `project`, which `recording.add` gets as `project`): if another
-  project was opened meanwhile, nothing is added and `recording.failed` says so, and a track removed while it recorded
-  is skipped with `recording.failed` while the other tracks' takes are added.
+  `recording.added` before `project.save`, or the project is saved without them, and `project.load`, `project.new`,
+  `project.revert` or `project.close` before it drop them (#546, the command descriptions say so). `recording.added`
+  follows unless no file could be written, which only `recording.failed` reports. A recording that adds nothing, because
+  its project is no longer open or all its tracks are gone, leaves the project unmodified, without an undo step. A
+  recording belongs to the project it was started in (`project.revision`'s `project`, which `recording.add` gets as
+  `project`): if another project was opened meanwhile, nothing is added and `recording.failed` says so, and a track
+  removed while it recorded is skipped with `recording.failed` while the other tracks' takes are added.
 - **Waveform while recording** (#2709). While a recording runs, the disk thread appends each block it writes to its
   file's `peaks::PeakRecorder` (`PeakCache::record`), so `media.peaks` answers for the growing file under the temporary
   media id the recorder reports. `recording.get` returns the recording in progress, and the recorder broadcasts
