@@ -17,6 +17,7 @@
 #include "engine/document/exportqueue.h"
 #include "engine/document/hitpoints.h"
 #include "engine/document/latencycommands.h"
+#include "engine/document/layered.h"
 #include "engine/document/linkgroups.h"
 #include "engine/document/mixerviews.h"
 #include "engine/document/offlineprocessing.h"
@@ -2546,6 +2547,8 @@ namespace gnubase::engine
 					}
 				if (padsChanged)
 					context.emit("chordPads.changed", chordPadsJson(project));
+				if (layeredTrackRemoved(project, removed))
+					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
 				if (gone.channel != 0)
 					for (const ObjectId slot : project.channels.at(gone.channel).slots)
 						project.slots.erase(slot);
@@ -2585,6 +2588,7 @@ namespace gnubase::engine
 			hold(project.midiParts);
 			hold(project.markers);
 			hold(project.automation);
+			holding.merge(layeredTracks(project)); // a layered instrument's tracks, whose layers have no parts
 			for (const auto& [id, track] : project.trackById)
 				if (track.versions.size() > 1) // its other versions hold events or parts, or will
 					holding.insert(id);
@@ -5068,6 +5072,8 @@ namespace gnubase::engine
 					context.emit("project.changed", projectSettingsJson(project));
 				if (!(current.chordPads == previous.chordPads) || change.stepPositionBefore)
 					context.emit("chordPads.changed", chordPadsJson(project));
+				if (current.layered != previous.layered)
+					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
 				// The arranger and transpose events are settings, so undo and redo announce them here, as the commands
 				// that change them do (#896).
 				if (!(current.arranger == previous.arranger))
@@ -8262,6 +8268,7 @@ namespace gnubase::engine
 		registerOfflineProcessingCommands(*this, engine);
 		registerSamplerCommands(*this, engine);
 		registerDrumCommands(*this, engine);
+		registerLayeredCommands(*this, engine);
 		registerHitpointCommands(*this, engine, jobs);
 		registerWarpCommands(engine);
 		registerTimeWarpCommands(*this, engine);
