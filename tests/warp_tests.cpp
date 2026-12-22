@@ -1291,16 +1291,17 @@ TEST_CASE("time stretch adds to a clip's warp", "[integration]")
 
 	SECTION("free warp markers move with it and stay within the stretcher's range")
 	{
-		run(client, "clip.addWarpMarker", {{"clip", loop.clip}, {"position", 25000}, {"target", 37000}});
+		run(client, "clip.addWarpMarker", {{"clip", loop.clip}, {"position", 13000}, {"target", 19000}});
 		run(client, "event.resize", longer);
-		checkClicks(render(client, 8 * g_quarter), {74000.0, 2.0 * (37000.0 + (24000.0 * 59000.0 / 71000.0))});
+		const auto plays = [](double frame) { return 2.0 * (19000.0 + ((frame - 13000.0) * 77000.0 / 83000.0)); };
+		checkClicks(render(client, 8 * g_quarter), {plays(25000.0), plays(49000.0), plays(73000.0)});
 		// Sections that play up to 4 times as long, the stretch included.
-		CHECK_THAT(reject(client, "clip.setWarpMarker", {{"clip", loop.clip}, {"position", 25000}, {"target", 51000}}),
+		CHECK_THAT(reject(client, "clip.setWarpMarker", {{"clip", loop.clip}, {"position", 13000}, {"target", 27000}}),
 			ContainsSubstring("4 times"));
-		// 25000 frames play as 37000 without the stretch: it stops at 4 / 1.48.
+		// 13000 frames play as 19000 without the stretch: it stops at 4 times those.
 		run(client, "event.resize",
 			{{"events", {loop.event}}, {"edge", "end"}, {"ticks", 100 * g_ticksPerQuarter}, {"mode", "timeStretch"}});
-		CHECK(std::abs(warpOf(client, loop.clip).at("stretch").get<double>() - (4.0 / 1.48)) < 1e-6);
+		CHECK(std::abs(warpOf(client, loop.clip).at("stretch").get<double>() - (52.0 / 19.0)) < 1e-6);
 	}
 	SECTION("in musical mode it stretches the beats, which follow the tempo")
 	{
@@ -1308,7 +1309,7 @@ TEST_CASE("time stretch adds to a clip's warp", "[integration]")
 		run(client, "event.resize", longer);
 		CHECK(warpOf(client, loop.clip).at("stretch") == 2.0);
 		CHECK(eventOf(client, loop.event).at("playedLength") == 8 * g_quarter);
-		run(client, "tempo.add", {{"position", 0}, {"bpm", 240.0}, {"ramp", false}});
+		run(client, "project.set", {{"tempo", 240.0}});
 		CHECK(eventOf(client, loop.event).at("playedLength") == 4 * g_quarter);
 		checkClicks(render(client, 4 * g_quarter), {1000.0, 25000.0, 49000.0, 73000.0});
 	}

@@ -549,7 +549,7 @@ TEST_CASE("event.resize with time stretch moves and stretches a MIDI part's cont
 				{{{"id", notes[1].at("id")},
 					{"expressions", {{{"type", "volume"}, {"position", g_quarter / 2}, {"value", 0.5}}}}}}}});
 	const auto controller = [](int64_t position) -> Json
-	{ return {{"position", position}, {"type", "control"}, {"number", 1}, {"value", 0.5}}; };
+	{ return {{"position", position}, {"type", "controller"}, {"number", 1}, {"value", 0.5}}; };
 	f.call("controller.add", {{"part", part}, {"controllers", {controller(3 * g_quarter), controller(5 * g_quarter)}}});
 	const int64_t copy = f.call("event.copy", {{"events", {part}}, {"ticks", 4 * g_bar}, {"shared", true}})
 							 .at("events")[0]
@@ -689,6 +689,22 @@ TEST_CASE("event.resize with time stretch stretches an audio part's events with 
 	CHECK_THAT(f.fails("event.resize",
 				   {{"events", {part, second}}, {"edge", "end"}, {"delta", g_second}, {"mode", "timeStretch"}}),
 		ContainsSubstring("with its part"));
+}
+
+TEST_CASE("event.resize with time stretch keeps crossfades on the audio they fade", "[unit]")
+{
+	Fixture f;
+	const int64_t track = f.track("audio", "linear");
+	const int64_t from = f.audioEvent(track); // from 1 to 3 seconds
+	const int64_t to = f.audioEvent(track);
+	f.call("event.move", {{"events", {to}}, {"delta", g_second}}); // from 2 to 4 seconds
+	f.call("crossfade.set", {{"from", from}, {"to", to}, {"length", 4800}, {"outLength", 9600}});
+	const int64_t part = f.call("event.toPart", {{"events", {from, to}}}).at("events")[0].get<int64_t>();
+	f.call("event.resize", {{"events", {part}}, {"edge", "end"}, {"delta", 3 * g_second}, {"mode", "timeStretch"}});
+	CHECK(f.audio(to).at("position") == 3 * g_second);
+	CHECK(f.audio(to).at("crossfade").at("from") == from);
+	CHECK(f.audio(to).at("crossfade").at("length") == 9600);
+	CHECK(f.audio(to).at("crossfade").at("outLength") == 19200);
 }
 
 TEST_CASE("event.previewResize tells what event.resize would make of the events and changes nothing", "[unit]")

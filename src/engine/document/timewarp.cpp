@@ -350,14 +350,15 @@ namespace gnubase::engine
 			const Ticks first = static_cast<Ticks>(std::floor(startTicks / static_cast<double>(quarter))) * quarter;
 			ClipWarp& warp = clip.warp;
 			warp.musical = true;
-			warp.stretch = 1.0; // the definition has it
 			warp.gridStart = std::llround(frameAt(first));
 			warp.beats.clear();
 			int64_t beat = 1;
 			for (; frameAt(first + (beat * quarter)) < length; ++beat)
 				warp.beats.push_back({beat, std::llround(frameAt(first + (beat * quarter)))});
-			// The clip's tempo holds beyond the beats edited: the tempo after the last one, before the clip ends.
-			warp.tempo = project.tempo.bpmAt(first + ((beat - 1) * quarter));
+			// The clip's tempo holds beyond the beats edited: the tempo after the last one, before the clip ends. The
+			// definition is of the audio unstretched, which is faster by the stretch it takes in (#2872).
+			const double tempo = project.tempo.bpmAt(first + ((beat - 1) * quarter));
+			warp.tempo = std::min(tempo * std::exchange(warp.stretch, 1.0), time::g_maxBpm);
 		}
 
 		Json setDefinitionFromTempo(ProjectModel& model, Project& project, CommandContext& context)
