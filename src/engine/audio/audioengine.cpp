@@ -902,14 +902,17 @@ namespace gnubase::engine
 		if (const TransportSettings& transport = m_transport.settings();
 			transport.cycle && transport.left < transport.right)
 		{
-			// Where a lap's take starts and ends: at the punch points when recording punches out and in again in the
-			// cycle.
+			setup.cycleLeft = transport.left;
+			setup.cycleRight = transport.right;
+			// When recording punches out and in again in the cycle, a lap also goes from punch out to punch in.
 			const time::Samples in = transport.punchInPoint();
 			const time::Samples out = transport.punchOutPoint();
-			const bool punches = transport.punchIn && transport.punchOut && !transport.lockRecord &&
-				transport.left <= in && in < out && out <= transport.right;
-			setup.cycleLeft = punches ? in : transport.left;
-			setup.cycleRight = punches ? out : transport.right;
+			if (transport.punchIn && transport.punchOut && !transport.lockRecord && transport.left <= in && in < out &&
+				out <= transport.right)
+			{
+				setup.punchIn = in;
+				setup.punchOut = out;
+			}
 		}
 		setup.midiFilter = MidiRecordFilter::fromJson(m_settings.value("midi.recordFilter"));
 		setup.snapToBars = m_settings.get(settings::g_midiSnapPartsToBars);
@@ -5720,7 +5723,11 @@ namespace gnubase::engine
 			"the punch points, independent of the locators; while locked, punchInPosition and punchOutPosition given "
 			"here are ignored. punchIn: playback that reaches the punch in position "
 			"starts recording there. punchOut: recording that reaches the punch out position ends there and playback "
-			"goes on, or stops with the user setting audio.stopAfterPunchOut, unless it cycles. preRoll and "
+			"goes on, or stops with the user setting audio.stopAfterPunchOut, unless it cycles. In a cycle that "
+			"punches in again (punchIn, with the punch in position between the locators) the recording stays open over "
+			"the "
+			"punch out instead: its takes come with recording.added when it ends, so wait for that event before "
+			"project.save. preRoll and "
 			"preRollAmount (samples, up to an hour at 768 kHz): playback starts that much before the cursor. postRoll "
 			"and postRollAmount (the same): after an automatic punch out with audio.stopAfterPunchOut, playback goes "
 			"on that much longer before it stops. Recording that "

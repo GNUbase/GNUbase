@@ -756,6 +756,8 @@ namespace gnubase::engine
 			else
 			{
 				m_cycled = m_cycled || startsLap(takeEnd, chunk.position);
+				if (punchedOut) // a punch in again takes the pre-record as the one that started the recording did
+					writeHistory(historyBefore(chunk));
 				m_takes.push_back({chunk.position, m_written, 0});
 			}
 			changed = true;
@@ -788,10 +790,7 @@ namespace gnubase::engine
 		m_cycled = false;
 		m_punchedOut = false;
 		m_written = 0;
-		// Audio pre-record: the frames that came in just before, if none is missing in between.
-		const size_t ports = m_historyPorts.size();
-		const size_t capacity = ports > 0 ? m_history.size() / ports : 0;
-		const size_t before = capacity > 0 && m_historyEnd == chunk.deviceFrame ? m_historyFrames : 0;
+		const size_t before = historyBefore(chunk);
 		if (m_current.format.broadcast)
 		{
 			// The project start time plus the first frame's position, pre-recorded input included, not before midnight.
@@ -856,23 +855,35 @@ namespace gnubase::engine
 			}
 		}
 
+		writeHistory(before);
+		m_takes.push_back({chunk.position, m_written, 0});
+	}
+
+	size_t Recorder::historyBefore(const Chunk& chunk) const
+	{
+		return !m_history.empty() && m_historyEnd == chunk.deviceFrame ? m_historyFrames : 0;
+	}
+
+	void Recorder::writeHistory(size_t frames)
+	{
 		// The history holds the armed tracks' ports only: in pieces of all channels, as write takes them.
+		const size_t ports = m_historyPorts.size();
+		const size_t capacity = ports > 0 ? m_history.size() / ports : 0;
 		const size_t channels = stride();
-		std::vector<float> piece(std::min(before, g_historyPiece) * channels, 0.0f);
-		for (size_t done = 0; done < before;)
+		std::vector<float> piece(std::min(frames, g_historyPiece) * channels, 0.0f);
+		for (size_t done = 0; done < frames;)
 		{
-			const size_t frames = std::min(before - done, g_historyPiece);
-			for (size_t i = 0; i < frames; ++i)
+			const size_t count = std::min(frames - done, g_historyPiece);
+			for (size_t i = 0; i < count; ++i)
 			{
 				const size_t index = (m_historyStart + done + i) % capacity;
 				for (size_t k = 0; k < ports; ++k)
 					piece[(i * channels) + static_cast<size_t>(m_historyPorts[k])] = m_history[(index * ports) + k];
 			}
-			write(piece.data(), static_cast<uint32_t>(frames));
-			done += frames;
+			write(piece.data(), static_cast<uint32_t>(count));
+			done += count;
 		}
 		m_historyFrames = 0;
-		m_takes.push_back({chunk.position, m_written, 0});
 	}
 
 	void Recorder::write(const float* samples, uint32_t frames)
@@ -1066,6 +1077,8 @@ namespace gnubase::engine
 				m_midiTakes.push_back({chunk.position, frame, 0, chunk.midiLatency});
 			for (auto& [channel, builder] : m_midiBuilders)
 				builder.setTake(m_midiTakes.size() - 1);
+			if (punchedOut) // a punch in again takes the catch range as the one that started the recording did
+				catchInput(chunk);
 		}
 		// A setup that changes while the take records moves the controllers it sends to an automation track, as the
 		// audio thread's capture follows the new program: neither may keep sending one to the part while the other
@@ -1114,9 +1127,14 @@ namespace gnubase::engine
 		m_midiBuilders.clear();
 		for (const MidiRecordTrack& track : m_midiCurrent.midiTracks)
 			m_midiBuilders[track.channel] = MidiTakeBuilder();
-		// The catch range: input that came just before recording started belongs to its start, unless it came before
-		// or during an earlier recording of the track, whether that one took it or not. All that was kept so far is
-		// before this recording: the next one doesn't take it again.
+		catchInput(chunk);
+	}
+
+	void Recorder::catchInput(const Chunk& chunk)
+	{
+		// The catch range: input that came just before recording started or punched in again belongs there, unless it
+		// came before or during an earlier recording of the track, whether that one took it or not. All that was kept
+		// so far is before this: the next recording or punch in doesn't take it again.
 		for (const MidiRecordTrack& track : m_midiCurrent.midiTracks)
 		{
 			const auto found = m_retrospective.find(track.channel);
@@ -1183,7 +1201,10 @@ namespace gnubase::engine
 
 	bool Recorder::startsLap(time::Samples end, time::Samples start) const
 	{
-		return m_next.cycleLeft >= 0 && start == m_next.cycleLeft && end == m_next.cycleRight;
+		// From the right locator to the left one, or from the punch out position to the punch in position.
+		return m_next.cycleLeft >= 0 &&
+			((start == m_next.cycleLeft && end == m_next.cycleRight) ||
+				(start == m_next.punchIn && end == m_next.punchOut));
 	}
 
 	int64_t Recorder::latencyShift(ObjectId channel, int64_t latency) const noexcept

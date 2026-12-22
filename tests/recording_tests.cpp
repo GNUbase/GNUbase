@@ -2162,3 +2162,65 @@ TEST_CASE("punching out by hand between a cycle's punch points ends the recordin
 	REQUIRE(waitForRecording(client).is_object()); // without a stop
 	CHECK(eventsOn(client, setup.track).size() == 1);
 }
+
+TEST_CASE("a punch in again takes the audio pre-record as the first one did", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "audio.preRecordSeconds"}, {"value", 0.005}}); // 240 frames
+	run(client, "transport.set",
+		{{"left", 500}, {"right", 2500}, {"cycle", true}, {"lockPunchToLocators", false}, {"punchInPosition", 1000},
+			{"punchOutPosition", 2000}, {"punchIn", true}, {"punchOut", true}});
+	run(client, "transport.locate", {{"position", 500}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 3200}}); // into the second punch range
+	REQUIRE(setup.stop().is_object());
+
+	std::vector<Json> events = eventsOn(client, setup.track);
+	REQUIRE(events.size() == 2);
+	std::sort(events.begin(), events.end(), [](const Json& a, const Json& b) { return a.at("lane") < b.at("lane"); });
+	CHECK(events[0].at("offset") == 240);
+	CHECK(events[1].at("offset") == 240 + 1000 + 240);
+	CHECK(events[1].at("length") == 700);
+	// Before the second take's offset, the input from just before the second punch in.
+	const std::vector<float> file = channelOf(pathOf(client, events[0]), 0);
+	REQUIRE(file.size() == 2180);
+	CHECK(slice(file, 1240, 240) == recorded(client, 0, 760, 240));
+	CHECK(slice(file, 1480, 700) == recorded(client, 0, 1000, 700));
+}
+
+TEST_CASE("a locate past the right locator after a cycle's punch out ends the recording", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "transport.set",
+		{{"left", 500}, {"right", 2500}, {"cycle", true}, {"lockPunchToLocators", false}, {"punchInPosition", 1000},
+			{"punchOutPosition", 2000}, {"punchIn", true}, {"punchOut", true}});
+	run(client, "transport.locate", {{"position", 500}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 1700}}); // punched out at frame 1500
+	run(client, "transport.locate", {{"position", 3000}});
+	run(client, "audio.render", {{"frames", 640}});
+	REQUIRE(waitForRecording(client).is_object()); // without a stop
+	CHECK(eventsOn(client, setup.track).size() == 1);
+}
+
+TEST_CASE("a cycle lap from the right locator counts with punch points inside the cycle", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "transport.set",
+		{{"left", 500}, {"right", 2500}, {"cycle", true}, {"lockPunchToLocators", false}, {"punchInPosition", 1000},
+			{"punchOutPosition", 2000}, {"punchIn", true}, {"punchOut", true}});
+	run(client, "transport.locate", {{"position", 2200}}); // after the punch out position
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 1900}}); // to the right locator and on to the punch out
+	const Json added = setup.stop();
+	REQUIRE(added.is_object());
+	CHECK(eventsOn(client, setup.track).size() == 2);
+	// In cycle mode the clip has a region per take.
+	const Json project = run(client, "project.get");
+	for (const Json& clip : project.at("clips"))
+		if (clip.at("id") == added.at("clips").at(0))
+			CHECK(clip.at("regions").size() == 2);
+}

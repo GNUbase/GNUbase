@@ -290,7 +290,7 @@ namespace gnubase::engine
 		time::Samples m_start = 0;     // where playback started or was last located to
 		bool m_inPreRoll = false;      // the pre-roll plays: the position hasn't reached m_start yet
 		time::Samples m_recordAt = -1; // a recording from stop, or one that waits for the punch in, starts here
-		bool m_punchedOut = false;     // an automatic punch out ended recording, until a record request or a new start
+		bool m_punchedOut = false;     // an automatic punch out ended recording; a stop or record off clears it
 		time::Samples m_stopAt = -1;   // after an automatic punch out or a play to a position: where playback stops
 		bool m_stopAtPostRoll = false; // m_stopAt is the post-roll's: setting stopAfterPunchOut off clears it
 		time::Samples m_lapAt = -1;    // where the cycle jumped to, for the next segment to start a lap there

@@ -165,6 +165,12 @@ TEST_CASE("the ruler's handles move the unlocked punch points", "[ui]")
 	CHECK(position(app, "right") == 192000);
 	CHECK(app.call("transport.get").at("position") == 0); // the drag doesn't locate
 
+	// With snap on a drag lands on the grid, the bar: from just before bar 3, 1.2 bars on, at bar 4 (288000).
+	app.call("snap.set", {{"on", true}});
+	app.shell().step(std::chrono::milliseconds(0));
+	drag(".punch-handle.punch-out", static_cast<int>(1.2 * 96000.0 / samplesPerPixel));
+	CHECK(app.waitUntil([&] { return position(app, "punchOutPosition") == 288000; }));
+
 	// The handles follow the punch positions, however they were set, and go with the lock.
 	const Json before = element(app, ".punch-handle.punch-in").at("box");
 	app.call("transport.set", {{"punchInPosition", 0}});

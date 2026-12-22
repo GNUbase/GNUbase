@@ -1699,3 +1699,29 @@ TEST_CASE("unlocked punch points inside the cycle keep the MIDI cycle record mod
 	run(client, "history.undo"); // one undo step
 	CHECK(setup.parts().empty());
 }
+
+TEST_CASE("a punch in again takes the catch range as the first one did", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	run(client, "settings.set", {{"key", "midi.recordCatchRange"}, {"value", 50}}); // 2400 frames
+	run(client, "transport.set",
+		{{"left", 0}, {"right", 4 * g_beat}, {"cycle", true}, {"midiCycleRecordMode", "stacked"},
+			{"lockPunchToLocators", false}, {"punchInPosition", g_beat}, {"punchOutPosition", 3 * g_beat},
+			{"punchIn", true}, {"punchOut", true}});
+	run(client, "transport.record");
+	// A note in the first lap, and one from 500 frames before the second punch in.
+	setup.inject({message(2 * g_beat, {0x90, 60, 100}), message((2 * g_beat) + 1000, {0x80, 60, 0}),
+		message((5 * g_beat) - 500, {0x90, 62, 100}), message((5 * g_beat) + 1000, {0x80, 62, 0})});
+	run(client, "audio.render", {{"frames", 6 * g_beat}});
+	REQUIRE(setup.stop().is_object());
+
+	std::vector<Json> parts = setup.parts();
+	REQUIRE(parts.size() == 2);
+	std::sort(parts.begin(), parts.end(), [](const Json& a, const Json& b) { return a.at("lane") < b.at("lane"); });
+	const std::vector<std::vector<int64_t>> notes = notesOf(parts[1]);
+	REQUIRE(notes.size() == 1);
+	CHECK(parts[1].at("position").get<int64_t>() + notes[0][0] == g_beatTicks); // at the punch in position
+	CHECK(notes[0][2] == 62);
+}

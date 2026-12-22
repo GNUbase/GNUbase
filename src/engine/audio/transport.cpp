@@ -599,8 +599,9 @@ namespace gnubase::engine
 			if (m_stopAt >= 0)
 				until(m_stopAt);
 			// After an automatic punch out in a cycle whose punch in comes around again.
-			const bool punchedOut = m_punchedOut && !m_recording && cycles && m_settings.punchIn &&
-				m_settings.punchInPoint() >= m_settings.left && m_settings.punchInPoint() < m_settings.right;
+			const bool punchedOut = m_punchedOut && !m_recording && cycles && m_position < m_settings.right &&
+				m_settings.punchIn && m_settings.punchInPoint() >= m_settings.left &&
+				m_settings.punchInPoint() < m_settings.right;
 			m_segments[m_block.segmentCount++] = {offset, length, m_position, m_recording, m_position == m_lapAt,
 				m_laps.load(std::memory_order_relaxed), m_arrangerJumps.load(std::memory_order_relaxed), m_locate,
 				m_lapFrom, m_arrangerJumpFrom.load(std::memory_order_relaxed), punchedOut};

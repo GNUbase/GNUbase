@@ -51,7 +51,7 @@ make each lap a take of its own: a run of consecutive project positions.
 - **Real time.** Nothing changes on the audio thread: the recorder's disk thread numbers the takes as it already
   splits them, and a take that got no frames before the next one started gives its place to it, so the numbers are
   those of the takes `recording.add` gets. It tells a cycle lap from a locate by the bounds of a lap in its setup, the
-  locators or the punch points inside them, which the engine updates with the transport's settings. The audio thread
+  locators, and the punch points inside them, which the engine updates with the transport's settings. The audio thread
   marks the frames between such a punch out and the next punch in (`PlayedPositions::recorderAt`), so that the
   recording stays open.
 
