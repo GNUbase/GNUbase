@@ -219,6 +219,9 @@ namespace gnubase::ui
 		void rightPress(Rml::Event& event);
 		void renderNoteMenu();
 		void updateNoteMenu();
+		// Paste's item alone, for the cursor moving: only when whether Paste can run changes.
+		void updatePasteItem();
+		bool canPasteNotes() const;
 		void noteMenuAction(const std::string& action, const std::string& value);
 		std::vector<const Note*> noteMenuNotes() const;
 		const Part* pastePart() const;
@@ -594,6 +597,7 @@ namespace gnubase::ui
 		std::pair<double, int> m_noteMenuAt;                         // the right click's ticks and pitch
 		std::optional<std::pair<uint64_t, uint64_t>> m_noteMenuNote; // the note clicked, for the expression editor
 		int64_t m_clipboardNotes = 0;                                // the notes on the lane clipboard
+		bool m_pasteEnabled = false;                                 // whether the note menu shows Paste enabled
 		std::unique_ptr<Toolbox> m_toolbox;
 		std::string m_lineMode = "line"; // the line tool's (#128)
 		bool m_stretch = false;          // the object selection tool's Sizing Applies Time Stretch (#1856)

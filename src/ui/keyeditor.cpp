@@ -584,7 +584,7 @@ namespace gnubase::ui
 		m_lanes =
 			std::make_unique<ControllerLanes>(binding, m_strings, *root.QuerySelector(".controller-lanes"), m_name);
 		m_lanes->setFeedback([this](std::optional<int> pitch, int velocity) { sound(pitch, velocity); });
-		m_lanes->setCursorChanged([this] { updateNoteMenu(); });
+		m_lanes->setCursorChanged([this] { updatePasteItem(); });
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		std::string items;
@@ -2808,6 +2808,27 @@ namespace gnubase::ui
 		updateNoteMenu();
 	}
 
+	bool KeyEditor::canPasteNotes() const
+	{
+		return m_clipboardNotes > 0 && pastePart() != nullptr;
+	}
+
+	void KeyEditor::updatePasteItem()
+	{
+		// The project cursor moves with every playback frame: touch the menu only when Paste can run or not.
+		const bool canPaste = canPasteNotes();
+		if (canPaste == m_pasteEnabled || m_noteMenu == nullptr)
+			return;
+		m_pasteEnabled = canPaste;
+		if (Rml::Element* item = m_noteMenu->QuerySelector("menuitem[note-action=paste]"))
+		{
+			if (canPaste)
+				item->RemoveAttribute("disabled");
+			else
+				item->SetAttribute("disabled", "");
+		}
+	}
+
 	void KeyEditor::updateNoteMenu()
 	{
 		Rml::Element* menu = m_noteMenu.get();
@@ -2824,7 +2845,8 @@ namespace gnubase::ui
 			else
 				anyUnmuted = true;
 		}
-		const bool canPaste = m_clipboardNotes > 0 && pastePart() != nullptr;
+		const bool canPaste = canPasteNotes();
+		m_pasteEnabled = canPaste;
 		Rml::ElementList items;
 		menu->QuerySelectorAll(items, "menuitem[note-action]");
 		for (Rml::Element* item : items)
