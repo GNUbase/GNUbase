@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -43,9 +44,12 @@ namespace gnubase::rt
 		// Writer: frees old snapshots the reader no longer uses. publish does this too.
 		void collect()
 		{
+			// In the order the reader marks them in: a snapshot it moves from taking to using stays marked.
+			const T* taking = m_taking.load();
 			const T* inUse = m_inUse.load();
 			m_retired.erase(std::remove_if(m_retired.begin(), m_retired.end(),
-								[inUse](const std::unique_ptr<const T>& retired) { return retired.get() != inUse; }),
+								[taking, inUse](const std::unique_ptr<const T>& retired)
+								{ return retired.get() != taking && retired.get() != inUse; }),
 				m_retired.end());
 		}
 
@@ -58,15 +62,10 @@ namespace gnubase::rt
 		// Writer: the snapshot the reader uses now, or none, which stays valid until the writer's next publish or
 		// collect. Any snapshot the reader takes after this call is the newest one or a newer one. None either when
 		// the reader marked one that is freed already, which it never touches, as it moves on to the newest.
-		const T* used() const
-		{
-			const T* inUse = m_inUse.load();
-			if (inUse == m_current.get())
-				return inUse;
-			const bool kept = std::any_of(m_retired.begin(), m_retired.end(),
-				[inUse](const std::unique_ptr<const T>& retired) { return retired.get() == inUse; });
-			return kept ? inUse : nullptr;
-		}
+		const T* used() const { return alive(m_inUse.load()); }
+
+		// Writer: the snapshot the reader looks at in acquire(generation) and may take, or none. Read it before used.
+		const T* taking() const { return alive(m_taking.load()); }
 
 		// Reader: the newest snapshot. It stays valid until the next acquire or release. Real-time safe.
 		const T& acquire()
@@ -82,15 +81,56 @@ namespace gnubase::rt
 			}
 		}
 
+		// Reader, for snapshots with a member generation, the first of the reader's generations they are for: as
+		// acquire, but while the newest one is for a later generation than the reader's, the reader keeps the one it
+		// has, if it has one. Real-time safe.
+		const T& acquire(uint64_t generation)
+		{
+			const T* snapshot = m_latest.load();
+			for (;;)
+			{
+				m_taking.store(snapshot);
+				const T* newest = m_latest.load();
+				if (newest == snapshot)
+					break;
+				snapshot = newest;
+			}
+			const T* had = m_inUse.load();
+			if (had != nullptr && snapshot->generation > generation)
+				snapshot = had;
+			else
+				m_inUse.store(snapshot);
+			m_taking.store(nullptr);
+			return *snapshot;
+		}
+
+		// Reader: the snapshot it has, or the newest one if it has none. Real-time safe.
+		const T& held()
+		{
+			const T* had = m_inUse.load();
+			return had != nullptr ? *had : acquire();
+		}
+
 		// Reader: no longer uses its snapshot, so the writer may free it. Real-time safe.
 		void release() { m_inUse.store(nullptr); }
 
 	private:
+		// Writer: snapshot if it isn't freed, else none.
+		const T* alive(const T* snapshot) const
+		{
+			if (snapshot == m_current.get())
+				return snapshot;
+			const bool kept = std::any_of(m_retired.begin(), m_retired.end(),
+				[snapshot](const std::unique_ptr<const T>& retired) { return retired.get() == snapshot; });
+			return kept ? snapshot : nullptr;
+		}
+
 		// Writer only.
 		std::unique_ptr<const T> m_current;
 		std::vector<std::unique_ptr<const T>> m_retired;
 
 		std::atomic<const T*> m_latest;
 		std::atomic<const T*> m_inUse{nullptr};
+		std::atomic<const T*> m_taking{nullptr};
 	};
 }

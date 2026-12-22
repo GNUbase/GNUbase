@@ -261,6 +261,8 @@ namespace gnubase::engine
 		// Filled in by setSequence: changes when another map is assigned or the map's slots change, so that the
 		// notes played into the track start from the default slot again.
 		uint64_t slotsSerial = 0;
+		// The generation of the first graph that plays it (graph::TransportBlock::generation).
+		uint64_t generation = 0;
 	};
 
 	// Which events a jump chases (the midi.chase* user settings): the controller events in effect where playback
@@ -331,9 +333,10 @@ namespace gnubase::engine
 		// processors::BuiltinFactory every sequencer shares.
 		explicit MidiSequencer(std::shared_ptr<plugin::Factory> effects = nullptr);
 
-		// Command thread: what to play from the next block on. Indexes the notes for chasing, and makes the MIDI
-		// effects its slots hold, keeping those that play in the same slot as before, unless an effect before them in
-		// their chain is new or gone: they would hold notes whose note-offs they never get (#1157).
+		// Command thread: what to play from the next block of its graph on (MidiSequence::generation). Indexes the
+		// notes for chasing, and makes the MIDI effects its slots hold, keeping those that play in the same slot as
+		// before, unless an effect before them in their chain is new or gone: they would hold notes whose note-offs
+		// they never get (#1157).
 		void setSequence(std::unique_ptr<MidiSequence> sequence);
 
 		// Command thread: what jumps chase from the next block on. Nothing until set.

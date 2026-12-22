@@ -858,12 +858,13 @@ namespace gnubase::engine
 		// What the audio thread heard last (m_heardPlayed), or may hear last before it plays this automation: the
 		// automation it plays now, read first, so that one it moved on from since is m_heardPlayed by then, and the
 		// newest, which it may still take; no other.
+		const ChannelAutomation* taking = m_automation.taking();
 		const ChannelAutomation* used = m_automation.used();
 		const uint64_t heard = m_heardPlayed.load();
 		const auto heardSet = std::find_if(m_heardLanes.begin(), m_heardLanes.end(),
 			[heard](const HeardLanes& set) { return heard != 0 && set.revision == heard; });
 		const std::vector<PlayedLane>* heardLast = heardSet != m_heardLanes.end() ? &heardSet->lanes : nullptr;
-		std::array<const ChannelAutomation*, 2> mayHear{used, &old};
+		std::array<const ChannelAutomation*, 3> mayHear{taking, used, &old};
 		for (const ChannelAutomation*& other : mayHear)
 			if (other != nullptr && (other->silent || other->revision <= heard))
 				other = nullptr;
@@ -915,7 +916,8 @@ namespace gnubase::engine
 							   [&](const HeardLanes& set)
 							   {
 								   return set.revision != heard && set.revision != old.revision &&
-									   (used == nullptr || set.revision != used->revision);
+									   (used == nullptr || set.revision != used->revision) &&
+									   (taking == nullptr || set.revision != taking->revision);
 							   }),
 			m_heardLanes.end());
 		if (!automation->silent)
@@ -932,7 +934,7 @@ namespace gnubase::engine
 		graph::EventBuffer& plugins, uint32_t smoothing, graph::EventBuffer* sentAgain, ObjectId midiOutput,
 		bool chaseSendLevels) noexcept
 	{
-		const ChannelAutomation& automation = m_automation.acquire();
+		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
 		m_quiet = automation.quiet;
 		m_readingSends = automation.readingSends;
 		if (sentAgain != nullptr)
@@ -953,8 +955,7 @@ namespace gnubase::engine
 			return out;
 		};
 		// New automation, or a new source processor (e.g. another instrument) or plugin that hasn't had the values
-		// yet, or another MIDI destination: the automation may have reached the audio thread before the graph with
-		// the new processor.
+		// yet, or another MIDI destination, also where the automation is unchanged.
 		const size_t count = std::min(processors.size(), m_processors.size());
 		const bool newProcessors = midiOutput != m_midiOutput || count != m_processorCount ||
 			!std::equal(

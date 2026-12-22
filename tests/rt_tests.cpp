@@ -265,6 +265,7 @@ namespace
 
 		int value;
 		int check;
+		uint64_t generation = 0;
 	};
 }
 
@@ -276,6 +277,35 @@ TEST_CASE("SnapshotPublisher hands the newest snapshot to the reader", "[unit]")
 	publisher.publish(std::make_unique<Snapshot>(3));
 	CHECK(publisher.latest().value == 3);
 	CHECK(publisher.acquire().value == 3);
+}
+
+TEST_CASE("SnapshotPublisher keeps a reader of an older generation on the snapshot it has", "[unit]")
+{
+	const auto made = [](int value, uint64_t generation)
+	{
+		auto snapshot = std::make_unique<Snapshot>(value);
+		snapshot->generation = generation;
+		return snapshot;
+	};
+	g_liveSnapshots = 0;
+	{
+		SnapshotPublisher<Snapshot> publisher(made(1, 1));
+		publisher.publish(made(2, 2));
+		// A reader that has none yet takes the newest, also one made for a later generation.
+		CHECK(publisher.acquire(1).value == 2);
+		publisher.publish(made(3, 3));
+		CHECK(publisher.acquire(2).value == 2);
+		CHECK(publisher.held().value == 2);
+		CHECK(publisher.used()->value == 2);
+		CHECK(publisher.taking() == nullptr);
+		publisher.publish(made(4, 4));
+		CHECK(publisher.acquire(3).value == 2);
+		CHECK(g_liveSnapshots == 2); // 2, which the reader has, and 4
+		CHECK(publisher.acquire(4).value == 4);
+		publisher.collect();
+		CHECK(g_liveSnapshots == 1);
+	}
+	CHECK(g_liveSnapshots == 0);
 }
 
 TEST_CASE("SnapshotPublisher tells the writer which snapshot the reader uses", "[unit]")

@@ -171,9 +171,9 @@ namespace gnubase::engine
 		void setCueStartHook(std::function<void()> hook);
 		// Any thread: calls hook in transport.locate between its exact cue and sending it (Engine::setLocateCuedHook).
 		void setLocateCuedHook(std::function<void()> hook);
-		// Command thread: the next graph build processes this many frames with the graph from before, on the dummy
-		// device while it is stopped, after it published what goes with the new graph (Engine::renderBeforeNextGraph).
-		void renderBeforeNextGraph(uint64_t frames) { m_oldGraphFrames = frames; }
+		// Command thread: the next graph build runs while a block of this many frames, at most the block size, is in
+		// flight on the graph from before, on the dummy device while it is stopped (Engine::renderAcrossNextGraph).
+		void renderAcrossNextGraph(uint64_t frames) { m_acrossFrames = frames; }
 		// Command thread: calls hook after every transport command ran, with that command's context and name and the
 		// transport's status before and after it. The document uses it to punch running automation write passes out
 		// when playback stops or jumps (reference manual p. 885).
@@ -616,12 +616,7 @@ namespace gnubase::engine
 		std::vector<GoingSend> goingSends(const RenderSnapshot& snapshot) const;
 		// Puts every channel's processor into a channel strip with the channel's fader and automation, and the
 		// plugins of its slots into slot strips that get their automation; after attachSlots.
-		// held gets the automation that the channels' strips must not play before the new graph does (#1175), which
-		// rebuild publishes after it.
-		using HeldAutomation =
-			std::vector<std::pair<std::shared_ptr<ChannelState>, std::unique_ptr<ChannelAutomation>>>;
-		void attachStrips(const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going,
-			HeldAutomation& held);
+		void attachStrips(const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going);
 		// Adds the metronome's node, always, with its audio and MIDI routing, and compiles what it plays
 		// when that changed.
 		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
@@ -1007,8 +1002,10 @@ namespace gnubase::engine
 		std::function<void()> m_cueStartHook;
 		std::mutex m_locateCuedHookMutex; // guards m_locateCuedHook
 		std::function<void()> m_locateCuedHook;
-		TransportHook m_transportHook;      // setTransportHook
-		uint64_t m_oldGraphFrames = 0;      // renderBeforeNextGraph
+		TransportHook m_transportHook; // setTransportHook
+		uint64_t m_acrossFrames = 0;   // renderAcrossNextGraph
+		// Its block calls this after it took its program; set while no other thread processes.
+		std::function<void()> m_programTaken;
 		SelectionSolo m_selectionSoloBegin; // setSelectionSolo
 		std::function<void(CommandContext&)> m_selectionSoloRestore;
 		// The project window's current selection, for the selection start modes and Play Project Range; -1 without one.

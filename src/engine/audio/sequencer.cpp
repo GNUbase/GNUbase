@@ -707,6 +707,7 @@ namespace gnubase::engine
 			if (m_preOut.capacity() == 0)
 				m_preOut = graph::EventBuffer(graph::g_maxEventsPerBlock);
 			auto unmodified = std::make_unique<MidiSequence>();
+			unmodified->generation = sequence->generation;
 			unmodified->notes = sequence->preNotes;
 			unmodified->expressions = sequence->preExpressions;
 			unmodified->controllers = sequence->preCompiled ? sequence->preControllers : sequence->controllers;
@@ -789,7 +790,7 @@ namespace gnubase::engine
 
 	void MidiSequencer::reset() noexcept
 	{
-		const MidiSequence& sequence = m_sequence.acquire();
+		const MidiSequence& sequence = m_sequence.held();
 		m_soundingCount = 0;
 		m_routedLive.fill(false);
 		m_inputHeld.fill(false);
@@ -864,7 +865,7 @@ namespace gnubase::engine
 	void MidiSequencer::processEvents(const graph::ProcessContext& context) noexcept
 	{
 		// The sequence stays in use until the next block, so SysEx data lives as long as the events pointing at it.
-		const MidiSequence& sequence = m_sequence.acquire();
+		const MidiSequence& sequence = m_sequence.acquire(context.transport.generation);
 		const bool sequenceChanged = sequence.serial != m_serial;
 		// The parameter events of the effects' automation go to the effects, not on.
 		if (!sequence.effects.empty())

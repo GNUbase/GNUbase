@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace gnubase::time
 {
@@ -66,6 +67,9 @@ namespace gnubase::engine::graph
 		// The project's tempo map, for the tempo anywhere in the segments, or none: then tempo holds for the block.
 		const gnubase::time::TempoMap* tempoMap = nullptr;
 		bool cycle = false; // playback cycles between the locators: cycle mode is on, outside arranger mode
+		// The generation of the graph that runs: processors play what was made for it or an earlier one
+		// (rt::SnapshotPublisher::acquire). Outside an engine's graphs, the newest.
+		uint64_t generation = std::numeric_limits<uint64_t>::max();
 	};
 
 	// An extra audio bus a node receives besides its main audio, a plugin's side-chain input: its channels, each

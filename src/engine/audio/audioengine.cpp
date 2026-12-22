@@ -26,6 +26,7 @@
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <future>
 #include <map>
 #include <numeric>
 #include <set>
@@ -1159,11 +1160,29 @@ namespace gnubase::engine
 			tracks.push_back({channel.id, std::move(playlist)});
 		}
 		m_playback.setTracks(std::move(tracks), std::move(paths), snapshot.sampleRate, std::move(warps));
+		// For tests (renderAcrossNextGraph). built goes first, so that the block also ends when the build throws.
+		std::future<void> inFlight;
+		std::promise<void> built;
+		if (const uint64_t frames = std::exchange(m_acrossFrames, 0);
+			frames != 0 && m_programs && m_dummy != nullptr && !m_dummy->running())
+		{
+			const auto taken = std::make_shared<std::promise<void>>();
+			const std::future<void> took = taken->get_future();
+			// Only the first block holds, so that one after a build that threw goes on.
+			m_programTaken = [taken, done = built.get_future().share(), held = false]() mutable
+			{
+				if (std::exchange(held, true))
+					return;
+				taken->set_value();
+				done.wait();
+			};
+			inFlight = std::async(std::launch::async, [this, frames] { m_dummy->render(*this, frames); });
+			took.wait();
+		}
 		const uint64_t generation = ++m_generation;
 		attachSlots(snapshot, desc);
 		attachMidi(snapshot, desc, generation);
-		HeldAutomation held;
-		attachStrips(snapshot, desc, going, held);
+		attachStrips(snapshot, desc, going);
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
 			monitorDirectly(snapshot, desc, ports);
@@ -1343,17 +1362,18 @@ namespace gnubase::engine
 									g_maxRecordOffset),
 				std::memory_order_relaxed);
 		m_revision = snapshot.revision;
-		if (const uint64_t frames = std::exchange(m_oldGraphFrames, 0);
-			frames != 0 && m_programs && m_dummy != nullptr && !m_dummy->running())
-			m_dummy->render(*this, frames);
 		if (m_programs)
 			m_programs->publish(std::move(program));
 		else
 			m_programs = std::make_unique<rt::SnapshotPublisher<Program>>(std::move(program));
-		for (auto& [state, automation] : held)
-			state->automation.setAutomation(std::move(automation));
 		if (m_slots)
 			m_slots->retire(generation);
+		if (inFlight.valid())
+		{
+			built.set_value();
+			inFlight.get();
+			m_programTaken = nullptr;
+		}
 	}
 
 	std::string AudioEngine::midiOutputPort(const RenderChannel& channel) const
@@ -1794,6 +1814,7 @@ namespace gnubase::engine
 			const std::shared_ptr<MidiSequencer> sequencer =
 				kept != m_sequencers.end() ? kept->second : std::make_shared<MidiSequencer>();
 			auto sequence = std::make_unique<MidiSequence>();
+			sequence->generation = generation;
 			sequence->notes = channel.notes;
 			sequence->controllers = channel.controllers;
 			sequence->expressions = channel.expressions;
@@ -1971,7 +1992,10 @@ namespace gnubase::engine
 							[](const PlayedLane& lane) { return lane.target.type != AutomationTargetType::Mute; }),
 						automation->lanes.end());
 					if (!automation->sameContent(state->automation.latest()))
+					{
+						automation->generation = generation;
 						state->automation.setAutomation(std::move(automation));
+					}
 					auto strip = std::make_shared<ChannelStrip>(state,
 						std::make_shared<MidiSendTap>(sequencers.at(channel.id), s), Panning{}, std::nullopt,
 						channel.quiet);
@@ -2199,8 +2223,8 @@ namespace gnubase::engine
 		return going;
 	}
 
-	void AudioEngine::attachStrips(const RenderSnapshot& snapshot, graph::GraphDesc& desc,
-		const std::vector<GoingSend>& going, HeldAutomation& held)
+	void AudioEngine::attachStrips(
+		const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going)
 	{
 		std::map<ObjectId, std::shared_ptr<ChannelState>> states;
 		const size_t firstChannel = snapshot.busses.size();
@@ -2231,25 +2255,10 @@ namespace gnubase::engine
 							(lane.glides() && lane.target == old.target && lane.points.empty() && old.points.empty() &&
 								lane.staticValue != old.staticValue);
 			}
-			// A silent MIDI track that moves to another destination gets its new automation once its new graph plays:
-			// a block of the graph from before would hear it again on the old destination, and the new one would miss
-			// the chase (#1175).
-			bool moved = false;
-			if (channel.type == TrackType::Midi)
-			{
-				const std::pair<ObjectId, std::string> destination{channel.output.kind == RenderTarget::Kind::Channel
-						? snapshot.channels[static_cast<size_t>(channel.output.index)].id
-						: 0,
-					midiOutputPort(channel)};
-				moved = state->midiDestination != destination && state->automation.latest().silent;
-				state->midiDestination = destination;
-			}
 			if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
 			{
-				if (moved)
-					held.emplace_back(state, std::move(automation));
-				else
-					state->automation.setAutomation(std::move(automation));
+				automation->generation = m_generation;
+				state->automation.setAutomation(std::move(automation));
 			}
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
@@ -2504,7 +2513,10 @@ namespace gnubase::engine
 								(lane.glides() && lane.target == old.target && lane.points.empty() &&
 									old.points.empty() && lane.staticValue != old.staticValue);
 				if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
+				{
+					automation->generation = m_generation;
 					state->automation.setAutomation(std::move(automation));
+				}
 				const bool lookAhead = renderBus.sections.limiter.on ||
 					std::any_of(renderBus.automation.begin(), renderBus.automation.end(),
 						[](const RenderAutomationLane& lane)
@@ -2810,6 +2822,8 @@ namespace gnubase::engine
 		if (m_resetPerformance.exchange(false, std::memory_order_acq_rel))
 			m_meter.reset();
 		const Program& program = m_programs->acquire();
+		if (m_programTaken) // a test's (renderAcrossNextGraph)
+			m_programTaken();
 		const double deviceRate = m_device->format().sampleRate;
 		// MIDI output goes out one output latency ahead, to sound with the audio of its frames.
 		const HostTime portTime = block.time +
@@ -2934,6 +2948,7 @@ namespace gnubase::engine
 				transform.processor->process(program.sequencers[i].second->input(), transform.rules);
 		transport.tempo = program.tempo.bpmAt(program.tempo.toTicks(transport.position, program.sampleRate));
 		transport.tempoMap = &program.tempo;
+		transport.generation = program.generation;
 		program.graph.process(block.frames, transport, m_workers.get());
 		captureControllerAutomation(block, program, transport);
 		// In the order of the channels, so that the ports get the same for any number of threads.
