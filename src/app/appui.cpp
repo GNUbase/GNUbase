@@ -4464,7 +4464,7 @@ namespace gnubase::app
 		for (const ui::Window* window : m_shell.windows())
 			if (&window->context() == document->GetContext())
 				dialog.parent = window->id();
-		// Not chooseProjectFile: the dialog that asked, gone with a project.reset, hears why the OS's dialog failed.
+		// Not chooseProjectFile: it only logs why the OS's dialog failed, while this dialog shows it.
 		m_shell.showFileDialog(dialog,
 			[this, media, asked = document, resets = m_resets](const ui::FileDialogResult& result)
 			{

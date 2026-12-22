@@ -64,6 +64,7 @@
 	<script>
 		MissingFiles = {}
 		local dialog = MissingFiles
+		dialog.refreshes = 0
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -98,10 +99,17 @@
 
 		-- The missing files, with the selection kept, or the first one.
 		function dialog.refresh()
+			dialog.refreshes = dialog.refreshes + 1
+			local refresh = dialog.refreshes
 			local missing = gnubase.pool.get().missingMedia
 			local paths = {}
 			for _, media in ipairs(gnubase.project.get().media) do
 				paths[media.id] = media.path
+			end
+			-- A command hands on the events that came meanwhile before it returns, so a newer refresh may have run inside
+			-- the two reads above: what they gave is older than what it shows.
+			if refresh ~= dialog.refreshes then
+				return
 			end
 			local keep = selected()
 			local names, rows = {}, {}

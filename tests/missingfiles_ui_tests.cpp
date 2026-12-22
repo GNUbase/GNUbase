@@ -54,6 +54,13 @@ namespace
 		return elements(app, selector).at(0).at("attributes").contains("disabled");
 	}
 
+	// Waits until the peak worker is done with the open project's files.
+	void settlePeaks(test::UiApp& app)
+	{
+		engine::Client client(app.engine(), "test");
+		test::settlePeaks(client);
+	}
+
 	// A saved project that plays the files named, in dir/library, which then move to dir/moved.
 	fs::path projectWithMissing(test::UiApp& app, const fs::path& dir, const std::vector<std::string>& names)
 	{
@@ -67,9 +74,10 @@ namespace
 		}
 		fs::path file = dir / "song" / "Song.dawproject";
 		app.call("project.save", {{"path", file.u8string()}, {"embedMedia", false}});
+		// Before project.new: media.peakStatus lists only the open project's files, and Windows renames no folder with
+		// a file open in it.
+		settlePeaks(app);
 		app.call("project.new");
-		engine::Client client(app.engine(), "test");
-		test::settlePeaks(client);
 		fs::rename(dir / "library", dir / "moved");
 		return file;
 	}
@@ -124,6 +132,12 @@ TEST_CASE("a project opened with missing media shows Resolve Missing Files, whic
 	REQUIRE(app.waitUntil([&app] { return !shown(app); }));
 	CHECK(missingFiles(app) == 2);
 
+	// What the app calls for a project that was open before the UI asked, such as one given on the command line.
+	app.appUi().showMissingFiles();
+	REQUIRE(app.waitUntil([&app] { return shown(app) && listed(app) == 2; }));
+	click(app, "#missing-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app); }));
+
 	// Media > Find Missing Files opens it again.
 	click(app, "#menu-bar button[menu=media-menu]");
 	click(app, "#media-menu menuitem[command=\"pool.findMissing\"]");
@@ -141,6 +155,7 @@ TEST_CASE("a project opened with missing media shows Resolve Missing Files, whic
 	// A project with all its files shows none. The pool, open before it loads, lists them after the app asked for the
 	// missing ones, so by then the dialog would be open.
 	click(app, "#missing-close");
+	settlePeaks(app);
 	app.call("project.new");
 	app.keys().run("window.pool", Json::object(), app.main(), nullptr);
 	fs::rename(dir.path() / "moved", dir.path() / "library");
@@ -181,6 +196,33 @@ TEST_CASE("Browse for File relinks the selected missing file as one undo step", 
 	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
 	app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {}, "no file dialog on this system");
 	REQUIRE(app.waitUntil([&app] { return message(app) == "no file dialog on this system"; }));
+}
+
+TEST_CASE("Resolve Missing Files keeps the newer list when another client relinks while it reads", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const fs::path file = projectWithMissing(app, dir.path(), {"kick.wav", "snare.wav"});
+	openWithMissing(app, file, 2);
+	// The relink comes after the dialog read the missing files and before it has their paths. Its history.changed
+	// refreshes the list inside the refresh that is still reading.
+	const std::string code = "local get = gnubase.project.get\n"
+							 "gnubase.project.get = function()\n"
+							 "  gnubase.project.get = get\n"
+							 "  local project = get()\n"
+							 "  gnubase.media.relink{files = {{media = " +
+		std::to_string(mediaNamed(app, "kick.wav")) + ", path = [==[" + (dir.path() / "moved" / "kick.wav").u8string() +
+		"]==]}}}\n"
+		"  return project\n"
+		"end\n"
+		"MissingFiles.refresh()";
+	const std::optional<std::string> error = app.lua().run(code, "relink while reading");
+	INFO(error.value_or(""));
+	REQUIRE(!error.has_value());
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(missingFiles(app) == 1);
+	CHECK(listed(app) == 1);
 }
 
 TEST_CASE("Browse Folder looks for the missing files in a job, which Stop and Close cancel", "[ui]")
