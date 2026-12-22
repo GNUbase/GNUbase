@@ -313,7 +313,7 @@ namespace gnubase::engine
 					MidiRecordTrack midi{id, track.channel, false, {}};
 					// While the track writes automation too, controllers whose record destination on conflict is an
 					// automation track go there instead of the part (reference manual p. 1184).
-					if (track.writeAutomation)
+					if (track.writeAutomation && project.automationSettings.suspendWrite.count("others") == 0)
 						for (size_t controller = 0; controller < 128; ++controller)
 							if (project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
 								CcRecordDestination::AutomationTrack)

@@ -1748,7 +1748,8 @@ namespace gnubase::engine
 			render.recordEnable = channel.recordEnable;
 			render.latencyCompensation = channel.latencyCompensation;
 			if (render.recordEnable && track.writeAutomation &&
-				(track.type == TrackType::Midi || track.type == TrackType::Instrument))
+				(track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
+				project.automationSettings.suspendWrite.count("others") == 0)
 				for (size_t controller = 0; controller < 128; ++controller)
 					render.controllersToAutomation.set(controller,
 						project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==

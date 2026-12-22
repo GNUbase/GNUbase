@@ -36,9 +36,9 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
   sets `writeAutomation` on all of them, and turning it off also clears the lanes' own `write`. Both send one
   `history.transaction` built from `project.get`. A suspends the reading and the writing of every parameter group, or
   of none when it is `.checked`.
-- **Suspend Read and Suspend Write** (p. 892): a column of buttons each (`button[suspend="suspendRead"][group="eq"]`
-  and so on), one per parameter group of [automation.md](automation.md) and Set All (`group="all"`), which suspends
-  every group, or none when any is suspended.
+- **Suspend Read and Suspend Write** (pp. 892–893): a column of buttons each
+  (`button[suspend="suspendRead"][group="eq"]` and so on), one per parameter group of [automation.md](automation.md) and
+  Set All (`group="all"`), which suspends every group, or none when any is suspended.
 - **Write modes, Trim and Fill** (pp. 884–891): the top section's Touch, Auto-Latch and Cross-Over buttons set
   `automation.set`'s `writeMode` (`touch`, `latch` or `crossover`, pp. 885–887), and Trim toggles its `trim` (p. 888);
   the column headed Fill has To Punch, To Start, To End, Loop and Gaps for `fillToPunch`, `fillToStart`, `fillToEnd`,

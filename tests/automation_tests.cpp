@@ -6135,7 +6135,8 @@ TEST_CASE("spike detection removes a sudden change and back within its range (p.
 	CHECK(points.size() == 6);
 }
 
-TEST_CASE("Suspend Read of a parameter group stops its lanes playing, saved with the project (p. 892)", "[integration]")
+TEST_CASE(
+	"Suspend Read of a parameter group stops its lanes playing, saved with the project (pp. 892-893)", "[integration]")
 {
 	Mixer mixer(64);
 	run(mixer.client, "channel.set", {{"channel", mixer.channel}, {"volume", -6.0}});

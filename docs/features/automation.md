@@ -102,9 +102,9 @@ instrument.
   leaves the transport stopped), or in cross-over mode when a written value crosses the previous curve, which the pass's
   first write never does. `suspendRead` suspends the reading: the lane doesn't play while it is set, whatever `read`
   says.
-- **Suspend Read and Suspend Write** (p. 892): `automation.set`'s `suspendRead` and `suspendWrite` list parameter groups
-  (`engine::automationGroup`) that don't play, or aren't written, on any track or bus, as the lanes' own flags do:
-  `volume`, `pan` (with the panner's sides), `eq`, `dynamics` (the channel strip's gate, compressor and limiter),
+- **Suspend Read and Suspend Write** (pp. 892-893): `automation.set`'s `suspendRead` and `suspendWrite` list parameter
+  groups (`engine::automationGroup`) that don't play, or aren't written, on any track or bus, as the lanes' own flags
+  do: `volume`, `pan` (with the panner's sides), `eq`, `dynamics` (the channel strip's gate, compressor and limiter),
   `sends`, `inserts` (plugins in insert slots), `mute` and `others` (the pre section, instruments, MIDI effects and MIDI
   controllers). A suspended group also stays out of lanes added later, so no write creates one, and suspending its
   writing punches its running passes out. The lists are the project's: saved with it, so that it renders the same

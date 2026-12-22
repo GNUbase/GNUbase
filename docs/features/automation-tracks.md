@@ -123,11 +123,11 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 ## Not yet
 
 Automation track heights of their own, editing the trim curve on automation tracks while Trim is on (they edit the
-points, #2485), the automation panel's Show options ([automation-panel.md](automation-panel.md)), bézier handles and quick vertical scaling of one segment (pp. 874, 877),
-the editor's compress, relative and absolute centre scaling, Range Selection on automation tracks with its added points,
-Alt with the object selection tool to draw, a selection with unselected points in it that can't move past other points
-(p. 878), Shift to set the line tool's period, Open Plugin Editor, and automation of the channel strip's sections
-(#658).
+points, #2485), the automation panel's Show options ([automation-panel.md](automation-panel.md)), bézier handles and
+quick vertical scaling of one segment (pp. 874, 877), the editor's compress, relative and absolute centre scaling, Range
+Selection on automation tracks with its added points, Alt with the object selection tool to draw, a selection with
+unselected points in it that can't move past other points (p. 878), Shift to set the line tool's period, Open Plugin
+Editor, and automation of the channel strip's sections (#658).
 
 ## Checks
 

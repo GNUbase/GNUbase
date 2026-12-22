@@ -48,7 +48,7 @@ namespace gnubase::engine
 		bool fillToEnd = false;
 		bool fillLoop = false;
 		bool fillGaps = false;
-		// Which of them are on for the next pass only (one shot, pp. 891-892): on once that pass ends.
+		// Which of them are on for the next pass only (one shot, pp. 891-892): off once that pass ends.
 		bool fillToPunchOnce = false;
 		bool fillToStartOnce = false;
 		bool fillToEndOnce = false;
@@ -785,7 +785,7 @@ namespace gnubase::engine
 		void punchOutLane(Project& project, CommandContext& context, AutomationLane& lane, AutomationPass& pass,
 			const Json& transport, bool held = false, const AutomationWrite* write = nullptr);
 		// Ends a lane's write pass at the project cursor, if one runs: write turned off, or the lane's writing
-		// suspended, punches a running pass out (reference manual pp. 885, 892).
+		// suspended, punches a running pass out (reference manual pp. 885, 892-893).
 		void endPassOfLane(Project& project, CommandContext& context, ObjectId lane);
 		// Freezes the trim curves of the lanes which picks (automation.freezeTrim, reference manual p. 889), punching
 		// out their running passes first; the lanes it froze.

@@ -5480,7 +5480,7 @@ namespace gnubase::engine
 	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
 		const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write)
 	{
-		// Suspend Write (p. 892) keeps the parameter's group out of every pass, also of lanes not there yet.
+		// Suspend Write (pp. 892-893) keeps the parameter's group out of every pass, also of lanes not there yet.
 		if (project.automationSettings.suspendWrite.count(automationGroup(target)) != 0)
 			return false;
 		AutomationLane* lane = laneOf(project, trackId, target);
@@ -5927,6 +5927,10 @@ namespace gnubase::engine
 		for (const auto& [id, pass] : m_automationPasses)
 			if (pass.active)
 				running.push_back(id);
+		// The released lanes first: a held lane's pass goes on, so it has to run still when the last released one
+		// asks whether a one-shot fill option is spent.
+		std::stable_partition(running.begin(), running.end(),
+			[this, held](ObjectId id) { return !(held && m_automationPasses.at(id).held); });
 		for (const ObjectId id : running)
 		{
 			// The pass ends keeping the last value, without the fill options, only where its own control is still
@@ -8353,7 +8357,8 @@ namespace gnubase::engine
 				"the parameter keeps its static value. write (default false): parameter changes on the lane's target "
 				"while playback runs are written as points of a write pass at the project cursor (see automation.set's "
 				"writeMode and automation.punchOut). suspendRead and suspendWrite (default false) suspend the reading "
-				"and the writing of this lane (reference manual p. 892): a suspended lane doesn't play, and punches "
+				"and the writing of this lane (reference manual pp. 892-893): a suspended lane doesn't play, and "
+				"punches "
 				"out of a running write pass. On a track whose channel is in a link group that links the automation "
 				"read/write (linkGroup.add), read also goes on to the linked channels' lanes for the same target, "
 				"unless linked is false. Instead of a track, bus is an input or output bus (#2339), which has lanes "
@@ -8371,7 +8376,7 @@ namespace gnubase::engine
 				"Changes an automation lane: read, write, suspendRead and suspendWrite (see automationLane.add), and "
 				"linked, which on a track whose channel is in a link group that links the automation read/write "
 				"(linkGroup.add) passes read on to the linked channels' lanes for the same target. Turning write off, "
-				"or suspending the writing, punches a running write pass out (reference manual pp. 885, 892). trim "
+				"or suspending the writing, punches a running write pass out (reference manual pp. 885, 892-893). trim "
 				"replaces the trim curve of a volume lane (reference manual p. 888), which write passes in trim mode "
 				"write and which the lane keeps apart from its points until it is frozen (automation.freezeTrim): "
 				"points as automationPoint.add takes them, without terminators, whose values are changes in dB, at "
@@ -8472,7 +8477,8 @@ namespace gnubase::engine
 
 		// The automation settings (automation.get and automation.set). followsEvents, the write mode, trim and the
 		// fill options of the Operations page (#122, reference manual pp. 884-891) are the user's, kept across
-		// projects; virginTerritory and the Settings page's options (pp. 893-894) are the project's.
+		// projects; virginTerritory, Suspend Read and Suspend Write (pp. 892-893) and the Settings page's options
+		// (pp. 893-894) are the project's.
 		const Json writeModeSchema = enumSchema({"touch", "latch", "crossover"});
 		const Json groupsSchema =
 			arraySchema(enumSchema({"volume", "pan", "eq", "dynamics", "sends", "inserts", "mute", "others"}));
@@ -8537,7 +8543,8 @@ namespace gnubase::engine
 				"their sections of a lane. fillToPunchOnce, fillToStartOnce, fillToEndOnce, fillLoopOnce and "
 				"fillGapsOnce (default false; pp. 891-892): the fill option is one shot, on for the next write pass "
 				"only and off, with this flag, once no lane writes any more; without it, it stays on (continuous "
-				"fill). suspendRead and suspendWrite (default none; p. 892): the parameter groups whose automation "
+				"fill). suspendRead and suspendWrite (default none; pp. 892-893): the parameter groups whose "
+				"automation "
 				"doesn't play, or isn't written, on any track or bus, as if each of their lanes had "
 				"automationLane.set's flag, and also lanes added later: volume, pan, eq (the equalizer's "
 				"parameters), dynamics (the channel strip's gate, compressor and limiter), sends, inserts (the "
@@ -8577,10 +8584,10 @@ namespace gnubase::engine
 			"mode, trim and the fill options) stay when a new project starts; virginTerritory, the Settings page's "
 			"options, suspendRead and suspendWrite are saved with the project. What is given changes: suspendRead "
 			"and suspendWrite replace their lists, a fill option switched off loses its one-shot flag, and "
-			"suspending the writing of a group punches its running write passes out. None is an undo step, and run on "
-			"its own only a change of the "
-			"project's changes the project (project.revision); in a transaction, the transaction counts as a "
-			"change.",
+			"suspending the writing of a group punches its running write passes out. None of the settings is an undo "
+			"step; only such a punch out is one (Punch out automation write). Run on its own, only a change of the "
+			"project's or a punch out changes the project (project.revision); in a transaction, the transaction "
+			"counts as a change.",
 			// What is given changes; the rest stays as it is.
 			objectSchema(settingsProperties), settingsResult, false};
 		Handler set = [this](Project& project, CommandContext& context)
@@ -8617,9 +8624,23 @@ namespace gnubase::engine
 				const bool virginTerritory = m_project.virginTerritory;
 				const bool trim = m_automationSettings.trim;
 				const Json before = toJson(m_project.automationSettings);
+				const auto writing = [this]
+				{
+					return std::count_if(m_automationPasses.begin(), m_automationPasses.end(),
+						[](const auto& each) { return each.second.active; });
+				};
+				const auto running = writing();
+				std::optional<Project> old; // Suspend Write punches running passes out: an undo step, as punchOut's
+				if (running != 0)
+					old = m_project;
 				Json result = set(m_project, context);
-				if (m_project.virginTerritory != virginTerritory || toJson(m_project.automationSettings) != before)
+				const bool punchedOut = old.has_value() && writing() != running;
+				if (punchedOut)
+					record("Punch out automation write", *old, std::nullopt, context);
+				if (punchedOut || m_project.virginTerritory != virginTerritory ||
+					toJson(m_project.automationSettings) != before)
 					publish();
+				announceWriting(context);
 				// Freeze Trim On Leaving Trim Mode (reference manual p. 894): trim switched off freezes the trim
 				// curves of the tracks that leave trim mode, those without one of their own, an undo step of its own.
 				Json leaving = Json::array();

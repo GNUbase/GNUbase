@@ -1790,7 +1790,7 @@ namespace gnubase::engine
 	// (Project::virginTerritory). read: the curve plays; without it, or without points, the parameter keeps its static
 	// value. write: parameter changes while playback runs are written as points of a pass (write modes come with
 	// #122). suspendRead and suspendWrite suspend the reading and the writing of this lane (reference manual
-	// p. 892).
+	// pp. 892-893).
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct AutomationLane
 	{
@@ -2252,13 +2252,13 @@ namespace gnubase::engine
 		double reductionLevel = 50.0;             // percent, 0 to 100
 		double spikeDetectionRange = 0.0;         // milliseconds, 0 to 200
 		std::string freezeTrim = "manually";      // manually, onPassEnd, onLeavingTrimMode
-		// The Operations page's Suspend Read and Suspend Write (p. 892): the parameter groups (g_automationGroups)
+		// The Operations page's Suspend Read and Suspend Write (pp. 892-893): the parameter groups (g_automationGroups)
 		// whose lanes don't play, or aren't written, whatever the lanes' own flags say.
 		std::set<std::string> suspendRead;
 		std::set<std::string> suspendWrite;
 	};
 
-	// The automation panel's parameter groups (reference manual p. 892).
+	// The automation panel's parameter groups (reference manual pp. 892-893).
 	inline constexpr std::array<const char*, 8> g_automationGroups = {
 		"volume", "pan", "eq", "dynamics", "sends", "inserts", "mute", "others"};
 
@@ -2425,7 +2425,7 @@ namespace gnubase::engine
 		// first and after their last point too, where their parameters have their static values. A setting saved with
 		// the project, not part of undo.
 		bool virginTerritory = false;
-		AutomationSettings automationSettings; // the automation panel's Settings page
+		AutomationSettings automationSettings; // the automation panel's Settings page, Suspend Read and Suspend Write
 		CcAutomationSettings ccAutomation;     // the CC Automation Setup dialog (MIDI > CC Automation Setup)
 		// A track preset's (track.savePreset keep): which of their MIDI channel and patch (program and bank) its MIDI
 		// tracks keep, "channel" or "patch", the other left at its default, which loading the preset leaves as the

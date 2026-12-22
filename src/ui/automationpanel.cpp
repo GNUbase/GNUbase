@@ -25,8 +25,8 @@ namespace gnubase::ui
 	{
 		constexpr const char* g_panelStateKey = "ui.automationPanel";
 
-		// The parameter groups of Suspend Read and Suspend Write (reference manual p. 892), as automation.set names
-		// them, with their buttons' labels.
+		// The parameter groups of Suspend Read and Suspend Write (reference manual pp. 892-893), as automation.set
+		// names them, with their buttons' labels.
 		constexpr std::array<std::pair<const char*, const char*>, 8> g_groups = {
 			{{"volume", "Volume"}, {"pan", "Pan"}, {"eq", "EQ"}, {"dynamics", "Dynamics"}, {"sends", "Sends"},
 				{"inserts", "Inserts"}, {"mute", "Mute"}, {"others", "Others"}}};
@@ -60,7 +60,7 @@ namespace gnubase::ui
 		}
 
 		// The Operations page's columns: Fill (pp. 890-892), a lock on an option that stays on, and Suspend Read and
-		// Suspend Write (p. 892).
+		// Suspend Write (pp. 892-893).
 		std::string columnsRml()
 		{
 			std::string rml = R"(<div class="automation-columns"><div class="automation-column fill">)"
@@ -157,9 +157,9 @@ namespace gnubase::ui
 		}
 	}
 
-	AutomationPanel::AutomationPanel(
-		EngineBinding& binding, Rml::Element& element, std::function<void(const std::string& command)> runCommand)
-		: m_binding(binding), m_runCommand(std::move(runCommand))
+	AutomationPanel::AutomationPanel(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
+		std::function<void(const std::string& command)> runCommand)
+		: m_binding(binding), m_reads(reads), m_runCommand(std::move(runCommand))
 	{
 		element.SetInnerRML(panelRml());
 		m_root = element.GetFirstChild()->GetObserverPtr();
@@ -251,6 +251,9 @@ namespace gnubase::ui
 					if (all == "suspend")
 					{
 						const Json groups = checked ? Json::array() : allGroups();
+						m_suspendRead = groups;
+						m_suspendWrite = groups;
+						showSuspended();
 						change({{"suspendRead", groups}, {"suspendWrite", groups}});
 					}
 					else
@@ -328,12 +331,12 @@ namespace gnubase::ui
 			if (Rml::Element* control = settingControl(root, name))
 			{
 				setChecked(*control, settings.value(name, false));
-				setClass(*control, "locked",
-					settings.value(name, false) && !settings.value(std::string(name) + "Once", false));
+				if (std::string(name) != "trim")
+					setClass(*control, "locked",
+						settings.value(name, false) && !settings.value(std::string(name) + "Once", false));
 			}
-		m_suspendRead = settings.value("suspendRead", Json::array());
-		m_suspendWrite = settings.value("suspendWrite", Json::array());
-		showSuspended();
+		if (m_suspendsOut == 0)
+			takeSuspended(settings);
 		for (const char* name : {"lastTouchedParameter", "freezeTrim"})
 			if (Rml::Element* control = settingControl(root, name))
 				if (auto* select = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(control))
@@ -343,6 +346,13 @@ namespace gnubase::ui
 				if (auto* input = rmlui_dynamic_cast<Rml::ElementFormControlInput*>(control))
 					input->SetValue(widgets::format(static_cast<float>(settings.value(name, 0.0))));
 		m_showing = false;
+	}
+
+	void AutomationPanel::takeSuspended(const Json& settings)
+	{
+		m_suspendRead = settings.value("suspendRead", Json::array());
+		m_suspendWrite = settings.value("suspendWrite", Json::array());
+		showSuspended();
 	}
 
 	void AutomationPanel::showSuspended()
@@ -369,7 +379,7 @@ namespace gnubase::ui
 	{
 		Json& suspended = setting == "suspendRead" ? m_suspendRead : m_suspendWrite;
 		if (group == "all")
-			// With any of them on, Set All turns all off (p. 892).
+			// With any of them on, Set All turns all off (pp. 892-893).
 			suspended = suspended.empty() ? allGroups() : Json::array();
 		else if (const auto found = std::find(suspended.begin(), suspended.end(), group); found != suspended.end())
 			suspended.erase(found);
@@ -381,23 +391,11 @@ namespace gnubase::ui
 
 	void AutomationPanel::requestSwitches()
 	{
-		// Events come in bursts, and a project can be large: one request at a time, and one more after it.
-		if (m_switchesAsked)
-		{
-			m_switchesStale = true;
-			return;
-		}
-		m_switchesAsked = true;
-		m_binding.send("project.get", Json::object(),
+		m_reads.read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
-				if (alive.expired())
-					return;
-				m_switchesAsked = false;
-				if (result.ok())
+				if (!alive.expired() && result.ok())
 					showSwitches(result.value);
-				if (std::exchange(m_switchesStale, false))
-					requestSwitches();
 			});
 	}
 
@@ -506,10 +504,18 @@ namespace gnubase::ui
 
 	void AutomationPanel::change(const Json& settings)
 	{
+		const bool suspends = settings.contains("suspendRead") || settings.contains("suspendWrite");
+		if (suspends)
+			++m_suspendsOut;
 		m_binding.send("automation.set", settings,
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			[this, alive = std::weak_ptr<bool>(m_alive), suspends](const engine::Result& result)
 			{
-				if (!alive.expired() && !result.ok())
+				if (alive.expired())
+					return;
+				// The last one's answer has the lists as all of them left them.
+				if (suspends && --m_suspendsOut == 0 && result.ok())
+					takeSuspended(result.value);
+				if (!result.ok())
 					requestSettings(); // refused: show the setting as it is
 			});
 	}

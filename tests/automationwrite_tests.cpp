@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Write enable of a whole track, which creates the lanes it writes on demand, and writing of channel.set's pre, eq and
 // strip keys (#122, reference manual pp. 870-871).
+#include "engine/document/document.h"
 #include "engine/engine.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -503,7 +505,7 @@ TEST_CASE("a one-shot fill option is off again once its pass ends (pp. 891-892)"
 	CHECK(run(offline.client, "automation.set", {{"fillLoop", false}}).at("fillLoopOnce") == false);
 }
 
-TEST_CASE("Suspend Write of a parameter group punches it out and keeps it out of passes (p. 892)", "[unit]")
+TEST_CASE("Suspend Write of a parameter group punches it out and keeps it out of passes (pp. 892-893)", "[unit]")
 {
 	Offline offline;
 	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
@@ -521,4 +523,80 @@ TEST_CASE("Suspend Write of a parameter group punches it out and keeps it out of
 	CHECK(offline.lane({{"type", "mute"}}) == nullptr);
 	run(offline.client, "channel.set", {{"channel", offline.channel}, {"pan", 0.5}});
 	CHECK(offline.lane({{"type", "pan"}}) != nullptr);
+}
+
+TEST_CASE("the punch out of Suspend Write is an undo step (pp. 892-893)", "[unit]")
+{
+	Offline offline;
+	const Json added =
+		run(offline.client, "automationLane.add", {{"track", offline.track}, {"target", volumeTarget()}}).at("lane");
+	run(offline.client, "automationPoint.add",
+		{{"lane", added.at("id")},
+			{"points", {{{"position", 0}, {"value", -3.0}}, {{"position", 2400}, {"value", -9.0}}}}});
+	run(offline.client, "automation.set", {{"fillToStart", true}});
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	run(offline.client, "audio.render", {{"frames", 4800}});
+	const Json before = offline.lane(volumeTarget()).at("points");
+
+	run(offline.client, "automation.set", {{"suspendWrite", {"volume"}}});
+	CHECK(offline.lane(volumeTarget()).at("points") != before);
+	{
+		const std::scoped_lock lock(offline.mutex);
+		CHECK(offline.announced.back() == Json::array());
+	}
+	run(offline.client, "history.undo");
+	CHECK(offline.lane(volumeTarget()).at("points") == before);
+	CHECK(run(offline.client, "automation.get").at("suspendWrite") == Json{"volume"}); // a setting stays
+}
+
+TEST_CASE("a jump with Continue Writing keeps a one-shot fill option on while a held lane writes on (p. 894)", "[unit]")
+{
+	// The lane with the lower id is the released one, then the held one: punch outs go by id.
+	const bool releaseFirst = GENERATE(true, false);
+	INFO("released lane first: " << releaseFirst);
+	Offline offline;
+	run(offline.client, "automation.set",
+		{{"continueOnTransportJump", true}, {"fillToEnd", true}, {"fillToEndOnce", true}});
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}, {"released", releaseFirst}});
+	run(offline.client, "parameter.set",
+		{{"channel", offline.channel}, {"target", preGainTarget()}, {"value", 4.0}, {"released", !releaseFirst}});
+	run(offline.client, "transport.locate", {{"position", 48000}});
+	CHECK(run(offline.client, "automation.get").at("fillToEnd") == true);
+	CHECK(run(offline.client, "automation.get").at("fillToEndOnce") == true);
+}
+
+TEST_CASE("automation targets belong to the panel's parameter groups (pp. 892-893)", "[unit]")
+{
+	using gnubase::engine::AutomationTarget;
+	using Type = gnubase::engine::AutomationTargetType;
+	const auto group = [](Type type, uint32_t parameter = 0)
+	{ return std::string(gnubase::engine::automationGroup(AutomationTarget{type, parameter})); };
+	CHECK(group(Type::Strip, 24) == "eq");
+	CHECK(group(Type::Strip, 60) == "dynamics");
+	CHECK(group(Type::Strip, 0) == "others"); // the pre section
+	CHECK(group(Type::SendLevel) == "sends");
+	CHECK(group(Type::SendOn) == "sends");
+	CHECK(group(Type::Plugin) == "inserts");
+	CHECK(group(Type::Instrument) == "others");
+	CHECK(group(Type::Controller) == "others");
+}
+
+TEST_CASE("Suspend Write keeps a bus's lanes out of passes too (pp. 892-893)", "[unit]")
+{
+	Offline offline;
+	const ObjectId bus = run(offline.client, "bus.add", {{"direction", "output"}}).at("bus").at("id").get<ObjectId>();
+	run(offline.client, "bus.set", {{"bus", bus}, {"writeAutomation", true}});
+	const auto lanes = [&] { return run(offline.client, "automationLane.list", {{"bus", bus}}).at("lanes").size(); };
+	offline.play(4800);
+
+	run(offline.client, "automation.set", {{"suspendWrite", {"eq"}}});
+	run(offline.client, "bus.set", {{"bus", bus}, {"eq", {{"bands", {{{"band", 2}, {"gain", 5.0}}}}}}});
+	CHECK(lanes() == 0);
+	run(offline.client, "automation.set", {{"suspendWrite", Json::array()}});
+	run(offline.client, "bus.set", {{"bus", bus}, {"eq", {{"bands", {{{"band", 2}, {"gain", 6.0}}}}}}});
+	CHECK(lanes() == 1);
 }

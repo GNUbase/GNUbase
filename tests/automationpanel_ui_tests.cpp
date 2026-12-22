@@ -570,7 +570,7 @@ TEST_CASE("the automation panel's Operations page shows and changes the write mo
 		}));
 }
 
-TEST_CASE("the automation panel's R, W and Suspend buttons act on all tracks (pp. 885, 892)", "[ui]")
+TEST_CASE("the automation panel's R, W and Suspend buttons act on all tracks (pp. 885, 892-893)", "[ui]")
 {
 	Panel f;
 	const auto isChecked = [&](const std::string& selector)
