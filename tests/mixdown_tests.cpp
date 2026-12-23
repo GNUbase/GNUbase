@@ -1738,17 +1738,26 @@ TEST_CASE("cancelling a real-time mixdown before it reaches its range leaves no 
 	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
 }
 
-TEST_CASE("a mixdown in arranger mode plays its chain from the range's start (#2860)", "[integration]")
+TEST_CASE(
+	"a mixdown has what sounds into a range in arranger mode too, but not into an arranger chain", "[integration]")
 {
-	// What comes before a position in the chain isn't what is before it on the timeline.
+	// What comes before a chain's first step isn't what is before it on the timeline.
 	Session project;
 	insertDelay(project, project.addTrack("Ramp", 1000, 4800));
-	const Json event = run(project.client, "arranger.add", {{"position", 0}, {"end", 1720320 * 4}}).at("event");
-	run(project.client, "arranger.setChain", {{"addEvents", {event.at("id")}}});
+	run(project.client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const Json event =
+		run(project.client, "arranger.add", {{"position", g_tailStart}, {"end", g_tailEnd}}).at("event").at("id");
+	run(project.client, "arranger.setChain", {{"addEvents", {event}}});
 	const Json range = {{"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
-	CHECK(peakOf(readFile(project.exportedFile(range)).samples) > 0.01F);
+	const std::vector<float> timeline = readFile(project.exportedFile(range)).samples;
+	CHECK(peakOf(timeline) > 0.01F);
 	run(project.client, "arranger.setMode", {{"mode", true}});
-	CHECK(peakOf(readFile(project.exportedFile(range)).samples) == 0.0F);
+	CHECK(firstDifference(readFile(project.exportedFile(range)).samples, timeline) == -1);
+	const Json chain = run(project.client, "arranger.get").at("chain");
+	const std::vector<float> played =
+		readFile(project.exportedFile({{"arrangerChains", {chain}}, {"sampleFormat", "float32"}})).samples;
+	CHECK(played.size() == timeline.size());
+	CHECK(peakOf(played) == 0.0F);
 }
 
 TEST_CASE("a mixdown plays direct routing switch lanes with channels and busses left out",
