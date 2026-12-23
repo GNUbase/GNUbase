@@ -163,7 +163,7 @@ namespace gnubase::engine
 			{
 				const MediaFile& media = project.media.at(clip.media);
 				const double warped = warpedFrameAtMarkers(clip, media.length, static_cast<double>(frame));
-				tick = project.tempo.toTicksExact(warped / media.sampleRate);
+				tick = project.tempo.toTicksExact(warped * clip.warp.stretch / media.sampleRate);
 			}
 			return distanceToGrid(*signatures, tick, step) <= tolerance + (1e-9 * step);
 		};
