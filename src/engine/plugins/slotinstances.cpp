@@ -183,9 +183,10 @@ namespace gnubase::engine::plugins
 		mutable std::mutex mutex;
 		std::shared_ptr<PluginSlot> processor;
 		std::string status = "loading";
-		std::optional<EditorResult> editor; // the open editor, while the slot's current plugin hosts it
-		uint64_t editorEpoch = 0;           // the plugin's host instance epoch when the editor opened
-		bool guiOpen = false;               // the plugin's Gui editor was created and not destroyed yet
+		std::vector<plugin::NoteName> noteNames; // an instrument's, as readNoteNames last read them
+		std::optional<EditorResult> editor;      // the open editor, while the slot's current plugin hosts it
+		uint64_t editorEpoch = 0;                // the plugin's host instance epoch when the editor opened
+		bool guiOpen = false;                    // the plugin's Gui editor was created and not destroyed yet
 
 		// Command thread.
 		uint64_t generation = 0;
@@ -211,6 +212,21 @@ namespace gnubase::engine::plugins
 		{
 			const std::scoped_lock lock(mutex);
 			return processor;
+		}
+		// [plugin job thread] Reads the names an instrument's plugin gives its keys; whether they changed.
+		bool readNoteNames()
+		{
+			const std::shared_ptr<PluginSlot> current = instrument ? currentProcessor() : nullptr;
+			if (!current)
+				return false;
+			std::vector<plugin::NoteName> read = current->noteNames();
+			const std::scoped_lock lock(mutex);
+			if (std::equal(read.begin(), read.end(), noteNames.begin(), noteNames.end(),
+					[](const plugin::NoteName& a, const plugin::NoteName& b)
+					{ return a.key == b.key && a.name == b.name; }))
+				return false;
+			noteNames = std::move(read);
+			return true;
 		}
 		bool clearEditor()
 		{
@@ -318,8 +334,15 @@ namespace gnubase::engine::plugins
 			const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
 			if (!processor || !processor->refreshParameters(what))
 				return;
+			const bool renamed = instance->readNoteNames(); // another preset may name other keys
 			if (instance->pendingLoads.load(std::memory_order_acquire) != 0)
-				return; // the load's finish command brings its parameters to the document; don't pre-empt it
+			{
+				// The load's finish command brings its parameters to the document; don't pre-empt it. It brings no
+				// names, and the load job won't find these new again.
+				if (renamed)
+					m_shared->changed();
+				return;
+			}
 			instance->rescans.fetch_or(what, std::memory_order_release);
 			m_shared->changed();
 		}
@@ -503,6 +526,7 @@ namespace gnubase::engine::plugins
 					const auto [factory, remote] = shared->factories();
 					instance->set(make(factory, remote, *instance->host, *slot, channels, sampleRate, maxFrames,
 						shared->mode.load(), shared->changes));
+					instance->readNoteNames();
 				}
 				catch (const std::exception& error)
 				{
@@ -672,6 +696,15 @@ namespace gnubase::engine::plugins
 		return processor ? processor->remoteControlsPages() : std::vector<plugin::RemoteControlsPage>{};
 	}
 
+	std::vector<plugin::NoteName> SlotInstances::noteNames(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return {};
+		const std::scoped_lock lock(found->second->mutex);
+		return found->second->noteNames;
+	}
+
 	std::map<uint64_t, uint32_t> SlotInstances::takeRescans()
 	{
 		std::map<uint64_t, uint32_t> rescans;
@@ -742,7 +775,10 @@ namespace gnubase::engine::plugins
 							result.parameters = processor->parameters();
 							static_cast<void>(processor->saveState(result.state, plugin::StateContext::Project));
 						}
+						const bool renamed = result.ok && instance->readNoteNames();
 						promise->set_value(std::move(result));
+						if (renamed && !shared->closing)
+							shared->changed();
 					}
 					catch (...)
 					{
@@ -816,7 +852,7 @@ namespace gnubase::engine::plugins
 		try
 		{
 			static_cast<void>(shared->jobs.run(
-				[shared, instance, promise, floating, scale]
+				[shared, instance, promise, floating = floating, scale]() mutable
 				{
 					try
 					{
@@ -854,6 +890,8 @@ namespace gnubase::engine::plugins
 						else
 						{
 							const plugin::WindowApi api = editorWindowApi();
+							if (!gui->guiIsApiSupported(api, floating) && gui->guiIsApiSupported(api, !floating))
+								floating = !floating; // the plugin only has the other kind
 							if (!gui->guiIsApiSupported(api, floating))
 							{
 								result.error = "the plugin's editor doesn't support this window";

@@ -13,8 +13,9 @@ Crossfade and Play Fade In buttons audition the crossfade's parts on its track t
   up to there and then stops, as the sample editor's Play back Slice does ([hitpoints.md](hitpoints.md)): see
   **The end** below.
 - `audition.start` with `loop` (which needs `end`) goes back from `end` to `position` without a gap, on and on until
-  `audition.stop`, as the sample editor's Audition Loop does (reference manual p. 629). It changes neither the
-  locators nor the cycle. The loop must last at least 0.01 seconds, and more than a quarter of the device's block.
+  `audition.stop`, as the sample editor's Audition Loop does (reference manual p. 629) and the audio part editor's
+  ([audio-part-editor.md](audio-part-editor.md)). It changes neither the locators nor the cycle. The loop must last at
+  least 0.01 seconds, and more than a quarter of the device's block.
 - `audition.start` with `tracks` (ids of audio tracks, one to 1024, instead of `track`) plays all of them together
   from `position`, each from its own events, as the audio part editor's Audition button plays the tracks of its
   selected events. The result's `track` is the first of them; `events` and `sections` don't go with it.
@@ -45,8 +46,8 @@ Crossfade and Play Fade In buttons audition the crossfade's parts on its track t
   reference manual pp. 743, 753, 1616).
 
 Each returns and announces `audition.changed`: the auditioned `track`, `media` and `clip` (0 for none), the `mode`,
-`off`, `play` or `scrub`, and `loop` true while it loops. Starting one ends what ran before. They need an audio device, and an audio track,
-a media file or a clip of the project.
+`off`, `play` or `scrub`, and `loop` true while it loops. Starting one ends what ran before. They need an audio device,
+and an audio track, a media file or a clip of the project.
 
 `audition.start` also accepts `level` (linear, 0 to 1, default 1) for preview gain. With a clip or media file,
 `sections` optionally gives ordered, nonoverlapping `start`/`end` ranges in its source frames. Everything outside them

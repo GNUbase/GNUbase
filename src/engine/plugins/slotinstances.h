@@ -84,6 +84,10 @@ namespace gnubase::engine::plugins
 		// [command thread] The slot plugin's remote control pages, or none for no slot or plugin, or a plugin without
 		// the RemoteControls extension.
 		std::vector<plugin::RemoteControlsPage> remoteControls(uint64_t slot) const;
+		// [command thread] The names an instrument's plugin gave its keys (NoteNames) when it was made, last loaded a
+		// preset or a state, or asked for a parameter rescan; empty for no slot, an insert effect or a plugin that
+		// names none. Never asks the plugin.
+		std::vector<plugin::NoteName> noteNames(uint64_t slot) const;
 		// [command thread] The slots whose plugin asked for a parameter rescan since the last call, with the
 		// HostParams::Rescan flags, and clears them.
 		std::map<uint64_t, uint32_t> takeRescans();

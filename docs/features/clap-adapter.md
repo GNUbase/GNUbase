@@ -57,14 +57,15 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
   parameters), context menus (the plugin's entries for its whole editor or one parameter: entries, check entries,
   separators and submenus; titles and other kinds the wrapper cannot represent are refused through the builder's
   `supports`), render, track info and editors.
-- **Editors (`clap.gui` as the wrapper's `Gui`):** floating editors only for now: `is_api_supported` and `create` are
-  called with CLAP's API name for Win32, Cocoa, X11 or Wayland and floating true. Embedded creation, `set_parent` and
-  host-driven resizing wait for the editor window design of #69: `can_resize`, `get_resize_hints`, `adjust_size` and
-  `set_size` are embedded-only in CLAP (`!floating`), so the adapter does not call them on floating editors and the
-  wrapper's `guiCanResize`, `guiAdjustSize` and `guiSetSize` return false. Create and destroy, scale, size, show and
-  hide map one to one. `suggest_title` is called with the plugin's descriptor name after creation when the plugin
-  offers it, and `set_transient` maps Win32, Cocoa and X11 handles from the wrapper's `WindowHandle`; a Wayland handle
-  of another process is an xdg-foreign string that `clap_window_t` has no field for, so it returns false.
+- **Editors (`clap.gui` as the wrapper's `Gui`):** floating editors for Win32, Cocoa, X11 and Wayland, and embedded ones
+  for Win32, the one window API the host process has frame windows for so far
+  ([plugin-editor-windows.md](plugin-editor-windows.md)). `can_resize`, `adjust_size`, `set_size` and `set_parent` are
+  embedded-only in CLAP (`!floating`), so for a floating editor the adapter does not call them and `guiCanResize`,
+  `guiAdjustSize`, `guiSetSize` and `guiSetParent` return false; `get_resize_hints` is never asked. Create and destroy,
+  scale, size, show and hide map one to one. For a floating editor, `suggest_title` is called with the plugin's
+  descriptor name after creation when the plugin offers it, and `set_transient` maps Win32, Cocoa and X11 handles from
+  the wrapper's `WindowHandle`; a Wayland handle of another process is an xdg-foreign string that `clap_window_t` has no
+  field for, so it returns false.
 - **The host (`clap_host_t`):** thread check, params, latency, tail, voice info, state, preset load, audio ports,
   surround and ambisonic changes (both ask for an audio port rescan), note ports, context menus, gui, timers, POSIX file
   descriptor watches and track info.
@@ -77,9 +78,8 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
     extension on the main thread, deferring calls from other threads through `request_callback`; off the main thread the
     request answers true as CLAP's asynchronous acknowledgement, and a call's size or closed state waits with its
     pending state in one atomic value. `resize_hints_changed` has no `HostGui` equivalent and is ignored. In a host
-    process the stub acknowledges these and sends them as notifications, and the proxy passes them to the engine's
-    `HostGui` in `refresh`, which updates the slot's tracked editor and announces the change; the UI follows the
-    events when its editor windows exist (#69).
+    process the stub applies these to an embedded editor's frame and sends them as notifications, and the proxy passes
+    them to the engine's `HostGui` in `refresh`, which updates the slot's tracked editor and announces the change.
   - The main thread is the thread that made the instance. The audio thread is whichever thread runs one of its [audio]
     calls, and a parameter flush of an active plugin, as CLAP's flush is an audio-thread call while the plugin is
     active.
@@ -102,14 +102,13 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 
 ## Not yet
 
-Embedded editors and parenting, real editor windows and frames, key forwarding (`guiKeyUnhandled`), resize hints
-through the wrapper, Wayland transient handles and the UI's `HostGui` receiver wait for #69. Also not mapped:
-`audio-ports-config` (a plugin's list of whole port configurations; layouts are requested through
-`configurable-audio-ports` only), the thread pool ([plugin-api.md](../plugin-api.md), open questions), and the GNUbase
-low-latency extension (#154 decides how plugins opt in). The remote stub and the engine
-do not implement `HostContextMenu` yet, so a plugin in a host process is not offered the host's context menu. The
-engine's remote proxy now carries configurable ports, port activation, voices, track info, context menus, presets,
-remote controls, gui and low-latency for the adapters that implement them (#283, #72).
+Embedded editors on macOS and X11, key forwarding (`guiKeyUnhandled`), resize hints through the wrapper and Wayland
+transient handles wait for #69. Also not mapped: `audio-ports-config` (a plugin's list of whole port configurations;
+layouts are requested through `configurable-audio-ports` only), the thread pool ([plugin-api.md](../plugin-api.md), open
+questions), and the GNUbase low-latency extension (#154 decides how plugins opt in). The remote stub and the engine do
+not implement `HostContextMenu` yet, so a plugin in a host process is not offered the host's context menu. The engine's
+remote proxy now carries configurable ports, port activation, voices, track info, context menus, presets, remote
+controls, gui and low-latency for the adapters that implement them (#283, #72).
 
 ## Tests
 
@@ -132,10 +131,11 @@ submenus, titles refused through `supports`, and failures clearing the list), tr
 the draft extension id), the timers and file descriptor watches the plugin asks its host for, audio port layout
 requests (mono, stereo, surround channel maps and ambisonic configs, refused requests), surround and ambisonic port
 reporting (including an out-of-order surround map reported as `Other`), and the fake editor's `Gui` mapping, sizes,
-that floating editors are not resized by the host, transient handles and host requests, and that destroying a plugin
-destroys its open editor first. The side-chain test plugins' ports and output, configurable layouts and port
-activation match the test format, and configurable ports and activation pass through a host process in every hosting
-mode. `tests/clap_plugin_tests.cpp` checks the test plugins' fake `clap.gui` editor directly through `clap_entry`.
+embedded editors' parent and resizing, that floating editors are not resized by the host, transient handles and host
+requests, and that destroying a plugin destroys its open editor first. The side-chain test plugins' ports and output,
+configurable layouts and port activation match the test format, and configurable ports and activation pass through a
+host process in every hosting mode. `tests/clap_plugin_tests.cpp` checks the test plugins' fake `clap.gui` editor
+directly through `clap_entry`.
 `tests/pluginhost_tests.cpp` checks that the host process serves a plugin's timers and file descriptor watches from its
 main loop, and that presets and remote controls pass through a host process in every hosting mode.
 `tests/pluginparameters_tests.cpp` runs the parameter stress plugin through a host process and checks that its gestures

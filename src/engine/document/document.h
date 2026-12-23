@@ -603,6 +603,13 @@ namespace gnubase::engine
 		std::map<uint32_t, SlotParameterValue> otherValues;
 	};
 
+	// The keys a plugin instrument names (NoteNames), as it reported them (plugin.parameters).
+	struct InstrumentNoteNames
+	{
+		std::string plugin; // whose they are: names of an instrument the channel no longer plays don't count
+		std::map<int, std::string> names; // by key, 0-127
+	};
+
 	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it (docs/plugin-api.md,
 	// "Parameters and automation"). The document learns them with the engine's plugin.parameters command, so that
 	// parameter.list, automation lanes and their texts reach plugins that aren't built in; not part of the project file
@@ -814,7 +821,8 @@ namespace gnubase::engine
 	// How a clip's audio is warped in real time (#144, docs/features/warp.md). Its definition is its tempo (BPM of
 	// quarter notes; 0 until one is set or musical mode is turned on), beats per bar, the clip frame of its first beat
 	// and the beats edited from there. In musical mode its beats follow the project's tempo. Its warp markers move
-	// sections of its audio in time. preset is the time stretch algorithm (dsp::stretchPresetNames()).
+	// sections of its audio in time. stretch is how many times as long all of it plays, on top of the others: sizing an
+	// event applies it (#2872). preset is the time stretch algorithm (dsp::stretchPresetNames()).
 	struct ClipWarp
 	{
 		bool musical = false;
@@ -823,6 +831,7 @@ namespace gnubase::engine
 		time::Samples gridStart = 0;
 		std::vector<BeatEdit> beats;     // by beat, frames increasing
 		std::vector<WarpMarker> markers; // by position, targets increasing
+		double stretch = 1.0;            // from 0.25 to 4, the real-time stretcher's range
 		std::string preset = "quality";
 		std::optional<WarpQuantizeOrigin> quantizeOrigin;
 		// The positions of the markers that quantize.createWarpMarkers made (#1579), for the Reset of the Warp Marker
@@ -1423,8 +1432,8 @@ namespace gnubase::engine
 		ObjectId articulationMap = 0; // MIDI and instrument tracks: their articulation map, or 0 (#175)
 		// MIDI and instrument tracks: the name list that names their pitches as drum sounds without a drum map
 		// (reference manual p. 1239): "none" for No Names, "gm" for GM Default, General MIDI's percussion names,
-		// "pads" for the names of the pads of the drum machine they play (#1838), or "device" for the patches of the
-		// MIDI device they play through (#1838).
+		// "pads" for the names of the pads of the drum machine they play or of the keys their plugin instrument names
+		// (#1838), or "device" for the patches of the MIDI device they play through (#1838).
 		std::string nameList = "none";
 		// MIDI and instrument tracks: their pitchbend controller lane's semitones grid (#737, reference manual pp.
 		// 1173-1176). Initialized like picture, so that Track{...} can leave it out.
@@ -2416,6 +2425,10 @@ namespace gnubase::engine
 		// they change values (plugin.parameters, automation.pluginChanges); not part of the file, while undo of the
 		// commands that change them puts them back.
 		std::map<ObjectId, std::vector<PluginParameter>> pluginParameters;
+		// The keys the plugin instruments name, by their channel's id (plugin.parameters): the sounds their pads play
+		// (reference manual p. 1234). Neither in the file nor part of undo; the revision counts their changes.
+		std::map<ObjectId, InstrumentNoteNames> instrumentNoteNames;
+		uint64_t noteNamesRevision = 0;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
 		// Arranger mode, its jump mode and the active chain (0: the first one): settings saved with the project, not
@@ -2804,10 +2817,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const ClipWarp& a, const ClipWarp& b)
 	{
-		return std::tie(a.musical, a.tempo, a.beatsPerBar, a.gridStart, a.beats, a.markers, a.preset, a.quantizeOrigin,
-				   a.created) ==
-			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.preset, b.quantizeOrigin,
-				b.created);
+		return std::tie(a.musical, a.tempo, a.beatsPerBar, a.gridStart, a.beats, a.markers, a.stretch, a.preset,
+				   a.quantizeOrigin, a.created) ==
+			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.stretch, b.preset,
+				b.quantizeOrigin, b.created);
 	}
 
 	inline bool operator==(const OfflineProcess& a, const OfflineProcess& b)

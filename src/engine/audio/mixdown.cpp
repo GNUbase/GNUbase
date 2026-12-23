@@ -1402,7 +1402,9 @@ namespace gnubase::engine
 			// Wait on the plugin job queue, then publish their ready processors in this render's graph.
 			hosts->run([] {}).get();
 			job.checkCancelled();
-			renderer.rebuild();
+			// The graph from before the plugins were ready never played: its delay lines have nothing to take over, and
+			// growing one would crossfade into the render's first frames.
+			renderer.rebuild(false);
 			for (const ObjectId slot : prepared->activeSlots)
 				require(renderer.m_slots->status(slot) == "active",
 					"the plugin " + slotName(prepared->project, slot) + " couldn't be made for the render");

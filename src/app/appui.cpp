@@ -963,6 +963,7 @@ namespace gnubase::app
 			});
 		// What a script's click or key changed shows in the menu before the script reads the DOM, as after a step.
 		m_shell.onInputHandled([this] { updateMenus(); });
+		m_shell.onDragOut([this](ui::Window& window) { return dragsToOtherWindow(window); });
 		// Show Menu Bar in a window's title bar context menu (Windows, reference manual p. 55).
 		m_shell.onMenuBarToggled(
 			[this](ui::Window& window) { m_keys.run("window.menuBar", engine::Json::object(), window, nullptr); });
@@ -1831,6 +1832,7 @@ namespace gnubase::app
 	{
 		m_keys.bind({"Backspace", "edit.delete", engine::Json::object(), "project"});
 		addAudioFunctions();
+		addAudioProcesses();
 		m_keys.bind({"Backspace", "sampleEditor.delete", engine::Json::object(), "sampleEditor"});
 		for (const ProjectCommand& command : g_trackCommands)
 		{
@@ -3936,6 +3938,8 @@ namespace gnubase::app
 						if (ui::Window* window = m_shell.find(m_sampleEditor.window))
 							m_keys.run(command, engine::Json::object(), *window, nullptr);
 					});
+		// The Process section's Processes menu, whose items are UI commands.
+		m_windowMenus[window.id()] = std::make_unique<ui::MainMenu>(m_keys, *m_shell.find(window.id()), *document);
 	}
 
 	void AppUi::followEditor(const engine::Json& view)
@@ -4750,8 +4754,8 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the dialog " + file.u8string());
 		// The attributes with ids of the project's objects. The articulation map setup follows project.reset itself,
 		// dropping its track.
-		constexpr std::array<std::string_view, 7> ids = {
-			"below", "destination", "notes", "parts", "send", "track", "tracks"};
+		constexpr std::array<std::string_view, 9> ids = {
+			"below", "clips", "destination", "events", "notes", "parts", "send", "track", "tracks"};
 		bool forObjects = false;
 		for (const auto& [attribute, value] : attributes)
 		{
@@ -4790,8 +4794,20 @@ namespace gnubase::app
 			return;
 		if (id == "edit.delete" && m_arrangerLane && m_arrangerLane->removeSelected())
 			return;
-		// Mute and Unmute act on the selected notes of the focused key editor, drum editor or in-place
-		// editor (reference manual pp. 1139, 1243), before the project window's selected events.
+		// Cut, Copy, Paste, Mute and Unmute act on the selected notes of the focused key editor, drum editor or
+		// in-place editor (reference manual pp. 1133, 1139, 1156, 1189, 1243), before the project window's selected
+		// events.
+		if (id == "edit.cut" || id == "edit.copy" || id == "edit.paste")
+			if (ui::KeyEditor* keys = keyEditorOf(zone))
+			{
+				if (id == "edit.cut")
+					keys->cutSelected();
+				else if (id == "edit.copy")
+					keys->copySelected();
+				else
+					keys->paste();
+				return;
+			}
 		if (id == "edit.mute" || id == "edit.unmute")
 			if (ui::KeyEditor* keys = keyEditorOf(zone))
 			{
@@ -4833,11 +4849,15 @@ namespace gnubase::app
 		}
 		if (window.id() == m_sampleEditor.window && m_sampleEditor.editor && ui::SampleEditor::isProcessCommand(id))
 			return m_sampleEditor.editor->canProcess();
-		// A focused key editor with a selection enables Mute and Unmute for its notes (#2342), the project
-		// window's selected events otherwise.
-		if (id == "edit.mute" || id == "edit.unmute")
+		// A focused key editor with a selection enables Cut, Copy, Mute and Unmute for its notes (#2342), and Paste
+		// with notes on the clipboard and an editable part at the project cursor; the project window's selected events
+		// otherwise.
+		if (id == "edit.cut" || id == "edit.copy" || id == "edit.mute" || id == "edit.unmute")
 			if (const ui::KeyEditor* keys = keyEditorOf(zone))
 				return keys->hasSelection();
+		if (id == "edit.paste")
+			if (const ui::KeyEditor* keys = keyEditorOf(zone))
+				return keys->canPaste();
 		if (ui::AudioPartEditor::nudgeAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canNudge();
@@ -5019,6 +5039,25 @@ namespace gnubase::app
 			zone->GetAttribute<Rml::String>("focuszone", "") == "lower" && m_docking.showing("pool");
 	}
 
+	bool AppUi::dragsToOtherWindow(const ui::Window& window)
+	{
+		const auto floatsIn = [this, &window](const char* panel)
+		{
+			const ui::Window* shown = m_docking.windowOf(panel);
+			return shown != nullptr && shown->id() == window.id();
+		};
+		if (window.id() == m_main.id())
+			return (m_arrangerLane && m_arrangerLane->draggingEvent() && m_shell.find(m_arrangerWindow) != nullptr) ||
+				(m_eventDisplay && m_eventDisplay->draggingEvents() && m_docking.windowOf("sampler") != nullptr &&
+					!floatsIn("sampler"));
+		if (window.id() == m_sampleEditor.window)
+			return m_sampleEditor.editor && m_sampleEditor.editor->draggingRegion();
+		const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
+		const std::shared_ptr<ui::SamplerPanel> sampler = m_sampler.lock();
+		return (pool && floatsIn("pool") && pool->draggingClips()) ||
+			(sampler && floatsIn("sampler") && sampler->draggingPhrase());
+	}
+
 	void AppUi::dropAudioEventElsewhere(uint64_t event, float x, float y)
 	{
 		const std::shared_ptr<ui::SamplerPanel> panel = m_sampler.lock();
@@ -5108,13 +5147,17 @@ namespace gnubase::app
 		const ui::Window* editor = m_shell.find(m_arrangerWindow);
 		if (editor == nullptr)
 			return false;
+		// Where the window system doesn't know window positions, x and y only say where the drag left the window, not
+		// how far it went: the lane must not move the events by them, also when the drag is cancelled.
+		const bool stay = !m_shell.windowSystem().windowPositionsKnown();
 		const std::optional<Rml::Vector2f> point = m_shell.windowPoint(m_main.id(), editor->id(), x, y);
 		if (!point)
-			return false;
+			return stay;
 		Rml::Element* target = editor->context().GetElementAtPoint(*point);
-		return target != nullptr &&
+		const bool taken = target != nullptr &&
 			!target->DispatchEvent(
 				ui::g_arrangerDrop, {{"events", Rml::Variant(events)}, {"mouse_y", Rml::Variant(point->y)}});
+		return taken || stay;
 	}
 
 	void AppUi::openAudioFunction(const std::string& file, bool sampleEditor, const std::string& clips)

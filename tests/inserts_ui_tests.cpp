@@ -19,6 +19,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 #ifndef GNUBASE_PLUGINHOST
@@ -375,6 +376,87 @@ namespace
 					plugins.begin(), plugins.end(), [](const Json& plugin) { return plugin.at("id") == "test:gain"; });
 			}));
 	}
+}
+#endif
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("the insert rack's edit button opens and closes a hosted effect's own editor", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "gain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForGainPlugin(app);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:gain"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+
+	engine::Client client(app.engine());
+	const auto heard = [&](const std::string& name)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
+				{
+					const auto* event = std::get_if<engine::Event>(&*message);
+					if (event != nullptr && event->name == name && event->data.value("slot", uint64_t{0}) == slotId)
+						return true;
+				}
+				return false;
+			},
+			std::chrono::seconds(30));
+	};
+
+	// The rack is made after another client opened the editor: the first click closes it all the same.
+	app.call("plugin.openEditor", {{"slot", slotId}});
+	REQUIRE(heard("plugin.editorOpened"));
+	app.shell().step(std::chrono::milliseconds(0)); // the UI has heard it too
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(guitar.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, first).size() == 1 && !has(element(app, window, first), "empty"); }));
+
+	const std::string edit = first + " .insert-edit";
+	click(app, window, edit);
+	REQUIRE(heard("plugin.editorClosed"));
+	CHECK_FALSE(has(element(app, window, first), "open"));
+	app.shell().step(std::chrono::milliseconds(0));
+
+	click(app, window, edit);
+	REQUIRE(heard("plugin.editorOpened"));
+	CHECK_FALSE(has(element(app, window, first), "open")); // the control panel stays closed
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, edit);
+	REQUIRE(heard("plugin.editorClosed"));
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, edit);
+	REQUIRE(heard("plugin.editorOpened"));
+
+	// The slot's name opens the control panel all the same.
+	click(app, window, first + " .insert-name");
+	CHECK(has(element(app, window, first), "open"));
+	click(app, window, first + " .insert-name");
+	CHECK_FALSE(has(element(app, window, first), "open"));
+
+	// A plugin that can't open an editor, here because its host process is gone, gets the control panel instead.
+	const Json hosts = app.call("pluginhost.get").at("hosts");
+	REQUIRE(hosts.size() == 1);
+	REQUIRE(app.engine().pluginHosts().kill(hosts[0].at("process").get<uint32_t>()));
+	REQUIRE(heard("plugin.editorClosed"));
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, edit);
+	CHECK(app.waitUntil([&] { return has(element(app, window, first), "open"); }, std::chrono::seconds(30)));
 }
 #endif
 

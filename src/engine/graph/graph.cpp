@@ -785,6 +785,7 @@ namespace gnubase::engine::graph
 				for (const SideChainBus& bus : node.sideChains)
 					for (const SideChainSource& source : bus.inputs)
 						latency = std::max(latency, m_nodes[static_cast<size_t>(source.from)].pathLatency);
+				node.inputLatency = latency;
 				node.pathLatency = latency + (node.processor != nullptr ? node.processor->latency() : 0);
 			}
 		};

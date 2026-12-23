@@ -137,6 +137,9 @@ namespace gnubase::engine::plugins
 		// [main] The plugin's remote control pages (RemoteControls::remoteControlsPages), or none without the
 		// extension. A failed plugin is not asked.
 		std::vector<plugin::RemoteControlsPage> remoteControlsPages() const;
+		// [main] The names of the plugin's keys (NoteNames::noteNames), or none without the extension or once the
+		// plugin failed.
+		std::vector<plugin::NoteName> noteNames() const;
 
 		// [command thread] The plugin's audio output ports, as they were when it was made or last activated. Only the
 		// one that plays as the node's audio is flagged Main, whatever the plugin flags.

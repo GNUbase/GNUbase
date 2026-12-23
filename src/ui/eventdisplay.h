@@ -86,6 +86,16 @@ namespace gnubase::ui
 	// The tool's name as the toolbar's tooltips show it: Object Selection, Split, ...
 	const char* toolTitle(Tool tool);
 
+	// The object selection tool's modes (reference manual pp. 264-266): what resizing does with an event's content.
+	enum class SizingMode : uint8_t
+	{
+		Normal, // reveals or hides it
+		MoveContents,
+		TimeStretch, // stretches it to the new length (#2872)
+	};
+	// Their names, as event.resize and the tool's menu have them.
+	inline constexpr std::array<const char*, 3> g_sizingModes = {"normal", "moveContents", "timeStretch"};
+
 	// The line tool's modes (reference manual p. 873), for automation tracks (#121).
 	enum class LineMode : uint8_t
 	{
@@ -263,6 +273,8 @@ namespace gnubase::ui
 		{
 			m_dropEventElsewhere = std::move(listener);
 		}
+		// Whether events are being dragged, not one of their edges.
+		bool draggingEvents() const { return m_drag == Drag::Events; }
 		// Called with the error when the engine refuses an import of audio or MIDI files (audioFile.import,
 		// midiFile.import), e.g. by the app, which shows it in a dialog (#1976); otherwise it is only logged.
 		void onImportFailed(std::function<void(const std::string&)> listener) { m_importFailed = std::move(listener); }
@@ -315,9 +327,10 @@ namespace gnubase::ui
 		// Selects the first event on the track's lane, by start; with none there or the track not shown, the
 		// selection stays (Up and Down while an event is selected, reference manual p. 218, ui/tracklist.h).
 		void selectFirstOn(uint64_t track);
-		// Sizing moves contents instead of normal sizing when resizing with the mouse (reference manual p. 265).
-		void setSizingMovesContents(bool moves);
-		bool sizingMovesContents() const { return m_sizingMovesContents; }
+		// What resizing with the mouse does with the content (reference manual pp. 264-266): the object selection
+		// tool's modes.
+		void setSizing(SizingMode mode);
+		SizingMode sizing() const { return m_sizing; }
 		// The selection count times one after the other; shared copies of MIDI parts with shared.
 		void repeat(int count, bool shared);
 
@@ -1338,7 +1351,7 @@ namespace gnubase::ui
 		std::array<int64_t, 2> m_punch{};
 		std::array<Rml::Element*, 2> m_punchHandles{};
 		bool m_punchLocked = true;
-		bool m_sizingMovesContents = false;
+		SizingMode m_sizing = SizingMode::Normal;
 		double m_resizeFrom = 0.0;      // the pressed event's edge when a drag of edges started, in seconds
 		int m_repeatCount = 0;          // copies a Drag::Repeat makes, which the selected events show
 		bool m_repeatShared = false;    // and whether they are shared copies

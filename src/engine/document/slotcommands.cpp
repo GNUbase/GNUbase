@@ -2019,7 +2019,10 @@ namespace gnubase::engine
 			{"plugin.openEditor", 1,
 				"Opens a slot's plugin editor as a background job and returns its job. The slot is an insert slot or a "
 				"hosted instrument slot, whose slot id is the channel's id (#73). The plugin's Gui extension creates "
-				"and shows the editor in its host process; floating asks for a floating window, and scale is the UI "
+				"and shows the editor in its host process; floating asks for a window of the plugin's own instead of "
+				"one "
+				"that the host process makes for it, a plugin that only has the other kind opens that, and scale is "
+				"the UI "
 				"scale (1 by default). On success plugin.editorOpened follows with the slot, whether it is floating, "
 				"its size, whether it can be resized and whether the plugin has it shown (shown is false while the "
 				"plugin hid its editor), and the job's result is the same editor. If the slot's editor is already "

@@ -4122,6 +4122,16 @@ TEST_CASE("the plugin host benchmark runs every hosting mode at every block size
 		CHECK(run.at("hostProcesses").get<size_t>() == processes.at(mode));
 		CHECK(run.at("microsecondsPerInstanceBlock").get<double>() > 0.0);
 		CHECK(run.at("realTimeFactor").get<double>() > 0.0);
+		// The budget is reported, never enforced: only how the numbers relate is checked, not how large they are.
+		const auto median = run.at("medianMicrosecondsPerInstanceBlock").get<double>();
+		const auto inProcess = run.at("inProcessMicrosecondsPerInstanceBlock").get<double>();
+		const auto overhead = run.at("ipcOverheadMicrosecondsPerInstanceBlock").get<double>();
+		const auto budget = run.at("budgetMicrosecondsPerInstanceBlock").get<double>();
+		CHECK(inProcess > 0.0);
+		CHECK(run.at("p99MicrosecondsPerInstanceBlock").get<double>() >= median);
+		CHECK(std::abs(overhead - (median - inProcess)) < 1e-6);
+		CHECK(budget > 0.0);
+		CHECK(run.at("withinBudget").get<bool>() == (overhead <= budget));
 		seen.emplace(mode, blockSize);
 	}
 	CHECK(seen.size() == 12);

@@ -174,6 +174,8 @@ namespace gnubase::ui
 																				[this](const engine::Event&)
 																				{
 																					m_openPanels.clear();
+																					m_openEditors.clear();
+																					m_editorJobs.clear();
 																					m_effectMenuChannel = 0;
 																					m_effectMenuSlot = -1;
 																					m_presetSlot = 0;
@@ -215,7 +217,14 @@ namespace gnubase::ui
 		  m_presetsChanged(
 			  binding.on("plugin.presetsChanged", [this](const engine::Event& event) { presetsChanged(event); })),
 		  m_pluginChanged(binding.on("plugin.changed", [this](const engine::Event& event) { pluginChanged(event); })),
-		  m_historyChanged(binding.on("history.changed", [this](const engine::Event& event) { historyChanged(event); }))
+		  m_historyChanged(
+			  binding.on("history.changed", [this](const engine::Event& event) { historyChanged(event); })),
+		  m_editorOpened(binding.on("plugin.editorOpened",
+			  [this](const engine::Event& event) { m_openEditors.insert(event.data.at("slot").get<uint64_t>()); })),
+		  m_editorClosed(binding.on("plugin.editorClosed",
+			  [this](const engine::Event& event) { m_openEditors.erase(event.data.at("slot").get<uint64_t>()); })),
+		  m_jobFinished(
+			  binding.on("job.finished", [this](const engine::Event& event) { editorJobEnded(event.data.at("job")); }))
 	{
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		if (document != nullptr)
@@ -1607,10 +1616,14 @@ namespace gnubase::ui
 				else
 				{
 					const uint64_t id = slot->at("id").get<uint64_t>();
-					if (m_openPanels.count(id) != 0)
-						m_openPanels.erase(id);
-					else
-						m_openPanels.insert(id);
+					// GNUbase's own processors have no editor but the control panel.
+					if (nameButton->IsClassSet("insert-edit") &&
+						slot->at("plugin").get<std::string>().rfind("builtin:", 0) != 0)
+					{
+						toggleEditor(id);
+						break;
+					}
+					togglePanel(id);
 					setClass(*box, "open", m_openPanels.count(id) != 0);
 				}
 				break;
@@ -1640,6 +1653,56 @@ namespace gnubase::ui
 		default:
 			break;
 		}
+	}
+
+	void InsertRack::togglePanel(uint64_t slot)
+	{
+		if (m_openPanels.erase(slot) == 0)
+			m_openPanels.insert(slot);
+	}
+
+	void InsertRack::toggleEditor(uint64_t slot)
+	{
+		if (m_openEditors.erase(slot) != 0)
+		{
+			m_binding.send("plugin.closeEditor", {{"slot", slot}}, whenRefused());
+			return;
+		}
+		m_binding.send("plugin.openEditor", {{"slot", slot}},
+			[this, slot, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				// The job may have ended before this came: job.get tells.
+				const Json id = result.value.at("job").at("id");
+				m_editorJobs[id.get<uint64_t>()] = slot;
+				m_binding.send("job.get", {{"job", id}},
+					[this, alive](const engine::Result& state)
+					{
+						if (!alive.expired() && state.ok() && state.value.at("job").at("state") != "running")
+							editorJobEnded(state.value.at("job"));
+					});
+			});
+	}
+
+	void InsertRack::editorJobEnded(const Json& job)
+	{
+		const auto found = m_editorJobs.find(job.at("id").get<uint64_t>());
+		if (found == m_editorJobs.end())
+			return;
+		const uint64_t slot = found->second;
+		m_editorJobs.erase(found);
+		if (job.at("state") == "done")
+		{
+			// plugin.editorOpened comes before the job's end. Without it, the editor was open before this rack was
+			// there, so the click was to close it.
+			if (m_openEditors.count(slot) == 0)
+				m_binding.send("plugin.closeEditor", {{"slot", slot}}, whenRefused());
+			return;
+		}
+		// The plugin has no editor, or it can't open: the control panel has its parameters.
+		togglePanel(slot);
+		showAgain();
 	}
 
 	void InsertRack::dragDivider(Rml::Element& target, const Rml::Event& event)
