@@ -89,8 +89,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   gets a new preview and is saved (`previewSaved`). Only Close Project does that: opening another project, New Project
   and Quit make no preview. A project with unsaved changes isn't written, so that the changes the user discards don't
   end up in its file, and neither is one without a file, or one that misses a media file, freeze file or track picture
-  it uses, whose embedded copy saving would drop, or one whose file has GNUbase data that couldn't be read; a preview that can't be made, such as of a project without audio,
-  doesn't keep the project open.
+  it uses, whose embedded copy saving would drop, or one whose file has GNUbase data that couldn't be read; a preview
+  that can't be made, such as of a project without audio, doesn't keep the project open.
 - **Recent projects.** Every file saved (not auto saved) or opened becomes the first of the recent projects, at most 10,
   kept in `recent-projects.json` in the settings folder ([settings.md](settings.md)), so they are the user's, not the
   project's, and several GNUbase processes add to the list without losing each other's entries (`Store::modify`).
@@ -408,8 +408,8 @@ the question opens once, in the window where it was asked.
 as for `übung-01` next to `Übung`, and of a file saved under a name with a dot), revert, auto save rotation, opening
 auto saves (also of untitled projects and of projects whose file is gone, and under paths in other case or with `.`),
 the project file they were made of, and where their media and next auto saves go, the new files that
-revert lists, keeps and deletes, files whose GNUbase data can't be read (the warning, the copy that a save keeps and the
-dialog), `project.close` with and without the preview setting, Close Project
+revert lists, keeps and deletes, files whose GNUbase data can't be read (the warning, the copy that a save
+keeps and the dialog), `project.close` with and without the preview setting, Close Project
 and the new files question in the app's UI, each untitled project's series of auto saves, also after
 a restart and next to a series in other case, which goes once its project is saved as a file, the
 untitled auto saves older than a week deleted and the younger ones kept, the engine's own auto saves once the interval

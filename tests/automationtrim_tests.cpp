@@ -384,9 +384,10 @@ TEST_CASE("trim mode shifts the previous curve by the change while the pass runs
 		REQUIRE(waitPast(pass.client, 9600));
 		run(pass.client, "automation.punchOut", {{"lane", pan}});
 		const std::vector<Written> points = pass.pointsOf(pan);
-		REQUIRE(!points.empty());
-		CHECK(points.front().position > 0);
-		CHECK(points.front().value == 0.5);
+		REQUIRE(points.size() >= 2);
+		CHECK(points[0].value == 0.0); // before the write, from the project's start (#2990)
+		CHECK(points[1].position > 0);
+		CHECK(points[1].value == 0.5);
 		CHECK(pass.points().size() == 2); // the volume curve untouched
 	}
 
