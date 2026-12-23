@@ -121,7 +121,7 @@ namespace gnubase::ui
 			Rml::Element* element = layer->GetChild(i);
 			element->SetClass("cycle", m_cycle);
 			element->SetClass("reversed", right < left);
-			const std::string edge = element->GetAttribute<Rml::String>("edge", "");
+			const auto edge = element->GetAttribute<Rml::String>("edge", "");
 			if (edge.empty())
 			{
 				const double from = std::clamp(at(std::min(left, right)), 0.0, 100.0);

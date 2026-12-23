@@ -80,7 +80,7 @@ namespace gnubase::ui
 			}
 		if (!m_part)
 			m_dragging = false;
-		if (Rml::Element* flags = m_flags.get())
+		if (const Rml::Element* flags = m_flags.get())
 			for (int i = 0; i < flags->GetNumChildren(); ++i)
 			{
 				if (flags->GetChild(i)->GetInnerRML() != name)
@@ -99,7 +99,7 @@ namespace gnubase::ui
 		// The one dragged stays in view: at the display's edge while the mouse is beyond it.
 		const double start = m_dragging && m_dragsStart ? std::clamp(at(m_edge), 0.0, 1.0) : at(part.start);
 		const double end = m_dragging && !m_dragsStart ? std::clamp(at(m_edge), 0.0, 1.0) : at(part.end);
-		for (Rml::Element* host : {m_flags.get(), m_lines.get()})
+		for (const Rml::Element* host : {m_flags.get(), m_lines.get()})
 			for (int i = 0; host != nullptr && i < host->GetNumChildren(); ++i)
 			{
 				Rml::Element* element = host->GetChild(i);
@@ -120,7 +120,7 @@ namespace gnubase::ui
 
 	void PartBorders::ProcessEvent(Rml::Event& event)
 	{
-		Rml::Element* target = event.GetTargetElement();
+		const Rml::Element* target = event.GetTargetElement();
 		Rml::Element* flags = m_flags.get();
 		if (target == nullptr || flags == nullptr)
 			return;
@@ -169,9 +169,10 @@ namespace gnubase::ui
 				if (result.ok())
 					return;
 				logging::warning("The editor cannot resize the part: {}", result.error);
-				if (alive.expired() || !m_part)
+				if (alive.expired())
 					return;
-				(start ? m_part->start : m_part->end) = before;
+				if (m_part)
+					(start ? m_part->start : m_part->end) = before;
 				place(m_from, m_to);
 			});
 	}

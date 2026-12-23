@@ -82,7 +82,7 @@ namespace
 
 		Rml::Element* element(const std::string& selector)
 		{
-			Rml::Context& context = app.shell().find(*window)->context();
+			Rml::Context& context = app.shell().find(app.appUi().editorWindowId())->context();
 			for (int i = 0; i < context.GetNumDocuments(); ++i)
 				if (Rml::Element* found = context.GetDocument(i)->QuerySelector(selector))
 					return found;
@@ -151,6 +151,8 @@ namespace
 		}
 
 		ui::Target ruler(double ticks, double down) { return point(".key-editor-ruler", ticks, down); }
+		// Where the ticks are across the window, on the ruler's axis.
+		int across(double ticks) { return ruler(ticks, 0.5).point.value_or(ui::Point{}).x; }
 
 		void click(const ui::Target& target, const std::vector<std::string>& modifiers = {})
 		{
@@ -200,8 +202,8 @@ namespace
 				[&]
 				{
 					const Json now = transport();
-					const double x = ruler(static_cast<double>(left * g_quarter), 0.25).point->x;
-					const double end = ruler(static_cast<double>(right * g_quarter), 0.25).point->x;
+					const double x = across(static_cast<double>(left * g_quarter));
+					const double end = across(static_cast<double>(right * g_quarter));
 					const Json handle = box(".ruler-locator[edge=right]");
 					return now.at("left") == left * g_beatSamples && now.at("right") == right * g_beatSamples &&
 						std::abs(number(".ruler-locator[edge=left]", "x") - x) <= 1.5 &&
@@ -353,7 +355,7 @@ TEST_CASE("the ruler lies on the notes' axis in the editor's time format, and it
 		// The note's box, or the drum editor's diamond around its start.
 		const Json note = f.box(".key-note[note=\"" + std::to_string(id) + "\"]");
 		const double x = note.at("x").get<double>() + (content == "drum" ? note.at("width").get<double>() / 2.0 : 0.0);
-		return std::abs(x - f.ruler(static_cast<double>(ticks), 0.5).point->x) <= 2.0;
+		return std::abs(x - f.across(static_cast<double>(ticks))) <= 2.0;
 	};
 	const auto axis = [&]
 	{
@@ -380,16 +382,21 @@ TEST_CASE("the ruler lies on the notes' axis in the editor's time format, and it
 		}));
 
 	// A drag down zooms in, around the press; the notes and the lanes stay on the ruler's axis.
-	ui::Target from = f.ruler(g_quarter, 0.75);
-	f.drag(from, {"", 0, ui::Point{from.point->x, from.point->y + 40}});
+	const auto dragDown = [&](double ticks, int pixels)
+	{
+		const ui::Target from = f.ruler(ticks, 0.75);
+		ui::Point to = from.point.value_or(ui::Point{});
+		to.y += pixels;
+		f.drag(from, {"", 0, to});
+	};
+	dragDown(g_quarter, 40);
 	CHECK(f.shown().second - f.shown().first == Approx(g_bar).margin(2));
 	CHECK(aligned(ids[0], g_quarter));
 	CHECK(axis());
 	f.app.ui().wheel(f.window, of(".key-editor-body"), 0.0F, 3.0F, {"shift"});
 	f.step();
 	CHECK(aligned(ids[1], g_bar));
-	from = f.ruler(f.shown().first + g_quarter, 0.75);
-	f.drag(from, {"", 0, ui::Point{from.point->x, from.point->y - 80}});
+	dragDown(f.shown().first + g_quarter, -80);
 	CHECK(f.shown() == std::pair<double, double>{0.0, 2.0 * g_bar});
 
 	// The bars follow the signature: the ruler labels bar 2 where the note on the fourth quarter starts.
@@ -491,7 +498,7 @@ TEST_CASE("the project cursor lies over the notes and the lanes, and Auto-Scroll
 	const std::string laneCursor = ".controller-lanes .project-cursor";
 	const auto at = [&](double beats)
 	{
-		const double x = f.ruler(beats * g_quarter, 0.5).point->x;
+		const double x = f.across(beats * g_quarter);
 		return !f.has(cursor, "off") && !f.has(laneCursor, "off") && std::abs(f.number(cursor, "x") - x) <= 1.5 &&
 			std::abs(f.number(laneCursor, "x") - x) <= 1.5;
 	};
@@ -598,7 +605,7 @@ TEST_CASE("Show Part Borders shows the active part's ends, and a drag of one res
 	const auto border = [&](const std::string& edge, double ticks)
 	{
 		const std::string line = ".part-border-line[edge=" + edge + "]";
-		return !f.has(line, "off") && std::abs(f.number(line, "x") - f.ruler(ticks, 0.5).point->x) <= 1.5;
+		return !f.has(line, "off") && std::abs(f.number(line, "x") - f.across(ticks)) <= 1.5;
 	};
 	CHECK(border("start", 0));
 	CHECK(border("end", 2 * g_bar));

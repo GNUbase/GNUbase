@@ -4,12 +4,9 @@
 #include "engine/time/signaturemap.h"
 #include "engine/time/tempomap.h"
 
-#include <vector>
+#include <RmlUi/Core/Types.h>
 
-namespace Rml
-{
-	class Element;
-}
+#include <vector>
 
 // The vertical lines of the key and drum editors' note display and controller lanes (#2895, reference manual pp. 1141,
 // 1203): bars, beats and the grid that notes snap to. docs/features/key-editor.md describes them.

@@ -1126,6 +1126,10 @@ TEST_CASE("a press on a lane's top pixel row reaches the lane, not the note disp
 	const double scale = GENERATE(1.0, 1.1, 1.25, 1.3, 1.5, 1.75, 2.0);
 	CAPTURE(scale);
 	Fixture f;
+	// High enough for a lane beside the toolbars, the ruler and the note display at the largest scale.
+	ui::Rect bounds = f.app.shell().bounds(f.app.appUi().editorWindowId());
+	bounds.height += bounds.height / 5;
+	f.app.shell().setBounds(f.app.appUi().editorWindowId(), bounds);
 	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "program"}}}}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-type").at(0).at("text") == "Program Change"; }));
 	const double width = f.box(Fixture::area(0)).at("width").get<double>();
