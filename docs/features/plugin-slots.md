@@ -505,18 +505,15 @@ the divider is after every slot.
   987-988) are not in this slice; side-chain sources are set through the engine API (`plugin.set` and
   `instrument.setSideChain`). Routing a channel's output or an existing send directly to a side-chain input (reference
   manual pp. 996-997), and side-chains of built-in instruments, are not in this slice either.
-- The effect control panel reads the parameters of built-in effects from `processor.list`; a slot holding a
-  third-party effect has no parameter controls in its panel yet, only its Preset Management pop-up and A/B settings
-  switch.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - Renaming and favorites of plugin presets, and a full preset browser UI including the Inserts section header's FX
-  chain preset controls and hosted instrument preset controls, are not in this slice; FX chain presets and hosted
-  instrument presets work through the engine API, and the insert rack offers each insert slot's presets in its control
-  panel's Preset Management pop-up. The A/B settings' and default preset's other UI controls (Apply current settings to
-  A and B, and the Default Preset menu item) and key commands are not in this slice either. The built-in instruments
-  keep `instrument.loadProgram`, `instrument.presets`, `instrument.savePreset` and `instrument.loadPreset` for their
-  programs and sounds.
+  chain preset controls, are not in this slice. FX chain presets work through the engine API only; the insert rack
+  offers each insert slot's presets in its control panel's Preset Management pop-up, and the instrument rack's and
+  panel's preset browser offers a hosted instrument's ([instrument-rack.md](instrument-rack.md)). The A/B settings' and
+  default preset's other UI controls (Apply current settings to A and B, and the Default Preset menu item) and key
+  commands are not in this slice either. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
+  `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
 
 ## Files
 
