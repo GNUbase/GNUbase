@@ -106,6 +106,13 @@ instrument.
   transport command ends the running passes when it leaves the transport stopped), or in cross-over mode when a written
   value crosses the previous curve, which the pass's first write never does. `suspendRead` suspends the reading: the
   lane doesn't play while it is set, whatever `read` says.
+- **Suspend Read and Suspend Write** (pp. 892-893): `automation.set`'s `suspendRead` and `suspendWrite` list parameter
+  groups (`engine::automationGroup`) that don't play, or aren't written, on any track or bus, as the lanes' own flags
+  do: `volume`, `pan` (with the panner's sides), `eq`, `dynamics` (the channel strip's gate, compressor and limiter),
+  `sends`, `inserts` (plugins in insert slots), `mute` and `others` (the pre section, the direct routing switches,
+  instruments, MIDI effects and MIDI controllers). A suspended group also stays out of lanes added later, so no write
+  creates one, and suspending its writing punches its running passes out. The lists are the project's: saved with it, so
+  that it renders the same everywhere, and no undo step.
 
 - **The other punch outs** (p. 885): forward and rewind (`transport.locate` by seconds) and a locate while playing (to a
 position or target) punch the running passes out where playback was, not where it went; so does a stop, also with return
@@ -231,7 +238,10 @@ its old sample (#2541).
   there: from the punch out back to where the pass punched in, from the punch out to the start of the project, from the
   punch out to the end of the longest project (where the point at the punch out is the found value as a step too,
   whatever the write mode, so that no old point stands past it), between the left and right locators, or into every gap
-  between the lane's points.
+  between the lane's points. An option is continuous unless it is one shot (`fillToPunchOnce`, `fillToStartOnce`,
+  `fillToEndOnce`, `fillLoopOnce`, `fillGapsOnce`; pp. 891-892): then it is on for the next write pass only, and once
+  no lane writes any more the engine turns it and its flag off and announces `automation.changed`. A jump of playback
+  that leaves a held control's pass without fill options (Continue Writing on Transport Jump) doesn't use it up.
 
 - **MIDI controller input** (#2502, reference manual pp. 1183-1185). The CC Automation Setup dialog (`ccAutomation.get`
   and `ccAutomation.set`) says where the controller data goes that a record-enabled MIDI or instrument track receives

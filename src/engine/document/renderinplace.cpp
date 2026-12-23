@@ -293,8 +293,8 @@ namespace gnubase::engine
 			};
 			std::set<std::pair<ObjectId, size_t>> automated; // the tracks' direct routing slots that a lane switches
 			for (const auto& [id, lane] : project.automation)
-				if (lane.target.type == AutomationTargetType::DirectRoute && readsAutomation(lane) &&
-					!lane.points.empty())
+				if (lane.target.type == AutomationTargetType::DirectRoute &&
+					readsAutomation(lane, project.automationSettings) && !lane.points.empty())
 					automated.insert({lane.track, lane.target.number});
 			for (const auto& [id, each] : project.channels)
 			{

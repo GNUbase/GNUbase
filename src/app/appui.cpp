@@ -4445,7 +4445,7 @@ namespace gnubase::app
 
 	std::shared_ptr<void> AppUi::createAutomationPanel(Rml::Element& element)
 	{
-		return std::make_shared<ui::AutomationPanel>(m_binding, element,
+		return std::make_shared<ui::AutomationPanel>(m_binding, m_projectReads, element,
 			[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 	}
 
