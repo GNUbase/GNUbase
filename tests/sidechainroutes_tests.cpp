@@ -7,6 +7,7 @@
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
+#include "engine/time/tempomap.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -134,6 +135,17 @@ namespace
 
 	using Sources = std::vector<std::pair<std::string, ObjectId>>;
 
+	// Gives a track a lane that keeps a direct routing slot on.
+	void automateRoute(Client& client, ObjectId track, int slot)
+	{
+		const Json lane = run(client, "automationLane.add",
+			{{"track", track}, {"target", {{"type", "directRoute"}, {"number", slot}}}, {"read", true}})
+							  .at("lane")
+							  .at("id");
+		run(client, "automationPoint.add",
+			{{"lane", lane}, {"points", Json::array({{{"position", 0}, {"value", 1.0}}})}});
+	}
+
 #ifndef GNUBASE_NO_TEST_PLUGINS
 	// Puts an event of a constant 0.5 at the start of a track, which gets the linear time base; returns the event.
 	ObjectId addConstant(Client& client, const gnubase::test::TempDir& dir, ObjectId track, size_t frames)
@@ -151,6 +163,33 @@ namespace
 			.at("event")
 			.at("id")
 			.get<ObjectId>();
+	}
+
+	// Live blocks wait for the plugin hosts as offline ones do, so that a busy machine makes none of them silent.
+	void waitForHosts(Engine& engine)
+	{
+		gnubase::plugin::remote::Deadlines patient;
+		patient.realtimeMinimum = patient.offline;
+		patient.realtimeMaximum = patient.offline;
+		engine.pluginHosts().setDeadlines(patient);
+	}
+
+	// The samples of the file that a finished track.renderInPlace job made, two channels interleaved.
+	std::vector<float> renderedFile(Client& client, const Json& job)
+	{
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		std::string path;
+		const Json project = run(client, "project.get");
+		for (const Json& media : project.at("media"))
+			if (media.at("id") == job.at("result").at("media").at(0))
+				path = media.at("path").get<std::string>();
+		const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path);
+		REQUIRE(reader->info().channels == 2);
+		const auto frames = static_cast<size_t>(reader->info().frames);
+		std::vector<float> samples(frames * 2);
+		REQUIRE(reader->read(samples.data(), frames) == frames);
+		return samples;
 	}
 #endif
 }
@@ -249,6 +288,25 @@ TEST_CASE("an output, a direct route and a send go to an insert's side-chain inp
 	CHECK(destinations(channelOf(client, source.channel)) == routed);
 	CHECK_THAT(reject(client, "channel.set", {{"channel", source.channel}, {"sends", send(1, 9999)}}),
 		ContainsSubstring("side-chain input"));
+}
+
+TEST_CASE("an automated direct route goes to an insert's side-chain input", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Added player = addTrack(client, "instrument");
+	const Added host = addTrack(client, "instrument");
+	run(client, "channel.set", {{"channel", player.channel}, {"instrument", "testSynth"}});
+	const ObjectId slot = insert(client, host.channel, "builtin:gainPan");
+	run(client, "channel.set", {{"channel", player.channel}, {"directRouting", route(2, slot)}});
+	automateRoute(client, player.track, 2);
+	CHECK(sideChainSources(client, "pluginSlot", slot) == Sources{{"directRoute", player.channel}});
+
+	// The host's MIDI plays the player, and leaves it before the insert: that is no loop.
+	run(client, "channel.set",
+		{{"channel", host.channel},
+			{"midiSends", {{"slots", Json::array({{{"effect", "transformer"}, {"output", player.channel}}})}}}});
+	CHECK(sideChainSources(client, "pluginSlot", slot) == Sources{{"directRoute", player.channel}});
 }
 
 TEST_CASE("an output and a send go to a hosted instrument's side-chain input", "[unit]")
@@ -562,10 +620,7 @@ TEST_CASE("a route to a side-chain input plays its audio through the plugin", "[
 		CAPTURE(threads);
 		Engine engine;
 		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-		gnubase::plugin::remote::Deadlines patient;
-		patient.realtimeMinimum = patient.offline;
-		patient.realtimeMaximum = patient.offline;
-		engine.pluginHosts().setDeadlines(patient);
+		waitForHosts(engine);
 		registerPlugin(engine, "sidechain", "audio-effect");
 		registerPlugin(engine, "sidechaininstrument", "instrument");
 		Client client(engine);
@@ -628,9 +683,17 @@ TEST_CASE("a route to a side-chain input plays its audio through the plugin", "[
 		run(client, "channel.set", {{"channel", host.channel}, {"solo", true}});
 		check("solo", {{"sends", noSend}}, 0.5);
 		run(client, "channel.set", {{"channel", host.channel}, {"solo", false}});
-		// Without the plugin the audio isn't heard dry.
+		// Without the plugin the audio isn't heard dry, nor through the gate of an automated direct route.
 		run(client, "plugin.set", {{"slot", effect}, {"active", false}});
 		check("inactive", {{"output", effect}}, 0.0);
+		run(client, "plugin.set", {{"slot", effect}, {"active", true}});
+		run(client, "audio.updatePlugins");
+		engine.pluginHosts().run([] {}).get();
+		run(client, "audio.updatePlugins");
+		automateRoute(client, source.track, 2);
+		check("automated direct route", {{"output", 0}, {"directRouting", route(2, effect)}}, 0.5);
+		run(client, "plugin.set", {{"slot", effect}, {"active", false}});
+		check("automated, inactive", {}, 0.0);
 	}
 }
 
@@ -684,6 +747,7 @@ TEST_CASE("a send that leaves an instrument that goes isn't heard dry", "[integr
 {
 	Engine engine;
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	waitForHosts(engine);
 	registerPlugin(engine, "sidechaininstrument", "instrument");
 	Client client(engine);
 	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
@@ -749,18 +813,8 @@ TEST_CASE(
 			{{"tracks", {source.track}}, {"processing", "completeSignalPath"}, {"tail", 0},
 				{"folder", dir.path().u8string()}},
 			[&](uint64_t) { during(); });
-		INFO(job.dump());
-		REQUIRE(job.at("state") == "done");
-		std::string path;
-		const Json project = run(client, "project.get");
-		for (const Json& media : project.at("media"))
-			if (media.at("id") == job.at("result").at("media").at(0))
-				path = media.at("path").get<std::string>();
-		const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path);
-		std::vector<float> samples(static_cast<size_t>(reader->info().frames * reader->info().channels));
-		const auto frames = static_cast<size_t>(reader->info().frames);
-		REQUIRE(frames == 4800);
-		REQUIRE(reader->read(samples.data(), frames) == frames);
+		const std::vector<float> samples = renderedFile(client, job);
+		REQUIRE(samples.size() == size_t{2} * 4800);
 		run(client, "history.undo");
 		return samples.at(samples.size() / 2);
 	};
@@ -785,5 +839,99 @@ TEST_CASE(
 		run(client, "track.freeze", {{"tracks", {host.track}}, {"tail", 0}}).at("job").at("id").get<uint64_t>());
 	REQUIRE(frozen.at("state") == "done");
 	CHECK(rendered(mainMix, send(1, effect, -20.0), nothing) == Catch::Approx(0.5).margin(1e-4));
+}
+
+TEST_CASE("a complete signal path through an instrument holds the notes that play the instrument", "[integration]")
+{
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	registerPlugin(engine, "gateinstrument", "instrument");
+	registerPlugin(engine, "plaininstrument", "instrument");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const gnubase::test::TempDir dir;
+	const Added source = addTrack(client, "audio");
+	addConstant(client, dir, source.track, 48000); // two beats
+	const Added gate = addTrack(client, "instrument");
+	run(client, "channel.set", {{"channel", gate.channel}, {"instrument", "test:gateinstrument"}});
+	const Added tone = addTrack(client, "instrument");
+	run(client, "channel.set", {{"channel", tone.channel}, {"instrument", "test:plaininstrument"}});
+	const Added midi = addTrack(client, "midi");
+	// Half a beat at the start of a beat, in a part of its own.
+	const auto addNote = [&](ObjectId track, int beat)
+	{
+		const auto quarter = gnubase::time::g_ticksPerQuarter;
+		const Json part =
+			run(client, "midiPart.add", {{"track", track}, {"position", beat * quarter}, {"length", quarter}})
+				.at("part")
+				.at("id");
+		run(client, "note.add",
+			{{"part", part},
+				{"notes",
+					Json::array({{{"position", 0}, {"length", quarter / 2}, {"pitch", 60}, {"velocity", 0.8}}})}});
+		return part;
+	};
+	const Json own = addNote(gate.track, 0);
+	addNote(tone.track, 0);
+	addNote(midi.track, 1);
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+
+	Client remote(engine, "remote");
+	// The levels in the middle of each half beat.
+	const auto levels = [&](const char* mode, bool notesLocked)
+	{
+		const Json job = gnubase::test::whileHeld(engine, client, "track.renderInPlace",
+			{{"tracks", {source.track}}, {"processing", "completeSignalPath"}, {"mode", mode}, {"tail", 0},
+				{"folder", dir.path().u8string()}},
+			[&](uint64_t)
+			{ CHECK(remote.call("midiPart.set", {{"part", own}, {"transpose", 1}}).ok() != notesLocked); });
+		const std::vector<float> samples = renderedFile(client, job);
+		REQUIRE(samples.size() == size_t{2} * 48000);
+		std::vector<double> result;
+		for (size_t half = 0; half < 4; ++half)
+			result.push_back(std::round(1000.0 * samples.at(2 * (6000 + (half * 12000)))) / 1000.0);
+		run(client, "history.undo");
+		return result;
+	};
+	const std::vector<double> silent{0.0, 0.0, 0.0, 0.0};
+	const std::vector<double> ownNote{0.5, 0.0, 0.0, 0.0};
+	const std::vector<double> bothNotes{0.5, 0.0, 0.5, 0.0};
+	run(client, "channel.set", {{"channel", midi.channel}, {"output", tone.channel}});
+	run(client, "channel.set", {{"channel", source.channel}, {"output", gate.channel}});
+	CHECK(levels("oneEvent", true) == ownNote);
+	CHECK(levels("separateEvents", true) == ownNote);
+
+	// A MIDI track that plays the instrument by a MIDI send, not the other instrument that it plays.
+	run(client, "channel.set",
+		{{"channel", midi.channel},
+			{"midiSends",
+				{{"slots", Json::array({{{"effect", "transformer"}, {"output", gate.channel}, {"on", true}}})}}}});
+	CHECK(levels("oneEvent", true) == bothNotes);
+	run(client, "channel.set",
+		{{"channel", midi.channel}, {"output", gate.channel},
+			{"midiSends", {{"slots", Json::array({{{"effect", ""}}})}}}});
+	CHECK(levels("oneEvent", true) == bothNotes);
+
+	// Through a group, by a direct route, and as a side-chain source.
+	const Added group = addTrack(client, "group");
+	const Json mainMix = channelOf(client, group.channel).at("output");
+	run(client, "channel.set", {{"channel", group.channel}, {"output", gate.channel}});
+	run(client, "channel.set", {{"channel", source.channel}, {"output", group.channel}});
+	CHECK(levels("oneEvent", true) == bothNotes);
+	run(client, "channel.set", {{"channel", group.channel}, {"output", mainMix}, {"mute", true}});
+	Json summing = route(2, gate.channel);
+	summing["routes"][0]["active"] = true;
+	run(client, "channel.set", {{"channel", source.channel}, {"directRouting", summing}});
+	CHECK(levels("oneEvent", true) == bothNotes);
+	// An inactive route plays nothing into it.
+	summing["routes"][0] = {{"slot", 1}, {"active", true}};
+	run(client, "channel.set", {{"channel", source.channel}, {"directRouting", summing}});
+	CHECK(levels("oneEvent", false) == silent);
+	run(client, "history.undo"); // the transpose that the unlocked render let through
+	run(client, "instrument.setSideChain",
+		{{"channel", gate.channel}, {"sideChain", Json::array({{{"channel", source.channel}}})}});
+	CHECK(levels("oneEvent", true) == bothNotes);
 }
 #endif

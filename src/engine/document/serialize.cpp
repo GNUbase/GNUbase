@@ -139,6 +139,7 @@ namespace gnubase::engine
 			{AutomationTargetType::SendLevel, "sendLevel"},
 			{AutomationTargetType::SendOn, "sendOn"},
 			{AutomationTargetType::SendPreFader, "sendPreFader"},
+			{AutomationTargetType::DirectRoute, "directRoute"},
 		};
 
 		constexpr struct
@@ -1719,6 +1720,7 @@ namespace gnubase::engine
 		case AutomationTargetType::SendOn:
 		case AutomationTargetType::SendPreFader:
 		case AutomationTargetType::SendLevel:
+		case AutomationTargetType::DirectRoute:
 			json["number"] = target.number;
 			break;
 		}
@@ -2393,6 +2395,10 @@ namespace gnubase::engine
 			case AutomationTargetType::SendPreFader:
 				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
 					lane.target.number <= g_maxSends;
+				break;
+			case AutomationTargetType::DirectRoute:
+				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
+					lane.target.number <= g_maxDirectRoutes;
 				break;
 			case AutomationTargetType::SendLevel:
 				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&

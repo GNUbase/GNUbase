@@ -26,6 +26,7 @@
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <future>
 #include <map>
 #include <numeric>
 #include <set>
@@ -1159,6 +1160,29 @@ namespace gnubase::engine
 			tracks.push_back({channel.id, std::move(playlist)});
 		}
 		m_playback.setTracks(std::move(tracks), std::move(paths), snapshot.sampleRate, std::move(warps));
+		// For tests (renderAcrossNextGraph). built goes first, so that the block also ends when the build throws.
+		std::future<void> inFlight;
+		std::promise<void> built;
+		if (const uint64_t frames = std::exchange(m_acrossFrames, 0);
+			frames != 0 && m_programs && m_dummy != nullptr && !m_dummy->running())
+		{
+			const auto taken = std::make_shared<std::promise<void>>();
+			const std::future<void> took = taken->get_future();
+			// Only the first block holds, so that one after a build that threw goes on.
+			m_programTaken = [taken, done = built.get_future().share(), held = false]() mutable
+			{
+				if (std::exchange(held, true))
+					return;
+				taken->set_value();
+				done.wait();
+			};
+			inFlight = std::async(std::launch::async, [this, frames] { m_dummy->render(*this, frames); });
+			took.wait();
+		}
+		// Read once: a block that takes a graph after this takes the newest one or a later one.
+		const uint64_t newest = m_programs ? m_programs->latest().generation : 0;
+		const Program* playing = m_programs ? m_programs->used() : nullptr;
+		m_blocks = {playing != nullptr ? playing->generation : newest, newest};
 		const uint64_t generation = ++m_generation;
 		attachSlots(snapshot, desc);
 		attachMidi(snapshot, desc, generation);
@@ -1348,6 +1372,12 @@ namespace gnubase::engine
 			m_programs = std::make_unique<rt::SnapshotPublisher<Program>>(std::move(program));
 		if (m_slots)
 			m_slots->retire(generation);
+		if (inFlight.valid())
+		{
+			built.set_value();
+			inFlight.get();
+			m_programTaken = nullptr;
+		}
 	}
 
 	std::string AudioEngine::midiOutputPort(const RenderChannel& channel) const
@@ -1788,6 +1818,7 @@ namespace gnubase::engine
 			const std::shared_ptr<MidiSequencer> sequencer =
 				kept != m_sequencers.end() ? kept->second : std::make_shared<MidiSequencer>();
 			auto sequence = std::make_unique<MidiSequence>();
+			sequence->generation = generation;
 			sequence->notes = channel.notes;
 			sequence->controllers = channel.controllers;
 			sequence->expressions = channel.expressions;
@@ -1842,7 +1873,7 @@ namespace gnubase::engine
 				for (const ObjectId source : sources[channel.id])
 					if (!routed.at(source)->muted || m_channelStates.count(source) != 0)
 						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence, true));
-			sequencer->setSequence(std::move(sequence));
+			sequencer->setSequence(std::move(sequence), m_blocks);
 			sequencer->setChase(m_chase);
 			sequencers[channel.id] = sequencer;
 			// A track keeps its input transformer once it had rules, so the notes they changed end where they sound.
@@ -1965,7 +1996,10 @@ namespace gnubase::engine
 							[](const PlayedLane& lane) { return lane.target.type != AutomationTargetType::Mute; }),
 						automation->lanes.end());
 					if (!automation->sameContent(state->automation.latest()))
-						state->automation.setAutomation(std::move(automation));
+					{
+						automation->generation = generation;
+						state->automation.setAutomation(std::move(automation), m_blocks);
+					}
 					auto strip = std::make_shared<ChannelStrip>(state,
 						std::make_shared<MidiSendTap>(sequencers.at(channel.id), s), Panning{}, std::nullopt,
 						channel.quiet);
@@ -2253,7 +2287,10 @@ namespace gnubase::engine
 								lane.staticValue != old.staticValue);
 			}
 			if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
-				state->automation.setAutomation(std::move(automation));
+			{
+				automation->generation = m_generation;
+				state->automation.setAutomation(std::move(automation), m_blocks);
+			}
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
@@ -2341,6 +2378,19 @@ namespace gnubase::engine
 			std::shared_ptr<PreFaderTap> post;
 			std::shared_ptr<PreFaderTap> positions;
 			std::shared_ptr<PreFaderTap> levels;
+			const auto controls = [&levels, &sourceStrip]() -> const std::shared_ptr<PreFaderTap>&
+			{
+				if (!levels)
+				{
+					levels = std::make_shared<PreFaderTap>(static_cast<int>(g_sendControls));
+					sourceStrip->tapSendLevels(levels);
+				}
+				return levels;
+			};
+			if (switchesDirectRoutes(channel))
+				for (graph::NodeDesc& gate : desc.nodes)
+					if (gate.kind == graph::NodeKind::DirectRoute && gate.object == channel.id)
+						gate.processor = std::make_shared<DirectRouteSwitch>(controls(), gate.identity);
 			const auto addSend = [&](size_t number, size_t slot, float gain, bool preFader, bool fromSilence,
 									 bool on = false, const RenderSend* settings = nullptr)
 			{
@@ -2356,11 +2406,7 @@ namespace gnubase::engine
 					positions = std::make_shared<PreFaderTap>(3);
 					fader->tapSendPans(positions);
 				}
-				if (!levels)
-				{
-					levels = std::make_shared<PreFaderTap>(static_cast<int>(g_sendControls));
-					sourceStrip->tapSendLevels(levels);
-				}
+				controls();
 				RenderSend& saved = state->sendPanners[number][slot].settings;
 				if (settings != nullptr)
 					saved = *settings;
@@ -2505,7 +2551,10 @@ namespace gnubase::engine
 								(lane.glides() && lane.target == old.target && lane.points.empty() &&
 									old.points.empty() && lane.staticValue != old.staticValue);
 				if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
-					state->automation.setAutomation(std::move(automation));
+				{
+					automation->generation = m_generation;
+					state->automation.setAutomation(std::move(automation), m_blocks);
+				}
 				const bool lookAhead = renderBus.sections.limiter.on ||
 					std::any_of(renderBus.automation.begin(), renderBus.automation.end(),
 						[](const RenderAutomationLane& lane)
@@ -2676,7 +2725,7 @@ namespace gnubase::engine
 				: channel.outputs.size() == 1 && channel.outputs.front().kind == RenderTarget::Kind::Bus &&
 					channel.outputs.front().index == channel.output.index;
 			return channel.type == TrackType::Audio && channel.input >= 0 &&
-				channel.output.kind == RenderTarget::Kind::Bus && mainOnly &&
+				channel.output.kind == RenderTarget::Kind::Bus && mainOnly && !switchesDirectRoutes(channel) &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
 		}
@@ -2811,6 +2860,8 @@ namespace gnubase::engine
 		if (m_resetPerformance.exchange(false, std::memory_order_acq_rel))
 			m_meter.reset();
 		const Program& program = m_programs->acquire();
+		if (m_programTaken) // a test's (renderAcrossNextGraph)
+			m_programTaken();
 		const double deviceRate = m_device->format().sampleRate;
 		// MIDI output goes out one output latency ahead, to sound with the audio of its frames.
 		const HostTime portTime = block.time +
@@ -2935,6 +2986,7 @@ namespace gnubase::engine
 				transform.processor->process(program.sequencers[i].second->input(), transform.rules);
 		transport.tempo = program.tempo.bpmAt(program.tempo.toTicks(transport.position, program.sampleRate));
 		transport.tempoMap = &program.tempo;
+		transport.generation = program.generation;
 		program.graph.process(block.frames, transport, m_workers.get());
 		captureControllerAutomation(block, program, transport);
 		// In the order of the channels, so that the ports get the same for any number of threads.

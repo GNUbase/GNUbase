@@ -587,6 +587,21 @@ namespace gnubase::engine
 		return dropped;
 	}
 
+	bool switchDirectRoute(Channel& channel, size_t slot, bool on)
+	{
+		const auto bit = static_cast<uint8_t>(1u << slot);
+		if (on && (slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1]) == 0)
+			return false;
+		if (on && !channel.directRouting.summing)
+			channel.directRouting.actives = 0;
+		if (on)
+			channel.directRouting.actives |= bit;
+		else
+			channel.directRouting.actives &= static_cast<uint8_t>(~bit);
+		normalizeDirectRouting(channel.directRouting);
+		return true;
+	}
+
 	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel)
 	{
 		std::map<ObjectId, size_t> seen;
@@ -657,6 +672,11 @@ namespace gnubase::engine
 			for (const auto& [id, each] : project.channels)
 				for (const SideChainSource& source : routed(id)->instrumentSideChain)
 					sideChained[source.channel].push_back(id);
+			// A layered instrument's source plays its parts into the layers (#1854).
+			for (const LayeredInstrument& layered : project.layered)
+				for (const InstrumentLayer& layer : layered.layers)
+					recorded[project.trackById.at(layered.source).channel].push_back(
+						project.trackById.at(layer.track).channel);
 			std::vector<ObjectId> pending{to};
 			std::set<std::pair<ObjectId, bool>> seen; // the channels and busses, and whether reached at an insert
 			while (!pending.empty())

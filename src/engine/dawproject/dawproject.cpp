@@ -99,7 +99,7 @@ namespace gnubase::engine
 			return target.type != AutomationTargetType::Instrument && target.type != AutomationTargetType::Plugin &&
 				target.type != AutomationTargetType::Strip && target.type != AutomationTargetType::PanLeft &&
 				target.type != AutomationTargetType::PanRight && target.type != AutomationTargetType::MidiEffect &&
-				target.type != AutomationTargetType::SendPreFader;
+				target.type != AutomationTargetType::SendPreFader && target.type != AutomationTargetType::DirectRoute;
 		}
 
 		// The built-in effect a slot's plugin id names, or nullptr.
@@ -1182,6 +1182,7 @@ namespace gnubase::engine
 				case AutomationTargetType::PanLeft:
 				case AutomationTargetType::PanRight:
 				case AutomationTargetType::SendPreFader:
+				case AutomationTargetType::DirectRoute:
 				case AutomationTargetType::MidiEffect:
 					break;
 				}
@@ -2067,6 +2068,7 @@ namespace gnubase::engine
 					case AutomationTargetType::Strip:
 					case AutomationTargetType::SendOn:
 					case AutomationTargetType::SendPreFader:
+					case AutomationTargetType::DirectRoute:
 					case AutomationTargetType::Mute:
 					case AutomationTargetType::Controller:
 					case AutomationTargetType::PitchBend:

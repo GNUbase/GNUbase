@@ -196,6 +196,14 @@ namespace gnubase::engine
 					std::remove_if(channel.outputs.begin(), channel.outputs.end(),
 						[](const RenderTarget& target) { return target.kind == RenderTarget::Kind::None; }),
 					channel.outputs.end());
+				for (RenderDirectRoute& route : channel.directRoutes)
+				{
+					const auto& indices = route.target.kind == RenderTarget::Kind::Bus ? busses : channels;
+					route.target.index = indices.at(static_cast<size_t>(route.target.index));
+				}
+				channel.directRoutes.erase(std::remove_if(channel.directRoutes.begin(), channel.directRoutes.end(),
+											   [](const RenderDirectRoute& route) { return route.target.index < 0; }),
+					channel.directRoutes.end());
 				for (size_t i = 0; i < channel.midiSendOutputs.size(); ++i)
 					if (int& output = channel.midiSendOutputs[i]; output >= 0)
 					{
@@ -1314,10 +1322,13 @@ namespace gnubase::engine
 		if (select || compileProject)
 		{
 			// Private render-in-place input: the project as given, and the selected material alone, isolated before
-			// compiling overlaps, MIDI and tails, and nothing that the tracks in silentTracks play themselves.
-			const auto selected = select ? request.at("renderEvents").get<std::set<ObjectId>>() : std::set<ObjectId>();
-			const auto silent = request.contains("silentTracks") ? request.at("silentTracks").get<std::set<ObjectId>>()
-																 : std::set<ObjectId>();
+			// compiling overlaps, MIDI and tails, and nothing that the tracks in silentTracks play themselves, but the
+			// MIDI parts of those also in noteTracks.
+			const auto listed = [&request](const char* key)
+			{ return request.contains(key) ? request.at(key).get<std::set<ObjectId>>() : std::set<ObjectId>(); };
+			const std::set<ObjectId> selected = listed("renderEvents");
+			const std::set<ObjectId> silent = listed("silentTracks");
+			const std::set<ObjectId> notes = listed("noteTracks");
 			Project input = projectFromJson(project);
 			for (auto it = input.audioEvents.begin(); it != input.audioEvents.end();)
 				if (select && selected.count(it->first) == 0 && selected.count(it->second.part) == 0)
@@ -1325,11 +1336,12 @@ namespace gnubase::engine
 				else
 					++it;
 			for (auto it = input.midiParts.begin(); it != input.midiParts.end();)
-				if ((select && selected.count(it->first) == 0) || silent.count(it->second.track) != 0)
+				if (silent.count(it->second.track) != 0 ? notes.count(it->second.track) == 0
+														: select && selected.count(it->first) == 0)
 					it = input.midiParts.erase(it);
 				else
 					++it;
-			prepared->snapshot = renderSnapshot(*compile(input, snapshot.revision), objects);
+			prepared->snapshot = renderSnapshot(*compile(input, snapshot.revision, nullptr, 0, notes), objects);
 			for (RenderChannel& channel : prepared->snapshot.channels)
 				if (silent.count(channel.track) != 0)
 					channel.audioEvents.clear(); // also a freeze file's

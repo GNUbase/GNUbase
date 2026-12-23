@@ -119,6 +119,19 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   `type` `pre` or `post`, a `Volume` as a linear gain and `Enable`. A project read from `project.xml` alone gets its
   first sixteen sends as sends 1 to 16, in order; GNUbase's extra entry keeps their numbers.
 
+- **Automating destination switches** (p. 493). Every audio channel has the automation parameters `directRoute`,
+  `number` 1 to 8, one per slot: 0 off, 1 on, stepped. `parameter.set` switches as `channel.set` `directRouting` does
+  (a slot needs a destination; without Summing Mode, switching one on switches the others off) and goes on to
+  `quickLink` channels and routing link groups. The switches always latch. Playback opens and closes each slot by its
+  own lane, whatever Summing Mode says: lanes that have two slots on at once play both. A lane of a slot without a
+  destination plays nothing. The lanes stay in GNUbase's entry of the project file.
+- **Recording destination switches.** While playback runs, `channel.set` and `parameter.set` write the switch into the
+  lanes of every channel it goes on to, while the lane or the track writes. While lanes play, the stored state isn't
+  what is heard, so the slots the command names are written whether or not they changed, and without Summing Mode every
+  configured slot is written: one click records both halves of a switch. A lane without points first gets the state
+  before the switch at the project's start (with initial values), so the switch plays back where it was made. A click
+  holds no control, so a locate or a cycle jump ends the pass and the next click writes again.
+
 ## In the audio graph
 
 - graph::describe adds a node per configured send (NodeKind::Send). Both pre- and post-fader sends read raw
@@ -155,6 +168,12 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   slot adds no edge. The processing order puts destinations after the channel, and every configured destination, active
   or not, counts in loop prevention as outputs and sends do. Direct monitoring on the device is used only while the
   main output is the single active destination.
+- **Switched direct routing.** While a channel has a reading `directRoute` lane with points, each of its configured
+  destinations gets a node of its own (`NodeKind::DirectRoute`) between the channel and the destination, active or not,
+  and `DirectRouteSwitch` scales it by the slot's curve, which the source strip writes into the send controls, so
+  switching needs no graph rebuild and glides over 5 ms. The node of a route to a plugin's side-chain input connects to
+  that input, as a route without lanes does. Such a channel is not monitored directly on the device. A
+  channel without these lanes connects only its active destinations, as above.
 - **Real time.** The tap is made and sized when the graph compiles; the audio thread only copies and scales samples.
 - **Recording a channel or an output bus** (pp. 472–473). An audio track whose input is another channel or an output bus
   gets that one's node, after its fader and panner, as one more audio input of the track's first node, so the source's
@@ -334,12 +353,16 @@ instrument keeps its program and MIDI controllers.
 
 ## Not yet
 
-Automating destination switches on channels and output busses (p. 493), bulk direct routing of output busses (their
-destinations are hardware ports), live automated send-control readback and control-release punch-out. External devices
-(#1867) and Control Room (#191) are outside the first release and belong to milestone M19.
+Automating destination switches on output busses (p. 493), bulk direct routing of output busses (their destinations
+are hardware ports), live automated send-control readback and control-release punch-out. External devices (#1867) and
+Control Room (#191) are outside the first release and belong to milestone M19.
 
 ## Checks
 
+- `tests/routing_tests.cpp` (switch automation): the `directRoute` targets, `parameter.set` switching as `channel.set`
+  and refusing a slot without a destination, save and load, sample-accurate switching at block sizes 64 and 127 with the
+  graph's switch nodes, and write passes from `channel.set` and `parameter.set` for a channel and its `quickLink`
+  channel that keep the switch after the button is released.
 - `tests/routing_tests.cpp`: send On/pre-post target discovery, stepped points, bounds, native persistence, Touch, Auto-
   Latch and Cross-Over recording via parameter and channel edits, and sample-accurate playback at block sizes 64 and
   127; one-block send-off fades and solo-out/restore fades on pre/post sends for all three send lane kinds.

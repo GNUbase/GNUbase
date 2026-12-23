@@ -526,6 +526,51 @@ namespace gnubase::testformat
 			return std::make_unique<LatencyInstrument>(host, 0.0);
 		}
 
+		// test:gateinstrument, only in this format: an instrument that lets its side-chain input through only while a
+		// note is held.
+		class GateInstrument final : public testplugins::TestPlugin
+		{
+		public:
+			GateInstrument() : TestPlugin({}) {}
+
+			void resetState() override { m_open = false; }
+
+		protected:
+			void handleEvent(const testplugins::Event& event) override
+			{
+				if (event.type == testplugins::EventType::NoteOn)
+					m_open = true;
+				else if (event.type == testplugins::EventType::NoteOff)
+					m_open = false;
+				else
+					TestPlugin::handleEvent(event);
+			}
+
+			void render(const testplugins::ProcessBlock& block, uint32_t from, uint32_t to) override
+			{
+				for (uint32_t c = 0; c < block.outputChannels; ++c)
+					if (m_open && block.sidechain != nullptr && c < block.sidechainChannels)
+						std::copy(block.sidechain[c] + from, block.sidechain[c] + to, block.outputs[c] + from);
+					else
+						std::fill(block.outputs[c] + from, block.outputs[c] + to, 0.0f);
+			}
+
+		private:
+			bool m_open = false;
+		};
+
+		const testplugins::Descriptor& gateInstrumentDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.gateinstrument",
+				"GNUbase Test Gate Instrument", "Outputs its side-chain input while a note is held", true, false, true};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createGateInstrument(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<GateInstrument>();
+		}
+
 		// test:remotepage and test:noremote: instruments with three parameters, the first with a remote controls page
 		// of its own (Gamma, none, Alpha), the second without the extension (its first 8 parameters are used).
 		std::vector<testplugins::ParamInfo> remoteControlParams()
@@ -577,6 +622,7 @@ namespace gnubase::testformat
 				0, 0, 0, 0, true},
 			Entry{"sidechaininstrument", testplugins::sidechaininstrumentPluginDescriptor,
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
+			Entry{"gateinstrument", gateInstrumentDescriptor, createGateInstrument, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
 			Entry{"editor", editorDescriptor, createEditorRequests},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},

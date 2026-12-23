@@ -7,6 +7,7 @@
 #include "engine/midi/modifiers.h"
 #include "engine/midi/padvoices.h"
 
+#include <algorithm>
 #include <array>
 #include <bitset>
 #include <cstddef>
@@ -308,6 +309,14 @@ namespace gnubase::engine
 		uint32_t output = 0; // the note's output, as RenderNote::output
 	};
 
+	// A configured direct routing destination of a channel (reference manual p. 493), active or not.
+	struct RenderDirectRoute
+	{
+		int slot = 0; // 0 to 7, its index in the direct routing slots
+		RenderTarget target;
+		bool on = false;
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct RenderChannel
 	{
@@ -324,6 +333,7 @@ namespace gnubase::engine
 		RenderTarget output; // the first direct routing slot
 		// The active direct routing destinations after the fader and panner, in slot order; slot 1 is output.
 		std::vector<RenderTarget> outputs;
+		std::vector<RenderDirectRoute> directRoutes;
 		std::string instrument; // instrument tracks: a built-in instrument's id or a plugin id, or empty
 		std::map<uint32_t, double> instrumentParameters; // its parameters' static values that aren't the defaults
 		// Instrument tracks whose instrument is a plugin (#73): the slot the engine hosts it in, keyed by the channel's
@@ -421,6 +431,15 @@ namespace gnubase::engine
 		// machine's pads; empty for none.
 		std::vector<std::string> samples;
 	};
+
+	// Whether direct routing automation plays on the channel: every configured destination then goes through a gate
+	// (graph::NodeKind::DirectRoute) that the switches' curves open and close without a graph rebuild.
+	inline bool switchesDirectRoutes(const RenderChannel& channel)
+	{
+		return !channel.directRoutes.empty() &&
+			std::any_of(channel.automation.begin(), channel.automation.end(),
+				[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::DirectRoute; });
+	}
 
 	// What a channel node puts out: the channel's format, or stereo with a mono channel's panner onto a stereo
 	// destination.
@@ -533,9 +552,11 @@ namespace gnubase::engine
 	};
 
 	// previous is the snapshot published before: its arranger plan stays if the new one plays the same, since the
-	// transport finds its place again in every new plan. opened identifies the project (RenderSnapshot::opened).
-	std::unique_ptr<const RenderSnapshot> compile(
-		const Project& project, uint64_t revision, const RenderSnapshot* previous = nullptr, uint64_t opened = 0);
+	// transport finds its place again in every new plan. opened identifies the project (RenderSnapshot::opened). The
+	// MIDI tracks in unsilenced play although other channels are soloed, without what they play into being heard for
+	// it.
+	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
+		const RenderSnapshot* previous = nullptr, uint64_t opened = 0, const std::set<ObjectId>& unsilenced = {});
 
 	// The arranger plan of a project: its arranger events and the active chain's steps in samples (arranger.cpp).
 	ArrangerPlan arrangerPlan(const Project& project);

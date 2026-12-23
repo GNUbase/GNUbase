@@ -281,15 +281,64 @@ namespace gnubase::engine
 			return path;
 		}
 
-		// The tracks whose own events and parts the complete signal path of a channel leaves out, such as that of a
-		// plugin whose side-chain input it plays into (#74): the tracks that play into the channel in no way.
-		std::vector<ObjectId> silentTracks(const Project& project, ObjectId channel)
+		// The hosted instruments whose side-chain input the audio of a channel goes into (#74), directly or through
+		// other channels.
+		std::set<ObjectId> instrumentsOnPath(const Project& project, ObjectId channel)
 		{
-			std::vector<ObjectId> silent;
+			std::set<ObjectId> instruments;
+			const auto add = [&](ObjectId destination)
+			{
+				if (project.channels.count(destination) != 0 && isSideChainDestination(project, destination))
+					instruments.insert(destination);
+			};
+			std::set<std::pair<ObjectId, size_t>> automated; // the tracks' direct routing slots that a lane switches
+			for (const auto& [id, lane] : project.automation)
+				if (lane.target.type == AutomationTargetType::DirectRoute && readsAutomation(lane) &&
+					!lane.points.empty())
+					automated.insert({lane.track, lane.target.number});
+			for (const auto& [id, each] : project.channels)
+			{
+				for (const SideChainSource& source : each.instrumentSideChain)
+					if (routingLoops(project, source.channel, channel))
+						add(id);
+				if (!routingLoops(project, id, channel))
+					continue;
+				for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+					if (((each.directRouting.actives >> slot) & 1) != 0 || automated.count({each.track, slot + 1}) != 0)
+						add(slot == 0 ? each.output : each.directRouting.destinations[slot - 1]);
+				for (const Send& send : each.sends)
+					if (send.on)
+						add(send.destination);
+			}
+			return instruments;
+		}
+
+		// What the complete signal path of a channel leaves out of other tracks.
+		struct LeftOut
+		{
+			// The tracks that play into the channel in no way, such as that of a plugin whose side-chain input it plays
+			// into (#74): their own events and parts.
+			std::set<ObjectId> silent;
+			// Those of them that play an instrument the channel's audio goes through: their parts are in the render, as
+			// an instrument may let the audio through only while a note plays (reference manual p. 996).
+			std::set<ObjectId> notes;
+		};
+
+		LeftOut leftOut(const Project& project, ObjectId channel)
+		{
+			LeftOut result;
+			const std::set<ObjectId> instruments = instrumentsOnPath(project, channel);
 			for (const auto& [id, track] : project.trackById)
-				if (track.channel != 0 && !routingLoops(project, channel, track.channel))
-					silent.push_back(id);
-			return silent;
+			{
+				const ObjectId from = track.channel;
+				if (from == 0 || routingLoops(project, channel, from))
+					continue;
+				result.silent.insert(id);
+				if (std::any_of(instruments.begin(), instruments.end(),
+						[&project, from](ObjectId instrument) { return midiEventLoops(project, instrument, from); }))
+					result.notes.insert(id);
+			}
+			return result;
 		}
 
 		const Track& renderable(const Project& project, ObjectId id, bool allowRack = false)
@@ -444,8 +493,18 @@ namespace gnubase::engine
 			tracks.insert(track->first);
 			ranges[track->first].insert(i);
 			if (complete)
+			{
 				for (const ObjectId channel : signalPath(project, track->second.channel).channels)
 					tracks.insert(project.channels.at(channel).track);
+				// The tracks whose events or parts are in the render.
+				const LeftOut left = leftOut(project, track->second.channel);
+				for (const auto& [id, other] : project.trackById)
+					if (other.channel != 0 && (left.silent.count(id) == 0 || left.notes.count(id) != 0))
+					{
+						tracks.insert(id);
+						ranges[id].insert(i);
+					}
+			}
 			// MIDI outputs and MIDI sends can feed a rendered instrument from another track.
 			for (const auto& channel : snapshot->channels)
 			{
@@ -1191,10 +1250,10 @@ namespace gnubase::engine
 				{
 					const Track& track = project.trackById.at(tracks[i]);
 					std::optional<Json> alone;
-					std::vector<ObjectId> silent;
+					LeftOut left;
 					if (complete)
 					{
-						silent = silentTracks(project, track.channel);
+						left = leftOut(project, track.channel);
 						alone = whole;
 						for (Json& channel : alone->at("channels"))
 						{
@@ -1218,7 +1277,10 @@ namespace gnubase::engine
 						if (split)
 							request["renderEvents"] = group.events;
 						if (complete)
-							request["silentTracks"] = silent;
+						{
+							request["silentTracks"] = left.silent;
+							request["noteTracks"] = left.notes;
+						}
 						render->work.push_back(engine.prepareMixdown(request, complete ? alone : unsoloed.project));
 					}
 				}

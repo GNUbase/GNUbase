@@ -705,6 +705,7 @@ namespace gnubase::engine
 			case AutomationTargetType::SendOn:
 			case AutomationTargetType::SendPreFader:
 			case AutomationTargetType::SendLevel:
+			case AutomationTargetType::DirectRoute:
 				return true;
 			default:
 				return false;
@@ -762,7 +763,8 @@ namespace gnubase::engine
 		// that play into them are heard, and channels with solo defeat with those they play into (feeds: the channels
 		// each channel plays or sends into, by index). Pre-fader sends don't follow the mute button, so only a channel
 		// that isn't heard or is on a disabled track silences them.
-		void markSilent(const Project& project, const std::vector<std::vector<size_t>>& feeds, RenderSnapshot& snapshot)
+		void markSilent(const Project& project, const std::vector<std::vector<size_t>>& feeds,
+			const std::set<ObjectId>& unsilenced, RenderSnapshot& snapshot)
 		{
 			const size_t count = snapshot.channels.size();
 			std::vector<bool> heard(count, true);
@@ -800,6 +802,10 @@ namespace gnubase::engine
 				reach(feeds, soloed);
 				reach(fedBy, soloed);
 				reach(feeds, defeated);
+				for (size_t i = 0; i < count; ++i)
+					if (snapshot.channels[i].type == TrackType::Midi &&
+						unsilenced.count(snapshot.channels[i].track) != 0)
+						heard[i] = true;
 			}
 			// Mute automation that plays overrides the mute button (ChannelFader::Mute), but not a muted folder's: its
 			// tracks' mute lanes don't play (compile leaves them out).
@@ -1554,8 +1560,8 @@ namespace gnubase::engine
 		return midi::applyVelocityChain(roll.velocity, v, playedVelocity);
 	}
 
-	std::unique_ptr<const RenderSnapshot> compile(
-		const Project& project, uint64_t revision, const RenderSnapshot* previous, uint64_t opened)
+	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
+		const RenderSnapshot* previous, uint64_t opened, const std::set<ObjectId>& unsilenced)
 	{
 		auto snapshot = std::make_unique<RenderSnapshot>();
 		snapshot->revision = revision;
@@ -1869,7 +1875,11 @@ namespace gnubase::engine
 				if (target.kind == RenderTarget::Kind::None)
 					continue;
 				follow(target);
-				if (render.format != ChannelFormat::None && ((channel.directRouting.actives >> slot) & 1) != 0)
+				if (render.format == ChannelFormat::None)
+					continue;
+				const bool on = ((channel.directRouting.actives >> slot) & 1) != 0;
+				render.directRoutes.push_back({static_cast<int>(slot), target, on});
+				if (on)
 					render.outputs.push_back(target);
 			}
 			// The first direct routing slot defines the channel width for the panner.
@@ -1995,7 +2005,7 @@ namespace gnubase::engine
 				if (from != channelIndex.end() && to != channelIndex.end())
 					feeds[static_cast<size_t>(from->second)].push_back(static_cast<size_t>(to->second));
 			}
-		markSilent(project, feeds, *snapshot);
+		markSilent(project, feeds, unsilenced, *snapshot);
 
 		// A frozen track's events and parts don't play: its freeze file does.
 		const auto plays = [&project](ObjectId track)

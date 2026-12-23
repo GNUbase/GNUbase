@@ -579,7 +579,7 @@ namespace gnubase::engine
 		std::vector<SideChainSource> sideChain = {};
 		// A/B settings (reference manual pp. 565-566): while settingsB, state and parameters are the B settings
 		// and otherState and otherParameters the A ones, else the other way round; none until the first switch,
-		// which starts B as a copy of A.
+		// which starts B as a copy of A, or plugin.applyCompare, which makes both from the current settings.
 		bool settingsB = false;
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::shared_ptr<const std::vector<uint8_t>> otherState = {};
@@ -1338,12 +1338,19 @@ namespace gnubase::engine
 		SendLevel,       // number: audio send 1-16; level in dB
 		SendOn,          // number: audio send 1-16; 0 off, 1 on
 		SendPreFader,    // number: audio send 1-16; 0 post-fader, 1 pre-fader
+		DirectRoute,     // number: direct routing slot 1-8; 0 off, 1 on
 	};
 
 	inline bool isSendAutomation(AutomationTargetType type)
 	{
 		return type == AutomationTargetType::SendLevel || type == AutomationTargetType::SendOn ||
 			type == AutomationTargetType::SendPreFader;
+	}
+
+	// On/off switches that always latch, whatever the write mode (reference manual pp. 493, 887).
+	inline bool isLatchingAutomation(AutomationTargetType type)
+	{
+		return type == AutomationTargetType::Mute || type == AutomationTargetType::DirectRoute;
 	}
 
 	struct AutomationTarget
@@ -2634,6 +2641,9 @@ namespace gnubase::engine
 	// Direct routing's active slots after a change: the first slot is active when none is, and unless summing only the
 	// first active slot plays.
 	void normalizeDirectRouting(DirectRouting& routing);
+	// Switches a direct routing slot (0 to 7) on or off as channel.set does: without Summing Mode, on switches to it.
+	// False, changing nothing, for one to switch on that has no destination.
+	bool switchDirectRoute(Channel& channel, size_t slot, bool on);
 
 	// A later direct routing slot that has the same destination as an earlier slot of its channel (#108): both slot
 	// numbers (1 to 8) and the destination, none when every slot's destination is distinct or 0. Slot 1 is the output.
@@ -2673,9 +2683,9 @@ namespace gnubase::engine
 	// destinations of sends, on or off, the destinations of slots' split outputs, side-chain inputs, the inputs of the
 	// audio tracks that record a channel or a bus, and the events a channel sends to an instrument: the outputs of its
 	// MIDI sends (midi::EffectSlot::output) and of the drum sounds of the map its track uses (DrumSound::output naming
-	// an instrument). Routing never closes a loop, so the processing graph has no feedback. changed: a channel as a
-	// command would leave it, which counts in place of the one in the project, so that an input and an output the same
-	// command changes are checked together.
+	// an instrument), and the layers of the layered instrument it is the source of. Routing never closes a loop, so the
+	// processing graph has no feedback. changed: a channel as a command would leave it, which counts in place of the
+	// one in the project, so that an input and an output the same command changes are checked together.
 	bool routingLoops(const Project& project, ObjectId channel, ObjectId to, const Channel* changed = nullptr);
 
 	// Whether a slot's split output is routed to a channel (#638): any slot's splitLeft or splitRight is it.
