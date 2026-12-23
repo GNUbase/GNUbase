@@ -4908,6 +4908,8 @@ namespace gnubase::engine
 			{"plugin.set", "Change plugin"},
 			{"plugin.compare", "Switch plugin A/B settings"},
 			{"plugin.finishCompare", "Switch plugin A/B settings"},
+			{"plugin.applyCompare", "Apply plugin settings to A and B"},
+			{"plugin.finishApplyCompare", "Apply plugin settings to A and B"},
 			{"plugin.finishPresetLoad", "Load plugin preset"},
 			{"media.add", "Add media file"},
 			{"media.convert", "Convert media file"},
