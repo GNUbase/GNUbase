@@ -62,9 +62,10 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   early enough: a generator sounds without one, and an LFO that no note retriggers runs from where the render starts.
   The cost: a range late in a long project takes about as long to export as the project up to its end, an empty
   beginning included; `job.progress` counts that part and cancelling works in it. Controllers and automation need no
-  chase of their own then, since they play from there. For an arranger chain
-  (`arrangerChains`), which has no timeline before its first step, the render starts there. Quick export starts at the first event, so what a generator or a
-  free-running LFO did before that isn't in it, and render in place and freeze start at their range's start
+  chase of their own then, since they play from there. Arranger mode changes nothing, since exports render the
+  timeline; an arranger chain (`arrangerChains`) has no timeline before its first step, so its render starts there.
+  Quick export starts at the first event or the chain's first step, so what a generator or a free-running LFO did
+  before that isn't in it, and render in place and freeze start at their range's start
   ([render-in-place.md](render-in-place.md)).
 - **The device's sample rate.** The processing graph runs at the device's rate and audio events play at the
   project's, so both export commands refuse while the device runs at another rate than the project.

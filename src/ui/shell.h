@@ -96,8 +96,9 @@ namespace gnubase::ui
 		Shell& operator=(Shell&&) = delete;
 
 		// Opens a window with an empty RmlUi context. The first window is the main window: closing it quits.
-		// Without a size it takes 80 % of the primary monitor's usable area. Bounds on a monitor that isn't
-		// connected are moved onto one. Throws std::runtime_error if the window can't be opened.
+		// Without bounds it opens in the middle of the primary monitor at its size in dp, shrunk to the monitor's
+		// usable area; without a size it takes 80 % of that area. Bounds are kept as they are, except that those on a
+		// monitor that isn't connected are moved onto one. Throws std::runtime_error if the window can't be opened.
 		Window& open(const WindowSpec& spec);
 		void close(WindowId id);
 		Window* find(WindowId id);

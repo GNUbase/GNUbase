@@ -58,8 +58,10 @@ namespace gnubase::ui
 	public:
 		// runCommand runs a UI command of the toolbar's Quantize section (edit.quantize, window.quantizePanel) with the
 		// editor's zone as the command's, so that Apply Quantize takes the editor's selected events (p. 697).
+		// openSample opens an event that is double-clicked in the sample editor, instead of the editor itself.
 		AudioPartEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view,
-			std::function<void(const std::string&, Rml::Element*)> runCommand = {});
+			std::function<void(const std::string&, Rml::Element*)> runCommand = {},
+			std::function<void(uint64_t)> openSample = {});
 		~AudioPartEditor() override;
 		AudioPartEditor(const AudioPartEditor&) = delete;
 		AudioPartEditor& operator=(const AudioPartEditor&) = delete;
@@ -340,6 +342,7 @@ namespace gnubase::ui
 		std::unique_ptr<Toolbox> m_toolbox;
 		std::unique_ptr<QuantizePanel> m_quantizePanel; // the toolbar's Quantize section
 		std::function<void(const std::string&, Rml::Element*)> m_runCommand;
+		std::function<void(uint64_t)> m_openSample;
 	};
 
 	const char* audioPartToolName(AudioPartTool tool);

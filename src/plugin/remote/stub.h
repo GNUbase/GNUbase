@@ -73,7 +73,12 @@ namespace gnubase::plugin::remote
 		// ParamToText, TextToParam, FlushParams, Describe, SetProcessMode, SetLowLatency, KeySwitches, NoteNames,
 		// ConfigureAudioPorts, SetAudioPortActive, ContextMenu, ContextMenuAction, TrackInfo, RemoteControls and the
 		// Gui calls. Writes what it returns into `reply`, or returns false with the reason.
-		bool handle(Message type, Reader& request, Writer& reply, std::string& error);
+		bool handle(Message type, Reader& request, Writer& reply, std::string& error)
+		{
+			const bool done = handleRequest(type, request, reply, error);
+			m_requestDone.store(true, std::memory_order_release);
+			return done;
+		}
 
 		// [main] Calls Plugin::onMainThread if the plugin asked for it, fires the timers and ready file descriptor
 		// watches the plugin registered, and returns what the plugin asked of the engine since the last call.
@@ -101,7 +106,12 @@ namespace gnubase::plugin::remote
 		void rescanAudioPorts() override { notify(Notification::RescanAudioPorts); }
 		void rescanNotePorts(uint32_t what) override { notify(Notification::RescanNotePorts, what); }
 		void rescanParams(uint32_t what) override { notify(Notification::RescanParams, what); }
-		void requestParamFlush() override { m_resultFlags.fetch_or(RequestParamFlush, std::memory_order_relaxed); }
+		void requestParamFlush() override
+		{
+			m_resultFlags.fetch_or(RequestParamFlush, std::memory_order_relaxed);
+			if (!m_processing.load(std::memory_order_acquire))
+				notify(Notification::ParamFlush); // no block carries the flag
+		}
 		void markStateDirty() override { notify(Notification::StateDirty); }
 		void latencyChanged() override { notify(Notification::LatencyChanged); }
 		void tailChanged() override { notify(Notification::TailChanged); }
@@ -149,6 +159,7 @@ namespace gnubase::plugin::remote
 			uint32_t flags = 0;
 		};
 
+		bool handleRequest(Message type, Reader& request, Writer& reply, std::string& error);
 		void notify(Notification notification, uint32_t detail = 0) noexcept;
 		// [main] The Gui calls of the engine on an editor in a frame.
 		bool createEditor(Gui& gui, WindowApi api, bool floating);
@@ -223,6 +234,10 @@ namespace gnubase::plugin::remote
 		// Set by the audio thread between startProcessing and stopProcessing; the main thread reads it to refuse
 		// flushParams meanwhile.
 		std::atomic<bool> m_processing{false};
+		// Stored after each request and loaded by the audio thread when processing starts, so that what the main thread
+		// did to the plugin before, such as flushParams, happens before the first block. The engine sends the block
+		// only once the request is answered, but that orders the two threads through another process, not in this one.
+		std::atomic<bool> m_requestDone{false};
 
 		std::thread m_thread;
 		std::atomic<bool> m_stop{false};

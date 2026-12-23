@@ -406,7 +406,7 @@ namespace gnubase::ui
 		std::map<std::string, StripShown> m_stripShown; // by strip
 		// The place each floating strip was docked at before, by window/strip, for closing its window.
 		std::map<std::string, std::string> m_stripDocked;
-		// The height each docked strip last had, in px, by window/strip, for a floating one's default window size.
+		// The height each docked strip last had, in dp, by window/strip, for a floating one's default window size.
 		std::map<std::string, float> m_stripHeights;
 		// The app's windows that ui.layout keeps, with whether each was open and where, as saveWindows last saw it.
 		struct AppWindow

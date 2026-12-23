@@ -191,6 +191,9 @@ namespace gnubase::ui
 		// the project's order. Heights are per track, before vertical zoom; lane tops count from the top of the first
 		// lane, in dp, with vertical zoom, and the last one is the bottom of the last lane.
 		const std::vector<uint64_t>& laneTracks() const { return m_laneTracks; }
+		// Whether a row is an input or output bus's (#2761): project()'s tracks end with one of type bus per bus that
+		// writes automation or has automation lanes, whose id and lanes' track are the bus's.
+		bool isBus(uint64_t track) const;
 		const std::vector<double>& laneTops() const { return m_laneTops; }
 		// A track's height: its own, at least g_inPlaceHeight while its in-place editor is open. Its lanes (#99) have
 		// its own height.
@@ -263,6 +266,9 @@ namespace gnubase::ui
 		// Called with the part for a double click on a MIDI part or an audio part instead of opening it in the editor
 		// window, e.g. by the app, which opens it where the preference editing.doubleClickOpensEditorIn says.
 		void onOpenEditor(std::function<void(uint64_t)> listener) { m_openEditor = std::move(listener); }
+		// Called with the event for a double click on an audio event instead of opening it in the sample editor, e.g.
+		// by the app, which also brings an open sample editor window to the front.
+		void onOpenSampleEditor(std::function<void(uint64_t)> listener) { m_openSampleEditor = std::move(listener); }
 		// Called with the pressed event and the element under the mouse when a drag of events ends outside the
 		// display, e.g. by the app, which loads an audio event dropped on the sampler panel (reference manual p.
 		// 710). The events move only if it returns false.
@@ -422,6 +428,8 @@ namespace gnubase::ui
 		void setRange(std::optional<RangeSelection> range);
 		// The lanes' tracks, each once: a track's automation tracks' lanes have its id too (#121).
 		std::vector<uint64_t> shownTracks() const;
+		// Those a range can move onto: without the busses, whose automation stays on them (#2761).
+		std::vector<uint64_t> movableTracks() const;
 		// Importing files (#92, fileimport.cpp, docs/features/file-import.md). MIDI files (.mid, .midi, .smf) are
 		// imported with midiFile.import. Audio files open the Import Options dialog (import-options.rml next to the
 		// document), or with the user setting editing.onImportAudio at useSettings are imported at once with the
@@ -1156,6 +1164,7 @@ namespace gnubase::ui
 		void requestChangedTargets();
 		// Asks for the track's automationLane.targets again; then runs when they are in.
 		void requestTargets(uint64_t track, std::function<void()> then = {});
+		static void addBusRows(engine::Json& project); // to a project.get answer, see isBus
 		// Asks for automationLane.combined of the tracks with open lanes whose channel a VCA fader controls, which
 		// their volume automation tracks show (reference manual p. 519), and forgets it for the others.
 		void requestCombined();
@@ -1328,6 +1337,7 @@ namespace gnubase::ui
 		std::function<void(uint64_t, float, float)> m_dropEventElsewhere;
 		std::function<void()> m_addTrack;                       // onAddTrack
 		std::function<void(uint64_t)> m_openEditor;             // onOpenEditor
+		std::function<void(uint64_t)> m_openSampleEditor;       // onOpenSampleEditor
 		std::function<void(const std::string&)> m_importFailed; // onImportFailed
 		std::set<uint64_t> m_importJobs;                        // imports whose job runs, until they finish or fail
 		std::function<void()> m_toolColorListener;              // onToolColor

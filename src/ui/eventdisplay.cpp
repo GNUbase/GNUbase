@@ -191,7 +191,7 @@ namespace gnubase::ui
 		// A step that changed only channels or a bus's volume, such as each step of a fader drag, needs no read
 		// (#1881): the display takes their channel.changed into its project, for the views that show it (the track
 		// list, the inspector), and their bus.volume.changed likewise, and shows the toolbar's state buttons again
-		// and asks again for the automation targets whose static values the channels may have changed.
+		// and asks again for the automation targets whose static values the channels or busses may have changed.
 		for (const char* event : {"history.changed", "project.reset"})
 			m_subscriptions.push_back(m_binding.on(event,
 				[this](const engine::Event& changed)
@@ -216,10 +216,8 @@ namespace gnubase::ui
 							}
 						}
 						if (channels)
-						{
 							showStates(m_project); // the toolbar's mute, solo and listen buttons
-							requestChangedTargets();
-						}
+						requestChangedTargets();
 						return;
 					}
 					requestProject();
@@ -602,6 +600,7 @@ namespace gnubase::ui
 				if (result.ok())
 				{
 					m_project = result.value;
+					addBusRows(m_project);
 					++m_loads;
 					++m_answers;
 					m_read = m_binding.handed();
