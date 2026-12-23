@@ -50,7 +50,7 @@ nothing if it fails.
   part hides the notes and controllers that end up before its start and shows them again when they start in it once
   more (#2958). They are in `MidiPart::hiddenNotes` and `hiddenControllers`, at negative positions, apart from the
   others, so nothing plays, edits or exports them; `project.get` lists them under the same names. A long note is hidden
-  whole when its start is (p. 1182: a part doesn't play notes that start before it). Copies keep them, a split leaves
+  whole when its start is (p. 1610: a part doesn't play notes that start before it). Copies keep them, a split leaves
   them with the first piece, and a glued part has those of its first part. Only `gnubase.json` saves them; importing a
   `project.xml` hides what lies before a clip's `playStart`.
 - **Sizing applies time stretch** (`timeStretch`, p. 266, #2872) stretches the content to the new length instead.

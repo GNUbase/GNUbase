@@ -983,9 +983,8 @@ namespace gnubase::engine
 				if (at <= span.start || at >= span.end || frames <= 0 || frames >= event.length)
 					return {};
 				// The clip frame nearest to the split may play a little before it. Playback goes on from there to the
-				// piece after it (joinPieces), but not between events of a warped clip, which each play through a
-				// stretcher of their own: there the piece before the split reaches it, so that no silence is left
-				// between them (#2965).
+				// piece after it (joinPieces), but a warp can stretch that frame over several samples: there the piece
+				// before the split reaches it but for the rounding of what it plays, which playback closes (#2965).
 				if (warped(project.clips.at(event.clip)) && frames + 1 < event.length &&
 					span.start + std::llround(eventSamples(project, event, static_cast<double>(frames))) < at)
 					++frames;

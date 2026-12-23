@@ -1134,7 +1134,7 @@ TEST_CASE("reset quantize puts notes and controllers back after their part was s
 		std::vector<Ticks> result;
 		const Json project = run(f.client, "project.get");
 		for (const Json& p : project.at("midiParts"))
-			for (const Json& each : p.at(kind))
+			for (const Json& each : p.value(kind, Json::array()))
 				result.push_back(p.at("position").get<Ticks>() + each.at("position").get<Ticks>());
 		std::sort(result.begin(), result.end());
 		return result;
@@ -1173,7 +1173,7 @@ TEST_CASE("reset quantize puts notes and controllers back after their part was s
 
 	SECTION("split, glued and sized")
 	{
-		const std::string edit = GENERATE(as<std::string>{}, "split", "glue", "start", "contents");
+		const std::string edit = GENERATE(as<std::string>{}, "split", "glue", "start", "contents", "hide");
 		const std::string between = GENERATE(as<std::string>{}, "nothing", "undo", "load");
 		CAPTURE(edit, between);
 		Ticks by = 0;
@@ -1187,13 +1187,21 @@ TEST_CASE("reset quantize puts notes and controllers back after their part was s
 		{
 			run(f.client, "event.resize", {{"events", {part}}, {"edge", "start"}, {"ticks", -quarters(1, 2)}});
 		}
+		else if (edit == "hide")
+		{
+			// Past the first note and its controller, and back below.
+			run(f.client, "event.resize", {{"events", {part}}, {"edge", "start"}, {"ticks", quarters(1, 2)}});
+			REQUIRE(all("notes") == std::vector<Ticks>{quarters(2), quarters(4)});
+			REQUIRE(all("hiddenNotes") == std::vector<Ticks>{quarters(1)});
+		}
 		else
 		{
 			by = quarters(1, 2);
 			run(f.client, "event.resize",
 				{{"events", {part}}, {"edge", "end"}, {"ticks", by}, {"mode", "moveContents"}});
 		}
-		REQUIRE(all("notes") == moved({quarters(1), quarters(2), quarters(4)}, by));
+		if (edit != "hide")
+			REQUIRE(all("notes") == moved({quarters(1), quarters(2), quarters(4)}, by));
 		if (between == "undo")
 		{
 			run(f.client, "history.undo");
@@ -1205,6 +1213,12 @@ TEST_CASE("reset quantize puts notes and controllers back after their part was s
 			run(f.client, "project.save", {{"path", file}, {"embedMedia", false}});
 			run(f.client, "project.new");
 			run(f.client, "project.load", {{"path", file}});
+		}
+		if (edit == "hide")
+		{
+			const Json id = run(f.client, "project.get").at("midiParts")[0].at("id");
+			run(f.client, "event.resize", {{"events", {id}}, {"edge", "start"}, {"ticks", -quarters(1, 2)}});
+			REQUIRE(all("notes") == std::vector<Ticks>{quarters(1), quarters(2), quarters(4)});
 		}
 		resetAll();
 		CHECK(all("notes") == moved(notes, by));

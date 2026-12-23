@@ -582,6 +582,70 @@ TEST_CASE("the pieces of a split play what the event played, whatever its clip's
 	}
 }
 
+TEST_CASE("the pieces of a split leave no silent sample where they are transposed or stretched", "[integration]")
+{
+	// #2965: each such piece plays through a stretcher of its own, up to a rounding before the next one starts.
+	const auto [clipRate, projectRate, inPart] = GENERATE(table<int, int, bool>({{44100, 48000, false},
+		{44100, 48000, true}, {44100, 96000, false}, {8000, 48000, false}, {96000, 44100, false}}));
+	const std::string how = GENERATE(as<std::string>{}, "transposed", "only the pieces before transposed",
+		"only the pieces after transposed", "stretched to 0.75", "stretched to 3");
+	CAPTURE(clipRate, projectRate, how, inPart);
+	const gnubase::test::TempDir dir;
+	Fixture f;
+	f.call("project.set", {{"sampleRate", projectRate}});
+	f.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 2}});
+	gnubase::test::Audio audio;
+	audio.sampleRate = clipRate;
+	for (int64_t frame = 0; frame < clipRate; ++frame)
+		audio.samples.push_back(sine(frame));
+	const std::filesystem::path file = dir.path() / "sine.wav";
+	gnubase::test::writeWav(file, audio);
+	const Json media = f.call("media.add", {{"path", file.u8string()}}).at("media");
+	const Json clip = f.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	const int64_t track = f.track("audio", "linear");
+	const Json event =
+		f.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", clipRate}})
+			.at("event")
+			.at("id");
+	const auto transpose = [&f](const Json& id) { f.call("audioEvent.set", {{"event", id}, {"transpose", 1}}); };
+	double stretch = 1.0;
+	if (how == "stretched to 0.75")
+		stretch = 0.75;
+	else if (how == "stretched to 3")
+		stretch = 3.0;
+	if (how == "transposed")
+		transpose(event);
+	else if (stretch != 1.0)
+		f.call("event.resize",
+			{{"events", {event}}, {"edge", "end"}, {"mode", "timeStretch"},
+				{"delta", std::llround(projectRate * (stretch - 1.0))}});
+	const Json whole = inPart ? f.call("event.toPart", {{"events", {event}}}).at("events").at(0) : event;
+
+	// The first split left sample 1027 or 1001 silent with a clip of 44.1 kHz at 48 kHz; the others split its pieces.
+	std::vector<int64_t> seams{stretch == 1.0 ? 1028 : 1002};
+	while (seams.size() < 8)
+		seams.push_back(seams.back() + 211);
+	f.call("event.split", {{"events", {whole}}, {"positions", seams}});
+	if (how.find("pieces") != std::string::npos)
+	{
+		// Transposed after the split, and every second piece only, so that a stretched one meets one that isn't.
+		Json pieces = f.call("project.get").at("audioEvents");
+		REQUIRE(pieces.size() == seams.size() + 1);
+		std::sort(
+			pieces.begin(), pieces.end(), [](const Json& a, const Json& b) { return a.at("offset") < b.at("offset"); });
+		for (size_t i = how == "only the pieces before transposed" ? 0 : 1; i < pieces.size(); i += 2)
+			transpose(pieces[i].at("id"));
+	}
+	const std::vector<float> output = f.render(3000);
+	REQUIRE(*std::max_element(output.begin(), output.end()) > 0.2F);
+	for (const int64_t seam : seams)
+	{
+		CAPTURE(seam);
+		// Only silence is exactly 0 here.
+		CHECK(std::count(output.begin() + seam - 12, output.begin() + seam + 12, 0.0F) == 0);
+	}
+}
+
 TEST_CASE("event.comp leaves a locked take that crosses the range's edges where it is", "[unit]")
 {
 	Fixture f;
