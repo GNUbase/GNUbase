@@ -711,7 +711,8 @@ namespace gnubase::ui
 				refreshMenus();
 			}
 		}
-		// The lane with the keys keeps them when other lanes come or go, or it changes its type.
+		// The lane with the keys keeps them when other lanes come or go, or it changes its type, except to a note
+		// lane's, whose keys are the notes'.
 		if (m_keyLane && m_lanes.size() != before.size())
 		{
 			const Lane keys = *m_keyLane < before.size() ? before[*m_keyLane] : Lane{};
@@ -721,6 +722,8 @@ namespace gnubase::ui
 			if (found != m_lanes.end())
 				m_keyLane = static_cast<size_t>(found - m_lanes.begin());
 		}
+		if (m_keyLane && (*m_keyLane >= m_lanes.size() || isNoteLane(m_lanes[*m_keyLane].type)))
+			m_keyLane.reset();
 		// The controller event editor (p. 1187) stays only while its lane still has selected events in its range.
 		if (m_editor && !editorValid())
 			m_editor.reset();
@@ -1560,6 +1563,11 @@ namespace gnubase::ui
 			}
 			else if (event.GetParameter("button", 0) == 0)
 			{
+				// First, as a pressed button in a lane's header brings the keyboard focus into the lanes too.
+				if (const Rml::Element* lane = withAttribute(target, "lane", m_root.get()))
+					focusLane(static_cast<size_t>(std::stoul(attribute(*lane, "lane"))));
+				else
+					focusLane(std::nullopt);
 				// The arrow in a direction's upper left corner opens its event pop-up menu (p. 1290), whose button it
 				// is: the press neither selects nor edits.
 				if (target->IsClassSet("articulation-menu-arrow"))
@@ -1591,10 +1599,6 @@ namespace gnubase::ui
 					setCollapsedGroups(groups);
 					break;
 				}
-				if (const Rml::Element* lane = withAttribute(target, "lane", m_root.get()))
-					focusLane(static_cast<size_t>(std::stoul(attribute(*lane, "lane"))));
-				else
-					focusLane(std::nullopt);
 				press(event);
 			}
 			break;
@@ -1825,8 +1829,6 @@ namespace gnubase::ui
 		}
 	}
 
-	// Add Preset (p. 1166): the dialog names the lanes shown as a preset. Organize Presets (#737): the dialog the
-	// zoom presets share, a row per preset with its name to edit and a button that deletes it.
 	const ControllerLanes::Lane* ControllerLanes::pasteLane() const
 	{
 		if (!m_keyLane || *m_keyLane >= m_lanes.size())
@@ -1868,16 +1870,16 @@ namespace gnubase::ui
 	}
 
 	// Paste and Paste at Origin on a lane (p. 1160): at the project cursor, in the part there, or where the clipboard's
-	// events were. The engine names the undo step Paste.
+	// events were. Only into the part the editor edits at the cursor: without one the engine would take another
+	// track's. The engine names the undo step Paste.
 	void ControllerLanes::pasteOn(const Lane& lane, bool origin)
 	{
-		Json parameters = {{"lane", laneSpec(lane)}, {"origin", origin}};
-		// The part the editor edits there, not one of another track that the engine would take.
 		if (const Part* part = partAt(cursorTicks()))
-			parameters["part"] = part->id;
-		m_binding.send("controller.paste", parameters);
+			m_binding.send("controller.paste", {{"part", part->id}, {"lane", laneSpec(lane)}, {"origin", origin}});
 	}
 
+	// Add Preset (p. 1166): the dialog names the lanes shown as a preset. Organize Presets (#737): the dialog the
+	// zoom presets share, a row per preset with its name to edit and a button that deletes it.
 	void ControllerLanes::openPresetDialog(const char* file)
 	{
 		const Rml::Element* root = m_root.get();

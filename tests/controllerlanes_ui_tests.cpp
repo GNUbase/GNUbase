@@ -2111,6 +2111,80 @@ TEST_CASE("a controller lane keeps the keys when its type changes and other lane
 	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 11}}}}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane").size() == 1; }));
 	CHECK(f.elements(".controller-lane.focused").empty());
+
+	// Nor once it is a note lane, whose keys are the notes'.
+	f.click(f.at(0, 14, 0.9));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(focusedLane(0)).empty(); }));
+	f.choose(".controller-lane-type[lane-menu=\"0\"]", R"(#controller-lane-menu menuitem[lane-type="velocity"])");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane[lane-kind=velocity]").size() == 1; }));
+	CHECK(f.elements(".controller-lane.focused").empty());
+}
+
+TEST_CASE("a button in a controller lane's header gives that lane the keys", "[ui]")
+{
+	// #2866: not the lane that had them before, when the button brings the focus back into the lanes.
+	Fixture f;
+	f.add({0});
+	f.app.call("editor.set",
+		{{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 7}}, {{"type", "pitchBend"}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane[lane-kind=pitchBend]").size() == 1; }));
+	f.tool("objectSelection");
+	f.click(f.at(0, 14, 0.9));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(focusedLane(0)).empty(); }));
+	f.click(of(".key-note"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.selected").size() == 1; }));
+	f.app.ui().key(f.window, "Mod+C");
+	REQUIRE(f.app.waitUntil([&] { return clipboard(f).at("notes") == 1; }));
+
+	f.click(of(".pitchbend-control[lane-action=snapPitchbend]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".pitchbend-control.on").size() == 1; }));
+	CHECK(f.elements(focusedLane(0)).empty());
+	CHECK(f.elements(focusedLane(1)).size() == 1);
+	f.app.ui().key(f.window, "Mod+V");
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 1; }));
+	CHECK(f.controllers()[0].at("type") == "pitchBend");
+}
+
+TEST_CASE("the lane context menu pastes into no part that the editor doesn't show", "[ui]")
+{
+	// #2866: the project cursor is where only another track has a part.
+	Fixture f;
+	addLanes(f);
+	const uint64_t otherTrack = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	f.app.call("midiPart.add", {{"track", otherTrack}, {"position", g_bar}, {"length", g_bar}});
+	const Json copied = f.controllers().at(0).at("id");
+	f.app.call("controller.copy", {{"copies", {{{"part", f.part}, {"controllers", {copied}}}}}});
+	const auto value = [&]
+	{ return f.elements(R"(.controller-lane-header[lane="1"] .controller-lane-value)").at(0).value("text", ""); };
+	REQUIRE(f.app.waitUntil([&] { return !value().empty(); }));
+	f.app.call("transport.locate", {{"position", 96000 + 24000}}); // in the second bar
+	REQUIRE(f.app.waitUntil([&] { return value().empty(); }));     // the lanes know the new cursor
+
+	const auto paste = [&](const std::string& action)
+	{
+		const Json header = f.box(R"(.controller-lane-header[lane="1"])");
+		const Json button = f.box(R"(.controller-lane-type[lane-menu="1"])");
+		const int x = header.at("x").get<int>() + (header.at("width").get<int>() / 2);
+		const int below = button.at("y").get<int>() + button.at("height").get<int>();
+		const int bottom = header.at("y").get<int>() + header.at("height").get<int>();
+		f.app.ui().click(
+			f.window, {"", 0, ui::Point{x, below + ((bottom - below) / 2)}}, ui::MouseButton::Right, 1, {});
+		f.app.shell().step(std::chrono::milliseconds(0));
+		const std::string item = "#controller-lane-context-menu menuitem[lane-action=" + action + "]";
+		REQUIRE(f.app.waitUntil([&] { return f.visible(item); }));
+		f.click(of(item));
+		REQUIRE(f.app.waitUntil([&] { return !f.visible(item); }));
+	};
+	const size_t steps = f.steps();
+	paste("paste");
+	paste("pasteAtOrigin");
+
+	// Back in the editor's part, Paste is the only step, so the others changed nothing.
+	f.app.call("transport.locate", {{"position", 24000}}); // a quarter at 120 BPM, 48000 samples a second
+	REQUIRE(f.app.waitUntil([&] { return !value().empty(); }));
+	paste("paste");
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 3; }));
+	f.expectStep(steps, "Paste");
 }
 
 TEST_CASE("Edit > Cut, Copy and Paste act on the controller lane with the keyboard focus", "[ui]")
