@@ -78,14 +78,14 @@ reference manual pp. 164, 404-413).
 ## Flatten
 
 `arranger.flatten` (Flatten Chain, pp. 407-411) makes the project play the chain linearly, in one undo step: from the
-start of the chain's first event on, every track's events, parts and automation are replaced by the chain's sections,
-each step's event as often as it repeats, one after the other, copied as range copies do ([range-editing.md]
-(range-editing.md)). What lies before stays, and so do locked events. Without `keepTrack` (Keep Arranger Track) the
-arranger track goes; with it, it has an event per section where it now is and one chain that plays them in order.
-Range copies keep the order in which audio events stack, so overlapping events play as before. The parts an event's
-repeats bring, from its second section on, are shared copies of those its first section brought, MIDI and audio parts
-alike ([parts-and-events.md](parts-and-events.md)); with `realCopies` (Make Real Event Copies, p. 408) each is a part of
-its own.
+start of the chain's first event on, every track's events, parts and automation and the busses' automation are replaced
+by the chain's sections, each step's event as often as it repeats, one after the other, copied as range copies do
+([range-editing.md](range-editing.md)). What lies before stays, and so do locked events. Without `keepTrack` (Keep
+Arranger Track) the arranger track goes; with it, it has an event per section where it now is and one chain that plays
+them in order. Range copies keep the order in which audio events stack, so overlapping events play as before. The parts
+an event's repeats bring, from its second section on, are shared copies of those its first section brought, MIDI and
+audio parts alike ([parts-and-events.md](parts-and-events.md)); with `realCopies` (Make Real Event Copies, p. 408) each
+is a part of its own.
 MIDI notes that cross a section's edges are cut there, and so are those that cross the chain's start, as range splits
 with `splitNotes` cut them; with `dontSplit` (Don't Split Events, p. 408) a section has only the notes that start and
 end in it, and what lies before keeps its notes whole. With `keepTrack` and `renameEvents` (Rename Arranger Events)

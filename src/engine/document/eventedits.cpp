@@ -4814,8 +4814,9 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"arranger.flatten", 1,
 				"Flatten Chain (#167): makes the project play the arranger chain (default: the active one) linearly. "
-				"From the start of the chain's first event on, every track's events, parts and automation are "
-				"replaced by the chain's sections, each step's event as often as it repeats, one after the other; "
+				"From the start of the chain's first event on, every track's events, parts and automation and "
+				"the busses' automation are replaced by the chain's sections, each step's event as often as it "
+				"repeats, one after the other; "
 				"what lies before stays, and so do locked events. The parts of an event's repeats are shared copies "
 				"of those of its first section, or with realCopies (Make Real Event Copies) real copies. MIDI notes "
 				"that cross a "

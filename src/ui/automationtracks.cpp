@@ -424,14 +424,29 @@ namespace gnubase::ui
 
 	void EventDisplay::requestChangedTargets()
 	{
+		std::set<uint64_t> rows;
+		for (const Json& track : m_project.at("tracks"))
+			rows.insert(track.at("id").get<uint64_t>());
+		// A bus's row goes with its W or its last lane and comes back (#2761): with none of the automation tracks it
+		// showed left, it comes back closed. Lanes that went with their row stay known, for an undo that brings both.
+		for (auto open = m_openAutomation.begin(); open != m_openAutomation.end();)
+		{
+			const bool forget = rows.count(open->first) == 0 ? open->second.empty()
+															 : !open->second.empty() && openLanes(open->first).empty();
+			open = forget ? m_openAutomation.erase(open) : std::next(open);
+		}
 		// The names, ranges and static values may have changed with the track's channel, its plugins or its lanes,
 		// also in a step that changed only channels, such as a fader drag's (#1881).
 		for (const auto& [track, lanesShown] : m_openAutomation)
+		{
+			if (rows.count(track) == 0) // the engine would refuse it
+				continue;
 			if (std::string key = targetsKey(m_project, track); m_targetsKeys[track] != key)
 			{
 				m_targetsKeys[track] = std::move(key);
 				requestTargets(track);
 			}
+		}
 		requestCombined(); // a fader's move changes it too
 	}
 

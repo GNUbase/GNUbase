@@ -1926,6 +1926,43 @@ TEST_CASE("a bus that writes automation has a row whose automation tracks show a
 	REQUIRE(f.app.waitUntil([&] { return elements(f.app, busRow).empty(); }));
 }
 
+TEST_CASE("a bus's row that comes back without the automation tracks it showed comes back closed", "[ui]")
+{
+	BusAutomation f;
+	const std::string toggle = row(f.bus) + " .automation-toggle";
+	const auto shown = [&f] { return elements(f.app, row(f.bus) + " .automation-row").size(); };
+	const auto write = [&](bool on)
+	{
+		f.app.call("bus.set", {{"bus", f.bus}, {"writeAutomation", on}});
+		REQUIRE(f.app.waitUntil([&] { return elements(f.app, toggle).size() == (on ? 1 : 0); }));
+	};
+
+	// W off and on again with its unadded automation track open.
+	f.click(toggle);
+	REQUIRE(f.app.waitUntil([&] { return shown() == 1; }));
+	CHECK(hasClass(elements(f.app, toggle).at(0), "checked"));
+	write(false);
+	write(true);
+	CHECK(!hasClass(elements(f.app, toggle).at(0), "checked"));
+	CHECK(shown() == 0);
+	f.click(toggle);
+	REQUIRE(f.app.waitUntil([&] { return shown() == 1; }));
+	f.click(toggle);
+	REQUIRE(f.app.waitUntil([&] { return shown() == 0; }));
+
+	// The same when the lane it showed was deleted with W off, which took the row.
+	f.addGain();
+	f.click(toggle);
+	REQUIRE(f.app.waitUntil([&] { return shown() == 1; }));
+	f.app.call("bus.set", {{"bus", f.bus}, {"writeAutomation", false}});
+	f.app.call("automation.delete", {{"tracks", {f.bus}}});
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, toggle).empty(); }));
+	write(true);
+	CHECK(!hasClass(elements(f.app, toggle).at(0), "checked"));
+	f.click(toggle);
+	REQUIRE(f.app.waitUntil([&] { return shown() == 1; }));
+}
+
 TEST_CASE("the automation functions for selected tracks take a selected bus's row, and no track command does", "[ui]")
 {
 	BusAutomation f;
@@ -2015,4 +2052,24 @@ TEST_CASE("busses stay below the tracks, keep their row's height, and a selectio
 	f.display.actions().at("edit.delete")();
 	REQUIRE(f.app.waitUntil([&] { return at(6 * quarter) == 0; }));
 	CHECK(at(2 * quarter) == 1);
+
+	// Dragged one track up or down, it keeps its tracks and moves in time only, with the bus's points.
+	f.display.setTool(ui::Tool::RangeSelection);
+	const std::vector<uint64_t> tracks{f.track, f.bus};
+	f.display.setRange(ui::RangeSelection{24000, 72000, tracks});
+	int64_t point = 48000;
+	const auto dragRange = [&](double from, double to, uint64_t onto)
+	{
+		const int64_t start = f.display.range().value_or(ui::RangeSelection{}).start;
+		f.drag(f.x(from), middle(f.track), f.x(to), middle(onto));
+		const ui::RangeSelection moved = f.display.range().value_or(ui::RangeSelection{});
+		CHECK(moved.tracks == tracks);
+		CHECK(static_cast<double>(moved.start - start) == Approx((to - from) * 48000).margin(1000));
+		const int64_t before = point;
+		point += moved.start - start;
+		REQUIRE(f.app.waitUntil([&] { return at(point * quarter / 24000) == 1; }));
+		CHECK(at(before * quarter / 24000) == 0);
+	};
+	dragRange(1.0, 3.0, second);
+	dragRange(3.0, 2.0, f.bus);
 }
