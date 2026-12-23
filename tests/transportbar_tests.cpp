@@ -385,6 +385,160 @@ TEST_CASE("Space and NumEnter run their key commands after a click on the info l
 }
 
 TEST_CASE(
+	"Space and NumEnter run their key commands after a click on a button of the panels in the zones (#2961)", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	app.setDpRatio(0.5F); // whole panels
+	app.appUi().showProject();
+	const auto shown = [&app](const std::string& selector)
+	{
+		return app.waitUntil(
+			[&app, &selector]
+			{
+				const Json found = app.ui().dom(std::nullopt, selector, 0).at("elements");
+				return found.size() == 1 && found[0].value("visible", false);
+			});
+	};
+	const auto spaceToggles = [&app, &shown](const std::string& button, const char* state = "checked")
+	{
+		REQUIRE(shown(button));
+		keysAfterClick(app, button, std::nullopt, [&app, &button, state] { return hasClass(app, button, state); });
+	};
+	const auto select = [&app](const Json& added)
+	{
+		const auto track = added.at("track").at("id").get<uint64_t>();
+		REQUIRE(app.waitUntil(
+			[&app, track]
+			{
+				app.appUi().trackList()->select({track});
+				return app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
+			}));
+	};
+
+	SECTION("the inspector's insert slots")
+	{
+		const Json added = app.call("track.add", {{"type", "audio"}});
+		app.call("plugin.insert", {{"channel", added.at("channel").at("id")}, {"plugin", "builtin:gainPan"}});
+		app.appUi().docking().open("inspector");
+		select(added);
+		const std::string inserts = ".inspector [section=inserts]";
+		REQUIRE(shown(inserts + " .section-header"));
+		if (!element(app, inserts + " .insert[slot=0]").at("visible").get<bool>())
+			click(app, inserts + " .section-header");
+		spaceToggles(inserts + " .insert[slot=0] .insert-bypass");
+	}
+	SECTION("the drum machine")
+	{
+		select(app.call("drum.create"));
+		app.keys().run("window.drumMachine", Json::object(), app.main(), nullptr);
+		spaceToggles("#drum-bypass");
+		// Reset Pad empties the pad; a second one would leave it as it is, but only without it playback starts.
+		const std::string pad = ".drum-pad[pad=\"36\"]";
+		REQUIRE(app.waitUntil([&app, &pad] { return hasClass(app, pad, "assigned"); }));
+		click(app, pad);
+		keysAfterClick(app, "#drum-reset", std::nullopt, [&app, &pad] { return hasClass(app, pad, "assigned"); });
+	}
+	SECTION("the sampler")
+	{
+		test::TempDir folder;
+		const std::filesystem::path file = folder.path() / "hit.wav";
+		test::Audio hit;
+		hit.samples.assign(4800, 0.25F);
+		test::writeWav(file, hit);
+		select(app.call("sampler.create", {{"path", file.u8string()}}));
+		app.keys().run("window.sampler", Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&app] { return !hasClass(app, "#sampler-panel", "empty"); }));
+		spaceToggles("#sampler-lock");
+	}
+	SECTION("the quantize panel")
+	{
+		app.keys().run("window.quantizePanel", Json::object(), app.main(), nullptr);
+		spaceToggles("#quantize-soft");
+	}
+	SECTION("the meter")
+	{
+		app.appUi().docking().open("meter");
+		REQUIRE(shown(".meter-tab[value=loudness]"));
+		click(app, ".meter-tab[value=loudness]");
+		spaceToggles(".meter-measure");
+	}
+	SECTION("the instrument rack")
+	{
+		app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+		app.keys().run("window.instrumentRack", Json::object(), app.main(), nullptr);
+		const std::string quick = ".instrument-entry .instrument-quick-toggle";
+		REQUIRE(shown(quick));
+		// The rack builds its entries again, which takes the focus off the button.
+		keysAfterClick(app, quick, std::nullopt, [&app, &quick] { return checked(app, quick); }, false);
+	}
+}
+
+TEST_CASE("buttons in docking and panel windows are for the mouse, those of dialogs and setup panes keep Tab, Space "
+		  "and Enter (#2961)",
+	"[ui]")
+{
+	test::UiApp app({1024, 684});
+	app.appUi().showProject();
+	app.call("track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const auto run = [&app](const char* command) { app.keys().run(command, Json::object(), app.main(), nullptr); };
+	for (const char* command : {"window.transportPanel", "window.timeDisplay", "window.markers",
+			 "window.onScreenKeyboard", "window.tempoTrack", "window.arranger", "window.scriptConsole", "window.mixer"})
+	{
+		INFO(command);
+		const size_t before = app.shell().windows().size();
+		run(command);
+		REQUIRE(app.waitUntil([&app, before] { return app.shell().windows().size() == before + 1; }));
+	}
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// Every button of every window, by what the style sheets give it.
+	const auto check = [](Rml::ElementDocument& document, bool dialog)
+	{
+		INFO(document.GetSourceURL());
+		Rml::ElementList buttons;
+		document.QuerySelectorAll(buttons, "button");
+		int panes = 0;
+		for (Rml::Element* button : buttons)
+		{
+			INFO(button->GetAddress());
+			const bool pane = button->Closest(".setup-pane") != nullptr;
+			panes += pane ? 1 : 0;
+			if (button->HasAttribute("disabled"))
+				continue;
+			CHECK((button->GetComputedValues().tab_index() == Rml::Style::TabIndex::Auto) == (dialog || pane));
+		}
+		return std::pair(static_cast<int>(buttons.size()), panes);
+	};
+	int buttons = 0;
+	int panes = 0;
+	for (const ui::Window* window : app.shell().windows())
+	{
+		Rml::ElementDocument* document = window->context().GetDocument(0);
+		REQUIRE(document != nullptr);
+		const auto [found, inPanes] = check(*document, false);
+		buttons += found;
+		panes += inPanes;
+	}
+	CHECK(buttons > 100);
+	CHECK(panes > 0);
+
+	// The plug-in manager is a dialog, also its toolbar.
+	run("window.pluginManager");
+	Rml::Context& context = app.main().context();
+	const auto dialog = [&context]
+	{
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (Rml::ElementDocument* each = context.GetDocument(i);
+				each->GetSourceURL().find("plugin-manager.rml") != Rml::String::npos)
+				return each;
+		return static_cast<Rml::ElementDocument*>(nullptr);
+	};
+	REQUIRE(app.waitUntil([&dialog] { return dialog() != nullptr; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(check(*dialog(), true).first > 0);
+}
+
+TEST_CASE(
 	"a narrow window hides the transport bar's last sections, and its dividers keep the sections outside them", "[ui]")
 {
 	test::UiApp app({1024, 700});
