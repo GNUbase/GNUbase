@@ -250,7 +250,7 @@
 		end
 	</script>
 </head>
-<body onshow="TrackPreset.load(document)" data-i18n-document-title="preset.title">
+<body data-i18n-help="help.dialog.trackPreset" onshow="TrackPreset.load(document)" data-i18n-document-title="preset.title">
 	<dialog id="track-preset-dialog">
 		<div class="dialog-titlebar" id="preset-title" data-i18n="preset.title"/>
 		<div class="row" id="preset-row"/>

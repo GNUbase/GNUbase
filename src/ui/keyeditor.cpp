@@ -630,25 +630,27 @@ namespace gnubase::ui
 			R"("><menuitem id="key-note-tools-submenu)" + m_menuSuffix +
 			R"("><span data-i18n="menu.eventDisplay.tools">Tools</span><menu>)" + noteTools +
 			R"(</menu></menuitem><menuseparator/>)"
-			R"(<menuitem note-action="cut" data-i18n="menu.edit.cut">Cut</menuitem>)"
-			R"(<menuitem note-action="copy" data-i18n="menu.edit.copy">Copy</menuitem>)"
-			R"(<menuitem note-action="paste" data-i18n="menu.edit.paste">Paste</menuitem>)"
-			R"(<menuitem note-action="delete" data-i18n="menu.edit.delete">Delete</menuitem>)"
+			R"(<menuitem note-action="cut" key-command="keyEditor.cut" data-i18n="menu.edit.cut">Cut</menuitem>)"
+			R"(<menuitem note-action="copy" key-command="keyEditor.copy" data-i18n="menu.edit.copy">Copy</menuitem>)"
+			R"(<menuitem note-action="paste" key-command="keyEditor.paste" data-i18n="menu.edit.paste">Paste</menuitem>)"
+			R"(<menuitem note-action="delete" key-command="keyEditor.delete" data-i18n="menu.edit.delete">Delete</menuitem>)"
 			R"(<menuseparator/>)"
-			R"(<menuitem note-action="mute" data-i18n="menu.edit.mute">Mute</menuitem>)"
-			R"(<menuitem note-action="unmute" data-i18n="menu.edit.unmute">Unmute</menuitem>)"
+			R"(<menuitem note-action="mute" key-command="edit.mute" data-i18n="menu.edit.mute">Mute</menuitem>)"
+			R"(<menuitem note-action="unmute" key-command="edit.unmute" data-i18n="menu.edit.unmute">Unmute</menuitem>)"
 			R"(<menuseparator/>)"
-			R"(<menuitem note-action="quantize" data-i18n="menu.edit.quantize">Quantize</menuitem>)"
+			R"(<menuitem note-action="quantize" key-command="edit.quantize" data-i18n="menu.edit.quantize">)"
+			R"(Quantize</menuitem>)"
 			R"(<menuitem id="key-note-transpose-submenu)" +
 			m_menuSuffix +
 			R"("><span data-i18n="keyEditorMenu.transpose">Transpose</span><menu>)"
-			R"(<menuitem note-action="transpose" semitones="1" data-i18n="keyEditorMenu.moveUp">Move Up</menuitem>)"
-			R"(<menuitem note-action="transpose" semitones="-1" data-i18n="keyEditorMenu.moveDown">)"
-			R"(Move Down</menuitem>)"
-			R"(<menuitem note-action="transpose" semitones="12" data-i18n="keyEditorMenu.moveUpMore">)"
-			R"(Move Up More</menuitem>)"
-			R"(<menuitem note-action="transpose" semitones="-12" data-i18n="keyEditorMenu.moveDownMore">)"
-			R"(Move Down More</menuitem></menu></menuitem>)" +
+			R"(<menuitem note-action="transpose" semitones="1" key-command="keyEditor.transposeUp" )"
+			R"(data-i18n="keyEditorMenu.moveUp">Move Up</menuitem>)"
+			R"(<menuitem note-action="transpose" semitones="-1" key-command="keyEditor.transposeDown" )"
+			R"(data-i18n="keyEditorMenu.moveDown">Move Down</menuitem>)"
+			R"(<menuitem note-action="transpose" semitones="12" key-command="keyEditor.transposeOctaveUp" )"
+			R"(data-i18n="keyEditorMenu.moveUpMore">Move Up More</menuitem>)"
+			R"(<menuitem note-action="transpose" semitones="-12" key-command="keyEditor.transposeOctaveDown" )"
+			R"(data-i18n="keyEditorMenu.moveDownMore">Move Down More</menuitem></menu></menuitem>)" +
 			(drum ? std::string()
 				  : R"(<menuitem id="key-note-expression-submenu)" + m_menuSuffix +
 						R"("><span data-i18n="menu.midi.noteExpression">Note Expression</span><menu>)"
@@ -2663,6 +2665,35 @@ namespace gnubase::ui
 		m_binding.send("note.copy", {{"copies", copyList(notes)}});
 	}
 
+	// Cut (Mod+X in the note display, pp. 1133, 1189): one note.cut undo step "Cut" for the selected notes of every
+	// part.
+	void KeyEditor::cutSelected()
+	{
+		cutNotes(selectedNotes());
+	}
+
+	void KeyEditor::cutNotes(const std::vector<const Note*>& notes)
+	{
+		if (notes.empty())
+			return;
+		edit("Cut", Json::array({{{"command", "note.cut"}, {"parameters", {{"copies", copyList(notes)}}}}}));
+	}
+
+	// Paste (Mod+V in the note display, pp. 1133, 1189): the notes on the lane clipboard land at the project cursor,
+	// in the editable part there, one undo step "Paste".
+	void KeyEditor::paste()
+	{
+		if (m_clipboardNotes <= 0)
+			return;
+		const int64_t at = m_lanes->cursorTicks();
+		const Part* part = partAt(at);
+		if (part == nullptr)
+			return;
+		edit("Paste",
+			Json::array(
+				{{{"command", "note.paste"}, {"parameters", {{"part", part->id}, {"position", at - part->start}}}}}));
+	}
+
 	Json KeyEditor::copyList(const std::vector<const Note*>& notes)
 	{
 		std::map<uint64_t, Json> byPart;
@@ -2809,21 +2840,16 @@ namespace gnubase::ui
 		updateNoteMenu();
 	}
 
-	bool KeyEditor::canPasteNotes() const
-	{
-		return m_clipboardNotes > 0 && pastePart() != nullptr;
-	}
-
 	void KeyEditor::updatePasteItem()
 	{
 		// The project cursor moves with every playback frame: touch the menu only when Paste can run or not.
-		const bool canPaste = canPasteNotes();
-		if (canPaste == m_pasteEnabled || m_noteMenu == nullptr)
+		const bool canPasteNow = canPaste();
+		if (canPasteNow == m_pasteEnabled || m_noteMenu == nullptr)
 			return;
-		m_pasteEnabled = canPaste;
+		m_pasteEnabled = canPasteNow;
 		if (Rml::Element* item = m_noteMenu->QuerySelector("menuitem[note-action=paste]"))
 		{
-			if (canPaste)
+			if (canPasteNow)
 				item->RemoveAttribute("disabled");
 			else
 				item->SetAttribute("disabled", "");
@@ -2846,8 +2872,8 @@ namespace gnubase::ui
 			else
 				anyUnmuted = true;
 		}
-		const bool canPaste = canPasteNotes();
-		m_pasteEnabled = canPaste;
+		const bool canPasteNow = canPaste();
+		m_pasteEnabled = canPasteNow;
 		Rml::ElementList items;
 		menu->QuerySelectorAll(items, "menuitem[note-action]");
 		for (Rml::Element* item : items)
@@ -2861,7 +2887,7 @@ namespace gnubase::ui
 			}
 			else if (action == "paste")
 			{
-				enabled = canPaste;
+				enabled = canPasteNow;
 			}
 			else if (action == "mute")
 			{
@@ -2919,20 +2945,14 @@ namespace gnubase::ui
 		const std::vector<const Note*> notes = noteMenuNotes();
 		if (action == "paste")
 		{
-			const int64_t at = m_lanes->cursorTicks();
-			const Part* part = partAt(at);
-			if (part == nullptr)
-				return;
-			edit("Paste",
-				Json::array({{{"command", "note.paste"},
-					{"parameters", {{"part", part->id}, {"position", at - part->start}}}}}));
+			paste();
 			return;
 		}
 		if (notes.empty())
 			return;
 		if (action == "cut")
 		{
-			edit("Cut", Json::array({{{"command", "note.cut"}, {"parameters", {{"copies", copyList(notes)}}}}}));
+			cutNotes(notes);
 		}
 		else if (action == "copy")
 		{

@@ -110,7 +110,7 @@
 		end
 	</script>
 </head>
-<body onshow="MidiExportOptions.load(document)" data-i18n-document-title="midiExport.title">
+<body data-i18n-help="help.dialog.midiExportOptions" onshow="MidiExportOptions.load(document)" data-i18n-document-title="midiExport.title">
 	<dialog id="midi-export-options-dialog">
 		<div class="dialog-titlebar" data-i18n="midiExport.title">MIDI Export Options</div>
 		<div class="row">

@@ -63,7 +63,7 @@
 		end
 	</script>
 </head>
-<body onload="Confirm.open(document)" onunload="Confirm.closed()" data-i18n-document-title="common.confirm">
+<body data-i18n-help="help.dialog.confirm" onload="Confirm.open(document)" onunload="Confirm.closed()" data-i18n-document-title="common.confirm">
 	<dialog id="confirm-dialog">
 		<div class="dialog-titlebar" id="confirm-title" data-i18n="common.confirm"/>
 		<div class="row" id="confirm-message"></div>

@@ -162,7 +162,10 @@ TEST_CASE("Edit Hitpoints detects a clip's hitpoints, shows them and filters the
 		CHECK(std::abs(middle - f.x(static_cast<double>(g_bursts[i]))) < 6.0);
 	}
 
-	// The threshold slider at 0 dBFS leaves out every burst, which peak at -6 dBFS: one undo step for the drag.
+	// The threshold slider at 0 dBFS leaves out every burst, which peak at -6 dBFS: one undo step for the drag. The
+	// inspector scrolls the slider into view.
+	f.app.ui().move(f.window, of("#se-threshold"));
+	f.app.shell().step(std::chrono::milliseconds(0));
 	const size_t steps = f.app.call("history.get").at("steps").size();
 	const Json slider = f.box("#se-threshold");
 	const auto y = static_cast<int>(slider.at("y").get<double>() + (slider.at("height").get<double>() / 2.0));

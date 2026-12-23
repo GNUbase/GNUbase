@@ -559,6 +559,157 @@ TEST_CASE("points map between windows only when the window system knows their de
 	CHECK_FALSE(ui.shell.windowPoint(from.id(), to.id(), 0.0F, 0.0F).has_value());
 }
 
+TEST_CASE("the window system carries a drag between windows whose positions it doesn't know", "[unit]")
+{
+	// Where the source window's context sees the drag end, and where that is in the target window.
+	struct DragListener final : Rml::EventListener
+	{
+		void ProcessEvent(Rml::Event& event) override
+		{
+			const Rml::Vector2f at{
+				event.GetParameter<float>("mouse_x", 0.0F), event.GetParameter<float>("mouse_y", 0.0F)};
+			if (event.GetId() == Rml::EventId::Drag)
+			{
+				moved = at;
+				return;
+			}
+			++ends;
+			ended = at;
+			shift = event.GetParameter<int>("shift_key", 0) != 0;
+			dropped = shell->windowPoint(source, target, at.x, at.y);
+			elsewhere = shell->windowPoint(source, other, at.x, at.y);
+		}
+
+		ui::Shell* shell = nullptr;
+		ui::WindowId source = 0;
+		ui::WindowId target = 0;
+		ui::WindowId other = 0;
+		int ends = 0;
+		bool shift = false;
+		Rml::Vector2f moved;
+		Rml::Vector2f ended;
+		std::optional<Rml::Vector2f> dropped;
+		std::optional<Rml::Vector2f> elsewhere;
+	} listener; // outlives the document it listens to
+	Ui ui({primary()});
+	ui::Window& source = ui.shell.open(at({100, 100, 400, 300}));
+	const ui::WindowId target = ui.shell.open(at({600, 100, 400, 300})).id();
+	const ui::WindowId other = ui.shell.open(at({600, 500, 400, 300})).id();
+	Rml::Element* left = show(source, "drop.rml").GetElementById("left");
+	left->SetProperty("drag", "drag");
+	left->AddEventListener(Rml::EventId::Drag, &listener);
+	left->AddEventListener(Rml::EventId::Dragend, &listener);
+	ui.shell.step(milliseconds(0));
+	listener.shell = &ui.shell;
+	listener.source = source.id();
+	listener.target = target;
+	listener.other = other;
+	bool wanted = true;
+	ui.shell.onDragOut([&](ui::Window& window) { return wanted && window.id() == source.id(); });
+	ui.windows.setWindowPositionsKnown(false);
+	ui.windows.setDrags(true);
+
+	const auto send = [&](ui::WindowEventKind kind, ui::WindowId window, ui::Point position, int modifiers = 0)
+	{
+		ui::WindowEvent event{kind, window};
+		event.position = position;
+		event.modifiers = modifiers;
+		if (kind == ui::WindowEventKind::DragDropped)
+			event.payload = ui.windows.begunDrags().back().second;
+		ui.windows.push(event);
+		ui.shell.step(milliseconds(0));
+	};
+	const auto leave = [&]
+	{
+		source.context().ProcessMouseMove(20, 20, 0);
+		source.context().ProcessMouseButtonDown(0, 0);
+		source.context().ProcessMouseMove(-30, 40, 0);
+		ui::WindowEvent out{ui::WindowEventKind::Input, source.id()};
+		out.draggedOut = ui::Point{-30, 40};
+		ui.windows.push(out);
+		ui.shell.step(milliseconds(0));
+	};
+
+	SECTION("dropped on another window, with the modifiers held there")
+	{
+		leave();
+		REQUIRE(ui.windows.begunDrags().size() == 1);
+		CHECK(ui.windows.begunDrags().front().first == source.id());
+		send(ui::WindowEventKind::DragMoved, target, {5, 6});
+		CHECK(listener.moved == Rml::Vector2f(-30.0F, 40.0F)); // over the other window, not the source
+		CHECK_FALSE(ui.shell.windowPoint(source.id(), target, -30.0F, 40.0F).has_value()); // not dropped yet
+		send(ui::WindowEventKind::DragDropped, target, {70, 80}, Rml::Input::KM_SHIFT);
+		CHECK(listener.ends == 1);
+		CHECK(listener.ended == Rml::Vector2f(-30.0F, 40.0F)); // outside the source window
+		CHECK(listener.shift);
+		CHECK(listener.dropped == Rml::Vector2f(70.0F, 80.0F));
+		CHECK_FALSE(listener.elsewhere.has_value());
+		send(ui::WindowEventKind::DragEnded, source.id(), {});
+		CHECK(listener.ends == 1);
+		CHECK_FALSE(ui.shell.windowPoint(source.id(), target, -30.0F, 40.0F).has_value());
+	}
+	SECTION("back over its window and dropped there")
+	{
+		leave();
+		send(ui::WindowEventKind::DragMoved, source.id(), {50, 60});
+		CHECK(listener.moved == Rml::Vector2f(50.0F, 60.0F));
+		send(ui::WindowEventKind::DragDropped, source.id(), {52, 61});
+		CHECK(listener.ends == 1);
+		CHECK(listener.ended == Rml::Vector2f(52.0F, 61.0F));
+		CHECK_FALSE(listener.dropped.has_value());
+	}
+	SECTION("dropped nowhere, after it was over its window again")
+	{
+		leave();
+		send(ui::WindowEventKind::DragMoved, source.id(), {50, 60});
+		send(ui::WindowEventKind::DragEnded, source.id(), {});
+		CHECK(listener.ends == 1);
+		CHECK(listener.ended == Rml::Vector2f(-30.0F, 40.0F));
+		CHECK_FALSE(listener.dropped.has_value());
+		leave(); // the next one starts anew
+		CHECK(ui.windows.begunDrags().size() == 2);
+	}
+	SECTION("another drag's payload")
+	{
+		leave();
+		ui::WindowEvent foreign{ui::WindowEventKind::DragDropped, target};
+		foreign.payload = "something else";
+		ui.windows.push(foreign);
+		ui.shell.step(milliseconds(0));
+		CHECK(listener.ends == 0);
+	}
+	SECTION("its window closes")
+	{
+		leave();
+		left->RemoveEventListener(Rml::EventId::Drag, &listener);
+		left->RemoveEventListener(Rml::EventId::Dragend, &listener);
+		const ui::WindowId closed = source.id();
+		ui.shell.close(closed);
+		send(ui::WindowEventKind::DragDropped, target, {70, 80});
+		CHECK(listener.ends == 0);
+		CHECK_FALSE(ui.shell.windowPoint(closed, target, -30.0F, 40.0F).has_value());
+	}
+	SECTION("a drag that stays in its window")
+	{
+		wanted = false;
+		leave();
+		CHECK(ui.windows.begunDrags().empty());
+	}
+	SECTION("window positions are known")
+	{
+		ui.windows.setWindowPositionsKnown(true);
+		leave();
+		CHECK(ui.windows.begunDrags().empty());
+	}
+	SECTION("the window system has no drags")
+	{
+		ui.windows.setDrags(false);
+		leave();
+		send(ui::WindowEventKind::DragMoved, source.id(), {50, 60});
+		CHECK(listener.moved == Rml::Vector2f(-30.0F, 40.0F));
+	}
+}
+
 TEST_CASE("a text field turns its window's text input on while it has the focus", "[unit]")
 {
 	Ui ui({primary()});

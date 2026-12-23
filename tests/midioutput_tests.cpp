@@ -70,7 +70,7 @@ namespace
 			for (const char* port : {"Synth", "Drums"})
 				run(client, "midi.setPort", {{"backend", "dummy"}, {"id", port}, {"input", true}, {"visible", false}});
 			input = backend.openInput("Synth", receive(arrived, &controls));
-			drumsInput = backend.openInput("Drums", receive(drums, nullptr));
+			drumsInput = backend.openInput("Drums", receive(drums, &drumsControls));
 		}
 
 		// Keeps the notes that arrive in into, and the controller messages in controlsInto if it is given.
@@ -181,6 +181,7 @@ namespace
 		std::vector<Arrived> arrived;
 		std::vector<Arrived> drums;
 		std::vector<std::vector<int>> controls;      // the controller messages that arrived at Synth, their three bytes
+		std::vector<std::vector<int>> drumsControls; // and at Drums
 		std::unique_ptr<gnubase::midi::Input> input; // close before the engine's backend goes
 		std::unique_ptr<gnubase::midi::Input> drumsInput;
 	};
@@ -231,6 +232,40 @@ TEST_CASE("a MIDI track on a MIDI output port heard again after a move is chased
 	run(setup.client, "track.set", {{"track", track}, {"enabled", true}});
 	run(setup.client, "audio.render", {{"frames", 4096}});
 	CHECK(setup.waitForControls(1) == std::vector<std::vector<int>>{{0xB0, 1, 127}});
+}
+
+TEST_CASE("a MIDI track enabled and moved to another MIDI output port in one change is chased there", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({}, {{"midiPort", "dummy/out/Drums"}});
+	const Json project = run(setup.client, "project.get");
+	ObjectId track = 0;
+	for (const Json& item : project.at("tracks"))
+		if (item.at("channel") == channel)
+			track = item.at("id").get<ObjectId>();
+	REQUIRE(track != 0);
+	ObjectId part = 0;
+	for (const Json& item : project.at("midiParts"))
+		if (item.at("track") == track)
+			part = item.at("id").get<ObjectId>();
+	REQUIRE(part != 0);
+	run(setup.client, "controller.add",
+		{{"part", part}, {"controllers", {{{"position", 0}, {"number", 1}, {"value", 1.0}}}}});
+	run(setup.client, "audio.render", {{"frames", 64}}); // the graph with the channel's state
+	run(setup.client, "track.set", {{"track", track}, {"enabled", false}});
+	run(setup.client, "transport.play");
+	run(setup.client, "audio.render", {{"frames", 4096}}); // playback ran while it was disabled
+	setup.engine.renderAcrossNextGraph(4096);
+	run(setup.client, "history.transaction",
+		{{"description", "Enable and move"},
+			{"commands",
+				{{{"command", "track.set"}, {"parameters", {{"track", track}, {"enabled", true}}}},
+					{{"command", "channel.set"},
+						{"parameters", {{"channel", channel}, {"midiPort", "dummy/out/Synth"}}}}}}});
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	CHECK(setup.waitForControls(1) == std::vector<std::vector<int>>{{0xB0, 1, 127}});
+	const std::scoped_lock lock(setup.mutex);
+	CHECK(setup.drumsControls.empty()); // the port from before gets nothing, also from the block in flight
 }
 
 TEST_CASE("a MIDI send plays to a MIDI output port beside the track's output", "[integration]")

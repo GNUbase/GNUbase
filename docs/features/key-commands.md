@@ -165,17 +165,23 @@ the editor's selected events instead of the project window's. The Zoom category'
 that asks which editor, such as `edit.quantize`, looks past this zone to the zone around it (`AppUi::quantizeTarget`),
 as for the key editor below.
 
+The sample editor is the focus zone `sampleEditor` ([sample-editor.md](sample-editor.md)): the same five zoom commands,
+with H, G and Shift+F, act on its waveform display and its own zoom history there.
+
 The key editor's element is the focus zone `keyEditor` ([key-editor.md](key-editor.md), #679), in the editor window,
 the lower zone and the in-place editors: a command bound there acts on the editor whose zone it was pressed in. A
 command bound everywhere that asks which editor, such as `edit.quantize` and the MIDI functions, gets the `keyEditor`
 zone and looks past it (`AppUi::quantizeTarget`) to the zone around it: the editor window's, the lower zone or the
-in-place editor's.
+in-place editor's. While the key editor has the focus, Edit > Cut and Copy act on its selected notes as Edit > Mute
+and Unmute do, and Edit > Paste inserts its lane clipboard at the project cursor; the note context menu shows its
+items' keys in `.menu-keys` elements.
 
 | Keys | Command | Reference |
 |---|---|---|
 | Up, Down | `keyEditor.transposeUp`, `keyEditor.transposeDown` | Transpose by a semitone (p. 1214) |
 | Shift+Up, Shift+Down | `keyEditor.transposeOctaveUp`, `keyEditor.transposeOctaveDown` | Transpose by an octave |
 | Delete, Backspace | `keyEditor.delete` | Delete |
+| Mod+X, Mod+C, Mod+V | `keyEditor.cut`, `keyEditor.copy`, `keyEditor.paste` | Cut, Copy, Paste the selected notes: Cut and Copy put them on the lane clipboard, Paste inserts them at the project cursor; Cut and Paste are one undo step each (pp. 1133, 1156, 1189, [key-editor.md](key-editor.md), #2850) |
 | Right, Left | `keyEditor.stepRight`, `keyEditor.stepLeft` | Step input: the step input cursor a step on or back, or the held chord a step longer or shorter; with step input off the next or previous event (`edit.selectNext`, `edit.selectPrevious`) (p. 1220) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute, Unmute: the selected notes, dimmed, the notes of several parts in one undo step (pp. 1139, 1243, [key-editor.md](key-editor.md)) |
 

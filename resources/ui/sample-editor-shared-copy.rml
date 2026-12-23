@@ -4,7 +4,7 @@
 	<title>Shared Copies</title>
 	<link type="text/rcss" href="../styles/sampleeditor.rcss"/>
 </head>
-<body data-i18n-document-title="sampleEditor.sharedCopiesTitle">
+<body data-i18n-help="help.dialog.sampleEditorSharedCopy" data-i18n-document-title="sampleEditor.sharedCopiesTitle">
 	<dialog id="se-shared-copy-dialog">
 		<div class="dialog-titlebar" data-i18n="sampleEditor.sharedCopiesTitle">Shared Copies</div>
 		<div class="se-question-message" data-i18n="sampleEditor.sharedCopiesQuestion">Another event or instrument uses this

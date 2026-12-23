@@ -21,6 +21,7 @@ namespace gnubase::engine::plugins
 		{
 			std::optional<plugin::remote::ScanResult> found; // what the file has, when the scan finished
 			std::string error;                               // why it failed: "crashed", "hung", or what the host said
+			bool hostFailed = false; // no host process could be started, so the failure says nothing about the file
 
 			bool ok() const { return found.has_value(); }
 		};

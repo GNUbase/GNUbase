@@ -275,7 +275,7 @@
 	</script>
 	<script src="silence-preview.lua"/>
 </head>
-<body onshow="DetectSilence.load(document)" onunload="DetectSilence.close()"
+<body data-i18n-help="help.dialog.detectSilence" onshow="DetectSilence.load(document)" onunload="DetectSilence.close()"
 	onmousemove="DetectSilence.move(document, event)" onmouseup="DetectSilence.release()"
 	data-i18n-document-title="detectSilence.title">
 	<dialog id="detect-silence-dialog">

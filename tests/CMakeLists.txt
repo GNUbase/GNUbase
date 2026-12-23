@@ -32,6 +32,7 @@ set(settingsEnvironment "GNUBASE_SETTINGS_DIR=${CMAKE_CURRENT_BINARY_DIR}/output
 
 # One file per line, sorted, so that pull requests adding tests rarely touch the same lines.
 add_executable(gnubase-tests
+	aacreader_tests.cpp
 	accessibility_tests.cpp
 	addtrack_tests.cpp
 	analysis_tests.cpp
@@ -50,6 +51,7 @@ add_executable(gnubase-tests
 	audiopart_tests.cpp
 	audioparteditor_tests.cpp
 	audioparteditor_ui_tests.cpp
+	audioprocesses_ui_tests.cpp
 	audioquantize_tests.cpp
 	audioquantize_ui_tests.cpp
 	automation_tests.cpp
@@ -109,6 +111,7 @@ add_executable(gnubase-tests
 	genericremote_tests.cpp
 	graph_tests.cpp
 	harmony_tests.cpp
+	helppanel_tests.cpp
 	history_tests.cpp
 	historypanel_tests.cpp
 	hitpoints_tests.cpp
@@ -180,6 +183,7 @@ add_executable(gnubase-tests
 	monitoring_tests.cpp
 	mpeinput_tests.cpp
 	multicore_tests.cpp
+	noteconverter_tests.cpp
 	noteexpression_tests.cpp
 	noteexpression_ui_tests.cpp
 	nudge_tests.cpp
@@ -329,7 +333,8 @@ if(GNUBASE_TEST_PLUGINS)
 	add_subdirectory(vst3adapter)
 	target_sources(gnubase-tests PRIVATE
 		vst3_adapter_tests.cpp
-		vst3_contextmenu_tests.cpp)
+		vst3_contextmenu_tests.cpp
+		vst3_editor_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-vst3)
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_VST3_ADAPTERTEST="${GNUBASE_VST3_ADAPTERTEST}")
 	add_dependencies(gnubase-tests gnubase-vst3-adaptertest)
@@ -345,6 +350,7 @@ if(GNUBASE_TEST_PLUGINS)
 	gnubase_target_defaults(gnubase-testpluginhost)
 	target_sources(gnubase-tests PRIVATE pluginhost_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginhostcounts_tests.cpp)
+	target_sources(gnubase-tests PRIVATE editorframes_tests.cpp)
 	# The plugin notice's window tests (#65) reload test plugins in the tests' plugin host, so they are left out
 	# where the test plugins are, as in ui-macos.yml.
 	target_sources(gnubase-tests PRIVATE pluginrecovery_ui_tests.cpp)
@@ -365,6 +371,7 @@ target_link_libraries(gnubase-bench PRIVATE gnubase-engine)
 gnubase_target_defaults(gnubase-bench)
 if(GNUBASE_TEST_PLUGINS)
 	target_compile_definitions(gnubase-bench PRIVATE GNUBASE_PLUGINHOST="$<TARGET_FILE:gnubase-testpluginhost>")
+	target_link_libraries(gnubase-bench PRIVATE gnubase-testformat)
 	add_dependencies(gnubase-bench gnubase-testpluginhost)
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_BENCH="$<TARGET_FILE:gnubase-bench>")
 	add_dependencies(gnubase-tests gnubase-bench)
@@ -436,6 +443,31 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	# The ALSA sequencer test makes a sequencer client of its own as a loopback.
 	pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
 	target_link_libraries(gnubase-tests PRIVATE PkgConfig::ALSA)
+	# The Wayland tests' compositor. A shared library, since SDL has the client side of the same protocol: the names
+	# that wayland-scanner gives both stay hidden in each.
+	pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
+	find_program(GNUBASE_WAYLAND_SCANNER wayland-scanner REQUIRED)
+	set(xdgShell "${PROJECT_SOURCE_DIR}/ext/SDL/wayland-protocols/xdg-shell.xml")
+	set(waylandDir "${CMAKE_CURRENT_BINARY_DIR}/wayland")
+	file(MAKE_DIRECTORY "${waylandDir}")
+	# While configuring, since clang-tidy also runs on configured builds that build nothing (tools/tidy-changed.sh).
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${xdgShell}")
+	execute_process(
+		COMMAND "${GNUBASE_WAYLAND_SCANNER}" server-header "${xdgShell}" "${waylandDir}/xdg-shell-server-protocol.h"
+		COMMAND_ERROR_IS_FATAL ANY)
+	execute_process(
+		COMMAND "${GNUBASE_WAYLAND_SCANNER}" private-code "${xdgShell}" "${waylandDir}/xdg-shell-protocol.c"
+		COMMAND_ERROR_IS_FATAL ANY)
+	add_library(gnubase-testcompositor SHARED
+		wayland/compositor.cpp
+		"${waylandDir}/xdg-shell-protocol.c"
+		"${waylandDir}/xdg-shell-server-protocol.h")
+	target_include_directories(gnubase-testcompositor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+	target_include_directories(gnubase-testcompositor SYSTEM PRIVATE "${waylandDir}")
+	target_link_libraries(gnubase-testcompositor PRIVATE PkgConfig::WAYLAND_SERVER)
+	gnubase_target_defaults(gnubase-testcompositor)
+	target_sources(gnubase-tests PRIVATE wayland_tests.cpp)
+	target_link_libraries(gnubase-tests PRIVATE gnubase-testcompositor)
 endif()
 gnubase_target_defaults(gnubase-tests) # also defines GNUBASE_SANITIZED in sanitizer builds, too slow for benchmarks
 
@@ -466,6 +498,7 @@ function(gnubase_add_shell_test name script)
 	set_tests_properties("${name}" PROPERTIES LABELS integration)
 endfunction()
 gnubase_add_shell_test("the clang-tidy cache reruns clang-tidy only when an input changed" clang_tidy_cache_tests.sh)
+gnubase_add_shell_test("the plugin hosts' IPC budget report marks and warns of measurements over the budget" ipc_budget_tests.sh)
 gnubase_add_shell_test("the keyword guard blocks private keywords in commits and pull requests" keyword_guard_tests.sh)
 gnubase_add_shell_test("a failed CI run on main is reported in an issue" report_ci_failure_tests.sh)
 gnubase_add_shell_test("the review agent skips pushes that only merge the base branch cleanly" review_skip_tests.sh)
