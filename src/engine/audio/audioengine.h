@@ -202,10 +202,11 @@ namespace gnubase::engine
 		void sync();
 
 		// Command thread: the project's preview (reference manual pp. 132-133). renderPreview renders the main mix
-		// offline for seconds seconds from start samples, or from a middle section of the project without one, and
-		// fails without a device, a stereo main mix or audio to play. playPreview plays samples at sampleRate, named as
-		// file, on the device's first two outputs, replacing what played; stopPreview stops it; previewPlaying and
-		// previewFile say whether one plays and which. The preview belongs to the hub, not to the open project.
+		// offline for seconds seconds from start samples, or from a middle section of the project without one, on the
+		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play. playPreview
+		// plays samples at sampleRate, named as file, on the device's first two outputs, replacing what played;
+		// stopPreview stops it; previewPlaying and previewFile say whether one plays and which. The preview belongs to
+		// the hub, not to the open project.
 		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start);
 		void playPreview(std::vector<float> samples, int channels, double sampleRate, std::string file);
 		void stopPreview();
@@ -897,6 +898,9 @@ namespace gnubase::engine
 		void startPresetDiscovery(const PluginPresetKey& key);
 		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel
 		Transport m_transport;                 // advanced by the audio thread
+		// While the project's preview renders: playback is linear, also in arranger mode (#2948). Set on the command
+		// thread only while the device is stopped, so that no block runs meanwhile.
+		bool m_linear = false;
 		MidiPorts m_midi;
 		SyncOutput m_sync; // MIDI clock and timecode to the ports
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.

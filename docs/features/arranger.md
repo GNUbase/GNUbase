@@ -52,6 +52,10 @@ reference manual pp. 164, 404-413).
   next event directly follows, or the chain's end) counts none. `arranger.goToStep` and `arranger.trigger` while
   playing punch the running passes out at once, where playback was, when the jump applies at once (the jump mode
   none); queued for a jump point with another jump mode, they leave the turn to the audio thread's count.
+- **Offline renders.** `audio.render` follows the chain as playback does. `mixdown.export`, the export queue, freeze,
+  render in place and the project preview render the timeline, and `mixdown.quickExport` the active chain once
+  ([mixdown.md](mixdown.md)). The first four and the quick export have a snapshot of their own; the preview plays on
+  the live transport, which gets no plan meanwhile (`AudioEngine::m_linear`).
 - **Jump mode** (pp. 411-412): `arranger.goToStep` (the chain list, Previous and Next Chain Step, First and Last Repeat)
   and `arranger.trigger` (an event from the events list, by its id or with `number` the Nth in timeline order, which
   then loops until another one is chosen) take over at once while stopped or with the jump mode `none`, through a
