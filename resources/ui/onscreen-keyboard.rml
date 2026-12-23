@@ -162,7 +162,7 @@
 		}
 	</style>
 </head>
-<body class="onscreen-keyboard" data-i18n-document-title="onscreenKeyboard.title">
+<body data-i18n-help="help.dialog.onscreenKeyboard" class="onscreen-keyboard" data-i18n-document-title="onscreenKeyboard.title">
 	<div id="keyboard-controls" class="toolbar">
 		<span class="text-label" data-i18n="onscreenKeyboard.octave">Octave</span>
 		<slider id="octave" min="0" max="6" step="1" default="3" value="3"></slider>

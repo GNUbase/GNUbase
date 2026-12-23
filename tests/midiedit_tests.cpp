@@ -666,3 +666,94 @@ TEST_CASE("controller.set checks each change against the controller event's type
 	CHECK(!noBank.at(0).contains("bank"));
 	CHECK(noBank.at(0).at("number") == 6);
 }
+
+TEST_CASE("note.cut and note.paste move notes through the lane clipboard as new notes", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const int64_t track = call(client, "track.add", {{"type", "midi"}}).at("track").at("id").get<int64_t>();
+	const int64_t other = call(client, "track.add", {{"type", "instrument"}}).at("track").at("id").get<int64_t>();
+	const int64_t source =
+		call(client, "midiPart.add", {{"track", track}, {"position", 2 * g_sixteenth}, {"length", 8 * g_sixteenth}})
+			.at("part")
+			.at("id")
+			.get<int64_t>();
+	const int64_t target =
+		call(client, "midiPart.add", {{"track", other}, {"position", 8 * g_sixteenth}, {"length", 8 * g_sixteenth}})
+			.at("part")
+			.at("id")
+			.get<int64_t>();
+	const Json added = call(client, "note.add",
+		{{"part", source},
+			{"notes",
+				{{{"position", g_sixteenth}, {"length", g_sixteenth}, {"pitch", 60}, {"velocity", 0.75},
+					 {"releaseVelocity", 0.25}, {"channel", 9}, {"probability", 0.5}, {"velocityVariance", -0.25},
+					 {"mute", true}, {"articulations", Json::array({"Pizzicato"})},
+					 {"expressions", Json::array({{{"type", "volume"}, {"position", 120}, {"value", 0.5}}})}},
+					{{"position", 3 * g_sixteenth}, {"length", g_sixteenth / 2}, {"pitch", 64}, {"velocity", 0.5}}}}})
+						   .at("notes");
+	const int64_t first = added.at(0).at("id").get<int64_t>();
+	const int64_t second = added.at(1).at("id").get<int64_t>();
+	CHECK(call(client, "note.clipboard") == Json{{"notes", 0}, {"controllers", 0}});
+	CHECK_THAT(client.call("note.paste", {{"part", target}}).error, ContainsSubstring("clipboard"));
+	takeEvent(client, "");
+
+	const Json cut = call(client, "note.cut", {{"copies", {{{"part", source}, {"notes", {first, second}}}}}});
+	CHECK(cut == Json{{"notes", 2}, {"removed", Json::array({first, second})}});
+	CHECK(notesOf(client, source).empty());
+	CHECK(call(client, "note.clipboard") == Json{{"notes", 2}, {"controllers", 0}});
+	const std::map<std::string, Json> cutEvents = takeEvents(client, {"laneClipboard.changed", "note.removed"});
+	CHECK(cutEvents.at("laneClipboard.changed") == Json{{"notes", 2}});
+	CHECK(cutEvents.at("note.removed") == Json{{"part", source}, {"notes", Json::array({first, second})}});
+	CHECK(call(client, "history.get").at("steps").back().at("action") == "Cut");
+
+	// Undo puts them back; redo cuts them again.
+	call(client, "history.undo");
+	CHECK(notesOf(client, source) == added);
+	call(client, "history.redo");
+	CHECK(notesOf(client, source).empty());
+
+	// Paste into the part at the sixteenth tick from its start: the first copied note lands there, the second keeps
+	// its distance of two sixteenths. The notes keep every field as new notes with new ids.
+	const Json pasted = call(client, "note.paste", {{"part", target}, {"position", g_sixteenth}}).at("notes");
+	REQUIRE(pasted.size() == 2);
+	Json expected = added;
+	expected[0]["position"] = g_sixteenth;
+	expected[1]["position"] = 3 * g_sixteenth;
+	Json expectedWithNewIds = expected;
+	for (size_t i = 0; i < pasted.size(); ++i)
+	{
+		const int64_t id = pasted.at(i).at("id").get<int64_t>();
+		CHECK(id != first);
+		CHECK(id != second);
+		expectedWithNewIds[i]["id"] = id;
+	}
+	CHECK(pasted == expectedWithNewIds);
+	CHECK(notesOf(client, target) == pasted);
+	CHECK(takeEvent(client, "note.added") == Json{{"part", target}, {"notes", pasted}});
+	CHECK(call(client, "history.get").at("steps").back().at("action") == "Paste");
+	call(client, "history.undo");
+	CHECK(notesOf(client, target).empty());
+
+	// note.copy copies without changing the project or making an undo step, and pastes them too.
+	call(client, "history.undo"); // the cut
+	CHECK(notesOf(client, source) == added);
+	const size_t steps = call(client, "history.get").at("steps").size();
+	CHECK(call(client, "note.copy", {{"copies", {{{"part", source}, {"notes", {first}}}}}}) == Json{{"notes", 1}});
+	CHECK(notesOf(client, source) == added);
+	CHECK(call(client, "history.get").at("steps").size() == steps);
+	const Json one = call(client, "note.paste", {{"part", target}, {"position", 0}}).at("notes");
+	REQUIRE(one.size() == 1);
+	CHECK(one.at(0).at("position") == 0);
+	CHECK(one.at(0).at("pitch") == 60);
+	call(client, "history.undo");
+
+	// Refusals change nothing; the clipboard stays as it was.
+	CHECK_THAT(client.call("note.paste", {{"part", 999}}).error, ContainsSubstring("no MIDI part 999"));
+	CHECK_THAT(client.call("note.paste", {{"part", target}, {"position", -1}}).error,
+		ContainsSubstring("position must not be negative"));
+	CHECK_THAT(client.call("note.cut", {{"copies", {{{"part", source}, {"notes", {999}}}}}}).error,
+		ContainsSubstring("no note"));
+	CHECK(notesOf(client, source) == added);
+	CHECK(call(client, "note.clipboard") == Json{{"notes", 1}, {"controllers", 0}});
+}

@@ -283,9 +283,10 @@ namespace gnubase::ui
 				return type == "ruler" && rulerControl(control);
 			if (type == "marker" || markerControl(control))
 				return type == "marker" && markerControl(control);
-			// The tempo track's controls are Activate Tempo Track, Current Tempo and Type of New Tempo Points
+			// The tempo track's controls are Activate Tempo Track, Lock, Current Tempo and Type of New Tempo Points
 			// (reference manual p. 162).
-			const bool tempoControl = control == "tempoTrack" || control == "currentTempo" || control == "tempoType";
+			const bool tempoControl = control == "tempoTrack" || control == "tempoLock" || control == "currentTempo" ||
+				control == "tempoType";
 			if (type == "tempo" || tempoControl)
 				return type == "tempo" && tempoControl;
 			if (type == "transpose" || transposeControl(control))
@@ -394,6 +395,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.control.transposeLock");
 			if (control == "signatureLock")
 				return strings.text("trackControls.control.signatureLock");
+			if (control == "tempoLock")
+				return strings.text("trackControls.control.tempoLock");
 			if (control == "chordMute")
 				return strings.text("trackControls.control.chordMute");
 			if (control == "showScales")
@@ -440,6 +443,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.transposeLockShort");
 			if (control == "signatureLock")
 				return strings.text("trackControls.signatureLockShort");
+			if (control == "tempoLock")
+				return strings.text("trackControls.tempoLockShort");
 			if (control == "chordMute")
 				return strings.text("trackControls.chordMuteShort");
 			if (control == "showScales")
@@ -528,7 +533,7 @@ namespace gnubase::ui
 				{"trim", {R"(<svg class="icon" src="../icons/track-trim-automation.svg"/>)", false}},
 				{"timeBase", {"", true}}, {"tempoTrack", {"", true}}, {"timeOffsetOn", {"", true}},
 				{"transposeMute", {"", true}}, {"keepInOctave", {"", true}}, {"transposeLock", {"", true}},
-				{"signatureLock", {"", true}},
+				{"signatureLock", {"", true}}, {"tempoLock", {"", true}},
 				{"chordRecord", {R"(<svg class="icon" src="../icons/track-record-arm.svg"/>)", false}},
 				{"chordMute", {"", true}}, {"showScales", {"", true}}, {"arrangerMode", {"", true}},
 				{"arrangerEditor", {"", true}}, {"addPositionMarker", {"+", false}}, {"addCycleMarker", {"[+]", false}},
@@ -2092,7 +2097,7 @@ namespace gnubase::ui
 					on = track.value("timeOffsetOn", false);
 				else if (name == "groupEditing")
 					on = track.value("groupEditing", false);
-				else if (name == "signatureLock")
+				else if (name == "signatureLock" || name == "tempoLock")
 					on = track.value("lock", false);
 				else if (name == "activateMarkerTrack")
 					on = markers.active == row.id;
@@ -3184,9 +3189,9 @@ namespace gnubase::ui
 			m_binding.send("arranger.setMode", {{"mode", !on}}, showClick(button, row.id, name, !on));
 			return;
 		}
-		if (name == "timeOffsetOn" || name == "groupEditing" || name == "signatureLock")
+		if (name == "timeOffsetOn" || name == "groupEditing" || name == "signatureLock" || name == "tempoLock")
 		{
-			const std::string key = name == "signatureLock" ? "lock" : name;
+			const std::string key = name == "signatureLock" || name == "tempoLock" ? "lock" : name;
 			m_binding.send("track.set", {{"track", row.id}, {key, !on}}, showClick(button, row.id, name, !on));
 			return;
 		}

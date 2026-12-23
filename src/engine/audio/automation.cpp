@@ -851,19 +851,20 @@ namespace gnubase::engine
 	{
 	}
 
-	void AutomationPlayer::setAutomation(std::unique_ptr<ChannelAutomation> automation)
+	void AutomationPlayer::setAutomation(std::unique_ptr<ChannelAutomation> automation, rt::BlockGenerations blocks)
 	{
 		automation->revision = ++m_revision;
 		const ChannelAutomation& old = m_automation.latest();
 		// What the audio thread heard last (m_heardPlayed), or may hear last before it plays this automation: the
-		// automation it plays now, read first, so that one it moved on from since is m_heardPlayed by then, and the
-		// newest, which it may still take; no other.
+		// automation it plays now, read first, so that one it moved on from since is m_heardPlayed by then, and those
+		// of the graphs a block may still run; no other.
+		const std::array<const ChannelAutomation*, 2> still = m_automation.kept(blocks);
 		const ChannelAutomation* used = m_automation.used();
 		const uint64_t heard = m_heardPlayed.load();
 		const auto heardSet = std::find_if(m_heardLanes.begin(), m_heardLanes.end(),
 			[heard](const HeardLanes& set) { return heard != 0 && set.revision == heard; });
 		const std::vector<PlayedLane>* heardLast = heardSet != m_heardLanes.end() ? &heardSet->lanes : nullptr;
-		std::array<const ChannelAutomation*, 2> mayHear{used, &old};
+		std::array<const ChannelAutomation*, 3> mayHear{still[0], still[1], used};
 		for (const ChannelAutomation*& other : mayHear)
 			if (other != nullptr && (other->silent || other->revision <= heard))
 				other = nullptr;
@@ -915,7 +916,8 @@ namespace gnubase::engine
 							   [&](const HeardLanes& set)
 							   {
 								   return set.revision != heard && set.revision != old.revision &&
-									   (used == nullptr || set.revision != used->revision);
+									   (used == nullptr || set.revision != used->revision) &&
+									   set.revision != still[0]->revision && set.revision != still[1]->revision;
 							   }),
 			m_heardLanes.end());
 		if (!automation->silent)
@@ -924,7 +926,7 @@ namespace gnubase::engine
 			set.revision = automation->revision;
 			std::copy_if(automation->lanes.begin(), automation->lanes.end(), std::back_inserter(set.lanes), revisioned);
 		}
-		m_automation.publish(std::move(automation));
+		m_automation.publish(std::move(automation), blocks);
 	}
 
 	void AutomationPlayer::play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
@@ -932,7 +934,7 @@ namespace gnubase::engine
 		graph::EventBuffer& plugins, uint32_t smoothing, graph::EventBuffer* sentAgain, ObjectId midiOutput,
 		bool chaseSendLevels) noexcept
 	{
-		const ChannelAutomation& automation = m_automation.acquire();
+		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
 		m_quiet = automation.quiet;
 		m_readingSends = automation.readingSends;
 		if (sentAgain != nullptr)
@@ -953,8 +955,7 @@ namespace gnubase::engine
 			return out;
 		};
 		// New automation, or a new source processor (e.g. another instrument) or plugin that hasn't had the values
-		// yet, or another MIDI destination: the automation may have reached the audio thread before the graph with
-		// the new processor.
+		// yet, or another MIDI destination, also where the automation is unchanged.
 		const size_t count = std::min(processors.size(), m_processors.size());
 		const bool newProcessors = midiOutput != m_midiOutput || count != m_processorCount ||
 			!std::equal(

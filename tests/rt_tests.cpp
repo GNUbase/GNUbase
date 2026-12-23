@@ -265,6 +265,7 @@ namespace
 
 		int value;
 		int check;
+		uint64_t generation = 0;
 	};
 }
 
@@ -276,6 +277,40 @@ TEST_CASE("SnapshotPublisher hands the newest snapshot to the reader", "[unit]")
 	publisher.publish(std::make_unique<Snapshot>(3));
 	CHECK(publisher.latest().value == 3);
 	CHECK(publisher.acquire().value == 3);
+}
+
+TEST_CASE("GenerationPublisher gives a reader the newest snapshot that is not for a later generation", "[unit]")
+{
+	const auto made = [](int value, uint64_t generation)
+	{
+		auto snapshot = std::make_unique<Snapshot>(value);
+		snapshot->generation = generation;
+		return snapshot;
+	};
+	g_liveSnapshots = 0;
+	{
+		GenerationPublisher<Snapshot> publisher(made(1, 1));
+		publisher.publish(made(2, 2), {1, 1});
+		CHECK(publisher.acquire(1).value == 1);
+		CHECK(publisher.held().value == 1);
+		CHECK(publisher.used()->value == 1);
+		// The block of generation 1 is still in flight.
+		publisher.publish(made(3, 3), {1, 2});
+		publisher.publish(made(4, 4), {1, 3});
+		CHECK(publisher.acquire(3).value == 3); // also when it never had that one
+		CHECK(publisher.acquire(4).value == 4);
+		CHECK(publisher.latest().value == 4);
+		// Blocks of generations 3 and 4 are left: the ones before are freed.
+		publisher.publish(made(5, 5), {3, 4});
+		publisher.publish(made(6, 6), {4, 5});
+		CHECK(publisher.kept({5, 6})[0]->value == 6);
+		CHECK(publisher.kept({5, 6})[1]->value == 5);
+		CHECK(publisher.acquire(5).value == 5);
+		publisher.publish(made(7, 7), {6, 6});
+		// 7 and the 6 of those blocks, and 6, 5 and 4 in the node the reader has.
+		CHECK(g_liveSnapshots == 4);
+	}
+	CHECK(g_liveSnapshots == 0);
 }
 
 TEST_CASE("SnapshotPublisher tells the writer which snapshot the reader uses", "[unit]")

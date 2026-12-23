@@ -966,7 +966,7 @@
 		end
 	</script>
 </head>
-<body onshow="RuleEditor.load(document)" data-i18n-document-title="ruleEditor.title">
+<body data-i18n-help="help.dialog.ruleEditor" onshow="RuleEditor.load(document)" data-i18n-document-title="ruleEditor.title">
 	<dialog id="rule-editor" onchange="RuleEditor.changed(document)">
 		<div class="dialog-titlebar" id="rule-editor-title" data-i18n="ruleEditor.title">Rule Editor</div>
 		<div class="rule-row" id="rule-editor-module-field"/>

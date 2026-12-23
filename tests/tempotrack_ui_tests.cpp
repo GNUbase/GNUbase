@@ -10,6 +10,7 @@
 #include "ui/fonts.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
+#include "ui/signaturetrack.h"
 #include "ui/stringtable.h"
 #include "ui/tempotrack.h"
 #include "ui/transport.h"
@@ -720,7 +721,7 @@ TEST_CASE("the tempo track's Activate Tempo Track and the transport bar's switch
 	const auto tempo = app.call("track.add", {{"type", "tempo"}}).at("track").at("id").get<uint64_t>();
 	const std::string button = "#track-list listitem[value=\"" + std::to_string(tempo) + "\"] button.tempoTrack";
 	REQUIRE(app.waitUntil([&app, &button] { return !app.ui().dom(std::nullopt, button, 0).at("elements").empty(); }));
-	CHECK(app.ui().dom(std::nullopt, "#track-list listitem button[control]", 0).at("elements").size() == 1);
+	CHECK(app.ui().dom(std::nullopt, "#track-list listitem button[control]", 0).at("elements").size() == 2); // and Lock
 
 	app.ui().click(std::nullopt, {button, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tempoTrackActive") == true; }));
@@ -735,6 +736,179 @@ TEST_CASE("the tempo track's Activate Tempo Track and the transport bar's switch
 	app.ui().click(std::nullopt, {"#transport-bar #tempo-track", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tempoTrackActive") == false; }));
 	REQUIRE(app.waitUntil([&] { return !checked(button) && !checked("#transport-bar #tempo-track"); }));
+}
+
+TEST_CASE("on the project window's tempo lane, Delete removes the tempo events selected last", "[ui]")
+{
+	test::UiApp app{{1000, 600}};
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t tempo = app.call("track.add", {{"type", "tempo"}}).at("track").at("id").get<uint64_t>();
+	app.call("project.set", {{"tempoTrackActive", true}});
+	app.call("tempo.add", {{"position", 4 * g_quarter}, {"bpm", 100.0}});
+	app.call("tempo.add", {{"position", 8 * g_quarter}, {"bpm", 140.0}});
+	const uint64_t marker = app.call("marker.add", {{"position", "cursor"}}).at("marker").at("id").get<uint64_t>();
+	ui::TempoCurve& curve = app.appUi().tempoLane()->curve();
+	ui::MarkerLines& markers = *app.appUi().markerLines();
+	const auto points = [&curve]
+	{
+		Rml::ElementList found;
+		curve.element()->QuerySelectorAll(found, ".tempo-point");
+		return found;
+	};
+	REQUIRE(app.waitUntil([&] { return points().size() == 3 && curve.element()->GetOffsetHeight() > 0.0F; }));
+	REQUIRE(app.waitUntil([&markers] { return !markers.loading(); }));
+	const auto events = [&app] { return app.call("project.get").at("tempoTrack"); };
+	const auto click = [&app](Rml::Element& element)
+	{
+		app.ui().click(std::nullopt, centre(element), ui::MouseButton::Left, 1, {});
+		app.shell().step(milliseconds(0));
+	};
+
+	// A marker, then a tempo event: Delete removes the event, which was selected last.
+	markers.pick({marker});
+	click(*points()[1]);
+	REQUIRE(curve.selection() == std::vector<int64_t>{4 * g_quarter});
+	CHECK(markers.selection().empty());
+	app.ui().key(std::nullopt, "Delete");
+	REQUIRE(app.waitUntil([&] { return events().size() == 2; }));
+	CHECK(app.call("project.get").at("markers").size() == 1);
+
+	// And the other way round.
+	REQUIRE(app.waitUntil([&] { return points().size() == 2; }));
+	click(*points()[1]);
+	REQUIRE(!curve.selection().empty());
+	markers.pick({marker});
+	CHECK(curve.selection().empty());
+
+	// Backspace removes all selected ones but the first, in one undo step.
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return points().size() == 3; }));
+	curve.selectAll();
+	CHECK(markers.selection().empty());
+	app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return events().size() == 1; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return points().size() == 3; }));
+
+	// So with events, a range and time signature events: whatever was selected last.
+	const uint64_t midi = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t part =
+		app.call("midiPart.add", {{"track", midi}, {"position", 4 * g_quarter}, {"length", 4 * g_quarter}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	app.call("track.add", {{"type", "signature"}});
+	app.call("signature.add", {{"bar", 3}, {"numerator", 3}, {"denominator", 4}});
+	ui::SignatureRow& row = app.appUi().signatureLane()->row();
+	const auto signatures = [&row]
+	{
+		Rml::ElementList found;
+		row.element()->QuerySelectorAll(found, ".signature-event");
+		return found;
+	};
+	REQUIRE(app.waitUntil([&] { return signatures().size() == 2 && row.element()->GetOffsetHeight() > 0.0F; }));
+	const auto step = [&app] { app.shell().step(milliseconds(0)); };
+
+	display.select({part});
+	step();
+	click(*points()[1]);
+	CHECK(display.selection().empty());
+	CHECK(curve.selection().size() == 1);
+	display.select({part});
+	step();
+	CHECK(curve.selection().empty());
+
+	display.setRange(ui::RangeSelection{0, 48000, {midi}});
+	step();
+	click(*points()[2]);
+	CHECK(!display.range().has_value());
+	CHECK(curve.selection().size() == 1);
+	display.setRange(ui::RangeSelection{0, 48000, {midi}});
+	step();
+	CHECK(curve.selection().empty());
+
+	click(*signatures()[0]);
+	REQUIRE(!row.selection().empty());
+	click(*points()[1]);
+	CHECK(row.selection().empty());
+	CHECK(curve.selection().size() == 1);
+	click(*signatures()[1]); // the other one, as two clicks on one soon after each other open it
+	CHECK(curve.selection().empty());
+
+	// While the track is locked nothing goes, and the display says why.
+	app.call("track.set", {{"track", tempo}, {"lock", true}});
+	curve.selectAll();
+	app.ui().key(std::nullopt, "Delete");
+	const Rml::Element* refusal = curve.element()->GetOwnerDocument()->GetElementById("edit-refused");
+	REQUIRE(refusal != nullptr);
+	REQUIRE(app.waitUntil(
+		[refusal] { return refusal->GetAttribute<Rml::String>("text", "").find("locked") != Rml::String::npos; }));
+	CHECK(events().size() == 3);
+
+	// A lane that goes keeps none selected.
+	app.call("track.remove", {{"track", tempo}});
+	REQUIRE(app.waitUntil([&curve] { return curve.element()->IsClassSet("hidden"); }));
+	CHECK(curve.selection().empty());
+}
+
+TEST_CASE("the tempo track editor says why a typed edit was refused and shows the project's values again", "[ui]")
+{
+	test::UiApp app{{1000, 600}};
+	app.appUi().showProject();
+	const uint64_t tempo = app.call("track.add", {{"type", "tempo"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t signature = app.call("track.add", {{"type", "signature"}}).at("track").at("id").get<uint64_t>();
+	app.call("project.set", {{"tempoTrackActive", true}});
+	app.call("tempo.add", {{"position", 8 * g_quarter}, {"bpm", 90.0}, {"ramp", true}});
+	// Locked before the editor opens, so that no answer still on its way could put a field back.
+	app.call("track.set", {{"track", tempo}, {"lock", true}});
+	app.call("track.set", {{"track", signature}, {"lock", true}});
+	app.ui().key(std::nullopt, "Mod+T");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().tempoEditor() != nullptr; }));
+	const ui::WindowId window = app.appUi().tempoWindow();
+	Rml::ElementDocument& document = editorDocument(app);
+	const auto found = [&document](const char* selector)
+	{
+		Rml::ElementList elements;
+		document.QuerySelectorAll(elements, selector);
+		return elements;
+	};
+	REQUIRE(app.waitUntil([&found] { return found(".tempo-point").size() == 2; }));
+	app.ui().click(window, centre(*found(".tempo-point")[1]), ui::MouseButton::Left, 1, {});
+	auto* value = dynamic_cast<Rml::ElementFormControl*>(document.GetElementById("tempo-value"));
+	auto* type = dynamic_cast<Rml::ElementFormControlSelect*>(document.GetElementById("tempo-ramp"));
+	REQUIRE(value != nullptr);
+	REQUIRE(type != nullptr);
+	REQUIRE(app.waitUntil([value] { return value->GetValue() == "90.000"; }));
+
+	Rml::Element* refusal = document.GetElementById("edit-refused");
+	REQUIRE(refusal != nullptr);
+	const auto refused = [refusal]
+	{ return refusal->GetAttribute<Rml::String>("text", "").find("locked") != Rml::String::npos; };
+	const auto typeInto = [&app, window](const char* selector, const std::string& text)
+	{
+		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.ui().key(window, "Mod+A");
+		app.ui().text(window, text);
+		app.ui().key(window, "Enter");
+	};
+
+	typeInto("#tempo-value", "95");
+	REQUIRE(app.waitUntil([&] { return refused() && value->GetValue() == "90.000"; }));
+	refusal->SetAttribute("text", "");
+	type->SetValue("jump");
+	REQUIRE(app.waitUntil([&] { return refused() && type->GetValue() == "ramp"; }));
+	refusal->SetAttribute("text", "");
+	typeInto("#current-tempo", "130");
+	REQUIRE(app.waitUntil(refused));
+
+	// So with the time signature typed for an event of the locked signature track.
+	refusal->SetAttribute("text", "");
+	app.ui().click(window, centre(*found("#signature-area .signature-event")[0]), ui::MouseButton::Left, 1, {});
+	auto* meter = dynamic_cast<Rml::ElementFormControl*>(document.GetElementById("signature-value"));
+	REQUIRE(meter != nullptr);
+	REQUIRE(app.waitUntil([meter] { return meter->GetValue() == "4/4"; }));
+	typeInto("#signature-value", "7/8");
+	REQUIRE(app.waitUntil([&] { return refused() && meter->GetValue() == "4/4"; }));
 }
 
 TEST_CASE("Tap Tempo sets the tempo the taps beat once they stop", "[ui]")

@@ -34,7 +34,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="trackVisibility.addTitle">
+<body data-i18n-help="help.dialog.visibilityConfiguration" data-i18n-document-title="trackVisibility.addTitle">
 	<dialog id="visibility-configuration-dialog">
 		<div class="dialog-titlebar" id="visibility-configuration-title" data-i18n="trackVisibility.addTitle">Add Configuration</div>
 		<div class="row"><input type="text" id="visibility-configuration-name" autofocus="autofocus"/></div>

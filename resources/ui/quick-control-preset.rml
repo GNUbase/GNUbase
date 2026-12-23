@@ -33,7 +33,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="preset.saveDialogTitle">
+<body data-i18n-help="help.dialog.quickControlPreset" data-i18n-document-title="preset.saveDialogTitle">
 	<dialog id="quick-control-preset-dialog">
 		<div class="dialog-titlebar" data-i18n="preset.saveDialogTitle">Save Preset</div>
 		<div class="row"><input type="text" id="quick-control-preset-name" autofocus="autofocus"/></div>
