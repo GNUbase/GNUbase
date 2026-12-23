@@ -942,9 +942,9 @@ namespace gnubase::engine
 						claimed[*near] = true;
 						taken[*near] = true;
 						for (const size_t i : mine)
-							if (!taken[i] && m_voices[i]->media == at->media &&
+							if (!taken[i] && m_voices[i]->media == at->media && !states[i].started &&
 								std::abs(states[i].cueFrame - frame) <= 2 * slack)
-								taken[i] = true; // keep the voice waiting there
+								taken[i] = true; // keep the voice waiting there, not one read since
 						continue;
 					}
 					if (cue.starting)

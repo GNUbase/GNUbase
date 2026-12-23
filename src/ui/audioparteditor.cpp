@@ -36,6 +36,7 @@ namespace gnubase::ui
 	{
 		constexpr double g_laneHeight = 48.0;   // dp, each lane of the part display
 		constexpr double g_dragThreshold = 3.0; // dp the mouse moves before a press becomes a drag
+		constexpr double g_borderRoom = 0.25;   // of the parts' range, beyond them on each side with Show Part Borders
 
 		constexpr std::array<std::pair<AudioPartTool, const char*>, 8> g_tools = {{
 			{AudioPartTool::ObjectSelection, "objectSelection"},
@@ -291,6 +292,7 @@ namespace gnubase::ui
 			m_formatMenu = menu->GetObserverPtr();
 			root.QuerySelector(".ape-ruler-format")->SetAttribute("menu", menuId);
 			root.QuerySelector(".ape-ruler")->SetAttribute("contextmenu", menuId);
+			root.QuerySelector(".ape-part-borders")->SetAttribute("contextmenu", menuId); // the markers over it
 			document->AddEventListener(Rml::EventId::Resize, this);
 			m_document = document->GetObserverPtr();
 		}
@@ -505,8 +507,9 @@ namespace gnubase::ui
 			const auto position = part.at("position").get<int64_t>();
 			const double start = seconds(position, track);
 			const double end = seconds(position + part.at("length").get<int64_t>(), track);
-			m_parts[part.at("id").get<uint64_t>()] = {
-				start, end, track, std::find(editable.begin(), editable.end(), part.at("id")) != editable.end()};
+			m_parts[part.at("id").get<uint64_t>()] = {start, end, track,
+				std::find(editable.begin(), editable.end(), part.at("id")) != editable.end(),
+				part.value("lock", false)};
 			baseFrom = first ? start : std::min(baseFrom, start);
 			baseTo = first ? end : std::max(baseTo, end);
 			first = false;
@@ -580,8 +583,9 @@ namespace gnubase::ui
 				file->second->at("channels").get<int>(),
 				audio.at("offset").get<int64_t>() + static_cast<int64_t>(std::llround((from - start) * waveRate))});
 		}
-		const double minView = time.tempo.toSeconds(time::g_ticksPerQuarter / 4);
-		m_zoom.setRange(baseFrom, baseTo, minView);
+		m_minView = time.tempo.toSeconds(time::g_ticksPerQuarter / 4);
+		m_partsRange = {baseFrom, baseTo};
+		setRange();
 		updateMove();
 		if (selectionIsCurrent)
 			for (const Json& id : m_view.value("eventSelection", Json::array()))
@@ -596,6 +600,14 @@ namespace gnubase::ui
 			m_root->GetOwnerDocument()->UpdateDocument();
 		}
 		render();
+	}
+
+	void AudioPartEditor::setRange()
+	{
+		// With Show Part Borders, room beyond the parts, so that their borders can be dragged to lengthen them.
+		const auto [from, to] = m_partsRange;
+		const double room = m_partBorders ? (to - from) * g_borderRoom : 0.0;
+		m_zoom.setRange(std::max(0.0, from - room), to + room, m_minView);
 	}
 
 	bool AudioPartEditor::moving() const
@@ -868,7 +880,8 @@ namespace gnubase::ui
 		const Rml::Element* ruler = root != nullptr ? root->QuerySelector(".ape-ruler") : nullptr;
 		const Rml::Element* target = event.GetTargetElement();
 		const bool overDisplay = display != nullptr && inside(target, display);
-		const bool overRuler = ruler != nullptr && inside(target, ruler);
+		// Show Part Borders' markers lie over the ruler and count as it.
+		const bool overRuler = ruler != nullptr && (inside(target, ruler) || target->IsClassSet("ape-part-border"));
 		const bool control = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
 		const bool shift = event.GetParameter("shift_key", 0) != 0;
 		// The plain wheel scrolls the lanes vertically.
@@ -1867,8 +1880,9 @@ namespace gnubase::ui
 			double at = 0.0;
 			if (part != m_parts.end())
 				at = start ? part->second.start : part->second.end;
+			// The dragged one stays in view: at the display's edge while the mouse is beyond it.
 			if (m_dragged && m_draggedPart == active && m_gesture == (start ? Gesture::PartStart : Gesture::PartEnd))
-				at = partEdgeAt(m_draggedTo);
+				at = std::clamp(partEdgeAt(m_draggedTo), m_zoom.from(), m_zoom.to());
 			setClass(border, "hidden", part == m_parts.end() || at < m_zoom.from() || at > m_zoom.to());
 			border->SetInnerRML(Rml::StringUtilities::EncodeRml(name));
 			border->SetProperty(Rml::PropertyId::Left, percent((at - m_zoom.from()) / m_zoom.length() * 100.0));
@@ -1971,7 +1985,8 @@ namespace gnubase::ui
 		target.range = std::llround(time.sampleRate / 10.0); // as snap.position's default
 		for (const Event& event : m_events)
 		{
-			if (selected(event) || event.outside)
+			// The selected events move in a move or resize; a part border's drag leaves them where they are.
+			if ((selected(event) && !draggingBorder()) || event.outside)
 				continue;
 			target.magnets.push_back(samples(event.shownStart));
 			target.magnets.push_back(samples(event.shownEnd));
@@ -2186,6 +2201,7 @@ namespace gnubase::ui
 			if (target->IsClassSet("ape-part-borders-toggle"))
 			{
 				m_partBorders = !m_partBorders;
+				setRange();
 				render();
 			}
 			if (target->IsClassSet("ape-info-toggle"))
@@ -2329,7 +2345,7 @@ namespace gnubase::ui
 		{
 			const uint64_t active = m_view.value("activePart", uint64_t{0});
 			const auto part = m_parts.find(active);
-			if (part == m_parts.end() || !part->second.editable)
+			if (part == m_parts.end() || !part->second.editable || part->second.locked)
 				return;
 			const bool start = attribute(*border, "edge") == "start";
 			m_pressed.reset();

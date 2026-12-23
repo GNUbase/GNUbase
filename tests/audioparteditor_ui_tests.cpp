@@ -4006,22 +4006,39 @@ TEST_CASE("dragging a part border in the audio part editor's ruler resizes the a
 		const Json attributes = f.elements(".ape-ruler").at(0).at("attributes");
 		return std::stod(attributes.value("end", "nan")) - std::stod(attributes.value("start", "nan"));
 	};
-	// Drags a border by seconds.
-	const auto drag = [&](const std::string& edge, double seconds)
+	// The middle of a border, and where the mouse is to drag it by seconds from there.
+	const auto middle = [&](const std::string& edge)
 	{
 		const Json box = f.box(".ape-part-border[edge=" + edge + "]");
-		const ui::Point from{static_cast<int>(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0)),
+		return ui::Point{static_cast<int>(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0)),
 			static_cast<int>(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0))};
-		const double width = f.box(".ape-display").at("width").get<double>();
-		const ui::Point to{from.x + static_cast<int>(std::lround(seconds / range() * width)), from.y};
-		f.drag({"", 0, from}, {"", 0, to});
 	};
+	const auto moved = [&](ui::Point from, double seconds)
+	{
+		const double width = f.box(".ape-display").at("width").get<double>();
+		return ui::Point{from.x + static_cast<int>(std::lround(seconds / range() * width)), from.y};
+	};
+	const auto drag = [&](const std::string& edge, double seconds)
+	{
+		const ui::Point from = middle(edge);
+		f.drag({"", 0, from}, {"", 0, moved(from, seconds)});
+	};
+	// The part's range and a quarter more beyond its end: room to drag the end outwards with the mouse in the window.
+	REQUIRE(f.app.waitUntil([&] { return std::abs(range() - 2.5) < 0.02; }));
+	const ui::Point beyond = moved(middle("end"), 0.5);
+	const Json display = f.box(".ape-display");
+	CHECK(beyond.x < display.at("x").get<double>() + display.at("width").get<double>());
+	drag("end", 0.5);
+	REQUIRE(f.app.waitUntil([&] { return part().at("length").get<int64_t>() == g_second * 5 / 2; }));
+	CHECK(f.event(f.second).at("position") == g_second);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return std::abs(range() - 2.5) < 0.02; }));
 	// The end goes from 2 to 1.5 seconds; the events keep their time.
 	drag("end", -0.5);
 	REQUIRE(f.app.waitUntil([&] { return part().at("length").get<int64_t>() == g_second * 3 / 2; }));
 	CHECK(f.event(f.second).at("position") == g_second);
-	// The display shows the part's range, which is shorter now.
-	REQUIRE(f.app.waitUntil([&] { return std::abs(range() - 1.5) < 0.02; }));
+	// The display shows the part's range and its room, which are shorter now.
+	REQUIRE(f.app.waitUntil([&] { return std::abs(range() - 1.875) < 0.02; }));
 	// The start goes from 0 to half a second, snapped to the grid, in one undo step.
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-part-border[edge=start]", "hidden"); }));
 	drag("start", 0.52);
@@ -4030,6 +4047,89 @@ TEST_CASE("dragging a part border in the audio part editor's ruler resizes the a
 	CHECK(f.event(f.first).at("position") == 0);
 	f.app.call("history.undo");
 	CHECK(part().at("position").get<int64_t>() == 0);
+}
+
+TEST_CASE("a part border in the audio part editor stops at the other edge, and Escape drops its drag", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(".ape-part-borders-toggle"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".audio-part-editor", "part-borders"); }));
+	const auto part = [&] { return f.app.call("project.get").at("audioParts").at(0); };
+	const std::string start = ".ape-part-border[edge=start]";
+	const std::string end = ".ape-part-border[edge=end]";
+	const auto left = [&](const std::string& selector) { return f.box(selector).at("x").get<double>(); };
+	const auto right = [&](const std::string& selector)
+	{ return left(selector) + f.box(selector).at("width").get<double>(); };
+	const auto middle = [&](const std::string& selector)
+	{
+		const Json box = f.box(selector);
+		return ui::Point{static_cast<int>(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0)),
+			static_cast<int>(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0))};
+	};
+	const size_t before = f.steps();
+	const double endAt = right(end);
+	const ui::Point onEnd = middle(end);
+	f.press({"", 0, onEnd});
+	f.moveTo({"", 0, ui::Point{onEnd.x - 200, onEnd.y}});
+	REQUIRE(f.app.waitUntil([&] { return right(end) < endAt - 100.0; }));
+	f.app.ui().key(f.window, "Escape");
+	REQUIRE(f.app.waitUntil([&] { return std::abs(right(end) - endAt) < 1.5; }));
+	f.release();
+	CHECK(part().at("length").get<int64_t>() == 2 * g_second);
+	CHECK(f.steps() == before);
+	// The start dragged past the end stops there, and leaves the part the shortest it can be: one sample.
+	const ui::Point onStart = middle(start);
+	const Json display = f.box(".ape-display");
+	const ui::Point past{
+		static_cast<int>(display.at("x").get<double>() + display.at("width").get<double>()) - 2, onStart.y};
+	f.press({"", 0, onStart});
+	f.moveTo({"", 0, past});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(left(start) - endAt) < 1.5; }));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return part().at("length").get<int64_t>() == 1; }));
+}
+
+TEST_CASE("the audio part editor's part borders don't drag a locked part and count as the ruler", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(".ape-part-borders-toggle"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".audio-part-editor", "part-borders"); }));
+	const auto part = [&] { return f.app.call("project.get").at("audioParts").at(0); };
+	const std::string end = ".ape-part-border[edge=end]";
+	const auto middle = [&]
+	{
+		const Json box = f.box(end);
+		return ui::Point{static_cast<int>(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0)),
+			static_cast<int>(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0))};
+	};
+	f.app.call("event.set", {{"events", {part().at("id")}}, {"lock", true}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const ui::AudioPartEditor* editor = f.audioPartEditor();
+			return editor != nullptr && editor->project().at("audioParts").at(0).at("lock") == true;
+		}));
+	const ui::Point from = middle();
+	f.press({"", 0, from});
+	f.moveTo({"", 0, ui::Point{from.x - 200, from.y}});
+	CHECK(middle().x == from.x);
+	f.release();
+	CHECK(part().at("length").get<int64_t>() == 2 * g_second);
+	// Over a border the wheel with Ctrl zooms, and a right click opens the ruler's format menu.
+	const auto range = [&]
+	{
+		const Json attributes = f.elements(".ape-ruler").at(0).at("attributes");
+		return std::stod(attributes.value("end", "nan")) - std::stod(attributes.value("start", "nan"));
+	};
+	const double whole = range();
+	f.app.ui().wheel(f.window, of(end), 0.0F, -3.0F, {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return range() < whole - 0.1; }));
+	f.app.ui().wheel(f.window, of(".ape-ruler"), 0.0F, 20.0F, {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(range() - whole) < 0.02; }));
+	f.app.ui().click(f.window, of(end), ui::MouseButton::Right, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[ape-format=seconds]").at(0).value("visible", false); }));
 }
 
 TEST_CASE("a part border outside the stretch the audio part editor shows is hidden", "[ui]")
