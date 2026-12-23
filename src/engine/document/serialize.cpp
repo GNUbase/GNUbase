@@ -1437,8 +1437,9 @@ namespace gnubase::engine
 				throw std::invalid_argument("a controller's quantizeOrigin needs position, movedTo and note");
 			const ControllerQuantizeOrigin parsed{origin->at("position").get<time::Ticks>(),
 				origin->at("movedTo").get<time::Ticks>(), origin->at("note").get<ObjectId>()};
-			if (parsed.position < 0 || parsed.movedTo < 0 || parsed.note == 0)
-				throw std::invalid_argument("a controller's quantizeOrigin needs positions from 0 and a note");
+			// The positions may lie before the part's start, where a split or sizing moved it since (#2957).
+			if (parsed.note == 0)
+				throw std::invalid_argument("a controller's quantizeOrigin needs a note");
 			controller.quantizeOrigin = parsed;
 		}
 		controller.muted = json.value("muted", false);

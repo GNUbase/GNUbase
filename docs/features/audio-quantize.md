@@ -40,6 +40,9 @@ version ([pool.md](pool.md)). Reset Quantize and the Slice Rules' Reset therefor
 a sample-rate conversion, bounded by the new end after a shorter relink. Saved crossfades scale each side with its own
 source file; saved snap points and fade outs stay within the new file and the restored event's fade room.
 
+A new sample rate of the project (`project.set`) moves both saved timings and slice origins on linear tracks with their
+events (#2957).
+
 Splitting a quantized event (`event.split`) gives each piece an origin of its own, so that resetting puts both back
 where they were and they tile again: the piece after the split was as far from its original, in samples, as the split
 is from where quantizing put the event, and its original offset and length are the recorded original's, cut where the

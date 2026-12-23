@@ -470,7 +470,14 @@ namespace gnubase::engine
 				}
 			}
 			for (auto& [controllerId, controller] : part.controllers)
+			{
 				update(controller.position, retime(controller.position));
+				if (controller.quantizeOrigin)
+				{
+					update(controller.quantizeOrigin->position, retime(controller.quantizeOrigin->position));
+					update(controller.quantizeOrigin->movedTo, retime(controller.quantizeOrigin->movedTo));
+				}
+			}
 			return moved;
 		};
 		std::set<ObjectId> changed;

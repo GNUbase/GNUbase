@@ -459,12 +459,12 @@ namespace gnubase::engine
 				part.patternOffset -= delta;
 			for (auto note = part.notes.begin(); note != part.notes.end();)
 			{
-				note->second.position += delta;
+				moveWithOrigin(note->second, delta);
 				note = note->second.position < 0 ? part.notes.erase(note) : std::next(note);
 			}
 			for (auto controller = part.controllers.begin(); controller != part.controllers.end();)
 			{
-				controller->second.position += delta;
+				moveWithOrigin(controller->second, delta);
 				controller =
 					controller->second.position < 0 ? part.controllers.erase(controller) : std::next(controller);
 			}
@@ -751,7 +751,7 @@ namespace gnubase::engine
 		}
 
 		// The notes with their expression and the controllers, hidden ones too, at newLength / length times their
-		// distance from the part's start.
+		// distance from the part's start; where they were before quantizing goes with them.
 		void stretchContents(const Project& project, MidiPart& part, time::Ticks length, time::Ticks newLength)
 		{
 			const auto longest = static_cast<double>(longestPosition(project, time::TimeBase::Musical));
@@ -760,16 +760,32 @@ namespace gnubase::engine
 				return std::llround(std::min(
 					static_cast<double>(at) * static_cast<double>(newLength) / static_cast<double>(length), longest));
 			};
+			const auto stretch = [&moved](time::Ticks& position, time::Ticks& noteLength)
+			{
+				const time::Ticks start = moved(position);
+				noteLength = std::max<time::Ticks>(moved(position + noteLength) - start, 1);
+				position = start;
+			};
 			for (auto& [id, note] : part.notes)
 			{
-				const time::Ticks start = moved(note.position);
 				for (ExpressionPoint& point : note.expressions)
-					point.position = moved(note.position + point.position) - start;
-				note.length = std::max<time::Ticks>(moved(note.position + note.length) - start, 1);
-				note.position = start;
+					point.position = moved(note.position + point.position) - moved(note.position);
+				stretch(note.position, note.length);
+				if (note.origin)
+				{
+					stretch(note.origin->original.position, note.origin->original.length);
+					stretch(note.origin->quantized.position, note.origin->quantized.length);
+				}
 			}
 			for (auto& [id, controller] : part.controllers)
+			{
 				controller.position = moved(controller.position);
+				if (controller.quantizeOrigin)
+				{
+					controller.quantizeOrigin->position = moved(controller.quantizeOrigin->position);
+					controller.quantizeOrigin->movedTo = moved(controller.quantizeOrigin->movedTo);
+				}
+			}
 		}
 
 		void setStretched(Project& project, const Item& item, const time::Position& to, bool movesStart,
@@ -909,6 +925,15 @@ namespace gnubase::engine
 		bool inside(const Project& project, const time::Position& start, int64_t end, time::Samples at)
 		{
 			return at > samples(project, start) && at < samples(project, {start.base, end});
+		}
+
+		// Points a controller that quantizing moved with a note at the note's new id, if newIds has one, by the old.
+		void followNote(Controller& controller, const std::map<ObjectId, ObjectId>& newIds)
+		{
+			if (!controller.quantizeOrigin)
+				return;
+			if (const auto found = newIds.find(controller.quantizeOrigin->note); found != newIds.end())
+				controller.quantizeOrigin->note = found->second;
 		}
 
 		// Splits an item at a position in samples and returns the new item after it, or nothing if the position
@@ -1060,14 +1085,15 @@ namespace gnubase::engine
 			right.patternOffset = part.pattern != 0 ? part.patternOffset + offset : 0; // it continues the pattern
 			right.independent = part.independent;
 			right.fromHitpoints = part.fromHitpoints;
+			std::map<ObjectId, ObjectId> newIds; // of the notes that go into the part after the split
 			for (auto it = part.notes.begin(); it != part.notes.end();)
 			{
 				Note& note = it->second;
 				if (note.position >= offset)
 				{
 					Note moved = note;
-					moved.id = project.newId();
-					moved.position -= offset;
+					moved.id = newIds[note.id] = project.newId();
+					moveWithOrigin(moved, -offset);
 					right.notes[moved.id] = moved;
 					it = part.notes.erase(it);
 					continue;
@@ -1084,6 +1110,8 @@ namespace gnubase::engine
 			}
 			for (auto it = part.controllers.begin(); it != part.controllers.end();)
 			{
+				// One that quantizing moved with a note still names it, also a note that stays before the split.
+				followNote(it->second, newIds);
 				if (it->second.position < offset)
 				{
 					++it;
@@ -1091,7 +1119,7 @@ namespace gnubase::engine
 				}
 				Controller moved = it->second;
 				moved.id = project.newId();
-				moved.position -= offset;
+				moveWithOrigin(moved, -offset);
 				right.controllers[moved.id] = std::move(moved);
 				it = part.controllers.erase(it);
 			}
@@ -1638,6 +1666,7 @@ namespace gnubase::engine
 					part.patternOffset = 0;
 				}
 				int64_t end = part.position.value + part.length;
+				std::map<ObjectId, ObjectId> gluedIds; // the notes' new ids, by the old ones
 				for (size_t i = 1; i < items.size(); ++i)
 				{
 					const MidiPart& other = *items[i].part;
@@ -1646,26 +1675,37 @@ namespace gnubase::engine
 					const int velocity = other.velocity - part.velocity;
 					const std::map<ObjectId, Note> notes = notesOf(other);
 					const midi::PressedNotes pressed(notes, anyChannel);
+					std::map<ObjectId, ObjectId> newIds; // of this part alone: shared copies have the same ids
 					for (const auto& [id, each] : notes)
 					{
 						Note note = each;
-						note.id = project.newId();
-						note.position += offset;
+						note.id = newIds[id] = project.newId();
+						moveWithOrigin(note, offset);
 						note.pitch = static_cast<uint8_t>(note.pitch + playedShift(other, each.position));
 						if (velocity != 0) // else it keeps its 16 bits
+						{
 							note.velocity = gluedVelocity(note.velocity, velocity);
+							if (note.origin)
+								for (NoteTiming* timing : {&note.origin->original, &note.origin->quantized})
+									timing->velocity = gluedVelocity(timing->velocity, velocity);
+						}
 						part.notes[note.id] = note;
 					}
+					gluedIds.insert(newIds.begin(), newIds.end());
 					for (const auto& [id, each] : other.controllers)
 					{
 						Controller controller = each;
 						controller.id = project.newId();
-						controller.position += offset;
+						moveWithOrigin(controller, offset);
+						followNote(controller, newIds);
 						if (each.type == ControllerType::PolyPressure)
 							controller.number = static_cast<uint8_t>(each.number + pressureShift(other, pressed, each));
 						part.controllers[controller.id] = std::move(controller);
 					}
 				}
+				// Those moved with a note that a split had put into another part.
+				for (auto& [id, controller] : part.controllers)
+					followNote(controller, gluedIds);
 				part.length = end - part.position.value;
 			}
 			for (size_t i = 1; i < items.size(); ++i)
@@ -2073,6 +2113,7 @@ namespace gnubase::engine
 				Controller added = *controller;
 				added.id = project.newId();
 				added.position = 0;
+				added.quantizeOrigin.reset(); // a new event, which quantizing hasn't moved
 				after.controllers[added.id] = std::move(added);
 			}
 		}

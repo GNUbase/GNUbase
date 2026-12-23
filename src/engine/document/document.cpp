@@ -141,6 +141,26 @@ namespace gnubase::engine
 		renumber(project, part);
 	}
 
+	void moveWithOrigin(Note& note, time::Ticks by)
+	{
+		note.position += by;
+		if (note.origin)
+		{
+			note.origin->original.position += by;
+			note.origin->quantized.position += by;
+		}
+	}
+
+	void moveWithOrigin(Controller& controller, time::Ticks by)
+	{
+		controller.position += by;
+		if (controller.quantizeOrigin)
+		{
+			controller.quantizeOrigin->position += by;
+			controller.quantizeOrigin->movedTo += by;
+		}
+	}
+
 	Project newProject()
 	{
 		Project project;

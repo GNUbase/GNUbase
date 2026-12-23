@@ -2578,6 +2578,12 @@ namespace gnubase::engine
 	// (renumber), so that it no longer shares them.
 	void detach(Project& project, MidiPart& part);
 
+	// Moves a note or a controller by ticks in its part, as when the part's start moves or it goes into another part:
+	// where it was before quantizing, and where quantizing put it, move along, so that resetting still puts it back
+	// (#2957).
+	void moveWithOrigin(Note& note, time::Ticks by);
+	void moveWithOrigin(Controller& controller, time::Ticks by);
+
 	// What is wrong with a bus of the project, or empty: its number of ports, a child bus's parent and channels.
 	std::string busProblem(const Project& project, const Bus& bus);
 
