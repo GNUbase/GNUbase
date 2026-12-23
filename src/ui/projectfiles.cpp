@@ -2,8 +2,10 @@
 #include "ui/projectfiles.h"
 
 #include "platform/log.h"
+#include "platform/text.h"
 #include "ui/localization.h"
 #include "ui/meterpanel.h"
+#include "ui/rmlui.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -24,6 +26,7 @@
 #include <initializer_list>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -810,6 +813,8 @@ namespace gnubase::ui
 	{
 		m_shell.onQuitRequest({});
 		m_shell.onSignalQuit({});
+		if (const Window* main = mainWindow())
+			main->context().RemoveEventListener(g_fileDropEvent, this, true);
 		dropWaitingError();
 		if (Rml::Element* dialog = m_dialog.get())
 		{
@@ -1946,6 +1951,11 @@ namespace gnubase::ui
 	// event and unloading, and the dialogs that keep a failed auto save's error away hiding or unloading.
 	void ProjectFiles::ProcessEvent(Rml::Event& event)
 	{
+		if (event.GetType() == g_fileDropEvent)
+		{
+			dropped(event);
+			return;
+		}
 		if (event.GetId() == Rml::EventId::Unload && cancelBackupOf(event.GetCurrentElement()))
 			return;
 		if (event.GetId() == Rml::EventId::Hide || event.GetId() == Rml::EventId::Unload)
@@ -2443,6 +2453,33 @@ namespace gnubase::ui
 	{
 		unlessUnsaved(window,
 			[this, file, done = reportFailure(window)] { m_binding.send("project.load", {{"path", file}}, done); });
+	}
+
+	void ProjectFiles::takeDrops()
+	{
+		// Before the document under the mouse gets them.
+		if (const Window* main = mainWindow())
+			main->context().AddEventListener(g_fileDropEvent, this, true);
+	}
+
+	void ProjectFiles::dropped(Rml::Event& event)
+	{
+		std::istringstream files(event.GetParameter<Rml::String>("files", ""));
+		std::string project;
+		for (std::string file; project.empty() && std::getline(files, file);)
+			if (text::asciiLower(std::filesystem::u8path(file).extension().u8string()) == ".dawproject")
+				project = file;
+		if (project.empty())
+			return;
+		event.StopImmediatePropagation();
+		if (Rml::Element* dialog = m_dialog.get())
+		{
+			if (dialog->GetElementById("start-screen") == nullptr)
+				return;
+			closeDialog("cancel");
+		}
+		if (Window* main = mainWindow())
+			openFile(*main, project);
 	}
 
 	void ProjectFiles::closeProject(WindowId window)

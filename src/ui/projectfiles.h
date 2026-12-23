@@ -77,6 +77,10 @@ namespace gnubase::ui
 		// asks about unsaved changes first. For a document's Lua, gnubase.ui.openProject{path = file}, such as the
 		// arranger editor's Open New Projects after arranger.flatten wrote the new projects.
 		void openFile(Window& window, const std::string& file);
+		// Opens the first project file (.dawproject) dropped on the main window, wherever in it, as openFile does,
+		// instead of what the drop would do there: the other files of the drop aren't imported. The start screen closes
+		// for it; while another project dialog is open, nothing happens (#2931).
+		void takeDrops();
 		// Sends command with parameters once the user agreed to discard the project's unsaved changes, asking in
 		// the window as File > New Project does (unlessUnsaved): for a command that replaces the open project, such
 		// as the Convert Tracks dialogs' Create New Project, so that unsaved edits aren't lost without a question.
@@ -131,6 +135,7 @@ namespace gnubase::ui
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
+		void dropped(Rml::Event& event); // files, on the main window
 		// Opens one of the dialogs in the window, modal: shown runs with its document once it opened, or with null if
 		// it can't, and closed when it closes, with its result. One at a time: while another one is open it waits until
 		// that closed or went with its window (openWaiting), unless that is a failed auto save's error, which makes

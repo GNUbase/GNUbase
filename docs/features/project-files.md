@@ -248,6 +248,18 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   ([main-menu.md](main-menu.md)). Choosing one opens it through the same unsaved changes question and load path as File
   > Open and the start screen (`ui::RecentProjectsMenu`). It follows saves, opens, new projects and projects forgotten
   elsewhere.
+- **Window titles** (#2932). The main window's title is the project's name and GNUbase, `Song - GNUbase`, with `*` after
+  the name while the project has unsaved changes; every other window has its own title and then the project's,
+  `Mixer - Song*`. `ProjectFiles` follows `project.titleChanged` and gives the shell what makes a window's title of its
+  own (`Shell::setTitles`, the texts `window.mainTitle` and `window.title`), also for windows opened later. `ui_windows`
+  lists the titles.
+- **Project files from outside** (#2931, reference manual p. 131). `gnubase Song.dawproject` opens the project as
+  `--project` does, so that Open with and a double click in a file manager can start GNUbase with it; a second file is
+  refused. The Linux packages' desktop entry takes a file and has the MIME type `application/x-dawproject` for
+  `*.dawproject` ([packaging/obs](../../packaging/obs/README.md)). A `.dawproject` file dropped anywhere on the main
+  window opens as File > Open's file does, with the unsaved changes question; the first of several does, and other
+  files dropped with it aren't imported. It closes the start screen; while another project dialog is open, nothing
+  happens.
 - **New files on Revert.** After the unsaved changes question, `file.revert` asks `project.newFiles`. If there are
   any, the dialog `revert-files.rml` names them and asks: Delete and Keep both revert, with and without
   `deleteNewFiles`; Cancel or Escape leaves the project and the files as they are. Without new files it reverts at once.
