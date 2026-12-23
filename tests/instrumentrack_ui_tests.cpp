@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "testutils/pseudoaudit.h"
 #include "uiapp.h"
 
@@ -7,6 +8,10 @@
 #include "ui/docking.h"
 #include "ui/pseudolocale.h"
 #include "ui/tracklist.h"
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -1613,23 +1618,31 @@ TEST_CASE("the instrument panel's Default Preset opens the preset library", "[ui
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+namespace
+{
+	// Makes an instrument of the test format known and runs it in this process: the tests of the rack don't depend on
+	// how fast a plugin host process starts.
+	void useTestInstrument(test::UiApp& app, const std::string& name)
+	{
+		app.engine().setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/, plugin::Host& host)
+			{ return testformat::createTestPlugin(plugin, host); });
+		plugin::Descriptor descriptor;
+		descriptor.id = "test:" + name;
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test." + name;
+		descriptor.name = "GNUbase Test " + name;
+		descriptor.vendor = "GNUbase";
+		descriptor.version = "1";
+		descriptor.features = {"instrument"};
+		app.engine().pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
+	}
+}
+
 TEST_CASE("the rack's Input Options activate a hosted instrument's outputs", "[ui]")
 {
 	// Reference manual p. 987: Activate Outputs, in the Input/Output Options menu of an instrument with several.
 	test::UiApp app({1024, 684});
-	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-	const test::TempDir dir;
-	const std::filesystem::path file = dir.path() / "multioutput.test";
-	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
-	app.call("plugins.scan", {{"paths", Json::array({file.u8string()})}, {"timeout", 30000}});
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			const Json plugins = app.call("plugins.get");
-			return std::any_of(plugins.at("plugins").begin(), plugins.at("plugins").end(),
-				[](const Json& plugin) { return plugin.at("id") == "test:multioutput"; });
-		},
-		std::chrono::seconds(30)));
+	useTestInstrument(app, "multioutput");
 	const Json kit = app.call("track.add", {{"type", "instrument"}, {"name", "Kit"}});
 	const Json channel = kit.at("channel").at("id");
 	app.call("channel.set", {{"channel", channel}, {"instrument", "test:multioutput"}});
@@ -1664,18 +1677,7 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 {
 	test::UiApp app({1024, 684});
 	app.setDpRatio(1.0F);
-	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-	const test::TempDir dir;
-	const std::filesystem::path file = dir.path() / "synth.test";
-	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
-	app.call("plugins.scan", {{"paths", Json::array({file.u8string()})}, {"timeout", 30000}});
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			const Json plugins = app.call("plugins.get");
-			return std::any_of(plugins.at("plugins").begin(), plugins.at("plugins").end(),
-				[](const Json& plugin) { return plugin.at("id") == "test:synth"; });
-		}));
+	useTestInstrument(app, "synth");
 	const Json added = app.call("track.add", {{"type", "instrument"}});
 	const Json channel = added.at("channel").at("id");
 	app.call("channel.set", {{"channel", channel}, {"instrument", "test:synth"}});

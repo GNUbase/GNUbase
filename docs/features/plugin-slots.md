@@ -212,8 +212,9 @@ and `file`. `plugin.setDefaultPreset` refuses a preset that doesn't exist. The d
 slot of a plugin that has a default preset with the preset's state in the same undo step as the creation; a missing or
 unreadable preset file leaves the slot at the plugin's defaults. A hosted instrument starts with its plugin's default
 preset in the same way, in the undo step of the `track.add`, `instrument.createRack` or `channel.set` that loads it, as
-the channel's `instrumentState`. `plugin.presets` marks the default preset with `default`. `plugin.removePreset` also clears the default when it
-removed that plugin's default, and the commands announce `plugin.presetsChanged` with the plugin id.
+the channel's `instrumentState`. `plugin.presets` marks the default preset with `default`. `plugin.removePreset` also
+clears the default when it removed that plugin's default, and the commands announce `plugin.presetsChanged` with the
+plugin id.
 
 `plugin.compare` (`slot`) switches a slot between its A and B settings (reference manual pp. 565-566) as a background
 job and returns its job. It saves the live plugin's state with the duplicate state context: on the first switch into
@@ -546,10 +547,11 @@ the divider is after every slot.
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - Favorites of plugin presets, and for insert slots renaming in the UI and a full preset browser including the Inserts
   section header's FX chain preset controls, are not in this slice (#113); FX chain presets work through the engine API,
-  and the insert rack offers each insert slot's presets in its control panel's Preset Management pop-up. The A/B settings' and default preset's UI controls (the effect control panel's A/B
-  button, Apply current settings to A and B, and Default Preset menu item) and key commands are not in this slice
-  either. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`, `instrument.savePreset` and
-  `instrument.loadPreset` for their programs and sounds.
+  and the insert rack offers each insert slot's presets in its control panel's Preset Management pop-up. The A/B
+  settings' and default preset's UI controls (the effect control panel's A/B button, Apply current settings to A and B,
+  and Default Preset menu item) and key commands are not in this slice either. The built-in instruments keep
+  `instrument.loadProgram`, `instrument.presets`, `instrument.savePreset` and `instrument.loadPreset` for their programs
+  and sounds.
 
 ## Files
 

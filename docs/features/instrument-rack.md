@@ -449,7 +449,7 @@ hides, shows and closes two panels through the menu commands and checks their ch
 The third-party instrument tests in `tests/instrumentrack_ui_tests.cpp` scan the test plugins and check that the
 selector lists the scanned instrument while leaving the scanned effect out, searches it by name, loads it through
 `channel.set`, follows hiding and the active collection, and checks that Add Rack Instrument lists it and creates a
-return with it. Its hosted preset browser test scans the test synth with factory presets, waits for background discovery
+return with it. Its hosted preset browser test uses the test synth with factory presets, waits for background discovery
 in the open browser, loads factory and saved user presets with attributes, removes a user preset, follows presets saved
 and removed by another client, and checks the disabled Rename, Default and factory Remove buttons.
 `tests/instrumenthosting_tests.cpp` checks that `instrument.createRack` accepts an offered plugin instrument and refuses
@@ -463,3 +463,7 @@ with a hosted instrument's state and reads the state's parameter values back, cr
 hosted instrument and plays a note from its MIDI track into it, and renders a latency tone beside a plain tone to check
 that instrument latency is delay-compensated, and lists, saves, loads, steps and removes its presets through its
 channel id.
+
+The hosted instrument tests run the test format's plugins in the test process: Input Options lists a multi-output
+instrument's further outputs, activates one, which adds its return's track but no rack entry, and deactivates it again;
+the preset browser loads, saves, renames, removes and makes default a hosted instrument's user presets.
