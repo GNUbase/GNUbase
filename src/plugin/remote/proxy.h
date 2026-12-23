@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -312,7 +313,8 @@ namespace gnubase::plugin::remote
 		bool resync(Binding& binding, const EventList* in, uint32_t& count) noexcept;
 		bool flushResync(Binding& binding);
 		// What became of a block: the plugin's status, Error unless it was answered in time; whether it went to the
-		// host, and whether it went but its answer came too late, which the next block's wait drops.
+		// host, and whether it went but its answer came too late, of which the next block's wait keeps only the
+		// plugin's parameter changes and gestures (keepLate).
 		struct Exchanged
 		{
 			ProcessStatus status = ProcessStatus::Error;
@@ -321,6 +323,11 @@ namespace gnubase::plugin::remote
 		};
 		Exchanged exchange(
 			Binding& binding, const Process* process, uint32_t flags, const EventList& in, EventList* out) noexcept;
+		// Waits for the answer to block `sequence` like ipc::Connection::waitForAnswer, but first takes what late
+		// answers to older blocks carry.
+		ipc::WaitResult waitForAnswer(
+			ipc::Connection& audio, uint64_t sequence, std::chrono::nanoseconds timeout) noexcept;
+		bool keepLate(ipc::Connection& audio, uint32_t eventCount) noexcept;
 		void missed(Binding& binding, std::chrono::steady_clock::time_point sent) noexcept;
 		void keep(Binding& binding, const EventList& in) noexcept;
 		bool sendEvents(ipc::Connection& audio, const EventList& events, uint32_t& count) noexcept;
@@ -392,6 +399,15 @@ namespace gnubase::plugin::remote
 		// ones.
 		std::unique_ptr<std::atomic<bool>[]> m_changed;
 		std::atomic<bool> m_rescanning{false};
+		// The plugin's texts for the values asked for since anything that a text may depend on last changed: a
+		// parameter's value, the channel's info, what the plugin notified or the instance. m_textSerial counts those
+		// changes.
+		static constexpr size_t g_maxTexts = 4096;
+		static constexpr size_t g_maxLateEvents = 512;
+		std::atomic<uint64_t> m_textSerial{0};
+		mutable std::mutex m_textMutex; // guards the two below
+		mutable std::map<std::pair<uint32_t, double>, std::string> m_texts;
+		mutable uint64_t m_textsSerial = 0; // m_textSerial when m_texts was filled
 		// Whether the last value or text conversion got no answer from the host.
 		mutable std::atomic<bool> m_textUnanswered{false};
 
@@ -421,6 +437,8 @@ namespace gnubase::plugin::remote
 		std::atomic<bool> m_stopSent{false};               // the last stop's block reached the host, maybe late
 		std::vector<std::byte> m_message;                  // one audio message, sent or read back
 		const EventList m_noEvents;                        // the events of blocks without frames
+		// The parameter changes and gestures of answers that came too late, for the next block's output events.
+		EventList m_lateEvents{g_maxLateEvents};
 
 		// The first failure and whether this instance caused it: a Failure in the low bits, g_failureCaused above them.
 		std::atomic<uint8_t> m_failure{0};

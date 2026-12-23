@@ -41,6 +41,7 @@ namespace gnubase::engine::plugins
 	{
 		m_ports = plugin::extension<plugin::AudioPorts>(*m_plugin);
 		m_latency = plugin::extension<plugin::Latency>(*m_plugin);
+		m_waitingEnds.reserve(graph::g_maxEventsPerBlock);
 		captureParameters();
 	}
 
@@ -268,6 +269,7 @@ namespace gnubase::engine::plugins
 		m_plugin->deactivate();
 		m_active = false;
 		m_started = false;
+		endGestures(m_lastStamp);
 		m_activeRate.store(0.0, std::memory_order_relaxed);
 		m_activeFrames.store(0, std::memory_order_relaxed);
 	}
@@ -278,6 +280,7 @@ namespace gnubase::engine::plugins
 		if (!m_plugin)
 			return;
 		deactivate();
+		endGestures(m_lastStamp); // of an inactive plugin's editor
 		m_plugin = nullptr;
 		m_ports = nullptr;
 		m_latency = nullptr;
@@ -330,7 +333,7 @@ namespace gnubase::engine::plugins
 		return loaded;
 	}
 
-	void PluginSlot::setParameters(const std::map<uint32_t, double>& values)
+	bool PluginSlot::setParameters(const std::map<uint32_t, double>& values)
 	{
 		const std::scoped_lock lock(m_parameterDataMutex);
 		bool changed = false;
@@ -350,6 +353,26 @@ namespace gnubase::engine::plugins
 		}
 		if (changed)
 			m_changes.fetch_add(1, std::memory_order_release);
+		return changed;
+	}
+
+	void PluginSlot::flushParameters()
+	{
+		rt::assertNotRealtime("PluginSlot::flushParameters");
+		if (!m_plugin || m_active || (failed() && gone()))
+			return;
+		auto* params = plugin::extension<plugin::Params>(*m_plugin);
+		if (params == nullptr)
+			return;
+		// No block uses the event lists while the plugin is inactive.
+		do
+		{
+			m_eventsIn.clear();
+			m_eventsOut.clear();
+			addParameterChanges();
+			params->flushParams(m_eventsIn, m_eventsOut);
+			reportParameterChanges(nullptr);
+		} while (!m_eventsIn.empty() && m_seenChanges != m_changes.load(std::memory_order_acquire));
 	}
 
 	void PluginSlot::allocate(bool input, uint32_t maxFrames)
@@ -807,7 +830,11 @@ namespace gnubase::engine::plugins
 		const bool failed = status == plugin::ProcessStatus::Error || m_outputs.empty();
 		m_failed.store(failed, std::memory_order_relaxed);
 		// What the plugin changed and the gestures it opened and closed, for the document and touch automation.
-		reportParameterChanges(context);
+		reportParameterChanges(&context);
+		if (status == plugin::ProcessStatus::Error && gone())
+			endGestures(m_lastStamp);
+		else
+			m_lastStamp = stampAt(context, context.frames - 1);
 		if (failed)
 			silence(context);
 		else
@@ -859,11 +886,52 @@ namespace gnubase::engine::plugins
 		return stamp;
 	}
 
-	void PluginSlot::reportParameterChanges(const graph::ProcessContext& context) noexcept
+	bool PluginSlot::gone() const noexcept
+	{
+		const auto* remote = dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get());
+		return remote == nullptr || remote->failure() != plugin::remote::Failure::None;
+	}
+
+	bool PluginSlot::report(const ParameterChange& change) noexcept
+	{
+		if (m_waitingEnds.empty() && m_changeQueue->tryPush(change))
+			return true;
+		if (change.kind == ParameterChange::Kind::GestureEnd && m_waitingEnds.size() < m_waitingEnds.capacity())
+		{
+			m_waitingEnds.push_back(change);
+			return true;
+		}
+		++m_droppedChanges;
+		return false;
+	}
+
+	void PluginSlot::endGestures(const TransportStamp& stamp) noexcept
+	{
+		if (m_changeQueue == nullptr)
+			return;
+		for (const auto& [id, index] : m_parameterIndex)
+		{
+			if (m_openGestures[index] == 0)
+				continue;
+			ParameterChange end;
+			end.slot = m_slot;
+			end.kind = ParameterChange::Kind::GestureEnd;
+			end.parameter = id;
+			end.stamp = stamp;
+			end.gesture = m_openGestures[index];
+			if (report(end))
+				m_openGestures[index] = 0;
+		}
+	}
+
+	void PluginSlot::reportParameterChanges(const graph::ProcessContext* context) noexcept
 	{
 		if (m_changeQueue == nullptr)
 			return;
 		const size_t droppedBefore = m_droppedChanges;
+		const auto sent = std::find_if_not(m_waitingEnds.begin(), m_waitingEnds.end(),
+			[this](const ParameterChange& end) { return m_changeQueue->tryPush(end); });
+		m_waitingEnds.erase(m_waitingEnds.begin(), sent);
 		for (const plugin::Event& event : m_eventsOut)
 		{
 			if (event.space != plugin::g_coreEventSpace)
@@ -875,7 +943,8 @@ namespace gnubase::engine::plugins
 			change.slot = m_slot;
 			change.parameter = event.param;
 			change.value = event.value;
-			change.stamp = stampAt(context, event.offset);
+			if (context != nullptr)
+				change.stamp = stampAt(*context, event.offset);
 			change.record = (event.flags & plugin::Event::DontRecord) == 0;
 			const auto found = std::lower_bound(m_parameterIndex.begin(), m_parameterIndex.end(), event.param,
 				[](const std::pair<uint32_t, uint32_t>& entry, uint32_t id) { return entry.first < id; });
@@ -885,9 +954,15 @@ namespace gnubase::engine::plugins
 			{
 			case plugin::EventType::ParamGestureBegin:
 				change.kind = ParameterChange::Kind::GestureBegin;
+				if (known && m_openGestures[index] != 0) // its end got lost
+				{
+					ParameterChange end = change;
+					end.kind = ParameterChange::Kind::GestureEnd;
+					end.gesture = m_openGestures[index];
+					report(end);
+					m_openGestures[index] = 0;
+				}
 				change.gesture = ++m_nextGesture;
-				if (known)
-					m_openGestures[index] = change.gesture;
 				break;
 			case plugin::EventType::ParamGestureEnd:
 				change.kind = ParameterChange::Kind::GestureEnd;
@@ -903,8 +978,9 @@ namespace gnubase::engine::plugins
 					change.gesture = m_openGestures[index];
 				break;
 			}
-			if (!m_changeQueue->tryPush(change))
-				++m_droppedChanges;
+			// A gesture whose begin the engine never gets isn't one: its values are changes of their own.
+			if (report(change) && change.kind == ParameterChange::Kind::GestureBegin && known)
+				m_openGestures[index] = change.gesture;
 		}
 		// Logged once while it lasts, so that a steady overflow doesn't fill the logger's queue.
 		const bool dropping = m_droppedChanges > droppedBefore;

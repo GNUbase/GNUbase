@@ -629,7 +629,9 @@ namespace gnubase::engine
 				// without a gesture of its own while one is open.
 				if (m_openPluginGestures > 0)
 					session = m_pluginGestureSession;
-				if (change.kind == plugins::ParameterChange::Kind::GestureEnd && m_openPluginGestures > 0)
+				// An end without a gesture had its begin dropped, so it was never counted.
+				if (change.kind == plugins::ParameterChange::Kind::GestureEnd && change.gesture != 0 &&
+					m_openPluginGestures > 0)
 					--m_openPluginGestures;
 			}
 			groups[{change.slot, change.parameter}].push_back({change, session});

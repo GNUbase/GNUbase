@@ -112,7 +112,10 @@ namespace gnubase::engine::plugins
 			processor->setBypass(wanted.bypass);
 			processor->setProcessMode(mode); // which activate passes on to the plugin
 			if (!wanted.active)
+			{
+				processor->flushParameters();
 				return {std::move(processor), "inactive"};
+			}
 			const bool active = sampleRate > 0.0 && processor->activate(sampleRate, maxFrames);
 			return {std::move(processor), active ? "active" : "failed"};
 		}
@@ -177,6 +180,7 @@ namespace gnubase::engine::plugins
 		// Preset and state loads whose job hasn't released its hold yet: their rescans wait, as the finish command
 		// brings the loaded parameters into the document.
 		std::atomic<uint32_t> pendingLoads{0};
+		std::atomic<bool> flushing{false}; // a job that flushes the inactive plugin's parameters waits (postFlush)
 
 		// Set by jobs, read by the command thread.
 		mutable std::mutex mutex;
@@ -256,6 +260,7 @@ namespace gnubase::engine::plugins
 					break;
 				case Action::Deactivate:
 					current->deactivate();
+					current->flushParameters();
 					set({current, "inactive"});
 					break;
 				case Action::Reactivate:
@@ -277,6 +282,19 @@ namespace gnubase::engine::plugins
 			}
 		}
 	};
+
+	void SlotInstances::postFlush(Shared& shared, const std::shared_ptr<Instance>& instance)
+	{
+		if (instance->flushing.exchange(true, std::memory_order_acq_rel))
+			return; // the job that waits does it
+		static_cast<void>(shared.jobs.run(
+			[instance]
+			{
+				instance->flushing.store(false, std::memory_order_release);
+				if (const std::shared_ptr<PluginSlot> processor = instance->currentProcessor())
+					processor->flushParameters();
+			}));
+	}
 
 	// What a slot's plugin asks of the engine. A restart takes the plugin out of the graph, deactivates it and
 	// activates it again. A parameter rescan re-reads the slot's parameters on the plugin's main thread and posts them
@@ -322,7 +340,14 @@ namespace gnubase::engine::plugins
 			instance->rescans.fetch_or(what, std::memory_order_release);
 			m_shared->changed();
 		}
-		void requestParamFlush() override {}
+		void requestParamFlush() override
+		{
+			// An active plugin reports its changes with its next block. While a plugin is inactive, it asks on its main
+			// thread, e.g. for a knob turned in its editor.
+			const std::shared_ptr<Instance> instance = m_instance.lock();
+			if (instance && !rt::isRealtimeContext() && !m_shared->closing)
+				postFlush(*m_shared, instance);
+		}
 
 		// HostGui: the plugin's editor asks its host to resize, show, hide or close its window. The engine records the
 		// change and announces it as an editor event; the host process's frame window (or the UI) follows the events.
@@ -562,8 +587,10 @@ namespace gnubase::engine::plugins
 			}
 			if (status == "loading" || !processor)
 				continue; // a job is on it, or there is no plugin
-			processor->setParameters(setParameters(slot));
+			const bool valuesChanged = processor->setParameters(setParameters(slot));
 			processor->setBypass(slot.bypass);
+			if (valuesChanged && status == "inactive")
+				postFlush(*m_shared, instance); // no block takes the values to the plugin
 			const bool restart = instance->restart->exchange(false);
 			const bool ready = status == "active" && processor->activeFor(sampleRate, maxFrames) && !restart;
 			if (slot.active && ready)

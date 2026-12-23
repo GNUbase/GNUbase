@@ -97,7 +97,12 @@ namespace gnubase::plugin::remote
 		void rescanAudioPorts() override { notify(Notification::RescanAudioPorts); }
 		void rescanNotePorts(uint32_t what) override { notify(Notification::RescanNotePorts, what); }
 		void rescanParams(uint32_t what) override { notify(Notification::RescanParams, what); }
-		void requestParamFlush() override { m_resultFlags.fetch_or(RequestParamFlush, std::memory_order_relaxed); }
+		void requestParamFlush() override
+		{
+			m_resultFlags.fetch_or(RequestParamFlush, std::memory_order_relaxed);
+			if (!m_processing.load(std::memory_order_acquire))
+				notify(Notification::ParamFlush); // no block carries the flag
+		}
 		void markStateDirty() override { notify(Notification::StateDirty); }
 		void latencyChanged() override { notify(Notification::LatencyChanged); }
 		void tailChanged() override { notify(Notification::TailChanged); }

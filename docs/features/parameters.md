@@ -50,6 +50,11 @@ then its defaults.
   don't overwrite the restored ones. A rescan asked for while a preset or state load is pending waits until the load's
   job has run its finish command or failed, which brings the loaded parameters into the document or leaves the
   instance unchanged, so the report doesn't become the undo step's previous state or wait forever.
+- **Plugins in slots that are off.** No block takes parameter changes to an inactive plugin, so the engine hands it the
+  values set with `parameter.set` with `Params::flushParams`, as a job on the plugin job thread: its editor, its texts
+  and the state it saves for a preset have them (a VST3 plugin's processor, and so its state, only with its next
+  block). A parameter the user changes in such a plugin's own editor
+  reaches the document the same way (`HostParams::requestParamFlush`), without writing automation.
 - **Hung or failed plugins.** A slot whose plugin has failed (`PluginSlot::failed()`, e.g. a crashed or hung host)
   isn't asked for value or text conversion, so its parameters use the generic texts. When a plugin in a host process
   gets no answer to one conversion query, the rest of that command's parameters of that plugin use the generic texts
@@ -101,4 +106,7 @@ then its defaults.
   back, adding a parameter while inactive, in process and through a host process, and a hosted instrument's values
   rescan taking the plugin's fresh values, a rescan the replaced plugin instance reported after undo being skipped, a
   rescan a preset load asked for arriving before its finish command not entering the undo step's previous state, and
-  overlapping preset loads or a failed A/B switch releasing their hold so a later rescan reaches the document.
+  overlapping preset loads or a failed A/B switch releasing their hold so a later rescan reaches the document. It also
+  covers the gestures a plugin leaves open: ended when its slot is switched off, when it fails or its host process is
+  gone, and after a full queue or a late block, and a slot that is off getting the values set and reporting its
+  plugin's own changes.
