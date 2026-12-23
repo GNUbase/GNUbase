@@ -389,9 +389,9 @@ channel's static value. All of this allocates nothing on the audio thread.
   device plays about 25 times a second: the cue thread posts `automation.syncValues` then, if any lane plays, so the
   audio thread does nothing for it. The project, its revision and its undo history stay as they are, and `parameter.get`
   keeps giving the static value. The mixer, the inspector, the track list, the insert slots' control panels and the
-  panels of built-in instruments show these values ([ui-engine-binding.md](ui-engine-binding.md)); a control being
-  dragged keeps the mouse's value, and a drag starts from the value shown, from which linked channels count too (`from`,
-  [link-groups.md](link-groups.md)).
+  panels of built-in instruments, and the quick controls in the inspector, the mixer and the instrument rack, show these
+  values ([ui-engine-binding.md](ui-engine-binding.md)); a control being dragged keeps the mouse's value, and a drag
+  starts from the value shown, from which linked channels count too (`from`, [link-groups.md](link-groups.md)).
 
 ## DAWproject
 
@@ -404,8 +404,7 @@ The CC Automation Setup settings are GNUbase-only data too and stay in that entr
 
 ## Not yet
 
-Nothing of the CC automation input (#2502, #2542) is left open. Quick controls show their parameters' static values, not
-what automation plays, and `quickControl.set` writes no automation.
+Nothing of the CC automation input (#2502, #2542) is left open.
 
 ## Checks
 
@@ -416,8 +415,11 @@ what automation plays, and `quickControl.set` writes no automation.
   where the lane plays another one; and in the app a fader dragged in touch mode punches out on release, faders, wheel
   turns and mute clicks write again after a cycle lap, the wheel lets go with the mouse still on the fader, a linked
   channel moves as the dragged fader does, a click writes a strip's switch, and faders, panners, send levels, mute
-  buttons and a bus's strip follow their lanes. The sampler's, the drum machine's and the insert slots' panels following
-  theirs are in those panels' UI tests.
+  buttons and a bus's strip follow their lanes, as do the quick controls in the inspector, the mixer and the instrument
+  rack, also for another track's parameter, which write and let go as well. The sampler's, the drum machine's and the
+  insert slots' panels following theirs are in those panels' UI tests.
+- `tests/automationwrite_tests.cpp`: among others, `quickControl.set` writing into the lane of its parameter, on the
+  track or another one, its `released` in touch mode, and the quick controls' remote control writing.
 - `tests/ccautomation_tests.cpp`: the CC Automation Setup settings' defaults, changes that are no undo step, the refusal
   of a global Use Global Settings, of a controller number out of range and of a controller listed twice, the refusal of
   a `editing.defaultCcAutomation` that lists a controller twice, the fallback to the factory settings when a stored

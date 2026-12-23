@@ -41,11 +41,12 @@ the cached project before the next one is read, so reused channel ids cannot kee
 
 Track Quick Controls on each slot expands eight existing track quick-control assignments, initially collapsed to keep
 compact rack windows usable. Assign parameters with the inspector or `quickControl.assign`; the rack reads them through
-`quickControl.list` and edits assigned values through `quickControl.set`. Unassigned or unavailable parameters show No
-Parameter. Continuous values use a value field and parameters with named options use a selector. A wheel or drag gesture
-is one undo step. Value replies update controls in place, keeping a gesture ahead of earlier replies. Channel-only steps
-query expanded slots without reading the full project. Closing the section stops these queries. These are track
-assignments, shared with the inspector, rather than a separate bank of global instrument quick controls.
+`quickControl.list` and edits assigned values with `parameter.set` on the slot's channel. Unassigned or unavailable
+parameters show No Parameter. Continuous values use a value field and parameters with named options use a selector. A
+wheel or drag gesture is one undo step. Value replies update controls in place, keeping a gesture ahead of earlier
+replies. Channel-only steps query expanded slots without reading the full project. Closing the section stops these
+queries. These are track assignments, shared with the inspector, rather than a separate bank of global instrument quick
+controls.
 
 Each loaded instrument also has its own up to 8 global (VST) quick controls (reference manual pp. 985–986,
 1089–1090), which the user doesn't assign: `quickControl.globalList` lists the instrument's defaults. A focus button

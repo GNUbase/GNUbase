@@ -723,3 +723,104 @@ TEST_CASE("faders, knobs and buttons move with their lanes, during playback and 
 		f.app.call("automationLane.set", {{"lane", lane.at("id")}, {"read", false}});
 	CHECK(shows(dragged, 0.0, false));
 }
+
+TEST_CASE("quick controls show what automation plays, also of another track's parameter", "[ui]")
+{
+	const std::string view = GENERATE("inspector", "mixer", "rack");
+	CAPTURE(view);
+	App f; // whose track's parameters are the other track's
+	const Json added =
+		f.app.call("track.add", {{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}});
+	const Json track = added.at("track").at("id");
+	const Json level = {{"type", "instrument"}, {"parameter", 0}};
+	const auto call = [&](const std::string& command, const Json& parameters)
+	{ return f.app.call(command, parameters); };
+	const Json own = addLane(call, "track", track, level, {point(0, 0.75, "step"), point(9600, 0.25, "step")});
+	const Json other = f.lane(volumeTarget(), {point(0, -6.0, "step"), point(9600, -20.0, "step")});
+	f.lane(muteTarget(), {point(0, 0.0, "step"), point(9600, 1.0, "step")});
+	const auto assign = [&](int slot, Json target)
+	{
+		target["track"] = f.track;
+		f.app.call("quickControl.assign", {{"track", track}, {"slot", slot}, {"target", target}});
+	};
+	f.app.call("quickControl.assign", {{"track", track}, {"slot", 0}, {"target", level}});
+	assign(1, volumeTarget());
+	assign(2, muteTarget());
+
+	const std::string rack = "#instrument-" + track.dump();
+	const std::string global = rack + " .instrument-global-value[slot=0]";
+	const auto control = [&](int slot)
+	{
+		const std::string number = std::to_string(slot);
+		if (view == "rack")
+			return rack + " .instrument-quick-value[slot=" + number + "]";
+		return (view == "mixer" ? "#lower-zone .mixer-channel[channel=" + added.at("channel").at("id").dump() + "]"
+								: std::string(".inspector")) +
+			" [control=quickControl-" + number + "-value]";
+	};
+	const auto click = [&](const std::string& selector)
+	{ f.app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {}); };
+	f.app.appUi().trackList()->select({track.get<uint64_t>()});
+	if (view == "inspector")
+	{
+		f.app.appUi().docking().open("inspector");
+	}
+	else if (view == "mixer")
+	{
+		click("#lower-zone #mixer-layout");
+		click("#mixer-layout-pane [setup-section=quickControls]");
+		f.app.ui().key(std::nullopt, "Escape");
+	}
+	else
+	{
+		f.app.keys().run("window.instrumentRack", Json::object(), f.app.main(), nullptr);
+		REQUIRE(f.app.waitUntil([&] { return f.count(rack + " .instrument-quick-toggle") == 1; }));
+		click(rack + " .instrument-quick-toggle");
+		click(rack + " .instrument-global-toggle"); // the instrument's own quick controls (pp. 1089-1090)
+		REQUIRE(f.app.waitUntil([&] { return f.count(global) == 1; }));
+	}
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.count(control(0)) == 1 && f.count(control(1)) == 1 && f.count(control(2)) == 1; }));
+	const auto shows = [&](double played, double volume, const std::string& muted)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				return test::controlValue(f.app, {}, control(0)) == Approx(played).margin(1e-3) &&
+					test::controlValue(f.app, {}, control(1)) == Approx(volume).margin(1e-3) &&
+					test::selectedOption(f.app, control(2)) == muted &&
+					(view != "rack" || test::controlValue(f.app, {}, global) == Approx(played).margin(1e-3));
+			});
+	};
+	CHECK(shows(0.75, -6.0, "Off"));
+	f.app.call("transport.locate", {{"position", 9600}});
+	CHECK(shows(0.25, -20.0, "On"));
+	f.app.call("transport.locate", {{"position", 0}});
+	CHECK(shows(0.75, -6.0, "Off"));
+	f.app.call("transport.play");
+	f.render(9700);
+	f.app.call("automation.syncValues"); // as the cue thread of a running device posts it
+	CHECK(shows(0.25, -20.0, "On"));
+
+	// A drag starts from the value shown, not from the static one, and keeps the mouse's while it goes on. With Write
+	// on it records, and letting go punches out in Touch mode (#2875).
+	f.app.call("automation.set", {{"writeMode", "touch"}});
+	const int slot = GENERATE(0, 1);
+	const double start = slot == 0 ? 0.25 : -20.0;
+	f.app.call("automationLane.set", {{"lane", slot == 0 ? own : other}, {"write", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	f.app.ui().move({}, {control(slot), 0, std::nullopt}, {}); // scrolls it into view
+	test::LateDrag drag(f.app, {}, control(slot));
+	const double dragged = drag.move(1, -1);
+	CHECK(dragged > start);
+	CHECK(dragged < start + (slot == 0 ? 0.2 : 5.0));
+	CHECK(f.writing());
+	f.render(4800);
+	f.app.call("automation.syncValues");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(drag.value() == Approx(dragged).margin(1e-3));
+	drag.release(false);
+	CHECK(f.app.waitUntil([&] { return !f.writing(); }));
+	CHECK(shows(0.25, -20.0, "On")); // the curves are back
+	f.app.call("transport.stop");
+}

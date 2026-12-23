@@ -7,6 +7,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <iterator>
 #include <map>
@@ -157,6 +160,18 @@ namespace gnubase::ui
 			before = *channel;
 		}
 		return levels;
+	}
+
+	engine::Json quickControlStep(const engine::Json& slot, const engine::Json& value)
+	{
+		if (!slot.contains("channel"))
+			return Json::array();
+		Json target = slot.at("target");
+		target.erase("track"); // another track's parameter is named by its channel
+		return Json::array({{{"command", "parameter.set"},
+			{"parameters",
+				{{"channel", slot.at("channel")}, {"target", std::move(target)},
+					{value.is_string() ? "text" : "value", value}}}}});
 	}
 
 	void ProjectReads::read(std::function<void(const engine::Result&)> done)
@@ -509,6 +524,31 @@ namespace gnubase::ui
 				if (each.at("target") == target)
 					return each.at("value").get<double>();
 		return std::nullopt;
+	}
+
+	Json EngineBinding::playingSlot(Json slot) const
+	{
+		if (!slot.contains("channel"))
+			return slot;
+		Json target = slot.at("target");
+		target.erase("track");
+		const std::optional<double> value = playing(slot.at("channel").get<uint64_t>(), target);
+		if (!value)
+			return slot;
+		slot["value"] = *value;
+		if (const Json& options = slot.at("options"); !options.empty())
+		{
+			const double index = std::round(*value - slot.at("minimum").get<double>());
+			slot["text"] =
+				options.at(static_cast<size_t>(std::clamp(index, 0.0, static_cast<double>(options.size() - 1))));
+		}
+		return slot;
+	}
+
+	bool EngineBinding::movedSlots(const Json& slots) const
+	{
+		return std::any_of(slots.begin(), slots.end(), [this](const Json& slot)
+			{ return slot.contains("channel") && !moved(slot.at("channel").get<uint64_t>()).empty(); });
 	}
 
 	const std::set<std::string>& EngineBinding::moved(uint64_t channel) const

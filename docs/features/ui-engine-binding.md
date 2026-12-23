@@ -33,10 +33,12 @@ events. The UI is one more client of the engine API, next to MCP and Lua, so it 
   `channel.set`, `bus.set` and `parameter.set`.
 - **What automation plays** (#2874). The binding keeps the newest `automation.values`. `playing(channel, key)` gives the
   JSON to show a channel's or bus's key from, the played values or else the static ones, `playing(channel, target)` one
-  parameter's played value, and `moved(channel)` the keys that the event being handed on changed, so that a view
-  updates only their controls. A control that shows a played value moves from there, not from the static value, so the
-  binding gives the first step of a gesture, and each click or choice, the played values of what it changes as `from`
-  (`channel.set`, `parameter.set`): linked channels then move by as much as the control did.
+  parameter's played value, and `moved(channel)` the keys that the event being handed on changed, so that a view updates
+  only their controls. A control that shows a played value moves from there, not from the static value, so the binding
+  gives the first step of a gesture, and each click or choice, the played values of what it changes as `from`
+  (`channel.set`, `parameter.set`): linked channels then move by as much as the control did. `playingSlot(slot)` is a
+  quick control slot with its parameter's played value and `movedSlots(slots)` whether one of them moved, on whichever
+  channel the parameter is (#2985).
 - **Controls ahead of the engine.** Views read the project again after each undo step (or take its events, below), and
   an answer that the engine gave before it had a control's newest step is older than the control. `sending(what)` is
   true while a step of `what` is in flight or waiting; a view that shows an answer in its handler, such as the mixer,
