@@ -463,10 +463,11 @@ TEST_CASE("a VST3 editor may take longer to create and attach than a quick call 
 TEST_CASE("a VST3 editor's run loop uses the host's timers and file descriptor watches", "[unit]")
 {
 	EditorHost host;
-	pluginhost::vst3::RunLoop loop;
+	// Before the loop, which releases what is still registered when it goes.
 	TestTimer timer;
 	TestTimer other;
 	TestWatch watch;
+	pluginhost::vst3::RunLoop loop;
 	CHECK(!loop.available());
 	CHECK(loop.registerTimer(&timer, 20) == vst::kResultFalse); // no host yet
 	CHECK(loop.registerEventHandler(&watch, 3) == vst::kResultFalse);
