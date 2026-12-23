@@ -595,6 +595,7 @@ namespace gnubase::engine
 			const time::Samples start = toSamples(project, part.position);
 			const time::Samples end =
 				toSamples(project, time::Position{part.position.base, part.position.value + part.length});
+			event.partEnd = end;
 			const auto frames = [ratio](time::Samples samples)
 			{ return static_cast<time::Samples>(std::llround(static_cast<double>(samples) / ratio)); };
 			if (const time::Samples cut = frames(start - event.start); cut > 0)

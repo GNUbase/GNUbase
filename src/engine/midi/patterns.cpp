@@ -419,6 +419,7 @@ namespace gnubase::engine::midi
 			findPattern(project, part.pattern);
 			const std::map<ObjectId, Note> played = playedNotes(project, part);
 			part.notes.clear();
+			part.hiddenNotes.clear();
 			for (auto [index, note] : played)
 			{
 				note.id = project.newId();

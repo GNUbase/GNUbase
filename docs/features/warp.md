@@ -82,10 +82,11 @@ stays when the tempo changes later, as a MIDI file import may change it ([file-i
 
 A project from another application, or without `gnubase.json`, gets the points of a `Warps` element in a clip of the
 event's own (`readWarps` in `dawproject.cpp`): in beats musical mode, with beat 0 of the definition at the content's
-first whole beat in the audio, the tempo of that beat and edited beats where the content's tempo bends; in seconds free
-warp markers, which keep the first point's audio where it is. The import doesn't take a stretch of the whole clip in
-seconds yet (#2975; the clip's ends stay put with markers). Such points, sections beyond the real-time range or a
-`playStart` and `duration` whose audio isn't within the file leave the event unwarped, as before. The event's fades
+first whole beat in the audio, the tempo of that beat and edited beats where the content's tempo bends; in seconds the
+clip's `stretch` where the points lie on a straight line (#2975), else free warp markers, which keep the first point's
+audio and the clip's ends where they are. Where the points move the clip's ends, or such markers would leave the
+real-time range, the markers come with the `stretch` from the first point to the last. Sections beyond the range or a
+`playStart` and `duration` whose audio isn't within the file leave the event unwarped. The event's fades
 keep what they played for, within its `fadeRoom`. Events of the same file whose warps come out the same share one clip,
 and when no event plays the file unwarped, that is the file's own clip, so the pool gets no unused clips.
 
@@ -190,9 +191,8 @@ positions following the warp (they show the unwarped clip), and the project wind
 following its warp within the event (it is stretched evenly), with the event's snap point, which it draws where the even
 stretch puts it while the engine snaps to it through the warp; event fades keep their length in clip frames; auditioning
 and scrubbing play warped events unstretched; flattening in offline mode; the audio within a map segment beyond the
-stretcher's range playing as long as the segment (the reader gets back onto the map at its end); a `Warps` element in
-seconds that stretches a whole clip, and one whose audio is in beats, on import, and in beats the points that bend
-between beats, as musical mode with free warp markers exports them (the import keeps the whole beats, so the markers are
+stretcher's range playing as long as the segment (the reader gets back onto the map at its end); a `Warps` element whose
+audio is in beats, on import, and in beats the points that bend between beats, as musical mode with free warp markers exports them (the import keeps the whole beats, so the markers are
 lost).
 
 ## Checks
@@ -221,8 +221,8 @@ tempo change, an undo and an edit of the event, and gone out of musical mode; ea
 `project.get`, its own or without one the project's at its earliest playing event, matching `definitionTempo` for clips
 with their own tempo, without one, used by two events at different tempos and unused; and `project.get`'s definition
 tempos in one pass, much faster than calling `definitionTempo` per clip on a project with 3000 clips and events; musical
-mode and warp markers through `project.xml`'s `Warps` alone, playing as before and musical mode still following the
-tempo, `Warps` whose audio isn't within the file, and two events of a file sharing its clip with a fade longer than the
+mode, warp markers, a stretch and both together through `project.xml`'s `Warps` alone, playing as before and musical
+mode still following the tempo, the fade times of a stretched crossfade there, `Warps` whose audio isn't within the file, and two events of a file sharing its clip with a fade longer than the
 clip; 4 warped events on the quality preset playing in real time without dropouts (`[realtime]`); an event sized with
 time stretch playing slower at the same pitch, also after a load, and unstretched again; the stretch with warp markers
 and their limits, in musical mode with a tempo change, taken into the clip's tempo and into a definition from the tempo.

@@ -714,22 +714,25 @@ namespace gnubase::engine::midi
 		{
 			Json changed = Json::array();
 			Json controllers = Json::array();
-			for (const Target& target : targets(project, context.parameters()))
-			{
-				std::set<ObjectId> resetting;
+			const std::vector<Target> all = targets(project, context.parameters());
+			// Of every part: a split leaves a controller in another part than the note it was moved with (#2957).
+			std::set<ObjectId> resetting;
+			for (const Target& target : all)
 				for (const ObjectId id : target.notes)
 				{
 					const Note& note = target.part->notes.at(id);
 					if (note.origin && note.origin->quantized.position == note.position)
 						resetting.insert(id);
 				}
+			for (const Target& target : all)
+			{
 				Json moved = Json::array();
 				for (auto& [id, controller] : target.part->controllers)
 					if (controller.quantizeOrigin && resetting.count(controller.quantizeOrigin->note) != 0)
 					{
 						const bool back = controller.position == controller.quantizeOrigin->movedTo;
 						if (back)
-							controller.position = controller.quantizeOrigin->position;
+							controller.position = std::max<time::Ticks>(controller.quantizeOrigin->position, 0);
 						controller.quantizeOrigin.reset();
 						if (back)
 						{

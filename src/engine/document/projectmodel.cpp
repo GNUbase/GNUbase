@@ -668,15 +668,28 @@ namespace gnubase::engine
 	void changeSampleRate(Project& project, double sampleRate, CommandContext* context)
 	{
 		const double factor = sampleRate / project.sampleRate;
+		const auto rescalePosition = [factor](time::Position& position)
+		{
+			if (position.base == time::TimeBase::Linear)
+				position.value = rescale(position.value, factor);
+		};
 		// Only linear positions are in samples; the inactive versions' events and parts change without an event, since
 		// nothing shows them. An audio event's offset and length stay: they are frames of its file.
 		forEveryEventAndPart(
 			project,
 			[&](AudioEvent& event, bool plays)
 			{
+				// Where it was before quantizing and before slicing too, which resetting puts it back to (#2957).
+				if (event.quantizeOrigin)
+				{
+					rescalePosition(event.quantizeOrigin->original.position);
+					rescalePosition(event.quantizeOrigin->quantized.position);
+				}
+				if (event.sliceOrigin)
+					rescalePosition(event.sliceOrigin->timing.position);
 				if (event.position.base != time::TimeBase::Linear)
 					return;
-				event.position.value = rescale(event.position.value, factor);
+				rescalePosition(event.position);
 				if (context != nullptr && plays)
 					context->emit("audioEvent.changed", {{"event", toJson(event)}});
 			},
