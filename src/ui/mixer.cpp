@@ -741,9 +741,11 @@ namespace gnubase::ui
 				for (const Json& bus : *busses)
 					if (bus.at("id") == next && bus.at("direction") == "output" && bus.at("parent") != 0)
 						pending.push_back(bus.at("parent").get<uint64_t>());
-			// The channels that record next's audio play after it, as its output and sends do.
+			// The channels that record next's audio play after it, as its output and sends do, and so do the returns
+			// that play further outputs of its instrument (#73).
 			for (const Json& recording : *channels)
-				if (recording.at("input") == next || takesFrom(recording, "instrumentSideChain", next))
+				if (recording.at("input") == next || takesFrom(recording, "instrumentSideChain", next) ||
+					(recording.contains("instrumentOutput") && recording.at("instrumentOutput").at("channel") == next))
 					pending.push_back(recording.at("id").get<uint64_t>());
 			// So do the channels of the plugins with a side-chain source on it, or that it is routed to (#74).
 			if (slots != project.end())

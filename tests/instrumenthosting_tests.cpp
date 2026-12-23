@@ -840,6 +840,7 @@ TEST_CASE("a hosted instrument's outputs are checked, undone, deactivated and di
 	const Json loop = {{{"channel", bass}}};
 	CHECK(song.refuse("instrument.setSideChain", {{"channel", song.channel}, {"sideChain", loop}}).find("loop") !=
 		std::string::npos);
+	CHECK(song.refuse("channel.set", {{"channel", bass}, {"output", song.channel}}).find("loop") != std::string::npos);
 	CHECK(
 		song.refuse("track.freeze", {{"tracks", {song.track}}}).find("active instrument outputs") != std::string::npos);
 

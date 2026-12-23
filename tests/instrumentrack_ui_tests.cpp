@@ -6,6 +6,7 @@
 
 #include "ui/automation.h"
 #include "ui/docking.h"
+#include "ui/mixer.h"
 #include "ui/pseudolocale.h"
 #include "ui/tracklist.h"
 
@@ -1662,9 +1663,15 @@ TEST_CASE("the rack's Input Options activate a hosted instrument's outputs", "[u
 	REQUIRE(app.waitUntil([&] { return outputs().at(1).at("return") != 0; }));
 
 	// The return is a track and channel, but no instrument of the rack, and the menu shows the output as active.
-	const Json tracks = app.call("project.get").at("tracks");
+	const Json project = app.call("project.get");
+	const Json& tracks = project.at("tracks");
 	REQUIRE(tracks.size() == 2);
 	CHECK(tracks[1].at("name") == "Kit Bass");
+	// The lists of outputs don't offer the return its instrument's side-chain input, as the engine refuses that loop.
+	const uint64_t kitChannel = channel.get<uint64_t>();
+	const uint64_t bassChannel = tracks[1].at("channel").get<uint64_t>();
+	CHECK(gnubase::ui::routesTo(project, kitChannel, bassChannel));
+	CHECK_FALSE(gnubase::ui::routesTo(project, bassChannel, kitChannel));
 	click(app, inputs);
 	REQUIRE(app.waitUntil([&] { return elements(app, items).size() == 2 && checked(); }));
 	CHECK(elements(app, ".instrument-entry").size() == 1);
