@@ -456,6 +456,8 @@
 					label = gnubase.ui.translate{id="preferences.openLastProjectOnStartup"}}}},
 			{id = "midi", name = pageMidi, items = {
 				{key = "midi.resetOnStop", label = gnubase.ui.translate{id="preferences.resetOnStop"}},
+				{key = "midi.neverResetChasedControllers",
+					label = gnubase.ui.translate{id="preferences.neverResetChasedControllers"}},
 				{section = gnubase.ui.translate{id="preferences.chaseEvents"}},
 				{key = "midi.chaseNotes", label = gnubase.ui.translate{id="preferences.note"}},
 				{key = "midi.chaseControllers", label = gnubase.ui.translate{id="preferences.controller"}},
