@@ -85,11 +85,19 @@
 	display: none;
 }
 
+/* A block around the row of its header and area, for the frame over it (.controller-lane-frame). */
 .controller-lane
+{
+	display: block;
+	position: relative;
+	height: 64dp;
+}
+
+.controller-lane-row
 {
 	display: flex;
 	flex-direction: row;
-	height: 64dp;
+	height: 100%;
 }
 
 .controller-lane-header
@@ -413,19 +421,16 @@ menuitem.has-events > svg.lane-events
    directions and attributes in percent of the area's width; a reset (.reset) is as wide as this gives it. */
 .controller-lane[lane-kind=articulations]
 {
-	display: block;
-	position: relative;
 	height: auto;
 	min-height: 14dp;
 }
 
-.controller-lane-row
+.controller-lane[lane-kind=articulations] .controller-lane-row
 {
-	display: flex;
-	flex-direction: row;
+	height: auto;
 }
 
-/* The frame of the lane with the keyboard focus (#1688), over the lane, as the docking zones' frame, so that it takes
+/* The frame of the lane with the keyboard focus (#1688, #2866), over the lane, as the docking zones' frame, so that it takes
    no room from the area, which lines up with the other lanes' areas; the themes draw it. The lane is a block around
    the row of its header and area, as RmlUi gives an absolute child of a flex box as tall as its content no height. */
 .controller-lane-frame
