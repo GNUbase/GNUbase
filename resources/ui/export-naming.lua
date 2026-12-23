@@ -7,7 +7,8 @@ local labels = {
 	name = "mixdown.attributeName", freeText = "mixdown.attributeFreeText",
 	channelNumber = "mixdown.attributeChannelNumber", channelType = "mixdown.attributeChannelType",
 	channelName = "mixdown.attributeChannelName", projectName = "mixdown.attributeProjectName",
-	counter = "mixdown.attributeCounter",
+	counter = "mixdown.attributeCounter", cycleMarkerName = "mixdown.attributeCycleMarkerName",
+	cycleMarkerId = "mixdown.attributeCycleMarkerId",
 }
 
 local function set(document, id, value) document:GetElementById(id):SetAttribute("value", tostring(value)) end
@@ -49,7 +50,9 @@ function mixdown.refreshScheme(document)
 	end
 	local name = valueOf(document, "mixdown-name")
 	if not scheme or #channels == 0 or name == "" then preview.inner_rml = ""; return end
-	local ok, result = pcall(gnubase.mixdown.namingPreview, {name = name, channels = channels, namingScheme = scheme})
+	local markers = mixdown.checkedRanges(document, "cycleMarkers")
+	local ok, result = pcall(gnubase.mixdown.namingPreview, {name = name, channels = channels, namingScheme = scheme,
+		cycleMarkers = markers and #markers > 0 and markers or nil})
 	if not ok then preview.inner_rml = escape(result); return end
 	local names = {}
 	for _, entry in ipairs(result.names) do

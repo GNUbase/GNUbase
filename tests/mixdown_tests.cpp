@@ -1361,8 +1361,8 @@ TEST_CASE("a mixdown exports cycle markers, a file per marker and channel", "[in
 	};
 	const Json verse = marker(1000, 2001, "Verse");
 	const Json refrain = marker(1500, 3000, "Ref/rain");
-	const Json settings = {{"channels", {bass, lead}}, {"cycleMarkers", {refrain.at("id"), verse.at("id")}},
-		{"sampleFormat", "float32"}};
+	const Json settings = {
+		{"channels", {bass, lead}}, {"cycleMarkers", {refrain.at("id"), verse.at("id")}}, {"sampleFormat", "float32"}};
 	const Json files = project.exportMixdown(settings).at("files");
 	REQUIRE(files.size() == 4);
 	const std::vector<std::string> names = {
@@ -1386,14 +1386,30 @@ TEST_CASE("a mixdown exports cycle markers, a file per marker and channel", "[in
 		{"separator", "_"}};
 	const Json preview = run(project.client, "mixdown.namingPreview",
 		{{"name", "mix"}, {"channels", {bass, lead}}, {"cycleMarkers", {verse.at("id"), refrain.at("id")}},
-			{"namingScheme", scheme}})
-							 .at("names");
+			{"namingScheme",
+				scheme}}).at("names");
 	REQUIRE(preview.size() == 4);
 	CHECK(preview.at(1) == Json({{"channel", lead}, {"name", verse.at("number").dump() + "_Verse_2"}}));
 	CHECK(preview.at(2) == Json({{"channel", bass}, {"name", refrain.at("number").dump() + "_Ref_rain_3"}}));
 	const std::string named = project.exportedFile(
 		{{"channels", {bass}}, {"cycleMarkers", Json::array({refrain.at("id")})}, {"namingScheme", scheme}});
 	CHECK_THAT(named, EndsWith("_Ref_rain_1.wav"));
+
+	// A saved queue entry needs no start and end with them, and exports them where they are then.
+	Json entry = settings;
+	entry.update({{"folder", (project.folder.path() / "queue").u8string()}, {"name", "queued"}});
+	run(project.client, "mixdown.queueAdd", {{"settings", entry}});
+	entry.erase("cycleMarkers");
+	CHECK_THAT(
+		reject(project.client, "mixdown.queueAdd", {{"settings", entry}}), ContainsSubstring("needs start and end"));
+	const Json started = run(project.client, "mixdown.queueExport");
+	const Json job = gnubase::test::waitForJob(project.client, started.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const Json queued = job.at("result").at("entries").at(0).at("files");
+	REQUIRE(queued.size() == 4);
+	CHECK(queued.at(3).at("cycleMarker") == verse.at("id"));
+	CHECK_THAT(queued.at(3).at("path").get<std::string>(), EndsWith("queued - Lead - Verse.wav"));
 
 	// Ranges that share a name don't overwrite each other's files, only those there were.
 	Json same = settings;
@@ -1431,15 +1447,17 @@ TEST_CASE("a mixdown exports an arranger chain in the order of its steps", "[int
 	// The repeat modes don't count: a step that repeats forever plays its repeats, and none pauses.
 	run(project.client, "arranger.setChain",
 		{{"chain", chain},
-			{"steps", {{{"event", b}, {"repeats", 2}, {"mode", "repeatForever"}},
-						  {{"event", a}, {"mode", "pauseAfterRepeats"}}, {{"event", b}}}}});
+			{"steps",
+				{{{"event", b}, {"repeats", 2}, {"mode", "repeatForever"}},
+					{{"event", a}, {"mode", "pauseAfterRepeats"}}, {{"event", b}}}}});
 	const Json empty = run(project.client, "arranger.addChain", {{"name", "Empty"}}).at("chain").at("id");
 	const Json before = run(project.client, "arranger.get");
 
-	const Json file =
-		project.exportMixdown({{"channels", {ramp}}, {"arrangerChains", Json::array({chain})}, {"sampleFormat", "float32"}})
-			.at("files")
-			.at(0);
+	const Json file = project
+						  .exportMixdown({{"channels", {ramp}}, {"arrangerChains", Json::array({chain})},
+							  {"sampleFormat", "float32"}})
+						  .at("files")
+						  .at(0);
 	CHECK(file.at("arrangerChain") == chain);
 	const std::vector<float> samples = readFile(file.at("path").get<std::string>()).samples;
 	REQUIRE(samples.size() == static_cast<size_t>(2 * ((1500 * 3) + 1000)));
@@ -1454,8 +1472,9 @@ TEST_CASE("a mixdown exports an arranger chain in the order of its steps", "[int
 	check(3000 + 700, 700);
 	check(4000 + 800, 3800);
 	CHECK(run(project.client, "arranger.get") == before);
-	CHECK_THAT(reject(project.client, "mixdown.export",
-				   {{"folder", project.folder.path().u8string()}, {"name", "none"}, {"arrangerChains", Json::array({empty})}}),
+	CHECK_THAT(
+		reject(project.client, "mixdown.export",
+			{{"folder", project.folder.path().u8string()}, {"name", "none"}, {"arrangerChains", Json::array({empty})}}),
 		ContainsSubstring("has no steps"));
 }
 
@@ -1516,8 +1535,8 @@ TEST_CASE("a mixdown exports channels dry or with their complete signal path", "
 	const std::vector<float> dry = audio(exported({{"channels", {bass}}, {"processing", "dry"}}).at(0));
 	CHECK(dry[0] == Catch::Approx(101.0 / 8192.0));
 	CHECK_THAT(reject(project.client, "mixdown.export",
-				   {{"folder", project.folder.path().u8string()}, {"name", "x"}, {"channels", Json::array({main})}, {"start", 0},
-					   {"end", 1000}, {"processing", "dry"}}),
+				   {{"folder", project.folder.path().u8string()}, {"name", "x"}, {"channels", Json::array({main})},
+					   {"start", 0}, {"end", 1000}, {"processing", "dry"}}),
 		ContainsSubstring("only channels render from a point"));
 	CHECK_THAT(reject(project.client, "mixdown.export",
 				   {{"folder", project.folder.path().u8string()}, {"name", "x"}, {"start", 0}, {"end", 1000},
@@ -1564,10 +1583,10 @@ TEST_CASE("cancelling an export of several ranges removes every file", "[integra
 	const double rate = run(project.client, "project.get").at("sampleRate").get<double>();
 	Json markers = Json::array();
 	for (const int64_t end : {int64_t{100}, static_cast<int64_t>(rate * 3600.0)})
-		markers.push_back(run(project.client, "marker.add",
-			{{"track", track}, {"type", "cycle"}, {"position", 0}, {"end", end}})
-							  .at("marker")
-							  .at("id"));
+		markers.push_back(
+			run(project.client, "marker.add", {{"track", track}, {"type", "cycle"}, {"position", 0}, {"end", end}})
+				.at("marker")
+				.at("id"));
 	// The second render takes an hour, in real time: the job ends only by its cancellation.
 	const Result started = project.client.call("mixdown.export",
 		{{"folder", project.folder.path().u8string()}, {"name", "long"}, {"cycleMarkers", markers},

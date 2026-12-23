@@ -119,6 +119,28 @@
 	margin: 8dp 12dp 0 12dp;
 }
 
+#export-mixdown-dialog #mixdown-cycleMarkers,
+#export-mixdown-dialog #mixdown-arrangerChains
+{
+	display: none;
+	max-height: 112dp;
+	overflow-y: auto;
+}
+
+#export-mixdown-dialog #mixdown-ask-overwrite,
+#export-mixdown-dialog #mixdown-ask-unique
+{
+	display: none;
+}
+
+#export-mixdown-dialog.asking #mixdown-ask-overwrite,
+#export-mixdown-dialog.asking #mixdown-ask-unique
+{
+	display: inline-block;
+}
+
+#export-mixdown-dialog.cycleMarkers #mixdown-cycleMarkers,
+#export-mixdown-dialog.arrangerChains #mixdown-arrangerChains,
 #export-mixdown-dialog.format-options-open #mixdown-format-options-panel,
 #export-mixdown-dialog.naming-open #mixdown-naming-panel
 {

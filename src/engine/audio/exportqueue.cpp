@@ -119,7 +119,8 @@ namespace gnubase::engine
 				"with zero-based starting indices and mixdown.export file results. Cancellation or failure cleans "
 				"the whole queue's staging and unique reservations without clearing the saved definitions. Existing "
 				"overwrite files stay until final publication, which completes without further cancellation checks. "
-				"No changes to musical undo, project revision, live graph or transport. An empty queue is refused, and so "
+				"No changes to musical undo, project revision, live graph or transport. An empty queue is refused, and "
+				"so "
 				"is one with entries whose conflicts are ask if a file of theirs exists already, unless conflicts says "
 				"what to do with them (see mixdown.conflicts): unique adds a number to a name that is taken, overwrite "
 				"replaces the file.",
@@ -141,6 +142,8 @@ namespace gnubase::engine
 					Json settings = entry.at("settings");
 					for (const char* key : {"start", "end"})
 					{
+						if (!settings.contains(key))
+							continue; // cycle markers or arranger chains
 						const double position =
 							settings.at(key).get<double>() * rate / entry.at("projectSampleRate").get<double>();
 						if (!std::isfinite(position) || position > static_cast<double>(time::g_maxPosition))

@@ -63,13 +63,11 @@ function mixdown.parameters(document)
 	for _, id in ipairs(st.channels) do
 		if checked(document, "mixdown-channel-" .. id) then parameters.channels[#parameters.channels + 1] = id end
 	end
-	local start, finish = tonumber(valueOf(document, "mixdown-start")), tonumber(valueOf(document, "mixdown-end"))
-	parameters.start, parameters["end"] = start and math.tointeger(start), finish and math.tointeger(finish)
+	local rangeProblem = mixdown.rangeParameters(document, parameters)
 	local problem
 	if parameters.name == "" then problem = gnubase.ui.translate{id="mixdown.errorName"}
 	elseif #parameters.channels == 0 then problem = gnubase.ui.translate{id="mixdown.errorChannel"}
-	elseif not parameters.start or not parameters["end"] or parameters.start < 0 or
-		parameters["end"] <= parameters.start then problem = gnubase.ui.translate{id="mixdown.errorRange"} end
+	else problem = rangeProblem end
 	return parameters, problem
 end
 
@@ -86,17 +84,19 @@ local function queueDetails(settings, projectSampleRate)
 	local hz = function(value)
 		return gnubase.ui.translate{id="mixdown.hz", arguments={value=mixdown.numberText(value)}}
 	end
-	local details = gnubase.ui.translate{id="mixdown.queueDetails", arguments={
+	local ranges = mixdown.rangeLabel(settings)
+	local details = gnubase.ui.translate{id=ranges and "mixdown.queueRangeDetails" or "mixdown.queueDetails", arguments={
 		folder = marker,
 		format = mixdown.choiceLabel(mixdown.fileTypes, settings.format),
 		sampleRate = hz(settings.sampleRate),
 		bitDepth = mixdown.choiceLabel(mixdown.bitDepths, settings.sampleFormat),
 		channelMode = mixdown.choiceLabel(mixdown.channelModes, settings.channelMode),
 		channels = gnubase.ui.translate{id="mixdown.channelCount", count=#settings.channels},
-		start = mixdown.numberText(settings.start),
-		["end"] = mixdown.numberText(settings["end"]),
-		projectRate = hz(projectSampleRate),
-		point = mixdown.pointLabel(settings.point),
+		start = not ranges and mixdown.numberText(settings.start) or nil,
+		["end"] = not ranges and mixdown.numberText(settings["end"]) or nil,
+		projectRate = not ranges and hz(projectSampleRate) or nil,
+		ranges = ranges,
+		point = mixdown.processingLabel(settings) or mixdown.pointLabel(settings.point),
 	}}
 	return (escape(details):gsub(marker, function()
 		return '<span data-i18n-user="">' .. escape(settings.folder) .. "</span>"
@@ -133,6 +133,7 @@ function mixdown.changed(document, event)
 			id == "mixdown-scheme-name" or id == "mixdown-scheme-preset" then return end
 	end
 	local st = state(document)
+	if st then mixdown.stopAsking(document) end
 	if not st or st.busy or st.formatFilling or st.locationFilling then return end
 	if st.formatPreset and not same(st.formatPreset, mixdown.fileSettings(document)) then
 		st.formatPreset = nil
@@ -147,6 +148,7 @@ function mixdown.selectJob(document)
 	local index = tonumber(valueOf(document, "mixdown-queue-list"))
 	local entry = index and st.entries[index]
 	if not entry then return end
+	mixdown.stopAsking(document)
 	st.busy, st.selected, st.base = true, index, entry.settings
 	local settings = entry.settings
 	for _, key in ipairs({"name", "folder"}) do set(document, "mixdown-" .. key, settings[key]) end
@@ -158,6 +160,7 @@ function mixdown.selectJob(document)
 	check(document, "mixdown-normalize", settings.normalize ~= nil)
 	set(document, "mixdown-peak", settings.normalize or -0.3)
 	mixdown.bitDepthChanged(document)
+	mixdown.applyRange(document, settings)
 	mixdown.applyScheme(document, settings)
 	local wanted = {}
 	for _, id in ipairs(settings.channels) do wanted[id] = true end
@@ -177,8 +180,10 @@ function mixdown.selectJob(document)
 	for _, id in ipairs(settings.channels) do wanted[id] = true end
 	for _, id in ipairs(st.channels) do check(document, "mixdown-channel-" .. id, wanted[id]) end
 	for _, key in ipairs({"start", "end"}) do
-		set(document, "mixdown-" .. key, mixdown.numberText(math.floor(settings[key] * st.rate /
-			entry.projectSampleRate + 0.5)))
+		if settings[key] then
+			set(document, "mixdown-" .. key, mixdown.numberText(math.floor(settings[key] * st.rate /
+				entry.projectSampleRate + 0.5)))
+		end
 	end
 	st.busy = false
 	mixdown.filterChannels(document)
@@ -188,9 +193,14 @@ function mixdown.selectJob(document)
 	message(document, "")
 end
 
-function mixdown.queueAction(document, action)
+-- conflicts answers Always Ask for the queue's export.
+function mixdown.queueAction(document, action, conflicts)
 	local st = state(document)
-	local parameters, problem = {}, nil
+	if action == "Export" and not conflicts then
+		mixdown.askConflicts(document, {}, function(answer) mixdown.queueAction(document, action, answer) end)
+		return
+	end
+	local parameters, problem = {conflicts = conflicts}, nil
 	if action == "Add" or action == "Update" then
 		parameters.settings, problem = mixdown.parameters(document)
 	end
@@ -229,6 +239,7 @@ function mixdown.loadQueue(document, project, channels)
 	mixdown.nextQueueState = (mixdown.nextQueueState or 0) + 1
 	document:SetAttribute("export-queue-state", mixdown.nextQueueState)
 	states[mixdown.nextQueueState] = st
+	mixdown.loadRanges(document, project)
 	mixdown.useLocators(document)
 	mixdown.loadFormatOptions(document)
 	mixdown.loadGeneral(document)
