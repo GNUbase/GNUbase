@@ -10,6 +10,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -152,6 +153,8 @@ namespace
 		std::atomic<int> failOpens{0};      // the next opens that fail, as a transient driver error
 		std::atomic<bool> inputHeld{false}; // fake-1 opens without its inputs, as another application holds them
 		std::atomic<bool> second{false};    // fake-2 is connected, and the default device
+		std::atomic<bool> sharedId{false};  // both devices call themselves "default", as one that follows the default
+		std::atomic<bool> sharedMic{false}; // both devices record from the same microphone
 	};
 
 	DeviceInfo fakeInfo(const FakeDriver& driver)
@@ -184,7 +187,7 @@ namespace
 		DeviceInfo info() const override
 		{
 			DeviceInfo info = fakeInfo(m_driver);
-			info.id = m_id;
+			info.id = m_driver.sharedId ? "default" : m_id;
 			info.clockSource = m_clockSource;
 			if (format().inputChannels == 0)
 				info.inputs.clear();
@@ -194,6 +197,13 @@ namespace
 		std::string missingInputReason() const override
 		{
 			return format().inputChannels == 0 ? "Mic: another application uses it" : "";
+		}
+
+		std::string inputId() const override
+		{
+			if (format().inputChannels == 0)
+				return {};
+			return m_driver.sharedMic ? "Mic" : m_id;
 		}
 
 		DeviceLatency latency() const override { return {format().blockSize, 2 * format().blockSize}; }
@@ -1385,6 +1395,69 @@ TEST_CASE("a device whose input can't be opened plays without it and says why un
 	run(client, "audio.reset");
 	CHECK(waitForEvent(client, "transport.changed",
 		[](const Json& data) { return data.at("recording") == false && data.at("playing") == true; }));
+	run(client, "audio.stop");
+}
+
+TEST_CASE(
+	"a recording ends when the default device moves to another input, and playback goes on (#2952)", "[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	driver->sharedId = GENERATE(false, true);
+	driver->sharedMic = GENERATE(false, true); // only the output changes
+	INFO("shared id " << driver->sharedId << ", shared microphone " << driver->sharedMic);
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"start", true}});
+	run(client, "transport.record");
+	run(client, "audio.reset"); // the same input opens again: recording goes on
+	CHECK(run(client, "transport.get").at("recording") == true);
+
+	driver->second = true;
+	const Json status = run(client, "audio.reset");
+	CHECK(status.at("lost").is_null());
+	CHECK(status.at("running") == true);
+	CHECK(status.at("device").at("id") == (driver->sharedId ? "default" : "fake-2"));
+	const Json transport = run(client, "transport.get");
+	CHECK(transport.at("recording") == driver->sharedMic.load());
+	CHECK(transport.at("playing") == true);
+	if (!driver->sharedMic)
+		CHECK(waitForEvent(client, "transport.changed",
+			[](const Json& data) { return data.at("recording") == false && data.at("playing") == true; }));
+	run(client, "audio.stop");
+}
+
+TEST_CASE("a recording on the fallback device ends when its input changes or the lost device returns (#2952)",
+	"[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	driver->second = true;
+	driver->sharedId = true; // so the engine finds the lost device only when the test resets
+	driver->sharedMic = GENERATE(false, true);
+	INFO("shared microphone " << driver->sharedMic);
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "default"}});
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"device", "fake-1"}, {"start", true}});
+	driver->connected = false;
+	const Json status = run(client, "audio.reset");
+	REQUIRE(status.at("device").at("backend") == "fake");
+	REQUIRE(status.at("lost").is_object());
+	run(client, "transport.record");
+
+	driver->connected = true;
+	SECTION("the lost device returns")
+	{
+		CHECK(run(client, "audio.reset").at("lost").is_null());
+	}
+	SECTION("the fallback, which follows the default, moves to another device")
+	{
+		driver->second = false;
+		driver->failOpens = 1; // the lost device still doesn't open
+		CHECK(run(client, "audio.reset").at("lost").is_object());
+	}
+	const Json transport = run(client, "transport.get");
+	CHECK(transport.at("recording") == driver->sharedMic.load());
+	CHECK(transport.at("playing") == true);
 	run(client, "audio.stop");
 }
 

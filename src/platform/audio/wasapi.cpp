@@ -491,6 +491,7 @@ namespace gnubase::audio
 					}
 					check(m_input->client->GetService(IID_PPV_ARGS(&m_capture)), "IAudioClient::GetService");
 					ids.push_back(wide(input->id));
+					m_inputId = input->id;
 				}
 
 				m_format.sampleRate = rate;
@@ -533,6 +534,7 @@ namespace gnubase::audio
 			DeviceInfo info() const override { return m_info; }
 			DeviceLatency latency() const override { return m_latency; }
 			std::string missingInputReason() const override { return m_missingInput; }
+			std::string inputId() const override { return m_inputId; }
 			bool running() const override { return m_thread.joinable(); }
 			uint64_t position() const override { return m_position.load(std::memory_order_acquire); }
 
@@ -692,6 +694,7 @@ namespace gnubase::audio
 			MtaUsage m_mta;
 			DeviceInfo m_info;
 			std::string m_missingInput;
+			std::string m_inputId; // the input endpoint's
 			bool m_exclusive;
 			Stream m_output;
 			std::optional<Stream> m_input;

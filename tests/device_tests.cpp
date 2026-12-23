@@ -196,6 +196,7 @@ void checkDeviceContract(Backend& backend, bool openFirst)
 		CHECK(format.blockSize > 0);
 		CHECK(info.inputs.size() == static_cast<size_t>(format.inputChannels));
 		CHECK(info.outputs.size() == static_cast<size_t>(format.outputChannels));
+		CHECK(device->inputId().empty() == info.inputs.empty());
 		CHECK(contains(info.sampleRates, format.sampleRate));
 		CHECK(contains(info.blockSizes, format.blockSize));
 		CHECK(info.clockSource >= (info.clockSources.empty() ? -1 : 0));

@@ -3560,7 +3560,7 @@ namespace gnubase::engine
 		const std::optional<Lost> lost = m_lost;
 		const bool fellBack = lost && m_device;
 		const bool running = m_device ? m_device->running() : lost && lost->restart;
-		const bool hadInputs = m_device && m_device->format().inputChannels > 0;
+		const std::optional<std::string> input = m_device ? std::optional(inputIdentity()) : std::nullopt;
 		const std::string backend = lost ? lost->backend : m_backend;
 		const Json parameters = lost ? lost->parameters : m_parameters;
 		const std::string id = lost ? lost->device : m_device->info().id;
@@ -3581,11 +3581,11 @@ namespace gnubase::engine
 			measured = m_meter.data();
 			dropouts = m_deviceOverloadsKept + (m_device->overloads() - m_deviceOverloadsBefore);
 		}
-		const std::string fallbackBefore = fellBack ? openDevice() : std::string();
+		const std::string fallbackBefore = fellBack ? deviceIdentity() : std::string();
 		try
 		{
 			setDevice(parameters, true); // the loudness measurement goes on too
-			if (hadInputs && m_device->format().inputChannels == 0)
+			if (input && inputIdentity() != *input)
 				endRecording();
 			if (measured)
 			{
@@ -3609,12 +3609,12 @@ namespace gnubase::engine
 				endRecording();
 			}
 			m_lost = Lost{backend, parameters, id, name, error.what(), running};
-			failOver(fallbackBefore);
+			failOver(fellBack ? input : std::nullopt);
 			if (fellBack && !m_device)
 				endRecording(); // the fallback is gone too
 			waitForDevice();
 			// A try that fails as before and opens the same fallback again changes nothing (#467).
-			const std::string fallbackAfter = m_device ? openDevice() : std::string();
+			const std::string fallbackAfter = m_device ? deviceIdentity() : std::string();
 			// One that fails for another reason is announced and logged once, as lost.reason changes.
 			return !lost || fallbackAfter != fallbackBefore || lost->reason != m_lost->reason;
 		}
@@ -3625,9 +3625,14 @@ namespace gnubase::engine
 		return true;
 	}
 
-	std::string AudioEngine::openDevice() const
+	std::string AudioEngine::deviceIdentity() const
 	{
-		return m_backend + " " + m_device->info().id + (m_device->format().inputChannels > 0 ? "" : " without inputs");
+		return m_backend + " " + m_device->info().id + " " + m_device->inputId();
+	}
+
+	std::string AudioEngine::inputIdentity() const
+	{
+		return m_backend + " " + m_device->inputId();
 	}
 
 	void AudioEngine::endRecording()
@@ -3701,7 +3706,7 @@ namespace gnubase::engine
 		return Listed::No;
 	}
 
-	void AudioEngine::failOver(const std::string& played)
+	void AudioEngine::failOver(const std::optional<std::string>& input)
 	{
 		const std::string fallback = m_settings.get(settings::g_audioFallbackDevice);
 		if (fallback == "none" || !m_lost)
@@ -3727,7 +3732,7 @@ namespace gnubase::engine
 				m_failingOver = false;
 				m_lost = lost;
 				m_nextTry = std::chrono::steady_clock::now() + g_uncertainReconnectInterval;
-				if (!played.empty() && openDevice() != played)
+				if (input && inputIdentity() != *input)
 					endRecording(); // the fallback that recorded is lost too
 				if (lost.restart)
 					startDevice();
@@ -4573,9 +4578,10 @@ namespace gnubase::engine
 				"then resets on its own. A device that can't be opened, e.g. because it was unplugged, or that ran "
 				"and opens but doesn't start again, is lost (lost in audio.get): the engine goes on without it and "
 				"tries again about every half second until it opens (audio.reconnect), then restarts it if it ran, "
-				"so playback goes on where it stopped; losing it, or its inputs, ends a recording or a count-in, which "
-				"doesn't go on with the fallback or once the device returns, and keeps the take up to then; "
-				"audio.start and audio.stop meanwhile decide whether it does. With the user setting "
+				"so playback goes on where it stopped; audio.start and audio.stop meanwhile decide whether it does. A "
+				"recording or a count-in ends, keeping the take up to then, when the device is lost, and when the "
+				"reset opens another input than the one that recorded, e.g. of a new default device, or none. With "
+				"the user setting "
 				"audio.fallbackDevice, a fallback device plays meanwhile and the engine switches back once the lost "
 				"device opens; a reset while one plays tries the lost device and opens the fallback again if that "
 				"fails. audio.setDevice ends the wait. The "

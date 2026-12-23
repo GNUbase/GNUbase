@@ -462,8 +462,8 @@ namespace gnubase::engine
 		// loseIfStartFails is false: then it stays open and stopped and the start's DeviceError is thrown. While a
 		// device is lost, opens it instead of the fallback that plays. True if the status changed.
 		bool reset(bool loseIfStartFails = true);
-		// Ends recording while no device runs, as the one that recorded or its input is gone: it would go on from a
-		// fallback's input, or as silence, over what is there (#2952).
+		// Ends recording while no device runs, as the one that recorded or its input is gone: it would go on from
+		// another input, or as silence, over what is there (#2952).
 		void endRecording();
 		// audio.reconnect: while a fallback plays, only once the lost device is listed as available again, so that
 		// tries don't interrupt the fallback, or every g_uncertainReconnectInterval while it is listed as unavailable
@@ -482,10 +482,14 @@ namespace gnubase::engine
 		// listing: what the list says, to notice when it changes.
 		Listed lostDeviceListed(Json& listing) const;
 		// Opens the fallback device for the lost device (audio.fallbackDevice) and starts it if the lost one ran.
-		// played: the fallback that played until now (openDevice), or empty; opening another one ends recording.
-		void failOver(const std::string& played);
-		// Tells the open device from another one, and from itself without its inputs.
-		std::string openDevice() const;
+		// input: the inputIdentity of the fallback that played until now, if one did; opening another one ends
+		// recording.
+		void failOver(const std::optional<std::string>& input);
+		// Tells the open device from another one, also from one with the same id but another input or none.
+		std::string deviceIdentity() const;
+		// Tells the open device's input from another device's: a recording goes on across a reset only if it stays the
+		// same (#2952).
+		std::string inputIdentity() const;
 		// Starts trying to open the lost device again, every g_reconnectInterval, with audio.reconnect: one try at a
 		// time, so that tries don't queue up behind a long command and reset the device again once it is back.
 		void waitForDevice();

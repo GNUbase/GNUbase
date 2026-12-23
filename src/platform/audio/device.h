@@ -180,6 +180,11 @@ namespace gnubase::audio
 		// if it has them, or there are none. Stays the same while the device is open.
 		virtual std::string missingInputReason() const { return {}; }
 
+		// Which input the device records from, the same whenever that input is opened; empty without inputs. A device
+		// that follows the system's default keeps its id while its input changes, so its backend says which it opened.
+		// Stays the same while the device is open.
+		virtual std::string inputId() const { return format().inputChannels > 0 ? info().id : std::string(); }
+
 		// Opens the driver's control panel, if it has one (DeviceInfo::controlPanel).
 		virtual void openControlPanel() {}
 
