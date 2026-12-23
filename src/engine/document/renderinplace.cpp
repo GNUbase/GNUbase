@@ -232,7 +232,8 @@ namespace gnubase::engine
 		}
 
 		// The complete signal path of a channel (reference manual pp. 1472-1473): the group and effect channels it
-		// plays or sends into, and those that they play or send into, and the output bus its output ends in, or 0.
+		// plays or sends into, those with a plugin whose side-chain input it plays or sends into (#74), and those that
+		// they play or send into, and the output bus its output ends in, or 0.
 		struct SignalPath
 		{
 			std::set<ObjectId> channels;
@@ -278,6 +279,17 @@ namespace gnubase::engine
 					[output](const Bus& bus) { return bus.id == output && bus.direction == BusDirection::Output; }))
 				path.bus = output;
 			return path;
+		}
+
+		// The tracks whose own events and parts the complete signal path of a channel leaves out, such as that of a
+		// plugin whose side-chain input it plays into (#74): the tracks that play into the channel in no way.
+		std::vector<ObjectId> silentTracks(const Project& project, ObjectId channel)
+		{
+			std::vector<ObjectId> silent;
+			for (const auto& [id, track] : project.trackById)
+				if (track.channel != 0 && !routingLoops(project, channel, track.channel))
+					silent.push_back(id);
+			return silent;
 		}
 
 		const Track& renderable(const Project& project, ObjectId id, bool allowRack = false)
@@ -493,8 +505,9 @@ namespace gnubase::engine
 			maps.insert(project.trackById.at(id).drumMap);
 			articulations.insert(project.trackById.at(id).articulationMap);
 		}
+		// Tracks without a range are on the signal path only, which leaves out what they play themselves.
 		for (const auto& [id, part] : project.midiParts)
-			if (tracks.count(part.track) != 0 && part.pattern != 0)
+			if (ranges.count(part.track) != 0 && part.pattern != 0)
 				patterns.insert(part.pattern);
 		for (const auto& [key, ids] : std::vector<std::pair<std::string, std::set<ObjectId>>>{
 				 {"drumMaps", maps}, {"articulationMaps", articulations}, {"patterns", patterns}})
@@ -503,7 +516,7 @@ namespace gnubase::engine
 					input[key].push_back(item);
 		std::set<ObjectId> events;
 		for (const auto& channel : snapshot->channels)
-			if (tracks.count(channel.track) != 0)
+			if (ranges.count(channel.track) != 0)
 				for (const auto& event : channel.audioEvents)
 				{
 					const auto& media = snapshot->media.at(static_cast<size_t>(event.media));
@@ -527,7 +540,7 @@ namespace gnubase::engine
 			input["media"].push_back(toJson(project.media.at(clip.media)));
 		}
 		for (const auto& [id, part] : project.midiParts)
-			if (tracks.count(part.track) != 0)
+			if (ranges.count(part.track) != 0)
 			{
 				const auto start =
 					time::rebase(part.position, time::TimeBase::Linear, project.tempo, project.sampleRate).value;
@@ -1178,8 +1191,10 @@ namespace gnubase::engine
 				{
 					const Track& track = project.trackById.at(tracks[i]);
 					std::optional<Json> alone;
+					std::vector<ObjectId> silent;
 					if (complete)
 					{
+						silent = silentTracks(project, track.channel);
 						alone = whole;
 						for (Json& channel : alone->at("channels"))
 						{
@@ -1202,6 +1217,8 @@ namespace gnubase::engine
 										: parameters.value("sampleFormat", std::string("float32"))}};
 						if (split)
 							request["renderEvents"] = group.events;
+						if (complete)
+							request["silentTracks"] = silent;
 						render->work.push_back(engine.prepareMixdown(request, complete ? alone : unsoloed.project));
 					}
 				}

@@ -2172,8 +2172,11 @@ namespace gnubase::engine
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
 			const RenderChannel& channel = snapshot.channels[i];
-			// Sends reach a channel with a hosted instrument only through the instrument's side-chain input.
-			indices[channel.id] = {static_cast<int>(i), -1, channel.instrumentSlot ? channel.id : 0};
+			// Sends reach other channels than these only through their hosted instrument's side-chain input, also when
+			// the instrument doesn't run anymore.
+			const bool input = channel.type == TrackType::Group || channel.type == TrackType::Effect ||
+				channel.type == TrackType::Folder;
+			indices[channel.id] = {static_cast<int>(i), -1, input ? 0 : channel.id};
 			for (const RenderSlot& slot : channel.slots)
 				indices[slot.id] = {static_cast<int>(i), -1, slot.id};
 		}

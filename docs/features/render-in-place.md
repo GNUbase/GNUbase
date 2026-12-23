@@ -170,7 +170,8 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   gives a stereo track on a stereo bus. `completeSignalPathMasterFx` (Complete Signal Path + Master FX, pp. 1473, 1476)
   also renders the master bus settings: the bus's fader, the only one an output bus has so far. The private render
   compiles the project with the track soloed alone, without solo defeat, so that the groups and effect channels play
-  only what it plays into them, and for `completeSignalPath` with the busses at 0 dB; the channels that solo silences
+  only what it plays into them; a plugin whose side-chain input the track plays or sends into (#74) is on the path with
+  its channel, whose own events, parts or freeze file stay out of the render and aren't locked (tested); and for `completeSignalPath` with the busses at 0 dB; the channels that solo silences
   are left out of it ([mixdown.md](mixdown.md)). The new track has no settings of its own and plays into the bus, past
   the groups and effect channels its file holds already (tested: the files are bit-identical to the main mix with the
   other tracks muted, at 0 dB and at the bus's fader). The notes that other tracks send into a rendered instrument

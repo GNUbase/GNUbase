@@ -92,8 +92,9 @@ namespace gnubase::engine
 			return saved;
 		}
 
-		// The name of a channel's track, which the file keeps with each send's destination id: ids are per project and
-		// another project reuses them, so alone they don't say where a send goes there (reference manual p. 463).
+		// The name of a channel's track, which the file keeps with each send's destination id, with the plugin for one
+		// to a slot's side-chain input (#74): ids are per project and another project reuses them, so alone they don't
+		// say where a send goes there (reference manual p. 463).
 		std::string channelName(const Project& project, const Channel& channel)
 		{
 			const auto track = project.trackById.find(channel.track);
@@ -102,6 +103,8 @@ namespace gnubase::engine
 
 		std::string destinationName(const Project& project, ObjectId destination)
 		{
+			if (const auto slot = project.slots.find(destination); slot != project.slots.end())
+				return channelName(project, project.channels.at(slot->second.channel)) + " / " + slot->second.plugin;
 			const auto channel = project.channels.find(destination);
 			return channel != project.channels.end() ? channelName(project, channel->second) : std::string();
 		}
@@ -242,8 +245,8 @@ namespace gnubase::engine
 		}
 
 		// A loaded send's destination, resolved by the name it had when saved, since ids are per project and another
-		// project reuses them (reference manual p. 463): the saved id only while the channel with that id still has
-		// that name, otherwise the first channel of that name in track order this one may send to, otherwise none.
+		// project reuses them (reference manual p. 463): the saved id only while the channel or slot with that id still
+		// has that name, otherwise the first channel of that name in track order this one may send to, otherwise none.
 		// Checked once every loaded channel has its saved sends, so that the order of the loads doesn't matter.
 		void resolveSendDestinations(Project& project, ObjectId id, const std::array<std::string, g_maxSends>& names)
 		{
@@ -253,8 +256,9 @@ namespace gnubase::engine
 				if (send.destination == 0)
 					continue;
 				ObjectId found = 0;
-				const auto same = project.channels.find(send.destination);
-				if (same != project.channels.end() && channelName(project, same->second) == names[s])
+				const bool there =
+					project.channels.count(send.destination) != 0 || project.slots.count(send.destination) != 0;
+				if (there && destinationName(project, send.destination) == names[s])
 					found = send.destination;
 				else
 					for (const ObjectId track : project.trackOrder())
@@ -441,7 +445,8 @@ namespace gnubase::engine
 				"sends and inserts, which are replaced by copies of the saved slots, the automation of the plugins "
 				"they had going with them. A send's destination resolves by the name it had when saved, since ids are "
 				"per "
-				"project: the saved id only while that channel still has the name, otherwise a channel of the name the "
+				"project: the saved id only while that channel, or the plugin a side-chain send goes to, still has "
+				"the name, otherwise a channel of the name the "
 				"channel may send to, otherwise none. The input/output routing stays as it is (p. 463). One undo step. "
 				"Emits channel.changed, automationLane.removed, plugin.removed and plugin.added. Returns the channels "
 				"loaded.",

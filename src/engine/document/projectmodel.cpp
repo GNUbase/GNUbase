@@ -2229,10 +2229,10 @@ namespace gnubase::engine
 		}
 
 		// Copies a track with its channel, events, parts, markers and automation, and the tracks inside it, into the
-		// folder parent; returns the copy, not yet among parent's tracks. channels maps each copied channel to its
-		// copy.
+		// folder parent; returns the copy, not yet among parent's tracks. channels and slots map each copied channel
+		// and slot to its copy.
 		ObjectId copyTrack(Project& project, ObjectId id, ObjectId parent, std::map<ObjectId, ObjectId>& channels,
-			std::vector<std::pair<std::string, Json>>& added)
+			std::map<ObjectId, ObjectId>& slots, std::vector<std::pair<std::string, Json>>& added)
 		{
 			Track copy = project.trackById.at(id);
 			copy.id = project.newId();
@@ -2257,7 +2257,6 @@ namespace gnubase::engine
 				}
 			for (TrackVersion& version : copy.versions)
 				version = copyVersion(project, version, copy.id, patterns);
-			std::map<ObjectId, ObjectId> slots; // each copied slot's copy
 			if (copy.channel != 0)
 			{
 				Channel channel = project.channels.at(copy.channel);
@@ -2396,7 +2395,7 @@ namespace gnubase::engine
 
 			const std::vector<ObjectId> children = project.trackById.at(id).children;
 			for (const ObjectId child : children)
-				copy.children.push_back(copyTrack(project, child, copy.id, channels, added));
+				copy.children.push_back(copyTrack(project, child, copy.id, channels, slots, added));
 			added[trackEvent].second["track"] = toJson(copy);
 			const ObjectId copyId = copy.id;
 			project.trackById[copyId] = std::move(copy);
@@ -2416,9 +2415,11 @@ namespace gnubase::engine
 			require(track.type != TrackType::Chord, "a project has one chord track at most");
 			const ObjectId parent = track.parent;
 			std::map<ObjectId, ObjectId> channels;
+			std::map<ObjectId, ObjectId> slots;
 			std::vector<std::pair<std::string, Json>> added;
-			const ObjectId copy = copyTrack(project, id, parent, channels, added);
+			const ObjectId copy = copyTrack(project, id, parent, channels, slots, added);
 			std::map<ObjectId, ObjectId> targets = channels;
+			targets.insert(slots.begin(), slots.end()); // routes to a copied plugin's side-chain input (#74)
 			const std::vector<Bus> previous = project.busses;
 			for (const Bus& bus : previous)
 				if (const auto target = channels.find(bus.parent); target != channels.end())
@@ -2592,6 +2593,8 @@ namespace gnubase::engine
 						continue;
 					const Channel& channel = project.channels.at(track.channel);
 					played.insert(routedObject(project, channel.output));
+					for (const ObjectId destination : channel.directRouting.destinations)
+						played.insert(routedObject(project, destination));
 					for (const Send& send : channel.sends)
 						played.insert(routedObject(project, send.destination));
 				}
@@ -7800,7 +7803,8 @@ namespace gnubase::engine
 				"channel or, for an instrument, is replaced. Unless summing, "
 				"slot 1 plays when no slot is active; turning summing off keeps the lowest active slot. Neither "
 				"an output, a direct route, a send nor an input may lead back to the channel through other "
-				"outputs, direct routes, sends and inputs, on or off, so routing never makes a loop; removing a "
+				"outputs, direct routes, sends, inputs and MIDI sends, on or off, so routing never makes a loop; "
+				"removing a "
 				"destination's track clears the destination and the inputs of the tracks that recorded from it. A "
 				"send's level and on glide over one audio block. While playback runs, a change of volume, pan, "
 				"panLeft, panRight, "

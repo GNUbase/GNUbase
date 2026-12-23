@@ -2661,19 +2661,21 @@ namespace gnubase::engine
 		return rack.slots[number % midi::g_effectSlots];
 	}
 
-	// Whether MIDI events a channel sends to another one would come back to it: whether channel is to, or is reached
-	// from it through the outputs of MIDI sends (midi::EffectSlot::output) and of the drum sounds of the map its
-	// track uses (DrumSound::output naming an instrument). ignored: edges (from, to) to leave out of the walk, as
-	// ones the render snapshot already left out.
+	// Whether MIDI events a channel sends to another one would come back to it, as events or as the audio they make:
+	// whether channel is to, or is reached from it through the edges routingLoops follows. Audio that reaches only an
+	// insert's side-chain input of the channel doesn't: its events leave it before the inserts. ignored: event edges
+	// (from, to) to leave out of the walk, as ones the render snapshot already left out.
 	bool midiEventLoops(const Project& project, ObjectId channel, ObjectId to,
 		const std::set<std::pair<ObjectId, ObjectId>>& ignored = {});
 
 	// Whether audio from a channel to another one, through an output, a send, a slot's split output, a side-chain
 	// source or an input, would come back to it: whether channel is to or is reached from it through outputs, the
-	// destinations of sends, on or off, the destinations of slots' split outputs, side-chain inputs, and the inputs of
-	// the audio tracks that record a channel or a bus. Routing never closes a loop, so the processing graph has no
-	// feedback. changed: a channel as a command would leave it, which counts in place of the one in the project, so
-	// that an input and an output the same command changes are checked together.
+	// destinations of sends, on or off, the destinations of slots' split outputs, side-chain inputs, the inputs of the
+	// audio tracks that record a channel or a bus, and the events a channel sends to an instrument: the outputs of its
+	// MIDI sends (midi::EffectSlot::output) and of the drum sounds of the map its track uses (DrumSound::output naming
+	// an instrument). Routing never closes a loop, so the processing graph has no feedback. changed: a channel as a
+	// command would leave it, which counts in place of the one in the project, so that an input and an output the same
+	// command changes are checked together.
 	bool routingLoops(const Project& project, ObjectId channel, ObjectId to, const Channel* changed = nullptr);
 
 	// Whether a slot's split output is routed to a channel (#638): any slot's splitLeft or splitRight is it.

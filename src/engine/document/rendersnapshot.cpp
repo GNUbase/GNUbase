@@ -1781,9 +1781,10 @@ namespace gnubase::engine
 							std::find(render.soundOutputs.begin(), render.soundOutputs.end(), sound.output) !=
 								render.soundOutputs.end())
 							continue;
-						// Leave out an instrument output that would close an event loop, as the MIDI sends below do:
-						// a map is shared between tracks and changes on its own, so another track's map or a send
-						// can close a loop with this one. One way of a pair stays, in the tracks' order.
+						// Leave out an instrument output that would close a loop, as the MIDI sends below do:
+						// a map is shared between tracks and changes on its own, so another track's map, a send or
+						// audio that comes back into this instrument (#74) can close a loop with this one. One way of a
+						// pair stays, in the tracks' order.
 						if (instrument != 0 && midiEventLoops(project, render.id, instrument, ignoredLoops))
 						{
 							ignoredLoops.insert({render.id, instrument});

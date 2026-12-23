@@ -105,7 +105,8 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 - **Mute Pre-Send when Mute** (p. 1623). With the user setting `audio.mutePreSends` (off by default), muting a
   channel also mutes its pre-fader sends, with its mute button or its mute automation.
 - **Feedback prevention.** Neither an output, a send nor an input may lead back to its channel through other outputs,
-  sends and inputs, on or off (`routingLoops` in `document.h`): `channel.set` refuses them with "would make a loop", so
+  sends and inputs, on or off (`routingLoops` in `document.h`), nor through the MIDI that a channel sends to another
+  instrument, whose audio can go into a side-chain input: `channel.set` refuses them with "would make a loop", so
   the processing graph never has a cycle, however groups nest, effect channels send on to others and audio tracks
   record channels. Projects read from a file drop sends whose destination isn't a group or effect channel or would
   close a loop, and inputs that can't be one or would close a loop.

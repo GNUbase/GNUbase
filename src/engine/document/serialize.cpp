@@ -3197,13 +3197,16 @@ namespace gnubase::engine
 			layeredFromJson(project, json.value("layered", Json::array())); // before #1854: none, after the tracks
 		}
 
-		void disconnectChildLoops(Project& project)
+		void disconnectBadOutputs(Project& project)
 		{
-			// A hand-edited output to a group/effect child may feed back through its parent. Disconnect it before
-			// checking the sends and recording inputs, so a file cannot introduce a cycle through the mapped edge. So
-			// may an output to a plugin's side-chain input (#74).
+			// A hand-edited output of a channel with audio may go to an object that isn't there or can't take it. One
+			// to a group/effect child may feed back through its parent. Disconnect it before checking the sends and
+			// recording inputs, so a file cannot introduce a cycle through the mapped edge. So may an output to a
+			// plugin's side-chain input (#74).
 			for (auto& [id, channel] : project.channels)
 			{
+				if (channel.format != ChannelFormat::None && !isOutputDestination(project, channel.output))
+					channel.output = 0;
 				const auto child = std::find_if(project.busses.begin(), project.busses.end(),
 					[output = channel.output](const Bus& bus) { return bus.id == output; });
 				const bool mapped = child != project.busses.end() && project.channels.count(child->parent) != 0;
@@ -3881,7 +3884,9 @@ namespace gnubase::engine
 		}
 		if (listed != project.slots.size())
 			throw std::invalid_argument("a slot is in no channel's list");
-		disconnectChildLoops(project);
+		// The drum maps, whose sounds' instrument outputs count in the loop checks too, aren't read yet, so no route
+		// goes for one of those: with a route it would close a loop with, the sound doesn't play (compile).
+		disconnectBadOutputs(project);
 		// Sends to channels that aren't there or can't take them, and those that would close a loop, lose their
 		// destination.
 		for (auto& [id, channel] : project.channels)
@@ -3915,15 +3920,15 @@ namespace gnubase::engine
 			// Side-chain sources from channels that aren't there or can't carry audio, at levels out of range, or
 			// that would close a loop go (#74), like a send's destination.
 			std::vector<SideChainSource>& sources = slot.sideChain;
-			const ObjectId channel = slot.channel;
+			const ObjectId slotId = id;
 			sources.erase(std::remove_if(sources.begin(), sources.end(),
-							  [&project, channel](const SideChainSource& source)
+							  [&project, slotId](const SideChainSource& source)
 							  {
 								  const auto found = project.channels.find(source.channel);
 								  return found == project.channels.end() ||
 									  found->second.format == ChannelFormat::None ||
 									  source.level < g_minChannelVolume || source.level > project.maxVolume ||
-									  routingLoops(project, source.channel, channel);
+									  routingLoops(project, source.channel, slotId);
 							  }),
 				sources.end());
 		}

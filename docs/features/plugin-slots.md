@@ -105,7 +105,8 @@ for the first), at `level` in dB, after the source channel's fader, or before it
 input add up in their list order. `sideChain: null` or an empty array turns side-chaining off. `instrument.setSideChain`
 gives the same list for the hosted instrument of an instrument track or rack return, saved as the channel's
 `instrumentSideChain`; loading another instrument clears it. The routing is refused if the source channel would come
-back to the slot's or instrument's channel (a loop; `routingLoops` follows side-chain edges as it follows sends), if
+back to the slot's or instrument's channel (a loop; `routingLoops` follows side-chain edges as it follows sends, and
+the MIDI that a channel sends to other instruments, which leaves it before its inserts), if
 the source is a MIDI channel, or if the level is outside the fader's range. The sources are saved with the project in
 GNUbase's entry; a file's source from a missing or MIDI channel, at a level out of range, or one that would close a
 loop is dropped on load, as a send's destination is. A removed source channel removes the source, and a copy of a slot
@@ -143,8 +144,9 @@ plugin's channel, on or off, solo keeps the two heard together, and a direct rou
 As the side-chain sources do (p. 558), routes stay while the plugin moves within its channel and are cleared, in the
 same undo step, when it is removed or replaced or moves to another channel, when another instrument loads and when its
 track goes (`disconnectSideChain`, `dropDestinations`). A hand-edited route to a plugin that isn't there or that would
-close a loop is dropped on load. Tracks imported from another project keep their routes to plugins that came along. The
-routes are in GNUbase's entry alone: `project.xml` leaves the `destination` out, since DAWproject routes to channels
+close a loop is dropped on load. Tracks imported from another project and those in a duplicated folder keep their routes
+to plugins that came along, as routes to the copies. `mixer.loadChannels` keeps a send to a plugin that is still in its
+slot. The routes are in GNUbase's entry alone: `project.xml` leaves the `destination` out, since DAWproject routes to channels
 only.
 
 In the render snapshot such a route is `RenderTarget::Kind::SideChain` or `RenderSend::sideChain`. `graph::describe`
