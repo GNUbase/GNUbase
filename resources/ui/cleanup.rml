@@ -50,7 +50,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="pool.cleanupTitle">
+<body data-i18n-help="help.dialog.cleanup" data-i18n-document-title="pool.cleanupTitle">
 	<dialog id="cleanup-dialog">
 		<div class="dialog-titlebar" data-i18n="pool.cleanupTitle"/>
 		<div class="row" id="cleanup-message"></div>

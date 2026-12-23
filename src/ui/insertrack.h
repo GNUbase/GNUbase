@@ -25,9 +25,11 @@ namespace Rml
 // docs/features/plugin-slots.md): one row per plugin slot with its bypass and activate switches, its name, which opens
 // the effect selector for an empty slot or the control panel for a loaded one, its edit button, which opens and closes
 // a hosted plugin's own editor window (#69), the split row, and the slot's context menu; a loaded slot's control panel
-// has the Preset Management pop-up and the A/B settings switch at its top, plus the effect selector
-// #<prefix>-effect-menu, preset menu #<prefix>-preset-menu and slot context menu #<prefix>-insert-menu in the
-// document's body. Use it on the UI thread; the binding, the strings and the root must outlive it.
+// has the Preset Management pop-up, the previous and next program buttons and the A/B settings switch and apply buttons
+// at its top. A .section-header inside the rack's container gets the FX chain preset menu. The effect selector
+// #<prefix>-effect-menu, preset menu #<prefix>-preset-menu, slot context menu #<prefix>-insert-menu and FX chain menu
+// #<prefix>-chain-menu are in the document's body. Use it on the UI thread; the binding, the strings and the root must
+// outlive it.
 namespace gnubase::ui
 {
 	class StringTable;
@@ -80,7 +82,13 @@ namespace gnubase::ui
 		std::string hostedSlotsKey(const engine::Json& channel) const;
 		std::vector<const engine::Json*> parametersOf(
 			uint64_t channel, uint64_t slot, const engine::Json* builtinPlugin) const;
-		void openPresetDialog(uint64_t slot);
+		void openChainMenu(uint64_t channel);
+		void fillChainMenu();
+		void chainMenuClick(Rml::Element& target);
+		// Names a preset of slot's plugin, or, with a channel, an FX chain preset of that channel's inserts.
+		void openPresetDialog(uint64_t slot, uint64_t chainChannel = 0);
+		// The slot of the rack row that element is in, or null.
+		const engine::Json* slotOf(const Rml::Element& element) const;
 		void closedPresetDialog(Rml::Event& event);
 		std::string presetPlugin(uint64_t slot) const;
 		void insertMenuClick(Rml::Element& target);
@@ -108,11 +116,16 @@ namespace gnubase::ui
 		std::string m_effectMenuId;
 		std::string m_insertMenuId;
 		std::string m_presetMenuId;
+		std::string m_chainMenuId;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_effectMenu;
 		Rml::ObserverPtr<Rml::Element> m_insertMenu;
 		Rml::ObserverPtr<Rml::Element> m_presetMenu;
 		Rml::ObserverPtr<Rml::Element> m_presetDialog;
+		Rml::ObserverPtr<Rml::Element> m_chainMenu;
+		engine::Json m_chainPresets = engine::Json::array();
+		uint64_t m_chainChannel = 0;
+		uint64_t m_chainDialogChannel = 0;
 		std::function<void()> m_showAgain;
 		engine::Json m_processors = engine::Json::array();
 		engine::Json m_plugins = engine::Json::object();

@@ -599,7 +599,7 @@
 		end
 	</script>
 </head>
-<body onshow="DrumMaps.open(document)" onunload="DrumMaps.unload(document)"
+<body data-i18n-help="help.dialog.drumMaps" onshow="DrumMaps.open(document)" onunload="DrumMaps.unload(document)"
 	data-i18n-document-title="drumMaps.title">
 	<dialog id="drum-maps-dialog">
 		<div class="dialog-titlebar" data-i18n="drumMaps.title">Drum Map Setup</div>

@@ -11,6 +11,70 @@ target_compile_definitions(gnubase-decoders PUBLIC
 	DR_WAV_NO_STDIO
 	STB_VORBIS_NO_PUSHDATA_API)
 
+# FAAD2 (GPL-2.0-or-later) decodes AAC for audiofile/aacreader.cpp, with its default float build (not the fixed-point or DRM
+# ones); the MP4 and ADTS parsing is GNUbase's own. Third-party code, without GNUbase's warnings and clang-tidy checks.
+set(faad2 ${PROJECT_SOURCE_DIR}/ext/faad2)
+add_library(gnubase-faad2 STATIC
+	${faad2}/libfaad/bits.c
+	${faad2}/libfaad/cfft.c
+	${faad2}/libfaad/common.c
+	${faad2}/libfaad/decoder.c
+	${faad2}/libfaad/drc.c
+	${faad2}/libfaad/drm_dec.c
+	${faad2}/libfaad/error.c
+	${faad2}/libfaad/filtbank.c
+	${faad2}/libfaad/hcr.c
+	${faad2}/libfaad/huffman.c
+	${faad2}/libfaad/ic_predict.c
+	${faad2}/libfaad/is.c
+	${faad2}/libfaad/lt_predict.c
+	${faad2}/libfaad/mdct.c
+	${faad2}/libfaad/mp4.c
+	${faad2}/libfaad/ms.c
+	${faad2}/libfaad/output.c
+	${faad2}/libfaad/pns.c
+	${faad2}/libfaad/ps_dec.c
+	${faad2}/libfaad/ps_syntax.c
+	${faad2}/libfaad/pulse.c
+	${faad2}/libfaad/rvlc.c
+	${faad2}/libfaad/sbr_dct.c
+	${faad2}/libfaad/sbr_dec.c
+	${faad2}/libfaad/sbr_e_nf.c
+	${faad2}/libfaad/sbr_fbt.c
+	${faad2}/libfaad/sbr_hfadj.c
+	${faad2}/libfaad/sbr_hfgen.c
+	${faad2}/libfaad/sbr_huff.c
+	${faad2}/libfaad/sbr_qmf.c
+	${faad2}/libfaad/sbr_syntax.c
+	${faad2}/libfaad/sbr_tf_grid.c
+	${faad2}/libfaad/specrec.c
+	${faad2}/libfaad/ssr.c
+	${faad2}/libfaad/ssr_fb.c
+	${faad2}/libfaad/ssr_ipqf.c
+	${faad2}/libfaad/syntax.c
+	${faad2}/libfaad/tns.c
+)
+target_include_directories(gnubase-faad2 PRIVATE ${faad2}/libfaad)
+target_include_directories(gnubase-faad2 SYSTEM PUBLIC ${faad2}/include)
+target_compile_definitions(gnubase-faad2 PRIVATE
+	APPLY_DRC
+	HAVE_INTTYPES_H=1
+	HAVE_LRINTF=1
+	HAVE_MEMCPY=1
+	HAVE_STRING_H=1
+	HAVE_STRINGS_H=1
+	HAVE_SYS_STAT_H=1
+	HAVE_SYS_TYPES_H=1
+	PACKAGE_VERSION="2.11.4")
+if(UNIX)
+	target_link_libraries(gnubase-faad2 PUBLIC m)
+endif()
+if(NOT MSVC)
+	# As GNUbase's own code, see gnubase_target_defaults: no fused multiply-adds, so every platform decodes the same
+	# samples (a project renders bit-identically everywhere).
+	target_compile_options(gnubase-faad2 PRIVATE -ffp-contract=off)
+endif()
+
 find_package(Threads REQUIRED)
 
 # r8brain-free-src for sample-rate conversion, with its built-in FFT, and the one file that includes it: third-party
@@ -123,6 +187,7 @@ add_library(gnubase-engine STATIC
 	audio/transport.cpp audio/transport.h
 	audio/transportjumps.h
 	audio/warploader.cpp audio/warploader.h
+	audiofile/aacreader.cpp
 	audiofile/audiofile.h
 	audiofile/diskstream.cpp audiofile/diskstream.h
 	audiofile/file.cpp audiofile/file.h
@@ -268,5 +333,5 @@ add_library(gnubase-engine STATIC
 	time/timecode.cpp time/timecode.h)
 target_include_directories(gnubase-engine PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(gnubase-engine PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
-target_link_libraries(gnubase-engine PUBLIC gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE gnubase-decoders gnubase-r8brain gnubase-rubberband FLAC::FLAC pugixml::pugixml miniz)
+target_link_libraries(gnubase-engine PUBLIC gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE gnubase-decoders gnubase-faad2 gnubase-r8brain gnubase-rubberband FLAC::FLAC pugixml::pugixml miniz)
 gnubase_target_defaults(gnubase-engine)

@@ -171,6 +171,28 @@ TEST_CASE("Audio Connections maps speaker ports and follows missing, hidden and 
 	REQUIRE(app.waitUntil([&app] { return elements(app, ".connection-bus").size() == 2; }));
 }
 
+TEST_CASE("Audio Connections lists cue mixes with the busses in the device port menu", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.call("audio.setDevice", {{"outputChannels", 4}});
+	open(app);
+	click(app, "#connections-outputs");
+	const std::string port = ".connection-bus .bus-port[speaker='1']";
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, port) == "Output 1 [Stereo Out]"; }));
+	const Json ports = Json::array({"Output 1", "Output 3"});
+	app.call("cue.add", {{"name", "Vocals"}, {"ports", ports}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, port) == "Output 1 [Stereo Out] [Vocals]"; }));
+	app.call("cue.set", {{"slot", 1}, {"name", "Drums"}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, port) == "Output 1 [Stereo Out] [Drums]"; }));
+	for (int cue = 2; cue <= 4; ++cue)
+		app.call("cue.add", {{"ports", ports}});
+	REQUIRE(
+		app.waitUntil([&] { return test::selectedOption(app, port) == "Output 1 [Stereo Out] [Drums] [Cue 2] (+2)"; }));
+	for (int cue = 1; cue <= 4; ++cue)
+		app.call("cue.remove", {{"slot", cue}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, port) == "Output 1 [Stereo Out]"; }));
+}
+
 TEST_CASE("Audio Connections saves, applies and removes bus presets for each direction", "[ui]")
 {
 	test::UiApp app({1000, 700});

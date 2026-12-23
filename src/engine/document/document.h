@@ -577,7 +577,7 @@ namespace gnubase::engine
 		std::vector<SideChainSource> sideChain = {};
 		// A/B settings (reference manual pp. 565-566): while settingsB, state and parameters are the B settings
 		// and otherState and otherParameters the A ones, else the other way round; none until the first switch,
-		// which starts B as a copy of A.
+		// which starts B as a copy of A, or plugin.applyCompare, which makes both from the current settings.
 		bool settingsB = false;
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::shared_ptr<const std::vector<uint8_t>> otherState = {};
@@ -1414,7 +1414,8 @@ namespace gnubase::engine
 		int activeVersion = 1; // the ID of the active version
 		// Folders: Group Editing mode (reference manual p. 274, #1579). Last, so that Track{...} can leave it out.
 		bool groupEditing = false;
-		// The signature track: Lock (reference manual p. 163), while the signature.* commands don't change the events.
+		// The tempo and signature tracks: Lock (reference manual pp. 162-163), while no command changes the tempo
+		// track's events or the time signature events.
 		bool lock = false;
 		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
 		bool showClickPatterns = false;
@@ -2495,9 +2496,9 @@ namespace gnubase::engine
 	// such as the rule editors', stop there.
 	time::Ticks longestProjectTicks(const Project& project);
 
-	// Whether the signature track's Lock is on (reference manual p. 163): commands that would change the time signature
-	// events refuse to then (#729, #1956).
-	bool signatureTrackLocked(const Project& project);
+	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
+	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
+	bool trackLocked(const Project& project, TrackType type);
 
 	// The longest project's end in a time base: g_maxPosition samples, or longestProjectTicks ticks. Commands keep
 	// event, part and note positions and lengths and media lengths within it, and so does loading a project, so that

@@ -28,7 +28,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="linkGroup.keepTitle">
+<body data-i18n-help="help.dialog.linkGroupAutomation" data-i18n-document-title="linkGroup.keepTitle">
 	<dialog id="link-group-automation-dialog">
 		<div class="dialog-titlebar" data-i18n="linkGroup.keepTitle"/>
 		<div class="row" data-i18n="linkGroup.keepQuestion"/>

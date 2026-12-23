@@ -30,7 +30,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="plugin.failedTitle">
+<body data-i18n-help="help.dialog.pluginFailed" data-i18n-document-title="plugin.failedTitle">
 	<dialog id="plugin-failed-dialog">
 		<div class="dialog-titlebar" data-i18n="plugin.failedTitle">Plugin Failed</div>
 		<div class="row" id="plugin-failed-message"></div>

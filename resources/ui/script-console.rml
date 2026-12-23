@@ -156,7 +156,7 @@
 		end
 	</script>
 </head>
-<body id="script-console" data-i18n-document-title="console.title"
+<body data-i18n-help="help.dialog.scriptConsole" id="script-console" data-i18n-document-title="console.title"
 	onload="ScriptConsole.load(document)" onunload="ScriptConsole.document = nil">
 	<div id="toolbar" class="toolbar">
 		<button id="script-reload" data-i18n="console.reload" data-i18n-title="console.reloadTip"

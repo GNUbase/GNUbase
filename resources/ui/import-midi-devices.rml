@@ -90,7 +90,7 @@
 		end
 	</script>
 </head>
-<body onshow="ImportMidiDevices.load(document)" data-i18n-document-title="importMidiDevices.title">
+<body data-i18n-help="help.dialog.importMidiDevices" onshow="ImportMidiDevices.load(document)" data-i18n-document-title="importMidiDevices.title">
 	<dialog id="import-midi-devices">
 		<div class="dialog-titlebar" data-i18n="importMidiDevices.title">Import MIDI Devices</div>
 		<div class="row" id="import-devices"/>

@@ -28,7 +28,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="pool.archiveTitle">
+<body data-i18n-help="help.dialog.prepareArchive" data-i18n-document-title="pool.archiveTitle">
 	<dialog id="prepare-archive-dialog">
 		<div class="dialog-titlebar" data-i18n="pool.archiveTitle"/>
 		<div class="row" id="prepare-archive-message"></div>

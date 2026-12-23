@@ -412,7 +412,7 @@
 		end
 	</script>
 </head>
-<body onshow="CcAutomationSetup.load(document)" onunload="CcAutomationSetup.close()"
+<body data-i18n-help="help.dialog.ccAutomationSetup" onshow="CcAutomationSetup.load(document)" onunload="CcAutomationSetup.close()"
 	data-i18n-document-title="ccAutomation.title">
 	<dialog id="cc-automation-setup-dialog">
 		<div class="dialog-titlebar" data-i18n="ccAutomation.title"/>
