@@ -1892,7 +1892,8 @@ TEST_CASE("a bus that writes automation has a row whose automation tracks show a
 	CHECK(lane.at("points").at(0).at("value").get<double>() == Approx(12.0).margin(1.5)); // of -24 to 24 dB
 	const std::string shownLane = ".automation-lane[lane=\"" + lane.at("id").dump() + "\"]";
 	REQUIRE(f.app.waitUntil([&] { return elements(f.app, shownLane).size() == 1; }));
-	CHECK(f.curve("automation-curve", lane.at("id")).size() == 1);
+	// The lane and its point are two steps, so the display can show the lane first.
+	REQUIRE(f.app.waitUntil([&] { return f.curve("automation-curve", lane.at("id")).size() == 1; }));
 
 	// R and W in the row are the bus's. Without W the row stays, as the bus has a lane.
 	REQUIRE(f.app.waitUntil(
@@ -1905,14 +1906,18 @@ TEST_CASE("a bus that writes automation has a row whose automation tracks show a
 		[&] { return !hasClass(elements(f.app, busRow + " button[control=\"write\"]").at(0), "checked"); }));
 	CHECK(elements(f.app, busRow).size() == 1);
 
-	// The static value line follows the bus's value while the lane doesn't read.
-	f.app.call("bus.set", {{"bus", f.bus}, {"pre", {{"gain", 12.0}}}});
-	REQUIRE(f.app.waitUntil(
-		[&]
-		{
-			const std::vector<ui::CurvePoint> line = f.curve("static-value", lane.at("id"));
-			return line.size() == 1 && line[0].value == Approx(0.75);
-		}));
+	// The static value line follows the bus's value while the lane doesn't read; the second change comes when no read
+	// of the project is out that would bring it.
+	for (const auto& [gain, shown] : {std::pair{6.0, 0.625}, std::pair{12.0, 0.75}})
+	{
+		f.app.call("bus.set", {{"bus", f.bus}, {"pre", {{"gain", gain}}}});
+		REQUIRE(f.app.waitUntil(
+			[&, shown = shown]
+			{
+				const std::vector<ui::CurvePoint> line = f.curve("static-value", lane.at("id"));
+				return line.size() == 1 && line[0].value == Approx(shown);
+			}));
+	}
 
 	// Remove Parameter takes the lane away, and the row with the bus's last one.
 	f.app.ui().click(std::nullopt, {busRow + " .automation-parameter", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
