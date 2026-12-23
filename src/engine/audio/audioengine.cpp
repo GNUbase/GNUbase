@@ -1142,7 +1142,7 @@ namespace gnubase::engine
 			const graph::NodeDesc& node = desc.nodes[n];
 			if (node.kind == graph::NodeKind::ChannelSource)
 				m_sourceNodes[node.object] = static_cast<int>(n);
-			else if (node.kind == graph::NodeKind::Channel)
+			else if (node.kind == graph::NodeKind::Channel || node.kind == graph::NodeKind::VcaMeter)
 				m_sourceNodes.emplace(node.object, static_cast<int>(n)); // unless it has a source node
 		}
 

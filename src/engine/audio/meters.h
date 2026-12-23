@@ -39,6 +39,8 @@ namespace gnubase::engine
 	public:
 		// Audio thread: measures a block of up to g_maxMeterChannels channels at the sample rate.
 		void process(const float* const* audio, int channels, uint32_t frames, double sampleRate) noexcept;
+		// Not while the audio thread processes: the meter measures nothing of the next frames, as if they never came.
+		void startAfter(uint64_t frames) noexcept { m_startAfter = frames; }
 
 		// Any thread.
 		LevelReading read() const noexcept;
@@ -60,6 +62,7 @@ namespace gnubase::engine
 		void endWindow(int channels) noexcept;
 
 		// Audio thread.
+		uint64_t m_startAfter = 0; // the frames still to leave out (startAfter)
 		// The sums of squares of the last slices of the RMS window, a ring, and of the current one.
 		std::array<std::array<double, g_slices>, g_maxMeterChannels> m_squares{};
 		std::array<double, g_maxMeterChannels> m_sliceSquares{};
@@ -128,6 +131,8 @@ namespace gnubase::engine
 		// never true peak; without them every channel weighs 1. The array has at least channels entries.
 		void process(const float* const* audio, int channels, uint32_t frames, bool measuring,
 			const double* weights = nullptr) noexcept;
+		// As LevelMeter::startAfter.
+		void startAfter(uint64_t frames) noexcept { m_startAfter = frames; }
 
 		// Any thread.
 		LoudnessReading read() const noexcept;
@@ -161,6 +166,7 @@ namespace gnubase::engine
 		void publish() noexcept;
 
 		// Audio thread.
+		uint64_t m_startAfter = 0; // the frames still to leave out (startAfter)
 		std::array<analysis::Biquad, 2> m_filters;
 		std::array<std::array<double, 4>, g_maxMeterChannels> m_filterState{}; // per channel: z1, z2 of each
 		std::array<double, g_taps> m_interpolator{};

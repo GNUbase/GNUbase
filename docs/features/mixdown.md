@@ -161,7 +161,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   ones for the channels that it plays, and for the main mix and the loudness if it plays that. For the main mix the
   private engine measures the bus itself, as its file gets it: in the bus's format, whatever device ports it is
   connected to, and without the listen bus and its dim. What the render plays before the range (#2860, above)
-  isn't shown, up to the block that the range starts in. Afterwards the meters show the live levels again, but the
+  isn't measured: each meter starts, with an empty RMS window, at the sample where the range reaches it behind its
+  path's latency (`LevelMeter::startAfter`), as the files do. Afterwards the meters show the live levels again, but the
   maxima (`peakMax`, `rmsMax`, `truePeakHold`) keep the export's, so that the clipping indicators still tell whether it
   clipped, until `meter.reset` or another project; `meter.resetOnStart` starts the main mix's over when playback starts
   ([metering.md](metering.md)).
@@ -441,7 +442,8 @@ Export cases check the clips, tracks and events with undo, a pool folder, ranges
 nothing is inserted into a project opened meanwhile, and that the new project plays the exported audio at the same
 tempo and leaves the open one saved. The Update Display cases read the meters from the job's progress hook, on the job's
 thread, so they don't depend on timing: the main mix's levels are its file's, also with a main mix on other device ports,
-in 5.1 and while a channel listens, without what plays before the range, and Reset on Start clears its maxima. In `tests/mixdown_ui_tests.cpp` cases set all of these in the dialog, restore them from the queue, open the
+in 5.1 and while a channel listens, without what plays before the range, also behind limiters, and Reset on Start clears
+its maxima. In `tests/mixdown_ui_tests.cpp` cases set all of these in the dialog, restore them from the queue, open the
 new project after the question about unsaved changes, and filter the channels by the track list's and a mixer's
 selection.
 

@@ -2567,14 +2567,64 @@ TEST_CASE("Update Display leaves out what the export plays before its range", "[
 {
 	Session project;
 	const ObjectId loud = project.addTrack("Loud", 0);
-	project.addTrack("Quiet", 8000, 1000);
+	const ObjectId quiet = project.addTrack("Quiet", 8000, 2000);
 	const Read file = readFile(
-		project.exportedFile({{"start", 8000}, {"end", 9000}, {"sampleFormat", "float32"}, {"updateDisplay", true}}));
+		project.exportedFile({{"start", 8000}, {"end", 10000}, {"sampleFormat", "float32"}, {"updateDisplay", true}}));
 	MeterFrame frame;
-	frame.channels = {loud};
+	frame.channels = {loud, quiet};
 	project.engine.readMeters(frame);
 	CHECK(frame.main.peakMax[0] == peakOf(file.samples));
 	CHECK(frame.levels.at(0).peakMax[0] == 0.0F);
+	CHECK(frame.levels.at(0).rmsMax[0] == 0.0F);
+	// The RMS window starts empty too: the loud passage would raise it far above the range's peak.
+	CHECK(frame.main.rmsMax[0] > 0.0F);
+	CHECK(frame.main.rmsMax[0] <= frame.main.peakMax[0]);
+	CHECK(frame.levels.at(1).rmsMax[0] > 0.0F);
+	CHECK(frame.levels.at(1).rmsMax[0] <= frame.levels.at(1).peakMax[0]);
+}
+
+TEST_CASE("Update Display starts each meter where the range reaches it behind the path's latency", "[integration]")
+{
+	Session project;
+	const std::string position = GENERATE("postPanner", "input");
+	CAPTURE(position);
+	run(project.client, "settings.set", {{"key", "meter.position"}, {"value", position}});
+	// Loud up to the range's start, behind a limiter in an insert; a burst right at the start, on a channel whose
+	// strip has the look-ahead; and the main mix's limiter. The bursts alone are in the files.
+	const ObjectId loud = project.addTrack("Loud", 2000);
+	const Json slot = run(project.client, "plugin.insert", {{"channel", loud}, {"plugin", "builtin:limiter"}});
+	gnubase::test::waitForPlugin(project.client, slot.at("slot").at("id"));
+	const ObjectId burst = project.addTrack("Burst", 8000, 2000);
+	const ObjectId start = project.addTrack("Start", 8000, 16);
+	run(project.client, "audioEvent.set",
+		{{"event", run(project.client, "project.get").at("audioEvents").back().at("id")}, {"offset", 3000}});
+	const Json limiter = {{"limiter", {{"on", true}}}};
+	run(project.client, "channel.set", {{"channel", start}, {"strip", limiter}});
+	const Json busses = run(project.client, "project.get").at("busses");
+	const auto main =
+		std::find_if(busses.begin(), busses.end(), [](const Json& bus) { return bus.value("mainMix", false); });
+	REQUIRE(main != busses.end());
+	const ObjectId mainMix = main->at("id").get<ObjectId>();
+	run(project.client, "bus.set", {{"bus", mainMix}, {"strip", limiter}});
+	const auto vca = run(project.client, "track.add", {{"type", "vca"}}).at("channel").at("id").get<ObjectId>();
+	run(project.client, "linkGroup.add", {{"channels", {loud, start}}, {"vca", vca}});
+
+	const Read file = readFile(
+		project.exportedFile({{"start", 8000}, {"end", 10000}, {"sampleFormat", "float32"}, {"updateDisplay", true}}));
+	const float peak = peakOf(file.samples);
+	REQUIRE(peak > 0.3F);
+	REQUIRE(peak < 0.5F);
+	MeterFrame frame;
+	frame.channels = {loud, burst, start, mainMix, vca};
+	project.engine.readMeters(frame);
+	CHECK(frame.main.peakMax[0] == peak);
+	CHECK(frame.main.rmsMax[0] <= peak);
+	CHECK(frame.loudness.truePeakHold[0] < 0.6F);
+	CHECK(frame.levels.at(0).peakMax[0] == 0.0F); // nothing of the loud passage
+	CHECK(frame.levels.at(1).peakMax[0] == Catch::Approx(2000.0 / 8192.0));
+	CHECK(frame.levels.at(2).peakMax[0] == Catch::Approx(3016.0 / 8192.0)); // all of the start
+	CHECK(frame.levels.at(3).peakMax[0] == peak);
+	CHECK(frame.levels.at(4).peakMax[0] == Catch::Approx(3016.0 / 8192.0));
 }
 
 TEST_CASE("Reset on Start starts over the main mix's maxima that an export left", "[integration]")

@@ -1089,8 +1089,8 @@ namespace gnubase::engine
 		};
 	}
 
-	// Shows the levels of an export's private engine on the live engine's meters while it is alive, without what it
-	// played before.
+	// Shows the levels of an export's private engine on the live engine's meters while it is alive. The private
+	// engine's meters start where its range does (LevelMeter::startAfter).
 	class AudioEngine::ShownExport
 	{
 	public:
@@ -1102,13 +1102,7 @@ namespace gnubase::engine
 			if (m_meters.opened != opened)
 				return;
 			for (const auto& [id, state] : renderer.m_channelStates)
-			{
 				m_meters.maxima.try_emplace(id);
-				state->meter.reset();
-			}
-			renderer.m_mainMeter.reset();
-			renderer.m_loudness.reset();
-			renderer.m_loudness.resetTruePeakHold();
 			m_meters.renderer = &renderer;
 			m_meters.main = main;
 		}
@@ -1329,6 +1323,14 @@ namespace gnubase::engine
 						const auto state = m_channelStates.find(channel.id);
 						return state != m_channelStates.end() ? state->second->sections.latency(lookAhead) : 0;
 					};
+					// How late a channel's audio is before its inserts, where the sections' latency hasn't come yet.
+					const auto latencyBeforeInserts = [&](const RenderChannel& channel) -> uint32_t
+					{
+						if (!channel.slots.empty())
+							return graph.pathLatency(sourceNode(channel.id));
+						const uint32_t path = graph.pathLatency(graph.find(channel.id));
+						return path - std::min(path, sectionLatency(channel));
+					};
 					const auto lead = static_cast<uint64_t>(start - begin);
 					uint32_t longestLatency = 0;
 					for (Target& target : targets)
@@ -1346,9 +1348,7 @@ namespace gnubase::engine
 							switch (*point)
 							{
 							case RenderPoint::Source:
-								latency = channel->slots.empty() ? graph.pathLatency(channelNode) -
-										std::min(graph.pathLatency(channelNode), sections)
-																 : graph.pathLatency(sourceNode(target.object));
+								latency = latencyBeforeInserts(*channel);
 								break;
 							case RenderPoint::Inserts:
 								latency =
@@ -1368,6 +1368,29 @@ namespace gnubase::engine
 						target.skip = lead + latency;
 						target.remaining = static_cast<uint64_t>(end - start + tail);
 						longestLatency = std::max(longestLatency, latency);
+					}
+					if (started)
+					{
+						// The private engine's meters measure the range as its files have it: each starts where the
+						// range reaches the point it measures.
+						const bool input = m_meterPosition == MeterPosition::Input;
+						for (const auto& [id, state] : m_channelStates)
+						{
+							int node = graph.find(id);
+							if (node < 0)
+								node = sourceNode(id); // a VCA fader's meter
+							if (node >= 0)
+								state->meter.startAfter(
+									lead + (input ? graph.inputLatency(node) : graph.pathLatency(node)));
+						}
+						if (input) // a channel's source and inserts come before its strip's node or in it
+							for (const RenderChannel& channel : renderedSnapshot.channels)
+								if (const auto state = m_channelStates.find(channel.id); state != m_channelStates.end())
+									state->second->meter.startAfter(lead + latencyBeforeInserts(channel));
+						const int mainNode = m_programs->latest().mainNode;
+						const uint64_t main = lead + (mainNode >= 0 ? graph.pathLatency(mainNode) : 0);
+						m_mainMeter.startAfter(main);
+						m_loudness.startAfter(main);
 					}
 					uint64_t done = 0;
 					const uint64_t total = lead + static_cast<uint64_t>(end - start + tail) + longestLatency;

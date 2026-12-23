@@ -693,7 +693,7 @@ namespace gnubase::engine
 		// at once.
 		void announceSlots(CommandContext* context);
 		// The node that plays what a channel plays in the graph rebuild describes: its source node if it has plugin
-		// slots (graph::describe), else its own; -1 for none.
+		// slots (graph::describe), else its own; for a VCA fader its meter's node; -1 for none.
 		int sourceNode(ObjectId channel) const;
 		AutoMonitoring autoMonitoring() const; // the user setting
 		ListenGains listenGains() const;       // the user settings
@@ -974,7 +974,7 @@ namespace gnubase::engine
 		};
 		std::map<PluginPresetKey, PluginPresetEntry> m_pluginPresets;
 		void startPresetDiscovery(const PluginPresetKey& key);
-		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel
+		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel and VCA fader
 		Transport m_transport;                 // advanced by the audio thread
 		// While the project's preview renders: playback is linear, also in arranger mode (#2948). Set on the command
 		// thread only while the device is stopped, so that no block runs meanwhile.
