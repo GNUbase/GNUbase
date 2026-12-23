@@ -425,7 +425,7 @@ TEST_CASE("Duplicate, Repeat and the nudge keys edit the focused MIDI editor's n
 	const auto dialog = [&f](const std::string& selector)
 	{ return f.app.ui().dom(f.window, selector, 0).at("elements"); };
 	REQUIRE(f.app.waitUntil([&] { return !dialog("#repeat-count.editing").empty(); }));
-	CHECK_FALSE(dialog("#repeat-shared-row").at(0).at("visible").get<bool>());
+	CHECK(!dialog("#repeat-shared-row").at(0).at("visible").get<bool>());
 	f.app.ui().text(f.window, "3");
 	f.key("Enter");
 	CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {2 * g_quarter, 62}, {2 * g_quarter, 64}, {3 * g_quarter, 64},
@@ -660,7 +660,7 @@ TEST_CASE("the key, drum and list editor's Solo Editor button and mode menu solo
 		const Json found = f.app.ui().dom(f.window, item(mode), 0).at("elements");
 		return !found.empty() && found.at(0).at("attributes").contains("checked");
 	};
-	CHECK_FALSE(f.has(button, "checked"));
+	CHECK(!f.has(button, "checked"));
 	CHECK(checked("allParts"));
 	f.click(of(f.root + button));
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("soloEditor") == true && f.has(button, "checked"); }));

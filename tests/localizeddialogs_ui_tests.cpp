@@ -2340,10 +2340,11 @@ TEST_CASE("the editor window's menus have no untranslated text in pseudo mode", 
 			const Json found = app.ui().dom(window, "#menu-bar button[menu=file-menu]", 0).at("elements");
 			return !found.empty() && found[0].at("visible") == true;
 		}));
-	for (const char* menu : {"file-menu", "edit-menu", "window-menu"})
+	for (const auto& [menu, submenus] :
+		{std::pair{"file-menu", 0}, std::pair{"edit-menu", 1}, std::pair{"window-menu", 0}}) // Edit > Select
 	{
 		INFO(menu);
-		CHECK(auditMenu(app, menu, window) == 0);
+		CHECK(auditMenu(app, menu, window) == submenus);
 	}
 }
 
