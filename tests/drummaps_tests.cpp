@@ -1065,10 +1065,11 @@ TEST_CASE("a plugin instrument's named keys are its sounds in use", "[integratio
 
 	// A preset that names other keys brings them too: the plugin asks for its rescan while the load is pending.
 	const Json loading = f.call("plugin.loadPreset", {{"slot", channel}, {"name", "Soft"}, {"key", "soft"}});
-	REQUIRE(gnubase::test::waitForJob(f.client, loading.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	// The view may be announced before the job: waiting for the job first would drop the event.
 	const auto other = gnubase::test::waitForEvent(f.client, "editor.changed",
 		[](const Json& changed) { return changed.at("soundsInUse") == Json::array({36, 37}); });
 	REQUIRE(other.has_value());
+	REQUIRE(gnubase::test::waitForJob(f.client, loading.at("job").at("id").get<uint64_t>()).at("state") == "done");
 	CHECK(other.value_or(Json()).at("soundNames").at(36) == "Brush Kick");
 	CHECK(other.value_or(Json()).at("soundNames").at(37) == "Rim");
 
