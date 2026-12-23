@@ -427,7 +427,7 @@ TEST_CASE(
 	song.check(positions(0, 700));
 	const Json project = run(song.client, "project.get");
 	for (const Json& track : project.at("tracks"))
-		CHECK_FALSE(track.value("solo", false));
+		CHECK(!track.value("solo", false));
 }
 
 TEST_CASE("notes held as Solo Editor goes on play to their ends, and closing the editor ends the solo", "[integration]")

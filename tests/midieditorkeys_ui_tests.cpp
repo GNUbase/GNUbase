@@ -506,8 +506,9 @@ TEST_CASE("the zoom and tool keys act on the focused key or drum editor", "[ui]"
 	const auto span = [&f]
 	{
 		const Json attributes = f.elements(".key-editor-hscroll").at(0).at("attributes");
-		return std::make_pair(
-			std::stoll(attributes.at("start").get<std::string>()), std::stoll(attributes.at("end").get<std::string>()));
+		const auto ticks = [&attributes](const char* name)
+		{ return static_cast<int64_t>(std::stoll(attributes.at(name).get<std::string>())); };
+		return std::make_pair(ticks("start"), ticks("end"));
 	};
 	const auto spans = [&](int64_t from, int64_t to)
 	{ return f.app.waitUntil([&] { return span() == std::make_pair(from, to); }); };

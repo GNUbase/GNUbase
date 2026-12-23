@@ -2705,6 +2705,7 @@ namespace gnubase::ui
 		std::sort(notes.begin(), notes.end(), [](const Note* a, const Note* b)
 			{ return std::tie(a->start, a->pitch, a->id) < std::tie(b->start, b->pitch, b->id); });
 		std::vector<bool> chosen;
+		chosen.reserve(notes.size());
 		for (const Note* each : notes)
 			chosen.push_back(selected(*each));
 		const std::optional<size_t> found = neighbourOf(chosen, next);
