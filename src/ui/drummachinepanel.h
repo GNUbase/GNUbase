@@ -104,7 +104,8 @@ namespace gnubase::ui
 		std::map<int, int> m_sounds;         // the notes whose General MIDI sounds copies go by (DrumPad::sound)
 		std::map<int, std::string> m_colors; // the pads' colors, "#rrggbb"
 		std::vector<std::pair<std::string, std::string>> m_colorSet; // No Color and the project's color set (Set Color)
-		std::vector<std::string> m_padNames; // without these: the General MIDI sounds', from processor.list
+		std::vector<std::string> m_padNames;           // without these: the General MIDI sounds', from processor.list
+		std::optional<Subscription> m_automationPlays; // automation.values
 		uint64_t m_track = 0;
 		std::optional<std::pair<uint64_t, int>> m_sounding; // the channel and pad that a click plays
 		uint64_t m_selected = 0;                            // the track update showed last, a drum track or not

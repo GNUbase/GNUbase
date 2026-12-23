@@ -171,6 +171,15 @@ namespace gnubase::ui
 				if (!alive.expired() && result.ok())
 					build(result.value);
 			});
+		m_automationPlays = m_binding.on("automation.values",
+			[this](const engine::Event&)
+			{
+				if (!m_channel.is_object() ||
+					m_binding.moved(m_channel.at("id").get<uint64_t>()).count("instrumentParameters") == 0)
+					return;
+				readValues();
+				show();
+			});
 		show();
 	}
 
