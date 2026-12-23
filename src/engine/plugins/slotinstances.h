@@ -79,6 +79,8 @@ namespace gnubase::engine::plugins
 		// [command thread] The parameters the slot's plugin reported when it was made or it asked for a rescan, and
 		// their values then; empty for no slot or while its plugin isn't made.
 		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;
+		// [command thread] The slot plugin's audio output ports, or none for no slot or while its plugin isn't made.
+		std::vector<plugin::AudioPortInfo> outputPorts(uint64_t slot) const;
 		// [command thread] The slot plugin's remote control pages, or none for no slot or plugin, or a plugin without
 		// the RemoteControls extension.
 		std::vector<plugin::RemoteControlsPage> remoteControls(uint64_t slot) const;

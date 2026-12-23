@@ -221,6 +221,7 @@ namespace gnubase::engine
 				const plugins::ParameterNumber value = m_audio->slotParameterTextToValue(slot, parameter, text);
 				return ProjectModel::SlotParameterText::TextValue{value.value, value.unanswered};
 			}});
+		m_project->setSlotOutputs([this](ObjectId slot) { return m_audio->slotOutputs(slot); });
 		m_project->setSlotRemoteControls([this](ObjectId slot) { return m_audio->slotRemoteControls(slot); });
 		m_project->setSlotPresets({[this](const std::string& plugin)
 			{

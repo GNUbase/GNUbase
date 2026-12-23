@@ -1613,6 +1613,53 @@ TEST_CASE("the instrument panel's Default Preset opens the preset library", "[ui
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("the rack's Input Options activate a hosted instrument's outputs", "[ui]")
+{
+	// Reference manual p. 987: Activate Outputs, in the Input/Output Options menu of an instrument with several.
+	test::UiApp app({1024, 684});
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "multioutput.test";
+	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({file.u8string()})}, {"timeout", 30000}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json plugins = app.call("plugins.get");
+			return std::any_of(plugins.at("plugins").begin(), plugins.at("plugins").end(),
+				[](const Json& plugin) { return plugin.at("id") == "test:multioutput"; });
+		},
+		std::chrono::seconds(30)));
+	const Json kit = app.call("track.add", {{"type", "instrument"}, {"name", "Kit"}});
+	const Json channel = kit.at("channel").at("id");
+	app.call("channel.set", {{"channel", channel}, {"instrument", "test:multioutput"}});
+	const auto outputs = [&] { return app.call("instrument.outputs", {{"channel", channel}}).at("outputs"); };
+	REQUIRE(app.waitUntil([&] { return outputs().size() == 3; }, std::chrono::seconds(30)));
+	open(app);
+	const std::string inputs = row(kit) + " .instrument-inputs";
+	REQUIRE(app.waitUntil([&] { return elements(app, inputs).size() == 1; }));
+	const std::string items = "#instrument-input-menu .instrument-output";
+	const std::string bass = items + "[output=1]";
+	const auto checked = [&] { return elements(app, bass)[0].at("attributes").contains("checked"); };
+	click(app, inputs);
+	REQUIRE(app.waitUntil([&] { return elements(app, items).size() == 2; }));
+	CHECK(elements(app, bass)[0].at("text") == "Bass");
+	CHECK_FALSE(checked());
+	click(app, bass);
+	REQUIRE(app.waitUntil([&] { return outputs().at(1).at("return") != 0; }));
+
+	// The return is a track and channel, but no instrument of the rack, and the menu shows the output as active.
+	const Json tracks = app.call("project.get").at("tracks");
+	REQUIRE(tracks.size() == 2);
+	CHECK(tracks[1].at("name") == "Kit Bass");
+	click(app, inputs);
+	REQUIRE(app.waitUntil([&] { return elements(app, items).size() == 2 && checked(); }));
+	CHECK(elements(app, ".instrument-entry").size() == 1);
+	click(app, bass);
+	REQUIRE(app.waitUntil([&] { return outputs().at(1).at("return") == 0; }));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
+}
+
 TEST_CASE("the rack's preset browser lists loads saves and removes a hosted instrument's presets", "[ui]")
 {
 	test::UiApp app({1024, 684});

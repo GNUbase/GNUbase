@@ -1618,6 +1618,11 @@ namespace gnubase::engine
 		return m_slots ? m_slots->parameterTextToValue(slot, parameter, text) : plugins::ParameterNumber{};
 	}
 
+	std::vector<plugin::AudioPortInfo> AudioEngine::slotOutputs(ObjectId slot) const
+	{
+		return m_slots ? m_slots->outputPorts(slot) : std::vector<plugin::AudioPortInfo>{};
+	}
+
 	std::vector<plugin::RemoteControlsPage> AudioEngine::slotRemoteControls(ObjectId slot) const
 	{
 		return m_slots ? m_slots->remoteControls(slot) : std::vector<plugin::RemoteControlsPage>{};
@@ -1863,8 +1868,13 @@ namespace gnubase::engine
 				std::shared_ptr<graph::Processor> pluginProcessor;
 				if (channel.instrumentSlot && m_slots)
 					pluginProcessor = m_slots->processor(channel.instrumentSlot->id);
-				const bool samePlaying =
-					old == m_instruments.end() || !channel.instrumentSlot || old->second.playing == pluginProcessor;
+				// A return may play a further output of another channel's plugin, which its slot's processor holds.
+				std::shared_ptr<plugins::PluginSlot> outputOf;
+				if (channel.outputOf >= 0 && m_slots)
+					outputOf = m_slots->processor(snapshot.channels[static_cast<size_t>(channel.outputOf)].id);
+				const bool samePlaying = old == m_instruments.end() ||
+					((!channel.instrumentSlot || old->second.playing == pluginProcessor) &&
+						old->second.outputOf == outputOf && old->second.outputPort == channel.outputPort);
 				if (old != m_instruments.end() && old->second.id == channel.instrument && samePlaying)
 				{
 					instrument = old->second;
@@ -1881,7 +1891,11 @@ namespace gnubase::engine
 					// Unknown ids play nothing; projects are checked when they load (projectFromJson).
 					instrument.id = channel.instrument;
 					std::shared_ptr<graph::Processor> played = pluginProcessor;
-					if (!channel.instrumentSlot)
+					instrument.outputOf = outputOf;
+					instrument.outputPort = channel.outputPort;
+					if (outputOf)
+						played = std::make_shared<plugins::PluginSlotOutput>(outputOf, channel.outputPort);
+					else if (!channel.instrumentSlot)
 					{
 						if (channel.instrument == "sampler")
 							played = instrument.player = std::make_shared<processors::Sampler>();

@@ -95,6 +95,11 @@ than muting only this destination. The menu shows their checked states and follo
 changes and removal. Without sources it shows No MIDI inputs routed. The instrument track's internal MIDI source is
 managed through its own track controls; it is not a separate incoming route in this menu.
 
+For a hosted instrument with more than one output, the menu lists the further ones under Activate Outputs (p. 987),
+checked while they are active; choosing one sends `instrument.setOutputActive`, which adds or removes the return that
+plays it ([plugin-slots.md](plugin-slots.md#outputs-of-a-hosted-instrument-73)). Such a return is a track and a mixer
+channel, but no entry of the rack, and the lists of MIDI outputs leave it out.
+
 The input menu reads the rack's cached project. Channel-only steps update that cache and its menu without another full
 project read. Each rack window owns its menu and removes its event listeners and document elements when it closes.
 
@@ -325,8 +330,8 @@ this slice; #122, #123 and #195 remain open with partial work merged.
 Third-party instruments are offered in the instrument selector and the add track and Add Rack Instrument dialogs, and
 the engine hosts plugin instruments in `channel.set`, `track.add` and `instrument.createRack` (#73), with their
 parameters, state, presets and automation wired. Native editors and generic control panels for third-party instruments
-are still to come, as are the conditional Activate Outputs and Side-Chaining controls (reference manual pp. 987–988)
-for instruments with extra outputs or side-chain inputs; built-in instruments expose one output and no side-chain input,
+are still to come, as are their A/B settings and the conditional Side-Chaining controls (reference manual pp. 987–988)
+for instruments with side-chain inputs; built-in instruments expose one output and no side-chain input,
 while a hosted instrument's side-chain sources are set with `instrument.setSideChain` through the engine API
 ([plugin-slots.md](plugin-slots.md#side-chain-sources-74)). Global quick controls are the instrument's own and shown on
 each loaded instrument; MIDI Channel follows track selection (p. 986) is not in the rack because it has no MIDI channel

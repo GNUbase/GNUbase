@@ -493,7 +493,7 @@ namespace gnubase::engine
 			if (project.trackById.at(channel.track).type == TrackType::Midi)
 			{
 				const auto target = project.channels.find(output);
-				require(target != project.channels.end() &&
+				require(target != project.channels.end() && target->second.instrumentOutput.channel == 0 &&
 						hostsInstrument(project.trackById.at(target->second.track).type),
 					"a MIDI channel's output must be an instrument channel");
 				return;
@@ -1619,6 +1619,8 @@ namespace gnubase::engine
 				changed.instrument = parameters.at("instrument").get<std::string>();
 				require(hostsInstrument(type) || changed.instrument.empty(),
 					"only an instrument track's or rack return's channel plays an instrument");
+				require(changed.instrument.empty() || changed.instrumentOutput.channel == 0,
+					"channel " + idText(changed.id) + " plays an output of another instrument");
 				if (!changed.instrument.empty())
 				{
 					const processors::BuiltinInfo* info = processors::findBuiltin(changed.instrument);
@@ -2029,7 +2031,11 @@ namespace gnubase::engine
 					channel.output = 0;
 					direct = true;
 				}
-				if (input || output || send || direct || sideChain)
+				const bool instrument =
+					channel.instrumentOutput.channel != 0 && isGone(channel.instrumentOutput.channel);
+				if (instrument)
+					channel.instrumentOutput = {};
+				if (input || output || send || direct || sideChain || instrument)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
 			// A slot's split output to a channel that goes is turned off, like a send's destination (#638), and its
@@ -2284,6 +2290,7 @@ namespace gnubase::engine
 				channel.track = copy.id;
 				// The copy's instrument side-chain connections stay with the source channel (#74).
 				channel.instrumentSideChain.clear();
+				channel.instrumentOutput = {}; // as does the instrument output it plays (#73)
 				for (ObjectId& slotId : channel.slots)
 				{
 					Slot slot = project.slots.at(slotId);
@@ -3249,7 +3256,7 @@ namespace gnubase::engine
 						"a MIDI send without an effect has no output");
 					const auto target = project.channels.find(slot.output);
 					require(slot.output == 0 ||
-							(target != project.channels.end() &&
+							(target != project.channels.end() && target->second.instrumentOutput.channel == 0 &&
 								hostsInstrument(project.trackById.at(target->second.track).type)),
 						"a MIDI send's output must be an instrument track's channel, or 0 for the track's output");
 					require(slot.output == 0 || !midiEventLoops(project, changed.id, slot.output),
@@ -4900,6 +4907,7 @@ namespace gnubase::engine
 			{"quickControl.clear", "Remove all quick control assignments"},
 			{"quickControl.loadDefaults", "Get default quick controls"},
 			{"instrument.loadProgram", "Load program"},
+			{"instrument.setOutputActive", "Activate instrument output"},
 			{"instrument.setSideChain", "Change instrument side-chain"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},

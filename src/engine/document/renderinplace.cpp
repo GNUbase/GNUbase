@@ -811,7 +811,8 @@ namespace gnubase::engine
 				"and can't be turned on while it is frozen (see channel.set). The file skips the latency of the path "
 				"it replaces (up to inserts, or the instrument up to source), so the frozen track plays at the same "
 				"project positions as the unfrozen one. Renders as mixdown.export does, and is refused when it is, for "
-				"a frozen or disabled track and for one with nothing to play. One undo step. "
+				"a frozen or disabled track, for one with nothing to play and for an instrument with further outputs "
+				"active (instrument.setOutputActive). One undo step. "
 				"Notes routed through MIDI outputs and sends count for instrument tracks and rack returns. "
 				"includeInserts false (Include Inserts for Instrument Tracks, p. 992; default true) renders a track "
 				"instrument or rack return's instrument only, before its pre section and pre-fader slots, which then "
@@ -838,6 +839,10 @@ namespace gnubase::engine
 					const Track& track = renderable(project, id, true);
 					require(!track.frozen, track.name + " is frozen already");
 					require(track.enabled, track.name + " is disabled");
+					// The freeze file holds the main output only, and the instrument is unloaded.
+					require(std::none_of(project.channels.begin(), project.channels.end(), [&track](const auto& entry)
+								{ return entry.second.instrumentOutput.channel == track.channel; }),
+						track.name + " has active instrument outputs: deactivate them to freeze it");
 					spans.push_back(spanOf(snapshot, track.channel));
 					require(spans.back().start.has_value(), track.name + " has nothing to freeze");
 				}

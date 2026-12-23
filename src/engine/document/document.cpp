@@ -621,6 +621,9 @@ namespace gnubase::engine
 			const Channel& sideChainedChannel = changed != nullptr && changed->id == id ? *changed : each;
 			for (const SideChainSource& source : sideChainedChannel.instrumentSideChain)
 				sideChained[source.channel].push_back(id);
+			// And an instrument feeds the returns that play its further outputs (#73).
+			if (const ObjectId instrument = sideChainedChannel.instrumentOutput.channel; instrument != 0)
+				sideChained[instrument].push_back(id);
 		}
 		std::vector<ObjectId> pending{to};
 		std::set<ObjectId> seen;

@@ -1078,6 +1078,9 @@ namespace gnubase::engine
 					{"preFader", source.preFader}});
 			json["instrumentSideChain"] = std::move(sideChain);
 		}
+		if (channel.instrumentOutput.channel != 0)
+			json["instrumentOutput"] = {
+				{"channel", channel.instrumentOutput.channel}, {"output", channel.instrumentOutput.output}};
 		if (channel.instrumentState)
 			json["instrumentState"] = toBase64(*channel.instrumentState);
 		return json;
@@ -3713,6 +3716,8 @@ namespace gnubase::engine
 			if (item.contains("instrumentSideChain"))
 				channel.instrumentSideChain =
 					sideChainFromJson(item.at("instrumentSideChain"), name, "instrumentSideChain");
+			if (const Json output = item.value("instrumentOutput", Json()); output.is_object())
+				channel.instrumentOutput = {output.value("channel", ObjectId{0}), output.value("output", 0U)};
 			channel.instrumentState = instrumentStateFromJson(item, channel.instrument, name);
 			// Only the sampler plays a sample; files from before sampler tracks have none. Checked once the clips are
 			// read.
@@ -3922,6 +3927,23 @@ namespace gnubase::engine
 									  routingLoops(project, source.channel, channel);
 							  }),
 				sources.end());
+		}
+		// A return plays another instrument's output only without an instrument of its own, and only one that is there
+		// and that its audio doesn't come back to (#73).
+		for (auto& [id, channel] : project.channels)
+		{
+			const InstrumentOutput output = std::exchange(channel.instrumentOutput, {});
+			const auto source = project.channels.find(output.channel);
+			const auto hosts = [&project](const Channel& each, bool rack)
+			{
+				const auto track = project.trackById.find(each.track);
+				return track != project.trackById.end() &&
+					(rack ? track->second.type == TrackType::RackInstrument : hostsInstrument(track->second.type));
+			};
+			if (source != project.channels.end() && output.channel != id && channel.instrument.empty() &&
+				hosts(channel, true) && hosts(source->second, false) && source->second.instrumentOutput.channel == 0 &&
+				!routingLoops(project, output.channel, id))
+				channel.instrumentOutput = output;
 		}
 		// The same for a hosted instrument's side-chain sources; a built-in instrument or an empty slot has none.
 		for (auto& [id, channel] : project.channels)

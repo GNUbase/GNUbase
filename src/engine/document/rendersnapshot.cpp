@@ -1963,6 +1963,18 @@ namespace gnubase::engine
 			// The hosted instrument's side-chain sources, by their channels' indices and levels.
 			if (render.instrumentSlot)
 				resolveSideChain(channel.instrumentSideChain, render.instrumentSlot->sideChain);
+			// The instrument output a return plays; the instrument feeds it, so solo keeps the two heard together.
+			if (const auto source = channelIndex.find(channel.instrumentOutput.channel); source != channelIndex.end())
+				if (std::optional<RenderSlot>& slot =
+						snapshot->channels[static_cast<size_t>(source->second)].instrumentSlot;
+					slot.has_value())
+				{
+					render.outputOf = source->second;
+					render.outputPort = channel.instrumentOutput.output;
+					slot->outputs.insert(render.outputPort);
+					feeds[static_cast<size_t>(source->second)].push_back(
+						static_cast<size_t>(channelIndex.at(render.id)));
+				}
 			// A slot's split output plays into its two destinations, as a send's does, so solo keeps them heard
 			// together.
 			for (const RenderSlot& slot : render.slots)

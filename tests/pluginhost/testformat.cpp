@@ -63,6 +63,9 @@ namespace gnubase::testformat
 			bool remoteControls = true;              // RemoteControls extension
 			bool customRemotePage = false;           // RemoteControls: remotePage instead of the first 8 parameters
 			std::array<uint32_t, 8> remotePage{};    // the page's parameter ids, 0 for an unused control
+			// Two further outputs, "Bass" (stereo) and "Click" (mono), which play the main one's signal at a half and
+			// at minus a quarter while they are active, and are inactive until the host activates them.
+			bool moreOutputs = false;
 		};
 
 		// test:stall's parameters.
@@ -514,6 +517,14 @@ namespace gnubase::testformat
 			return std::make_unique<LatencyInstrument>(host, 128.0);
 		}
 
+		// test:multioutput: the latency instrument with two further outputs (Entry::moreOutputs).
+		const testplugins::Descriptor& multiOutputDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.multioutput", "GNUbase Test Multi Output",
+				"Plays a steady tone on its active outputs while a note is held", true};
+			return descriptor;
+		}
+
 		const testplugins::Descriptor& plainInstrumentDescriptor()
 		{
 			static const testplugins::Descriptor descriptor{"org.gnubase.test.plaininstrument",
@@ -584,6 +595,8 @@ namespace gnubase::testformat
 			Entry{"remotepage", remotePageDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, true, true,
 				{3, 0, 1, 0, 0, 0, 0, 0}},
 			Entry{"noremote", noRemoteDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, false},
+			Entry{"multioutput", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, true},
 		};
 
 		Descriptor describe(const Entry& entry)
@@ -804,6 +817,15 @@ namespace gnubase::testformat
 				block.events = &in;
 				block.outEvents = &out;
 				m_core->process(block);
+				for (uint32_t port = 1; port < process.audioOutputCount; ++port)
+				{
+					AudioBuffer& output = process.audioOutputs[port];
+					const float gain = m_activeOutputs[port] ? (port == 1 ? 0.5f : -0.25f) : 0.0f;
+					output.constantMask = 0;
+					for (uint32_t c = 0; c < output.channelCount; ++c)
+						for (uint32_t i = 0; i < process.frames; ++i)
+							output.channels[c][i] = block.outputs[0][i] * gain;
+				}
 				return ProcessStatus::Continue;
 			}
 
@@ -822,6 +844,8 @@ namespace gnubase::testformat
 			// for one. ConfigurableAudioPorts changes the channel counts and layouts while inactive.
 			uint32_t audioPortCount(bool input) const override
 			{
+				if (!input && m_entry.moreOutputs)
+					return 3;
 				if (input && m_instrument)
 					return m_entry.sideChainInput ? 1 : 0;
 				return input && m_entry.sideChainInput ? 2 : 1;
@@ -840,6 +864,13 @@ namespace gnubase::testformat
 					info.name = index == 0 ? "Main In" : "Side-chain In";
 				info.channelCount = input ? m_inputChannels : m_outputChannels;
 				info.layout = input ? m_inputLayout : m_outputLayout;
+				if (!input && index > 0)
+				{
+					info.id = index;
+					info.name = index == 1 ? "Bass" : "Click";
+					info.channelCount = index == 1 ? 2 : 1;
+					info.layout = index == 1 ? ChannelLayout::Stereo : ChannelLayout::Mono;
+				}
 				const bool main = index == 0 && (!input || !m_instrument);
 				info.flags = main ? AudioPortInfo::Main : AudioPortInfo::Optional;
 				return true;
@@ -885,8 +916,10 @@ namespace gnubase::testformat
 			// can. The side-chain's state lands in a parameter, so tests can read it through the plugin's state.
 			bool audioPortsActivatableWhileProcessing() const override { return m_entry.activatableWhileProcessing; }
 
-			bool setAudioPortActive(bool /*input*/, uint32_t /*index*/, bool active) override
+			bool setAudioPortActive(bool input, uint32_t index, bool active) override
 			{
+				if (!input && index < m_activeOutputs.size())
+					m_activeOutputs[index] = active;
 				if (m_entry.sidechainParam != 0)
 					m_core->setParam(m_entry.sidechainParam, active ? 1.0 : 0.0);
 				return true;
@@ -1277,6 +1310,7 @@ namespace gnubase::testformat
 			uint32_t m_reportedLatency = 0; // as for a CLAP host, no latency until the plugin says so
 			uint32_t m_inputChannels = testplugins::g_channels;
 			uint32_t m_outputChannels = testplugins::g_channels;
+			std::array<bool, 3> m_activeOutputs{}; // the further outputs: setAudioPortActive
 			ChannelLayout m_inputLayout = ChannelLayout::Stereo;
 			ChannelLayout m_outputLayout = ChannelLayout::Stereo;
 			std::unique_ptr<testplugins::TestPlugin> m_core;

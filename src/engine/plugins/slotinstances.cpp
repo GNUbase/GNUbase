@@ -110,6 +110,7 @@ namespace gnubase::engine::plugins
 				logging::warning("Plugin slot {}: {} doesn't take its saved state", wanted.id, wanted.plugin);
 			processor->setParameters(setParameters(wanted));
 			processor->setBypass(wanted.bypass);
+			processor->setOutputs(wanted.outputs);
 			processor->setProcessMode(mode); // which activate passes on to the plugin
 			if (!wanted.active)
 				return {std::move(processor), "inactive"};
@@ -564,7 +565,9 @@ namespace gnubase::engine::plugins
 				continue; // a job is on it, or there is no plugin
 			processor->setParameters(setParameters(slot));
 			processor->setBypass(slot.bypass);
-			const bool restart = instance->restart->exchange(false);
+			// Other output ports: the plugin switches them only while inactive.
+			const bool outputs = processor->setOutputs(slot.outputs);
+			const bool restart = instance->restart->exchange(false) || outputs;
 			const bool ready = status == "active" && processor->activeFor(sampleRate, maxFrames) && !restart;
 			if (slot.active && ready)
 			{
@@ -650,6 +653,14 @@ namespace gnubase::engine::plugins
 			return {};
 		const std::scoped_lock lock(found->second->mutex);
 		return found->second->processor ? found->second->processor->parameters() : std::vector<PluginParameter>{};
+	}
+
+	std::vector<plugin::AudioPortInfo> SlotInstances::outputPorts(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		const std::shared_ptr<PluginSlot> processor =
+			found != m_instances.end() ? found->second->currentProcessor() : nullptr;
+		return processor ? processor->outputPorts() : std::vector<plugin::AudioPortInfo>{};
 	}
 
 	std::vector<plugin::RemoteControlsPage> SlotInstances::remoteControls(uint64_t slot) const

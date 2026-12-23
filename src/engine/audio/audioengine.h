@@ -216,6 +216,8 @@ namespace gnubase::engine
 		plugins::ParameterText slotParameterValueToText(ObjectId slot, uint32_t parameter, double value) const;
 		plugins::ParameterNumber slotParameterTextToValue(
 			ObjectId slot, uint32_t parameter, const std::string& text) const;
+		// Command thread: the slot plugin's audio output ports, empty while it isn't made.
+		std::vector<plugin::AudioPortInfo> slotOutputs(ObjectId slot) const;
 		// Command thread: the slot plugin's remote control pages, empty for no plugin or without the extension.
 		std::vector<plugin::RemoteControlsPage> slotRemoteControls(ObjectId slot) const;
 		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
@@ -783,6 +785,9 @@ namespace gnubase::engine
 			// The processor the instrument channel plays: a built-in instrument, or a plugin instrument's slot (#73).
 			// When it changes, e.g. a plugin becomes ready, the channel is made again.
 			std::shared_ptr<graph::Processor> playing;
+			// A return that plays a further output of another channel's plugin: that plugin's slot, and the port.
+			std::shared_ptr<plugins::PluginSlot> outputOf;
+			uint32_t outputPort = 0;
 			// A sampler or drum machine, which loads its samples when they change.
 			std::shared_ptr<processors::SamplePlayer> player;
 			std::vector<std::string> samples; // the media files it is to play, by slot (RenderChannel::samples)

@@ -295,6 +295,14 @@ namespace gnubase::engine
 			return presetSlot(project, parameters.at("slot").get<ObjectId>());
 		}
 
+		// The return that plays an output of the instrument on a channel, or none.
+		const Channel* outputReturn(const Project& project, const InstrumentOutput& output)
+		{
+			const auto found = std::find_if(project.channels.begin(), project.channels.end(),
+				[&output](const auto& entry) { return entry.second.instrumentOutput == output; });
+			return found != project.channels.end() ? &found->second : nullptr;
+		}
+
 		// The side-chain sources a command gives, checked against the project as it is: a channel with audio, a level
 		// in the fader's range and no loop back to the slot's or instrument's channel.
 		std::vector<SideChainSource> sideChainSources(
@@ -961,6 +969,90 @@ namespace gnubase::engine
 			});
 
 		const Json booleanSchema = {{"type", "boolean"}};
+		const Json countSchema = {{"type", "integer"}, {"minimum", 0}};
+		const auto outputsOf = [this](ObjectId channel)
+		{ return m_slotOutputs ? m_slotOutputs(channel) : std::vector<plugin::AudioPortInfo>{}; };
+		add(engine,
+			{"instrument.outputs", 1,
+				"The audio outputs of the hosted instrument of an instrument track or rack return (a plugin "
+				"instrument, see channel.set), in the plugin's order: output (its index), name, channels, main (true "
+				"for the one that plays on the instrument's own channel), and return, the channel of the rack return "
+				"that plays a further output while it is active (instrument.setOutputActive), or 0. Empty while the "
+				"plugin isn't loaded or without an audio device.",
+				objectSchema({{"channel", idSchema}}, {"channel"}),
+				objectSchema({{"outputs",
+								 arraySchema(objectSchema(
+									 {{"output", countSchema}, {"name", {{"type", "string"}}},
+										 {"channels", countSchema}, {"main", booleanSchema}, {"return", idSchema}},
+									 {"output", "name", "channels", "main", "return"}))}},
+					{"outputs"}),
+				true},
+			[outputsOf](Project& project, CommandContext& context)
+			{
+				const ObjectId channel = hostedInstrumentChannel(project, context.parameters()).id;
+				Json outputs = Json::array();
+				const std::vector<plugin::AudioPortInfo> ports = outputsOf(channel);
+				for (uint32_t i = 0; i < ports.size(); ++i)
+				{
+					const Channel* plays = outputReturn(project, {channel, i});
+					outputs.push_back({{"output", i}, {"name", ports[i].name}, {"channels", ports[i].channelCount},
+						{"main", (ports[i].flags & plugin::AudioPortInfo::Main) != 0},
+						{"return", plays != nullptr ? plays->id : 0}});
+				}
+				return Json{{"outputs", std::move(outputs)}};
+			});
+		add(engine,
+			{"instrument.setOutputActive", 1,
+				"Activates or deactivates a further output of a hosted instrument (Activate Outputs, reference manual "
+				"pp. 987-988), named by its index in instrument.outputs. An active output plays on a rack return of "
+				"its own (track type rackInstrument, whose channel has instrumentOutput with the instrument's channel "
+				"and the output), with its own inserts, fader, sends and routing. Activating adds that track after "
+				"the instrument's, named after both, in the output's channel format and with the instrument "
+				"channel's output; deactivating removes the track. The plugin restarts to switch the output, so it "
+				"is silent for a moment. Refuses the main output, an output the plugin doesn't have, a plugin that "
+				"isn't loaded and a frozen instrument. Setting the state it has changes nothing. One undo step; emits "
+				"track.added and channel.changed, or track.removed. Returns the return's track and channel ids, 0 "
+				"while the output is inactive.",
+				objectSchema({{"channel", idSchema}, {"output", countSchema}, {"active", booleanSchema}},
+					{"channel", "output", "active"}),
+				objectSchema({{"track", idSchema}, {"channel", idSchema}}, {"track", "channel"}), false},
+			[this, outputsOf](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const Channel instrument = hostedInstrumentChannel(project, parameters);
+				const InstrumentOutput output{instrument.id, parameters.at("output").get<uint32_t>()};
+				const bool active = parameters.at("active").get<bool>();
+				const Channel* plays = outputReturn(project, output);
+				if (active == (plays != nullptr))
+					return Json{{"track", active ? plays->track : 0}, {"channel", active ? plays->id : 0}};
+				if (!active)
+				{
+					runEdit("track.remove", project, {{"track", plays->track}}, context);
+					return Json{{"track", 0}, {"channel", 0}};
+				}
+				const Track& track = project.trackById.at(instrument.track);
+				require(!track.frozen, track.name + " is frozen");
+				const std::vector<plugin::AudioPortInfo> ports = outputsOf(instrument.id);
+				require(!ports.empty(), "the instrument of channel " + std::to_string(instrument.id) + " isn't loaded");
+				require(output.output < ports.size(), "the instrument has no output " + std::to_string(output.output));
+				const plugin::AudioPortInfo& port = ports[output.output];
+				require((port.flags & plugin::AudioPortInfo::Main) == 0,
+					"the main output plays on the instrument's own channel");
+				const std::vector<ObjectId>& siblings =
+					track.parent != 0 ? project.trackById.at(track.parent).children : project.tracks;
+				const auto after =
+					std::distance(siblings.begin(), std::find(siblings.begin(), siblings.end(), track.id)) + 1;
+				const bool format = defaultFormat(static_cast<int>(port.channelCount)) != ChannelFormat::None;
+				Json arguments = {{"type", "rackInstrument"}, {"name", track.name + " " + port.name}, {"index", after},
+					{"channels", format ? port.channelCount : 2U}, {"output", instrument.output}};
+				if (track.parent != 0)
+					arguments["parent"] = track.parent;
+				const Json added = runEdit("track.add", project, arguments, context);
+				Channel& channel = project.channels.at(added.at("channel").at("id").get<ObjectId>());
+				channel.instrumentOutput = output;
+				context.emit("channel.changed", {{"channel", toJson(channel)}});
+				return Json{{"track", channel.track}, {"channel", channel.id}};
+			});
 		const Json attributesSchema = presetAttributesSchema();
 		const Json preset = objectSchema({{"name", {{"type", "string"}}}, {"location", {{"type", "string"}}},
 			{"key", {{"type", "string"}}}, {"category", {{"type", "string"}}},

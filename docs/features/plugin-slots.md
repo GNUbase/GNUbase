@@ -76,6 +76,32 @@ and values. The plugin preset commands (`plugin.presets`, `plugin.loadPreset`, `
 instrument; loading a preset replaces the channel's `instrumentState` and `instrumentParameters` in one undo step named
 Load plugin preset, emits `channel.changed`, and the job's result has the `channel`.
 
+## Outputs of a hosted instrument (#73)
+
+A plugin instrument may have audio outputs beside its main one, which plays on the instrument's own channel.
+`instrument.outputs` lists them all with their names and channel counts once the plugin is loaded, and
+`instrument.setOutputActive` (`channel`, `output`, `active`) activates or deactivates a further one (Activate Outputs,
+reference manual pp. 987-988). An active output plays on a return channel of its own (p. 74): a rack return
+(`rackInstrument` track) right after the instrument's track, named after the track and the output, in the output's
+format and routed as the instrument's channel. Its channel has `instrumentOutput` with the instrument's `channel` and
+the `output`; it has inserts, sends, fader, routing and automation like any other, but loads no instrument and takes no
+MIDI. Deactivating the output removes the track. Each is one undo step.
+
+The returns keep their outputs when another instrument is loaded; one whose output that instrument doesn't have is
+silent. Removing the instrument's track leaves its returns as unloaded ones, and a duplicated return or one from a track
+preset is unloaded too. A return whose audio comes back to the instrument, e.g. through a side-chain, is refused as a
+loop. An instrument with active outputs can't be frozen: the freeze file has only the main output. The returns are saved
+in GNUbase's entry of the project file; on loading, one without its instrument or that would close a loop is unloaded.
+
+In the render snapshot a return has the instrument's channel index and port (`RenderChannel::outputOf`), and the
+instrument's slot the set of active ports (`RenderSlot::outputs`). `PluginSlot` switches the ports with
+`AudioPortsActivation` while it activates the plugin, so a change takes the plugin out of the graph and activates it
+again, as a restart request does; the instrument is silent for that moment. `PluginSlotOutput`, the source of the
+return's channel, copies the port's buffer of the block the slot just processed. Its node follows the instrument's by an
+event connection, as a pre-fader send's follows its channel, so it is processed after it and has the instrument's
+latency in its path. An instrument with active outputs always has a source node of its own, so that the latency of its
+channel's strip doesn't count for the returns.
+
 ## Stereo outputs as two mono ones (#638)
 
 Some plugins offer a stereo output only. `plugin.set` `split` treats such a pair as two mono outputs: `split` gives
@@ -413,7 +439,10 @@ the divider is after every slot.
   refuse an unknown, effect or hidden plugin instrument, that a project save and load round trip keeps a plugin
   instrument id, and that exporting and freezing a hosted instrument track render its audio through the remote factory,
   and that freezing unloads its instrument slot; `instrument.createRack` accepts an offered plugin instrument, names the
-  return after it, and refuses an effect, an unknown plugin and a hidden one.
+  return after it, and refuses an effect, an unknown plugin and a hidden one. An instrument with three outputs plays
+  the active ones on returns of their own, in process and through a host process: each return's level and first frame
+  behind the instrument's latency, 1 and 8 threads, saving and loading, exporting a return alone, undo and redo,
+  deactivating, the refused outputs, routings and freeze, and removing the instrument.
 - `tests/plugincommands_tests.cpp` (`plugin.insert accepts a scanned effect plugin and follows its kind and
   selectors`): a scanned test effect is inserted with its name and undone; a scanned instrument, a hidden effect and
   every third-party effect in the safe mode are refused.
@@ -505,8 +534,8 @@ the divider is after every slot.
   reach them later.
 - `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address insert slots and hosted instrument slots;
   editor headers are follow-ups in #69.
-- An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets and automation
-  wired; its extra outputs (Activate Outputs) and its A/B settings are not in this slice.
+- An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
+  and further outputs wired; its A/B settings are not in this slice.
 - The Side-Chain Routing panel and the instrument control panel's side-chain controls (reference manual pp. 560-561,
   987-988) are not in this slice; side-chain sources are set through the engine API (`plugin.set` and
   `instrument.setSideChain`). Routing a channel's output or an existing send directly to a side-chain input (reference
