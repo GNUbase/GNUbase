@@ -738,13 +738,18 @@ namespace gnubase::engine
 					automation->readingSends[index + send.number] = true;
 			}
 		}
-		// The switches' static values, also seeded for automation that reaches an older graph first.
-		if (switchesDirectRoutes(channel))
-			for (const RenderDirectRoute& route : channel.directRoutes)
+		// The switches' static values, with and without switch lanes: the gates that a first lane adds start at what
+		// the channel plays. A slot without a destination is off.
+		if (channel.format != ChannelFormat::None)
+			for (int slot = 0; slot < static_cast<int>(g_maxDirectRoutes); ++slot)
+			{
+				const bool on = std::any_of(channel.directRoutes.begin(), channel.directRoutes.end(),
+					[slot](const RenderDirectRoute& route) { return route.slot == slot && route.on; });
 				lanes.push_back(
-					{{AutomationTargetType::DirectRoute, 0, static_cast<uint8_t>(route.slot + 1), 0, 0}, Kind::Fader,
-						g_sendEvents + static_cast<uint32_t>(g_directRouteControls) + static_cast<uint32_t>(route.slot),
-						route.on ? 1.0 : 0.0, 0.0, 1.0, {}});
+					{{AutomationTargetType::DirectRoute, 0, static_cast<uint8_t>(slot + 1), 0, 0}, Kind::Fader,
+						g_sendEvents + static_cast<uint32_t>(g_directRouteControls) + static_cast<uint32_t>(slot),
+						on ? 1.0 : 0.0, 0.0, 1.0, {}});
+			}
 		// Lanes of one target play side by side, each its own points: lanes of one controller on several MIDI
 		// channels, which a MIDI track set to a channel plays on its own (rendersnapshot.cpp), as it plays the parts'
 		// events of several channels. The first takes the static value; a lane added below has none.
@@ -1473,35 +1478,38 @@ namespace gnubase::engine
 			m_sendLevels && m_chaseSendLevels);
 		if (context.frames != 0)
 			m_chaseSendLevels = false;
-		if (m_sendLevels)
+		// The source runs before every send node and direct routing switch, including when inserts separate it from
+		// the fader. Without a tap the switches' values are still kept, so that the gates of a first switch lane start
+		// at what plays; a new tap chases the send controls (tapSendLevels).
+		uint32_t frame = 0;
+		const auto fill = [&](uint32_t until) noexcept
 		{
-			// The source runs before every send node, including when inserts separate it from the fader.
-			uint32_t frame = 0;
-			const auto fill = [&](uint32_t until) noexcept
+			until = std::min(until, context.frames);
+			if (!m_sendLevels || until <= frame)
+				return;
+			for (size_t number = 0; number < static_cast<size_t>(m_sendLevels->channels()); ++number)
 			{
-				until = std::min(until, context.frames);
-				if (until <= frame)
-					return;
-				for (size_t number = 0; number < static_cast<size_t>(m_sendLevels->channels()); ++number)
-				{
-					ParameterRamp& ramp = m_state->sendLevels[number];
-					float* values = m_sendLevels->channel(static_cast<int>(number));
-					uint32_t at = frame;
-					while (at < until && ramp.length != 0)
-						values[at++] = static_cast<float>(ramp.next());
-					std::fill(values + at, values + until, static_cast<float>(ramp.value));
-				}
-				frame = until;
-			};
-			for (const graph::ProcessEvent& event : m_faderEvents)
-				if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter >= g_sendEvents &&
-					event.parameter < g_sendEvents + g_sendControls && event.offset < context.frames)
-				{
-					fill(event.offset);
-					m_state->sendLevels[event.parameter - g_sendEvents].set(event.parameterValue, event.ramp);
-				}
-			fill(context.frames);
-		}
+				ParameterRamp& ramp = m_state->sendLevels[number];
+				float* values = m_sendLevels->channel(static_cast<int>(number));
+				uint32_t at = frame;
+				while (at < until && ramp.length != 0)
+					values[at++] = static_cast<float>(ramp.next());
+				std::fill(values + at, values + until, static_cast<float>(ramp.value));
+			}
+			frame = until;
+		};
+		for (const graph::ProcessEvent& event : m_faderEvents)
+			if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter >= g_sendEvents &&
+				event.parameter < g_sendEvents + g_sendControls && event.offset < context.frames)
+			{
+				fill(event.offset);
+				const size_t control = event.parameter - g_sendEvents;
+				if (m_sendLevels)
+					m_state->sendLevels[control].set(event.parameterValue, event.ramp);
+				else if (control >= g_directRouteControls)
+					m_state->sendLevels[control].set(event.parameterValue, 0);
+			}
+		fill(context.frames);
 
 		if (m_monitoring && context.frames > 0)
 		{

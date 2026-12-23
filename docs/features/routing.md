@@ -117,11 +117,15 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 - **Automating destination switches** (p. 493). Every audio channel has the automation parameters `directRoute`,
   `number` 1 to 8, one per slot: 0 off, 1 on, stepped. `parameter.set` switches as `channel.set` `directRouting` does
   (a slot needs a destination; without Summing Mode, switching one on switches the others off) and goes on to
-  `quickLink` channels and routing link groups. While playback runs, `channel.set` and `parameter.set` write every slot
-  that switched, on every channel the switch went on to, into its lane while the lane or the track writes, so one click
-  records both halves of a switch. The switches always latch. Playback opens and closes each slot by its own lane,
-  whatever Summing Mode says: lanes that have two slots on at once play both. A lane of a slot without a destination
-  plays nothing. The lanes stay in GNUbase's entry of the project file.
+  `quickLink` channels and routing link groups. The switches always latch. Playback opens and closes each slot by its
+  own lane, whatever Summing Mode says: lanes that have two slots on at once play both. A lane of a slot without a
+  destination plays nothing. The lanes stay in GNUbase's entry of the project file.
+- **Recording destination switches.** While playback runs, `channel.set` and `parameter.set` write the switch into the
+  lanes of every channel it goes on to, while the lane or the track writes. While lanes play, the stored state isn't
+  what is heard, so the slots the command names are written whether or not they changed, and without Summing Mode every
+  configured slot is written: one click records both halves of a switch. A lane without points first gets the state
+  before the switch at the project's start (with initial values), so the switch plays back where it was made. A click
+  holds no control, so a locate or a cycle jump ends the pass and the next click writes again.
 
 ## In the audio graph
 

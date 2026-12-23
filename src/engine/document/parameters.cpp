@@ -1559,7 +1559,8 @@ namespace gnubase::engine
 				"range stop at its ends, and stepped parameters round to their steps. Volume and pan changes glide "
 				"over 5 ms. A channel that gets another instrument "
 				"starts with its parameters at their defaults. On a channel in a link group (linkGroup.add) a change "
-				"of the fader's volume, pan or mute, of a send's level or of the strip's equalizer or dynamics goes on "
+				"of the fader's volume, pan or mute, of a send's level, of a direct routing switch (when the group "
+				"links the routing) or of the strip's equalizer or dynamics goes on "
 				"to its other channels as channel.set passes it on, the fader, the pan, the send levels and the "
 				"section's parameters by as much as they moved, stopping at their ends (a switch as it is now), to "
 				"the channels that have them, unless linked is false; a plugin's parameter in one of its slots goes on "
@@ -1603,7 +1604,8 @@ namespace gnubase::engine
 					// parameters too.
 					const Channel& channel = project.channels.at(parameters.at("channel").get<ObjectId>());
 					if (!actives.empty())
-						writeDirectRouteSwitches(project, context, actives);
+						writeDirectRouteSwitches(project, context, actives,
+							static_cast<uint8_t>(1u << (target(parameters.at("target")).number - 1u)));
 					else if (writesAutomation(project) && project.trackById.count(channel.track) != 0)
 						writeAutomationPoint(project, context, channel.track, target(parameters.at("target")),
 							result.at("parameter").at("value").get<double>(), context.call("transport.get"));

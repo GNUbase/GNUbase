@@ -5253,22 +5253,44 @@ namespace gnubase::engine
 	}
 
 	void ProjectModel::writeDirectRouteSwitches(
-		Project& project, CommandContext& context, const std::map<ObjectId, uint8_t>& actives)
+		Project& project, CommandContext& context, const std::map<ObjectId, uint8_t>& actives, uint8_t named)
 	{
 		if (actives.empty() || !writesAutomation(project))
 			return;
+		// The channels the switch goes on to, as channel.set and parameter.set pass it on.
+		const Json& parameters = context.parameters();
+		const ObjectId source = parameters.at("channel").get<ObjectId>();
+		std::vector<ObjectId> targets = linkedTo(project, source, "routing", parameters.value("linked", true),
+			parameters.value("quickLink", std::vector<ObjectId>{}));
+		targets.insert(targets.begin(), source);
 		const Json transport = context.call("transport.get");
-		for (const auto& [id, before] : actives)
+		for (const ObjectId id : targets)
 		{
 			const Channel& after = project.channels.at(id);
-			const auto switched = static_cast<uint8_t>(before ^ after.directRouting.actives);
-			if (switched == 0 || project.trackById.count(after.track) == 0)
+			if (after.format == ChannelFormat::None || project.trackById.count(after.track) == 0)
 				continue;
+			uint8_t configured = 0;
 			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
-				if (((switched >> slot) & 1) != 0)
+				if ((slot == 0 ? after.output : after.directRouting.destinations[slot - 1]) != 0)
+					configured |= static_cast<uint8_t>(1u << slot);
+			if (id != source && (named & ~configured) != 0)
+				continue; // a channel without a named slot's destination can't take the switch
+			// The stored slots aren't what plays while the lanes do: without Summing Mode every configured slot is
+			// written, so that no other lane keeps playing beside the chosen one.
+			const uint8_t before = actives.at(id);
+			auto written = static_cast<uint8_t>((before ^ after.directRouting.actives) | (named & configured));
+			if (written != 0 && !after.directRouting.summing)
+				written |= configured;
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+				if (((written >> slot) & 1) != 0)
+				{
+					AutomationWrite write;
+					write.held = false; // a click holds nothing, so a jump ends the pass instead of blocking it
+					write.before = (before >> slot) & 1;
 					writeAutomationPoint(project, context, after.track,
 						{AutomationTargetType::DirectRoute, 0, static_cast<uint8_t>(slot + 1), 0, 0},
-						(after.directRouting.actives >> slot) & 1, transport);
+						(after.directRouting.actives >> slot) & 1, transport, write);
+				}
 		}
 	}
 
@@ -5434,16 +5456,10 @@ namespace gnubase::engine
 						const auto number = send.at("send").get<uint8_t>();
 						releaseAutomationLane(project, context, track->first, {type, 0, number, 0, 0});
 					}
-		if (parameters.contains("directRouting"))
-		{
-			any = true;
-			for (const auto& [id, lane] : project.automation)
-				if (lane.track == track->first && lane.target.type == AutomationTargetType::DirectRoute)
-					releaseAutomationLane(project, context, track->first, lane.target);
-		}
 		// The pre, eq and strip keys release the lanes of their sections' parameters; named, they are controls even
 		// without lanes, so they never release every control of the channel.
-		any = any || parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip");
+		any = any || parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip") ||
+			parameters.contains("directRouting"); // its switches are never held
 		for (const auto& [id, lane] : project.automation)
 			if (lane.track == track->first && lane.target.type == AutomationTargetType::Strip &&
 				parameters.contains(stripKey(lane.target.parameter)))
@@ -5577,6 +5593,17 @@ namespace gnubase::engine
 			return true;
 		}
 		pass.held = write.held; // a parameter write is a touch: the control is held; controller input isn't
+		// A switch's first write on a lane without points: the lane plays its first point's value before it, so the
+		// state before the switch gets a point at the project's start (reference manual pp. 493, 872).
+		if (!pass.active && write.before && lane->points.empty() && !project.virginTerritory && at > 0)
+		{
+			AutomationPoint start;
+			start.id = project.newId();
+			start.position = {track.timeBase, 0};
+			start.value = *write.before;
+			start.shape = AutomationShape::Step;
+			lane->points[start.id] = start;
+		}
 		// Trim mode (p. 888) writes the change to the curve of a previous pass, on volume lanes. It changes only
 		// existing automation: where the lane has no curve, or a gap, nothing is written.
 		const bool trims =
@@ -7949,7 +7976,12 @@ namespace gnubase::engine
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
 				// lane's write pass (reference manual p. 871).
 				writeChangedChannelAutomation(project, context, parameters, sections);
-				writeDirectRouteSwitches(project, context, actives);
+				uint8_t named = 0; // the slots the command switches
+				if (!actives.empty())
+					for (const Json& route : parameters.at("directRouting").value("routes", Json::array()))
+						if (route.contains("active"))
+							named |= static_cast<uint8_t>(1u << (route.at("slot").get<unsigned>() - 1));
+				writeDirectRouteSwitches(project, context, actives, named);
 				// The control released (released: the mouse button up): a lane a jump punched out while its
 				// control was held writes again from the next touch, and in touch mode the release punches a
 				// running pass out (p. 894).

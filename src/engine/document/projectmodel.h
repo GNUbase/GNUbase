@@ -717,10 +717,11 @@ namespace gnubase::engine
 		// sections: the channel's strip sections before the command, for its pre, eq and strip keys.
 		void writeChangedChannelAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
-		// Writes each direct routing slot that switched since actives (directRouteActives, before the command) as a
-		// point of its lane, on every channel the switch went on to (reference manual p. 493).
+		// Writes a direct routing switch of channel.set or parameter.set as points of the slots' lanes, on every
+		// channel the switch goes on to (reference manual p. 493). actives has each channel's active slots before the
+		// command, named the slots the command switches.
 		void writeDirectRouteSwitches(
-			Project& project, CommandContext& context, const std::map<ObjectId, uint8_t>& actives);
+			Project& project, CommandContext& context, const std::map<ObjectId, uint8_t>& actives, uint8_t named);
 		// The same for bus.set's pre, eq and strip keys (#2339): sections is the bus's before the command.
 		void writeChangedBusAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
