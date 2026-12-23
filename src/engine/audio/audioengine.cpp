@@ -3454,6 +3454,8 @@ namespace gnubase::engine
 		m_recordOffset = recordOffset();
 		m_outputLatency = m_device->latency().output;
 		m_silenceReason = m_device->silenceReason();
+		if (const std::string reason = m_device->missingInputReason(); !reason.empty())
+			logging::warning("The audio device {} plays without inputs: {}", info.name, reason);
 		m_played = PlayedPositions(static_cast<size_t>(g_maxRecordOffset) + m_device->format().blockSize);
 		m_recorder.prepare(m_device->format().inputChannels, m_device->format().blockSize);
 		m_loudness.prepare(m_device->format().sampleRate, keepMeasurement);
@@ -4069,6 +4071,7 @@ namespace gnubase::engine
 		const audio::DeviceLatency latency = m_device->latency();
 		Json device = toJson(m_device->info());
 		const std::string silenceReason = m_device->silenceReason();
+		const std::string missingInputReason = m_device->missingInputReason();
 		device.update({{"backend", m_backend}, {"sampleRate", format.sampleRate}, {"blockSize", format.blockSize},
 			{"inputChannels", format.inputChannels}, {"outputChannels", format.outputChannels},
 			{"inputLatency", latency.input}, {"outputLatency", latency.output}, {"recordShift", m_recordShift},
@@ -4076,7 +4079,8 @@ namespace gnubase::engine
 			{"recordOffset", m_recordOffset.load(std::memory_order_relaxed)}, {"directMonitoring", m_directMonitoring},
 			{"externallyClocked", m_parameters.value("externallyClocked", false)}, {"projectSampleRate", projectRate},
 			{"sampleRateMismatch", format.sampleRate != projectRate},
-			{"silenceReason", silenceReason.empty() ? Json(nullptr) : Json(silenceReason)}});
+			{"silenceReason", silenceReason.empty() ? Json(nullptr) : Json(silenceReason)},
+			{"missingInputReason", missingInputReason.empty() ? Json(nullptr) : Json(missingInputReason)}});
 		return {{"device", std::move(device)}, {"running", m_device->running()}, {"position", m_device->position()},
 			{"projectSampleRate", projectRate}, {"recordBitDepth", recordBitDepth},
 			{"capturedFrames", m_dummy != nullptr ? m_dummy->capturedFrames() : 0},
@@ -4459,7 +4463,9 @@ namespace gnubase::engine
 				"it doesn't support the project's, was asked for another or is externallyClocked, and plays faster or "
 				"slower, and silenceReason why a running device plays silence (e.g. a PipeWire graph that another "
 				"client holds at "
-				"another rate), or null, which sends audio.changed when it changes; a new project "
+				"another rate), or null, which sends audio.changed when it changes; missingInputReason says why the "
+				"device opened without inputs although it should have some (the default device on Windows, when its "
+				"input can't be opened), or null; a new project "
 				"sample rate sends audio.changed. recordBitDepth is the project's (see project.set), for the record "
 				"format; a new one also sends audio.changed. lost: the device that went away (its backend, device id, "
 				"its name "

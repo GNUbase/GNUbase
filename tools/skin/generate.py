@@ -1421,7 +1421,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # The status line (docs/features/status-line.md): a sample rate mismatch, a silent and a lost audio device stand
         # out
         (".status-line .status-field", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),
-        (".status-line .mismatch, #silent-device", {"color": c["warning"]}),
+        (".status-line .mismatch, #silent-device, #missing-input", {"color": c["warning"]}),
         ("#lost-device", {"color": c["danger"]}),
         (".meter-display .meter-values span.over", {"color": c["danger"]}),
         # A meter scale's headroom (reference manual p. 534): a red line
