@@ -202,13 +202,14 @@ namespace gnubase::engine::plugins
 		// not playing.
 		static TransportStamp stampAt(const graph::ProcessContext& context, uint32_t offset) noexcept;
 		// Reports the plugin's own parameter changes and gestures for the document and the automation: those of a
-		// block, or without a context those of a flush, which didn't play. Real-time safe.
+		// block, or without a context those of a flush, which didn't play. Leaves out gestures of parameters the slot
+		// doesn't know. Real-time safe.
 		void reportParameterChanges(const graph::ProcessContext* context) noexcept;
 		// Queues a change for the engine. A gesture's end that doesn't fit waits for the next block, with every change
 		// after it. Returns whether the change is on its way. Real-time safe.
 		bool report(const ParameterChange& change) noexcept;
-		// Ends the gestures the plugin has open, as it can't any more: it was deactivated, destroyed or failed. Without
-		// their end, touch automation would go on recording. Real-time safe.
+		// Ends the gestures the plugin has open, as it can't any more: it was deactivated, destroyed or failed, or its
+		// parameter list changes. Without their end, touch automation would go on recording. Real-time safe.
 		void endGestures(const TransportStamp& stamp) noexcept;
 		// Whether the plugin won't answer any more, as opposed to a single block its host process answered too late.
 		bool gone() const noexcept;

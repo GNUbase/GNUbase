@@ -1093,6 +1093,51 @@ TEST_CASE("a VST3 plugin's state is a preset file with both states", "[integrati
 	CHECK(!ext<plugin::State>(*other).loadState(garbage.data(), garbage.size(), plugin::StateContext::Project));
 }
 
+TEST_CASE("a state loaded while a VST3 plugin is inactive replaces the values set before", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	const std::vector<float> input = ramp(128);
+	plugin::EventList in(4);
+	plugin::EventList out(16);
+	const auto flush = [&](double gain)
+	{
+		in.clear();
+		REQUIRE(in.push(paramEvent(0, Gain, gain)));
+		ext<plugin::Params>(*plugin).flushParams(in, out);
+	};
+	// The gain the processor has once it plays again: twice the value.
+	const auto playedGain = [&]
+	{
+		start(*plugin);
+		const std::vector<float> output = Runner(*plugin).run(input);
+		stop(*plugin);
+		return output[g_defaultLatency + 10] / input[10];
+	};
+	flush(0.25);
+	REQUIRE(playedGain() == Approx(0.5));
+	std::vector<uint8_t> state;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Preset));
+
+	flush(0.75);
+	REQUIRE(ext<plugin::State>(*plugin).loadState(state.data(), state.size(), plugin::StateContext::Preset));
+	CHECK(valueOf(*plugin, Gain) == 0.25);
+	CHECK(playedGain() == Approx(0.5));
+
+	// A value set after the state goes on top of it.
+	REQUIRE(ext<plugin::State>(*plugin).loadState(state.data(), state.size(), plugin::StateContext::Preset));
+	flush(0.75);
+	CHECK(playedGain() == Approx(1.5));
+
+	// So does a program, which is a parameter change: Loud is x2, also when it was loaded before the value too.
+	auto& presets = ext<plugin::Presets>(*plugin);
+	const plugin::PresetInfo loud = presets.presets().at(1);
+	REQUIRE(presets.loadPreset(loud));
+	flush(0.75);
+	REQUIRE(presets.loadPreset(loud));
+	CHECK(playedGain() == Approx(2.0));
+}
+
 TEST_CASE("a VST3 plugin's latency change asks for a restart", "[integration]")
 {
 	Vst3Fixture fixture;
@@ -1809,6 +1854,27 @@ TEST_CASE(
 	for (const auto& change : expected)
 		learned += valueOf(*plugin, change.first) == Approx(change.second) ? 1 : 0;
 	CHECK(learned == expected.size());
+	stop(*plugin);
+}
+
+TEST_CASE("an inactive VST3 plugin keeps the last value however many are set", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	auto& params = ext<plugin::Params>(*plugin);
+	plugin::EventList in(4);
+	plugin::EventList out(16);
+	constexpr int count = 5000; // more than the queue to the processor holds
+	for (int i = 1; i <= count; ++i)
+	{
+		in.clear();
+		REQUIRE(in.push(paramEvent(0, Gain, i == count ? 0.25 : 1.0)));
+		params.flushParams(in, out);
+	}
+	start(*plugin);
+	const std::vector<float> input = ramp(128);
+	const std::vector<float> output = Runner(*plugin).run(input);
+	CHECK(output[g_defaultLatency + 10] == input[10] * 0.5f);
 	stop(*plugin);
 }
 

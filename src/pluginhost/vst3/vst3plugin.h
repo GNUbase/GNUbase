@@ -251,8 +251,10 @@ namespace gnubase::pluginhost::vst3
 		void stateDirtyNow();
 		void programListChangedNow();
 		void terminate();
-		// Deactivates the component; what a pending change still had to tell the processor waits for the next start.
+		// Deactivates the component; what the processor still had to learn waits for the next activation.
 		void stopComponent() noexcept;
+		// [main] Has the processor learn the value with its next block.
+		void tellProcessor(vst::Vst::ParamID id, double normalized);
 		void readBuses();
 		void readParams();
 		void readMidiMapping();
@@ -369,6 +371,9 @@ namespace gnubase::pluginhost::vst3
 		rt::SpscQueue<Edit> m_edits{4096}; // main -> audio: editor edits
 		// main -> audio: values the processor has to learn. Sized for the parameter count in init.
 		std::unique_ptr<rt::SpscQueue<Edit>> m_toProcessor = std::make_unique<rt::SpscQueue<Edit>>(4096);
+		// main: while inactive, the latest value of each parameter for the processor, in the order they were set.
+		// activate moves them to m_toProcessor, and a loaded state drops them.
+		std::vector<Edit> m_waitingValues;
 		// audio -> main: values for the controller, the latest per parameter (by index into m_params), and the
 		// indices of those pending. Sized for the parameter count in init.
 		std::vector<ControllerValue> m_controllerValues;

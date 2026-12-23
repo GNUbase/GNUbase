@@ -625,6 +625,9 @@ namespace gnubase::pluginhost::vst3
 		m_hasPendingEdit = false;
 		m_voiceCount = 0;
 		m_active = true;
+		for (const Edit& value : m_waitingValues)
+			m_toProcessor->tryPush(value);
+		m_waitingValues.clear();
 		return true;
 	}
 
@@ -648,13 +651,32 @@ namespace gnubase::pluginhost::vst3
 			stopProcessing();
 		m_component->setActive(g_false);
 		m_active = false;
-		// What a pending value or edit still had to tell the processor goes with the next activation's first block.
+		// What the processor still had to learn goes with the next activation's first block. No block runs any more, so
+		// the queue can be emptied here; its values are younger than the pending one, which was taken from it.
 		if (m_hasPendingValue)
-			m_toProcessor->tryPush(m_pendingValue);
+			tellProcessor(m_pendingValue.id, m_pendingValue.value);
+		Edit value;
+		while (m_toProcessor->tryPop(value))
+			tellProcessor(value.id, value.value);
 		if (m_hasPendingEdit && m_pendingEdit.kind == Edit::Value)
-			m_toProcessor->tryPush(Edit{Edit::Silent, m_pendingEdit.id, m_pendingEdit.value});
+			tellProcessor(m_pendingEdit.id, m_pendingEdit.value);
 		m_hasPendingValue = false;
 		m_hasPendingEdit = false;
+	}
+
+	void Vst3Plugin::tellProcessor(vst::Vst::ParamID id, double normalized)
+	{
+		const Edit value{Edit::Silent, id, normalized};
+		if (m_active)
+		{
+			m_toProcessor->tryPush(value);
+			return;
+		}
+		// The last one set comes last, as a program change sets other parameters too.
+		m_waitingValues.erase(std::remove_if(m_waitingValues.begin(), m_waitingValues.end(),
+								  [id](const Edit& each) { return each.id == id; }),
+			m_waitingValues.end());
+		m_waitingValues.push_back(value);
 	}
 
 	void Vst3Plugin::busesChanged()
@@ -958,7 +980,7 @@ namespace gnubase::pluginhost::vst3
 				event.value = param != nullptr ? fromNormalized(*param, edit.value) : edit.value;
 				if (!toProcessor)
 				{
-					m_toProcessor->tryPush(Edit{Edit::Silent, edit.id, edit.value});
+					tellProcessor(edit.id, edit.value);
 				}
 				else if (!m_inChanges.add(edit.id, 0, edit.value))
 				{
@@ -1770,7 +1792,7 @@ namespace gnubase::pluginhost::vst3
 					const double normalized = toNormalized(*param, event.value);
 					if (m_controller != nullptr)
 						m_controller->setParamNormalized(event.param, normalized);
-					m_toProcessor->tryPush(Edit{Edit::Silent, event.param, normalized});
+					tellProcessor(event.param, normalized);
 				}
 			}
 			drainEdits(&out, false);
@@ -1991,6 +2013,7 @@ namespace gnubase::pluginhost::vst3
 		MemoryStream component(preset.component.data(), preset.component.size());
 		if (!succeeded(m_component->setState(&component)))
 			return false;
+		m_waitingValues.clear(); // set before the state, which has its own
 		if (m_controller != nullptr)
 		{
 			component.rewind();
@@ -2089,7 +2112,7 @@ namespace gnubase::pluginhost::vst3
 		// A program change is a parameter change: the controller and the processor both take it.
 		const double normalized = static_cast<double>(index) / param->stepCount;
 		m_controller->setParamNormalized(param->info.id, normalized);
-		m_toProcessor->tryPush(Edit{Edit::Silent, param->info.id, normalized});
+		tellProcessor(param->info.id, normalized);
 		if (m_hostParams != nullptr)
 			m_hostParams->rescanParams(plugin::HostParams::Values);
 		return true;

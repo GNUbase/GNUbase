@@ -218,7 +218,8 @@ namespace
 	// NOLINTNEXTLINE(misc-multiple-inheritance): a plugin implements the API's extensions by inheriting them
 	class ScriptedPlugin final : public gnubase::plugin::Plugin,
 								 public gnubase::plugin::Params,
-								 public gnubase::plugin::AudioPorts
+								 public gnubase::plugin::AudioPorts,
+								 public gnubase::plugin::State
 	{
 	public:
 		static constexpr uint32_t g_reported = 1000;
@@ -226,6 +227,7 @@ namespace
 		static constexpr uint32_t g_stepped = 1003; // four fractional steps
 		static constexpr uint32_t g_hidden = 1004;  // hidden
 		static constexpr uint32_t g_fixed = 1005;   // not automatable
+		static constexpr uint32_t g_added = 1006;   // only once addParameter is called or a state loaded
 
 		struct Emission
 		{
@@ -255,6 +257,8 @@ namespace
 			m_trigger.store(true, std::memory_order_release);
 		}
 		bool gestureEmitted() const { return m_gestureEmitted.load(std::memory_order_acquire); }
+		// The plugin has one parameter more from now on; the caller asks for the rescan.
+		void addParameter() { m_added.store(true, std::memory_order_release); }
 
 		gnubase::plugin::HostParams* hostParams = nullptr;
 		std::array<Received, 256> received{};
@@ -288,7 +292,19 @@ namespace
 		}
 		void* extension(std::string_view id) override
 		{
-			return gnubase::plugin::provide<gnubase::plugin::Params, gnubase::plugin::AudioPorts>(this, id);
+			return gnubase::plugin::provide<gnubase::plugin::Params, gnubase::plugin::AudioPorts,
+				gnubase::plugin::State>(this, id);
+		}
+
+		// It has no state worth saving; one that is loaded, whatever it is, adds the parameter.
+		bool saveState(std::vector<uint8_t>& /*data*/, gnubase::plugin::StateContext /*context*/) override
+		{
+			return false;
+		}
+		bool loadState(const uint8_t* /*data*/, size_t /*size*/, gnubase::plugin::StateContext /*context*/) override
+		{
+			addParameter();
+			return true;
 		}
 
 		uint32_t audioPortCount(bool /*input*/) const override { return 1; }
@@ -305,7 +321,7 @@ namespace
 			return true;
 		}
 
-		uint32_t paramCount() const override { return 6; }
+		uint32_t paramCount() const override { return m_added.load(std::memory_order_acquire) ? 7 : 6; }
 		bool paramInfo(uint32_t index, gnubase::plugin::ParamInfo& info) const override
 		{
 			info = gnubase::plugin::ParamInfo{};
@@ -335,6 +351,11 @@ namespace
 			{
 				info.name = "Hidden";
 				info.id = g_hidden;
+			}
+			else if (index == 6)
+			{
+				info.name = "Added";
+				info.id = g_added;
 			}
 			else
 			{
@@ -432,6 +453,7 @@ namespace
 
 		gnubase::plugin::Descriptor m_descriptor;
 		std::vector<Emission> m_emissions;
+		std::atomic<bool> m_added{false};
 		std::atomic<bool> m_failProcess{false};
 		std::atomic<uint32_t> m_triggerParam{0};
 		std::atomic<double> m_triggerValue{0.0};
@@ -1223,6 +1245,65 @@ TEST_CASE("a gesture's end waits while the engine's queue is full", "[unit]")
 	slot.destroy();
 }
 
+TEST_CASE("a gesture's second begin ends the first one", "[unit]")
+{
+	using Type = gnubase::plugin::EventType;
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> queue{64};
+	auto made = std::make_unique<ScriptedPlugin>();
+	made->script({{0, Type::ParamGestureBegin, g_bellGain, 0, 0.0}, {1, Type::ParamGestureBegin, g_bellGain, 5, 0.0},
+		{1, Type::ParamValue, g_bellGain, 6, 1.0}, {1, Type::ParamGestureEnd, g_bellGain, 7, 0.0}});
+	plugins::PluginSlot slot(std::move(made), 7, &queue);
+	REQUIRE(slot.activate(48000.0, 100));
+	SlotPlayer player(slot);
+	player.play();
+	player.play();
+	const std::vector<plugins::ParameterChange> changes = take(queue);
+	REQUIRE(changes.size() == 5);
+	CHECK(changes[1].kind == Kind::GestureEnd);
+	CHECK(changes[1].gesture == changes[0].gesture);
+	CHECK(changes[1].stamp.position == 105); // where the second one begins
+	CHECK(changes[2].kind == Kind::GestureBegin);
+	CHECK(changes[2].gesture != changes[0].gesture);
+	CHECK(changes[3].gesture == changes[2].gesture);
+	CHECK(changes[4].kind == Kind::GestureEnd);
+	CHECK(changes[4].gesture == changes[2].gesture);
+	slot.destroy();
+}
+
+TEST_CASE("a gesture begun while its plugin is inactive ends when it can't go on", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> queue{64};
+	auto made = std::make_unique<ScriptedPlugin>();
+	ScriptedPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &queue);
+	plugin.emitGestureOnNextBlock(g_bellGain, 6.0);
+	slot.flushParameters();
+	const std::vector<plugins::ParameterChange> begun = take(queue);
+	REQUIRE(begun.size() == 2);
+	REQUIRE(begun[0].kind == Kind::GestureBegin);
+
+	SECTION("the slot is destroyed")
+	{
+		slot.destroy();
+	}
+	SECTION("a rescan brings another parameter list")
+	{
+		plugin.addParameter();
+		REQUIRE(slot.refreshParameters(gnubase::plugin::HostParams::All));
+	}
+	SECTION("a state brings another parameter list")
+	{
+		REQUIRE(slot.loadState({1}));
+	}
+	const std::vector<plugins::ParameterChange> ended = take(queue);
+	REQUIRE(ended.size() == 1);
+	CHECK(ended[0].kind == Kind::GestureEnd);
+	CHECK(ended[0].parameter == g_bellGain);
+	CHECK(ended[0].gesture == begun[0].gesture);
+	slot.destroy();
+	CHECK(take(queue).empty()); // once
+}
+
 TEST_CASE("a gesture's end in a late block of a host process comes with the next block", "[integration]")
 {
 	plugins::HostManager::Options options;
@@ -1335,7 +1416,11 @@ TEST_CASE("a plugin in a slot that is off gets the values set and reports its ow
 	set(0.75);
 	CHECK(until([&] { return received(*setup.plugin, ScriptedPlugin::g_reported, 0, 0.75); }));
 
-	// A knob turned in the plugin's editor: it asks its host for a flush, and the document follows.
+	// A knob turned in the plugin's editor: it asks its host for a flush, and the document follows. A flush has no
+	// position, so a locate before it doesn't make it a change from before the locate.
+	run(client, "transport.locate", {{"position", 30000}});
+	run(client, "audio.render", {{"frames", 100}});
+	REQUIRE(run(client, "transport.get").at("locates").get<uint64_t>() == 1);
 	REQUIRE(setup.plugin->hostParams != nullptr);
 	setup.plugin->emitGestureOnNextBlock(g_bellGain, 6.0);
 	setup.plugin->hostParams->requestParamFlush();
@@ -1346,6 +1431,9 @@ TEST_CASE("a plugin in a slot that is off gets the values set and reports its ow
 			run(client, "audio.render", {{"frames", 100}}); // no cue thread drains the changes offline
 			return parameterOf(client, setup.channel, "Bell").at("value").get<double>() == 6.0;
 		}));
+	const Json touched = run(client, "automation.touched").at("touched");
+	REQUIRE(!touched.empty());
+	CHECK(touched.at(0).at("target").at("parameter") == g_bellGain); // the last touched parameter, for QC Learn
 }
 
 TEST_CASE("a plugin gesture in touch mode punches out at the sample its end played", "[integration]")
@@ -1805,6 +1893,54 @@ TEST_CASE("concurrent plugin gestures join one undo step", "[integration]")
 	run(client, "audio.render", {{"frames", 100}});
 	run(client, "audio.render", {{"frames", 100}});
 	CHECK(historySteps(client) == before + 1);
+}
+
+TEST_CASE("a plugin gesture whose parameter the slot doesn't know or loses joins no later gestures", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const gnubase::test::TempDir dir;
+	const ScriptedSetup setup = setUpScripted(engine, client, "test:gain", dir.path() / "gain.test");
+	REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Bell").is_null(); }));
+	run(client, "automationLane.add",
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_bellGain}}},
+			{"write", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	using Type = gnubase::plugin::EventType;
+	std::vector<ScriptedPlugin::Emission> gestures{{1, Type::ParamGestureBegin, g_bellGain, 10, 0.0},
+		{1, Type::ParamValue, g_bellGain, 20, 1.0}, {1, Type::ParamGestureEnd, g_bellGain, 30, 0.0},
+		{2, Type::ParamGestureBegin, g_bellGain, 10, 0.0}, {2, Type::ParamValue, g_bellGain, 20, 2.0},
+		{2, Type::ParamGestureEnd, g_bellGain, 30, 0.0}};
+
+	SECTION("a parameter the slot doesn't know")
+	{
+		gestures.push_back({0, Type::ParamGestureBegin, 999, 10, 0.0});
+		gestures.push_back({0, Type::ParamValue, 999, 20, 1.0});
+		gestures.push_back({0, Type::ParamGestureEnd, 999, 30, 0.0});
+	}
+	SECTION("a list rescan while the slot is off")
+	{
+		run(client, "plugin.set", {{"slot", setup.slot}, {"active", false}});
+		waitForPlugin(client, setup.slot, "inactive");
+		REQUIRE(setup.plugin->hostParams != nullptr);
+		setup.plugin->emitGestureOnNextBlock(g_bellGain, 6.0);
+		setup.plugin->hostParams->requestParamFlush();
+		REQUIRE(until([&] { return setup.plugin->gestureEmitted(); }));
+		setup.plugin->addParameter();
+		setup.plugin->hostParams->rescanParams(gnubase::plugin::HostParams::All);
+		REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Added").is_null(); }));
+		run(client, "plugin.set", {{"slot", setup.slot}, {"active", true}});
+		waitForPlugin(client, setup.slot, "active");
+	}
+	setup.plugin->script(gestures);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	const size_t before = historySteps(client);
+	run(client, "audio.render", {{"frames", 100}});
+	CHECK(historySteps(client) == before + 1);
+	run(client, "audio.render", {{"frames", 100}});
+	CHECK(historySteps(client) == before + 2);
 }
 
 TEST_CASE("a stepped plugin parameter with fractional steps keeps its steps", "[integration]")

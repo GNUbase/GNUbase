@@ -141,6 +141,11 @@ namespace gnubase::engine::plugins
 			index.emplace_back(parameters[i].info.id, static_cast<uint32_t>(i));
 		}
 		std::sort(index.begin(), index.end());
+		if (index != m_parameterIndex)
+		{
+			endGestures(m_lastStamp); // which finds them by the old index
+			m_openGestures.assign(parameters.size(), 0);
+		}
 		auto targets = std::make_unique<std::atomic<double>[]>(ids.size());
 		auto changed = std::make_unique<std::atomic<bool>[]>(ids.size());
 		for (size_t i = 0; i < ids.size(); ++i)
@@ -159,8 +164,6 @@ namespace gnubase::engine::plugins
 		const std::scoped_lock lock(m_parameterMutex);
 		m_parameters = std::move(parameters);
 		m_parameterIndex = std::move(index);
-		if (m_openGestures.size() != m_parameters.size())
-			m_openGestures.assign(m_parameters.size(), 0);
 	}
 
 	bool PluginSlot::refreshParameters(uint32_t what)
@@ -248,6 +251,7 @@ namespace gnubase::engine::plugins
 		m_targets = std::move(targets);
 		m_changed = std::move(changed);
 		m_parameters = std::move(parameters);
+		endGestures(m_lastStamp); // which finds them by the old index
 		m_parameterIndex = std::move(index);
 		m_openGestures.assign(count, 0);
 		return true;
@@ -939,6 +943,13 @@ namespace gnubase::engine::plugins
 			if (event.type != plugin::EventType::ParamValue && event.type != plugin::EventType::ParamGestureBegin &&
 				event.type != plugin::EventType::ParamGestureEnd)
 				continue;
+			const auto found = std::lower_bound(m_parameterIndex.begin(), m_parameterIndex.end(), event.param,
+				[](const std::pair<uint32_t, uint32_t>& entry, uint32_t id) { return entry.first < id; });
+			const bool known = found != m_parameterIndex.end() && found->first == event.param;
+			// Without an entry to keep its gesture in, an end couldn't name the begin it belongs to.
+			if (!known && event.type != plugin::EventType::ParamValue)
+				continue;
+			const uint32_t index = known ? found->second : 0;
 			ParameterChange change;
 			change.slot = m_slot;
 			change.parameter = event.param;
@@ -946,15 +957,11 @@ namespace gnubase::engine::plugins
 			if (context != nullptr)
 				change.stamp = stampAt(*context, event.offset);
 			change.record = (event.flags & plugin::Event::DontRecord) == 0;
-			const auto found = std::lower_bound(m_parameterIndex.begin(), m_parameterIndex.end(), event.param,
-				[](const std::pair<uint32_t, uint32_t>& entry, uint32_t id) { return entry.first < id; });
-			const bool known = found != m_parameterIndex.end() && found->first == event.param;
-			const uint32_t index = known ? found->second : 0;
 			switch (event.type)
 			{
 			case plugin::EventType::ParamGestureBegin:
 				change.kind = ParameterChange::Kind::GestureBegin;
-				if (known && m_openGestures[index] != 0) // its end got lost
+				if (m_openGestures[index] != 0) // its end got lost
 				{
 					ParameterChange end = change;
 					end.kind = ParameterChange::Kind::GestureEnd;
@@ -966,11 +973,8 @@ namespace gnubase::engine::plugins
 				break;
 			case plugin::EventType::ParamGestureEnd:
 				change.kind = ParameterChange::Kind::GestureEnd;
-				if (known)
-				{
-					change.gesture = m_openGestures[index];
-					m_openGestures[index] = 0;
-				}
+				change.gesture = m_openGestures[index];
+				m_openGestures[index] = 0;
 				break;
 			default:
 				change.kind = ParameterChange::Kind::Value;
@@ -979,7 +983,7 @@ namespace gnubase::engine::plugins
 				break;
 			}
 			// A gesture whose begin the engine never gets isn't one: its values are changes of their own.
-			if (report(change) && change.kind == ParameterChange::Kind::GestureBegin && known)
+			if (report(change) && change.kind == ParameterChange::Kind::GestureBegin)
 				m_openGestures[index] = change.gesture;
 		}
 		// Logged once while it lasts, so that a steady overflow doesn't fill the logger's queue.
