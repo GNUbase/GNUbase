@@ -53,6 +53,8 @@ namespace gnubase::engine::graph
 			return "soundOutput";
 		case NodeKind::VcaMeter:
 			return "vcaMeter";
+		case NodeKind::DirectRoute:
+			return "directRoute";
 		}
 		return "unknown";
 	}
@@ -235,7 +237,7 @@ namespace gnubase::engine::graph
 					break;
 				}
 			}
-			else
+			else if (!switchesDirectRoutes(channel)) // otherwise through gates, added with the sends
 			{
 				// The channel's outputs, direct routes included, leave after the post-fader slots, as the main output.
 				const std::vector<RenderTarget> active =
@@ -278,6 +280,18 @@ namespace gnubase::engine::graph
 				graph.events.push_back({from, node});
 				graph.audio.push_back({node, bus >= 0 ? bus : entry[static_cast<size_t>(destination)]});
 			};
+			if (switchesDirectRoutes(channel) && out >= 0)
+				for (const RenderDirectRoute& route : channel.directRoutes)
+				{
+					const int node = static_cast<int>(graph.nodes.size());
+					graph.nodes.push_back(
+						{NodeKind::DirectRoute, channel.id, output == ChannelFormat::None ? channel.format : output,
+							nullptr, ChannelFormat::None, static_cast<uint32_t>(route.slot)});
+					graph.audio.push_back({out, node});
+					graph.audio.push_back({node,
+						route.target.kind == RenderTarget::Kind::Bus ? route.target.index
+																	 : entry[static_cast<size_t>(route.target.index)]});
+				}
 			for (const RenderSend& send : channel.sends)
 				addSend(send.destination, send.bus, static_cast<uint32_t>(send.number));
 			for (const FadingSend& send : fadingSends)

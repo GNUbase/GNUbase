@@ -17,8 +17,8 @@ namespace gnubase::ui
 {
 	// The automation panel (#123, docs/features/automation-panel.md, reference manual pp. 882-894): its Operations and
 	// Settings pages in the project window's right zone or a window of their own, in a horizontal or the more compact
-	// vertical view (the user setting ui.automationPanel). The Operations page's write modes, fill and suspend options
-	// come with #122; this shows the Automation Functions menu and the Settings page, whose options automation.get and
+	// vertical view (the user setting ui.automationPanel). The Operations page has the write mode, Trim and Fill
+	// controls and the Automation Functions menu; the Settings page's options are the ones automation.get and
 	// automation.set carry. Use it on the UI thread; the binding must outlive it.
 	class AutomationPanel final : private Rml::EventListener
 	{

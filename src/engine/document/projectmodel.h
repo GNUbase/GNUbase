@@ -726,6 +726,11 @@ namespace gnubase::engine
 		// sections: the channel's strip sections before the command, for its pre, eq and strip keys.
 		void writeChangedChannelAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
+		// Writes a direct routing switch of channel.set or parameter.set as points of the slots' lanes, on every
+		// channel the switch goes on to (reference manual p. 493). actives has each channel's active slots before the
+		// command, named the slots the command switches.
+		void writeDirectRouteSwitches(
+			Project& project, CommandContext& context, const std::map<ObjectId, uint8_t>& actives, uint8_t named);
 		// The same for bus.set's pre, eq and strip keys (#2339): sections is the bus's before the command.
 		void writeChangedBusAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
@@ -756,8 +761,8 @@ namespace gnubase::engine
 		// given, is a queued plugin gesture's end, which punches out where it happened (#70).
 		void releaseAutomationLane(Project& project, CommandContext& context, ObjectId track,
 			const AutomationTarget& target, const AutomationWrite* write = nullptr);
-		// Releases the controls channel.set names (volume, pan, panLeft, panRight, mute, sends' levels), or all of
-		// the channel's track's lanes when it names none.
+		// Releases the controls channel.set names (volume, pan, panLeft, panRight, mute, sends' levels, direct
+		// routing), or all of the channel's track's lanes when it names none.
 		void releaseChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
 		// Whether a queued write's stamp is from before a locate or arranger jump the transport has since made:
 		// such a write is dropped before it opens or extends a pass (#2541).

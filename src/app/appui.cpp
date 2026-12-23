@@ -244,15 +244,18 @@ namespace gnubase::app
 		};
 
 		constexpr std::array<ProjectCommand, 108> g_projectCommands{{
-			{"zoom.in", "Zooms the project window, or the focused audio part editor, in.", "H"},
-			{"zoom.out", "Zooms the project window, or the focused audio part editor, out.", "G"},
+			{"zoom.in", "Zooms the project window, or the focused audio part or sample editor, in.", "H"},
+			{"zoom.out", "Zooms the project window, or the focused audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
 			{"zoom.outVertically", "Makes the project window's tracks lower.", "Shift+G"},
 			{"zoom.full",
-				"Shows the whole project in the project window, or the whole range of the focused audio part editor.",
+				"Shows the whole project in the project window, or the whole range of the focused audio part or sample "
+				"editor.",
 				"Shift+F"},
-			{"zoom.undo", "Undoes the last zoom of the project window or the focused audio part editor.", nullptr},
-			{"zoom.redo", "Redoes the last undone zoom of the project window or the focused audio part editor.",
+			{"zoom.undo", "Undoes the last zoom of the project window or the focused audio part or sample editor.",
+				nullptr},
+			{"zoom.redo",
+				"Redoes the last undone zoom of the project window or the focused audio part or sample editor.",
 				nullptr},
 			{"view.autoScroll", "Switches the project window's auto-scroll on or off.", "F"},
 			// Nudge Cursor Left and Right (reference manual p. 300), bound everywhere with the transport's keys.
@@ -849,14 +852,15 @@ namespace gnubase::app
 					m_keyboard.reset(); // so too: its notes end
 				if (m_markers && m_shell.find(m_markersWindow) == nullptr)
 					m_markers.reset(); // its project subscriptions and playback watch end with its window
-				// The project window selects events, markers, arranger or time signature events: an event selected
-				// deselects the others.
+				// The project window selects events, markers, arranger, tempo or time signature events: an event
+				// selected deselects the others.
 				if (m_eventDisplay && m_markerLines && m_eventDisplay->selection() != m_eventSelection)
 				{
 					m_eventSelection = m_eventDisplay->selection();
 					if (!m_eventSelection.empty())
 					{
 						m_markerLines->deselect();
+						deselectTempoEvents();
 						if (m_arrangerLane)
 							m_arrangerLane->deselect();
 						if (m_signatureLane)
@@ -868,6 +872,7 @@ namespace gnubase::app
 				if (m_eventDisplay && m_markerLines && !m_eventDisplay->selectedPoints().empty())
 				{
 					m_markerLines->deselect();
+					deselectTempoEvents();
 					if (m_arrangerLane)
 						m_arrangerLane->deselect();
 					if (m_signatureLane && !m_signatureLane->row().selection().empty())
@@ -888,6 +893,7 @@ namespace gnubase::app
 						if (range)
 						{
 							m_markerLines->deselect();
+							deselectTempoEvents();
 							if (m_arrangerLane)
 								m_arrangerLane->deselect();
 							if (m_signatureLane)
@@ -1797,6 +1803,9 @@ namespace gnubase::app
 				if (ui::AudioPartEditor::nudgeAction(command.id) || ui::AudioPartEditor::zoomAction(command.id) ||
 					std::string(command.id) == "edit.snap")
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
+				// The zoom keys work in the sample editor too (pp. 101, 623).
+				if (ui::AudioPartEditor::zoomAction(command.id))
+					m_keys.bind({command.keys, command.id, engine::Json::object(), "sampleEditor"});
 				if (ui::SampleEditor::isProcessCommand(command.id))
 				{
 					const std::string sampleCommand = "sampleEditor." + std::string(command.id).substr(5);
@@ -2837,6 +2846,12 @@ namespace gnubase::app
 			m_transportPanel.controls->edit(field);
 	}
 
+	void AppUi::deselectTempoEvents()
+	{
+		if (m_tempoLane && !m_tempoLane->curve().selection().empty())
+			m_tempoLane->curve().setSelection({});
+	}
+
 	void AppUi::releaseProject()
 	{
 		m_markerLines.reset();
@@ -3026,6 +3041,7 @@ namespace gnubase::app
 				// Delete deletes what was selected last.
 				if (selection.empty())
 					return;
+				deselectTempoEvents();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
 				if (m_arrangerLane)
@@ -3037,6 +3053,7 @@ namespace gnubase::app
 		m_signatureLane->onSelect(
 			[this, deselectPoints]
 			{
+				deselectTempoEvents();
 				if (m_markerLines)
 					m_markerLines->deselect();
 				if (m_arrangerLane)
@@ -3045,10 +3062,37 @@ namespace gnubase::app
 				if (m_eventDisplay && m_eventDisplay->range())
 					m_eventDisplay->setRange(std::nullopt);
 			});
+		// And tempo events selected on their lane: everything else goes (#2859).
+		m_tempoLane->curve().onRefusal(
+			[this](const std::string& error)
+			{
+				if (m_eventDisplay)
+					m_eventDisplay->showRefusal(error);
+			});
+		m_tempoLane->curve().onSelect(
+			[this, deselectPoints]
+			{
+				if (m_tempoLane->curve().selection().empty())
+					return;
+				if (m_markerLines)
+					m_markerLines->deselect();
+				if (m_arrangerLane)
+					m_arrangerLane->deselect();
+				if (m_signatureLane)
+					m_signatureLane->row().setSelection({});
+				deselectPoints();
+				if (m_eventDisplay)
+				{
+					m_eventDisplay->select({});
+					if (m_eventDisplay->range())
+						m_eventDisplay->setRange(std::nullopt);
+				}
+			});
 		// And arranger events selected on their lane: the events and the time signature events too (#2076).
 		m_arrangerLane->onSelect(
 			[this, deselectPoints]
 			{
+				deselectTempoEvents();
 				if (m_markerLines)
 					m_markerLines->deselect();
 				if (m_signatureLane)
@@ -3140,6 +3184,7 @@ namespace gnubase::app
 				// clicked in it (#606).
 				if (!m_eventDisplay->selection().empty())
 					m_eventDisplay->select({});
+				deselectTempoEvents();
 				if (m_arrangerLane)
 					m_arrangerLane->deselect();
 				if (m_signatureLane)
@@ -3876,7 +3921,8 @@ namespace gnubase::app
 			return;
 		}
 		document->Show();
-		m_sampleEditor.editor = std::make_unique<ui::SampleEditor>(m_binding, *root);
+		m_sampleEditor.editor =
+			std::make_unique<ui::SampleEditor>(m_binding, *root, [this] { return m_engine.playbackPosition(); });
 		m_sampleEditor.editor->onRegionDrop(
 			[this](const engine::Json& region, float x, float y) { dropSampleRegion(region, x, y); });
 		m_sampleEditor.editor->onSelectedTracks(
@@ -4734,9 +4780,11 @@ namespace gnubase::app
 			m_sampleEditor.editor->process(id.substr(5));
 			return;
 		}
-		// Delete removes the selected markers, time signature or arranger events, which the project
+		// Delete removes the selected markers, tempo, time signature or arranger events, which the project
 		// window selects instead of events.
 		if (id == "edit.delete" && m_markerLines && m_markerLines->removeSelected())
+			return;
+		if (id == "edit.delete" && m_tempoLane && m_tempoLane->curve().removeSelected())
 			return;
 		if (id == "edit.delete" && m_signatureLane && m_signatureLane->row().removeSelected())
 			return;
@@ -4757,13 +4805,20 @@ namespace gnubase::app
 				audio->nudge(*action);
 				return;
 			}
-		// The zoom commands zoom the focused audio part editor's time axis.
+		// The zoom commands zoom the focused sample editor's or audio part editor's time axis.
 		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
+		{
+			if (window.id() == m_sampleEditor.window && m_sampleEditor.editor)
+			{
+				m_sampleEditor.editor->zoomAction(*action);
+				return;
+			}
 			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 			{
 				audio->zoom(*action);
 				return;
 			}
+		}
 		if (m_eventDisplay)
 			m_eventDisplay->actions().at(id)();
 	}
@@ -4787,8 +4842,12 @@ namespace gnubase::app
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canNudge();
 		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
+		{
+			if (window.id() == m_sampleEditor.window && m_sampleEditor.editor)
+				return m_sampleEditor.editor->canZoom(*action);
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canZoom(*action);
+		}
 		return m_eventDisplay != nullptr && m_eventDisplay->canRun(id);
 	}
 

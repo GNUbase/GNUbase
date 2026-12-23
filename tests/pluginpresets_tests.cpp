@@ -962,6 +962,35 @@ TEST_CASE("plugin.compare switches a slot between its A and B settings, which th
 	CHECK(settingsB(first) == false);
 	CHECK(value(first) == -6.0);
 
+	// Applying the current settings to both banks keeps the active one, in one undo step (p. 564).
+	const auto apply = [&client](ObjectId slot)
+	{
+		const Json started = run(client, "plugin.applyCompare", {{"slot", slot}});
+		const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO("plugin.applyCompare job: " << job.dump());
+		REQUIRE(job.at("state") == "done");
+	};
+	apply(first);
+	CHECK(settingsB(first) == false);
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Apply plugin settings to A and B");
+	CHECK(compare(first).at("settingsB") == true);
+	CHECK(value(first) == -6.0);
+	run(client, "history.undo");
+	run(client, "history.undo");
+	CHECK(compare(first).at("settingsB") == true);
+	CHECK(value(first) == 12.0);
+	CHECK(compare(first).at("settingsB") == false);
+	CHECK(value(first) == -6.0);
+
+	// On a slot without banks it makes both, with A active.
+	const ObjectId fresh = insert();
+	setValue(fresh, -6.0);
+	apply(fresh);
+	CHECK(settingsB(fresh) == false);
+	setValue(fresh, 3.0);
+	CHECK(compare(fresh).at("settingsB") == true);
+	CHECK(value(fresh) == -6.0);
+
 	// A bank loaded from a user preset keeps its state bytes too.
 	const ObjectId second = insert();
 	setValue(second, -6.0);
@@ -1100,6 +1129,37 @@ TEST_CASE("plugin.compare loads the other bank into the running plugin after the
 	CHECK(compare(slot).at("settingsB") == false);
 	CHECK(value() == -6.0);
 	CHECK(liveValue() == -6.0);
+
+	// Applying after the plugin changed a value set with parameter.set: both banks get the plugin's own value, not
+	// the older set one.
+	run(client, "parameter.set", {{"channel", channel}, {"target", pluginTarget(slot, 0)}, {"value", 3.0}});
+	run(client, "audio.render", {{"frames", 64}});
+	REQUIRE(liveValue() == 3.0);
+	ownChange(12.0);
+	const Json applying = run(client, "plugin.applyCompare", {{"slot", slot}});
+	const Json applied = gnubase::test::waitForJob(client, applying.at("job").at("id").get<uint64_t>());
+	INFO("plugin.applyCompare job: " << applied.dump());
+	REQUIRE(applied.at("state") == "done");
+	const auto checkBothBanks = [&]
+	{
+		for (const bool b : {false, true, false})
+		{
+			if (run(client, "plugin.get", {{"slot", slot}}).at("slot").at("settingsB") != b)
+				CHECK(compare(slot).at("settingsB") == b);
+			run(client, "audio.render", {{"frames", 64}});
+			CHECK(value() == 12.0);
+			CHECK(liveValue() == 12.0);
+		}
+	};
+	checkBothBanks();
+
+	const std::string path = (dir.path() / "apply.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	gnubase::test::waitForPlugin(client, slot);
+	REQUIRE(until([&] { return value() == 12.0; }));
+	checkBothBanks();
 }
 
 TEST_CASE("plugin presets work for a hosted instrument slot", "[integration]")
