@@ -115,6 +115,21 @@ namespace gnubase::ui
 		// list's, and each header at its lane's height, scrolled with the list. Call it once a frame while a host is
 		// set.
 		void placeHeaders();
+		// The lanes' element, a focus zone in the key editor's: a press on a lane of controller events gives that lane
+		// the keyboard focus, and Cut, Copy and Paste then act on its controller events, not the notes (reference
+		// manual pp. 1160, 1189, #2866). A press on a note lane leaves the keys to the notes.
+		const Rml::Element* zone() const { return m_root.get(); }
+		// Whether the lane that a press gave the keyboard focus, now or before a menu took it, shows controller events
+		// that Paste can put on it. Not the Articulations lane, on which nothing pastes.
+		bool controllerLaneFocused() const { return pasteLane() != nullptr; }
+		bool hasSelection() const { return !m_controllerSelection.empty(); }
+		// The selected controller events, to the lane clipboard.
+		void cutSelected();
+		void copySelected();
+		// The lane clipboard, on the lane with the keyboard focus at the project cursor.
+		void paste();
+		// Whether an editable part is at the project cursor for paste.
+		bool canPaste() const { return partAt(cursorTicks()) != nullptr; }
 		// After the update of the root's window: keeps the lane list that the divider sized to what the editor now
 		// leaves the note display's minimum (#2749), the view's lanesHeight unchanged. True when it changed the
 		// list's height, so that the window updates again.
@@ -152,6 +167,7 @@ namespace gnubase::ui
 			int64_t rampFrom = 0;   // project ticks
 			double rampValue = 0.0; // the value at rampFrom
 			double bend = 0.0;      // the ramp's curve, -1 to 1 (p. 1182), which the handle bends
+			bool dragged = false;   // its handle's drag previews a bend: its line is in pieces, also while straight
 			// The handle between the event and the one before it that double-clicking changes the curve type of
 			// (p. 1181): their positions and values place it halfway between them.
 			bool curveHandle = false;
@@ -262,6 +278,8 @@ namespace gnubase::ui
 		void directionMenu(const Rml::Element* direction);
 		// The Articulations lane's controls: collapseGroups, expandGroups and soundSlots (pp. 1287-1288).
 		void articulationControl(const std::string& action);
+		// Gives the lane the keyboard focus, or no lane: none for a note lane.
+		void focusLane(std::optional<size_t> lane);
 		// The state class .focused of the lane that has the keyboard focus (p. 100), which the themes frame.
 		void showKeyLane();
 		// The groups of the lane's map collapsed into a row each (p. 1287), by index.
@@ -290,6 +308,9 @@ namespace gnubase::ui
 		static engine::Json controllerChange(const Lane& lane, uint64_t controller, double value);
 		static engine::Json laneSpec(const Lane& lane);
 		void edit(const std::string& description, engine::Json commands);
+		engine::Json selectedCopies() const; // the selected controller events, as controller.copy takes them
+		void pasteOn(const Lane& lane, bool origin);
+		const Lane* pasteLane() const; // controllerLaneFocused's lane, or null
 		void setLanes(const std::vector<Lane>& lanes);
 		void setView(engine::Json parameters);
 		void finishValue(size_t lane, double value);
@@ -299,6 +320,8 @@ namespace gnubase::ui
 		static double rampAt(const Item& item, double share);
 		// A drag of the handle on a ramp (p. 1182) moved its middle to where the mouse went: the event's bend.
 		void finishBend(size_t lane, double value);
+		std::optional<double> bentBy(double value) const; // the bend a drag to value gives the pressed ramp
+		void showBend(std::optional<double> bend);
 		void finishPaint(size_t lane);
 		// The line tool (p. 1186): controller.line in its mode from where the drag started to where it ended, with
 		// the modifier keys the drag held shaping the curve; reverse is Ctrl (Cmd) at the release, for the parabola.
@@ -374,7 +397,8 @@ namespace gnubase::ui
 		std::optional<size_t> m_menuLane;                    // the lane whose menu opened
 		// The direction whose event pop-up menu opened on the Articulations lane: its part and id.
 		std::optional<std::pair<uint64_t, uint64_t>> m_menuDirection;
-		std::optional<size_t> m_keyLane; // the Articulations lane that has the keyboard focus
+		std::optional<size_t> m_keyLane; // the lane a press gave the keyboard focus, no note lane
+		bool m_focused = false;          // the root has the keyboard focus, not a menu or anything else
 		// The view's attributes selected on the Articulations lane, by part and note (its selection's articulations,
 		// #1688): what Delete removes of a selected note. A selected note without them has all selected.
 		std::map<std::pair<uint64_t, uint64_t>, std::set<std::string>> m_attributeSelection;
@@ -388,6 +412,7 @@ namespace gnubase::ui
 		size_t m_lane = 0;
 		std::pair<double, double> m_pressedAt;
 		std::optional<Item> m_pressed;
+		std::optional<double> m_bendPreview; // the bend a handle drag shows before the release (p. 1182)
 		bool m_snapOff = false;
 		engine::Json m_followedSelection; // the note selection whose pitch the topmost poly pressure lane took
 		bool m_editExisting = false;      // the draw tool with Ctrl+Alt on a poly pressure lane (p. 1180)

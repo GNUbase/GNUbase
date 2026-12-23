@@ -71,18 +71,20 @@ message as `data` into one (p. 1258).
                                     timeFormat; button.list-ruler-format at its right end, menu
                                     #list-ruler-format-menu (menuitem[list-format], [checked] for the current one),
                                     which a right click in the ruler (its contextmenu) opens too
-  .list-editor-body                 scrolls vertically
-    .list-editor-rows               a .list-row[part][note|controller][type] per event shown (.selected, .inactive
-                                    outside the part editing mode, .muted for a muted note or direction, .at-cursor
-                                    for the auditioning column's arrow):
-                                    span.list-audition with svg.list-audition-arrow, span.list-type,
-                                    textdisplay.list-cell[field=start|
-                                    end|length|subtype|value|secondary|channel|attributes] (disabled where the type
-                                    has no such value), .list-event-lane with the .list-event (.list-event[color]
-                                    in the event colors' color), .list-value-lane with the .list-value bar; and
-                                    .tool-rectangle (.shown while it is dragged), the selection rectangle, and
-                                    .list-editor-trim-line (.shown while it is dragged), the trim tool's line
-    .list-row.list-filler           the empty rest of the event display, where drawing can start
+  .list-editor-events               holds the body and the cursor row over it
+    .list-editor-body                 scrolls vertically
+      .list-editor-rows               a .list-row[part][note|controller][type] per event shown (.selected, .inactive
+                                      outside the part editing mode, .muted for a muted note or direction, .at-cursor
+                                      for the auditioning column's arrow):
+                                      span.list-audition with svg.list-audition-arrow, span.list-type,
+                                      textdisplay.list-cell[field=start|
+                                      end|length|subtype|value|secondary|channel|attributes] (disabled where the type
+                                      has no such value), .list-event-lane with the .list-event (.list-event[color]
+                                      in the event colors' color), .list-value-lane with the .list-value bar; and
+                                      .tool-rectangle (.shown while it is dragged), the selection rectangle, and
+                                      .list-editor-trim-line (.shown while it is dragged), the trim tool's line
+      .list-row.list-filler           the empty rest of the event display, where drawing can start
+    .list-row.list-cursor-row         over the body: in its event display div.project-cursor, the project cursor
 ```
 
 Code places the events in percent of the event display, which fits the stretch it shows into its width, and sets the
@@ -141,6 +143,10 @@ doesn't have (#1580).
   (`Engine::playbackPosition`, which `app::AppUi` hands the editors), and moves the arrow only when it points at
   another row. A click there moves the cursor to the event's start (`transport.locate`), a double click also starts or
   stops playback (`transport.toggle`); neither selects, draws or erases.
+- **Project cursor** (p. 1245, #2833). A line over the event display at the project cursor, on the ruler's time axis,
+  also while playing: the list editor places it as it moves the arrow, and as a zoom or scroll changes the stretch
+  shown, outside which it is away. It lies over the body in the rows' columns (div.list-row.list-cursor-row with
+  div.project-cursor, .off outside the stretch), and the mouse passes through it. It is view state: no engine state.
 - **Filters bar** (pp. 1250, 1254). A click on a type hides or shows it; with Ctrl (Cmd) it shows that type alone, and
   a second time all of them. The Focus menu shows only events of the first selected event's type (Event Types), also of
   its pitch, controller or parameter number (Event Types and Subtype), or of its channel (Event Channels); SysEx and
@@ -255,10 +261,9 @@ doesn't have (#1580).
 ## Not yet
 
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
-editors have so far ([docking.md](docking.md)); the project cursor in the event display (p. 1245); key commands other
-than Delete and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history; the status
-line's Track Loop Start/End, as there is no independent track loop yet; windows of their own for the key and list
-editors, which share the editor window.
+editors have so far ([docking.md](docking.md)); key commands other than Delete and Backspace, such as zooming with H and
+G; the zoom tool's rectangle and the zoom history; the status line's Track Loop Start/End, as there is no independent
+track loop yet; windows of their own for the key and list editors, which share the editor window.
 
 ## Checks
 
@@ -327,19 +332,20 @@ editors, which share the editor window.
   two selected ones keeping their distance, held at 16383, and typed empty taking both away in one undo step; a click
   without a drag at the end of a note off the grid, and an Alt-click and a click on the SysEx message off it, changing
   nothing; the auditioning column's arrow at the event at or before the cursor, a click there locating to an event, a
-  double click starting and stopping playback, and the arrow following the playback position; the ruler over the event
-  display showing its stretch, the zoom tool zooming in around a click and with Alt out, no further than the parts'
-  range, Ctrl and the wheel zooming around the mouse, Shift and the wheel scrolling as far as the parts' end, a drag in
-  the ruler's lower half zooming in and out around where it started and one in its upper half not, zooming in at the
-  least stretch keeping it in place, the stretch keeping its length inside the parts' range as a part shortens and the
-  whole range following a part that grows, and the draw tool drawing in the stretch shown; the toolbar's Nudge Settings
-  menu setting the links, the own time format and the step of the format the nudge grid follows through `nudge.set`,
-  showing an engine change again, the points beside it showing the six buttons, and the buttons moving and resizing the
-  selected note and moving the selected controller event by a step of the nudge grid; the toolbar's Snap On/Off and Snap
-  Type menu setting `snap.set`, the button showing the type and the menu checking it, and an engine change showing
-  again; and the toolbar's Quantize section applying `quantize.apply` to the selected note, its Quantize Presets menu
-  choosing a preset and Soft Quantize On/Off setting `soft`; Nudge Start at the part's start keeping the note's end; and
-  while snap is on, a move drag and a resize drag in the event display landing on a bar of the snap grid and, with Snap
-  Type Events, on another event's start.
+  double click starting and stopping playback, and the arrow following the playback position; the project cursor over
+  the event display on the ruler's axis, moving with `transport.locate`, a zoom, a scroll and playback; the ruler over
+  the event display showing its stretch, the zoom tool zooming in around a click and with Alt out, no further than the
+  parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel scrolling as far as the parts' end, a
+  drag in the ruler's lower half zooming in and out around where it started and one in its upper half not, zooming in at
+  the least stretch keeping it in place, the stretch keeping its length inside the parts' range as a part shortens and
+  the whole range following a part that grows, and the draw tool drawing in the stretch shown; the toolbar's Nudge
+  Settings menu setting the links, the own time format and the step of the format the nudge grid follows through
+  `nudge.set`, showing an engine change again, the points beside it showing the six buttons, and the buttons moving and
+  resizing the selected note and moving the selected controller event by a step of the nudge grid; the toolbar's Snap
+  On/Off and Snap Type menu setting `snap.set`, the button showing the type and the menu checking it, and an engine
+  change showing again; and the toolbar's Quantize section applying `quantize.apply` to the selected note, its Quantize
+  Presets menu choosing a preset and Soft Quantize On/Off setting `soft`; Nudge Start at the part's start keeping the
+  note's end; and while snap is on, a move drag and a resize drag in the event display landing on a bar of the snap grid
+  and, with Snap Type Events, on another event's start.
 - `tests/listeditor_ui_tests.cpp` also checks the ruler and columns showing user frames at
   `transport.userFramesPerSecond`, both the default 30 and 24 fps.

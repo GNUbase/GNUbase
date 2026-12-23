@@ -26,23 +26,35 @@ process creates a plugin.
 
 `plugins.scan` takes `timeout`, how many milliseconds each file's plugins get to load once its host process has started
 (30000 by default; starting the host has the time any plugin host has), and optionally `paths`, the plugin files to
-scan. With `paths` it scans those files; without them it scans the standard CLAP and VST3
-folders of the operating system, the folders in the `CLAP_PATH` environment variable and the folders in the
-`plugins.folders` user setting, recursively, taking every `.clap` and `.vst3` file and bundle as one plugin file. A scan
-of those folders also runs when GNUbase starts, unless third-party plugins are deactivated (the safe start mode's
-`--no-third-party-plugins`, reference manual p. 1586), and stays quiet when it finds no files. It starts the scan on the
-plugin scan thread and returns at once with `started: true`, so the command thread never waits for a host process, and
-plugin loads on the plugin job thread never wait for a scan while it runs. Each file loads in a short-lived plugin host
-process of its own, created by `PluginScanner` from `gnubase-pluginhost --scan` (docs/architecture.md), and the host
-creates and initializes every plugin in the file in turn. A file whose plugins crash or hang while they load goes on the
-blocklist by its path, with `crashed` or `hung` as the reason, and the scan goes on with the next file. A file that
-times out or cannot be loaded for another reason goes on it with the host's error. The plugins a scan finds become
-known.
+scan. With `paths` it scans those files; without them it scans the standard CLAP and VST3 folders of the operating
+system, the folders in the `CLAP_PATH` environment variable and the folders in the `plugins.folders` user setting,
+recursively, taking every `.clap` and `.vst3` file and bundle as one plugin file. A scan of those folders also runs when
+GNUbase starts, unless third-party plugins are deactivated (the safe start mode's `--no-third-party-plugins`, reference
+manual p. 1586), and stays quiet when it finds no files. `plugins.scan` starts the scan on the plugin scan thread and
+returns at once with `started: true`, so the command thread never waits for a host process, and plugin loads on the
+plugin job thread never wait for a scan while it runs. Each file loads in a short-lived plugin host process of its own,
+created by `PluginScanner` from `gnubase-pluginhost --scan` (docs/architecture.md), and the host creates and initializes
+every plugin in the file in turn. A file whose plugins crash or hang while they load goes on the blocklist by its path,
+with `crashed` or `hung` as the reason, and the scan goes on with the next file. A file that times out or cannot be
+loaded for another reason goes on it with the host's error. The plugins a scan finds become known.
 
 What a scan finds is cached in the `plugins.scanCache` user setting, by the file's path, modification time and size. A
 scan of a file whose path, modification time and size are the entry's skips its host process and reports `cached: true`;
 a new or changed file is scanned. A file that loads comes off the blocklist, as the scan for new and blocked plug-ins
-does, and the scan announces that with `plugins.changed`.
+does, and the scan announces that with `plugins.changed`. Only the scan's own entry goes, the one whose `id` is the
+file's path: a plugin that is on the list because it failed while it ran stays there through every scan, and so through
+a restart, until `plugins.reactivate`, since loading says nothing about how it runs.
+
+A file that failed the scan is kept in the `plugins.scanFailures` user setting with its modification time and size. The
+scan at startup leaves it out, and so doesn't report it, while it is unchanged and on the blocklist, so a file that
+hangs costs its timeout once and not at every start. It is tried again when it changed, when `plugins.scan` or
+`plugins.reactivate` asks for it, and at the next start if no plugin host could be started for it, which is not the
+file's fault, or if it hung in a scan with a `timeout` below the default, which a slow plugin may do too. A file whose
+modification time or size can't be read is loaded at every start. A file that an older GNUbase blocklisted has no such
+entry and is tried once more. Taking the file's entry off the blocklist with `plugins.reactivate` drops what was kept of
+it. A scan that was queued while the file was failing may still have it in its copy of the cache; that answer is older
+than the failure, so the scan leaves the file out of its report. The setting is separate from the blocklist because an
+older GNUbase would not accept a blocklist entry with fields it doesn't know, and would drop the whole list.
 
 When a scan finishes, the engine runs `plugins.check`, which applies what it found on the command thread, where the
 settings, the scan cache and the known plugins change: it emits `plugins.scanned` with `plugins`, one entry per file
@@ -62,10 +74,12 @@ its path, and one that loads comes off it and its plugins become known.
 
 Both are user settings: `plugins.hidden`, the hidden ids, and `plugins.blocklist`, the blocklisted plugins with their
 `id`, `path` and `reason`. A blocklisted plugin is installed but not loaded, so it is on the blocklist and out of the
-Default collections, not in the list. `plugins.folders` lists additional folders to scan, and `plugins.scanCache`
-holds what the scan found, by file. `PluginManager::blocklist` writes an entry unless its id is there already and
-emits `plugins.changed`; the plugin host manager calls it when a plugin fails twice
-([plugin-recovery.md](plugin-recovery.md)), with the file and the reason the engine reported.
+Default collections, not in the list. `plugins.folders` lists additional folders to scan, and `plugins.scanCache` holds
+what the scan found, by file. A blocklisted file that was deleted or moved stays listed until it is reactivated, which
+has nothing to scan then; a plugin that failed while it ran is listed by its id, so it stays blocklisted when its file
+moves. `PluginManager::blocklist` writes an entry unless its id is there already, except that the scan's entry takes the
+reason the file failed with last, and emits `plugins.changed` for what it wrote; the plugin host manager calls it when a
+plugin fails twice ([plugin-recovery.md](plugin-recovery.md)), with the file and the reason the engine reported.
 
 ## What the selectors offer
 
@@ -147,7 +161,10 @@ yet, so only CLAP and VST3 files can be scanned.
   `plugins.folders` —, the isolation switch that leaves out the standard folders and `CLAP_PATH`, a scan without paths
   finding the plugins in a temporary `plugins.folders` folder, a startup scan finding them the same way when the engine
   starts, a plugin loading while the startup scan of a hanging file is still running, and safe mode skipping the startup
-  scan. Tests set the isolation switch so none scans the machine's installed plugins.
+  scan. For the blocklist: a plugin blocklisted for crashing twice is still on it after a restart and a scan, until it
+  is reactivated; a scan takes only its own entry for a file off it; the startup scan leaves out an unchanged file that
+  failed, but not one that changed, came from an older GNUbase or never got a plugin host, and `plugins.scan` and
+  `plugins.reactivate` try it again. Tests set the isolation switch so none scans the machine's installed plugins.
 - `tests/pluginmanager_ui_tests.cpp`: Studio > Plug-in Manager lists the effects, the search narrows them, a row's
   selection fills the information, Hide hides and shows the plugin; the collections pane makes a collection, adds the
   selected plugin, a folder and a separator, removes an entry, renames and deletes it, with the Default one left

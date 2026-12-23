@@ -12,10 +12,10 @@ cuts and pastes it shares; the track list's commands are in `src/ui/tracklist.cp
 - **`automation.copy`** `{start, end, tracks | lanes}` copies the automation between start and end (project samples,
   default the locators) of every track and every input and output bus, of the tracks (or busses, by id) or of the lanes,
   as `range.copy` copies a range's automation: each lane with points, with the curve's values at the range's edges and
-  its gaps. It has a clipboard of its own, apart from the range clipboard, keeps it outside the project and its undo
-  history, and returns how many lanes it copied; so does its event `automation.copied` `{lanes}`. With tracks it keeps
-  every one of them in their order, also those without automation, for the paste onto tracks. A new or loaded project
-  clears this clipboard (`project.reset`).
+  its gaps, as it plays with a trim curve it keeps apart. It has a clipboard of its own, apart from the range clipboard,
+  keeps it outside the project and its undo history, and returns how many lanes it copied; so does its event
+  `automation.copied` `{lanes}`. With tracks it keeps every one of them in their order, also those without automation,
+  for the paste onto tracks. A new or loaded project clears this clipboard (`project.reset`).
 - **`automation.paste`** `{start, end, tracks | lanes and targets}` pastes it between start and end, one undo step
   (Paste Automation), and returns the lanes it pasted into:
   - without tracks and lanes each lane goes onto its own track (Paste Automation of All Tracks), in the new range;
@@ -33,6 +33,8 @@ cuts and pastes it shares; the track list's commands are in `src/ui/tracklist.cp
 - **Lengths** (p. 879). The paste replaces the automation in the range, and the curve outside goes on as before, as
   `range.paste` does. A range shorter than the copy cuts it at the curve's value there; in a longer one the copy's
   last value holds up to the range's end.
+- **Trim curves** (#2485). A lane the paste lands in gets its trim curve frozen first, with Trim on or off, so that it
+  plays what was copied, as with `range.paste` ([automation.md](automation.md)).
 
 ## In the track list
 

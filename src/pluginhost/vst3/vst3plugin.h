@@ -68,6 +68,7 @@ namespace gnubase::pluginhost::vst3
 							 public plugin::NoteNames,
 							 public plugin::KeySwitches,
 							 public plugin::TrackInfoListener,
+							 public plugin::MenuPopup,
 							 private ComponentHandlerListener
 	{
 	public:
@@ -133,6 +134,11 @@ namespace gnubase::pluginhost::vst3
 		std::vector<plugin::KeySwitch> keySwitches() override;
 		// TrackInfoListener
 		void trackInfoChanged() override;
+		// MenuPopup
+		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override
+		{
+			m_handler.menuClosed(popup, chosen, action);
+		}
 
 	private:
 		struct Bus

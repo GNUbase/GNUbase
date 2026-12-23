@@ -230,6 +230,28 @@ TEST_CASE("a control change moves a channel parameter over its range, in one und
 	CHECK(run(client, "history.get").at("position").get<size_t>() == steps);
 }
 
+TEST_CASE("a control of the generic remote writes automation again after the cycle jumped", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const TestTrack track = addTrack(client);
+	run(client, "automationLane.add", {{"track", track.track}, {"target", {{"type", "pan"}}}, {"write", true}});
+	setup(client, Json::array({control("cc", 7)}), Json::array({parameterAssignment(track.position, "pan")}));
+	const auto writing = [&] { return !run(client, "automation.get").at("writingLanes").empty(); };
+	run(client, "transport.set", {{"left", 0}, {"right", 24000}, {"cycle", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+	input(client, Json::array({message(0xB0, 0, 7, 127)}));
+	CHECK(writing());
+	run(client, "audio.render", {{"frames", 24000}});
+	run(client, "automation.syncLaps");
+	CHECK(!writing());
+	input(client, Json::array({message(0xB0, 0, 7, 0)})); // a MIDI control has no release (#2873)
+	CHECK(writing());
+	run(client, "transport.stop");
+}
+
 TEST_CASE("toggle, push button, relative and pick-up flags decide how a message changes a parameter", "[unit]")
 {
 	Engine engine(gnubase::audio::makeBackends());
