@@ -13,6 +13,7 @@
 #include <RmlUi/Core/Context.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -150,11 +151,37 @@ TEST_CASE("automation.values gives what reading lanes play at the cursor and cha
 		CHECK(valueOf(last(), volumeTarget()) == nullptr);
 		CHECK(valueOf(last(), muteTarget()) == 0.0);
 		run(client, "automationLane.set", {{"lane", volume}, {"suspendRead", false}});
-		run(client, "automation.set", {{"virginTerritory", true}});
-		run(client, "transport.locate", {{"position", 100}}); // before the first point: the static value plays
+		run(client, "transport.locate", {{"position", 100}});
+		CHECK(valueOf(last(), volumeTarget()).get<double>() == Approx(0.0).margin(1e-9));
+		run(client, "automation.set", {{"virginTerritory", true}}); // now a gap before the first point
 		CHECK(valueOf(last(), volumeTarget()) == nullptr);
 		run(client, "project.new");
 		CHECK(last().at("channels").empty());
+	}
+
+	SECTION("changed merge modes of a controller's part and lane are announced")
+	{
+		const Json midi = run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}}).at("track");
+		const Json part = run(client, "midiPart.add", {{"track", midi.at("id")}, {"position", 0}, {"length", 48000}});
+		run(client, "controller.add",
+			{{"part", part.at("part").at("id")}, {"controllers", {{{"position", 0}, {"number", 1}, {"value", 0.75}}}}});
+		const Json controller = {{"type", "controller"}, {"number", 1}};
+		addLane(call, "track", midi.at("id"), controller, Json::array({point(0, 0.25, "step")}));
+		run(client, "transport.locate", {{"position", 1000}});
+		const auto plays = [&]
+		{
+			const Json values = last();
+			for (const Json& item : values.at("channels"))
+				for (const Json& each : item.at("values"))
+					if (each.at("target").at("type") == "controller")
+						return each.at("value").get<double>();
+			return -1.0;
+		};
+		CHECK(plays() == Approx(0.75)); // Replace 1: the part's
+		run(client, "ccAutomation.set", {{"globalMergeMode", "average"}});
+		CHECK(plays() == Approx(0.5));
+		run(client, "ccAutomation.loadDefault");
+		CHECK(plays() == Approx(0.75));
 	}
 
 	SECTION("automation.syncValues announces the values while it plays, without the command log")
@@ -271,6 +298,37 @@ TEST_CASE("automation.release lets go of controls without a value", "[unit]")
 		CHECK(writing());
 	}
 
+	SECTION("in Touch mode a send's On and an equalizer band's On latch")
+	{
+		run(client, "automation.set", {{"writeMode", "touch"}});
+		const Json sendOn = {{"type", "sendOn"}, {"number", 1}};
+		const Json bandOn = {{"type", "strip"}, {"parameter", 11}};
+		const auto add = [&](const Json& target)
+		{
+			return addLane([&](const std::string& command, const Json& given) { return run(client, command, given); },
+				"track", track.at("id"), target, Json::array({point(0, 0.0, "step")}), true);
+		};
+		const Json lanes = Json::array({add(sendOn), add(bandOn)});
+		run(client, "channel.set",
+			{{"channel", channel}, {"sends", {{{"send", 1}, {"on", true}}}},
+				{"eq", {{"bands", {{{"band", 1}, {"on", true}}}}}}, {"volume", -12.0}});
+		CHECK(run(client, "automation.get").at("writingLanes").size() == 3);
+		run(client, "audio.render", {{"frames", 4800}});
+		release({{"channel", channel}, {"sends", {{{"send", 1}, {"on", true}}}},
+			{"eq", {{"bands", {{{"band", 1}, {"on", true}}}}}}, {"volume", 0.0}});
+		CHECK(run(client, "automation.get").at("writingLanes") == lanes); // the fader's lane punched out
+	}
+
+	SECTION("released with only a send's destination leaves the channel's passes alone")
+	{
+		run(client, "automation.set", {{"writeMode", "touch"}});
+		drag(-12.0);
+		REQUIRE(writing());
+		run(client, "channel.set",
+			{{"channel", channel}, {"sends", {{{"send", 1}, {"destination", 0}}}}, {"released", true}});
+		CHECK(writing());
+	}
+
 	SECTION("a change with held false doesn't block the lane at the lap, as the generic remote's")
 	{
 		run(client, "parameter.set",
@@ -281,6 +339,99 @@ TEST_CASE("automation.release lets go of controls without a value", "[unit]")
 			{{"channel", channel}, {"target", volumeTarget()}, {"value", -6.0}, {"held", false}});
 		CHECK(writing());
 	}
+	run(client, "transport.stop");
+}
+
+TEST_CASE("linked channels move from the value that from gives, as the control that shows its automation did", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	const auto add = [&] { return run(client, "track.add", {{"type", "audio"}}).at("track").at("channel"); };
+	const Json a = add();
+	const Json b = add();
+	const Json quick = add();
+	run(client, "linkGroup.add", {{"channels", {a, b}}, {"pan", true}, {"eq", true}, {"dynamics", true}});
+	const auto of = [&](const Json& channel)
+	{
+		const Json channels = run(client, "project.get").at("channels");
+		const auto found =
+			std::find_if(channels.begin(), channels.end(), [&](const Json& each) { return each.at("id") == channel; });
+		return found != channels.end() ? *found : Json();
+	};
+	const auto set = [&](Json change, const Json& from)
+	{
+		change["channel"] = a;
+		change["quickLink"] = Json::array({quick});
+		change["from"] = from;
+		run(client, "channel.set", change);
+	};
+
+	set({{"volume", -19.0}, {"pan", 0.5}}, {{"volume", -20.0}, {"pan", 0.25}});
+	CHECK(of(a).at("volume") == -19.0);
+	for (const Json& other : {b, quick})
+	{
+		CHECK(of(other).at("volume").get<double>() == Approx(1.0));
+		CHECK(of(other).at("pan").get<double>() == Approx(0.25));
+	}
+	set({{"volume", -18.0}}, Json::object()); // without it from the static value
+	CHECK(of(b).at("volume").get<double>() == Approx(2.0));
+
+	// A threshold and a band's gain by as much, a switch as it is now also where its static value stays.
+	const double threshold = of(b).at("strip").at("compressor").at("threshold").get<double>();
+	run(client, "channel.set", {{"channel", b}, {"linked", false}, {"strip", {{"compressor", {{"on", true}}}}}});
+	set({{"strip", {{"compressor", {{"threshold", -41.0}, {"on", false}}}}},
+			{"eq", {{"bands", {{{"band", 2}, {"gain", 7.0}}}}}}},
+		{{"strip", {{"compressor", {{"threshold", -40.0}, {"on", true}}}}},
+			{"eq", {{"bands", {{{"band", 2}, {"gain", 4.0}}}}}}});
+	CHECK(of(b).at("strip").at("compressor").at("threshold").get<double>() == Approx(threshold - 1.0));
+	CHECK(of(b).at("strip").at("compressor").at("on") == false);
+	CHECK(of(b).at("eq").at("bands").at(1).at("gain").get<double>() == Approx(3.0));
+
+	set({{"sends", {{{"send", 3}, {"level", -9.0}}}}}, {{"sends", {{{"send", 3}, {"level", -6.0}}}}});
+	CHECK(of(b).at("sends").at(2).at("level").get<double>() == Approx(-3.0));
+
+	run(client, "parameter.set",
+		{{"channel", a}, {"target", volumeTarget()}, {"value", -30.0}, {"from", -29.0},
+			{"quickLink", Json::array({quick})}});
+	CHECK(of(b).at("volume").get<double>() == Approx(1.0));
+	CHECK(of(quick).at("volume").get<double>() == Approx(1.0));
+}
+
+TEST_CASE("channel.set and bus.set write a section's static value where its lane plays another one", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const auto call = [&](const std::string& command, const Json& parameters)
+	{ return run(client, command, parameters); };
+	const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+	const Json bus = run(client, "project.get").at("busses").at(0).at("id");
+	const bool onBus = GENERATE(false, true);
+	const char* const owner = onBus ? "bus" : "track";
+	const Json id = onBus ? bus : track.at("id");
+	const Json on = {{"type", "strip"}, {"parameter", 60}}; // the compressor's
+	const Json gain = {{"type", "strip"}, {"parameter", 0}};
+	const Json lane = addLane(call, owner, id, on, Json::array({point(0, 1.0, "step")}), true);
+	addLane(call, owner, id, gain, Json::array({point(0, 6.0)}), true);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+	const auto set = [&](const Json& compressor)
+	{
+		run(client, onBus ? "bus.set" : "channel.set",
+			{{onBus ? "bus" : "channel", onBus ? bus : track.at("channel")}, {"strip", {{"compressor", compressor}}},
+				{"released", true}});
+	};
+	const auto writing = [&] { return run(client, "automation.get").at("writingLanes"); };
+	set({{"threshold", -20.0}}); // names no parameter whose lane plays another value
+	CHECK(writing().empty());
+	set({{"on", false}}); // off already, but the lane plays on
+	CHECK(writing() == Json::array({lane}));
+	const Json lanes = run(client, "automationLane.list", {{owner, id}}).at("lanes");
+	const auto written =
+		std::find_if(lanes.begin(), lanes.end(), [&](const Json& each) { return each.at("id") == lane; });
+	REQUIRE(written != lanes.end());
+	CHECK(written->at("points").back().at("value") == 0.0);
+	CHECK(valueOf(run(client, "automation.values"), on, onBus ? "bus" : "channel") == 0.0);
 	run(client, "transport.stop");
 }
 
@@ -385,6 +536,138 @@ TEST_CASE("a fader let go before the cycle jumps writes again when touched in th
 	f.app.ui().click({}, {f.strip + " button[control=mute]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at("writingLanes").size() == 2; }));
 	f.app.call("transport.stop");
+}
+
+TEST_CASE("the wheel lets go of a fader a moment after its last turn, with the mouse still on it", "[ui]")
+{
+	App f;
+	f.lane(volumeTarget(), Json::array({point(0, 0.0)}), true);
+	const auto position = [&] { return f.app.call("history.get").at("position").get<int64_t>(); };
+	const auto turn = [&] { f.app.ui().wheel({}, {f.fader, 0, std::nullopt}, 0.0F, 1.0F); };
+	const int64_t before = position();
+
+	SECTION("in Touch mode the pass punches out, and turns after it are still the same undo step")
+	{
+		f.app.call("automation.set", {{"writeMode", "touch"}});
+		f.app.call("transport.play");
+		f.render(4800);
+		for (int pass = 0; pass < 2; ++pass)
+		{
+			turn();
+			REQUIRE(f.writing()); // the turn sent it already
+			f.render(4800);
+			REQUIRE(f.app.waitUntil([&] { return !f.writing(); }));
+			f.render(4800);
+		}
+		CHECK(position() == before + 1);
+	}
+
+	SECTION("in latch mode the pass goes on, and turns after a cycle lap write again")
+	{
+		f.app.call("transport.set", {{"left", 0}, {"right", 24000}, {"cycle", true}});
+		f.app.call("transport.play");
+		f.render(4800);
+		turn();
+		REQUIRE(f.writing()); // the turn sent it already
+		const auto released = [&]
+		{
+			const Json log = f.app.call("engine.commandLog").at("commands");
+			return std::any_of(log.begin(), log.end(),
+				[](const Json& each)
+				{
+					return each.at("command") == "history.transaction" &&
+						each.at("parameters").at("commands").back().at("command") == "automation.release";
+				});
+		};
+		REQUIRE(f.app.waitUntil(released));
+		CHECK(f.writing());
+		f.render(24000);
+		f.app.call("automation.syncLaps");
+		CHECK(!f.writing());
+		turn();
+		REQUIRE(f.writing()); // the turn sent it already
+	}
+	f.app.call("transport.stop");
+}
+
+TEST_CASE("a channel linked to one whose lane plays moves by as much as the dragged fader does", "[ui]")
+{
+	App f;
+	f.lane(volumeTarget(), Json::array({point(0, -20.0)}));
+	const Json other = f.app.call("track.add", {{"type", "audio"}}).at("track").at("channel");
+	f.app.call("linkGroup.add", {{"channels", {f.channel, other}}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.count("#lower-zone .mixer-channel[channel=" + other.dump() + "] fader") == 1 &&
+				f.app.appUi().binding().waiting() == 0 &&
+				test::controlValue(f.app, {}, f.fader) == Approx(-20.0).margin(1e-3);
+		}));
+	const auto volume = [&](const Json& channel)
+	{
+		return f.app.call("parameter.get", {{"channel", channel}, {"target", volumeTarget()}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	test::LateDrag drag(f.app, {}, f.fader);
+	const double dragged = drag.move(5, -1);
+	REQUIRE(dragged > -20.0);
+	drag.release(false);
+	REQUIRE(f.app.waitUntil([&] { return volume(f.channel) == Approx(dragged).margin(1e-3); }));
+	CHECK(volume(other) == Approx(std::min(dragged + 20.0, 6.0)).margin(1e-2));
+}
+
+TEST_CASE("a strip's switch shows what its lane plays, and a click writes the other value", "[ui]")
+{
+	App f;
+	f.lane({{"type", "strip"}, {"parameter", 60}}, Json::array({point(0, 1.0, "step")}), true);
+	REQUIRE(f.app.appUi().openChannelSettings(f.track.get<uint64_t>()) != nullptr);
+	const auto window = f.app.appUi().channelSettingsWindow();
+	const std::string button = ".mixer-channel[channel=" + f.channel.dump() + "] [param=\"strip.compressor.on\"]";
+	const auto lit = [&]
+	{
+		const Json found = f.app.ui().dom(window, button, 0).at("elements");
+		const Json names = found.at(0).value("classes", Json::array());
+		return std::find(names.begin(), names.end(), "checked") != names.end();
+	};
+	REQUIRE(f.app.waitUntil(lit)); // off, but its lane plays on
+	f.app.call("transport.play");
+	f.render(4800);
+	f.app.ui().click(window, {button, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return f.writing(); }));
+	CHECK(f.app.waitUntil([&] { return !lit(); }));
+	f.app.call("transport.stop");
+}
+
+TEST_CASE("a send's level and a bus's strip follow their lanes", "[ui]")
+{
+	App f;
+	f.app.appUi().docking().open("inspector");
+	f.app.appUi().trackList()->select({f.track.get<uint64_t>()});
+	f.lane({{"type", "sendLevel"}, {"number", 1}}, {point(0, -6.0, "step"), point(9600, -20.0, "step")});
+	const Json busses = f.app.call("project.get").at("busses");
+	const auto output =
+		std::find_if(busses.begin(), busses.end(), [](const Json& each) { return each.at("direction") == "output"; });
+	REQUIRE(output != busses.end());
+	const Json bus = output->at("id");
+	addLane([&](const std::string& command, const Json& parameters) { return f.app.call(command, parameters); }, "bus",
+		bus, {{"type", "strip"}, {"parameter", 0}}, {point(0, 3.0, "step"), point(9600, 9.0, "step")});
+	const std::string gain = "#lower-zone .mixer-channel[channel=" + bus.dump() + "] [param=\"pre.gain\"]";
+	const auto shows = [&](double level, double gained)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				return test::controlValue(f.app, {}, f.strip + " [param=\"sends.1.level\"]") ==
+					Approx(level).margin(1e-3) &&
+					test::controlValue(f.app, {}, ".inspector [control=send-1-level]") == Approx(level).margin(1e-3) &&
+					test::controlValue(f.app, {}, gain) == Approx(gained).margin(1e-3);
+			});
+	};
+	CHECK(shows(-6.0, 3.0));
+	f.app.call("transport.locate", {{"position", 9600}});
+	CHECK(shows(-20.0, 9.0));
 }
 
 TEST_CASE("faders, knobs and buttons move with their lanes, during playback and after a locate", "[ui]")

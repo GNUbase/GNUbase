@@ -254,6 +254,30 @@ namespace gnubase::ui
 			else if (Json* written = writtenBy(command, parameters))
 				(*written)["released"] = true;
 		}
+
+		// The values of a channel's key that a change of it names, as the change has them: bands and sends go by
+		// their numbers.
+		Json named(const Json& values, const Json& change)
+		{
+			if (change.is_object())
+			{
+				Json picked = Json::object();
+				for (const auto& [key, value] : change.items())
+					if (values.contains(key))
+						picked[key] = named(values.at(key), value);
+				return picked;
+			}
+			if (!change.is_array())
+				return values;
+			Json picked = Json::array();
+			for (const Json& item : change)
+			{
+				const char* const number = item.contains("band") ? "band" : "send";
+				picked.push_back(named(values.at(item.at(number).get<size_t>() - 1), item));
+				picked.back()[number] = item.at(number);
+			}
+			return picked;
+		}
 	}
 
 	EngineBinding::EngineBinding(engine::Engine& engine, std::function<void()> woken, std::function<void()> handled)
@@ -281,6 +305,7 @@ namespace gnubase::ui
 	{
 		sendWaitingSteps(command);
 		letGo(command, parameters);
+		countFromPlaying(command, parameters);
 		return transmit(std::move(command), std::move(parameters), std::move(done), false);
 	}
 
@@ -359,7 +384,15 @@ namespace gnubase::ui
 	{
 		Step step{gesture != 0 ? (merge.empty() ? what : merge) + " " + std::to_string(gesture) : std::string(),
 			std::move(description), std::move(commands), std::move(done)};
+		Steps& steps = m_steps[what];
+		const auto gestures = m_touched.find(gesture);
+		// While steps are out, the control shows the last one's value, which is the static value then.
+		const bool first = steps.inFlight.empty() && steps.waiting.empty() &&
+			(gestures == m_touched.end() ||
+				std::none_of(gestures->second.begin(), gestures->second.end(),
+					[&what](const Touched& each) { return each.what == what; }));
 		Json controls = Json::array();
+		bool counted = false;
 		for (Json& each : step.commands)
 		{
 			const std::string command = each.at("command").get<std::string>();
@@ -367,17 +400,20 @@ namespace gnubase::ui
 				letGo(command, each["parameters"]);
 			else if (const Json* written = writtenBy(command, each["parameters"]))
 				controls.push_back(*written);
+			if (first)
+				counted = countFromPlaying(command, each["parameters"]) || counted;
 		}
-		if (!controls.empty())
+		if (gesture != 0 && (!controls.empty() || counted))
 		{
 			std::vector<Touched>& touched = m_touched[gesture];
 			touched.erase(std::remove_if(touched.begin(), touched.end(),
 							  [&what](const Touched& each) { return each.what == what; }),
 				touched.end());
-			Json release = {{"command", "automation.release"}, {"parameters", {{"controls", std::move(controls)}}}};
+			Json release;
+			if (!controls.empty())
+				release = {{"command", "automation.release"}, {"parameters", {{"controls", std::move(controls)}}}};
 			touched.push_back({what, step.merge, step.description, std::move(release)});
 		}
-		Steps& steps = m_steps[what];
 		// Other keys' older steps go first, even when returning to a control with an earlier step still in flight.
 		// Leave this key's own queue alone so an ongoing gesture keeps coalescing its waiting value.
 		sendWaitingSteps({}, &what);
@@ -405,6 +441,8 @@ namespace gnubase::ui
 		m_touched.erase(ended);
 		for (const Touched& each : touched)
 		{
+			if (each.release.is_null())
+				continue;
 			// With the gesture's last value if that still waits, else as a command after it, which the engine runs
 			// after the step in flight. It changes no value, so what the control shows and the record of its steps
 			// don't wait for it: an answer to it says nothing of the value then.
@@ -423,6 +461,38 @@ namespace gnubase::ui
 	{
 		for (EngineBinding* binding : bindings())
 			binding->endGesture(gesture);
+	}
+
+	bool EngineBinding::countFromPlaying(const std::string& command, Json& parameters) const
+	{
+		if (command == "history.transaction")
+		{
+			bool any = false;
+			for (Json& each : parameters.at("commands"))
+				any = countFromPlaying(each.at("command").get<std::string>(), each["parameters"]) || any;
+			return any;
+		}
+		if ((command != "channel.set" && command != "parameter.set") || !parameters.contains("channel"))
+			return false;
+		const auto found = m_automated.find(parameters.at("channel").get<uint64_t>());
+		if (found == m_automated.end())
+			return false;
+		if (command == "parameter.set")
+		{
+			const std::optional<double> value = playing(found->first, parameters.at("target"));
+			if (value)
+				parameters["from"] = *value;
+			return value.has_value();
+		}
+		const Json& shown = found->second.at("shown");
+		Json from = Json::object();
+		for (const char* key : {"volume", "pan", "panLeft", "panRight", "midiPan", "sends", "pre", "eq", "strip"})
+			if (parameters.contains(key) && shown.contains(key))
+				from[key] = named(shown.at(key), parameters.at(key));
+		if (from.empty())
+			return false;
+		parameters["from"] = std::move(from);
+		return true;
 	}
 
 	const Json& EngineBinding::playing(const Json& channel, const std::string& key) const

@@ -99,7 +99,9 @@ namespace gnubase::engine
 						send->preFader = value >= 0.5;
 					break;
 				case AutomationTargetType::Strip:
-					setStripValue(sections, target.parameter, value);
+					// Within its range, as channel.set takes it: a gain comes back from a linear one.
+					if (const processors::ParameterInfo* info = findStripParameter(target.parameter))
+						setStripValue(sections, target.parameter, std::clamp(value, info->minimum, info->maximum));
 					shown[stripKey(target.parameter)] = nullptr; // filled below, with all its values
 					break;
 				case AutomationTargetType::Instrument:
@@ -157,6 +159,24 @@ namespace gnubase::engine
 				values.push_back({{"target", toJson(target)}, {"value", value}});
 			channels.push_back({{key, id}, {"values", std::move(values)}, {"shown", std::move(shown)}});
 		}
+	}
+
+	std::optional<double> ProjectModel::playedValue(ObjectId owner, const AutomationTarget& target, int64_t at) const
+	{
+		const auto played = [&](const std::vector<RenderAutomationLane>& lanes) -> std::optional<double>
+		{
+			const auto lane = std::find_if(lanes.begin(), lanes.end(),
+				[&target](const RenderAutomationLane& each) { return each.target == target; });
+			return lane != lanes.end() ? playedAt(*lane, at) : std::nullopt;
+		};
+		const RenderSnapshot& snapshot = m_snapshots.latest();
+		for (const RenderChannel& channel : snapshot.channels)
+			if (channel.track == owner)
+				return played(channel.automation);
+		for (const RenderBus& bus : snapshot.busses)
+			if (bus.id == owner)
+				return played(bus.automation);
+		return std::nullopt;
 	}
 
 	// ponytail: works out every playing lane each time; only the lanes that move would do if projects with thousands

@@ -950,7 +950,7 @@ namespace gnubase::engine
 					throw CommandError("text \"" + text + "\" isn't a value of " + info.name);
 				newValue = *parsed;
 			}
-			const double before = value(project, channel, parameter);
+			const double before = parameters.value("from", value(project, channel, parameter));
 			setValue(project, channel, parameter, newValue);
 			if (parameter.target.type == AutomationTargetType::Plugin &&
 				project.slots.count(parameter.target.slot) != 0)
@@ -1534,7 +1534,9 @@ namespace gnubase::engine
 				"the channels that have them, unless linked is false; a plugin's parameter in one of its slots goes on "
 				"to the same slot of the others, by as much "
 				"as it moved, when the group links the inserts; all in the same undo step. With absolute (Abs, "
-				"reference manual p. 460) the linked channels take the value as given instead. quickLink (Q-Link, "
+				"reference manual p. 460) the linked channels take the value as given instead. from gives the value "
+				"that they move from there in place of the static one: what the control showed when the user took it, "
+				"such as what its automation played (automation.values). quickLink (Q-Link, "
 				"p. 461) lists channels that take the change too, with the channels linked to them, as if one group "
 				"linked everything, also while linked is false; they also take the pre section's parameters and the "
 				"combined panner's sides, which no group links. While playback runs, a "
@@ -1552,7 +1554,8 @@ namespace gnubase::engine
 					{{"channel", idSchema}, {"target", targetSchema}, {"value", {{"type", "number"}}},
 						{"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}},
 						{"absolute", {{"type", "boolean"}}}, {"quickLink", {{"type", "array"}, {"items", idSchema}}},
-						{"released", {{"type", "boolean"}}}, {"held", {{"type", "boolean"}}}},
+						{"released", {{"type", "boolean"}}}, {"held", {{"type", "boolean"}}},
+						{"from", {{"type", "number"}}}},
 					{"channel", "target"}),
 				parameterResult, false},
 			[this](Project& project, CommandContext& context)

@@ -288,6 +288,63 @@ TEST_CASE("a gesture's end lets go of what it moved, and a command without a ges
 	}
 }
 
+TEST_CASE("the first step of a gesture says what the automation played for the control", "[unit]")
+{
+	engine::Engine engine;
+	ui::EngineBinding binding(engine);
+	engine::Client client(engine);
+	const Json track = client.call("track.add", {{"type", "audio"}}).value.at("track");
+	const Json& channel = track.at("channel");
+	const auto automate = [&](const Json& target, double value)
+	{
+		const Json lane = client.call("automationLane.add", {{"track", track.at("id")}, {"target", target}})
+							  .value.at("lane")
+							  .at("id");
+		REQUIRE(client
+				.call("automationPoint.add",
+					{{"lane", lane}, {"points", Json::array({Json{{"position", 0}, {"value", value}}})}})
+				.ok());
+	};
+	automate({{"type", "volume"}}, -20.0);
+	automate({{"type", "strip"}, {"parameter", 24}}, 6.0); // band 2's gain
+	binding.send("automation.values");
+	updateUntil(binding, [&] { return binding.waiting() == 0; });
+	const auto step = [&](int gesture, const char* what, const Json& change)
+	{
+		Json parameters = change;
+		parameters["channel"] = channel;
+		binding.sendStep(gesture, what, "Change",
+			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}));
+	};
+	const auto settled = [&]
+	{ updateUntil(binding, [&] { return binding.waiting() == 0 && !binding.sending("volume"); }); };
+	// What the last transaction's first command was given as from, or null.
+	const auto from = [&]() -> Json
+	{
+		settled();
+		const Json last = client.call("engine.commandLog").value.at("commands").back();
+		return last.at("parameters").at("commands").at(0).at("parameters").value("from", Json());
+	};
+
+	step(3, "volume", {{"volume", -19.0}});
+	CHECK(from() == Json{{"volume", -20.0}});
+	step(3, "volume", {{"volume", -18.0}});
+	CHECK(from().is_null());
+	ui::EngineBinding::gestureEnded(3); // e.g. the wheel's pause: the next turn takes the control again
+	settled();
+	step(3, "volume", {{"volume", -17.0}});
+	CHECK(from() == Json{{"volume", -20.0}});
+	// Only what the command changes, and nothing that no lane plays.
+	step(4, "gain", {{"eq", {{"bands", {{{"band", 2}, {"gain", 7.0}}}}}}});
+	CHECK(from() == Json{{"eq", {{"bands", {{{"band", 2}, {"gain", 6.0}}}}}}});
+	step(5, "pan", {{"pan", 0.5}});
+	CHECK(from().is_null());
+	binding.send("channel.set", {{"channel", channel}, {"volume", 0.0}});
+	settled();
+	CHECK(client.call("engine.commandLog").value.at("commands").back().at("parameters").at("from") ==
+		Json{{"volume", -20.0}});
+}
+
 TEST_CASE("a control's steps leave no record behind once a read after their last answer was handed on", "[unit]")
 {
 	engine::Engine engine;

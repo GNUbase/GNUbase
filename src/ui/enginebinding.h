@@ -210,7 +210,8 @@ namespace gnubase::ui
 		// instead of what, for steps whose record what is shared by things that undo apart, such as the info line's
 		// fields for each selection of events.
 		// The engine takes the control for held until the gesture ends (gestureEnded); a step without a gesture lets go
-		// at once.
+		// at once. The first step of a gesture carries the values that automation plays for what it changes, which the
+		// controls show, as from: linked channels then move by as much as the control did, not from its static value.
 		void sendStep(int gesture, const std::string& what, std::string description, engine::Json commands,
 			std::function<void(const engine::Result&)> done = {}, const engine::Json& shown = nullptr,
 			const std::string& merge = {});
@@ -371,10 +372,13 @@ namespace gnubase::ui
 			std::string what;
 			std::string merge;
 			std::string description;
-			engine::Json release; // the automation.release command
+			engine::Json release; // the automation.release command, or null if automation can write none of them
 		};
 
 		void takeAutomation(const engine::Json& values);
+		// Gives a channel.set or parameter.set, or each one of a transaction, the values that automation plays for the
+		// parameters it changes as from; returns whether any plays.
+		bool countFromPlaying(const std::string& command, engine::Json& parameters) const;
 		Subscription follow(std::function<void()> read);
 		void end(uint64_t id) noexcept;
 		// Each returns whether handlers took the message.

@@ -544,6 +544,8 @@ namespace gnubase::engine
 		void registerAutomationValueCommands(Engine& engine); // automationvalues.cpp
 		// automation.values' channels, as its description says.
 		Json automationValues(CommandContext& context) const;
+		// What a lane of a track's channel or of a bus plays at a position (samples); none where it plays nothing.
+		std::optional<double> playedValue(ObjectId owner, const AutomationTarget& target, int64_t at) const;
 		Json m_announcedValues = Json::array(); // as automation.values last announced them
 		std::atomic<bool> m_playsAutomation{false};
 		void registerQuickControlCommands(Engine& engine); // parameters.cpp: quickControl.* (#195)
@@ -729,6 +731,10 @@ namespace gnubase::engine
 		// sections: the channel's strip sections before the command, for its pre, eq and strip keys.
 		void writeChangedChannelAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
+		// Writes the section parameters that the running command's pre, eq and strip keys changed on a track's channel
+		// or on a bus, and those it names whose lanes play another value than the one it sets.
+		void writeChangedSections(Project& project, CommandContext& context, ObjectId owner,
+			const ChannelSections& before, const ChannelSections& after, const Json& transport);
 		// The same for bus.set's pre, eq and strip keys (#2339): sections is the bus's before the command.
 		void writeChangedBusAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
