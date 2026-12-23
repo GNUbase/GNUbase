@@ -15,16 +15,18 @@
 // referencing property's value, as the Bento specification has it (or after the object's first value with
 // referenceListAfterValue, an older placement). The other flags choose layouts that files in the wild use, for the
 // reader's tests: big-endian values, 8-byte value offsets (TOC codes 7 and 8), reference data pairs with the object
-// before the key, and the object class after the other properties. The export writes the default one.
+// before the key, the object class after the other properties, and the form of files of 4 GiB or more (TOC codes 25
+// and 26 with 8-byte offsets and lengths, filler bytes and the 48-byte label). The export writes the default one.
 namespace gnubase::engine::omf
 {
 	class Writer
 	{
 	public:
 		explicit Writer(bool bigEndian = false, bool referenceLists = false, bool wideOffsets = false,
-			bool objectFirst = false, bool classLast = false, bool referenceListAfterValue = false)
+			bool objectFirst = false, bool classLast = false, bool referenceListAfterValue = false, bool large = false)
 			: m_bigEndian(bigEndian), m_referenceLists(referenceLists), m_wideOffsets(wideOffsets),
-			  m_objectFirst(objectFirst), m_classLast(classLast), m_referenceListAfterValue(referenceListAfterValue)
+			  m_objectFirst(objectFirst), m_classLast(classLast), m_referenceListAfterValue(referenceListAfterValue),
+			  m_large(large)
 		{
 		}
 
@@ -64,6 +66,7 @@ namespace gnubase::engine::omf
 		bool m_objectFirst;
 		bool m_classLast;
 		bool m_referenceListAfterValue;
+		bool m_large;
 		std::vector<std::vector<Property>> m_objects;
 		std::map<uint32_t, std::map<uint32_t, uint32_t>> m_keys; // by object: target to key
 	};

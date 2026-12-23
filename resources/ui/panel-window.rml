@@ -26,7 +26,7 @@
 		}
 	</style>
 </head>
-<body class="docking" data-i18n-document-title="panelWindow.title">
+<body data-i18n-help="help.dialog.panelWindow" class="docking" data-i18n-document-title="panelWindow.title">
 	<div id="toolbar" class="toolbar">
 		<div class="spacer"/>
 		<button id="dock" title="Dock the panel in its zone" data-i18n-title="panelWindow.dockTip" data-i18n="panelWindow.dock">Dock</button>

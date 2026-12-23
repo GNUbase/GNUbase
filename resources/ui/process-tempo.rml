@@ -100,7 +100,7 @@
 		end
 	</script>
 </head>
-<body onshow="ProcessTempo.load(document)" data-i18n-document-title="tempo.processTitle">
+<body data-i18n-help="help.dialog.processTempo" onshow="ProcessTempo.load(document)" data-i18n-document-title="tempo.processTitle">
 	<dialog id="process-tempo-dialog">
 		<div class="dialog-titlebar" data-i18n="tempo.processTitle"/>
 		<div class="section" data-i18n="tempo.locatorRange"/>

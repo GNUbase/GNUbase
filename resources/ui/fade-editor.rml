@@ -429,7 +429,7 @@
 	</script>
 	<script src="fade-waves.lua"/>
 </head>
-<body onshow="FadeEditor.load(document)" onunload="FadeEditor.close()" data-i18n-document-title="fadeEditor.title">
+<body data-i18n-help="help.dialog.fadeEditor" onshow="FadeEditor.load(document)" onunload="FadeEditor.close()" data-i18n-document-title="fadeEditor.title">
 	<dialog id="fade-editor">
 		<div class="dialog-titlebar" data-i18n="fadeEditor.title">Fades</div>
 		<div id="fade-editor-presets">

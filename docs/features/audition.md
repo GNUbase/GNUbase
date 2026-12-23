@@ -12,6 +12,10 @@ Crossfade and Play Fade In buttons audition the crossfade's parts on its track t
   `audition.stop`, as the play tool does while the mouse is pressed. With `end` (samples, after `position`) it plays
   up to there and then stops, as the sample editor's Play back Slice does ([hitpoints.md](hitpoints.md)): see
   **The end** below.
+- `audition.start` with `loop` (which needs `end`) goes back from `end` to `position` without a gap, on and on until
+  `audition.stop`, as the sample editor's Audition Loop does (reference manual p. 629) and the audio part editor's
+  ([audio-part-editor.md](audio-part-editor.md)). It changes neither the locators nor the cycle. The loop must last at
+  least 0.01 seconds, and more than a quarter of the device's block.
 - `audition.start` with `tracks` (ids of audio tracks, one to 1024, instead of `track`) plays all of them together
   from `position`, each from its own events, as the audio part editor's Audition button plays the tracks of its
   selected events. The result's `track` is the first of them; `events` and `sections` don't go with it.
@@ -41,9 +45,9 @@ Crossfade and Play Fade In buttons audition the crossfade's parts on its track t
   `audition.start` (`clip`, `position` 0 and `end` at its length) and stop it with `audition.stop` ([pool.md](pool.md),
   reference manual pp. 743, 753, 1616).
 
-Each returns and announces `audition.changed`: the auditioned `track`, `media` and `clip` (0 for none) and the
-`mode`, `off`, `play` or `scrub`. Starting one ends what ran before. They need an audio device, and an audio track,
-a media file or a clip of the project.
+Each returns and announces `audition.changed`: the auditioned `track`, `media` and `clip` (0 for none), the `mode`,
+`off`, `play` or `scrub`, and `loop` true while it loops. Starting one ends what ran before. They need an audio device,
+and an audio track, a media file or a clip of the project.
 
 `audition.start` also accepts `level` (linear, 0 to 1, default 1) for preview gain. With a clip or media file,
 `sections` optionally gives ordered, nonoverlapping `start`/`end` ranges in its source frames. Everything outside them
@@ -87,6 +91,10 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
   audition that starts at exactly the frame the one before reads next, or waits at, gets a voice of its own there,
   while the one before plays that voice on until the new one is out. What it plays is bit for bit what the track's
   player gives during playback.
+- **Looping** splits a block at the loop's end into a segment for each pass, as the transport's cycle does, and the
+  cues name the loop as a cycle, so that a voice waits at its start for each pass ahead. Each pass needs a voice of
+  its own, which limits how short a loop can be (`Audition::shortestLoop`). The exact cue at the start covers the
+  passes of the first 0.1 seconds, so that a short loop doesn't depend on how soon the cue thread's first cue comes.
 - **Scrubbing** can't stream from disk, since it goes backwards and at any speed. The command thread reads the
   track's front layer between the two positions from its clips (each clip frame to the nearest, with the events'
   volume and fades), reads that through at the speed it takes, with linear interpolation, and hands the result to
@@ -98,6 +106,10 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
 
 ## Checks
 
+- `tests/playback_tests.cpp`: a loop repeating sample by sample with its level and sections, longer than a block and
+  with several passes in one, not ended by `audition.update`, leaving the transport as it was, and its errors; a short
+  loop going on through hundreds of passes while cued as the cue thread does; the shortest loop playing its first 0.1
+  seconds without a gap before any cue of the cue thread.
 - `tests/playback_tests.cpp`: preview gain and section edges within blocks, preserved gap timing, invalid and empty
   masks, with nonzero stereo audio in the muted gaps.
 - `tests/playback_tests.cpp`: an audition with an end announcing mode `off` once when it has played to there, also in

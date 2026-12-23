@@ -99,6 +99,17 @@ namespace gnubase::engine::plugins
 		return controls != nullptr ? controls->remoteControlsPages() : std::vector<plugin::RemoteControlsPage>{};
 	}
 
+	std::vector<plugin::NoteName> PluginSlot::noteNames() const
+	{
+		if (failed())
+			return {};
+		const std::scoped_lock lock(m_pluginMutex);
+		if (!m_plugin)
+			return {};
+		auto* names = plugin::extension<plugin::NoteNames>(*m_plugin);
+		return names != nullptr ? names->noteNames() : std::vector<plugin::NoteName>{};
+	}
+
 	bool PluginSlot::readParameters(std::vector<PluginParameter>& parameters) const
 	{
 		parameters.clear();

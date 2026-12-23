@@ -5,6 +5,7 @@
 #include "engine/graph/graph.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginslot.h"
+#include "platform/log.h"
 #include "platform/rt/realtime.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
@@ -15,6 +16,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <clap/clap.h>
 
@@ -722,6 +724,10 @@ namespace
 		bool g_offerGui = true;
 		bool g_offerContextMenu = true;
 		bool g_trackInfoCompat = false;
+		// The note input port's dialects.
+		constexpr uint32_t g_allInputDialects =
+			CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI2;
+		uint32_t g_inputDialects = g_allInputDialects;
 
 		const clap_host_t* g_host = nullptr;
 
@@ -1149,8 +1155,7 @@ namespace
 			if (index != 0)
 				return false;
 			info->id = input ? 20 : 21;
-			info->supported_dialects = input ? CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI2
-											 : CLAP_NOTE_DIALECT_MIDI;
+			info->supported_dialects = input ? g_inputDialects : uint32_t{CLAP_NOTE_DIALECT_MIDI};
 			info->preferred_dialect = input ? CLAP_NOTE_DIALECT_CLAP : CLAP_NOTE_DIALECT_MIDI;
 			std::snprintf(info->name, sizeof(info->name), "%s", input ? "Notes In" : "Notes Out");
 			return true;
@@ -2096,16 +2101,17 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	auto* gui = plugin::extension<plugin::Gui>(*plugin);
 	REQUIRE(gui != nullptr);
 
-	// The adapter supports floating editors only; embedded parenting waits for the editor window design of #69.
+	// Embedded editors need a frame window of the host process, which it has on Windows only so far (#69).
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
-	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::X11, false));
 	uint32_t width = 0;
 	uint32_t height = 0;
 	CHECK(!gui->guiSize(width, height));
 	CHECK(!gui->guiCanResize());
-	CHECK(!gui->guiCreate(plugin::WindowApi::Win32, false));
+	CHECK(!gui->guiCreate(plugin::WindowApi::X11, false));
 	{
 		const std::scoped_lock lock(recorder::g_record.mutex);
 		CHECK(!recorder::g_record.guiCreated);
@@ -2169,6 +2175,36 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	CHECK(!gui->guiShow());
 	CHECK(!gui->guiCanResize());
 
+	// An embedded editor gets a parent and takes the host's sizes, but no owner window and no title.
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		recorder::g_record.guiTitle.clear();
+	}
+	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, false));
+	CHECK(!gui->guiSetTransient({plugin::WindowApi::Win32, 0x1234, {}}));
+	CHECK(!gui->guiSetParent({plugin::WindowApi::Win32, 0, {}}));
+	CHECK(gui->guiSetParent({plugin::WindowApi::Win32, 0x1234, {}}));
+	CHECK(gui->guiCanResize());
+	width = 101;
+	height = 37;
+	CHECK(gui->guiAdjustSize(width, height));
+	CHECK(width == 112);
+	CHECK(height == 48);
+	CHECK(gui->guiSetSize(width, height));
+	CHECK(!gui->guiSetSize(0, height));
+	REQUIRE(gui->guiSize(width, height));
+	CHECK(width == 112);
+	CHECK(height == 48);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(!recorder::g_record.guiFloating);
+		CHECK(recorder::g_record.guiSetParentCalls == 1);
+		CHECK(recorder::g_record.guiTitle.empty());
+	}
+	CHECK(gui->guiShow());
+	gui->guiDestroy();
+	CHECK(!gui->guiSetSize(112, 48));
+
 	// An editor still open when the plugin is destroyed is destroyed first.
 	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
 	plugin = nullptr;
@@ -2223,11 +2259,12 @@ TEST_CASE("a CLAP test plugin's editor passes through a host process in every ho
 		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
 		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
-		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::X11, false));
 		uint32_t width = 0;
 		uint32_t height = 0;
 		CHECK(!gui->guiSize(width, height));
-		CHECK(!gui->guiCreate(plugin::WindowApi::Win32, false));
+		CHECK(!gui->guiCreate(plugin::WindowApi::X11, false));
 		REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
 		CHECK(!gui->guiCreate(plugin::WindowApi::Win32, true));
 		REQUIRE(gui->guiSize(width, height));
@@ -3664,6 +3701,170 @@ TEST_CASE("a note's MIDI 2.0 attribute reaches a CLAP plugin as a MIDI 2.0 note-
 	CHECK(in[0].event.midi2.data[0] == (0x40000000U | (0x92U << 16) | (60U << 8) | 0x11U));
 	CHECK(in[0].event.midi2.data[1] == ((65535U << 16) | 0xA000U));
 	stop(*plugin);
+}
+
+namespace
+{
+	// The recorder with other note input dialects, started, for one test.
+	class DialectRecorder
+	{
+	public:
+		explicit DialectRecorder(uint32_t dialects)
+		{
+			recorder::g_inputDialects = dialects;
+			plugin = factory->create("clap:org.gnubase.test.recorder", host);
+			REQUIRE(plugin->init());
+			start(*plugin);
+		}
+		~DialectRecorder()
+		{
+			stop(*plugin);
+			recorder::g_inputDialects = recorder::g_allInputDialects;
+		}
+		DialectRecorder(const DialectRecorder&) = delete;
+		DialectRecorder& operator=(const DialectRecorder&) = delete;
+		DialectRecorder(DialectRecorder&&) = delete;
+		DialectRecorder& operator=(DialectRecorder&&) = delete;
+
+		const std::unique_ptr<plugin::Factory> factory =
+			pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+		RecordingHost host;
+		std::unique_ptr<plugin::Plugin> plugin;
+	};
+}
+
+TEST_CASE("a CLAP plugin that takes no notes gets them in a MIDI dialect it takes", "[integration]")
+{
+	plugin::Event on = noteEvent(plugin::EventType::NoteOn, 3, 60, 1.0);
+	on.noteId = 5;
+	on.channel = 1;
+	plugin::Event pressure = on;
+	pressure.offset = 4;
+	pressure.type = plugin::EventType::NoteExpression;
+	pressure.expression = plugin::expressionId(plugin::NoteExpression::Pressure);
+	const plugin::Event cutoff = paramEvent(5, recorder::g_cutoff, 500.0);
+	plugin::Event off = noteEvent(plugin::EventType::NoteOff, 6, -1, 0.0);
+	off.noteId = 5;
+	off.channel = -1;
+	const auto midiBytes = [](const recorder::Recorded& recorded)
+	{
+		CHECK(recorded.event.header.type == CLAP_EVENT_MIDI);
+		CHECK(recorded.event.header.size == sizeof(clap_event_midi_t));
+		CHECK(recorded.event.midi.port_index == 0);
+		const uint8_t* data = recorded.event.midi.data;
+		return std::vector<int>{data[0], data[1], data[2]};
+	};
+
+	SECTION("MIDI 1.0, with parameters and system exclusive messages in their places")
+	{
+		DialectRecorder recorder(CLAP_NOTE_DIALECT_MIDI);
+		Runner runner(*recorder.plugin);
+		runner.prepare(std::vector<float>(32, 0.0f), {on, pressure, cutoff, off});
+		const std::vector<uint8_t> sysex = {0xF0, 0x7D, 0xF7};
+		REQUIRE(runner.in.pushSysex(7, 0, sysex.data(), static_cast<uint32_t>(sysex.size())));
+		runner.process();
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		const std::vector<recorder::Recorded>& in = recorder::g_record.events;
+		REQUIRE(in.size() == 5);
+		CHECK(midiBytes(in[0]) == std::vector<int>{0x91, 60, 127});
+		CHECK(in[0].event.header.time == 3);
+		CHECK(midiBytes(in[1]) == std::vector<int>{0xA1, 60, 127});
+		CHECK(in[2].event.header.type == CLAP_EVENT_PARAM_VALUE);
+		CHECK(midiBytes(in[3]) == std::vector<int>{0x81, 60, 0});
+		CHECK(in[3].event.header.time == 6);
+		CHECK(in[4].sysex == sysex);
+	}
+	SECTION("MPE, set up again after a reset")
+	{
+		DialectRecorder recorder(CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI_MPE);
+		Runner runner(*recorder.plugin);
+		for (int i = 0; i < 2; ++i)
+		{
+			runner.prepare(std::vector<float>(32, 0.0f), {on, pressure});
+			runner.process();
+			const std::scoped_lock lock(recorder::g_record.mutex);
+			const std::vector<recorder::Recorded>& in = recorder::g_record.events;
+			REQUIRE(in.size() == 8);
+			CHECK(midiBytes(in[2]) == std::vector<int>{0xB0, 6, 15});
+			CHECK(midiBytes(in[6]) == std::vector<int>{0x91, 60, 127});
+			CHECK(midiBytes(in[7]) == std::vector<int>{0xD1, 127, 0});
+			(*recorder.plugin).reset();
+		}
+	}
+	SECTION("MIDI 2.0")
+	{
+		DialectRecorder recorder(CLAP_NOTE_DIALECT_MIDI2);
+		Runner runner(*recorder.plugin);
+		runner.prepare(std::vector<float>(32, 0.0f), {on, off});
+		runner.process();
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		const std::vector<recorder::Recorded>& in = recorder::g_record.events;
+		REQUIRE(in.size() == 4);
+		CHECK(in[0].event.header.type == CLAP_EVENT_MIDI2);
+		CHECK(in[0].event.midi2.data[0] == 0x40210007); // the bend range
+		CHECK(in[1].event.midi2.data[0] == 0x40F13C03); // the key's reset
+		CHECK(in[2].event.midi2.data[0] == 0x40913C00);
+		CHECK(in[2].event.midi2.data[1] == 0xFFFF0000);
+		CHECK(in[3].event.midi2.data[0] == 0x40813C00);
+	}
+}
+
+TEST_CASE("a CLAP plugin that takes MPE gets every note's end in a block full of events", "[integration]")
+{
+	DialectRecorder recorder(CLAP_NOTE_DIALECT_MIDI_MPE);
+	Runner runner(*recorder.plugin);
+	runner.in = plugin::EventList(plugin::remote::g_maxEvents, 0, 0);
+	std::vector<plugin::Event> events;
+	for (size_t i = 0; i + 1 < plugin::remote::g_maxEvents; ++i)
+		events.push_back(noteEvent(plugin::EventType::NoteOn, 0, static_cast<int16_t>(i % 128), 1.0));
+	events.push_back(noteEvent(plugin::EventType::NoteOff, 1, -1, 0.0));
+	events.back().channel = -1;
+	runner.prepare(std::vector<float>(32, 0.0f), events);
+	runner.process();
+	const std::scoped_lock lock(recorder::g_record.mutex);
+	std::vector<bool> sounding(size_t{16} * 128);
+	size_t starts = 0;
+	for (const recorder::Recorded& recorded : recorder::g_record.events)
+	{
+		const uint8_t* data = recorded.event.midi.data;
+		const size_t note = (size_t{data[0] & 0x0FU} * 128) + data[1];
+		if ((data[0] & 0xF0) == 0x90)
+		{
+			sounding[note] = true;
+			++starts;
+		}
+		else if ((data[0] & 0xF0) == 0x80)
+		{
+			sounding[note] = false;
+		}
+	}
+	CHECK(starts > 1000);
+	CHECK(std::count(sounding.begin(), sounding.end(), true) == 0);
+}
+
+TEST_CASE("a CLAP plugin's log messages go to the host process's log", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "plugin.log";
+	{
+		const logging::Session session(file);
+		const std::unique_ptr<plugin::Factory> factory =
+			pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+		RecordingHost host;
+		const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+		REQUIRE(plugin->init());
+		const auto* log = recorder::hostExtension<clap_host_log_t>(CLAP_EXT_LOG);
+		REQUIRE(log != nullptr);
+		log->log(recorder::g_host, CLAP_LOG_INFO, "loaded {} samples"); // braces are the plugin's text
+		log->log(recorder::g_host, CLAP_LOG_HOST_MISBEHAVING, "wrong thread");
+		log->log(recorder::g_host, CLAP_LOG_ERROR, nullptr);
+		const rt::ScopedRealtimeContext realtime;
+		log->log(recorder::g_host, CLAP_LOG_WARNING, "from the audio thread");
+	}
+	const std::string text = test::readText(file);
+	CHECK_THAT(text, Catch::Matchers::ContainsSubstring("info    Recorder: loaded {} samples"));
+	CHECK_THAT(text, Catch::Matchers::ContainsSubstring("error   Recorder: the host misbehaves: wrong thread"));
+	CHECK_THAT(text, Catch::Matchers::ContainsSubstring("warning Recorder: from the audio thread"));
 }
 
 TEST_CASE("a CLAP plugin's parameter flush takes values and modulation on the thread CLAP gives it", "[integration]")

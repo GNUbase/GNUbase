@@ -205,7 +205,7 @@
 		end
 	</script>
 </head>
-<body data-i18n-document-title="missingFiles.title" onshow="MissingFiles.load(document)">
+<body data-i18n-help="help.dialog.missingFiles" data-i18n-document-title="missingFiles.title" onshow="MissingFiles.load(document)">
 	<dialog id="missing-files-dialog">
 		<div class="dialog-titlebar" data-i18n="missingFiles.title"/>
 		<listview id="missing-list" onchange="MissingFiles.update()"/>

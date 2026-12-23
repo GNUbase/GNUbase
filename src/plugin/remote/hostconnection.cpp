@@ -33,6 +33,8 @@ namespace gnubase::plugin::remote
 				arguments.insert(arguments.end(), {"--scan", options.scanPath});
 			if (!options.logFile.empty())
 				arguments.insert(arguments.end(), {"--log", options.logFile});
+			if (options.visibleEditors)
+				arguments.insert(arguments.end(), {"--editors", "visible"});
 			host->m_process = platform::ChildProcess::start(options.executable, arguments, options.errorOutput);
 		}
 		catch (const std::exception& error)
