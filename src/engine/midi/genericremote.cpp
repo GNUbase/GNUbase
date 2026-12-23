@@ -398,6 +398,7 @@ namespace gnubase::engine::midi
 			}
 			Json set = parameters;
 			set["value"] = minimum + (target * (maximum - minimum));
+			set["held"] = false; // a MIDI control has no release: a jump must not block the lanes it writes (#2873)
 			const Json result = model.runEdit("parameter.set", project, set, context);
 			state.tracking = true;
 			state.hardware = amount;

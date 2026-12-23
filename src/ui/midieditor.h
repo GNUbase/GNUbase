@@ -82,6 +82,8 @@ namespace gnubase::ui
 		{
 			m_commandRunner = std::move(run);
 		}
+		// How the audio part editor opens an event in the sample editor (AudioPartEditor), before the editor shows.
+		void setSampleEditorOpener(std::function<void(uint64_t)> open) { m_openSample = std::move(open); }
 		// The list editor, of an EditorPart::Editor while it shows the list editor.
 		ListEditor* listEditor() { return m_list.get(); }
 		// The audio part editor, of an EditorPart::Editor while it shows audio parts.
@@ -146,6 +148,7 @@ namespace gnubase::ui
 		std::function<void()> m_drumMapSetup;
 		std::function<int64_t()> m_playbackPosition;
 		std::function<void(const std::string&, Rml::Element*)> m_commandRunner;
+		std::function<void(uint64_t)> m_openSample;
 		engine::Json m_project = engine::Json::object();
 		uint64_t m_read = 0; // EngineBinding::handed() when m_project came
 		engine::Json m_view = engine::Json::object();

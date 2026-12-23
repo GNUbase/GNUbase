@@ -81,29 +81,30 @@ instrument.
   the end's sample (#70). The begin, changes and end of one gesture are one undo step, and so are those of gestures open
   at the same time. A change the plugin marks `DontRecord`, such as a controller it mapped to a parameter or a value its
   processor reported, updates the document's value but writes no automation. `channel.set`'s pre, eq and strip keys
-  write the section parameters whose values they change, and with `released` let go of the lanes of their sections'
-  parameters. A track's `writeAutomation` (`track.set`, its W, saved with the project; pp. 870-871) makes every
-  parameter of its channel write as a lane's `write` does, and a parameter without a lane gets one, reading, at its
-  first write while playback runs (no volume lane in trim mode, which changes only existing curves); turning it on turns
-  reading on for the track's existing lanes (p. 871) in the same undo step, passing it on to linked channels' lanes as
-  `automationLane.set` does, and turning it off punches out the passes of the track's lanes that don't write themselves.
-  The lane's own `write` stays as it was, so turning it off while the track writes punches nothing out.
-  `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with `write` is the write
-  status a W button shows: off, enabled, or writing; the event `automation.writing` announces the list whenever it or a
-  delta changes, so that the track list's and mixer's W buttons follow it ([track-list.md](track-list.md),
-  [mixer-window.md](mixer-window.md)). `writingDeltas` (in `automation.get` and the event) gives for each of those lanes
-  how far the value its pass wrote last is from the one the lane's previous curve had there (in the target's unit; in
-  trim mode from the previous curve with its trim curve), none for a lane that had no automation there: the delta
-  indicator of the automation track while it writes (p. 872, [automation-tracks.md](automation-tracks.md)). The pass
-  starts where the control is first touched, replaces the lane's points from there on as it writes them ("if you draw
-  over existing events, a new curve is created", p. 872), and brings back the points past its end. It ends at a punch
-  out: the control released in touch mode (`channel.set` and `parameter.set` say the control was released with
-  `released`, the mouse button up; in latch and cross-over mode a release doesn't end the pass, it only lets go of the
-  control), `automation.punchOut` (Write clicked while automation is written), write turned off or the lane's
-  `suspendWrite` set (`automationLane.set`), playback stopped (every transport command ends the running passes when it
-  leaves the transport stopped), or in cross-over mode when a written value crosses the previous curve, which the pass's
-  first write never does. `suspendRead` suspends the reading: the lane doesn't play while it is set, whatever `read`
-  says.
+  write the section parameters whose values they change, and those they name whose lanes play another value at the
+  cursor, such as a switch set to off, which it is, while its lane plays on (#2873). With `released` they let go of the
+  lanes of their sections' parameters. A track's `writeAutomation` (`track.set`, its W, saved with the project; pp.
+  870-871) makes every parameter of its channel write as a lane's `write` does, and a parameter without a lane gets one,
+  reading, at its first write while playback runs (no volume lane in trim mode, which changes only existing curves);
+  turning it on turns reading on for the track's existing lanes (p. 871) in the same undo step, passing it on to linked
+  channels' lanes as `automationLane.set` does, and turning it off punches out the passes of the track's lanes that
+  don't write themselves. The lane's own `write` stays as it was, so turning it off while the track writes punches
+  nothing out. `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with `write` is
+  the write status a W button shows: off, enabled, or writing; the event `automation.writing` announces the list
+  whenever it or a delta changes, so that the track list's and mixer's W buttons follow it
+  ([track-list.md](track-list.md), [mixer-window.md](mixer-window.md)). `writingDeltas` (in `automation.get` and the
+  event) gives for each of those lanes how far the value its pass wrote last is from the one the lane's previous curve
+  had there (in the target's unit; in trim mode from the previous curve with its trim curve), none for a lane that had
+  no automation there: the delta indicator of the automation track while it writes (p. 872,
+  [automation-tracks.md](automation-tracks.md)). The pass starts where the control is first touched, replaces the lane's
+  points from there on as it writes them ("if you draw over existing events, a new curve is created", p. 872), and
+  brings back the points past its end. It ends at a punch out: the control released in touch mode (`channel.set` and
+  `parameter.set` say the control was released with `released`, the mouse button up; in latch and cross-over mode a
+  release doesn't end the pass, it only lets go of the control), `automation.punchOut` (Write clicked while automation
+  is written), write turned off or the lane's `suspendWrite` set (`automationLane.set`), playback stopped (every
+  transport command ends the running passes when it leaves the transport stopped), or in cross-over mode when a written
+  value crosses the previous curve, which the pass's first write never does. `suspendRead` suspends the reading: the
+  lane doesn't play while it is set, whatever `read` says.
 
 - **The other punch outs** (p. 885): forward and rewind (`transport.locate` by seconds) and a locate while playing (to a
 position or target) punch the running passes out where playback was, not where it went; so does a stop, also with return
@@ -134,6 +135,14 @@ a locate is stamped with the transport's `locates` at that frame; if it reaches 
 moved on, it is dropped before it opens or extends a pass, so it can't erase the lane's points at its old position. A
 gesture's end is never dropped: a stale end still releases the lane, as of now, where the locate ended the pass, not at
 its old sample (#2541).
+
+- **Letting go of a control** (#2873, pp. 885, 894). `automation.release` does what `released` does without sending a
+  value: its `controls` name the controls as the parameters of `channel.set`, `bus.set` and `parameter.set` do. The UI
+  sends it when a drag or a held arrow key ends and half a second after the last wheel turn, in the undo step of the
+  gesture, and sends clicks, choices and typed values with `released` ([ui-engine-binding.md](ui-engine-binding.md)).
+  `parameter.set`'s `held` false is for controls that can't tell when they are let go, such as the generic remote's
+  ([generic-remote.md](generic-remote.md)): their pass ends at a jump without blocking the lane, and in touch mode it
+  goes on until playback stops or jumps.
 
 - **Write modes** (`automation.set`'s `writeMode`, a setting like `followsEvents`, default latch; reference manual pp.
   885-887) say how a pass ends at a punch out: touch returns the parameter to the previously set value (a point at the
@@ -196,22 +205,24 @@ its old sample (#2541).
   `automationPoint.add`, `automationPoint.set` and `automationPoint.remove` edit it instead of the points, as
   `automationLane.set`'s `trim` takes it (values are changes in dB, at most the whole range either way), and their
   `trim` parameter says it either way (`false` edits the points with Trim on, `true` the trim curve with it off). The
-  automation tracks send `trim` false until they edit the trim curve themselves; only `automation.paste` still changes
-  the points only (#2485). Edits that cut or move a lane's points freeze its trim curve first, so that what they cut or
-  move is the curve the lane plays, and the trim curve leaves the lane: Delete Automation in Range (`automation.delete`
-  with a range, p. 889), `range.delete` (also without `time`, so `range.cut` too, Flatten Chain and what a range move
-  cuts out), `range.move` without `copy` and `range.insertSilence` on the lanes of their tracks, automation following
-  events that move points (`followsEvents`), and `track.import` at another position or with a range (the file's lanes).
-  A lane that froze is announced (`automationLane.changed`) even where the edit then finds nothing to change. Copying
-  leaves the trim curve in the source lane and takes the curve it plays: `range.copy`, `range.cut`, `range.move` with
-  `copy` and Flatten Chain keep the trim in what they paste, and a paste or move first freezes the trim curve of the
-  lanes the automation lands in, so that it plays what was copied. While a lane keeps a trim curve, its automation track
-  shows the points lighter (the lane's `.trimmed`) and the curve it plays, with the trim, darker over them
-  (`curve.trimmed-curve`, p. 888); the points stay what its tools edit. The automation panel's Automation Functions menu
-  freezes the trim curves of every track, or of the selected ones ([automation-panel.md](automation-panel.md)), and a
-  parameter's automation track menu has Freeze Trim for its lane ([automation-tracks.md](automation-tracks.md)). The
-  track list's `trim` control (not in the default controls) and the mixer's Trim Automation button (shown with the user
-  setting `mixer.showTrimAutomation`, off by default) switch a track's trim mode ([track-list.md](track-list.md),
+  automation tracks and the info line edit the trim curve too ([automation-tracks.md](automation-tracks.md)). Edits that
+  cut or move a lane's points freeze its trim curve first, so that what they cut or move is the curve the lane plays,
+  and the trim curve leaves the lane: Delete Automation in Range (`automation.delete` with a range, p. 889),
+  `range.delete` (also without `time`, so `range.cut` too, Flatten Chain and what a range move cuts out), `range.move`
+  without `copy` and `range.insertSilence` on the lanes of their tracks, automation following events that move points
+  (`followsEvents`), and `track.import` at another position or with a range (the file's lanes). `automation.fillGaps`
+  freezes it in the lanes that have a gap to fill, so that the gap plays the value it is filled with
+  ([automation-panel.md](automation-panel.md)). A lane that froze is announced (`automationLane.changed`) even where the
+  edit then finds nothing to change. Copying leaves the trim curve in the source lane and takes the curve it plays:
+  `range.copy`, `range.cut`, `range.move` with `copy`, `automation.copy` and Flatten Chain keep the trim in what they
+  paste, and a paste (`range.paste`, `automation.paste`) or move first freezes the trim curve of the lanes the
+  automation lands in, with Trim on or off, so that it plays what was copied. While a lane keeps a trim curve, its
+  automation track shows the points lighter (the lane's `.trimmed`) and the curve it plays, with the trim, darker over
+  them (`curve.trimmed-curve`, p. 888). The automation panel's Automation Functions menu freezes the trim curves of
+  every track, or of the selected ones ([automation-panel.md](automation-panel.md)), and a parameter's automation track
+  menu has Freeze Trim for its lane ([automation-tracks.md](automation-tracks.md)). The track list's `trim` control (not
+  in the default controls) and the mixer's Trim Automation button (shown with the user setting
+  `mixer.showTrimAutomation`, off by default) switch a track's trim mode ([track-list.md](track-list.md),
   [mixer-window.md](mixer-window.md)); trimming the cue send levels comes later.
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
@@ -367,6 +378,21 @@ channel's static value. All of this allocates nothing on the audio thread.
   merges its own part and lane before its events reach the instrument; the instrument track's own parts and lane merge
   likewise. A controller's setting applies to every MIDI track that uses it.
 
+- **What plays at the cursor** (#2874, pp. 871, 873; `src/engine/document/automationvalues.cpp`). `automation.values`
+  lists the channels and busses whose lanes read, with the value that each target plays at the project cursor and, as
+  `shown`, the channel's keys as `project.get` has them with those values in them. The values come from the curves of
+  the newest render snapshot, so they are what plays: a frozen track lists only the lanes that play after its freeze
+  file, such as volume, pan and mute, a MIDI track's instrument lanes show on the instrument's channel, but not those of
+  a silent MIDI track, and a target in a gap isn't listed. Only a fader shows its own curve, without its VCA faders'
+  (`RenderSnapshot::faders`). The event `automation.values` announces the list whenever it changed, after edits, undo,
+  transport commands and settings that shape the curves (virgin territory, the controllers' merge modes), and while the
+  device plays about 25 times a second: the cue thread posts `automation.syncValues` then, if any lane plays, so the
+  audio thread does nothing for it. The project, its revision and its undo history stay as they are, and `parameter.get`
+  keeps giving the static value. The mixer, the inspector, the track list, the insert slots' control panels and the
+  panels of built-in instruments show these values ([ui-engine-binding.md](ui-engine-binding.md)); a control being
+  dragged keeps the mouse's value, and a drag starts from the value shown, from which linked channels count too (`from`,
+  [link-groups.md](link-groups.md)).
+
 ## DAWproject
 
 - In DAWproject, automation of volume, configured audio send levels, pan, mute and MIDI controllers (poly pressure as
@@ -378,10 +404,20 @@ The CC Automation Setup settings are GNUbase-only data too and stay in that entr
 
 ## Not yet
 
-Nothing of the CC automation input (#2502, #2542) is left open.
+Nothing of the CC automation input (#2502, #2542) is left open. Quick controls show their parameters' static values, not
+what automation plays, and `quickControl.set` writes no automation.
 
 ## Checks
 
+- `tests/automationvalues_tests.cpp`: `automation.values` and its event after a locate, an edit, an undo, a change of
+  virgin territory or a merge mode, suspended reading, in a gap and for a bus and a channel with a VCA fader, without
+  changing the project; `automation.release` in touch and latch mode, switches that latch in touch mode, and
+  `parameter.set`'s `held`; linked channels counting from `from`; `channel.set` and `bus.set` writing a static value
+  where the lane plays another one; and in the app a fader dragged in touch mode punches out on release, faders, wheel
+  turns and mute clicks write again after a cycle lap, the wheel lets go with the mouse still on the fader, a linked
+  channel moves as the dragged fader does, a click writes a strip's switch, and faders, panners, send levels, mute
+  buttons and a bus's strip follow their lanes. The sampler's, the drum machine's and the insert slots' panels following
+  theirs are in those panels' UI tests.
 - `tests/ccautomation_tests.cpp`: the CC Automation Setup settings' defaults, changes that are no undo step, the refusal
   of a global Use Global Settings, of a controller number out of range and of a controller listed twice, the refusal of
   a `editing.defaultCcAutomation` that lists a controller twice, the fallback to the factory settings when a stored
@@ -452,11 +488,12 @@ Nothing of the CC automation input (#2502, #2542) is left open.
   automationPoint.add, set and remove edit the trim curve while Trim is on for a track or for all, with `trim` either
   way, on volume lanes only and within the range, and that Delete Automation in Range, Delete Time, Insert Silence,
   automation following a moved part and a track import at the cursor or with a range freeze the trim curve first,
-  leaving other tracks' lanes alone. `range.move` within a track and `range.cut` with `range.paste` keep the values the
-  lane played, and a freeze is announced where the edit changes nothing else. `tests/automationwrite_tests.cpp` checks
-  `writingDeltas` (the deviation from the previous curve, in trim mode and without automation) and that
-  `automation.syncLaps` ends a pass after a cycle lap and after the chain's own arranger turn without a next write;
-  `tests/automation_tests.cpp` that a live cycle ends it by itself.
+  leaving other tracks' lanes alone, and that Fill Gaps freezes it in the lanes it fills only. `range.move` within a
+  track and `range.cut` with `range.paste` keep the values the lane played, `automation.copy` with `automation.paste`
+  too, on the same lane and onto one with a trim curve of its own, and a freeze is announced where the edit changes
+  nothing else. `tests/automationwrite_tests.cpp` checks `writingDeltas` (the deviation from the previous curve, in trim
+  mode and without automation) and that `automation.syncLaps` ends a pass after a cycle lap and after the chain's own
+  arranger turn without a next write; `tests/automation_tests.cpp` that a live cycle ends it by itself.
 
 - `tests/automation_tests.cpp`: mute lanes as step curves that override the button; switching between the button and
 mute automation lets no audio through at block sizes 64 and 512, and the channel is heard afterwards; a MIDI track's

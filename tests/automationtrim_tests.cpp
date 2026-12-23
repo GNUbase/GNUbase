@@ -698,7 +698,7 @@ namespace
 								  .at("lane")
 								  .at("id")
 								  .get<ObjectId>();
-		run(client, "automationPoint.add", {{"lane", lane}, {"points", stepCurve()}});
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", stepCurve()}, {"trim", false}});
 		return {track, lane};
 	}
 
@@ -1190,6 +1190,89 @@ TEST_CASE("range edits that copy automation keep the trim in what they paste", "
 		CHECK(std::abs(playedAt(pasted, 960000) + 15.0) < 1e-9);
 		CHECK(laneJson(client, lane).at("trim").size() == 1);
 	}
+}
+
+// automation.copy and automation.paste take part in a trim curve as the range commands do (#2485).
+TEST_CASE("automation.copy takes the trimmed curve, and automation.paste freezes the trim where it lands", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto made = volumeLane(client); // -6 dB, and -18 dB from 960000
+	const ObjectId track = made.first;
+	const ObjectId lane = made.second;
+	setTrim(client, lane, 48000, -4.5); // -10.5 dB from 48000, -22.5 dB from 960000
+	const auto plays = [&client](ObjectId which, int64_t position, double value)
+	{ return std::abs(playedAt(laneJson(client, which), position) - value) < 1e-9; };
+	if (GENERATE(true, false)) // Trim on or off: the paste replaces the curve either way
+		run(client, "automation.set", {{"trim", true}});
+	run(client, "automation.copy", {{"start", 96000}, {"end", 192000}});
+	CHECK(laneJson(client, lane).at("trim").size() == 1); // a copy changes nothing
+
+	SECTION("later on the same lane")
+	{
+		run(client, "automation.paste", {{"start", 480000}, {"end", 576000}});
+		CHECK(laneJson(client, lane).at("trim").empty());
+		CHECK(plays(lane, 480000, -10.5)); // not trimmed again
+		CHECK(plays(lane, 48000, -10.5));  // the curve outside plays on as it did
+		CHECK(plays(lane, 0, -6.0));
+		CHECK(plays(lane, 960000, -22.5));
+		run(client, "history.undo"); // one step
+		CHECK(laneJson(client, lane).at("trim").size() == 1);
+		CHECK(laneJson(client, lane).at("points").size() == 2);
+	}
+
+	SECTION("onto another track's lane with a trim curve of its own")
+	{
+		const auto [other, otherLane] = volumeLane(client);
+		run(client, "automationLane.set",
+			{{"lane", otherLane},
+				{"trim", Json::array({{{"position", 48000}, {"value", 3.0}, {"shape", "step"}}})}}); // -3 dB from there
+		run(client, "automation.paste", {{"start", 480000}, {"end", 576000}, {"tracks", {other}}});
+		CHECK(laneJson(client, otherLane).at("trim").empty());
+		CHECK(plays(otherLane, 480000, -10.5));
+		CHECK(plays(otherLane, 48000, -3.0));
+		CHECK(plays(otherLane, 960000, -15.0));
+		CHECK(laneJson(client, lane).at("trim").size() == 1); // the source keeps its own
+		CHECK(track != other);
+	}
+}
+
+// The gap plays the value it is filled with, not that value trimmed (reference manual p. 889, #2485).
+TEST_CASE("automation.fillGaps freezes the trim curve of the lanes it fills", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto made = volumeLane(client); // -6 dB, and -18 dB from 960000
+	const ObjectId track = made.first;
+	const ObjectId lane = made.second;
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points", {{{"position", 480000}, {"value", -6.0}, {"shape", "step"}, {"terminator", true}}}}});
+	setTrim(client, lane, 48000, 3.0);                // -3 dB from 48000, -15 dB from 960000
+	const ObjectId whole = volumeLane(client).second; // without a gap
+	setTrim(client, whole, 48000, 3.0);
+	const bool currentValue = GENERATE(true, false);
+
+	CHECK(run(client, "automation.fillGaps", {{"currentValue", currentValue}}).at("gaps") == 1);
+	const Json filled = laneJson(client, lane);
+	CHECK(filled.at("trim").empty());
+	CHECK(playedAt(filled, 0) == -6.0);
+	CHECK(playedAt(filled, 48000) == -3.0);
+	CHECK(playedAt(filled, 720000) == (currentValue ? 0.0 : -3.0)); // the fader's value, or the one before the gap
+	CHECK(playedAt(filled, 960000) == -15.0);
+	CHECK(laneJson(client, whole).at("trim").size() == 1);
+
+	run(client, "history.undo"); // one step
+	CHECK(laneJson(client, lane).at("trim").size() == 1);
+	CHECK(laneJson(client, lane).at("points").size() == 3);
+
+	// Without a gap to fill nothing changes, so nothing freezes.
+	run(client, "automationPoint.remove",
+		{{"lane", lane}, {"points", {laneJson(client, lane).at("points")[1].at("id")}}});
+	const Json before = run(client, "project.revision");
+	CHECK(run(client, "automation.fillGaps", {{"tracks", {track}}, {"currentValue", currentValue}}).at("gaps") == 0);
+	CHECK(laneJson(client, lane).at("trim").size() == 1);
+	CHECK(run(client, "project.revision") == before);
 }
 
 // A lane that froze is announced even where the edit then changes nothing else (#2485).

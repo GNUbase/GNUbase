@@ -180,6 +180,8 @@ namespace gnubase::engine
 		using TransportHook = std::function<void(
 			CommandContext& context, const std::string& command, const Json& before, const Json& status)>;
 		void setTransportHook(TransportHook hook) { m_transportHook = std::move(hook); }
+		// Before a device starts: whether any automation plays, for the cue thread to post automation.syncValues.
+		void setPlaysAutomation(std::function<bool()> plays) { m_playsAutomation = std::move(plays); }
 		// Temporarily solos the tracks of a selection for Play Selection Solo and restores the solo state when playback
 		// stops: the project document's, wired in Engine.
 		using SelectionSolo = std::function<void(CommandContext& context, const std::vector<ObjectId>& tracks)>;
@@ -202,10 +204,11 @@ namespace gnubase::engine
 		void sync();
 
 		// Command thread: the project's preview (reference manual pp. 132-133). renderPreview renders the main mix
-		// offline for seconds seconds from start samples, or from a middle section of the project without one, and
-		// fails without a device, a stereo main mix or audio to play. playPreview plays samples at sampleRate, named as
-		// file, on the device's first two outputs, replacing what played; stopPreview stops it; previewPlaying and
-		// previewFile say whether one plays and which. The preview belongs to the hub, not to the open project.
+		// offline for seconds seconds from start samples, or from a middle section of the project without one, on the
+		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play. playPreview
+		// plays samples at sampleRate, named as file, on the device's first two outputs, replacing what played;
+		// stopPreview stops it; previewPlaying and previewFile say whether one plays and which. The preview belongs to
+		// the hub, not to the open project.
 		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start);
 		void playPreview(std::vector<float> samples, int channels, double sampleRate, std::string file);
 		void stopPreview();
@@ -353,6 +356,16 @@ namespace gnubase::engine
 			bool send = false; // sends and the click end only notes they started on this port
 		};
 
+		// What the outputs of a port leave there (ControlReset): the port's, across graphs, the sequencers that play
+		// to it, whose MIDI input may hold a pedal, and which of Program::midiOutputs are its.
+		struct PortControls
+		{
+			int slot = 0;
+			std::shared_ptr<ControlReset> reset;
+			std::vector<std::shared_ptr<MidiSequencer>> sources;
+			std::vector<size_t> outputs;
+		};
+
 		struct Program
 		{
 			Program(const graph::GraphDesc& desc, double sampleRate, uint32_t maxFrames,
@@ -397,6 +410,7 @@ namespace gnubase::engine
 			// The MIDI channels that play to a MIDI output port: their node, the port's slot and the notes they hold
 			// there (MidiPorts::send), in the order of the channels.
 			std::vector<PortOutput> midiOutputs;
+			std::vector<PortControls> portControls;
 			// The channels that left a port, whose notes there end before the first block (MidiPorts::release).
 			std::vector<PortOutput> portReleases;
 			std::vector<int> mainPorts; // the first active main-mix hardware slot, for metering
@@ -461,6 +475,9 @@ namespace gnubase::engine
 		// loseIfStartFails is false: then it stays open and stopped and the start's DeviceError is thrown. While a
 		// device is lost, opens it instead of the fallback that plays. True if the status changed.
 		bool reset(bool loseIfStartFails = true);
+		// Ends recording while no device runs, as the one that recorded or its input is gone: it would go on from
+		// another input, or as silence, over what is there (#2952).
+		void endRecording();
 		// audio.reconnect: while a fallback plays, only once the lost device is listed as available again, so that
 		// tries don't interrupt the fallback, or every g_uncertainReconnectInterval while it is listed as unavailable
 		// by a backend that doesn't know whether it is there. A listed device that still fails is tried less often,
@@ -478,7 +495,14 @@ namespace gnubase::engine
 		// listing: what the list says, to notice when it changes.
 		Listed lostDeviceListed(Json& listing) const;
 		// Opens the fallback device for the lost device (audio.fallbackDevice) and starts it if the lost one ran.
-		void failOver();
+		// input: the inputIdentity of the fallback that played until now, if one did; opening another one ends
+		// recording.
+		void failOver(const std::optional<std::string>& input);
+		// Tells the open device from another one, also from one with the same id but another input or none.
+		std::string deviceIdentity() const;
+		// Tells the open device's input from another device's: a recording goes on across a reset only if it stays the
+		// same (#2952).
+		std::string inputIdentity() const;
 		// Starts trying to open the lost device again, every g_reconnectInterval, with audio.reconnect: one try at a
 		// time, so that tries don't queue up behind a long command and reset the device again once it is back.
 		void waitForDevice();
@@ -489,6 +513,10 @@ namespace gnubase::engine
 		bool updateLatency(const Json& parameters); // audio.updateLatency; true if anything changed
 		// The MIDI channels of the program that play to MIDI output ports, and the releases of those that left one.
 		void attachPorts(const RenderSnapshot& snapshot, Program& program, uint64_t generation);
+		// Audio thread, after the graph: what it played to the MIDI output ports, with the pedals, modulation and
+		// pitch bend that a jump or a stop leaves stuck there put back to rest (ControlReset).
+		void sendToPorts(const Program& program, const graph::TransportBlock& transport, HostTime portTime,
+			double sampleRate) noexcept;
 		std::string midiOutputPort(const RenderChannel& channel) const;
 		// Command thread: the stable event output index of a drum sound's output (RenderChannel::soundOutputs): a
 		// MIDI output port's slot plus one, or g_instrumentOutputBase plus an instrument output's index, which the
@@ -825,6 +853,8 @@ namespace gnubase::engine
 		// By MIDI channel and output slot, the notes of the channels the newest program plays to MIDI output ports,
 		// and those of the channels that left a port, until the audio thread started a program that releases them.
 		std::map<std::tuple<ObjectId, size_t, int>, std::shared_ptr<MidiPorts::HeldNotes>> m_portNotes;
+		std::map<int, std::shared_ptr<ControlReset>> m_portControls; // by output slot, kept: slots never change
+		graph::EventBuffer m_portEvents{graph::g_maxEventsPerBlock}; // audio thread: for sendToPorts
 		std::vector<PendingPortRelease> m_portReleases;
 		struct PortSend
 		{
@@ -910,6 +940,9 @@ namespace gnubase::engine
 		void startPresetDiscovery(const PluginPresetKey& key);
 		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel
 		Transport m_transport;                 // advanced by the audio thread
+		// While the project's preview renders: playback is linear, also in arranger mode (#2948). Set on the command
+		// thread only while the device is stopped, so that no block runs meanwhile.
+		bool m_linear = false;
 		MidiPorts m_midi;
 		SyncOutput m_sync; // MIDI clock and timecode to the ports
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.
@@ -1016,8 +1049,9 @@ namespace gnubase::engine
 		std::function<void()> m_cueStartHook;
 		std::mutex m_locateCuedHookMutex; // guards m_locateCuedHook
 		std::function<void()> m_locateCuedHook;
-		TransportHook m_transportHook; // setTransportHook
-		uint64_t m_acrossFrames = 0;   // renderAcrossNextGraph
+		TransportHook m_transportHook;           // setTransportHook
+		std::function<bool()> m_playsAutomation; // setPlaysAutomation
+		uint64_t m_acrossFrames = 0;             // renderAcrossNextGraph
 		// Its block calls this after it took its program; set while no other thread processes.
 		std::function<void()> m_programTaken;
 		SelectionSolo m_selectionSoloBegin; // setSelectionSolo

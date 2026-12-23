@@ -243,6 +243,8 @@ namespace gnubase::engine::plugins
 
 		void start(const std::shared_ptr<Instance>& instance, const Wanted& wanted);
 		void post(std::function<void()> job);
+		// [any thread, not real-time] Queues PluginSlot::flushParameters for the instance's plugin.
+		static void postFlush(Shared& shared, const std::shared_ptr<Instance>& instance);
 		// [retirer thread] Queues the work of each retirement as a job once the audio thread can't process a graph
 		// older than its generation any more, or the slots close, and sleeps until the next wake in between.
 		static void retireWhenDue(Shared& shared);

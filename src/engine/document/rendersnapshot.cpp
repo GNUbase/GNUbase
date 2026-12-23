@@ -2204,6 +2204,9 @@ namespace gnubase::engine
 				(type == AutomationTargetType::Controller || type == AutomationTargetType::PitchBend ||
 					type == AutomationTargetType::ChannelPressure || type == AutomationTargetType::PolyPressure))
 				played.target.channel = static_cast<uint8_t>(*on);
+			// What the fader shows (automation.values): its own curve, without the VCA faders' below.
+			if (lane.target.type == AutomationTargetType::Volume)
+				snapshot->faders.emplace_back(track.channel, played);
 			if (vca)
 			{
 				vcaCurves[track.channel] = std::move(played.points);

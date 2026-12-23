@@ -100,7 +100,9 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   latest of each kind wins whichever track it is on; those MIDI tracks chase only their notes into their output. Each
   also chases its own controller events into its strip alone (`MidiSequence::chaseIntoStrip`,
   `ChannelStrip::chaseFrom`), which doesn't send them on: the strip learns from them which pedals its mute has to
-  release. A track that its mute button mutes the instrument leaves out, and its strip keeps its chase for unmuting
+  release. Its MIDI sends to other instruments and to ports get that chase too, as nothing else chases there
+  (`MidiSequencer::runEffects`), without the track's inserts. A track that its mute button mutes the instrument leaves
+  out, and its strip keeps its chase for unmuting
   ([automation.md](automation.md)). The instrument learns the button's state in each block from the automation that
   the track's strip plays there (`AutomationPlayer::buttonMuted`, `ChaseTrack::buttonMuted`), not from its own
   sequence, so after a mute button change the two agree in every block, also while the new sequences, automation and
@@ -111,7 +113,7 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   the block in which it is heard again, after its channel's values, and so is an instrument track heard again after
   playback moved or ran while it was soloed out or disabled ([track-list.md](track-list.md)). A stop where playback
   ended isn't a move: neither the sequencer nor the channel's automation chases again there. With Reset on Stop off, the
-  instrument keeps the controller values the parts played; with it on, instruments and open MIDI ports reset on the
+  instrument keeps the controller values the parts played, but those below; with it on, instruments and open MIDI ports reset on the
   first stopped block (midi.resetOnStop, [midi-output.md](midi-output.md)). The command thread indexes every kind of
   event, notes by channel and pitch, controller events by kind, of the whole track, of each part and of its sound slots'
   output events (`ChaseTrack`, `makeChaseTrack`), so the audio thread finds each kind's last event by binary search,
@@ -124,4 +126,20 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   another one) waits for the next jump; a new sequencer (a loaded project, a new track, an undo) chases once the cursor
   moves or playback starts, and editing a controller event before the cursor while stopped doesn't chase again. The
   index is rebuilt with every graph rebuild; caching it per channel can come when large projects need it.
+- **Controls put back to rest** (pp. 352, 1610): at a start, a locate, a cycle jump and a stop, the pedals that hold
+  notes (CC 64, 66 and 69), modulation (CC 1) and pitch bend that are away from rest and that nothing sets at that
+  sample go back to rest there, so that a pedal whose release playback jumped over doesn't hold the notes on. At an
+  instrument that is after the note-offs and before the note-ons; at a MIDI output port the resets go with the port's
+  last output, so after the note-ons that its other outputs have at that sample. `ControlReset`
+  (`src/engine/audio/transportjumps.h`) does it where the events arrive, over all their sources: in each
+  `InstrumentChannel`, and for each MIDI output port in `AudioEngine::sendToPorts`. What sets a control there is the
+  chase, a part's event or an automation lane; at a stop the automation lanes of these controls send their value again,
+  but not in a block with a MIDI reset (Reset on Stop), after which they stay at rest until playback starts or moves. A
+  control that MIDI input holds stays, on every instrument and port its track plays to (`MidiSequencer::liveControls`),
+  until the track stops playing that input (its monitoring ends or its input port changes); one that a muted, soloed-out
+  or disabled track's strip drops doesn't count. It is followed before the track's inserts, so an insert that changes
+  its MIDI channel or its controller hides it from the reset. A MIDI track's mute forgets the values it kept of them, so
+  that unmuting doesn't press them again. The setting `midi.neverResetChasedControllers` (Never Reset Chased
+  Controllers, off) turns all of this off. Tests: `tests/sequencing_tests.cpp`, `tests/midioutput_tests.cpp`,
+  `tests/midirecording_tests.cpp`.
 - Processors that follow the tempo read it from the transport block: the audio engine sets `TransportBlock::tempo` from the project's tempo map, which the render snapshot carries, at each block's position.

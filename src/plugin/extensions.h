@@ -695,6 +695,40 @@ namespace gnubase::plugin
 		~HostContextMenu() = default;
 	};
 
+	// GNUbase's menu with entries of the plugin's own, for editors that add theirs to the host's menu and let the host
+	// show it. The plugin hears through MenuPopup which one the user chose.
+	class HostMenuPopup
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.host-menu-popup"; }
+
+		// [main] Shows GNUbase's entries for the parameter (or the whole plugin: g_noParam) and `items` below them, at
+		// a position in the editor's window, in its pixels. Submenus in `items` are balanced, labels are valid UTF-8,
+		// and neither the items nor a label's bytes are more than 1024. Returns at once, without waiting for the user:
+		// the popup's id, which is never 0 and which no other popup of this plugin gets, or 0 if GNUbase shows none,
+		// and then a popup that is still open stays. A plugin has one popup at a time: a new one replaces it, also one
+		// without entries of the plugin (HostContextMenu::hostContextMenuPopup), and closing the editor closes it. The
+		// plugin then ignores what it hears of the old one.
+		virtual uint32_t popUpHostMenu(uint32_t param, const std::vector<MenuItem>& items, int32_t x, int32_t y) = 0;
+
+	protected:
+		~HostMenuPopup() = default;
+	};
+
+	class MenuPopup
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.menu-popup"; }
+
+		// [main] The popup closed, never from inside popUpHostMenu. `chosen` says that the user chose one of the
+		// plugin's entries, with that action; GNUbase runs its own entries itself and then only reports the closing.
+		// The plugin ignores the id of a popup that isn't its current one.
+		virtual void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept = 0;
+
+	protected:
+		~MenuPopup() = default;
+	};
+
 	// ---- What the host tells the plugin ----
 
 	class ThreadCheck

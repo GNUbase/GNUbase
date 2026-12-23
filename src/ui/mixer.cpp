@@ -284,6 +284,27 @@ namespace gnubase::ui
 			return *value;
 		}
 
+		// Shows a value on a strip's control with param.
+		void showParam(Rml::Element& control, const std::string& param, const Json& value)
+		{
+			if (control.GetTagName() == "select")
+			{
+				if (!value.is_null())
+					widgets::fill(control, channelstrip::choices(param),
+						value.is_string() ? value.get<std::string>() : std::to_string(value.get<int>()));
+			}
+			else if (value.is_boolean())
+			{
+				setChecked(control, value.get<bool>());
+			}
+			else if (value.is_number())
+			{
+				const std::string text = widgets::format(value.get<float>());
+				if (attribute(control, "value") != text)
+					control.SetAttribute("value", text);
+			}
+		}
+
 		// What a strip control's gesture changes, as EngineBinding::sendStep names it: the mixer's step owner, then
 		// e.g. "channel 5 volume". Each mixer has an owner of its own, so the others follow its steps (#716).
 		std::string stepKey(const std::string& owner, uint64_t channel, const std::string& param)
@@ -1162,6 +1183,8 @@ namespace gnubase::ui
 			}));
 		// A slot's plugin became ready or changed its latency: the overview shows what it reports now.
 		m_subscriptions.push_back(m_binding.on("plugin.changed", [this](const engine::Event&) { requestLatencies(); }));
+		// The automation moves the faders, knobs and buttons (reference manual p. 873, #2874).
+		m_subscriptions.push_back(m_binding.on("automation.values", [this](const engine::Event&) { showPlaying(); }));
 		// The lanes write passes run on: a W button shows writing while one of its lanes does (reference manual p.
 		// 871).
 		m_subscriptions.push_back(m_binding.on(
@@ -2771,6 +2794,79 @@ namespace gnubase::ui
 		return items;
 	}
 
+	void Mixer::showFader(Rml::Element& strip, const MixerChannel& channel)
+	{
+		// The fader of a channel or of a bus (p. 440): the channel's volume, or the bus's.
+		if (Rml::Element* fader = strip.QuerySelector("fader"))
+		{
+			const double volume = channel.channel != nullptr
+				? m_binding.playing(*channel.channel, "volume").at("volume").get<double>()
+				: channel.volume;
+			const std::string max = widgets::format(m_project.value("maxVolume", 6.0F));
+			if (attribute(*fader, "max") != max)
+				fader->SetAttribute("max", max);
+			// Not while the fader is ahead of the engine; a strip made again shows the engine's volume at once.
+			const std::string value = widgets::format(static_cast<float>(volume));
+			if (attribute(*fader, "value") != value &&
+				!(fader->HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, channel.id, "volume"))))
+				fader->SetAttribute("value", value);
+			showVolume(*fader);
+		}
+	}
+
+	void Mixer::showButton(Rml::Element& strip, uint64_t channel, const Json& json, const std::string& control)
+	{
+		Rml::Element* button = strip.QuerySelector("button[control=" + control + "]");
+		if (button == nullptr)
+			return;
+		bool checked = m_binding.playing(json, control).at(control).get<bool>();
+		bool defeated = json.at("soloDefeat").get<bool>();
+		if (control == "mute" || control == "solo")
+			if (const PendingClick* pending = pendingClick(channel, control))
+			{
+				checked = pending->checked;
+				defeated = pending->defeated;
+			}
+		button->SetClass("checked", checked);
+		if (control == "solo")
+			button->SetClass("defeated", defeated);
+	}
+
+	void Mixer::showPlaying()
+	{
+		bool shown = false;
+		for (const MixerChannel& channel : m_channels)
+		{
+			const std::set<std::string>& moved = m_binding.moved(channel.id);
+			const auto strip = m_stripOf.find(channel.id);
+			const Json* json = channel.channel != nullptr ? channel.channel : channel.bus;
+			if (moved.empty() || strip == m_stripOf.end() || strip->second == nullptr || json == nullptr)
+				continue;
+			shown = true;
+			if (moved.count("volume") != 0)
+				showFader(*strip->second, channel);
+			if (moved.count("mute") != 0)
+				showButton(*strip->second, channel.id, *json, "mute");
+			Rml::ElementList controls;
+			strip->second->QuerySelectorAll(controls, "[param]");
+			m_updating = true; // filling a drop-down list sends a change
+			for (Rml::Element* control : controls)
+			{
+				const std::string param = attribute(*control, "param");
+				const std::string key = param.substr(0, param.find('.'));
+				// Of a send, automation plays the level and the switches; the others may be the channel's
+				// (updateStrip).
+				const bool plays = key != "sends" || gnubase::text::endsWith(param, ".level") ||
+					gnubase::text::endsWith(param, ".on") || gnubase::text::endsWith(param, ".preFader");
+				if (moved.count(key) != 0 && plays && !m_binding.sending(stepKey(m_stepOwner, channel.id, param)))
+					showParam(*control, param, paramValue(m_binding.playing(*json, key), param));
+			}
+			m_updating = false;
+		}
+		if (const Rml::Element* strips = m_strips.get(); shown && strips != nullptr && strips->GetContext() != nullptr)
+			strips->GetContext()->RequestNextUpdate(0);
+	}
+
 	void Mixer::updateStrip(Rml::Element& strip, const MixerChannel& channel)
 	{
 		if (channel.bus != nullptr)
@@ -2810,21 +2906,7 @@ namespace gnubase::ui
 				image->SetAttribute("src", channel.picture);
 			}
 		}
-		// The fader of a channel or of a bus (p. 440): the channel's volume, or the bus's.
-		if (Rml::Element* fader = strip.QuerySelector("fader"))
-		{
-			const double volume =
-				channel.channel != nullptr ? channel.channel->at("volume").get<double>() : channel.volume;
-			const std::string max = widgets::format(m_project.value("maxVolume", 6.0F));
-			if (attribute(*fader, "max") != max)
-				fader->SetAttribute("max", max);
-			// Not while the fader is ahead of the engine; a strip made again shows the engine's volume at once.
-			const std::string value = widgets::format(static_cast<float>(volume));
-			if (attribute(*fader, "value") != value &&
-				!(fader->HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, channel.id, "volume"))))
-				fader->SetAttribute("value", value);
-			showVolume(*fader);
-		}
+		showFader(strip, channel);
 		const Json* values = channel.channel != nullptr ? channel.channel : channel.bus;
 		if (values == nullptr)
 			return;
@@ -2862,26 +2944,8 @@ namespace gnubase::ui
 			if (!typing && notes->GetValue() != json.value("notes", std::string()))
 				notes->SetValue(json.value("notes", std::string()));
 		}
-		const auto showButton = [this, &strip, &json, &channel](const char* name)
-		{
-			Rml::Element* button = strip.QuerySelector(std::string("button[control=") + name + "]");
-			if (button == nullptr)
-				return;
-			const std::string control = name;
-			bool checked = json.at(control).get<bool>();
-			bool defeated = json.at("soloDefeat").get<bool>();
-			if (control == "mute" || control == "solo")
-				if (const PendingClick* pending = pendingClick(channel.id, control))
-				{
-					checked = pending->checked;
-					defeated = pending->defeated;
-				}
-			button->SetClass("checked", checked);
-			if (control == "solo")
-				button->SetClass("defeated", defeated);
-		};
 		for (const char* control : {"mute", "solo", "listen"})
-			showButton(control);
+			showButton(strip, channel.id, json, control);
 		// Channel Configuration (reference manual p. 209): the channel's count, and only a mono or stereo
 		// channel switches.
 		if (Rml::Element* button = strip.QuerySelector("button[control=channelConfiguration]"))
@@ -2934,7 +2998,7 @@ namespace gnubase::ui
 						control->SetAttribute(name, *value);
 			if (control->HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, channel.id, param)))
 				continue; // the control is ahead of the engine
-			Json value = paramValue(json, param);
+			Json value = paramValue(m_binding.playing(json, param.substr(0, param.find('.'))), param);
 			if (param.rfind("sends.", 0) == 0)
 			{
 				const std::vector<std::string> keys = paramPath(param);
@@ -2944,7 +3008,7 @@ namespace gnubase::ui
 					const Json& send = json.at("sends").at(std::stoul(keys[1]) - 1);
 					const bool linked = send.value("linkPan", false);
 					if (linked)
-						value = json.at(field);
+						value = m_binding.playing(json, field).at(field);
 					setEnabled(*control,
 						!linked &&
 							hasPanner(m_project, {{"format", json.at("format")}, {"output", send.at("destination")}}));
@@ -2978,27 +3042,15 @@ namespace gnubase::ui
 						std::to_string(value.get<uint64_t>()));
 				}
 			}
-			else if (control->GetTagName() == "select" &&
-				(param.rfind("sends.", 0) != 0 || gnubase::text::endsWith(param, ".panner")))
-			{
-				if (!value.is_null())
-					widgets::fill(*control, channelstrip::choices(param),
-						value.is_string() ? value.get<std::string>() : std::to_string(value.get<int>()));
-			}
-			else if (control->GetTagName() == "select")
+			else if (control->GetTagName() == "select" && param.rfind("sends.", 0) == 0 &&
+				!gnubase::text::endsWith(param, ".panner"))
 			{
 				if (value.is_number())
 					widgets::fill(*control, destinations, std::to_string(value.get<uint64_t>()));
 			}
-			else if (value.is_boolean())
+			else
 			{
-				setChecked(*control, value.get<bool>());
-			}
-			else if (value.is_number())
-			{
-				const std::string text = widgets::format(value.get<float>());
-				if (attribute(*control, "value") != text)
-					control->SetAttribute("value", text);
+				showParam(*control, param, value);
 			}
 		}
 		m_updating = false;

@@ -699,6 +699,18 @@ TEST_CASE("a curve leaves its gaps empty: after a terminator, and in virgin terr
 	CHECK(lines() == Lines{{-1.0F, 450.0F}, {450.0F, 550.0F}, {650.0F, 750.0F}});
 	points[3].terminator = false;
 
+	// A level of its own before the first point, as a trim curve's 0 dB: the curve jumps to the point there.
+	curve.setLevelBefore(0.25);
+	curve.setPoints(points);
+	const Lines jumping = lines();
+	REQUIRE(jumping.size() == 5); // the jump is one of them
+	CHECK(jumping[0] == std::make_pair(-1.0F, 450.0F));
+	CHECK(jumping[2] == std::make_pair(450.0F, 550.0F));
+	curve.setPoints({});
+	CHECK(lines() == Lines{{-1.0F, 1201.0F}}); // and a level line without points
+	curve.setLevelBefore(std::nullopt);
+	CHECK(lines().empty());
+
 	// Virgin territory: no curve before the first point or after the last one.
 	curve.setVirginTerritory(true);
 	curve.setPoints(points);
