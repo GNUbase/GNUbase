@@ -146,6 +146,12 @@ TEST_CASE("notes become MIDI 1.0 messages", "[unit]")
 			midi1.bytes({packet(0x40E10000, 0x80000000), packet(0x40C10001, 0x05000203), packet(0x20B10164, 0),
 				packet(0x40914000, 0xFFFF0000)}) == Bytes{0xE10040, 0xB10002, 0xB12003, 0xC10500, 0xB10164, 0x91407F});
 	}
+	SECTION("a MIDI note keeps its velocity")
+	{
+		for (uint32_t velocity = 1; velocity < 128; ++velocity)
+			CHECK(midi1.bytes({midi(0x91, 62, velocity), midi(0x81, 62, velocity)}) ==
+				Bytes{0x913E00 | velocity, 0x813E00 | velocity});
+	}
 	SECTION("a reset forgets the notes")
 	{
 		midi1.converter.reset();
@@ -182,6 +188,11 @@ TEST_CASE("notes and their expression become MPE", "[unit]")
 		CHECK(mpe.bytes({midi(0xB0, 1, 100), midi(0xE3, 0, 64), midi(0xA0, 64, 90)}) ==
 			Bytes{0xB00164, 0xE00040, 0xD25A00});
 	}
+	SECTION("a MIDI 2.0 packet's note goes to a member channel, and a controller to the whole zone")
+	{
+		CHECK(mpe.bytes({packet(0x40914000, 0xFFFF0000), packet(0x40B10100, 0xFFFFFFFF), packet(0x40814000, 0)}) ==
+			Bytes{0xE30040, 0xD30000, 0xB34A40, 0x93407F, 0xB0017F, 0x834000});
+	}
 	SECTION("a free channel is the one unused for longest, and with none free the channel with the fewest notes")
 	{
 		CHECK(mpe.bytes({note(EventType::NoteOff, 1, -1, -1)}) == Bytes{0x813C00});
@@ -202,7 +213,8 @@ TEST_CASE("notes and their expression become MIDI 2.0 packets", "[unit]")
 	Converted midi2(Dialect::Midi2);
 	plugin::Event on = note(EventType::NoteOn, 5, 2, 60, 1.0);
 	on.data[0] = plugin::packNoteAttribute(0x11, 0xA000);
-	CHECK(midi2.packets({on}) == Packets{{0x40923C11, 0xFFFFA000}});
+	// The channel's bend range, 48 semitones, and the key's reset go first.
+	CHECK(midi2.packets({on}) == Packets{{0x40220007, 0x60000000}, {0x40F23C03, 0}, {0x40923C11, 0xFFFFA000}});
 	CHECK(midi2.packets({expression(NoteExpression::Tuning, 5, 0.0), expression(NoteExpression::Tuning, 5, 48.0),
 			  expression(NoteExpression::Pressure, 5, 1.0), expression(NoteExpression::Volume, 5, 0.25),
 			  expression(NoteExpression::Pan, 5, 0.5), expression(NoteExpression::Expression, 5, 0.0),
@@ -215,6 +227,44 @@ TEST_CASE("notes and their expression become MIDI 2.0 packets", "[unit]")
 			  packet(0x40210102, 0x12345678)}) ==
 		Packets{{0x40B10700, 0xFFFFFFFF}, {0x40E10000, 0x80000000}, {0x40C10000, 0x05000000}, {0x40D10000, 0x80000000},
 			{0x40210102, 0x12345678}});
+	CHECK(midi2.packets({midi(0x91, 60, 64), midi(0xA1, 60, 127), midi(0x81, 60, 64)}) ==
+		Packets{{0x40210007, 0x60000000}, {0x40F13C03, 0}, {0x40913C00, 0x80000000}, {0x40A13C00, 0xFFFFFFFF},
+			{0x40813C00, 0x80000000}});
+}
+
+TEST_CASE("a MIDI 2.0 note starts without the expression of the last note on its key", "[unit]")
+{
+	Converted midi2(Dialect::Midi2);
+	midi2.run({note(EventType::NoteOn, 1, 0, 60, 1.0), expression(NoteExpression::Tuning, 1, 2.0),
+		expression(NoteExpression::Volume, 1, 0.0), note(EventType::NoteOff, 1, -1, -1)});
+	CHECK(
+		midi2.packets({note(EventType::NoteOn, 2, 0, 60, 1.0)}) == Packets{{0x40F03C03, 0}, {0x40903C00, 0xFFFF0000}});
+	// While the last one still sounds, its end comes first.
+	CHECK(midi2.packets({note(EventType::NoteOn, 3, 0, 60, 1.0)}) ==
+		Packets{{0x40803C00, 0}, {0x40F03C03, 0}, {0x40903C00, 0xFFFF0000}});
+	// A packet's note keeps the controllers its source set ahead of it.
+	CHECK(midi2.packets({packet(0x40004007, 0x80000000), packet(0x40904000, 0xFFFF0000)}) ==
+		Packets{{0x40004007, 0x80000000}, {0x40904000, 0xFFFF0000}});
+}
+
+TEST_CASE("the range of MIDI 2.0's per-note pitch bend is set once for each channel and again after a reset", "[unit]")
+{
+	Converted midi2(Dialect::Midi2);
+	const auto ranges = [&midi2](int16_t channel, int16_t key)
+	{
+		Packets result;
+		for (const std::vector<uint32_t>& words : midi2.packets({note(EventType::NoteOn, -1, channel, key, 1.0)}))
+			if ((words[0] & 0xFFF0FFFFU) == 0x40200007U)
+				result.push_back(words);
+		return result;
+	};
+	CHECK(ranges(0, 60) == Packets{{0x40200007, 0x60000000}});
+	CHECK(ranges(0, 62).empty());
+	CHECK(ranges(15, 60) == Packets{{0x402F0007, 0x60000000}});
+	CHECK(ranges(15, 62).empty());
+	midi2.converter.reset();
+	CHECK(ranges(0, 60) == Packets{{0x40200007, 0x60000000}});
+	CHECK(ranges(15, 60) == Packets{{0x402F0007, 0x60000000}});
 }
 
 TEST_CASE("events that aren't for a note port are not converted", "[unit]")

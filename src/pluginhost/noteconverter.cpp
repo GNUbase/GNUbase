@@ -15,7 +15,7 @@ namespace gnubase::pluginhost
 		using plugin::EventType;
 		using plugin::NoteExpression;
 
-		constexpr double g_bendRange = 48.0; // semitones: MPE's default for member channels
+		constexpr uint32_t g_bendRange = 48; // semitones: MPE's default for member channels
 		constexpr uint32_t g_midi2Voice = 0x4U;
 		constexpr uint32_t g_midi1Packet = 0x2U; // a MIDI 1.0 channel voice message in a packet
 
@@ -92,6 +92,7 @@ namespace gnubase::pluginhost
 		m_lastUse.fill(0);
 		m_uses = 0;
 		m_zoneSent = false;
+		m_rangesSent = 0;
 	}
 
 	void NoteConverter::convert(const Event& event, plugin::EventList& out) noexcept
@@ -129,7 +130,7 @@ namespace gnubase::pluginhost
 		}
 	}
 
-	void NoteConverter::noteOn(const Event& event, plugin::EventList& out) noexcept
+	void NoteConverter::noteOn(const Event& event, plugin::EventList& out, bool fromPacket) noexcept
 	{
 		if (event.key < 0 || event.key > 127)
 			return;
@@ -154,6 +155,19 @@ namespace gnubase::pluginhost
 
 		if (m_dialect == Dialect::Midi2)
 		{
+			if (!fromPacket)
+			{
+				const uint32_t channelBit = 1U << voice.midiChannel;
+				if ((m_rangesSent & channelBit) == 0)
+				{
+					// Registered controller 0/7, the sensitivity of per-note pitch bend: semitones in the top 7 bits.
+					pushMidi2(event, 0x20, voice.midiChannel, 7, g_bendRange << 25U, out);
+					m_rangesSent |= channelBit;
+				}
+				// Per-note management, detach and reset: the key may still have the expression of its last note, whose
+				// release keeps it.
+				pushMidi2(event, 0xF0, voice.midiChannel, (uint32_t{voice.midiKey} << 8U) | 3U, 0, out);
+			}
 			// The orchestral articulation attribute goes along (#1862).
 			pushMidi2(event, 0x90, voice.midiChannel,
 				(uint32_t{voice.midiKey} << 8U) | plugin::noteAttributeType(event),
@@ -294,7 +308,7 @@ namespace gnubase::pluginhost
 			Event note = message(event, EventType::NoteOff);
 			note.channel = static_cast<int16_t>(channel);
 			note.key = static_cast<int16_t>(data1);
-			note.value = data2 / 127.0;
+			note.value = midi::scaleUp(data2, 7, 16) / 65535.0;
 			if (status == 0x90U && data2 > 0)
 			{
 				noteOn(note, out);
@@ -364,7 +378,7 @@ namespace gnubase::pluginhost
 			note.data[0] = plugin::packNoteAttribute(
 				static_cast<uint8_t>(event.data[0] & 0xFFU), static_cast<uint16_t>(event.data[1] & 0xFFFFU));
 			if (status == 0x90U)
-				noteOn(note, out);
+				noteOn(note, out, true);
 			else
 				noteOff(note, out);
 			return;

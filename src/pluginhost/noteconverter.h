@@ -14,7 +14,7 @@ namespace gnubase::pluginhost
 	// in the dialect it prefers, else in the richest it takes. Notes for a port that names none.
 	plugin::NotePortInfo::Dialect noteDialect(uint32_t dialects, plugin::NotePortInfo::Dialect preferred) noexcept;
 
-	// Turns one note port's events into MIDI for a plugin that takes no notes, with every format's adapter
+	// Turns one note port's events into MIDI for a plugin that takes no notes, for every format's adapter
 	// (docs/plugin-api.md, "Events and notes"): MIDI 1.0, MPE's lower zone or MIDI 2.0. Memory is part of the object,
 	// so converting is real-time safe.
 	//
@@ -27,7 +27,10 @@ namespace gnubase::pluginhost
 	//   and brightness are pitch bend over 48 semitones, channel pressure and CC 74 there. Messages for a whole channel
 	//   go to the zone's manager channel, 1.
 	// - MIDI 2.0: pressure is poly pressure, tuning is per-note pitch bend over 48 semitones and the other expressions
-	//   are registered per-note controllers. MIDI 1.0 messages are scaled up.
+	//   are registered per-note controllers. MIDI 1.0 messages are scaled up. Registered controller 0/7 sets the bend's
+	//   range before the first note on each channel. What is per note in MIDI 2.0 belongs to the key and outlasts the
+	//   note, so each note first detaches its key's last one and resets the key's controllers. Notes that come as
+	//   MIDI 2.0 packets pass as they are, since their source may have set their controllers ahead of them.
 	class NoteConverter
 	{
 	public:
@@ -37,7 +40,7 @@ namespace gnubase::pluginhost
 
 		explicit NoteConverter(plugin::NotePortInfo::Dialect dialect) noexcept : m_dialect(dialect) {}
 
-		// [audio] Forgets every voice, as the plugin did. The next event sets MPE's zone up again.
+		// [audio] Forgets every voice, as the plugin did. MPE's zone and MIDI 2.0's bend ranges are then set up again.
 		void reset() noexcept;
 
 		// [audio] Appends what the plugin gets for a note, expression, MIDI or MIDI 2.0 event; nothing for others.
@@ -53,7 +56,8 @@ namespace gnubase::pluginhost
 			uint8_t midiKey = 0;
 		};
 
-		void noteOn(const plugin::Event& event, plugin::EventList& out) noexcept;
+		// fromPacket: the note came as a MIDI 2.0 packet.
+		void noteOn(const plugin::Event& event, plugin::EventList& out, bool fromPacket = false) noexcept;
 		void noteOff(const plugin::Event& event, plugin::EventList& out) noexcept;
 		void expression(const plugin::Event& event, plugin::EventList& out) const noexcept;
 		void midi1(const plugin::Event& event, plugin::EventList& out) noexcept;
@@ -68,5 +72,6 @@ namespace gnubase::pluginhost
 		std::array<uint32_t, 16> m_lastUse{}; // MPE: when a note last started on each channel
 		uint32_t m_uses = 0;
 		bool m_zoneSent = false;
+		uint32_t m_rangesSent = 0; // MIDI 2.0: a bit for each channel whose per-note bend range is set
 	};
 }

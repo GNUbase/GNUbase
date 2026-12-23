@@ -36,7 +36,12 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 
   Expressions that would change every note of a MIDI 1.0 channel are dropped. A note that starts on a channel and key
   that already sound ends that note first, and a note-off for a note that doesn't sound sends nothing. The first event
-  after activation or a reset sets the MPE zone up (RPN 6).
+  after activation or a reset sets the MPE zone up (RPN 6). In MIDI 2.0, the first note on each channel after
+  activation or a reset first sets the range of its per-note pitch bend to 48 semitones (registered controller 0/7), as
+  MIDI 2.0 has no default for it. Per-note controllers and pitch bend stay set for a key after its note ends, so a
+  per-note management message (detach and reset) goes before every note-on: the new note starts with the defaults and
+  the last one's release keeps its expression. Notes that come as MIDI 2.0 packets get neither message, since their
+  source may have set their controllers ahead of them.
 - **Extensions:** audio ports (mono, stereo, surround and ambisonic layouts, with the main and optional flags; a
   surround port whose CLAP channel map is not strictly ascending is reported as `Other`, since the wrapper's speaker
   masks are in WAVE order), configurable audio ports (mono and stereo requests, surround speaker masks as channel maps

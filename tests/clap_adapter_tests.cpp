@@ -3572,11 +3572,13 @@ TEST_CASE("a CLAP plugin that takes no notes gets them in a MIDI dialect it take
 		runner.process();
 		const std::scoped_lock lock(recorder::g_record.mutex);
 		const std::vector<recorder::Recorded>& in = recorder::g_record.events;
-		REQUIRE(in.size() == 2);
+		REQUIRE(in.size() == 4);
 		CHECK(in[0].event.header.type == CLAP_EVENT_MIDI2);
-		CHECK(in[0].event.midi2.data[0] == 0x40913C00);
-		CHECK(in[0].event.midi2.data[1] == 0xFFFF0000);
-		CHECK(in[1].event.midi2.data[0] == 0x40813C00);
+		CHECK(in[0].event.midi2.data[0] == 0x40210007); // the bend range
+		CHECK(in[1].event.midi2.data[0] == 0x40F13C03); // the key's reset
+		CHECK(in[2].event.midi2.data[0] == 0x40913C00);
+		CHECK(in[2].event.midi2.data[1] == 0xFFFF0000);
+		CHECK(in[3].event.midi2.data[0] == 0x40813C00);
 	}
 }
 
