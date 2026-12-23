@@ -299,6 +299,24 @@ TEST_CASE("the drum machine panel renames, copies, cuts, pastes, resets and load
 	REQUIRE(f.app.waitUntil(
 		[&] { return f.elements(Fixture::pad(37) + " .drum-pad-name").at(0).value("text", "") == "Rim"; }));
 
+	// Enter left the field, so Space starts and stops playback instead of typing, and Escape leaves it without a new
+	// name (#2963).
+	const auto spacePlays = [&]
+	{
+		for (const bool playing : {true, false})
+		{
+			f.app.ui().key(std::nullopt, "Space");
+			REQUIRE(f.app.waitUntil([&] { return f.app.call("transport.get").at("playing") == playing; }));
+		}
+	};
+	spacePlays();
+	f.click("#drum-pad-name");
+	f.app.ui().text(std::nullopt, "Shot");
+	f.app.ui().key(std::nullopt, "Escape");
+	CHECK(f.elements("#drum-pad-name").at(0).at("attributes").at("value") == "Rim");
+	spacePlays();
+	CHECK(f.padName(37) == "Rim");
+
 	// Set Color: the project's colors, the first after No Color; the pad shows it in its strip.
 	const std::string first = f.app.call("project.get").at("colors").at(0).at("color").get<std::string>();
 	f.choose("#drum-pad-color", 1);

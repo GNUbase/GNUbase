@@ -13,6 +13,11 @@
 #include <string>
 #include <vector>
 
+namespace Rml
+{
+	class ElementFormControlInput;
+}
+
 namespace gnubase::ui
 {
 	// The automation panel (#123, docs/features/automation-panel.md, reference manual pp. 882-894): its Operations and
@@ -51,7 +56,9 @@ namespace gnubase::ui
 		// What the R and W buttons for all tracks show, from project.get.
 		void requestSwitches();
 		void showSwitches(const engine::Json& project);
-		void switchAll(const std::string& what, bool on); // what: "read" or "write"
+		void switchAll(const std::string& what, bool on);     // what: "read" or "write"
+		void showNumber(Rml::ElementFormControlInput& field); // the field's setting
+		void sendNumber(Rml::ElementFormControlInput& field); // what was typed, if it changes the setting
 		void function(const std::string& name);
 
 		EngineBinding& m_binding;
@@ -63,7 +70,8 @@ namespace gnubase::ui
 		std::string m_page = "operations";
 		engine::Json m_suspendRead = engine::Json::array(); // the suspended groups, as automation.get has them
 		engine::Json m_suspendWrite = engine::Json::array();
-		int m_suspendsOut = 0;  // the panel's changes of the lists not answered yet
+		int m_suspendsOut = 0;                            // the panel's changes of the lists not answered yet
+		engine::Json m_settings = engine::Json::object(); // as shown last
 		bool m_showing = false; // the panel shows the settings itself: no change goes back to the engine
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went

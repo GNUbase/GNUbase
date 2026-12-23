@@ -8,6 +8,7 @@
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/Traits.h>
 
 #include <algorithm>
@@ -155,6 +156,22 @@ namespace gnubase::ui
 				return std::nullopt;
 			return value;
 		}
+
+		// The Settings page's number fields.
+		constexpr std::array<const char*, 3> g_numberFields = {"returnTime", "reductionLevel", "spikeDetectionRange"};
+
+		std::string shownNumber(const Json& settings, const std::string& name)
+		{
+			return widgets::format(static_cast<float>(settings.value(name, 0.0)));
+		}
+
+		Rml::ElementFormControlInput* numberField(Rml::Element& element)
+		{
+			const auto name = element.GetAttribute<Rml::String>("setting", "");
+			return std::find(g_numberFields.begin(), g_numberFields.end(), name) != g_numberFields.end()
+				? rmlui_dynamic_cast<Rml::ElementFormControlInput*>(&element)
+				: nullptr;
+		}
 	}
 
 	AutomationPanel::AutomationPanel(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
@@ -173,6 +190,8 @@ namespace gnubase::ui
 		{
 			m_root->AddEventListener(Rml::EventId::Click, this);
 			m_root->AddEventListener(Rml::EventId::Change, this);
+			m_root->AddEventListener(Rml::EventId::Blur, this, true);    // blur doesn't bubble
+			m_root->AddEventListener(Rml::EventId::Keydown, this, true); // before the number fields take Escape
 		}
 		// The Operations page's write mode, Trim and Fill controls and the Settings page follow the settings, whichever
 		// client changed them; the panel's own state follows ui.automationPanel, so MCP and Lua switch the view and the
@@ -215,14 +234,36 @@ namespace gnubase::ui
 		{
 			m_root->RemoveEventListener(Rml::EventId::Click, this);
 			m_root->RemoveEventListener(Rml::EventId::Change, this);
+			m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
+			m_root->RemoveEventListener(Rml::EventId::Keydown, this, true);
 		}
 	}
 
 	void AutomationPanel::ProcessEvent(Rml::Event& event)
 	{
-		const Rml::Element* target = event.GetTargetElement();
+		Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || !m_root)
 			return;
+		if (Rml::ElementFormControlInput* field = numberField(*target))
+		{
+			// Enter and Escape leave the field; leaving it sends what was typed, which Escape takes back first (#2963).
+			if (event.GetId() == Rml::EventId::Blur)
+			{
+				sendNumber(*field);
+			}
+			else if (event.GetId() == Rml::EventId::Change && event.GetParameter<bool>("linebreak", false))
+			{
+				field->Blur();
+			}
+			else if (event.GetId() == Rml::EventId::Keydown &&
+				event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_ESCAPE)
+			{
+				showNumber(*field);
+				field->Blur();
+				event.StopPropagation();
+			}
+			return;
+		}
 		if (event.GetId() == Rml::EventId::Click)
 		{
 			for (const Rml::Element* up = target; up != nullptr; up = up->GetParentNode())
@@ -301,12 +342,26 @@ namespace gnubase::ui
 			return;
 		if (target->GetAttribute<Rml::String>("type", "") == "checkbox")
 			changeSetting(name, target->HasAttribute("checked"));
-		else if (const auto value = number(event.GetParameter<Rml::String>("value", "")); value.has_value())
-			changeSetting(name, *value);
 		else if (target->GetTagName() == "select")
 			changeSetting(name, event.GetParameter<Rml::String>("value", ""));
-		else // a text field whose text isn't a number: the engine would refuse it, so show the setting as it is
-			requestSettings();
+	}
+
+	void AutomationPanel::showNumber(Rml::ElementFormControlInput& field)
+	{
+		const auto name = field.GetAttribute<Rml::String>("setting", "");
+		field.SetValue(shownNumber(m_settings, name));
+	}
+
+	void AutomationPanel::sendNumber(Rml::ElementFormControlInput& field)
+	{
+		const auto name = field.GetAttribute<Rml::String>("setting", "");
+		const std::string text = field.GetValue();
+		if (text == shownNumber(m_settings, name))
+			return; // as shown, which may have fewer decimals than the setting
+		if (const auto value = number(text); value.has_value() && *value != m_settings.value(name, 0.0))
+			changeSetting(name, *value);
+		else
+			showNumber(field);
 	}
 
 	void AutomationPanel::requestSettings()
@@ -324,6 +379,7 @@ namespace gnubase::ui
 		if (!m_root)
 			return;
 		Rml::Element& root = *m_root.get();
+		const Json before = std::exchange(m_settings, settings);
 		// What is shown here mustn't go back to the engine as a change: an older answer would undo a click whose
 		// automation.set is still on its way.
 		m_showing = true;
@@ -347,10 +403,11 @@ namespace gnubase::ui
 			if (Rml::Element* control = settingControl(root, name))
 				if (auto* select = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(control))
 					select->SetValue(settings.value(name, std::string()));
-		for (const char* name : {"returnTime", "reductionLevel", "spikeDetectionRange"})
+		for (const char* name : g_numberFields)
 			if (Rml::Element* control = settingControl(root, name))
-				if (auto* input = rmlui_dynamic_cast<Rml::ElementFormControlInput*>(control))
-					input->SetValue(widgets::format(static_cast<float>(settings.value(name, 0.0))));
+				if (Rml::ElementFormControlInput* field = numberField(*control); field != nullptr &&
+					(!field->IsPseudoClassSet("focus") || field->GetValue() == shownNumber(before, name)))
+					showNumber(*field); // what the user is typing stays
 		m_showing = false;
 	}
 
