@@ -202,6 +202,8 @@ its old sample (#2541).
   with a range, p. 889), `range.delete` (also without `time`, so `range.cut` too, Flatten Chain and what a range move
   cuts out), `range.move` without `copy` and `range.insertSilence` on the lanes of their tracks, automation following
   events that move points (`followsEvents`), and `track.import` at another position or with a range (the file's lanes).
+  `automation.fillGaps` freezes it in the lanes that have a gap to fill, so that the gap plays the value it is filled
+  with ([automation-panel.md](automation-panel.md)).
   A lane that froze is announced (`automationLane.changed`) even where the edit then finds nothing to change. Copying
   leaves the trim curve in the source lane and takes the curve it plays: `range.copy`, `range.cut`, `range.move` with
   `copy`, `automation.copy` and Flatten Chain keep the trim in what they paste, and a paste (`range.paste`,
@@ -452,8 +454,8 @@ Nothing of the CC automation input (#2502, #2542) is left open.
   automationPoint.add, set and remove edit the trim curve while Trim is on for a track or for all, with `trim` either
   way, on volume lanes only and within the range, and that Delete Automation in Range, Delete Time, Insert Silence,
   automation following a moved part and a track import at the cursor or with a range freeze the trim curve first,
-  leaving other tracks' lanes alone. `range.move` within a track and `range.cut` with `range.paste` keep the values the
-  lane played, `automation.copy` with `automation.paste` too, on the same lane and onto one with a trim curve of its
+  leaving other tracks' lanes alone, and that Fill Gaps freezes it in the lanes it fills only. `range.move` within a
+  track and `range.cut` with `range.paste` keep the values the lane played, `automation.copy` with `automation.paste` too, on the same lane and onto one with a trim curve of its
   own, and a freeze is announced where the edit changes nothing else. `tests/automationwrite_tests.cpp` checks
   `writingDeltas` (the deviation from the previous curve, in trim mode and without automation) and that
   `automation.syncLaps` ends a pass after a cycle lap and after the chain's own arranger turn without a next write;

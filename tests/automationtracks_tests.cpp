@@ -1675,6 +1675,12 @@ TEST_CASE("with Trim on, an automation track shows the trim curve in its middle 
 	{
 		const auto position = [&] { return f.app.call("history.get").at("position").get<int64_t>(); };
 		int64_t before = position();
+		// Sideways along the line it changes nothing, and the point previewed at the start goes again.
+		f.drag(f.x(1.0), f.y(volume, 0.5), f.x(2.0), f.y(volume, 0.5));
+		CHECK(f.curve("trim-curve", volume).empty());
+		CHECK(position() == before);
+		CHECK(trim().empty());
+
 		f.drag(f.x(2.0), f.y(volume, 0.5), f.x(2.5), f.y(volume, 0.6));
 		REQUIRE(f.app.waitUntil([&] { return trim().size() == 1; }));
 		CHECK(position() == before + 1);

@@ -2592,6 +2592,15 @@ namespace gnubase::engine
 			{
 				if (!contains(tracks, lane.track))
 					continue;
+				// A gap plays the value it is filled with, not that value trimmed; lanes without one keep their trim.
+				if (!lane.trim.empty())
+				{
+					const std::vector<AutomationPoint> played = playedCurve(project, lane);
+					if (std::adjacent_find(played.begin(), played.end(),
+							[](const AutomationPoint& end, const AutomationPoint& next)
+							{ return end.terminator && next.position.value != end.position.value; }) != played.end())
+						freezeLaneTrim(project, lane);
+				}
 				std::vector<AutomationPoint*> sorted;
 				sorted.reserve(lane.points.size());
 				for (auto& [id, point] : lane.points)
@@ -4639,7 +4648,9 @@ namespace gnubase::engine
 				"channel's CC 7 and CC 10 lanes that play on its MIDI channel get its midiVolume and midiPan "
 				"(channel.set, 0 to "
 				"1 as the lane's values) when they are set, and other lanes of MIDI controllers, pitch bend and "
-				"pressure, which have no static value, keep the terminator's value. Gaps before a lane's first and "
+				"pressure, which have no static value, keep the terminator's value. A lane with a gap to fill gets "
+				"its trim curve frozen first (automation.freezeTrim), so that the gap plays that value; lanes without "
+				"one keep theirs. Gaps before a lane's first and "
 				"after its last point (virgin territory, automation.set) stay. Returns how many gaps it filled; with "
 				"none it changes nothing and leaves no undo step.",
 				schema({{"tracks", {{"type", "array"}, {"items", integer()}}}, {"currentValue", {{"type", "boolean"}}}},
