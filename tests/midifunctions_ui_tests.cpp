@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -70,7 +71,7 @@ namespace
 			return added;
 		}
 
-		Json elements(const std::string& selector) { return app.ui().dom(std::nullopt, selector, 0).at("elements"); }
+		Json elements(const std::string& selector) { return app.ui().dom(window, selector, 0).at("elements"); }
 
 		bool shown(const std::string& selector)
 		{
@@ -94,7 +95,7 @@ namespace
 		{
 			INFO(selector);
 			REQUIRE(app.waitUntil([&] { return shown(selector); }));
-			app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+			app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
@@ -104,7 +105,7 @@ namespace
 			click("#menu-bar button[menu=midi-menu]");
 			if (functions)
 			{
-				app.ui().move(std::nullopt, {"#midi-functions-submenu", 0, std::nullopt});
+				app.ui().move(window, {"#midi-functions-submenu", 0, std::nullopt});
 				app.shell().step(std::chrono::milliseconds(0));
 			}
 			click("menuitem[command=\"" + command + "\"]");
@@ -114,8 +115,8 @@ namespace
 		void write(const std::string& selector, const std::string& value)
 		{
 			click(selector);
-			app.ui().key(std::nullopt, "Mod+A");
-			app.ui().text(std::nullopt, value);
+			app.ui().key(window, "Mod+A");
+			app.ui().text(window, value);
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
@@ -124,7 +125,7 @@ namespace
 		{
 			click(select);
 			for (int i = 0; i < down; ++i)
-				app.ui().key(std::nullopt, "Down");
+				app.ui().key(window, "Down");
 			click(select);
 		}
 
@@ -174,7 +175,32 @@ namespace
 
 		size_t count(const char* kind) { return app.call("project.get").at(kind).size(); }
 
+		// Opens the part in the editor window, whose menus and dialogs the helpers use from now on.
+		// It keeps the part when another one is selected in the project window.
+		void openEditor()
+		{
+			app.call("editor.set", {{"editor", "window"}, {"keepContents", true}});
+			app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part})}});
+			REQUIRE(app.waitUntil([this] { return app.appUi().editorWindow() != nullptr; }));
+			window = app.appUi().editorWindowId();
+			app.appUi().docking().setVisible("editorWindow", "menuBar", true);
+			REQUIRE(app.waitUntil([this] { return shown("#menu-bar button[menu=midi-menu]"); }));
+		}
+
+		// Selects notes of the part in the editor window.
+		void selectNotes(const std::vector<uint64_t>& ids)
+		{
+			Json selection = Json::array();
+			for (const uint64_t id : ids)
+				selection.push_back({{"part", part}, {"note", id}});
+			app.call("editor.set", {{"editor", "window"}, {"selection", selection}});
+			REQUIRE(app.waitUntil([&] { return elements(".key-note.selected").size() == ids.size(); }));
+		}
+
+		size_t steps() { return app.call("history.get").at("position").get<size_t>(); }
+
 		test::UiApp app{{1024, 720}};
+		std::optional<ui::WindowId> window; // where the helpers click, by default the project window
 		ui::EventDisplay& display;
 		uint64_t track = 0;
 		uint64_t part = 0;
@@ -295,6 +321,132 @@ TEST_CASE("MIDI > Functions take an editor's selected notes, its length quantize
 	f.app.shell().step(std::chrono::milliseconds(0));
 	f.app.keys().run("midi.functionsFixedLengths", Json::object(), *window, zone);
 	CHECK(f.are("length", {g_quarter, g_quarter, g_quarter}));
+}
+
+TEST_CASE("the editor window's MIDI menu edits the notes selected there, one undo step each", "[ui]")
+{
+	// #2899: not the project window's selected parts.
+	Fixture f;
+	const uint64_t other = f.addPart(g_bar, {{0, 60}, {g_quarter, 64}});
+	f.display.select({other});
+	f.openEditor();
+	f.selectNotes({f.notes[0], f.notes[1]});
+	const auto untouched = [&]
+	{
+		CHECK(f.values("length", other) == std::vector<int64_t>{g_quarter / 2, g_quarter / 2});
+		CHECK(f.values("pitch", other) == std::vector<int64_t>{60, 64});
+	};
+
+	size_t before = f.steps();
+	f.menu("midi.functionsFixedLengths", true);
+	CHECK(f.are("length", {g_quarter / 4, g_quarter / 4, g_quarter / 2}));
+	CHECK(f.steps() == before + 1);
+	untouched();
+
+	// Transpose Setup opens over the editor window.
+	before = f.steps();
+	f.dialog("midi.transposeSetup", "Transpose Setup");
+	CHECK(f.app.ui().dom(std::nullopt, "#midi-function", 0).at("elements").empty());
+	f.write("#midi-function-semitones", "2");
+	f.ok();
+	CHECK(f.are("pitch", {62, 66, 67}));
+	CHECK(f.steps() == before + 1);
+	untouched();
+
+	// Without a selected note, every note of the parts it edits.
+	f.selectNotes({});
+	before = f.steps();
+	f.menu("midi.functionsFixedLengths", true);
+	CHECK(f.are("length", {g_quarter / 4, g_quarter / 4, g_quarter / 4}));
+	CHECK(f.steps() == before + 1);
+	untouched();
+}
+
+TEST_CASE("the editor window's MIDI menu opens its other dialogs over it and its parts in another editor", "[ui]")
+{
+	// #2899. The other track is selected in the project window, its part too.
+	Fixture f;
+	const uint64_t otherTrack = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t other = f.app.call("midiPart.add", {{"track", otherTrack}, {"position", 0}, {"length", g_bar}})
+							   .at("part")
+							   .at("id")
+							   .get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("midiParts").size() == 2; }));
+	f.display.select({other});
+	f.openEditor();
+	f.selectNotes({f.notes[0]});
+
+	const auto closes = [&](const std::string& dialog)
+	{
+		INFO(dialog);
+		REQUIRE(f.app.waitUntil([&] { return f.shown(dialog); }));
+		CHECK(f.app.ui().dom(std::nullopt, dialog, 0).at("elements").empty());
+		f.app.ui().key(f.window, "Escape");
+		REQUIRE(f.app.waitUntil([&] { return f.elements(dialog).empty(); }));
+	};
+	f.menu("midi.ruleEditor");
+	closes("#rule-editor");
+	f.menu("midi.articulationMapSetup");
+	REQUIRE(f.app.waitUntil([&] { return f.shown("#articulation-maps-dialog"); }));
+	const ui::Window* window = f.app.shell().find(f.app.appUi().editorWindowId());
+	REQUIRE(window != nullptr);
+	Rml::ElementDocument* setup = nullptr;
+	for (int i = 0; i < window->context().GetNumDocuments(); ++i)
+		if (window->context().GetDocument(i)->GetElementById("articulation-maps-dialog") != nullptr)
+			setup = window->context().GetDocument(i);
+	REQUIRE(setup != nullptr);
+	CHECK(setup->GetAttribute<uint64_t>("track", 0) == f.track); // the edited part's, not the one selected
+	setup->Close();
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// Calculate Tempo takes the editor's part; the other one has no notes.
+	const size_t before = f.steps();
+	f.menu("midi.calculateTempo", true);
+	REQUIRE(f.app.waitUntil([&] { return f.shown("#calculate-tempo-dialog"); }));
+	CHECK(f.app.ui().dom(std::nullopt, "#calculate-tempo-dialog", 0).at("elements").empty());
+	f.click("#calculate-tempo-dialog button[result=ok]");
+	CHECK(f.app.waitUntil([&] { return f.steps() == before + 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#calculate-tempo-dialog").empty(); }));
+
+	// The part and the selected note stay when another editor shows them.
+	for (const auto& [command, content] : {std::pair{"editor.openList", "list"}, std::pair{"editor.openDrum", "drum"},
+			 std::pair{"editor.openKey", "key"}})
+	{
+		INFO(command);
+		f.menu(command);
+		const auto view = [&] { return f.app.call("editor.get", {{"editor", "window"}}); };
+		REQUIRE(f.app.waitUntil([&, wanted = std::string(content)] { return view().at("content") == wanted; }));
+		CHECK(view().at("parts") == Json::array({f.part}));
+		CHECK(view().at("selection").size() == 1);
+	}
+}
+
+TEST_CASE("the editor window's Edit menu resets quantized notes and opens the quantize panel", "[ui]")
+{
+	// #2899, reference manual pp. 367-368.
+	Fixture f;
+	f.app.call("note.set",
+		{{"part", f.part},
+			{"notes",
+				{{{"id", f.notes[0]}, {"position", g_quarter / 16}},
+					{{"id", f.notes[1]}, {"position", g_quarter + 1}}}}});
+	f.openEditor();
+	f.selectNotes({f.notes[0]});
+	const auto edit = [&](const std::string& command)
+	{
+		f.click("#menu-bar button[menu=edit-menu]");
+		f.click("#edit-menu menuitem[command=\"" + command + "\"]");
+	};
+	edit("edit.quantize");
+	CHECK(f.are("position", {0, g_quarter + 1, 2 * g_quarter}));
+	edit("edit.resetQuantize");
+	CHECK(f.are("position", {g_quarter / 16, g_quarter + 1, 2 * g_quarter}));
+
+	std::vector<ui::WindowId> raised;
+	f.app.shell().onRaise([&raised](ui::WindowId id) { raised.push_back(id); });
+	edit("window.quantizePanel");
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().docking().showing("quantize"); }));
+	CHECK(raised == std::vector<ui::WindowId>{f.app.main().id()});
 }
 
 TEST_CASE(

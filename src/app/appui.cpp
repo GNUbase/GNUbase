@@ -277,8 +277,8 @@ namespace gnubase::app
 			{"edit.toRealCopy", "Converts the selected shared copies to real copies.", nullptr},
 			// Tempo detection and tempo from MIDI (docs/features/tempo-detection.md).
 			{"tempo.detection", "Opens the Tempo Detection dialog for the selected audio event or MIDI part.", nullptr},
-			{"midi.calculateTempo", "Opens the Calculate Tempo from MIDI Events dialog for the selected MIDI parts.",
-				nullptr},
+			{"midi.calculateTempo",
+				"Opens the Calculate Tempo from MIDI Events dialog for the edited or selected MIDI parts.", nullptr},
 			// Process Tempo, Process Bars and warp markers (docs/features/time-warp.md).
 			{"tempo.openProcessTempo", "Opens the Process Tempo dialog for the locator range.", nullptr},
 			{"tempo.openProcessBars", "Opens the Process Bars dialog.", nullptr},
@@ -3728,17 +3728,38 @@ namespace gnubase::app
 		m_keys.bind({"Return", "editor.openClose", engine::Json::object(), "project"});
 		// The MIDI menu's Open Key Editor (reference manual p. 1189), Open Drum Editor (p. 1221) and Open List Editor
 		// (Mod+G, p. 1243): the selected MIDI parts in the editor window, with that editor.
+		const auto editsMidi = [this] // whether the editor window shows MIDI parts
+		{
+			const auto view = m_editorViews.find("window");
+			return view != m_editorViews.end() && view->value("open", false) &&
+				view->value("content", std::string()) != "audioPart";
+		};
 		for (const auto& [command, content, description] : {
-				 std::tuple{"editor.openKey", "key", "Opens the selected MIDI parts in the key editor window."},
-				 std::tuple{"editor.openDrum", "drum", "Opens the selected MIDI parts in the drum editor window."},
-				 std::tuple{"editor.openList", "list", "Opens the selected MIDI parts in the list editor window."},
+				 std::tuple{"editor.openKey", "key",
+					 "Opens the selected MIDI parts, or in the editor window its parts, in the key editor window."},
+				 std::tuple{"editor.openDrum", "drum",
+					 "Opens the selected MIDI parts, or in the editor window its parts, in the drum editor window."},
+				 std::tuple{"editor.openList", "list",
+					 "Opens the selected MIDI parts, or in the editor window its parts, in the list editor window."},
 			 })
-			m_keys.add({command, description, [this, content = std::string(content)](ui::Window&, Rml::Element*)
+		{
+			m_keys.add({command, description,
+				[this, editsMidi, content = std::string(content)](ui::Window& window, Rml::Element*)
 				{
+					// From the editor window's own MIDI menu (#2899): its parts, active part and selection stay.
+					if (window.id() == m_editor.window)
+					{
+						if (editsMidi())
+							m_binding.send("editor.set", {{"editor", "window"}, {"content", content}});
+						return;
+					}
 					const std::vector<uint64_t> parts = selected("midiParts");
 					if (!parts.empty())
 						openEditor("window", parts, content);
 				}});
+			m_keys.enableWhen(command, [this, editsMidi](ui::Window& window, Rml::Element*)
+				{ return window.id() == m_editor.window ? editsMidi() : !selected("midiParts").empty(); });
+		}
 		// Edit In-Place (Mod+Shift+I, reference manual p. 1261) opens or closes the in-place editors of the selected
 		// MIDI and instrument tracks, MIDI > Open In-Place Editor opens them (p. 1259). Both wait for such a track to
 		// be selected.
@@ -4807,6 +4828,12 @@ namespace gnubase::app
 			m_sampleEditor.editor->process(id.substr(5));
 			return;
 		}
+		if (id == "midi.calculateTempo")
+		{
+			if (m_eventDisplay)
+				m_eventDisplay->calculateTempo(midiTargetParts(window, zone), window.context());
+			return;
+		}
 		// Delete removes the selected markers, tempo, time signature or arranger events, which the project
 		// window selects instead of events.
 		if (id == "edit.delete" && m_markerLines && m_markerLines->removeSelected())
@@ -4872,6 +4899,8 @@ namespace gnubase::app
 		}
 		if (window.id() == m_sampleEditor.window && m_sampleEditor.editor && ui::SampleEditor::isProcessCommand(id))
 			return m_sampleEditor.editor->canProcess();
+		if (id == "midi.calculateTempo")
+			return !midiTargetParts(window, zone).empty();
 		// A focused key editor with a selection enables Cut, Copy, Mute and Unmute for its notes (#2342), and Paste
 		// with notes on the clipboard and an editable part at the project cursor; a focused controller lane Cut, Copy
 		// and Paste for its events (#2866); the project window's selected events otherwise.

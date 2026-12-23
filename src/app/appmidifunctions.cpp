@@ -117,6 +117,14 @@ namespace gnubase::app
 		}
 	}
 
+	std::vector<uint64_t> AppUi::midiTargetParts(ui::Window& window, Rml::Element* zone) const
+	{
+		std::vector<uint64_t> parts;
+		for (const auto& [part, notes] : quantizeTarget(window, zone).parts)
+			parts.push_back(part);
+		return parts;
+	}
+
 	void AppUi::openArticulationMaps(ui::Window& window, uint64_t track)
 	{
 		const Json project = m_eventDisplay ? m_eventDisplay->project() : Json();
@@ -124,7 +132,15 @@ namespace gnubase::app
 		if (project.is_object())
 			for (const Json& each : project.value("tracks", Json::array()))
 				types[each.at("id").get<uint64_t>()] = each.value("type", std::string());
-		if (track == 0)
+		// From the editor window (#2899) for the track it edits, not one selected in the project window.
+		if (track == 0 && window.id() == m_editor.window)
+		{
+			const auto view = m_editorViews.find("window");
+			const uint64_t active = view != m_editorViews.end() ? view->value("activeTrack", uint64_t{0}) : 0;
+			if (types[active] == "midi" || types[active] == "instrument")
+				track = active;
+		}
+		else if (track == 0)
 			for (const uint64_t selected : m_trackList ? m_trackList->selection() : std::vector<uint64_t>())
 				if (types[selected] == "midi" || types[selected] == "instrument")
 				{
@@ -179,7 +195,7 @@ namespace gnubase::app
 			return std::make_pair(target, parameters);
 		};
 		const auto hasTarget = [this](ui::Window& window, Rml::Element* zone)
-		{ return !quantizeTarget(window, zone).parts.empty(); };
+		{ return !midiTargetParts(window, zone).empty(); };
 
 		for (const MidiFunction& each : g_midiFunctions)
 		{
@@ -331,7 +347,8 @@ namespace gnubase::app
 		// The articulation map setup (#175, pp. 1264-1283, docs/features/articulation-maps.md), and the file dialogs of
 		// its Import Map and Export Map.
 		m_keys.add({"midi.articulationMapSetup",
-			"Opens the articulation map setup, for the selected MIDI or instrument track if there is one.",
+			"Opens the articulation map setup, for the selected MIDI or instrument track if there is one, or in the "
+			"editor window the track it edits.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openArticulationMaps(window, 0); }});
 		m_lua.addFunction("ui.importArticulationMap",
 			[this](const Json& /*parameters*/)

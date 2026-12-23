@@ -154,6 +154,9 @@ Functions that edit MIDI parts as a whole (#133, #838).
   enables the fields the chosen settings use. Their titles, field labels, note names, scales, options and validation
   messages come from the string table (`midiFunctions.*`, [localization.md](localization.md)); an engine error stays in
   a `data-i18n-user` span.
+- **In the editor window** (#2899) the MIDI menu has the items that take edited notes and parts
+  ([main-menu.md](main-menu.md)): they run on the notes selected there, or without any on those of the editable parts,
+  and their dialogs open over that window.
 - **One dialog at a time.** Dialogs whose Lua keeps its state in a global table open with `AppUi::openOnce`, which takes the document's attributes: while one is open, opening it again, from another window or through MCP, brings it to the front as it is. The MIDI menu's dialogs, Add Track and Auto Fades work this way; the fade and crossfade editors already open one at a time through `EventDisplay::openFadeDialog`.
 - **Not done yet:** an articulation map's transpose, velocity, channel and output events in merged and bounced notes; the MIDI effects' automation in merged notes (they play with their slots' values), and the dialog's Convert VST3. The notes that the arpeggiator and the chord generator play get no attributes in merged notes, except a chord's root: those effects don't pass the event that tells which note played them on with their own notes, while playback applies the sound slot before them; this lasts until they move the notes' expression (#1516). Chase options beyond controllers; note names in Transpose Setup's range fields.
 ## Checks
