@@ -1,15 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The single-file decoders in ext/, compiled once as third-party code: without GNUbase's warnings or clang-tidy.
 # Their configuration is part of the interface, so that every file that includes their headers sees the same
-# declarations: dr_libs without its stdio functions (see decoders.c), so a call to one of them fails to compile, and
-# stb_vorbis without its push data API.
+# declarations: dr_libs without its stdio functions (see decoders.c), so a call to one of them fails to compile.
 add_library(gnubase-decoders STATIC audiofile/decoders.c)
-target_include_directories(gnubase-decoders SYSTEM PUBLIC ${PROJECT_SOURCE_DIR}/ext/dr_libs ${PROJECT_SOURCE_DIR}/ext/stb)
+target_include_directories(gnubase-decoders SYSTEM PUBLIC ${PROJECT_SOURCE_DIR}/ext/dr_libs)
 target_compile_definitions(gnubase-decoders PUBLIC
 	DR_FLAC_NO_STDIO
 	DR_MP3_NO_STDIO
-	DR_WAV_NO_STDIO
-	STB_VORBIS_NO_PUSHDATA_API)
+	DR_WAV_NO_STDIO)
 
 # FAAD2 (GPL-2.0-or-later) decodes AAC for audiofile/aacreader.cpp, with its default float build (not the fixed-point or DRM
 # ones); the MP4 and ADTS parsing is GNUbase's own. Third-party code, without GNUbase's warnings and clang-tidy checks.
@@ -74,6 +72,101 @@ if(NOT MSVC)
 	# samples (a project renders bit-identically everywhere).
 	target_compile_options(gnubase-faad2 PRIVATE -ffp-contract=off)
 endif()
+
+# libvorbis (BSD-3-Clause) with libogg reads and writes Ogg Vorbis files, and LAME (LGPL-2.0-or-later) writes MP3 files
+# (#2412). Third-party code, without GNUbase's warnings and clang-tidy checks. LAME is plain C here, without its
+# assembler, SSE and decoder parts; what its configure script finds out is given below.
+set(vorbis ${PROJECT_SOURCE_DIR}/ext/vorbis)
+set(ogg ${PROJECT_SOURCE_DIR}/ext/ogg)
+# For 5.1, libvorbis's encoder sets up the LFE channel's residue once per block size, both in the same place, and leaks
+# the first one. The build compiles a copy of the file that frees it (docs/dependencies.md).
+set(vorbisResidue "  vorbis_info_residue0 *r=ci->residue_param[number]=\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${vorbis}/lib/vorbisenc.c)
+file(READ ${vorbis}/lib/vorbisenc.c source)
+string(REPLACE "\r\n" "\n" source "${source}") # Git may check text files out with CRLF line endings
+string(REPLACE "${vorbisResidue}" "  _ogg_free(ci->residue_param[number]);\n${vorbisResidue}" patched "${source}")
+if(patched STREQUAL source)
+	message(FATAL_ERROR "The fix for the residue leak no longer applies to ${vorbis}/lib/vorbisenc.c")
+endif()
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/vorbis/vorbisenc.c CONTENT "${patched}")
+add_library(gnubase-vorbis STATIC
+	${ogg}/src/bitwise.c
+	${ogg}/src/framing.c
+	${vorbis}/lib/analysis.c
+	${vorbis}/lib/bitrate.c
+	${vorbis}/lib/block.c
+	${vorbis}/lib/codebook.c
+	${vorbis}/lib/envelope.c
+	${vorbis}/lib/floor0.c
+	${vorbis}/lib/floor1.c
+	${vorbis}/lib/info.c
+	${vorbis}/lib/lookup.c
+	${vorbis}/lib/lpc.c
+	${vorbis}/lib/lsp.c
+	${vorbis}/lib/mapping0.c
+	${vorbis}/lib/mdct.c
+	${vorbis}/lib/psy.c
+	${vorbis}/lib/registry.c
+	${vorbis}/lib/res0.c
+	${vorbis}/lib/sharedbook.c
+	${vorbis}/lib/smallft.c
+	${vorbis}/lib/synthesis.c
+	${vorbis}/lib/vorbisfile.c
+	${vorbis}/lib/window.c
+	${CMAKE_CURRENT_BINARY_DIR}/vorbis/vorbisenc.c
+)
+# libogg's fixed-size integer types, which its build generates (Windows and macOS don't use the file).
+set(INCLUDE_INTTYPES_H 1)
+set(INCLUDE_STDINT_H 1)
+set(INCLUDE_SYS_TYPES_H 1)
+foreach(size 16 32 64)
+	set(SIZE${size} int${size}_t)
+	set(USIZE${size} uint${size}_t)
+endforeach()
+configure_file(${ogg}/include/ogg/config_types.h.in ${CMAKE_CURRENT_BINARY_DIR}/ogg/ogg/config_types.h @ONLY)
+target_include_directories(gnubase-vorbis PRIVATE ${vorbis}/lib)
+target_include_directories(gnubase-vorbis SYSTEM PUBLIC ${ogg}/include ${vorbis}/include ${CMAKE_CURRENT_BINARY_DIR}/ogg)
+
+set(lame ${PROJECT_SOURCE_DIR}/ext/lame)
+add_library(gnubase-lame STATIC
+	${lame}/libmp3lame/VbrTag.c
+	${lame}/libmp3lame/bitstream.c
+	${lame}/libmp3lame/encoder.c
+	${lame}/libmp3lame/fft.c
+	${lame}/libmp3lame/gain_analysis.c
+	${lame}/libmp3lame/id3tag.c
+	${lame}/libmp3lame/lame.c
+	${lame}/libmp3lame/newmdct.c
+	${lame}/libmp3lame/presets.c
+	${lame}/libmp3lame/psymodel.c
+	${lame}/libmp3lame/quantize.c
+	${lame}/libmp3lame/quantize_pvt.c
+	${lame}/libmp3lame/reservoir.c
+	${lame}/libmp3lame/set_get.c
+	${lame}/libmp3lame/tables.c
+	${lame}/libmp3lame/takehiro.c
+	${lame}/libmp3lame/util.c
+	${lame}/libmp3lame/vbrquantize.c
+	${lame}/libmp3lame/version.c
+)
+target_include_directories(gnubase-lame PRIVATE ${lame}/libmp3lame)
+target_include_directories(gnubase-lame SYSTEM PUBLIC ${lame}/include)
+target_compile_definitions(gnubase-lame PRIVATE
+	HAVE_ERRNO_H
+	HAVE_FCNTL_H
+	HAVE_INTTYPES_H
+	HAVE_STDINT_H
+	STDC_HEADERS
+	USE_FAST_LOG
+	ieee754_float32_t=float)
+foreach(encoder gnubase-vorbis gnubase-lame)
+	if(UNIX)
+		target_link_libraries(${encoder} PUBLIC m)
+	endif()
+	if(NOT MSVC)
+		target_compile_options(${encoder} PRIVATE -ffp-contract=off) # as FAAD2: every platform writes the same file
+	endif()
+endforeach()
 
 find_package(Threads REQUIRED)
 
@@ -204,6 +297,7 @@ add_library(gnubase-engine STATIC
 	document/audiofunctions.cpp document/audiofunctions.h
 	document/audioquantize.cpp document/audioquantize.h
 	document/automationtrim.cpp document/automationtrim.h
+	document/automationvalues.cpp
 	document/automationwrite.cpp document/automationwrite.h
 	document/channelformat.cpp document/channelformat.h
 	document/channelsettings.cpp document/channelsettings.h
@@ -334,5 +428,5 @@ add_library(gnubase-engine STATIC
 	time/timecode.cpp time/timecode.h)
 target_include_directories(gnubase-engine PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(gnubase-engine PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
-target_link_libraries(gnubase-engine PUBLIC gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE gnubase-decoders gnubase-faad2 gnubase-r8brain gnubase-rubberband FLAC::FLAC pugixml::pugixml miniz)
+target_link_libraries(gnubase-engine PUBLIC gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE gnubase-decoders gnubase-faad2 gnubase-lame gnubase-vorbis gnubase-r8brain gnubase-rubberband FLAC::FLAC pugixml::pugixml miniz)
 gnubase_target_defaults(gnubase-engine)

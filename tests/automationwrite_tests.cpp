@@ -583,6 +583,7 @@ TEST_CASE("automation targets belong to the panel's parameter groups (pp. 892-89
 	CHECK(group(Type::Plugin) == "inserts");
 	CHECK(group(Type::Instrument) == "others");
 	CHECK(group(Type::Controller) == "others");
+	CHECK(group(Type::DirectRoute) == "others");
 }
 
 TEST_CASE("Suspend Write keeps a bus's lanes out of passes too (pp. 892-893)", "[unit]")

@@ -17,6 +17,7 @@ GNUbase's own minimal plugins for testing plugin hosting (#63). They are small, 
 | editor | `org.gnubase.test.editor` | Only in the test format: asks its host through `HostGui` to resize, show, hide or close its editor. | Request (resize, show, hide, closed), Width, Height, Destroyed |
 | latencyinstrument | `org.gnubase.test.latencyinstrument` | Only in the test format: instrument: plays a steady tone while a note is held, delayed by its reported latency. | Latency (0 to 48000 samples, default 128) |
 | plaininstrument | `org.gnubase.test.plaininstrument` | Only in the test format: instrument: plays the same steady tone while a note is held, with no latency. | Latency (0 to 48000 samples, default 0) |
+| gateinstrument | `org.gnubase.test.gateinstrument` | Only in the test format: instrument: outputs its side-chain input while a note is held. | none |
 
 Every plugin has a stereo output port; all but the synth and the test format's two tone instruments have a stereo input port. Every plugin has parameters and state; the state of all but stateblob is the list of parameter values. Gain also has three factory presets (Unity, Loud and Quiet), which the CLAP wrapper offers through a preset discovery provider and preset-load, and the test format offers through `plugin::Presets`.
 

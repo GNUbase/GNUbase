@@ -163,6 +163,7 @@ namespace gnubase::engine
 		case AutomationTargetType::PitchBend:
 		case AutomationTargetType::ChannelPressure:
 		case AutomationTargetType::PolyPressure:
+		case AutomationTargetType::DirectRoute:
 			break;
 		}
 		return "others";

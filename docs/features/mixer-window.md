@@ -57,7 +57,8 @@ and panners' engine side is in [mixer.md](mixer.md).
   fader, pan, strip sections, sends and inserts, but not their routing, to a JSON file of its own
   (`gnubase-mixer-channels`), and `mixer.loadChannels` reads such a file and gives its channels' settings to the given
   channels in the order given, in one undo step, so that they load into any project; a saved send's destination
-  resolves by the name it had when saved, since ids are per project.
+  resolves by the name it had when saved, since ids are per project; one to a plugin's side-chain input stays while
+  that plugin is in its slot.
 - **Notes** (p. 497): the channel's notes (`channel.set` `notes`), which the inspector's notepad edits too
   ([inspector.md](inspector.md)). **Pictures** (p. 497): `track.set` `picture`, an image file (PNG, JPEG or SVG) that
   the mixer shows on the track's channel, or empty; a relative path is taken from the working folder and kept
@@ -77,7 +78,9 @@ only channels or busses, such as each step of a fader, panner or knob drag, it r
 and busses that `channel.changed` and `bus.changed` or `bus.volume.changed` bring into the project it read and updates
 only their strips, the Deactivate All buttons and the channel settings window's Go to Output, so that a drag follows
 the mouse however many tracks the project has (#1881). A
-control's last step answered, its strip shows the engine's value; a refused one reads the project again.
+control's last step answered, its strip shows the engine's value; a refused one reads the project again. Faders,
+panners, mute buttons, send levels and switches and the strip sections' controls show what automation plays at the
+cursor (`automation.values`, [automation.md](automation.md), #2874) in place of the static values.
 
 ```
 .mixer
