@@ -442,7 +442,8 @@ namespace gnubase::ui
 		else if (shown == "audioPart")
 		{
 			added->SetClass("audio-part-editor", true);
-			m_audio = std::make_unique<AudioPartEditor>(m_binding, m_strings, *added, m_name, m_commandRunner);
+			m_audio =
+				std::make_unique<AudioPartEditor>(m_binding, m_strings, *added, m_name, m_commandRunner, m_openSample);
 		}
 		else
 		{

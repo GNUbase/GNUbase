@@ -28,14 +28,13 @@ namespace gnubase::test
 		Pixels,
 	};
 
-	// Monitors and windows in memory. A test gives each monitor its whole scale; displays() has its content scale, which
-	// is 1 where coordinates are points, as SDL's. Like a real window system, changes made through the WindowSystem
-	// interface or by the test queue the events the OS would send.
+	// Monitors and windows in memory. A test gives each monitor its whole scale; displays() has its content scale,
+	// which is 1 where coordinates are points, as SDL's. Like a real window system, changes made through the
+	// WindowSystem interface or by the test queue the events the OS would send.
 	class FakeWindowSystem final : public ui::WindowSystem
 	{
 	public:
-		explicit FakeWindowSystem(
-			std::vector<ui::Display> displays, Coordinates coordinates = Coordinates::Points);
+		explicit FakeWindowSystem(std::vector<ui::Display> displays, Coordinates coordinates = Coordinates::Points);
 
 		// Connects, disconnects or changes monitors; queues DisplaysChanged, and ScaleChanged and Resized for the
 		// windows whose monitor scale changed.

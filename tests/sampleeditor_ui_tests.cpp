@@ -637,6 +637,37 @@ TEST_CASE("the sample editor opens an audio event with its info line, overview a
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().sampleEditorWindow() == nullptr; }));
 }
 
+TEST_CASE("opening an audio event again brings the open sample editor window to the front (#2962)", "[ui]")
+{
+	Fixture f;
+	f.open();
+	std::vector<ui::WindowId> raised;
+	f.app.shell().onRaise([&raised](ui::WindowId id) { raised.push_back(id); });
+	// Another client changes what it shows where it is.
+	f.app.call("sampleEditor.open", {{"event", f.event}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(raised.empty());
+	// Open/Close Editor (Return, Mod+E) in the project window.
+	f.app.keys().run("editor.openClose", Json::object(), f.app.main(), nullptr);
+	CHECK(raised == std::vector<ui::WindowId>{f.window});
+	// A double click on the event (reference manual p. 613), which plays from 1 s for 4000 frames.
+	raised.clear();
+	const float ratio = f.app.main().dpRatio();
+	Rml::Element& area = f.display.eventArea();
+	const double x = (1.0 + (2000.0 / g_second) - f.display.view().start) / f.display.view().scale;
+	const std::vector<uint64_t>& lanes = f.display.laneTracks();
+	const auto lane = static_cast<size_t>(std::find(lanes.begin(), lanes.end(), f.track) - lanes.begin());
+	REQUIRE(lane < lanes.size());
+	const double y = ((f.display.laneTops()[lane] + f.display.laneTops()[lane + 1]) / 2.0) - f.display.view().top;
+	f.app.ui().click(std::nullopt,
+		{"", 0,
+			ui::Point{static_cast<int>(area.GetAbsoluteLeft() + (x * ratio)),
+				static_cast<int>(area.GetAbsoluteTop() + (y * ratio))}},
+		ui::MouseButton::Left, 2, {});
+	CHECK(raised == std::vector<ui::WindowId>{f.window});
+	CHECK(f.app.appUi().sampleEditorWindowId() == f.window);
+}
+
 TEST_CASE("the range selection tool and the Range section select ranges of the clip", "[ui]")
 {
 	Fixture f;

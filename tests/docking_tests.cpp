@@ -1949,6 +1949,7 @@ TEST_CASE("a panel's and a strip's own windows open at their size in dp on a sca
 	// As wide as its window and as high as the strip was docked, 30 dp.
 	Rml::Element* status = f.document->GetElementById("status");
 	REQUIRE(status != nullptr);
+	status->SetProperty("display", "block");
 	status->SetProperty("height", "30dp");
 	f.mainWindow.requestRender();
 	f.ui.shell.step(std::chrono::milliseconds(0));

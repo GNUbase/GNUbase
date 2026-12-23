@@ -358,9 +358,13 @@ namespace gnubase::app
 		void addEditors();
 		// Shows or closes the editor window or the lower zone's editor as the engine's view says.
 		void followEditor(const engine::Json& view);
-		// Opens parts in the editor (window or lower); the lower zone's brings its Editor tab forward and takes the
-		// keyboard focus (p. 100).
-		void openEditor(const std::string& editor, const std::vector<uint64_t>& parts);
+		// Opens parts in the editor (window or lower) for the user, with that content if one is given: the lower
+		// zone's brings its Editor tab forward and takes the keyboard focus (p. 100), and an editor window that is
+		// open already comes to the front (#2962).
+		void openEditor(
+			const std::string& editor, const std::vector<uint64_t>& parts, const std::string& content = std::string());
+		// Opens an audio event in the sample editor for the user, whose window comes to the front if it is open.
+		void openSampleEditor(uint64_t event);
 		// Where a double click on a part and Open/Close Editor open it: window or lower, by the preference
 		// editing.doubleClickOpensEditorIn (p. 1603).
 		std::string doubleClickEditor();
@@ -538,7 +542,7 @@ namespace gnubase::app
 		void showKeyCommandsError(
 			ui::WindowId window, const std::string& title, const std::string& titleId, const std::string& error);
 		// openDialog for a dialog whose Lua keeps its state in a global table, so that there is only one: while open
-		// is open, brings it to the front instead, as it is, and the attributes go unused.
+		// is open, brings it and the window it is in to the front instead, as it is, and the attributes go unused.
 		Rml::ElementDocument& openOnce(ui::Window& window, const char* name, Rml::ObserverPtr<Rml::Element>& open,
 			const std::vector<std::pair<std::string, std::string>>& attributes = {});
 

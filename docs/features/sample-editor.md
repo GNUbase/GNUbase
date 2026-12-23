@@ -94,7 +94,9 @@ are supported: Draw preserves the definition and warp without moving frames.
 `app::AppUi` opens and closes as the view does, whichever client opens it; closing the window closes the view. The
 window opens with a double click on an audio event in the project window (outside a crossfade, which opens the
 crossfade editor), and with Open/Close Editor (Mod+E, Return) when audio events but no MIDI parts are selected: the
-first of them. Without either selected, Open/Close Editor closes it.
+first of them. Without either selected, Open/Close Editor closes it. A window that is open already comes to the front,
+restored if it is minimized, when the user opens an event in it, also with a double click in the audio part editor
+(`AppUi::openSampleEditor`, #2962).
 
 ```
 .sample-editor[tool=range|draw|zoom|play|scrub]   .empty without an event; .no-info, .no-overview, .no-regions
