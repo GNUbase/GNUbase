@@ -442,13 +442,15 @@ namespace gnubase::engine
 			uint32_t soundOutput = 0;                // the sound output the departed drum sound played on
 		};
 
-		// One of an export's renders: mixdownWork's parameters, the project it plays if that isn't the live one, and
-		// what its files' results name their range with.
+		// One of an export's renders: mixdownWork's parameters, what its files' results name their range with, and what
+		// it plays instead of the live project: an arranger chain, or a channel's complete signal path, or 0.
 		struct MixdownRender
 		{
 			Json request;
-			std::optional<Json> project;
 			Json range;
+			ObjectId chain = 0;
+			ObjectId alone = 0;
+			bool masterFx = false;
 		};
 		std::vector<MixdownRender> mixdownRenders(const Json& settings, const Json& project) const;
 		// The files that exist already where the renders would write theirs.

@@ -1295,6 +1295,8 @@ TEST_CASE("the mixdown dialog exports cycle markers and arranger chains with the
 	const Json event = app.call("arranger.add", {{"position", 500}, {"end", 1200}}).at("event").at("id");
 	const Json chain = app.call("arranger.get").at("chain");
 	app.call("arranger.setChain", {{"chain", chain}, {"steps", {{{"event", event}, {"repeats", 2}}}}});
+	const Json other = app.call("arranger.addChain", {{"name", "Other"}}).at("chain").at("id");
+	app.call("arranger.setChain", {{"chain", other}, {"steps", {{{"event", event}}}}});
 	// No locator range: the other ranges don't need one.
 	app.call("transport.set", {{"left", 0}, {"right", 0}});
 	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
@@ -1318,6 +1320,20 @@ TEST_CASE("the mixdown dialog exports cycle markers and arranger chains with the
 	click(app, "#mixdown-scheme-use");
 	REQUIRE(app.waitUntil(
 		[&] { return element(app, "#mixdown-scheme-preview").value("text", std::string()) == "Verse , Refrain"; }));
+	choose(app, "#mixdown-range", 1); // Arranger Chains, with a second one
+	click(app, "#mixdown-range-" + chain.dump());
+	click(app, "#mixdown-range-" + other.dump());
+	click(app, "#mixdown-scheme-clear");
+	choose(app, "#mixdown-scheme-attribute", -1); // Counter
+	click(app, "#mixdown-scheme-add");
+	REQUIRE(
+		app.waitUntil([&] { return element(app, "#mixdown-scheme-preview").value("text", std::string()) == "1 , 2"; }));
+	click(app, "#mixdown-range-" + chain.dump());
+	click(app, "#mixdown-range-" + other.dump());
+	choose(app, "#mixdown-range", -1);
+	click(app, "#mixdown-scheme-clear");
+	choose(app, "#mixdown-scheme-attribute", 1);
+	click(app, "#mixdown-scheme-add");
 	click(app, "#mixdown-naming-toggle");
 
 	// A saved job keeps the range and the effects, and brings them back.
@@ -1383,8 +1399,14 @@ TEST_CASE("Always Ask in the mixdown dialog asks before it writes over files", "
 
 	click(app, "#mixdown-export");
 	REQUIRE(app.waitUntil(asking));
-	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("mix.wav"));
+	const auto question = [&] { return element(app, "#mixdown-question").value("text", std::string()); };
+	CHECK_THAT(question(), ContainsSubstring("mix.wav"));
 	CHECK(jobs().size() == 1);
+	// Another message doesn't take its place.
+	click(app, "#mixdown-use-audio-folder");
+	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("save it first"));
+	CHECK(asking());
+	CHECK_THAT(question(), ContainsSubstring("mix.wav"));
 	click(app, "#mixdown-ask-unique");
 	CHECK(finished(2) == "mix (2).wav");
 	click(app, "#mixdown-export");
@@ -1397,12 +1419,21 @@ TEST_CASE("Always Ask in the mixdown dialog asks before it writes over files", "
 	REQUIRE(app.waitUntil(asking));
 	click(app, "#mixdown-dither");
 	CHECK(!asking());
-	CHECK(element(app, "#mixdown-message").value("text", std::string()).empty());
+	CHECK(question().empty());
 
-	// The queue asks for its jobs too.
+	// The queue asks for its jobs too, and its changes, here or by another client, take the question back.
 	click(app, "#mixdown-queue-toggle");
 	click(app, "#mixdown-queue-add");
 	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+	click(app, "#mixdown-queue-start");
+	REQUIRE(app.waitUntil(asking));
+	click(app, "#mixdown-queue-add");
+	CHECK(!asking());
+	CHECK(question().empty());
+	click(app, "#mixdown-queue-start");
+	REQUIRE(app.waitUntil(asking));
+	app.call("mixdown.queueRemove", {{"index", 1}});
+	REQUIRE(app.waitUntil([&] { return !asking(); }));
 	click(app, "#mixdown-queue-start");
 	REQUIRE(app.waitUntil(asking));
 	CHECK(jobs().size() == 3);

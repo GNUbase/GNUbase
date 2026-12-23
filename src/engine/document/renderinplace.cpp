@@ -231,8 +231,9 @@ namespace gnubase::engine
 			return processing == "completeSignalPath" || processing == "completeSignalPathMasterFx";
 		}
 
-		// The complete signal path of a channel (reference manual pp. 1472-1473): the group and effect channels it
-		// plays or sends into, and those that they play or send into, and the output bus its output ends in, or 0.
+		// The complete signal path of a channel (reference manual pp. 1472-1473): the channels it plays or sends into,
+		// direct routes and split outputs included, and those that they play or send into, and the output bus its
+		// output ends in, or 0.
 		struct SignalPath
 		{
 			std::set<ObjectId> channels;
@@ -254,9 +255,17 @@ namespace gnubase::engine
 				if (found == project.channels.end() || !path.channels.insert(found->first).second)
 					continue;
 				pending.push_back(found->second.output);
+				pending.insert(pending.end(), found->second.directRouting.destinations.begin(),
+					found->second.directRouting.destinations.end());
 				for (const Send& send : found->second.sends)
 					if (send.on)
 						pending.push_back(send.destination);
+				for (const ObjectId id : found->second.slots)
+				{
+					const Slot& slot = project.slots.at(id);
+					pending.push_back(slot.splitLeft);
+					pending.push_back(slot.splitRight);
+				}
 			}
 			path.channels.erase(channel);
 			ObjectId output = project.channels.at(channel).output;
@@ -277,6 +286,76 @@ namespace gnubase::engine
 					[output](const Bus& bus) { return bus.id == output && bus.direction == BusDirection::Output; }))
 				path.bus = output;
 			return path;
+		}
+
+		// Solos a channel so that the output busses play only what it plays into them. Solo alone also keeps two kinds
+		// of channels heard on all of their outputs: those that play into it (through a send or a side-chain, say),
+		// which here play nowhere else, and those that it only keys or that record from it without monitoring it, which
+		// here take nothing from it, so that they aren't heard.
+		// ponytail: a slot's split output keeps both sides if one of them plays into the channel.
+		void isolate(Project& project, ObjectId channel)
+		{
+			std::map<ObjectId, bool> known;
+			const auto leads = [&project, &known, channel](ObjectId from)
+			{
+				const auto [found, added] = known.try_emplace(from, false);
+				if (added)
+					found->second = from != 0 && routingLoops(project, channel, from);
+				return found->second;
+			};
+			const std::set<ObjectId> path = signalPath(project, channel).channels;
+			// Outputs go to a bus that nothing hears instead of nowhere: its format keeps the channel's panner, which
+			// post-fader side-chains come after. One per slot, as a slot that repeats another's destination is dropped.
+			std::map<std::pair<ChannelFormat, size_t>, ObjectId> unheard;
+			const auto divert = [&project, &unheard, &leads](ObjectId& destination, size_t slot)
+			{
+				if (destination == 0 || leads(destination))
+					return;
+				ChannelFormat format = ChannelFormat::Stereo;
+				if (const auto played = project.channels.find(destination); played != project.channels.end())
+					format = played->second.format;
+				for (const Bus& bus : project.busses)
+					if (bus.id == destination)
+						format = bus.format;
+				ObjectId& bus = unheard[{format, slot}];
+				if (bus == 0)
+				{
+					Bus added;
+					added.id = project.newId();
+					added.name = "Unheard";
+					added.format = format;
+					bus = added.id;
+					project.busses.push_back(std::move(added));
+				}
+				destination = bus;
+			};
+			for (auto& [id, slot] : project.slots)
+				if (slot.channel != channel && path.count(slot.channel) == 0 && !leads(slot.channel))
+					slot.sideChain.clear();
+			for (auto& [id, other] : project.channels)
+			{
+				other.solo = id == channel;
+				other.soloDefeat = false;
+				if (id == channel || path.count(id) != 0)
+					continue;
+				if (!leads(id))
+				{
+					other.instrumentSideChain.clear();
+					if (!other.monitor && !other.recordEnable)
+						other.input = 0;
+				}
+				else if (other.format != ChannelFormat::None)
+				{
+					divert(other.output, 0);
+					for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+						divert(other.directRouting.destinations[slot - 1], slot);
+					for (Send& send : other.sends)
+						if (!leads(send.destination))
+							send.destination = 0;
+				}
+			}
+			for (auto& [id, track] : project.trackById) // soloed folders
+				track.solo = false;
 		}
 
 		const Track& renderable(const Project& project, ObjectId id, bool allowRack = false)
@@ -389,35 +468,23 @@ namespace gnubase::engine
 		return project.channels.count(channel) == 0 ? channel : signalPath(project, channel).bus;
 	}
 
-	Json completeSignalPath(Json project, ObjectId channel, bool masterFx)
+	Project completeSignalPath(Project project, ObjectId channel, bool masterFx)
 	{
-		Json& channels = project.at("channels");
 		// An output bus plays what it plays, with the solos there are.
-		if (std::any_of(channels.begin(), channels.end(),
-				[channel](const Json& candidate) { return candidate.at("id") == channel; }))
-		{
-			for (Json& candidate : channels)
-			{
-				candidate["solo"] = candidate.at("id") == channel;
-				candidate["soloDefeat"] = false;
-			}
-			for (Json& track : project.at("tracks")) // soloed folders
-				track["solo"] = false;
-		}
+		if (project.channels.count(channel) != 0)
+			isolate(project, channel);
 		if (masterFx)
 			return project;
 		std::set<ObjectId> plain;
-		for (Json& bus : project.at("busses"))
-			if (bus.at("parent") == 0 && bus.at("direction") == "output")
+		for (Bus& bus : project.busses)
+			if (bus.parent == 0 && bus.direction == BusDirection::Output)
 			{
-				plain.insert(bus.at("id").get<ObjectId>());
-				bus["volume"] = 0.0;
-				bus.update(toJson(ChannelSections{}));
+				plain.insert(bus.id);
+				bus.volume = 0.0;
+				bus.sections = ChannelSections{};
 			}
-		Json& lanes = project.at("automation");
-		lanes.erase(std::remove_if(lanes.begin(), lanes.end(),
-						[&plain](const Json& lane) { return plain.count(lane.value("bus", ObjectId{0})) != 0; }),
-			lanes.end());
+		for (auto lane = project.automation.begin(); lane != project.automation.end();)
+			lane = plain.count(lane->second.bus) != 0 ? project.automation.erase(lane) : std::next(lane);
 		return project;
 	}
 
@@ -1201,13 +1268,13 @@ namespace gnubase::engine
 				// The complete signal path renders the output bus with the track soloed alone, so that its groups and
 				// effect channels play only what it plays into them; without + Master FX at 0 dB, before the bus's
 				// settings (pp. 1472-1473).
-				const Json whole = complete ? toJson(project) : Json();
 				for (size_t i = 0; i < tracks.size(); ++i)
 				{
 					const Track& track = project.trackById.at(tracks[i]);
 					std::optional<Json> alone;
 					if (complete)
-						alone = completeSignalPath(whole, track.channel, mode == "completeSignalPathMasterFx");
+						alone =
+							toJson(completeSignalPath(project, track.channel, mode == "completeSignalPathMasterFx"));
 					for (const auto& group : groups[i])
 					{
 						render->tracks.push_back(track.id);

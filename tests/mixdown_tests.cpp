@@ -1450,6 +1450,8 @@ TEST_CASE("a mixdown exports an arranger chain in the order of its steps", "[int
 			{"steps",
 				{{{"event", b}, {"repeats", 2}, {"mode", "repeatForever"}},
 					{{"event", a}, {"mode", "pauseAfterRepeats"}}, {{"event", b}}}}});
+	const Json second = run(project.client, "arranger.addChain", {{"name", "Second"}}).at("chain").at("id");
+	run(project.client, "arranger.setChain", {{"chain", second}, {"steps", {{{"event", a}}}}});
 	const Json empty = run(project.client, "arranger.addChain", {{"name", "Empty"}}).at("chain").at("id");
 	const Json before = run(project.client, "arranger.get");
 
@@ -1472,6 +1474,23 @@ TEST_CASE("a mixdown exports an arranger chain in the order of its steps", "[int
 	check(3000 + 700, 700);
 	check(4000 + 800, 3800);
 	CHECK(run(project.client, "arranger.get") == before);
+
+	// The counter runs on through several chains, in the preview as in the export, dry or not.
+	const Json scheme = {{"attributes", {{{"type", "channelName"}}, {{"type", "counter"}}}}, {"separator", "_"}};
+	Json several = {{"channels", {ramp}}, {"arrangerChains", {chain, second}}, {"namingScheme", scheme}};
+	const Json files = project.exportMixdown(several).at("files");
+	REQUIRE(files.size() == 2);
+	CHECK(files.at(0).at("frames") == samples.size() / 2);
+	CHECK(files.at(1).at("frames") == 1000);
+	CHECK_THAT(files.at(1).at("path").get<std::string>(), EndsWith("Ramp_2.wav"));
+	several["name"] = "mix";
+	CHECK(run(project.client, "mixdown.namingPreview", several).at("names") ==
+		Json({{{"channel", ramp}, {"name", "Ramp_1"}}, {{"channel", ramp}, {"name", "Ramp_2"}}}));
+	several.update({{"name", "path"}, {"processing", "completeSignalPath"}, {"sampleFormat", "float32"}});
+	const Json complete = project.exportMixdown(several).at("files");
+	REQUIRE(complete.size() == 2);
+	CHECK(firstDifference(readFile(complete.at(0).at("path").get<std::string>()).samples, samples) == -1);
+	CHECK(complete.at(1).at("frames") == 1000);
 	CHECK_THAT(
 		reject(project.client, "mixdown.export",
 			{{"folder", project.folder.path().u8string()}, {"name", "none"}, {"arrangerChains", Json::array({empty})}}),
@@ -1511,6 +1530,11 @@ TEST_CASE("a mixdown exports channels dry or with their complete signal path", "
 	const std::vector<std::vector<float>> plain = {mainAlone(lead), mainAlone(bass)};
 	run(project.client, "bus.set",
 		{{"bus", main}, {"volume", -7.0}, {"eq", eq}, {"strip", {{"limiter", {{"on", true}, {"threshold", -15.0}}}}}});
+	const Json lane =
+		run(project.client, "automationLane.add", {{"bus", main}, {"target", {{"type", "strip"}, {"parameter", 0}}}})
+			.at("lane")
+			.at("id"); // the pre gain
+	run(project.client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 4.0}}}}});
 	const std::vector<std::vector<float>> master = {mainAlone(lead), mainAlone(bass)};
 	REQUIRE(firstDifference(plain[0], master[0]) >= 0);
 
@@ -1531,6 +1555,36 @@ TEST_CASE("a mixdown exports channels dry or with their complete signal path", "
 	CHECK(firstDifference(audio(groups.at(0)), plain[0]) == -1);
 	CHECK(groups.at(1).at("channel") == main);
 
+	// An effect channel's path has the return of what is sent to it, not the senders' own outputs: here Bass's group,
+	// which the effect channel plays into too, and a direct route into the main mix.
+	const Json effect =
+		run(project.client, "track.add", {{"type", "effect"}, {"name", "Echo"}, {"channels", 2}, {"output", group}})
+			.at("channel")
+			.at("id");
+	run(project.client, "channel.set",
+		{{"channel", bass}, {"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -2.0}}}},
+			{"directRouting",
+				{{"summing", true}, {"routes", {{{"slot", 2}, {"destination", main}, {"active", true}}}}}}});
+	const std::vector<float> returned =
+		audio(exported({{"channels", Json::array({effect})}, {"processing", "completeSignalPathMasterFx"}}).at(0));
+	run(project.client, "channel.set",
+		{{"channel", bass}, {"output", 0}, {"directRouting", {{"routes", {{{"slot", 2}, {"destination", 0}}}}}}});
+	const std::vector<float> wet = mainAlone(lead);
+	CHECK(peakOf(wet) > 0.0F);
+	CHECK(firstDifference(returned, wet) == -1);
+	run(project.client, "channel.set",
+		{{"channel", bass}, {"output", group}, {"sends", {{{"send", 1}, {"destination", 0}, {"on", false}}}}});
+
+	// A side-chain source isn't in the path of the channel that it keys, nor that one in the source's.
+	const Json slot =
+		run(project.client, "plugin.insert", {{"channel", bass}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	gnubase::test::waitForPlugin(project.client, slot);
+	run(project.client, "plugin.set",
+		{{"slot", slot}, {"sideChain", Json::array({{{"input", 0}, {"channel", lead}, {"level", 0.0}}})}});
+	const Json keyed = exported({{"channels", {bass, lead}}, {"processing", "completeSignalPathMasterFx"}});
+	CHECK(firstDifference(audio(keyed.at(0)), master[0]) == -1);
+	CHECK(firstDifference(audio(keyed.at(1)), master[1]) == -1);
+
 	// Dry is before the EQ and the fader.
 	const std::vector<float> dry = audio(exported({{"channels", {bass}}, {"processing", "dry"}}).at(0));
 	CHECK(dry[0] == Catch::Approx(101.0 / 8192.0));
@@ -1542,6 +1596,12 @@ TEST_CASE("a mixdown exports channels dry or with their complete signal path", "
 				   {{"folder", project.folder.path().u8string()}, {"name", "x"}, {"start", 0}, {"end", 1000},
 					   {"processing", "dry"}, {"point", "strip"}}),
 		ContainsSubstring("not both"));
+	const Json midi = run(project.client, "track.add", {{"type", "midi"}}).at("channel").at("id");
+	Json refused = {{"folder", project.folder.path().u8string()}, {"name", "x"}, {"start", 0}, {"end", 1000},
+		{"processing", "completeSignalPath"}, {"channels", {bass, bass}}};
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("twice"));
+	refused["channels"] = Json::array({midi});
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("no audio"));
 }
 
 TEST_CASE("a mixdown that asks about conflicts is refused while its files exist", "[integration]")
@@ -1572,6 +1632,38 @@ TEST_CASE("a mixdown that asks about conflicts is refused while its files exist"
 	const Json entries = job.at("result").at("entries");
 	CHECK(entries.at(0).at("files").at(0).at("path") == files.at(0).at("path"));
 	CHECK_THAT(entries.at(1).at("files").at(0).at("path").get<std::string>(), EndsWith("mix-L (2).wav"));
+}
+
+TEST_CASE("the question about conflicts names every file that overwriting replaces", "[integration]")
+{
+	Session project;
+	const ObjectId first = project.addTrack("Vox", 0);
+	const ObjectId second = project.addTrack("Vox", 500);
+	Json settings = {{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"channels", {first, second}},
+		{"start", 0}, {"end", 1000}, {"conflicts", "ask"}};
+	const auto paths = [](const Json& files)
+	{
+		Json result = Json::array();
+		for (const Json& file : files)
+			result.push_back(file.at("path"));
+		return result;
+	};
+	const Json written = paths(run(project.client, "mixdown.export", settings).at("files"));
+	REQUIRE(written.size() == 2);
+	CHECK_THAT(written.at(0).get<std::string>(), EndsWith("mix - Vox.wav"));
+	CHECK_THAT(written.at(1).get<std::string>(), EndsWith("mix - Vox (2).wav"));
+	for (const char* conflicts : {"ask", "unique", "overwrite"})
+	{
+		settings["conflicts"] = conflicts;
+		CHECK(run(project.client, "mixdown.conflicts", {{"settings", settings}}).at("files") == written);
+	}
+	CHECK(paths(run(project.client, "mixdown.export", settings).at("files")) == written);
+
+	// Two jobs of the queue that write the same files: each is named once.
+	settings["conflicts"] = "ask";
+	run(project.client, "mixdown.queueAdd", {{"settings", settings}});
+	run(project.client, "mixdown.queueAdd", {{"settings", settings}});
+	CHECK(run(project.client, "mixdown.conflicts").at("files") == written);
 }
 
 TEST_CASE("cancelling an export of several ranges removes every file", "[integration]")

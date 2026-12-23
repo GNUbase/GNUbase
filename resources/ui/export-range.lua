@@ -121,23 +121,24 @@ end
 -- Always Ask (reference manual p. 1482): asks what to do with the files that exist and goes on with the answer,
 -- overwrite or unique; go on at once if there are none.
 function mixdown.askConflicts(document, parameters, goOn)
+	mixdown.stopAsking(document)
 	local ok, result = pcall(gnubase.mixdown.conflicts, parameters)
-	local message = document:GetElementById("mixdown-message")
-	if not ok then message.inner_rml = escape(result); return end
+	document:GetElementById("mixdown-message").inner_rml = not ok and escape(result) or ""
+	if not ok then return end
 	if #result.files == 0 then goOn("unique"); return end
-	message.inner_rml = escape(gnubase.ui.translate{id="mixdown.filesExist"}) .. ' <span data-i18n-user="">' ..
+	document:GetElementById("mixdown-question").inner_rml = escape(gnubase.ui.translate{id="mixdown.filesExist"}) .. ' <span data-i18n-user="">' ..
 		escape(table.concat(result.files, ", ")) .. "</span>"
 	mixdown.queueState(document).goOn = goOn
 	document:GetElementById("export-mixdown-dialog"):SetClass("asking", true)
 end
 
--- Takes the question back: it was answered, or the settings changed.
+-- Takes the question back: it was answered, or the settings or the queue changed.
 function mixdown.stopAsking(document)
 	local st = mixdown.queueState(document)
 	if not st.goOn then return end
 	st.goOn = nil
 	document:GetElementById("export-mixdown-dialog"):SetClass("asking", false)
-	document:GetElementById("mixdown-message").inner_rml = ""
+	document:GetElementById("mixdown-question").inner_rml = ""
 end
 
 function mixdown.answerConflicts(document, conflicts)
