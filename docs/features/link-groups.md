@@ -48,11 +48,12 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   they moved; its `quickLink` (Q-Link, p. 461) lists channels that take its changes too, with the channels linked to
   them, as if one group linked everything, also while `linked` is false. They also take the changes no group links: the
   pre section's values by as much as they moved and its switches as they are, the combined panner's `panLeft` and
-  `panRight` by as much as they moved and its `panBypass`, and a MIDI channel's `midiPan` by as much as it moved; with
-  `absolute` every value as it is now. `parameter.set` and `quickControl.set` take `absolute` and `quickLink` alike (the
-  plugins' parameters and the quick controls): with `absolute` the linked channels, and a plugin's parameter in the same
-  slot of theirs, take the value as given; the channels of `quickLink` take the change with the channels linked to them,
-  also the pre section's parameters and the combined panner's sides.
+  `panRight` by as much as they moved and its `panBypass`, a MIDI channel's `midiPan` by as much as it moved, and the
+  cue sends' levels and pans by as much as they moved and their switches as they are
+  ([control-room.md](control-room.md)); with `absolute` every value as it is now. `parameter.set` and `quickControl.set`
+  take `absolute` and `quickLink` alike (the plugins' parameters and the quick controls): with `absolute` the linked
+  channels, and a plugin's parameter in the same slot of theirs, take the value as given; the channels of `quickLink`
+  take the change with the channels linked to them, also the pre section's parameters and the combined panner's sides.
 - **VCA faders** (pp. 515–519). A group with a VCA fader doesn't link the volume, and only the `sends` and the `routing`
   stay on: giving it one turns the other links the group had off and refuses the ones given in the same call, as the
   volume is (p. 458), taking it away turns `volume` back on (p. 518), and `volume` with a VCA fader is refused. The VCA
