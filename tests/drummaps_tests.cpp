@@ -11,6 +11,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/audio/device.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
@@ -1061,6 +1062,15 @@ TEST_CASE("a plugin instrument's named keys are its sounds in use", "[integratio
 	CHECK(map.at("order").at(0) == 36);
 	CHECK(map.at("order").at(1) == 38);
 	CHECK(map.at("order").at(2) == 0);
+
+	// A preset that names other keys brings them too: the plugin asks for its rescan while the load is pending.
+	const Json loading = f.call("plugin.loadPreset", {{"slot", channel}, {"name", "Soft"}, {"key", "soft"}});
+	REQUIRE(gnubase::test::waitForJob(f.client, loading.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const auto other = gnubase::test::waitForEvent(f.client, "editor.changed",
+		[](const Json& changed) { return changed.at("soundsInUse") == Json::array({36, 37}); });
+	REQUIRE(other.has_value());
+	CHECK(other.value_or(Json()).at("soundNames").at(36) == "Brush Kick");
+	CHECK(other.value_or(Json()).at("soundNames").at(37) == "Rim");
 
 	// Another instrument's names don't count.
 	f.call("channel.set", {{"channel", channel}, {"instrument", ""}});

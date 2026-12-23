@@ -333,9 +333,15 @@ namespace gnubase::engine::plugins
 			const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
 			if (!processor || !processor->refreshParameters(what))
 				return;
-			instance->readNoteNames(); // another preset may name other keys
+			const bool renamed = instance->readNoteNames(); // another preset may name other keys
 			if (instance->pendingLoads.load(std::memory_order_acquire) != 0)
-				return; // the load's finish command brings its parameters to the document; don't pre-empt it
+			{
+				// The load's finish command brings its parameters to the document; don't pre-empt it. It brings no
+				// names, and the load job won't find these new again.
+				if (renamed)
+					m_shared->changed();
+				return;
+			}
 			instance->rescans.fetch_or(what, std::memory_order_release);
 			m_shared->changed();
 		}

@@ -4474,7 +4474,8 @@ namespace gnubase::engine
 				"Builds the processing graph again with the plugins of the slots as they are now. The engine runs it "
 				"on "
 				"its own when a plugin is ready after it was loaded or activated, failed, asked to be restarted or "
-				"asked for a parameter rescan; a slot's audio passes its plugin unchanged until then. Emits "
+				"asked for a parameter rescan, or when a preset or state load changed the keys an instrument names; a "
+				"slot's audio passes its plugin unchanged until then. Emits "
 				"plugin.changed for the slots whose plugin's status changed. Each list plugin.parameters then "
 				"gets carries the generation of the slot's plugin instance it came from. Left out of "
 				"engine.commandLog.",

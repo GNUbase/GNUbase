@@ -33,7 +33,7 @@ saved before #129 get it when they load.
 | `drumMap.export` | Saves a map as a drum map file (`.drm`) | p. 1236 |
 | `drumMap.import` | Loads a drum map file into the project as a new map | p. 1236 |
 | `track.set drumMap` | The map a MIDI or instrument track's notes play through, 0 for none | p. 1239 |
-| `track.set nameList` | The track's name list while it has no map: `gm` for GM Default (General MIDI's percussion names), `pads` for the names of the pads of the drum machine it plays (#1838), `device` for the patch names of the MIDI device it plays through (#1838), `none` for No Names; saved with the project and an undo step | p. 1239 |
+| `track.set nameList` | The track's name list while it has no map: `gm` for GM Default (General MIDI's percussion names), `pads` for the names of the pads of the drum machine it plays or of the keys its plugin instrument names (#1838), `device` for the patch names of the MIDI device it plays through (#1838), `none` for No Names; saved with the project and an undo step | p. 1239 |
 | `midi.oNoteConversion` | O-Note Conversion: the notes of tracks with a map (`parts`, `notes`) get their sound's O-note as their pitch | p. 1240 |
 
 They emit `drumMap.added`, `drumMap.changed` and `drumMap.removed` with the map (its id for removed).
@@ -89,31 +89,32 @@ They emit `drumMap.added`, `drumMap.changed` and `drumMap.removed` with the map 
 - **The editor views** ([midi-editors.md](midi-editors.md)) have the content `drum`, and `lengthQuantize` also takes
   `drumMap` (Drum-Map Link): new notes are as long as their sound's snap, or without a map the quantize grid. A closed
   editor opens the parts of a track with a drum map in the drum editor while the user setting `editing.useDrumEditor` is
-  on, as by default (Use Drum Editor when Drum Map is assigned, pp. 1221, 1603; the preferences' Editors page), and
-  the event display then shows their parts' notes as drum symbols ([event-display.md](event-display.md)). The drum
-  editor's view also has `pitchVisibility` (Pitch Visibility On/Off) with its options `reverseSounds` (Reverse Drum
-  Sound List) and `visibleSounds` (`all`, `withEvents` for Show Drum Sounds with Events, or `inUse` for Show Drum Sounds
-  in Use by Instrument, p. 1234), with `soundsInUse`, the pitches of the active track's sounds that its instrument
-  plays through the map's O-notes (`instrumentSounds`): its own instrument or the one a MIDI track plays to, the
-  built-in drum machine's pads that play something, or the keys a plugin instrument names (the wrapper's `NoteNames`,
+  on, as by default (Use Drum Editor when Drum Map is assigned, pp. 1221, 1603; the preferences' Editors page), and the
+  event display then shows their parts' notes as drum symbols ([event-display.md](event-display.md)). The drum editor's
+  view also has `pitchVisibility` (Pitch Visibility On/Off) with its options `reverseSounds` (Reverse Drum Sound List)
+  and `visibleSounds` (`all`, `withEvents` for Show Drum Sounds with Events, or `inUse` for Show Drum Sounds in Use by
+  Instrument, p. 1234), with `soundsInUse`, the pitches of the active track's sounds that its instrument plays through
+  the map's O-notes (`instrumentSounds`): its own instrument or the one a MIDI track plays to, the built-in drum
+  machine's pads that play something, or the keys a plugin instrument names (the wrapper's `NoteNames`,
   [plugin-api.md](../plugin-api.md): CLAP `note-name`, VST3 program pitch names), `null` for an instrument that can't
   tell. With `inUse` the view's selection leaves out the notes of the sounds it hides, so that neither the editor's
-  edits nor Solo Instrument take them. The view also has `soloInstrument` (Solo Instrument, p. 1223),
-  `showNoteLength` (Show Note Length On/Off, p. 1227) and `gridType`
-  (Grid Type, p. 1227): `quantize` (Use Quantize), `zoom` (Adapt to Zoom, a note value the editor's zoom chooses), or
-  `drumMap` (Use Snap from Drum Map), each note snapping to its sound's snap.
+  edits nor Solo Instrument take them. The view also has `soloInstrument` (Solo Instrument, p. 1223), `showNoteLength`
+  (Show Note Length On/Off, p. 1227) and `gridType` (Grid Type, p. 1227): `quantize` (Use Quantize), `zoom` (Adapt to
+  Zoom, a note value the editor's zoom chooses), or `drumMap` (Use Snap from Drum Map), each note snapping to its
+  sound's snap.
 - **A plugin's names** are read on the plugin job thread when its instance is made, when it loads a preset or a state
   and when it reports changed parameters, and reach the engine with `plugin.parameters`; open editors then announce
   their views (`editor.changed`). They are neither saved nor part of undo. A kit changed in the plugin's own editor
-  without a parameter rescan shows from the next of these: the wrapper has no note-name change notification yet.
+  without a parameter rescan shows from the next of these: the wrapper has no note-name change notification yet. A key's
+  first name counts, whatever port and channel it is for.
 - **Sound names** (p. 1239): every editor view has `soundNames`, the names of its active track's drum sounds by pitch:
-  its map's, else by its name list (`track.set nameList`): General MIDI's with GM Default, with the pads' names those
-  of the instrument's sounds as for `soundsInUse`, the drum machine's as the pattern editor names them
-  ([drum-track.md](drum-track.md)) and a plugin's as it names its keys, or with a MIDI device's its
-  patch names by program, from the bank Bank Assignment gives the track's MIDI channel, Any as channel 1, and else
-  from all banks ([midi-devices.md](midi-devices.md)), the other pitches unnamed; else `null`, also for the pads'
-  names with an instrument that can't tell or a device's without an installed device the track plays through. The editors show
-  these, so an MCP or Lua client reads the same names.
+  its map's, else by its name list (`track.set nameList`): General MIDI's with GM Default, with the pads' names those of
+  the instrument's sounds as for `soundsInUse`, the drum machine's as the pattern editor names them
+  ([drum-track.md](drum-track.md)) and a plugin's as it names its keys, or with a MIDI device's its patch names by
+  program, from the bank Bank Assignment gives the track's MIDI channel, Any as channel 1, and else from all banks
+  ([midi-devices.md](midi-devices.md)), the other pitches unnamed; else `null`, also for the pads' names with an
+  instrument that can't tell or a device's without an installed device the track plays through. The editors show these,
+  so an MCP or Lua client reads the same names.
 
 ## In the UI
 
@@ -225,7 +226,8 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
 ## Not yet
 
 The score settings (Display Note, Noteheads, Voice, Instrument Type, Technique), which only a score editor would show;
-importing the reference's own drum map files.
+importing the reference's own drum map files. A plugin's key names per port and channel: the reference creates the map
+for the kit on the track's MIDI port and channel (p. 1238), GNUbase takes each key's first name.
 
 ## Checks
 
