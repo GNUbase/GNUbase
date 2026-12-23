@@ -541,9 +541,10 @@ namespace gnubase::engine::midi
 				"the audio engine tags it; messages tagged with a port other than the remote's current input are "
 				"ignored. While a control is learning (genericRemote.learn), the first message that can be learned "
 				"is set on it; otherwise the controls that match a message act on the current bank's assignment: "
-				"parameter changes of a run of messages are one undo step (genericRemote.setParameters), a command "
+				"parameter changes are undo steps of genericRemote.setParameters, which gets the time, a command "
 				"runs as if called, and one that fails announces genericRemote.failed and leaves the rest.",
-				objectSchema({{"events", {{"type", "array"}, {"items", eventSchema}}}}, {"events"}),
+				objectSchema({{"events", {{"type", "array"}, {"items", eventSchema}}}, {"time", {{"type", "number"}}}},
+					{"events"}),
 				objectSchema(Json::object()), false},
 			[remote](CommandContext& context)
 			{
@@ -551,7 +552,12 @@ namespace gnubase::engine::midi
 				const auto flush = [&]
 				{
 					if (!pending.empty())
-						context.call("genericRemote.setParameters", {{"changes", std::move(pending)}});
+					{
+						Json changes = {{"changes", std::move(pending)}};
+						if (const auto time = context.parameters().find("time"); time != context.parameters().end())
+							changes["time"] = *time;
+						context.call("genericRemote.setParameters", std::move(changes));
+					}
 					pending = Json::array();
 				};
 				const uint64_t inputPort = chordPadPortHash(remote->setup.at("input").get<std::string>());
@@ -633,9 +639,10 @@ namespace gnubase::engine::midi
 					save(*remote, context);
 				return Json::object();
 			});
-		model.addEdit(engine,
+		model.addEdit(
+			engine,
 			{"genericRemote.setParameters", 1,
-				"Changes channel parameters for the generic remote, in one undo step: each change names the "
+				"Changes channel parameters for the generic remote: each change names the "
 				"control it came from, channel (the channel's position among the mixer's channels, from 0, or null "
 				"for the focused track, genericRemote.focus), the parameter's "
 				"target as parameter.list names it, mode (absolute, with amount the position in the parameter's "
@@ -643,18 +650,20 @@ namespace gnubase::engine::midi
 				"switches between minimum and maximum) and whether the control picks up. Changes of channels "
 				"that don't exist or parameters that no longer exist are skipped, and pick-up holds back an "
 				"absolute change until the control reaches the parameter. Each is a parameter.set. Returns how "
-				"many it applied.",
+				"many it applied. " +
+					std::string(g_remoteMovementText),
 				objectSchema(
 					{{"changes",
-						{{"type", "array"},
-							{"items",
-								objectSchema(
-									{{"control", {{"type", "integer"}, {"minimum", 0}}},
-										{"channel", {{"type", {"integer", "null"}}, {"minimum", 0}}},
-										{"target", {{"type", "object"}}},
-										{"mode", {{"type", "string"}, {"enum", {"absolute", "relative", "toggle"}}}},
-										{"amount", {{"type", "number"}}}, {"pickup", {{"type", "boolean"}}}},
-									{"control", "channel", "target", "mode", "amount", "pickup"})}}}},
+						 {{"type", "array"},
+							 {"items",
+								 objectSchema(
+									 {{"control", {{"type", "integer"}, {"minimum", 0}}},
+										 {"channel", {{"type", {"integer", "null"}}, {"minimum", 0}}},
+										 {"target", {{"type", "object"}}},
+										 {"mode", {{"type", "string"}, {"enum", {"absolute", "relative", "toggle"}}}},
+										 {"amount", {{"type", "number"}}}, {"pickup", {{"type", "boolean"}}}},
+									 {"control", "channel", "target", "mode", "amount", "pickup"})}}},
+						{"time", {{"type", "number"}}}},
 					{"changes"}),
 				objectSchema({{"applied", {{"type", "integer"}}}}, {"applied"}), false},
 			"Remote control",
@@ -666,6 +675,7 @@ namespace gnubase::engine::midi
 				if (applied == 0)
 					context.markUnchanged();
 				return Json{{"applied", applied}};
-			});
+			},
+			[&model](const Json& parameters) { return model.remoteMovement(parameters); });
 	}
 }

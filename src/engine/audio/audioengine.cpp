@@ -407,14 +407,20 @@ namespace gnubase::engine
 					// What came in on the quick controls' remote control inputs goes there too (#195).
 					if (RemoteEvents remote = remoteControlEvents(); m_engine != nullptr)
 					{
+						// When they came in, so that a busy command thread neither joins nor splits movements (#2936).
+						const double time = std::chrono::duration<double, std::milli>(
+							std::chrono::steady_clock::now().time_since_epoch())
+												.count();
 						if (!remote.controlChanges.is_null())
 						{
-							m_engine->post("quickControl.remoteInput", {{"events", remote.controlChanges}});
 							m_engine->post(
-								"quickControl.globalRemoteInput", {{"events", std::move(remote.controlChanges)}});
+								"quickControl.remoteInput", {{"events", remote.controlChanges}, {"time", time}});
+							m_engine->post("quickControl.globalRemoteInput",
+								{{"events", std::move(remote.controlChanges)}, {"time", time}});
 						}
 						if (!remote.messages.is_null())
-							m_engine->post("genericRemote.remoteInput", {{"events", std::move(remote.messages)}});
+							m_engine->post(
+								"genericRemote.remoteInput", {{"events", std::move(remote.messages)}, {"time", time}});
 					}
 					// What the slots' plugins changed themselves and their gestures, for touch automation (#70).
 					postPluginChanges();

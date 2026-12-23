@@ -222,6 +222,13 @@ namespace gnubase::engine
 	class Jobs;
 	struct ChordPadRemote; // chordpads.cpp: what the remote's input and chordPads.listen keep
 
+	// For the descriptions of the remote controls' input commands (ProjectModel::remoteMovement).
+	constexpr const char* g_remoteMovementText =
+		"One movement is one undo step, also of several controls at once and of the track and global quick controls' "
+		"and the generic remote's inputs together: a call joins the last call's step unless something else changed "
+		"the project since or its time, when its messages came in, in ms on any steady clock (left out, now), is more "
+		"than 500 ms later.";
+
 	class ProjectModel
 	{
 	public:
@@ -244,6 +251,9 @@ namespace gnubase::engine
 		// Registers a command that manages the project or its history and records no undo step, such as the clipboards'
 		// copies.
 		static void addControl(Engine& engine, CommandInfo info, std::function<Json(CommandContext& context)> handler);
+		// The merge key of the undo steps that the remote controls' input makes (#2936): the same for the calls of one
+		// movement, a new one after a pause. Only on the command thread, once for each call that changed something.
+		std::string remoteMovement(const Json& parameters);
 		// Runs a command registered with addEdit as part of the command running: on its project, with its events
 		// going out with that command's and its changes in that command's undo step. Checks parameter and result
 		// schemas and synchronizes shared parts before returning, so the next edit sees their current contents.
@@ -547,6 +557,8 @@ namespace gnubase::engine
 		// What a lane of a track's channel or of a bus plays at a position (samples); none where it plays nothing.
 		std::optional<double> playedValue(ObjectId owner, const AutomationTarget& target, int64_t at) const;
 		Json m_announcedValues = Json::array(); // as automation.values last announced them
+		double m_remoteTime = 0.0;              // when the remote controls last changed something, see remoteMovement
+		uint64_t m_remoteMovement = 0;
 		std::atomic<bool> m_playsAutomation{false};
 		void registerQuickControlCommands(Engine& engine); // parameters.cpp: quickControl.* (#195)
 		void registerSlotCommands(Engine& engine);         // slotcommands.cpp: plugin.*
