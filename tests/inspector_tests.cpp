@@ -3902,8 +3902,11 @@ TEST_CASE("another project drops the info line's edit in progress", "[ui]")
 	window.app.shell().step(std::chrono::milliseconds(0));
 	const uint64_t loads = window.display.loads();
 	window.call("project.load", {{"path", file}});
-	REQUIRE(window.app.waitUntil([&] { return window.display.loads() > loads; }));
+	REQUIRE(window.app.waitUntil([&] { return window.display.loads() > loads && window.display.selection().empty(); }));
 	window.display.select({part});
+	// The info line emptied with the selection (#2960); its hidden fields keep their old values until it shows again.
+	REQUIRE(window.app.waitUntil(
+		[&] { return element(window.app, "#info-line textdisplay[field=start]").at("visible") == true; }));
 	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Intro"));
 	window.click("#info-line textdisplay[field=start]");
 	CHECK_FALSE(
