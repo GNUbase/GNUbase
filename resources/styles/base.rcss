@@ -4112,6 +4112,27 @@ colorpicker valuefield
 	display: none;
 }
 
+.automation-panel .automation-group
+{
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4dp 8dp;
+}
+
+.automation-panel.vertical .automation-group
+{
+	flex-direction: column;
+	flex-wrap: nowrap;
+	align-items: stretch;
+}
+
+.automation-panel .automation-group-label
+{
+	font-weight: bold;
+}
+
 .automation-panel .automation-option
 {
 	display: flex;
