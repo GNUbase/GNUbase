@@ -73,9 +73,10 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
   lanes that play on its MIDI channel, which on a track set to one is every lane's, get its MIDI volume and pan
   (`channel.set`'s `midiVolume` and `midiPan`, 0 to 1 as the lane's values) when they are set, as they play in the
   gaps ([mixer.md](mixer.md)); other lanes of MIDI controllers, pitch bend and pressure have no static value and keep
-  the terminator's value. On mute and stepped parameters' lanes the new points are steps, as on every point of theirs.
-  The gaps before a lane's first and after its last point stay, as there is no section on their other side. With no
-  gap to fill the project stays unchanged.
+  the terminator's value. A volume lane with a gap to fill gets its trim curve frozen first, so that the gap plays the
+  value it is filled with ([automation.md](automation.md)). On mute and stepped parameters' lanes the new points are
+  steps, as on every point of theirs. The gaps before a lane's first and after its last point stay, as there is no
+  section on their other side. With no gap to fill the project stays unchanged.
 
 ## Settings page
 

@@ -4797,17 +4797,17 @@ namespace gnubase::app
 		if (id == "edit.delete" && m_arrangerLane && m_arrangerLane->removeSelected())
 			return;
 		// Cut, Copy, Paste, Mute and Unmute act on the selected notes of the focused key editor, drum editor or
-		// in-place editor (reference manual pp. 1133, 1139, 1156, 1189, 1243), before the project window's selected
-		// events.
+		// in-place editor (reference manual pp. 1133, 1139, 1156, 1189, 1243), and Cut, Copy and Paste on its focused
+		// controller lane (p. 1160, #2866), before the project window's selected events.
 		if (id == "edit.cut" || id == "edit.copy" || id == "edit.paste")
 			if (ui::KeyEditor* keys = keyEditorOf(zone))
 			{
 				if (id == "edit.cut")
-					keys->cutSelected();
+					keys->cutSelected(zone);
 				else if (id == "edit.copy")
-					keys->copySelected();
+					keys->copySelected(zone);
 				else
-					keys->paste();
+					keys->paste(zone);
 				return;
 			}
 		if (id == "edit.mute" || id == "edit.unmute")
@@ -4852,14 +4852,17 @@ namespace gnubase::app
 		if (window.id() == m_sampleEditor.window && m_sampleEditor.editor && ui::SampleEditor::isProcessCommand(id))
 			return m_sampleEditor.editor->canProcess();
 		// A focused key editor with a selection enables Cut, Copy, Mute and Unmute for its notes (#2342), and Paste
-		// with notes on the clipboard and an editable part at the project cursor; the project window's selected events
-		// otherwise.
-		if (id == "edit.cut" || id == "edit.copy" || id == "edit.mute" || id == "edit.unmute")
+		// with notes on the clipboard and an editable part at the project cursor; a focused controller lane Cut, Copy
+		// and Paste for its events (#2866); the project window's selected events otherwise.
+		if (id == "edit.cut" || id == "edit.copy")
+			if (const ui::KeyEditor* keys = keyEditorOf(zone))
+				return keys->canCopy(zone);
+		if (id == "edit.mute" || id == "edit.unmute")
 			if (const ui::KeyEditor* keys = keyEditorOf(zone))
 				return keys->hasSelection();
 		if (id == "edit.paste")
 			if (const ui::KeyEditor* keys = keyEditorOf(zone))
-				return keys->canPaste();
+				return keys->canPaste(zone);
 		if (ui::AudioPartEditor::nudgeAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canNudge();

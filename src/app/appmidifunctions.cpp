@@ -617,40 +617,48 @@ namespace gnubase::app
 			m_keys.bind({command.keys, command.id, Json::object(), "keyEditor"});
 		}
 		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "keyEditor"});
-		// Copy (Mod+C in the note display, reference manual p. 1180): the selected notes go on the lane clipboard, for
-		// the controller lane context menu's Paste to make modulation of.
+		// Copy, Cut and Paste (Mod+C, Mod+X and Mod+V, reference manual pp. 1133, 1156, 1160, 1180, 1189): the selected
+		// notes to the lane clipboard and back in at the project cursor, or in the zone of the controller lanes while a
+		// controller lane has the keyboard focus its selected events, pasted on that lane (#2866).
 		m_keys.add({"keyEditor.copy",
-			"Copies the key editor's selected notes to the lane clipboard, for pasting on a controller lane as "
-			"modulation.",
+			"Copies the key editor's selected notes, or with a controller lane focused the selected controller events, "
+			"to "
+			"the lane clipboard. Notes paste on a controller lane as modulation.",
 			[this](ui::Window& /*window*/, Rml::Element* zone)
 			{
 				if (ui::KeyEditor* keys = keyEditorOf(zone))
-					keys->copySelected();
+					keys->copySelected(zone);
 			}});
 		m_keys.enableWhen("keyEditor.copy", [this](ui::Window& /*window*/, Rml::Element* zone)
-			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->hasSelection(); });
-		m_keys.bind({"Mod+C", "keyEditor.copy", Json::object(), "keyEditor"});
-		// Cut and Paste (Mod+X and Mod+V in the note display, reference manual pp. 1133, 1156, 1189): the selected
-		// notes to the lane clipboard, and back in at the project cursor.
-		m_keys.add({"keyEditor.cut", "Cuts the key editor's selected notes to the lane clipboard.",
+			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->canCopy(zone); });
+		m_keys.add({"keyEditor.cut",
+			"Cuts the key editor's selected notes, or with a controller lane focused the selected controller events, "
+			"to "
+			"the lane clipboard.",
 			[this](ui::Window& /*window*/, Rml::Element* zone)
 			{
 				if (ui::KeyEditor* keys = keyEditorOf(zone))
-					keys->cutSelected();
+					keys->cutSelected(zone);
 			}});
 		m_keys.enableWhen("keyEditor.cut", [this](ui::Window& /*window*/, Rml::Element* zone)
-			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->hasSelection(); });
-		m_keys.bind({"Mod+X", "keyEditor.cut", Json::object(), "keyEditor"});
+			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->canCopy(zone); });
 		m_keys.add({"keyEditor.paste",
-			"Pastes the notes on the lane clipboard at the project cursor into the key editor's editable part there.",
+			"Pastes the notes on the lane clipboard at the project cursor into the key editor's editable part there, "
+			"or "
+			"with a controller lane focused the lane clipboard's controller events or notes on that lane.",
 			[this](ui::Window& /*window*/, Rml::Element* zone)
 			{
 				if (ui::KeyEditor* keys = keyEditorOf(zone))
-					keys->paste();
+					keys->paste(zone);
 			}});
 		m_keys.enableWhen("keyEditor.paste", [this](ui::Window& /*window*/, Rml::Element* zone)
-			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->canPaste(); });
-		m_keys.bind({"Mod+V", "keyEditor.paste", Json::object(), "keyEditor"});
+			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->canPaste(zone); });
+		for (const char* zone : {"keyEditor", "controllerLanes"})
+		{
+			m_keys.bind({"Mod+X", "keyEditor.cut", Json::object(), zone});
+			m_keys.bind({"Mod+C", "keyEditor.copy", Json::object(), zone});
+			m_keys.bind({"Mod+V", "keyEditor.paste", Json::object(), zone});
+		}
 		// Right and Left Arrow in step input (p. 1220): the step input cursor, or the length of the chord whose keys
 		// are held; with step input off they select the next or previous event, as elsewhere.
 		for (const auto& [id, description, steps, keys] : {std::tuple{"keyEditor.stepRight",
@@ -678,11 +686,11 @@ namespace gnubase::app
 	{
 		for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
 			if (ui::KeyEditor* keys = editor != nullptr ? editor->keyEditor() : nullptr;
-				keys != nullptr && zone != nullptr && keys->zone() == zone)
+				keys != nullptr && keys->hasZone(zone))
 				return keys;
 		if (m_inPlace)
 			for (const uint64_t track : m_inPlace->tracks())
-				if (ui::KeyEditor* keys = m_inPlace->keyEditor(track); keys != nullptr && keys->zone() == zone)
+				if (ui::KeyEditor* keys = m_inPlace->keyEditor(track); keys != nullptr && keys->hasZone(zone))
 					return keys;
 		return nullptr;
 	}

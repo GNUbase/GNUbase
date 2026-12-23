@@ -819,6 +819,54 @@ TEST_CASE("turning MIDI thru off releases the keys and pedals it holds", "[integ
 	CHECK(std::find(played.begin(), played.end(), std::vector<int>{0xB0, 64, 0}) != played.end());
 }
 
+TEST_CASE("a jump puts the modulation and pitch bend that MIDI thru left behind back to rest", "[integration]")
+{
+	const bool port = GENERATE(false, true); // the MIDI input changes, else monitoring ends
+	CAPTURE(port);
+	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	gnubase::midi::DummyBackend& backend = *dummy;
+	backend.addLoopback("Keys");
+	backend.addLoopback("Other");
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+	midi.push_back(std::move(dummy));
+	Setup setup(64, std::move(midi));
+	Client& client = setup.client;
+	run(client, "midi.ports"); // opens the inputs
+	const auto keys = backend.openOutput("Keys");
+	run(client, "channel.set", {{"channel", setup.channel}, {"recordEnable", false}, {"monitor", true}});
+	run(client, "audio.render", {{"frames", 64}}); // the new graph
+	run(client, "midi.capture", {{"start", true}});
+	const auto messages = [&client]
+	{
+		std::vector<std::vector<int>> played;
+		const Json capture = run(client, "midi.capture");
+		for (const Json& captured : capture.at("captured"))
+			played.push_back(captured.at("bytes").get<std::vector<int>>());
+		return played;
+	};
+	for (const std::array<uint8_t, 3>& bytes : {std::array<uint8_t, 3>{0xB0, 1, 100}, {0xE0, 0, 100}})
+	{
+		gnubase::audio::MidiMessage held;
+		held.size = 3;
+		held.bytes = bytes;
+		keys->send(held, gnubase::hostTime() - 1000000000); // the next block's first frame
+	}
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(messages().size() == 2);
+	run(client, "transport.locate", {{"position", 1000}});
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(messages().empty()); // still held
+	if (port)
+		run(client, "channel.set", {{"channel", setup.channel}, {"midiInput", "dummy/in/Other"}});
+	else
+		run(client, "channel.set", {{"channel", setup.channel}, {"monitor", false}});
+	run(client, "audio.render", {{"frames", 128}});
+	messages();
+	run(client, "transport.locate", {{"position", 2000}});
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(messages() == std::vector<std::vector<int>>{{0xB0, 1, 0}, {0xE0, 0, 64}});
+}
+
 TEST_CASE("MIDI and instrument tracks have record enable, monitor and a MIDI input", "[unit]")
 {
 	Engine engine;

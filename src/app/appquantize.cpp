@@ -191,16 +191,15 @@ namespace gnubase::app
 
 	AppUi::QuantizeTarget AppUi::quantizeTarget(ui::Window& window, Rml::Element* zone) const
 	{
-		// A key editor's own zone (#679) and the audio part editor's (#146) count as the zone they lie in: the editor
-		// window, the lower zone or an in-place editor.
-		if (zone != nullptr &&
-			(zone->GetAttribute<Rml::String>("focuszone", "") == "keyEditor" ||
-				zone->GetAttribute<Rml::String>("focuszone", "") == "audioPartEditor"))
+		// A key editor's own zone (#679), its controller lanes' (#2866) and the audio part editor's (#146) count as the
+		// zone they lie in: the editor window, the lower zone or an in-place editor.
+		const auto inEditor = [](const Rml::Element& element)
 		{
+			const auto name = element.GetAttribute<Rml::String>("focuszone", "");
+			return name.empty() || name == "keyEditor" || name == "controllerLanes" || name == "audioPartEditor";
+		};
+		while (zone != nullptr && inEditor(*zone))
 			zone = zone->GetParentNode();
-			while (zone != nullptr && !zone->HasAttribute("focuszone"))
-				zone = zone->GetParentNode();
-		}
 		// An editor's selected notes, or with selected ones required none, every note of the parts it edits. The audio
 		// part editor's parts have no notes: its selected events (#146).
 		const auto ofView = [](const Json& view, bool selected)

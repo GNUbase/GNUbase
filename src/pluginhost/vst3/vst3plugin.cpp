@@ -313,7 +313,8 @@ namespace gnubase::pluginhost::vst3
 	void Vst3Plugin::terminate()
 	{
 		if (m_active)
-			stopComponent();   // without reading buses the plugin asked to change: it goes now
+			stopComponent(); // without reading buses the plugin asked to change: it goes now
+		m_handler.dropMenu();
 		m_editor.disconnect(); // the view goes before its controller
 		if (m_componentConnection != nullptr && m_controllerConnection != nullptr)
 		{
@@ -355,6 +356,7 @@ namespace gnubase::pluginhost::vst3
 		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
 		m_hostContextMenu = plugin::extension<plugin::HostContextMenu>(m_host);
 		m_handler.setHostContextMenu(m_hostContextMenu);
+		m_handler.setHostMenuPopup(plugin::extension<plugin::HostMenuPopup>(m_host));
 
 		vst::FUnknown* context = static_cast<vst::Vst::IHostApplication*>(&m_application);
 		const VST3::Hosting::PluginFactory& factory = m_module->getFactory();
@@ -770,6 +772,8 @@ namespace gnubase::pluginhost::vst3
 			return nullptr;
 		if (id == plugin::TrackInfoListener::extensionId() && m_infoListener == nullptr)
 			return nullptr;
+		if (id == plugin::MenuPopup::extensionId() && !m_handler.canPopUpMenu())
+			return nullptr;
 		// Whether the controller has a view shows when the host asks for its window kinds: creating one here to find
 		// out would load every plugin's editor with the plugin.
 		if (id == plugin::Gui::extensionId())
@@ -781,7 +785,7 @@ namespace gnubase::pluginhost::vst3
 												  : nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
-			plugin::NoteNames, plugin::KeySwitches, plugin::TrackInfoListener>(this, id);
+			plugin::NoteNames, plugin::KeySwitches, plugin::TrackInfoListener, plugin::MenuPopup>(this, id);
 	}
 
 	void Vst3Plugin::sendTrackInfo()
