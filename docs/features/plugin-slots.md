@@ -183,6 +183,15 @@ replaces `slot.state`, clears the parameter values set with `parameter.set`, rep
 until the load's job has run `plugin.finishPresetLoad` or failed, so the document takes the loaded parameters with the
 load's undo step and a failed load doesn't hold rescans back.
 
+**Undo and the plugin's own changes** (#2986). `Slot::state` (`Channel::instrumentState` for a hosted instrument) is the
+state GNUbase stored last, which lacks what the plugin changed itself since, e.g. in its editor. A command that replaces
+the settings (a preset load, step or paste, `plugin.compare`, `plugin.applyCompare`) therefore saves the running
+plugin's state first and stores it as the slot's state before its undo step (`ProjectModel::keepLiveSettings`), with the
+plugin's current value for every value set with `parameter.set` that the plugin changed since. So its undo gives the
+plugin the settings it had right before the command. Undoing or redoing a step that didn't change a slot's state or its
+set values leaves those as they are now (`applyPlugins` in `history.cpp`): an older step doesn't know the newer ones,
+and putting them back would make a new instance of the plugin.
+
 ## Step presets and copy/paste settings (#72)
 
 `plugin.stepPreset` (`slot`, `direction` 1 or -1) loads the slot plugin's next or previous preset in the order
@@ -220,7 +229,10 @@ refused. Both banks' state and parameters are saved in native project data and i
 with the reported parameter values the inactive bank had; a file's state from which a plugin is made again loads the
 active bank's parameters as before. `plugin.compare` keeps a bank's parameters set with `parameter.set`, loaded with
 `plugin.loadPreset` or changed by the host alike, and captures changes the plugin makes in its own editor through its
-live state, so switching plays the settings of the bank it shows.
+live state, so switching plays the settings of the bank it shows: a set value that the plugin changed itself since
+counts as the plugin's (#2973). The jobs of `plugin.compare` and `plugin.applyCompare` for one slot run one after the
+other, so that each switch, also a double click's second one, loads and stores the banks the one before it left: a job
+waits for the one before it, then runs the internal `plugin.beginCompare`, which starts saving and loading.
 
 `plugin.applyCompare` (`slot`) applies the current settings to both banks (p. 564): a background job saves the live
 state, and `plugin.finishApplyCompare` stores it and the active parameter values in both banks, in one undo step named
@@ -228,11 +240,12 @@ Apply plugin settings to A and B. A value set before the plugin changed it itsel
 one. The active bank stays; a slot without banks gets both, with A active.
 
 In the insert rack, a loaded slot's control panel has, after the Preset Management pop-up, Load Previous and Load Next
-Program (`.insert-step`, `plugin.stepPreset`), the A/B switch and Apply Current Settings to A and B
-(`.insert-ab-apply`, labeled A→B or B→A). The slot's context menu has Copy and Paste <plug-in> Setting
-(`.insert-menu-copy`, `.insert-menu-paste`). The inspector's Inserts section header has a context menu,
-`#inspector-chain-menu`: Save FX Chain Preset... (`.insert-chain-save`, a name dialog), Load FX Chain Preset
-(pp. 570-571) and Delete FX Chain Preset, the last two listing `channel.fxChainPresets`.
+Program (`.insert-step`, `plugin.stepPreset`), the A/B switch and Apply Current Settings to A and B (`.insert-ab-apply`,
+labeled A→B or B→A). The slot's context menu has Copy and Paste <plug-in> Setting (`.insert-menu-copy`,
+`.insert-menu-paste`). The Inserts header, the inspector section's and the one on top of the section in a mixer strip
+and in the channel settings window (`.mixer-inserts-header`, p. 478), has a context menu, `#inspector-chain-menu` or
+`#mixer-chain-menu`: Save FX Chain Preset... (`.insert-chain-save`, a name dialog), Load FX Chain Preset (pp. 570-571)
+and Delete FX Chain Preset, the last two listing `channel.fxChainPresets`.
 
 Tests: `tests/pluginpresets_tests.cpp` steps through a plugin's factory presets in `plugin.presets`' order and both
 wraps, follows a preset loaded with `plugin.loadPreset`, steps into user presets after the factory ones, undoes a step
@@ -510,9 +523,12 @@ the divider is after every slot.
   and settings in a JSON preset, list and remove it, apply it to another channel with its `preFaderSlots` in one undo
   step that undoes and redoes, and refuse invalid names, missing presets and MIDI channels. `plugin.applyCompare` puts
   the current settings in both banks in one undo step, keeps the active one, and keeps a plugin's own later change of a
-  set value in both, also after saving and loading.
+  set value in both, also after saving and loading. A/B commands sent without waiting run one after the other, also
+  while the plugin still loads, a switch keeps the values the plugin changed itself, and undoing a switch, an apply, a
+  preset load, a step or a paste gives the plugin its own changes back, which undoing the steps before leaves too.
 - `tests/inserts_ui_tests.cpp`: in the inspector, the program buttons, Apply Current Settings, the context menu's Copy
-  and Paste Setting and the Inserts header's FX chain preset menu.
+  and Paste Setting and the Inserts header's FX chain preset menu, which a mixer strip and the channel settings window
+  have too.
 - `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
@@ -549,8 +565,6 @@ the divider is after every slot.
   `instrument.setSideChain`), and routes from the routing lists. A route goes to a plugin's first side-chain input;
   the others take side-chain sources only. Side-chains of built-in instruments and effects are not in this slice
   either.
-- The FX chain preset menu is only in the inspector; the reference manual has it in the mixer's Inserts section too
-  (p. 478).
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - Renaming and favorites of plugin presets, and a full preset browser, are not in the UI. The insert rack offers each

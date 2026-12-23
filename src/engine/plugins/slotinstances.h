@@ -99,6 +99,7 @@ namespace gnubase::engine::plugins
 			bool ok = false;
 			std::vector<PluginParameter> parameters;
 			std::vector<uint8_t> state;
+			std::vector<uint8_t> before; // the state before the load; empty if the plugin couldn't save it
 		};
 		// What saving a slot's plugin state returned.
 		struct StateResult

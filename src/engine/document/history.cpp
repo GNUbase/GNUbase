@@ -94,6 +94,31 @@ namespace gnubase::engine
 			}
 		}
 
+		// As applyObjects, for what hosts a plugin (a slot, or a channel with its instrument): a step that didn't
+		// change the plugin's settings leaves those the project has now. The commands that replace them
+		// (plugin.compare, preset loads) store what the running plugin had before (ProjectModel::keepLiveSettings),
+		// which an older step doesn't know (#2986).
+		template <typename T> void applyPlugins(std::map<ObjectId, T>& objects,
+			const std::vector<ObjectChange<T>>& changes, Direction direction, std::string T::* plugin,
+			std::shared_ptr<const std::vector<uint8_t>> T::* state, std::map<uint32_t, double> T::* parameters)
+		{
+			std::vector<ObjectChange<T>> kept;
+			for (const ObjectChange<T>& change : changes)
+			{
+				kept.push_back(change);
+				const auto now = objects.find(change.id);
+				if (now == objects.end() || !change.before || !change.after ||
+					(*change.before).*plugin != (*change.after).*plugin)
+					continue;
+				T& target = direction == Direction::Redo ? *kept.back().after : *kept.back().before;
+				if ((*change.before).*state == (*change.after).*state)
+					target.*state = now->second.*state;
+				if ((*change.before).*parameters == (*change.after).*parameters)
+					target.*parameters = now->second.*parameters;
+			}
+			applyObjects(objects, kept, direction);
+		}
+
 		// A part without its notes and controllers.
 		std::optional<MidiPart> properties(const MidiPart* part)
 		{
@@ -249,8 +274,9 @@ namespace gnubase::engine
 			project.layered = target.layered;
 		}
 		applyObjects(project.trackById, change.tracks, direction);
-		applyObjects(project.channels, change.channels, direction);
-		applyObjects(project.slots, change.slots, direction);
+		applyPlugins(project.channels, change.channels, direction, &Channel::instrument, &Channel::instrumentState,
+			&Channel::instrumentParameters);
+		applyPlugins(project.slots, change.slots, direction, &Slot::plugin, &Slot::state, &Slot::parameters);
 		applyObjects(project.pluginParameters, change.pluginParameters, direction);
 		applyObjects(project.media, change.media, direction);
 		applyObjects(project.clips, change.clips, direction);

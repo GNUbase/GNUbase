@@ -6373,6 +6373,7 @@ namespace gnubase::engine
 				const std::shared_ptr<const LaneClipboard> laneClipboard = m_laneClipboard; // and controller.cut this
 				Json result;
 				std::optional<ProjectChange> change; // computed here only for the render locks, else by record (#1850)
+				m_liveSettings.reset();
 				try
 				{
 					result = handler(m_project, context);
@@ -6385,6 +6386,8 @@ namespace gnubase::engine
 					}
 					if (context.ignoresPluginParameters())
 						before.pluginParameters = m_project.pluginParameters;
+					if (m_liveSettings)
+						takeLiveSettings(before, m_liveSettings->first, m_liveSettings->second);
 					syncSharedParts(sharedPartsOf(before), m_project, context);
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
