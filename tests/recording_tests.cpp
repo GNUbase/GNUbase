@@ -422,6 +422,44 @@ TEST_CASE("input bus sections are printed into recordings while track sections a
 	}
 }
 
+TEST_CASE("an input bus's own latency doesn't make its recordings late", "[integration]")
+{
+	const bool adjust = GENERATE(true, false);
+	const int device = GENERATE(0, 257);
+	CAPTURE(adjust, device);
+	Setup setup({{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()},
+		{"inputLatency", device}, {"adjustRecordLatency", adjust}});
+	Client& client = setup.client;
+	// A limiter that leaves the sine alone but for its 1 ms look-ahead, and a track on another input bus, which records
+	// the device's input as it is.
+	const ObjectId input = run(client, "project.get").at("channels")[0].at("input").get<ObjectId>();
+	run(client, "bus.set", {{"bus", input}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+	const ObjectId plain =
+		idOf(run(client, "bus.add", {{"direction", "input"}, {"ports", {"Input 1", "Input 2"}}}), "bus");
+	const Json second = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	run(client, "channel.set", {{"channel", idOf(second, "channel")}, {"input", plain}, {"recordEnable", true}});
+	run(client, "audio.render", {{"frames", 640}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+	REQUIRE(setup.stop().is_object());
+
+	const auto take = [&](ObjectId track)
+	{
+		const std::vector<Json> events = eventsOn(client, track);
+		REQUIRE(events.size() == 1);
+		CHECK(events[0].at("position") == 0);
+		return channelOf(pathOf(client, events[0]), 0);
+	};
+	const std::vector<float> processed = take(setup.track);
+	const std::vector<float> raw = take(idOf(second, "track"));
+	REQUIRE(processed.size() == 4800);
+	REQUIRE(raw.size() == 4800);
+	const size_t late = adjust ? 0 : 48;
+	for (size_t f = late; f < raw.size(); ++f)
+		if (std::abs(processed[f] - raw[f - late]) > 1e-6f)
+			FAIL("frame " << f << ": " << processed[f] << " != " << raw[f - late]);
+}
+
 TEST_CASE("processed input busses beyond the capture limit still record device audio", "[integration]")
 {
 	constexpr int inputs = gnubase::engine::g_graphChannels + 8;

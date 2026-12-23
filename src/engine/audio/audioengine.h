@@ -408,7 +408,7 @@ namespace gnubase::engine
 			std::vector<GraphFeed> recordSources;
 			std::bitset<g_graphChannels> recordInputs;
 			// The path latency of each graph feed, to read it at the right frame when recordings follow the graph's
-			// latency (#71); zero for device-input feeds and while adjustRecordLatency is off.
+			// latency (#71), an input bus's own on a device-input feed; zero while adjustRecordLatency is off.
 			std::array<uint32_t, g_graphChannels> recordLatencies{};
 		};
 

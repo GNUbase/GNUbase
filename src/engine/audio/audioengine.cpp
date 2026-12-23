@@ -1219,9 +1219,8 @@ namespace gnubase::engine
 					const size_t slot = program->recordSources.size();
 					program->recordInputs.set(slot, source.deviceInput);
 					program->recordSources.push_back({source.node, c});
-					program->recordLatencies[slot] = source.deviceInput || !m_adjustRecordLatency || source.node < 0
-						? 0
-						: program->graph.pathLatency(source.node);
+					program->recordLatencies[slot] =
+						m_adjustRecordLatency && source.node >= 0 ? program->graph.pathLatency(source.node) : 0;
 				}
 		program->sequencers.assign(m_sequencers.begin(), m_sequencers.end()); // ordered by channel id
 		for (const auto& entry : program->sequencers)
@@ -3402,7 +3401,8 @@ namespace gnubase::engine
 		m_recordOffset = recordOffset();
 		m_outputLatency = m_device->latency().output;
 		m_silenceReason = m_device->silenceReason();
-		m_played = PlayedPositions(static_cast<size_t>(g_maxRecordOffset) + m_device->format().blockSize);
+		m_played =
+			PlayedPositions(static_cast<size_t>(g_maxRecordOffset + g_maxInputLatency) + m_device->format().blockSize);
 		m_recorder.prepare(m_device->format().inputChannels, m_device->format().blockSize);
 		m_loudness.prepare(m_device->format().sampleRate, keepMeasurement);
 		m_recordSetup = {}; // its pre-record follows the device's sample rate
@@ -4211,7 +4211,8 @@ namespace gnubase::engine
 				"arrived, so what is played along to or looped back lines up with what played (recordOffset in "
 				"audio.get); adjustRecordLatency (Adjust for Record Latency, on by default) adds the main mix's path "
 				"latency, the plugin and strip latency that delays playback, so recordings line up with what the "
-				"performer heard. recordShift (frames, -65536 to 65536) moves recordings that much later, for drivers "
+				"performer heard, and makes up for the latency of an input bus's own limiter. recordShift (frames, "
+				"-65536 to 65536) moves recordings that much later, for drivers "
 				"that report their latency wrong. captureSeconds (0 to 600, by default 0, or 60 for the dummy device) "
 				"keeps "
 				"that much of what the inputs record in memory for audio.captureInput, e.g. for a loopback test. "
