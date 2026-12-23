@@ -1052,11 +1052,13 @@ namespace gnubase::testformat
 				return true;
 			}
 
-			// NoteNames: a fixed drum kit for the instruments, so tests have names to compare.
+			// NoteNames: a drum kit for the instruments, so tests have names to compare; the Soft preset names another.
 			std::vector<NoteName> noteNames() override
 			{
 				if (!m_instrument)
 					return {};
+				if (m_brushKit)
+					return {NoteName{"Brush Kick", -1, -1, 36}, NoteName{"Rim", -1, -1, 37}};
 				return {NoteName{"Kick", -1, -1, 36}, NoteName{"Snare", -1, -1, 38}};
 			}
 
@@ -1150,6 +1152,7 @@ namespace gnubase::testformat
 			{
 				if (!m_core->loadPreset(preset.key))
 					return false;
+				m_brushKit = preset.key == "soft"; // another kit, so tests have names that change
 				if (m_hostParams != nullptr)
 					m_hostParams->rescanParams(HostParams::Values);
 				return true;
@@ -1265,6 +1268,7 @@ namespace gnubase::testformat
 			bool m_instrument = false;
 			bool m_hardRealtime = false;
 			bool m_lowLatency = false;
+			bool m_brushKit = false; // the Soft preset was loaded
 			bool m_triggerOnScan = false;
 			plugin::Host& m_host;
 			HostLatency* m_hostLatency = nullptr;

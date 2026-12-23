@@ -336,7 +336,8 @@ root `.sampler-panel` has the class `.empty`):
   hears the drop (`dragdrop`), it runs `sampler.slicePhrase` with that track and the time there, so the part plays the
   slices in their order and its notes can be moved to play them in another. In a window of its own the drop ends
   outside the panel window: its `dragend` (`SamplerPanel::onPhraseDrop`) reaches the event display through the app, at
-  the same point of the project window.
+  the same point of the project window. Both drags work between windows on native Wayland too
+  ([cross-window-drags.md](cross-window-drags.md)).
 - **Key commands** (p. 717, #1122): a press in the display gives the panel the keyboard focus. The panel is the focus
   zone `sampler`, where the project window's zoom keys zoom the display instead ([key-commands.md](key-commands.md)):
   H and G (`samplerPanel.zoomIn`, `samplerPanel.zoomOut`) halve and double the part shown around its middle, as far

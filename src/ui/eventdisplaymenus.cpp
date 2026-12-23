@@ -396,8 +396,10 @@ namespace gnubase::ui
 		}
 		else if (menuId == "object-selection-menu")
 		{
-			if (item->HasAttribute("sizing"))
-				setSizingMovesContents(item->GetAttribute<Rml::String>("sizing", "") == "moveContents");
+			const auto mode = item->GetAttribute<Rml::String>("sizing", "");
+			for (size_t i = 0; i < g_sizingModes.size(); ++i)
+				if (mode == g_sizingModes[i])
+					setSizing(static_cast<SizingMode>(i));
 		}
 		else if (menuId == "line-menu")
 		{
@@ -923,7 +925,7 @@ namespace gnubase::ui
 					if (Rml::Element* item = controls->objectMenu->GetChild(i); item->HasAttribute("sizing"))
 						check(*item,
 							item->GetAttribute<Rml::String>("sizing", "") ==
-								(m_sizingMovesContents ? "moveContents" : "normal"));
+								g_sizingModes.at(static_cast<size_t>(m_sizing)));
 			if (controls->lineMenu != nullptr)
 				for (int i = 0; i < controls->lineMenu->GetNumChildren(); ++i)
 					if (Rml::Element* item = controls->lineMenu->GetChild(i); item->HasAttribute("line-mode"))

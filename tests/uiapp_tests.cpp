@@ -1177,11 +1177,13 @@ TEST_CASE("the toolbar's tool buttons and the keys choose the tools, a second cl
 	// A second click on the object selection tool opens its modes: sizing moves contents.
 	app.ui().key(std::nullopt, "1");
 	choose(app, "button[tool=objectSelection]", "#object-selection-menu", "Sizing Moves Contents");
-	CHECK(display.sizingMovesContents());
+	CHECK(display.sizing() == ui::SizingMode::MoveContents);
 	click(app, selector("button[tool=objectSelection]"));
 	CHECK(hasClass(app, "#object-selection-menu > menuitem[sizing=moveContents]", "checked"));
 	CHECK(!hasClass(app, "#object-selection-menu > menuitem[sizing=normal]", "checked"));
 	app.ui().key(std::nullopt, "Escape");
+	choose(app, "button[tool=objectSelection]", "#object-selection-menu", "Sizing Applies Time Stretch");
+	CHECK(display.sizing() == ui::SizingMode::TimeStretch);
 	// The line tool's: the first click chooses it, the second opens its modes.
 	click(app, selector("button[tool=line]"));
 	CHECK(display.tool() == ui::Tool::Line);

@@ -119,7 +119,7 @@ first of them. Without either selected, Open/Close Editor closes it.
                                   and .se-overview-cursor
   .se-body
     .se-inspector                 Range: button.se-select[select], #se-set-locators, #se-locate, #se-loop;
-                                  Process: #se-basic-commands, #se-process-message, #se-range-region
+                                  Process: #se-basic-commands, #se-processes, #se-process-message, #se-range-region
     .se-main
       .se-canvas                  .se-timeline with #se-level-menu and ruler.se-ruler; .se-wave-area with .se-level
         .se-display               .se-grid with a .se-half-axis.se-grid-line per grid line, waveform.se-wave,
@@ -186,8 +186,10 @@ themes.
   its start, and from there to its end; Loop Selection sets the locators to it, turns cycle on and plays from its
   start.
 - **Process section** (pp. 619-620): Basic Commands (Cut, Copy, Paste, Delete, Insert Silence), Event or Range as
-  Region. Detect Silence, Spectrum Analyzer and Statistics open separate windows on the captured range, or the event
-  without one ([audio-functions.md](audio-functions.md)).
+  Region. Processes applies the audio processes to the captured range, or the event without one, and has Remove
+  Processing and Make Processing Permanent ([offline-processing.md](offline-processing.md)). Detect Silence, Spectrum
+  Analyzer and Statistics open separate windows on the captured range, or the event without one
+  ([audio-functions.md](audio-functions.md)).
 - **Layout and axes** (pp. 621-622): the ruler stays above the waveform and follows its horizontal zoom and scroll,
   using the project's time format, tempo, sample rate and the event's clip-to-project mapping; fps (User) uses
   `transport.userFramesPerSecond` and follows changes to it. The level scale beside each channel shows percentages or
@@ -226,8 +228,9 @@ Dragging a row out of the sample editor into an audio lane of the project window
 (reference manual p. 626), using the same clip and its region's start and length. The drop follows the destination's
 snap setting, lane and time base. Captured coordinates are mapped between the windows' desktop bounds and client pixel
 sizes (`Shell::windowPoint`, including different display scales); where the window system doesn't know where its
-windows are on the desktop, as on native Wayland, the drop creates nothing. One undo removes the new event; the
-original event and region stay intact. Escape, a removed region, a release inside the editor, or a drop outside audio
+windows are on the desktop, as on native Wayland, its own drag-and-drop carries the region
+([cross-window-drags.md](cross-window-drags.md)). One undo removes the new event; the original event and region stay
+intact. Escape, a removed region, a release inside the editor, or a drop outside audio
 lanes creates nothing.
 
 `resources/styles/sampleeditor.rcss` lays it out; the themes color it (`tools/skin/generate.py`).
@@ -262,7 +265,7 @@ selection; several events at once (Clip Editing Mode, Clip Display Mode, Activat
 the Auto-Scroll settings (Stationary Cursor, Suspend Auto-Scroll When Editing), the independent track loop, the
 toolbar's context menu and the waveform display's context menu;
 positions in the project's time format on the info line, and typing them; the clip's snap point when opened from the
-pool. Hooks for other tickets: offline processing (#141) and making a sampler track of the range; what warping doesn't
+pool. Hooks for other tickets: plug-ins as offline processes (#141) and making a sampler track of the range; what warping doesn't
 have yet is in [warp.md](warp.md).
 
 ## Checks
@@ -273,7 +276,8 @@ within its visible range instead of repeating cached block peaks.
 - `tests/sampleeditor_ui_tests.cpp`: region drags between native windows create bounded events on linear and musical
   tracks at the drop position, including beat-grid snapping and take lane 1, preserving the clip and region with
   undo/redo. MIDI lanes, releases outside the project lanes, Escape, a region removed during the drag, and a release
-  while the window system doesn't know window positions (native Wayland) create no events.
+  while the window system neither knows window positions nor carries the drag create no events. A region also drops
+  where the window system carries the drag (native Wayland).
 - `tests/shell_tests.cpp`: window points map through desktop bounds between windows at different display scales while
   the window system reports known window positions, and not when it doesn't.
 

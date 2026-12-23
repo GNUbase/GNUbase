@@ -27,6 +27,7 @@
 #include <SDL3/SDL.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
@@ -2227,7 +2228,10 @@ TEST_CASE("an audio event dragged from the event display onto the panel in a win
 		static_cast<int>(std::lround(target.at("y").get<double>() + (target.at("height").get<double>() / 2)))};
 	const ui::Point to =
 		pixelsIn(f.app.shell(), panel->id(), panel->pixelSize(), at, project, f.app.main().pixelSize());
-	f.app.ui().drag(project, {"", 0, from}, {"", 0, to});
+	if (GENERATE(false, true))
+		f.app.dragAcross(project, {"", 0, from}, panel->id(), at); // native Wayland
+	else
+		f.app.ui().drag(project, {"", 0, from}, {"", 0, to});
 	REQUIRE(f.app.waitUntil([&] { return f.samplerChannel().at("sample") == clip; }));
 	CHECK_THAT(f.parameter("Start"), WithinAbs(0.25, 1e-9));
 	CHECK_THAT(f.parameter("End"), WithinAbs(0.75, 1e-9));
@@ -2314,7 +2318,10 @@ TEST_CASE("Drag MIDI Phrase to Project drops from the panel in a window of its o
 	const ui::Point from{
 		static_cast<int>(std::lround(button.at("x").get<double>() + (button.at("width").get<double>() / 2))),
 		static_cast<int>(std::lround(button.at("y").get<double>() + (button.at("height").get<double>() / 2)))};
-	f.app.ui().drag(panel->id(), {"", 0, from}, {"", 0, to});
+	if (GENERATE(false, true))
+		f.app.dragAcross(panel->id(), {"", 0, from}, project, inProject); // native Wayland
+	else
+		f.app.ui().drag(panel->id(), {"", 0, from}, {"", 0, to});
 	Json parts;
 	REQUIRE(f.app.waitUntil(
 		[&]

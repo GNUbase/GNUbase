@@ -51,6 +51,7 @@ add_executable(gnubase-tests
 	audiopart_tests.cpp
 	audioparteditor_tests.cpp
 	audioparteditor_ui_tests.cpp
+	audioprocesses_ui_tests.cpp
 	audioquantize_tests.cpp
 	audioquantize_ui_tests.cpp
 	automation_tests.cpp
@@ -184,6 +185,7 @@ add_executable(gnubase-tests
 	monitoring_tests.cpp
 	mpeinput_tests.cpp
 	multicore_tests.cpp
+	noteconverter_tests.cpp
 	noteexpression_tests.cpp
 	noteexpression_ui_tests.cpp
 	nudge_tests.cpp
@@ -440,6 +442,31 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	# The ALSA sequencer test makes a sequencer client of its own as a loopback.
 	pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
 	target_link_libraries(gnubase-tests PRIVATE PkgConfig::ALSA)
+	# The Wayland tests' compositor. A shared library, since SDL has the client side of the same protocol: the names
+	# that wayland-scanner gives both stay hidden in each.
+	pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
+	find_program(GNUBASE_WAYLAND_SCANNER wayland-scanner REQUIRED)
+	set(xdgShell "${PROJECT_SOURCE_DIR}/ext/SDL/wayland-protocols/xdg-shell.xml")
+	set(waylandDir "${CMAKE_CURRENT_BINARY_DIR}/wayland")
+	file(MAKE_DIRECTORY "${waylandDir}")
+	# While configuring, since clang-tidy also runs on configured builds that build nothing (tools/tidy-changed.sh).
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${xdgShell}")
+	execute_process(
+		COMMAND "${GNUBASE_WAYLAND_SCANNER}" server-header "${xdgShell}" "${waylandDir}/xdg-shell-server-protocol.h"
+		COMMAND_ERROR_IS_FATAL ANY)
+	execute_process(
+		COMMAND "${GNUBASE_WAYLAND_SCANNER}" private-code "${xdgShell}" "${waylandDir}/xdg-shell-protocol.c"
+		COMMAND_ERROR_IS_FATAL ANY)
+	add_library(gnubase-testcompositor SHARED
+		wayland/compositor.cpp
+		"${waylandDir}/xdg-shell-protocol.c"
+		"${waylandDir}/xdg-shell-server-protocol.h")
+	target_include_directories(gnubase-testcompositor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+	target_include_directories(gnubase-testcompositor SYSTEM PRIVATE "${waylandDir}")
+	target_link_libraries(gnubase-testcompositor PRIVATE PkgConfig::WAYLAND_SERVER)
+	gnubase_target_defaults(gnubase-testcompositor)
+	target_sources(gnubase-tests PRIVATE wayland_tests.cpp)
+	target_link_libraries(gnubase-tests PRIVATE gnubase-testcompositor)
 endif()
 gnubase_target_defaults(gnubase-tests) # also defines GNUBASE_SANITIZED in sanitizer builds, too slow for benchmarks
 

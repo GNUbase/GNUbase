@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/mainmenu.h"
 
+#include "ui/widgets.h"
+
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
@@ -77,6 +79,9 @@ namespace gnubase::ui
 		document.AddEventListener(Rml::EventId::Click, this);
 		// In the capture phase, so that it sees the focus going to any element of the document.
 		document.AddEventListener(Rml::EventId::Focus, this, true);
+		// Context menus built after the document loaded, such as the key editor's note menu, show their keys when
+		// they open.
+		document.AddEventListener(g_menuOpenEvent, this);
 		update();
 	}
 
@@ -86,6 +91,7 @@ namespace gnubase::ui
 		{
 			document->RemoveEventListener(Rml::EventId::Click, this);
 			document->RemoveEventListener(Rml::EventId::Focus, this, true);
+			document->RemoveEventListener(g_menuOpenEvent, this);
 		}
 		// A menu built again on the same document adds spans of its own.
 		for (const Item& item : m_items)
@@ -104,11 +110,57 @@ namespace gnubase::ui
 			element.SetAttribute("disabled", "");
 	}
 
+	void MainMenu::showItemKeys(Rml::Element& item)
+	{
+		const auto command = item.GetAttribute<Rml::String>("key-command", "");
+		const std::vector<std::string> keys = m_keys.keysFor(command);
+		std::string joined;
+		for (size_t index = 0; index < keys.size(); ++index)
+		{
+			if (index != 0)
+				joined += ", ";
+			joined += keys[index];
+		}
+		const std::string text = Rml::StringUtilities::EncodeRml(joined);
+		Rml::Element* shown = nullptr;
+		for (int i = 0; i < item.GetNumChildren(); ++i)
+			if (Rml::Element* child = item.GetChild(i); child->GetTagName() == "span" && child->IsClassSet("menu-keys"))
+			{
+				shown = child;
+				break;
+			}
+		if (shown == nullptr)
+		{
+			shown = item.InsertBefore(item.GetOwnerDocument()->CreateElement("span"), item.GetFirstChild());
+			shown->SetClass("menu-keys", true);
+		}
+		if (shown->GetInnerRML() != text)
+			shown->SetInnerRML(text);
+	}
+
+	void MainMenu::showMenuKeys(Rml::Element& menu)
+	{
+		Rml::ElementList items;
+		menu.QuerySelectorAll(items, "menuitem[key-command]");
+		for (Rml::Element* item : items)
+			showItemKeys(*item);
+	}
+
 	void MainMenu::update()
 	{
 		const uint64_t revision = m_keys.bindingsRevision();
 		const bool keysChanged = m_keysRevision != revision;
 		m_keysRevision = revision;
+		if (keysChanged)
+		{
+			if (Rml::Element* document = m_document.get())
+			{
+				Rml::ElementList items;
+				document->QuerySelectorAll(items, "menuitem[key-command]");
+				for (Rml::Element* item : items)
+					showItemKeys(*item);
+			}
+		}
 		// The items of a menu come one after the other: they share their parent's zone. Items of one command in one
 		// zone get the same answer for the whole update, wherever they are, as the enabled callbacks get the window
 		// and the zone, not the parameters.
@@ -181,6 +233,12 @@ namespace gnubase::ui
 
 	void MainMenu::ProcessEvent(Rml::Event& event)
 	{
+		if (event.GetType() == g_menuOpenEvent)
+		{
+			if (Rml::Element* menu = event.GetTargetElement())
+				showMenuKeys(*menu);
+			return;
+		}
 		if (event.GetId() == Rml::EventId::Focus)
 		{
 			// The context sets the new focus after it sent the Focus events, so going into a menu or the menu bar it

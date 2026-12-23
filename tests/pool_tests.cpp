@@ -2056,7 +2056,15 @@ TEST_CASE("pool.insert aligns the snap point of a clip with another sample rate 
 	const Json onLinear = insert(loop, linear);
 	CHECK(onLinear.at("position") == 96000 - 48000);
 	CHECK(onLinear.at("snapPoint") == 24000);
-	CHECK(insert(loop, musical).at("position") == tempo.toTicks(96000 - 48000, 48000.0));
+	const Json onMusical = insert(loop, musical);
+	CHECK(onMusical.at("position") == tempo.toTicks(96000 - 48000, 48000.0));
+	// Stretched to one and a half times its length (#2872), the snap point is three beats in.
+	run(client, "event.resize",
+		{{"events", {onLinear.at("id"), onMusical.at("id")}}, {"edge", "end"}, {"delta", 48000},
+			{"mode", "timeStretch"}});
+	REQUIRE(byId(run(client, "project.get").at("clips"), loop).at("warp").at("stretch") == 1.5);
+	CHECK(insert(loop, linear).at("position") == 96000 - 72000);
+	CHECK(insert(loop, musical).at("position") == tempo.toTicks(96000 - 72000, 48000.0));
 }
 
 TEST_CASE("audioEvent.add refuses a snap point outside the event", "[integration]")
