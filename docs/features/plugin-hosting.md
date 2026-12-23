@@ -21,11 +21,12 @@ move in `errors`. Changing the settings with `settings.set` or `settings.reset` 
 ## VST3 adapter
 
 The VST3 adapter's host context (`HostApplication`) answers `IPlugInterfaceSupport`, which the component and the
-controller get as the same context when the adapter initializes them. `isPlugInterfaceSupported` asks whether the
-host uses a plug-in interface and returns `kResultTrue` for the interfaces the adapter queries and calls: `IComponent`,
-`IAudioProcessor`, `IEditController`, `IConnectionPoint`, `IUnitInfo`, `IMidiMapping`, `IKeyswitchController` and
-`IProcessContextRequirements`. It returns `kResultFalse` for the rest, including `IMidiLearn`, `IAutomationState` and
-`INoteExpressionController`, which are not used.
+controller get as the same context when the adapter initializes them. `isPlugInterfaceSupported` asks whether the host
+uses a plug-in interface and returns `kResultTrue` for the interfaces the adapter queries and calls: `IComponent`,
+`IAudioProcessor`, `IEditController`, `IConnectionPoint`, `IUnitInfo`, `IMidiMapping`, `IMidiMapping2`,
+`IKeyswitchController`, `IPlugView`, `IPlugViewContentScaleSupport` and `IProcessContextRequirements`. It returns
+`kResultFalse` for the rest, including `IMidiLearn`, `IAutomationState` and `INoteExpressionController`, which are not
+used.
 
 When the component implements `IProcessContextRequirements`, the adapter asks it once after initialization and before
 activation, and fills in only the process context fields the plug-in asks for: system time, continuous time, musical
@@ -33,6 +34,11 @@ position, bar position, cycle range, clock, tempo, time signature, chord, frame 
 GNUbase has no data for stay empty, and the always-valid sample rate and project time in samples are always set.
 Fields the plug-in did not ask for keep their valid flags clear and are zero, even when the host knows their values. A
 plug-in without the interface gets the full context, as older VST3 hosts gave.
+
+A controller with `IMidiMapping2` (VST 3.8) is asked for its assignments through it instead of `IMidiMapping`: the MIDI
+1.0 controllers fill the same map, and MIDI 2.0's registered and assignable controllers (by bank and index) change the
+parameters the plug-in assigns to them, with their full 32-bit value. Relative controllers, assignments of the output
+direction and `IMidiLearn2` are not used.
 
 ## Performance
 
@@ -139,6 +145,9 @@ vendor's plugins while the number of processes stays small.
 - `tests/vst3_adapter_tests.cpp` ("the VST3 adapter fills only the process context fields the plug-in asks for"): checks
   the requested tempo, transport state and musical position in the process context, and that the continuous time, bar
   position, time signature and cycle range the adapter test plugin does not ask for stay empty.
+- `tests/vst3_adapter_tests.cpp` ("MIDI 2.0's registered and assignable controllers reach a VST3 plugin through
+  IMidiMapping2"): checks the assigned controllers, that other kinds, banks, indices and channels change nothing, and
+  that the MIDI 1.0 assignments of `IMidiMapping2` replace those of `IMidiMapping`.
 - `tests/coverage_tests.cpp` covers the commands' MCP tools and Lua bindings.
 
 ## VST3 channel context
@@ -154,6 +163,35 @@ The tests in `tests/vst3_adapter_tests.cpp` ("a VST3 plugin's channel context re
 changes", "a VST3 plugin without IInfoListener is unaffected by the host's channel context" and the plugin host process
 variant) cover the values after initialization and after a change, and check that a plugin without the interface is
 unaffected.
+
+## VST3 editor
+
+The controller's view (`IPlugView`) is the adapter's `Gui` extension (`src/pluginhost/vst3/editor.h`). VST3 editors are
+embedded, so `guiIsApiSupported` refuses floating ones, and `guiShow` succeeds only once `guiSetParent` has attached the
+view to a window of the host process. The host process has no such windows yet (#69), so until then `plugin.openEditor`
+reports for a VST3 plugin that its editor can't be shown.
+
+- **Window kinds:** `HWND`, `NSView` and `X11EmbedWindowID`, as far as the view supports them. Wayland is refused: its
+  editors need a connection to the host's own compositor (`IWaylandHost`).
+- **One view:** the first question about the window kinds creates the view, and `guiCreate` uses the same one. Loading a
+  plugin creates none, so every plugin with a controller offers `Gui`; one without a view supports no window kind.
+- **Size:** `guiCanResize`, `guiAdjustSize` and `guiSetSize` are the view's `canResize`, `checkSizeConstraint` and
+  `onSize`. When the view asks its frame for another size (`IPlugFrame::resizeView`), the request goes to
+  `HostGui::guiRequestResize`, and if the host accepts it the view gets `onSize` in the same call, as VST3 requires,
+  unless the host has set a size itself. A request from another thread, or while the view is taking a size it asked for,
+  is refused.
+- **Scale:** `guiSetScale` goes to `IPlugViewContentScaleSupport`, except on macOS, which scales views itself.
+- **Run loop:** on Linux the frame is also VST3's `IRunLoop`: the editor's timers and file descriptor watches become the
+  host process's (`HostTimers`, `HostFileDescriptors`). What an editor leaves registered goes when it closes.
+- **Closing** takes the view out of its window before it loses its frame, and destroying the plugin closes an open editor
+  before the controller terminates.
+
+The keys an editor didn't handle (`IPlugView::onKeyDown`) and `IComponentHandler2::requestOpenEditor` wait for the
+windows of #69.
+
+The tests in `tests/vst3_editor_tests.cpp` drive the adapter test plugin's view, which opens no window and logs its
+calls: creating, attaching, sizing, scaling and closing in process and through a host process, accepted and refused size
+requests, and the run loop's timers and watches.
 
 ## VST3 context menu
 

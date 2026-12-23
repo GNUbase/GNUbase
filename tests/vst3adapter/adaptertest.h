@@ -11,6 +11,8 @@ namespace gnubase::tests::vst3adapter
 {
 	// The component's class id, as the adapter writes it in plugin ids: "vst3:<class id>".
 	inline constexpr const char* g_classId = "6E7A2B114C3D4E5F8A9B0C1D2E3F4051";
+	// The same plugin with a controller that has IMidiMapping2, with other assignments than its IMidiMapping.
+	inline constexpr const char* g_midi2ClassId = "6E7A2B114C3D4E5F8A9B0C1D2E3F4052";
 
 	enum Param : uint8_t
 	{
@@ -56,7 +58,9 @@ namespace gnubase::tests::vst3adapter
 		LastAttributeData = 28,       // read only: its 16-bit data / 65535
 		ViewLog = 29,                 // read only: what the host did with the editor's view, as text
 		ViewResize = 30,              // hidden: setting it to 1 makes the view ask its frame for 500 x 350
-		ParamCount = 31,
+		Registered = 31,              // IMidiMapping2: the registered controller 0/5 of the first channel
+		Assignable = 32,              // IMidiMapping2: the assignable controller 3/9 of the first channel
+		ParamCount = 33,
 	};
 
 	// ProcessContext state flag bits, and the scale ContextState reports them with, as bit values for the tests.
@@ -96,7 +100,8 @@ namespace gnubase::tests::vst3adapter
 
 	inline constexpr uint32_t g_maxLatency = 1000;
 	inline constexpr uint32_t g_tail = 4800;
-	inline constexpr uint8_t g_gainController = 7; // MIDI CC 7 controls Gain
-	inline constexpr uint8_t g_bankSelect = 0;     // MIDI CC 0 controls BankMsb
-	inline constexpr uint8_t g_bankSelectLsb = 32; // MIDI CC 32 controls BankLsb
+	inline constexpr uint8_t g_gainController = 7;       // MIDI CC 7 controls Gain
+	inline constexpr uint8_t g_midi2GainController = 11; // MIDI CC 11 controls Gain through IMidiMapping2
+	inline constexpr uint8_t g_bankSelect = 0;           // MIDI CC 0 controls BankMsb
+	inline constexpr uint8_t g_bankSelectLsb = 32;       // MIDI CC 32 controls BankLsb
 }

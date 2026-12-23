@@ -39,7 +39,8 @@ namespace gnubase::pluginhost::vst3
 		vst::ViewRect rectOf(uint32_t width, uint32_t height)
 		{
 			constexpr uint32_t max = std::numeric_limits<vst::int32>::max();
-			return {0, 0, static_cast<vst::int32>(std::min(width, max)), static_cast<vst::int32>(std::min(height, max))};
+			return {
+				0, 0, static_cast<vst::int32>(std::min(width, max)), static_cast<vst::int32>(std::min(height, max))};
 		}
 
 		// The size of a plugin's rectangle; false if it is empty.
@@ -130,8 +131,8 @@ namespace gnubase::pluginhost::vst3
 	{
 		if (!isMainThread())
 			return vst::kResultFalse;
-		const auto found = std::find_if(m_timers.begin(), m_timers.end(),
-			[handler](const Timer& timer) { return timer.handler.get() == handler; });
+		const auto found = std::find_if(
+			m_timers.begin(), m_timers.end(), [handler](const Timer& timer) { return timer.handler.get() == handler; });
 		if (found == m_timers.end())
 			return vst::kResultFalse;
 		const Timer timer = *found; // the handler lives until the call ends

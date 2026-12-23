@@ -23,6 +23,7 @@
 #include "pluginterfaces/vst/ivstmessage.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstmidilearn.h"
+#include "pluginterfaces/vst/ivstmidimapping2.h"
 #include "pluginterfaces/vst/ivstnoteexpression.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/ivstpluginterfacesupport.h"
@@ -55,6 +56,9 @@ namespace
 
 	const vst::TUID g_componentId = INLINE_UID(0x6E7A2B11, 0x4C3D4E5F, 0x8A9B0C1D, 0x2E3F4051);
 	const vst::TUID g_controllerId = INLINE_UID(0x1F2E3D4C, 0x5B6A7988, 0x97A6B5C4, 0xD3E2F100);
+	// With IMidiMapping2 (g_midi2ClassId)
+	const vst::TUID g_midi2ComponentId = INLINE_UID(0x6E7A2B11, 0x4C3D4E5F, 0x8A9B0C1D, 0x2E3F4052);
+	const vst::TUID g_midi2ControllerId = INLINE_UID(0x1F2E3D4C, 0x5B6A7988, 0x97A6B5C4, 0xD3E2F101);
 	constexpr std::array<double, 3> g_programGains{0.5, 1.0, 0.25}; // normalized Gain of each program
 	constexpr std::array<const char*, 3> g_programNames{"Init", "Loud", "Quiet"};
 	constexpr std::array<const char*, 3> g_modeNames{"Clean", "Invert", "Mute"};
@@ -140,6 +144,8 @@ namespace
 								vst::U::Indirectly<vst::IPluginBase>>
 	{
 	public:
+		explicit Component(bool midi2) : m_midi2(midi2) {}
+
 		// IPluginBase
 		tresult PLUGIN_API initialize(vst::FUnknown* context) override
 		{
@@ -155,7 +161,7 @@ namespace
 		// IComponent
 		tresult PLUGIN_API getControllerClassId(vst::TUID classId) override
 		{
-			std::memcpy(classId, g_controllerId, sizeof(vst::TUID));
+			std::memcpy(classId, m_midi2 ? g_midi2ControllerId : g_controllerId, sizeof(vst::TUID));
 			return kResultOk;
 		}
 		tresult PLUGIN_API setIoMode(sv::IoMode /*mode*/) override { return kResultOk; }
@@ -482,6 +488,7 @@ namespace
 
 		vst::IPtr<sv::IHostApplication> m_host;
 		sv::IComponentHandler* m_handler = nullptr; // the controller's, which outlives processing
+		const bool m_midi2;
 		vst::int32 m_setupMode = -1;
 		bool m_wantMono = false;
 		ComponentState m_state;
@@ -509,8 +516,9 @@ namespace
 		View* view = nullptr; // while it exists
 	};
 
-	class View final : public vst::U::Implements<vst::U::Directly<vst::IPlugView, vst::IPlugViewContentScaleSupport,
-						   vst::Linux::ITimerHandler>>
+	class View final
+		: public vst::U::Implements<
+			  vst::U::Directly<vst::IPlugView, vst::IPlugViewContentScaleSupport, vst::Linux::ITimerHandler>>
 	{
 	public:
 		explicit View(std::shared_ptr<ViewState> state) : m_state(std::move(state))
@@ -617,13 +625,14 @@ namespace
 
 	// ---- The controller: parameters, units, programs, key switches, MIDI mapping, edits ----
 
-	class Controller final : public vst::U::Implements<
-								 vst::U::Directly<sv::IEditController, sv::IUnitInfo, sv::IMidiMapping,
-									 sv::IConnectionPoint, sv::IKeyswitchController, sv::ChannelContext::IInfoListener>,
-								 vst::U::Indirectly<vst::IPluginBase>>
+	class Controller final
+		: public vst::U::Implements<
+			  vst::U::Directly<sv::IEditController, sv::IUnitInfo, sv::IMidiMapping, sv::IMidiMapping2,
+				  sv::IConnectionPoint, sv::IKeyswitchController, sv::ChannelContext::IInfoListener>,
+			  vst::U::Indirectly<vst::IPluginBase>>
 	{
 	public:
-		Controller()
+		explicit Controller(bool midi2) : m_midi2(midi2)
 		{
 			for (vst::int32 i = 0; i < ParamCount; ++i)
 			{
@@ -635,7 +644,7 @@ namespace
 					"Process mode", "", "Bend", "Pressure", "Bank MSB", "Bank LSB", "Host supported",
 					"Host unsupported", "Menu", "Menu result", "Context state", "Context music", "Context bar",
 					"Context continuous", "Context time signature", "Host context requirements", "Last attribute type",
-					"Last attribute data", "View log", "View resize"};
+					"Last attribute data", "View log", "View resize", "Registered", "Assignable"};
 				copy(info.title, titles[static_cast<size_t>(i)]);
 				switch (i)
 				{
@@ -692,7 +701,9 @@ namespace
 				case Bend:
 				case Pressure:
 				case BankMsb:
-				case BankLsb: // continuous and automatable, from 0
+				case BankLsb:
+				case Registered:
+				case Assignable: // continuous and automatable, from 0
 					break;
 				default: // EditTrigger, Layout, AudioEdit, Menu, ViewResize
 					info.stepCount = 1;
@@ -712,6 +723,16 @@ namespace
 				copy(info.title, titles[i]);
 				m_contextInfos[i] = info;
 			}
+		}
+
+		tresult PLUGIN_API queryInterface(const vst::TUID id, void** object) override
+		{
+			if (!m_midi2 && object != nullptr && vst::FUnknownPrivate::iidEqual(id, sv::IMidiMapping2::iid))
+			{
+				*object = nullptr;
+				return vst::kNoInterface;
+			}
+			return Base::queryInterface(id, object);
 		}
 
 		// IPluginBase
@@ -1124,6 +1145,36 @@ namespace
 			return kResultTrue;
 		}
 
+		// IMidiMapping2, on the first channel only: CC 11 controls Gain, the registered controller 0/5 Registered and
+		// the assignable one 3/9 Assignable. Each list also has an entry for a bus the plugin doesn't have.
+		vst::uint32 PLUGIN_API getNumMidi1ControllerAssignments(sv::BusDirections direction) override
+		{
+			return direction == sv::kInput ? 2 : 0;
+		}
+		tresult PLUGIN_API getMidi1ControllerAssignments(
+			sv::BusDirections direction, const sv::Midi1ControllerParamIDAssignmentList& list) override
+		{
+			if (direction != sv::kInput || list.count != 2)
+				return kResultFalse;
+			list.map[0] = {Bypass, 7, 0, g_midi2GainController};
+			list.map[1] = {Gain, 0, 0, g_midi2GainController};
+			return kResultTrue;
+		}
+		vst::uint32 PLUGIN_API getNumMidi2ControllerAssignments(sv::BusDirections direction) override
+		{
+			return direction == sv::kInput ? 3 : 0;
+		}
+		tresult PLUGIN_API getMidi2ControllerAssignments(
+			sv::BusDirections direction, const sv::Midi2ControllerParamIDAssignmentList& list) override
+		{
+			if (direction != sv::kInput || list.count != 3)
+				return kResultFalse;
+			list.map[0] = {Registered, 0, 0, sv::Midi2Controller::create(true, 0, 5)};
+			list.map[1] = {Bypass, 7, 0, sv::Midi2Controller::create(true, 0, 5)};
+			list.map[2] = {Assignable, 0, 0, sv::Midi2Controller::create(false, 3, 9)};
+			return kResultTrue;
+		}
+
 		// IKeyswitchController, on every channel of the event input: Sustain (key 24), Staccato (25) and Pizzicato
 		// (26), as many of them as the program's number, from Init's 1 to Quiet's 3, and after them Unplayable at key
 		// 128, outside MIDI's keys, with every program.
@@ -1200,6 +1251,7 @@ namespace
 				std::snprintf(text, size, "%lld", static_cast<long long>(value));
 		}
 
+		const bool m_midi2; // has IMidiMapping2
 		std::array<sv::ParameterInfo, ParamCount> m_infos{};
 		std::array<double, ParamCount> m_values{};
 		std::array<sv::ParameterInfo, g_contextParamCount> m_contextInfos{};
@@ -1233,7 +1285,7 @@ namespace
 			return kResultOk;
 		}
 
-		vst::int32 PLUGIN_API countClasses() override { return 2; }
+		vst::int32 PLUGIN_API countClasses() override { return 4; }
 
 		tresult PLUGIN_API getClassInfo(vst::int32 index, vst::PClassInfo* info) override
 		{
@@ -1249,13 +1301,19 @@ namespace
 
 		tresult PLUGIN_API getClassInfo2(vst::int32 index, vst::PClassInfo2* info) override
 		{
-			if (index != 0 && index != 1)
+			if (index < 0 || index >= countClasses())
 				return vst::kInvalidArgument;
-			std::memcpy(info->cid, index == 0 ? g_componentId : g_controllerId, sizeof(vst::TUID));
+			const bool component = index % 2 == 0;
+			if (index < 2)
+				std::memcpy(info->cid, component ? g_componentId : g_controllerId, sizeof(vst::TUID));
+			else
+				std::memcpy(info->cid, component ? g_midi2ComponentId : g_midi2ControllerId, sizeof(vst::TUID));
 			info->cardinality = vst::PClassInfo::kManyInstances;
-			copy(info->category, index == 0 ? kVstAudioEffectClass : kVstComponentControllerClass,
+			copy(info->category, component ? kVstAudioEffectClass : kVstComponentControllerClass,
 				sizeof(info->category));
-			copy(info->name, index == 0 ? "Adapter Test" : "Adapter Test Controller", sizeof(info->name));
+			static constexpr std::array<const char*, 4> names{
+				"Adapter Test", "Adapter Test Controller", "Adapter Test MIDI 2", "Adapter Test MIDI 2 Controller"};
+			copy(info->name, names[static_cast<size_t>(index)], sizeof(info->name));
 			info->classFlags = 0;
 			copy(info->subCategories, "Fx|Tools", sizeof(info->subCategories));
 			copy(info->vendor, "GNUbase", sizeof(info->vendor));
@@ -1269,9 +1327,13 @@ namespace
 			*object = nullptr;
 			vst::FUnknown* instance = nullptr;
 			if (sameId(classId, g_componentId))
-				instance = static_cast<sv::IComponent*>(new Component);
+				instance = static_cast<sv::IComponent*>(new Component(false));
 			else if (sameId(classId, g_controllerId))
-				instance = static_cast<sv::IEditController*>(new Controller);
+				instance = static_cast<sv::IEditController*>(new Controller(false));
+			else if (sameId(classId, g_midi2ComponentId))
+				instance = static_cast<sv::IComponent*>(new Component(true));
+			else if (sameId(classId, g_midi2ControllerId))
+				instance = static_cast<sv::IEditController*>(new Controller(true));
 			else
 				return vst::kNoInterface;
 			vst::TUID wanted{};
