@@ -294,6 +294,31 @@ TEST_CASE("every audio process applies with its dialog's defaults, and the dialo
 	f.waitClosed();
 }
 
+TEST_CASE("the choice in a drop-down list of the audio process dialog reaches the process", "[ui]")
+{
+	Fixture f;
+	f.display.select({f.event});
+	f.run("audio.processNormalize");
+	REQUIRE(f.app.waitUntil([&] { return f.enabled("#audio-process-peak"); }));
+	f.click("#audio-process-mode");
+	f.app.ui().key(std::nullopt, "Down");
+	f.click("#audio-process-mode");
+	REQUIRE(f.app.waitUntil([&] { return f.enabled("#audio-process-loudness"); }));
+	CHECK(!f.enabled("#audio-process-peak"));
+	f.click("#audio-process-ok");
+	f.waitClosed();
+	REQUIRE(f.processes(f.clip) == 1);
+	CHECK(f.clipJson(f.clip).at("processes").at(0).at("settings") == Json{{"mode", "loudness"}, {"level", -23.0}});
+
+	// The dialog opened again shows it.
+	f.run("audio.processNormalize");
+	REQUIRE(f.app.waitUntil([&] { return f.enabled("#audio-process-loudness"); }));
+	CHECK(!f.enabled("#audio-process-peak"));
+	CHECK(f.elements("#audio-process-mode").at(0).at("attributes").at("value") == "loudness");
+	f.click("#audio-process-cancel");
+	f.waitClosed();
+}
+
 TEST_CASE(
 	"events that share a clip's section process it once, and several clips are processed one after the other", "[ui]")
 {
@@ -357,7 +382,7 @@ TEST_CASE("the audio process dialog shows why a clip can't be processed and goes
 	f.display.select({f.event});
 	f.run("audio.processReverse");
 	REQUIRE(f.app.waitUntil([&] { return f.text("#audio-process-message").find(reason) != std::string::npos; }));
-	CHECK(!f.enabled("#audio-process-ok")); // nothing to change in a process without settings
+	CHECK(f.enabled("#audio-process-ok"));
 	f.click("#audio-process-cancel");
 	f.waitClosed();
 	CHECK(f.processes(f.clip) == 0);
@@ -373,6 +398,41 @@ TEST_CASE("the audio process dialog shows why a clip can't be processed and goes
 	f.click("#audio-process-ok");
 	f.waitClosed();
 	CHECK(f.processes(f.clip) == 1);
+}
+
+TEST_CASE("the audio process dialog goes on with the clip that failed, not with those done before", "[ui]")
+{
+	Fixture f;
+	const uint64_t other = f.addClip("other");
+	const uint64_t second = f.addEvent(other, 48000, 0, 2000);
+	f.app.call("event.set", {{"events", {second}}, {"lock", true}});
+	f.display.select({f.event, second});
+	const auto failed = [&](const std::string& reason)
+	{ return f.app.waitUntil([&] { return f.text("#audio-process-message").find(reason) != std::string::npos; }); };
+
+	// The first clip's job fails while it runs, since the project changes meanwhile.
+	test::HeldJob held(f.app.engine(), "clip.process");
+	f.run("audio.processReverse");
+	REQUIRE(held.waitUntilHeld());
+	f.app.call("track.set", {{"track", f.track}, {"name", "renamed"}});
+	CHECK(held.release());
+	REQUIRE(failed("project changed meanwhile"));
+	CHECK_THAT(f.text("#audio-process-clip"), ContainsSubstring("(1 of 2)"));
+	CHECK(f.processes(f.clip) == 0);
+	REQUIRE(f.enabled("#audio-process-ok"));
+
+	// OK processes it, and then the engine refuses the second one.
+	f.click("#audio-process-ok");
+	REQUIRE(failed("locked"));
+	CHECK_THAT(f.text("#audio-process-clip"), ContainsSubstring("(2 of 2)"));
+	CHECK(f.processes(f.clip) == 1);
+	CHECK(f.processes(other) == 0);
+	f.app.call("event.set", {{"events", {second}}, {"lock", false}});
+	REQUIRE(f.enabled("#audio-process-ok"));
+	f.click("#audio-process-ok");
+	f.waitClosed();
+	CHECK(f.processes(f.clip) == 1);
+	CHECK(f.processes(other) == 1);
 }
 
 TEST_CASE("the audio processes are disabled without a selection they apply to", "[ui]")

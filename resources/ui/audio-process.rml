@@ -294,7 +294,7 @@
 					return
 				end
 				element(document, "message").inner_rml = '<span data-i18n-user="">' .. escape(failure) .. "</span>"
-				enable(element(document, "ok"), #dialog.form > 0)
+				enable(element(document, "ok"), true)
 			end)
 		end
 
