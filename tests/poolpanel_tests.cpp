@@ -916,6 +916,187 @@ TEST_CASE("the pool panel asks how a job ended that ended before its command's r
 	CHECK(!running());
 }
 
+TEST_CASE("Delete in the pool removes the selected clips and folders, never the project's selected events", "[ui]")
+{
+	// #2885, reference manual p. 746.
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t kick = addClip(app, writeAudio(dir.path() / "kick.wav", 4800));
+	const uint64_t snare = addClip(app, writeAudio(dir.path() / "snare.wav", 4800));
+	const uint64_t hat = addClip(app, writeAudio(dir.path() / "hat.wav", 4800));
+	const uint64_t drums = app.call("poolFolder.add", {{"name", "Drums"}}).at("folder").at("id").get<uint64_t>();
+	const Json track = app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	const uint64_t event = app.call("audioEvent.add", {{"track", track}, {"clip", kick}, {"position", 0}})
+							   .at("event")
+							   .at("id")
+							   .get<uint64_t>();
+	openPool(app, 5);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 1; }));
+	display.select({event});
+	app.shell().step(std::chrono::milliseconds(0));
+	const std::string s = "c" + std::to_string(snare);
+	const std::string h = "c" + std::to_string(hat);
+	const std::string d = "f" + std::to_string(drums);
+	const auto select = [&app](const std::string& row, const std::vector<std::string>& modifiers)
+	{
+		app.ui().click(std::nullopt, {"#pool listitem span.used", rowIndex(app, row), std::nullopt},
+			ui::MouseButton::Left, 1, modifiers);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto events = [&app] { return app.call("project.get").at("audioEvents").size(); };
+	const auto pressed = [&app](const char* key)
+	{
+		app.ui().key(std::nullopt, key);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Unused clips go at once, with their files, in one undo step; the event selected in the project stays.
+	select(s, {});
+	select(h, {"ctrl"});
+	pressed("Delete");
+	REQUIRE(app.waitUntil([&app] { return rows(app).size() == 3; }));
+	CHECK(app.waitUntil([&app] { return message(app) == "Removed 2 clips and 2 files from the pool."; }));
+	CHECK(events() == 1);
+	CHECK(display.selection() == std::vector<uint64_t>{event});
+	// With nothing selected there any more, the key still leaves the project's events alone, as does the menu item.
+	const size_t steps = app.call("history.get").at("steps").size();
+	pressed("Delete");
+	pressed("Backspace");
+	click(app, "#menu-bar button[menu=edit-menu]");
+	click(app, "#edit-menu menuitem[command=\"edit.delete\"]");
+	CHECK(app.call("history.get").at("steps").size() == steps);
+	CHECK(events() == 1);
+	app.ui().key(std::nullopt, "Escape");
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&app] { return rows(app).size() == 5; }));
+
+	// Backspace removes a folder, and Edit > Delete a clip.
+	select(d, {});
+	pressed("Backspace");
+	REQUIRE(app.waitUntil([&app] { return rows(app).size() == 4; }));
+	CHECK(app.call("pool.get").at("folders").empty());
+	select(h, {});
+	click(app, "#menu-bar button[menu=edit-menu]");
+	click(app, "#edit-menu menuitem[command=\"edit.delete\"]");
+	REQUIRE(app.waitUntil([&app] { return rows(app).size() == 3; }));
+	CHECK(events() == 1);
+
+	// The Audio folder can't be removed (p. 740), and Delete in a name edits the name.
+	select("f0", {});
+	pressed("Delete");
+	click(app, "#pool listitem input", rowIndex(app, s) - 1);
+	pressed("Home");
+	pressed("Delete");
+	pressed("End");
+	pressed("Delete");
+	pressed("Enter");
+	REQUIRE(app.waitUntil(
+		[&app, snare]
+		{
+			const Json pool = app.call("pool.get");
+			for (const Json& clip : pool.at("clips"))
+				if (clip.at("id") == snare)
+					return clip.at("name") == "nare";
+			return false;
+		}));
+	CHECK(events() == 1);
+}
+
+TEST_CASE("Delete in the pool asks before it removes a used clip with its events", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const uint64_t kick = addClip(app, writeAudio(dir.path() / "kick.wav", 4800));
+	const uint64_t snare = addClip(app, writeAudio(dir.path() / "snare.wav", 4800));
+	const Json track = app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	app.call("audioEvent.add", {{"track", track}, {"clip", kick}, {"position", 0}});
+	app.call("audioEvent.add", {{"track", track}, {"clip", kick}, {"position", 48000}});
+	const std::string k = "c" + std::to_string(kick);
+	const std::string s = "c" + std::to_string(snare);
+	openPool(app, 3);
+	REQUIRE(app.waitUntil([&] { return cell(app, k, "used") == "2"; }));
+	const Json before = app.call("project.get");
+	const auto asked = [&app] { return !elements(app, "#remove-clips-dialog").empty(); };
+	const auto ask = [&]
+	{
+		click(app, "#pool listitem span.used", rowIndex(app, k));
+		app.ui().click(std::nullopt, {"#pool listitem span.used", rowIndex(app, s), std::nullopt},
+			ui::MouseButton::Left, 1, {"ctrl"});
+		app.ui().key(std::nullopt, "Delete");
+		REQUIRE(app.waitUntil(asked));
+	};
+
+	ask();
+	CHECK(elements(app, "#remove-clips-message").at(0).value("text", "") ==
+		"2 events in the project use the selected clips. Remove them together with the clips? The files stay on the "
+		"disk.");
+	click(app, "#remove-clips-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return !asked(); }));
+	CHECK(app.call("project.get") == before);
+
+	// Remove removes both clips and the events, and one undo brings everything back.
+	ask();
+	click(app, "#remove-clips-dialog button.primary");
+	REQUIRE(app.waitUntil([&app] { return rows(app).size() == 1; }));
+	CHECK(app.waitUntil(
+		[&app] { return message(app) == "Removed 2 clips and 2 files from the pool and 2 events from the project."; }));
+	CHECK(app.call("project.get").at("audioEvents").empty());
+	app.call("history.undo");
+	CHECK(app.call("project.get") == before);
+	REQUIRE(app.waitUntil([&app] { return rows(app).size() == 3; }));
+
+	// Another project opened meanwhile closes the question, which was about the old one's clips, and its clips with
+	// the same ids aren't selected (#2960).
+	const std::string path = (dir.path() / "song.dawproject").u8string();
+	app.call("project.save", {{"path", path}, {"embedMedia", false}});
+	ask();
+	app.call("project.load", {{"path", path}});
+	REQUIRE(app.waitUntil([&] { return !asked(); }));
+	app.ui().key(std::nullopt, "Delete");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!asked());
+	CHECK(app.call("project.get").at("clips").size() == 2);
+
+	// A clip that a sampler track plays is refused, with the reason in the message line.
+	app.call("sampler.create", {{"clip", snare}, {"name", "Keys"}});
+	REQUIRE(app.waitUntil([&] { return cell(app, s, "used") == "1"; }));
+	click(app, "#pool listitem span.used", rowIndex(app, s));
+	app.ui().key(std::nullopt, "Delete");
+	REQUIRE(app.waitUntil([&app] { return has(elements(app, "#pool-message").at(0), "error"); }));
+	CHECK(message(app) == "Delete failed: clip \"snare\" is played by sampler track \"Keys\"");
+	CHECK(!asked());
+	CHECK(app.call("project.get").at("clips").size() == 2);
+}
+
+TEST_CASE("Delete in the pool's own window removes its selected clip", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t kick = addClip(app, writeAudio(dir.path() / "kick.wav", 4800));
+	addClip(app, writeAudio(dir.path() / "snare.wav", 4800));
+	const Json track = app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	const uint64_t event = app.call("audioEvent.add", {{"track", track}, {"clip", kick}, {"position", 0}})
+							   .at("event")
+							   .at("id")
+							   .get<uint64_t>();
+	openPool(app, 3);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 1; }));
+	display.select({event});
+	app.appUi().docking().setFloating("pool", true);
+	REQUIRE(app.appUi().docking().windowOf("pool") != nullptr);
+	const ui::WindowId window = app.appUi().docking().windowOf("pool")->id();
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(window, "#pool listitem", 0).at("elements").size() == 3; }));
+	app.ui().click(window, {"#pool listitem span.used", 2, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().key(window, "Delete");
+	REQUIRE(app.waitUntil([&app] { return app.call("pool.get").at("clips").size() == 1; }));
+	CHECK(app.call("pool.get").at("clips")[0].at("id") == kick);
+	CHECK(app.call("project.get").at("audioEvents").size() == 1);
+}
+
 TEST_CASE("Media > Insert into Project inserts the selected pool clips at the cursor", "[ui]")
 {
 	const test::TempDir dir;
