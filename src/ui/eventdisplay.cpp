@@ -109,7 +109,13 @@ namespace gnubase::ui
 		: m_engine(engine), m_binding(binding), m_reads(reads), m_strings(strings),
 		  m_wheelSteps(binding.stepOwner("event display") + "wheel"),
 		  m_curveSteps(binding.stepOwner("event display") + "curve"), m_root(root.GetObserverPtr()),
-		  m_document(root.GetOwnerDocument()), m_reloadEvent(g_documentReloadEvent)
+		  m_document(root.GetOwnerDocument()), m_reloadEvent(g_documentReloadEvent),
+		  m_autoScroll(binding, g_autoScrollKey,
+			  [this]
+			  {
+				  follow();
+				  showAutoScroll();
+			  })
 	{
 		m_overview = &add(root, "div", "overview");
 		m_overviewEvents = &addCanvas<EventLanes>(*m_overview, "event-lanes", "overview-events");
@@ -166,7 +172,7 @@ namespace gnubase::ui
 			{"zoom.inVertically", [this] { zoomInVertically(); }},
 			{"zoom.outVertically", [this] { zoomOutVertically(); }}, {"zoom.full", [this] { zoomFull(); }},
 			{"zoom.undo", [this] { undoZoom(); }}, {"zoom.redo", [this] { redoZoom(); }},
-			{"view.autoScroll", [this] { setAutoScroll(!m_autoScroll); }}};
+			{"view.autoScroll", [this] { setAutoScroll(!m_autoScroll.on()); }}};
 		addEditActions();
 		addFadeActions();
 		addVolumeActions();
@@ -1314,9 +1320,9 @@ namespace gnubase::ui
 	void EventDisplay::follow()
 	{
 		const double visible = visibleLength();
-		if (!m_autoScroll || m_suspended || !m_playing || !(visible > 0.0))
+		if (!m_autoScroll.on() || m_suspended || !m_playing || !(visible > 0.0))
 			return;
-		if (m_autoScrollMode == AutoScrollMode::Stationary)
+		if (m_autoScroll.mode() == AutoScrollMode::Stationary)
 			scrollTo(m_cursor - (visible / 2.0));
 		else if (m_cursor < m_view.start || m_cursor >= m_view.start + visible)
 			scrollTo(m_cursor);
@@ -1981,7 +1987,7 @@ namespace gnubase::ui
 
 	void EventDisplay::setAutoScroll(bool on)
 	{
-		m_autoScroll = on;
+		m_autoScroll.setOn(on);
 		m_suspended = false;
 		follow();
 		showAutoScroll();
@@ -1989,14 +1995,14 @@ namespace gnubase::ui
 
 	void EventDisplay::setAutoScrollMode(AutoScrollMode mode)
 	{
-		m_autoScrollMode = mode;
+		m_autoScroll.setMode(mode);
 		follow();
 		showAutoScroll();
 	}
 
 	void EventDisplay::setSuspendAutoScrollWhenEditing(bool suspend)
 	{
-		m_suspendWhenEditing = suspend;
+		m_autoScroll.setSuspendWhenEditing(suspend);
 		showAutoScroll();
 	}
 
@@ -2374,7 +2380,7 @@ namespace gnubase::ui
 		}
 		else if (inside(&target, m_area))
 		{
-			if (m_playing && m_autoScroll && m_suspendWhenEditing)
+			if (m_playing && m_autoScroll.on() && m_autoScroll.suspendWhenEditing())
 			{
 				m_suspended = true;
 				showAutoScroll();

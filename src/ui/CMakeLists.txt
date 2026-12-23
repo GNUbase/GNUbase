@@ -22,6 +22,8 @@ add_library(gnubase-ui STATIC
 	automationpanel.cpp
 	automationpanel.h
 	automationtracks.cpp
+	autoscroll.cpp
+	autoscroll.h
 	canvas.cpp
 	canvas.h
 	channelstrip.h

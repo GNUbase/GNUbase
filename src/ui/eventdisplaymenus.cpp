@@ -429,7 +429,7 @@ namespace gnubase::ui
 			else if (id == "stationary-cursor")
 				setAutoScrollMode(AutoScrollMode::Stationary);
 			else if (id == "suspend-auto-scroll")
-				setSuspendAutoScrollWhenEditing(!m_suspendWhenEditing);
+				setSuspendAutoScrollWhenEditing(!m_autoScroll.suspendWhenEditing());
 		}
 	}
 
@@ -940,14 +940,14 @@ namespace gnubase::ui
 	{
 		if (!alive())
 			return;
-		const std::map<std::string, bool> items = {{"page-scroll", m_autoScrollMode == AutoScrollMode::Page},
-			{"stationary-cursor", m_autoScrollMode == AutoScrollMode::Stationary},
-			{"suspend-auto-scroll", m_suspendWhenEditing}};
+		const std::map<std::string, bool> items = {{"page-scroll", m_autoScroll.mode() == AutoScrollMode::Page},
+			{"stationary-cursor", m_autoScroll.mode() == AutoScrollMode::Stationary},
+			{"suspend-auto-scroll", m_autoScroll.suspendWhenEditing()}};
 		for (const ToolbarControls* controls : toolbars())
 		{
 			if (controls->autoScrollButton != nullptr)
 			{
-				check(*controls->autoScrollButton, m_autoScroll);
+				check(*controls->autoScrollButton, m_autoScroll.on());
 				controls->autoScrollButton->SetClass("suspended", m_suspended);
 			}
 			if (controls->autoScrollMenu == nullptr)
