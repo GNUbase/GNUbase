@@ -14,9 +14,12 @@
 #include "platform/log.h"
 #include "platform/rt/workerpool.h"
 #include "plugin/remote/proxy.h"
-#include "pluginhost/testformat.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -1993,7 +1996,6 @@ TEST_CASE("a scanned CLAP analyzer plugin is an effect that can be inserted and 
 	REQUIRE(wet.size() == dry.size());
 	CHECK(wet == dry);
 }
-#endif
 
 namespace
 {
@@ -2634,3 +2636,4 @@ TEST_CASE(
 	CHECK(arrived);
 	CHECK(remote.failure() == gnubase::plugin::remote::Failure::None);
 }
+#endif
