@@ -156,13 +156,14 @@ namespace gnubase::ui
 	{
 		if (!std::exchange(m_dragging, false) || !m_part)
 			return;
+		const uint64_t part = m_part->id;
 		int64_t& edge = m_dragsStart ? m_part->start : m_part->end;
 		const int64_t before = std::exchange(edge, m_edge); // shown at once; the project's answer confirms it
 		place(m_from, m_to);
 		if (m_edge == before)
 			return;
 		m_binding.send("event.resize",
-			{{"events", engine::Json::array({m_part->id})}, {"edge", m_dragsStart ? "start" : "end"},
+			{{"events", engine::Json::array({part})}, {"edge", m_dragsStart ? "start" : "end"},
 				{"ticks", m_edge - before}},
 			[this, alive = std::weak_ptr<bool>(m_alive), start = m_dragsStart, before](const engine::Result& result)
 			{

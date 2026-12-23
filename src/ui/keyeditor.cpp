@@ -583,8 +583,8 @@ namespace gnubase::ui
 			(inPlace ? "" : R"(<div class="key-editor-ruler"/>)") + R"(<div class="key-editor-body">)" + keysBeside +
 			R"(<div class="key-editor-grid"><div class="key-editor-rows">)" + rows + "</div>" + g_editorGridRml +
 			R"(<div class="key-editor-locators off"/><div class="key-editor-marker-lines"/>)"
-			R"(<div class="key-editor-notes"/><div class="part-border-lines"/><div class="key-editor-step-cursor off"/>)"
-			R"(<div class="project-cursor off"/>)"
+			R"(<div class="key-editor-notes"/><div class="part-border-lines"/><div class="key-editor-step-cursor off"/>)" +
+			(inPlace ? "" : R"(<div class="project-cursor off"/>)") +
 			R"(<div class="key-editor-velocity off"/><div class="tool-rectangle"/><div class="key-editor-range"/><div class="key-editor-trim-line"/>)" +
 			(drum ? std::string()
 				  : R"(<div class="key-expression-editor off"><button class="key-expression-type" menu="key-expression-menu)" +
