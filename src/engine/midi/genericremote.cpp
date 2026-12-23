@@ -556,7 +556,7 @@ namespace gnubase::engine::midi
 						Json changes = {{"changes", std::move(pending)}};
 						if (const auto time = context.parameters().find("time"); time != context.parameters().end())
 							changes["time"] = *time;
-						context.call("genericRemote.setParameters", std::move(changes));
+						context.call("genericRemote.setParameters", changes);
 					}
 					pending = Json::array();
 				};
