@@ -450,24 +450,29 @@ namespace gnubase::engine
 			return {nullptr, &(project.midiParts[id] = std::move(copy))};
 		}
 
-		// Moves notes and controllers by ticks; those that would start before the part are removed. A pattern event's
-		// pattern moves with them.
-		// ponytail: hidden content is dropped, not kept for revealing later; keep it once parts have an offset.
+		// Moves a part's notes or controllers by ticks: those that then start before the part are hidden, and hidden
+		// ones that don't any more show again (#2958).
+		template <typename T>
+		void shiftShown(std::map<ObjectId, T>& shown, std::map<ObjectId, T>& hidden, time::Ticks delta)
+		{
+			std::map<ObjectId, T> all;
+			all.swap(shown);
+			all.merge(hidden);
+			hidden.clear();
+			for (auto& [id, each] : all)
+			{
+				moveWithOrigin(each, delta);
+				(each.position < 0 ? hidden : shown)[id] = std::move(each);
+			}
+		}
+
+		// Moves notes and controllers by ticks, hidden ones too. A pattern event's pattern moves with them.
 		void shiftContents(MidiPart& part, time::Ticks delta)
 		{
 			if (part.pattern != 0)
 				part.patternOffset -= delta;
-			for (auto note = part.notes.begin(); note != part.notes.end();)
-			{
-				moveWithOrigin(note->second, delta);
-				note = note->second.position < 0 ? part.notes.erase(note) : std::next(note);
-			}
-			for (auto controller = part.controllers.begin(); controller != part.controllers.end();)
-			{
-				moveWithOrigin(controller->second, delta);
-				controller =
-					controller->second.position < 0 ? part.controllers.erase(controller) : std::next(controller);
-			}
+			shiftShown(part.notes, part.hiddenNotes, delta);
+			shiftShown(part.controllers, part.hiddenControllers, delta);
 		}
 
 		// Moves an audio part's events by ticks, their slice origins too, as moving the part does (#1728).
@@ -757,8 +762,9 @@ namespace gnubase::engine
 			const auto longest = static_cast<double>(longestPosition(project, time::TimeBase::Musical));
 			const auto moved = [&](time::Ticks at) -> time::Ticks
 			{
-				return std::llround(std::min(
-					static_cast<double>(at) * static_cast<double>(newLength) / static_cast<double>(length), longest));
+				return std::llround(std::clamp(
+					static_cast<double>(at) * static_cast<double>(newLength) / static_cast<double>(length), -longest,
+					longest));
 			};
 			const auto stretch = [&moved](time::Ticks& position, time::Ticks& noteLength)
 			{
@@ -766,26 +772,28 @@ namespace gnubase::engine
 				noteLength = std::max<time::Ticks>(moved(position + noteLength) - start, 1);
 				position = start;
 			};
-			for (auto& [id, note] : part.notes)
-			{
-				for (ExpressionPoint& point : note.expressions)
-					point.position = moved(note.position + point.position) - moved(note.position);
-				stretch(note.position, note.length);
-				if (note.origin)
+			for (auto* notes : {&part.notes, &part.hiddenNotes})
+				for (auto& [id, note] : *notes)
 				{
-					stretch(note.origin->original.position, note.origin->original.length);
-					stretch(note.origin->quantized.position, note.origin->quantized.length);
+					for (ExpressionPoint& point : note.expressions)
+						point.position = moved(note.position + point.position) - moved(note.position);
+					stretch(note.position, note.length);
+					if (note.origin)
+					{
+						stretch(note.origin->original.position, note.origin->original.length);
+						stretch(note.origin->quantized.position, note.origin->quantized.length);
+					}
 				}
-			}
-			for (auto& [id, controller] : part.controllers)
-			{
-				controller.position = moved(controller.position);
-				if (controller.quantizeOrigin)
+			for (auto* controllers : {&part.controllers, &part.hiddenControllers})
+				for (auto& [id, controller] : *controllers)
 				{
-					controller.quantizeOrigin->position = moved(controller.quantizeOrigin->position);
-					controller.quantizeOrigin->movedTo = moved(controller.quantizeOrigin->movedTo);
+					controller.position = moved(controller.position);
+					if (controller.quantizeOrigin)
+					{
+						controller.quantizeOrigin->position = moved(controller.quantizeOrigin->position);
+						controller.quantizeOrigin->movedTo = moved(controller.quantizeOrigin->movedTo);
+					}
 				}
-			}
 		}
 
 		void setStretched(Project& project, const Item& item, const time::Position& to, bool movesStart,
@@ -1662,6 +1670,7 @@ namespace gnubase::engine
 						notes[note.id] = note;
 					}
 					part.notes = std::move(notes);
+					part.hiddenNotes.clear(); // as its own notes, which the pattern played instead of
 					part.pattern = 0;
 					part.patternOffset = 0;
 				}
@@ -3587,8 +3596,7 @@ namespace gnubase::engine
 					if (first[i].part->shared == 0)
 						first[i].part->shared = project.newId();
 					again[i].part->shared = first[i].part->shared;
-					again[i].part->notes = first[i].part->notes;
-					again[i].part->controllers = first[i].part->controllers;
+					copyContents(*first[i].part, *again[i].part);
 				}
 				else if (first[i].audioPart != nullptr && again[i].audioPart != nullptr)
 				{
@@ -4229,7 +4237,7 @@ namespace gnubase::engine
 			++members[part.shared];
 			const auto old = before.midiParts.find(id);
 			if (old != before.midiParts.end() && old->second.shared == part.shared && sources.count(part.shared) == 0 &&
-				(old->second.notes != part.notes || old->second.controllers != part.controllers))
+				!sameContents(old->second, part))
 				sources[part.shared] = &part;
 		}
 		for (auto& [id, part] : project.midiParts)
@@ -4244,10 +4252,9 @@ namespace gnubase::engine
 			}
 			else if (const auto source = sources.find(part.shared); source != sources.end() &&
 				source->second != &part &&
-				(source->second->notes != part.notes || source->second->controllers != part.controllers))
+				!sameContents(*source->second, part))
 			{
-				part.notes = source->second->notes;
-				part.controllers = source->second->controllers;
+				copyContents(*source->second, part);
 				changed = true;
 			}
 			if (changed)
@@ -4352,7 +4359,9 @@ namespace gnubase::engine
 				"Moves the start or the end (edge) of audio events and MIDI parts by delta project samples or by "
 				"ticks, within the clip and at least a sample frame or a tick long. normal sizing (the default) "
 				"reveals or hides content; moveContents moves the content with the edge. A MIDI part's notes and "
-				"controllers that end up before its start are removed; a pattern event's pattern stays in place "
+				"controllers that end up before its start are hidden (hiddenNotes and hiddenControllers in "
+				"project.get, at negative positions): they don't play and nothing edits them until the part is sized "
+				"so that they start in it again; a pattern event's pattern stays in place "
 				"(patternOffset) as its notes do. timeStretch stretches the content to the new length: an audio event "
 				"plays the same section of its clip slower or faster at the same pitch, by the stretch of its clip's "
 				"warp, and stops where its audio would play more than 4 times or less than a quarter as long; a clip "

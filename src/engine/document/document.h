@@ -1271,6 +1271,11 @@ namespace gnubase::engine
 		int lane = 0;      // the track's lane it is on, from 0: cycle recordings put their takes on lanes (#98)
 		std::map<ObjectId, Note> notes;
 		std::map<ObjectId, Controller> controllers;
+		// The notes and controllers that start before the part, since its start was sized later (#2958): at negative
+		// positions, apart from the others, so that nothing plays, exports or edits them. A start sized back shows
+		// them again.
+		std::map<ObjectId, Note> hiddenNotes;
+		std::map<ObjectId, Controller> hiddenControllers;
 		// Added to the track's MIDI modifiers' transpose and velocity shift as it plays (reference manual p. 1107),
 		// -127 to 127: the info line's Transpose and Velocity.
 		int transpose = 0;
@@ -2571,7 +2576,7 @@ namespace gnubase::engine
 	// on a channel that has it. A channel with audio has both, a VCA fader's channel only the fader.
 	void followLinkedMove(const Project& project, Channel& to, const std::string& key, double moved);
 
-	// Gives a part's notes and controllers new ids.
+	// Gives a part's notes and controllers new ids, hidden ones too.
 	void renumber(Project& project, MidiPart& part);
 
 	// Takes a part out of its shared copies before its contents change for its own sake: its events get new ids
@@ -2909,6 +2914,22 @@ namespace gnubase::engine
 				   a.transpose, a.velocity, a.rootKey, a.independent, a.pattern, a.patternOffset, a.fromHitpoints) ==
 			std::tie(b.id, b.track, b.name, b.position, b.length, b.mute, b.lock, b.shared, b.color, b.lane,
 				b.transpose, b.velocity, b.rootKey, b.independent, b.pattern, b.patternOffset, b.fromHitpoints);
+	}
+
+	// Whether two MIDI parts hold the same notes and controllers, hidden ones too, as shared copies do.
+	inline bool sameContents(const MidiPart& a, const MidiPart& b)
+	{
+		return a.notes == b.notes && a.controllers == b.controllers && a.hiddenNotes == b.hiddenNotes &&
+			a.hiddenControllers == b.hiddenControllers;
+	}
+
+	// Gives a MIDI part the notes and controllers of another one, hidden ones too, with their ids.
+	inline void copyContents(const MidiPart& from, MidiPart& to)
+	{
+		to.notes = from.notes;
+		to.controllers = from.controllers;
+		to.hiddenNotes = from.hiddenNotes;
+		to.hiddenControllers = from.hiddenControllers;
 	}
 
 	inline bool operator==(const ProjectColor& a, const ProjectColor& b)

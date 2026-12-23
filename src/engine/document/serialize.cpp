@@ -1490,6 +1490,10 @@ namespace gnubase::engine
 			{"controllers", toJsonArray(part.controllers)}};
 		if (part.fromHitpoints)
 			json["fromHitpoints"] = true;
+		if (!part.hiddenNotes.empty())
+			json["hiddenNotes"] = toJsonArray(part.hiddenNotes);
+		if (!part.hiddenControllers.empty())
+			json["hiddenControllers"] = toJsonArray(part.hiddenControllers);
 		return json;
 	}
 
@@ -3589,10 +3593,12 @@ namespace gnubase::engine
 				[&see](const MidiPart& part, bool)
 				{
 					see(part.id);
-					for (const auto& [noteId, note] : part.notes)
-						see(noteId);
-					for (const auto& [controllerId, controller] : part.controllers)
-						see(controllerId);
+					for (const auto* notes : {&part.notes, &part.hiddenNotes})
+						for (const auto& [noteId, note] : *notes)
+							see(noteId);
+					for (const auto* controllers : {&part.controllers, &part.hiddenControllers})
+						for (const auto& [controllerId, controller] : *controllers)
+							see(controllerId);
 				});
 			for (const auto& [id, marker] : project.markers)
 				see(id);
@@ -4138,18 +4144,29 @@ namespace gnubase::engine
 			part.pattern = item.value("pattern", ObjectId{0});                // files from before #181 have none
 			part.patternOffset = item.value("patternOffset", time::Ticks{0}); // nor from before #1040
 			part.fromHitpoints = item.value("fromHitpoints", false);
-			for (const Json& n : item.at("notes"))
+			const auto readNotes = [&part](const Json& from, std::map<ObjectId, Note>& into)
 			{
-				Note note = noteFromJson(n, part.id);
-				part.notes[note.id] = std::move(note);
-			}
-			for (const Json& c : item.at("controllers"))
+				for (const Json& n : from)
+				{
+					Note note = noteFromJson(n, part.id);
+					into[note.id] = std::move(note);
+				}
+			};
+			const auto readControllers = [](const Json& from, std::map<ObjectId, Controller>& into)
 			{
-				Controller controller = controllerFromJson(c);
-				controller.id = c.at("id").get<ObjectId>();
-				controller.position = c.at("position").get<time::Ticks>();
-				part.controllers[controller.id] = std::move(controller);
-			}
+				for (const Json& c : from)
+				{
+					Controller controller = controllerFromJson(c);
+					controller.id = c.at("id").get<ObjectId>();
+					controller.position = c.at("position").get<time::Ticks>();
+					into[controller.id] = std::move(controller);
+				}
+			};
+			readNotes(item.at("notes"), part.notes);
+			readControllers(item.at("controllers"), part.controllers);
+			// Files from before #2958 have neither.
+			readNotes(item.value("hiddenNotes", Json::array()), part.hiddenNotes);
+			readControllers(item.value("hiddenControllers", Json::array()), part.hiddenControllers);
 			return part;
 		};
 		for (const Json& item : json.at("midiParts"))

@@ -1385,7 +1385,8 @@ namespace gnubase::engine
 				element.append_attribute("name") = part.name.c_str();
 				if (!part.color.empty())
 					element.append_attribute("color") = part.color.c_str();
-				// Notes alone, or a lane each for the notes and every controller.
+				// Notes alone, or a lane each for the notes and every controller. What is hidden before the part's start
+				// isn't exported: only GNUbase's entry keeps it (#2958).
 				pugi::xml_node content = element;
 				if (!part.controllers.empty())
 				{
@@ -2212,14 +2213,23 @@ namespace gnubase::engine
 				return m_project.tempo.toTicks(timing.startSeconds + time - timing.playStart) - part.position.value;
 			}
 
+			// Whether a note or point starts before its clip's playStart: it doesn't play, and the part hides it (#2958).
+			// Up to a thousandth of a beat before is the file's rounding, and starts with the part.
+			static bool startsBefore(time::Ticks& position)
+			{
+				if (position < -time::g_ticksPerQuarter / 1000)
+					return true;
+				position = std::max<time::Ticks>(position, 0);
+				return false;
+			}
+
 			void readNotes(const pugi::xml_node& notes, MidiPart& part, const ClipTiming& timing)
 			{
 				for (const pugi::xml_node element : notes.children("Note"))
 				{
 					Note note;
 					note.id = m_project.newId();
-					note.position =
-						std::max<time::Ticks>(0, partTicks(part, timing, element.attribute("time").as_double()));
+					note.position = partTicks(part, timing, element.attribute("time").as_double());
 					note.length = std::max<time::Ticks>(1, fromBeats(element.attribute("duration").as_double()));
 					note.pitch = static_cast<uint8_t>(std::clamp(element.attribute("key").as_int(60), 0, 127));
 					note.channel = static_cast<uint8_t>(std::clamp(element.attribute("channel").as_int(0), 0, 15));
@@ -2228,7 +2238,7 @@ namespace gnubase::engine
 					const double release = std::clamp(
 						element.attribute("rel").as_double(g_defaultReleaseVelocity / g_maxVelocity), 0.0, 1.0);
 					note.releaseVelocity = static_cast<uint16_t>(std::lround(release * g_maxVelocity));
-					part.notes[note.id] = note;
+					(startsBefore(note.position) ? part.hiddenNotes : part.notes)[note.id] = note;
 				}
 			}
 
@@ -2247,13 +2257,13 @@ namespace gnubase::engine
 					Controller controller;
 					controller.id = m_project.newId();
 					controller.type = type;
-					controller.position =
-						std::max<time::Ticks>(0, partTicks(part, timing, point.attribute("time").as_double()));
+					controller.position = partTicks(part, timing, point.attribute("time").as_double());
 					controller.number = static_cast<uint8_t>(usesNumber(type) ? number : 0);
 					controller.channel = static_cast<uint8_t>(channel);
 					const double value = std::clamp(point.attribute("value").as_double(0.0), 0.0, 1.0);
 					controller.value = static_cast<uint32_t>(std::llround(value * g_maxControllerValue));
-					part.controllers[controller.id] = controller;
+					(startsBefore(controller.position) ? part.hiddenControllers : part.controllers)[controller.id] =
+						controller;
 				}
 			}
 

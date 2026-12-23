@@ -3,6 +3,7 @@
 // range editing (#88), the range.* commands on audio, MIDI and automation.
 // tests/eventediting_tests.cpp drives the same commands through the event display's gestures.
 #include "engine/document/projectmodel.h"
+#include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
 #include "testutils/testutils.h"
@@ -520,7 +521,7 @@ TEST_CASE("event.resize moves the start or the end, revealing content or moving 
 	CHECK(f.audio(event).at("position") == g_second);
 	CHECK(f.audio(event).at("length") == before.at("length").get<int64_t>() - g_second);
 
-	// A part's start a quarter later: its notes keep their time, the first one is outside and goes.
+	// A part's start a quarter later: its notes keep their time, the first one is outside and hidden.
 	f.call("event.resize", {{"events", {part}}, {"edge", "start"}, {"ticks", g_quarter}});
 	Json midi = f.midi(part);
 	CHECK(midi.at("position") == g_bar + g_quarter);
@@ -534,6 +535,124 @@ TEST_CASE("event.resize moves the start or the end, revealing content or moving 
 	midi = f.midi(part);
 	CHECK(midi.at("length") == g_bar);
 	CHECK(midi.at("notes")[0].at("position") == g_quarter);
+}
+
+TEST_CASE("event.resize from the start hides a MIDI part's notes and controllers and shows them again", "[integration]")
+{
+	// #2958. A bar at bar 2 with a note on every quarter, the second one long, and a controller on every quarter.
+	const gnubase::test::TempDir dir;
+	Fixture f;
+	const int64_t track = f.track("midi");
+	const int64_t part = f.part(track);
+	f.call("note.set",
+		{{"part", part}, {"notes", {{{"id", f.midi(part).at("notes")[1].at("id")}, {"length", 2 * g_quarter}}}}});
+	Json controllers = Json::array();
+	for (int64_t i = 0; i < 4; ++i)
+		controllers.push_back({{"position", i * g_quarter}, {"type", "controller"}, {"number", 1}, {"value", 0.5}});
+	f.call("controller.add", {{"part", part}, {"controllers", controllers}});
+	const Json before = f.midi(part);
+	const auto size = [&f](int64_t id, const char* edge, int64_t by)
+	{ f.call("event.resize", {{"events", {id}}, {"edge", edge}, {"ticks", by}}); };
+	const std::string file = (dir.path() / "hidden.dawproject").u8string();
+
+	size(part, "start", 3 * g_quarter / 2);
+	const Json sized = f.midi(part);
+	// The long note started before the new start: it is hidden whole, as the reference doesn't play it either.
+	REQUIRE(sized.at("notes").size() == 2);
+	CHECK(sized.at("notes")[0].at("position") == g_quarter / 2);
+	CHECK(sized.at("controllers").size() == 2);
+	REQUIRE(sized.at("hiddenNotes").size() == 2);
+	CHECK(sized.at("hiddenNotes")[0].at("position") == -3 * g_quarter / 2);
+	CHECK(sized.at("hiddenNotes")[1].at("length") == 2 * g_quarter);
+	CHECK(sized.at("hiddenControllers").size() == 2);
+
+	SECTION("sized back, also in steps, after undo and redo and after a save and a load")
+	{
+		size(part, "start", -g_quarter);
+		CHECK(f.midi(part).at("notes").size() == 3);
+		f.call("history.undo");
+		CHECK(f.midi(part) == sized);
+		f.call("history.undo");
+		CHECK(f.midi(part) == before);
+		f.call("history.redo");
+		CHECK(f.midi(part) == sized);
+		f.call("project.save", {{"path", file}});
+		f.call("project.new");
+		f.call("project.load", {{"path", file}});
+		CHECK(f.midi(part) == sized);
+		size(part, "start", -3 * g_quarter / 2);
+		CHECK(f.midi(part) == before);
+	}
+	SECTION("they don't play")
+	{
+		const gnubase::engine::RenderSnapshot& snapshot = f.engine.renderSnapshots().acquire();
+		REQUIRE(snapshot.channels.size() == 1);
+		REQUIRE(snapshot.channels[0].notes.size() == 2);
+		CHECK(snapshot.channels[0].notes[0].pitch == 62);
+		CHECK(snapshot.channels[0].controllers.size() == 2);
+	}
+	SECTION("they aren't exported")
+	{
+		f.call("project.save", {{"path", file}});
+		const std::string xml = gnubase::test::readZip(file).at("project.xml");
+		size_t notes = 0;
+		for (size_t at = xml.find("<Note "); at != std::string::npos; at = xml.find("<Note ", at + 1))
+			++notes;
+		CHECK(notes == 2);
+		const std::string midi = (dir.path() / "hidden.mid").u8string();
+		f.call("midiFile.export", {{"path", midi}});
+		f.call("project.new");
+		f.call("midiFile.import", {{"path", midi}});
+		REQUIRE(f.count("midiParts") == 1);
+		CHECK(f.call("project.get").at("midiParts")[0].at("notes").size() == 2);
+	}
+	SECTION("no command edits them")
+	{
+		CHECK_THAT(f.fails("note.set",
+					   {{"part", part}, {"notes", {{{"id", sized.at("hiddenNotes")[0].at("id")}, {"pitch", 1}}}}}),
+			ContainsSubstring("no note"));
+		f.call("midi.transpose", {{"parts", {part}}, {"semitones", 12}});
+		size(part, "start", -3 * g_quarter / 2);
+		const Json notes = f.midi(part).at("notes");
+		REQUIRE(notes.size() == 4);
+		CHECK(notes[0].at("pitch") == 60);
+		CHECK(notes[1].at("pitch") == 61);
+		CHECK(notes[2].at("pitch") == 74);
+	}
+	SECTION("copies, also shared ones, a split and a glue keep them")
+	{
+		const Json shared =
+			f.call("event.copy", {{"events", {part}}, {"ticks", 2 * g_bar}, {"shared", true}}).at("events")[0];
+		CHECK(f.midi(shared).at("hiddenNotes") == sized.at("hiddenNotes"));
+		const Json copy = f.call("event.copy", {{"events", {part}}, {"ticks", 4 * g_bar}}).at("events")[0];
+		CHECK(f.midi(copy).at("hiddenNotes")[0].at("id") != sized.at("hiddenNotes")[0].at("id"));
+		size(copy.get<int64_t>(), "start", -3 * g_quarter / 2);
+		CHECK(f.midi(copy).at("notes").size() == 4);
+
+		const Json right = f.call("event.split", {{"events", {copy}}, {"positions", {11 * g_second}}}).at("events")[0];
+		CHECK(!f.midi(right).contains("hiddenNotes"));
+		f.call("history.undo");
+		// Sized for its own sake, a shared copy leaves its group and shows its own.
+		size(shared.get<int64_t>(), "start", -3 * g_quarter / 2);
+		CHECK(f.midi(shared).at("notes").size() == 4);
+		CHECK(f.midi(part).at("notes") == sized.at("notes"));
+
+		// The glued part keeps what the first part hides; what a later one hides doesn't play in it either.
+		const Json last = f.call("event.copy", {{"events", {part}}, {"ticks", 8 * g_bar}}).at("events")[0];
+		f.call("event.glue", {{"events", {part, last}}});
+		CHECK(f.midi(part).at("notes").size() == 4);
+		CHECK(f.midi(part).at("hiddenNotes").size() == 2);
+		size(part, "start", -3 * g_quarter / 2);
+		CHECK(f.midi(part).at("notes").size() == 6);
+	}
+	SECTION("sizing with time stretch stretches them too")
+	{
+		f.call("event.resize",
+			{{"events", {part}}, {"edge", "end"}, {"ticks", 5 * g_quarter / 2}, {"mode", "timeStretch"}});
+		const Json longer = f.midi(part);
+		CHECK(longer.at("hiddenNotes")[0].at("position") == -3 * g_quarter);
+		CHECK(longer.at("hiddenControllers")[1].at("position") == -g_quarter);
+	}
 }
 
 // Sizing Applies Time Stretch (#2872).

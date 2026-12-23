@@ -95,7 +95,7 @@ namespace gnubase::engine
 	bool operator==(const TrackVersion& a, const TrackVersion& b)
 	{
 		const auto sameParts = [](const MidiPart& x, const MidiPart& y)
-		{ return sameProperties(x, y) && x.notes == y.notes && x.controllers == y.controllers; };
+		{ return sameProperties(x, y) && sameContents(x, y); };
 		return a.id == b.id && a.name == b.name && a.audioEvents == b.audioEvents && a.audioParts == b.audioParts &&
 			std::equal(a.midiParts.begin(), a.midiParts.end(), b.midiParts.begin(), b.midiParts.end(), sameParts);
 	}
@@ -108,29 +108,35 @@ namespace gnubase::engine
 	void renumber(Project& project, MidiPart& part)
 	{
 		std::map<ObjectId, ObjectId> noteIds;
-		std::map<ObjectId, Note> notes;
-		for (auto& [id, note] : part.notes)
+		for (auto* notes : {&part.notes, &part.hiddenNotes})
 		{
-			note.id = project.newId();
-			noteIds[id] = note.id;
-			notes[note.id] = note;
-		}
-		part.notes = std::move(notes);
-		std::map<ObjectId, Controller> controllers;
-		for (auto& [id, controller] : part.controllers)
-		{
-			controller.id = project.newId();
-			if (controller.quantizeOrigin)
+			std::map<ObjectId, Note> renumbered;
+			for (auto& [id, note] : *notes)
 			{
-				const auto found = noteIds.find(controller.quantizeOrigin->note);
-				if (found != noteIds.end())
-					controller.quantizeOrigin->note = found->second;
-				else
-					controller.quantizeOrigin.reset();
+				note.id = project.newId();
+				noteIds[id] = note.id;
+				renumbered[note.id] = note;
 			}
-			controllers[controller.id] = std::move(controller);
+			*notes = std::move(renumbered);
 		}
-		part.controllers = std::move(controllers);
+		for (auto* controllers : {&part.controllers, &part.hiddenControllers})
+		{
+			std::map<ObjectId, Controller> renumbered;
+			for (auto& [id, controller] : *controllers)
+			{
+				controller.id = project.newId();
+				if (controller.quantizeOrigin)
+				{
+					const auto found = noteIds.find(controller.quantizeOrigin->note);
+					if (found != noteIds.end())
+						controller.quantizeOrigin->note = found->second;
+					else
+						controller.quantizeOrigin.reset();
+				}
+				renumbered[controller.id] = std::move(controller);
+			}
+			*controllers = std::move(renumbered);
+		}
 	}
 
 	void detach(Project& project, MidiPart& part)
@@ -311,13 +317,33 @@ namespace gnubase::engine
 			{
 				cut(part.position.base, part.position.value);
 				cut(part.position.base, part.length);
-				for (auto& entry : part.notes)
-				{
-					cut(time::TimeBase::Musical, entry.second.position);
-					cut(time::TimeBase::Musical, entry.second.length);
-					for (ExpressionPoint& point : entry.second.expressions) // from the note's start (#1831)
-						cut(time::TimeBase::Musical, point.position);
-				}
+				// Notes and controllers may lie before the part's start as well: hidden ones (#2958), and where
+				// quantizing moved them from.
+				const auto within = [ticks](time::Ticks& position) { position = std::clamp(position, -ticks, ticks); };
+				for (auto* notes : {&part.notes, &part.hiddenNotes})
+					for (auto& [id, note] : *notes)
+					{
+						within(note.position);
+						cut(time::TimeBase::Musical, note.length);
+						for (ExpressionPoint& point : note.expressions) // from the note's start (#1831)
+							cut(time::TimeBase::Musical, point.position);
+						if (note.origin)
+							for (NoteTiming* timing : {&note.origin->original, &note.origin->quantized})
+							{
+								within(timing->position);
+								cut(time::TimeBase::Musical, timing->length);
+							}
+					}
+				for (auto* controllers : {&part.controllers, &part.hiddenControllers})
+					for (auto& [id, controller] : *controllers)
+					{
+						within(controller.position);
+						if (controller.quantizeOrigin)
+						{
+							within(controller.quantizeOrigin->position);
+							within(controller.quantizeOrigin->movedTo);
+						}
+					}
 			});
 	}
 
