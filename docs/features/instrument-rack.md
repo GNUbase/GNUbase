@@ -451,7 +451,7 @@ selector lists the scanned instrument while leaving the scanned effect out, sear
 `channel.set`, follows hiding and the active collection, and checks that Add Rack Instrument lists it and creates a
 return with it. Its hosted preset browser test uses the test synth with factory presets, waits for background discovery
 in the open browser, loads factory and saved user presets with attributes, removes a user preset, follows presets saved
-and removed by another client, and checks the disabled Rename, Default and factory Remove buttons.
+and removed by another client, and checks that Rename, Default and Remove are disabled on factory presets.
 `tests/instrumenthosting_tests.cpp` checks that `instrument.createRack` accepts an offered plugin instrument and refuses
 an effect, an unknown plugin and a hidden one, that a hosted instrument's parameters and state survive a project save
 and load and render the same in process and every hosting mode, and that its state is saved as the instrument device's

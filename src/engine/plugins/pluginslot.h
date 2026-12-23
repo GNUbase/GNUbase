@@ -138,12 +138,13 @@ namespace gnubase::engine::plugins
 		// extension. A failed plugin is not asked.
 		std::vector<plugin::RemoteControlsPage> remoteControlsPages() const;
 
-		// [command thread] The plugin's audio output ports, as they were when it was made or last activated.
+		// [command thread] The plugin's audio output ports, as they were when it was made or last activated. Only the
+		// one that plays as the node's audio is flagged Main, whatever the plugin flags.
 		std::vector<plugin::AudioPortInfo> outputPorts() const;
 		// [command thread] The further output ports to activate beside the main one (AudioPortsActivation), from the
 		// next activate on. Returns whether they changed.
 		bool setOutputs(const std::set<uint32_t>& outputs);
-		// [audio] The last block of an output port as a node's audio, or silence if the plugin didn't play it.
+		// [audio] The last block of a further output port as a node's audio, or silence if the plugin didn't play it.
 		void copyOutput(uint32_t port, const graph::ProcessContext& context) const noexcept;
 
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
@@ -199,6 +200,7 @@ namespace gnubase::engine::plugins
 		};
 
 		void allocate(bool input, uint32_t maxFrames);
+		std::vector<plugin::AudioPortInfo> readOutputs() const;
 		void captureOutputs();
 		void activateOutputs();
 		void addParameterChanges() noexcept;

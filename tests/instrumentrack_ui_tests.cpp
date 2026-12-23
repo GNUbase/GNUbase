@@ -1671,6 +1671,59 @@ TEST_CASE("the rack's Input Options activate a hosted instrument's outputs", "[u
 	click(app, bass);
 	REQUIRE(app.waitUntil([&] { return outputs().at(1).at("return") == 0; }));
 	CHECK(app.call("project.get").at("tracks").size() == 1);
+
+	// Two clicks before the engine answers the first list each output once, and a menu closed by then stays closed.
+	const auto answered = [&app]
+	{
+		app.call("engine.version"); // after the menu's request
+		for (int i = 0; i < 3; ++i)
+			app.shell().step(std::chrono::milliseconds(0));
+	};
+	click(app, inputs);
+	click(app, inputs);
+	answered();
+	CHECK(elements(app, items).size() == 2);
+	app.ui().key(std::nullopt, "Escape");
+	REQUIRE(elements(app, "#instrument-input-menu.open").empty());
+	click(app, inputs);
+	app.ui().key(std::nullopt, "Escape");
+	answered();
+	CHECK(elements(app, "#instrument-input-menu.open").empty());
+}
+
+TEST_CASE("the inspector's MIDI Sends leave out the returns of an instrument's further outputs", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	useTestInstrument(app, "multioutput");
+	const Json kit =
+		app.call("track.add", {{"type", "instrument"}, {"name", "Kit"}, {"instrument", "test:multioutput"}});
+	const Json channel = kit.at("channel").at("id");
+	REQUIRE(
+		app.waitUntil([&] { return app.call("instrument.outputs", {{"channel", channel}}).at("outputs").size() == 3; },
+			std::chrono::seconds(30)));
+	app.call("instrument.setOutputActive", {{"channel", channel}, {"output", 1}, {"active", true}});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"name", "Rack"}});
+	const uint64_t keys =
+		app.call("track.add", {{"type", "midi"}, {"name", "Keys"}}).at("track").at("id").get<uint64_t>();
+	open(app);
+	app.appUi().docking().open("inspector");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.appUi().trackList()->select({keys});
+			return app.appUi().trackList()->selection() == std::vector<uint64_t>{keys};
+		}));
+	const std::string output = ".inspector select[control=midiSends-0-output]";
+	const auto offered = [&](const std::string& value)
+	{
+		const Json options = test::selectOptions(app, output);
+		return std::any_of(
+			options.begin(), options.end(), [&](const Json& option) { return option.at("value") == value; });
+	};
+	REQUIRE(app.waitUntil([&] { return offered(channel.dump()) && offered(rack.at("channel").at("id").dump()); }));
+	const Json plays = app.call("instrument.outputs", {{"channel", channel}}).at("outputs").at(1).at("return");
+	REQUIRE(plays != 0);
+	CHECK_FALSE(offered(plays.dump()));
 }
 
 TEST_CASE("the rack's preset browser lists loads saves and removes a hosted instrument's presets", "[ui]")

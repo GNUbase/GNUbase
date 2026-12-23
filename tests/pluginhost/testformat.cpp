@@ -66,6 +66,8 @@ namespace gnubase::testformat
 			// Two further outputs, "Bass" (stereo) and "Click" (mono), which play the main one's signal at a half and
 			// at minus a quarter while they are active, and are inactive until the host activates them.
 			bool moreOutputs = false;
+			// The outputs it flags as main ones, which are active from the start.
+			std::array<bool, 3> mainOutputs{true, false, false};
 		};
 
 		// test:stall's parameters.
@@ -525,6 +527,29 @@ namespace gnubase::testformat
 			return descriptor;
 		}
 
+		// The same with other outputs flagged as main ones (Entry::mainOutputs): all, as many VST3 instruments do,
+		// none, or the second.
+		const testplugins::Descriptor& allMainDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.multioutputallmain",
+				"GNUbase Test All Main", "Multi Output with every output flagged as a main one", true};
+			return descriptor;
+		}
+
+		const testplugins::Descriptor& noMainDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.multioutputnomain",
+				"GNUbase Test No Main", "Multi Output with no output flagged as a main one", true};
+			return descriptor;
+		}
+
+		const testplugins::Descriptor& secondMainDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.multioutputsecondmain",
+				"GNUbase Test Second Main", "Multi Output with its second output flagged as the main one", true};
+			return descriptor;
+		}
+
 		const testplugins::Descriptor& plainInstrumentDescriptor()
 		{
 			static const testplugins::Descriptor descriptor{"org.gnubase.test.plaininstrument",
@@ -597,6 +622,12 @@ namespace gnubase::testformat
 			Entry{"noremote", noRemoteDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, false},
 			Entry{"multioutput", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
 				true, false, {}, true},
+			Entry{"multioutputallmain", allMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, true, {true, true, true}},
+			Entry{"multioutputnomain", noMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, true, {false, false, false}},
+			Entry{"multioutputsecondmain", secondMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0,
+				false, 0, true, false, {}, true, {false, true, false}},
 		};
 
 		Descriptor describe(const Entry& entry)
@@ -873,7 +904,7 @@ namespace gnubase::testformat
 					info.channelCount = index == 1 ? 2 : 1;
 					info.layout = index == 1 ? ChannelLayout::Stereo : ChannelLayout::Mono;
 				}
-				const bool main = index == 0 && (!input || !m_instrument);
+				const bool main = input ? index == 0 && !m_instrument : m_entry.mainOutputs[index];
 				info.flags = main ? AudioPortInfo::Main : AudioPortInfo::Optional;
 				return true;
 			}
@@ -1312,7 +1343,7 @@ namespace gnubase::testformat
 			uint32_t m_reportedLatency = 0; // as for a CLAP host, no latency until the plugin says so
 			uint32_t m_inputChannels = testplugins::g_channels;
 			uint32_t m_outputChannels = testplugins::g_channels;
-			std::array<bool, 3> m_activeOutputs{}; // the further outputs: setAudioPortActive
+			std::array<bool, 3> m_activeOutputs{m_entry.mainOutputs}; // of the further outputs: setAudioPortActive
 			ChannelLayout m_inputLayout = ChannelLayout::Stereo;
 			ChannelLayout m_outputLayout = ChannelLayout::Stereo;
 			std::unique_ptr<testplugins::TestPlugin> m_core;

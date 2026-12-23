@@ -2300,7 +2300,7 @@ namespace gnubase::engine
 				channel.track = copy.id;
 				// The copy's instrument side-chain connections stay with the source channel (#74).
 				channel.instrumentSideChain.clear();
-				channel.instrumentOutput = {}; // as does the instrument output it plays (#73)
+				channel.instrumentOutput = {}; // duplicateTrack connects it to a copied instrument (#73)
 				for (ObjectId& slotId : channel.slots)
 				{
 					Slot slot = project.slots.at(slotId);
@@ -2481,6 +2481,10 @@ namespace gnubase::engine
 				for (midi::EffectSlot& slot : channel.midiSends.slots)
 					if (const auto output = channels.find(slot.output); output != channels.end())
 						slot.output = output->second;
+				// And a copied return plays the output of the copied instrument (#73).
+				const InstrumentOutput played = project.channels.at(original).instrumentOutput;
+				if (const auto instrument = channels.find(played.channel); instrument != channels.end())
+					channel.instrumentOutput = {instrument->second, played.output};
 			}
 			std::vector<ObjectId>& list = siblings(project, parent);
 			list.insert(std::next(std::find(list.begin(), list.end(), id)), copy);

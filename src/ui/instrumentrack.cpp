@@ -1237,8 +1237,11 @@ namespace gnubase::ui
 				[this, position, channel = m_inputsFor, alive = std::weak_ptr<bool>(m_alive)](
 					const engine::Result& result)
 				{
-					if (alive.expired() || !result.ok() || channel != m_inputsFor || !m_inputsMenu)
-						return; // a built-in instrument has no further outputs
+					// A built-in instrument has no further outputs, and the menu may be closed by now.
+					if (alive.expired() || !result.ok() || channel != m_inputsFor || !m_inputsMenu ||
+						!m_inputsMenu->IsClassSet("open"))
+						return;
+					m_outputs = Json::array();
 					for (const Json& output : result.value.at("outputs"))
 						if (output.at("main") == false)
 							m_outputs.push_back(output);

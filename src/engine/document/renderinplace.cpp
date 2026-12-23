@@ -470,6 +470,11 @@ namespace gnubase::engine
 				channel.erase("strip");
 			}
 			input["channels"].push_back(channel);
+			// A frozen instrument has no further outputs active (track.freeze).
+			if (render.freeze)
+				for (const auto& [returnId, played] : project.channels)
+					if (played.instrumentOutput.channel == track.channel)
+						input["outputs"].push_back({{"channel", returnId}, {"output", played.instrumentOutput.output}});
 			for (const ObjectId slot : project.channels.at(track.channel).slots)
 				input["slots"].push_back(toJson(project.slots.at(slot)));
 			for (const auto& [laneId, lane] : project.automation)
@@ -601,7 +606,8 @@ namespace gnubase::engine
 				if (*value)
 				{
 					if (render.inputObjects.count((*value)->track) != 0 ||
-						render.inputObjects.count((*value)->output) != 0)
+						render.inputObjects.count((*value)->output) != 0 ||
+						render.inputObjects.count((*value)->instrumentOutput.channel) != 0)
 						return true;
 					for (const auto& send : (*value)->midiSends.slots)
 						if (render.inputObjects.count(send.output) != 0)

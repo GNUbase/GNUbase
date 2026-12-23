@@ -64,11 +64,25 @@ namespace gnubase::engine::plugins
 		return m_outputInfos;
 	}
 
-	void PluginSlot::captureOutputs()
+	std::vector<plugin::AudioPortInfo> PluginSlot::readOutputs() const
 	{
 		std::vector<plugin::AudioPortInfo> infos(m_ports != nullptr ? m_ports->audioPortCount(false) : 0);
 		for (uint32_t i = 0; i < infos.size(); ++i)
 			m_ports->audioPortInfo(false, i, infos[i]);
+		// The port that allocate makes the main one: the first flagged, or the first without a flag.
+		constexpr uint32_t flag = plugin::AudioPortInfo::Main;
+		auto main = std::find_if(
+			infos.begin(), infos.end(), [](const plugin::AudioPortInfo& info) { return (info.flags & flag) != 0; });
+		if (main == infos.end())
+			main = infos.begin();
+		for (auto info = infos.begin(); info != infos.end(); ++info)
+			info->flags = info == main ? info->flags | flag : info->flags & ~flag;
+		return infos;
+	}
+
+	void PluginSlot::captureOutputs()
+	{
+		std::vector<plugin::AudioPortInfo> infos = readOutputs();
 		const std::scoped_lock lock(m_parameterMutex);
 		m_outputInfos = std::move(infos);
 	}
@@ -89,19 +103,22 @@ namespace gnubase::engine::plugins
 			const std::scoped_lock lock(m_parameterMutex);
 			wanted = m_wantedOutputs;
 		}
-		// Ports nobody asked for keep the plugin's own default. A plugin without the extension has them all on.
-		auto* activation = plugin::extension<plugin::AudioPortsActivation>(*m_plugin);
-		const uint32_t count = m_ports != nullptr ? m_ports->audioPortCount(false) : 0;
-		if (activation != nullptr)
-			for (uint32_t port = 0; port < count; ++port)
-				if (const bool on = wanted.count(port) != 0; on || m_activeOutputs.count(port) != 0)
+		// Ports nobody asked for keep the plugin's own default. A plugin without the extension has them all on. The
+		// main one stays on: a return kept from another instrument may name it.
+		if (auto* activation = plugin::extension<plugin::AudioPortsActivation>(*m_plugin); activation != nullptr)
+		{
+			const std::vector<plugin::AudioPortInfo> infos = readOutputs();
+			for (uint32_t port = 0; port < infos.size(); ++port)
+				if (const bool on = wanted.count(port) != 0;
+					(infos[port].flags & plugin::AudioPortInfo::Main) == 0 && (on || m_activeOutputs.count(port) != 0))
 					activation->setAudioPortActive(false, port, on);
+		}
 		m_activeOutputs = std::move(wanted);
 	}
 
 	void PluginSlot::copyOutput(uint32_t port, const graph::ProcessContext& context) const noexcept
 	{
-		if (m_played && port < m_outputs.size() && context.frames <= m_maxFrames)
+		if (m_played && port < m_outputs.size() && port != m_mainOutput && context.frames <= m_maxFrames)
 			copyBuffer(m_outputs[port], context);
 		else
 			silence(context);

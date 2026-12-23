@@ -621,16 +621,18 @@ namespace
 {
 	// The test format's instrument with three outputs on an instrument track named Kit, which plays a steady tone from
 	// frame 0 on, 128 samples late. Its further outputs play it at a half ("Bass", stereo) and at minus a quarter
-	// ("Click", mono), once they are active.
+	// ("Click", mono), once they are active. With rack it is a rack instrument in a folder that a MIDI track plays.
 	struct MultiOutputSong
 	{
 		Engine engine;
 		Client client{engine};
 		ObjectId track = 0;
 		ObjectId channel = 0;
-		int64_t played = 0; // frames rendered so far
+		ObjectId folder = 0; // the rack instrument's
+		ObjectId midi = 0;   // the channel of the MIDI track that plays the rack instrument
+		int64_t played = 0;  // frames rendered so far
 
-		explicit MultiOutputSong(bool hosted)
+		explicit MultiOutputSong(bool hosted, const std::string& plugin = "multioutput", bool rack = false)
 		{
 			if (hosted)
 			{
@@ -644,15 +646,23 @@ namespace
 						gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
 					{ return gnubase::testformat::createTestPlugin(plugin, host); });
 			}
-			registerTestPlugin(engine, "multioutput", "instrument");
+			registerTestPlugin(engine, plugin, "instrument");
 			run(client, "audio.setDevice",
 				{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 10}});
-			const Json added =
-				run(client, "track.add", {{"type", "instrument"}, {"name", "Kit"}, {"instrument", "test:multioutput"}});
+			const Json added = rack
+				? run(client, "instrument.createRack", {{"instrument", "test:" + plugin}, {"name", "Kit"}})
+				: run(client, "track.add", {{"type", "instrument"}, {"name", "Kit"}, {"instrument", "test:" + plugin}});
 			track = added.at("track").at("id").get<ObjectId>();
 			channel = added.at("channel").at("id").get<ObjectId>();
+			ObjectId notes = track;
+			if (rack)
+			{
+				folder = added.at("folder").get<ObjectId>();
+				notes = added.at("midiTrack").get<ObjectId>();
+				midi = trackOf(notes).at("channel").get<ObjectId>();
+			}
 			const ObjectId part =
-				run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", ticks(24000)}})
+				run(client, "midiPart.add", {{"track", notes}, {"position", 0}, {"length", ticks(24000)}})
 					.at("part")
 					.at("id")
 					.get<ObjectId>();
@@ -666,6 +676,22 @@ namespace
 			run(client, "audio.updatePlugins");
 			engine.pluginHosts().run([] {}).get();
 			run(client, "audio.updatePlugins");
+		}
+
+		Json trackOf(ObjectId id)
+		{
+			for (Json each : run(client, "project.get").at("tracks"))
+				if (each.at("id") == id)
+					return each;
+			throw std::runtime_error("no such track");
+		}
+
+		Json channelOf(ObjectId id)
+		{
+			for (Json each : run(client, "project.get").at("channels"))
+				if (each.at("id") == id)
+					return each;
+			throw std::runtime_error("no such channel");
 		}
 
 		// Activates an output; the id of the return that plays it.
@@ -685,6 +711,7 @@ namespace
 		}
 
 		void mute(ObjectId id, bool on) { run(client, "channel.set", {{"channel", id}, {"mute", on}}); }
+		void solo(ObjectId id, bool on) { run(client, "channel.set", {{"channel", id}, {"solo", on}}); }
 
 		// The left output channel, played from the project's start, once the block before let the last play and the
 		// changes since fade out.
@@ -832,6 +859,135 @@ TEST_CASE("a hosted instrument's outputs are checked, undone, deactivated and di
 		channels.begin(), channels.end(), [click](const Json& channel) { return channel.at("id") == click; });
 	REQUIRE(left != channels.end());
 	CHECK_FALSE(left->contains("instrumentOutput"));
+}
+
+TEST_CASE("soloing a return plays its output alone, and soloing the instrument its returns too", "[integration]")
+{
+	// Reference manual p. 466: solo mutes all other channels. The instrument's own channel is silent with a return
+	// soloed, but the MIDI track that plays the instrument still does.
+	const bool rack = GENERATE(false, true);
+	CAPTURE(rack);
+	MultiOutputSong song(false, "multioutput", rack);
+	song.settle();
+	const ObjectId bass = song.activate(1);
+	const ObjectId click = song.activate(2);
+	const std::vector<float> all = song.play();
+	song.mute(song.channel, true);
+	song.mute(click, true);
+	const std::vector<float> bassOnly = song.play();
+	REQUIRE(bassOnly[4000] == 0.125f);
+	song.mute(song.channel, false);
+	song.mute(click, false);
+
+	song.solo(bass, true);
+	CHECK(song.play() == bassOnly);
+	song.solo(bass, false);
+	song.solo(song.channel, true);
+	CHECK(song.play() == all);
+	song.solo(song.channel, false);
+	if (rack)
+	{
+		song.solo(song.midi, true);
+		CHECK(song.play() == all);
+		song.solo(song.midi, false);
+	}
+	// Nor is the instrument's channel heard with a soloed group that a return plays through.
+	const ObjectId group = run(song.client, "track.add", {{"type", "group"}}).at("channel").at("id").get<ObjectId>();
+	run(song.client, "channel.set", {{"channel", bass}, {"output", group}});
+	song.solo(group, true);
+	CHECK(song.play() == bassOnly);
+}
+
+TEST_CASE("the main output is the one the instrument's channel plays, whatever the plugin flags", "[integration]")
+{
+	// Many VST3 instruments flag every output as a main one, and a plugin may flag none: the first plays on the
+	// instrument's channel then, and the others are further ones.
+	const std::string plugin = GENERATE("multioutputallmain", "multioutputnomain");
+	CAPTURE(plugin);
+	MultiOutputSong song(false, plugin);
+	song.settle();
+	const Json outputs = run(song.client, "instrument.outputs", {{"channel", song.channel}}).at("outputs");
+	REQUIRE(outputs.size() == 3);
+	CHECK(outputs.at(0).at("main") == true);
+	CHECK(outputs.at(1).at("main") == false);
+	CHECK(outputs.at(2).at("main") == false);
+	const std::vector<float> alone = song.play();
+	CHECK(alone[4000] == 0.25f);
+	CHECK(song.refuse("instrument.setOutputActive", {{"channel", song.channel}, {"output", 0}, {"active", true}})
+			  .find("main output") != std::string::npos);
+	song.activate(1);
+	CHECK(song.play()[4000] == 0.375f);
+	song.activate(1, false);
+	CHECK(song.play() == alone);
+}
+
+TEST_CASE("a return kept from another instrument doesn't double or switch off the main output", "[integration]")
+{
+	MultiOutputSong song(false);
+	registerTestPlugin(song.engine, "multioutputsecondmain", "instrument");
+	song.settle();
+	const ObjectId bass = song.activate(1);
+	run(song.client, "channel.set", {{"channel", song.channel}, {"instrument", "test:multioutputsecondmain"}});
+	song.settle();
+	const Json outputs = run(song.client, "instrument.outputs", {{"channel", song.channel}}).at("outputs");
+	REQUIRE(outputs.size() == 3);
+	CHECK(outputs.at(0).at("main") == false);
+	CHECK(outputs.at(1).at("main") == true);
+	CHECK(outputs.at(1).at("return") == bass);
+	CHECK(song.play()[4000] == 0.125f);
+	song.activate(1, false);
+	CHECK(song.play()[4000] == 0.125f);
+}
+
+TEST_CASE("a rack instrument's returns go into its folder, and a duplicated folder's play its copy", "[integration]")
+{
+	MultiOutputSong song(false, "multioutput", true);
+	Client& client = song.client;
+	song.settle();
+	const ObjectId bass = song.activate(1);
+	const ObjectId bassTrack = song.channelOf(bass).at("track").get<ObjectId>();
+	CHECK(song.trackOf(bassTrack).at("parent") == song.folder);
+	CHECK(song.trackOf(song.folder).at("children") == Json{song.track, bassTrack}); // right after the instrument
+	const std::vector<float> both = song.play();
+	CHECK(both[4000] == 0.375f);
+
+	const ObjectId copy = run(client, "track.duplicate", {{"track", song.folder}}).at("track").at("id").get<ObjectId>();
+	const Json children = song.trackOf(copy).at("children");
+	REQUIRE(children.size() == 2);
+	const ObjectId instrument = song.trackOf(children.at(0).get<ObjectId>()).at("channel").get<ObjectId>();
+	const ObjectId copied = song.trackOf(children.at(1).get<ObjectId>()).at("channel").get<ObjectId>();
+	CHECK(song.channelOf(copied).at("instrumentOutput") == Json{{"channel", instrument}, {"output", 1}});
+	CHECK(song.channelOf(bass).at("instrumentOutput") == Json{{"channel", song.channel}, {"output", 1}});
+	run(client, "channel.set", {{"channel", song.midi}, {"output", instrument}});
+	song.settle();
+	CHECK(song.play() == both);
+
+	// Without its instrument, a duplicated return is unloaded.
+	const ObjectId single =
+		run(client, "track.duplicate", {{"track", bassTrack}}).at("track").at("channel").get<ObjectId>();
+	CHECK_FALSE(song.channelOf(single).contains("instrumentOutput"));
+}
+
+TEST_CASE("no output of an instrument can be activated while it is being frozen", "[integration]")
+{
+	const gnubase::test::TempDir folder;
+	MultiOutputSong song(false);
+	run(song.client, "project.save", {{"path", (folder.path() / "kit.dawproject").u8string()}});
+	song.settle();
+	Client remote(song.engine, "remote");
+	const Json finished = gnubase::test::whileHeld(song.engine, song.client, "track.freeze",
+		{{"tracks", {song.track}}, {"tail", 0}},
+		[&](uint64_t)
+		{
+			const Result refused =
+				remote.call("instrument.setOutputActive", {{"channel", song.channel}, {"output", 1}, {"active", true}});
+			CHECK_FALSE(refused.ok());
+			CHECK(refused.error.find("being rendered") != std::string::npos);
+		});
+	INFO(finished.dump());
+	CHECK(finished.at("state") == "done");
+	CHECK(song.trackOf(song.track).contains("frozen"));
+	CHECK(run(song.client, "project.get").at("tracks").size() == 1);
 }
 
 TEST_CASE("a real-time export waits for a plugin's late blocks instead of writing silence", "[integration]")
