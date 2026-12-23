@@ -225,7 +225,7 @@
 		end
 	</script>
 </head>
-<body onload="DevicePanel.open(document)" onshow="DevicePanel.load(document)" onunload="DevicePanel.close()"
+<body data-i18n-help="help.dialog.midiDevicePanel" onload="DevicePanel.open(document)" onshow="DevicePanel.load(document)" onunload="DevicePanel.close()"
 	data-i18n-document-title="devicePanel.title">
 	<dialog id="midi-device-panel">
 		<div class="dialog-titlebar" id="device-panel-title" data-i18n="devicePanel.device">Device</div>

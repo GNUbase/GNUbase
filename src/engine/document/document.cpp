@@ -256,10 +256,10 @@ namespace gnubase::engine
 			static_cast<double>(time::g_maxPosition) / std::max(project.sampleRate, g_lowestSampleRate));
 	}
 
-	bool signatureTrackLocked(const Project& project)
+	bool trackLocked(const Project& project, TrackType type)
 	{
 		return std::any_of(project.trackById.begin(), project.trackById.end(),
-			[](const auto& entry) { return entry.second.type == TrackType::Signature && entry.second.lock; });
+			[type](const auto& entry) { return entry.second.type == type && entry.second.lock; });
 	}
 
 	int64_t longestPosition(const Project& project, time::TimeBase base)
@@ -537,6 +537,21 @@ namespace gnubase::engine
 			routing.actives = 1;
 		else if (!routing.summing && (routing.actives & (routing.actives - 1)) != 0)
 			routing.actives = static_cast<uint8_t>(routing.actives & static_cast<uint8_t>(-routing.actives));
+	}
+
+	bool switchDirectRoute(Channel& channel, size_t slot, bool on)
+	{
+		const auto bit = static_cast<uint8_t>(1u << slot);
+		if (on && (slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1]) == 0)
+			return false;
+		if (on && !channel.directRouting.summing)
+			channel.directRouting.actives = 0;
+		if (on)
+			channel.directRouting.actives |= bit;
+		else
+			channel.directRouting.actives &= static_cast<uint8_t>(~bit);
+		normalizeDirectRouting(channel.directRouting);
+		return true;
 	}
 
 	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel)

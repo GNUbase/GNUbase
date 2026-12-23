@@ -139,6 +139,7 @@ namespace gnubase::engine
 			{AutomationTargetType::SendLevel, "sendLevel"},
 			{AutomationTargetType::SendOn, "sendOn"},
 			{AutomationTargetType::SendPreFader, "sendPreFader"},
+			{AutomationTargetType::DirectRoute, "directRoute"},
 		};
 
 		constexpr struct
@@ -1227,7 +1228,7 @@ namespace gnubase::engine
 		Json markers = markersJson(warp.markers);
 		Json json = {{"musical", warp.musical}, {"tempo", warp.tempo}, {"beatsPerBar", warp.beatsPerBar},
 			{"gridStart", warp.gridStart}, {"beats", std::move(beats)}, {"markers", std::move(markers)},
-			{"preset", warp.preset}};
+			{"stretch", warp.stretch}, {"preset", warp.preset}};
 		if (warp.quantizeOrigin)
 			json["quantizeOrigin"] = {{"original", markersJson(warp.quantizeOrigin->original)},
 				{"quantized", markersJson(warp.quantizeOrigin->quantized)}};
@@ -1243,6 +1244,7 @@ namespace gnubase::engine
 		warp.tempo = std::clamp(json.value("tempo", 0.0), 0.0, 999.0);
 		warp.beatsPerBar = std::clamp(json.value("beatsPerBar", 4), 1, 64);
 		warp.gridStart = json.value("gridStart", time::Samples{0});
+		warp.stretch = std::clamp(json.value("stretch", 1.0), 0.25, 4.0); // files from before #2872
 		warp.preset = json.value("preset", std::string("quality"));
 		// Edits and markers out of order are left out, as the commands never make them.
 		for (const Json& beat : json.value("beats", Json::array()))
@@ -1731,6 +1733,7 @@ namespace gnubase::engine
 		case AutomationTargetType::SendOn:
 		case AutomationTargetType::SendPreFader:
 		case AutomationTargetType::SendLevel:
+		case AutomationTargetType::DirectRoute:
 			json["number"] = target.number;
 			break;
 		}
@@ -2405,6 +2408,10 @@ namespace gnubase::engine
 			case AutomationTargetType::SendPreFader:
 				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
 					lane.target.number <= g_maxSends;
+				break;
+			case AutomationTargetType::DirectRoute:
+				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
+					lane.target.number <= g_maxDirectRoutes;
 				break;
 			case AutomationTargetType::SendLevel:
 				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
@@ -3337,7 +3344,8 @@ namespace gnubase::engine
 			// The pitchbend lane's semitones grid (#737), files from before it have the defaults.
 			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
-			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
+			track.lock = (track.type == TrackType::Signature || track.type == TrackType::Tempo) &&
+				item.value("lock", false); // #729, #2859
 			track.showClickPatterns =
 				track.type == TrackType::Signature && item.value("showClickPatterns", false);   // #101
 			track.writeAutomation = track.channel != 0 && item.value("writeAutomation", false); // #122

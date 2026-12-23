@@ -409,7 +409,7 @@
 		end
 	</script>
 </head>
-<body onload="ControllerSetup.load(document)" data-i18n-document-title="controllerSetup.title">
+<body data-i18n-help="help.dialog.midiControllerSetup" onload="ControllerSetup.load(document)" data-i18n-document-title="controllerSetup.title">
 	<dialog id="controller-setup-dialog">
 		<div class="dialog-titlebar" data-i18n="controllerSetup.title">MIDI Controller Setup</div>
 		<div class="row search">

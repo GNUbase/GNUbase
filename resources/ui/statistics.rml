@@ -221,7 +221,7 @@
 		end
 	</script>
 </head>
-<body onshow="Statistics.load(document)" onunload="if Statistics.job then Statistics.job.close() end"
+<body data-i18n-help="help.dialog.statistics" onshow="Statistics.load(document)" onunload="if Statistics.job then Statistics.job.close() end"
 	data-i18n-document-title="statistics.title">
 	<dialog id="statistics-dialog">
 		<div class="dialog-titlebar" data-i18n="statistics.title">Statistics</div>

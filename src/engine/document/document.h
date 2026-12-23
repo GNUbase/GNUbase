@@ -577,7 +577,7 @@ namespace gnubase::engine
 		std::vector<SideChainSource> sideChain = {};
 		// A/B settings (reference manual pp. 565-566): while settingsB, state and parameters are the B settings
 		// and otherState and otherParameters the A ones, else the other way round; none until the first switch,
-		// which starts B as a copy of A.
+		// which starts B as a copy of A, or plugin.applyCompare, which makes both from the current settings.
 		bool settingsB = false;
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::shared_ptr<const std::vector<uint8_t>> otherState = {};
@@ -585,6 +585,13 @@ namespace gnubase::engine
 		// The inactive bank's reported parameter values, kept so that a switch shows them before the plugin reports
 		// again (not part of the project's meaning, but saved so that a loaded project switches alike).
 		std::map<uint32_t, SlotParameterValue> otherValues;
+	};
+
+	// The keys a plugin instrument names (NoteNames), as it reported them (plugin.parameters).
+	struct InstrumentNoteNames
+	{
+		std::string plugin; // whose they are: names of an instrument the channel no longer plays don't count
+		std::map<int, std::string> names; // by key, 0-127
 	};
 
 	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it (docs/plugin-api.md,
@@ -798,7 +805,8 @@ namespace gnubase::engine
 	// How a clip's audio is warped in real time (#144, docs/features/warp.md). Its definition is its tempo (BPM of
 	// quarter notes; 0 until one is set or musical mode is turned on), beats per bar, the clip frame of its first beat
 	// and the beats edited from there. In musical mode its beats follow the project's tempo. Its warp markers move
-	// sections of its audio in time. preset is the time stretch algorithm (dsp::stretchPresetNames()).
+	// sections of its audio in time. stretch is how many times as long all of it plays, on top of the others: sizing an
+	// event applies it (#2872). preset is the time stretch algorithm (dsp::stretchPresetNames()).
 	struct ClipWarp
 	{
 		bool musical = false;
@@ -807,6 +815,7 @@ namespace gnubase::engine
 		time::Samples gridStart = 0;
 		std::vector<BeatEdit> beats;     // by beat, frames increasing
 		std::vector<WarpMarker> markers; // by position, targets increasing
+		double stretch = 1.0;            // from 0.25 to 4, the real-time stretcher's range
 		std::string preset = "quality";
 		std::optional<WarpQuantizeOrigin> quantizeOrigin;
 		// The positions of the markers that quantize.createWarpMarkers made (#1579), for the Reset of the Warp Marker
@@ -1336,12 +1345,19 @@ namespace gnubase::engine
 		SendLevel,       // number: audio send 1-16; level in dB
 		SendOn,          // number: audio send 1-16; 0 off, 1 on
 		SendPreFader,    // number: audio send 1-16; 0 post-fader, 1 pre-fader
+		DirectRoute,     // number: direct routing slot 1-8; 0 off, 1 on
 	};
 
 	inline bool isSendAutomation(AutomationTargetType type)
 	{
 		return type == AutomationTargetType::SendLevel || type == AutomationTargetType::SendOn ||
 			type == AutomationTargetType::SendPreFader;
+	}
+
+	// On/off switches that always latch, whatever the write mode (reference manual pp. 493, 887).
+	inline bool isLatchingAutomation(AutomationTargetType type)
+	{
+		return type == AutomationTargetType::Mute || type == AutomationTargetType::DirectRoute;
 	}
 
 	struct AutomationTarget
@@ -1400,8 +1416,8 @@ namespace gnubase::engine
 		ObjectId articulationMap = 0; // MIDI and instrument tracks: their articulation map, or 0 (#175)
 		// MIDI and instrument tracks: the name list that names their pitches as drum sounds without a drum map
 		// (reference manual p. 1239): "none" for No Names, "gm" for GM Default, General MIDI's percussion names,
-		// "pads" for the names of the pads of the drum machine they play (#1838), or "device" for the patches of the
-		// MIDI device they play through (#1838).
+		// "pads" for the names of the pads of the drum machine they play or of the keys their plugin instrument names
+		// (#1838), or "device" for the patches of the MIDI device they play through (#1838).
 		std::string nameList = "none";
 		// MIDI and instrument tracks: their pitchbend controller lane's semitones grid (#737, reference manual pp.
 		// 1173-1176). Initialized like picture, so that Track{...} can leave it out.
@@ -1414,7 +1430,8 @@ namespace gnubase::engine
 		int activeVersion = 1; // the ID of the active version
 		// Folders: Group Editing mode (reference manual p. 274, #1579). Last, so that Track{...} can leave it out.
 		bool groupEditing = false;
-		// The signature track: Lock (reference manual p. 163), while the signature.* commands don't change the events.
+		// The tempo and signature tracks: Lock (reference manual pp. 162-163), while no command changes the tempo
+		// track's events or the time signature events.
 		bool lock = false;
 		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
 		bool showClickPatterns = false;
@@ -2405,6 +2422,10 @@ namespace gnubase::engine
 		// they change values (plugin.parameters, automation.pluginChanges); not part of the file, while undo of the
 		// commands that change them puts them back.
 		std::map<ObjectId, std::vector<PluginParameter>> pluginParameters;
+		// The keys the plugin instruments name, by their channel's id (plugin.parameters): the sounds their pads play
+		// (reference manual p. 1234). Neither in the file nor part of undo; the revision counts their changes.
+		std::map<ObjectId, InstrumentNoteNames> instrumentNoteNames;
+		uint64_t noteNamesRevision = 0;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
 		// Arranger mode, its jump mode and the active chain (0: the first one): settings saved with the project, not
@@ -2508,9 +2529,9 @@ namespace gnubase::engine
 	// such as the rule editors', stop there.
 	time::Ticks longestProjectTicks(const Project& project);
 
-	// Whether the signature track's Lock is on (reference manual p. 163): commands that would change the time signature
-	// events refuse to then (#729, #1956).
-	bool signatureTrackLocked(const Project& project);
+	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
+	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
+	bool trackLocked(const Project& project, TrackType type);
 
 	// The longest project's end in a time base: g_maxPosition samples, or longestProjectTicks ticks. Commands keep
 	// event, part and note positions and lengths and media lengths within it, and so does loading a project, so that
@@ -2633,6 +2654,9 @@ namespace gnubase::engine
 	// Direct routing's active slots after a change: the first slot is active when none is, and unless summing only the
 	// first active slot plays.
 	void normalizeDirectRouting(DirectRouting& routing);
+	// Switches a direct routing slot (0 to 7) on or off as channel.set does: without Summing Mode, on switches to it.
+	// False, changing nothing, for one to switch on that has no destination.
+	bool switchDirectRoute(Channel& channel, size_t slot, bool on);
 
 	// A later direct routing slot that has the same destination as an earlier slot of its channel (#108): both slot
 	// numbers (1 to 8) and the destination, none when every slot's destination is distinct or 0. Slot 1 is the output.
@@ -2788,10 +2812,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const ClipWarp& a, const ClipWarp& b)
 	{
-		return std::tie(a.musical, a.tempo, a.beatsPerBar, a.gridStart, a.beats, a.markers, a.preset, a.quantizeOrigin,
-				   a.created) ==
-			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.preset, b.quantizeOrigin,
-				b.created);
+		return std::tie(a.musical, a.tempo, a.beatsPerBar, a.gridStart, a.beats, a.markers, a.stretch, a.preset,
+				   a.quantizeOrigin, a.created) ==
+			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.stretch, b.preset,
+				b.quantizeOrigin, b.created);
 	}
 
 	inline bool operator==(const OfflineProcess& a, const OfflineProcess& b)

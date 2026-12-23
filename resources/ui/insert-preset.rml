@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Names a plugin preset that the insert rack's Preset Management pop-up saves (docs/features/plugin-slots.md):
-     ui::InsertRack opens it from Save Preset... and saves the slot's plugin state under the name in #insert-preset-name
-     when it closes with OK, which is disabled while the name is empty. -->
+<!-- Names a plugin preset that the insert rack's Preset Management pop-up saves, or an FX chain preset that the
+     Inserts header's menu saves (docs/features/plugin-slots.md): ui::InsertRack opens it from Save Preset... or Save FX
+     Chain Preset... and saves under the name in #insert-preset-name when it closes with OK, which is disabled while the
+     name is empty. -->
 <rml>
 <head>
 	<title>Save Preset</title>
@@ -52,7 +53,7 @@
 		end
 	</script>
 </head>
-<body data-i18n-document-title="inserts.presetSaveTitle">
+<body data-i18n-help="help.dialog.insertPreset" data-i18n-document-title="inserts.presetSaveTitle">
 	<dialog id="insert-preset-dialog">
 		<div class="dialog-titlebar" data-i18n="inserts.presetSaveTitle"/>
 		<div class="row">

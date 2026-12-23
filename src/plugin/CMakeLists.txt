@@ -7,6 +7,7 @@ target_include_directories(gnubase-plugin INTERFACE ${PROJECT_SOURCE_DIR}/src)
 # The remote plugin proxy (engine side) and stub (host process side), the messages between them and the engine's
 # connection to a host process (docs/plugin-api.md, "Split across the engine and the host process").
 add_library(gnubase-plugin-remote STATIC
+	remote/editorframe.h
 	remote/hostconnection.cpp remote/hostconnection.h
 	remote/protocol.cpp remote/protocol.h
 	remote/proxy.cpp remote/proxy.h

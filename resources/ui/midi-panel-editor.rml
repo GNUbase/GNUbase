@@ -256,7 +256,7 @@
 		end
 	</script>
 </head>
-<body onshow="PanelEditor.load(document)" data-i18n-document-title="panelEditor.title">
+<body data-i18n-help="help.dialog.midiPanelEditor" onshow="PanelEditor.load(document)" data-i18n-document-title="panelEditor.title">
 	<dialog id="midi-panel-editor">
 		<div class="dialog-titlebar" data-i18n="panelEditor.title">Edit Panel</div>
 		<div class="row">

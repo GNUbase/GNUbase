@@ -41,7 +41,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="linkGroup.settingsTitle">
+<body data-i18n-help="help.dialog.linkGroupSettings" data-i18n-document-title="linkGroup.settingsTitle">
 	<dialog id="link-group-settings-dialog">
 		<div class="dialog-titlebar" data-i18n="linkGroup.settingsTitle"/>
 		<div class="row"><label for="link-group-name" data-i18n="linkGroup.name"/>

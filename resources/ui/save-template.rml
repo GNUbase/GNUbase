@@ -49,7 +49,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="files.saveTemplateTitle">
+<body data-i18n-help="help.dialog.saveTemplate" data-i18n-document-title="files.saveTemplateTitle">
 	<dialog id="save-template-dialog">
 		<div class="dialog-titlebar" data-i18n="files.saveTemplateTitle"/>
 		<div class="row">

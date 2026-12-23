@@ -159,7 +159,8 @@ add_library(vst3-interfaces STATIC
 	${vst3sdk}/pluginterfaces/base/coreiids.cpp
 	${vst3sdk}/pluginterfaces/base/funknown.cpp
 	${vst3sdk}/public.sdk/source/common/commoniids.cpp
-	${vst3sdk}/public.sdk/source/vst/vstinitiids.cpp)
+	${vst3sdk}/public.sdk/source/vst/vstinitiids.cpp
+	src/pluginhost/vst3/runloopids.cpp)
 target_link_libraries(vst3-interfaces PUBLIC vst3-sdk)
 # Linked into plugin modules too: position-independent, and exporting nothing.
 set_target_properties(vst3-interfaces PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
