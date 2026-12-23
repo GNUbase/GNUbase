@@ -202,7 +202,8 @@ namespace gnubase::engine::midi
 			std::set<ObjectId> tracks;
 			for (const ObjectId id : context.parameters().at("tracks").get<std::vector<ObjectId>>())
 			{
-				const Track& track = noteTrack(project, id, "track " + std::to_string(id));
+				noteTrack(project, id, "track " + std::to_string(id));
+				const Track& track = project.trackById.at(id);
 				require(tracks.insert(id).second, "track " + std::to_string(id) + " is named twice");
 				require(!track.frozen, track.name + " is frozen: unfreeze it to freeze its MIDI modifiers");
 			}

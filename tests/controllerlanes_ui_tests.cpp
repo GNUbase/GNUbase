@@ -2296,6 +2296,9 @@ TEST_CASE("the keys of a controller lane in the lower zone leave the project win
 	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
 	CHECK(f.midiPart().at("notes").size() == 1);
 	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
+	// A command bound everywhere still finds the editor around the lanes' zone.
+	f.app.ui().key(f.window, "Q");
+	REQUIRE(f.app.waitUntil([&] { return f.note(note).at("position") == 0; }));
 	// Nor does the project window's Edit > Delete, which acts on the lane too (#3004).
 	REQUIRE(f.app.waitUntil([&] { return f.disabled("edit.delete"); }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step").size() == 1; }));
@@ -2306,9 +2309,6 @@ TEST_CASE("the keys of a controller lane in the lower zone leave the project win
 	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
 	CHECK(f.midiPart().at("notes").size() == 1);
 	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
-	// A command bound everywhere still finds the editor around the lanes' zone.
-	f.app.ui().key(f.window, "Q");
-	REQUIRE(f.app.waitUntil([&] { return f.note(note).at("position") == 0; }));
 }
 
 TEST_CASE("Delete with a controller lane focused removes the selected controller events of every part", "[ui]")
