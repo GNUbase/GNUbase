@@ -7820,9 +7820,8 @@ namespace gnubase::engine
 			{"track.duplicate", 1,
 				"Duplicates a track below it: its channel with every setting, its events, parts, patterns, markers and "
 				"automation, and for a folder the tracks inside it, whose channels play through the copies of the "
-				"group channels they played through. Hosted plugins are copied as they are now, with what was changed "
-				"in "
-				"their editors. Returns the copy.",
+				"group channels they played through. Hosted plugins are copied as they are now, with what "
+				"was changed in their editors. Returns the copy.",
 				objectSchema({{"track", idSchema}}, {"track"}), resultSchema({"track"}), false},
 			[this](Project& project, CommandContext& context)
 			{
@@ -9393,8 +9392,7 @@ namespace gnubase::engine
 				"it was. project.load with revision loads only if it hasn't changed. modified says "
 				"whether the project changed since it was last saved, loaded or started; undoing back to the saved "
 				"state still counts as a change, and so does a hosted plugin that says its state changed, which "
-				"doesn't "
-				"advance the revision. project identifies the open project: the revision at which it was "
+				"doesn't advance the revision. project identifies the open project: the revision at which it was "
 				"loaded or started, so it changes only when another project is opened.",
 				objectSchema(Json::object()),
 				objectSchema({{"revision", integerSchema}, {"modified", booleanSchema}, {"project", integerSchema}},
