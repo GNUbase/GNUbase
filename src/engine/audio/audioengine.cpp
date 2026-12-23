@@ -441,9 +441,10 @@ namespace gnubase::engine
 						turns = turned;
 						m_engine->post("automation.syncLaps");
 					}
-					// While it plays, the command thread announces what the automation plays, for the controls to show.
+					// While it plays (rolling(), as playing() is the command thread's), the command thread announces
+					// what the automation plays, for the controls to show.
 					if (const auto now = std::chrono::steady_clock::now(); m_engine != nullptr && m_playsAutomation &&
-						m_playsAutomation() && m_transport.playing() && now - valuesTaken >= g_valuesInterval)
+						m_playsAutomation() && m_transport.rolling() && now - valuesTaken >= g_valuesInterval)
 					{
 						valuesTaken = now;
 						m_engine->post("automation.syncValues");
