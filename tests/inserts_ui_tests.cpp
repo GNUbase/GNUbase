@@ -182,6 +182,12 @@ TEST_CASE("the insert effect selector offers the external effects that are set u
 	app.call("externalEffect.add", {{"name", "Spring Tank"}});
 	REQUIRE(app.waitUntil([&] { return elements(app, window, item).size() == 1; }));
 	CHECK(element(app, window, "#mixer-effect-menu .effect-header").at("text") == "External Plug-ins");
+
+	// As a favorite it is listed there, and no empty External Plug-ins stays behind.
+	click(app, window, item + " .effect-favorite");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item + ".favorite").size() == 1; }));
+	REQUIRE(elements(app, window, "#mixer-effect-menu .effect-header").size() == 1);
+	CHECK(element(app, window, "#mixer-effect-menu .effect-header").at("text") == "Favorites");
 	click(app, window, item);
 	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel).size() == 1; }));
 	CHECK(slotsOf(app, vox.channel)[0].at("plugin") == "external:Spring Tank");

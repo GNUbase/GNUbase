@@ -959,15 +959,19 @@ namespace gnubase::ui
 				rml += item(*effect, R"(class="favorite" )");
 			rml += "<menuseparator/>";
 		}
+		bool externalHeader = false;
 		for (size_t i = 0; i < effects.size(); ++i)
 		{
 			const EffectItem& effect = effects[i];
-			if (i == plugins)
-				rml += R"(<menuseparator/><menuitem class="effect-header" disabled>)" +
-					Rml::StringUtilities::EncodeRml(m_strings.text("inserts.external")) + "</menuitem>";
 			if (std::any_of(favorites.begin(), favorites.end(),
 					[&effect](const EffectItem* each) { return each->id == effect.id; }))
 				continue;
+			if (i >= plugins && !externalHeader)
+			{
+				rml += R"(<menuseparator/><menuitem class="effect-header" disabled>)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("inserts.external")) + "</menuitem>";
+				externalHeader = true;
+			}
 			rml += item(effect, "");
 		}
 		m_effectMenu->SetInnerRML(rml);

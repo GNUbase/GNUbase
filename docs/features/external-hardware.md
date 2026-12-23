@@ -9,11 +9,12 @@ pp. 45–53, 563). External instruments and the setup views come later.
   `externalEffect.set` and `externalEffect.remove` change. `externalEffect.list` lists them with `used` (a slot of the
   project has it) and `missingPorts` (ports the open device doesn't have, which stay silent). Ports aren't exclusive
   (p. 53): effects and busses may share them, and outputs that share a port add up there.
-- **In a slot** (p. 47). The plugin id `external:<name>` names one, so `plugin.insert` puts it into an insert slot of any
-  channel with audio; on an effect channel it is a send effect. The insert effect selector lists the external effects
-  under External Plug-ins. The slot's audio goes to the send ports and what arrives at the return ports goes on in the
-  channel. A side with as many channels as the slot connects one to one; a mono send takes the average of the slot's
-  channels, a mono return goes to all of them. Slots that name the same effect share the hardware: their sends add up,
+- **In a slot** (p. 47). The plugin id `external:<name>` names one, so `plugin.insert` puts it into an insert slot of
+  any channel with audio; on an effect channel it is a send effect. The insert effect selector lists the external
+  effects under External Plug-ins. The slot's audio goes to the send ports and what arrives at the return ports goes on
+  in the channel. A side with as many channels as the slot connects one to one; a mono send takes the average of the
+  slot's channels, a mono return goes to all of them. So a mono track with a stereo effect sends its channel to both
+  ports and gets the average of both returns. Slots that name the same effect share the hardware: their sends add up,
   and each gets the whole return. The safe mode doesn't refuse external effects, as they load no code.
 - **Delay compensation** (pp. 45, 994). A slot reports the device's input and output latency plus the effect's `delay` as
   its latency, so the graph delays the other paths by as much, a bypassed slot too, and `channel.latency` shows it. The
@@ -41,8 +42,11 @@ earlier, which is the latency it reports.
 ## Not yet
 
 - Rendering through the hardware (p. 51): exports, render in place and freeze run on an engine of their own without the
-  device, so they are refused while an external effect that isn't bypassed is on their way. Rendering in real time over
-  the device is left.
+  device, so they are refused if a file would lack an external effect that isn't bypassed. Each file is checked on its
+  own: an effect on the rendered channel itself may come after the point it renders from (any slot for `source`,
+  post-fader slots for `inserts`, `strip` and `panner`), but one on another channel that plays into it counts, also when
+  that channel gets a file too. So a track with an external effect after the fader can be frozen, and still plays
+  through it. Rendering in real time over the device is left.
 - External instruments (pp. 48–50): return busses with a MIDI device, on instrument tracks.
 - The Audio Connections pages: until then external effects are set up with the commands, through MCP or Lua. Also the
   effect's control panel with its delay and gains, favorites (pp. 50–51), a MIDI device for an effect, and one view for
@@ -52,6 +56,8 @@ earlier, which is the latency it reports.
 
 `tests/externaleffects_tests.cpp`, over the dummy device's loopback: the send and the return sample by sample, in line
 with another track, with one and with four threads, and bypassed; delay, gains and a new device latency while in use; a
-mono effect in a stereo slot; Measure Delay finding a second round trip, nothing coming back, a second measurement
-meanwhile and a device that stops; the commands, the user setting and a project whose effect isn't set up; and the
-refused export. `tests/inserts_ui_tests.cpp`: the insert effect selector listing external effects and inserting one.
+mono effect in a stereo slot and a stereo one in a mono slot; an effect channel that a send feeds; two slots with the
+same effect; Measure Delay finding a second round trip, nothing coming back, a second measurement meanwhile and a device
+that stops; the commands, the user setting and a project whose effect isn't set up; and the refused exports, freezes and
+renders in place, and those that don't need the effect. `tests/inserts_ui_tests.cpp`: the insert effect selector listing
+external effects, also as favorites, and inserting one.
