@@ -762,9 +762,9 @@ namespace gnubase::engine
 			const auto longest = static_cast<double>(longestPosition(project, time::TimeBase::Musical));
 			const auto moved = [&](time::Ticks at) -> time::Ticks
 			{
-				return std::llround(std::clamp(
-					static_cast<double>(at) * static_cast<double>(newLength) / static_cast<double>(length), -longest,
-					longest));
+				return std::llround(
+					std::clamp(static_cast<double>(at) * static_cast<double>(newLength) / static_cast<double>(length),
+						-longest, longest));
 			};
 			const auto stretch = [&moved](time::Ticks& position, time::Ticks& noteLength)
 			{
@@ -979,9 +979,16 @@ namespace gnubase::engine
 			{
 				AudioEvent& event = *item.audio;
 				const EventSpan span = eventSpan(project, event);
-				const int64_t frames = std::llround(eventFrames(project, event, static_cast<double>(at - span.start)));
+				int64_t frames = std::llround(eventFrames(project, event, static_cast<double>(at - span.start)));
 				if (at <= span.start || at >= span.end || frames <= 0 || frames >= event.length)
 					return {};
+				// The clip frame nearest to the split may play a little before it. Playback goes on from there to the
+				// piece after it (joinPieces), but not between events of a warped clip, which each play through a
+				// stretcher of their own: there the piece before the split reaches it, so that no silence is left
+				// between them (#2965).
+				if (warped(project.clips.at(event.clip)) && frames + 1 < event.length &&
+					span.start + std::llround(eventSamples(project, event, static_cast<double>(frames))) < at)
+					++frames;
 				AudioEvent right = event;
 				right.id = project.newId();
 				// A piece of a slice the quantize panel cut is one of its event's slices too, which the Reset of the
@@ -1494,7 +1501,8 @@ namespace gnubase::engine
 			return {{"event", part->id}};
 		}
 
-		// Whether audio events continue each other in a clip, in order, as after a split.
+		// Whether audio events continue each other in a clip, in order, as after a split, which leaves them up to a
+		// clip frame or a sample apart.
 		bool continuous(const Project& project, const std::vector<Item>& items)
 		{
 			for (size_t i = 1; i < items.size(); ++i)
@@ -1505,7 +1513,8 @@ namespace gnubase::engine
 				const AudioEvent& after = *items[i].audio;
 				if (after.clip != before.clip || after.part != before.part ||
 					after.offset != before.offset + before.length ||
-					std::abs(samples(project, after.position) - eventSpan(project, before).end) > 1)
+					static_cast<double>(std::abs(samples(project, after.position) - eventSpan(project, before).end)) >
+						std::max(1.0, eventSamples(project, after, 1.0)))
 					return false;
 			}
 			return true;
@@ -4250,9 +4259,8 @@ namespace gnubase::engine
 				part.shared = 0; // the last of its copies is a part like any other
 				changed = true;
 			}
-			else if (const auto source = sources.find(part.shared); source != sources.end() &&
-				source->second != &part &&
-				!sameContents(*source->second, part))
+			else if (const auto source = sources.find(part.shared);
+				source != sources.end() && source->second != &part && !sameContents(*source->second, part))
 			{
 				copyContents(*source->second, part);
 				changed = true;

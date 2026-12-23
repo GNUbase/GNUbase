@@ -7,6 +7,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -515,6 +516,70 @@ TEST_CASE("event.comp takes a piece of a clip at another sample rate that a spli
 	CHECK(piece.at("lane") == 0);
 	CHECK(piece.at("position") == 100);
 	CHECK(piece.at("front").get<int64_t>() > back);
+}
+
+TEST_CASE("the pieces of a split play what the event played, whatever its clip's sample rate", "[integration]")
+{
+	// #2965: the split is at a whole sample and at a whole frame of the clip, which left a silent sample between.
+	const int clipRate = GENERATE(8000, 44100, 48000, 88200);
+	const int projectRate = GENERATE(44100, 48000, 96000);
+	CAPTURE(clipRate, projectRate);
+	const gnubase::test::TempDir dir;
+	Fixture f;
+	f.call("project.set", {{"sampleRate", projectRate}});
+	f.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 2}});
+	gnubase::test::Audio audio;
+	audio.sampleRate = clipRate;
+	for (int64_t frame = 0; frame < clipRate; ++frame)
+		audio.samples.push_back(sine(frame));
+	const std::filesystem::path file = dir.path() / "sine.wav";
+	gnubase::test::writeWav(file, audio);
+	const Json media = f.call("media.add", {{"path", file.u8string()}}).at("media");
+	const Json clip = f.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	const int64_t track = f.track("audio", "linear");
+	const Json event = f.call("audioEvent.add",
+							{{"track", track}, {"clip", clip}, {"position", 7}, {"offset", 101},
+								{"length", int64_t{4000} * clipRate / projectRate}})
+						   .at("event")
+						   .at("id");
+	constexpr int64_t frames = 4400;
+	const std::vector<float> whole = f.render(frames);
+	REQUIRE(*std::max_element(whole.begin(), whole.end()) > 0.4F);
+	// The first frame that plays differently now, or none (-1).
+	const auto differsAt = [&f, &whole]() -> int64_t
+	{
+		const std::vector<float> now = f.render(frames);
+		const auto found = std::mismatch(whole.begin(), whole.end(), now.begin(), now.end());
+		return found.first == whole.end() ? -1 : found.first - whole.begin();
+	};
+
+	SECTION("an event, split where the rounding falls either way, and glued again")
+	{
+		for (const int64_t at : {1028, 1029, 1030, 2047})
+		{
+			CAPTURE(at);
+			Json pieces = f.call("event.split", {{"events", {event}}, {"positions", {at, at + 777}}}).at("events");
+			REQUIRE(pieces.size() == 2);
+			CHECK(differsAt() == -1);
+			pieces.push_back(event);
+			CHECK(f.call("event.glue", {{"events", pieces}}).at("event") == event); // one event, not a part
+			CHECK(differsAt() == -1);
+			f.call("history.undo");
+			f.call("history.undo");
+		}
+	}
+	SECTION("an audio part with the event")
+	{
+		const Json part = f.call("event.toPart", {{"events", {event}}}).at("events").at(0);
+		REQUIRE(differsAt() == -1);
+		for (const int64_t at : {1028, 1030})
+		{
+			CAPTURE(at);
+			REQUIRE(f.call("event.split", {{"events", {part}}, {"positions", {at}}}).at("events").size() == 1);
+			CHECK(differsAt() == -1);
+			f.call("history.undo");
+		}
+	}
 }
 
 TEST_CASE("event.comp leaves a locked take that crosses the range's edges where it is", "[unit]")

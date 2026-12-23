@@ -66,7 +66,8 @@ nothing if it fails.
   - An audio part's events move in proportion and are stretched with it, as far as all of them can be; it leaves its
     group of shared copies. Hidden audio that would come before the project start is cut off.
 - **Splitting** an audio event gives the piece before the split its fade in, the piece after it its fade out; an event
-  that crossfaded from it now crossfades from the piece it overlaps. A MIDI part's notes stay in the part they start in,
+  that crossfaded from it now crossfades from the piece it overlaps. The pieces play what the event played, also of a
+  clip at another sample rate than the project's ([playback.md](playback.md), #2965). A MIDI part's notes stay in the part they start in,
   sticking out of it, or with `splitNotes` (the reference's Split MIDI Events preference) are cut in two. Events and
   parts are split where they show, in samples: a position in the sample a part or event on a musical track starts or
   ends in, whose start or end in ticks can lie up to half a sample from it, doesn't split it, so no piece shorter than
