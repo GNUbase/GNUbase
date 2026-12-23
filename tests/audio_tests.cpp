@@ -151,6 +151,7 @@ namespace
 		std::atomic<bool> silent{false};    // fake-1 plays silence, as a driver whose clock another client holds
 		std::atomic<int> failOpens{0};      // the next opens that fail, as a transient driver error
 		std::atomic<bool> inputHeld{false}; // fake-1 opens without its inputs, as another application holds them
+		std::atomic<bool> second{false};    // fake-2 is connected, and the default device
 	};
 
 	DeviceInfo fakeInfo(const FakeDriver& driver)
@@ -175,14 +176,15 @@ namespace
 	class FakeDevice : public DummyDevice
 	{
 	public:
-		FakeDevice(const DeviceFormat& format, int clockSource, FakeDriver& driver)
-			: DummyDevice(format, 0), m_clockSource(clockSource), m_driver(driver)
+		FakeDevice(const DeviceFormat& format, int clockSource, FakeDriver& driver, std::string id)
+			: DummyDevice(format, 0), m_clockSource(clockSource), m_driver(driver), m_id(std::move(id))
 		{
 		}
 
 		DeviceInfo info() const override
 		{
 			DeviceInfo info = fakeInfo(m_driver);
+			info.id = m_id;
 			info.clockSource = m_clockSource;
 			if (format().inputChannels == 0)
 				info.inputs.clear();
@@ -208,10 +210,12 @@ namespace
 	private:
 		int m_clockSource;
 		FakeDriver& m_driver;
+		std::string m_id;
 	};
 
 	// A backend with one device, fake-1, whose driver can change its preferred block size and ask for a reset; it is
-	// listed as unavailable while it isn't connected. It also lists fake-2, whose hardware isn't connected.
+	// listed as unavailable while it isn't connected. It also lists fake-2, whose hardware isn't connected unless
+	// FakeDriver::second says so.
 	class FakeBackend : public Backend
 	{
 	public:
@@ -219,7 +223,7 @@ namespace
 
 		std::string name() const override { return "fake"; }
 		bool listsPresence() const override { return !m_driver->asioLike; }
-		std::string defaultDevice() override { return "fake-1"; }
+		std::string defaultDevice() override { return m_driver->second ? "fake-2" : "fake-1"; }
 
 		std::vector<DeviceInfo> devices() override
 		{
@@ -229,21 +233,23 @@ namespace
 			DeviceInfo unplugged;
 			unplugged.id = "fake-2";
 			unplugged.name = "Unplugged interface";
-			unplugged.unavailableReason = "not connected";
+			if (!m_driver->second)
+				unplugged.unavailableReason = "not connected";
 			return {first, unplugged};
 		}
 
 		std::unique_ptr<Device> open(const DeviceConfig& config) override
 		{
 			const DeviceInfo info = fakeInfo(*m_driver);
-			if (!config.device.empty() && config.device != info.id)
-				throw DeviceError("no device " + config.device);
+			const std::string id = config.device.empty() ? defaultDevice() : config.device;
+			if (id != info.id && (id != "fake-2" || !m_driver->second))
+				throw DeviceError("no device " + id);
 			if (m_driver->failOpens > 0)
 			{
 				--m_driver->failOpens;
 				throw DeviceError("fake-1 is temporarily unavailable");
 			}
-			if (!m_driver->connected)
+			if (!m_driver->connected && id == info.id)
 			{
 				m_driver->failedOpen = true;
 				throw DeviceError("fake-1 is not connected");
@@ -267,7 +273,7 @@ namespace
 					throw DeviceError("no clock source " + config.clockSource);
 				clockSource = static_cast<int>(found - info.clockSources.begin());
 			}
-			auto device = std::make_unique<FakeDevice>(format, clockSource, *m_driver);
+			auto device = std::make_unique<FakeDevice>(format, clockSource, *m_driver, id);
 			m_driver->device = device.get();
 			m_driver->failedOpen = false;
 			return device;
@@ -1377,6 +1383,41 @@ TEST_CASE("a device whose input can't be opened plays without it and says why un
 	CHECK(run(client, "transport.get").at("recording") == true);
 	driver->inputHeld = true;
 	run(client, "audio.reset");
+	CHECK(waitForEvent(client, "transport.changed",
+		[](const Json& data) { return data.at("recording") == false && data.at("playing") == true; }));
+	run(client, "audio.stop");
+}
+
+TEST_CASE("losing the fallback device ends a recording on it too (#2952)", "[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	driver->second = true;
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "default"}});
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"device", "fake-1"}, {"start", true}});
+	driver->connected = false;
+	REQUIRE(run(client, "audio.reset").at("device").at("id") == "fake-2");
+	run(client, "transport.record");
+	run(client, "audio.reset"); // the same fallback opens again: recording goes on
+	REQUIRE(run(client, "audio.get").at("device").at("id") == "fake-2");
+	CHECK(run(client, "transport.get").at("recording") == true);
+
+	SECTION("another fallback takes over")
+	{
+		driver->second = false;
+		CHECK(run(client, "audio.reset").at("device").at("backend") == "dummy");
+	}
+	SECTION("the fallback comes back without its inputs")
+	{
+		driver->inputHeld = true;
+		CHECK(run(client, "audio.reset").at("device").at("inputChannels") == 0);
+	}
+	SECTION("no fallback takes over")
+	{
+		run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "none"}});
+		CHECK(run(client, "audio.reset").at("device").is_null());
+	}
 	CHECK(waitForEvent(client, "transport.changed",
 		[](const Json& data) { return data.at("recording") == false && data.at("playing") == true; }));
 	run(client, "audio.stop");

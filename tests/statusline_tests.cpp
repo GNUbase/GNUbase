@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The project window's status line (#407, docs/features/status-line.md) on the dummy device: the record format with a
 // sample rate mismatch, a silent, a lost and an inputless audio device, as they follow audio.changed; the remaining
-// record time
-// (#104).
+// record time (#104).
 #include "uiapp.h"
 
 #include "engine/engine.h"

@@ -3505,7 +3505,7 @@ namespace gnubase::engine
 			measured = m_meter.data();
 			dropouts = m_deviceOverloadsKept + (m_device->overloads() - m_deviceOverloadsBefore);
 		}
-		const std::string fallbackBefore = fellBack ? m_backend + " " + m_device->info().id : std::string();
+		const std::string fallbackBefore = fellBack ? openDevice() : std::string();
 		try
 		{
 			setDevice(parameters, true); // the loudness measurement goes on too
@@ -3533,10 +3533,12 @@ namespace gnubase::engine
 				endRecording();
 			}
 			m_lost = Lost{backend, parameters, id, name, error.what(), running};
-			failOver();
+			failOver(fallbackBefore);
+			if (fellBack && !m_device)
+				endRecording(); // the fallback is gone too
 			waitForDevice();
 			// A try that fails as before and opens the same fallback again changes nothing (#467).
-			const std::string fallbackAfter = m_device ? m_backend + " " + m_device->info().id : std::string();
+			const std::string fallbackAfter = m_device ? openDevice() : std::string();
 			// One that fails for another reason is announced and logged once, as lost.reason changes.
 			return !lost || fallbackAfter != fallbackBefore || lost->reason != m_lost->reason;
 		}
@@ -3545,6 +3547,11 @@ namespace gnubase::engine
 		if (running && !loseIfStartFails)
 			startDevice();
 		return true;
+	}
+
+	std::string AudioEngine::openDevice() const
+	{
+		return m_backend + " " + m_device->info().id + (m_device->format().inputChannels > 0 ? "" : " without inputs");
 	}
 
 	void AudioEngine::endRecording()
@@ -3618,7 +3625,7 @@ namespace gnubase::engine
 		return Listed::No;
 	}
 
-	void AudioEngine::failOver()
+	void AudioEngine::failOver(const std::string& played)
 	{
 		const std::string fallback = m_settings.get(settings::g_audioFallbackDevice);
 		if (fallback == "none" || !m_lost)
@@ -3644,6 +3651,8 @@ namespace gnubase::engine
 				m_failingOver = false;
 				m_lost = lost;
 				m_nextTry = std::chrono::steady_clock::now() + g_uncertainReconnectInterval;
+				if (!played.empty() && openDevice() != played)
+					endRecording(); // the fallback that recorded is lost too
 				if (lost.restart)
 					startDevice();
 				logging::info("Playing on {} {} until the audio device returns", m_backend, m_device->info().id);

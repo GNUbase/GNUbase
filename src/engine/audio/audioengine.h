@@ -477,7 +477,10 @@ namespace gnubase::engine
 		// listing: what the list says, to notice when it changes.
 		Listed lostDeviceListed(Json& listing) const;
 		// Opens the fallback device for the lost device (audio.fallbackDevice) and starts it if the lost one ran.
-		void failOver();
+		// played: the fallback that played until now (openDevice), or empty; opening another one ends recording.
+		void failOver(const std::string& played);
+		// Tells the open device from another one, and from itself without its inputs.
+		std::string openDevice() const;
 		// Starts trying to open the lost device again, every g_reconnectInterval, with audio.reconnect: one try at a
 		// time, so that tries don't queue up behind a long command and reset the device again once it is back.
 		void waitForDevice();

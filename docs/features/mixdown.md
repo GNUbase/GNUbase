@@ -22,8 +22,9 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   click disabled, and its plugins in offline mode. Its snapshot has no arranger plan, so exports, the export queue,
   freeze and render in place render the timeline range also in arranger mode, never the chain (#2948). Its effects start
   without the echoes and reverb that playback left in the live ones, and no external MIDI input reaches it, as with the
-  reference's Deactivate External MIDI Inputs (p. 1486) always on. `job.progress` reports rendering and file conversion, and `job.finished` reports completion,
-  failure or cancellation. Cancellation and failure remove the files made by the job.
+  reference's Deactivate External MIDI Inputs (p. 1486) always on. `job.progress` reports rendering and file
+  conversion, and `job.finished` reports completion, failure or cancellation. Cancellation and failure remove the files
+  made by the job.
 - **What a private render keeps.** Its snapshot is a copy of the starting one with only the selected channels or
   busses and their upstream audio and MIDI dependencies, so a field added to `RenderSnapshot` later is kept as well.
   Routing indices are remapped within that snapshot; unrelated plugins and sampler reads are left out, and so are the
@@ -314,8 +315,8 @@ MIDI played into the live engine with `midi.inject` stays out of an export, and 
 the first frame. `tests/arranger_tests.cpp` compares exports, a queued one, a freeze, a render in place, the project
 preview and a quick export in arranger mode with the audio they should have, sample by sample.
 `tests/renderinplace_tests.cpp` also checks that a second client can edit and remove an exported track while the job is
-held, without changing its audio, and that exports take no track locks. `tests/mixdown_ui_tests.cpp` drives the real export dialog, the render progress and Cancel
-through the automation API.
+held, without changing its audio, and that exports take no track locks. `tests/mixdown_ui_tests.cpp` drives the real
+export dialog, the render progress and Cancel through the automation API.
 
 The naming scheme cases in `tests/mixdown_tests.cpp` compare the preview with the exported files for every attribute,
 the counter's start and padding, characters that file systems refuse, empty parts and busses, and check what a scheme
