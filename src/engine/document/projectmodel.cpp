@@ -7271,7 +7271,9 @@ namespace gnubase::engine
 				"settings editing.defaultCcAutomation, or with template, a copy "
 				"of the project template of that name (see project.templates), and clears the undo history. The "
 				"busses of the project it replaces become the last used bus configuration, also with a template. The "
-				"new project has no file until it is saved. Empty projects copy the user's per-signature click "
+				"new project has no file until it is saved. What couldn't be loaded from a template as it was saved is "
+				"in the warnings of project.reset and project.location, as for project.load. Empty projects copy the "
+				"user's per-signature click "
 				"pattern defaults (metronome.setDefaultPattern).",
 				objectSchema({{"template", stringSchema}}), noResult, false},
 			[this, &engine](CommandContext& context)
@@ -7292,7 +7294,9 @@ namespace gnubase::engine
 				}
 				if (context.parameters().contains("template"))
 				{
-					opened(loadTemplate(context.parameters().at("template").get<std::string>()), {}, context);
+					std::vector<std::string> warnings;
+					Project project = loadTemplate(context.parameters().at("template").get<std::string>(), warnings);
+					opened(std::move(project), {}, context, warnings);
 					return Json::object();
 				}
 				Project project = newProject();
@@ -9295,8 +9299,8 @@ namespace gnubase::engine
 				"either made a name that files can have on every platform; and autoSaveOf, for a project opened from "
 				"an auto save (see project.autoSave) of a project file, that file, next to the folder Auto Saves and "
 				"named as the auto save without its number, which may be gone: null otherwise, also for an auto save "
-				"of an untitled project. Save proposes it. warnings are those of the project.load that opened the "
-				"project, until it is saved.",
+				"of an untitled project. Save proposes it. warnings are those of the project.load, or of the template "
+				"of project.new, that opened the project, until it is saved.",
 				objectSchema(Json::object()),
 				objectSchema({{"file", nullableString}, {"folder", nullableString}, {"mediaFolder", nullableString},
 								 {"name", stringSchema}, {"autoSaveOf", nullableString},

@@ -442,7 +442,7 @@ namespace gnubase::engine
 		}
 	}
 
-	Project ProjectModel::loadTemplate(const std::string& name) const
+	Project ProjectModel::loadTemplate(const std::string& name, std::vector<std::string>& warnings) const
 	{
 		const std::string problem = pathNameProblem(name); // a template saved before device names were refused opens
 		require(problem.empty(), problem);
@@ -452,7 +452,8 @@ namespace gnubase::engine
 		try
 		{
 			// Templates have no media of their own (project.saveTemplate), so nothing is extracted.
-			return loadDawProject(file.u8string(), (file.parent_path() / fs::u8path(name + " media")).u8string());
+			return loadDawProject(
+				file.u8string(), (file.parent_path() / fs::u8path(name + " media")).u8string(), true, &warnings);
 		}
 		catch (const std::exception& problem)
 		{

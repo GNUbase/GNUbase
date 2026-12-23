@@ -1995,6 +1995,21 @@ TEST_CASE("a hosted instrument's parameters are listed, set, undone and saved", 
 	CHECK(written.at("automation").at(0).at("points").at(0).at("value") == -24.0); // before the write
 	CHECK(written.at("automation").at(0).at("points").back().at("value") == -30.0);
 	run(client, "project.save", {{"path", file}});
+
+	// automation.release takes the same name for it.
+	const auto writing = [&] { return !run(client, "automation.get").at("writingLanes").empty(); };
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+	const Json control = {{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", channel}, {"parameter", 1}}}};
+	Json change = control;
+	change["value"] = -36.0;
+	run(client, "parameter.set", change);
+	CHECK(writing());
+	run(client, "automation.release", {{"controls", {control}}});
+	CHECK(!writing());
+	run(client, "transport.stop");
+
 	CHECK(run(client, "project.load", {{"path", file}}).at("warnings").empty());
 	CHECK(run(client, "project.get").at("automation") == written.at("automation"));
 }

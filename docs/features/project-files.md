@@ -12,7 +12,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 
 - **New.** `project.new` starts an empty project with the default busses, or with `template` a copy of that project
   template. Either way it has no file until it is saved, and the undo history is cleared. A template name must be a
-  file name, as for `project.saveTemplate`, so that only templates in `Project Templates` open.
+  file name, as for `project.saveTemplate`, so that only templates in `Project Templates` open. A template that can't be
+  loaded as it was saved opens with warnings, as a project file does (below).
 - **Open.** `project.load` opens a DAWproject file. Media files embedded in it are extracted next to it, into
   `<name> media`. A file that is there already with the entry's size and CRC-32 stays as it is, write time included,
   so that opening the project again doesn't write over files that are playing; one with other content stays too, as a
@@ -231,7 +232,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 - **New files on Revert.** After the unsaved changes question, `file.revert` asks `project.newFiles`. If there are
   any, the dialog `revert-files.rml` names them and asks: Delete and Keep both revert, with and without
   `deleteNewFiles`; Cancel or Escape leaves the project and the files as they are. Without new files it reverts at once.
-- **Load warnings.** Whichever client opens a project, the warnings of `project.reset` show in the main window in the
+- **Load warnings.** Whichever client opens a project or a template, the warnings of `project.reset` show in the main window in the
   dialog `load-warnings.rml`, and those of a project given on the command line as the UI starts (`project.location`).
 - **Unsaved changes.** Opening a project (Open, the start screen), creating one, closing, reverting and quitting first
   ask `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the
@@ -408,7 +409,7 @@ the question opens once, in the window where it was asked.
 as for `übung-01` next to `Übung`, and of a file saved under a name with a dot), revert, auto save rotation, opening
 auto saves (also of untitled projects and of projects whose file is gone, and under paths in other case or with `.`),
 the project file they were made of, and where their media and next auto saves go, the new files that
-revert lists, keeps and deletes, files whose GNUbase data can't be read (the warning, the copy that a save
+revert lists, keeps and deletes, files whose GNUbase data can't be read (the warning, also from a template, the copy that a save
 keeps and the dialog), `project.close` with and without the preview setting, Close Project
 and the new files question in the app's UI, each untitled project's series of auto saves, also after
 a restart and next to a series in other case, which goes once its project is saved as a file, the

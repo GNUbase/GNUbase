@@ -5002,7 +5002,18 @@ TEST_CASE("a project whose GNUbase data can't be read opens with a warning, and 
 	const fs::path copy = dir.path() / "Song original.dawproject";
 	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
 	Client client(engine);
-	run(client, "track.add", {{"type", "audio"}, {"name", "Vocals"}});
+	run(client, "audio.setDevice", {{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}});
+	const ObjectId media = run(client, "media.add", {{"path", utf8(writeSilence(dir.path() / "silence.wav"))}})
+							   .at("media")
+							   .at("id")
+							   .get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track =
+		run(client, "track.add", {{"type", "audio"}, {"name", "Vocals"}, {"timeBase", "linear"}, {"channels", 2}})
+			.at("track")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
 	run(client, "project.save", {{"path", utf8(file)}});
 	CHECK(run(client, "project.load", {{"path", utf8(file)}}).at("warnings").empty());
 
@@ -5044,7 +5055,9 @@ TEST_CASE("a project whose GNUbase data can't be read opens with a warning, and 
 	};
 	load();
 
-	// The preview that closing the project makes isn't saved over the file.
+	// The preview that closing the project makes isn't saved over the file, though it could be made.
+	run(client, "project.createPreview");
+	load();
 	run(client, "settings.set", {{"key", "project.createPreviewWhenClosing"}, {"value", true}});
 	CHECK(run(client, "project.close").at("previewSaved") == false);
 	CHECK(run(client, "project.location").at("warnings").empty());
@@ -5075,6 +5088,45 @@ TEST_CASE("a project whose GNUbase data can't be read opens with a warning, and 
 	CHECK(run(client, "project.save", {{"path", utf8(file)}}).at("original") ==
 		utf8(dir.path() / "Song original-2.dawproject"));
 	CHECK(test::readText(copy) == original);
+}
+
+TEST_CASE("a template whose GNUbase data can't be read opens with a warning", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "track.add", {{"type", "audio"}});
+	run(client, "project.saveTemplate", {{"name", "Band"}});
+	run(client, "project.new", {{"template", "Band"}});
+	CHECK(run(client, "project.location").at("warnings").empty());
+
+	const fs::path file = dir.path() / "settings" / "Project Templates" / "Band.dawproject";
+	std::map<std::string, std::string> entries = test::readZip(utf8(file));
+	entries.at("gnubase.json") = "{";
+	test::writeZip(utf8(file), entries);
+	std::mutex mutex;
+	Json announced;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "project.reset")
+				announced = event.data.at("warnings");
+		});
+	run(client, "project.new", {{"template", "Band"}});
+	CHECK(trackCount(client) == 1); // from project.xml
+	const Json location = run(client, "project.location");
+	CHECK(location.at("file").is_null());
+	REQUIRE(location.at("warnings").size() == 1);
+	CHECK_THAT(location.at("warnings").at(0).get<std::string>(), ContainsSubstring("can't be read"));
+	CHECK_THAT(location.at("warnings").at(0).get<std::string>(), !ContainsSubstring("keeps a copy"));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(announced == location.at("warnings"));
+	}
+
+	run(client, "project.new");
+	CHECK(run(client, "project.location").at("warnings").empty());
 }
 
 TEST_CASE("opening a project whose GNUbase data can't be read shows why in a dialog", "[ui]")

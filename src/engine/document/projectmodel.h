@@ -587,8 +587,8 @@ namespace gnubase::engine
 		// Makes the file the first of the recent projects. False if the recent list couldn't be written.
 		bool remember(const std::string& file);
 		// The project of the template with this name. Throws CommandError if there is none or the name isn't a file
-		// name.
-		Project loadTemplate(const std::string& name) const;
+		// name. warnings gets loadDawProject's.
+		Project loadTemplate(const std::string& name, std::vector<std::string>& warnings) const;
 		// Records what changed since before as a step; one with a merge key joins the last step if that has the key.
 		// known is that change if the caller computed it already, else record does.
 		void record(std::string action, const Project& before, std::optional<ProjectChange> known,
