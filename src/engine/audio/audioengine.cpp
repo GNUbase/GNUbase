@@ -362,6 +362,8 @@ namespace gnubase::engine
 			cue.arrangerState = arrangerState;
 			cue.arrangerState.entering = true;
 		}
+		if (m_linear)
+			cue.arranger = nullptr;
 		cue.enter = enter;
 		cue.playsOn = playsOn;
 		cue.starting = starting;
@@ -2894,10 +2896,11 @@ namespace gnubase::engine
 			}
 		}
 		m_playback.beginBlock();
+		const ArrangerPlan* const arranger = m_linear ? nullptr : program.arranger.get();
 		m_sync.follow(m_midi.timecode(), static_cast<int64_t>(block.position), block.frames,
 			m_outputLatency.load(std::memory_order_relaxed), m_transport, program.sampleRate, program.frameRate,
-			program.startTime, program.arranger.get());
-		graph::TransportBlock transport = m_transport.advance(block.frames, program.arranger.get());
+			program.startTime, arranger);
+		graph::TransportBlock transport = m_transport.advance(block.frames, arranger);
 		const bool midiPlaying = transport.playing || transport.countInFrames != 0;
 		const bool reset = m_midiReset.exchange(false, std::memory_order_acq_rel);
 		const uint64_t stops = m_transport.stoppedRequests();
@@ -4906,12 +4909,13 @@ namespace gnubase::engine
 	void AudioEngine::play(time::Samples from, time::Samples stopAt)
 	{
 		const ArrangerPlan& plan = *m_snapshots.latest().arranger;
+		const bool arranged = plan.plays() && !m_linear;
 		// While playing, Play ends a Repeat Forever loop (reference manual p. 407): playback goes on with the next
 		// step, or past the chain if the looping step is the last one.
 		if (from < 0 && !m_transport.playing() && m_transport.settings().startMode == StartMode::Selection &&
 			m_selectionStart < 0)
 			throw CommandError("startMode selection needs a selection");
-		if (plan.plays() && m_transport.playing())
+		if (arranged && m_transport.playing())
 		{
 			const ArrangerState state = m_transport.arranger();
 			const auto step = static_cast<size_t>(state.step);
@@ -4934,7 +4938,7 @@ namespace gnubase::engine
 		// cursor, the left locator, the selection start per startMode), and a triggered event that loops there counts
 		// as inside too, so Play keeps it instead of the chain's first step (#880).
 		time::Samples chainFrom = -1; // with a start outside the chain: the chain's first step's start
-		if (plan.plays() && !m_transport.playing())
+		if (arranged && !m_transport.playing())
 		{
 			const time::Samples at = m_transport.playStart(from);
 			const ArrangerState state = m_transport.arranger();
@@ -5269,6 +5273,7 @@ namespace gnubase::engine
 		};
 		const auto restore = [&]
 		{
+			m_linear = false;
 			offline(false);
 			sent(m_transport.stop());
 			sent(m_transport.set(settings));
@@ -5286,6 +5291,7 @@ namespace gnubase::engine
 			sent(m_transport.set(plain));
 			if (playing)
 				sent(m_transport.stop());
+			m_linear = true;
 			cue(from, false, format.blockSize, true);
 			sent(m_transport.locate(from));
 			play();
