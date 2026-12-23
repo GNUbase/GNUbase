@@ -1985,6 +1985,7 @@ namespace gnubase::engine
 		std::vector<ObjectId> busIds(const Project& project)
 		{
 			std::vector<ObjectId> ids;
+			ids.reserve(project.busses.size());
 			for (const Bus& bus : project.busses)
 				ids.push_back(bus.id);
 			return ids;

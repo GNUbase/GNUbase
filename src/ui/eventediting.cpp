@@ -660,7 +660,9 @@ namespace gnubase::ui
 						parameters["track"] = m_range->tracks.front();
 				}
 				else if (!m_range && !time)
+				{
 					pasteOntoSelectedTrack(parameters, true);
+				}
 				edit("range.paste", std::move(parameters), !m_range);
 			};
 		};
