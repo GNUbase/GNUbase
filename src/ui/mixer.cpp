@@ -413,10 +413,10 @@ namespace gnubase::ui
 					rml += slot;
 					rml += R"(">)";
 					rml += toggle(path + "on", "Cue Send on/off", slot);
-					rml += R"(<span class="mixer-cue-name" data-i18n-user=""/>)";
+					rml += R"(<span class="mixer-cue-name" data-i18n-user=""/><div class="mixer-cue-controls">)";
 					rml += toggle(path + "preFader", "Pre-Fader", "Pre");
 					rml += knob(path + "level", "Cue Send Level", {g_sendKnobMin, 6.0, 0.0});
-					rml += knob(path + "pan", "Cue Send Pan", {-1.0, 1.0, 0.0}) + "</div>";
+					rml += knob(path + "pan", "Cue Send Pan", {-1.0, 1.0, 0.0}) + "</div></div>";
 				}
 				rml += "</div>";
 			}

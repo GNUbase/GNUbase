@@ -407,7 +407,7 @@ TEST_CASE("the channel settings window shows a channel with its sections, goes t
 				channelJson(app, guitar.channel).at("directRouting").at("routes")[0].at("active") == false;
 		}));
 
-	// So is the Cue Sends section (p. 512), with a send for every cue mix.
+	// So is the Cue Sends section (pp. 511-512), with a send for every cue mix.
 	app.call("cue.add", {{"name", "Singer"}});
 	CHECK(has(element(app, window, "[section=cueSends]"), "hidden"));
 	click(app, window, "#mixer-layout");

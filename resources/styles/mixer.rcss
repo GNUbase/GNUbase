@@ -262,21 +262,37 @@ menu input.mixer-find-search
 	min-height: 100dp;
 }
 
-/* The Cue Sends section stays as tall as four cue sends and scrolls to the others. */
+/* The Cue Sends section has room for four cue sends on two lines, as in a strip of the default width, or for all eight
+   on one line, and scrolls to the others. */
 .mixer-cue-sends
 {
-	max-height: 216dp;
+	max-height: 192dp;
 	overflow-y: auto;
 }
 
-/* In a narrow strip the name keeps this width and the other controls go below it. */
+/* The name stays beside the switch, also next to the scrollbar, and in a narrow strip the other controls go below them
+   together. */
 .mixer-cue-name
 {
-	flex: 1 0 48dp;
-	min-width: 48dp;
+	flex: 1 1 35dp;
+	min-width: 0;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+
+[channel-width=1] .mixer-cue-name
+{
+	flex-basis: 15dp;
+}
+
+/* Pre, the level and the pan, smaller than in the other sections so that they fit on one line. */
+.mixer-cue-controls
+{
+	display: flex;
+	flex: 0 1 56dp;
+	flex-wrap: wrap;
+	align-items: center;
 }
 
 .mixer-row
@@ -303,6 +319,18 @@ menu input.mixer-find-search
 .mixer-section button.toggle
 {
 	margin: 1dp;
+}
+
+.mixer-section .mixer-cue-controls knob
+{
+	width: 18dp;
+	height: 18dp;
+	margin: 0;
+}
+
+.mixer-section .mixer-cue-controls button.toggle
+{
+	margin: 0;
 }
 
 /* A send's destination, a cut's slope and an EQ band's type take what their row leaves. */

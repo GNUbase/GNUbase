@@ -44,22 +44,26 @@ the Control Room page of Audio Connections and the mixer's Cue Sends section. Th
   `resources/ui/audio-connections.rml`) lists the cue mixes (`.connection-cue[cue=<slot>]`), each with its name
   (committed with Return), its format (mono or stereo, p. 522), a device port per channel and Remove. Add Cue Mix
   (`#connections-add-cue`) adds a stereo one without ports, and is disabled while there are eight. Everything sends
-  `cue.add`, `cue.set` and `cue.remove`, one undo step each. The other channel types and presets belong to #191.
+  `cue.add`, `cue.set` and `cue.remove`, one undo step each. The other channel types and presets belong to #191. A cue
+  mix can use a device port that a bus or another cue mix uses, and they add up there, as busses that share a port do
+  ([busses.md](busses.md)); the reference doesn't let a control room channel share a port with a bus (p. 520).
 - **Cue Sends section** (pp. 492, 512). The mixer windows' strips and the channel settings window have the section
   `cueSends`, hidden until Set up Window Layout shows it; the project window's mixer has none, as in the reference. An
   audio channel's section has a row for every cue mix, by slot (`[cue=<slot>]`): the slot's number switches the send on
   and off, then the cue mix's name, Pre (pre-fader), the level, up to the project's maximum volume, and the pan, which
-  is disabled where a mono channel plays into a mono cue mix. Ctrl-click sets the level to 0 dB and the pan to the
-  center. A row comes and goes with its cue mix, and in a narrow strip its controls go below the name. The controls send
-  `channel.set` `cueSends`, a drag as one undo step, with the toolbar's Abs and Q-Link. The section scrolls once it is
-  as tall as four cue sends.
+  is disabled where a mono channel plays into a mono cue mix, and for every cue mix on a channel wider than stereo, such
+  as 5.1. Ctrl-click sets the level to 0 dB and the pan to the center. A row comes and goes with its cue mix. In a
+  narrow strip, also one of the default width, a row has two lines: the switch and the name, and below them Pre, the
+  level and the pan. The controls send `channel.set` `cueSends`, a drag as one undo step, with the toolbar's Abs and
+  Q-Link. The section has room for four such rows, or for eight on one line in a wide strip, and scrolls to the others.
 
 ## Not yet
 
 The control room itself (#191): monitor and phones channels, talkback, external inputs, downmix presets, inserts and
-input gain and phase, a cue channel's source selectors, level, talkback and click (p. 524), and the cue mix context
-menu, which copies the mix's levels and pans to the cue sends of the selected channels (pp. 530–532); the Functions
-menu's Control Room Cue Channels (p. 462); the channel's Cue Sends Bypass (p. 512); and cue send automation.
+input gain and phase, device ports that its channels don't share with busses (p. 520), a cue channel's source selectors,
+level, talkback and click (p. 524), and the cue mix context menu, which copies the mix's levels and pans to the cue
+sends of the selected channels (pp. 530–532); the Functions menu's Control Room Cue Channels (p. 462); the channel's Cue
+Sends Bypass (p. 512); and cue send automation.
 
 ## Checks
 
@@ -76,5 +80,6 @@ menu's Control Room Cue Channels (p. 462); the channel's Cue Sends Bypass (p. 51
   ports. `tests/localizeddialogs_ui_tests.cpp` audits the page in pseudo mode.
 - `tests/mixerwindow_tests.cpp`: the Cue Sends section shows eight cue mixes by name on an audio channel, none on a MIDI
   channel, a bus or in the project window's mixer; its controls change the last one's send; another client's values,
-  names, maximum volume, removal and undo show; the pan is disabled from mono to mono.
+  names, maximum volume, removal and undo show; the pan is disabled from mono to mono; at the default
+  strip width a cue send takes two lines and four show.
   `tests/channelsettings_tests.cpp`: the section in the channel settings window.

@@ -5658,6 +5658,61 @@ TEST_CASE("the Cue Sends section has a send for each of eight cue mixes, in the 
 	CHECK(elements(app, std::nullopt, section(guitar.channel)).empty());
 }
 
+TEST_CASE("a cue send takes two lines in a strip of the default width", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	for (int slot = 1; slot <= 8; ++slot)
+		app.call("cue.add", {{"name", "Headphones " + std::to_string(slot)}});
+	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1024, 684});
+	const std::string section = strip(guitar.channel) + " [section=cueSends]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, section).size() == 1; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=cueSends]");
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section + " [cue='8']"), "hidden"); }));
+	app.ui().screenshot(window, {}); // lays the strips out
+
+	struct Box
+	{
+		double left;
+		double right;
+		double top;
+		double bottom;
+	};
+	const auto box = [&](const std::string& selector)
+	{
+		const Json found = element(app, window, selector).at("box");
+		const double left = found.at("x").get<double>();
+		const double top = found.at("y").get<double>();
+		return Box{left, left + found.at("width").get<double>(), top, top + found.at("height").get<double>()};
+	};
+	// One after the other on one line.
+	const auto beside = [](const Box& left, const Box& right)
+	{ return left.right <= right.left + 0.5 && left.top < right.bottom && right.top < left.bottom; };
+	const Box whole = box(section);
+	for (const int slot : {1, 4})
+	{
+		CAPTURE(slot);
+		const std::string row = section + " [cue='" + std::to_string(slot) + "'] ";
+		const std::string param = row + "[param=\"cueSends." + std::to_string(slot) + ".";
+		const Box on = box(param + "on\"]");
+		const Box name = box(row + ".mixer-cue-name");
+		const Box pre = box(param + "preFader\"]");
+		const Box level = box(param + "level\"]");
+		const Box pan = box(param + "pan\"]");
+		CHECK(beside(on, name));
+		CHECK(name.right - name.left >= 30.0);
+		CHECK(pre.top >= on.bottom);
+		CHECK(beside(pre, level));
+		CHECK(beside(level, pan));
+		CHECK(pan.right <= whole.right - 10.0); // beside the scrollbar
+		CHECK(pan.bottom <= whole.bottom);      // four cue sends show without scrolling
+	}
+}
+
 TEST_CASE("a cue send's pan is off where a mono channel plays into a mono cue mix", "[ui]")
 {
 	test::UiApp app({1024, 684});

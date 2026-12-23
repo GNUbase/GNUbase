@@ -76,8 +76,9 @@ and the notepad too with Set up Window Layout, which keeps the window's own layo
 - **Direct Routing** (pp. 492-494). Audio channels' Direct Routing section (`.mixer-direct-routing`,
   [routing.md](routing.md)) is in the window too, hidden until Set up Window Layout shows it, its slot buttons and
   destination lists sending `channel.set` `directRouting` as in the mixer.
-- **Cue Sends** (p. 512). So is the Cue Sends section (`.mixer-cue-sends`, [control-room.md](control-room.md)), with a
-  send for every cue mix.
+- **Cue Sends** (pp. 500, 511-512). The Cue Sends section (`.mixer-cue-sends`, [control-room.md](control-room.md)) has a
+  send for every cue mix. It is hidden until Set up Window Layout shows it, unlike in the reference, whose window shows
+  the cue sends with the sends: without cue mixes the section would be an empty column.
 - **Add Effect Track to Send** (p. 554). The destination list of every send, in the mixers and in the window, ends with
   Add Effect Track to Send: it opens the add track dialog on the effect page in that window, with the track and the
   send (the document's `tracks`, `send` and `below` attributes), and the dialog's Add Track passes them to
