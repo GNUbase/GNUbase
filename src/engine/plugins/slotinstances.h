@@ -19,6 +19,11 @@
 #include <utility>
 #include <vector>
 
+namespace gnubase::engine
+{
+	struct ExternalEffectSetup;
+}
+
 namespace gnubase::engine::plugins
 {
 	class HostManager;
@@ -38,6 +43,9 @@ namespace gnubase::engine::plugins
 			uint32_t channels = 2;
 			// An instrument track's instrument (#73) instead of an insert effect; a change makes a new instance.
 			bool instrument = false;
+			// For a slot with an external effect (#1867) that is set up: how it meets the device; a change makes a new
+			// instance. Without it such a slot is unavailable.
+			std::shared_ptr<const ExternalEffectSetup> external;
 		};
 
 		// [plugin job thread] Makes the plugin with this id for that many audio channels, or returns none if there is

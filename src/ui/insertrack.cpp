@@ -195,6 +195,8 @@ namespace gnubase::ui
 			  [this](const engine::Event& event)
 			  {
 				  const Json& values = event.data.at("values");
+				  if (const auto external = values.find("audio.externalEffects"); external != values.end())
+					  showExternalEffects(*external);
 				  if (const auto favorites = values.find("ui.effectFavorites"); favorites != values.end())
 				  {
 					  if (m_effectFavoritesSent && *favorites != *m_effectFavoritesSent)
@@ -266,6 +268,19 @@ namespace gnubase::ui
 				if (m_effectMenu && m_effectMenu->IsClassSet("open"))
 					fillEffectMenu();
 			});
+		m_binding.send("settings.get", {{"key", "audio.externalEffects"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					showExternalEffects(result.value.at("value"));
+			});
+	}
+
+	void InsertRack::showExternalEffects(const Json& effects)
+	{
+		m_externalEffects = effects;
+		if (m_effectMenu && m_effectMenu->IsClassSet("open"))
+			fillEffectMenu();
 	}
 
 	InsertRack::~InsertRack()
@@ -908,7 +923,10 @@ namespace gnubase::ui
 				rml += R"(<menuitem class="no-effect">)" +
 					Rml::StringUtilities::EncodeRml(m_strings.text("inserts.noEffect")) + "</menuitem><menuseparator/>";
 		}
-		const std::vector<EffectItem> effects = offeredEffects(m_processors, m_plugins);
+		std::vector<EffectItem> effects = offeredEffects(m_processors, m_plugins);
+		const size_t plugins = effects.size(); // then the external effects (#1867)
+		for (const auto& external : m_externalEffects.items())
+			effects.push_back({"external:" + external.key(), external.key()});
 		std::vector<const EffectItem*> favorites;
 		for (const Json& plugin : m_effectFavorites)
 		{
@@ -932,8 +950,12 @@ namespace gnubase::ui
 				rml += item(*effect, R"(class="favorite" )");
 			rml += "<menuseparator/>";
 		}
-		for (const EffectItem& effect : effects)
+		for (size_t i = 0; i < effects.size(); ++i)
 		{
+			const EffectItem& effect = effects[i];
+			if (i == plugins)
+				rml += R"(<menuseparator/><menuitem class="effect-header" disabled>)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("inserts.external")) + "</menuitem>";
 			if (std::any_of(favorites.begin(), favorites.end(),
 					[&effect](const EffectItem* each) { return each->id == effect.id; }))
 				continue;

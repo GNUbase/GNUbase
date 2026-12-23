@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/settings/usersettings.h"
 
+#include "engine/audio/externaleffects.h"
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -847,6 +848,13 @@ namespace gnubase::engine::settings
 								{"properties",
 									{{"showAs", {{"type", "string"}}}, {"visible", {{"type", "boolean"}}}}}}}},
 					Json::object()},
+				{"audio.externalEffects",
+					"The external effects (reference manual pp. 45-47, docs/features/external-hardware.md), hardware "
+					"effects used in insert slots, by name: each has sendPorts and returnPorts, one device port name per "
+					"channel or empty for none, its delay in milliseconds on top of the device's latency, and its "
+					"sendGain and returnGain in dB. externalEffect.add, externalEffect.set and externalEffect.remove "
+					"change them.",
+					externalEffectsSchema(), Json::object()},
 				{"audio.fallbackDevice",
 					"The device that plays while the chosen audio device is lost, until it returns: none, default (the "
 					"lost device's backend's default device, or the dummy device if that doesn't open), or dummy (the "

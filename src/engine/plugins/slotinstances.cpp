@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/plugins/slotinstances.h"
+#include "engine/audio/externaleffects.h"
 
 #include "engine/plugins/hostmanager.h"
 #include "engine/processors/builtinplugin.h"
@@ -61,6 +62,11 @@ namespace gnubase::engine::plugins
 			return processors::BuiltinFactory(channels).create(plugin, host);
 		}
 
+		bool sameSetup(const ExternalEffectSetup* one, const ExternalEffectSetup* other)
+		{
+			return one == other || (one != nullptr && other != nullptr && *one == *other);
+		}
+
 		plugin::WindowApi editorWindowApi()
 		{
 #ifdef _WIN32
@@ -87,15 +93,20 @@ namespace gnubase::engine::plugins
 		// a plugin host process (#73, #282).
 		Made make(const SlotInstances::Factory& factory, const SlotInstances::RemoteFactory& remote, plugin::Host& host,
 			const RenderSlot& wanted, uint32_t channels, double sampleRate, uint32_t maxFrames,
-			plugin::ProcessMode mode, rt::MpmcQueue<ParameterChange>* changes)
+			plugin::ProcessMode mode, rt::MpmcQueue<ParameterChange>* changes, const ExternalEffectSetup* external)
 		{
-			std::unique_ptr<plugin::Plugin> plugin =
-				factory ? factory(wanted.plugin, channels, host) : makeBuiltin(wanted.plugin, channels, host);
+			std::unique_ptr<plugin::Plugin> plugin;
+			const std::optional<std::string> effect = externalEffectName(wanted.plugin);
+			if (effect && external != nullptr)
+				plugin = std::make_unique<ExternalEffect>(*effect, *external, channels);
+			else if (!effect)
+				plugin = factory ? factory(wanted.plugin, channels, host) : makeBuiltin(wanted.plugin, channels, host);
 			// The remote factory (HostManager::loadHere) creates the plugin already initialized; initializing it
 			// again would make a second instance in the host process and orphan the first, whose listener then
 			// points at a proxy that is freed once the slot goes (#73). Built-in ids stay local, so an audio slot
 			// that names a built-in MIDI effect stays unavailable instead of being sent to a host process.
-			const bool fromRemote = !plugin && !factory && remote && wanted.plugin.rfind("builtin:", 0) != 0;
+			const bool fromRemote =
+				!plugin && !effect && !factory && remote && wanted.plugin.rfind("builtin:", 0) != 0;
 			if (fromRemote)
 				plugin = remote(wanted.plugin, host);
 			if (!plugin)
@@ -171,6 +182,7 @@ namespace gnubase::engine::plugins
 		uint32_t channels = 2;
 		bool instrument = false; // an instrument track's instrument (#73), not an insert effect
 		std::shared_ptr<const std::vector<uint8_t>> state; // what it was made with
+		std::shared_ptr<const ExternalEffectSetup> external;
 		std::shared_ptr<std::atomic<bool>> restart = std::make_shared<std::atomic<bool>>(false);
 		std::shared_ptr<EngineHost> host; // the plugin's, outlives it
 		std::atomic<uint32_t> rescans{0}; // HostParams::Rescan flags not yet posted to the document
@@ -516,7 +528,7 @@ namespace gnubase::engine::plugins
 		const uint32_t maxFrames = m_maxFrames;
 		post(
 			[shared, instance, slot = std::make_shared<const RenderSlot>(*wanted.slot), channels = wanted.channels,
-				sampleRate, maxFrames]
+				external = wanted.external, sampleRate, maxFrames]
 			{
 				if (shared->closing)
 					return;
@@ -524,7 +536,7 @@ namespace gnubase::engine::plugins
 				{
 					const auto [factory, remote] = shared->factories();
 					instance->set(make(factory, remote, *instance->host, *slot, channels, sampleRate, maxFrames,
-						shared->mode.load(), shared->changes));
+						shared->mode.load(), shared->changes, external.get()));
 					instance->readNoteNames();
 				}
 				catch (const std::exception& error)
@@ -551,10 +563,11 @@ namespace gnubase::engine::plugins
 				continue; // retire comes first
 			if (instance &&
 				(instance->plugin != slot.plugin || instance->channels != want.channels ||
-					instance->instrument != want.instrument || instance->state != slot.state))
+					instance->instrument != want.instrument || instance->state != slot.state ||
+					!sameSetup(instance->external.get(), want.external.get())))
 			{
-				// Another plugin, the channel's format changed or another state, e.g. from another file: a new
-				// instance.
+				// Another plugin, the channel's format changed, another state, e.g. from another file, or an external
+				// effect that is connected in another way: a new instance.
 				if (instance->clearEditor())
 					recordClosed(m_closedEditors, slot.id);
 				instance->action = Action::Destroy;
@@ -570,6 +583,7 @@ namespace gnubase::engine::plugins
 				instance->channels = want.channels;
 				instance->instrument = want.instrument;
 				instance->state = slot.state;
+				instance->external = want.external;
 				instance->host = std::make_shared<EngineHost>(m_shared, instance->restart, instance);
 				instance->triedRate = sampleRate;
 				instance->triedFrames = maxFrames;
