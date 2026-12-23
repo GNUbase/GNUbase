@@ -589,18 +589,41 @@ namespace gnubase::testformat
 			return std::make_unique<ActivateCrash>();
 		}
 
+		// Waits on the plugin's own thread until the condition is true, for the time at most.
+		template <typename Condition>
+		void waitFor(const Condition& condition, std::chrono::duration<double, std::milli> atMost)
+		{
+			const auto start = std::chrono::steady_clock::now();
+			while (!condition() && std::chrono::steady_clock::now() - start < atMost)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+
 		// test:manyparams: more parameters than a block or a flush has room for (remote::g_maxEvents). The parameters
-		// 1 to 5000 do nothing; Stall (id 0) blocks for that many milliseconds when it is set.
+		// 1 to 5000 do nothing; Stall (id 0) set in a block makes the block wait until the plugin's state was saved
+		// once, for that many milliseconds at most.
 		class ManyParams final : public testplugins::TestPlugin
 		{
 		public:
 			ManyParams() : TestPlugin(params()) {}
 
+			void process(const testplugins::ProcessBlock& block) override
+			{
+				m_inBlock = true;
+				TestPlugin::process(block);
+				m_inBlock = false;
+			}
+			std::vector<uint8_t> saveState() const override
+			{
+				std::vector<uint8_t> state = TestPlugin::saveState();
+				m_saved = true;
+				return state;
+			}
+
 		protected:
 			void paramChanged(uint32_t id, double value) override
 			{
-				if (id == 0)
-					std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(value));
+				if (id == 0 && m_inBlock)
+					waitFor([this] { return m_saved.load(); }, std::chrono::duration<double, std::milli>(value));
 			}
 
 		private:
@@ -615,6 +638,9 @@ namespace gnubase::testformat
 				}
 				return params;
 			}
+
+			std::atomic<bool> m_inBlock{false};
+			mutable std::atomic<bool> m_saved{false};
 		};
 
 		const testplugins::Descriptor& manyParamsDescriptor()
@@ -629,36 +655,71 @@ namespace gnubase::testformat
 			return std::make_unique<ManyParams>();
 		}
 
-		// test:lateparams: its state has the parameter values its last block had, as a VST3 processor's does.
+		// test:lateparams: its state has the parameter values its last block had, as a VST3 processor's does. Hold
+		// (id 8) makes one call on its main thread slow: 1 the next saveState, and 2 a values rescan it asks for; both
+		// ask to be processed, which tells a test that they began, and wait for the next block with audio. 3 saves a
+		// state that takes 8 seconds to load.
 		class LateParams final : public testplugins::TestPlugin
 		{
 		public:
-			LateParams() : TestPlugin(params()) {}
+			explicit LateParams(testplugins::Host& host) : TestPlugin(params()), m_host(host) {}
 
 			void process(const testplugins::ProcessBlock& block) override
 			{
 				TestPlugin::process(block);
 				takeOver();
+				++m_blocks;
 			}
-			std::vector<uint8_t> saveState() const override { return {m_processed.begin(), m_processed.end()}; }
+			std::vector<uint8_t> saveState() const override
+			{
+				hold(1);
+				return {m_processed.begin(), m_processed.end()};
+			}
 			bool loadState(const uint8_t* data, size_t size) override
 			{
 				if (size != m_processed.size())
 					return false;
 				for (uint32_t i = 0; i < size; ++i)
 					setParam(i + 1, data[i]);
+				m_hold = 0;
 				takeOver();
+				if (data[size - 1] == 3)
+					std::this_thread::sleep_for(std::chrono::seconds(8));
 				return true;
+			}
+			// What a rescan reads after the parameter values.
+			uint32_t latency() const override
+			{
+				hold(2);
+				return 0;
+			}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id != 8)
+					return;
+				m_hold = static_cast<int>(value);
+				if (m_hold == 2)
+					m_host.requestValuesRescan();
 			}
 
 		private:
+			void hold(int what) const
+			{
+				if (!m_hold.compare_exchange_strong(what, 0))
+					return;
+				const uint32_t blocks = m_blocks;
+				m_host.requestProcess();
+				waitFor([this, blocks] { return m_blocks != blocks; }, std::chrono::seconds(10));
+			}
 			static std::vector<testplugins::ParamInfo> params()
 			{
 				std::vector<testplugins::ParamInfo> params(8);
 				for (uint32_t i = 0; i < params.size(); ++i)
 				{
 					params[i].id = i + 1;
-					params[i].name = "Parameter";
+					params[i].name = i == 7 ? "Hold" : "Parameter";
 					params[i].maxValue = 255.0;
 				}
 				return params;
@@ -673,7 +734,10 @@ namespace gnubase::testformat
 				}
 			}
 
+			testplugins::Host& m_host;
 			std::array<std::atomic<uint8_t>, 8> m_processed{};
+			std::atomic<uint32_t> m_blocks{0};
+			mutable std::atomic<int> m_hold{0};
 		};
 
 		const testplugins::Descriptor& lateParamsDescriptor()
@@ -683,9 +747,9 @@ namespace gnubase::testformat
 			return descriptor;
 		}
 
-		std::unique_ptr<testplugins::TestPlugin> createLateParams(testplugins::Host& /*host*/)
+		std::unique_ptr<testplugins::TestPlugin> createLateParams(testplugins::Host& host)
 		{
-			return std::make_unique<LateParams>();
+			return std::make_unique<LateParams>(host);
 		}
 
 		const std::array g_entries{
@@ -1349,6 +1413,7 @@ namespace gnubase::testformat
 				m_host.requestCallback();
 			}
 			void requestCallback() override { m_host.requestCallback(); }
+			void requestProcess() override { m_host.requestProcess(); }
 			void requestEditorResize(uint32_t width, uint32_t height) override
 			{
 				if (m_hostGui != nullptr)

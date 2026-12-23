@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -117,11 +118,12 @@ namespace
 	{
 	public:
 		void requestRestart() override { ++restarts; }
-		void requestProcess() override {}
+		void requestProcess() override { ++processRequests; }
 		void requestCallback() override {}
 		void* extension(std::string_view /*id*/) override { return nullptr; }
 
 		std::atomic<int> restarts{0};
+		std::atomic<int> processRequests{0};
 	};
 
 	// A plugin with parameters 0 to count - 1 that keeps the last value each got in a block; one that doesn't
@@ -2087,6 +2089,99 @@ namespace
 		return a == b;
 	}
 
+	// A hosted test:lateparams in a slot that is active, for offline blocks.
+	struct LateParams
+	{
+		static plugins::HostManager::Options options()
+		{
+			plugins::HostManager::Options options;
+			options.executable = GNUBASE_PLUGINHOST;
+			options.deadlines.query = std::chrono::seconds(30);
+			return options;
+		}
+
+		LateParams() : hosts(options())
+		{
+			auto created = hosts.create({"test:lateparams", "", "GNUbase"}, &host);
+			REQUIRE(created->init());
+			remote = created.get();
+			instance = hosts.instanceOf(*remote);
+			slot = std::make_unique<plugins::PluginSlot>(std::move(created));
+			slot->setProcessMode(gnubase::plugin::ProcessMode::Offline);
+			REQUIRE(slot->activate(48000.0, 128));
+		}
+
+		void block(const std::map<uint32_t, double>& values = {})
+		{
+			if (!values.empty())
+				slot->setParameters(values);
+			std::vector<float> left(128);
+			std::vector<float> right(128);
+			processBlock(*slot, left, right);
+		}
+
+		void flush(uint32_t param, double value) const
+		{
+			gnubase::plugin::EventList in(1);
+			gnubase::plugin::EventList out(1);
+			gnubase::plugin::Event event;
+			event.type = gnubase::plugin::EventType::ParamValue;
+			event.param = param;
+			event.value = value;
+			in.push(event);
+			remote->flushParams(in, out);
+		}
+
+		double value(uint32_t param) const
+		{
+			double value = -1.0;
+			remote->paramValue(param, value);
+			return value;
+		}
+
+		// The value of the parameter in the state the plugin saves now.
+		int saved(uint32_t param) const { return savedState(*remote).at(param - 1); }
+
+		// Saves the state on another thread, and returns once the plugin does so and waits for a block (Hold 1).
+		std::future<bool> holdSave()
+		{
+			std::future<bool> done = std::async(std::launch::async,
+				[this]
+				{
+					std::vector<uint8_t> state;
+					return remote->saveState(state, gnubase::plugin::StateContext::Project);
+				});
+			waitForHold();
+			return done;
+		}
+
+		// Waits until the plugin's main thread waits for a block. The answers to stops and starts tell, and they give
+		// the plugin no parameter values. It processes then.
+		void waitForHold() const
+		{
+			waitUntil(
+				[this]
+				{
+					remote->stopProcessing();
+					return remote->startProcessing() && host.processRequests > 0;
+				});
+		}
+
+		template <typename Condition> static void waitUntil(const Condition& condition)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (!condition() && std::chrono::steady_clock::now() < deadline)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			REQUIRE(condition());
+		}
+
+		TestHost host;
+		plugins::HostManager hosts;
+		std::unique_ptr<plugins::PluginSlot> slot;
+		gnubase::plugin::remote::RemotePlugin* remote = nullptr;
+		uint64_t instance = 0;
+	};
+
 	// The state of a test:manyparams in this process that got the values.
 	std::vector<uint8_t> manyParamsState(const std::map<uint32_t, double>& values)
 	{
@@ -2200,50 +2295,163 @@ TEST_CASE("a plugin whose info the engine refuses stays uninitialized, without a
 
 TEST_CASE("flushed values that a plugin's state lacks until it processes survive a move and a reload", "[integration]")
 {
+	LateParams late;
+	late.slot->deactivate();
+	late.flush(1, 11.0);
+	CHECK(savedState(*late.remote) == std::vector<uint8_t>{0, 0, 0, 0, 0, 0, 0, 0});
+	REQUIRE(late.hosts.setMode(plugins::HostingMode::PerInstance).get().empty());
+	late.flush(2, 22.0);
+	CHECK(savedState(*late.remote) == std::vector<uint8_t>{0, 0, 0, 0, 0, 0, 0, 0});
+	late.flush(3, 33.0); // after the state was saved, so the reload drops it
+	killHost(late.hosts, *late.remote);
+	CHECK(reload(late.hosts, late.instance).empty());
+	REQUIRE(late.slot->activate(48000.0, 128));
+	late.block();
+	CHECK(savedState(*late.remote) == std::vector<uint8_t>{11, 22, 0, 0, 0, 0, 0, 0});
+	CHECK(late.value(2) == 22.0);
+	CHECK(late.value(3) == 0.0);
+}
+
+TEST_CASE("a reload keeps a value that a block changed while the state was saved", "[integration]")
+{
+	LateParams late;
+	late.block({{1, 11.0}, {8, 1.0}});
+	late.remote->stopProcessing();
+	late.flush(1, 12.0); // waits in the plugin for its next block
+	REQUIRE(late.remote->startProcessing());
+	std::future<bool> saved = late.holdSave();
+	late.block({{1, 13.0}, {8, 1.0}}); // the plugin saves its state after this one
+	REQUIRE(saved.get());
+	killHost(late.hosts, *late.remote);
+	REQUIRE(reload(late.hosts, late.instance).empty());
+	CHECK(late.value(1) == 13.0);
+	late.block();
+	CHECK(late.saved(1) == 13);
+}
+
+TEST_CASE("values that reach a plugin with its stop survive a saved state and a reload", "[integration]")
+{
+	LateParams late;
+	late.flush(1, 11.0);
+	REQUIRE(late.remote->startProcessing());
+	REQUIRE(late.hosts.setMode(plugins::HostingMode::PerInstance).get().empty()); // now the value waits for a block
+	late.remote->stopProcessing();
+	CHECK(late.saved(1) == 0);
+	killHost(late.hosts, *late.remote);
+	REQUIRE(reload(late.hosts, late.instance).empty());
+	CHECK(late.value(1) == 11.0);
+	late.block();
+	CHECK(late.saved(1) == 11);
+}
+
+TEST_CASE("a flushed value doesn't replace a newer one from a block", "[integration]")
+{
+	LateParams late;
+	late.block({{1, 11.0}, {8, 1.0}});
+	std::future<bool> saved = late.holdSave();
+	late.remote->stopProcessing();
+	std::thread flush([&late] { late.flush(1, 12.0); }); // waits for the plugin's main thread, which saves the state
+	LateParams::waitUntil([&late] { return late.value(1) == 12.0; });
+	const bool started = late.remote->startProcessing();
+	late.block({{1, 13.0}, {8, 1.0}});
+	flush.join();
+	CHECK(started);
+	CHECK(saved.get());
+	CHECK(late.value(1) == 13.0);
+	late.block();
+	CHECK(late.value(1) == 13.0);
+	CHECK(late.saved(1) == 13);
+}
+
+TEST_CASE("a rescan that read an older value doesn't replace a flushed one", "[integration]")
+{
+	LateParams late;
+	late.block({{1, 11.0}, {8, 2.0}});
+	late.waitForHold(); // the rescan has read 11
+	late.remote->stopProcessing();
+	std::thread flush([&late] { late.flush(1, 12.0); });
+	LateParams::waitUntil([&late] { return late.value(1) == 12.0; });
+	const bool started = late.remote->startProcessing();
+	late.block(); // ends the rescan
+	late.remote->stopProcessing();
+	flush.join();
+	late.hosts.run([] {}).get();
+	CHECK(started);
+	CHECK(late.value(1) == 12.0);
+	CHECK(late.remote->startProcessing());
+	late.block();
+	CHECK(late.saved(1) == 12);
+}
+
+TEST_CASE("values flushed while an inactive plugin moves reach its new instance", "[integration]")
+{
+	std::map<uint32_t, double> values;
+	for (uint32_t id = 1; id <= 1500; ++id)
+		values[id] = id + 0.5;
 	plugins::HostManager::Options options;
 	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	const auto plugin = hosts.create({"test:manyparams", "", "GNUbase"});
+	REQUIRE(plugin->init());
+	std::atomic<bool> done{false};
+	std::thread flush(
+		[&]
+		{
+			gnubase::plugin::EventList in(1);
+			gnubase::plugin::EventList out(1);
+			for (const auto& [id, value] : values)
+			{
+				gnubase::plugin::Event event;
+				event.type = gnubase::plugin::EventType::ParamValue;
+				event.param = id;
+				event.value = value;
+				in.clear();
+				in.push(event);
+				plugin->flushParams(in, out);
+			}
+			done = true;
+		});
+	std::vector<std::string> errors;
+	for (int move = 0; !done || move < 2; ++move)
+	{
+		const auto mode = move % 2 == 0 ? plugins::HostingMode::PerInstance : plugins::HostingMode::Shared;
+		for (std::string& error : hosts.setMode(mode).get())
+			errors.push_back(std::move(error));
+	}
+	flush.join();
+	CHECK(errors.empty());
+	CHECK(sameBytes(savedState(*plugin), manyParamsState(values)));
+}
+
+TEST_CASE("a move whose new instance loads its state too slowly fails without waiting for it", "[integration][slow]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.job = std::chrono::seconds(4);
 	plugins::HostManager hosts(options);
 	auto created = hosts.create({"test:lateparams", "", "GNUbase"});
 	REQUIRE(created->init());
 	gnubase::plugin::remote::RemotePlugin& remote = *created;
-	const uint64_t instance = hosts.instanceOf(remote);
+	const auto before = remote.host();
 	plugins::PluginSlot slot(std::move(created));
 	slot.setProcessMode(gnubase::plugin::ProcessMode::Offline);
-	const auto flush = [&remote](uint32_t param, double value)
-	{
-		gnubase::plugin::EventList in(1);
-		gnubase::plugin::EventList out(1);
-		gnubase::plugin::Event event;
-		event.type = gnubase::plugin::EventType::ParamValue;
-		event.param = param;
-		event.value = value;
-		in.push(event);
-		remote.flushParams(in, out);
-	};
+	REQUIRE(slot.activate(48000.0, 128));
 	std::vector<float> left(128);
 	std::vector<float> right(128);
-
-	flush(1, 11.0);
-	CHECK(savedState(remote) == std::vector<uint8_t>{0, 0, 0, 0, 0, 0, 0, 0});
-	REQUIRE(hosts.setMode(plugins::HostingMode::PerInstance).get().empty());
-	flush(2, 22.0);
-	CHECK(savedState(remote) == std::vector<uint8_t>{0, 0, 0, 0, 0, 0, 0, 0});
-	flush(3, 33.0); // after the state was saved, so the reload drops it
-	killHost(hosts, remote);
-	CHECK(reload(hosts, instance).empty());
-	REQUIRE(slot.activate(48000.0, 128));
+	slot.setParameters({{8, 3.0}});
 	processBlock(slot, left, right);
-	CHECK(savedState(remote) == std::vector<uint8_t>{11, 22, 0, 0, 0, 0, 0, 0});
-	double value = 0.0;
-	CHECK((remote.paramValue(2, value) && value == 22.0));
-	CHECK((remote.paramValue(3, value) && value == 0.0));
+	const auto start = std::chrono::steady_clock::now();
+	CHECK(hosts.setMode(plugins::HostingMode::PerInstance).get().size() == 1);
+	CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(8)); // the state takes that long
+	CHECK(remote.host() == before);
+	CHECK(remote.failure() == gnubase::plugin::remote::Failure::None);
 }
 
 TEST_CASE("values that wait for a late plugin survive its move while it processes", "[integration]")
 {
 	const std::map<uint32_t, double> values = manyValues();
 	std::map<uint32_t, double> all = values;
-	all[0] = 300.0;
+	all[0] = 10000.0;
 	const std::vector<uint8_t> wanted = manyParamsState(all);
 	plugins::HostManager::Options options;
 	options.executable = GNUBASE_PLUGINHOST;
@@ -2256,8 +2464,8 @@ TEST_CASE("values that wait for a late plugin survive its move while it processe
 	REQUIRE(slot.activate(48000.0, 128));
 	std::vector<float> left(128);
 	std::vector<float> right(128);
-	slot.setParameters({{0, 300.0}});
-	processBlock(slot, left, right); // stalls the plugin
+	slot.setParameters({{0, 10000.0}});
+	processBlock(slot, left, right); // holds the plugin's audio thread until the move has saved its state
 	slot.setParameters(all);
 	for (int block = 0; block < 12; ++block)
 		processBlock(slot, left, right);
@@ -2287,6 +2495,34 @@ TEST_CASE("values that wait for a late plugin survive its move while it processe
 	CHECK(errors.empty());
 	CHECK(arrived);
 	CHECK(remote.failure() == gnubase::plugin::remote::Failure::None);
+}
+
+TEST_CASE("a state saved while a plugin is late, and a reload with it, lose none of the late values", "[integration]")
+{
+	std::map<uint32_t, double> all = manyValues();
+	all[0] = 10000.0;
+	const std::vector<uint8_t> wanted = manyParamsState(all);
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.hang = std::chrono::minutes(1);
+	plugins::HostManager hosts(options);
+	auto created = hosts.create({"test:manyparams", "", "GNUbase"});
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin& remote = *created;
+	const uint64_t instance = hosts.instanceOf(remote);
+	plugins::PluginSlot slot(std::move(created));
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	slot.setParameters({{0, 10000.0}});
+	processBlock(slot, left, right); // holds the plugin's audio thread until the state is saved
+	slot.setParameters(all);
+	for (int block = 0; block < 12; ++block)
+		processBlock(slot, left, right);
+	CHECK(!sameBytes(savedState(remote), wanted));
+	killHost(hosts, remote);
+	REQUIRE(reload(hosts, instance).empty());
+	CHECK(sameBytes(savedState(remote), wanted));
 }
 
 TEST_CASE("a plugin that failed while its slot was off comes back active or stays off as the slot is", "[integration]")
@@ -2378,11 +2614,12 @@ TEST_CASE(
 	REQUIRE(slot.activate(48000.0, 128));
 	std::vector<float> left(128);
 	std::vector<float> right(128);
-	// Two blocks fit between the processes: the values of those after them wait in the engine while the first stalls.
+	// Two blocks fit between the processes: the values of those after them wait in the engine while the first is held,
+	// until a state is saved.
 	std::map<uint32_t, double> values = manyValues();
-	values[0] = 300.0;
+	values[0] = 10000.0;
 	const std::vector<uint8_t> wanted = manyParamsState(values);
-	slot.setParameters({{0, 300.0}});
+	slot.setParameters({{0, 10000.0}});
 	processBlock(slot, left, right);
 	slot.setParameters(values);
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);

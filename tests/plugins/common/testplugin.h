@@ -98,6 +98,8 @@ namespace gnubase::testplugins
 		}
 		// The host calls Plugin::onMainThread soon.
 		virtual void requestCallback() {}
+		// The host processes the plugin again; the engine hears of it with the answer to its next block.
+		virtual void requestProcess() {}
 	};
 
 	struct ProcessBlock

@@ -295,8 +295,9 @@ namespace gnubase::plugin::remote
 			std::vector<uint32_t> outputPorts;
 			uint32_t inputChannels = 0;
 			uint32_t outputChannels = 0;
-			bool started = false;            // audio thread: the instance processes (Start sent)
-			std::atomic<bool> resync{false}; // the dirty parameters still go to it (moveTo, reload)
+			bool started = false;                // audio thread: the instance processes (Start sent)
+			std::atomic<bool> resync{false};     // the dirty parameters still go to it (moveTo, reload)
+			std::atomic<bool> unanswered{false}; // the last call got no answer in time, and may still be carried out
 		};
 
 		std::shared_ptr<Binding> binding() const;
@@ -315,19 +316,24 @@ namespace gnubase::plugin::remote
 		void notified(Notification notification, uint32_t detail, uint32_t extra);
 		void applyInfo(PluginInfo info, bool keepValues);
 		void setParams(const PluginInfo& info);
-		void rescanValues(const std::vector<double>& values);
-		// Stores a parameter event's value, and the block it is in unless that is 0 because no block has it yet.
-		void mirror(const Event& event, uint64_t block, bool markDirty = false) noexcept;
-		// The block after the last processed one: a value flushed between blocks counts as processed with it.
-		uint64_t nextBlock() const noexcept { return m_processed.load(std::memory_order_acquire) + 1; }
-		// Whether the instance may lack the parameter's value: it waits, or changed after the block `processed`.
+		// Takes over the values the plugin reported, but for changes after `since`, which it may not have had yet.
+		void rescanValues(const std::vector<double>& values, uint64_t since);
+		// The index of the parameter whose value the event sets, or nullptr.
+		const uint32_t* paramOf(const Event& event) const noexcept;
+		uint64_t nextChange() noexcept { return m_changes.fetch_add(1) + 1; }
+		void mirror(const Event& event, uint64_t change, bool markDirty = false) noexcept; // stores its value
+		// Whether the instance may lack the parameter's value: it is dirty, or changed after `processed`.
 		bool unprocessed(uint32_t index, uint64_t processed) const noexcept;
-		std::map<uint32_t, double> unprocessedValues() const;       // [main] those the instance may lack now, by id
-		void markUnprocessed(Binding& binding, uint64_t processed); // [main] makes them go to the binding's instance
+		std::map<uint32_t, double> unprocessedValues(uint64_t processed) const; // [main] by id
+		void markUnprocessed(Binding& binding, uint64_t processed); // under m_mutex: they go to the binding's instance
 		bool has(std::string_view extension) const;
 		// [audio] Sends dirty parameters before the block's own events, as many as the block has room for besides them.
 		bool resync(Binding& binding, const EventList& in, uint32_t& count) noexcept;
 		bool flushResync(Binding& binding); // [main] sends them to an instance that doesn't process
+		// Under m_mutex, after a flush to the binding's instance: the events' values are no longer dirty if it took
+		// them, unless they changed after `change`, the flush's own. The others go with the next block. Returns the
+		// change it noted for them.
+		uint64_t flushed(const Binding& binding, const EventList& events, uint64_t change, bool taken);
 		// What became of a block: the plugin's status, Error unless it was answered in time; whether it went to the
 		// host, and whether it went but its answer came too late, which the next block's wait drops.
 		struct Exchanged
@@ -403,18 +409,23 @@ namespace gnubase::plugin::remote
 		std::vector<RemoteControlsPage> m_remoteControls;
 
 		// The parameter mirror: ids sorted, with their index in m_info.params; values written by the audio thread and
-		// read anywhere. A dirty value waits for a block (Binding::resync).
+		// read anywhere. An older value never replaces a newer one, and none gets lost. The rule for that: every change
+		// of a value, by a block, a flush or the plugin, takes the next number of m_changes and notes it in
+		// m_changedAt.
+		// - A value is dirty from the moment it can't go with a block until a block or an answered flush took it, and a
+		//   flush clears that only if the value's number is still its own (flushed).
+		// - An answered block raises m_answered to the last number, and one with audio m_processed too: a plugin may
+		//   keep flushed values for its next audio, as VST3 processors do.
+		// - The plugin may lack what is dirty or has a number above those. So a rescan leaves that alone, and a state
+		//   may lack what is dirty or above the m_processed of before its request: a reload or a move sends that again,
+		//   with the mirror's values from after the state was saved, which are never older than the state's.
 		std::vector<std::pair<uint32_t, uint32_t>> m_paramIndex;
 		std::unique_ptr<std::atomic<double>[]> m_values;
 		std::unique_ptr<std::atomic<bool>[]> m_dirty;
-		// The block (m_sequence) each value was last sent, reported or flushed with, and the last block the plugin
-		// processed for sure: its state may lack the values of later ones.
-		std::unique_ptr<std::atomic<uint64_t>[]> m_changedIn;
+		std::unique_ptr<std::atomic<uint64_t>[]> m_changedAt;
+		std::atomic<uint64_t> m_changes{0};
+		std::atomic<uint64_t> m_answered{0};
 		std::atomic<uint64_t> m_processed{0};
-		// While a rescan runs, every parameter that changes is marked, so the values it fetched don't replace newer
-		// ones.
-		std::unique_ptr<std::atomic<bool>[]> m_changed;
-		std::atomic<bool> m_rescanning{false};
 		// Whether the last value or text conversion got no answer from the host.
 		mutable std::atomic<bool> m_textUnanswered{false};
 
@@ -437,8 +448,8 @@ namespace gnubase::plugin::remote
 
 		// Audio thread.
 		uint64_t m_sequence = 0;
-		uint32_t m_flags = 0; // ProcessFlags for the next block: Reset
-		bool m_late = false;  // the last block was late, or never sent: late answers may wait
+		uint32_t m_flags = 0;            // ProcessFlags for the next block: Reset
+		std::atomic<bool> m_late{false}; // the last block was late, or never sent: late answers may wait
 		std::chrono::steady_clock::time_point m_lateSince; // when the first block of that run of late ones was sent
 		std::chrono::steady_clock::time_point m_lastSent;  // when the last block was sent
 		std::atomic<bool> m_processing{false};             // between startProcessing and stopProcessing

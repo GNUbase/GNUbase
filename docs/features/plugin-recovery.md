@@ -37,9 +37,10 @@ reloaded plugin gets a reset with its first block, so no note hangs.
 
 A saved state can lack values that waited in the engine, were in a block not answered in time, or were flushed while
 the plugin didn't process: a plugin may take flushed values over only with its next block, as VST3 processors do. The
-proxy notes the block each value went out with and the last block the plugin processed. It keeps the values that a
-state may lack beside the state and sends them again after a reload; a move between host processes sends them to the
-new instance too. The saved bytes themselves, as a preset or a project gets them, still lack what a VST3 plugin hasn't
+proxy numbers every change of a value and notes the last change the plugin has processed audio with (the rule is at the
+parameter mirror in `src/plugin/remote/proxy.h`). It keeps the values that a state may lack beside the state, as they
+are once the state is saved, so none is older than the state's, and sends them again after a reload; a move between host
+processes sends them to the new instance too. The saved bytes themselves, as a preset or a project gets them, still lack what a VST3 plugin hasn't
 processed yet.
 
 The proxy remembers the sample rate and block size the slot last asked for, also when that activation crashed or came
@@ -95,7 +96,10 @@ UI's only part in the recovery: it does everything through engine commands and e
 - `tests/pluginslots_tests.cpp`: a plugin that crashes again or refuses in the reload's activation is reported as not
   reloaded and leaves no instance behind. At a sample rate it takes, it processes after the reload, and with its slot
   off it stays off. A plugin with 5000 parameters gets every value back. Values that wait for a late plugin survive its
-  move, and flushed values that a plugin's state lacks survive a move and a reload.
+  move, and a saved state with a reload. Values that a plugin's state lacks, because they were flushed or came with the
+  plugin's stop, survive a move and a reload. A block's newer value stays when it overtakes a flush or the saving of a
+  state, and a flushed one when a rescan read the older one. A move whose new instance is too slow fails after one
+  deadline.
 - `tests/pluginrecovery_ui_tests.cpp`: the project window shows the notice for a failed plugin, Reload sends
   `pluginhost.reload`, the plugin recovers in a new host process and the notice closes, with the engine still running.
   "a failed reload's error stays in the plugin notice" makes the reload fail and checks that the error shows in the
