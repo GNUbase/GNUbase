@@ -182,6 +182,30 @@ namespace gnubase::ui
 		return info.value("stepped", false) ? std::round(result) : result;
 	}
 
+	// ponytail: a trim curve shows as many dB as the lane's curve does, half of them up and half down, so that both
+	// move alike; a larger change shows at the edge, with a scale of its own if that isn't enough.
+	double EventDisplay::shownValue(const AutomationView& lane, double value)
+	{
+		if (!lane.trims || !lane.info.is_object())
+			return displayValue(lane.info, value);
+		return 0.5 + (value / (lane.info.at("maximum").get<double>() - g_volumeFloor));
+	}
+
+	double EventDisplay::pointValue(const AutomationView& lane, double value)
+	{
+		if (!lane.trims)
+			return targetValue(lane.info, value);
+		const double maximum = lane.info.at("maximum").get<double>();
+		const double span = maximum - lane.info.at("minimum").get<double>(); // the engine's limit of a change
+		return std::clamp((value - 0.5) * (maximum - g_volumeFloor), -span, span);
+	}
+
+	bool EventDisplay::editsTrim(uint64_t lane) const
+	{
+		const auto found = m_automation.find(lane);
+		return found != m_automation.end() && found->second.trims;
+	}
+
 	void EventDisplay::addAutomationActions()
 	{
 		// Delete removes the selected automation points rather than events (reference manual p. 878).
@@ -199,7 +223,7 @@ namespace gnubase::ui
 					commands.push_back({{"command", "automationPoint.remove"},
 						{"parameters",
 							{{"lane", lane}, {"points", std::vector<uint64_t>(points.begin(), points.end())},
-								{"trim", false}}}});
+								{"trim", editsTrim(lane)}}}});
 			selectPoints({});
 			m_binding.send("history.transaction",
 				{{"description", "Delete Automation Points"}, {"commands", std::move(commands)}});
@@ -254,7 +278,8 @@ namespace gnubase::ui
 	{
 		m_lastTouchedParameter = settings.value("lastTouchedParameter", m_lastTouchedParameter);
 		m_followsEvents = settings.value("followsEvents", m_followsEvents);
-		m_trimAll = settings.value("trim", m_trimAll);
+		if (const bool trim = settings.value("trim", m_trimAll); std::exchange(m_trimAll, trim) != trim)
+			reload(); // the volume lanes' tools edit the other curve
 		m_writeMode = settings.value("writeMode", m_writeMode);
 		showAutomationMode();
 	}
@@ -290,27 +315,37 @@ namespace gnubase::ui
 			lane.track = json.at("track").get<uint64_t>();
 			lane.read = json.at("read").get<bool>();
 			lane.linear = linear[lane.track];
-			lane.trimMode = trimming[lane.track];
 			lane.target = json.at("target");
+			lane.trims = lane.target.value("type", "") == "volume" && (m_trimAll || trimming[lane.track]);
 			if (const auto targets = m_targets.find(lane.track); targets != m_targets.end())
 				for (const Json& info : targets->second)
 					if (info.at("target") == lane.target)
 						lane.info = info;
-			const auto seconds = [&](int64_t position)
+			const Json& own = json.at("points");
+			const Json trim = json.value("trim", Json::array());
+			lane.used = !own.empty();
+			const auto shown = [&](const Json& list, bool trims)
 			{
-				return lane.linear ? static_cast<double>(position) / m_time.sampleRate
-								   : m_time.tempo.toSeconds(position);
+				std::vector<CurvePoint> points;
+				for (const Json& point : list)
+				{
+					const auto position = point.at("position").get<int64_t>();
+					const auto value = point.at("value").get<double>();
+					points.push_back({lane.linear ? static_cast<double>(position) / m_time.sampleRate
+												  : m_time.tempo.toSeconds(position),
+						trims ? shownValue(lane, value) : displayValue(lane.info, value),
+						shapeOf(point.at("shape").get<std::string>()), point.value("curve", 0.0), false,
+						!trims && point.value("terminator", false)}); // a trim curve has no gaps
+				}
+				return points;
 			};
-			for (const Json& point : json.at("points"))
-			{
+			lane.points = shown(lane.trims ? trim : own, lane.trims);
+			for (const Json& point : lane.trims ? trim : own)
 				lane.ids.push_back(point.at("id").get<uint64_t>());
-				lane.points.push_back({seconds(point.at("position").get<int64_t>()),
-					displayValue(lane.info, point.at("value").get<double>()),
-					shapeOf(point.at("shape").get<std::string>()), point.value("curve", 0.0), false,
-					point.value("terminator", false)});
-			}
+			if (lane.trims)
+				lane.own = shown(own, false);
 			// The trimmed curve, as the engine plays it (reference manual p. 888).
-			if (!json.value("trim", Json::array()).empty() && lane.info.is_object())
+			if ((lane.trims || !trim.empty()) && lane.info.is_object())
 			{
 				const auto curveOf = [](const Json& list)
 				{
@@ -326,11 +361,8 @@ namespace gnubase::ui
 					}
 					return curve;
 				};
-				for (const engine::AutomationPoint& point : engine::trimmedCurve(curveOf(json.at("points")),
-						 curveOf(json.at("trim")), project.value("virginTerritory", false),
-						 lane.info.at("minimum").get<double>(), lane.info.at("maximum").get<double>()))
-					lane.trimmed.push_back({seconds(point.position.value), displayValue(lane.info, point.value),
-						point.shape, point.curve, false, point.terminator});
+				lane.trimming = curveOf(own);
+				lane.trimmed = trimmedBy(lane, curveOf(trim), project.value("virginTerritory", false));
 			}
 			lanes[lane.id] = std::move(lane);
 		};
@@ -486,7 +518,7 @@ namespace gnubase::ui
 			if (lane.track == track)
 			{
 				all.push_back(id);
-				if (!lane.points.empty())
+				if (lane.used)
 					used.push_back(id);
 			}
 		if (used.empty() && !all.empty())
@@ -512,7 +544,7 @@ namespace gnubase::ui
 	{
 		// The automation tracks that show stay, unused ones too.
 		for (const auto& [id, lane] : m_automation)
-			if (!lane.points.empty())
+			if (lane.used)
 				if (std::vector<uint64_t>& open = m_openAutomation[lane.track];
 					std::find(open.begin(), open.end(), id) == open.end())
 					open.push_back(id);
@@ -711,7 +743,7 @@ namespace gnubase::ui
 		Json commands = Json::array();
 		std::vector<uint64_t>& open = m_openAutomation[track];
 		for (const auto& [id, lane] : m_automation)
-			if (lane.track == track && lane.points.empty())
+			if (lane.track == track && !lane.used)
 			{
 				open.erase(std::remove(open.begin(), open.end(), id), open.end());
 				if (unaddedLane(id) == nullptr)
@@ -760,6 +792,7 @@ namespace gnubase::ui
 				->SetClass("automation-curve", true);
 			lane->AppendChild(m_document->GetOwnerDocument()->CreateElement("curve"))->SetClass("trimmed-curve", true);
 			lane->AppendChild(m_document->GetOwnerDocument()->CreateElement("curve"))->SetClass("combined-curve", true);
+			lane->AppendChild(m_document->GetOwnerDocument()->CreateElement("curve"))->SetClass("trim-curve", true);
 			m_automationArea->AppendChild(std::move(lane));
 		}
 		for (size_t k = 0; k < shown.size(); ++k)
@@ -770,21 +803,28 @@ namespace gnubase::ui
 			element->SetClass("writing", m_writingLanes.count(lane.id) != 0); // red while a write pass runs (p. 872)
 			element->SetClass("off", !lane.read);                // the curve is grayed out (reference manual p. 870)
 			element->SetClass("trimmed", !lane.trimmed.empty()); // the curve lighter, the trimmed one darker (p. 888)
+			element->SetClass("trimming", lane.trims);           // its tools edit the trim curve
 			// The static value line: while the lane has no points or doesn't read.
 			if (auto* line = dynamic_cast<Curve*>(element->GetChild(0)))
 			{
 				std::vector<CurvePoint> level;
-				if (lane.info.is_object() && (lane.points.empty() || !lane.read))
+				if (lane.info.is_object() && (!lane.used || !lane.read))
 					level.push_back({0.0, displayValue(lane.info, lane.info.at("value").get<double>())});
 				line->setPoints(std::move(level), false, true);
 			}
+			std::vector<CurvePoint> edited = lane.points;
+			const auto selected = m_selectedPoints.find(lane.id);
+			for (size_t i = 0; i < edited.size(); ++i)
+				edited[i].selected = selected != m_selectedPoints.end() && selected->second.count(lane.ids[i]) != 0;
+			if (auto* trim = dynamic_cast<Curve*>(element->GetChild(4)))
+			{
+				trim->setPoints(lane.trims ? edited : std::vector<CurvePoint>(), true);
+				trim->setLevelBefore(lane.trims ? std::optional<double>(shownValue(lane, 0.0)) : std::nullopt);
+			}
 			if (auto* curve = dynamic_cast<Curve*>(element->GetChild(1)))
 			{
-				std::vector<CurvePoint> points = lane.points;
-				const auto selected = m_selectedPoints.find(lane.id);
-				for (size_t i = 0; i < points.size(); ++i)
-					points[i].selected = selected != m_selectedPoints.end() && selected->second.count(lane.ids[i]) != 0;
-				curve->setPoints(std::move(points), true);
+				// Without handles while the tools edit the trim curve.
+				curve->setPoints(lane.trims ? lane.own : edited, !lane.trims);
 				curve->setVirginTerritory(m_project.is_object() && m_project.value("virginTerritory", false));
 			}
 			if (auto* trimmed = dynamic_cast<Curve*>(element->GetChild(2)))
@@ -820,7 +860,63 @@ namespace gnubase::ui
 			return;
 		std::stable_sort(points.begin(), points.end(),
 			[](const CurvePoint& a, const CurvePoint& b) { return a.position < b.position; });
+		// With the trim curve, the curve that the lane plays follows.
+		if (const AutomationView& view = *automationAt(lane); view.trims)
+			if (auto* trimmed = dynamic_cast<Curve*>(curve->GetParentNode()->GetChild(2)))
+				trimmed->setPoints(trimmedBy(view, trimCurveOf(view, points),
+					m_project.is_object() && m_project.value("virginTerritory", false)));
 		curve->setPoints(std::move(points), true);
+	}
+
+	std::vector<CurvePoint> EventDisplay::trimmedBy(const AutomationView& lane,
+		const std::map<engine::ObjectId, engine::AutomationPoint>& trim, bool virginTerritory) const
+	{
+		std::vector<CurvePoint> points;
+		for (const engine::AutomationPoint& point : engine::trimmedCurve(lane.trimming, trim, virginTerritory,
+				 lane.info.at("minimum").get<double>(), lane.info.at("maximum").get<double>()))
+			points.push_back({lane.linear ? static_cast<double>(point.position.value) / m_time.sampleRate
+										  : m_time.tempo.toSeconds(point.position.value),
+				displayValue(lane.info, point.value), point.shape, point.curve, false, point.terminator});
+		return points;
+	}
+
+	std::map<engine::ObjectId, engine::AutomationPoint> EventDisplay::trimCurveOf(
+		const AutomationView& lane, const std::vector<CurvePoint>& points) const
+	{
+		std::map<engine::ObjectId, engine::AutomationPoint> trim;
+		for (size_t i = 0; i < points.size(); ++i)
+		{
+			engine::AutomationPoint& point = trim[i + 1];
+			point.position.value = pointPosition(lane, points[i].position);
+			point.value = pointValue(lane, points[i].value);
+			point.shape = points[i].shape;
+			point.curve = points[i].curve;
+		}
+		return trim;
+	}
+
+	bool EventDisplay::onTrimCurve(const AutomationView& lane, size_t index, double x, double y) const
+	{
+		if (!lane.trims)
+			return false;
+		const double value =
+			engine::trimValueAt(trimCurveOf(lane, lane.points), pointPosition(lane, m_view.start + (x * m_view.scale)));
+		return std::abs(automationY(index, shownValue(lane, value)) - y) <= g_pointReach;
+	}
+
+	std::vector<CurvePoint> EventDisplay::movedTrim(const AutomationView& lane, double y) const
+	{
+		std::vector<CurvePoint> points = lane.points;
+		if (points.empty() || points.front().position > 0.0)
+			points.insert(points.begin(), {0.0, shownValue(lane, 0.0), engine::AutomationShape::Step, 0.0});
+		// As far as every point stays on the lane, so that the curve keeps its shape.
+		const double height = m_laneTops[m_gestureLane + 1] - m_laneTops[m_gestureLane];
+		double change = height > 0.0 ? (m_pressY - y) / height : 0.0;
+		for (const CurvePoint& point : points)
+			change = std::clamp(change, std::min(0.0, -point.value), std::max(0.0, 1.0 - point.value));
+		for (CurvePoint& point : points)
+			point.value += change;
+		return points;
 	}
 
 	Curve* EventDisplay::automationCurve(size_t lane) const
@@ -831,16 +927,13 @@ namespace gnubase::ui
 		for (int i = 0; i < m_automationArea->GetNumChildren(); ++i)
 			if (const Rml::Element* element = m_automationArea->GetChild(i);
 				element->GetAttribute<Rml::String>("lane", "") == std::to_string(view->id))
-				return dynamic_cast<Curve*>(element->GetChild(1));
+				return dynamic_cast<Curve*>(element->GetChild(view->trims ? 4 : 1)); // the one the tools edit
 		return nullptr;
 	}
 
 	std::optional<size_t> EventDisplay::bendAt(
 		const AutomationView& lane, size_t index, double x, double y, bool onHandle) const
 	{
-		// Not on a volume lane while Trim is on, which edits the trim curve rather than the points (p. 888).
-		if (lane.target.value("type", "") == "volume" && (m_trimAll || lane.trimMode))
-			return std::nullopt;
 		for (size_t i = 0; i + 1 < lane.points.size(); ++i)
 		{
 			const CurvePoint& from = lane.points[i];
@@ -890,7 +983,7 @@ namespace gnubase::ui
 		const Json change = {{"id", id}, {"shape", shapeName(point.shape)}, {"curve", point.curve}};
 		automationEdit("Bend Automation Curve", lane,
 			Json::array({{{"command", "automationPoint.set"},
-				{"parameters", {{"lane", lane.id}, {"points", Json::array({change})}, {"trim", false}}}}}));
+				{"parameters", {{"lane", lane.id}, {"points", Json::array({change})}, {"trim", lane.trims}}}}}));
 	}
 
 	void EventDisplay::showAutomationHandle()
@@ -916,8 +1009,9 @@ namespace gnubase::ui
 		}
 		const Curve* shown = segment ? automationCurve(lane) : nullptr;
 		for (int i = 0; i < m_automationArea->GetNumChildren(); ++i)
-			if (auto* curve = dynamic_cast<Curve*>(m_automationArea->GetChild(i)->GetChild(1)))
-				curve->setBendHandle(curve == shown ? segment : std::nullopt);
+			for (const int child : {1, 4}) // the lane's curve and its trim curve
+				if (auto* curve = dynamic_cast<Curve*>(m_automationArea->GetChild(i)->GetChild(child)))
+					curve->setBendHandle(curve == shown ? segment : std::nullopt);
 	}
 
 	bool EventDisplay::automationDoubleClick(double x, double y)
@@ -995,7 +1089,8 @@ namespace gnubase::ui
 
 	double EventDisplay::automationY(size_t lane, double value) const
 	{
-		return m_laneTops[lane] - m_view.top + ((1.0 - value) * (m_laneTops[lane + 1] - m_laneTops[lane]));
+		return m_laneTops[lane] - m_view.top +
+			((1.0 - std::clamp(value, 0.0, 1.0)) * (m_laneTops[lane + 1] - m_laneTops[lane]));
 	}
 
 	std::optional<size_t> EventDisplay::pointAt(const AutomationView& lane, size_t index, double x, double y) const
@@ -1122,6 +1217,7 @@ namespace gnubase::ui
 		const double span = last - first;
 		for (auto& [id, point] : points)
 		{
+			const double from = point.value;
 			if (m_gesture == AutomationGesture::Move)
 			{
 				point.position = std::max(0.0, point.position + dt);
@@ -1148,7 +1244,8 @@ namespace gnubase::ui
 			{
 				point.position = first + ((point.position - first) * std::max(0.0, span + dt) / span);
 			}
-			point.value = std::clamp(point.value, 0.0, 1.0);
+			// On the lane, but a trim curve's point past its edge may stay there.
+			point.value = std::clamp(point.value, std::min(0.0, from), std::max(1.0, from));
 		}
 		return points;
 	}
@@ -1287,19 +1384,19 @@ namespace gnubase::ui
 				removed.push_back(lane.ids[i]);
 		if (!removed.empty())
 			commands.push_back({{"command", "automationPoint.remove"},
-				{"parameters", {{"lane", lane.id}, {"points", removed}, {"trim", false}}}});
+				{"parameters", {{"lane", lane.id}, {"points", removed}, {"trim", lane.trims}}}});
 		Json added = Json::array();
 		for (const CurvePoint& point : points)
 		{
-			Json json = {{"position", pointPosition(lane, point.position)},
-				{"value", targetValue(lane.info, point.value)}, {"shape", shapeName(point.shape)}};
+			Json json = {{"position", pointPosition(lane, point.position)}, {"value", pointValue(lane, point.value)},
+				{"shape", shapeName(point.shape)}};
 			if (point.shape == engine::AutomationShape::Curve)
 				json["curve"] = point.curve;
 			added.push_back(std::move(json));
 		}
 		if (!added.empty())
 			commands.push_back({{"command", "automationPoint.add"},
-				{"parameters", {{"lane", lane.id}, {"points", std::move(added)}, {"trim", false}}}});
+				{"parameters", {{"lane", lane.id}, {"points", std::move(added)}, {"trim", lane.trims}}}});
 		automationEdit("Draw Automation", lane, std::move(commands));
 	}
 
@@ -1363,7 +1460,8 @@ namespace gnubase::ui
 			m_pointsBase = add ? m_selectedPoints : std::map<uint64_t, std::set<uint64_t>>();
 			if (!add && !m_selectedPoints.empty())
 				selectPoints({});
-			m_gesture = AutomationGesture::Add;
+			// The trim curve is dragged up or down (p. 888).
+			m_gesture = !add && onTrimCurve(*lane, index, x, y) ? AutomationGesture::Trim : AutomationGesture::Add;
 			return true;
 		case Tool::Draw:
 			m_gesture = AutomationGesture::Draw;
@@ -1447,6 +1545,9 @@ namespace gnubase::ui
 				preview(m_gestureLane, std::move(points));
 			}
 			break;
+		case AutomationGesture::Trim:
+			preview(m_gestureLane, movedTrim(*lane, y));
+			break;
 		case AutomationGesture::Erase:
 		case AutomationGesture::None:
 			break;
@@ -1478,6 +1579,34 @@ namespace gnubase::ui
 			if (!m_dragMoved)
 				clicked();
 			break;
+		case AutomationGesture::Trim:
+		{
+			if (!m_dragMoved)
+			{
+				clicked();
+				break;
+			}
+			const std::vector<CurvePoint> points = movedTrim(*lane, y);
+			const size_t added = points.size() - lane->points.size(); // the point at the project start, or none
+			if (points.back().value == (lane->points.empty() ? shownValue(*lane, 0.0) : lane->points.back().value))
+				break; // no higher or lower than before
+			Json commands = Json::array();
+			Json changes = Json::array();
+			for (size_t i = 0; i < lane->ids.size(); ++i)
+				changes.push_back({{"id", lane->ids[i]}, {"value", pointValue(*lane, points[i + added].value)}});
+			if (!changes.empty())
+				commands.push_back({{"command", "automationPoint.set"},
+					{"parameters", {{"lane", lane->id}, {"points", std::move(changes)}, {"trim", true}}}});
+			if (added != 0)
+			{
+				const Json start = {
+					{"position", 0}, {"value", pointValue(*lane, points.front().value)}, {"shape", "step"}};
+				commands.push_back({{"command", "automationPoint.add"},
+					{"parameters", {{"lane", lane->id}, {"points", Json::array({start})}, {"trim", true}}}});
+			}
+			automationEdit("Move Trim Curve", *lane, std::move(commands));
+			break;
+		}
 		case AutomationGesture::Draw:
 		{
 			if (!m_dragMoved || m_drawn.size() < 2)
@@ -1527,13 +1656,13 @@ namespace gnubase::ui
 			Json commands = Json::array();
 			if (const std::set<uint64_t> replaced = covered(*lane, moved); !replaced.empty())
 				commands.push_back({{"command", "automationPoint.remove"},
-					{"parameters", {{"lane", lane->id}, {"points", replaced}, {"trim", false}}}});
+					{"parameters", {{"lane", lane->id}, {"points", replaced}, {"trim", lane->trims}}}});
 			Json changes = Json::array();
 			for (const auto& [id, point] : moved)
 				changes.push_back({{"id", id}, {"position", pointPosition(*lane, point.position)},
-					{"value", targetValue(lane->info, point.value)}});
+					{"value", pointValue(*lane, point.value)}});
 			commands.push_back({{"command", "automationPoint.set"},
-				{"parameters", {{"lane", lane->id}, {"points", changes}, {"trim", false}}}});
+				{"parameters", {{"lane", lane->id}, {"points", changes}, {"trim", lane->trims}}}});
 			automationEdit(gesture == AutomationGesture::Move ? "Move Automation Points" : "Edit Automation Points",
 				*lane, std::move(commands));
 			break;
@@ -1546,8 +1675,8 @@ namespace gnubase::ui
 			break;
 		case AutomationGesture::Erase:
 			if (const std::optional<size_t> point = pointAt(*lane, m_gestureLane, x, y))
-				m_binding.send(
-					"automationPoint.remove", {{"lane", lane->id}, {"points", {lane->ids[*point]}}, {"trim", false}});
+				m_binding.send("automationPoint.remove",
+					{{"lane", lane->id}, {"points", {lane->ids[*point]}}, {"trim", lane->trims}});
 			break;
 		case AutomationGesture::None:
 			break;
