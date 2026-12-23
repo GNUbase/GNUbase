@@ -650,7 +650,7 @@ namespace gnubase::ui
 			{"track.rename",
 				[this]
 				{
-					const std::vector<uint64_t> tracks = selection();
+					const std::vector<uint64_t> tracks = selectedRows();
 					if (!tracks.empty())
 						rename(tracks.front());
 				}},
@@ -886,11 +886,11 @@ namespace gnubase::ui
 		// Automation tracks (#121, reference manual p. 880).
 		m_actions["track.toggleAutomationSelected"] = [this]
 		{
-			const std::vector<uint64_t> tracks = selection();
+			const std::vector<uint64_t> tracks = selectedRows();
 			const bool show = std::any_of(
 				tracks.begin(), tracks.end(), [this](uint64_t track) { return !m_display.automationShown(track); });
 			for (const uint64_t track : tracks)
-				if (m_tracks[m_index.at(track)].channel != 0)
+				if (automatable(m_tracks[m_index.at(track)]))
 					m_display.showAutomation(track, show);
 		};
 		m_actions["track.showUsedAutomation"] = [this] { m_display.showUsedAutomation(); };
@@ -917,7 +917,7 @@ namespace gnubase::ui
 			{ m_binding.send(std::string("automation.") + which, Json::object()); };
 			m_actions[prefix + "AutomationSelected"] = [this, which]
 			{
-				if (const std::vector<uint64_t> tracks = selection(); !tracks.empty())
+				if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 					m_binding.send(std::string("automation.") + which, {{"tracks", tracks}});
 			};
 		}
@@ -932,7 +932,7 @@ namespace gnubase::ui
 		m_actions["automation.deleteAll"] = [this] { m_binding.send("automation.delete", Json::object()); };
 		m_actions["automation.deleteSelectedTracks"] = [this]
 		{
-			if (const std::vector<uint64_t> tracks = selection(); !tracks.empty())
+			if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 				m_binding.send("automation.delete", {{"tracks", tracks}});
 		};
 		// Fill Gaps on Selected Tracks, and with the controls' current values (p. 889).
@@ -940,7 +940,7 @@ namespace gnubase::ui
 			{std::pair{"automation.fillGapsSelectedTracks", false}, std::pair{"automation.fillGapsCurrentValue", true}})
 			m_actions[action] = [this, currentValue = currentValue]
 			{
-				if (const std::vector<uint64_t> tracks = selection(); !tracks.empty())
+				if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 					m_binding.send("automation.fillGaps", {{"tracks", tracks}, {"currentValue", currentValue}});
 			};
 		m_actions["automation.deleteInRange"] = [this]
@@ -1356,6 +1356,15 @@ namespace gnubase::ui
 
 	std::vector<uint64_t> TrackList::selection() const
 	{
+		std::vector<uint64_t> tracks = selectedRows();
+		tracks.erase(std::remove_if(tracks.begin(), tracks.end(),
+						 [this](uint64_t track) { return m_tracks[m_index.at(track)].type == "bus"; }),
+			tracks.end());
+		return tracks;
+	}
+
+	std::vector<uint64_t> TrackList::selectedRows() const
+	{
 		std::vector<uint64_t> tracks;
 		if (!alive())
 			return tracks;
@@ -1683,7 +1692,7 @@ namespace gnubase::ui
 						  R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
 						: "") +
 				// Show/Hide Automation in the lower left corner, and the automation tracks below (#121).
-				(row.channel != 0 ? R"(<button class="automation-toggle icon-only" title="Show/Hide Automation">)"
+				(automatable(row) ? R"(<button class="automation-toggle icon-only" title="Show/Hide Automation">)"
 									R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
 									R"(<div class="automation-rows"/>)"
 								  : "") +
@@ -1707,6 +1716,8 @@ namespace gnubase::ui
 
 	std::vector<std::string> TrackList::controlsOf(const Row& row) const
 	{
+		if (row.type == "bus") // R and W, as the mixer has them (#2761)
+			return {"read", "write"};
 		std::vector<std::string> shown;
 		const bool hasChannel = row.channel != 0;
 		const Json chosen = m_controls.value(row.type, Json::array());
@@ -3000,7 +3011,7 @@ namespace gnubase::ui
 			}
 			else if (target == m_view)
 			{
-				if (const std::vector<uint64_t> tracks = selection(); !tracks.empty())
+				if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 					reveal(tracks.front());
 				showVersions();
 			}
@@ -3129,7 +3140,13 @@ namespace gnubase::ui
 			// enabling it (p. 871).
 			if (button.IsClassSet("writing"))
 			{
-				m_binding.send("automation.punchOut", {{"track", row.id}});
+				m_binding.send("automation.punchOut", {{row.type == "bus" ? "bus" : "track", row.id}});
+				return;
+			}
+			if (row.type == "bus")
+			{
+				m_binding.send(
+					"bus.set", {{"bus", row.id}, {"writeAutomation", !on}}, showClick(button, row.id, name, !on));
 				return;
 			}
 			m_binding.send(
@@ -3897,7 +3914,7 @@ namespace gnubase::ui
 		};
 		auto topmost = static_cast<std::ptrdiff_t>(lanes.size());
 		auto bottommost = std::ptrdiff_t{-1};
-		for (const uint64_t track : selection())
+		for (const uint64_t track : selectedRows())
 		{
 			const auto at = std::find(lanes.begin(), lanes.end(), track);
 			if (at == lanes.end())
@@ -3972,7 +3989,8 @@ namespace gnubase::ui
 		element->SetClass("renaming", false);
 		name->SetInnerRML(Rml::StringUtilities::EncodeRml(keep ? typed : m_renamed));
 		if (keep && typed != m_renamed)
-			m_binding.send("track.set", {{"track", track}, {"name", typed}});
+			m_binding.send(m_display.isBus(track) ? "bus.set" : "track.set",
+				{{m_display.isBus(track) ? "bus" : "track", track}, {"name", typed}});
 		m_view->Focus(); // the keys go on selecting tracks
 	}
 
@@ -4001,7 +4019,9 @@ namespace gnubase::ui
 		Json targets = Json::array();
 		for (const uint64_t lane : selectedLanes(true))
 			if (const Json* unadded = m_display.unaddedLane(lane))
-				targets.push_back({{"track", unadded->at("track")}, {"target", unadded->at("target")}});
+				targets.push_back(
+					{{m_display.isBus(unadded->at("track").get<uint64_t>()) ? "bus" : "track", unadded->at("track")},
+						{"target", unadded->at("target")}});
 			else
 				lanes.push_back(lane);
 		if (!lanes.empty() || !targets.empty())
@@ -4114,7 +4134,7 @@ namespace gnubase::ui
 				return;
 		selectLane(event, laneAt(target));
 		// A right click on a track that isn't selected selects it, for the context menu.
-		const std::vector<uint64_t> tracks = selection();
+		const std::vector<uint64_t> tracks = selectedRows();
 		const bool selected = std::find(tracks.begin(), tracks.end(), row->id) != tracks.end();
 		if (event.GetParameter<int>("button", 0) == 1 && !selected)
 			select({row->id});
@@ -4141,7 +4161,7 @@ namespace gnubase::ui
 			m_dragTracks.clear();
 			m_dragAll = held(event, "ctrl_key") || held(event, "meta_key");
 		}
-		else
+		else if (row->type != "bus") // the busses stay below the tracks
 		{
 			m_drag = Drag::Pressed;
 		}
@@ -4209,7 +4229,7 @@ namespace gnubase::ui
 		else
 		{
 			// After the last shown track inside the folder (or of the project).
-			for (size_t lane = 0; lane < lanes.size(); ++lane)
+			for (size_t lane = 0; lane < lanes.size() && !m_display.isBus(lanes[lane]); ++lane)
 			{
 				bool inside = m_dropParent == 0;
 				for (uint64_t parent = m_tracks[m_index.at(lanes[lane])].parent; parent != 0 && !inside;
@@ -4267,11 +4287,13 @@ namespace gnubase::ui
 			if (!ownLane(lane) || at >= tops[end])
 				continue;
 			const Row& row = m_tracks[m_index.at(lanes[lane])];
+			if (row.type == "bus") // below the last track
+				return {0, 0};
 			const double into = (at - tops[lane]) / (tops[end] - tops[lane]);
 			// The middle of a folder's row: into the folder, last (reference manual p. 214).
 			if (row.type == "folder" && into > 0.25 && into < 0.75)
 				return {row.id, 0};
-			if (into < 0.5 || end == lanes.size())
+			if (into < 0.5 || end == lanes.size() || m_display.isBus(lanes[end]))
 				return into < 0.5 ? std::pair{row.parent, row.id} : std::pair{row.parent, uint64_t{0}};
 			// Below the middle: before the next shown track, in its folder, unless that is inside this one.
 			const Row& next = m_tracks[m_index.at(lanes[end])];
@@ -4285,7 +4307,8 @@ namespace gnubase::ui
 		// Simulates the moves, so that each track.move's index counts the tracks as the moves before left them.
 		std::map<uint64_t, std::vector<uint64_t>> children;
 		for (const Row& row : m_tracks)
-			children[row.parent].push_back(row.id);
+			if (row.type != "bus")
+				children[row.parent].push_back(row.id);
 		Json commands = Json::array();
 		for (const uint64_t track : topSelection())
 		{

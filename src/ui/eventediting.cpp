@@ -655,7 +655,10 @@ namespace gnubase::ui
 			{
 				Json parameters = {{"position", m_range ? m_range->start : m_cursorSample}, {"time", time}};
 				if (m_range && !m_range->tracks.empty())
-					parameters["track"] = m_range->tracks.front();
+				{
+					if (!isBus(m_range->tracks.front())) // a bus's automation goes back onto the bus
+						parameters["track"] = m_range->tracks.front();
+				}
 				else if (!m_range && !time)
 					pasteOntoSelectedTrack(parameters, true);
 				edit("range.paste", std::move(parameters), !m_range);
@@ -782,7 +785,7 @@ namespace gnubase::ui
 			const auto shifted = [this](const std::vector<uint64_t>& from) -> std::optional<std::vector<uint64_t>>
 			{
 				const std::vector<uint64_t> selected = m_trackSelection ? m_trackSelection() : std::vector<uint64_t>();
-				const std::vector<uint64_t> order = shownTracks();
+				const std::vector<uint64_t> order = movableTracks();
 				const auto index = [&order](uint64_t track)
 				{ return static_cast<size_t>(std::find(order.begin(), order.end(), track) - order.begin()); };
 				if (selected.empty() || from.empty() || index(selected.front()) == order.size())
@@ -790,7 +793,7 @@ namespace gnubase::ui
 				size_t top = order.size();
 				for (const uint64_t track : from)
 				{
-					if (index(track) == order.size()) // a track the lanes don't show
+					if (index(track) == order.size()) // a track the lanes don't show, or a bus
 						return std::nullopt;
 					top = std::min(top, index(track));
 				}

@@ -59,6 +59,9 @@ namespace gnubase::ui
 
 		// The selected tracks, top to bottom, and selecting them (the list view's value).
 		std::vector<uint64_t> selection() const;
+		// The same with the selected rows of input and output busses (#2761), whose ids the automation functions take
+		// as tracks'; everything else works on tracks only.
+		std::vector<uint64_t> selectedRows() const;
 		void select(const std::vector<uint64_t>& tracks);
 		// The selected automation tracks' lanes (#125): a click on an automation track's row, beside its buttons,
 		// selects it, Ctrl or Shift adds or removes it, a click on a track's own row deselects them. Unadded lanes
@@ -212,6 +215,8 @@ namespace gnubase::ui
 		const Row* rowOf(Rml::Element* element) const;
 		Rml::Element* rowElement(uint64_t track) const;
 		const engine::Json* channelOf(const Row& row) const;
+		// Whether it has automation tracks: a track with a channel, or a bus.
+		static bool automatable(const Row& row) { return row.channel != 0 || row.type == "bus"; }
 		std::vector<std::string> controlsOf(const Row& row) const;
 		// A click on a track control, the button that was clicked; solo takes Ctrl (exclusive) and Alt (solo defeat),
 		// see soloClick. A switch goes from what its button shows and shows what it sends at once (#1852).
