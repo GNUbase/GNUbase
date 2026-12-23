@@ -632,7 +632,9 @@ namespace
 		ObjectId midi = 0;   // the channel of the MIDI track that plays the rack instrument
 		int64_t played = 0;  // frames rendered so far
 
-		explicit MultiOutputSong(bool hosted, const std::string& plugin = "multioutput", bool rack = false)
+		explicit MultiOutputSong(bool hosted, const std::string& plugin = "multioutput", bool rack = false,
+			const std::filesystem::path& settings = {})
+			: engine(gnubase::audio::makeBackends(), settings)
 		{
 			if (hosted)
 			{
@@ -862,6 +864,41 @@ TEST_CASE("a hosted instrument's outputs are checked, undone, deactivated and di
 		channels.begin(), channels.end(), [click](const Json& channel) { return channel.at("id") == click; });
 	REQUIRE(left != channels.end());
 	CHECK_FALSE(left->contains("instrumentOutput"));
+}
+
+TEST_CASE("a return refuses a track preset with an instrument and keeps its output with one without", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	MultiOutputSong song(false, "multioutput", false, dir.path() / "settings");
+	Client& client = song.client;
+	song.settle();
+	const ObjectId bass = song.activate(1);
+	const Json connected = song.channelOf(bass);
+	const ObjectId bassTrack = connected.at("track").get<ObjectId>();
+
+	// track.savePreset and track.export refuse rack returns, but a project in the presets' folder is a preset too.
+	std::filesystem::create_directories(dir.path() / "settings" / "Track Presets");
+	const auto savePreset = [&dir](const std::string& name, const std::string& instrument)
+	{
+		Engine engine;
+		registerTestPlugin(engine, "multioutput", "instrument");
+		Client other{engine};
+		const ObjectId channel =
+			run(other, "track.add", {{"type", "rackInstrument"}}).at("channel").at("id").get<ObjectId>();
+		run(other, "channel.set", {{"channel", channel}, {"instrument", instrument}, {"volume", 0.5}});
+		const std::filesystem::path file = dir.path() / "settings" / "Track Presets" / (name + ".dawproject");
+		run(other, "project.save", {{"path", file.u8string()}});
+	};
+	savePreset("Instrument", "test:multioutput");
+	savePreset("Sound", "");
+
+	CHECK(song.refuse("track.loadPreset", {{"tracks", {bassTrack}}, {"name", "Instrument"}})
+			  .find("output of another instrument") != std::string::npos);
+	CHECK(song.channelOf(bass) == connected);
+
+	run(client, "track.loadPreset", {{"tracks", {bassTrack}}, {"name", "Sound"}});
+	CHECK(song.channelOf(bass).at("volume") == 0.5);
+	CHECK(song.channelOf(bass).at("instrumentOutput") == connected.at("instrumentOutput"));
 }
 
 TEST_CASE("soloing a return plays its output alone, and soloing the instrument its returns too", "[integration]")
