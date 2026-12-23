@@ -1867,7 +1867,7 @@ namespace gnubase::app
 						paste = id.find("paste") != std::string::npos](ui::Window&, Rml::Element*)
 					{
 						return m_trackList != nullptr && (!paste || m_trackList->automationCopied()) &&
-							!(parameters ? m_trackList->selectedLanes(paste) : m_trackList->selection()).empty();
+							!(parameters ? m_trackList->selectedLanes(paste) : m_trackList->selectedRows()).empty();
 					});
 			else if (id == "track.renderSelected" || id == "track.renderSettings")
 				// Also for selected events and parts or a selection range (reference manual pp. 1474-1477).
@@ -1883,8 +1883,14 @@ namespace gnubase::app
 				m_keys.enableWhen(command.id, [this](ui::Window&, Rml::Element*)
 					{ return m_trackList != nullptr && m_trackList->automationCopied(); });
 			else
-				m_keys.enableWhen(command.id, [this, selected](ui::Window&, Rml::Element*)
-					{ return m_trackList != nullptr && (!selected || !m_trackList->selection().empty()); });
+				// Renaming and the automation functions take the rows of busses too (#2761).
+				m_keys.enableWhen(command.id,
+					[this, selected, rows = id == "track.rename" || id.rfind("automation.", 0) == 0](
+						ui::Window&, Rml::Element*)
+					{
+						return m_trackList != nullptr &&
+							(!selected || !(rows ? m_trackList->selectedRows() : m_trackList->selection()).empty());
+					});
 			if (command.keys != nullptr)
 				m_keys.bind({command.keys, command.id, engine::Json::object(), "project"});
 		}

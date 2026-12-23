@@ -42,7 +42,8 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
   - Delete All Automation in Project sends `automation.delete`;
   - Delete Automation of Selected Tracks and Delete Automation in Range run the UI commands
     `automation.deleteSelectedTracks` and `automation.deleteInRange` in the project window (`ui::TrackList` sends
-    `automation.delete` with the selected tracks, or with the locators from `transport.get`);
+    `automation.delete` with the selected tracks, or with the locators from `transport.get`); selected busses' rows
+    count as tracks here and for Fill Gaps, and every bus as a track of the project (#2761);
   - Fill Gaps on Selected Tracks and Fill Gaps with Current Value (Selected Tracks) run the UI commands
     `automation.fillGapsSelectedTracks` and `automation.fillGapsCurrentValue`, which send `automation.fillGaps` with
     the selected tracks, the second with `currentValue` (see Fill Gaps below); without a selected track they do
