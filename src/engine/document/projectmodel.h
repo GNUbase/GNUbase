@@ -694,6 +694,7 @@ namespace gnubase::engine
 			// How far the last value written is from the one the previous curve had there (what the automation track's
 			// delta indicator shows, reference manual p. 872), none where there was no automation.
 			std::optional<double> delta;
+			bool first = false; // the previous curve is only the value from before the pass, no earlier automation
 			// Punched out by a jump of playback while the control was held (p. 894): the lane writes nothing until
 			// it is released (channel.set's or parameter.set's released, or automation.punchOut) or playback stops.
 			// Not active then.

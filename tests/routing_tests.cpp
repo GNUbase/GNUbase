@@ -1504,7 +1504,7 @@ TEST_CASE(
 	CHECK(run(client, "project.get") == before);
 	Json invalidFile = before;
 	invalidFile.at("automation").at(0).at("target")["number"] = 17;
-	CHECK_THROWS(projectFromJson(invalidFile));
+	CHECK(projectFromJson(invalidFile).automation.empty()); // left out with a warning (#2954)
 	for (const int number : {0, 17})
 	{
 		const Json invalid = {{"type", "sendLevel"}, {"number", number}};

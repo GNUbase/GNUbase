@@ -108,9 +108,10 @@ instrument.
 - **The first pass** on a lane without points also gets the value from before its first write, as a step at the
   project's start: a lane plays its first point's value before that point too (initial values, p. 881), so the change
   would otherwise play from the start of the project instead of where it was made (p. 872, #2990). It is the lane's
-  previous curve from then on, which touch returns to and cross-over crosses. That goes for every parameter
-  `channel.set`, `parameter.set`, `bus.set` and a plugin's own gestures write; not for controller input, whose value
-  before isn't known, nor with virgin territory, where nothing plays before the first point.
+  previous curve from then on, which touch returns to and cross-over crosses (`writingDeltas` has none in that pass).
+  That goes for every parameter `channel.set`, `parameter.set`, `bus.set` and a plugin's own gestures write; not for
+  controller input, whose value before isn't known, nor with virgin territory, where nothing plays before the first
+  point.
 
 - **What gets no lane**: a write adds only lanes that `automationLane.add` takes, so a VCA fader's mute, which isn't
   automated, writes nothing. `parameter.set` can name a hosted instrument's parameter as one of the plugin in the slot

@@ -447,14 +447,14 @@ TEST_CASE("automation.syncLaps punches out the passes a cycle lap ended, without
 			const std::scoped_lock lock(offline.mutex);
 			CHECK(offline.announced.back() == Json::array());
 		}
-		REQUIRE(points().size() == 2);
-		CHECK(points().at(0).at("position") == 6000);
-		CHECK(points().at(1).at("position") == 24000); // the right locator
-		CHECK(points().at(1).at("value") == -3.0);
+		REQUIRE(points().size() == 3); // the first one is the value from before the write (#2990)
+		CHECK(points().at(1).at("position") == 6000);
+		CHECK(points().at(2).at("position") == 24000); // the right locator
+		CHECK(points().at(2).at("value") == -3.0);
 		// The control is still held: the lane writes nothing more until it is released.
 		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -12.0}});
 		CHECK(!offline.writing(offline.lane(volumeTarget())));
-		CHECK(points().size() == 2);
+		CHECK(points().size() == 3);
 		run(offline.client, "channel.set", {{"channel", offline.channel}, {"released", true}});
 		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -12.0}});
 		CHECK(offline.writing(offline.lane(volumeTarget())));

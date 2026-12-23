@@ -5639,8 +5639,10 @@ namespace gnubase::engine
 		const std::pair<double, double> range = automationRange(project, *lane);
 		// The first write on a lane without points: the lane plays its first point's value before it, so the value
 		// before the write gets a point at the project's start, the initial value (reference manual pp. 872, 881).
+		bool first = false;
 		if (!pass.active && !trims && write.before && lane->points.empty() && !project.virginTerritory && at > 0)
 		{
+			first = true;
 			AutomationPoint start;
 			start.id = project.newId();
 			start.position = {track.timeBase, 0};
@@ -5656,6 +5658,7 @@ namespace gnubase::engine
 			// The pass starts where the control is first touched: the lane's points from there on are replaced as
 			// the pass writes them ("if you draw over existing events, a new curve is created", p. 872).
 			pass.active = true;
+			pass.first = first;
 			pass.before = lane->points;
 			pass.punchIn = at;
 			pass.lastAt = -1; // nothing written yet: the cross-over check starts from the second write
@@ -5705,7 +5708,7 @@ namespace gnubase::engine
 		const std::optional<double> previous = original
 			? std::optional<double>{pass.trim ? *original + trimValueAt(pass.trimBefore, at) : *original}
 			: std::nullopt;
-		pass.delta = previous ? std::optional<double>{written - *previous} : std::nullopt;
+		pass.delta = previous && !pass.first ? std::optional<double>{written - *previous} : std::nullopt;
 		if (pass.trim)
 		{
 			pass.lastTrim = point.value;
