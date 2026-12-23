@@ -9,6 +9,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -586,6 +587,34 @@ TEST_CASE("a bus limiter reports and applies its look-ahead only while enabled",
 			}
 		}
 	}
+}
+
+TEST_CASE("a bus takes its volume at once in its first block, and later volumes glide (#2950)", "[unit]")
+{
+	const auto state = std::make_shared<ChannelState>();
+	const bool playing = GENERATE(false, true);
+	// Each strip is the bus's processor in a graph of its own; the state is what the graphs share.
+	const auto play = [&state](double volume, bool rolling)
+	{
+		BusStrip strip(state, volume, false);
+		strip.prepareFor(48000.0, 512);
+		std::vector<float> audio(512, 1.0F);
+		float* const channels[] = {audio.data()};
+		graph::EventBuffer events;
+		graph::TransportBlock transport;
+		transport.playing = rolling;
+		strip.process({channels, 1, 512, events, events, transport});
+		return audio;
+	};
+	const auto gain = [](double volume) { return static_cast<float>(volumeGain(volume)); };
+	const std::vector<float> first = play(-12.0, playing);
+	CHECK(first.front() == gain(-12.0));
+	CHECK(std::count(first.begin(), first.end(), gain(-12.0)) == 512);
+	const std::vector<float> changed = play(6.0, true); // over 5 ms, 240 frames
+	CHECK(changed.front() < 0.3F);
+	CHECK(changed[120] > changed.front());
+	CHECK(changed[120] < gain(6.0));
+	CHECK(changed.back() == gain(6.0));
 }
 
 TEST_CASE("the strip's limiter delays only while its look-ahead counts in the channel's latency", "[unit]")

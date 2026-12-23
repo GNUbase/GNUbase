@@ -512,6 +512,26 @@ TEST_CASE("a mixdown refuses what it can't export and leaves no files", "[integr
 	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
 }
 
+TEST_CASE("an export has the bus fader's gain from its first frame (#2950)", "[integration]")
+{
+	Session project;
+	project.addTrack("Ramp", 0);
+	const Json range = {{"start", 3000}, {"end", 5000}, {"sampleFormat", "float32"}};
+	const std::vector<float> unity = readFile(project.exportedFile(range)).samples;
+	REQUIRE(peakOf(unity) > 0.5f);
+	const Json busses = run(project.client, "project.get").at("busses");
+	const auto main =
+		std::find_if(busses.begin(), busses.end(), [](const Json& bus) { return bus.at("mainMix") == true; });
+	REQUIRE(main != busses.end());
+	const double volume = GENERATE(-12.0, 6.0);
+	INFO("the main mix's fader at " << volume << " dB");
+	run(project.client, "bus.set", {{"bus", main->at("id")}, {"volume", volume}});
+	std::vector<float> expected = unity;
+	for (float& sample : expected)
+		sample *= static_cast<float>(std::pow(10.0, volume / 20.0));
+	CHECK(firstDifference(readFile(project.exportedFile(range)).samples, expected) == -1);
+}
+
 TEST_CASE("a quick export writes the main mix of every event", "[integration]")
 {
 	Session project;
