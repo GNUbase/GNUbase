@@ -963,6 +963,7 @@ namespace gnubase::app
 			});
 		// What a script's click or key changed shows in the menu before the script reads the DOM, as after a step.
 		m_shell.onInputHandled([this] { updateMenus(); });
+		m_shell.onDragOut([this](ui::Window& window) { return dragsToOtherWindow(window); });
 		// Show Menu Bar in a window's title bar context menu (Windows, reference manual p. 55).
 		m_shell.onMenuBarToggled(
 			[this](ui::Window& window) { m_keys.run("window.menuBar", engine::Json::object(), window, nullptr); });
@@ -5038,6 +5039,25 @@ namespace gnubase::app
 			zone->GetAttribute<Rml::String>("focuszone", "") == "lower" && m_docking.showing("pool");
 	}
 
+	bool AppUi::dragsToOtherWindow(const ui::Window& window)
+	{
+		const auto floatsIn = [this, &window](const char* panel)
+		{
+			const ui::Window* shown = m_docking.windowOf(panel);
+			return shown != nullptr && shown->id() == window.id();
+		};
+		if (window.id() == m_main.id())
+			return (m_arrangerLane && m_arrangerLane->draggingEvent() && m_shell.find(m_arrangerWindow) != nullptr) ||
+				(m_eventDisplay && m_eventDisplay->draggingEvents() && m_docking.windowOf("sampler") != nullptr &&
+					!floatsIn("sampler"));
+		if (window.id() == m_sampleEditor.window)
+			return m_sampleEditor.editor && m_sampleEditor.editor->draggingRegion();
+		const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
+		const std::shared_ptr<ui::SamplerPanel> sampler = m_sampler.lock();
+		return (pool && floatsIn("pool") && pool->draggingClips()) ||
+			(sampler && floatsIn("sampler") && sampler->draggingPhrase());
+	}
+
 	void AppUi::dropAudioEventElsewhere(uint64_t event, float x, float y)
 	{
 		const std::shared_ptr<ui::SamplerPanel> panel = m_sampler.lock();
@@ -5127,13 +5147,17 @@ namespace gnubase::app
 		const ui::Window* editor = m_shell.find(m_arrangerWindow);
 		if (editor == nullptr)
 			return false;
+		// Where the window system doesn't know window positions, x and y only say where the drag left the window, not
+		// how far it went: the lane must not move the events by them, also when the drag is cancelled.
+		const bool stay = !m_shell.windowSystem().windowPositionsKnown();
 		const std::optional<Rml::Vector2f> point = m_shell.windowPoint(m_main.id(), editor->id(), x, y);
 		if (!point)
-			return false;
+			return stay;
 		Rml::Element* target = editor->context().GetElementAtPoint(*point);
-		return target != nullptr &&
+		const bool taken = target != nullptr &&
 			!target->DispatchEvent(
 				ui::g_arrangerDrop, {{"events", Rml::Variant(events)}, {"mouse_y", Rml::Variant(point->y)}});
+		return taken || stay;
 	}
 
 	void AppUi::openAudioFunction(const std::string& file, bool sampleEditor, const std::string& clips)
