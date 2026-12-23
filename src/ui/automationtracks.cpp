@@ -1589,7 +1589,10 @@ namespace gnubase::ui
 			const std::vector<CurvePoint> points = movedTrim(*lane, y);
 			const size_t added = points.size() - lane->points.size(); // the point at the project start, or none
 			if (points.back().value == (lane->points.empty() ? shownValue(*lane, 0.0) : lane->points.back().value))
-				break; // no higher or lower than before
+			{
+				showAutomationLanes(); // no higher or lower than before: without the previewed point at the start
+				break;
+			}
 			Json commands = Json::array();
 			Json changes = Json::array();
 			for (size_t i = 0; i < lane->ids.size(); ++i)
