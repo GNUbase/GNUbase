@@ -647,17 +647,9 @@ namespace gnubase::ui
 			if (event.GetId() == Rml::EventId::Keyup || event.GetCurrentElement() == m_keys.get())
 				break;
 			const auto key = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
-			if ((key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK) && !m_selection.empty() &&
-				m_pattern.is_object())
+			if ((key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK) && canRemove())
 			{
-				if (!waiting())
-				{
-					for (const auto& [pitch, index] : std::set<std::pair<int, int>>(m_selection))
-						removeStep(pitch, index);
-					m_changed = false;
-					sendLanes("Delete steps");
-					refresh();
-				}
+				removeSelected();
 				event.StopPropagation();
 			}
 			break;
@@ -665,6 +657,17 @@ namespace gnubase::ui
 		default:
 			break;
 		}
+	}
+
+	void PatternEditor::removeSelected()
+	{
+		if (!canRemove() || waiting())
+			return;
+		for (const auto& [pitch, index] : std::set<std::pair<int, int>>(m_selection))
+			removeStep(pitch, index);
+		m_changed = false;
+		sendLanes("Delete steps");
+		refresh();
 	}
 
 	void PatternEditor::press(Rml::Event& event)

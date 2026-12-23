@@ -148,8 +148,11 @@ namespace gnubase::ui
 		bool hasZone(const Rml::Element* zone) const;
 		// Transposes the selected notes, all or none (the transpose palette, keyEditor.transposeUp and the others).
 		void transpose(int semitones);
-		// Deletes the selected notes (keyEditor.delete).
-		void removeSelected();
+		// Delete (keyEditor.delete and the Edit menu's item) in a zone of the editor, null for the note display:
+		// removes the selected notes, or in the controller lanes' while a controller lane or the Articulations lane has
+		// the keyboard focus that lane's selected events (ControllerLanes::removeSelected, pp. 1139, 1289, #3004).
+		void removeSelected(const Rml::Element* zone);
+		bool canRemove(const Rml::Element* zone) const;
 		// Cut, Copy and Paste (keyEditor.cut, copy and paste, Mod+X, Mod+C and Mod+V, and the Edit menu's items) in a
 		// zone of the editor. In the controller lanes' while a controller lane has the keyboard focus, they act on the
 		// selected controller events and paste the lane clipboard, notes as modulation, on that lane at the project
@@ -237,6 +240,8 @@ namespace gnubase::ui
 		void cutNotes(const std::vector<const Note*>& notes);
 		void pasteNotes();
 		bool canPasteNotes() const { return m_clipboardNotes > 0 && pastePart() != nullptr; }
+		// Whether Delete in the zone acts on a controller lane or the Articulations lane, not on the notes.
+		bool onLane(const Rml::Element* zone) const;
 		// Whether Cut, Copy and Paste in the zone act on a controller lane, not on the notes.
 		bool onControllerLane(const Rml::Element* zone) const;
 		static engine::Json copyList(const std::vector<const Note*>& notes);

@@ -434,7 +434,8 @@ namespace gnubase::app
 		// one: the key commands keyEditor.* and edit.mute/edit.unmute act on it (appmidifunctions.cpp, #679, #2342).
 		ui::KeyEditor* keyEditorOf(Rml::Element* zone);
 		ui::AudioPartEditor* audioPartEditorOf(Rml::Element* zone);
-		// The MIDI editor the window and focus zone are in, for Activate Next Part and Activate Previous Part, or null.
+		// The MIDI editor the window and focus zone are in, for Activate Next Part, Activate Previous Part and Edit >
+		// Delete, or null.
 		ui::MidiEditor* midiEditorOf(ui::Window& window, Rml::Element* zone);
 		// File > Import > Tracks, File > Export > Selected Tracks and the track preset commands (#164).
 		void addTrackFileCommands();

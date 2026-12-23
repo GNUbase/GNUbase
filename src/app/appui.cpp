@@ -262,7 +262,10 @@ namespace gnubase::app
 			{"locate.nudgeCursorLeft", "Moves the project cursor left by a grid step.", nullptr},
 			{"locate.nudgeCursorRight", "Moves the project cursor right by a grid step.", nullptr},
 			// Editing parts and events (docs/features/parts-and-events.md); Backspace deletes too.
-			{"edit.delete", "Deletes the selection range, or without one the selected events.", "Delete"},
+			{"edit.delete",
+				"Deletes the selection range, or without one the selected events; in an editor with the keyboard focus "
+				"what is selected there.",
+				"Delete"},
 			{"edit.mute", "Mutes the selected events.", "Shift+M"},
 			{"edit.unmute", "Unmutes the selected events.", "Shift+U"},
 			{"edit.lock", "Locks the selected events.", "Mod+Shift+L"},
@@ -3870,7 +3873,7 @@ namespace gnubase::app
 			return lower;
 		for (const Rml::Element* each = zone; each != nullptr; each = each->GetParentNode())
 			if (each->GetId() == "lower-zone")
-				return lower;
+				return m_docking.showing("editor") ? lower : nullptr;
 		return nullptr;
 	}
 
@@ -4834,6 +4837,21 @@ namespace gnubase::app
 				m_eventDisplay->calculateTempo(midiTargetParts(window, zone), window.context());
 			return;
 		}
+		// Delete in an editor removes what is selected there (#3004), never the project window's selection: in the
+		// editor window, the lower zone's editor or an in-place editor.
+		if (id == "edit.delete")
+		{
+			if (ui::MidiEditor* editor = midiEditorOf(window, zone))
+			{
+				editor->removeSelected(zone);
+				return;
+			}
+			if (ui::KeyEditor* keys = keyEditorOf(zone))
+			{
+				keys->removeSelected(zone);
+				return;
+			}
+		}
 		// Delete removes the selected markers, tempo, time signature or arranger events, which the project
 		// window selects instead of events.
 		if (id == "edit.delete" && m_markerLines && m_markerLines->removeSelected())
@@ -4901,6 +4919,13 @@ namespace gnubase::app
 			return m_sampleEditor.editor->canProcess();
 		if (id == "midi.calculateTempo")
 			return !midiTargetParts(window, zone).empty();
+		if (id == "edit.delete")
+		{
+			if (const ui::MidiEditor* editor = midiEditorOf(window, zone))
+				return editor->canRemove(zone);
+			if (const ui::KeyEditor* keys = keyEditorOf(zone))
+				return keys->canRemove(zone);
+		}
 		// A focused key editor with a selection enables Cut, Copy, Mute and Unmute for its notes (#2342), and Paste
 		// with notes on the clipboard and an editable part at the project cursor; a focused controller lane Cut, Copy
 		// and Paste for its events (#2866); the project window's selected events otherwise.

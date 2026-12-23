@@ -1917,6 +1917,12 @@ namespace gnubase::ui
 		return Json::object();
 	}
 
+	bool ListEditor::canErase() const
+	{
+		const std::vector<const Row*> rows = selectedRows();
+		return std::any_of(rows.begin(), rows.end(), [](const Row* row) { return row->editable; });
+	}
+
 	void ListEditor::eraseSelected()
 	{
 		std::map<std::pair<uint64_t, std::string>, Json> changes;

@@ -618,7 +618,11 @@ namespace gnubase::app
 					12, "Shift+Up"},
 				NoteKeys{"keyEditor.transposeOctaveDown",
 					"Transposes the key editor's selected notes down by an octave.", -12, "Shift+Down"},
-				NoteKeys{"keyEditor.delete", "Deletes the key editor's selected notes.", 0, "Delete"}})
+				NoteKeys{"keyEditor.delete",
+					"Deletes the key editor's selected notes, or with a controller lane focused the selected "
+					"controller "
+					"events, or the Articulations lane's selected directions and attributes.",
+					0, "Delete"}})
 		{
 			ui::UiCommand added(command.id, command.description,
 				[this, semitones = command.semitones](ui::Window& /*window*/, Rml::Element* zone)
@@ -627,13 +631,16 @@ namespace gnubase::app
 					if (keys != nullptr && semitones != 0)
 						keys->transpose(semitones);
 					else if (keys != nullptr)
-						keys->removeSelected();
+						keys->removeSelected(zone);
 				});
 			added.repeats = command.semitones != 0; // holding Up or Down goes on transposing (#2109)
 			m_keys.add(std::move(added));
 			m_keys.bind({command.keys, command.id, Json::object(), "keyEditor"});
 		}
 		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "keyEditor"});
+		// In the controller lanes' zone too, so that it gets that zone and acts on the focused lane (#3004).
+		m_keys.bind({"Delete", "keyEditor.delete", Json::object(), "controllerLanes"});
+		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "controllerLanes"});
 		// Copy, Cut and Paste (Mod+C, Mod+X and Mod+V, reference manual pp. 1133, 1156, 1160, 1180, 1189): the selected
 		// notes to the lane clipboard and back in at the project cursor, or in the zone of the controller lanes while a
 		// controller lane has the keyboard focus its selected events, pasted on that lane (#2866).

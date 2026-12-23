@@ -183,7 +183,8 @@ doesn't have (#1580).
   changes nothing; it selects nothing.
 - **Delete and Backspace** (pp. 1255, 1258) delete the selected events, those of several parts in one undo step, while
   the list, the event display or the value display has the keyboard focus, as a press there gives it: the list editor
-  takes them before the key commands. While a value is typed they edit its text.
+  takes them before the key commands. While a value is typed they edit its text. Edit > Delete of the menu bars deletes
+  them too, wherever in the editor the focus is (#3004).
 - **Ruler, zoom and scrolling** (pp. 101, 1243, #719). The ruler over the event display shows its stretch in the view's
   ruler time format (#2345, pp. 1132, 69): `editor.set timeFormat`, `project` to follow the project's primary time
   format, else one of bars and beats, seconds, timecode, samples or user frames, in the project's signatures, bar

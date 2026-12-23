@@ -203,7 +203,9 @@ project window's menu bars while the note display has the focus. While a control
 lane's events ([controller-lanes.md](controller-lanes.md), #2866). Shift+M and Shift+U (`edit.mute` and `edit.unmute`,
 pp. 1139, 1243, #2342) mute and unmute the selected notes, the notes of several parts in one undo step, dimmed as with
 the mute tool, and so do the Edit > Mute and Edit > Unmute items of those menu bars, which run a menu bar item in the
-zone of the element that had the focus ([main-menu.md](main-menu.md)). Holding Up or Down goes on transposing on the
+zone of the element that had the focus ([main-menu.md](main-menu.md)). Edit > Delete of those menu bars does what Delete
+does there, never touching the project window's selection, and is disabled with nothing selected in the editor (#3004).
+Holding Up or Down goes on transposing on the
 OS's key repeats, each from the pitches the engine has, however fast they come (#2109). With step input on, Right and
 Left (`keyEditor.stepRight`, `keyEditor.stepLeft`) send `editor.step` (p. 1220); with it off they select the next or
 previous event as elsewhere. In the lower zone they come before the project window's keys, so Delete deletes the notes,
