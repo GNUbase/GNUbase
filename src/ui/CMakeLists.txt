@@ -50,6 +50,8 @@ add_library(gnubase-ui STATIC
 	drummachinepanel.h
 	editorgrid.cpp
 	editorgrid.h
+	editorruler.cpp
+	editorruler.h
 	enginebinding.cpp
 	enginebinding.h
 	eventdisplay.cpp
@@ -87,6 +89,7 @@ add_library(gnubase-ui STATIC
 	keycommands.h
 	keyeditor.cpp
 	keyeditor.h
+	keyeditortimeline.cpp
 	listeditor.cpp
 	listeditor.h
 	livereload.cpp

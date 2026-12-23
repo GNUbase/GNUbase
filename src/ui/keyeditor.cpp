@@ -15,9 +15,11 @@
 #include "ui/controllerlanes.h"
 #include "ui/cursors.h"
 #include "ui/docking.h"
+#include "ui/editorruler.h"
 #include "ui/localization.h"
 #include "ui/markers.h"
 #include "ui/mixer.h"
+#include "ui/partborders.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/toolbox.h"
@@ -407,14 +409,20 @@ namespace gnubase::ui
 	KeyEditor::KeyEditor(
 		EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view, bool drum)
 		: m_binding(binding), m_strings(strings), m_root(root.GetObserverPtr()), m_name(std::move(view)),
-		  m_menuSuffix(menuIdSuffix(m_name)), m_drum(drum)
+		  m_menuSuffix(menuIdSuffix(m_name)), m_drum(drum), m_inPlace(m_name.rfind("inPlace:", 0) == 0),
+		  m_autoScroll(binding, g_editorAutoScrollKey,
+			  [this]
+			  {
+				  showAutoScroll();
+				  followCursor();
+			  })
 	{
 		// The tools' buttons and the toolbox's items: icons with their titles, as the project window's toolbar and
 		// toolbox show them, so that the toolbar fits its rows at a small window (#2169). The drum editor's draw
 		// button keeps its Drumstick label: there is no icon for it. The in-place editor is the project window's
 		// timeline in its track's row (p. 1259) and zooms only vertically, from its keyboard (p. 1261): no Zoom
 		// tool there.
-		const bool inPlace = m_name.rfind("inPlace:", 0) == 0;
+		const bool inPlace = m_inPlace;
 		const auto toolsRml = [drum, inPlace](bool button)
 		{
 			const char* tag = button ? "button" : "menuitem";
@@ -530,6 +538,14 @@ namespace gnubase::ui
 			section("insertVelocity", "Insert Velocity",
 				R"(<valuefield id="key-insert-velocity" min="1" max="127" default="100" step="1" decimals="0")"
 				R"( title="Insert Velocity"/>)") +
+			(inPlace ? std::string()
+					 : section("autoScroll", "Auto-Scroll",
+						   R"(<button class="key-auto-scroll" auto-scroll="on" command="view.autoScroll")"
+						   R"( title="Auto-Scroll">Auto-Scroll</button>)"
+						   R"(<button class="key-auto-scroll-settings icon-only" menu="key-auto-scroll-menu)" +
+							   m_menuSuffix +
+							   R"(" title="Select Auto-Scroll Settings"><svg class="icon" )"
+							   R"(src="../icons/general-arrow-down.svg"/></button>)")) +
 			section("eventColors", "Event Colors",
 				R"(<button id="key-event-colors" menu="key-event-colors-menu)" + m_menuSuffix +
 					R"(" title="Event Colors"/>)") +
@@ -563,11 +579,12 @@ namespace gnubase::ui
 			R"(</div>)"
 			R"(<div class="info-line key-editor-info empty" sections=")" +
 			kind + R"(InfoLine" contextmenu="key-info-setup)" + m_menuSuffix +
-			R"("><span class="info-empty">No Object Selected</span>)" + info +
-			R"(</div><div class="editor-parts"/><div class="key-editor-body">)" + keysBeside +
-			R"(<div class="key-editor-grid"><div class="key-editor-rows">)" + rows +
-			R"(</div><div class="key-editor-marker-lines"/><div class="key-editor-notes"/>)"
-			R"(<div class="key-editor-step-cursor off"/>)"
+			R"("><span class="info-empty">No Object Selected</span>)" + info + R"(</div><div class="editor-parts"/>)" +
+			(inPlace ? "" : R"(<div class="key-editor-ruler"/>)") + R"(<div class="key-editor-body">)" + keysBeside +
+			R"(<div class="key-editor-grid"><div class="key-editor-rows">)" + rows + "</div>" + g_editorGridRml +
+			R"(<div class="key-editor-locators off"/><div class="key-editor-marker-lines"/>)"
+			R"(<div class="key-editor-notes"/><div class="part-border-lines"/><div class="key-editor-step-cursor off"/>)"
+			R"(<div class="project-cursor off"/>)"
 			R"(<div class="key-editor-velocity off"/><div class="tool-rectangle"/><div class="key-editor-range"/><div class="key-editor-trim-line"/>)" +
 			(drum ? std::string()
 				  : R"(<div class="key-expression-editor off"><button class="key-expression-type" menu="key-expression-menu)" +
@@ -585,7 +602,9 @@ namespace gnubase::ui
 		m_lanes =
 			std::make_unique<ControllerLanes>(binding, m_strings, *root.QuerySelector(".controller-lanes"), m_name);
 		m_lanes->setFeedback([this](std::optional<int> pitch, int velocity) { sound(pitch, velocity); });
-		m_lanes->setCursorChanged([this] { updatePasteItem(); });
+		m_lanes->setCursorChanged([this] { cursorMoved(); });
+		if (!m_inPlace)
+			addRuler(root);
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		std::string items;
@@ -701,6 +720,14 @@ namespace gnubase::ui
 			R"("><menuitem type="toggle" sizing="normal">Normal Sizing</menuitem>)"
 			R"(<menuitem type="toggle" sizing="timeStretch">Sizing Applies Time Stretch</menuitem></menu>)" +
 			noteMenu +
+			// Auto-Scroll's settings (p. 1192), and the ruler's time formats (pp. 69, 1132).
+			R"(<menu id="key-auto-scroll-menu)" + m_menuSuffix +
+			R"("><menuitem type="toggle" auto-scroll="page" data-i18n="autoScroll.page">Page Scroll</menuitem>)"
+			R"(<menuitem type="toggle" auto-scroll="stationary" data-i18n="autoScroll.stationaryCursor">)"
+			R"(Stationary Cursor</menuitem><menuseparator/>)"
+			R"(<menuitem type="toggle" auto-scroll="suspend" data-i18n="autoScroll.suspendWhenEditing">)"
+			R"(Suspend Auto-Scroll when Editing</menuitem></menu><menu id="key-ruler-format-menu)" +
+			m_menuSuffix + R"(">)" + EditorRuler::formatItems() + "</menu>" +
 			// The info line's attributes (renderInfo), the last menu.
 			R"(<menu id="key-articulations-menu)" + m_menuSuffix + R"("/>)");
 		while (holder->HasChildNodes())
@@ -709,6 +736,8 @@ namespace gnubase::ui
 			if (!menu->IsClassSet("toolbox"))
 				menu->AddEventListener(Rml::EventId::Click, this);
 			m_menus.push_back(menu->GetObserverPtr());
+			if (menu->GetId() == "key-auto-scroll-menu" + m_menuSuffix)
+				localize(*menu, m_strings);
 			if (menu->GetId() == "key-note-menu" + m_menuSuffix)
 			{
 				localize(*menu, m_strings);
@@ -761,13 +790,7 @@ namespace gnubase::ui
 					rate != values.end() && rate->is_number_integer())
 				{
 					m_userFramesKnown = true;
-					const int fps = std::max(1, rate->get<int>());
-					if (fps != m_userFramesPerSecond)
-					{
-						m_userFramesPerSecond = fps;
-						if (!m_project.empty())
-							renderInfo();
-					}
+					setUserFrames(rate->get<int>());
 				}
 			}));
 		m_binding.send("settings.get", {{"key", "editing.stretchCurve"}},
@@ -796,13 +819,7 @@ namespace gnubase::ui
 				if (alive.expired() || !result.ok() || m_userFramesKnown ||
 					!result.value.at("value").is_number_integer())
 					return;
-				const int fps = std::max(1, result.value.at("value").get<int>());
-				if (fps != m_userFramesPerSecond)
-				{
-					m_userFramesPerSecond = fps;
-					if (!m_project.empty())
-						renderInfo();
-				}
+				setUserFrames(result.value.at("value").get<int>());
 			});
 		m_subscriptions.push_back(m_binding.on("midi.changed", [this](const engine::Event&) { askPorts(); }));
 		// The project's primary time format (project.setTimeFormat, project.changed): the info line follows it while
@@ -1006,7 +1023,8 @@ namespace gnubase::ui
 		m_expressionColors.clear();
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
 			return;
-		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
+		m_time = projectTime(m_project, m_userFramesPerSecond);
+		const TimeContext& time = m_time;
 		std::map<uint64_t, const Json*> tracks;
 		for (const Json& track : m_project.at("tracks"))
 			tracks[track.at("id").get<uint64_t>()] = &track;
@@ -1075,6 +1093,8 @@ namespace gnubase::ui
 				m_baseTo = std::max(m_baseTo, part.end);
 			}
 			m_baseTo = std::max(m_baseTo, m_baseFrom + 1);
+			if (bordersShown())
+				m_baseTo += PartBorders::room(m_baseFrom, m_baseTo);
 		}
 		if (m_range)
 		{
@@ -1082,6 +1102,10 @@ namespace gnubase::ui
 			m_baseTo = std::max(m_range->second, m_baseFrom + 1);
 		}
 		fitView(); // the horizontal zoom on top of the base range
+		if (m_borders)
+			m_borders->show(m_project, m_view, bordersShown());
+		showRuler();
+		showAutoScroll();
 		updateOrder();
 		updateMarkers();
 		render();
@@ -1928,8 +1952,11 @@ namespace gnubase::ui
 		placeLine();
 		placeExpression();
 		placeRange();
+		placeGrid();
 		placeMarkers();
 		placeScroll();
+		placeRuler();
+		placeCursor();
 	}
 
 	// The marker lines (#2727): the positions of the markers that ui.markerLines shows, from the project, as project
@@ -1997,7 +2024,14 @@ namespace gnubase::ui
 		}
 		// The lane list that the divider sized, to what an editor made lower leaves the note display's minimum (#2749).
 		const bool lanes = m_lanes && m_lanes->fit();
-		return refit || placed || lanes || (unscrolled && m_scrolled);
+		// The grid's lines keep a distance in dp: placed again for a display of another width.
+		const bool grid = gridWidth() != m_gridWidth;
+		if (grid)
+		{
+			placeGrid();
+			m_lanes->setRange(m_from, m_to, m_tempo);
+		}
+		return refit || placed || lanes || grid || (unscrolled && m_scrolled);
 	}
 
 	bool KeyEditor::linesShown() const
@@ -2495,10 +2529,7 @@ namespace gnubase::ui
 		// g_minGridWidth wide.
 		if (m_drum && m_view.value("gridType", "") == "zoom")
 		{
-			Rml::Element* shown = m_root.get() != nullptr ? m_root.get()->QuerySelector(".key-editor-grid") : nullptr;
-			const Rml::Context* context = shown != nullptr ? shown->GetContext() : nullptr;
-			const double ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0;
-			const double width = shown != nullptr ? shown->GetBox().GetSize(Rml::BoxArea::Border).x / ratio : 0.0;
+			const double width = gridWidth();
 			const auto range = static_cast<double>(m_to - m_from);
 			int64_t step = 2 * time::g_ticksPerQuarter;
 			for (int64_t each = step; each >= time::g_ticksPerQuarter / 16; each /= 2)
@@ -2525,8 +2556,7 @@ namespace gnubase::ui
 	{
 		if (off)
 			return std::llround(ticks);
-		const auto step = static_cast<double>(grid(pitch));
-		return std::llround(std::round(ticks / step) * step);
+		return nearestGridLine(m_time.signatures, ticks, grid(pitch));
 	}
 
 	int64_t KeyEditor::lengthQuantize(int pitch) const
@@ -3440,7 +3470,13 @@ namespace gnubase::ui
 			dragDuringGesture();
 			break;
 		case Rml::EventId::Click:
-			toolbar(*target);
+			if (target->HasAttribute("ruler-time-format"))
+				setTimeFormat(attribute(*target, "ruler-time-format"),
+					event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0);
+			else if (target->HasAttribute("auto-scroll"))
+				chooseAutoScroll(attribute(*target, "auto-scroll"));
+			else
+				toolbar(*target);
 			break;
 		case Rml::EventId::Change:
 			if (target->HasAttribute("field"))
@@ -3515,6 +3551,9 @@ namespace gnubase::ui
 			sound(std::stoi(attribute(*key, "pitch")));
 			return;
 		}
+		if (withClass(target, "key-editor-grid", root) != nullptr ||
+			withClass(target, "controller-lane-area", root) != nullptr)
+			suspendAutoScroll();
 		// A click on a drum sound's pitch auditions it as the track's map plays the sound (#882, p. 1236).
 		// With a map and all sounds shown (Pitch Visibility off), a drag from there moves the sound in the list's order
 		// (p. 1234).
@@ -3922,7 +3961,7 @@ namespace gnubase::ui
 
 	int64_t KeyEditor::drawStart(double ticks, int pitch) const
 	{
-		return snap(ticks - (m_snapOff ? 0.0 : static_cast<double>(grid(pitch)) / 2.0), m_snapOff, pitch);
+		return m_snapOff ? std::llround(ticks) : gridLineBefore(m_time.signatures, ticks, grid(pitch));
 	}
 
 	KeyEditor::NoteDraw KeyEditor::noteDraw(const Rml::Event& event) const
@@ -3951,7 +3990,7 @@ namespace gnubase::ui
 		// at every step of the grid it was dragged over.
 		const double moved = ticks - m_drawnFrom;
 		if (event.GetParameter("shift_key", 0) != 0)
-			draw.start += snap(moved, m_snapOff, draw.pitch);
+			draw.start = snap(static_cast<double>(draw.start) + moved, m_snapOff, draw.pitch);
 		else if (!m_drum)
 			draw.length *= std::max<int64_t>(1,
 				static_cast<int64_t>(
@@ -4920,7 +4959,7 @@ namespace gnubase::ui
 			startDraw(ticks); // the release inserts, as the drumstick's does
 			return;
 		}
-		const int64_t start = snap(ticks - (ctrl ? 0.0 : static_cast<double>(grid()) / 2.0), ctrl);
+		const int64_t start = ctrl ? std::llround(ticks) : gridLineBefore(m_time.signatures, ticks, grid());
 		if (const Part* part = partAt(start))
 			addNotes(*part, {{start, pitch}}, lengthQuantize(pitch));
 	}

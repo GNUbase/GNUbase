@@ -103,6 +103,9 @@ the edits of several parts go in one `history.transaction`.
                                       Feedback; .checked while on
     #key-length-quantize              Length Quantize, menu #key-length-menu (Quantize Link, 1/1 to 1/64, triplets)
     valuefield#key-insert-velocity    Insert Velocity, 1-127
+    button.key-auto-scroll            Auto-Scroll; .checked while on, .suspended while editing suspends it; the arrow
+                                      beside it (.key-auto-scroll-settings) opens #key-auto-scroll-menu with
+                                      menuitem[auto-scroll=page|stationary|suspend] (not in the in-place editor)
     button.key-input[setting=showExpression|expressionDoubleClick]
                                       Show Note Expression Data and Double-Click Opens Note Expression Editor
                                       (not in the drum editor); .checked while on
@@ -113,6 +116,14 @@ the edits of several parts go in one `history.transaction`.
                                       its fields are the sections of the set keyEditorInfoLine, drumEditorInfoLine
                                       or inPlaceInfoLine, context menu #key-info-setup
   .editor-parts                       an .editor-part-row[track] per track, its .editor-part[part] at their time
+  .key-editor-ruler                   the ruler over the note display (not in the in-place editor): a <ruler> whose
+                                      start and end are the quarters shown and format its time format;
+                                      .ruler-locators over its upper half with .ruler-locator[edge=left|right] and the
+                                      .ruler-locator-range between them, .cycle while cycle mode is on, .reversed
+                                      while the right locator is before the left one, .off out of view;
+                                      button.ruler-format, menu #key-ruler-format-menu with
+                                      menuitem[ruler-time-format]; and .part-border-flags with the active part's
+                                      .part-border[edge=start|end] (midi-editors.md)
   .key-editor-body                    scrolls vertically
     .key-editor-keys                  the piano keyboard: 128 .key-editor-key[pitch], the 75 white keys first, then
                                       the 53 .black ones over them; C keys named, .selected for selected notes and
@@ -123,7 +134,10 @@ the edits of several parts go in one `history.transaction`.
                                       lanes' header 128dp wide
       .key-editor-keys-zoom           the keyboard's left part, where a drag zooms and scrolls (below); the pointer
                                       is the four-point arrow over it
-    .key-editor-grid                  128 .key-editor-row (.black); .key-editor-notes with a .key-note[part][note]
+    .key-editor-grid                  128 .key-editor-row (.black); .editor-grid with the canvases .grid-bars,
+                                      .grid-beats and .grid-steps; .key-editor-locators, the locator range;
+                                      .part-border-lines (midi-editors.md); .project-cursor (.off out of view);
+                                      .key-editor-notes with a .key-note[part][note]
                                       per note (.selected, .inactive outside the part editing mode, .drawing,
                                       .muted);
                                       .key-editor-step-cursor (.off while step input is off); .tool-rectangle, the
@@ -153,7 +167,36 @@ The note display fits the shown parts' range into its width, or the stretch of i
 tool below); each pitch is a row of the height `keyeditor.rcss` gives it, highest at the top, and it first scrolls to
 the middle of the notes, after the first layout that gives the note display its size (`fitLines`, after its window's
 update). Code places the notes, parts, cursor and range in percent of the grid. Positions snap to the project's
-quantize grid; Ctrl (Cmd) turns snapping off.
+quantize grid, counted from the start of each bar as quantizing counts it; Ctrl (Cmd) turns snapping off.
+
+The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
+
+- **Lines** (#2895, pp. 1141, 1203; `ui/editorgrid.h`): vertical lines behind the notes at the bars, the beats and the
+  steps of the grid that notes snap to, where the project's tempo and signatures put them, each kind in a color of its
+  own from the themes. Lines closer than 6 dp are left out as the zoom goes out: a bar's grid steps, then its beats,
+  then every other bar line and more. The controller lanes show the same lines. The in-place editor's lie on the
+  project window's timeline.
+- **Ruler** (#2883, pp. 313-315, 1132-1133; `ui/editorruler.h`): over the note display, in the editor's time format
+  (`timeFormat`), which its arrow button and a right click in it pick; with Ctrl (Cmd) the format picked is the
+  project's primary one too. A click in its lower half sets the project cursor and a drag from there down or up zooms in
+  or out around the press. Its upper half shows the locator range with a handle for each locator: a drag beside the range
+  defines it, a drag of a handle moves that locator, also past the other one, a drag inside the range moves it, and a
+  click inside it switches cycle mode; Ctrl (Cmd) and a click sets the left locator, Alt (Opt) and a click the right one.
+  A drag sends its `transport.set` when it is released. While the project's Snap is on (`snap.set`), the cursor and the
+  locators snap to the editor's grid. The locator range also shows across the note display while Show Part Borders is off
+  (p. 313).
+- **Project cursor and Auto-Scroll** (#2880, pp. 316-317, 1192): a line over the note display and the controller lanes at
+  the project cursor, or while playing at the playback position. While Auto-Scroll is on, it keeps the cursor in view
+  during playback, as far as the shown range goes: Page Scroll turns the page to the cursor when it leaves the shown
+  stretch, Stationary Cursor keeps it in the middle. With Suspend Auto-Scroll when Editing, a press in the note display
+  or on a controller lane while playing suspends it until playback stops or a click on the button. `F` (`view.autoScroll`)
+  switches it in the focused editor. The key and drum editors share their state, apart from the project window's, in the
+  user setting `ui.editorAutoScroll`, so it is the same after GNUbase starts again.
+- **Show Part Borders** (#2900, p. 1143): the active part's start and end, which a drag moves
+  ([midi-editors.md](midi-editors.md)). While they show, the note display has room after the last part, a quarter of the
+  parts' range and at least four quarters.
+
+The in-place editor has only the lines: the rest is the project window's.
 
 Once zoomed in, the wheel over the note display scrolls the shown stretch horizontally: Shift with the wheel or a
 horizontal wheel scrolls a tenth of the shown stretch per line, and the plain wheel still scrolls the pitches
@@ -331,6 +374,13 @@ the info line's Range Start, Range End and Range Length (p. 1199).
 
 ## Checks
 
+- `tests/editortimeline_ui_tests.cpp`: which lines a stretch has, across a signature change, zoomed out and inside a bar;
+  the lines at the notes on bars, beats and grid steps in the note display and on the Velocity lane, zoomed, scrolled,
+  with another grid and signature, and per sound in the drum editor; the ruler on the notes' and the lanes' axis, its
+  click, zoom drag, bar numbers and time format menu in both editors; each gesture on the locators, cycle mode, a
+  reversed range and following the transport; the project cursor in both editors, zoomed, scrolled and during playback,
+  Auto-Scroll off, in both modes, suspended, with F and after a restart; the part borders dragged and undone, a note
+  drawn in the added stretch, a locked part, and the list editor's; a golden image of all of it.
 - `tests/keyeditormarkers_ui_tests.cpp`: the marker lines for the active marker track, every track and none by
   `ui.markerLines`, at the cycle markers' two ends, in the note display and on the Velocity lane; following a moved,
   removed and added marker, undo and the setting; alignment with the notes after the Zoom tool, lines outside the time

@@ -115,7 +115,7 @@ UI commands are added after the key map, so their keys are bound where the app a
 | H, G | `zoom.in`, `zoom.out` | Zoom In, Zoom Out |
 | Shift+H, Shift+G | `zoom.inVertically`, `zoom.outVertically` | Zoom In/Out Vertically |
 | Shift+F | `zoom.full` | Zoom Full |
-| F | `view.autoScroll` | Auto-Scroll On/Off |
+| F | `view.autoScroll`, in a focused key or drum editor its own | Auto-Scroll On/Off |
 | Delete, Backspace | `edit.delete` | Delete |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute Events, Unmute Events |
 | Mod+Shift+L, Mod+Shift+U | `edit.lock`, `edit.unlock` | Lock, Unlock |

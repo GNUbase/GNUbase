@@ -113,6 +113,217 @@
 	overflow: hidden;
 }
 
+/* The ruler (#2883) over the note display, as wide as it, beside the keyboard and the vertical scrollbar, over the note
+   display's top, where the part borders' flags hang. Code sets the stretch it shows. The locators lie over its upper
+   half: code places their handles and the range between them, with .off outside the stretch shown, .cycle while cycle
+   mode is on and .reversed while the right locator is before the left one. Its parts are drag elements, whose drags go
+   on wherever the mouse is. */
+.key-editor-ruler
+{
+	position: relative;
+	z-index: 1;
+	flex-shrink: 0;
+	height: 20dp;
+	margin-left: 48dp;
+	margin-right: 10dp;
+}
+
+.key-editor-ruler ruler
+{
+	display: block;
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	drag: drag;
+}
+
+.key-editor-ruler .ruler-format
+{
+	position: absolute;
+	right: -10dp;
+	top: 0;
+	bottom: 0;
+	width: 20dp;
+	min-width: 20dp;
+	padding: 0;
+}
+
+.ruler-locators
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	height: 50%;
+	pointer-events: none;
+}
+
+.ruler-locator-range, .ruler-locator
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	pointer-events: auto;
+	drag: drag;
+}
+
+.ruler-locator-range
+{
+	cursor: pointer;
+}
+
+.ruler-locator
+{
+	width: 6dp;
+	cursor: ew-resize;
+}
+
+/* Each locator's handle on its side inside the range. */
+.ruler-locator[edge=right]
+{
+	margin-left: -6dp;
+}
+
+.ruler-locator.off, .ruler-locator-range.off
+{
+	display: none;
+}
+
+/* The vertical lines of bars, beats and the grid (#2895) in the note display and the controller lanes, behind the
+   notes and events: a canvas for each kind, on which code puts the lines; the themes color them. */
+.editor-grid, .editor-grid event-lanes
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.editor-grid event-lanes
+{
+	display: block;
+}
+
+/* The locator range across the note display (p. 313), and the project cursor over it (#2880) and over the controller
+   lanes, which code places. */
+.key-editor-locators, .key-editor .project-cursor
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.key-editor .project-cursor
+{
+	width: 1dp;
+}
+
+.key-editor-locators.off, .key-editor .project-cursor.off
+{
+	display: none;
+}
+
+/* Over the lane list's areas: beside the lanes' headers and the scrollbar, down to the footer. */
+.controller-lanes-cursor
+{
+	position: absolute;
+	left: 48dp;
+	top: 0;
+	right: 10dp;
+	bottom: 22dp;
+	pointer-events: none;
+}
+
+.key-editor.named-keys .controller-lanes-cursor
+{
+	left: 128dp;
+}
+
+.drum-editor .controller-lanes-cursor
+{
+	left: 360dp;
+}
+
+/* Show Part Borders in the key, drum and list editors (#2900, p. 1143): a flag with the active part's name at its start
+   and one at its end, which a drag moves (not .locked parts'), the lines below them and the time outside them dimmed.
+   Code places them, with .off outside the stretch shown. In the key and drum editors the flags hang from the ruler
+   over the note display's top edge, in the list editor they lie in its ruler's upper half. */
+.part-border-flags
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 100%;
+	height: 12dp;
+	pointer-events: none;
+}
+
+.list-editor .part-border-flags
+{
+	top: 0;
+	height: 50%;
+}
+
+.part-border
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 72dp;
+	box-sizing: border-box;
+	padding: 0 3dp;
+	line-height: 12dp;
+	white-space: nowrap;
+	overflow: hidden;
+	pointer-events: auto;
+	cursor: ew-resize;
+	drag: drag;
+}
+
+.list-editor .part-border
+{
+	line-height: 10dp;
+}
+
+.part-border[edge=end]
+{
+	margin-left: -72dp;
+	text-align: right;
+}
+
+.part-border.locked
+{
+	pointer-events: none;
+}
+
+.part-border-lines
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.part-border-line, .part-outside
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.part-border.off, .part-border-line.off, .part-outside.off
+{
+	display: none;
+}
+
 /* A line that may wrap is as high as its highest item, the grid, where a single line would be as high as the view: the
    keyboard stretches to it. It starts from 40% of the editor, so that in a low editor the controller lanes below,
    which shrink far faster, give way first, down to their footer; then it shrinks too (#1775). */
@@ -147,6 +358,7 @@
 }
 
 .key-editor.named-keys .editor-parts,
+.key-editor.named-keys .key-editor-ruler,
 .key-editor.named-keys .key-editor-hscroll
 {
 	margin-left: 128dp;
@@ -473,7 +685,7 @@
 /* The drum editor (#129, docs/features/drum-editor.md): the drum sound list instead of the keyboard, a row per
    sound with its pitch, mute button, name, snap, I-note, O-note, channel and output; taller rows; the notes as diamonds at
    their start, which code places by their left edge. The parts and the controller lanes start where the grid does. */
-.drum-editor .editor-parts, .drum-editor .key-editor-hscroll
+.drum-editor .editor-parts, .drum-editor .key-editor-ruler, .drum-editor .key-editor-hscroll
 {
 	margin-left: 360dp;
 }

@@ -73,6 +73,8 @@ namespace
 					   .at("part")
 					   .at("id")
 					   .get<uint64_t>();
+			for (const char* editor : {"window", "lower"}) // the note display then spans just the parts
+				app.call("editor.set", {{"editor", editor}, {"showPartBorders", false}});
 			app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part})}});
 			REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
 			window = app.appUi().editorWindowId();
@@ -4159,10 +4161,11 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 {
 	// The lower zone at its default 240 dp, with the Velocity lane and the footer below the note display: the lanes
 	// give way first, down to their footer, and their list scrolls (#1775). The window is 1024 x 768 pixels, as large
-	// as CI's Linux screen lets it be: at a dp ratio of 1 the toolbar is two rows, the note display the larger part of
-	// the editor, and in a lower zone of 400 dp the lanes keep their whole height; at 1.5, 683 x 512 dp, the toolbar
-	// wraps to three rows and leaves less than the note display's 40% and the lanes, so the lanes are down to their
-	// footer. At 2, 512 x 384 dp, it would wrap to five rows, but stays at three, hiding the items that don't fit
+	// as CI's Linux screen lets it be: at a dp ratio of 1 the toolbar is two rows, the note display, under the ruler's
+	// 20 dp (#2883), is higher than the lanes, and in a lower zone of 400 dp the lanes keep their whole height; at 1.5,
+	// 683 x 512 dp, the toolbar wraps to three rows and leaves less than the note display's 40% and the lanes, so the
+	// lanes are down to their footer. At 2, 512 x 384 dp, it would wrap to five rows, but stays at three, hiding the
+	// items that don't fit
 	// (#2169), so the editor keeps the lanes' footer and part of the note display.
 	for (const float ratio : {1.0F, 1.5F, 2.0F})
 	{
@@ -4192,8 +4195,8 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 		const double editor = height(".key-editor");
 		const double body = height(".key-editor-body");
 		const double lanes = height(".controller-lanes");
-		const double room =
-			editor - height(".key-editor-toolbar") - height(".key-editor-info") - height(".editor-parts");
+		const double room = editor - height(".key-editor-toolbar") - height(".key-editor-info") -
+			height(".editor-parts") - height(".key-editor-ruler");
 		INFO("editor " << editor << ", note display " << body << ", controller lanes " << lanes << ", room " << room);
 		// Three rows of buttons at most, below the toolbar's 4 dp padding; at 2 Indicate Transpositions, the last item,
 		// is below them, the tools in them.
@@ -4215,7 +4218,7 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 			CHECK(lanes <= px(22) + 0.5);
 			continue;
 		}
-		CHECK(body >= editor / 3);
+		CHECK(body >= editor / 5);
 		CHECK(body > lanes);
 
 		f.app.appUi().docking().setSize("project", "lower", 400.0);
@@ -4760,17 +4763,18 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "keyEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "keyEditorToolbar") ==
 		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "lengthQuantize",
-			"insertVelocity", "eventColors", "expression", "transpositions"});
+			"insertVelocity", "autoScroll", "eventColors", "expression", "transpositions"});
 	CHECK(docking.sections("editorWindow", "keyEditorInfoLine") ==
 		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "lyric", "velocity",
 			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
 			"curveType"});
-	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 10);
+	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 11);
 	f.app.call("editor.set", {{"editor", "window"}, {"content", "drum"}});
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "drumEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "drumEditorToolbar") ==
 		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "lengthQuantize",
-			"insertVelocity", "eventColors", "drumMap", "pitchVisibility", "solo", "names", "noteLength", "gridType"});
+			"insertVelocity", "autoScroll", "eventColors", "drumMap", "pitchVisibility", "solo", "names", "noteLength",
+			"gridType"});
 }
 
 TEST_CASE("lyrics typed on the info line go over the notes from the selected one on", "[ui]")
@@ -5023,6 +5027,8 @@ TEST_CASE("the note context menu cuts, copies and pastes notes", "[ui]")
 			return editor != nullptr && editor->keyEditor() != nullptr &&
 				f.elements("#lower-zone .key-editor").size() == 1;
 		}));
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().lowerZoneEditor()->keyEditor()->scrollToPitch(60); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
 	rightClick(f.at(4, 60));
 	REQUIRE(visible("#key-note-menu"));
 	REQUIRE(f.app.waitUntil([&] { return !disabled("menuitem[note-action=paste]"); }));

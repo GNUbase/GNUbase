@@ -31,6 +31,7 @@ tool in [tools.md](tools.md).
 | A selection range's contents, which a press inside the range on one of its tracks drags, with Alt held | `copy` | p. 291 |
 | An event in the list editor's event display, which a drag with Alt copies; not at a note's end, where a drag resizes it | `copy` | p. 1255 |
 | A step of the inspector's Current Arranger Chain list, which a drag with Alt copies; not on a step's buttons, where a press runs a command | `copy` | p. 410 |
+| The locator range in the key and drum editors' ruler, which a click switches cycle mode on; the locators' handles and the part borders, which a drag moves | `pointer`; `ew-resize` | pp. 315, 1143 |
 | Things a click opens something from, as a link does: the status line's Record Format, which opens Project Setup, and the list editor's Attributes cells of notes and articulations with the object selection tool, which open the articulations' menu | `pointer` | p. 1291 |
 | The value widgets (knob, fader, slider, value field), dialog title bars and dock tabs | the OS's arrow: a drag there does what the element plainly is for, turning the knob or moving the dialog or the tab, so they get no pointer of their own | |
 
@@ -75,4 +76,4 @@ each also with Alt going down and up while the mouse rests, and hovers the statu
 one of GNUbase's with a picture and a hotspot.
 
 **Not yet** (left in #1857): the pointing hand where the reference shows one and GNUbase doesn't have the
-gesture yet: the ruler's locator range (p. 315) and the segments of the sample editor's pitch editing (p. 674).
+gesture yet: the project window's ruler's locator range (p. 315) and the segments of the sample editor's pitch editing (p. 674).

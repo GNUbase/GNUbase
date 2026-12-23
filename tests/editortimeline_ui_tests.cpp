@@ -1,0 +1,720 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The time axis of the key, drum and list editors, driven with ui::Automation as MCP's UI tools drive it: the lines of
+// bars, beats and the grid (#2895), the ruler with the locators (#2883), the project cursor with Auto-Scroll (#2880)
+// and Show Part Borders (#2900). docs/features/key-editor.md describes them.
+#include "engine/time/signaturemap.h"
+#include "engine/time/tempomap.h"
+#include "ui/automation.h"
+#include "ui/canvas.h"
+#include "ui/editorgrid.h"
+#include "ui/eventdisplay.h"
+#include "ui/midieditor.h"
+#include "ui/timeformat.h"
+#include "uiapp.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace gnubase;
+using Catch::Approx;
+using engine::Json;
+
+namespace
+{
+	constexpr int64_t g_quarter = time::g_ticksPerQuarter;
+	constexpr int64_t g_bar = 4 * g_quarter;
+	constexpr int64_t g_beatSamples = 24000; // at 120 BPM and 48 kHz
+
+	ui::Target of(const std::string& selector)
+	{
+		return {selector, 0, std::nullopt};
+	}
+
+	// A MIDI track with a part of two bars at the project start, open in the editor window as the content.
+	struct Fixture
+	{
+		explicit Fixture(const std::string& content = "key", bool borders = false) : app({1200, 800})
+		{
+			track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+			part =
+				app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 2 * g_bar}, {"name", "Tune"}})
+					.at("part")
+					.at("id")
+					.get<uint64_t>();
+			open(content);
+			if (!borders)
+				app.call("editor.set", {{"editor", "window"}, {"showPartBorders", false}});
+			REQUIRE(app.waitUntil([&] { return checked("#editor-part-borders") == (borders && content != "list"); }));
+		}
+
+		void open(const std::string& content)
+		{
+			app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part})}, {"content", content}});
+			REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
+			window = app.appUi().editorWindowId();
+			const std::string shown = content == "list" ? ".list-editor .list-ruler" : ".key-editor .editor-part";
+			REQUIRE(app.waitUntil([&] { return elements(shown).size() == 1; }));
+		}
+
+		Json elements(const std::string& selector) { return app.ui().dom(window, selector, 0).at("elements"); }
+		Json box(const std::string& selector) { return elements(selector).at(0).at("box"); }
+		double number(const std::string& selector, const char* side) { return box(selector).at(side).get<double>(); }
+
+		bool has(const std::string& selector, const std::string& name)
+		{
+			const Json names = elements(selector).at(0).value("classes", Json::array());
+			return std::find(names.begin(), names.end(), name) != names.end();
+		}
+
+		bool checked(const std::string& selector) { return has(selector, "checked"); }
+		Json transport() { return app.call("transport.get"); }
+
+		Rml::Element* element(const std::string& selector)
+		{
+			Rml::Context& context = app.shell().find(*window)->context();
+			for (int i = 0; i < context.GetNumDocuments(); ++i)
+				if (Rml::Element* found = context.GetDocument(i)->QuerySelector(selector))
+					return found;
+			return nullptr;
+		}
+
+		// Where the lines of the canvas are, in pixels of the window.
+		std::vector<double> lines(const std::string& selector, size_t lane = 0)
+		{
+			const auto* canvas = dynamic_cast<ui::EventLanes*>(element(selector));
+			REQUIRE(canvas != nullptr);
+			const Json place = box(selector);
+			const double from = std::stod(canvas->GetAttribute<Rml::String>("start", ""));
+			const double to = std::stod(canvas->GetAttribute<Rml::String>("end", ""));
+			std::vector<double> found;
+			for (const ui::TimeSpan& line : canvas->lanes().at(lane).events)
+				found.push_back(place.at("x").get<double>() +
+					((line.start - from) / (to - from) * place.at("width").get<double>()));
+			return found;
+		}
+
+		// Whether a line of the kind (bars, beats or steps) is at the note's start, in the note display and the lane.
+		bool lineAt(const std::string& kind, uint64_t note)
+		{
+			const double x = number(".key-note[note=\"" + std::to_string(note) + "\"]", "x");
+			const auto near = [x](double line) { return std::abs(line - x) <= 1.5; };
+			const std::vector<double> shown = lines(".key-editor-grid .grid-" + kind);
+			const std::vector<double> inLane = lines(".controller-lane-area .grid-" + kind);
+			return std::any_of(shown.begin(), shown.end(), near) && std::any_of(inLane.begin(), inLane.end(), near);
+		}
+
+		std::vector<uint64_t> add(const std::vector<int64_t>& positions, int pitch = 60)
+		{
+			Json items = Json::array();
+			for (const int64_t position : positions)
+				items.push_back(
+					{{"position", position}, {"length", g_quarter / 4}, {"pitch", pitch}, {"velocity", 0.5}});
+			std::vector<uint64_t> ids;
+			const Json added = app.call("note.add", {{"part", part}, {"notes", items}});
+			for (const Json& note : added.at("notes"))
+				ids.push_back(note.at("id").get<uint64_t>());
+			const size_t count = partJson().at("notes").size();
+			REQUIRE(app.waitUntil([&] { return elements(".key-note").size() == count; }));
+			step();
+			return ids;
+		}
+
+		void step() { app.shell().step(std::chrono::milliseconds(0)); }
+
+		// The ticks that the ruler shows, and a point in it: at ticks, in its upper (0.25) or lower (0.75) half.
+		std::pair<double, double> shown()
+		{
+			const Json attributes = elements(".key-editor-ruler ruler").at(0).at("attributes");
+			return {std::stod(attributes.at("start").get<std::string>()) * g_quarter,
+				std::stod(attributes.at("end").get<std::string>()) * g_quarter};
+		}
+
+		ui::Target point(const std::string& selector, double ticks, double down)
+		{
+			const auto [from, to] = shown();
+			const Json place = box(selector);
+			const double x =
+				place.at("x").get<double>() + ((ticks - from) / (to - from) * place.at("width").get<double>());
+			const double y = place.at("y").get<double>() + (down * place.at("height").get<double>());
+			return {"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::floor(y))}};
+		}
+
+		ui::Target ruler(double ticks, double down) { return point(".key-editor-ruler", ticks, down); }
+
+		void click(const ui::Target& target, const std::vector<std::string>& modifiers = {})
+		{
+			app.ui().click(window, target, ui::MouseButton::Left, 1, modifiers);
+			step();
+		}
+
+		void drag(const ui::Target& from, const ui::Target& to)
+		{
+			app.ui().drag(window, from, to);
+			step();
+		}
+
+		// Zooms the note display in by 2 around the ticks, with the zoom tool.
+		void zoomIn(double ticks)
+		{
+			const auto [from, to] = shown();
+			click(of(".key-tool[key-tool=zoom]"));
+			click(point(".key-editor-body .key-editor-grid", ticks, 0.5));
+			REQUIRE(app.waitUntil([&, before = to - from] { return shown().second - shown().first < before; }));
+			click(of(".key-tool[key-tool=objectSelection]"));
+		}
+
+		// Switches the project's Snap on and waits until the editor has read it: a click in the ruler's lower half then
+		// sets the cursor to a line of the grid.
+		void snapOn()
+		{
+			app.call("snap.set", {{"on", true}});
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					click(ruler(1.04 * g_quarter, 0.75));
+					return transport().at("position") == g_beatSamples;
+				}));
+		}
+
+		void locators(int64_t left, int64_t right)
+		{
+			app.call("transport.set", {{"left", left}, {"right", right}});
+			step();
+		}
+
+		// Waits until the transport has the locators, in beats, and the ruler shows them.
+		bool locatorsAt(int64_t left, int64_t right)
+		{
+			const bool reached = app.waitUntil(
+				[&]
+				{
+					const Json now = transport();
+					const double x = ruler(static_cast<double>(left * g_quarter), 0.25).point->x;
+					const double end = ruler(static_cast<double>(right * g_quarter), 0.25).point->x;
+					const Json handle = box(".ruler-locator[edge=right]");
+					return now.at("left") == left * g_beatSamples && now.at("right") == right * g_beatSamples &&
+						std::abs(number(".ruler-locator[edge=left]", "x") - x) <= 1.5 &&
+						std::abs(handle.at("x").get<double>() + handle.at("width").get<double>() - end) <= 1.5;
+				});
+			UNSCOPED_INFO("the locators are at " << transport().at("left") << " and " << transport().at("right"));
+			return reached;
+		}
+
+		Json partJson()
+		{
+			const Json project = app.call("project.get");
+			for (const Json& each : project.at("midiParts"))
+				if (each.at("id") == part)
+					return each;
+			return nullptr;
+		}
+
+		void play()
+		{
+			app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
+			app.call("audio.start");
+			app.call("transport.play");
+		}
+
+		void stop()
+		{
+			app.call("transport.stop");
+			app.call("audio.stop");
+		}
+
+		test::UiApp app;
+		std::optional<ui::WindowId> window;
+		uint64_t track = 0;
+		uint64_t part = 0;
+	};
+}
+
+TEST_CASE("an editor's grid has lines at bars, beats and grid steps, none closer than the minimum", "[unit]")
+{
+	// A 7/8 bar, then 4/4, with a grid of quarters: it counts from each bar's start.
+	const time::SignatureMap signatures({{0, {7, 8}}, {1, {4, 4}}});
+	const int64_t second = 7 * g_quarter / 2;
+	const std::vector<time::Ticks> steps = {g_quarter};
+	const int64_t end = second + g_bar;
+	ui::EditorGrid grid = ui::editorGrid(signatures, 0, end, nullptr, steps, 0.0);
+	CHECK(grid.bars == std::vector<time::Ticks>{0, second, end});
+	CHECK(grid.beats ==
+		std::vector<time::Ticks>{g_quarter / 2, g_quarter, 3 * g_quarter / 2, 2 * g_quarter, 5 * g_quarter / 2,
+			3 * g_quarter, second + g_quarter, second + (2 * g_quarter), second + (3 * g_quarter)});
+	CHECK(grid.steps.at(0).empty()); // every step is on a beat
+	CHECK(ui::nearestGridLine(signatures, 3.1 * g_quarter, g_quarter) == 3 * g_quarter);
+	CHECK(ui::nearestGridLine(signatures, 3.3 * g_quarter, g_quarter) == second);
+	CHECK(ui::gridLineBefore(signatures, 3.4 * g_quarter, g_quarter) == 3 * g_quarter);
+	CHECK(ui::gridLineBefore(signatures, static_cast<double>(second), g_quarter) == second);
+
+	// Eighths are too close where quarters are not: the 7/8 bar has no beats, but its quarters.
+	const double eighth = static_cast<double>(g_quarter) / 2 / static_cast<double>(end);
+	grid = ui::editorGrid(signatures, 0, end, nullptr, steps, eighth * 1.5);
+	CHECK(
+		grid.beats == std::vector<time::Ticks>{second + g_quarter, second + (2 * g_quarter), second + (3 * g_quarter)});
+	CHECK(grid.steps.at(0) == std::vector<time::Ticks>{g_quarter, 2 * g_quarter, 3 * g_quarter});
+
+	// Zoomed far out, only every so many bars are left.
+	grid = ui::editorGrid(time::SignatureMap(), 0, 100 * g_bar, nullptr, steps, 0.02);
+	CHECK(grid.bars.size() == 51);
+	CHECK(grid.bars.at(1) == 2 * g_bar);
+	CHECK(grid.beats.empty());
+
+	// Only what is in view, also inside a bar.
+	grid = ui::editorGrid(time::SignatureMap(), g_quarter + 1, 3 * g_quarter, nullptr, {g_quarter / 2}, 0.0);
+	CHECK(grid.bars.empty());
+	CHECK(grid.beats == std::vector<time::Ticks>{2 * g_quarter, 3 * g_quarter});
+	CHECK(grid.steps.at(0) == std::vector<time::Ticks>{3 * g_quarter / 2, 5 * g_quarter / 2});
+}
+
+TEST_CASE("the key editor's lines are where notes at bars, beats and grid steps are", "[ui]")
+{
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({g_quarter / 4, g_quarter, g_bar});
+	const auto placed = [&]
+	{ return f.lineAt("steps", ids[0]) && f.lineAt("beats", ids[1]) && f.lineAt("bars", ids[2]); };
+	REQUIRE(f.app.waitUntil(placed));
+	CHECK_FALSE(f.lineAt("bars", ids[1]));
+	CHECK_FALSE(f.lineAt("beats", ids[0]));
+	CHECK(f.lines(".key-editor-grid .grid-bars").size() == 3);
+
+	// Another grid: an eighth has no line at the second sixteenth.
+	f.app.call("quantize.set", {{"settings", {{"grid", "1/8"}}}});
+	REQUIRE(f.app.waitUntil([&] { return !f.lineAt("steps", ids[0]); }));
+	f.app.call("quantize.set", {{"settings", {{"grid", "1/16"}}}});
+	REQUIRE(f.app.waitUntil(placed));
+
+	// Zoomed in and scrolled.
+	f.zoomIn(0.0);
+	REQUIRE(f.app.waitUntil([&] { return f.lineAt("steps", ids[0]) && f.lineAt("beats", ids[1]); }));
+	f.app.ui().wheel(f.window, of(".key-editor-body"), 0.0F, 2.0F, {"shift"});
+	f.step();
+	CHECK(f.shown().first > 0.0);
+	REQUIRE(f.app.waitUntil([&] { return f.lineAt("beats", ids[1]); }));
+
+	// A first bar of three quarters: the note on the fourth is on a bar's line now.
+	const uint64_t fourth = f.add({3 * g_quarter}).at(0);
+	CHECK_FALSE(f.lineAt("bars", fourth));
+	f.app.call("signature.add", {{"bar", 0}, {"numerator", 3}, {"denominator", 4}});
+	REQUIRE(f.app.waitUntil([&] { return f.lineAt("bars", fourth); }));
+}
+
+TEST_CASE("the drum editor's rows have the lines of their sounds' snaps with Use Snap from Drum Map", "[ui]")
+{
+	Fixture f("drum");
+	const Json project = f.app.call("project.get");
+	const uint64_t map = f.app.call("drumMap.add", {{"copy", project.at("drumMaps").at(0).at("id")}, {"name", "Kit"}})
+							 .at("map")
+							 .at("id")
+							 .get<uint64_t>();
+	f.app.call("drumMap.set",
+		{{"map", map}, {"sounds", {{{"pitch", 36}, {"snap", "1/8"}}, {{"pitch", 38}, {"snap", "1/2"}}}}});
+	f.app.call("track.set", {{"track", f.track}, {"drumMap", map}});
+	const std::string steps = ".key-editor-grid .grid-steps";
+	const auto rows = [&] { return dynamic_cast<ui::EventLanes*>(f.element(steps))->lanes(); };
+	CHECK(rows().size() == 1);
+	f.app.call("editor.set", {{"editor", "window"}, {"gridType", "drumMap"}});
+	REQUIRE(f.app.waitUntil([&] { return rows().size() == 128; }));
+	// The sounds are in rows by the map's order; the sound's row is as high as the list's.
+	const auto row = [&](int pitch)
+	{
+		const double top = f.number(".key-editor-grid", "y");
+		const std::string sound = ".drum-sound[pitch=\"" + std::to_string(pitch) + "\"]";
+		return static_cast<size_t>(std::lround((f.number(sound, "y") - top) / f.number(sound, "height")));
+	};
+	CHECK(rows().at(row(36)).height == Approx(16.0F));
+	CHECK(rows().at(row(36)).events.size() == 8); // the eighths between the beats of two bars
+	CHECK(rows().at(row(38)).events.empty());     // its halves are on beats
+	// The controller lanes keep the quantize grid's sixteenths: three of four are off the beats.
+	CHECK(f.lines(".controller-lane-area .grid-steps").size() == 24);
+	f.app.call("editor.set", {{"editor", "window"}, {"gridType", "zoom"}});
+	REQUIRE(f.app.waitUntil([&] { return rows().size() == 1; }));
+}
+
+TEST_CASE("the ruler lies on the notes' axis in the editor's time format, and its lower half locates and zooms", "[ui]")
+{
+	const std::string content = GENERATE(as<std::string>(), "key", "drum");
+	INFO(content);
+	Fixture f(content);
+	const std::vector<uint64_t> ids = f.add({g_quarter, g_bar});
+	const auto aligned = [&](uint64_t id, int64_t ticks)
+	{
+		// The note's box, or the drum editor's diamond around its start.
+		const Json note = f.box(".key-note[note=\"" + std::to_string(id) + "\"]");
+		const double x = note.at("x").get<double>() + (content == "drum" ? note.at("width").get<double>() / 2.0 : 0.0);
+		return std::abs(x - f.ruler(static_cast<double>(ticks), 0.5).point->x) <= 2.0;
+	};
+	const auto axis = [&]
+	{
+		return f.number(".key-editor-ruler", "x") == f.number(".key-editor-grid", "x") &&
+			f.number(".key-editor-ruler", "width") == f.number(".key-editor-grid", "width") &&
+			f.number(".controller-lane-area", "x") == f.number(".key-editor-grid", "x") &&
+			f.number(".controller-lane-area", "width") == f.number(".key-editor-grid", "width") &&
+			f.number(".controller-lanes-cursor", "x") == f.number(".key-editor-grid", "x") &&
+			f.number(".controller-lanes-cursor", "width") == f.number(".key-editor-grid", "width");
+	};
+	CHECK(axis());
+	CHECK(f.shown() == std::pair<double, double>{0.0, 2.0 * g_bar});
+	CHECK(aligned(ids[1], g_bar));
+
+	// A click in the lower half locates, snapped to the grid while the project's Snap is on.
+	f.snapOn();
+	f.app.call("snap.set", {{"on", false}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			f.click(f.ruler(2.1 * g_quarter, 0.75));
+			const double beats = f.transport().at("position").get<double>() / g_beatSamples;
+			return std::abs(beats - 2.1) < 0.02;
+		}));
+
+	// A drag down zooms in, around the press; the notes and the lanes stay on the ruler's axis.
+	ui::Target from = f.ruler(g_quarter, 0.75);
+	f.drag(from, {"", 0, ui::Point{from.point->x, from.point->y + 40}});
+	CHECK(f.shown().second - f.shown().first == Approx(g_bar).margin(2));
+	CHECK(aligned(ids[0], g_quarter));
+	CHECK(axis());
+	f.app.ui().wheel(f.window, of(".key-editor-body"), 0.0F, 3.0F, {"shift"});
+	f.step();
+	CHECK(aligned(ids[1], g_bar));
+	from = f.ruler(f.shown().first + g_quarter, 0.75);
+	f.drag(from, {"", 0, ui::Point{from.point->x, from.point->y - 80}});
+	CHECK(f.shown() == std::pair<double, double>{0.0, 2.0 * g_bar});
+
+	// The bars follow the signature: the ruler labels bar 2 where the note on the fourth quarter starts.
+	f.app.call("signature.add", {{"bar", 0}, {"numerator", 3}, {"denominator", 4}});
+	const uint64_t second = f.add({3 * g_quarter}).at(0);
+	std::vector<ui::RulerMark> marks;
+	ui::rulerScaleInQuarters(ui::TimeFormat::BarsBeats, ui::projectTime(f.app.call("project.get")))
+		.marks(0.0, 8.0, 1.0, marks);
+	const auto bar =
+		std::find_if(marks.begin(), marks.end(), [](const ui::RulerMark& mark) { return mark.label == "2"; });
+	REQUIRE(bar != marks.end());
+	CHECK(bar->position == Approx(3.0));
+	CHECK(aligned(second, 3 * g_quarter));
+
+	// The arrow button's and a right click's menu has the formats.
+	const auto format = [&]
+	{ return f.elements(".key-editor-ruler ruler").at(0).at("attributes").value("format", std::string()); };
+	CHECK(format() == "barsBeats");
+	for (const char* each : {"seconds", "timecode", "samples", "userFrames", "barsBeats"})
+	{
+		const std::string item = std::string("#key-ruler-format-menu [ruler-time-format=") + each + "]";
+		if (std::string(each) == "seconds")
+			f.app.ui().click(f.window, f.ruler(f.shown().first + 1.0, 0.75), ui::MouseButton::Right, 1, {});
+		else
+			f.click(of(".key-editor-ruler .ruler-format"));
+		REQUIRE(f.app.waitUntil([&] { return f.elements(item).at(0).at("visible").get<bool>(); }));
+		f.click(of(item));
+		REQUIRE(f.app.waitUntil([&] { return format() == each; }));
+		CHECK(f.elements(item).at(0).at("attributes").contains("checked"));
+	}
+}
+
+TEST_CASE("the ruler's upper half shows and sets the locators and cycle mode", "[ui]")
+{
+	Fixture f;
+	const auto off = [&](const std::string& selector) { return f.has(selector, "off"); };
+	CHECK(off(".ruler-locator-range"));
+	CHECK(off(".key-editor-locators"));
+	f.snapOn();
+
+	// A drag defines the range, whichever way it goes, snapped.
+	f.drag(f.ruler(3.03 * g_quarter, 0.25), f.ruler(1.02 * g_quarter, 0.25));
+	REQUIRE(f.locatorsAt(1, 3));
+	const double beat = f.number(".key-editor-grid", "width") / 8.0;
+	const double left = f.number(".key-editor-grid", "x");
+	const auto spans = [&](const std::string& selector, double from, double to)
+	{
+		return !off(selector) && std::abs(f.number(selector, "x") - left - (from * beat)) <= 1.5 &&
+			std::abs(f.number(selector, "width") - ((to - from) * beat)) <= 1.5;
+	};
+	REQUIRE(
+		f.app.waitUntil([&] { return spans(".ruler-locator-range", 1, 3) && spans(".key-editor-locators", 1, 3); }));
+
+	// A click inside the range switches cycle mode; a drag there moves the range, not before the project start.
+	CHECK_FALSE(f.transport().at("cycle").get<bool>());
+	f.click(f.ruler(2 * g_quarter, 0.25));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.transport().at("cycle").get<bool>() && f.has(".key-editor-locators", "cycle"); }));
+	f.drag(f.ruler(2 * g_quarter, 0.25), f.ruler(4.05 * g_quarter, 0.25));
+	REQUIRE(f.locatorsAt(3, 5));
+	CHECK(f.transport().at("cycle").get<bool>());
+	f.drag(f.ruler(4 * g_quarter, 0.25), f.ruler(0.0, 0.25));
+	REQUIRE(f.locatorsAt(0, 2));
+	f.click(f.ruler(g_quarter, 0.25));
+	REQUIRE(f.app.waitUntil([&] { return !f.transport().at("cycle").get<bool>(); }));
+
+	// A drag of a handle moves that locator, past the other one too: playback skips the range then.
+	f.drag(of(".ruler-locator[edge=right]"), f.ruler(6 * g_quarter, 0.25));
+	REQUIRE(f.locatorsAt(0, 6));
+	f.drag(of(".ruler-locator[edge=left]"), f.ruler(7 * g_quarter, 0.25));
+	REQUIRE(f.locatorsAt(7, 6));
+	CHECK(f.has(".ruler-locator-range", "reversed"));
+
+	// Ctrl (Cmd) and a click sets the left locator, Alt (Opt) the right one, also inside the range.
+	f.click(f.ruler(2 * g_quarter, 0.25), {"ctrl"});
+	REQUIRE(f.locatorsAt(2, 6));
+	f.click(f.ruler(4 * g_quarter, 0.25), {"alt"});
+	REQUIRE(f.locatorsAt(2, 4));
+	CHECK_FALSE(f.transport().at("cycle").get<bool>());
+
+	// They follow the transport, zoom and scroll; the note display shows the range only without the part borders.
+	f.locators(4 * g_beatSamples, 8 * g_beatSamples);
+	REQUIRE(f.app.waitUntil([&] { return spans(".ruler-locator-range", 4, 8); }));
+	f.zoomIn(0.0);
+	REQUIRE(f.app.waitUntil([&] { return off(".ruler-locator-range"); }));
+	f.app.call("editor.set", {{"editor", "window"}, {"showPartBorders", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.checked("#editor-part-borders"); }));
+	f.locators(0, g_beatSamples);
+	REQUIRE(f.app.waitUntil([&] { return !off(".ruler-locator-range"); }));
+	CHECK(off(".key-editor-locators"));
+}
+
+TEST_CASE("the project cursor lies over the notes and the lanes, and Auto-Scroll keeps it in view", "[ui]")
+{
+	const std::string content = GENERATE(as<std::string>(), "key", "drum");
+	INFO(content);
+	Fixture f(content);
+	const std::string cursor = ".key-editor-grid .project-cursor";
+	const std::string laneCursor = ".controller-lanes .project-cursor";
+	const auto at = [&](double beats)
+	{
+		const double x = f.ruler(beats * g_quarter, 0.5).point->x;
+		return !f.has(cursor, "off") && !f.has(laneCursor, "off") && std::abs(f.number(cursor, "x") - x) <= 1.5 &&
+			std::abs(f.number(laneCursor, "x") - x) <= 1.5;
+	};
+	REQUIRE(f.app.waitUntil([&] { return at(0); }));
+	f.app.call("transport.locate", {{"position", 3 * g_beatSamples}});
+	REQUIRE(f.app.waitUntil([&] { return at(3); }));
+
+	// It stays where it is relative to the notes while the display zooms and scrolls, and goes outside of it.
+	f.zoomIn(2.0 * g_quarter);
+	CHECK(at(3));
+	f.app.ui().wheel(f.window, of(".key-editor-body"), 0.0F, 1.0F, {"shift"});
+	f.step();
+	CHECK(at(3));
+	f.app.call("transport.locate", {{"position", 0}});
+	f.zoomIn(3.0 * g_quarter);
+	REQUIRE(f.shown().first > 0.0);
+	REQUIRE(f.app.waitUntil([&] { return f.has(cursor, "off") && f.has(laneCursor, "off"); }));
+
+	// Playback past the right edge scrolls nothing while Auto-Scroll is off.
+	const std::pair<double, double> before = f.shown();
+	f.play();
+	f.app.call("transport.locate", {{"position", 6 * g_beatSamples}});
+	REQUIRE(f.app.waitUntil([&] { return f.transport().at("position") >= 6 * g_beatSamples; }));
+	f.step();
+	CHECK(f.shown() == before);
+
+	// F switches the focused editor's, not the project window's. Page Scroll turns the page to the cursor.
+	f.click(f.point(".key-editor-body .key-editor-grid", f.shown().first + 1.0, 0.5));
+	f.app.ui().key(f.window, "F");
+	REQUIRE(f.app.waitUntil([&] { return f.checked(".key-auto-scroll"); }));
+	CHECK_FALSE(f.app.appUi().showProject().autoScroll());
+	f.app.call("transport.locate", {{"position", 5 * g_beatSamples}});
+	REQUIRE(f.app.waitUntil([&] { return f.shown().first >= 5 * g_quarter && !f.has(cursor, "off"); }));
+
+	// The menu's Stationary Cursor keeps it in the middle, as far as the parts go.
+	const auto choose = [&](const std::string& item)
+	{
+		f.click(of(".key-auto-scroll-settings"));
+		f.click(of("#key-auto-scroll-menu [auto-scroll=" + item + "]"));
+	};
+	choose("stationary");
+	f.app.call("transport.locate", {{"position", 2 * g_beatSamples}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto [from, to] = f.shown();
+			const double share =
+				(f.number(cursor, "x") - f.number(".key-editor-grid", "x")) / f.number(".key-editor-grid", "width");
+			return from > 0.0 && from < 3 * g_quarter && std::abs(share - 0.5) < 0.01;
+		}));
+
+	// Suspend Auto-Scroll when Editing: a press in the note display stops it until playback does.
+	choose("suspend");
+	f.click(f.point(".key-editor-body .key-editor-grid", f.shown().first + 1.0, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-auto-scroll", "suspended"); }));
+	const std::pair<double, double> suspended = f.shown();
+	f.app.call("transport.locate", {{"position", 6 * g_beatSamples}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cursor, "off"); }));
+	CHECK(f.shown() == suspended);
+	f.stop();
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-auto-scroll", "suspended"); }));
+	CHECK(f.app.call("history.get").at("steps").size() == 2); // the track and the part: a view changes no project
+}
+
+TEST_CASE("auto-scroll is as it was after GNUbase starts again", "[ui]")
+{
+	Fixture f;
+	f.click(of(".key-auto-scroll"));
+	f.click(of(".key-auto-scroll-settings"));
+	f.click(of("#key-auto-scroll-menu [auto-scroll=stationary]"));
+	ui::EventDisplay& project = f.app.appUi().showProject();
+	project.setSuspendAutoScrollWhenEditing(true);
+	project.setAutoScroll(true);
+	const auto value = [&](const char* key) { return f.app.call("settings.get", {{"key", key}}).at("value"); };
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return value("ui.editorAutoScroll").at("mode") == "stationary" && value("ui.autoScroll").at("on") == true;
+		}));
+
+	f.app.restart();
+	const ui::EventDisplay& again = f.app.appUi().showProject();
+	REQUIRE(f.app.waitUntil([&] { return again.autoScroll(); }));
+	CHECK(again.suspendAutoScrollWhenEditing());
+	CHECK(again.autoScrollMode() == ui::AutoScrollMode::Page);
+	f.track = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	f.part = f.app.call("midiPart.add", {{"track", f.track}, {"position", 0}, {"length", g_bar}, {"name", "Tune"}})
+				 .at("part")
+				 .at("id")
+				 .get<uint64_t>();
+	f.open("key");
+	REQUIRE(f.app.waitUntil([&] { return f.checked(".key-auto-scroll"); }));
+	CHECK(f.elements("#key-auto-scroll-menu [auto-scroll=stationary]").at(0).at("attributes").contains("checked"));
+	CHECK_FALSE(f.elements("#key-auto-scroll-menu [auto-scroll=suspend]").at(0).at("attributes").contains("checked"));
+}
+
+TEST_CASE("Show Part Borders shows the active part's ends, and a drag of one resizes the part", "[ui]")
+{
+	Fixture f("key", true);
+	// Room for a bar after the part, and its name at both ends.
+	const auto [from, to] = f.shown();
+	CHECK(from == 0.0);
+	CHECK(to == 3.0 * g_bar);
+	const auto border = [&](const std::string& edge, double ticks)
+	{
+		const std::string line = ".part-border-line[edge=" + edge + "]";
+		return !f.has(line, "off") && std::abs(f.number(line, "x") - f.ruler(ticks, 0.5).point->x) <= 1.5;
+	};
+	CHECK(border("start", 0));
+	CHECK(border("end", 2 * g_bar));
+	CHECK(f.elements(".part-border[edge=end]").at(0).at("text") == "Tune");
+	CHECK(f.has(".part-outside[edge=start]", "off"));
+	CHECK_FALSE(f.has(".part-outside[edge=end]", "off"));
+
+	// Nothing to draw into after the end, until the end is dragged there, snapped.
+	const auto draw = [&](double ticks)
+	{
+		f.click(of(".key-tool[key-tool=draw]"));
+		f.click(f.point(".key-editor-body .key-editor-grid", ticks, 0.5));
+	};
+	draw(2.3 * g_bar);
+	CHECK(f.partJson().at("notes").empty());
+	f.drag(of(".part-border[edge=end]"), f.ruler(1.0, 0.5)); // back over the start: stops there
+	REQUIRE(f.app.waitUntil([&] { return f.partJson().at("length") < g_bar; }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return border("end", 2 * g_bar) && f.partJson().at("length") == 2 * g_bar; }));
+	const Json flag = f.box(".part-border[edge=end]");
+	const double middle = (flag.at("x").get<double>() + (flag.at("width").get<double>() / 2.0));
+	const double bar = f.number(".key-editor-grid", "width") / 3.0;
+	const auto y = static_cast<int>(flag.at("y").get<double>() + 4.0);
+	const auto toBar = [&](double bars)
+	{ return ui::Target{"", 0, ui::Point{static_cast<int>(std::lround(middle + (bars * bar))), y}}; };
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.app.ui().press(f.window, toBar(0.0), ui::MouseButton::Left);
+	f.app.ui().move(f.window, toBar(0.51));
+	CHECK(border("end", 2.5 * g_bar)); // while the drag goes on
+	CHECK(f.partJson().at("length") == 2 * g_bar);
+	f.app.ui().release(f.window, toBar(0.51), ui::MouseButton::Left);
+	REQUIRE(f.app.waitUntil([&] { return f.partJson().at("length") == 5 * g_bar / 2; }));
+	CHECK(f.app.call("history.get").at("steps").size() == steps); // in place of the step undone
+	REQUIRE(f.app.waitUntil([&] { return f.shown().second == 3.5 * g_bar && border("end", 2.5 * g_bar); }));
+	draw(2.3 * g_bar);
+	REQUIRE(f.app.waitUntil([&] { return f.partJson().at("notes").size() == 1; }));
+	f.app.call("history.undo");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return border("end", 2 * g_bar); }));
+
+	// The start.
+	f.drag(of(".part-border[edge=start]"),
+		{"", 0,
+			ui::Point{static_cast<int>(std::lround(f.number(".part-border[edge=start]", "x") +
+						  (f.number(".part-border[edge=start]", "width") / 2.0) + bar)),
+				y}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json part = f.partJson();
+			return part.at("position") == g_bar && part.at("length") == g_bar;
+		}));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return border("start", 0); }));
+
+	// The button switches them, and with them the room after the part.
+	f.click(of("#editor-part-borders"));
+	REQUIRE(f.app.waitUntil([&] { return f.shown().second == 2.0 * g_bar; }));
+	CHECK(f.has(".part-border[edge=end]", "off"));
+
+	// A locked part keeps its size.
+	f.app.call("editor.set", {{"editor", "window"}, {"showPartBorders", true}});
+	f.app.call("event.set", {{"events", {f.part}}, {"lock", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".part-border[edge=end]", "locked"); }));
+}
+
+TEST_CASE("the list editor shows the part borders in its event display when Show Part Borders is on", "[ui]")
+{
+	Fixture f("list");
+	const std::string end = ".list-editor .part-border[edge=end]";
+	CHECK_FALSE(f.checked("#editor-part-borders"));
+	CHECK(f.has(end, "off"));
+	f.click(of("#editor-part-borders"));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(end, "off"); }));
+	const double bar = f.number(".list-ruler", "width") / 3.0;
+	const auto at = [&](double bars)
+	{
+		return std::abs(f.number(".list-editor .part-border-line[edge=end]", "x") - f.number(".list-ruler", "x") -
+				   (bars * bar)) <= 1.5;
+	};
+	CHECK(at(2.0));
+	const Json flag = f.box(end);
+	const auto x = static_cast<int>(flag.at("x").get<double>() + 40.0);
+	const auto y = static_cast<int>(flag.at("y").get<double>() + 4.0);
+	f.drag({"", 0, ui::Point{x, y}}, {"", 0, ui::Point{x + static_cast<int>(std::lround(bar / 2.0)), y}});
+	REQUIRE(f.app.waitUntil([&] { return f.partJson().at("length") == 5 * g_bar / 2; }));
+	// The key editor has its own state of the button, on at first.
+	f.app.call("editor.set", {{"editor", "window"}, {"showPartBorders", false}});
+	f.open("key");
+	REQUIRE(f.app.waitUntil([&] { return f.checked("#editor-part-borders"); }));
+}
+
+TEST_CASE("the key editor looks as in the golden image with its grid, ruler, locators, cursor and borders", "[ui]")
+{
+	Fixture f("key", true);
+	f.app.setDpRatio(1.0F);
+	f.add({0, g_quarter, 2 * g_quarter, 11 * g_quarter / 4, g_bar});
+	f.locators(g_beatSamples, 3 * g_beatSamples);
+	f.app.call("transport.set", {{"cycle", true}});
+	f.app.call("transport.locate", {{"position", 5 * g_beatSamples}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ruler-locator-range", "cycle"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow()->keyEditor()->scrollToPitch(60); }));
+	// The note's row and those above and below it, under the ruler.
+	auto* body = f.element(".key-editor-body");
+	body->SetScrollTop(body->GetScrollTop() + (body->GetClientHeight() / 2.0F) - 70.0F);
+	f.step();
+	const ui::Image shown = f.app.ui().screenshot(f.window, {});
+	const int left = f.box(".key-editor-ruler").at("x").get<int>();
+	const int top = f.box(".key-editor-ruler").at("y").get<int>();
+	ui::Image part{480, 160, {}};
+	REQUIRE(left + part.width <= shown.width);
+	REQUIRE(top + part.height <= shown.height);
+	for (int y = top; y < top + part.height; ++y)
+	{
+		const auto begin = shown.pixels.begin() + (((static_cast<ptrdiff_t>(y) * shown.width) + left) * 4);
+		part.pixels.insert(part.pixels.end(), begin, begin + (static_cast<ptrdiff_t>(part.width) * 4));
+	}
+	test::UiApp::checkGolden("key-editor-grid", part);
+}

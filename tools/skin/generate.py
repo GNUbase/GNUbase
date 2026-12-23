@@ -693,6 +693,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
             "selected": {"color": c["text"] + alpha(events["selected"]), "stroke-color": c["text"]},
         }
 
+    # The key and drum editors' locators: as they are, while cycle mode is on, and with the right one before the left
+    locator_looks = (("", c["textMuted"]), (".cycle", c["accent"]), (".reversed", c["danger"]))
+
     def skin(asset: str) -> str:
         item = assets[asset]
         if "slice" not in item:
@@ -924,7 +927,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display event-lanes.folder-data", {"color": mix(c["surface"], c["accent"], .3),
                                                     "stroke-color": "transparent"}),
         (".event-display ruler", {"background-color": c["surface"]}),
-        (".event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor",
+        (".event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor, "
+         ".key-editor .project-cursor",
          {"background-color": c["text"]}),
         # The punch points' handles in the ruler, in the record color (reference manual p. 319)
         (".event-display .punch-handle", {"background-color": c["danger"]}),
@@ -1184,6 +1188,21 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # window's color
         (".key-editor-marker-line, .lane-marker-line", {"width": f"{widths['hairline']}dp",
                                                         "background-color": mix(c["background"], c["accent2"], .5)}),
+        # The lines of bars, beats and the grid in the note display and the lanes, each kind fainter than the one before
+        *[(f".editor-grid .grid-{kind}", {"color": mix(c["surface"], c["textMuted"], amount),
+                                          "stroke-color": "transparent"})
+          for kind, amount in (("bars", .6), ("beats", .32), ("steps", .16))],
+        # The ruler's locators (reference manual pp. 313-315) and their range across the note display: muted, in the
+        # accent while cycle mode is on, and in the record color while the right one is before the left one
+        (".key-editor-ruler ruler", {"background-color": c["surface"]}),
+        *[(f".ruler-locator{state}", {"background-color": color}) for state, color in locator_looks],
+        *[(f".ruler-locator-range{state}, .key-editor-locators{state}", {"background-color": color + alpha})
+          for (state, color), alpha in zip(locator_looks, ("40", "4d", "4d"))],
+        # Show Part Borders: the active part's borders, and the time outside it dimmed
+        (".part-border", {"color": c["background"], "background-color": c["accent"],
+                          "font-size": f"{sizes['micro']}dp"}),
+        (".part-border-line", {"width": f"{widths['hairline']}dp", "background-color": c["accent"]}),
+        (".part-outside", {"background-color": c["background"] + "99"}),
         # Per-note expression (docs/features/note-expression.md): its steps as lines over the notes and in the
         # expression editor, which lies over the note display. A line is the step's background, so that an
         # expression's Parameter Color, which code sets as its background-color, replaces the theme's (#2120)
