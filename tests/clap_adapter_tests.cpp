@@ -2060,16 +2060,17 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	auto* gui = plugin::extension<plugin::Gui>(*plugin);
 	REQUIRE(gui != nullptr);
 
-	// The adapter supports floating editors only; embedded parenting waits for the editor window design of #69.
+	// Embedded editors need a frame window of the host process, which it has on Windows only so far (#69).
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
-	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::X11, false));
 	uint32_t width = 0;
 	uint32_t height = 0;
 	CHECK(!gui->guiSize(width, height));
 	CHECK(!gui->guiCanResize());
-	CHECK(!gui->guiCreate(plugin::WindowApi::Win32, false));
+	CHECK(!gui->guiCreate(plugin::WindowApi::X11, false));
 	{
 		const std::scoped_lock lock(recorder::g_record.mutex);
 		CHECK(!recorder::g_record.guiCreated);
@@ -2133,6 +2134,36 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	CHECK(!gui->guiShow());
 	CHECK(!gui->guiCanResize());
 
+	// An embedded editor gets a parent and takes the host's sizes, but no owner window and no title.
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		recorder::g_record.guiTitle.clear();
+	}
+	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, false));
+	CHECK(!gui->guiSetTransient({plugin::WindowApi::Win32, 0x1234, {}}));
+	CHECK(!gui->guiSetParent({plugin::WindowApi::Win32, 0, {}}));
+	CHECK(gui->guiSetParent({plugin::WindowApi::Win32, 0x1234, {}}));
+	CHECK(gui->guiCanResize());
+	width = 101;
+	height = 37;
+	CHECK(gui->guiAdjustSize(width, height));
+	CHECK(width == 112);
+	CHECK(height == 48);
+	CHECK(gui->guiSetSize(width, height));
+	CHECK(!gui->guiSetSize(0, height));
+	REQUIRE(gui->guiSize(width, height));
+	CHECK(width == 112);
+	CHECK(height == 48);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(!recorder::g_record.guiFloating);
+		CHECK(recorder::g_record.guiSetParentCalls == 1);
+		CHECK(recorder::g_record.guiTitle.empty());
+	}
+	CHECK(gui->guiShow());
+	gui->guiDestroy();
+	CHECK(!gui->guiSetSize(112, 48));
+
 	// An editor still open when the plugin is destroyed is destroyed first.
 	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
 	plugin = nullptr;
@@ -2187,11 +2218,12 @@ TEST_CASE("a CLAP test plugin's editor passes through a host process in every ho
 		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
 		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
-		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::X11, false));
 		uint32_t width = 0;
 		uint32_t height = 0;
 		CHECK(!gui->guiSize(width, height));
-		CHECK(!gui->guiCreate(plugin::WindowApi::Win32, false));
+		CHECK(!gui->guiCreate(plugin::WindowApi::X11, false));
 		REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
 		CHECK(!gui->guiCreate(plugin::WindowApi::Win32, true));
 		REQUIRE(gui->guiSize(width, height));

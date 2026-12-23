@@ -350,6 +350,7 @@ if(GNUBASE_TEST_PLUGINS)
 	gnubase_target_defaults(gnubase-testpluginhost)
 	target_sources(gnubase-tests PRIVATE pluginhost_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginhostcounts_tests.cpp)
+	target_sources(gnubase-tests PRIVATE editorframes_tests.cpp)
 	# The plugin notice's window tests (#65) reload test plugins in the tests' plugin host, so they are left out
 	# where the test plugins are, as in ui-macos.yml.
 	target_sources(gnubase-tests PRIVATE pluginrecovery_ui_tests.cpp)

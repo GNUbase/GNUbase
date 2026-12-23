@@ -103,15 +103,8 @@ is answered within the same cycle. The deadlines for late blocks stay as they ar
 ## CLAP adapter
 
 The CLAP adapter (`src/pluginhost/clap`, #67) maps CLAP plugins onto the plugin API ([plugin-api.md](../plugin-api.md));
-[clap-adapter.md](clap-adapter.md) has the full mapping. Its `Gui` extension covers floating editors: supported window
-APIs, create and destroy, scale, size, show and hide, the transient owner (Win32, Cocoa and X11) and a title suggested
-from the plugin name. CLAP allows resizing (`can_resize`, `get_resize_hints`, `adjust_size`, `set_size`) only on
-embedded windows, so the adapter does not call it and reports that floating editors cannot be resized. `clap_host_gui`
-requests (`request_resize`, `request_show`, `request_hide`, `closed`) go to the host's `HostGui` extension, deferred to
-the main thread when the plugin calls them on another, and cross host processes as notifications to the engine's
-`HostGui`, which updates the slot's tracked editor state and announces the change. Embedded editors and parenting,
-host-driven resizing, key forwarding (`guiKeyUnhandled`), resize hints through the wrapper, Wayland transient handles,
-real editor windows and frames, and the UI's receiver of `HostGui` wait for the editor windows of #69.
+[clap-adapter.md](clap-adapter.md) has the full mapping, including that of `clap.gui` to the `Gui` and `HostGui`
+extensions, and [plugin-editor-windows.md](plugin-editor-windows.md) the windows the editors open in.
 
 ## Default hosting mode
 

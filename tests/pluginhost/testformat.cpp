@@ -14,6 +14,10 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#include "platform/winutf8.h"
+#endif
+
 // Every test plugin defines pluginDescriptor() and createPlugin(); tests/plugins/CMakeLists.txt prefixes them with the
 // plugin's name for this library, so all of them link into one program.
 namespace gnubase::testplugins
@@ -306,6 +310,7 @@ namespace gnubase::testformat
 		constexpr uint32_t g_editorCharacterId = 6; // its character
 		constexpr uint32_t g_editorModifiersId = 7; // its modifiers
 		constexpr uint32_t g_editorKeyFlagsId = 8;  // 1 for a key release, 2 for a repeat (bits: up, repeat)
+		constexpr uint32_t g_editorAttachId = 9;    // how long the editor takes to build its view in a parent, in ms
 
 		// test:editor, only in this format: asks its host to resize, show, hide or close its editor through the
 		// HostGui extension when Request is set on its main thread.
@@ -390,7 +395,8 @@ namespace gnubase::testformat
 					param(g_editorScancodeId, "Scancode", 1024.0, 0.0),
 					param(g_editorCharacterId, "Character", 1114111.0, 0.0),
 					param(g_editorModifiersId, "Modifiers", 15.0, 0.0),
-					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0)};
+					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0),
+					param(g_editorAttachId, "Attach time", 10000.0, 0.0)};
 			}
 
 			testplugins::Host& m_host;
@@ -1017,7 +1023,23 @@ namespace gnubase::testformat
 
 			bool guiSetParent(const WindowHandle& parent) override
 			{
-				return m_guiCreated && !m_guiFloating && validWindow(parent);
+				const bool taken = m_guiCreated && !m_guiFloating && validWindow(parent);
+				double attachTime = 0.0;
+				if (m_entry.create == &createEditorRequests && m_core->paramValue(g_editorAttachId, attachTime))
+					std::this_thread::sleep_for(std::chrono::milliseconds(std::lround(attachTime)));
+#ifdef _WIN32
+				// A view for tests to find in a real window, as large as that; the parent destroys it with itself.
+				if (auto* const window = reinterpret_cast<HWND>(static_cast<uintptr_t>(parent.handle));
+					taken && IsWindow(window) != FALSE)
+				{
+					RECT content = {};
+					GetClientRect(window, &content);
+					HWND view = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0, content.right,
+						content.bottom, window, nullptr, nullptr, nullptr);
+					SetWindowLongPtrW(view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+				}
+#endif
+				return taken;
 			}
 
 			bool guiSetTransient(const WindowHandle& owner) override
@@ -1196,6 +1218,26 @@ namespace gnubase::testformat
 			}
 
 		private:
+#ifdef _WIN32
+			// The view's window procedure. On WM_APP it runs a message loop until the view is gone, as Windows does
+			// while the user moves a window; the property "loop" tells tests that it runs.
+			static LRESULT CALLBACK runLoop(HWND view, UINT message, WPARAM wParam, LPARAM lParam)
+			{
+				if (message != WM_APP)
+					return DefWindowProcW(view, message, wParam, lParam);
+				SetPropW(view, L"loop", view);
+				MSG next = {};
+				while (IsWindow(view) != FALSE)
+				{
+					if (PeekMessageW(&next, nullptr, 0, 0, PM_REMOVE) != FALSE)
+						DispatchMessageW(&next);
+					else
+						Sleep(1);
+				}
+				return 0;
+			}
+#endif
+
 			bool validWindow(const WindowHandle& window) const
 			{
 				if (window.api != m_guiApi)
