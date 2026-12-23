@@ -25,6 +25,9 @@ namespace gnubase::midi
 		std::string name;   // the system name
 		bool input = true;  // into GNUbase; false: an output
 		bool midi2 = false; // the OS speaks MIDI 2.0 with the port
+		// What the id stands for now: another value than in the last listing means another device, or the same one
+		// connected again, so that a port opened before is dead. Empty where the backend can't tell.
+		std::string device = {};
 	};
 
 	// Gets each message of an input port with the host time it arrived. Called on a driver thread, which may be a

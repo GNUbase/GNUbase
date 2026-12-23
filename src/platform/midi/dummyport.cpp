@@ -98,8 +98,9 @@ namespace gnubase::midi
 		std::vector<PortInfo> ports;
 		for (const State::Loopback& loopback : m_state->loopbacks)
 		{
-			ports.push_back({loopback.name, loopback.name, true, loopback.midi2});
-			ports.push_back({loopback.name, loopback.name, false, loopback.midi2});
+			const std::string device = std::to_string(m_state->unplugged[loopback.name]);
+			ports.push_back({loopback.name, loopback.name, true, loopback.midi2, device});
+			ports.push_back({loopback.name, loopback.name, false, loopback.midi2, device});
 		}
 		return ports;
 	}

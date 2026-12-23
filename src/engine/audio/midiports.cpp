@@ -80,6 +80,8 @@ namespace gnubase::engine
 		if (const auto found = m_outputSlots.find(key); found != m_outputSlots.end())
 			return found->second;
 		std::unique_ptr<gnubase::midi::Output> output = openOutput(key);
+		const Port* port = presentOutput(key);
+		m_outputDevices.push_back(port != nullptr ? port->info.device : std::string());
 		const std::scoped_lock lock(m_outputMutex);
 		const auto slot = static_cast<int>(m_outputs.size());
 		m_outputs.push_back(std::move(output));
@@ -90,37 +92,52 @@ namespace gnubase::engine
 		return slot;
 	}
 
-	std::unique_ptr<gnubase::midi::Output> MidiPorts::openOutput(const std::string& key)
+	const MidiPorts::Port* MidiPorts::presentOutput(const std::string& key) const
 	{
-		for (const Port& port : m_ports)
+		const auto found = std::find_if(m_ports.begin(), m_ports.end(),
+			[&key](const Port& port) { return !port.info.input && port.present && MidiPorts::key(port) == key; });
+		return found == m_ports.end() ? nullptr : &*found;
+	}
+
+	std::unique_ptr<gnubase::midi::Output> MidiPorts::openOutput(const std::string& key) const
+	{
+		const Port* port = presentOutput(key);
+		if (port == nullptr)
+			return nullptr;
+		try
 		{
-			if (port.info.input || !port.present || MidiPorts::key(port) != key)
-				continue;
-			try
-			{
-				return port.backend->openOutput(port.info.id);
-			}
-			catch (const std::runtime_error& error)
-			{
-				logging::warning("Cannot open the MIDI output {}: {}", port.info.name, error.what());
-			}
+			return port->backend->openOutput(port->info.id);
 		}
-		return nullptr;
+		catch (const std::runtime_error& error)
+		{
+			logging::warning("Cannot open the MIDI output {}: {}", port->info.name, error.what());
+			return nullptr;
+		}
 	}
 
 	void MidiPorts::followOutputs()
 	{
+		// Only this thread changes m_outputs, so it reads them without the lock. First closes all that must go: a
+		// device that now has another one's id may still be open under its old id, and many open only once.
 		for (const auto& [key, slot] : m_outputSlots)
 		{
-			const bool present = std::any_of(m_ports.begin(), m_ports.end(), [&key = key](const Port& port)
-				{ return !port.info.input && port.present && MidiPorts::key(port) == key; });
-			// Only this thread changes m_outputs, so it reads them without the lock.
 			std::unique_ptr<gnubase::midi::Output>& open = m_outputs.at(static_cast<size_t>(slot));
-			if (present == (open != nullptr))
+			const Port* port = presentOutput(key);
+			if (!open || (port != nullptr && port->info.device == m_outputDevices.at(static_cast<size_t>(slot))))
 				continue;
-			std::unique_ptr<gnubase::midi::Output> output = present ? openOutput(key) : nullptr;
 			const std::scoped_lock lock(m_outputMutex);
-			open = std::move(output); // closes one that went
+			open.reset();
+		}
+		for (const auto& [key, slot] : m_outputSlots)
+		{
+			std::unique_ptr<gnubase::midi::Output>& open = m_outputs.at(static_cast<size_t>(slot));
+			const Port* port = presentOutput(key);
+			if (open || port == nullptr)
+				continue;
+			m_outputDevices.at(static_cast<size_t>(slot)) = port->info.device;
+			std::unique_ptr<gnubase::midi::Output> output = openOutput(key);
+			const std::scoped_lock lock(m_outputMutex);
+			open = std::move(output);
 		}
 	}
 
@@ -366,6 +383,8 @@ namespace gnubase::engine
 				}
 				else
 				{
+					if (found->info.device != info.device)
+						found->input.reset(); // dead, or another device's; followSettings opens the port again
 					found->info = info;
 					seen[static_cast<size_t>(found - m_ports.begin())] = true;
 				}
@@ -381,6 +400,13 @@ namespace gnubase::engine
 
 	bool MidiPorts::followSettings()
 	{
+		const auto wanted = [this](const Port& port)
+		{
+			const bool remote = (!m_remoteControlKey.empty() && key(port) == m_remoteControlKey) ||
+				(!m_globalRemoteControlKey.empty() && key(port) == m_globalRemoteControlKey) ||
+				(!m_genericRemoteKey.empty() && key(port) == m_genericRemoteKey);
+			return port.present && port.info.input && (visible(port) || remote);
+		};
 		bool changed = false;
 		for (Port& port : m_ports)
 		{
@@ -389,21 +415,20 @@ namespace gnubase::engine
 				m_allInputs[static_cast<size_t>(port.slot)].store(inAllInputs(port), std::memory_order_relaxed);
 				m_mpeSetups[static_cast<size_t>(port.slot)].store(mpe(port).pack(), std::memory_order_relaxed);
 			}
-			const bool remote = (!m_remoteControlKey.empty() && key(port) == m_remoteControlKey) ||
-				(!m_globalRemoteControlKey.empty() && key(port) == m_globalRemoteControlKey) ||
-				(!m_genericRemoteKey.empty() && key(port) == m_genericRemoteKey);
-			const bool wanted = port.present && port.info.input && (visible(port) || remote);
-			if (wanted && !port.input)
-			{
-				open(port);
-				changed = true;
-			}
-			else if (!wanted && port.input)
+			if (port.input && !wanted(port))
 			{
 				port.input.reset();
 				changed = true;
 			}
 		}
+		// Once those are closed: a device that now has another one's id was open under its old id until now, and many
+		// open only once.
+		for (Port& port : m_ports)
+			if (!port.input && wanted(port))
+			{
+				open(port);
+				changed = true;
+			}
 		return changed;
 	}
 
