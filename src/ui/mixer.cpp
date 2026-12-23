@@ -2450,7 +2450,10 @@ namespace gnubase::ui
 							: "") +
 					"</div>";
 			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio,
-				m_strings.text("inserts.title"), audio ? m_insertRack->rowsRml() : std::string());
+				m_strings.text("inserts.title"),
+				audio ? R"(<div class="mixer-inserts-header">)" + encode(m_strings.text("inserts.title")) + "</div>" +
+						m_insertRack->rowsRml()
+					  : std::string());
 			// The Quick Controls section of a track's channel (reference manual p. 495); busses have none.
 			if (m_kind != MixerKind::ChannelSettings && channel->track != 0)
 				rml += quickControlsRml(m_strings);
