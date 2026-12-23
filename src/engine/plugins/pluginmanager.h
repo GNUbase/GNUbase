@@ -70,7 +70,8 @@ namespace gnubase::engine::plugins
 
 		// [command thread] Adds a plugin to the blocklist (plugins.blocklist) with its id, its file and why, unless it
 		// is on it already, and emits plugins.changed with its entry. The plugin scan (#66) writes its entries through
-		// this too. Returns whether it was added.
+		// this too. A scan's entry (id and file the same) that is on it already takes the new reason. Returns whether
+		// it wrote the entry.
 		bool blocklist(
 			CommandContext& context, const std::string& id, const std::string& path, const std::string& reason);
 

@@ -49,9 +49,12 @@ A file that failed the scan is kept in the `plugins.scanFailures` user setting w
 scan at startup leaves it out, and so doesn't report it, while it is unchanged and on the blocklist, so a file that
 hangs costs its timeout once and not at every start. It is tried again when it changed, when `plugins.scan` or
 `plugins.reactivate` asks for it, and at the next start if no plugin host could be started for it, which is not the
-file's fault. A file that an older GNUbase blocklisted has no such entry and is tried once more. The setting is
-separate from the blocklist because an older GNUbase would not accept a blocklist entry with fields it doesn't know,
-and would drop the whole list.
+file's fault, or if it hung in a scan with a `timeout` below the default, which a slow plugin may do too. A file whose
+modification time or size can't be read is loaded at every start. A file that an older GNUbase blocklisted has no such
+entry and is tried once more. Taking the file's entry off the blocklist with `plugins.reactivate` drops what was kept of
+it. A scan that was queued while the file was failing may still have it in its copy of the cache; that answer is older
+than the failure, so the scan leaves the file out of its report. The setting is separate from the blocklist because an
+older GNUbase would not accept a blocklist entry with fields it doesn't know, and would drop the whole list.
 
 When a scan finishes, the engine runs `plugins.check`, which applies what it found on the command thread, where the
 settings, the scan cache and the known plugins change: it emits `plugins.scanned` with `plugins`, one entry per file
@@ -74,9 +77,9 @@ Both are user settings: `plugins.hidden`, the hidden ids, and `plugins.blocklist
 Default collections, not in the list. `plugins.folders` lists additional folders to scan, and `plugins.scanCache` holds
 what the scan found, by file. A blocklisted file that was deleted or moved stays listed until it is reactivated, which
 has nothing to scan then; a plugin that failed while it ran is listed by its id, so it stays blocklisted when its file
-moves. `PluginManager::blocklist` writes an entry unless its id is there already and emits `plugins.changed`; the plugin
-host manager calls it when a plugin fails twice ([plugin-recovery.md](plugin-recovery.md)), with the file and the reason
-the engine reported.
+moves. `PluginManager::blocklist` writes an entry unless its id is there already, except that the scan's entry takes the
+reason the file failed with last, and emits `plugins.changed` for what it wrote; the plugin host manager calls it when a
+plugin fails twice ([plugin-recovery.md](plugin-recovery.md)), with the file and the reason the engine reported.
 
 ## What the selectors offer
 

@@ -467,9 +467,9 @@ namespace gnubase::engine::plugins
 			std::string path;
 			bool found = false; // result holds what the file has
 			plugin::remote::ScanResult result;
-			std::string error;       // why it failed, when not found
-			bool hostFailed = false; // no host process could be started for it
-			bool hasStamp = false;   // stamp holds the file's modification time and size
+			std::string error;     // why it failed, when not found
+			bool retry = false;    // the failure says too little about the file to leave it out at the next start
+			bool hasStamp = false; // stamp holds the file's modification time and size
 			FileStamp stamp;
 			bool cached = false;
 		};
@@ -527,7 +527,8 @@ namespace gnubase::engine::plugins
 					else
 					{
 						file.error = scanned.error;
-						file.hostFailed = scanned.hostFailed;
+						// No host process started, or it hung within less than a plugin gets by default.
+						file.retry = scanned.hostFailed || (scanned.error == "hung" && timeout < g_defaultScanTimeout);
 					}
 				}
 				outcome.files.push_back(std::move(file));
@@ -618,18 +619,25 @@ namespace gnubase::engine::plugins
 	bool PluginManager::blocklist(
 		CommandContext& context, const std::string& id, const std::string& path, const std::string& reason)
 	{
-		bool added = false;
+		bool written = false;
 		m_engine.modifySetting(context, g_blocklistKey,
 			[&](const Json& current)
 			{
 				Json list = current.is_array() ? current : Json::array();
-				if (std::any_of(list.begin(), list.end(), [&id](const Json& entry) { return entry.at("id") == id; }))
+				const auto found =
+					std::find_if(list.begin(), list.end(), [&id](const Json& entry) { return entry.at("id") == id; });
+				if (found == list.end())
+					list.push_back({{"id", id}, {"path", path}, {"reason", reason}});
+				// The scan's entry, whose id is the file's path, says why the file failed last. The entry of a plugin
+				// that failed while it ran stays as it was written.
+				else if (id == path && found->at("reason") != reason)
+					(*found)["reason"] = reason;
+				else
 					return list;
-				list.push_back({{"id", id}, {"path", path}, {"reason", reason}});
-				added = true;
+				written = true;
 				return list;
 			});
-		if (!added)
+		if (!written)
 			return false;
 		Json plugin = entry(id);
 		if (plugin.is_null())
@@ -867,6 +875,12 @@ namespace gnubase::engine::plugins
 			Json failures = m_store.value(g_scanFailuresKey);
 			for (const PendingScans::File& file : outcome.files)
 			{
+				// A scan queued while the file was failing still had it in its copy of the cache: that answer is older
+				// than the failure, so it counts for nothing.
+				if (file.cached &&
+					std::any_of(failures.begin(), failures.end(),
+						[&file](const Json& failure) { return isEntryFor(failure, file.path, file.stamp); }))
+					continue;
 				failures = withoutFile(std::move(failures), file.path);
 				if (file.found)
 				{
@@ -898,8 +912,8 @@ namespace gnubase::engine::plugins
 					// The file's plugins never reported their ids, so the file itself is the entry, by its path.
 					blocklist(context, file.path, file.path, file.error);
 					blocked.push_back({{"id", file.path}, {"path", file.path}, {"reason", file.error}});
-					// The startup scan does not try this file again until it changes, unless it never got a host.
-					if (file.hasStamp && !file.hostFailed)
+					// The startup scan does not try this file again until it changes.
+					if (file.hasStamp && !file.retry)
 						failures.push_back(
 							{{"path", file.path}, {"modified", file.stamp.modified}, {"size", file.stamp.size}});
 					if (file.hasStamp)
@@ -1000,7 +1014,8 @@ namespace gnubase::engine::plugins
 				"paths, scans the standard CLAP and VST3 folders of the OS, the folders in the CLAP_PATH environment "
 				"variable and those in the plugins.folders user setting, recursively for .clap and .vst3 files and "
 				"bundles; a scan of them also runs when GNUbase starts, unless third-party plugins are deactivated, "
-				"and leaves out the files that failed a scan and did not change since. "
+				"and leaves out the files that failed a scan and did not change since (one that hung with a timeout "
+				"below the default is tried again). "
 				"The scan runs on the plugin scan thread, so the command returns at once with started: true and "
 				"plugin loads don't wait for it, and plugins.scanned reports what it found when it is done, followed "
 				"by plugins.changed. A file whose plugins crash or hang while they load goes on the blocklist, by its "
@@ -1152,6 +1167,12 @@ namespace gnubase::engine::plugins
 							list.end());
 						return list;
 					});
+				// What the scan kept of a file that failed goes with its entry, whose id is the file's path.
+				Json failures = m_store.value(g_scanFailuresKey);
+				for (const std::string& id : ids)
+					failures = withoutFile(std::move(failures), id);
+				if (failures != m_store.value(g_scanFailuresKey))
+					m_store.set(g_scanFailuresKey, std::move(failures));
 				Json changed = Json::array();
 				for (const std::string& id : ids)
 					changed.push_back({{"id", id}, {"blocklisted", false}});

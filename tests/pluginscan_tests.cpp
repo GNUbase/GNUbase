@@ -99,6 +99,37 @@ namespace
 		return scanned.value_or(Json::object());
 	}
 
+	// The paths that plugins.scanFailures holds: the files the startup scan leaves out.
+	std::vector<std::string> failedFiles(Client& client)
+	{
+		std::vector<std::string> paths;
+		const Json setting = run(client, "settings.get", {{"key", "plugins.scanFailures"}});
+		for (const Json& failure : setting.at("value"))
+			paths.push_back(failure.at("path").get<std::string>());
+		return paths;
+	}
+
+	// What plugins.changed says about the blocklist up to the next plugins.scanned, which follows it: each plugin's id
+	// and whether it is on the list.
+	std::vector<std::pair<std::string, bool>> blocklistChangesUntilScanned(Client& client)
+	{
+		std::vector<std::pair<std::string, bool>> changes;
+		for (;;)
+		{
+			const std::optional<Message> message = client.wait(test::g_waitTimeout);
+			INFO("plugins.scanned did not arrive");
+			REQUIRE(message.has_value());
+			const auto* event = message ? std::get_if<Event>(&*message) : nullptr;
+			if (event == nullptr)
+				continue;
+			if (event->name == "plugins.scanned")
+				return changes;
+			if (event->name == "plugins.changed")
+				for (const Json& plugin : event->data.value("plugins", Json::array()))
+					changes.emplace_back(plugin.at("id").get<std::string>(), plugin.at("blocklisted").get<bool>());
+		}
+	}
+
 	// Whether a scan put an entry with this path on the blocklist.
 	bool scanBlocked(const Json& scan, const std::string& path)
 	{
@@ -188,6 +219,9 @@ TEST_CASE("plugins.scan blocklists plugins that crash or hang and finishes the s
 	const Json hung = findBlocked(state, hang);
 	REQUIRE(!hung.is_null());
 	CHECK(hung.at("reason") == "hung");
+	// Only the crash is held against the file at the next start: the other one hung within less than the default
+	// timeout, which a slow plugin may do too.
+	CHECK(failedFiles(client) == std::vector<std::string>{crash});
 }
 
 TEST_CASE("plugins.scan caches a file's plugins by its path, size and modification time", "[integration]")
@@ -573,8 +607,13 @@ TEST_CASE("a scan takes only its own entry for a file off the blocklist", "[inte
 		{{"key", "plugins.blocklist"},
 			{"value", Json::array({gain, {{"id", path}, {"path", path}, {"reason", "crashed"}}, other})}});
 
-	REQUIRE(!findFile(scanAndWait(client, {path}, 30000), path).is_null());
+	run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}});
+	const std::vector<std::pair<std::string, bool>> changes = blocklistChangesUntilScanned(client);
 	CHECK(run(client, "plugins.get").at("blocklist") == Json::array({gain, other}));
+	// The events say the same: the file's entry is off the list, and neither of the runtime entries.
+	CHECK(std::count(changes.begin(), changes.end(), std::pair<std::string, bool>{path, false}) == 1);
+	for (const auto& [id, blocklisted] : changes)
+		CHECK((blocklisted || id == path));
 
 	// Reactivating one plugin of the file leaves the other's entry alone, also after the rescan.
 	run(client, "plugins.reactivate", {{"plugins", Json::array({"test:gain"})}});
@@ -639,8 +678,38 @@ TEST_CASE("the startup scan does not load an unchanged file that failed a scan a
 	std::filesystem::remove(brokenFile);
 	CHECK(!scanBlocked(startupScanAndWait(engine, client), broken));
 	CHECK(!findBlocked(run(client, "plugins.get"), broken).is_null());
+	CHECK(failedFiles(client) == std::vector<std::string>{broken});
 	run(client, "plugins.reactivate", {{"plugins", Json::array({broken})}});
 	CHECK(run(client, "plugins.get").at("blocklist") == Json::array());
+	// Nothing is kept of a file that is off the list.
+	CHECK(failedFiles(client).empty());
+}
+
+TEST_CASE("a cached answer from before a file failed does not take it off the blocklist", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string gain = scanPath(dir.path(), "gain.test");
+	const std::string crash = scanPath(dir.path(), "crash.test");
+
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+	scanAndWait(client, {gain, crash}, 30000);
+
+	// A scan queued while another one runs takes its copy of the cache then, so it still answers for a file that the
+	// running one finds failing. Such an answer is put together here: an entry for the file with the stamp it failed
+	// with.
+	const Json failures = run(client, "settings.get", {{"key", "plugins.scanFailures"}}).at("value");
+	REQUIRE(failures.size() == 1);
+	Json stale = run(client, "settings.get", {{"key", "plugins.scanCache"}}).at("value").at(0);
+	for (const char* key : {"path", "modified", "size"})
+		stale[key] = failures.at(0).at(key);
+	run(client, "settings.set", {{"key", "plugins.scanCache"}, {"value", Json::array({stale})}});
+
+	const Json scan = scanAndWait(client, {crash}, 30000);
+	CHECK(findFile(scan, crash).is_null());
+	CHECK(!findBlocked(run(client, "plugins.get"), crash).is_null());
+	CHECK(failedFiles(client) == std::vector<std::string>{crash});
 }
 
 TEST_CASE("the startup scan tries files again whose plugin host could not start", "[integration]")
@@ -668,6 +737,15 @@ TEST_CASE("the startup scan tries files again whose plugin host could not start"
 	engine.pluginHosts().setExecutable(dir.path() / "no-such-pluginhost");
 	run(client, "plugins.reactivate", {{"plugins", Json::array({broken})}});
 	REQUIRE(test::waitForEvent(client, "plugins.scanned").has_value());
+	const Json noHost = findBlocked(run(client, "plugins.get"), broken);
+	REQUIRE(!noHost.is_null());
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-	CHECK(scanBlocked(startupScanAndWait(engine, client), broken));
+
+	// It is tried again, and the entry then says why the file fails and no longer that no host could start.
+	engine.pluginManager().startStartupScan();
+	const std::vector<std::pair<std::string, bool>> changes = blocklistChangesUntilScanned(client);
+	const Json entry = findBlocked(run(client, "plugins.get"), broken);
+	REQUIRE(!entry.is_null());
+	CHECK(entry.at("reason") != noHost.at("reason"));
+	CHECK(std::count(changes.begin(), changes.end(), std::pair<std::string, bool>{broken, true}) == 1);
 }
