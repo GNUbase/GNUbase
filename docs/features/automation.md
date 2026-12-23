@@ -8,7 +8,8 @@ its own.
 - **Automation** (#120) lives in lanes (`AutomationLane`): one per track and target, with a read flag and points. A
 target is the channel's `volume`, `pan` or the combined panner's `panLeft` and `panRight` ([mixer.md](mixer.md)), its
 `mute` button on tracks with audio channels and on MIDI tracks, an audio send level (`sendLevel`, in dB), On switch
-(`sendOn`, 0/1) or pre/post switch (`sendPreFader`, 0/1), each with `number` 1-16 ([routing.md](routing.md)), a parameter
+(`sendOn`, 0/1) or pre/post switch (`sendPreFader`, 0/1), each with `number` 1-16, a direct routing destination switch
+(`directRoute`, 0/1, `number` the slot 1-8; [routing.md](routing.md)), a parameter
 of the track's built-in `instrument` (on a MIDI track, of the instrument it plays, below), a parameter of the built-in
 `plugin` in one of the channel's slots (`slot` and `parameter`, as `parameter.list` names them), a parameter of the
 channel `strip`'s sections on tracks with audio channels (`parameter`: the pre section, the equalizer, the gate, the
@@ -18,12 +19,13 @@ insert or send slots of MIDI and instrument tracks (`number`, 0 to 3 the inserts
 [midi-effects.md](midi-effects.md)), or a MIDI `controller` (number and channel), `pitchBend`, `channelPressure` or
 `polyPressure` (number: the pitch, and channel; #637, which the reference lacks) on MIDI and instrument tracks. A point
 has a position in its track's time base, a value in the target's unit (dB for volume, -1 to 1 for the pans, 0 or 1 for
-mute and the send switches, the parameter's range, 0 to 1 for MIDI) and the shape of the segment that starts at it:
-`step` holds the value, `linear` ramps to the next point, `curve` bends the ramp by `curve` (-1 to 1). As the reference
-manual describes (p. 870: ramp curves for continuous parameters, step curves for on/off ones), mute, sendOn,
-sendPreFader and the stepped parameters of instruments, plugins, MIDI effects and the channel strip (its switches, cut
-slopes and EQ band types; `parameter.list`, where mute is a parameter too) have step curves: their points are always
-steps, with whole values or the values of the parameter's step count. A mute lane that plays overrides the mute button,
+mute, the send switches and the direct routing switches, the parameter's range, 0 to 1 for MIDI) and the shape of the
+segment that starts at it: `step` holds the value, `linear` ramps to the next point, `curve` bends the ramp by `curve`
+(-1 to 1). As the reference manual describes (p. 870: ramp curves for continuous parameters, step curves for on/off
+ones), mute, sendOn, sendPreFader, directRoute and the stepped parameters of instruments, plugins, MIDI effects and the
+channel strip (its switches, cut slopes and EQ band types; `parameter.list`, where mute is a parameter too) have step
+curves: their points are always steps, with whole values or the values of the parameter's step count. A mute lane that
+plays overrides the mute button,
 which mutes again when the lane stops reading or has no points; solo works as before. A file's points of mute and
 stepped-parameter lanes (from builds before #621, other applications or changed by hand) load as steps with those
 values. A built-in plugin's lanes have the values set for its parameters as static values, and for parameters not set
@@ -145,9 +147,10 @@ its old sample (#2541).
 - **Write modes** (`automation.set`'s `writeMode`, a setting like `followsEvents`, default latch; reference manual pp.
   885-887) say how a pass ends at a punch out: touch returns the parameter to the previously set value (a point at the
   punch out with the previous curve's value there, or a terminator point where that is a gap, which is the static
-  value); latch and cross-over keep the last value (a step point at the punch out). On/off switches like the mute always
-  latch, whatever the write mode (p. 887). The point returning to the previous curve has that curve's shape there, so a
-  held step stays a step. With `returnTime` (seconds, p. 894) touch returns over that time: the released value at the
+  value); latch and cross-over keep the last value (a step point at the punch out). On/off switches like the mute and
+  the direct routing destination switches always latch, whatever the write mode (p. 887). The point returning to the
+  previous curve has that curve's shape there, so a held step stays a step. With `returnTime` (seconds, p. 894) touch
+  returns over that time: the released value at the
   punch out ramps to the previous curve's value that much later, where that curve has a value; the previous curve's
   points in between go. With virgin territory, a pass that ends inside a gap ends with a terminator
   point, so that automation data is found only where a pass wrote it (p. 881,

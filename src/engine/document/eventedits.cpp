@@ -3515,6 +3515,7 @@ namespace gnubase::engine
 			case AutomationTargetType::SendOn:
 			case AutomationTargetType::SendPreFader:
 			case AutomationTargetType::SendLevel:
+			case AutomationTargetType::DirectRoute:
 				has = channel.format != ChannelFormat::None;
 				break;
 			case AutomationTargetType::Instrument:
