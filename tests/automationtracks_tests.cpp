@@ -1803,3 +1803,211 @@ TEST_CASE("step, level and short automation segments have no Bezier handle", "[u
 	CHECK_FALSE(hovered(4.0, 10.0 / 11.0)); // level
 	CHECK_FALSE(hovered(5.05, 7.0 / 11.0)); // too short
 }
+
+namespace
+{
+	// The project window with an input or output bus that writes automation, whose row shows below the track's.
+	struct BusAutomation : Automation
+	{
+		BusAutomation()
+		{
+			const Json busses = app.call("project.get").at("busses");
+			const auto output = std::find_if(
+				busses.begin(), busses.end(), [](const Json& each) { return each.at("direction") == "output"; });
+			REQUIRE(output != busses.end());
+			bus = output->at("id").get<uint64_t>();
+			name = output->at("name").get<std::string>();
+			REQUIRE(elements(app, "#track-list listitem[type=\"bus\"]").empty());
+			app.call("bus.set", {{"bus", bus}, {"writeAutomation", true}});
+			REQUIRE(app.waitUntil([&] { return elements(app, row(bus) + " .automation-toggle").size() == 1; }));
+		}
+
+		Json busLanes() { return app.call("automationLane.list", {{"bus", bus}}).at("lanes"); }
+
+		Json busState()
+		{
+			const Json busses = app.call("project.get").at("busses");
+			return *std::find_if(
+				busses.begin(), busses.end(), [this](const Json& each) { return each.at("id") == bus; });
+		}
+
+		// A lane of the bus's pre gain with a point at 0 and one at 1 s, once the display has read it.
+		uint64_t addGain()
+		{
+			const auto lane =
+				app.call("automationLane.add", {{"bus", bus}, {"target", {{"type", "strip"}, {"parameter", 0}}}})
+					.at("lane")
+					.at("id")
+					.get<uint64_t>();
+			app.call("automationPoint.add",
+				{{"lane", lane},
+					{"points",
+						{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+							{{"position", 2 * gnubase::time::g_ticksPerQuarter}, {"value", -12.0},
+								{"shape", "step"}}}}});
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					const Json& automation = display.project().at("automation");
+					return automation.size() == 1 && automation.at(0).at("points").size() == 2;
+				}));
+			return lane;
+		}
+
+		ui::TrackList& list() { return *app.appUi().trackList(); }
+
+		uint64_t bus = 0;
+		std::string name;
+	};
+}
+
+TEST_CASE("a bus that writes automation has a row whose automation tracks show and edit its lanes", "[ui]")
+{
+	BusAutomation f;
+	const std::string busRow = row(f.bus);
+	CHECK(f.display.laneTracks() == std::vector<uint64_t>{f.track, f.bus});
+	CHECK(elements(f.app, busRow + " .track-name").at(0).value("text", "") == f.name);
+	CHECK(elements(f.app, busRow + " .track-controls [control]").size() == 2);
+	CHECK(hasClass(elements(f.app, busRow + " button[control=\"write\"]").at(0), "checked"));
+	CHECK(!hasClass(elements(f.app, busRow + " button[control=\"read\"]").at(0), "checked"));
+
+	// Its automation track shows its first parameter unadded, and the first point drawn adds the lane to the bus.
+	f.click(busRow + " .automation-toggle");
+	const auto first =
+		f.app.call("automationLane.targets", {{"bus", f.bus}}).at("targets").at(0).at("name").get<std::string>();
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json shown = elements(f.app, busRow + " .automation-parameter");
+			return shown.size() == 1 && shown.at(0).value("text", "") == first;
+		}));
+	const Json unadded = f.display.laneAutomation().back();
+	CHECK(f.busLanes().empty());
+	f.display.setTool(ui::Tool::Draw);
+	f.clickAt(f.x(1.0), f.y(unadded, 0.75));
+	REQUIRE(f.app.waitUntil([&] { return f.busLanes().size() == 1 && !f.busLanes().at(0).at("points").empty(); }));
+	Json lane = f.busLanes().at(0);
+	CHECK(lane.at("target") == Json{{"type", "strip"}, {"parameter", 0}});
+	CHECK(lane.at("read") == true);
+	CHECK(lane.at("points").at(0).at("value").get<double>() == Approx(12.0).margin(1.5)); // of -24 to 24 dB
+	const std::string shownLane = ".automation-lane[lane=\"" + lane.at("id").dump() + "\"]";
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, shownLane).size() == 1; }));
+	CHECK(f.curve("automation-curve", lane.at("id")).size() == 1);
+
+	// R and W in the row are the bus's. Without W the row stays, as the bus has a lane.
+	REQUIRE(f.app.waitUntil(
+		[&] { return hasClass(elements(f.app, busRow + " button[control=\"read\"]").at(0), "checked"); }));
+	f.click(busRow + " button[control=\"read\"]");
+	REQUIRE(f.app.waitUntil([&] { return f.busLanes().at(0).at("read") == false; }));
+	f.click(busRow + " button[control=\"write\"]");
+	REQUIRE(f.app.waitUntil([&] { return f.busState().at("writeAutomation") == false; }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return !hasClass(elements(f.app, busRow + " button[control=\"write\"]").at(0), "checked"); }));
+	CHECK(elements(f.app, busRow).size() == 1);
+
+	// The static value line follows the bus's value while the lane doesn't read.
+	f.app.call("bus.set", {{"bus", f.bus}, {"pre", {{"gain", 12.0}}}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const std::vector<ui::CurvePoint> line = f.curve("static-value", lane.at("id"));
+			return line.size() == 1 && line[0].value == Approx(0.75);
+		}));
+
+	// Remove Parameter takes the lane away, and the row with the bus's last one.
+	f.app.ui().click(std::nullopt, {busRow + " .automation-parameter", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.click("#automation-parameter-menu menuitem[automation-function=\"remove\"]");
+	REQUIRE(f.app.waitUntil([&] { return f.busLanes().empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, busRow).empty(); }));
+}
+
+TEST_CASE("the automation functions for selected tracks take a selected bus's row, and no track command does", "[ui]")
+{
+	BusAutomation f;
+	const uint64_t gain = f.addGain();
+	f.click(row(f.bus) + " .track-name");
+	CHECK(f.list().selectedRows() == std::vector<uint64_t>{f.bus});
+	CHECK(f.list().selection().empty());
+
+	// Removing the selected tracks finds none.
+	f.app.keys().run("track.removeSelected", Json::object(), f.app.main(), nullptr);
+	CHECK(f.app.call("project.get").at("tracks").size() == 1);
+
+	// Up goes to the track above it, Down back to the bus.
+	f.app.keys().run("track.selectPrevious", Json::object(), f.app.main(), nullptr);
+	CHECK(f.list().selectedRows() == std::vector<uint64_t>{f.track});
+	f.app.keys().run("track.selectNext", Json::object(), f.app.main(), nullptr);
+	CHECK(f.list().selectedRows() == std::vector<uint64_t>{f.bus});
+
+	// Copied between the locators, and pasted onto the bus's automation track without a lane.
+	f.app.call("transport.set", {{"left", 0}, {"right", 96000}});
+	f.app.keys().run("track.copyAutomationSelected", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.list().automationCopied(); }));
+	f.app.keys().run("automation.deleteSelectedTracks", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.busLanes().empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("automation").empty(); }));
+	f.app.keys().run("track.toggleAutomationSelected", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, row(f.bus) + " .automation-row").size() == 1; }));
+	const Json automationRow = elements(f.app, row(f.bus) + " .automation-row").at(0).at("box");
+	f.clickAt(automationRow.at("x").get<int>() + 10,
+		automationRow.at("y").get<int>() + (automationRow.at("height").get<int>() / 2));
+	REQUIRE(f.list().selectedLanes(true).size() == 1);
+	f.app.keys().run("track.pasteAutomationSelectedParameters", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.busLanes().size() == 1; }));
+	CHECK(f.busLanes().at(0).at("id") != gain);
+	const Json points = f.busLanes().at(0).at("points");
+	CHECK(std::any_of(points.begin(), points.end(), [](const Json& point) { return point.at("value") == -12.0; }));
+
+	// Renamed as a track is.
+	f.app.keys().run("track.rename", Json::object(), f.app.main(), nullptr);
+	f.app.ui().text(std::nullopt, "Main");
+	f.app.ui().key(std::nullopt, "Return");
+	REQUIRE(f.app.waitUntil([&] { return f.busState().at("name") == "Main"; }));
+}
+
+TEST_CASE("busses stay below the tracks, keep their row's height, and a selection range takes their automation", "[ui]")
+{
+	BusAutomation f;
+	f.addGain();
+	const uint64_t second = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.display.laneTracks() == std::vector<uint64_t>{f.track, second, f.bus}; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto box = [&f](uint64_t track) { return elements(f.app, row(track)).at(0).at("box"); };
+	const int x = box(f.track).at("x").get<int>() + 60;
+	const auto middle = [&box](uint64_t track)
+	{ return box(track).at("y").get<int>() + (box(track).at("height").get<int>() / 2); };
+
+	// A drag of a bus's row moves nothing, one of a track onto it goes below the last track.
+	f.drag(x, middle(f.bus), x, middle(f.track) - 10);
+	f.drag(x, middle(f.track), x, middle(f.bus));
+	REQUIRE(f.app.waitUntil([&] { return f.display.laneTracks() == std::vector<uint64_t>{second, f.track, f.bus}; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	const int lower = box(f.bus).at("y").get<int>() + box(f.bus).at("height").get<int>() - 2;
+	f.drag(x, lower, x, lower + 20);
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json heights = f.app.call("trackLayout.get").at("heights");
+			return heights.size() == 1 && heights.at(0).at("track") == f.bus;
+		}));
+	CHECK(f.display.trackHeight(f.bus) == Approx(ui::g_trackHeight + 20.0));
+
+	// A range over the track and the bus: copied and pasted at the range's start, and deleted.
+	const auto at = [&f](int64_t position)
+	{
+		const Json points = f.busLanes().at(0).at("points");
+		return std::count_if(points.begin(), points.end(),
+			[position](const Json& point) { return point.at("position") == position && point.at("value") == -12.0; });
+	};
+	constexpr int64_t quarter = gnubase::time::g_ticksPerQuarter;
+	f.display.setRange(ui::RangeSelection{24000, 72000, {f.bus}});
+	f.display.actions().at("edit.copy")();
+	f.display.setRange(ui::RangeSelection{120000, 120000, {f.bus}});
+	f.display.actions().at("edit.paste")();
+	REQUIRE(f.app.waitUntil([&] { return at(6 * quarter) == 1; }));
+	f.display.setRange(ui::RangeSelection{120000, 168000, {f.track, f.bus}});
+	f.display.actions().at("edit.delete")();
+	REQUIRE(f.app.waitUntil([&] { return at(6 * quarter) == 0; }));
+	CHECK(at(2 * quarter) == 1);
+}

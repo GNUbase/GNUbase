@@ -90,6 +90,26 @@ the project or its undo history.
 - **Static value line** (p. 870): a dashed line at the parameter's static value (`automationLane.targets`' `value`)
   while the lane has no points or doesn't read.
 
+## Busses
+
+The reference shows an input or output channel in the track list once its W is on (p. 238). So the track list and the
+event display have a row below the tracks for each input or output bus that has Write Automation on or has automation
+lanes (#2761, [channel-strip.md](channel-strip.md)); the others have none.
+
+- **The row** has the bus's name, R and W, which are the mixer's R and W of the bus, and Show/Hide Automation. Its
+  automation tracks show, edit, append and pick the bus's lanes as a track's do, from `automationLane.targets` with
+  `bus`. It goes with the bus's last lane once W is off, and with the bus.
+- **In the project the UI shows** (`EventDisplay::project()`), the tracks end with one of type `bus` per row, without a
+  channel, and the bus's lanes have its id as their `track` (`EventDisplay::addBusRows`): the engine's `project.get`
+  has them with track 0 and `bus`. `EventDisplay::isBus()` tells them apart, for the commands that take `bus`.
+- **Selecting it.** The automation functions for selected tracks (Copy, Paste and Delete Automation, Fill Gaps),
+  Show/Hide Automation and Rename take a selected bus's row (`TrackList::selectedRows()`); every other command works on
+  the selected tracks (`TrackList::selection()`), which leave it out.
+- **Its place and height.** Busses stay below the tracks: their rows don't drag, and a track dropped on one goes below
+  the last track. Their heights are in the track layout as tracks' are ([track-list.md](track-list.md)).
+- **Selection ranges** take the automation of the busses whose rows they span. Such a range moves in time only, and
+  pasted automation of a bus goes back onto it ([range-editing.md](range-editing.md)).
+
 ## Tools
 
 A click with a tool turns reading on (p. 873), in the same undo step as the points. Snapping applies where a click
@@ -168,6 +188,10 @@ Alt with the object selection tool to draw, a selection with unselected points i
   frozen.
   The Bézier handle: hover, only with the Object Selection tool, drag with its preview, commit as one undo step, double
   click to reset, none with Trim on, on a step, a level line or a short segment.
+  Busses: a row that comes with the bus's W, whose automation track adds the lane with the first point, R and W, the
+  static value line, and the row that goes with the last lane; copying, deleting, pasting onto an unadded automation
+  track and renaming a selected bus while no track command takes it, Up and Down; dragging a track onto a bus's row,
+  its height, and copying, pasting and deleting a selection range on it.
 - `tests/automation_tests.cpp`: `automationCurveAt` gives back the curve from where the segment's middle is.
 - `tests/tracklist_tests.cpp`: a written automation track turning red in the track list and the lane, its delta
   indicator showing the deviation from the previous curve and following the value, both gone when playback stops.

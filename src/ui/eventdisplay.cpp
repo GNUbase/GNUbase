@@ -602,6 +602,7 @@ namespace gnubase::ui
 				if (result.ok())
 				{
 					m_project = result.value;
+					addBusRows(m_project);
 					++m_loads;
 					++m_answers;
 					m_read = m_binding.handed();
