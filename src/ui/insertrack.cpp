@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -872,10 +873,14 @@ namespace gnubase::ui
 		const Json* current = slotAt(*channel, static_cast<int>(index));
 		if (current == nullptr)
 			return;
+		// A choice of what the control shows: what its automation plays, else the static value.
+		std::optional<double> shows =
+			m_binding.playing(channelId, {{"type", "plugin"}, {"slot", slot}, {"parameter", parameter}});
 		for (const Json& set : current->at("parameters"))
-			if (set.at("parameter") == parameter && std::abs(set.at("value").get<double>() - value) < 1e-6 &&
-				event.GetParameter<int>("gesture", 0) == 0)
-				return;
+			if (!shows && set.at("parameter") == parameter)
+				shows = set.at("value").get<double>();
+		if (shows && std::abs(*shows - value) < 1e-6 && event.GetParameter<int>("gesture", 0) == 0)
+			return;
 		const Json channelJson = channel->at("id");
 		const Json step = {{"command", "parameter.set"},
 			{"parameters",
