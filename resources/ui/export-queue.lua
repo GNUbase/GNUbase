@@ -254,6 +254,7 @@ function mixdown.loadQueue(document, project, channels)
 					event.data.sampleRate / st.rate + 0.5))) end
 			end
 			st.rate = event.data.sampleRate
+			mixdown.formatChanged(document) -- MP3's High-Quality Mode follows the project's rate
 		end
 	end
 	for _, name in ipairs(queueEvents) do gnubase.on(name, st.follow) end

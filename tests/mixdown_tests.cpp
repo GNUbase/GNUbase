@@ -1124,6 +1124,22 @@ TEST_CASE("mixdown MP3 rates, bit rates and channels are checked before anything
 	CHECK(run(project.client, "mixdown.export", parameters({{"channelMode", "split"}})).at("files").size() == 6);
 }
 
+TEST_CASE("the MP3 high-quality mode chooses a rate when MP3 lacks the project's (#2412)", "[integration]")
+{
+	for (const auto& [projectRate, fileRate] : {std::pair{88200.0, 44100.0}, {96000.0, 48000.0}})
+	{
+		INFO(projectRate);
+		Session project;
+		run(project.client, "project.set", {{"sampleRate", projectRate}});
+		run(project.client, "audio.setDevice",
+			{{"sampleRate", projectRate}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+		const Read read =
+			readFile(project.exportedFile({{"format", "mp3"}, {"mp3HighQuality", true}, {"start", 0}, {"end", 6000}}));
+		CHECK(read.info.sampleRate == fileRate);
+		CHECK(read.info.frames == 3000);
+	}
+}
+
 TEST_CASE("mixdown Ogg Vorbis files have the surround channels in Vorbis's order (#2412)", "[integration]")
 {
 	Session project;

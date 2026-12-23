@@ -1304,8 +1304,16 @@ TEST_CASE("mixdown MP3 and Ogg Vorbis controls affect presets, queued jobs and e
 	CHECK(element(app, "#mixdown-mp3-bit-rate").at("value") == "128");
 	choose(app, "#mixdown-mp3-bit-rate", 3);
 	CHECK(element(app, "#mixdown-mp3-bit-rate").at("value") == "192");
+	// High-Quality Mode shows the rate that the file gets, not the one chosen before.
+	choose(app, "#mixdown-sample-rate", -2);
+	CHECK(element(app, "#mixdown-sample-rate").at("value") == "32000");
 	click(app, "#mixdown-mp3-high-quality");
 	CHECK(disabled("#mixdown-sample-rate"));
+	CHECK(element(app, "#mixdown-sample-rate").at("value") == "48000");
+	app.call("project.set", {{"sampleRate", 88200}});
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-sample-rate").at("value") == "44100"; }));
+	app.call("project.set", {{"sampleRate", 48000}});
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-sample-rate").at("value") == "48000"; }));
 	click(app, "#mixdown-mp3-high-quality");
 	CHECK(!disabled("#mixdown-sample-rate"));
 	click(app, "#mixdown-tags");

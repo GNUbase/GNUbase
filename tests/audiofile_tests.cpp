@@ -105,6 +105,56 @@ namespace
 		return text;
 	}
 
+	void writeBytes(const std::string& path, const std::string& bytes)
+	{
+		std::ofstream(std::filesystem::u8path(path), std::ios::binary) << bytes;
+	}
+
+	std::string allBytes(const std::string& path)
+	{
+		return head(path, static_cast<size_t>(std::filesystem::file_size(std::filesystem::u8path(path))));
+	}
+
+	// Where the pages of an Ogg file start, and its size at the end. A page's header has 27 bytes, the last one the
+	// number of the sizes that follow it, which add up to the page's data.
+	std::vector<size_t> oggPages(const std::string& bytes)
+	{
+		std::vector<size_t> starts{0};
+		while (starts.back() < bytes.size())
+		{
+			const size_t start = starts.back();
+			REQUIRE(bytes.compare(start, 4, "OggS") == 0);
+			const auto sizes = static_cast<size_t>(static_cast<unsigned char>(bytes.at(start + 26)));
+			size_t end = start + 27 + sizes;
+			for (size_t i = 0; i < sizes; ++i)
+				end += static_cast<unsigned char>(bytes.at(start + 27 + i));
+			starts.push_back(end);
+		}
+		return starts;
+	}
+
+	// Gives the Ogg page from start to end another granule position, the frame its audio ends at, and the checksum
+	// for it.
+	void setGranule(std::string& bytes, size_t start, size_t end, uint32_t granule)
+	{
+		const auto put = [&bytes](size_t at, uint32_t value)
+		{
+			for (size_t i = 0; i < 4; ++i)
+				bytes.at(at + i) = static_cast<char>((value >> (8U * i)) & 0xffU);
+		};
+		put(start + 6, granule);
+		put(start + 10, 0);
+		put(start + 22, 0);
+		uint32_t checksum = 0;
+		for (size_t i = start; i < end; ++i)
+		{
+			checksum ^= static_cast<uint32_t>(static_cast<unsigned char>(bytes.at(i))) << 24U;
+			for (int bit = 0; bit < 8; ++bit)
+				checksum = (checksum << 1U) ^ ((checksum >> 31U) != 0 ? 0x04c11db7U : 0U);
+		}
+		put(start + 22, checksum);
+	}
+
 	// The level of the difference between actual and expected relative to expected's, for lossy formats.
 	double relativeError(const std::vector<float>& actual, const std::vector<float>& expected)
 	{
@@ -228,6 +278,74 @@ TEST_CASE("MP3 and Ogg Vorbis files read back as the signal, with its exact leng
 		CHECK(reader->info().frames == 20001);
 		CHECK(relativeError(readAll(*reader).samples, audio.samples) < 0.05);
 	}
+}
+
+TEST_CASE("MP3 files of the lowest bit rates start late, as they have no room for the delay (#2412)", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string path = utf8(dir.path() / "low.mp3");
+	test::Audio audio = testSignal(2, 48000, 20001);
+	std::fill_n(audio.samples.begin(), 6, 0.0F); // the full-scale click
+	WriteOptions options;
+	options.format = AudioFormat::Mp3;
+	for (const auto& [bitRate, delay] : {std::pair<int, size_t>{56, 1105}, {64, 0}})
+	{
+		INFO(bitRate);
+		options.mp3BitRate = bitRate;
+		writeFile(path, audio, options);
+		const test::Audio read = readAll(path);
+		if (delay == 0)
+			CHECK(read.frames() == 20001);
+		REQUIRE(read.frames() >= 20001 + delay);
+		const auto start = read.samples.begin() + static_cast<std::ptrdiff_t>(delay * 2);
+		CHECK(relativeError({start, start + 40002}, audio.samples) < 0.05);
+	}
+}
+
+TEST_CASE(
+	"chained Ogg Vorbis streams are read up to one with other channels, damaged ones too (#2412)", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string path = utf8(dir.path() / "chained.ogg");
+	WriteOptions options;
+	options.format = AudioFormat::OggVorbis;
+	const std::string stereo = allBytes(dataFile("sine440.ogg")); // at 44.1 kHz, with another serial number
+	const int64_t stereoFrames = AudioFileReader::open(dataFile("sine440.ogg"))->info().frames;
+
+	writeFile(path, testSignal(2, 44100, 20001), options);
+	writeBytes(path, allBytes(path) + stereo);
+	CHECK(AudioFileReader::open(path)->info().frames == 20001 + stereoFrames);
+	const test::Audio both = readAll(path);
+	REQUIRE(static_cast<int64_t>(both.frames()) == 20001 + stereoFrames);
+	const std::vector<float> second(both.samples.begin() + 40002, both.samples.end());
+	CHECK(relativeError(second, readAll(dataFile("sine440.ogg")).samples) < 0.01);
+
+	writeFile(path, testSignal(6, 44100, 60000), options);
+	const std::string surround = allBytes(path);
+	writeBytes(path, surround + stereo);
+	CHECK(AudioFileReader::open(path)->info().frames == 60000);
+	CHECK(readAll(path).frames() == 60000);
+
+	// Without the second-to-last page, the position stays behind, so it doesn't tell where the stream ends.
+	std::vector<size_t> pages = oggPages(surround);
+	REQUIRE(pages.size() > 6);
+	const size_t last = pages.at(pages.size() - 2);
+	writeBytes(path, surround.substr(0, pages.at(pages.size() - 3)) + surround.substr(last) + stereo);
+	const auto damaged = AudioFileReader::open(path);
+	CHECK(damaged->info().frames == 60000);
+	const test::Audio rest = readAll(*damaged);
+	CHECK(rest.frames() > 30000);
+	CHECK(rest.frames() < 60000);
+	CHECK(damaged->read(std::vector<float>(6000).data(), 1000) == 0);
+
+	// Pages from the middle on that put the position past the end, which the last page has at 50000.
+	std::string wrong = surround;
+	for (size_t page = pages.size() / 2; pages.at(page) < last; ++page)
+		setGranule(wrong, pages.at(page), pages.at(page + 1), 90000);
+	setGranule(wrong, last, wrong.size(), 50000);
+	writeBytes(path, wrong);
+	CHECK(AudioFileReader::open(path)->info().frames == 50000);
+	CHECK(readAll(path).frames() <= 50000);
 }
 
 TEST_CASE("MP3 bit rate, Ogg Vorbis quality and tags reach the file (#2412)", "[integration]")

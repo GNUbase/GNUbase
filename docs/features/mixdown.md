@@ -70,12 +70,15 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   uses the existing FLAC encoder, with no new dependency. Quick export, render in place and recording keep their
   defaults.
 - **MP3 and Ogg Vorbis** (#2412, pp. 1498–1501). The lossy formats `mp3` and `ogg` are encoded from the 32-bit float
-  part file, so they ignore `sampleFormat` and `dither`. The files decode to exactly the export's length, at its level.
+  part file, so they ignore `sampleFormat` and `dither`. The files decode to exactly the export's length, at its level,
+    except at MP3's lowest bit rates.
   - MP3 (LAME) has a constant bit rate, `mp3BitRate` in kbit/s (default 128, which the manual calls good for stereo), and
     the sample rates 8000 to 48000 Hz of its three MPEG versions, each with its own bit rates. An MP3 file has one or two
     channels. A rate, bit rate or surround source that doesn't fit is refused before anything is written; Split Channels,
     Mono Downmix and L/R Channels from Surround make one that does. LAME turns the audio down by up to 5 % at the lower bit
     rates; the writer makes up for it. Its first frame tells decoders how much silence the encoder added.
+    At the lowest bit rates that frame is too small for it, so LAME leaves it out: for stereo at 44.1 and 48 kHz these
+    are 32 to 56 kbit/s. Such files start some 25 ms late and are longer than the export.
   - `mp3HighQuality` (High-Quality Mode, p. 1499) uses LAME's near-best, slower algorithms and chooses the sample rate
     itself, ignoring `sampleRate`: the project's, or 44.1 or 48 kHz if MP3 doesn't have that.
   - Ogg Vorbis (libvorbis) has a variable bit rate that follows `oggQuality`, a whole number from -1 to 10 (default 3), at
@@ -262,7 +265,7 @@ and export include this file. Unreadable preset entries are reported in `problem
 - **MP3 and Ogg Vorbis Options** in the same section: Bit Rate (initially 128 kBit/s) and High-Quality Mode for MP3,
   Quality for Ogg Vorbis, and Insert Tags with the Title, Artist, Album, Year, Genre, Track and Comment fields for both.
   Bit Depth and Dither are disabled for them. MP3 offers sample rates up to 48 kHz, a higher one changes to 44.1 or 48
-  kHz, and High-Quality Mode disables the choice. A bit rate that the sample rate doesn't have shows the engine's reason.
+  kHz, and High-Quality Mode disables the choice and shows the rate that the file will get. A bit rate that the sample rate doesn't have shows the engine's reason.
   The queue's details show the bit rate or quality instead of the bit depth. Presets and queued jobs restore all of it.
 - **Broadcast Wave** (p. 1496) enables the engine's existing WAV metadata. Description, Author and Reference initially
   show their preferences, read through `settings.get`; edits affect this export and queued jobs without changing the

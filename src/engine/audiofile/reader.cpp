@@ -393,13 +393,16 @@ namespace gnubase::engine
 				m_info.sampleRate = static_cast<double>(info.rate);
 				m_info.channels = info.channels;
 				// A file can chain streams: they are read up to one with other channels or another sample rate.
-				for (int link = 0; link < ov_streams(&m_vorbis); ++link)
+				for (; m_streams < ov_streams(&m_vorbis); ++m_streams)
 				{
-					const vorbis_info& next = *ov_info(&m_vorbis, link);
+					const vorbis_info& next = *ov_info(&m_vorbis, m_streams);
 					if (next.channels != info.channels || next.rate != info.rate)
 						break;
-					m_info.frames += ov_pcm_total(&m_vorbis, link);
+					m_info.frames += ov_pcm_total(&m_vorbis, m_streams);
 				}
+				// Opening a chained file whose first stream has a single page of audio leaves the position at its end.
+				if (ov_streams(&m_vorbis) > 1)
+					(void)ov_pcm_seek(&m_vorbis, 0);
 				// Vorbis I, section 4.3.9: preserve the decoder's order, whose LFE is last, unlike WAVE's.
 				constexpr std::array<std::array<uint32_t, 8>, 8> speakers{
 					{{4}, {1, 2}, {1, 4, 2}, {1, 2, 0x10, 0x20}, {1, 4, 2, 0x10, 0x20}, {1, 4, 2, 0x10, 0x20, 8},
@@ -416,7 +419,9 @@ namespace gnubase::engine
 			size_t read(float* buffer, size_t frames) override
 			{
 				const auto channels = static_cast<size_t>(m_info.channels);
-				frames = std::min(frames, static_cast<size_t>(m_info.frames - ov_pcm_tell(&m_vorbis)));
+				// In a damaged file the position can be wrong: past the end, or behind when the last stream ends.
+				frames = std::min(
+					frames, static_cast<size_t>(std::max<time::Samples>(m_info.frames - ov_pcm_tell(&m_vorbis), 0)));
 				size_t done = 0;
 				while (done < frames)
 				{
@@ -425,8 +430,8 @@ namespace gnubase::engine
 					const long got = ov_read_float(&m_vorbis, &planar, // NOLINT(google-runtime-int): its type
 						static_cast<int>(std::min<size_t>(frames - done, 4096)), &link);
 					if (got == OV_HOLE)
-						continue; // damaged data was skipped
-					if (got <= 0)
+						continue;                      // damaged data was skipped
+					if (got <= 0 || link >= m_streams) // a stream after the ones read may have fewer channels
 						break;
 					const auto count = static_cast<size_t>(got);
 					for (size_t c = 0; c < channels; ++c)
@@ -443,6 +448,7 @@ namespace gnubase::engine
 		private:
 			detail::File m_file;
 			OggVorbis_File m_vorbis{};
+			int m_streams = 0; // the chained streams that are read
 		};
 	}
 

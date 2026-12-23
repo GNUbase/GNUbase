@@ -15,6 +15,8 @@ local broadcastKeys = {"description", "author", "reference"}
 local tagKeys = {"title", "artist", "album", "year", "genre", "track", "comment"}
 -- MP3 has no higher sample rate, and these bit rates in kbit/s, not all at every sample rate: the engine says which.
 local mp3HighestRate = 48000
+local mp3Rates = {[8000] = true, [11025] = true, [12000] = true, [16000] = true, [22050] = true, [24000] = true,
+	[32000] = true, [44100] = true, [48000] = true}
 local mp3BitRates = {8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 320}
 
 -- Lists the offered sample rates up to highest (all without it), and rate itself, and selects rate.
@@ -90,11 +92,16 @@ function mixdown.formatChanged(document)
 	local format = valueOf(document, "mixdown-format")
 	local wave, mp3, lossy = format == "wav", format == "mp3", mixdown.lossy(format)
 	-- The list offers MP3 only its rates; a higher one becomes 44.1 or 48 kHz, whichever it is a multiple of.
-	local rate = tonumber(valueOf(document, "mixdown-sample-rate"))
-	if mp3 and rate and rate > mp3HighestRate then rate = rate % 11025 == 0 and 44100 or mp3HighestRate end
+	-- High-Quality Mode shows the rate that the engine takes: the project's, or one of these two if MP3 lacks it.
+	local st, highQuality = mixdown.queueState(document), mp3 and checked(document, "mixdown-mp3-high-quality")
+	local selected = tonumber(valueOf(document, "mixdown-sample-rate"))
+	local rate = highQuality and st.rate or selected
+	if mp3 and rate and (rate > mp3HighestRate or highQuality and not mp3Rates[rate]) then
+		rate = rate % 11025 == 0 and 44100 or mp3HighestRate
+	end
 	local highest = mp3 and mp3HighestRate or nil
-	if mixdown.queueState(document).ratesUpTo ~= highest then fillRates(document, rate, highest) end
-	enable(document, "mixdown-sample-rate", not (mp3 and checked(document, "mixdown-mp3-high-quality")))
+	if st.ratesUpTo ~= highest or rate ~= selected then fillRates(document, rate, highest) end
+	enable(document, "mixdown-sample-rate", not highQuality)
 	enable(document, "mixdown-bit-depth", not lossy)
 	mixdown.bitDepthChanged(document)
 	enable(document, "mixdown-mp3-bit-rate", mp3)
