@@ -396,6 +396,27 @@ TEST_CASE("an export through an external effect is refused instead of leaving it
 	CHECK(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>()).at("state") == "done");
 }
 
+TEST_CASE("a project preview through an external effect is refused instead of leaving it out", "[integration]")
+{
+	Rig rig;
+	rig.addEffect("Reverb");
+	const ObjectId channel = rig.addTrack();
+	const ObjectId slot = rig.insert(channel, "Reverb");
+	CHECK_THAT(reject(rig.client, "project.createPreview", Json::object()), ContainsSubstring("external effect"));
+	CHECK(run(rig.client, "project.preview").at("available") == false);
+
+	// On a track that another one's solo silences, it isn't missing from the preview.
+	const ObjectId other = rig.addTrack();
+	run(rig.client, "channel.set", {{"channel", other}, {"solo", true}});
+	run(rig.client, "project.createPreview");
+	run(rig.client, "channel.set", {{"channel", other}, {"solo", false}});
+	reject(rig.client, "project.createPreview", Json::object());
+
+	run(rig.client, "plugin.set", {{"slot", slot}, {"bypass", true}});
+	run(rig.client, "project.createPreview");
+	CHECK(run(rig.client, "project.preview").at("available") == true);
+}
+
 TEST_CASE("a render from inside a channel leaves out only the external effects after the point", "[integration]")
 {
 	Rig rig;

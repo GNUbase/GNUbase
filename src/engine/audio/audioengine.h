@@ -206,11 +206,12 @@ namespace gnubase::engine
 
 		// Command thread: the project's preview (reference manual pp. 132-133). renderPreview renders the main mix
 		// offline for seconds seconds from start samples, or from a middle section of the project without one, on the
-		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play. playPreview
+		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play, or with an
+		// external effect on the way (requireNoExternalEffects; project is the project's JSON). playPreview
 		// plays samples at sampleRate, named as file, on the device's first two outputs, replacing what played;
 		// stopPreview stops it; previewPlaying and previewFile say whether one plays and which. The preview belongs to
 		// the hub, not to the open project.
-		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start);
+		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start, const Json& project);
 		void playPreview(std::vector<float> samples, int channels, double sampleRate, std::string file);
 		void stopPreview();
 		bool previewPlaying() const { return m_preview.playing(); }
@@ -678,6 +679,10 @@ namespace gnubase::engine
 		// How the slot plugin's external effect meets the open device; none for another plugin, for an effect that
 		// isn't set up, or in a private render.
 		std::shared_ptr<const ExternalEffectSetup> externalSetup(const std::string& plugin) const;
+		// Command thread: an offline render has no hardware, so this fails if rendering one of objects from point would
+		// leave out an active external effect that isn't bypassed. project, its JSON, names the slot (mixdown.cpp).
+		void requireNoExternalEffects(const RenderSnapshot& snapshot, const Json& project,
+			const std::vector<ObjectId>& objects, const std::string& point) const;
 		// The external effects in the graph's slot nodes, with their gains, after attachSlots.
 		std::vector<ExternalEffect*> externalSlots(const graph::GraphDesc& desc) const;
 		// Audio thread, after the graph: the external effects' sends, or the click of a delay measurement.

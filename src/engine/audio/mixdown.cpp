@@ -1365,6 +1365,33 @@ namespace gnubase::engine
 			return result;
 		}
 	}
+	void AudioEngine::requireNoExternalEffects(const RenderSnapshot& snapshot, const Json& project,
+		const std::vector<ObjectId>& objects, const std::string& point) const
+	{
+		std::vector<std::pair<const RenderChannel*, const RenderSlot*>> external;
+		for (const RenderChannel& channel : snapshot.channels)
+			for (const RenderSlot& slot : channel.slots)
+				if (m_slots && slot.active && !slot.bypass && externalEffectName(slot.plugin) &&
+					(m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
+					external.emplace_back(&channel, &slot);
+		if (external.empty())
+			return;
+		// One may only be left out where no render would hold it. For each object that is one on another path, or one
+		// on the rendered channel itself after the point.
+		for (const ObjectId object : objects)
+		{
+			const std::set<ObjectId> upstream = upstreamObjects(snapshot, {object});
+			for (const auto& [channel, slot] : external)
+			{
+				const bool afterPoint =
+					channel->id == object && point != "output" && (point == "source" || !slot->preFader);
+				require(upstream.count(channel->id) == 0 || afterPoint,
+					slotName(project, slot->id) +
+						" is an external effect, which can't be rendered yet: bypass it, or record what it returns");
+			}
+		}
+	}
+
 	Jobs::Work AudioEngine::mixdownWork(
 		const Json& parameters, const Json& project, bool compileProject, std::shared_ptr<MixdownFiles> batch)
 	{
@@ -1473,7 +1500,6 @@ namespace gnubase::engine
 			for (const auto& path : channel.samples)
 				if (!path.empty())
 					paths.insert(path);
-		std::vector<std::pair<const RenderChannel*, const RenderSlot*>> external;
 		// The render needs the plugins that play live, and those still loading, which will (#725).
 		for (const auto& channel : prepared->snapshot.channels)
 		{
@@ -1482,32 +1508,11 @@ namespace gnubase::engine
 					m_slots->status(channel.instrumentSlot->id) == "loading"))
 				prepared->activeSlots.insert(channel.instrumentSlot->id);
 			for (const auto& slot : channel.slots)
-			{
-				if (!m_slots || !slot.active ||
-					(m_slots->status(slot.id) != "active" && m_slots->status(slot.id) != "loading"))
-					continue;
-				if (!externalEffectName(slot.plugin))
+				if (m_slots && slot.active && !externalEffectName(slot.plugin) &&
+					(m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
 					prepared->activeSlots.insert(slot.id);
-				else if (!slot.bypass)
-					external.emplace_back(&channel, &slot);
-			}
 		}
-		// The render has no hardware (#1867): an external effect may only be left out where no file would hold it. For
-		// each file that is one on another path, or one on the rendered channel itself after the point.
-		if (!external.empty())
-			for (const ObjectId object : objects)
-			{
-				const std::set<ObjectId> upstream = upstreamObjects(prepared->snapshot, {object});
-				for (const auto& [channel, slot] : external)
-				{
-					const bool afterPoint =
-						channel->id == object && fromPoint && (point == "source" || !slot->preFader);
-					require(upstream.count(channel->id) == 0 || afterPoint,
-						slotName(project, slot->id) +
-							" is an external effect, which can't be rendered yet: bypass it, or record what it "
-							"returns");
-				}
-			}
+		requireNoExternalEffects(prepared->snapshot, project, objects, point);
 		SampleLoader* samples = &m_sampleLoader;
 		const auto lease = std::make_shared<SampleLoader::Lease>(*samples, std::move(paths));
 		const auto sampleWait = m_offlineSampleWait.load();

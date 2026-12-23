@@ -5426,7 +5426,7 @@ namespace gnubase::engine
 			sequencer->setChase(chase);
 	}
 
-	PreviewAudio AudioEngine::renderPreview(double seconds, std::optional<time::Samples> start)
+	PreviewAudio AudioEngine::renderPreview(double seconds, std::optional<time::Samples> start, const Json& project)
 	{
 		require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
 		require(!m_transport.recording() && !m_transport.countingIn(), "stop recording first");
@@ -5440,6 +5440,7 @@ namespace gnubase::engine
 			"the device runs at " + std::to_string(std::lround(m_device->format().sampleRate)) +
 				" Hz, not at the project's sample rate of " + std::to_string(std::lround(snapshot.sampleRate)) +
 				" Hz; set the device to the project's sample rate");
+		requireNoExternalEffects(snapshot, project, {bus->id}, "output");
 		const audio::DeviceFormat& format = m_device->format();
 		PreviewAudio preview;
 		preview.sampleRate = snapshot.sampleRate;
