@@ -5660,6 +5660,9 @@ TEST_CASE("the Cue Sends section has a send for each of eight cue mixes, in the 
 
 TEST_CASE("a cue send takes two lines in a strip of the default width", "[ui]")
 {
+	// Borders are whole pixels, so at other scales than 1 they take more or less than their dp (#1865).
+	const double scale = GENERATE(1.0, 1.1, 1.5);
+	CAPTURE(scale);
 	test::UiApp app({1024, 684});
 	app.appUi().showProject();
 	const Added guitar = addTrack(app, "audio", "Guitar");
@@ -5673,7 +5676,11 @@ TEST_CASE("a cue send takes two lines in a strip of the default width", "[ui]")
 	click(app, window, "#mixer-layout-pane [setup-section=cueSends]");
 	app.ui().key(window, "Escape");
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section + " [cue='8']"), "hidden"); }));
+	const auto width = [&] { return element(app, window, section).at("box").at("width").get<double>(); };
 	app.ui().screenshot(window, {}); // lays the strips out
+	const double unscaled = width();
+	app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
+	REQUIRE(app.waitUntil([&] { return std::abs(width() - (unscaled * scale)) <= 2.0; }));
 
 	struct Box
 	{
@@ -5689,9 +5696,9 @@ TEST_CASE("a cue send takes two lines in a strip of the default width", "[ui]")
 		const double top = found.at("y").get<double>();
 		return Box{left, left + found.at("width").get<double>(), top, top + found.at("height").get<double>()};
 	};
-	// One after the other on one line.
+	// One after the other on one line. The boxes are in whole pixels, their position and size rounded separately.
 	const auto beside = [](const Box& left, const Box& right)
-	{ return left.right <= right.left + 0.5 && left.top < right.bottom && right.top < left.bottom; };
+	{ return left.right <= right.left + 1.0 && left.top < right.bottom && right.top < left.bottom; };
 	const Box whole = box(section);
 	for (const int slot : {1, 4})
 	{
@@ -5704,13 +5711,19 @@ TEST_CASE("a cue send takes two lines in a strip of the default width", "[ui]")
 		const Box level = box(param + "level\"]");
 		const Box pan = box(param + "pan\"]");
 		CHECK(beside(on, name));
-		CHECK(name.right - name.left >= 30.0);
-		CHECK(pre.top >= on.bottom);
+		CHECK(name.right - name.left >= 30.0 * scale);
+		CHECK(pre.top >= on.bottom - 1.0);
 		CHECK(beside(pre, level));
 		CHECK(beside(level, pan));
-		CHECK(pan.right <= whole.right - 10.0); // beside the scrollbar
-		CHECK(pan.bottom <= whole.bottom);      // four cue sends show without scrolling
+		CHECK(pan.right <= whole.right - (10.0 * scale)); // beside the scrollbar
+		CHECK(pan.bottom <= whole.bottom + 1.0);          // four cue sends show without scrolling
 	}
+
+	// The name stays beside the switch in the narrowest strip too.
+	const double wide = width();
+	app.call("mixer.set", {{"mixer", "window1"}, {"channelWidth", 1}});
+	REQUIRE(app.waitUntil([&] { return width() < wide; }));
+	CHECK(beside(box(section + " [param=\"cueSends.1.on\"]"), box(section + " [cue='1'] .mixer-cue-name")));
 }
 
 TEST_CASE("a cue send's pan is off where a mono channel plays into a mono cue mix", "[ui]")

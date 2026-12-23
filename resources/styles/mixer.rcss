@@ -271,10 +271,11 @@ menu input.mixer-find-search
 }
 
 /* The name stays beside the switch, also next to the scrollbar, and in a narrow strip the other controls go below them
-   together. */
+   together. The sizes leave a dp of slack, since at some UI scales the strip's border, in whole pixels, takes more than
+   its dp. */
 .mixer-cue-name
 {
-	flex: 1 1 35dp;
+	flex: 1 1 34dp;
 	min-width: 0;
 	white-space: nowrap;
 	overflow: hidden;
@@ -283,14 +284,15 @@ menu input.mixer-find-search
 
 [channel-width=1] .mixer-cue-name
 {
-	flex-basis: 15dp;
+	flex-basis: 14dp;
 }
 
-/* Pre, the level and the pan, smaller than in the other sections so that they fit on one line. */
+/* Pre, the level and the pan, smaller than in the other sections so that they fit on one line: 56dp, and one more so
+   that rounding doesn't wrap the pan. */
 .mixer-cue-controls
 {
 	display: flex;
-	flex: 0 1 56dp;
+	flex: 0 1 57dp;
 	flex-wrap: wrap;
 	align-items: center;
 }

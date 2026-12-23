@@ -53,9 +53,9 @@ the Control Room page of Audio Connections and the mixer's Cue Sends section. Th
   and off, then the cue mix's name, Pre (pre-fader), the level, up to the project's maximum volume, and the pan, which
   is disabled where a mono channel plays into a mono cue mix, and for every cue mix on a channel wider than stereo, such
   as 5.1. Ctrl-click sets the level to 0 dB and the pan to the center. A row comes and goes with its cue mix. In a
-  narrow strip, also one of the default width, a row has two lines: the switch and the name, and below them Pre, the
-  level and the pan. The controls send `channel.set` `cueSends`, a drag as one undo step, with the toolbar's Abs and
-  Q-Link. The section has room for four such rows, or for eight on one line in a wide strip, and scrolls to the others.
+  strip of the default width a row has two lines: the switch and the name, and below them Pre, the level and the pan.
+  The controls send `channel.set` `cueSends`, a drag as one undo step, with the toolbar's Abs and Q-Link. The section
+  has room for four such rows, or for eight on one line in a wide strip, and scrolls to the others.
 
 ## Not yet
 
