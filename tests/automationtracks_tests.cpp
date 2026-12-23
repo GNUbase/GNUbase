@@ -1562,6 +1562,174 @@ TEST_CASE("an automation track shows the trimmed curve over its curve while the 
 	CHECK(f.curve("automation-curve", volume).size() == 3);
 }
 
+// With Trim on, a volume automation track has the trim curve in its middle, 0 dB, on the scale of the curve below it,
+// and its tools edit that (reference manual p. 888, #2485).
+TEST_CASE("with Trim on, an automation track shows the trim curve in its middle and its tools edit it", "[ui]")
+{
+	Automation f;
+	const Json volume = f.show();
+	f.app.call("automationPoint.add",
+		{{"lane", volume},
+			{"points",
+				{{{"position", 0}, {"value", -12.0}, {"shape", "step"}},
+					{{"position", 192000}, {"value", -18.0}, {"shape", "step"}}}}});
+	f.settle(volume);
+	const std::string element = ".automation-lane[lane=\"" + volume.dump() + "\"]";
+	const auto trimming = [&] { return hasClass(elements(f.app, element).at(0), "trimming"); };
+	const auto trim = [&] { return f.lane(volume).at("trim"); };
+	CHECK_FALSE(trimming());
+	CHECK_FALSE(f.curveElement("trim-curve", volume).levelBefore());
+
+	f.app.call("automation.set", {{"trim", true}});
+	REQUIRE(f.app.waitUntil(trimming));
+	// No trim yet: a level line in the middle, over the curve as it plays.
+	CHECK(f.curveElement("trim-curve", volume).levelBefore() == std::optional<double>(0.5));
+	CHECK(f.curve("trim-curve", volume).empty());
+	CHECK(f.curve("automation-curve", volume).size() == 2);
+	CHECK(f.curve("trimmed-curve", volume).size() == 2);
+	const Json own = f.lane(volume).at("points");
+	const auto clear = [&]
+	{
+		f.app.call("automationLane.set", {{"lane", volume}, {"trim", Json::array()}});
+		f.settle(volume);
+	};
+
+	// A click adds a point, a drag moves it, Delete removes it.
+	{
+		f.clickAt(f.x(1.0), f.y(volume, 0.7)); // 0.2 of 66 dB
+		REQUIRE(f.app.waitUntil([&] { return trim().size() == 1; }));
+		CHECK(trim()[0].at("position").get<double>() == Approx(48000.0).margin(960.0));
+		CHECK(trim()[0].at("value").get<double>() == Approx(13.2).margin(1.7));
+		CHECK(f.lane(volume).at("read") == true); // a tool turns reading on (p. 873)
+		f.settle(volume);
+		const std::vector<ui::CurvePoint> shown = f.curve("trim-curve", volume);
+		REQUIRE(shown.size() == 1);
+		CHECK(shown[0].value == Approx(0.7).margin(0.03));
+
+		// The curve it plays follows a drag of the point, 0.3 of 66 dB down.
+		const auto from = trim()[0].at("value").get<double>();
+		const ui::Target press{"", 0, ui::Point{f.x(1.0), f.y(volume, 0.7)}};
+		const ui::Target to{"", 0, ui::Point{f.x(1.0), f.y(volume, 0.4)}};
+		f.app.ui().press(std::nullopt, press, ui::MouseButton::Left);
+		f.app.ui().move(std::nullopt, to);
+		f.app.shell().step(std::chrono::milliseconds(0));
+		const std::vector<ui::CurvePoint> dragged = f.curve("trimmed-curve", volume);
+		REQUIRE(dragged.size() == 3);
+		CHECK(dragged[1].value < dragged[0].value);
+		CHECK(trim()[0].at("value") == from); // set on the release
+		f.app.ui().release(std::nullopt, to, ui::MouseButton::Left);
+		REQUIRE(f.app.waitUntil([&] { return trim()[0].at("value").get<double>() < 0.0; }));
+		CHECK(trim()[0].at("value").get<double>() == Approx(from - 19.8).margin(1.7));
+		f.settle(volume);
+
+		CHECK(f.display.selectedPoints().at(volume.get<uint64_t>()).size() == 1);
+		f.app.keys().run("edit.delete", Json::object(), f.app.main(), nullptr);
+		REQUIRE(f.app.waitUntil([&] { return trim().empty(); }));
+	}
+
+	clear();
+	// A point past the track's edge keeps its value when it moves in time only.
+	{
+		f.app.call("automationPoint.add",
+			{{"lane", volume}, {"points", {{{"position", 48000}, {"value", -100.0}}}}, {"trim", true}});
+		f.settle(volume);
+		const int bottom = f.y(volume, 0.0) - 2;
+		f.drag(f.x(1.0), bottom, f.x(2.0), bottom);
+		REQUIRE(f.app.waitUntil([&] { return trim()[0].at("position").get<int64_t>() > 90000; }));
+		CHECK(trim()[0].at("value").get<double>() == Approx(-100.0));
+	}
+
+	clear();
+	// The line, erase and draw tools.
+	{
+		f.display.setTool(ui::Tool::Line);
+		f.display.setLineMode(ui::LineMode::Line);
+		f.drag(f.x(1.0), f.y(volume, 0.5), f.x(3.0), f.y(volume, 0.7));
+		REQUIRE(f.app.waitUntil([&] { return trim().size() == 2; }));
+		CHECK(trim()[0].at("value").get<double>() == Approx(0.0).margin(1.7));
+		CHECK(trim()[1].at("value").get<double>() == Approx(13.2).margin(1.7));
+		f.settle(volume);
+
+		// The Bézier handle bends the trim curve's segment ("Trim also works with bézier automation curves").
+		f.display.setTool(ui::Tool::ObjectSelection);
+		const auto handle = [&] { return f.curveElement("trim-curve", volume).bendHandle(); };
+		f.hover(f.x(2.0), f.y(volume, 0.6));
+		REQUIRE(f.app.waitUntil([&] { return handle() == std::optional<size_t>(0); }));
+		f.drag(f.x(2.0), f.y(volume, 0.6), f.x(2.0), f.y(volume, 0.7));
+		REQUIRE(f.app.waitUntil([&] { return trim()[0].at("shape") == "curve"; }));
+		f.settle(volume);
+
+		f.display.setTool(ui::Tool::Erase);
+		f.clickAt(f.x(3.0), f.y(volume, 0.7));
+		REQUIRE(f.app.waitUntil([&] { return trim().size() == 1; }));
+		f.settle(volume);
+		f.display.setTool(ui::Tool::Draw);
+		f.clickAt(f.x(2.0), f.y(volume, 0.3));
+		REQUIRE(f.app.waitUntil([&] { return trim().size() == 2; }));
+		CHECK(trim()[1].at("value").get<double>() == Approx(-13.2).margin(1.7));
+		f.display.setTool(ui::Tool::ObjectSelection);
+	}
+
+	clear();
+	// A drag of the curve itself moves all of it up or down, from the project start.
+	{
+		const auto position = [&] { return f.app.call("history.get").at("position").get<int64_t>(); };
+		int64_t before = position();
+		f.drag(f.x(2.0), f.y(volume, 0.5), f.x(2.5), f.y(volume, 0.6));
+		REQUIRE(f.app.waitUntil([&] { return trim().size() == 1; }));
+		CHECK(position() == before + 1);
+		CHECK(trim()[0].at("position") == 0);
+		CHECK(trim()[0].at("value").get<double>() == Approx(6.6).margin(1.7));
+		f.settle(volume);
+
+		// A second one moves the points there are, and adds none.
+		const auto first = trim()[0].at("value").get<double>();
+		f.clickAt(f.x(3.0), f.y(volume, 0.8));
+		REQUIRE(f.app.waitUntil([&] { return trim().size() == 2; }));
+		f.settle(volume);
+		const auto second = trim()[1].at("value").get<double>();
+		before = position();
+		f.drag(f.x(1.0), f.y(volume, 0.5 + (first / 66.0)), f.x(1.0), f.y(volume, 0.3 + (first / 66.0)));
+		REQUIRE(f.app.waitUntil([&] { return trim()[0].at("value").get<double>() < 0.0; }));
+		CHECK(position() == before + 1);
+		REQUIRE(trim().size() == 2);
+		CHECK(trim()[0].at("value").get<double>() == Approx(first - 13.2).margin(1.7));
+		CHECK(second - trim()[1].at("value").get<double>() ==
+			Approx(first - trim()[0].at("value").get<double>()).margin(1e-6));
+	}
+
+	// A pan lane's tools edit its points.
+	{
+		const Json pan =
+			f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "pan"}}}}).at("lane").at("id");
+		REQUIRE(f.app.waitUntil([&] { return f.display.project().at("automation").size() == 2; }));
+		f.display.showAutomationTargets(f.track, {{{"type", "pan"}}});
+		REQUIRE(f.app.waitUntil([&] { return f.display.laneAutomation().size() == 3; }));
+		f.app.shell().step(std::chrono::milliseconds(0));
+		f.clickAt(f.x(1.0), f.y(pan, 0.7));
+		REQUIRE(f.app.waitUntil([&] { return f.lane(pan).at("points").size() == 1; }));
+	}
+
+	CHECK(f.lane(volume).at("points") == own); // the original data stays (p. 888)
+
+	// A track's own Trim says it too. With Trim off the tools edit the points again; the trim curve stays in what the
+	// lane plays.
+	f.app.call("automation.set", {{"trim", false}});
+	REQUIRE(f.app.waitUntil([&] { return !trimming(); }));
+	CHECK(f.curve("trim-curve", volume).empty());
+	CHECK_FALSE(f.curveElement("trim-curve", volume).levelBefore());
+	f.app.call("track.set", {{"track", f.track}, {"trimAutomation", true}});
+	REQUIRE(f.app.waitUntil(trimming));
+	CHECK(f.curve("trim-curve", volume).size() == trim().size());
+	f.app.call("track.set", {{"track", f.track}, {"trimAutomation", false}});
+	REQUIRE(f.app.waitUntil([&] { return !trimming(); }));
+	const size_t trims = trim().size();
+	f.display.setTool(ui::Tool::Draw);
+	f.clickAt(f.x(3.0), f.y(volume, 0.2));
+	REQUIRE(f.app.waitUntil([&] { return f.lane(volume).at("points").size() == 3; }));
+	CHECK(trim().size() == trims);
+}
+
 TEST_CASE("a channel's volume automation track shows the curve it plays through its VCA fader (p. 519)", "[ui]")
 {
 	Automation f;
@@ -1680,7 +1848,7 @@ TEST_CASE("a linear automation segment's Bezier handle bends it, previews and re
 	CHECK(step() == before + 1); // the reset's, none of the sideways drag's
 	f.settle(volume);
 
-	// Not while Trim is on, which edits the trim curve: for the track or for all.
+	// Not on the lane's own curve while Trim is on, for the track or for all: the tools edit the trim curve then.
 	f.app.call("track.set", {{"track", f.track}, {"trimAutomation", true}});
 	REQUIRE(f.app.waitUntil(
 		[&]
