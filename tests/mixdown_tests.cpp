@@ -17,6 +17,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -27,6 +28,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -143,7 +145,7 @@ namespace
 		}
 
 		// Distinct, non-cancelling audio per speaker, routed without format conversion.
-		std::pair<ObjectId, ObjectId> addFormatTrack(const std::string& format)
+		std::pair<ObjectId, ObjectId> addFormatTrack(const std::string& format, float step = 1.0F / 1024.0F)
 		{
 			const ChannelFormat arrangement = formatFromName(format).value_or(ChannelFormat::None);
 			REQUIRE(arrangement != ChannelFormat::None);
@@ -152,7 +154,8 @@ namespace
 			audio.channels = channels;
 			for (int frame = 0; frame < 6000; ++frame)
 				for (int c = 0; c < channels; ++c)
-					audio.samples.push_back(static_cast<float>((frame % 127) + c + 1) / 1024.0F);
+					audio.samples.push_back(
+						(static_cast<float>(frame % 127) / 1024.0F) + (static_cast<float>(c + 1) * step));
 			const fs::path file = media.path() / "speakers.wav";
 			gnubase::test::writeWav(file, audio);
 			const Json mediaId = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id");
@@ -1061,6 +1064,107 @@ TEST_CASE("mixdown FLAC compression changes encoded size without changing audio"
 	CHECK(firstDifference(readFile(fast).samples, readFile(small).samples) == -1);
 }
 
+TEST_CASE("a mixdown is written as MP3 or Ogg Vorbis with the sound of the WAV file (#2412)", "[integration]")
+{
+	Session project;
+	project.addTrack("Ramp", 0);
+	const Json range = {{"start", 0}, {"end", 6000}};
+	Json parameters = range;
+	parameters["sampleFormat"] = "float32";
+	const Read reference = readFile(project.exportedFile(parameters));
+	for (const auto& [format, expected, extension] :
+		{std::tuple{"mp3", AudioFormat::Mp3, ".mp3"}, {"ogg", AudioFormat::OggVorbis, ".ogg"}})
+	{
+		INFO(format);
+		parameters = range;
+		parameters["format"] = format;
+		parameters["dither"] = true; // ignored, as sampleFormat is
+		parameters["tags"] = {{"title", "Ramp up"}};
+		const std::string path = project.exportedFile(parameters);
+		CHECK_THAT(path, EndsWith(extension));
+		const Read read = readFile(path);
+		CHECK(read.info.format == expected);
+		CHECK(read.info.sampleRate == 48000.0);
+		CHECK(read.info.frames == 6000);
+		REQUIRE(read.samples.size() == reference.samples.size());
+		double error = 0.0;
+		double level = 0.0;
+		for (size_t i = 0; i < read.samples.size(); ++i)
+		{
+			error += std::pow(static_cast<double>(read.samples[i]) - reference.samples[i], 2.0);
+			level += std::pow(static_cast<double>(reference.samples[i]), 2.0);
+		}
+		CHECK(std::sqrt(error / level) < 0.05);
+		std::ifstream file(fs::u8path(path), std::ios::binary);
+		const std::string bytes{std::istreambuf_iterator<char>(file), {}};
+		CHECK_THAT(bytes, ContainsSubstring("Ramp up"));
+	}
+}
+
+TEST_CASE("mixdown MP3 rates, bit rates and channels are checked before anything is written (#2412)", "[integration]")
+{
+	Session project;
+	const auto bus = project.addFormatTrack("5.1").second;
+	const auto parameters = [&](const Json& more)
+	{
+		Json result = {{"format", "mp3"}, {"channels", {bus}}, {"start", 0}, {"end", 6000}, {"name", "mix"},
+			{"channelMode", "leftRight"}, {"folder", (project.folder.path() / "new").u8string()}};
+		result.update(more);
+		return result;
+	};
+	const auto rejected = [&](const Json& more) { return reject(project.client, "mixdown.export", parameters(more)); };
+	CHECK_THAT(rejected({{"channelMode", "interleaved"}}), ContainsSubstring("more than two channels"));
+	CHECK_THAT(rejected({{"sampleRate", 96000}}), ContainsSubstring("sample rate"));
+	CHECK_THAT(rejected({{"mp3BitRate", 144}}), ContainsSubstring("144 kbit/s"));
+	CHECK_THAT(rejected({{"sampleRate", 22050}, {"mp3BitRate", 320}}), ContainsSubstring("320 kbit/s"));
+	CHECK(!fs::exists(project.folder.path() / "new"));
+	Json queued = parameters({{"channelMode", "interleaved"}});
+	CHECK_THAT(
+		reject(project.client, "mixdown.queueAdd", {{"settings", queued}}), ContainsSubstring("at most two channels"));
+
+	// The high-quality mode takes a rate that MP3 has and not the one asked for (reference manual p. 1499).
+	const Json files =
+		run(project.client, "mixdown.export", parameters({{"sampleRate", 96000}, {"mp3HighQuality", true}}))
+			.at("files");
+	CHECK(readFile(files.at(0).at("path").get<std::string>()).info.sampleRate == 48000.0);
+	CHECK(run(project.client, "mixdown.export", parameters({{"channelMode", "split"}})).at("files").size() == 6);
+}
+
+TEST_CASE("the MP3 high-quality mode chooses a rate when MP3 lacks the project's (#2412)", "[integration]")
+{
+	for (const auto& [projectRate, fileRate] : {std::pair{88200.0, 44100.0}, {96000.0, 48000.0}})
+	{
+		INFO(projectRate);
+		Session project;
+		run(project.client, "project.set", {{"sampleRate", projectRate}});
+		run(project.client, "audio.setDevice",
+			{{"sampleRate", projectRate}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+		const Read read =
+			readFile(project.exportedFile({{"format", "mp3"}, {"mp3HighQuality", true}, {"start", 0}, {"end", 6000}}));
+		CHECK(read.info.sampleRate == fileRate);
+		CHECK(read.info.frames == 3000);
+	}
+}
+
+TEST_CASE("mixdown Ogg Vorbis files have the surround channels in Vorbis's order (#2412)", "[integration]")
+{
+	Session project;
+	constexpr float step = 0.1F; // each speaker's level is this much above the one before
+	const auto bus = project.addFormatTrack("5.1", step).second;
+	const Read read = readFile(
+		project.exportedFile({{"format", "ogg"}, {"oggQuality", 8}, {"channels", {bus}}, {"start", 0}, {"end", 6000}}));
+	REQUIRE(read.info.channels == 6);
+	const std::array<int, 6> sources{0, 2, 1, 4, 5, 3}; // L C R Ls Rs LFE in the project's L R C LFE Ls Rs
+	for (size_t channel = 0; channel < sources.size(); ++channel)
+	{
+		INFO(channel);
+		double mean = 0.0;
+		for (size_t frame = 1000; frame < 5000; ++frame)
+			mean += read.samples[(frame * 6) + channel] / 4000.0;
+		CHECK(std::abs(mean - (63.0 / 1024.0) - ((sources.at(channel) + 1) * step)) < step / 4.0);
+	}
+}
+
 TEST_CASE("mixdown format options validate and survive presets saved queues and serial rendering", "[integration]")
 {
 	Session project;
@@ -1069,8 +1173,12 @@ TEST_CASE("mixdown format options validate and survive presets saved queues and 
 		{"channelMode", "interleaved"}, {"waveExtensible", false}, {"rf64", false}};
 	const Json flac = {{"format", "flac"}, {"sampleRate", 48000}, {"sampleFormat", "int24"},
 		{"channelMode", "interleaved"}, {"flacCompression", 8}};
+	const Json mp3 = {{"format", "mp3"}, {"sampleRate", 44100}, {"sampleFormat", "int24"}, {"channelMode", "mono"},
+		{"mp3BitRate", 96}, {"mp3HighQuality", false}, {"tags", {{"title", "Song"}, {"track", "3"}}}};
+	const Json ogg = {{"format", "ogg"}, {"sampleRate", 48000}, {"sampleFormat", "int24"},
+		{"channelMode", "interleaved"}, {"oggQuality", -1}};
 	int index = 0;
-	for (const Json& format : {wave, flac})
+	for (const Json& format : {wave, flac, mp3, ogg})
 	{
 		const auto name = "Format " + std::to_string(++index);
 		CHECK(run(project.client, "mixdown.saveFormatPreset", {{"name", name}, {"settings", format}})
@@ -1090,10 +1198,14 @@ TEST_CASE("mixdown format options validate and survive presets saved queues and 
 	const Json job = gnubase::test::waitForJob(project.client, started.at("job").at("id").get<uint64_t>());
 	INFO(job.dump());
 	REQUIRE(job.at("state") == "done");
-	CHECK(job.at("result").at("entries").size() == 2);
+	CHECK(job.at("result").at("entries").size() == 4);
 	for (const Json& bad : {Json{{"format", "aiff"}, {"rf64", false}},
 			 Json{{"format", "flac"}, {"waveExtensible", false}}, Json{{"format", "wav"}, {"flacCompression", 5}},
-			 Json{{"format", "flac"}, {"flacCompression", -1}}, Json{{"format", "flac"}, {"flacCompression", 9}}})
+			 Json{{"format", "flac"}, {"flacCompression", -1}}, Json{{"format", "flac"}, {"flacCompression", 9}},
+			 Json{{"format", "ogg"}, {"mp3BitRate", 128}}, Json{{"format", "wav"}, {"mp3HighQuality", true}},
+			 Json{{"format", "mp3"}, {"mp3BitRate", 100}}, Json{{"format", "mp3"}, {"oggQuality", 3}},
+			 Json{{"format", "ogg"}, {"oggQuality", 11}}, Json{{"format", "flac"}, {"tags", {{"title", "Song"}}}},
+			 Json{{"format", "mp3"}, {"tags", {{"composer", "Me"}}}}})
 	{
 		Json settings = wave;
 		settings.erase("waveExtensible");

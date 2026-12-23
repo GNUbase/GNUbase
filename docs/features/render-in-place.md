@@ -179,8 +179,15 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   the groups and effect channels its file holds already (tested: the files are bit-identical to the main mix with the
   other tracks muted, at 0 dB and at the bus's fader). The notes that other tracks send into a rendered instrument
   through MIDI sends stay in it: a MIDI track that sends into a soloed one is heard, and an instrument track's MIDI send
-  plays while solo silences its audio (tested, also for a freeze while soloed). While it renders, the groups and effect
-  channels on the path and the busses are locked too (tested).
+  plays while solo silences its audio (tested, also for a freeze while soloed). So do the notes that a layered
+  instrument's source plays into a rendered layer (tested). While it renders, the groups and effect channels on the
+  path, the busses, and the tracks that play into the rendered one with their events and parts are locked too (tested).
+- A plugin whose side-chain input the track plays or sends into (#74) is on the complete signal path with its channel,
+  whose own events, parts or freeze file stay out of the file and aren't locked. An instrument may let the audio
+  through only while a note plays (p. 996), so the notes of a hosted instrument that the audio goes into, directly,
+  through other channels or as a side-chain source, are in the file: those of its own parts and of the tracks that play
+  it, MIDI tracks too, which solo silences live, also when `events` or `mode` selects the rendered track's events. The
+  tracks that play it are locked with their parts (tested).
 - `sourceTracks` (p. 1473): `keep` (the default), `mute`, `disable` or `remove` the tracks it rendered.
   `hideSourceTracks` (p. 1473) hides them in the project window, unless they are removed, with `trackVisibility.set`,
   whose changes are settings, not undo steps: undoing the render leaves them hidden. `sourceEvents: mute` (p. 1476,
