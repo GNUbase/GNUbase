@@ -317,9 +317,8 @@ follows `plugin.presetsChanged`; Rename and Default are disabled, and Remove onl
 ## Remaining work
 
 The engine now records parameter edits for existing write-enabled lanes. Enabling instrument Write without an existing
-lane and creating lanes on first write remain, as does automation recording through the rack's `quickControl.set`
-controls, which currently set static values. The automation engine, its write modes and the automation panel are outside
-this slice; #122, #123 and #195 remain open with partial work merged.
+lane and creating lanes on first write remain. The automation engine, its write modes and the automation panel are
+outside this slice; #122, #123 and #195 remain open with partial work merged.
 
 Third-party instruments are offered in the instrument selector and the add track and Add Rack Instrument dialogs, and
 the engine hosts plugin instruments in `channel.set`, `track.add` and `instrument.createRack` (#73), with their
