@@ -336,8 +336,8 @@ namespace gnubase::engine
 		// Command thread: what to play from the next block of its graph on (MidiSequence::generation). Indexes the
 		// notes for chasing, and makes the MIDI effects its slots hold, keeping those that play in the same slot as
 		// before, unless an effect before them in their chain is new or gone: they would hold notes whose note-offs
-		// they never get (#1157).
-		void setSequence(std::unique_ptr<MidiSequence> sequence);
+		// they never get (#1157). blocks: the graphs a block may still run, which keep theirs.
+		void setSequence(std::unique_ptr<MidiSequence> sequence, rt::BlockGenerations blocks = {});
 
 		// Command thread: what jumps chase from the next block on. Nothing until set.
 		void setChase(const MidiChase& chase) noexcept;
@@ -545,7 +545,7 @@ namespace gnubase::engine
 		// after them. Their factory.
 		MidiEffectHost m_host;
 		std::shared_ptr<plugin::Factory> m_factory;
-		rt::SnapshotPublisher<MidiSequence> m_sequence;
+		rt::GenerationPublisher<MidiSequence> m_sequence;
 		std::atomic<uint8_t> m_chase{0};                // MidiChase as flags
 		std::array<int64_t, 2 * g_notes> m_ends{};      // where each sounding note ends
 		std::array<uint16_t, 2 * g_notes> m_sounding{}; // the sounding notes, as channel * 128 + pitch, in order

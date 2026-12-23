@@ -561,7 +561,7 @@ namespace gnubase::engine
 		}
 	}
 
-	void MidiSequencer::setSequence(std::unique_ptr<MidiSequence> sequence)
+	void MidiSequencer::setSequence(std::unique_ptr<MidiSequence> sequence, rt::BlockGenerations blocks)
 	{
 		// Notes of no length don't play, so they don't take the place of an earlier note of their pitch either.
 		indexByKind(
@@ -719,7 +719,7 @@ namespace gnubase::engine
 			unmodified->liveInput = sequence->liveInput;
 			unmodified->drumInput = sequence->drumInput;
 			unmodified->articulations = sequence->articulations;
-			m_pre->setSequence(std::move(unmodified));
+			m_pre->setSequence(std::move(unmodified), blocks);
 			sequence->pre = m_pre;
 		}
 		// Only what plays from the input counts: a slot renamed or recolored in the setup stays selected.
@@ -739,7 +739,7 @@ namespace gnubase::engine
 		}
 		sequence->slotsSerial = m_slotsSerial;
 		sequence->serial = ++m_sequenceSerial;
-		m_sequence.publish(std::move(sequence));
+		m_sequence.publish(std::move(sequence), blocks);
 	}
 
 	void MidiSequencer::prepare(double sampleRate, uint32_t maxFrames)

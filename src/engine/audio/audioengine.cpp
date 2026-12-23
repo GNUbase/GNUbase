@@ -1179,6 +1179,10 @@ namespace gnubase::engine
 			inFlight = std::async(std::launch::async, [this, frames] { m_dummy->render(*this, frames); });
 			took.wait();
 		}
+		// Read once: a block that takes a graph after this takes the newest one or a later one.
+		const uint64_t newest = m_programs ? m_programs->latest().generation : 0;
+		const Program* playing = m_programs ? m_programs->used() : nullptr;
+		m_blocks = {playing != nullptr ? playing->generation : newest, newest};
 		const uint64_t generation = ++m_generation;
 		attachSlots(snapshot, desc);
 		attachMidi(snapshot, desc, generation);
@@ -1869,7 +1873,7 @@ namespace gnubase::engine
 				for (const ObjectId source : sources[channel.id])
 					if (!routed.at(source)->muted || m_channelStates.count(source) != 0)
 						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence, true));
-			sequencer->setSequence(std::move(sequence));
+			sequencer->setSequence(std::move(sequence), m_blocks);
 			sequencer->setChase(m_chase);
 			sequencers[channel.id] = sequencer;
 			// A track keeps its input transformer once it had rules, so the notes they changed end where they sound.
@@ -1994,7 +1998,7 @@ namespace gnubase::engine
 					if (!automation->sameContent(state->automation.latest()))
 					{
 						automation->generation = generation;
-						state->automation.setAutomation(std::move(automation));
+						state->automation.setAutomation(std::move(automation), m_blocks);
 					}
 					auto strip = std::make_shared<ChannelStrip>(state,
 						std::make_shared<MidiSendTap>(sequencers.at(channel.id), s), Panning{}, std::nullopt,
@@ -2258,7 +2262,7 @@ namespace gnubase::engine
 			if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
 			{
 				automation->generation = m_generation;
-				state->automation.setAutomation(std::move(automation));
+				state->automation.setAutomation(std::move(automation), m_blocks);
 			}
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
@@ -2515,7 +2519,7 @@ namespace gnubase::engine
 				if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
 				{
 					automation->generation = m_generation;
-					state->automation.setAutomation(std::move(automation));
+					state->automation.setAutomation(std::move(automation), m_blocks);
 				}
 				const bool lookAhead = renderBus.sections.limiter.on ||
 					std::any_of(renderBus.automation.begin(), renderBus.automation.end(),

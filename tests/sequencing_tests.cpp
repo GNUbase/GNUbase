@@ -1860,13 +1860,16 @@ TEST_CASE(
 	CHECK(controllersPlayed(song.client, false).empty());
 }
 
-TEST_CASE("a MIDI track heard again and routed to another instrument in one change is heard there, also while a block "
-		  "of the graph from before is in flight",
+TEST_CASE("a MIDI track heard again, also routed to another instrument in the same change, is heard there, also while "
+		  "a block of the graph from before is in flight or another change follows at once",
 	"[integration]")
 {
 	// Silent by its mute button, by another track's solo, or disabled; the change that ends it reroutes the track.
 	const std::string silentBy = GENERATE("mute", "solo", "disabled");
-	CAPTURE(silentBy);
+	const bool rerouted = GENERATE(true, false);
+	// Another change, whose graph is built while a block of the first one's runs, before any other block of it did.
+	const bool followed = GENERATE(false, true);
+	CAPTURE(silentBy, rerouted, followed);
 	Song song(64);
 	const ObjectId channel = channelOf(song.client, song.midi);
 	// The MIDI track starts on an instrument track made after it, and moves to the song's: in the graph from before,
@@ -1892,19 +1895,37 @@ TEST_CASE("a MIDI track heard again and routed to another instrument in one chan
 	CHECK(controllersPlayed(song.client).empty());
 
 	// Heard again after playback moved while it was silent: the block of the graph from before sends nothing, and the
-	// new instrument gets the channel's values and then the part's, chased.
-	const ObjectId target = channelOf(song.client, song.instrument);
-	song.engine.renderAcrossNextGraph(64);
+	// instrument gets the channel's values and then the part's, chased, once.
+	const ObjectId target = channelOf(song.client, rerouted ? song.instrument : other);
+	const auto changed = [channel, target, rerouted](Json parameters)
+	{
+		parameters["channel"] = channel;
+		if (rerouted)
+			parameters["output"] = target;
+		return parameters;
+	};
+	if (!followed)
+		song.engine.renderAcrossNextGraph(64);
 	if (silentBy == "mute")
-		run(song.client, "channel.set", {{"channel", channel}, {"mute", false}, {"output", target}});
+	{
+		run(song.client, "channel.set", changed({{"mute", false}}));
+	}
 	else if (silentBy == "solo")
-		run(song.client, "channel.set", {{"channel", channel}, {"solo", true}, {"output", target}});
+	{
+		run(song.client, "channel.set", changed({{"solo", true}}));
+	}
 	else
-		run(song.client, "history.transaction",
-			{{"description", "Enable and reroute"},
-				{"commands",
-					{{{"command", "track.set"}, {"parameters", {{"track", song.midi}, {"enabled", true}}}},
-						{{"command", "channel.set"}, {"parameters", {{"channel", channel}, {"output", target}}}}}}});
+	{
+		Json commands = {{{"command", "track.set"}, {"parameters", {{"track", song.midi}, {"enabled", true}}}}};
+		if (rerouted)
+			commands.push_back({{"command", "channel.set"}, {"parameters", changed({})}});
+		run(song.client, "history.transaction", {{"description", "Enable"}, {"commands", commands}});
+	}
+	if (followed)
+	{
+		song.engine.renderAcrossNextGraph(64);
+		run(song.client, "track.add", {{"type", "audio"}});
+	}
 	run(song.client, "audio.render", {{"frames", 64}});
 	const Json capture = run(song.client, "midi.capture");
 	ControllerBytes sent;
@@ -1913,7 +1934,11 @@ TEST_CASE("a MIDI track heard again and routed to another instrument in one chan
 		CHECK(message.at("channel") == target); // the instrument from before gets nothing
 		sent.push_back(message.at("bytes").get<std::vector<int>>());
 	}
-	CHECK(sent == ControllerBytes{{0xC0, 5}, {0xB0, 7, 50}, {0xB0, 10, 20}, {0xC0, 9}, {0xB0, 7, 127}});
+	ControllerBytes expected{{0xC0, 5}, {0xB0, 7, 50}, {0xB0, 10, 20}, {0xC0, 9}, {0xB0, 7, 127}};
+	// With the other change, the block in flight already plays the graph that hears the track, and so its note.
+	if (followed)
+		expected.insert(expected.end(), {{0x90, 60, 102}, {0x80, 60, 0}});
+	CHECK(sent == expected);
 }
 
 TEST_CASE("unmuting a MIDI track sends its values also where another track of the instrument sent later ones",

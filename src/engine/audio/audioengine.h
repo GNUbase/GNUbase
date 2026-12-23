@@ -858,6 +858,7 @@ namespace gnubase::engine
 
 		std::unique_ptr<rt::SnapshotPublisher<Program>> m_programs;
 		uint64_t m_generation = 0;          // the newest program's
+		rt::BlockGenerations m_blocks;      // the graphs a block may still run, as the newest build found them
 		std::atomic<uint64_t> m_started{0}; // the newest program the audio thread started
 		uint64_t m_running = 0;             // audio thread: the program it runs
 		std::atomic<bool> m_deviceRunning{false};

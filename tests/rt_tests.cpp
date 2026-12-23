@@ -279,7 +279,7 @@ TEST_CASE("SnapshotPublisher hands the newest snapshot to the reader", "[unit]")
 	CHECK(publisher.acquire().value == 3);
 }
 
-TEST_CASE("SnapshotPublisher keeps a reader of an older generation on the snapshot it has", "[unit]")
+TEST_CASE("GenerationPublisher gives a reader the newest snapshot that is not for a later generation", "[unit]")
 {
 	const auto made = [](int value, uint64_t generation)
 	{
@@ -289,21 +289,26 @@ TEST_CASE("SnapshotPublisher keeps a reader of an older generation on the snapsh
 	};
 	g_liveSnapshots = 0;
 	{
-		SnapshotPublisher<Snapshot> publisher(made(1, 1));
-		publisher.publish(made(2, 2));
-		// A reader that has none yet takes the newest, also one made for a later generation.
-		CHECK(publisher.acquire(1).value == 2);
-		publisher.publish(made(3, 3));
-		CHECK(publisher.acquire(2).value == 2);
-		CHECK(publisher.held().value == 2);
-		CHECK(publisher.used()->value == 2);
-		CHECK(publisher.taking() == nullptr);
-		publisher.publish(made(4, 4));
-		CHECK(publisher.acquire(3).value == 2);
-		CHECK(g_liveSnapshots == 2); // 2, which the reader has, and 4
+		GenerationPublisher<Snapshot> publisher(made(1, 1));
+		publisher.publish(made(2, 2), {1, 1});
+		CHECK(publisher.acquire(1).value == 1);
+		CHECK(publisher.held().value == 1);
+		CHECK(publisher.used()->value == 1);
+		// The block of generation 1 is still in flight.
+		publisher.publish(made(3, 3), {1, 2});
+		publisher.publish(made(4, 4), {1, 3});
+		CHECK(publisher.acquire(3).value == 3); // also when it never had that one
 		CHECK(publisher.acquire(4).value == 4);
-		publisher.collect();
-		CHECK(g_liveSnapshots == 1);
+		CHECK(publisher.latest().value == 4);
+		// Blocks of generations 3 and 4 are left: the ones before are freed.
+		publisher.publish(made(5, 5), {3, 4});
+		publisher.publish(made(6, 6), {4, 5});
+		CHECK(publisher.kept({5, 6})[0]->value == 6);
+		CHECK(publisher.kept({5, 6})[1]->value == 5);
+		CHECK(publisher.acquire(5).value == 5);
+		publisher.publish(made(7, 7), {6, 6});
+		// 7 and the 6 of those blocks, and 6, 5 and 4 in the node the reader has.
+		CHECK(g_liveSnapshots == 4);
 	}
 	CHECK(g_liveSnapshots == 0);
 }

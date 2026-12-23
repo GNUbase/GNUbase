@@ -170,8 +170,8 @@ namespace gnubase::engine
 		AutomationPlayer();
 
 		// Command thread: what to play from the next block of its graph on (ChannelAutomation::generation). Gives it
-		// the next revision.
-		void setAutomation(std::unique_ptr<ChannelAutomation> automation);
+		// the next revision. blocks: the graphs a block may still run, which keep theirs.
+		void setAutomation(std::unique_ptr<ChannelAutomation> automation, rt::BlockGenerations blocks = {});
 
 		// Command thread: the automation last set.
 		const ChannelAutomation& latest() const { return m_automation.latest(); }
@@ -215,7 +215,7 @@ namespace gnubase::engine
 			ObjectId midiOutput = 0, bool chaseSendLevels = false) noexcept;
 
 	private:
-		rt::SnapshotPublisher<ChannelAutomation> m_automation;
+		rt::GenerationPublisher<ChannelAutomation> m_automation;
 		std::bitset<g_sendControls> m_readingSends; // audio thread, from the automation actually playing
 		uint64_t m_revision = 0;                    // command thread: the last revision given
 		// Command thread: the program lanes and the MIDI lanes, with their revisions, of the automation that isn't
