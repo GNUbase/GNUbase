@@ -52,7 +52,7 @@
 		end
 	</script>
 </head>
-<body data-i18n-document-title="inserts.presetSaveTitle">
+<body data-i18n-help="help.dialog.insertPreset" data-i18n-document-title="inserts.presetSaveTitle">
 	<dialog id="insert-preset-dialog">
 		<div class="dialog-titlebar" data-i18n="inserts.presetSaveTitle"/>
 		<div class="row">

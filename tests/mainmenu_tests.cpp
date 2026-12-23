@@ -734,13 +734,13 @@ TEST_CASE("each input of the UI automation runs the shell's input handler once, 
 	test::FakeUi fake({{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1080}, 1.0F}});
 	const ui::Window& window = fake.shell.open(ui::WindowSpec{});
 	Rml::ElementDocument* document = window.context().LoadDocumentFromMemory(
-		R"(<rml><head><style>body { width: 100%; height: 100%; }</style></head><body/></rml>)");
+		R"(<rml><head><style>body { width: 100%; height: 100%; }</style></head><body><input type="text" id="field"/></body></rml>)");
 	REQUIRE(document != nullptr);
 	document->Show();
 	document->Focus();
 	for (const char* type : {"mousemove", "mousedown", "mouseup", "click", "mousescroll", "keydown", "keyup",
 			 "textinput", ui::g_fileDropEvent})
-		document->AddEventListener(type, &recorder);
+		document->AddEventListener(type, &recorder, true); // text fields stop text input from bubbling
 	fake.shell.onUnusedKey(
 		[&happened](ui::Window& /*window*/, const ui::KeyPress& /*keys*/) { happened.emplace_back("unused key"); });
 	fake.shell.onKeyReleased(
@@ -787,6 +787,7 @@ TEST_CASE("each input of the UI automation runs the shell's input handler once, 
 	handledAfter({"keydown", "unused key"});
 	automation.key(std::nullopt, "F2", ui::KeyAction::Up);
 	handledAfter({"keyup", "key released"});
+	REQUIRE(document->GetElementById("field")->Focus()); // text goes only into a text field
 	automation.text(std::nullopt, "a");
 	handledAfter({"textinput"});
 	automation.drop(std::nullopt, point(150, 100), {"/music/kick.wav"});

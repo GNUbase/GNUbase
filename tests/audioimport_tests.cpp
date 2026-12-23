@@ -419,6 +419,48 @@ TEST_CASE("audioFile.import always converts MP3 and Ogg Vorbis files to WAV file
 		utf8(song.media / "song-3.wav"));
 }
 
+TEST_CASE("audioFile.import converts AAC files in M4A containers and ADTS streams to WAV files at their length",
+	"[integration]")
+{
+	SavedProject song;
+	fs::create_directories(song.library);
+	fs::copy_file(dataFile("aac-stereo-48000.m4a"), song.library / "voice.m4a");
+	fs::copy_file(dataFile("aac-stereo-44100.aac"), song.library / "raw.aac");
+	const std::vector<std::string> files{utf8(song.library / "voice.m4a"), utf8(song.library / "raw.aac")};
+	const Json result = importAudio(song.client, {{"files", files}});
+	const Json project = run(song.client, "project.get");
+
+	// As the MP3 and Ogg Vorbis files: 32-bit float WAV files at their own sample rate with the signal they decode to,
+	// without the encoder's delay and padding; the clips and tracks keep the names of the files imported.
+	const std::vector<std::pair<double, int64_t>> expected{{48000.0, 12000}, {44100.0, 11264}};
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		const std::string stem = fs::u8path(files[i]).stem().u8string();
+		INFO(stem);
+		const std::string wav = utf8(song.media / (stem + ".wav"));
+		const Json media = byId(project.at("media"), result.at("media")[i]);
+		CHECK(media.at("path") == wav);
+		CHECK(media.at("sampleRate") == expected[i].first);
+		CHECK(media.at("length") == expected[i].second);
+		const AudioFileInfo info = AudioFileReader::open(wav)->info();
+		CHECK(info.format == AudioFormat::Wav);
+		CHECK(info.sampleFormat == SampleFormat::Float32);
+		CHECK(info.frames == expected[i].second);
+		CHECK(readAll(wav) == readAll(files[i]));
+		const Json event = byId(project.at("audioEvents"), result.at("events")[i]);
+		CHECK(byId(project.at("clips"), event.at("clip")).at("name") == stem);
+	}
+
+	// A file that is cut off fails the import with the reason, and leaves nothing behind.
+	std::vector<char> cut(fs::file_size(song.library / "voice.m4a") / 2);
+	std::ifstream(song.library / "voice.m4a", std::ios::binary)
+		.read(cut.data(), static_cast<std::streamsize>(cut.size()));
+	std::ofstream(song.library / "cut.m4a", std::ios::binary)
+		.write(cut.data(), static_cast<std::streamsize>(cut.size()));
+	CHECK_THAT(importFailed(song.client, {{"files", {utf8(song.library / "cut.m4a")}}}), ContainsSubstring("cut off"));
+	CHECK(!fs::exists(song.media / "cut.wav"));
+}
+
 TEST_CASE("audioFile.import converts MP3 and Ogg Vorbis files of an unsaved project into its recordings folder",
 	"[integration]")
 {
@@ -903,9 +945,9 @@ namespace
 	// to the OMF file is one no clip plays.
 	void writeOmf(const fs::path& path, const std::vector<uint8_t>& kick, bool bigEndian, bool referenceLists,
 		bool wideOffsets = false, bool objectFirst = false, bool classLast = false,
-		bool referenceListAfterValue = false)
+		bool referenceListAfterValue = false, bool large = false)
 	{
-		OmfWriter omf(bigEndian, referenceLists, wideOffsets, objectFirst, classLast, referenceListAfterValue);
+		OmfWriter omf(bigEndian, referenceLists, wideOffsets, objectFirst, classLast, referenceListAfterValue, large);
 		const auto kind = [&omf](const char* id)
 		{
 			const uint32_t definition = omf.add("DDEF");
@@ -1079,24 +1121,29 @@ TEST_CASE("omfFile.import puts the clips of an OMF file's audio tracks on new tr
 	CHECK(media.at("events").empty());
 }
 
-TEST_CASE("omfFile.import reads 8-byte value offsets, reference list IDs before values and object-first references",
+TEST_CASE("omfFile.import reads 8-byte value offsets, reference list IDs before values, object-first references and "
+		  "the form of files of 4 GiB or more",
 	"[integration]")
 {
 	const bool bigEndian = GENERATE(false, true);
-	INFO("big-endian " << bigEndian);
+	// The form of files of 4 GiB or more (#2793): the 48-byte label and 8-byte offsets and lengths.
+	const bool large = GENERATE(false, true);
+	INFO("big-endian " << bigEndian << ", large " << large);
 	const test::TempDir dir;
 	writeFile(dir.path() / "source" / "kick.wav", 48000, 1);
 	writeFile(dir.path() / "mix" / "snare.wav", 44100, 2, 44100.0);
 	writeFile(dir.path() / "mix" / "hat.wav", 4800, 1);
 	const std::vector<uint8_t> kick = fileBytes(dir.path() / "source" / "kick.wav");
 	const std::string file = utf8(dir.path() / "mix" / "mix.omf");
-	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, true, true, true, true);
+	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, true, true, true, true, false, large);
 
 	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
 	Client client(engine);
 	const Json result = run(client, "omfFile.import", {{"file", file}});
 	REQUIRE(result.at("tracks").size() == 2);
 	REQUIRE(result.at("events").size() == 3);
+	// The embedded kick, written in two pieces.
+	CHECK(fileBytes(dir.path() / "settings" / "Recordings" / "kick.wav") == kick);
 	const Json project = run(client, "project.get");
 	struct Expected
 	{

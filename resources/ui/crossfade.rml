@@ -1194,7 +1194,7 @@
 	</script>
 	<script src="fade-waves.lua"/>
 </head>
-<body onshow="Crossfade.load(document)" onunload="Crossfade.close()"
+<body data-i18n-help="help.dialog.crossfade" onshow="Crossfade.load(document)" onunload="Crossfade.close()"
 	data-i18n-document-title="crossfadeEditor.title">
 	<dialog id="crossfade-editor">
 		<div class="dialog-titlebar" data-i18n="crossfadeEditor.title">Crossfade</div>

@@ -39,7 +39,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="gridSettings.title">
+<body data-i18n-help="help.dialog.pitchbendGridSettings" data-i18n-document-title="gridSettings.title">
 	<dialog id="pitchbend-grid-dialog">
 		<div class="dialog-titlebar" data-i18n="gridSettings.title">Grid Settings</div>
 		<div class="row"><input type="checkbox" id="grid-show"/><label for="grid-show" data-i18n="gridSettings.showGrid">Show Semitones Grid</label></div>

@@ -50,12 +50,17 @@ namespace gnubase::engine
 
 		// Command thread: plays the subject from position on, streamed from its clips, up to end (exclusive, a
 		// position of source's playlist), then nothing until stop. channels: the main mix's; maxFrames: the device's
-		// block size. together: further tracks that play with source, each from its own playlist.
+		// block size. together: further tracks that play with source, each from its own playlist. loop: from end on it
+		// goes back to position without a gap, until stop; the stretch is then at least shortestLoop long.
 		void play(const Subject& subject, const Playback::Track& source, std::map<ObjectId, std::string> mediaPaths,
 			double sampleRate, time::Samples position, time::Samples end, int channels, uint32_t maxFrames,
 			float level = 1.0f,
 			std::optional<std::vector<std::pair<time::Samples, time::Samples>>> sections = std::nullopt,
-			const std::vector<Playback::Track>& together = {});
+			const std::vector<Playback::Track>& together = {}, bool loop = false);
+
+		// The shortest stretch play loops, in samples: each pass needs disk streams of its own, and a track has only
+		// so many for the passes in a block and those cued ahead.
+		static time::Samples shortestLoop(double sampleRate, uint32_t maxFrames);
 
 		// Command thread: plays the subject from where the audio thread got to in the last scrub of it (where that
 		// one starts if it hasn't played yet), to position, forwards or backwards, in seconds (default: the time since
@@ -83,6 +88,8 @@ namespace gnubase::engine
 		// Command thread: what is auditioned (both 0 for nothing), and whether it scrubs.
 		const Subject& subject() const { return m_subject; }
 		bool scrubbing() const { return m_scrubbing; }
+		// Command thread: whether what plays loops.
+		bool looping() const { return m_looping; }
 
 		// Any thread but the audio thread: positions the disk streams of the tracks that play, ahead of the audio
 		// thread while it reads them (reading), else exactly where it plays next (offline rendering, between blocks).
@@ -115,6 +122,7 @@ namespace gnubase::engine
 			std::vector<std::shared_ptr<TrackPlayer>> players;
 			time::Samples start = 0;
 			time::Samples end = 0;
+			bool loop = false; // from end back to start, on and on
 			uint32_t maxFrames = 0;
 			float level = 1.0f;
 			std::optional<std::vector<std::pair<time::Samples, time::Samples>>> sections;
@@ -134,6 +142,7 @@ namespace gnubase::engine
 		// Command side.
 		Subject m_subject;
 		bool m_scrubbing = false;
+		bool m_looping = false;
 		// The last scrub: from and to, in frames frames (0 for none: to is where the next one starts), and the serial
 		// of its state.
 		time::Samples m_scrubFrom = 0;
@@ -144,10 +153,11 @@ namespace gnubase::engine
 		std::map<ObjectId, std::unique_ptr<AudioFileReader>> m_readers; // while scrubbing; null where opening failed
 		std::map<ObjectId, std::string> m_readerPaths;                  // the media files m_readers were opened from
 		uint64_t m_serial = 0;
-		std::mutex m_mutex; // guards what cue reads: whether it plays, the serial and start of its state
+		std::mutex m_mutex; // guards what cue reads: whether it plays, the serial, start and loop of its state
 		bool m_cuePlaying = false;
 		uint64_t m_cueSerial = 0;
 		time::Samples m_cueStart = 0;
+		TransportSettings m_cueSettings; // cycles over what loops
 
 		rt::SnapshotPublisher<State> m_states;
 		// Audio thread.

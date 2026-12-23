@@ -444,7 +444,7 @@
 		end
 	</script>
 </head>
-<body onshow="MidiFunction.load(document)" data-i18n-document-title="midiFunctions.title">
+<body data-i18n-help="help.dialog.midiFunction" onshow="MidiFunction.load(document)" data-i18n-document-title="midiFunctions.title">
 	<dialog id="midi-function">
 		<div class="dialog-titlebar" id="midi-function-title" data-i18n="midiFunctions.title">MIDI Function</div>
 		<div id="midi-function-fields"/>

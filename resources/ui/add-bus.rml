@@ -110,7 +110,7 @@
 		end
 	</script>
 </head>
-<body onshow="AddBus.load(document)" onunload="AddBus.close()" data-i18n-document-title="bus.addTitle">
+<body data-i18n-help="help.dialog.addBus" onshow="AddBus.load(document)" onunload="AddBus.close()" data-i18n-document-title="bus.addTitle">
 	<dialog id="add-bus">
 		<div class="dialog-titlebar" id="add-bus-title" data-i18n="bus.addTitle"/>
 		<div class="connections-row"><span data-i18n="bus.configuration"/>

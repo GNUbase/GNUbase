@@ -54,7 +54,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="zoomPresets.title">
+<body data-i18n-help="help.dialog.zoomPresets" data-i18n-document-title="zoomPresets.title">
 	<dialog id="zoom-presets-dialog">
 		<div class="dialog-titlebar" data-i18n="zoomPresets.title"/>
 		<div id="zoom-presets-list"/>

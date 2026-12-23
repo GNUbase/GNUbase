@@ -88,7 +88,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="hub.title">
+<body data-i18n-help="help.dialog.hubSettings" data-i18n-document-title="hub.title">
 	<dialog id="hub-settings-dialog">
 		<div class="dialog-titlebar" data-i18n="hub.title">Hub Settings</div>
 		<h2 data-i18n="hub.projectLocation">Project Location</h2>
