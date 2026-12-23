@@ -251,8 +251,7 @@ namespace gnubase::app
 			{"zoom.outVertically", "Makes the project window's tracks lower.", "Shift+G"},
 			{"zoom.full",
 				"Shows the whole project in the project window, or the whole range of the focused key, drum, audio "
-				"part "
-				"or sample editor.",
+				"part or sample editor.",
 				"Shift+F"},
 			{"zoom.undo",
 				"Undoes the last zoom of the project window or the focused key, drum, audio part or sample editor.",
