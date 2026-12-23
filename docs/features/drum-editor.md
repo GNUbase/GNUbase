@@ -178,9 +178,9 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   also when it is released outside the editor. A click that hardly moves deletes only the note clicked, not the
   doubles and close flams under the mouse. The object selection tool's double click does the same: in the empty grid
   it inserts, with a drag to the right at every step of the grid; on a note it deletes it, with a drag to the right
-  and Snap on (which Ctrl/Cmd switches over) the sound's notes up to the release. A move goes from row to row in the list's
-  order, and with Alt (Opt) held at the press it copies the notes there (p. 1141, #2897). Duplicate, Repeat, the
-  nudges, Select, the zoom and tool keys and Snap work as in the key editor ([key-editor.md](key-editor.md),
+  and Snap on (which Ctrl/Cmd switches over) the sound's notes up to the release. A move goes from row to row in the
+  list's order, and with Alt (Opt) held at the press it copies the notes there (p. 1141, #2897). Duplicate, Repeat,
+  the nudges, Select, the zoom and tool keys and Snap work as in the key editor ([key-editor.md](key-editor.md),
   [key-commands.md](key-commands.md)). While a drag inserts (p. 1241), up or down changes the new notes' velocity by
   one step of 127 per dp counted from 4 dp once the mouse went up or down that far, so that a click that slips keeps
   Insert Velocity and every value past it can be reached, and `.key-editor-velocity` shows it beside the notes; with
