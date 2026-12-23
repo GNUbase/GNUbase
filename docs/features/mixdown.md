@@ -53,7 +53,7 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   project's, so both export commands refuse while the device runs at another rate than the project.
 - **Files.** `folder` is created if needed, once the command has checked the device, the recording, the sample rate
   and the channels, so a refusal leaves no new folder. One channel's file is `name` with the format's extension (`.wav`,
-  `.aif`, `.flac`); several are `name - <channel name>`, the track's or bus's name, with characters that file systems
+  `.aif`, `.flac`, `.mp3`, `.ogg`); several are `name - <channel name>`, the track's or bus's name, with characters that file systems
   refuse replaced by `_`. `conflicts` `unique` (the default) takes `name (2)`, `name (3)` and so on while a name is
   taken, by an existing file or by another file of the same export (p. 1482, Create Unique File Name); `overwrite`
   replaces existing files.
@@ -69,6 +69,22 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   encoding work for compression and leaves decoded audio unchanged. Other file types refuse these options. The writer
   uses the existing FLAC encoder, with no new dependency. Quick export, render in place and recording keep their
   defaults.
+- **MP3 and Ogg Vorbis** (#2412, pp. 1498–1501). The lossy formats `mp3` and `ogg` are encoded from the 32-bit float
+  part file, so they ignore `sampleFormat` and `dither`. The files decode to exactly the export's length, at its level.
+  - MP3 (LAME) has a constant bit rate, `mp3BitRate` in kbit/s (default 128, which the manual calls good for stereo), and
+    the sample rates 8000 to 48000 Hz of its three MPEG versions, each with its own bit rates. An MP3 file has one or two
+    channels. A rate, bit rate or surround source that doesn't fit is refused before anything is written; Split Channels,
+    Mono Downmix and L/R Channels from Surround make one that does. LAME turns the audio down by up to 5 % at the lower bit
+    rates; the writer makes up for it. Its first frame tells decoders how much silence the encoder added.
+  - `mp3HighQuality` (High-Quality Mode, p. 1499) uses LAME's near-best, slower algorithms and chooses the sample rate
+    itself, ignoring `sampleRate`: the project's, or 44.1 or 48 kHz if MP3 doesn't have that.
+  - Ogg Vorbis (libvorbis) has a variable bit rate that follows `oggQuality`, a whole number from -1 to 10 (default 3), at
+    sample rates up to 200 kHz. Surround files store their speakers in Vorbis's order, such as L C R Ls Rs LFE; an LFE
+    channel keeps only its low frequencies. A layout that Vorbis doesn't have, such as LRCS, uses the same order, but
+    players take its channels for those of the layout that Vorbis has with as many.
+  - `tags` has the texts `title`, `artist`, `album`, `year`, `genre`, `track` and `comment`, for both formats: an
+    ID3v2.4 tag with UTF-8 texts in MP3 files, comments (`TITLE`, `DATE`, `TRACKNUMBER` and so on) in Ogg Vorbis files.
+    Empty ones are left out. Other formats refuse them.
 - **Broadcast Wave chunk** (#580, p. 1615). `broadcastWave` gives WAV files a bext chunk. Its `description`, `author`
   and `reference` default to the Broadcast Wave strings of the preferences (`audio.broadcastDescription`,
   `audio.broadcastAuthor`, `audio.broadcastReference`, [recording.md](recording.md)) and are cut to their fields' 256,
@@ -136,7 +152,7 @@ The engine stores up to 20 ordered export definitions with the project (pp. 1490
 DAWproject container. `mixdown.queueGet` returns `{entries}`; each entry has `settings`, using `mixdown.export`'s
 parameters, and `projectSampleRate`, the rate in which its range's sample positions were captured. Adding requires an
 explicit folder, name, channel list, start and end. The folder becomes absolute; omitted format, bit depth, output
-sample rate, channel mode, conflict policy, dither, render point, tail and format-specific WAV/FLAC options get their
+sample rate, channel mode, conflict policy, dither, render point, tail and the format's own options get their
 current defaults. Enabled Broadcast Wave metadata captures missing description, author and reference strings from the
 preferences. Later locator, preference or project sample rate changes leave these saved definitions unchanged.
 
@@ -177,7 +193,7 @@ graph or transport.
 
 `mixdown.formatPresets` lists user presets (reference manual pp. 1501–1502), each with `name`, `factory` (false) and
 `settings`: `format`, `sampleRate`, `sampleFormat`, `channelMode`, optional `broadcastWave` strings, WAV compatibility
-flags and FLAC compression. The four core format fields are required. The settings use the export command's schema and
+flags, FLAC compression, MP3 and Ogg Vorbis options and `tags`. The four core format fields are required. The settings use the export command's schema and
 format checks, so incompatible bit depths, unsupported formats and metadata on a non-WAV format are refused. A preset
 can be used without the UI by adding its settings to an export's name, folder, channels and range. It captures no
 project references, processing options or paths.
@@ -243,6 +259,11 @@ and export include this file. Unreadable preset entries are reported in `problem
   controls and omit their parameters. Selecting a preset or queued job restores its options, with defaults for older
   definitions; edits select Custom Settings. Queue updates preserve the displayed options, and changing the file type
   removes options that no longer apply. The section scrolls with the dialog on smaller windows.
+- **MP3 and Ogg Vorbis Options** in the same section: Bit Rate (initially 128 kBit/s) and High-Quality Mode for MP3,
+  Quality for Ogg Vorbis, and Insert Tags with the Title, Artist, Album, Year, Genre, Track and Comment fields for both.
+  Bit Depth and Dither are disabled for them. MP3 offers sample rates up to 48 kHz, a higher one changes to 44.1 or 48
+  kHz, and High-Quality Mode disables the choice. A bit rate that the sample rate doesn't have shows the engine's reason.
+  The queue's details show the bit rate or quality instead of the bit depth. Presets and queued jobs restore all of it.
 - **Broadcast Wave** (p. 1496) enables the engine's existing WAV metadata. Description, Author and Reference initially
   show their preferences, read through `settings.get`; edits affect this export and queued jobs without changing the
   preferences. Other file types disable these controls and omit the chunk. Selecting a saved job restores its strings.
@@ -281,8 +302,7 @@ and export include this file. Unreadable preset entries are reported in `problem
 
 ## Not yet
 
-- MP3 and Ogg Vorbis files, deferred to #2412 in M19 by the maintainer because they need encoders as new dependencies
-  (pp. 1498, 1500). No encoder libraries are added here. Also pending: 8-bit files.
+- 8-bit files.
 - Meters updating during a real-time export (Update Display, p. 1486) and external effects and instruments, which a
   private render doesn't reach.
 - Cycle marker and arranger ranges (p. 1480), and the Effects choices for several channels: dry, and through groups,
@@ -386,3 +406,8 @@ round-trip presets and saved queue definitions, and execute a mixed-format seria
 checks captured WAV defaults. Separate small-window cases in `tests/mixdown_ui_tests.cpp` test the WAV and FLAC views,
 including disabled controls, preset recall, Custom Settings, queued definitions, switching file types and exported FLAC
 audio, in Debug and Release.
+
+The MP3 and Ogg Vorbis cases (#2412) in `tests/audiofile_tests.cpp` read files back and compare them with the signal and
+its exact length, and check bit rate, quality and tags in the file. Those in `tests/mixdown_tests.cpp` compare exports with
+the WAV export, check the speaker order of a 5.1 Ogg Vorbis file, and that unsuitable settings are refused before a folder
+is made. The one in `tests/mixdown_ui_tests.cpp` sets the options in the dialog, a preset and queued jobs, and exports.
