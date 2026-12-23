@@ -11,8 +11,51 @@ local function enable(document, id, value)
 	local control = document:GetElementById(id)
 	if value then control:RemoveAttribute("disabled") else control:SetAttribute("disabled", "") end
 end
+local broadcastKeys = {"description", "author", "reference"}
+local tagKeys = {"title", "artist", "album", "year", "genre", "track", "comment"}
+-- MP3 has no higher sample rate, and these bit rates in kbit/s, not all at every sample rate: the engine says which.
+local mp3HighestRate = 48000
+local mp3BitRates = {8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 320}
+
+-- Lists the offered sample rates up to highest (all without it), and rate itself, and selects rate.
+local function fillRates(document, rate, highest)
+	local st = mixdown.queueState(document)
+	local filling = st.formatFilling
+	st.formatFilling = true
+	local select = Element.As.ElementFormControlSelect(document:GetElementById("mixdown-sample-rate"))
+	select:RemoveAll()
+	local rates, selection = {}, nil
+	for _, value in ipairs(mixdown.sampleRates) do
+		if not highest or value <= highest then rates[#rates + 1] = value end
+		if value == rate and rates[#rates] == rate then selection = #rates end
+	end
+	if not selection then rates[#rates + 1] = rate; selection = #rates end
+	for _, value in ipairs(rates) do
+		local text = mixdown.numberText(value)
+		select:Add(escape(gnubase.ui.translate{id="mixdown.hz", arguments={value=text}}), text)
+	end
+	select.selection = selection
+	st.ratesUpTo, st.formatFilling = highest, filling
+end
+
 local function message(document, value)
 	document:GetElementById("mixdown-message").inner_rml = escape(value or "")
+end
+
+function mixdown.lossy(format) return format == "mp3" or format == "ogg" end
+
+function mixdown.bitRateText(rate)
+	return gnubase.ui.translate{id="mixdown.kilobits", arguments={value=mixdown.numberText(rate)}}
+end
+
+-- What the export queue shows for a file's bit depth: of the lossy formats, the bit rate or the quality.
+function mixdown.depthText(settings)
+	if settings.format == "mp3" then return mixdown.bitRateText(settings.mp3BitRate) end
+	if settings.format == "ogg" then
+		return gnubase.ui.translate{id="mixdown.oggQualityValue",
+			arguments={value=mixdown.numberText(settings.oggQuality)}}
+	end
+	return mixdown.choiceLabel(mixdown.bitDepths, settings.sampleFormat)
 end
 
 function mixdown.fileSettings(document)
@@ -21,7 +64,7 @@ function mixdown.fileSettings(document)
 		sampleFormat = valueOf(document, "mixdown-bit-depth"), channelMode = valueOf(document, "mixdown-channel-mode")}
 	if settings.format == "wav" and checked(document, "mixdown-broadcast-wave") then
 		settings.broadcastWave = {}
-		for _, key in ipairs({"description", "author", "reference"}) do
+		for _, key in ipairs(broadcastKeys) do
 			settings.broadcastWave[key] = valueOf(document, "mixdown-broadcast-" .. key)
 		end
 	end
@@ -30,17 +73,42 @@ function mixdown.fileSettings(document)
 		settings.rf64 = not checked(document, "mixdown-no-rf64")
 	elseif settings.format == "flac" then
 		settings.flacCompression = tonumber(valueOf(document, "mixdown-flac-compression"))
+	elseif settings.format == "mp3" then
+		settings.mp3BitRate = tonumber(valueOf(document, "mixdown-mp3-bit-rate"))
+		settings.mp3HighQuality = checked(document, "mixdown-mp3-high-quality")
+	elseif settings.format == "ogg" then
+		settings.oggQuality = tonumber(valueOf(document, "mixdown-ogg-quality"))
+	end
+	if mixdown.lossy(settings.format) and checked(document, "mixdown-tags") then
+		settings.tags = {}
+		for _, key in ipairs(tagKeys) do settings.tags[key] = valueOf(document, "mixdown-tag-" .. key) end
 	end
 	return settings
 end
 
 function mixdown.formatChanged(document)
-	local wave = valueOf(document, "mixdown-format") == "wav"
+	local format = valueOf(document, "mixdown-format")
+	local wave, mp3, lossy = format == "wav", format == "mp3", mixdown.lossy(format)
+	-- The list offers MP3 only its rates; a higher one becomes 44.1 or 48 kHz, whichever it is a multiple of.
+	local rate = tonumber(valueOf(document, "mixdown-sample-rate"))
+	if mp3 and rate and rate > mp3HighestRate then rate = rate % 11025 == 0 and 44100 or mp3HighestRate end
+	local highest = mp3 and mp3HighestRate or nil
+	if mixdown.queueState(document).ratesUpTo ~= highest then fillRates(document, rate, highest) end
+	enable(document, "mixdown-sample-rate", not (mp3 and checked(document, "mixdown-mp3-high-quality")))
+	enable(document, "mixdown-bit-depth", not lossy)
+	mixdown.bitDepthChanged(document)
+	enable(document, "mixdown-mp3-bit-rate", mp3)
+	enable(document, "mixdown-mp3-high-quality", mp3)
+	enable(document, "mixdown-ogg-quality", format == "ogg")
+	enable(document, "mixdown-tags", lossy)
+	for _, key in ipairs(tagKeys) do
+		enable(document, "mixdown-tag-" .. key, lossy and checked(document, "mixdown-tags"))
+	end
 	enable(document, "mixdown-broadcast-wave", wave)
 	enable(document, "mixdown-no-extensible", wave)
 	enable(document, "mixdown-no-rf64", wave)
-	enable(document, "mixdown-flac-compression", valueOf(document, "mixdown-format") == "flac")
-	for _, key in ipairs({"description", "author", "reference"}) do
+	enable(document, "mixdown-flac-compression", format == "flac")
+	for _, key in ipairs(broadcastKeys) do
 		enable(document, "mixdown-broadcast-" .. key, wave and checked(document, "mixdown-broadcast-wave"))
 	end
 end
@@ -51,29 +119,23 @@ function mixdown.applyFormat(document, settings)
 	for id, key in pairs({format = "format", ["bit-depth"] = "sampleFormat", ["channel-mode"] = "channelMode"}) do
 		set(document, "mixdown-" .. id, settings[key])
 	end
-	local select = Element.As.ElementFormControlSelect(document:GetElementById("mixdown-sample-rate"))
-	select:RemoveAll()
-	local found = false
-	for index, rate in ipairs(mixdown.sampleRates) do
-		local value = mixdown.numberText(rate)
-		select:Add(escape(gnubase.ui.translate{id="mixdown.hz", arguments={value=value}}), value)
-		if rate == settings.sampleRate then select.selection = index; found = true end
-	end
-	if not found then
-		local value = mixdown.numberText(settings.sampleRate)
-		select:Add(escape(gnubase.ui.translate{id="mixdown.hz", arguments={value=value}}), value)
-		select.selection = #mixdown.sampleRates + 1
-	end
+	fillRates(document, settings.sampleRate, settings.format == "mp3" and mp3HighestRate or nil)
 	check(document, "mixdown-no-extensible", settings.waveExtensible == false)
 	check(document, "mixdown-no-rf64", settings.rf64 == false)
 	set(document, "mixdown-flac-compression", settings.flacCompression or 5)
+	set(document, "mixdown-mp3-bit-rate", settings.mp3BitRate or 128)
+	check(document, "mixdown-mp3-high-quality", settings.mp3HighQuality)
+	set(document, "mixdown-ogg-quality", settings.oggQuality or 3)
+	check(document, "mixdown-tags", settings.tags ~= nil)
+	if settings.tags then
+		for _, key in ipairs(tagKeys) do set(document, "mixdown-tag-" .. key, settings.tags[key] or "") end
+	end
 	check(document, "mixdown-broadcast-wave", settings.broadcastWave ~= nil)
 	if settings.broadcastWave then
-		for _, key in ipairs({"description", "author", "reference"}) do
+		for _, key in ipairs(broadcastKeys) do
 			set(document, "mixdown-broadcast-" .. key, settings.broadcastWave[key] or st.broadcastDefaults[key])
 		end
 	end
-	mixdown.bitDepthChanged(document)
 	mixdown.formatChanged(document)
 	st.formatFilling = false
 end
@@ -151,12 +213,17 @@ end
 function mixdown.loadFormatOptions(document)
 	local st = mixdown.queueState(document)
 	st.broadcastDefaults = {}
-	for _, key in ipairs({"description", "author", "reference"}) do
+	for _, key in ipairs(broadcastKeys) do
 		local preference = "audio.broadcast" .. key:sub(1, 1):upper() .. key:sub(2)
 		st.broadcastDefaults[key] = gnubase.settings.get{key = preference}.value
 		set(document, "mixdown-broadcast-" .. key, st.broadcastDefaults[key])
 	end
-	for _, id in ipairs({"mixdown-format", "mixdown-broadcast-wave"}) do
+	local bitRates = Element.As.ElementFormControlSelect(document:GetElementById("mixdown-mp3-bit-rate"))
+	for index, rate in ipairs(mp3BitRates) do
+		bitRates:Add(escape(mixdown.bitRateText(rate)), tostring(rate))
+		if rate == 128 then bitRates.selection = index end
+	end
+	for _, id in ipairs({"mixdown-format", "mixdown-broadcast-wave", "mixdown-mp3-high-quality", "mixdown-tags"}) do
 		document:GetElementById(id):SetAttribute("onchange", "ExportMixdown.formatChanged(document)")
 	end
 	mixdown.formatChanged(document)
