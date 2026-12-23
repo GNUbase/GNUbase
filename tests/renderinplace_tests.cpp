@@ -3186,3 +3186,32 @@ TEST_CASE("a real-time mixdown's plugins are activated and process in real-time 
 	CHECK(modes->offlineBlocks.load() == 0);
 	CHECK(modes->realtimeBlocks.load() > 0);
 }
+
+TEST_CASE("render in place of a range leaves the tails of earlier events on the source track (#2860)", "[integration]")
+{
+	// The source track still plays those events, so their tails would be heard twice; a mixdown of the range has them.
+	Session project;
+	const auto source = project.addTrack("Mono", 1);
+	const Json slot = run(project.client, "plugin.insert", {{"channel", source.channel}, {"plugin", "builtin:delay"}})
+						  .at("slot")
+						  .at("id");
+	gnubase::test::waitForPlugin(project.client, slot);
+	const Json range = {{"start", 24500}, {"end", 25500}};
+	const auto peak = [](const std::vector<float>& samples)
+	{
+		return *std::max_element(
+			samples.begin(), samples.end(), [](float a, float b) { return std::abs(a) < std::abs(b); });
+	};
+	Json parameters = range;
+	parameters.update({{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"channels", {source.channel}}});
+	const Json mixed = run(project.client, "mixdown.export", parameters);
+	CHECK(std::abs(peak(samplesOf(mixed.at("files").at(0).at("path").get<std::string>()))) > 0.001F);
+	parameters = range;
+	parameters["tracks"] = {source.track};
+	const Json media = run(project.client, "track.renderInPlace", parameters).at("media").at(0);
+	const Json state = run(project.client, "project.get");
+	const auto file = std::find_if(state.at("media").begin(), state.at("media").end(),
+		[&media](const Json& candidate) { return candidate.at("id") == media; });
+	REQUIRE(file != state.at("media").end());
+	CHECK(peak(samplesOf(file->at("path").get<std::string>())) == 0.0F);
+}
