@@ -346,11 +346,12 @@ end of each segment and the hold points always arrive. A built-in plugin's stati
 lanes, not also through `PluginSlot::setParameters` (`SlotInstances` leaves them out), so a static value can't arrive a
 block before the automation that overrides it. On a channel with plugin slots the source node plays the automation and
 keeps the plugins' events, keyed by the slot's index, in the channel's state; each slot node's `SlotStrip` adds its
-slot's events to its plugin's events, since the source node always runs before the slots. After a start, a locate, a
-cycle jump or a change of the channel's processor or of a slot's plugin (e.g. a new instrument, or a plugin that has
-become active) the player sends every lane's value at the new position at once; while stopped it sends the values at the
-cursor when the cursor or the automation changes. A lane that doesn't read leaves its target at the channel's static
-value. All of this allocates nothing on the audio thread.
+slot's events to its plugin's events, since the source node always runs before the slots. Behind plugins with latency
+the lanes play as late as the audio arrives ([latency-and-monitoring.md](latency-and-monitoring.md)). After a start, a
+locate, a cycle jump or a change of the channel's processor or of a slot's plugin (e.g. a new instrument, or a plugin
+that has become active) the player sends every lane's value at the new position at once; while stopped it sends the
+values at the cursor when the cursor or the automation changes. A lane that doesn't read leaves its target at the
+channel's static value. All of this allocates nothing on the audio thread.
 - **CC Automation Merge Modes** (#2542, reference manual p. 1185) combine a controller's MIDI part data and its
   automation lane on playback. `compile` (rendersnapshot.cpp, `mergeControllerAutomation`) turns the two into the lane's
   curve before the snapshot is published, so the audio thread only plays the combined lane and stays allocation-free;
