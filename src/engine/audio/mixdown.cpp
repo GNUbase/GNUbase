@@ -210,6 +210,14 @@ namespace gnubase::engine
 			for (size_t i = 0; i < snapshot.busses.size() + snapshot.channels.size(); ++i)
 				if (std::find(targets.begin(), targets.end(), graph.nodes[i].object) != targets.end())
 					pending.emplace_back(i, false);
+			// A kept channel's split slots need their two destinations, also quiet ones: without them the slot would
+			// count as not split and play into its own channel.
+			std::map<ObjectId, std::vector<size_t>> splits;
+			for (const RenderChannel& channel : snapshot.channels)
+				for (const RenderSlot& slot : channel.slots)
+					if (splitOutput(slot))
+						for (const int destination : {slot.splitLeft, slot.splitRight})
+							splits[channel.id].push_back(snapshot.busses.size() + static_cast<size_t>(destination));
 			std::set<ObjectId> objects;
 			while (!pending.empty())
 			{
@@ -219,6 +227,9 @@ namespace gnubase::engine
 					continue;
 				needed[node] = true;
 				objects.insert(graph.nodes[node].object);
+				if (const auto split = splits.find(graph.nodes[node].object); split != splits.end())
+					for (const size_t destination : split->second)
+						pending.emplace_back(destination, true);
 				for (const auto& [input, through] : inputs[node])
 					pending.emplace_back(static_cast<size_t>(input), through);
 			}
@@ -328,10 +339,23 @@ namespace gnubase::engine
 						sources.end());
 				};
 				for (RenderSlot& slot : channel.slots)
+				{
 					remapSideChain(slot.sideChain);
+					if (splitOutput(slot))
+					{
+						slot.splitLeft = channels.at(static_cast<size_t>(slot.splitLeft));
+						slot.splitRight = channels.at(static_cast<size_t>(slot.splitRight));
+					}
+				}
 				std::optional<RenderSlot>& instrumentSlot = channel.instrumentSlot;
 				if (instrumentSlot.has_value())
 					remapSideChain(instrumentSlot->sideChain);
+			}
+			for (RenderVca& vca : result.vcas)
+			{
+				for (int& channel : vca.channels)
+					channel = channels.at(static_cast<size_t>(channel));
+				vca.channels.erase(std::remove(vca.channels.begin(), vca.channels.end(), -1), vca.channels.end());
 			}
 			return result;
 		}

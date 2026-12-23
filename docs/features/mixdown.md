@@ -30,7 +30,9 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   busses and their upstream audio and MIDI dependencies, so a field added to `RenderSnapshot` later is kept as well.
   Routing indices are remapped within that snapshot; unrelated plugins and sampler reads are left out, and so are the
   channels that another channel's solo silences or that are on disabled tracks, which play silence, unless they send
-  notes into the render through a MIDI send, which plays while they are silent. A slot that was
+  notes into the render through a MIDI send, which plays while they are silent. The two channels that a kept channel's
+  split slot plays into are kept too, also silent ones, since the slot would play into its own channel without them. A
+  VCA fader keeps the channels of its own that are in the render, for its meter. A slot that was
   active in the live engine must become active in the private renderer too, or the job fails rather than silently
   exporting without that plugin; so must one still loading live, which is about to play. A plugin that fails during
   the render (its host process crashes, or answers no block for long enough to count as hung, or it fails a block) would
@@ -443,8 +445,9 @@ Export cases check the clips, tracks and events with undo, a pool folder, ranges
 nothing is inserted into a project opened meanwhile, and that the new project plays the exported audio at the same
 tempo and leaves the open one saved. The Update Display cases read the meters from the job's progress hook, on the job's
 thread, so they don't depend on timing: the main mix's levels are its file's, also with a main mix on other device ports,
-in 5.1 and while a channel listens, without what plays before the range, also behind limiters, and Reset on Start clears
-its maxima. In `tests/mixdown_ui_tests.cpp` cases set all of these in the dialog, restore them from the queue, open the
+in 5.1 and while a channel listens, without what plays before the range, also behind limiters, a VCA fader's are those
+of its own channels in the export, and Reset on Start clears its maxima. Another case compares exports of a channel with
+a split slot, with a track above it left out, with those of the project without that track. In `tests/mixdown_ui_tests.cpp` cases set all of these in the dialog, restore them from the queue, open the
 new project after the question about unsaved changes, and filter the channels by the track list's and a mixer's
 selection.
 

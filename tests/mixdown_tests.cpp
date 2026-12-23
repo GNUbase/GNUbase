@@ -2075,6 +2075,58 @@ TEST_CASE("a mixdown exports channels dry or with their complete signal path", "
 	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("no audio"));
 }
 
+TEST_CASE("a mixdown keeps the split outputs of a slot when it leaves out a track above", "[integration]")
+{
+	Session project;
+	const ObjectId above = project.addTrack("Above", 0, 3000);
+	const ObjectId source = project.addTrack("Source", 500);
+	const Json slot =
+		run(project.client, "plugin.insert", {{"channel", source}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	gnubase::test::waitForPlugin(project.client, slot);
+	const auto addSide = [&](const char* name, double pan)
+	{
+		const Json side = run(project.client, "track.add", {{"type", "group"}, {"format", "mono"}, {"name", name}});
+		const auto channel = side.at("channel").at("id").get<ObjectId>();
+		run(project.client, "channel.set", {{"channel", channel}, {"pan", pan}});
+		return channel;
+	};
+	const ObjectId left = addSide("Left", -1.0);
+	const ObjectId right = addSide("Right", 0.5);
+	run(project.client, "plugin.set", {{"slot", slot}, {"split", {{"left", left}, {"right", right}}}});
+	const Json range = {{"start", 100}, {"end", 4000}, {"sampleFormat", "float32"}};
+	const auto exported = [&] { return readFile(project.exportedFile(range)).samples; };
+	const auto path = [&]
+	{
+		Json parameters = range;
+		parameters.update({{"channels", Json::array({source})}, {"processing", "completeSignalPath"}});
+		return readFile(project.exportedFile(std::move(parameters))).samples;
+	};
+	Json aboveTrack;
+	const Json tracks = run(project.client, "project.get").at("tracks");
+	for (const Json& track : tracks)
+		if (track.value("channel", ObjectId{0}) == above)
+			aboveTrack = track.at("id");
+
+	const std::vector<float> pathBelow = path();
+	run(project.client, "track.set", {{"track", aboveTrack}, {"enabled", false}});
+	const std::vector<float> mixBelow = exported();
+	// A destination that isn't heard stays the slot's: its side is silent, and none of it plays into the source.
+	run(project.client, "channel.set", {{"channel", right}, {"solo", true}});
+	const std::vector<float> oneSide = exported();
+	run(project.client, "channel.set", {{"channel", right}, {"solo", false}});
+
+	run(project.client, "track.remove", {{"track", aboveTrack}});
+	const std::vector<float> alone = exported();
+	run(project.client, "channel.set", {{"channel", left}, {"mute", true}});
+	const std::vector<float> leftMuted = exported();
+	REQUIRE(peakOf(alone) > 0.1F);
+	REQUIRE(peakOf(leftMuted) > 0.1F);
+	REQUIRE(firstDifference(alone, leftMuted) >= 0);
+	CHECK(firstDifference(mixBelow, alone) == -1);
+	CHECK(firstDifference(pathBelow, alone) == -1);
+	CHECK(firstDifference(oneSide, leftMuted) == -1);
+}
+
 TEST_CASE("a mixdown that asks about conflicts is refused while its files exist", "[integration]")
 {
 	Session project;
@@ -2625,6 +2677,25 @@ TEST_CASE("Update Display starts each meter where the range reaches it behind th
 	CHECK(frame.levels.at(2).peakMax[0] == Catch::Approx(3016.0 / 8192.0)); // all of the start
 	CHECK(frame.levels.at(3).peakMax[0] == peak);
 	CHECK(frame.levels.at(4).peakMax[0] == Catch::Approx(3016.0 / 8192.0));
+}
+
+TEST_CASE("Update Display shows on a VCA fader's meter only its own channels that are exported", "[integration]")
+{
+	Session project;
+	const ObjectId a = project.addTrack("A", 0, 4000);
+	const ObjectId b = project.addTrack("B", 0, 2000);
+	const ObjectId c = project.addTrack("C", 0, 3000);
+	const auto vca = run(project.client, "track.add", {{"type", "vca"}}).at("channel").at("id").get<ObjectId>();
+	const auto [controlled, exported, peak] = GENERATE_COPY(std::tuple{Json::array({a}), Json::array({b, c}), 0.0F},
+		std::tuple{Json::array({a, b}), Json::array({b}), 2000.0F / 8192.0F});
+	CAPTURE(controlled.dump(), exported.dump());
+	run(project.client, "linkGroup.add", {{"channels", controlled}, {"vca", vca}});
+	project.exportMixdown({{"channels", exported}, {"start", 0}, {"end", 6000}, {"updateDisplay", true}});
+	MeterFrame frame;
+	frame.channels = {vca, b};
+	project.engine.readMeters(frame);
+	CHECK(frame.levels.at(0).peakMax[0] == Catch::Approx(peak));
+	CHECK(frame.levels.at(1).peakMax[0] == Catch::Approx(2000.0F / 8192.0F));
 }
 
 TEST_CASE("Reset on Start starts over the main mix's maxima that an export left", "[integration]")
