@@ -233,11 +233,12 @@ TEST_CASE("a gesture's end lets go of what it moved, and a command without a ges
 	};
 	const auto settled = [&]
 	{ updateUntil(binding, [&] { return binding.waiting() == 0 && !binding.sending("volume"); }); };
-	// The commands of the transactions that ran, by name, and the last command's parameters.
+	// The commands of the transactions that ran, by name.
 	const auto ran = [&client]
 	{
+		const Json log = client.call("engine.commandLog").value;
 		std::vector<std::vector<std::string>> names;
-		for (const Json& command : client.call("engine.commandLog").value.at("commands"))
+		for (const Json& command : log.at("commands"))
 			if (command.at("command") == "history.transaction")
 			{
 				names.emplace_back();
