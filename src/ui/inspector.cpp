@@ -1063,6 +1063,7 @@ namespace gnubase::ui
 		for (const auto& choice : outputChoices(*m_project, "audio", id))
 			if (targets.count(std::stoull(choice.first)) != 0)
 				destinations.push_back(choice);
+		addSideChainChoices(destinations, *m_project, id);
 		if (m_addEffectTrack)
 			destinations.emplace_back("add", "Add Effect Track to Send");
 		for (int number = 1; number <= g_sends; ++number)

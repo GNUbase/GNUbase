@@ -1322,8 +1322,13 @@ namespace gnubase::engine
 		if (select || compileProject)
 		{
 			// Private render-in-place input: the project as given, and the selected material alone, isolated before
-			// compiling overlaps, MIDI and tails.
-			const auto selected = select ? request.at("renderEvents").get<std::set<ObjectId>>() : std::set<ObjectId>();
+			// compiling overlaps, MIDI and tails, and nothing that the tracks in silentTracks play themselves, but the
+			// MIDI parts of those also in noteTracks.
+			const auto listed = [&request](const char* key)
+			{ return request.contains(key) ? request.at(key).get<std::set<ObjectId>>() : std::set<ObjectId>(); };
+			const std::set<ObjectId> selected = listed("renderEvents");
+			const std::set<ObjectId> silent = listed("silentTracks");
+			const std::set<ObjectId> notes = listed("noteTracks");
 			Project input = projectFromJson(project);
 			for (auto it = input.audioEvents.begin(); it != input.audioEvents.end();)
 				if (select && selected.count(it->first) == 0 && selected.count(it->second.part) == 0)
@@ -1331,11 +1336,15 @@ namespace gnubase::engine
 				else
 					++it;
 			for (auto it = input.midiParts.begin(); it != input.midiParts.end();)
-				if (select && selected.count(it->first) == 0)
+				if (silent.count(it->second.track) != 0 ? notes.count(it->second.track) == 0
+														: select && selected.count(it->first) == 0)
 					it = input.midiParts.erase(it);
 				else
 					++it;
-			prepared->snapshot = renderSnapshot(*compile(input, snapshot.revision), objects);
+			prepared->snapshot = renderSnapshot(*compile(input, snapshot.revision, nullptr, 0, notes), objects);
+			for (RenderChannel& channel : prepared->snapshot.channels)
+				if (silent.count(channel.track) != 0)
+					channel.audioEvents.clear(); // also a freeze file's
 		}
 		else
 		{
