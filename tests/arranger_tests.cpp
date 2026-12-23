@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/arranger.h"
 #include "engine/audio/transport.h"
+#include "engine/audiofile/audiofile.h"
+#include "engine/dawproject/dawproject.h"
 #include "engine/document/document.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -14,6 +17,8 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -680,6 +685,7 @@ namespace
 		{
 			const ObjectId track =
 				idOf(run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}}), "track");
+			audioTrack = track;
 			const ObjectId media =
 				idOf(run(client, "media.add", {{"path", writeRamp(dir, 20000 * m_scale, name)}}), "media");
 			const ObjectId clip = idOf(run(client, "clip.add", {{"media", media}}), "clip");
@@ -706,6 +712,7 @@ namespace
 		Client client{engine};
 		ObjectId a = 0;
 		ObjectId b = 0;
+		ObjectId audioTrack = 0; // the last one added
 		std::vector<std::tuple<int64_t, int64_t, int64_t>> events;
 
 	private:
@@ -1612,4 +1619,123 @@ TEST_CASE("repeats loaded from a file are capped at 999 and raised to 1", "[inte
 	REQUIRE(loaded.arranger.chains[0].steps.size() == 2);
 	CHECK(loaded.arranger.chains[0].steps[0].repeats == 999);
 	CHECK(loaded.arranger.chains[0].steps[1].repeats == 1);
+}
+
+namespace
+{
+	// The result of a command that runs as a job.
+	Json runJob(Client& client, const std::string& command, Json parameters)
+	{
+		const Json started = run(client, command, std::move(parameters));
+		const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(command << ": " << job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result");
+	}
+
+	// Interleaved stereo samples against the ramp at the positions they should have.
+	void checkStereo(const Song& song, const std::vector<float>& samples, const std::vector<int64_t>& played)
+	{
+		std::vector<float> expected;
+		for (const int64_t position : played)
+			expected.insert(expected.end(), 2, song.expected(position));
+		REQUIRE(samples.size() == expected.size());
+		const auto wrong = std::mismatch(samples.begin(), samples.end(), expected.begin());
+		INFO("the first wrong sample is " << (wrong.first - samples.begin()));
+		CHECK(wrong.first == samples.end());
+	}
+
+	void checkFile(const Song& song, const Json& path, const std::vector<int64_t>& played)
+	{
+		const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path.get<std::string>());
+		REQUIRE(reader->info().channels == 2);
+		std::vector<float> samples(static_cast<size_t>(reader->info().frames) * 2);
+		REQUIRE(reader->read(samples.data(), samples.size() / 2) == samples.size() / 2);
+		checkStereo(song, samples, played);
+	}
+}
+
+TEST_CASE("exports in arranger mode render the timeline range, not the chain (#2948)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song;
+	song.addAudio(dir);
+	// The range has both events. The chain leaves out the one it starts in, or plays it twice.
+	const bool outside = GENERATE(true, false);
+	run(song.client, "arranger.setChain", {{"steps", {{{"event", outside ? song.b : song.a}, {"repeats", 2}}}}});
+	run(song.client, "arranger.setMode", {{"mode", true}});
+	const Json busses = run(song.client, "project.get").at("busses");
+	const auto main =
+		std::find_if(busses.begin(), busses.end(), [](const Json& bus) { return bus.at("mainMix") == true; });
+	REQUIRE(main != busses.end());
+	const Json settings = {{"folder", dir.path().u8string()}, {"name", "range"}, {"start", 1000}, {"end", 2600},
+		{"channels", {main->at("id")}}, {"sampleFormat", "float32"}};
+	const std::vector<int64_t> timeline = path({{1000, 2600}}, 1600);
+	checkFile(song, runJob(song.client, "mixdown.export", settings).at("files").at(0).at("path"), timeline);
+
+	run(song.client, "mixdown.queueAdd", {{"settings", settings}});
+	const Json queued = runJob(song.client, "mixdown.queueExport", Json::object());
+	checkFile(song, queued.at("entries").at(0).at("files").at(0).at("path"), timeline);
+}
+
+TEST_CASE("a freeze and a render in place in arranger mode hold the timeline's audio (#2948)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song;
+	song.addAudio(dir);
+	run(song.client, "arranger.setChain", {{"steps", {{{"event", song.b}}, {{"event", song.a}, {"repeats", 2}}}}});
+	run(song.client, "arranger.setMode", {{"mode", true}});
+	const Json rendered = runJob(song.client, "track.renderInPlace", {{"tracks", {song.audioTrack}}});
+	INFO(rendered.dump());
+	const Json project = run(song.client, "project.get");
+	const Json& media = project.at("media").back();
+	REQUIRE(media.at("id") == rendered.at("media").at(0));
+	checkFile(song, media.at("path"), path({{900, 3400}}, 2500));
+
+	const Json frozen = runJob(song.client, "track.freeze", {{"tracks", {song.audioTrack}}});
+	checkFile(song, frozen.at("tracks").at(0).at("frozen").at("path"), path({{0, 3400}}, 3400));
+}
+
+TEST_CASE("a quick export writes the active chain once, without a tail (#2948)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song;
+	song.addAudio(dir);
+	// The repeats count, but the repeat modes don't: neither the pause nor the endless step ends the file's chain.
+	run(song.client, "arranger.setChain",
+		{{"steps",
+			{{{"event", song.b}, {"repeats", 2}, {"mode", "pauseAfterRepeats"}},
+				{{"event", song.a}, {"mode", "repeatForever"}}, {{"event", song.b}}}}});
+	run(song.client, "arranger.setMode", {{"mode", true}});
+	const Json request = {{"path", (dir.path() / "quick.wav").u8string()}};
+	const Json chain = runJob(song.client, "mixdown.quickExport", request);
+	CHECK(chain.at("frames") == 2100);
+	checkFile(song, chain.at("path"), path({{2000, 2500}, {2000, 2500}, {1000, 1600}, {2000, 2500}}, 2100));
+
+	run(song.client, "arranger.setMode", {{"mode", false}}); // every event again
+	const Json all = runJob(song.client, "mixdown.quickExport", request);
+	checkFile(song, all.at("path"), path({{900, 3400}}, 2500));
+}
+
+TEST_CASE(
+	"the project preview in arranger mode plays the timeline, and playback the chain again (#2948)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song;
+	song.addAudio(dir);
+	run(song.client, "arranger.setChain", {{"steps", {{{"event", song.b}, {"repeats", 2}}, {{"event", song.a}}}}});
+	run(song.client, "arranger.setMode", {{"mode", true}});
+	run(song.client, "project.setPreviewStart", {{"position", 2000}});
+	run(song.client, "project.createPreview");
+	const std::string file = (dir.path() / "song.dawproject").u8string();
+	run(song.client, "project.save", {{"path", file}});
+	const std::optional<DawProjectPreview> preview = readDawProjectPreview(file);
+	REQUIRE(preview.has_value());
+	if (preview.has_value())
+		checkStereo(song, preview->samples, path({{2000, 3400}}, size_t{5} * 48000));
+
+	run(song.client, "audio.reset");
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 1700}});
+	checkOutput(song, path({{2000, 2500}, {2000, 2500}, {1000, 1600}}, 1700));
 }
