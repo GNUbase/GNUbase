@@ -3330,7 +3330,8 @@ namespace gnubase::engine
 			// The pitchbend lane's semitones grid (#737), files from before it have the defaults.
 			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
-			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
+			track.lock = (track.type == TrackType::Signature || track.type == TrackType::Tempo) &&
+				item.value("lock", false); // #729, #2859
 			track.showClickPatterns =
 				track.type == TrackType::Signature && item.value("showClickPatterns", false);   // #101
 			track.writeAutomation = track.channel != 0 && item.value("writeAutomation", false); // #122

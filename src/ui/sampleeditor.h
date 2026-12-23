@@ -47,11 +47,12 @@ namespace gnubase::ui
 	// the selection range, the snap point and the hitpoints, and the regions list. Its time axis is the clip's sample
 	// frames; the display shows m_start on from the left at m_scale frames per dp, and first fits the whole clip. Every
 	// change goes to the engine (sampleEditor.set, clip.*Region, clip.*Hitpoint*, event.fromHitpoints,
-	// event.setSnapPoint, audition.*, transport.*). Use it on the UI thread; the binding must outlive it.
+	// event.setSnapPoint, audition.*, transport.*). While the project plays, its cursor is where playbackPosition
+	// (Engine::playbackPosition) says. Use it on the UI thread; the binding must outlive it.
 	class SampleEditor final : private Rml::EventListener
 	{
 	public:
-		SampleEditor(EngineBinding& binding, Rml::Element& root);
+		SampleEditor(EngineBinding& binding, Rml::Element& root, std::function<int64_t()> playbackPosition = {});
 		~SampleEditor() override;
 		SampleEditor(const SampleEditor&) = delete;
 		SampleEditor& operator=(const SampleEditor&) = delete;
@@ -63,6 +64,10 @@ namespace gnubase::ui
 		uint64_t event() const { return hasEvent() ? m_event : 0; }
 		std::pair<int64_t, int64_t> analysisRange() const { return rangeOrEvent(); }
 		void setTool(SampleTool tool);
+		// The Zoom submenu's actions (p. 623): in, out, full, undo, redo and the others of the Zoom menu's items.
+		// canZoom is false without an event, and for an undo or redo with no step to take.
+		void zoomAction(const std::string& action);
+		bool canZoom(const std::string& action) const;
 		static bool isProcessCommand(const std::string& command);
 		bool canProcess() const;
 		void process(const std::string& operation);
@@ -128,13 +133,22 @@ namespace gnubase::ui
 		void changed(Rml::Event& event, Rml::Element& target);
 		void ask(bool overview);
 		void zoom(double factor, double around);
-		void zoomAction(const std::string& action);
+		// The wheel over the display or the ruler scrolls, with Ctrl (Cmd) it zooms around the mouse (p. 101).
+		void wheel(Rml::Event& event);
 		void setZoom(std::array<double, 3> view, bool remember = true);
 		void fit(double from, double to);
 		void reveal(double from, double to); // scrolls the display to show these frames, at the same zoom
 		void editRegion(Rml::Element& cell); // a field instead of a region's name, start or end in the list
 		void finishEditing(bool keep);       // Enter (and leaving the field) or Escape
-		void auditionClip(int64_t from, std::optional<int64_t> to); // plays the clip, in its frames
+		// Plays the clip, in its frames; loop: from to back to from, on and on.
+		void auditionClip(int64_t from, std::optional<int64_t> to, bool loop = false);
+		void audition(); // the Audition button
+		bool auditioning() const { return m_auditioned != 0 && m_auditioned == m_clip; }
+		void stopAudition(); // if the clip shown is auditioned
+		void renderAudition();
+		void followTransport(const engine::Json& status); // transport.changed's or transport.get's
+		void moveCursor(int64_t sample);                  // the project cursor, and the view with Auto-Scroll
+		void renderCursor();
 		void scrub(double frame);
 		void sendProcess(const engine::Json& parameters);
 		void sendFromHitpoints(const engine::Json& parameters); // event.fromHitpoints, a failure in the message
@@ -172,6 +186,7 @@ namespace gnubase::ui
 
 		// What the view shows, from m_view and the project.
 		uint64_t m_event = 0;
+		uint64_t m_clip = 0;
 		uint64_t m_media = 0;
 		int64_t m_length = 0; // the clip's frames
 		int64_t m_offset = 0;
@@ -206,6 +221,14 @@ namespace gnubase::ui
 		Drag m_drag = Drag::None;
 		double m_pressed = 0.0; // clip frames
 		double m_dragged = 0.0;
+		uint64_t m_auditioned = 0;    // the clip that audition.changed says plays, 0 for none
+		bool m_auditionLoop = false;  // Audition Loop, for the next audition
+		double m_auditionLevel = 1.0; // Audition Volume, linear, for the next auditions
+		bool m_autoScroll = false;
+		bool m_playing = false;
+		int64_t m_cursor = 0; // the project cursor, project samples
+		std::function<int64_t()> m_playbackPosition;
+		std::optional<Subscription> m_position; // m_playbackPosition while the project plays
 		std::vector<Subscription> m_subscriptions;
 		Rml::ObserverPtr<Rml::Element> m_question;
 		engine::Json m_processParameters;

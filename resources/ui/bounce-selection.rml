@@ -28,7 +28,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="bounce.title">
+<body data-i18n-help="help.dialog.bounceSelection" data-i18n-document-title="bounce.title">
 	<dialog id="bounce-selection-dialog">
 		<div class="dialog-titlebar" data-i18n="bounce.title"/>
 		<div class="row" data-i18n="bounce.question"/>

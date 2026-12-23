@@ -41,7 +41,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="menu.file.revert">
+<body data-i18n-help="help.dialog.revertFiles" data-i18n-document-title="menu.file.revert">
 	<dialog id="revert-files-dialog">
 		<div class="dialog-titlebar" data-i18n="menu.file.revert"/>
 		<div class="row" data-i18n="files.newFilesQuestion"/>

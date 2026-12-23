@@ -934,6 +934,9 @@ namespace gnubase::engine
 								return false;
 							if (cue.starting && !reading[i])
 								return (states[i].started ? states[i].next : states[i].cueFrame) == frame;
+							// One read before and left, as a short cycle leaves one at each jump, waits nowhere.
+							if (states[i].started && !reading[i])
+								return false;
 							const time::Samples next = reading[i] ? states[i].next : states[i].cueFrame;
 							return std::abs(next - frame) <= 2 * slack;
 						});
@@ -942,7 +945,7 @@ namespace gnubase::engine
 						claimed[*near] = true;
 						taken[*near] = true;
 						for (const size_t i : mine)
-							if (!taken[i] && m_voices[i]->media == at->media &&
+							if (!taken[i] && !states[i].started && m_voices[i]->media == at->media &&
 								std::abs(states[i].cueFrame - frame) <= 2 * slack)
 								taken[i] = true; // keep the voice waiting there
 						continue;

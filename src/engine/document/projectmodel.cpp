@@ -2209,7 +2209,8 @@ namespace gnubase::engine
 			}
 			if (parameters.contains("lock"))
 			{
-				require(track.type == TrackType::Signature, "only the signature track has a lock");
+				require(track.type == TrackType::Signature || track.type == TrackType::Tempo,
+					"only the tempo and signature tracks have a lock");
 				track.lock = parameters.at("lock").get<bool>();
 			}
 			if (parameters.contains("showClickPatterns"))
@@ -3703,6 +3704,12 @@ namespace gnubase::engine
 			const Json& ports = parameters.at("ports");
 			for (const auto& [from, to] : ports.items())
 				require(to.is_string(), "ports." + from + " must be a string: the name of a port");
+			const auto remap = [&ports](std::vector<std::string>& mapping)
+			{
+				for (std::string& port : mapping)
+					if (const auto to = ports.find(port); to != ports.end())
+						port = to->get<std::string>();
+			};
 			const std::vector<Bus> previous = project.busses;
 			Json changed = Json::array();
 			for (Bus& bus : project.busses)
@@ -3710,20 +3717,26 @@ namespace gnubase::engine
 				if (bus.direction != direction)
 					continue;
 				const Bus before = bus;
-				const auto remap = [&ports](std::vector<std::string>& mapping)
-				{
-					for (std::string& port : mapping)
-						if (const auto to = ports.find(port); to != ports.end())
-							port = to->get<std::string>();
-				};
 				remap(bus.ports);
 				for (HardwareRoute& route : bus.directRouting.destinations)
 					remap(route.ports);
 				if (!(bus == before))
 					changed.push_back(toJson(bus));
 			}
+			const std::vector<CueMix> previousCues = project.cueMixes;
+			Json changedCues = Json::array();
+			for (CueMix& cue : project.cueMixes)
+			{
+				if (direction != BusDirection::Output)
+					break; // cue mixes only play to outputs
+				const CueMix before = cue;
+				remap(cue.ports);
+				if (!(cue == before))
+					changedCues.push_back(toJson(cue));
+			}
 			announceBusses(previous, project.busses, context);
-			return {{"busses", std::move(changed)}};
+			announceCues(previousCues, project.cueMixes, context);
+			return {{"busses", std::move(changed)}, {"cueMixes", std::move(changedCues)}};
 		}
 
 		// The busses of a direction as a preset has them: top-level busses with their child busses. With mainMix, an
@@ -6207,7 +6220,20 @@ namespace gnubase::engine
 		}
 
 		if (!action.empty())
+		{
+			// The tempo track's Lock (reference manual p. 162): no edit changes its events while it is on (#2859),
+			// whichever command it is, also in a transaction. The signature track's commands check theirs themselves.
+			handler = [edit = std::move(handler)](Project& project, CommandContext& context)
+			{
+				if (!trackLocked(project, TrackType::Tempo))
+					return edit(project, context);
+				const time::TempoMap events = project.tempoTrack();
+				Json result = edit(project, context);
+				require(project.tempoTrack() == events, "the tempo track is locked");
+				return result;
+			};
 			m_edits[info.name] = {info, handler};
+		}
 		const bool finishesRender = info.name == "track.finishRender";
 		engine.registerCommand(std::move(info),
 			[this, action = std::move(action), handler = std::move(handler), finishesRender, merge = std::move(merge)](
@@ -7306,12 +7332,14 @@ namespace gnubase::engine
 		add(engine,
 			{"bus.remapPorts", 1,
 				"Re-routes ports, e.g. missing ones (see audio.ports) after opening a project made on other hardware: "
-				"ports maps port names to the names that replace them in every bus of the direction. Returns the "
-				"busses that changed.",
+				"ports maps port names to the names that replace them in every bus of the direction and, for output, "
+				"in every cue mix. Returns the busses and the cue mixes that changed.",
 				objectSchema({{"direction", directions},
 								 {"ports", {{"type", "object"}, {"additionalProperties", stringSchema}}}},
 					{"direction", "ports"}),
-				{{"type", "object"}, {"properties", {{"busses", {{"type", "array"}}}}}, {"required", {"busses"}}},
+				{{"type", "object"},
+					{"properties", {{"busses", {{"type", "array"}}}, {"cueMixes", {{"type", "array"}}}}},
+					{"required", {"busses", "cueMixes"}}},
 				false},
 			remapPorts);
 		add(engine,
@@ -7540,10 +7568,11 @@ namespace gnubase::engine
 				"grid (reference manual pp. 1173-1176), saved with the project: show (Show Semitones Grid), snap (Snap "
 				"Pitchbend Events, which also activates show unless the same command says otherwise), up and down "
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
-				"range given alone sets the other to its opposite). lock, for the signature track, is its Lock "
-				"(reference manual p. 163): "
-				"while it is on, signature.add, signature.set and signature.remove are refused; showClickPatterns its "
-				"Show Click Patterns, with which its lane shows each time signature event's click pattern, saved with "
+				"range given alone sets the other to its opposite). lock, for the tempo and signature tracks, is "
+				"their Lock (reference manual pp. 162-163): while it is on, every command that would change the tempo "
+				"track's events (tempo track) or the time signature events (signature track) is refused. "
+				"showClickPatterns is the signature track's Show Click Patterns, with which its lane shows each time "
+				"signature event's click pattern, saved with "
 				"the project. eventType is a MIDI or "
 				"instrument track's Event Type (reference manual pp. 142-149, 173-178): midiPart (the default) or "
 				"pattern, with which the parts drawn on it are pattern events (midiPart.add byEventType). "

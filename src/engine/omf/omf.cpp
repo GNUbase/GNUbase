@@ -20,6 +20,10 @@ namespace gnubase::engine::omf
 		// the byte order of the file. The major version says which order that is: 2 is OMF 2.0, 1 is OMF 1.0.
 		constexpr std::array<uint8_t, 8> g_magic = {0xA4, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7};
 		constexpr uint64_t g_labelSize = 24;
+		// Files of 4 GiB or more have a second label of the same size before it, and a minor version of 1 and a size of
+		// 0 in the label itself. The second one is these 8 bytes, then the table of contents' offset and size (64 bits
+		// each).
+		constexpr std::array<uint8_t, 8> g_extendedMagic = {0xA5, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7};
 		// Bento's own objects: the properties that name properties and types, and the type of an object's list of
 		// references.
 		constexpr uint32_t g_typeName = 23;
@@ -62,7 +66,14 @@ namespace gnubase::engine::omf
 					throw Error(path.u8string() + " is an OMF 1.0 file: only OMF 2.0 files can be imported");
 				if (number(label, 12, 2) != 2)
 					throw Error(path.u8string() + " is an OMF file of an unknown version");
-				readContents({number(label, 16, 4), number(label, 20, 4)}, number(label, 10, 2) * 1024);
+				Piece contents{number(label, 16, 4), number(label, 20, 4)};
+				if (contents.length == 0 && m_size >= 2 * g_labelSize)
+				{
+					const std::vector<uint8_t> extended = read({m_size - (2 * g_labelSize), g_labelSize});
+					if (std::equal(g_extendedMagic.begin(), g_extendedMagic.end(), extended.begin()))
+						contents = {number(extended, 8, 8), number(extended, 16, 8)};
+				}
+				readContents(contents, number(label, 10, 2) * 1024);
 				nameProperties();
 			}
 
@@ -184,6 +195,8 @@ namespace gnubase::engine::omf
 					while (at < end)
 					{
 						const uint8_t code = toc[at++];
+						if (code == 0xFF)
+							continue; // a filler
 						const size_t left = end - at;
 						if (code == 1 && left >= 12)
 						{
@@ -214,14 +227,15 @@ namespace gnubase::engine::omf
 							const Piece piece{take(4), take(4)};
 							addPiece(code == 6, piece, last, add);
 						}
-						else if ((code == 7 || code == 8) && left >= 12)
+						else if (((code == 7 || code == 8) && left >= 12) || ((code == 25 || code == 26) && left >= 16))
 						{
-							// An 8-byte offset and a 4-byte length.
-							if (code == 8)
+							// An 8-byte offset and a 4-byte length (7 and 8), or an 8-byte one (25 and 26).
+							const bool continued = code == 8 || code == 26;
+							if (continued)
 								flushPending();
 							const uint64_t offset = take(8);
-							const uint64_t length = take(4);
-							addPiece(code == 8, Piece{offset, length}, last, add);
+							const uint64_t length = take(code < 25 ? 4 : 8);
+							addPiece(continued, Piece{offset, length}, last, add);
 						}
 						else if (code == 9)
 						{

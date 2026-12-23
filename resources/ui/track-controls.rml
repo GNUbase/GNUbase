@@ -158,7 +158,7 @@
 			group = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "channelConfiguration"},
 			effect = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "channelConfiguration"},
 			folder = {"mute", "solo", "read", "write", "volume", "pan", "groupEditing"}, -- reference manual p. 196
-			tempo = {"tempoTrack", "currentTempo", "tempoType"},
+			tempo = {"tempoTrack", "tempoLock", "currentTempo", "tempoType"},
 			-- reference manual pp. 422-423
 			marker = {"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
 				"markerZoom"},
@@ -176,6 +176,7 @@
 			tempoTrack = gnubase.ui.translate{id="trackControls.control.tempoTrack"},
 			currentTempo = gnubase.ui.translate{id="trackControls.control.currentTempo"},
 			tempoType = gnubase.ui.translate{id="trackControls.control.tempoType"},
+			tempoLock = gnubase.ui.translate{id="trackControls.control.tempoLock"},
 			timeFormat = gnubase.ui.translate{id="trackControls.control.timeFormat"},
 			timeOffsetOn = gnubase.ui.translate{id="trackControls.control.timeOffsetOn"},
 			timeOffset = gnubase.ui.translate{id="trackControls.control.timeOffset"},
@@ -682,7 +683,7 @@
 		end
 	</script>
 </head>
-<body onload="TrackControls.load(document)" data-i18n-document-title="trackControls.title">
+<body data-i18n-help="help.dialog.trackControls" onload="TrackControls.load(document)" data-i18n-document-title="trackControls.title">
 	<dialog id="track-controls-dialog">
 		<div class="dialog-titlebar" data-i18n="trackControls.title">Track Controls Settings</div>
 		<div class="content">

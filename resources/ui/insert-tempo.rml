@@ -71,7 +71,7 @@
 		end
 	</script>
 </head>
-<body onshow="InsertTempo.load(document)" data-i18n-document-title="tempo.insertTitle">
+<body data-i18n-help="help.dialog.insertTempo" onshow="InsertTempo.load(document)" data-i18n-document-title="tempo.insertTitle">
 	<dialog id="insert-tempo-dialog">
 		<div class="dialog-titlebar" data-i18n="tempo.insertTitle"/>
 		<div class="row">

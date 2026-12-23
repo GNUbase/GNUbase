@@ -124,7 +124,8 @@ namespace gnubase::ui
 		// whatever the modifiers then. Returns {"focus": ...}, the element with the keyboard focus, or null.
 		engine::Json key(std::optional<WindowId> window, const std::string& keys, KeyAction action = KeyAction::Press);
 
-		// Types the UTF-8 text into the element with the focus. Returns the focus, as key does.
+		// Types the UTF-8 text into the element with the focus. Returns the focus, as key does. Throws while the
+		// window's text input is off (WindowSystem::textInputActive), as the user's typing never arrives then.
 		engine::Json text(std::optional<WindowId> window, const std::string& text);
 
 		// Asks to close the window as its close button does (Shell::requestClose): the main window asks to quit, a

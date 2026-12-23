@@ -142,8 +142,6 @@ namespace gnubase::ui
 		// What the toolbar and the Media menu call what a pool command does.
 		std::string actionOf(const std::string& command)
 		{
-			if (command == "media.locate")
-				return "Find Missing Files";
 			if (command == "media.prepareArchive")
 				return "Prepare Archive";
 			if (command == "media.cleanup")
@@ -551,14 +549,7 @@ namespace gnubase::ui
 			return;
 		}
 		std::string text;
-		if (command == "media.locate")
-		{
-			const size_t found = value.at("relinked").size();
-			const size_t looked = found + value.at("missing").size() + value.at("changed").size();
-			text = looked == 0 ? "No files are missing."
-							   : "Found " + std::to_string(found) + " of " + counted(looked, "missing file") + ".";
-		}
-		else if (command == "pool.removeUnused")
+		if (command == "pool.removeUnused")
 		{
 			text = "Removed " + counted(value.at("clips").size(), "clip") + " and " +
 				counted(value.at("media").size(), "file") + " from the pool.";
