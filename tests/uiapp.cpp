@@ -2,10 +2,12 @@
 #include "uiapp.h"
 
 #include "app/headless.h"
+#include "ui/rmlui.h"
 #include "ui/sdlwindowsystem.h"
 #include "ui/shell.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
 #include <SDL3/SDL.h>
 #include <catch2/catch_test_macros.hpp>
 
@@ -220,6 +222,9 @@ namespace gnubase::test
 		// The mouse leaves the window with the button held, which starts the drag; then SDL lets the button go.
 		const ui::Point out{-20, 30};
 		ui().press(source, from, ui::MouseButton::Left, {});
+		auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+		REQUIRE(clock != nullptr);
+		clock->advance(1.0); // past the drag delay, as Automation::drag does
 		ui().move(source, {"", 0, out});
 		SDL_Event motion{};
 		motion.type = SDL_EVENT_MOUSE_MOTION;
