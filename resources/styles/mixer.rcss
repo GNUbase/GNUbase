@@ -262,6 +262,23 @@ menu input.mixer-find-search
 	min-height: 100dp;
 }
 
+/* The Cue Sends section stays as tall as four cue sends and scrolls to the others. */
+.mixer-cue-sends
+{
+	max-height: 216dp;
+	overflow-y: auto;
+}
+
+/* In a narrow strip the name keeps this width and the other controls go below it. */
+.mixer-cue-name
+{
+	flex: 1 0 48dp;
+	min-width: 48dp;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .mixer-row
 {
 	display: flex;

@@ -107,6 +107,8 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-inserts[section=inserts]   Inserts (audio channels), hidden by default: the shared insert rack
                                         (.insert rows, plugin-slots.md)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
+      .mixer-cue-sends[section=cueSends]   Cue Sends (audio channels; mixer windows and channel settings only), hidden
+                                        by default (control-room.md)
       .mixer-direct-routing[section=directRouting]   Direct Routing (audio channels), hidden by default (routing.md)
       .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md):
         .mixer-quick-controls-header, contextmenu #mixer-quickcontrols-menu (combined or separate view, Show Automated
@@ -231,12 +233,13 @@ control's last step answered, its strip shows the engine's value; a refused one 
   lower zone's menu. Global Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter
   position and Reset Meters, p. 467), which follow the meter settings in both menus.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
-  window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Quick Controls, Notepad and Fader,
-  and reorders them, with Show All, Reset All and presets ([docking.md](docking.md)). Its Trim Automation toggle sets
-  the user setting `mixer.showTrimAutomation` (off by default), which shows the strips' Trim Automation button
-  ([automation.md](automation.md)). In a window it also shows and hides the menu bar, GNUbase's own addition for
-  platforms whose title bar has no Show Menu Bar item (p. 55; the reduced menus are in [main-menu.md](main-menu.md)).
-  The layout is the user setting `ui.layout`, per window (`mixer1` to `mixer4`, and `project` for the lower zone's).
+  window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Cue Sends (in a window), Direct
+  Routing, Quick Controls, Notepad and Fader, and reorders them, with Show All, Reset All and presets
+  ([docking.md](docking.md)). Its Trim Automation toggle sets the user setting `mixer.showTrimAutomation` (off by
+  default), which shows the strips' Trim Automation button ([automation.md](automation.md)). In a window it also shows
+  and hides the menu bar, GNUbase's own addition for platforms whose title bar has no Show Menu Bar item (p. 55; the
+  reduced menus are in [main-menu.md](main-menu.md)). The layout is the user setting `ui.layout`, per window (`mixer1`
+  to `mixer4`, and `project` for the lower zone's).
 - **Routing** (pp. 471-473): Input Routing picks what an audio track records: an input bus, or an output bus, group or
   effect channel whose audio doesn't come back to it (`routesTo`). Output Routing picks where a channel plays: an output
   bus, or a group or effect channel whose audio doesn't come back to it, for a MIDI track an instrument; No Bus or Not

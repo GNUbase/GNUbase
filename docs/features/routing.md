@@ -305,6 +305,9 @@ renames a child with `bus.set`; Remove removes it with `bus.remove`, with undo r
 and Expand All/Collapse All show or hide group/effect children. Duplicate parent channels are refused without changing
 the project. A project reset closes Add Bus.
 
+The Control Room page (p. 40) lists the cue mixes with their names, formats and device ports, using the port lists of the
+other pages; it is described in [control-room.md](control-room.md).
+
 The input and output lists support Ctrl/Cmd-click to toggle a bus and Shift-click to select a range (p. 52). Editing a
 selected name with Return uses `bus.rename` for several selected busses: numbers or capital letters increment from the
 edited bus down the list, then wrap to the top. Remove Selected Busses, also in the context menu, and Backspace with the
@@ -318,7 +321,7 @@ are one transaction and one undo step. The connection and Add Bus styles are sco
 
 The dialog's text comes from the string table (`audioConnections.*`, `common.*`, `bus.*` and `format.*`), keeping bus,
 track, device, port and preset names as user data with the fixed choices beside them audited in pseudo mode;
-`tests/localizeddialogs_ui_tests.cpp` audits all three pages, a user preset, hidden and missing ports, child busses and
+`tests/localizeddialogs_ui_tests.cpp` audits all four pages, a user preset, hidden and missing ports, child busses and
 the context menu.
 
 Audio sends expose sendLevel (dB), sendOn (0 off, 1 on) and sendPreFader (0 post, 1 pre), each with number 1-16, in
@@ -421,7 +424,7 @@ Control Room (#191) are outside the first release and belong to milestone M19.
   bus levels; mapped child creation, invalid mappings, project reset and removing selected parents with their children;
   range and toggle selection, numbered and lettered bulk names, context-menu and Backspace removal, and consecutive or
   repeated port assignment, each with undo. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode on
-  its three pages, with assigned, hidden and missing ports, a user preset, child busses, the context menu and an engine
+  its four pages, with assigned, hidden and missing ports, a user preset, child busses, the context menu and an engine
   error.
 - `tests/audioconnections_ui_tests.cpp` also checks group/effect child creation and mapping, qualified choices, child
   rename, collapse, removal and undo, Add Track choices, and input/output feedback through group and hardware children.

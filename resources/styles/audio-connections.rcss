@@ -22,7 +22,8 @@
 	margin: 8dp 12dp 0dp 12dp;
 }
 
-#audio-connections .connections-row .spacer, #audio-connections .bus-device, #add-bus .spacer
+#audio-connections .connections-row .spacer, #audio-connections .bus-heading .spacer, #audio-connections .bus-device,
+#add-bus .spacer
 {
 	flex: 1;
 	min-width: 0dp;
@@ -62,7 +63,8 @@
 	width: 220dp;
 }
 
-#audio-connections .bus-format, #audio-connections .bus-columns > span:nth-child(2)
+#audio-connections .bus-format, #audio-connections .cue-format,
+#audio-connections .bus-columns > span:nth-child(2)
 {
 	width: 80dp;
 }
@@ -107,12 +109,13 @@
 	width: 230dp;
 }
 
-#audio-connections .group-only, #audio-connections.groups .io-only
+#audio-connections .group-only, #audio-connections .cue-only, #audio-connections.groups .io-only,
+#audio-connections.cues .io-only
 {
 	display: none;
 }
 
-#audio-connections.groups .group-only
+#audio-connections.groups .group-only, #audio-connections.cues .cue-only
 {
 	display: block;
 }
