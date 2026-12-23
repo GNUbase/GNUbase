@@ -534,7 +534,9 @@ TEST_CASE("event.resize moves the start or the end, revealing content or moving 
 	f.call("event.resize", {{"events", {part}}, {"edge", "end"}, {"ticks", g_quarter}, {"mode", "moveContents"}});
 	midi = f.midi(part);
 	CHECK(midi.at("length") == g_bar);
-	CHECK(midi.at("notes")[0].at("position") == g_quarter);
+	REQUIRE(midi.at("notes").size() == 4); // and the hidden one shows again
+	CHECK(midi.at("notes")[0].at("position") == 0);
+	CHECK(midi.at("notes")[1].at("position") == g_quarter);
 }
 
 TEST_CASE("event.resize from the start hides a MIDI part's notes and controllers and shows them again", "[integration]")

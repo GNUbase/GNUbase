@@ -313,7 +313,7 @@ namespace gnubase::engine
 				cut(part.position.base, part.position.value);
 				cut(part.position.base, part.length);
 			},
-			[&cut](MidiPart& part, bool)
+			[&cut, ticks](MidiPart& part, bool)
 			{
 				cut(part.position.base, part.position.value);
 				cut(part.position.base, part.length);

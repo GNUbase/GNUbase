@@ -513,8 +513,8 @@ namespace gnubase::engine
 				if (plays)
 					playing.insert(&part);
 				std::vector<std::vector<MidiPart*>>& sets = groups[part.shared];
-				const auto matching = std::find_if(sets.begin(), sets.end(), [&part](const std::vector<MidiPart*>& set)
-					{ return sameContents(*set.front(), part); });
+				const auto matching = std::find_if(sets.begin(), sets.end(),
+					[&part](const std::vector<MidiPart*>& set) { return sameContents(*set.front(), part); });
 				if (matching != sets.end())
 					matching->push_back(&part);
 				else
