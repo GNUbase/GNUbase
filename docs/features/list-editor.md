@@ -70,7 +70,8 @@ message as `data` into one (p. 1258).
                                     end the stretch the event display shows, in quarter notes, its format the view's
                                     timeFormat; button.list-ruler-format at its right end, menu
                                     #list-ruler-format-menu (menuitem[list-format], [checked] for the current one),
-                                    which a right click in the ruler (its contextmenu) opens too
+                                    which a right click in the ruler (its contextmenu) opens too; with Show Part
+                                    Borders the part's flags in the ruler's upper half (midi-editors.md)
   .list-editor-events               holds the body and the cursor row over it
     .list-editor-body                 scrolls vertically
       .list-editor-rows               a .list-row[part][note|controller][type] per event shown (.selected, .inactive

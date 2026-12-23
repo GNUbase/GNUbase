@@ -425,7 +425,7 @@ namespace gnubase::ui
 			R"(</div>)"
 			R"(<div class="toolbar list-editor-filters"><button id="list-focus" menu="list-focus-menu" title="Focus"/>)" +
 			filters + R"(</div><div class="list-editor-header list-row">)" + header +
-			R"(<div class="list-event-lane"><ruler class="list-ruler"/>)"
+			R"(<div class="list-event-lane"><ruler class="list-ruler"/><div class="part-border-flags"/>)"
 			R"(<button class="ruler-format list-ruler-format icon-only" menu="list-ruler-format-menu" )"
 			R"(title="Ruler Time Format"><svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			R"(<div class="list-value-lane"/></div>)"
@@ -436,7 +436,11 @@ namespace gnubase::ui
 			// The project cursor (p. 1245), over the body in the rows' columns, so that it lies on the ruler's axis.
 			R"(<div class="list-row list-cursor-row">)" +
 			spacers +
-			R"(<div class="list-event-lane"><div class="project-cursor"/></div><div class="list-value-lane"/></div></div>)");
+			R"(<div class="list-event-lane"><div class="part-border-lines"/><div class="project-cursor"/></div>)"
+			R"(<div class="list-value-lane"/></div></div>)");
+		m_borders = std::make_unique<PartBorders>(m_binding,
+			*root.QuerySelector(".list-editor-header .part-border-flags"),
+			*root.QuerySelector(".list-cursor-row .part-border-lines"), [this](double ticks) { return snap(ticks); });
 		// A right click in the ruler opens the ruler time format menu too (pp. 69, 1132).
 		if (Rml::Element* ruler = root.QuerySelector(".list-ruler"))
 			ruler->SetAttribute("contextmenu", "list-ruler-format-menu");
@@ -782,6 +786,11 @@ namespace gnubase::ui
 				partsTo = std::max(partsTo, part.end);
 			}
 		}
+		// Show Part Borders (p. 1143): with room after the last part, so that its end can be dragged to the right.
+		const bool borders = m_view.value("showPartBorders", false);
+		m_borders->show(m_project, m_view, borders);
+		if (borders)
+			partsTo += PartBorders::room(partsFrom, partsTo);
 		m_zoom.setRange(partsFrom, partsTo, g_minView);
 		// The ruler lies on the event display's axis, which is linear in ticks, in quarter notes; its marks in the
 		// view's time format are the real times at their positions, so that they follow the project's tempo
@@ -1132,6 +1141,7 @@ namespace gnubase::ui
 			if (m_lengths[at] > 0)
 				event->SetProperty(Rml::PropertyId::Width, percent(static_cast<double>(m_lengths[at]) / range * 100.0));
 		}
+		m_borders->place(m_zoom.from(), m_zoom.to());
 		placeCursor();
 	}
 

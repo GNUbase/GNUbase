@@ -43,6 +43,8 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
   takes, such as the list editor's columns and status line ([list-editor.md](list-editor.md)) and the key editor's info
   line ([key-editor.md](key-editor.md)), are in it. Fps (User) uses `transport.userFramesPerSecond`, which the editors
   and info lines follow as it changes.
+- **Show Part Borders** (p. 1143, #2900): `showPartBorders` shows the active part's ends in the key, drum and list editors
+  (below). On at first in the key and drum editors, which share it, and off in the list editor.
 
 ## In the UI
 
@@ -57,6 +59,8 @@ sends `editor.*` commands.
     #editor-editing-mode            Part Editing Mode, menu #editor-editing-mode-menu
     #editor-active-part             Activate Part for Editing: the active part's name, menu #editor-active-part-menu
                                     with its search field input.editor-part-search
+    #editor-part-borders            Show Part Borders; .checked while on, .hidden in the audio part editor, which has a
+                                    button of its own, and the pattern editor
     #editor-move                    Open in Separate Window, or in the window Open in Lower Zone (p. 1196)
   .editor-global-tracks             the window's: an .editor-global-track[track] per global track shown
   .key-editor                       the key editor (key-editor.md), with an .editor-part[part] per part: .active,
@@ -89,6 +93,12 @@ sends `editor.*` commands.
   contain the text in any case and hides track headings with no matching part (pp. 701, 1143). Activate Next Part and
   Activate Previous Part (`editor.activateNextPart` and `editor.activatePreviousPart`) cycle the shown parts, going
   round at the ends, in the focused editor; they have no default keys (p. 702).
+- **Show Part Borders** (`ui::PartBorders`, `src/ui/partborders.h`): a flag with the active part's name at its start and
+  one at its end (`.part-border[edge=start|end]`), at the top of the key and drum editors' note display and in the
+  list editor's ruler, a line below each (`.part-border-line`) and the time outside them dimmed (`.part-outside`). A drag
+  of a flag resizes the part with `event.resize`, as the project window does, snapped as the editor's notes, one undo step
+  when it is released; a locked part's flags are `.locked` and take no drag. The editors show some room after the last
+  part meanwhile, so that its end can be dragged to the right.
 - **Visibility tab**: a click on the check shows or hides the track's parts, with Shift exclusively; on a rectangle it
   shows them all (p. 1151). The tracks in a folder are indented under it, and a click on the folder's name or its
   triangle collapses or expands it, in this tab only, without rebuilding the rows, so a double click on its name still
@@ -148,7 +158,7 @@ Visibility tab's checks with the check box skins.
 
 The list editor's setup panes of the toolbar and the info line (p. 1575), which the key, drum and in-place editors have
 ([docking.md](docking.md)); the event colors Voice and Scale/Chords, and the list editor's, the Part Editing
-Mode's effect on a selection rectangle and Show Part Borders, Independent Track Loop, the global tracks' events and
+Mode's effect on a selection rectangle, Independent Track Loop, the global tracks' events and
 editing them, Find Tracks, track visibility configurations and agents, the Track Display and its settings, selecting
 tracks in the Visibility tab, the preference Editor Content Follows Event Selection, Open Editor Commands open Editors
 in a Window/in Lower Zone (p. 1603: the Audio and MIDI menus' open commands, such as Mod+E, which here is Open/Close

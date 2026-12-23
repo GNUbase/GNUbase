@@ -110,6 +110,8 @@ add_library(gnubase-ui STATIC
 	mixersnapshots.h
 	onscreenkeyboard.cpp
 	onscreenkeyboard.h
+	partborders.cpp
+	partborders.h
 	patterneditor.cpp
 	patterneditor.h
 	poolpanel.cpp
