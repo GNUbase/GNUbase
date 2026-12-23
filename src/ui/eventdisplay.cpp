@@ -690,6 +690,7 @@ namespace gnubase::ui
 		m_independent.clear();
 		m_locked.clear();
 		m_shared.clear();
+		m_stretched.clear();
 		m_audioSpans.clear();
 		m_mutedPieces.clear();
 		m_fades.clear();
@@ -907,6 +908,8 @@ namespace gnubase::ui
 				// The part shows the mark of Independent events (p. 421) when all its events are.
 				part->second.follows = part->second.follows || !independent;
 				part->second.independent = independent && !part->second.follows;
+				if (played != event.end())
+					m_stretched.insert(part->first);
 				const double from = std::max(start, part->second.start);
 				const double to = std::min(start + length, part->second.end);
 				if (file != media.end() && rate > 0.0 && lanes.count(track) != 0 && to > from)
@@ -920,6 +923,8 @@ namespace gnubase::ui
 			addEvent(event, start, start + length, false);
 			if (independent)
 				m_independent.insert(event.at("id").get<uint64_t>());
+			if (played != event.end())
+				m_stretched.insert(event.at("id").get<uint64_t>());
 			if (lanes.count(track) != 0)
 			{
 				Piece piece{{start, length, colorOf(event)}, {}, event.value("mute", false), nameOf(event),
@@ -1497,7 +1502,8 @@ namespace gnubase::ui
 			if (shown.lane + 1 >= m_laneTops.size())
 				continue;
 			std::string marks;
-			for (const auto& [ids, kind, icon] : {std::tuple{&m_independent, "independent", "part-independent"},
+			for (const auto& [ids, kind, icon] : {std::tuple{&m_stretched, "stretched", "part-stretched"},
+					 std::tuple{&m_independent, "independent", "part-independent"},
 					 std::tuple{&m_locked, "locked", "general-lock"}, std::tuple{&m_shared, "shared", "general-link"}})
 				if (ids->count(shown.id) != 0)
 					marks += std::string(R"(<div class="part-mark )") + kind + R"(" part=")" +

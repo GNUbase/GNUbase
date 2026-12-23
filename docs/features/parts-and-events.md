@@ -131,7 +131,9 @@ for MCP's `ui_dom`); it isn't part of the project or of undo. Selected events sh
 Locked events show a lock icon (p. 276) and shared copies of parts a link icon (p. 272) in their upper right
 corner (#384): a `.part-mark.locked` and a `.part-mark.shared`, attribute `part` the event's id, in the event's
 `.part-marks-of` in the display's `.part-marks`, next to the mark of events excluded from global transpose
-([transpose.md](transpose.md)).
+([transpose.md](transpose.md)). Audio events that play time-stretched, and audio parts with such an event, show a
+waveform icon there (p. 266, `.part-mark.stretched`, #2904), whatever stretches them: sizing, musical mode or warp
+markers.
 
 The object selection tool's gestures ([tools.md](tools.md) has the other tools, the selection rectangle and the tool
 modifiers, which change the keys below):

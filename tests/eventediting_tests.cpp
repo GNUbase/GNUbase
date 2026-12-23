@@ -6300,6 +6300,28 @@ TEST_CASE("locked events and shared copies show an icon in their upper right cor
 	REQUIRE(f.waitUntil([&] { return mark(audioPart, "shared") == nullptr && mark(audioCopy, "shared") == nullptr; }));
 }
 
+TEST_CASE("time-stretched audio events and parts show the waveform icon until they are unstretched (#2904)", "[unit]")
+{
+	Fixture f;
+	const auto mark = [&f](uint64_t id)
+	{ return f.document.QuerySelector(".part-mark.stretched[part=" + std::to_string(id) + "]"); };
+	const auto other =
+		f.call("event.copy", {{"events", {f.event}}, {"delta", 96000}}).at("events")[0].get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioEvents").size() == 2; }));
+	CHECK(mark(f.event) == nullptr);
+	f.call("event.resize", {{"events", {f.event}}, {"edge", "end"}, {"delta", 12000}, {"mode", "timeStretch"}});
+	REQUIRE(f.waitUntil([&] { return mark(f.event) != nullptr; }));
+	CHECK(mark(other) == nullptr); // it plays a clip of its own, unstretched
+
+	// An audio part with a stretched event (reference manual p. 266).
+	const auto part = f.call("event.toPart", {{"events", {f.event}}}).at("events")[0].get<uint64_t>();
+	REQUIRE(f.waitUntil([&] { return mark(part) != nullptr; }));
+	f.call("event.unstretch", {{"events", {f.event}}});
+	REQUIRE(f.waitUntil([&] { return mark(part) == nullptr; }));
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&] { return mark(part) != nullptr; }));
+}
+
 TEST_CASE("grid lines show the grid behind the events, and a line at an audio event's snap point while it is inside it",
 	"[unit]")
 {

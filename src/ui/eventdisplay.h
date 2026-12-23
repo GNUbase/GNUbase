@@ -1357,11 +1357,13 @@ namespace gnubase::ui
 		FadeLines* m_fadeLines = nullptr;      // over the waveforms
 		// The .part-mark icons (attribute part, its id) in a .part-marks-of at the upper right corner of each MIDI part
 		// and audio event shown: .independent if it is excluded from global transpose (#168, #1368, reference manual
-		// p. 421), .locked if it is locked (#384, p. 276), .shared if it is a shared copy (p. 272).
+		// p. 421), .locked if it is locked (#384, p. 276), .shared if it is a shared copy (p. 272), .stretched if it
+		// plays time-stretched (#2904, p. 266), and for an audio part if one of its events does.
 		Rml::Element* m_partMarks = nullptr;
 		std::set<uint64_t> m_independent;
 		std::set<uint64_t> m_locked;
 		std::set<uint64_t> m_shared;
+		std::set<uint64_t> m_stretched;
 		std::map<uint64_t, AudioEventSpan> m_audioSpans;
 		// The recording in progress (recording.changed / recording.get), shown as events until recording.added or
 		// recording.failed: its temporary media ids and stable display event ids for each file and take.
