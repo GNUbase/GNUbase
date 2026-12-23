@@ -469,6 +469,30 @@ TEST_CASE("Warp quantizing aligns warp markers with the grid by time stretch", "
 	}
 }
 
+TEST_CASE("Warp quantizing a stretched clip keeps its sections within the stretcher's range", "[integration]")
+{
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	const Loop loop = addLoop(client, dir, "loop", clicks({1000, 25000, 36500, 47000, 73000}, 4 * g_quarter));
+	setHitpoints(client, loop.clip, {25000, 36500, 47000, 73000});
+	// Three times as long (#2872): the hitpoints play at 75000, 109500, 141000 and 219000.
+	run(client, "event.resize",
+		{{"events", {loop.event}}, {"edge", "end"}, {"delta", 8 * g_quarter}, {"mode", "timeStretch"}});
+	run(client, "quantize.set", {{"preset", "1/4"}, {"settings", {{"warpQuantize", true}}}});
+	run(client, "quantize.apply", {{"events", {loop.event}}});
+	const Json markers = markersOf(client, loop.clip);
+	REQUIRE(markers.size() == 4);
+	// They go to the quarters at 72000, 120000, 144000 and 216000, but the 11500 frames before the second can play
+	// for 46000 samples at most.
+	const std::vector<double> plays{72000.0, 118000.0, 144000.0, 216000.0};
+	for (size_t i = 0; i < plays.size(); ++i)
+	{
+		CAPTURE(i);
+		CHECK(std::abs((3.0 * markers.at(i).at("target").get<double>()) - plays[i]) <= 3.0);
+	}
+}
+
 TEST_CASE("Warp quantizing a musical clip follows the project's tempo", "[integration]")
 {
 	const test::TempDir dir;

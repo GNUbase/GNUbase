@@ -196,6 +196,14 @@ namespace gnubase::engine
 					std::remove_if(channel.outputs.begin(), channel.outputs.end(),
 						[](const RenderTarget& target) { return target.kind == RenderTarget::Kind::None; }),
 					channel.outputs.end());
+				for (RenderDirectRoute& route : channel.directRoutes)
+				{
+					const auto& indices = route.target.kind == RenderTarget::Kind::Bus ? busses : channels;
+					route.target.index = indices.at(static_cast<size_t>(route.target.index));
+				}
+				channel.directRoutes.erase(std::remove_if(channel.directRoutes.begin(), channel.directRoutes.end(),
+											   [](const RenderDirectRoute& route) { return route.target.index < 0; }),
+					channel.directRoutes.end());
 				for (size_t i = 0; i < channel.midiSendOutputs.size(); ++i)
 					if (int& output = channel.midiSendOutputs[i]; output >= 0)
 					{
@@ -1404,7 +1412,9 @@ namespace gnubase::engine
 			// Wait on the plugin job queue, then publish their ready processors in this render's graph.
 			hosts->run([] {}).get();
 			job.checkCancelled();
-			renderer.rebuild();
+			// The graph from before the plugins were ready never played: its delay lines have nothing to take over, and
+			// growing one would crossfade into the render's first frames.
+			renderer.rebuild(false);
 			for (const ObjectId slot : prepared->activeSlots)
 				require(renderer.m_slots->status(slot) == "active",
 					"the plugin " + slotName(prepared->project, slot) + " couldn't be made for the render");

@@ -279,6 +279,10 @@ namespace
 			}
 			f.app.ui().release(f.window, destination, ui::MouseButton::Left, {});
 		}
+		else if (mode == "wayland drag")
+		{
+			f.app.dragAcross(f.window, of(row), project.id(), {static_cast<int>(px), static_cast<int>(py)});
+		}
 		else
 		{
 			f.drag(of(row), destination);
@@ -297,11 +301,13 @@ namespace
 		CHECK(added.at("offset") == 2000);
 		CHECK(added.at("length") == 1500);
 		CHECK(added.at("lane") == (mode == "lane" ? 1 : 0));
-		const float actualX = static_cast<float>((editorBounds.x +
-													 (destination.point.value_or(ui::Point{}).x *
-														 static_cast<double>(editorBounds.width) / editorPixels.width) -
-													 projectBounds.x) *
-			projectPixels.width / projectBounds.width);
+		const float actualX = mode == "wayland drag"
+			? std::floor(static_cast<float>(px))
+			: static_cast<float>((editorBounds.x +
+									 (destination.point.value_or(ui::Point{}).x *
+										 static_cast<double>(editorBounds.width) / editorPixels.width) -
+									 projectBounds.x) *
+				  projectPixels.width / projectBounds.width);
 		const double seconds = f.display.view().start +
 			((actualX - lanes.at("x").get<double>()) * f.display.view().scale /
 				f.app.main().context().GetDensityIndependentPixelRatio());
@@ -329,6 +335,11 @@ TEST_CASE("sample editor regions drag across windows into audio tracks: escape, 
 {
 	const std::string mode = GENERATE("escape", "removed", "snapped", "lane");
 	checkRegionDrag(mode);
+}
+
+TEST_CASE("sample editor regions cross windows with the window system's drag and drop", "[ui]")
+{
+	checkRegionDrag("wayland drag");
 }
 
 TEST_CASE("sample editor regions create nothing when the window system doesn't know where windows are", "[ui]")

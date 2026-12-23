@@ -152,10 +152,17 @@ namespace gnubase::ui
 		// Copies the selected notes to the lane clipboard (keyEditor.copy, Mod+C in the note display), so that pasting
 		// on a controller lane makes modulation of them (reference manual p. 1180).
 		void copySelected();
+		// Cuts the selected notes to the lane clipboard (keyEditor.cut, Mod+X in the note display, pp. 1133, 1189).
+		void cutSelected();
+		// Pastes the notes on the lane clipboard at the project cursor, into the editable part there (keyEditor.paste,
+		// Mod+V in the note display, pp. 1133, 1189).
+		void paste();
+		// Whether Paste has notes to paste and an editable part at the project cursor (keyEditor.paste, edit.paste).
+		bool canPaste() const { return m_clipboardNotes > 0 && pastePart() != nullptr; }
 		// Mutes or unmutes the selected notes (edit.mute and edit.unmute, reference manual pp. 1139, 1243), the notes
 		// of several parts in one undo step named as note.set's.
 		void setMute(bool mute);
-		// Whether any notes are selected, for key commands that need a selection (keyEditor.copy).
+		// Whether any notes are selected, for key commands that need a selection (keyEditor.copy and keyEditor.cut).
 		bool hasSelection() const { return !m_selection.empty(); }
 		// Right and Left Arrow in step input (keyEditor.stepRight and stepLeft, p. 1220): moves the step input cursor
 		// by steps of the quantize grid, or makes the chord whose keys are held that much longer or shorter
@@ -221,10 +228,10 @@ namespace gnubase::ui
 		void updateNoteMenu();
 		// Paste's item alone, for the cursor moving: only when whether Paste can run changes.
 		void updatePasteItem();
-		bool canPasteNotes() const;
 		void noteMenuAction(const std::string& action, const std::string& value);
 		std::vector<const Note*> noteMenuNotes() const;
 		const Part* pastePart() const;
+		void cutNotes(const std::vector<const Note*>& notes);
 		static engine::Json copyList(const std::vector<const Note*>& notes);
 		void transposeNotes(const std::vector<const Note*>& notes, int semitones);
 		void removeNotes(const std::vector<const Note*>& notes);

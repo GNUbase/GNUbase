@@ -357,6 +357,24 @@ TEST_CASE("tempo detection doesn't analyze audio in musical mode", "[integration
 	CHECK_THAT(reject(client, "tempo.detect", {{"event", event}}), ContainsSubstring("musical mode"));
 }
 
+TEST_CASE("tempo detection hears a stretched event as it plays", "[integration]")
+{
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	const int64_t event = addLoop(client, dir, drumLoop(beatsOf(0.0, 104.0, 104.0, 21), 12.0));
+	// From 12 to 14.4 seconds (#2872): 104 BPM play at 86.7.
+	run(client, "event.resize", {{"events", {event}}, {"edge", "end"}, {"delta", 115200}, {"mode", "timeStretch"}});
+	const Json tempo = run(client, "tempo.detect", {{"event", event}}).at("tempo");
+	CHECK(tempo.at("tempoTrack").size() >= 15);
+	const time::TempoMap map = tempoMap(tempo);
+	for (int beat = 0; beat < 18; ++beat)
+	{
+		INFO("beat " << beat);
+		CHECK(std::abs(map.toSeconds(beat * g_ticksPerQuarter) - (beat * 60.0 * 1.2 / 104.0)) < 0.006);
+	}
+}
+
 TEST_CASE("tempo detection follows a drum loop that speeds up", "[integration]")
 {
 	const test::TempDir dir;

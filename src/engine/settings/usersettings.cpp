@@ -1453,6 +1453,20 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"path", "modified", "format", "plugins"})},
 								{"additionalProperties", false}}}},
 					Json::array()},
+				{"plugins.scanFailures",
+					"The plugin files that failed the plugin scan (#66), by path, with the modification time and "
+					"size they had: while a file is on plugins.blocklist and unchanged, the scan at startup leaves it "
+					"out (docs/features/plugin-manager.md).",
+					Json{{"type", "array"},
+						{"items",
+							{{"type", "object"},
+								{"properties",
+									{{"path", {{"type", "string"}, {"minLength", 1}}},
+										{"modified", {{"type", "integer"}}},
+										{"size", {{"type", "integer"}, {"minimum", 0}}}}},
+								{"required", Json::array({"path", "modified", "size"})},
+								{"additionalProperties", false}}}},
+					Json::array()},
 				{"plugins.collections",
 					"The plug-in collections of the plugin manager window (reference manual pp. 999-1004), per kind "
 					"of plug-in (effect, instrument, note-effect, other): each kind has its own active collection and "

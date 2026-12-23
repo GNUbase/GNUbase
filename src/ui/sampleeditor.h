@@ -76,6 +76,8 @@ namespace gnubase::ui
 		{
 			m_regionDrop = std::move(drop);
 		}
+		// Whether a region is being dragged.
+		bool draggingRegion() const { return !m_draggedRegion.is_null(); }
 		// The tracks selected in the project window, for Convert Hitpoints to MIDI Notes' First Selected Track (p.
 		// 647).
 		void onSelectedTracks(std::function<std::vector<uint64_t>()> tracks) { m_selectedTracks = std::move(tracks); }

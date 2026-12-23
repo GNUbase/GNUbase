@@ -707,6 +707,7 @@ namespace gnubase::engine
 			case AutomationTargetType::SendOn:
 			case AutomationTargetType::SendPreFader:
 			case AutomationTargetType::SendLevel:
+			case AutomationTargetType::DirectRoute:
 				return true;
 			default:
 				return false;
@@ -1865,7 +1866,11 @@ namespace gnubase::engine
 				if (target.kind == RenderTarget::Kind::None)
 					continue;
 				follow(target);
-				if (render.format != ChannelFormat::None && ((channel.directRouting.actives >> slot) & 1) != 0)
+				if (render.format == ChannelFormat::None)
+					continue;
+				const bool on = ((channel.directRouting.actives >> slot) & 1) != 0;
+				render.directRoutes.push_back({static_cast<int>(slot), target, on});
+				if (on)
 					render.outputs.push_back(target);
 			}
 			// The first direct routing slot defines the channel width for the panner.
