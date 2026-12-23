@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -188,9 +189,14 @@ namespace gnubase::engine::plugins
 			State base;                            // the slot's state when the plugin's was saved
 			State state;                           // the plugin's
 			std::map<uint32_t, double> parameters; // the values set for the slot that state holds
+			// The static values of the parameters that automation lanes play, which the state can't hold: it has what
+			// the lane played last. Whoever stores the state knows the lanes and fills this in.
+			// NOLINTNEXTLINE(readability-redundant-member-init): GCC's -Wmissing-field-initializers wants it
+			std::map<uint32_t, double> automated = {};
 
 			// Gives a copy of the slot the plugin's state, unless the slot got another plugin or state since. The set
-			// values that the state holds go: the plugin may have changed them since, and they would win over it.
+			// values that the state holds go: the plugin may have changed them since, and they would win over it. The
+			// automated ones stay.
 			void store(
 				const std::string& slotPlugin, State& slotState, std::map<uint32_t, double>& slotParameters) const;
 		};
@@ -202,13 +208,24 @@ namespace gnubase::engine::plugins
 		public:
 			// [any thread] False if the plugins haven't all saved theirs after the timeout.
 			bool wait(std::chrono::milliseconds timeout) const;
+			// [command thread] The same, for as long as a command waits (plugin::remote::Deadlines::states).
+			bool wait() const { return wait(m_patience); }
 			// [any thread] The states so far. A plugin that failed, can't save or hasn't yet has the one it saved
-			// last, if any.
-			LiveStates get() const;
+			// last, if any. outdated gets the slots whose plugin runs but hasn't saved its state, as it wasn't its turn
+			// yet or saving failed: what it changed since may be missing.
+			LiveStates get(std::vector<uint64_t>* outdated = nullptr) const;
 
 		private:
 			friend class SlotInstances;
+			// The slots whose plugin still has to save, shared with the job.
+			struct Waiting
+			{
+				std::mutex mutex;
+				std::set<uint64_t> slots;
+			};
 			std::shared_future<void> m_saved; // not valid with no plugin to ask
+			std::chrono::milliseconds m_patience{0};
+			std::shared_ptr<Waiting> m_waiting = std::make_shared<Waiting>();
 			std::vector<std::shared_ptr<Instance>> m_instances;
 		};
 		// [command thread] Starts saving the states of the hosted plugins of these slots, or of all, on the plugin job

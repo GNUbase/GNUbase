@@ -173,7 +173,8 @@ yet, so only CLAP and VST3 files can be scanned.
   is reactivated; a scan takes only its own entry for a file off it; the startup scan leaves out an unchanged file that
   failed, but not one that changed, came from an older GNUbase or never got a plugin host, and `plugins.scan` and
   `plugins.reactivate` try it again. A project opened while the engine doesn't know its plugin gets it, with its
-  parameter values, while the scan still waits for a hanging file; a scan that the engine's end interrupts leaves the
+  parameter values, while the scan still waits for a hanging file, and also when the scan's last file and its end are
+  applied together; a scan that the engine's end interrupts leaves the
   files it was done with in the cache; and the cache's plugins are known when the engine starts, until a scan finds
   their file changed, but not those of a file that is gone or outside the folders. Tests set the isolation switch so none scans the machine's installed plugins.
 - `tests/pluginmanager_ui_tests.cpp`: Studio > Plug-in Manager lists the effects, the search narrows them, a row's

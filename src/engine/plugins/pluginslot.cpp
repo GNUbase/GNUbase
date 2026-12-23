@@ -336,6 +336,11 @@ namespace gnubase::engine::plugins
 		return extension != nullptr && extension->saveState(data, context);
 	}
 
+	bool PluginSlot::hasState() const
+	{
+		return m_plugin && plugin::extension<plugin::State>(*m_plugin) != nullptr;
+	}
+
 	bool PluginSlot::loadPreset(const plugin::PresetInfo& preset)
 	{
 		rt::assertNotRealtime("PluginSlot::loadPreset");

@@ -159,6 +159,8 @@ namespace gnubase::engine::plugins
 		bool loadState(const std::vector<uint8_t>& state, plugin::StateContext context = plugin::StateContext::Project);
 		// [main] Saves the plugin's state with the context, e.g. for a preset file.
 		bool saveState(std::vector<uint8_t>& data, plugin::StateContext context);
+		// [main] Whether the plugin has a state to save.
+		bool hasState() const;
 		// [main] Loads one of the plugin's presets; the plugin reports changed parameters through its host.
 		bool loadPreset(const plugin::PresetInfo& preset);
 

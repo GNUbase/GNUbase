@@ -296,19 +296,28 @@ insert slot's, follows its plugin's visibility and closes once when another inst
 
 A slot's `state` and a channel's `instrumentState` are what the plugin was made with or last loaded: they change only
 when GNUbase loads a preset, a bank or an FX chain. What a hosted plugin changes by itself, such as a patch chosen in its
-own editor, is in the plugin only, so whatever stores or copies a slot asks the plugin first:
+own editor, is in the plugin only. So these ask the plugin first: everything that writes the project or its tracks to a
+file (`ProjectModel::asSaved`: saves, new versions, auto saves, templates, backups, track presets, exported tracks,
+flattened arranger chains), `track.duplicate`, offline renders (`mixdown.export`, freezing, render in place), and plugin
+and FX chain presets and copied plugin settings (see above).
 
 - `SlotInstances::saveStates` saves the state of the hosted plugins as one job on the plugin job thread, with the
   project context. The audio thread takes no part in it.
-- Everything that writes the project to a file (`ProjectModel::asSaved`), `track.duplicate` and offline renders
-  (`mixdown.export`, freezing, render in place), whose plugins are new instances, use what it returns. A render waits
-  for it in its job, the commands on the command thread, for 10 seconds at most.
+- Files, `track.duplicate` and offline renders, whose plugins are new instances, use what it returns. A render waits for
+  it in its job, the commands on the command thread, for 10 seconds at most (`Deadlines::states`), which includes what
+  the plugin job thread does first, such as loading another plugin.
 - They put it into their copy of the slot (`LiveState::store`), never into the project itself: the plugin isn't made
   again, there is no undo step, and undo doesn't put an older state into a plugin that went on.
 - The values set with `parameter.set` that the plugin has are part of its state, so they are left out of the copy: the
   plugin may have changed them since, and a set value wins over the state when a plugin is made. Those that no block
   has brought it yet, as the slot is off or the device stopped, stay (`PluginSlot::deliveredParameters`).
+- A parameter that an automation lane with points plays keeps its static value in the copy (`LiveState::automated`): the
+  state has what the lane played last, while the lane's gaps, and the parameter once the lane stops reading, have the
+  static one.
 - A plugin that failed, can't save or doesn't answer in time has the state it saved last, or else the slot's own.
+- A plugin that runs but didn't tell its state, as the time was up or saving failed, is outdated: `project.save`,
+  `project.saveNewVersion` and `project.autoSave` list its slot in `outdatedPlugins`, and the project stays modified and
+  due for an auto save. `project.backup`'s job lists it too, and doesn't open such a backup.
 - A plugin that marks its state as changed (`HostState::markStateDirty`) makes the project count as modified
   (`project.revision`), through `audio.updatePlugins`. The revision doesn't advance, as the project is the same.
 
@@ -390,8 +399,10 @@ the divider is after every slot.
 - `tests/pluginstates_tests.cpp`: a plugin that changes its state in a host process without a parameter change, as an
   effect and as an instrument: the project counts as modified, saves, auto saves, new versions and backups have the
   state byte for byte, a value set before doesn't override it, and it neither is an undo step nor makes the plugin
-  again; exports and duplicated tracks have it; a value that the plugin doesn't have yet is saved beside the state; and
-  a plugin whose host process is gone keeps the state it had.
+  again; exports and duplicated tracks have it; a value that the plugin doesn't have yet is saved beside the state; a
+  plugin whose host process is gone keeps the state it had; while the plugin job thread is busy for too long, saves
+  report the slot and leave the project modified, and a backup isn't opened; and an automated parameter keeps its static
+  value in the lane's gaps in exports, in saved projects and in duplicated tracks.
 - `tests/plugincommands_tests.cpp`: `plugin.set` `split` sets, announces (`plugin.changed` as `plugin.get` describes
   the slot), undoes and redoes it, and turns off with null; both sides to one channel; refused destinations (unknown,
   stereo, MIDI, the slot's own channel, a loop through the destination's audio or another slot's split, whichever end
@@ -573,6 +584,9 @@ the divider is after every slot.
 
 - What a plugin changed by itself goes when its instance goes: when its track or slot is removed and comes back with
   undo, its track is frozen and unfrozen, or its channel gets another format.
+- `channel.copySettings`, mixer snapshots, `mixer.saveChannels` and the inserts that render in place copies to the new
+  track in dry mode don't ask the plugin for its state: they copy the slot's stored one, without what the plugin changed
+  by itself.
 - Editor windows on macOS and Linux, editors of VST3 plugins, editor headers, screenshots, input and key forwarding are
   still #69's ([plugin-editor-windows.md](plugin-editor-windows.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets and automation

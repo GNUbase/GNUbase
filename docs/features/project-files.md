@@ -24,7 +24,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 - **Hosted plugins.** Whatever writes the project to a file, auto saves, new versions, templates, backups and exported
   tracks included, asks the plugins for their state first (`ProjectModel::asSaved`, #2937; how is in
   [plugin-slots.md](plugin-slots.md#what-a-plugin-changes-by-itself-2937)). A plugin that says its state changed makes
-  the project `modified`, and so due for an auto save, without advancing its revision.
+  the project `modified`, and so due for an auto save, without advancing its revision. If a plugin doesn't tell its
+  state in time, the file has the last one the engine knows, the result lists the slot (`outdatedPlugins`), and the
+  project stays `modified` and due for an auto save.
 - **Save, Save As.** `project.save` with `path` saves the project as that file, which is then its file; without `path`
   it saves to the project's file and fails for a project that has none. The engine saves under the path as it is,
   without adding `.dawproject`, so that a script or MCP client gets the file it named; Save As in the UI adds the

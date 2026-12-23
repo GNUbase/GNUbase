@@ -243,26 +243,31 @@ namespace gnubase::engine::plugins
 			return true;
 		}
 		// [plugin job thread] Saves the plugin's state into live; base is the slot's. A plugin that can't keeps live.
-		void saveLive(const LiveState::State& base)
+		// Returns false if the plugin runs and has a state but didn't save it.
+		bool saveLive(const LiveState::State& base)
 		{
 			const std::shared_ptr<PluginSlot> current = currentProcessor();
-			if (!current || current->failed())
-				return;
+			if (!current || current->failed() || !current->hasState())
+				return true;
 			try
 			{
 				std::map<uint32_t, double> delivered =
 					current->deliveredParameters(); // before the state, which has them
 				std::vector<uint8_t> data;
-				if (!current->saveState(data, plugin::StateContext::Project) || data.empty())
-					return;
+				if (!current->saveState(data, plugin::StateContext::Project))
+					return current->failed(); // meanwhile, such as a crash
+				if (data.empty())
+					return true;
 				LiveState saved{
 					plugin, base, std::make_shared<const std::vector<uint8_t>>(std::move(data)), std::move(delivered)};
 				const std::scoped_lock lock(mutex);
 				live = std::move(saved);
+				return true;
 			}
 			catch (const std::exception& error)
 			{
 				logging::warning("Plugin slot {}: {} doesn't save its state: {}", slot, plugin, error.what());
+				return current->failed();
 			}
 		}
 		bool clearEditor()
@@ -889,6 +894,8 @@ namespace gnubase::engine::plugins
 		for (const auto& [parameter, value] : parameters)
 			if (const auto set = slotParameters.find(parameter); set != slotParameters.end() && set->second == value)
 				slotParameters.erase(set);
+		for (const auto& [parameter, value] : automated)
+			slotParameters[parameter] = value;
 	}
 
 	bool SlotInstances::PendingStates::wait(std::chrono::milliseconds timeout) const
@@ -896,8 +903,14 @@ namespace gnubase::engine::plugins
 		return !m_saved.valid() || m_saved.wait_for(timeout) == std::future_status::ready;
 	}
 
-	SlotInstances::LiveStates SlotInstances::PendingStates::get() const
+	SlotInstances::LiveStates SlotInstances::PendingStates::get(std::vector<uint64_t>* outdated) const
 	{
+		if (outdated != nullptr)
+		{
+			// Before the states, so that a plugin that saves in between is outdated rather than missed.
+			const std::scoped_lock lock(m_waiting->mutex);
+			outdated->assign(m_waiting->slots.begin(), m_waiting->slots.end());
+		}
 		LiveStates states;
 		for (const std::shared_ptr<Instance>& instance : m_instances)
 		{
@@ -921,16 +934,23 @@ namespace gnubase::engine::plugins
 			// Without one that runs there is nothing to wait for, such as other plugins that are being made.
 			if (const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
 				processor && !processor->failed())
+			{
 				running.emplace_back(instance, instance->state);
+				pending.m_waiting->slots.insert(slot);
+			}
 		}
+		pending.m_patience = m_shared->jobs.statesDeadline();
 		if (!running.empty())
 			pending.m_saved = m_shared->jobs
 								  .run(
-									  [shared = m_shared, running = std::move(running)]
+									  [shared = m_shared, running = std::move(running), waiting = pending.m_waiting]
 									  {
 										  for (const auto& [instance, base] : running)
-											  if (!shared->closing)
-												  instance->saveLive(base);
+											  if (!shared->closing && instance->saveLive(base))
+											  {
+												  const std::scoped_lock lock(waiting->mutex);
+												  waiting->slots.erase(instance->slot);
+											  }
 									  })
 								  .share();
 		return pending;

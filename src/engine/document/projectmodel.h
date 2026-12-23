@@ -460,8 +460,10 @@ namespace gnubase::engine
 		}
 		// The project as a file gets it: with what the hosted plugins hold now (#2937) and without a running selection
 		// solo (#2747). Waits for the plugins. The project itself stays as it is, so a plugin's state that a file gets
-		// is no undo step and makes no plugin again. Only on the command thread.
-		Project asSaved() const;
+		// is no undo step and makes no plugin again. outdated gets the slots, a hosted instrument's as its channel's
+		// id, whose plugin runs but didn't tell its state in time: the file may lack what they changed. Only on the
+		// command thread.
+		Project asSaved(std::vector<ObjectId>* outdated = nullptr) const;
 		// A plugin changed its state by itself, so the project isn't as saved any more. Only on the command thread.
 		void pluginStateChanged() { m_savedRevision = m_autoSavedRevision = 0; } // no revision: the first is 1
 		// The project the commands run on, and the lane clipboard of the controller lanes (#128): controller.copy,
@@ -502,11 +504,11 @@ namespace gnubase::engine
 
 	private:
 		// Makes a copy of the project what asSaved returns.
-		void useSaved(Project& project) const;
+		void useSaved(Project& project, std::vector<ObjectId>* outdated = nullptr) const;
 		// What the hosted plugins of these slots, or of all, hold now. Waits for them, but not for good: one that
-		// doesn't answer has what it saved last, if anything.
-		plugins::SlotInstances::LiveStates liveStates(
-			const std::optional<std::vector<ObjectId>>& slots = std::nullopt) const;
+		// doesn't answer has what it saved last, if anything, and is among outdated (asSaved).
+		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots = std::nullopt,
+			std::vector<ObjectId>* outdated = nullptr) const;
 
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
 		// fails the project is restored from a copy, so a failed command changes nothing. If it succeeds, what it
@@ -564,8 +566,8 @@ namespace gnubase::engine
 		// as unsaved and not a recent project.
 		void opened(Project project, const std::string& file, CommandContext& context);
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
-		// project.saved.
-		void saved(const std::string& file, CommandContext& context);
+		// project.saved. With outdated plugins (asSaved) it stays modified and due for an auto save.
+		void saved(const std::string& file, const std::vector<ObjectId>& outdated, CommandContext& context);
 		// project.newFiles: those of the files brought in (noteNewFiles) that are in the project folder's Audio or
 		// Freeze folder and are no kept files, sorted. None for a project without a file.
 		std::vector<std::string> newFiles() const;

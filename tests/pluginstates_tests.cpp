@@ -7,6 +7,7 @@
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
+#include "engine/time/tempomap.h"
 #include "platform/process.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <string>
@@ -75,9 +77,7 @@ namespace
 		explicit Session(bool asInstrument) : instrument(asInstrument)
 		{
 			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-			plugin::remote::Deadlines patient;
-			patient.realtimeMinimum = patient.realtimeMaximum = patient.offline;
-			engine.pluginHosts().setDeadlines(patient);
+			setStatesDeadline(test::g_waitTimeout);
 			for (const std::string name : {"patch", "patchsynth"})
 			{
 				plugin::Descriptor descriptor;
@@ -90,6 +90,15 @@ namespace
 				engine.pluginManager().noteLoaded({descriptor.id, "", descriptor.vendor}, descriptor);
 			}
 			run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+		}
+
+		// How long commands wait for the plugins' states; the plugins get patient deadlines for their blocks.
+		void setStatesDeadline(std::chrono::milliseconds states)
+		{
+			plugin::remote::Deadlines patient;
+			patient.realtimeMinimum = patient.realtimeMaximum = patient.offline;
+			patient.states = states;
+			engine.pluginHosts().setDeadlines(patient);
 		}
 
 		// The project with a track that has the plugin.
@@ -131,12 +140,49 @@ namespace
 			return {{"type", instrument ? "instrument" : "plugin"}, {"slot", of}, {"parameter", 1}};
 		}
 
-		void setLevel(double value)
+		// The level's target on the plugin's own track.
+		Json ownLevel() const
 		{
 			Json target = level(slot);
 			if (instrument)
 				target.erase("slot");
-			run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"value", value}});
+			return target;
+		}
+
+		void setLevel(double value)
+		{
+			run(client, "parameter.set", {{"channel", channel}, {"target", ownLevel()}, {"value", value}});
+		}
+
+		// The static value of the level's lane on a track, as automation tracks show it.
+		double staticLevel(ObjectId of)
+		{
+			const Json listed = run(client, "automationLane.targets", {{"track", of}});
+			for (const Json& target : listed.at("targets"))
+				if (target.at("lane") != 0)
+					return target.at("value").get<double>();
+			return -1.0;
+		}
+
+		// The samples of the first channel of the main mix from the project's start.
+		std::vector<float> exported(const std::filesystem::path& folder, const std::string& name)
+		{
+			const Json started = run(client, "mixdown.export",
+				{{"folder", folder.u8string()}, {"name", name}, {"start", 0}, {"end", 4800},
+					{"sampleFormat", "float32"}});
+			const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+			INFO(job.dump());
+			REQUIRE(job.at("state") == "done");
+			const std::unique_ptr<AudioFileReader> reader =
+				AudioFileReader::open(job.at("result").at("files").at(0).at("path").get<std::string>());
+			const auto frames = static_cast<size_t>(reader->info().frames);
+			const auto channels = static_cast<size_t>(reader->info().channels);
+			std::vector<float> samples(frames * channels);
+			REQUIRE(reader->read(samples.data(), frames) == frames);
+			std::vector<float> first(frames);
+			for (size_t i = 0; i < frames; ++i)
+				first[i] = samples[i * channels];
+			return first;
 		}
 
 		bool modified() { return run(client, "project.revision").at("modified").get<bool>(); }
@@ -290,21 +336,10 @@ TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in it
 	Session session(instrument);
 	Client& client = session.client;
 	session.make();
-	const auto exportedPeak = [&client, &dir](const std::string& name)
+	const auto exportedPeak = [&session, &dir](const std::string& name)
 	{
-		const Json started = run(client, "mixdown.export",
-			{{"folder", dir.path().u8string()}, {"name", name}, {"start", 0}, {"end", 4800},
-				{"sampleFormat", "float32"}});
-		const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
-		INFO(job.dump());
-		REQUIRE(job.at("state") == "done");
-		const std::unique_ptr<AudioFileReader> reader =
-			AudioFileReader::open(job.at("result").at("files").at(0).at("path").get<std::string>());
-		const auto frames = static_cast<size_t>(reader->info().frames);
-		std::vector<float> samples(frames * static_cast<size_t>(reader->info().channels));
-		REQUIRE(reader->read(samples.data(), frames) == frames);
 		float peak = 0.0f;
-		for (const float sample : samples)
+		for (const float sample : session.exported(dir.path(), name))
 			peak = std::max(peak, std::abs(sample));
 		return peak;
 	};
@@ -328,4 +363,102 @@ TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in it
 	REQUIRE(slot != session.slot);
 	CHECK(savedIn(file, slot).state == Bytes{'P', 1, 2, 25});
 	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 2, 25});
+}
+
+TEST_CASE("a project whose plugins don't tell their state in time stays modified", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	CAPTURE(instrument);
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	session.choosePatch(session.slot);
+	REQUIRE(eventually([&session] { return session.modified(); }));
+	CHECK(run(client, "project.save", {{"path", file.u8string()}}).at("outdatedPlugins") == Json::array());
+	REQUIRE(!session.modified());
+	session.choosePatch(session.slot);
+	REQUIRE(eventually([&session] { return session.modified(); }));
+
+	// The plugin job thread is busy, as with another plugin that loads.
+	const Json outdated = Json::array({session.slot});
+	std::promise<void> held; // it goes before the engine, which lets the job go on if the test fails
+	std::future<void> job = session.engine.pluginHosts().run([free = held.get_future().share()] { free.wait(); });
+	session.setStatesDeadline(std::chrono::milliseconds(20));
+	CHECK(run(client, "project.save").at("outdatedPlugins") == outdated);
+	CHECK(session.modified());
+	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 25});
+	// Each auto save leaves it due for the next one.
+	for (int i = 0; i < 2; ++i)
+	{
+		const Json autoSave = run(client, "project.autoSave");
+		CHECK(autoSave.at("file").is_string());
+		CHECK(autoSave.value("outdatedPlugins", Json()) == outdated);
+	}
+	CHECK(run(client, "project.saveNewVersion").at("outdatedPlugins") == outdated);
+	CHECK(session.modified());
+	// A backup without the state doesn't replace the project that has it.
+	const Json backup =
+		run(client, "project.backup", {{"folder", (dir.path() / "backup").u8string()}, {"activate", true}});
+	const Json backedUp = test::waitForJob(client, backup.at("job").at("id").get<uint64_t>());
+	REQUIRE(backedUp.at("state") == "done");
+	CHECK(backedUp.at("result").at("outdatedPlugins") == outdated);
+	CHECK(backedUp.at("result").at("activated") == false);
+	CHECK(backedUp.at("result").at("activationError").is_string());
+
+	held.set_value();
+	job.get();
+	session.setStatesDeadline(test::g_waitTimeout);
+	CHECK(run(client, "project.save", {{"path", file.u8string()}}).at("outdatedPlugins") == Json::array());
+	CHECK(!session.modified());
+	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 2, 25});
+	CHECK(run(client, "project.autoSave").at("file").is_null());
+}
+
+TEST_CASE("a hosted plugin's automated parameter keeps its static value", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	const bool set = GENERATE(true, false); // otherwise it is what the plugin reported
+	CAPTURE(instrument, set);
+	const double value = set ? 0.8 : 0.5;
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	session.choosePatch(session.slot);
+	if (set)
+		session.setLevel(value);
+	const Json lane =
+		run(client, "automationLane.add", {{"track", session.track}, {"target", session.ownLevel()}}).at("lane");
+	// 0.2 for 2400 samples, then a gap.
+	run(client, "automationPoint.add",
+		{{"lane", lane.at("id")},
+			{"points",
+				{{{"position", 0}, {"value", 0.2}, {"shape", "step"}},
+					{{"position", time::g_ticksPerQuarter / 10}, {"value", 0.2}, {"shape", "step"},
+						{"terminator", true}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 256}});
+
+	// Exports play it in the lane's gap, as playback does.
+	const std::vector<float> samples = session.exported(dir.path(), "gap");
+	REQUIRE(samples.size() == 4800);
+	CHECK(samples[1000] > 0.01f);
+	CHECK(samples[4000] / samples[1000] == Catch::Approx(value / 0.2));
+
+	// Saved projects and duplicated tracks have it beside the state, which has what the lane played last.
+	run(client, "project.save", {{"path", file.u8string()}});
+	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 20});
+	CHECK(savedIn(file, session.slot).parameters == std::map<uint32_t, double>{{1, value}});
+	const Json copy = run(client, "track.duplicate", {{"track", session.track}}).at("track");
+	session.settle();
+	CHECK(session.staticLevel(session.track) == value);
+	CHECK(session.staticLevel(copy.at("id").get<ObjectId>()) == value);
+
+	Session loaded(instrument);
+	run(loaded.client, "project.load", {{"path", file.u8string()}});
+	loaded.settle();
+	CHECK(loaded.staticLevel(session.track) == value);
 }

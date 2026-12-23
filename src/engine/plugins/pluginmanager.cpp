@@ -953,6 +953,7 @@ namespace gnubase::engine::plugins
 		Json failures = m_store.value(g_scanFailuresKey);
 		Json added = Json::array();
 		Json removed = Json::array();
+		bool found = false; // plugins that were not known: keep empties added at the end of each scan
 		// Keeps and announces what the files so far brought.
 		const auto keep = [&]
 		{
@@ -997,7 +998,10 @@ namespace gnubase::engine::plugins
 				for (const plugin::Descriptor& descriptor : file.result.plugins)
 				{
 					if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor))
+					{
 						added.push_back(descriptor.id);
+						found = true;
+					}
 					if (file.hasStamp)
 					{
 						const std::scoped_lock lock(m_mutex);
@@ -1033,7 +1037,6 @@ namespace gnubase::engine::plugins
 				}
 			}
 		}
-		const bool found = !added.empty();
 		keep();
 		if (found && m_onFound)
 			m_onFound();

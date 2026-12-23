@@ -41,6 +41,9 @@ namespace gnubase::plugin::remote
 		// states, rescans, destroy, and the editor calls in which plugins build their editor: guiIsApiSupported,
 		// guiCreate, guiSetParent.
 		std::chrono::milliseconds job{std::chrono::seconds(30)};
+		// How long a command waits for the states of all plugins together, such as project.save, whatever the plugin
+		// job thread does first. Those that come later are too late for it.
+		std::chrono::milliseconds states{std::chrono::seconds(10)};
 
 		// These deadlines with a real-time block as patient as an offline one: a render that runs the plugins in
 		// real-time mode but must not write a late block as silence (mixdown.export with realTime).

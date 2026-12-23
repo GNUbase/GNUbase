@@ -91,9 +91,6 @@ namespace gnubase::engine
 			const char* defaultName; // new tracks are called "<defaultName> 01", "<defaultName> 02" and so on
 		};
 
-		// How long a command waits for the plugins' states (liveStates).
-		constexpr auto g_pluginStateTimeout = std::chrono::seconds(10);
-
 		constexpr TrackTypeName g_trackTypes[] = {
 			{TrackType::Audio, "audio", "Audio"},
 			{TrackType::Instrument, "instrument", "Instrument"},
@@ -2429,6 +2426,40 @@ namespace gnubase::engine
 			const ObjectId copyId = copy.id;
 			project.trackById[copyId] = std::move(copy);
 			return copyId;
+		}
+
+		// The static values of the hosted plugins' parameters that automation lanes with points play, by slot, a hosted
+		// instrument's by its channel's id: what the lanes' gaps play and what the parameters have without the lanes.
+		std::map<ObjectId, std::map<uint32_t, double>> automatedStaticValues(const Project& project)
+		{
+			std::map<ObjectId, std::map<uint32_t, double>> values;
+			for (const auto& [id, lane] : project.automation)
+			{
+				if (lane.points.empty())
+					continue;
+				ObjectId slot = 0;
+				if (lane.target.type == AutomationTargetType::Plugin)
+					slot = lane.target.slot;
+				else if (lane.target.type == AutomationTargetType::Instrument)
+					if (const Channel* played = instrumentChannelOf(project, project.trackById.at(lane.track)))
+						slot = played->id;
+				if (slot == 0)
+					continue;
+				// The value set, unless there is none or the plugin reported another one since (channelAutomation).
+				const auto effect = project.slots.find(slot);
+				const std::map<uint32_t, double>& parameters = effect != project.slots.end()
+					? effect->second.parameters
+					: project.channels.at(slot).instrumentParameters;
+				const auto set = parameters.find(lane.target.parameter);
+				if (set != parameters.end())
+					values[slot][set->first] = set->second;
+				if (const auto reported = project.pluginParameters.find(slot);
+					reported != project.pluginParameters.end())
+					for (const PluginParameter& each : reported->second)
+						if (each.id == lane.target.parameter && (each.fromPlugin || set == parameters.end()))
+							values[slot][each.id] = each.value;
+			}
+			return values;
 		}
 
 		// The slots of a track and the tracks inside it, a hosted instrument's by its channel's id.
@@ -6114,20 +6145,20 @@ namespace gnubase::engine
 			m_autoSavedRevision = m_revision;
 	}
 
-	Project ProjectModel::asSaved() const
+	Project ProjectModel::asSaved(std::vector<ObjectId>* outdated) const
 	{
 		Project project = m_project;
-		useSaved(project);
+		useSaved(project, outdated);
 		return project;
 	}
 
-	void ProjectModel::useSaved(Project& project) const
+	void ProjectModel::useSaved(Project& project, std::vector<ObjectId>* outdated) const
 	{
 		if (m_selectionSoloActive)
 			for (const auto& [id, solo] : m_selectionSoloBefore)
 				if (const auto channel = project.channels.find(id); channel != project.channels.end())
 					channel->second.solo = solo;
-		for (const auto& [id, live] : liveStates())
+		for (const auto& [id, live] : liveStates(std::nullopt, outdated))
 		{
 			if (const auto slot = project.slots.find(id); slot != project.slots.end())
 				live.store(slot->second.plugin, slot->second.state, slot->second.parameters);
@@ -6137,14 +6168,23 @@ namespace gnubase::engine
 		}
 	}
 
-	plugins::SlotInstances::LiveStates ProjectModel::liveStates(const std::optional<std::vector<ObjectId>>& slots) const
+	plugins::SlotInstances::LiveStates ProjectModel::liveStates(
+		const std::optional<std::vector<ObjectId>>& slots, std::vector<ObjectId>* outdated) const
 	{
 		if (!m_slotPresets.saveStates)
 			return {};
 		const plugins::SlotInstances::PendingStates pending = m_slotPresets.saveStates(slots);
-		if (!pending.wait(g_pluginStateTimeout))
-			logging::warning("Not all plugins saved their state in time; what they saved last is used for them");
-		return pending.get();
+		pending.wait();
+		std::vector<ObjectId> late;
+		plugins::SlotInstances::LiveStates states = pending.get(&late);
+		if (!late.empty())
+			logging::warning("{} plugins didn't tell their state in time; what they saved last is used", late.size());
+		if (outdated != nullptr)
+			*outdated = std::move(late);
+		std::map<ObjectId, std::map<uint32_t, double>> automated = automatedStaticValues(m_project);
+		for (auto& [id, live] : states)
+			live.automated = std::move(automated[id]);
+		return states;
 	}
 
 	void ProjectModel::restoreSelectionSolo(CommandContext& context)
@@ -7138,7 +7178,10 @@ namespace gnubase::engine
 			{"project.save", 1,
 				"Saves the project as a DAWproject file: as path, which is then the project's file (save as), or "
 				"without path to the project's file (save). Hosted plugins are asked for their state, so that the file "
-				"has what was changed in their editors; one that failed or doesn't answer keeps the state it had last. "
+				"has what was changed in their editors; one that failed keeps the state it had last. So does one that "
+				"runs but doesn't tell its state within 10 seconds: the result lists the slots of these, a hosted "
+				"instrument's by its channel's id (outdatedPlugins), and with any the project stays modified and due "
+				"for an auto save, so that the next save gets what the file may lack. "
 				"Media files, frozen tracks' freeze files and track "
 				"pictures are copied into it unless embedMedia is false; then the file refers to them where they are, "
 				"relative to itself if they are in its folder. A media or freeze file that is missing is referred to "
@@ -7156,8 +7199,9 @@ namespace gnubase::engine
 				"job has, and points the media and frozen tracks at the copies as an undo step of its own, which "
 				"the next save keeps.",
 				objectSchema({{"path", stringSchema}, {"embedMedia", booleanSchema}}),
-				objectSchema(
-					{{"missing", {{"type", "array"}, {"items", stringSchema}}}, {"job", saveJob}}, {"missing", "job"}),
+				objectSchema({{"missing", {{"type", "array"}, {"items", stringSchema}}},
+								 {"outdatedPlugins", {{"type", "array"}, {"items", integerSchema}}}, {"job", saveJob}},
+					{"missing", "outdatedPlugins", "job"}),
 				false},
 			[this, &jobs](CommandContext& context)
 			{
@@ -7169,15 +7213,16 @@ namespace gnubase::engine
 					parameters.contains("path") || !m_file.empty(), "the project has no file yet: save it with a path");
 				const std::string path = parameters.value("path", m_file);
 				std::vector<std::string> missing;
+				std::vector<ObjectId> outdated;
 				try
 				{
-					missing = saveDawProject(asSaved(), path, options);
+					missing = saveDawProject(asSaved(&outdated), path, options);
 				}
 				catch (const std::exception& error)
 				{
 					throw CommandError(error.what());
 				}
-				saved(std::filesystem::absolute(std::filesystem::u8path(path)).u8string(), context);
+				saved(std::filesystem::absolute(std::filesystem::u8path(path)).u8string(), outdated, context);
 				// What the project recorded and converted while it had no file goes into its media folder (reference
 				// manual p. 360), as media.prepareArchive does it: once, so a save while the copies run starts none
 				// (the next one copies what is left), and not from a project folder inside that folder.
@@ -7196,7 +7241,7 @@ namespace gnubase::engine
 					job = startMediaCopy(jobs, "project.save", std::move(recordings),
 						mediaFolderFor(std::filesystem::u8path(m_file)), "Copy recordings into the project",
 						m_openedRevision);
-				return Json{{"missing", missing}, {"job", std::move(job)}};
+				return Json{{"missing", missing}, {"outdatedPlugins", outdated}, {"job", std::move(job)}};
 			});
 		addControl(engine,
 			{"project.load", 1,
@@ -9424,11 +9469,12 @@ namespace gnubase::engine
 				"done, unless the project changed meanwhile. The backup runs as a job: this returns at once, "
 				"job.progress and job.finished events follow, and job.cancel stops it and removes what it wrote. A "
 				"folder that a running job writes into can't be used. The job's result is {file, files, missing, "
-				"activated, activationError}: missing lists the media files ({media, path}) and freeze files ({track, "
+				"outdatedPlugins, activated, activationError}: missing lists the media files ({media, path}) and "
+				"freeze files ({track, "
 				"path}) and track pictures ({track, path, picture: true}) that couldn't be read and keep their old "
 				"paths, and the files ({path}) and folders ({path, "
-				"folder: true}) of the Mixdown folder that couldn't be read and were left out; activated says whether "
-				"the backup was "
+				"folder: true}) of the Mixdown folder that couldn't be read and were left out; outdatedPlugins is as "
+				"project.save's, and with any the backup isn't opened; activated says whether the backup was "
 				"opened, and activationError why not, if it was asked to be.",
 				objectSchema({{"folder", stringSchema}, {"name", stringSchema}, {"minimize", booleanSchema},
 								 {"handles", numberSchema}, {"removeUnused", booleanSchema},
@@ -9452,7 +9498,9 @@ namespace gnubase::engine
 					require(std::filesystem::directory_iterator(folder, error) == std::filesystem::directory_iterator(),
 						"choose an empty or a new folder: " + options.folder + " isn't empty");
 				}
-				auto project = std::make_shared<Project>(asSaved()); // the project as it is now, for the job's thread
+				std::vector<ObjectId> outdated;
+				// The project as it is now, for the job's thread.
+				auto project = std::make_shared<Project>(asSaved(&outdated));
 				if (parameters.contains("name"))
 				{
 					options.name = parameters.at("name").get<std::string>();
@@ -9479,13 +9527,20 @@ namespace gnubase::engine
 				return Json{{"job",
 					jobs.start(
 						"project.backup",
-						[project = std::shared_ptr<const Project>(std::move(project)), options, activate, revision](
-							JobContext& job)
+						[project = std::shared_ptr<const Project>(std::move(project)), options, activate, revision,
+							outdated = std::move(outdated)](JobContext& job)
 						{
 							Json result = backupProject(*project, options, job);
 							result["activated"] = false;
 							result["activationError"] = nullptr;
-							if (activate)
+							result["outdatedPlugins"] = outdated;
+							if (activate && !outdated.empty())
+							{
+								result["activationError"] =
+									"the backup wasn't opened: not all plugins told their settings in time, so it may "
+									"lack changes that the project has";
+							}
+							else if (activate)
 							{
 								try
 								{

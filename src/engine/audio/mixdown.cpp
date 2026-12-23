@@ -150,19 +150,28 @@ namespace gnubase::engine
 			return result;
 		}
 
-		void useLiveStates(RenderSnapshot& snapshot, const plugins::SlotInstances::LiveStates& states)
+		void useLiveStates(RenderSnapshot& snapshot, plugins::SlotInstances::LiveStates states)
 		{
-			const auto use = [&states](RenderSlot& slot)
-			{
-				if (const auto live = states.find(slot.id); live != states.end())
-					live->second.store(slot.plugin, slot.state, slot.parameters);
-			};
 			for (RenderChannel& channel : snapshot.channels)
 			{
+				const auto use = [&states, &channel](RenderSlot& slot, AutomationTargetType type)
+				{
+					const auto live = states.find(slot.id);
+					if (live == states.end())
+						return;
+					// The gaps of the lanes play the values set (channelAutomation).
+					for (const RenderAutomationLane& lane : channel.automation)
+						if (lane.target.type == type &&
+							(type == AutomationTargetType::Instrument || lane.target.slot == slot.id))
+							if (const auto set = slot.parameters.find(lane.target.parameter);
+								set != slot.parameters.end())
+								live->second.automated.insert(*set);
+					live->second.store(slot.plugin, slot.state, slot.parameters);
+				};
 				if (channel.instrumentSlot)
-					use(*channel.instrumentSlot);
+					use(*channel.instrumentSlot, AutomationTargetType::Instrument);
 				for (RenderSlot& slot : channel.slots)
-					use(slot);
+					use(slot, AutomationTargetType::Plugin);
 			}
 		}
 
