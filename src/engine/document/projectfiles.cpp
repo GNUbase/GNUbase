@@ -253,6 +253,34 @@ namespace gnubase::engine
 			return files;
 		}
 
+		std::vector<std::string> missingFiles(std::vector<std::string> files)
+		{
+			files.erase(std::remove_if(files.begin(), files.end(),
+							[](const std::string& path)
+							{
+								std::error_code error;
+								return fs::is_regular_file(fs::u8path(path), error);
+							}),
+				files.end());
+			return files;
+		}
+
+		// Whether file is there and a project file with copies of its media in it.
+		bool embedsMedia(const fs::path& file)
+		{
+			std::error_code error;
+			if (!fs::is_regular_file(file, error))
+				return false;
+			try
+			{
+				return dawProjectEmbedsMedia(file.u8string());
+			}
+			catch (const DawProjectError&)
+			{
+				return false;
+			}
+		}
+
 		// Whether a media file, freeze file or track picture that project uses is missing: saving the project then
 		// leaves out what its file has embedded of it.
 		bool missesFiles(const Project& project)
@@ -261,12 +289,7 @@ namespace gnubase::engine
 			for (const auto& [id, track] : project.trackById)
 				if (!track.picture.empty())
 					files.push_back(track.picture);
-			return std::any_of(files.begin(), files.end(),
-				[](const std::string& path)
-				{
-					std::error_code error;
-					return !fs::is_regular_file(fs::u8path(path), error);
-				});
+			return !missingFiles(std::move(files)).empty();
 		}
 
 		// The files that exist among paths, by what tells whether two paths are the same file.
@@ -412,6 +435,7 @@ namespace gnubase::engine
 		options.preview = m_preview;
 		const std::string file = fs::absolute(fs::u8path(path)).u8string();
 		const bool gathers = !embedMedia && !mediaToGather(file).empty();
+		const bool dropsCopies = !embedMedia && embedsMedia(fs::u8path(file));
 		std::vector<std::string> missing;
 		std::optional<Project> written;
 		try
@@ -425,6 +449,9 @@ namespace gnubase::engine
 		{
 			throw CommandError(error.what());
 		}
+		// The copies in the file that this replaces may have been the last ones of missing files (#1567).
+		if (dropsCopies)
+			missing = missingFiles(usedFiles(m_project));
 		saved(file, context);
 		m_ungathered.reset();
 		if (written)
@@ -715,7 +742,7 @@ namespace gnubase::engine
 				{
 					try
 					{
-						const bool embedded = dawProjectEmbedsMedia(m_file); // as the file has them
+						const bool embedded = embedsMedia(fs::u8path(m_file)); // as the file has them
 						context.call("project.createPreview");
 						context.call("project.save", {{"embedMedia", embedded}});
 						previewSaved = true;

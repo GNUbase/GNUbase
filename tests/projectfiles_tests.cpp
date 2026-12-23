@@ -1803,6 +1803,7 @@ TEST_CASE("a save that refers to missing media files instead of having them in i
 	// #1614: the file keeps no copy of a file that is gone, which the user learns.
 	test::UiApp app({900, 640});
 	app.appUi().showProject();
+	app.call("settings.set", {{"key", "project.embedMedia"}, {"value", true}});
 	const test::TempDir dir;
 	const fs::path gone = dir.path() / "gone.wav";
 	app.call("media.add", {{"path", utf8(gone)}, {"sampleRate", 48000.0}, {"channels", 2}, {"length", 10}});
@@ -3311,6 +3312,30 @@ TEST_CASE("discarding a project that was never saved asks whether to delete or k
 	REQUIRE(app.waitUntil(closed));
 	CHECK(!fs::exists(copy));
 	CHECK(fs::exists(dir.path() / "take.wav"));
+}
+
+TEST_CASE("a save without the media says so if the file it replaces had the last copy of a missing one", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const std::string song = utf8(dir.path() / "Song.dawproject");
+	test::writeWav(dir.path() / "take.wav", {std::vector<float>(480, 0.5F), 1, 48000});
+	app.call("media.add", {{"path", utf8(dir.path() / "take.wav")}});
+	app.call("project.save", {{"path", song}});
+	fs::remove(dir.path() / "take.wav");
+	fileMenu(app, "file.save");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK_THAT(
+		elements(app, "#project-error-message").at(0).at("text").get<std::string>(), ContainsSubstring("take.wav"));
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+	// The next save loses nothing.
+	app.call("track.add", {{"type", "audio"}});
+	fileMenu(app, "file.save");
+	REQUIRE(app.waitUntil([&app] { return !app.call("project.revision").at("modified").get<bool>(); }));
+	settle(app);
+	CHECK(!shown(app, "#project-error-dialog"));
 }
 
 TEST_CASE("Save right after a new or opened project goes by the file that comes with its reset", "[ui]")

@@ -55,7 +55,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   into the file (#1567), so that a save over the file that had the last copy of its audio leaves only that path:
   `project.save`, `project.saveNewVersion`, `track.export` and `track.savePreset` list such files (`missing`), and a
   frozen track's freeze file that is missing after them (#1736). The UI's Save, Save As, Save New Version, Export
-  Selected Tracks and the track preset dialog's Save say so (#1614, #1736). One that the file system can't say is
+  Selected Tracks and the track preset dialog's Save say so (#1614, #1736). A save without the media lists them only
+  if it replaces a file that had copies of media, since only that loses any. One that the file system can't say is
   there, such as in a folder without permission, isn't missing: the save fails. A media file that a sample editor edit
   or offline processing replaced on a clip and that no clip uses any more is left out of every saved file, and of the
   first save's and backups' copies (#2831): only undo brings it back. It stays in the open project's pool until the
