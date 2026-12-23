@@ -436,8 +436,8 @@ window, and the app's panel commands and pool command results raising a floating
 `tests/shell_tests.cpp` checks on the fake window system that closing the focused window gives the focus to the
 frontmost window that isn't minimized. In the app's UI, `tests/historypanel_tests.cpp`,
 `tests/mixerwindow_tests.cpp` and `tests/poolpanel_tests.cpp` check that `window.history`, `window.lowerZoneMixer`,
-`window.pool` and the results of `pool.removeUnused`, `media.locate`, `media.removeMissing` and `media.conform` bring a
-floating panel's window to the front, through `Shell::onRaise`.
+`window.pool` and the results of `pool.removeUnused`, `media.removeMissing` and `media.conform` bring a floating
+panel's window to the front, through `Shell::onRaise`.
 
 `tests/localizeddialogs_ui_tests.cpp` audits the docking strip items, grip tooltip and setup preset dialog in pseudo
 mode.

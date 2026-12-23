@@ -91,13 +91,24 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 - **Naming schemes** (pp. 1486-1488). `namingScheme` names the files by `attributes` instead of `name`, or `name -
   <channel name>` for several channels, joined by `separator` (default ` - `): `name` (the export's `name`), `freeText`
   (its `text`, which only this attribute has), `channelNumber` (the bus's position among the busses, or the track's
-  among the tracks with a channel, from 1), `channelType` (the track's type, or `bus`), `channelName`, `projectName`
-  and `counter`, which counts the channels of the export, from `counterStart` (default 1), padded with zeros to
-  `digits` (default 1); all files of a channel, such as the speakers of a split export, share its number. Empty parts, such as an empty free text or a project without a name, are left out, and a scheme that
-  gives no name is refused before a folder is made. A split file's speaker suffix, the extension and the unique-name
-  numbers come after it, so the preview names the channel and a split file adds its suffix (`x_1-L`). `mixdown.namingPreview` takes `name`, `channels` and `namingScheme` and returns each
-  channel's `{channel, name}`, without the extension, as the files will be called; it changes nothing. Saved export
-  queue definitions keep their scheme. Naming scheme presets, and the cycle marker attributes, wait for those ranges.
+  among the tracks with a channel, from 1), `channelType` (the track's type, or `bus`), `channelName`, `projectName` and
+  `counter`, which counts the channels of the export, from `counterStart` (default 1), padded with zeros to `digits`
+  (default 1); all files of a channel, such as the speakers of a split export, share its number. Empty parts, such as an
+  empty free text or a project without a name, are left out, and a scheme that gives no name is refused before a folder
+  is made. A split file's speaker suffix, the extension and the unique-name numbers come after it, so the preview names
+  the channel and a split file adds its suffix (`x_1-L`). `mixdown.namingPreview` takes `name`, `channels` and
+  `namingScheme` and returns each channel's `{channel, name}`, without the extension, as the files will be called; it
+  changes nothing. Saved export queue definitions keep their scheme. The cycle marker attributes wait for the cycle
+  marker range.
+- **Saved naming schemes** (p. 1487). `mixdown.namingSchemes` lists the user's schemes, each with `name`, `factory`
+  (false) and `scheme`, in the form of `namingScheme`; `mixdown.saveNamingScheme` saves `{name, scheme}`, replacing the
+  scheme of that name, as names are unique; `mixdown.removeNamingScheme` removes `{name}`. A scheme is checked as
+  `namingScheme` is, so one without attributes, with an unknown attribute, with free text that has no text or with
+  values out of range is refused; one that gives no name (a single empty free text) is saved, and refused when it is
+  exported. The commands emit `mixdown.namingSchemesChanged` with the names, and change no project, history or job. As
+  the file format presets, the schemes belong to the active profile, in `mixdown-naming-schemes.json` of the settings
+  folder, and in memory without one; `file`, `readOnly` and `problems` are the preset libraries'
+  ([profiles.md](profiles.md)). To use one, pass its `scheme` to `mixdown.export` as `namingScheme`.
 - **Real-time export** (p. 1485). `realTime` renders as slowly as playback would: a block is ready when its last frame
   would have played, so an export takes at least as long as its range, the tail and the latency it skips, and the
   private plugins are in real-time mode instead of offline mode, for plugins that need time to settle. Their out-of-process
@@ -244,6 +255,21 @@ and export include this file. Unreadable preset entries are reported in `problem
   send the scheme as `namingScheme`; selecting a saved job restores it, or clears it for a job without one. Real Time
   Export, next to Keep Dialog Open, sends `realTime`, restored from saved jobs the same way. The section starts
   collapsed.
+- **Saved naming schemes.** The naming panel starts with a Scheme selector (Custom Scheme, or a saved scheme), a Scheme
+  Name field with Save Scheme and Delete Scheme. Save Scheme saves the attributes, separator, counter start and digits
+  as they are built, under the name, whether or not Use Naming Scheme is checked; an empty scheme shows why it isn't
+  saved. Choosing a scheme loads it into the panel and checks Use Naming Scheme; the selector doesn't follow later edits
+  of the panel. Delete Scheme removes the chosen one. Schemes saved elsewhere appear through
+  `mixdown.namingSchemesChanged`.
+- **Name and path options** (pp. 1481-1482). Set to Project Name puts the name of the project file, or of the project
+  when it has no file, in the Name field. Auto Update Name numbers the name (`Mixdown_01`, or the number it has) and
+  counts up by one after every export the dialog starts, as the reference does; a name without a number (after Set to
+  Project Name, or a typed one) is exported as it is and followed by `_01`. The next numbered name and the option are
+  remembered per project (its file, else its name) while GNUbase runs, also when the dialog closes after the export
+  (Keep Dialog Open off): the next dialog starts with that name and the option checked. An export without the option
+  forgets them. Use Project Mixdown Folder sets the path to the `Mixdown` folder in the project file's folder, and Use
+  Project Audio Folder to the project's media folder (`project.location`'s `mediaFolder`, which holds the imported
+  audio); a project that has no file yet shows that it must be saved first. Neither is added to Recent Paths.
 - **Start Queue Export** calls `mixdown.queueExport` and closes the settings dialog once accepted. The shared render
   progress shows the current phase/channel and remaining job count from the engine, with Cancel for the entire queue. An
   elapsed-time estimate uses overall job progress, initially showing that it is estimating, then remaining seconds and
@@ -262,9 +288,9 @@ and export include this file. Unreadable preset entries are reported in `problem
 - Cycle marker and arranger ranges (p. 1480), and the Effects choices for several channels: dry, and through groups,
   sends and the master (p. 1484).
 - Marker and iXML chunks.
-- Naming scheme presets (p. 1487), the cycle marker attributes and Set to Project Name / Auto Update Name (p. 1481);
-  Always Ask for conflicts; After Export (create an audio track, insert into the pool, new project).
-- Syncing the channel selection with the mixer; the project Mixdown and Audio folder shortcuts.
+- The cycle marker attributes of naming schemes; Always Ask for conflicts; After Export (create an audio track, insert
+  into the pool, new project).
+- Syncing the channel selection with the mixer.
 - AIFF files with 32- and 64-bit float samples (p. 1497).
 - Rendering from before the range, so that the effects of events before it are heard in it (p. 1490).
 
@@ -291,6 +317,12 @@ may not be before a folder is made. The real-time cases check that an export tak
 writes the audio of an offline one, that a plugin whose blocks are later than the real-time deadline still gives that audio, that cancelling it ends it, and, in `tests/renderinplace_tests.cpp`, that its plugins
 are activated and process in real-time mode. A small-window case in `tests/mixdown_ui_tests.cpp` builds a scheme in the
 dialog, checks its preview, saves and restores it with Real Time Export in the queue and exports the named file.
+
+The saved scheme cases in `tests/mixdown_tests.cpp` check saving, replacing, removing and refusing schemes without
+touching the project, a saved scheme naming the files as the preview does, and persistence across restarts with a
+profile switch. In `tests/mixdown_ui_tests.cpp`, small-window cases save, load and delete a scheme in the dialog, follow
+one saved elsewhere, and check Set to Project Name, both folder shortcuts, their refusal without a project file and Auto
+Update Name through two exports of a kept dialog and through an export that closes the dialog.
 
 `tests/exportqueue_tests.cpp` checks captured defaults and range rates, the 20-entry limit, ordered add/update/remove
 and clear, atomic rejection of invalid settings and audio targets, save/load, old and malformed data, missing channel

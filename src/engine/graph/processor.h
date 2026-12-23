@@ -28,6 +28,8 @@ namespace gnubase::engine::graph
 		uint64_t locates = 0;
 		int64_t lapFrom = -1;
 		int64_t arrangerJumpFrom = -1;
+		// Not recording between a cycle's automatic punch out and the punch in that follows: the recording stays open.
+		bool punchedOut = false;
 	};
 
 	// A count-in before playback starts, during which the metronome clicks on a timeline of its own (#101): the

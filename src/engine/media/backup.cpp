@@ -107,6 +107,7 @@ namespace gnubase::engine
 			output.close();
 			if (!output)
 				throw std::runtime_error("can't write " + to.u8string());
+			noteWrittenFile(to);
 		}
 
 		// A range of sample frames in a file, and where it starts in the minimized file.
@@ -828,8 +829,11 @@ namespace gnubase::engine
 		};
 		std::vector<Plan> plans;
 		std::uintmax_t total = 1;
+		const std::set<ObjectId> superseded = project.supersededMedia(); // left out of the backup's file (#2831)
 		for (const auto& [id, media] : project.media)
 		{
+			if (superseded.count(id) != 0)
+				continue;
 			Plan plan{id, options.minimize && minimizable(project, id), 0};
 			if (plan.minimize)
 			{

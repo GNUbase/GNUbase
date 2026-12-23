@@ -142,7 +142,8 @@ All of it is the one undo step of the import.
   (`resources/ui/import-options.rml`): Copy Files to Project Folder, Convert to Project Sample Rate, Split Channels and
   Import Files on One Track. The first three are disabled while the project has no file (`project.location`), the last
   for a single file and for files dropped on a track, which all go on it. Split Channels has the Name Format pop-up
-  (`nameFormat`), disabled with it. OK sends `audioFile.import`.
+  (`nameFormat`), disabled with it. OK sends `audioFile.import`. The dialog takes its title, labels, drop-down choices
+  and buttons from the string table (`importOptions.*` and `common.*`, [localization.md](localization.md)).
 
 ## Import preferences
 
