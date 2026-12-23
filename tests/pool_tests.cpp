@@ -415,9 +415,9 @@ TEST_CASE(
 	writeFile(kit / "kick.wav", 480);
 	writeFile(kit / "2-kick.wav", 240);
 	writeFile(song / "2-take.wav", 240);
+	run(client, "project.save", {{"path", utf8(file)}, {"embedMedia", false}});
 	run(client, "media.add", {{"path", utf8(kit / "kick.wav")}});
 	gnubase::test::settlePeaks(client);
-	run(client, "project.save", {{"path", utf8(file)}, {"embedMedia", false}});
 	// The audio files that media.cleanup lists or removes, without the peak files that go with them.
 	const auto audioFiles = [&client](Json parameters = Json::object())
 	{
@@ -456,7 +456,10 @@ TEST_CASE(
 	run(client, "track.add", {{"type", "audio"}}); // the removal's step goes
 	REQUIRE(steps(client) == 1);
 	CHECK(audioFiles().size() == 2);
-	run(client, "project.save", {{"path", utf8(file)}, {"embedMedia", false}});
+	// This save copies the preset's file into the project folder; the copies' undo step still has it.
+	const Json saved = run(client, "project.save", {{"path", utf8(file)}, {"embedMedia", false}});
+	REQUIRE(saved.at("job").is_object());
+	REQUIRE(gnubase::test::waitForJob(client, saved.at("job").at("id").get<uint64_t>()).at("state") == "done");
 	const std::vector<std::string> left =
 		sorted({utf8(song / "2-take.wav"), utf8(song / "old.wav"), utf8(kit / "2-kick.wav")});
 	CHECK(audioFiles() == left);

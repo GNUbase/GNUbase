@@ -46,6 +46,10 @@
 #include <utility>
 #include <vector>
 
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 using namespace gnubase::engine;
 namespace test = gnubase::test;
 namespace fs = std::filesystem;
@@ -3312,6 +3316,53 @@ TEST_CASE("discarding a project that was never saved asks whether to delete or k
 	REQUIRE(app.waitUntil(closed));
 	CHECK(!fs::exists(copy));
 	CHECK(fs::exists(dir.path() / "take.wav"));
+	click(app, "#start-screen button[result=cancel]");
+
+	// Once it was saved, its new files stay without a question, as those of a project that was opened.
+	app.call("project.new", {{"folder", utf8(dir.path() / "Song")}});
+	app.call("project.save", {{"path", utf8(dir.path() / "Song" / "Song.dawproject")}, {"embedMedia", false}});
+	app.call("media.add", {{"path", utf8(dir.path() / "take.wav")}, {"copy", true}});
+	REQUIRE(app.waitUntil([&] { return app.call("project.newFiles").at("files") == Json::array({utf8(copy)}); }));
+	fileMenu(app, "file.close");
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil(closed));
+	CHECK(!shown(app, "#revert-files-dialog"));
+	CHECK(fs::exists(copy));
+}
+
+TEST_CASE("a file that can't be deleted with a discarded project shows before anything else goes on", "[ui]")
+{
+#ifndef _WIN32
+	if (geteuid() == 0)
+		SKIP("root deletes files in read-only folders");
+#endif
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	test::writeWav(dir.path() / "take.wav", {std::vector<float>(480, 0.5F), 1, 48000});
+	const fs::path copy = dir.path() / "Song" / "Audio" / "take.wav";
+	app.call("project.new", {{"folder", utf8(dir.path() / "Song")}});
+	app.call("media.add", {{"path", utf8(dir.path() / "take.wav")}, {"copy", true}});
+	REQUIRE(app.waitUntil([&] { return app.call("project.newFiles").at("files") == Json::array({utf8(copy)}); }));
+	fileMenu(app, "file.close");
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#revert-files-dialog"); }));
+	// Windows doesn't delete a file that is open, the others none in a read-only folder.
+	const std::ifstream open(copy);
+#ifndef _WIN32
+	fs::permissions(copy.parent_path(), fs::perms::owner_read | fs::perms::owner_exec);
+#endif
+	click(app, "#revert-files-dialog button[result=delete]");
+	const bool told = app.waitUntil([&app] { return shown(app, "#project-error-dialog"); });
+#ifndef _WIN32
+	fs::permissions(copy.parent_path(), fs::perms::owner_all); // before a check can end the test
+#endif
+	REQUIRE(told);
+	CHECK_THAT(errorMessage(app), ContainsSubstring("take.wav"));
+	CHECK(!shown(app, "#start-screen"));
+	closeError(app);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(fs::exists(copy));
 }
 
 TEST_CASE("a save without the media says so if the file it replaces had the last copy of a missing one", "[ui]")

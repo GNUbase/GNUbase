@@ -581,7 +581,7 @@ namespace gnubase::engine
 		void registerEventEditCommands(Engine& engine);    // eventedits.cpp: event.*, parts and events (#85)
 		void registerRangeEditCommands(Engine& engine);    // eventedits.cpp: range.*, range editing (#88)
 		// projectfiles.cpp (#77): save new version, revert, auto save, recent projects and templates.
-		void registerProjectFileCommands(Engine& engine);
+		void registerProjectFileCommands(Engine& engine, Jobs& jobs);
 		// chordpads.cpp, the rest of chordPads.* by topic (#1585): the pads' chords, patterns and presets; step input
 		// and pads dragged onto tracks; and what plays the pads: the mouse, the remote's input and chordPads.listen.
 		void registerChordPadEditCommands(Engine& engine);
@@ -601,10 +601,16 @@ namespace gnubase::engine
 		// that are missing. Without embedMedia, remembers the save if the file refers to media that are still to be
 		// gathered (mediaToGather). Throws CommandError.
 		std::vector<std::string> writeProject(const std::string& path, bool embedMedia, CommandContext& context);
-		// The media, freeze files and track pictures that a save as file gathers into its project folder, as the
-		// project got them while it had no file (reference manual p. 360): those in the unsaved media folder, and in
-		// the project folder it was made in if it is saved elsewhere.
-		std::vector<MediaCopy> mediaToGather(const std::string& file) const;
+		// The media, freeze files and track pictures in folder that the project uses; none for no folder.
+		std::vector<MediaCopy> mediaIn(const std::filesystem::path& folder) const;
+		// Of those in the project folder that project.new made it in, the ones that a save as file leaves behind.
+		std::vector<MediaCopy> mediaInNewFolder(const std::string& file) const;
+		// What a save as file gathers into its project folder: what the project got while it had no file (reference
+		// manual p. 360), in the unsaved media folder or, saved elsewhere, in the project folder it was made in; and
+		// without embedMedia the samples of track presets, which media.cleanup in another project would remove.
+		std::vector<MediaCopy> mediaToGather(const std::string& file, bool embedMedia) const;
+		// Starts the job that copies what the save just made gathers. Null if there is nothing or one runs already.
+		Json startGathering(Jobs& jobs, bool embedMedia);
 		// Points the project file that the last save wrote at the copies its job made (project.saveCopies). False if it
 		// was saved again or changed since.
 		bool saveCopies(const Json& files, uint64_t project, CommandContext& context);
@@ -693,7 +699,8 @@ namespace gnubase::engine
 
 		Project m_project;
 		std::string m_file; // the project file it was last saved as or loaded from, absolute; empty for none
-		std::filesystem::path m_newFolder; // the project folder that project.new made it in, absolute; empty for none
+		// The project folder that project.new made it in, absolute, until a save leaves no media there; empty for none.
+		std::filesystem::path m_newFolder;
 		// The project's preview, which project.save writes into the file; none if it has none.
 		std::optional<DawProjectPreview> m_preview;
 		std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> m_renderPreview;

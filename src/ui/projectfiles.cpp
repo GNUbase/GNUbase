@@ -574,6 +574,7 @@ namespace gnubase::ui
 			  [this](const engine::Event& event)
 			  {
 				  m_file = event.data.at("file").get<std::string>();
+				  m_newProjectFolder.clear();
 				  autoSaveWorks();
 			  })),
 		  m_reset(binding.on("project.reset",
@@ -2145,10 +2146,10 @@ namespace gnubase::ui
 		};
 	}
 
-	void ProjectFiles::showError(WindowId window, const std::string& error)
+	void ProjectFiles::showError(WindowId window, const std::string& error, std::function<void()> then)
 	{
 		logging::warning("Project handling: {}", error);
-		openError(window, error, false);
+		openError(window, error, false, 0, std::move(then));
 	}
 
 	void ProjectFiles::showNotice(WindowId window, const std::string& titleId, const std::string& message)
@@ -2175,12 +2176,13 @@ namespace gnubase::ui
 			});
 	}
 
-	void ProjectFiles::openError(WindowId window, const std::string& error, bool autoSave, uint64_t failure)
+	void ProjectFiles::openError(
+		WindowId window, const std::string& error, bool autoSave, uint64_t failure, std::function<void()> then)
 	{
 		// The dialog that asked may still be closing.
 		m_shell.post(
 			// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
-			[this, window, error, autoSave, failure, worked = m_autoSaveWorked]
+			[this, window, error, autoSave, failure, then = std::move(then), worked = m_autoSaveWorked]
 			{
 				if (autoSave && worked != m_autoSaveWorked)
 					return; // an auto save succeeded or the project was saved or opened since it failed
@@ -2200,10 +2202,14 @@ namespace gnubase::ui
 				// Any other error waits for the project dialog that is open.
 				openDialog(
 					window, g_errorDialog,
-					[this, error, autoSave](Rml::ElementDocument* dialog)
+					[this, error, autoSave, then](Rml::ElementDocument* dialog)
 					{
-						if (dialog == nullptr)
-							return; // an auto save's error shows at the next failure instead
+						if (dialog == nullptr) // an auto save's error shows at the next failure instead
+						{
+							if (then)
+								then();
+							return;
+						}
 						if (Rml::Element* message = dialog->GetElementById("project-error-message"))
 							message->SetInnerRML(Rml::StringUtilities::EncodeRml(error));
 						if (autoSave)
@@ -2213,11 +2219,13 @@ namespace gnubase::ui
 							dropWaitingError(); // an older one
 						}
 					},
-					[this, autoSave](Rml::ElementDocument&, const std::string& result)
+					[this, autoSave, then](Rml::ElementDocument&, const std::string& result)
 					{
 						// Shown again at the next failure if another dialog took its place.
 						if (autoSave && result == g_replaced)
 							m_autoSaveFailureShown = false;
+						if (then)
+							then();
 					},
 					!autoSave);
 			});
@@ -2566,6 +2574,18 @@ namespace gnubase::ui
 			});
 	}
 
+	namespace
+	{
+		// The files that project.close or project.revert couldn't delete; empty for none.
+		std::string failedFiles(const Json& result)
+		{
+			std::string failed;
+			for (const Json& file : result.at("failed"))
+				failed += (failed.empty() ? "" : ", ") + file.get<std::string>();
+			return failed;
+		}
+	}
+
 	void ProjectFiles::discardProject(WindowId window, const std::function<void()>& action)
 	{
 		if (m_newProjectFolder.empty()) // it has a file, or its recordings stay in the user's folder
@@ -2595,11 +2615,14 @@ namespace gnubase::ui
 							[this, window, action](const engine::Result& closed)
 							{
 								if (!closed.ok())
-								{
 									showError(window, closed.error);
-									return;
-								}
-								action();
+								else if (const std::string failed = failedFiles(closed.value); !failed.empty())
+									// The project is closed. What follows, such as quitting, waits until the user saw
+									// it.
+									showError(window,
+										"The project is closed, but these files can't be deleted: " + failed, action);
+								else
+									action();
 							});
 					});
 			});
@@ -2612,14 +2635,8 @@ namespace gnubase::ui
 			[this, window](const engine::Result& result)
 			{
 				if (!result.ok())
-				{
 					showError(window, result.error);
-					return;
-				}
-				std::string failed;
-				for (const Json& file : result.value.at("failed"))
-					failed += (failed.empty() ? "" : ", ") + file.get<std::string>();
-				if (!failed.empty())
+				else if (const std::string failed = failedFiles(result.value); !failed.empty())
 					showError(window, "The project is reverted, but these files can't be deleted: " + failed);
 			});
 	}

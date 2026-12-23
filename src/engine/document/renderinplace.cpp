@@ -844,12 +844,32 @@ namespace gnubase::engine
 		m_unfrozenFiles = std::move(pending);
 		if (unused.empty())
 			return;
-		// The project's file as last saved, another version of it or an auto save may still refer to them.
+		// The project's file as last saved, another version of it or an auto save may still refer to them, and so may
+		// the project files next to the folder a file is in, of a project that was then saved in another folder.
+		std::set<fs::path> folders;
+		if (!projectFolder().empty())
+			folders.insert(projectFolder());
+		for (const fs::path& file : unused)
+		{
+			fs::path folder = file.parent_path().parent_path(); // of Freeze, or of freeze in "<name> media"
+			const std::string name = folder.filename().u8string();
+			const std::string extracted = " media";
+			if (name.size() > extracted.size() &&
+				name.compare(name.size() - extracted.size(), extracted.size(), extracted) == 0)
+				folder = folder.parent_path();
+			folders.insert(std::move(folder));
+		}
 		std::set<files::FileIdentity> referred;
 		try
 		{
-			if (!projectFolder().empty())
-				referred = filesReferredBy(projectFilesIn(projectFolder()));
+			std::set<fs::path> projectFiles;
+			for (const fs::path& folder : folders)
+				for (fs::path& file : projectFilesIn(folder))
+					projectFiles.insert(std::move(file));
+			std::error_code error;
+			if (const fs::path file = fs::u8path(m_file); !m_file.empty() && (fs::exists(file, error) || error))
+				projectFiles.insert(file); // whatever its extension is
+			referred = filesReferredBy({projectFiles.begin(), projectFiles.end()});
 		}
 		catch (const CommandError& error)
 		{

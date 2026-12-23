@@ -1291,9 +1291,10 @@ namespace gnubase::engine
 				"(2-kick.wav) that a load "
 				"puts beside a file with other content. A peak file goes with its audio file. With files, removes "
 				"those of them that are among these from the disk, which undo can't bring back. A project or track "
-				"preset that loads again extracts what it needs. A file that a project elsewhere refers to without "
-				"embedding it, which project.save with embedMedia false, auto saves and track.export with copyMedia "
-				"false write, counts as unused. Returns files, the files unused or, with files, removed; sizes, the "
+				"preset that loads again extracts what it needs. A file that a project elsewhere, or an auto save "
+				"of one, refers to without embedding it, which project.save with embedMedia false and track.export "
+				"with copyMedia false write, counts as unused. Returns files, the files unused or, with files, "
+				"removed; sizes, the "
 				"bytes of each of them; size, their sum; and failed, the files that couldn't be removed.",
 				objectSchema({{"files", strings}}),
 				objectSchema({{"files", strings}, {"sizes", {{"type", "array"}, {"items", integer}}}, {"size", integer},

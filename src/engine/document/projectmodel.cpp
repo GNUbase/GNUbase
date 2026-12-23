@@ -7148,7 +7148,9 @@ namespace gnubase::engine
 				"projects (project.recent). The files a project records, converts on import, renders, flattens and "
 				"freezes while it has no file go into one folder outside any project, or into the folder project.new "
 				"made it in; the save after that copies "
-				"those still in it into the project's media and Freeze folders as a job, returned as job (null "
+				"those still in it, unless its file is in that folder, and without embedMedia also the samples that "
+				"loaded track presets extracted into the settings folder, "
+				"into the project's media and Freeze folders as a job, returned as job (null "
 				"without one, and while an earlier save's copies still run) with the result media.prepareArchive's "
 				"job has, and points the media and frozen tracks at the copies as an undo step of its own. Without "
 				"embedMedia, the job then points the saved file at the copies too (project.saved again), and the "
@@ -7165,15 +7167,7 @@ namespace gnubase::engine
 					parameters.contains("path") || !m_file.empty(), "the project has no file yet: save it with a path");
 				const std::vector<std::string> missing =
 					writeProject(parameters.value("path", m_file), embedMedia, context);
-				// As media.prepareArchive copies them, once: a save while the copies run starts none (the next one
-				// copies what is left).
-				Json job = nullptr;
-				if (std::vector<MediaCopy> recordings =
-						jobs.runs("project.save") ? std::vector<MediaCopy>() : mediaToGather(m_file);
-					!recordings.empty())
-					job = startMediaCopy(jobs, "project.save", std::move(recordings), mediaFolder(),
-						"Copy recordings into the project", m_openedRevision, !embedMedia);
-				return Json{{"missing", missing}, {"job", std::move(job)}};
+				return Json{{"missing", missing}, {"job", startGathering(jobs, embedMedia)}};
 			});
 		addControl(engine,
 			{"project.load", 1,
@@ -8482,7 +8476,7 @@ namespace gnubase::engine
 		registerAudioFunctionCommands(*this, engine, jobs);
 		registerHistoryCommands(engine);
 		registerMediaFolderCommands(engine, jobs);
-		registerProjectFileCommands(engine);
+		registerProjectFileCommands(engine, jobs);
 	}
 
 	void ProjectModel::registerAutomationCommands(Engine& engine)

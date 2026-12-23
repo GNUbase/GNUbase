@@ -88,8 +88,8 @@ namespace gnubase::ui
 		// document's Lua, gnubase.ui.commandUnlessUnsaved{command = ..., parameters = {...}}.
 		void commandUnlessUnsaved(Window& window, const std::string& command, engine::Json parameters);
 		// Logs the error and shows it in a dialog in the window (project-error.rml): also for the File menu's other
-		// commands that read or write files, such as importing and exporting tracks.
-		void showError(WindowId window, const std::string& error);
+		// commands that read or write files, such as importing and exporting tracks. then runs once the user closed it.
+		void showError(WindowId window, const std::string& error, std::function<void()> then = {});
 		// Shows a message in the same dialog under another title, for a command that worked but left something out,
 		// such as File > Export > Selected Tracks.
 		void showNotice(WindowId window, const std::string& titleId, const std::string& message);
@@ -166,7 +166,8 @@ namespace gnubase::ui
 		// window: it waits for them to close (waitForDialogs). It counts as shown only once it opened and while no
 		// other dialog took its place. failure is the auto save's number (m_autoSaveFailures): its error doesn't open
 		// once a newer failure came, which shows its own (#859).
-		void openError(WindowId window, const std::string& error, bool autoSave, uint64_t failure = 0);
+		void openError(WindowId window, const std::string& error, bool autoSave, uint64_t failure = 0,
+			std::function<void()> then = {});
 		// Keeps a failed auto save's error for the window until the modal dialogs in the context other than m_dialog,
 		// which keep it from opening, closed: they tell ProcessEvent when one hides or unloads. It replaces the error
 		// that waited before.
@@ -211,7 +212,8 @@ namespace gnubase::ui
 		void askNewFiles(
 			WindowId window, const engine::Json& files, bool ofUnsaved, std::function<void(bool deleteThem)> answered);
 		// Runs action, which discards the project's unsaved changes. The new files of a project that was never saved
-		// go with it if the user agrees (askNewFiles, project.close); Cancel keeps the project.
+		// go with it if the user agrees (askNewFiles, project.close), and those that couldn't be deleted show in the
+		// window before action runs; Cancel keeps the project.
 		void discardProject(WindowId window, const std::function<void()>& action);
 		void sendRevert(WindowId window, bool deleteNewFiles, const engine::Json& files);
 		void saveAs(Window& window);

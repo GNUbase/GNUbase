@@ -109,18 +109,47 @@ TEST_CASE("a project keeps its locators, cycle, cursor and punch settings, and o
 
 TEST_CASE("a project file without the transport's state starts at the defaults", "[integration]")
 {
-	// As one that another application wrote: the project comes from project.xml, without GNUbase's entry.
 	const test::TempDir dir;
 	Session session(dir.path() / "settings");
 	Client& client = session.client;
 	const Json defaults = kept(client);
+	const std::string file = (dir.path() / "Song.dawproject").u8string();
+	const auto change = [&client]
+	{
+		run(client, "transport.set", changedState());
+		run(client, "transport.locate", {{"position", 4800}});
+	};
+	change();
+	run(client, "project.save", {{"path", file}});
+	auto entries = test::readZip(file);
+	if (GENERATE(false, true))
+	{
+		// As another application writes it: the project comes from project.xml.
+		REQUIRE(entries.erase("gnubase.json") == 1);
+	}
+	else
+	{
+		// As GNUbase wrote it before it kept the transport.
+		Json extension = Json::parse(entries.at("gnubase.json"));
+		REQUIRE(extension.at("project").erase("transport") == 1);
+		entries["gnubase.json"] = extension.dump();
+	}
+	test::writeZip(file, entries);
+	REQUIRE(kept(client) != defaults);
+	run(client, "project.load", {{"path", file}});
+	CHECK(kept(client) == defaults);
+}
+
+TEST_CASE("a project template keeps the transport's state", "[integration]")
+{
+	const test::TempDir dir;
+	Session session(dir.path() / "settings");
+	Client& client = session.client;
 	run(client, "transport.set", changedState());
-	run(client, "transport.locate", {{"position", 4800}});
 	run(client, "project.saveTemplate", {{"name", "With"}});
+	run(client, "project.new");
 	run(client, "project.new", {{"template", "With"}});
 	CHECK(kept(client).at("right") == 192000);
-	run(client, "project.new");
-	CHECK(kept(client) == defaults);
 }
 
 TEST_CASE("a tempo change keeps the cursor, locators and punch points at their bars", "[integration]")

@@ -5,6 +5,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/projectmodel.h"
+#include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
 #include "engine/settings/store.h"
 #include "platform/files.h"
@@ -16,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -35,6 +37,7 @@ namespace gnubase::engine
 		constexpr const char* g_extension = ".dawproject";
 		constexpr const char* g_autoSaves = "Auto Saves";        // in the project folder, or the settings folder
 		constexpr const char* g_templates = "Project Templates"; // in the settings folder
+		constexpr const char* g_trackPresets = "Track Presets";  // in the settings folder, with their samples
 		constexpr const char* g_recentKey = "project.recent";
 		constexpr size_t g_recentCount = 10;
 
@@ -410,21 +413,61 @@ namespace gnubase::engine
 			m_keptFiles.insert(fileKey(fs::u8path(path)));
 	}
 
-	std::vector<MediaCopy> ProjectModel::mediaToGather(const std::string& file) const
+	std::vector<MediaCopy> ProjectModel::mediaIn(const fs::path& folder) const
 	{
-		std::vector<MediaCopy> gathered;
+		std::vector<MediaCopy> found;
+		if (folder.empty())
+			return found;
 		const std::set<ObjectId> superseded = m_project.supersededMedia();
-		for (const fs::path& from : {unsavedMediaFolder(m_settingsDirectory), m_newFolder})
+		for (const auto& [id, media] : m_project.media)
+			if (superseded.count(id) == 0 && isInside(media.path, folder))
+				found.push_back({id, media.path, {}, {}});
+		addFreezeCopies(m_project, folder, true, found);
+		addPictureCopies(m_project, folder, true, found);
+		return found;
+	}
+
+	std::vector<MediaCopy> ProjectModel::mediaInNewFolder(const std::string& file) const
+	{
+		const fs::path folder = fs::u8path(file).parent_path();
+		std::error_code error;
+		if (m_newFolder.empty() || fs::equivalent(folder, m_newFolder, error))
+			return {};
+		std::vector<MediaCopy> found = mediaIn(m_newFolder);
+		// The file's folder may be inside the one the project was made in.
+		found.erase(std::remove_if(found.begin(), found.end(),
+						[&folder](const MediaCopy& media) { return isInside(media.from, folder); }),
+			found.end());
+		return found;
+	}
+
+	std::vector<MediaCopy> ProjectModel::mediaToGather(const std::string& file, bool embedMedia) const
+	{
+		std::vector<MediaCopy> gathered = mediaInNewFolder(file);
+		const auto gather = [&](const fs::path& from)
 		{
-			if (from.empty() || isInside(file, from)) // not from a project folder inside that folder
-				continue;
-			for (const auto& [id, media] : m_project.media)
-				if (superseded.count(id) == 0 && isInside(media.path, from))
-					gathered.push_back({id, media.path, {}, {}});
-			addFreezeCopies(m_project, from, true, gathered);
-			addPictureCopies(m_project, from, true, gathered);
-		}
+			if (isInside(file, from)) // not from a project folder inside that folder
+				return;
+			std::vector<MediaCopy> found = mediaIn(from);
+			std::move(found.begin(), found.end(), std::back_inserter(gathered));
+		};
+		gather(unsavedMediaFolder(m_settingsDirectory));
+		if (!embedMedia && !m_settingsDirectory.empty())
+			gather(m_settingsDirectory / g_trackPresets);
 		return gathered;
+	}
+
+	Json ProjectModel::startGathering(Jobs& jobs, bool embedMedia)
+	{
+		// As media.prepareArchive copies them, once: a save while the copies run starts none (the next one copies
+		// what is left).
+		if (jobs.runs("project.save"))
+			return nullptr;
+		std::vector<MediaCopy> gathered = mediaToGather(m_file, embedMedia);
+		if (gathered.empty())
+			return nullptr;
+		return startMediaCopy(jobs, "project.save", std::move(gathered), mediaFolder(),
+			"Copy recordings into the project", m_openedRevision, !embedMedia);
 	}
 
 	std::vector<std::string> ProjectModel::writeProject(
@@ -434,7 +477,7 @@ namespace gnubase::engine
 		options.embedMedia = embedMedia;
 		options.preview = m_preview;
 		const std::string file = fs::absolute(fs::u8path(path)).u8string();
-		const bool gathers = !embedMedia && !mediaToGather(file).empty();
+		const bool gathers = !embedMedia && !mediaToGather(file, embedMedia).empty();
 		const bool dropsCopies = !embedMedia && embedsMedia(fs::u8path(file));
 		std::vector<std::string> missing;
 		std::optional<Project> written;
@@ -453,6 +496,10 @@ namespace gnubase::engine
 		if (dropsCopies)
 			missing = missingFiles(usedFiles(m_project));
 		saved(file, context);
+		// Once a save leaves nothing in the folder that the project was made in, later saves elsewhere refer to the
+		// media there, as those of a project that was opened do.
+		if (mediaInNewFolder(file).empty())
+			m_newFolder.clear();
 		m_ungathered.reset();
 		if (written)
 		{
@@ -628,7 +675,7 @@ namespace gnubase::engine
 		}
 	}
 
-	void ProjectModel::registerProjectFileCommands(Engine& engine)
+	void ProjectModel::registerProjectFileCommands(Engine& engine, Jobs& jobs)
 	{
 		m_settingsDirectory = engine.settingsDirectory();
 		m_clock = &engine.clock();
@@ -641,6 +688,8 @@ namespace gnubase::engine
 		const Json categorySchema = {
 			{"type", "string"}, {"enum", {"", "recording", "production", "scoring", "mastering", "more"}}};
 		const Json fileResult = objectSchema({{"file", stringSchema}}, {"file"});
+		Json saveJob = Jobs::schema();
+		saveJob["type"] = {"object", "null"};
 		const Json embedMedia = {{"type", "boolean"},
 			{"description", "Copy the media files into the file (the default), as project.save does."}};
 
@@ -649,19 +698,20 @@ namespace gnubase::engine
 				"Saves the project as a new version of its file and goes on with that: in the same folder, with the "
 				"same name and the next number after the highest one there, \"Song-01.dawproject\" after "
 				"\"Song.dawproject\", \"Song-03.dawproject\" after \"Song-02.dawproject\". The earlier versions stay "
-				"as they are. Returns the new file and, as project.save, the media files that are missing. Fails for a "
-				"project without a file: save it first.",
+				"as they are. Returns the new file and, as project.save, the media files that are missing and the job "
+				"that copies media into the project folder. Fails for a project without a file: save it first.",
 				objectSchema({{"embedMedia", embedMedia}}),
-				objectSchema({{"file", stringSchema}, {"missing", {{"type", "array"}, {"items", stringSchema}}}},
-					{"file", "missing"}),
+				objectSchema({{"file", stringSchema}, {"missing", {{"type", "array"}, {"items", stringSchema}}},
+								 {"job", saveJob}},
+					{"file", "missing", "job"}),
 				false},
-			[this](CommandContext& context)
+			[this, &jobs](CommandContext& context)
 			{
 				require(!m_file.empty(), "the project has no file yet: save it with a path first");
 				const fs::path file = nextVersion(fs::u8path(m_file));
-				const std::vector<std::string> missing =
-					writeProject(file.u8string(), context.parameters().value("embedMedia", true), context);
-				return Json{{"file", m_file}, {"missing", missing}};
+				const bool embedMedia = context.parameters().value("embedMedia", true);
+				const std::vector<std::string> missing = writeProject(file.u8string(), embedMedia, context);
+				return Json{{"file", m_file}, {"missing", missing}, {"job", startGathering(jobs, embedMedia)}};
 			});
 
 		const Json fileList = {{"type", "array"}, {"items", stringSchema}};

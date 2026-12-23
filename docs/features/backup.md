@@ -2,7 +2,7 @@
 
 A project that is moved or archived needs its media with it (#170). `src/engine/media/backup.h` has the file work; the commands are in the project model.
 
-- The **project folder** is the folder of the file the project was last saved as or loaded from (`project.location`; `project.save` announces it with `project.saved`); its **media folder** is `Audio` in it. A project without a file has the folder that `project.new` made it in (`folder`), or neither. Auto saves go into its `Auto Saves` folder ([project-files.md](project-files.md)).
+- The **project folder** is the folder of the file the project was last saved as or loaded from (`project.location`; `project.save` announces it with `project.saved`); its **media folder** is `Audio` in it. A project without a file has the folder that `project.new` made it in (`folder`), or neither. Auto saves go into the `Auto Saves` folder in the folder of the project's file; those of a project without a file go into the settings folder's, also if it was made in a project folder ([project-files.md](project-files.md)).
 - `media.add` with `copy` adds a file from outside the project folder where it is and copies it into the media folder as a job, which then points the media file at the copy (the engine part of the import option, #92). Names stay unique: `take.wav`, `take-2.wav`.
 - `media.prepareArchive` copies external media into `Audio`, freeze files into `Freeze`, and track pictures into `Track
   Pictures` (the reference manual, p. 125), each path once per kind even when tracks share it. The job points media and
@@ -18,7 +18,11 @@ A project that is moved or archived needs its media with it (#170). `src/engine/
   save's copies run at a time: a save while they run starts none, and the next save copies what is left. Saved without
   its media, the project file refers to the copies once the job is done ([project-files.md](project-files.md)). When the
   project is closed without saving, those files stay in the folder. A project made in a project folder has its files
-  there already, and copies them only when it is saved elsewhere.
+  there already, and copies them only when its first save goes elsewhere, also into a folder inside that one. Later
+  saves elsewhere refer to them where they are.
+- A save without the media, also Save New Version, copies the samples of loaded track presets (`Track Presets/<name>
+  media` in the settings folder) into the media folder in the same way: they move with the project folder then, and
+  `media.cleanup` in another project, which can't know that this one uses them, doesn't take them from it.
 - The copy jobs (`startMediaCopy`: the first save's, `media.prepareArchive`'s, `media.add`'s and the import's) copy into
   the media folder that the project has when the copies are done: if it was saved under another name in another folder
   meanwhile, they remove their copies and copy the files again into that folder's `Audio`, `Freeze` and `Track Pictures`

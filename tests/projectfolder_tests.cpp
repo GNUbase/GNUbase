@@ -8,6 +8,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cstdint>
@@ -212,6 +213,41 @@ TEST_CASE("files that a saved version refers to aren't deleted with an unfreeze 
 		fs::remove(folder / "Song-01.dawproject");
 		CHECK(run(client, "media.cleanup").at("files").at(0) == utf8(folder / "Song media" / "take.wav"));
 	}
+	SECTION("the project's file, whatever its extension is")
+	{
+		run(client, "history.undo");
+		run(client, "project.save", {{"path", utf8(folder / "Song.project")}, {"embedMedia", false}});
+		run(client, "history.redo");
+		fs::remove(folder / "Song.dawproject");
+		run(client, "project.new");
+		CHECK(fs::exists(freeze));
+	}
+	SECTION("the original after Save As into another folder")
+	{
+		const fs::path other = dir.path() / "Other" / "Song.dawproject";
+		fs::create_directories(other.parent_path());
+		run(client, "project.save", {{"path", utf8(other)}, {"embedMedia", false}});
+		run(client, "project.new");
+		CHECK(fs::exists(freeze));
+		run(client, "project.load", {{"path", utf8(folder / "Song.dawproject")}});
+		CHECK(run(client, "project.get").at("tracks").at(0).at("frozen").at("path") == utf8(freeze));
+	}
+	SECTION("the original that plays a file extracted from it")
+	{
+		run(client, "history.undo");
+		run(client, "project.save");
+		run(client, "project.load", {{"path", utf8(folder / "Song.dawproject")}});
+		run(client, "project.save", {{"embedMedia", false}});
+		const Json loaded = run(client, "project.get").at("tracks").at(0);
+		const fs::path extracted = fs::u8path(loaded.at("frozen").at("path").get<std::string>());
+		REQUIRE(extracted.parent_path().parent_path() == folder / "Song media");
+		const fs::path other = dir.path() / "Other" / "Song.dawproject";
+		fs::create_directories(other.parent_path());
+		run(client, "track.unfreeze", {{"tracks", {loaded.at("id")}}, {"deleteFiles", true}});
+		run(client, "project.save", {{"path", utf8(other)}, {"embedMedia", false}});
+		run(client, "project.new");
+		CHECK(fs::exists(extracted));
+	}
 	SECTION("none any more")
 	{
 		run(client, "project.save", {{"embedMedia", false}});
@@ -273,6 +309,33 @@ TEST_CASE("a project made in a folder records and imports into it before it is s
 		CHECK(mediaPath(client) == utf8(other / "Audio" / take.filename()));
 		CHECK(run(client, "pool.get").at("externalFiles") == 0);
 	}
+	SECTION("saved in it and then elsewhere, its media stay where they are")
+	{
+		const Json first =
+			run(client, "project.save", {{"path", utf8(folder / "Song.dawproject")}, {"embedMedia", false}});
+		CHECK(first.at("job").is_null());
+		const fs::path other = dir.path() / "Other";
+		fs::create_directories(other);
+		const Json second =
+			run(client, "project.save", {{"path", utf8(other / "Song.dawproject")}, {"embedMedia", false}});
+		CHECK(second.at("job").is_null());
+		CHECK(mediaPath(client) == utf8(take));
+		CHECK(!fs::exists(other / "Audio"));
+	}
+	SECTION("saved in a folder inside it, its media go there")
+	{
+		const fs::path mix = folder / "Mix";
+		fs::create_directories(mix);
+		finish(client, run(client, "project.save", {{"path", utf8(mix / "Mix.dawproject")}, {"embedMedia", false}}));
+		CHECK(mediaPath(client) == utf8(mix / "Audio" / take.filename()));
+		CHECK(run(client, "project.save", {{"embedMedia", false}}).at("job").is_null());
+		run(client, "project.new");
+		fs::rename(mix, dir.path() / "Moved");
+		run(client, "project.load", {{"path", utf8(dir.path() / "Moved" / "Mix.dawproject")}});
+		const Json pool = run(client, "pool.get");
+		CHECK(pool.at("missingFiles") == 0);
+		CHECK(pool.at("externalFiles") == 0);
+	}
 	SECTION("closed without saving, it deletes only the files made for it, if asked to")
 	{
 		writeTone(folder / "Audio" / "mine.wav"); // the user's
@@ -293,6 +356,47 @@ TEST_CASE("a project made in a folder records and imports into it before it is s
 		CHECK(fs::exists(folder / "Audio" / "mine.wav"));
 		CHECK(run(client, "project.location").at("folder").is_null());
 	}
+}
+
+TEST_CASE(
+	"a save without the media copies a track preset's samples, which a cleanup elsewhere removes", "[integration]")
+{
+	const test::TempDir dir;
+	writeTone(dir.path() / "kick.wav");
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json media = run(client, "media.add", {{"path", utf8(dir.path() / "kick.wav")}}).at("media");
+	const Json clip = run(client, "clip.add", {{"media", media.at("id")}}).at("clip");
+	const Json sampler = run(client, "sampler.create", {{"clip", clip.at("id")}, {"name", "Kick"}});
+	run(client, "track.savePreset", {{"tracks", {sampler.at("track").at("id")}}, {"name", "Kick"}});
+	run(client, "project.new");
+	run(client, "track.addFromPreset", {{"name", "Kick"}});
+	const fs::path sample = fs::u8path(mediaPath(client));
+	CHECK_THAT(utf8(sample), ContainsSubstring("Kick media"));
+
+	fs::path file = dir.path() / "Song" / "Song.dawproject";
+	fs::create_directories(file.parent_path());
+	if (GENERATE(false, true)) // Save New Version, of a file with the sample in it
+	{
+		CHECK(run(client, "project.save", {{"path", utf8(file)}}).at("job").is_null());
+		CHECK(mediaPath(client) == utf8(sample));
+		const Json saved = run(client, "project.saveNewVersion", {{"embedMedia", false}});
+		file = fs::u8path(saved.at("file").get<std::string>());
+		finish(client, saved);
+	}
+	else
+	{
+		finish(client, run(client, "project.save", {{"path", utf8(file)}, {"embedMedia", false}}));
+	}
+	CHECK(mediaPath(client) == utf8(dir.path() / "Song" / "Audio" / "kick.wav"));
+	CHECK(!modified(client));
+
+	run(client, "project.new");
+	test::settlePeaks(client);
+	run(client, "media.cleanup", {{"files", run(client, "media.cleanup").at("files")}});
+	CHECK(!fs::exists(sample));
+	run(client, "project.load", {{"path", utf8(file)}});
+	CHECK(run(client, "pool.get").at("missingFiles") == 0);
 }
 
 TEST_CASE("a project isn't made in a folder that can't be made", "[integration]")

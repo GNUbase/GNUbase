@@ -884,7 +884,7 @@
 	"projectSetup.projectTimeDisplays": "Project Time Displays",
 	"projectSetup.recordFileFormat": "Record File Format",
 	"projectSetup.sampleRate": "Sample Rate",
-	"projectSetup.saveFirst": "save the project first: files are conformed into the folder of its project file",
+	"projectSetup.saveFirst": "save the project first: files are conformed into its project folder",
 	"projectSetup.start": "Start",
 	"projectSetup.timeBarsBeats": "Bars+Beats",
 	"projectSetup.timeFormat": "Time Format",

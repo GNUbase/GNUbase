@@ -39,7 +39,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   copies, also when another project was opened meanwhile, unless the file was saved again or changed since; and if
   nothing else changed, the project counts as saved.
   As versions and auto saves refer to the same files, `media.cleanup` and the deletion of an unfrozen track's freeze
-  files keep what a project file in the project folder or an auto save in its `Auto Saves` refers to (`filesReferredBy`).
+  files keep what the project's file, a project file in the project folder or an auto save in its `Auto Saves` refers to
+  (`filesReferredBy`). The deletion also keeps what those in the folder that the freeze file belongs to refer to, such
+  as the original's after Save As into another folder.
 - **The transport** (#2881). Every save, also auto saves, backups and templates, writes the project cursor, the
   locators, cycle, the punch points and their lock, punch in and out, and the pre-roll and post-roll with their amounts
   into GNUbase's entry (`transport` in `gnubase.json`): the positions in ticks, the amounts in seconds. Opening a
@@ -267,7 +269,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   `deleteNewFiles`; Cancel or Escape leaves the project and the files as they are. Without new files it reverts at once.
   A project made in a folder and never saved leaves its recordings there when it goes, by Close, Open, New Project or
   Quit: once the user discarded its changes, the same dialog names them under Unsaved Changes. Delete closes the
-  project with `project.close`'s `deleteNewFiles` first, Keep leaves them, Cancel keeps the project open.
+  project with `project.close`'s `deleteNewFiles` first, Keep leaves them, Cancel keeps the project open. Files that
+  couldn't be deleted show in an error, and Open, New Project or Quit goes on once it is closed.
 - **Unsaved changes.** Opening a project (Open, the start screen), creating one, closing, reverting and quitting first
   ask `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the
   changes, and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again
