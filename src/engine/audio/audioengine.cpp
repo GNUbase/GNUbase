@@ -1894,7 +1894,9 @@ namespace gnubase::engine
 					instrument.outputOf = outputOf;
 					instrument.outputPort = channel.outputPort;
 					if (outputOf)
+					{
 						played = std::make_shared<plugins::PluginSlotOutput>(outputOf, channel.outputPort);
+					}
 					else if (!channel.instrumentSlot)
 					{
 						if (channel.instrument == "sampler")

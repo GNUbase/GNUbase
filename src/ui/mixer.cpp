@@ -45,6 +45,18 @@ namespace gnubase::ui
 
 	namespace
 	{
+		// Whether MIDI can play into a track: an instrument track or a rack return, but not a return that plays a
+		// further output of another instrument.
+		bool takesNotes(const Json& project, const Json& track)
+		{
+			if (track.at("type") != "rackInstrument")
+				return track.at("type") == "instrument";
+			const auto channels = project.find("channels");
+			return channels == project.end() ||
+				std::none_of(channels->begin(), channels->end(), [&track](const Json& channel)
+					{ return channel.at("id") == track.at("channel") && channel.contains("instrumentOutput"); });
+		}
+
 		// The channel meters' Global Meter Settings (reference manual p. 467), in a meter's context menu and the
 		// Functions menu (p. 462).
 		constexpr const char* g_meterItems =
@@ -534,17 +546,6 @@ namespace gnubase::ui
 				   }) ||
 			std::any_of(
 				tracks.begin(), tracks.end(), [&state](const Json& track) { return track.value(state, false); });
-	}
-
-	// Whether MIDI can play into a track: an instrument track or a rack return, but not a return that plays a further
-	// output of another instrument.
-	static bool takesNotes(const Json& project, const Json& track)
-	{
-		if (track.at("type") != "rackInstrument")
-			return track.at("type") == "instrument";
-		const Json channels = project.value("channels", Json::array());
-		return std::none_of(channels.begin(), channels.end(), [&track](const Json& channel)
-			{ return channel.at("id") == track.at("channel") && channel.contains("instrumentOutput"); });
 	}
 
 	widgets::Options outputChoices(const Json& project, const std::string& type, uint64_t channel)

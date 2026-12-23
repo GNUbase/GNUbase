@@ -820,7 +820,9 @@ namespace gnubase::testformat
 				for (uint32_t port = 1; port < process.audioOutputCount; ++port)
 				{
 					AudioBuffer& output = process.audioOutputs[port];
-					const float gain = m_activeOutputs[port] ? (port == 1 ? 0.5f : -0.25f) : 0.0f;
+					float gain = port == 1 ? 0.5f : -0.25f;
+					if (!m_activeOutputs[port])
+						gain = 0.0f;
 					output.constantMask = 0;
 					for (uint32_t c = 0; c < output.channelCount; ++c)
 						for (uint32_t i = 0; i < process.frames; ++i)
