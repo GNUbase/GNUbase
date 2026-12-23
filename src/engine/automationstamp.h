@@ -28,5 +28,7 @@ namespace gnubase::engine
 	{
 		std::optional<TransportStamp> stamp;
 		bool held = true;
+		// The value before the write: a lane without points keeps it from the project's start (initial values).
+		std::optional<double> before;
 	};
 }
