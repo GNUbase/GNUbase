@@ -1243,7 +1243,7 @@ namespace gnubase::engine
 		ParameterRamp& fader = m_state->busVolume;
 		if (!m_set)
 		{
-			fader.set(volumeGain(m_volume), context.transport.playing ? m_smoothing : 0);
+			fader.set(volumeGain(m_volume), context.transport.playing && fader.value >= 0.0 ? m_smoothing : 0);
 			m_set = true;
 		}
 		// The sections' settings, as they change and as their lanes play, with no source and no slots.
