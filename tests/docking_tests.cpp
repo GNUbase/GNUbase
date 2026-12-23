@@ -1741,8 +1741,11 @@ namespace
 	// only statusBar with content that floats.
 	struct FakeStrips
 	{
-		explicit FakeStrips(const Json& layout = Json::object(), bool ownMenu = false)
-			: laidOut(layout.empty() || client.call("settings.set", {{"key", "ui.layout"}, {"value", layout}}).ok())
+		explicit FakeStrips(const Json& layout = Json::object(), bool ownMenu = false,
+			std::vector<ui::Display> displays = {leftMonitor(), rightMonitor()},
+			test::Coordinates coordinates = test::Coordinates::Points)
+			: laidOut(layout.empty() || client.call("settings.set", {{"key", "ui.layout"}, {"value", layout}}).ok()),
+			  ui(std::move(displays), coordinates)
 		{
 			// ownMenu: the strip's content makes a context menu of its own, as the transport bar's does.
 			docking.addStrip({"statusBar", "test", "Status", [this, ownMenu](Rml::Element& element)
@@ -1816,7 +1819,7 @@ namespace
 		engine::Engine engine;
 		engine::Client client{engine};
 		bool laidOut;
-		test::FakeUi ui{{leftMonitor(), rightMonitor()}};
+		test::FakeUi ui;
 		ui::Window& mainWindow = ui.shell.open({});
 		ui::WindowId main = mainWindow.id();
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
@@ -1924,6 +1927,36 @@ TEST_CASE("a strip docks at the top or bottom of its window, floats in a window 
 	CHECK(f.docking.stripPlace("test", "statusBar") == "bottom");
 	CHECK(!status->IsClassSet("hidden"));
 	CHECK(*f.alive == 0);
+}
+
+TEST_CASE("a panel's and a strip's own windows open at their size in dp on a scaled display (#2959)", "[unit]")
+{
+	const bool pixels = GENERATE(true, false); // window coordinates, as on Windows or as on macOS
+	CAPTURE(pixels);
+	const ui::Display display = pixels ? ui::Display{1, "4K", {0, 0, 3840, 2160}, {0, 0, 3840, 2080}, 2.0F}
+									   : ui::Display{1, "4K", {0, 0, 1920, 1080}, {0, 0, 1920, 1040}, 2.0F};
+	FakeStrips f(Json::object(), false, {display}, pixels ? test::Coordinates::Pixels : test::Coordinates::Points);
+	REQUIRE(f.laidOut);
+	REQUIRE(f.mainWindow.pixelSize() == ui::Size{2560, 1600});
+
+	f.docking.add({"panel", "Panel", "test", "main", {}});
+	f.docking.setFloating("panel", true);
+	const ui::Window* panel = f.docking.windowOf("panel");
+	REQUIRE(panel != nullptr);
+	CHECK(panel->pixelSize() == ui::Size{1600, 1000});
+	CHECK(f.ui.shell.bounds(panel->id()).size() == (pixels ? ui::Size{1600, 1000} : ui::Size{800, 500}));
+
+	// As wide as its window and as high as the strip was docked, 30 dp.
+	Rml::Element* status = f.document->GetElementById("status");
+	REQUIRE(status != nullptr);
+	status->SetProperty("height", "30dp");
+	f.mainWindow.requestRender();
+	f.ui.shell.step(std::chrono::milliseconds(0));
+	f.docking.setStripPlace("test", "statusBar", "floating");
+	REQUIRE(f.waitUntil([&f] { return f.docking.stripWindow("statusBar") != nullptr; }));
+	const ui::Window* strip = f.docking.stripWindow("statusBar");
+	CHECK(strip->pixelSize() == ui::Size{2560, 60});
+	CHECK(f.ui.shell.bounds(strip->id()).size() == (pixels ? ui::Size{2560, 60} : ui::Size{1280, 30}));
 }
 
 TEST_CASE(

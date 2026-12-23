@@ -43,9 +43,9 @@ namespace gnubase::ui
 		// and right zones.
 		constexpr std::array<const char*, 5> g_zoneOrder = {"main", "channel", "left", "lower", "right"};
 
-		// A panel in a window of its own opens this big, centred on the primary monitor, until the user moves it.
+		// A panel in a window of its own opens this big, in dp, centred on the primary monitor, until the user moves it.
 		constexpr Size g_panelWindowSize{800, 500};
-		// A strip in a window of its own opens this big, centred on the primary monitor, until it has bounds.
+		// A strip in a window of its own opens this big, in dp, centred on the primary monitor, until it has bounds.
 		constexpr Size g_stripWindowSize{800, 40};
 		constexpr double g_mostSize = 100000.0; // dp a zone or resizable element can have, whatever ui.layout says
 
@@ -1660,7 +1660,8 @@ namespace gnubase::ui
 				std::string key = window;
 				key += '/';
 				key += name;
-				m_stripHeights[key] = stripElement->GetBox().GetSize().y;
+				m_stripHeights[key] =
+					stripElement->GetBox().GetSize().y / document->GetContext()->GetDensityIndependentPixelRatio();
 			}
 			stripElement->SetClass("hidden", floating || !visible(window, name));
 			(place == "top" ? tops : bottoms).push_back(stripElement);
@@ -2018,10 +2019,11 @@ namespace gnubase::ui
 					spec.size = g_stripWindowSize;
 					for (const Window* host : m_shell.windows())
 						if (&host->context() == attached->second.document->GetContext())
-							spec.size.width = m_shell.bounds(host->id()).width;
+							spec.size.width = static_cast<int>(
+								std::lround(static_cast<float>(host->pixelSize().width) / host->dpRatio()));
 					if (const auto height = m_stripHeights.find(strip.window + "/" + strip.id);
 						height != m_stripHeights.end() && height->second > 0.0F)
-						spec.size.height = static_cast<int>(height->second);
+						spec.size.height = static_cast<int>(std::lround(height->second));
 				}
 				try
 				{
