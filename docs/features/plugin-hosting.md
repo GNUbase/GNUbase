@@ -38,13 +38,28 @@ plug-in without the interface gets the full context, as older VST3 hosts gave.
 
 `gnubase-bench --case pluginHosts` (#76) runs eight instances of `test:gain` through the test plugin host in every
 hosting mode, over four vendor labels so the modes group them into 1, 4, 1 and 8 processes. It processes blocks of 32,
-64 and 128 frames at 48 kHz on one audio thread and reports the deterministic IPC counts and, for information,
-microseconds per instance and block and the graph's real-time factor for all eight instances.
+64 and 128 frames at 48 kHz on one audio thread, one instance after the other, and reports per instance and block the
+deterministic IPC counts, the mean, median and 99th percentile of the time, and the IPC overhead: how much longer the
+median block takes than with the same eight plugins inside the benchmark's own process, which GNUbase itself never
+does.
 
-Timing is report-only, never a budget: shared CI runners vary too much to fail on numbers, so no test asserts a
-wall-clock time here; the benchmark has no threshold, and CI (`linux-x64-gcc`) runs the case and uploads its printed
-output and JSON as the `pluginhosts-benchmark-linux` artifact. Tests assert only deterministic counts, which hold on
-every machine; wall-clock limits belong to `[realtime]` tests only.
+### Budget
+
+**The IPC overhead of an instance is at most 33.3 µs per block**, 5 % of a block of 32 frames at 48 kHz, so twenty
+instances one after the other cost at most one such block. The overhead is the wake-up of the host's thread and back
+and hardly depends on the block size, so the budget is the same for every size: 2.5 % of a block of 64 frames and
+1.25 % of one of 128. It holds for every hosting mode, for a Release build on a desktop computer.
+
+Two things track regressions:
+
+- **The counts are enforced.** A test asserts the messages, block transfers and bytes per block exactly
+  (`tests/pluginhostcounts_tests.cpp`), so a change that makes the audio path send more fails CI on every machine.
+- **The times are reported, never enforced**, as shared CI runners vary too much to fail on numbers. After the tests
+  of every platform's Release build, CI runs the benchmark, and `tools/ipc-budget.sh` writes its table to the run's
+  summary page and one warning when a measurement is over the budget. A single warning can be a slow runner; warnings
+  in run after run are a regression. The JSON is kept for 90 days in the artifact `benchmarks-<platform>`.
+
+### Results
 
 Each block of a hosted instance sends one `ProcessInfo` and one `Transport` message and receives one `Result` message
 (three messages in all), with one block transfer in each direction. The engine copies the input samples into the
@@ -61,17 +76,23 @@ them exactly (`tests/pluginhostcounts_tests.cpp`).
 | `perPlugin` | 1 | 3 | 2 | 624 / 1136 / 2160 |
 | `perInstance` | 8 | 3 | 2 | 624 / 1136 / 2160 |
 
-No budget is enforced. Release build, a 16-core desktop processor, Windows 11, median of five runs:
+IPC overhead in µs per instance and block, with the share of the block it takes. Release build, a 16-core desktop
+processor with other work running, Windows 11, median of seven runs:
 
 | Hosting mode | Processes | 32 frames | 64 frames | 128 frames |
 |---|---|---|---|---|
-| `shared` | 1 | 21.2 µs (3.9x real time) | 20.5 µs (8.1x) | 21.3 µs (15.7x) |
-| `perVendor` | 4 | 18.4 µs (4.5x) | 18.9 µs (8.8x) | 19.0 µs (17.6x) |
-| `perPlugin` | 1 | 21.1 µs (3.9x) | 21.7 µs (7.7x) | 21.5 µs (15.5x) |
-| `perInstance` | 8 | 16.7 µs (5.0x) | 17.0 µs (9.8x) | 18.2 µs (18.3x) |
+| `shared` | 1 | 17.9 (2.7 %) | 18.0 (1.4 %) | 18.1 (0.7 %) |
+| `perVendor` | 4 | 15.8 (2.4 %) | 16.2 (1.2 %) | 16.5 (0.6 %) |
+| `perPlugin` | 1 | 16.7 (2.5 %) | 15.1 (1.1 %) | 14.1 (0.5 %) |
+| `perInstance` | 8 | 15.8 (2.4 %) | 15.1 (1.1 %) | 14.7 (0.6 %) |
 
-The modes stay within run-to-run variation of each other, and the round trip grows only a little from 32 to 128 frames.
-There is no asynchronous mode: a block is still answered within the same cycle.
+Inside one process the same plugin takes 0.3 to 0.6 µs, so nearly all of the time is IPC. The runs ranged from 9.7 to
+21.5 µs, more than the modes differ, and the 99th percentile was 29 to 49 µs, far below the 2 ms after which a block
+is late at the earliest. On CI's shared runners the whole time per instance and block, the plugin included, was about
+16 µs on Linux and 27 µs on Windows (median of ten runs, which ranged from 7 to 45 and from 16 to 58 µs).
+
+All modes stay within the budget, so there is no asynchronous mode that would hand blocks over one cycle late: a block
+is answered within the same cycle. The deadlines for late blocks stay as they are, too.
 
 ## CLAP adapter
 
@@ -89,9 +110,9 @@ real editor windows and frames, and the UI's receiver of `HostGui` wait for the 
 ## Default hosting mode
 
 The default hosting mode is `perVendor`. The deterministic counts are identical in every mode, so they give no reason
-to choose another one; the timing measurements stay within run-to-run variation, and `perInstance`'s small edge at the
-cost of eight processes rather than four is not worth the extra memory. One process per vendor keeps a crash to one
-vendor's plugins while the number of processes stays small.
+to choose another one, and the overhead differs less between the modes than between two runs, so none is worth its
+extra memory (`perInstance`) or a crash that takes every plugin down (`shared`). One process per vendor keeps a crash
+to one vendor's plugins while the number of processes stays small.
 
 ## Tests
 
@@ -109,8 +130,8 @@ vendor's plugins while the number of processes stays small.
   `pluginhost.setOverride` and `settings.set`, restarts the engine and checks the restored mode and overrides; "the
   hosting mode is set through engine commands, and the moves are reported" covers the commands and the
   `pluginhost.changed` event; "the plugin host benchmark runs every hosting mode at every block size" runs
-  `gnubase-bench --quick --case pluginHosts` and checks the modes' host process counts and that every measurement is a
-  positive number.
+  `gnubase-bench --quick --case pluginHosts` and checks the modes' host process counts, that every measurement is a
+  positive number, and that the overhead and the budget's verdict follow from the times, whatever these are.
 - `tests/pluginhostcounts_tests.cpp`: "a hosted plugin carries fixed IPC counts per block in every hosting mode" asserts
   the messages, block transfers and bytes copied per block and instance in every hosting mode.
 - `tests/settings_tests.cpp`: "the default hosting mode equals the documented one" checks that the default in the

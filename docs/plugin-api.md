@@ -274,7 +274,7 @@ a hung host stalls a command at most once.
 ## Latency and tail
 
 - `Latency::latency()` is read on the main thread while the plugin is active; delay compensation (#71) uses it. A plugin that changes its latency calls `HostLatency::latencyChanged`, and `Host::requestRestart` if it is active. The engine then deactivates and activates it again at a block boundary, outputs its input delayed by the old latency meanwhile (or silence for an instrument), and compiles a graph with the new latency. Formats: CLAP latency changes need a restart; VST3 reports `kLatencyChanged`; AU a property change; LV2 a latency output port; FST `audioMasterIOChanged`.
-- The IPC round trip adds no latency: a slot's block is processed by its host process within the same cycle (#62, #76). If #76 adds an asynchronous mode that hands blocks over one cycle late, that cycle is added to the slot's reported latency, so delay compensation covers it.
+- The IPC round trip adds no latency: a slot's block is processed by its host process within the same cycle (#62). There is no asynchronous mode that hands blocks over one cycle late: the overhead stays within its budget without one (#76, [features/plugin-hosting.md](features/plugin-hosting.md#performance)).
 - `LowLatency`, a GNUbase extension, lets a plugin drop look-ahead for live playing; see below.
 - `Tail::tail()` says how long a plugin sounds after its input went quiet (`g_infiniteTail` for reverbs with infinite hold, `0` when it doesn't), and is used for sleeping, for export tails, and for the reverb tails on stop (anticipative processing). LV2 has no tail; its adapter reports infinite, so silence detection on the outputs decides.
 - A plugin whose tail changes, e.g. with its reverb time, calls `HostTail::tailChanged`; the proxy caches the tail and reads it again then (CLAP's host `tail.changed`, AU's `TailTime` property listener; the VST3 adapter reads `getTailSamples` again after every restart and reports a change).
@@ -504,7 +504,7 @@ Features that need no extension, because the engine builds them on the core for 
 4. **DAWproject parameter ids** are signed 32-bit integers, VST3's are unsigned. Store them as their two's complement, as other hosts do? To check with #72.
 5. **The plugin control thread**: decided in #64: one per host process connection (`plugin::remote::HostConnection`). It reads replies and notifications; main-thread calls send their request and wait for the reply with a timeout.
 6. **The editor header**: a glued GNUbase window, or drawn by the host process (#69)?
-7. **CLAP's thread pool** extension: the host process serves it with its own workers within the block's deadline. How many, per host process or per instance (#64, #76)?
+7. **CLAP's thread pool** extension: the host process serves it with its own workers within the block's deadline. How many, per host process or per instance (#67)?
 8. **MIDI 2.0**: should notes and expressions be replaced by MIDI 2.0 packets as the engine's internal note format, or stay CLAP-like with MIDI 2.0 as a dialect?
 9. **Note expression ranges**: VST3 expressions are normalized and plugins can define their own. The adapter maps the common seven, and custom ones already have their ids (from `g_firstPluginExpression` on); their names and ranges need an extension (#176).
 10. **Editors on Wayland**: X11 editors can't be linked to a native Wayland GNUbase window. Should GNUbase run on XWayland by default while such editors are open, or accept unlinked floating editors (#69)?

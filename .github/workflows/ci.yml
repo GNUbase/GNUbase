@@ -327,26 +327,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-      # Report-only (#76): deterministic IPC counts are asserted in tests; timings are kept as artifacts, never budgeted.
-      - name: Plugin host benchmark (Linux, report only)
-        if: matrix.name == 'linux-x64-gcc'
+      # Report-only (#76): a table of the plugin hosts' IPC overhead on the run's summary page, and one warning when it
+      # is over the budget (docs/features/plugin-hosting.md). Tests assert the deterministic IPC counts.
+      - name: Plugin host IPC budget
         continue-on-error: true
-        timeout-minutes: 5
         shell: bash
-        run: >-
-          build/${{ matrix.preset }}/bin/Release/gnubase-bench --quick --case pluginHosts
-          --json pluginhosts-benchmark-linux.json 2>&1 | tee pluginhosts-benchmark-linux.txt
-
-      - name: Upload plugin host benchmark (Linux)
-        if: ${{ always() && matrix.name == 'linux-x64-gcc' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: pluginhosts-benchmark-linux
-          path: |
-            pluginhosts-benchmark-linux.json
-            pluginhosts-benchmark-linux.txt
-          if-no-files-found: ignore
-          retention-days: 90
+        run: tools/ipc-budget.sh benchmarks-${{ matrix.name }}.json ${{ matrix.name }} >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload app
         uses: actions/upload-artifact@v7
