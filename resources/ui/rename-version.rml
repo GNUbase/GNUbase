@@ -33,7 +33,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="versions.renameTitle">
+<body data-i18n-help="help.dialog.renameVersion" data-i18n-document-title="versions.renameTitle">
 	<dialog id="rename-version-dialog">
 		<div class="dialog-titlebar" data-i18n="versions.renameTitle"/>
 		<div class="row"><input type="text" id="rename-version-name" autofocus="autofocus"/></div>

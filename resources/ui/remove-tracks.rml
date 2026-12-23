@@ -34,7 +34,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="tracks.removeTitle">
+<body data-i18n-help="help.dialog.removeTracks" data-i18n-document-title="tracks.removeTitle">
 	<dialog id="remove-tracks-dialog">
 		<div class="dialog-titlebar" data-i18n="tracks.removeTitle"/>
 		<div class="row" data-i18n="tracks.removeQuestion"/>

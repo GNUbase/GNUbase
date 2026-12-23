@@ -682,7 +682,7 @@
 		end
 	</script>
 </head>
-<body onload="TrackControls.load(document)" data-i18n-document-title="trackControls.title">
+<body data-i18n-help="help.dialog.trackControls" onload="TrackControls.load(document)" data-i18n-document-title="trackControls.title">
 	<dialog id="track-controls-dialog">
 		<div class="dialog-titlebar" data-i18n="trackControls.title">Track Controls Settings</div>
 		<div class="content">

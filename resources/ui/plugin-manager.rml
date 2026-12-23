@@ -650,7 +650,7 @@
 		end
 	</script>
 </head>
-<body onshow="PluginManager.load(document)" onunload="PluginManager.close()"
+<body data-i18n-help="help.dialog.pluginManager" onshow="PluginManager.load(document)" onunload="PluginManager.close()"
 	data-i18n-document-title="pluginManager.title">
 	<dialog id="plugin-manager-dialog">
 		<div class="dialog-titlebar" data-i18n="pluginManager.title"/>

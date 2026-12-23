@@ -29,7 +29,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="files.replaceTitle">
+<body data-i18n-help="help.dialog.replaceFile" data-i18n-document-title="files.replaceTitle">
 	<dialog id="replace-file-dialog">
 		<div class="dialog-titlebar" data-i18n="files.replaceTitle"/>
 		<div class="row" id="replace-file-message" data-i18n="files.replaceQuestion"/>

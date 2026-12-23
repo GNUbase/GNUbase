@@ -59,7 +59,7 @@
 		end
 	</script>
 </head>
-<body data-i18n-document-title="tempo.definitionTitle">
+<body data-i18n-help="help.dialog.definitionFromTempo" data-i18n-document-title="tempo.definitionTitle">
 	<dialog id="definition-from-tempo-dialog">
 		<div class="dialog-titlebar" data-i18n="tempo.definitionTitle"/>
 		<div class="field"><span class="label" data-i18n="tempo.definitionInProject"/>

@@ -251,7 +251,7 @@
 		end
 	</script>
 </head>
-<body id="sysex-editor" onshow="SysexEditor.load(document)" onsysexopen="SysexEditor.import(document)"
+<body data-i18n-help="help.dialog.sysexEditor" id="sysex-editor" onshow="SysexEditor.load(document)" onsysexopen="SysexEditor.import(document)"
 	onsysexsave="SysexEditor.export(document)" data-i18n-document-title="sysexEditor.title">
 	<dialog id="sysex-editor-dialog">
 		<div class="dialog-titlebar" data-i18n="sysexEditor.title">MIDI SysEx Editor</div>

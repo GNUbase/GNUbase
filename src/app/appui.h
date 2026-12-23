@@ -9,6 +9,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/gpurenderer.h"
+#include "ui/helppanel.h"
 #include "ui/infoline.h"
 #include "ui/inplaceeditor.h"
 #include "ui/inspector.h"
@@ -264,6 +265,8 @@ namespace gnubase::app
 		{
 			m_openExternally = std::move(open);
 		}
+		// What opens a link of the help panel in the browser (docs/features/context-help.md): tests catch it.
+		void openUrlWith(std::function<void(const std::string& url)> open) { m_openUrl = std::move(open); }
 		// What shows a file in its folder with the OS for the start screen's Show in File Explorer: tests catch it.
 		void revealWith(std::function<void(const std::filesystem::path& file)> reveal)
 		{
@@ -541,7 +544,8 @@ namespace gnubase::app
 		// the MIDI editors, the event display, the marker lines and the markers window, which go before it.
 		ui::ProjectReads m_projectReads{m_binding};
 		ui::KeyCommands m_keys;
-		ui::MeterReader m_meters; // before the docking system, whose panels show meters, and the mixers
+		ui::ContextHelp m_contextHelp; // follows the mouse in every window for the help panel (#1869)
+		ui::MeterReader m_meters;      // before the docking system, whose panels show meters, and the mixers
 		ui::Window& m_main;
 		ui::Docking m_docking;
 		engine::Engine& m_engine;
@@ -755,6 +759,7 @@ namespace gnubase::app
 		std::chrono::milliseconds m_scriptTimeLimit{10000};
 		std::function<bool(const std::string& script)> m_keepScriptRunning;
 		std::function<void(const std::filesystem::path&, bool edit)> m_openExternally;
+		std::function<void(const std::string& url)> m_openUrl;
 		// A quick export's job, if it is one that File > Export > Quick Audio Export started, ended or is reported by
 		// job.get: once it is done, opens the file's folder, as the reference does (reference manual p. 1479).
 		void quickExportEnded(const engine::Json& job);
