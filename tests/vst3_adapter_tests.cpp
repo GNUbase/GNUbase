@@ -1887,10 +1887,11 @@ TEST_CASE("a VST3 plugin moved to another host process keeps the values no block
 	REQUIRE(remote->setProcessMode(plugin::ProcessMode::Offline)); // no block is late on a loaded machine
 	plugin::EventList in(4);
 	plugin::EventList out(16);
-	const auto flush = [&](double gain)
+	const auto flush = [&](double gain, double mode)
 	{
 		in.clear();
 		REQUIRE(in.push(paramEvent(0, Gain, gain)));
+		REQUIRE(in.push(paramEvent(0, Mode, mode)));
 		ext<plugin::Params>(*remote).flushParams(in, out);
 	};
 	const auto move = [&](engine::plugins::HostingMode mode)
@@ -1900,7 +1901,7 @@ TEST_CASE("a VST3 plugin moved to another host process keeps the values no block
 		REQUIRE(remote->host()->processId() != before);
 	};
 	const std::vector<float> input = ramp(128);
-	// The gain the processor has: twice the value.
+	// The gain the processor has: twice the value, negative while Mode is Invert.
 	const auto playedGain = [&]
 	{
 		REQUIRE(remote->startProcessing());
@@ -1908,11 +1909,12 @@ TEST_CASE("a VST3 plugin moved to another host process keeps the values no block
 		stop(*remote);
 		return output[g_defaultLatency + 10] / input[10];
 	};
-	flush(0.25);
+	flush(0.25, 0.0);
 	REQUIRE(remote->activate(g_sampleRate, 1, g_maxFrames));
 	REQUIRE(playedGain() == Approx(0.5)); // so the state has it
 
-	flush(0.75);
+	// The plugin reports the step it took for 0.6 as another value: 0.5, Invert.
+	flush(0.75, 0.6);
 	SECTION("inactive, however often it moves")
 	{
 		move(engine::plugins::HostingMode::PerInstance);
@@ -1925,7 +1927,8 @@ TEST_CASE("a VST3 plugin moved to another host process keeps the values no block
 		move(engine::plugins::HostingMode::PerInstance);
 	}
 	CHECK(valueOf(*remote, Gain) == 0.75);
-	CHECK(playedGain() == Approx(1.5));
+	CHECK(valueOf(*remote, Mode) == 0.5);
+	CHECK(playedGain() == Approx(-1.5));
 }
 
 TEST_CASE("a full VST3 parameter queue keeps the last value of a block", "[integration]")

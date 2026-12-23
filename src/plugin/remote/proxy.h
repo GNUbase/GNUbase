@@ -397,8 +397,8 @@ namespace gnubase::plugin::remote
 		std::unique_ptr<std::atomic<double>[]> m_values;
 		std::unique_ptr<std::atomic<bool>[]> m_dirty;
 		std::atomic<bool> m_tracking{false};
-		// While a rescan runs, every parameter that changes is marked, so the values it fetched don't replace newer
-		// ones.
+		// While a rescan or a move runs, every parameter that changes is marked before its value is stored, so the
+		// values fetched from the plugin don't replace newer ones.
 		std::unique_ptr<std::atomic<bool>[]> m_changed;
 		std::atomic<bool> m_rescanning{false};
 		// The plugin's texts for the values asked for since anything that a text may depend on last changed: a

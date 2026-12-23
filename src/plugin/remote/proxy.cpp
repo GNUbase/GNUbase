@@ -2035,13 +2035,22 @@ namespace gnubase::plugin::remote
 			return true;
 		}
 
-		// From the state's saving on, every parameter that changes is marked, so the new instance gets it.
+		// From the state's saving on, every parameter that changes is marked, so the new instance gets it. Those that
+		// still wait for the old instance's next block stay marked: its state lacks them, too.
 		{
 			const std::scoped_lock lock(m_mutex);
+			const bool waiting = old->resync.load(std::memory_order_acquire);
 			for (size_t i = 0; i < m_paramIndex.size(); ++i)
-				m_dirty[i] = false;
+			{
+				if (!waiting)
+					m_dirty[i] = false;
+				m_changed[i] = false;
+			}
 		}
 		const Tracking tracking(m_tracking);
+		const Tracking rescanning(m_rescanning);
+		// Before the state is saved: the first block after a start may run meanwhile, too late for the state.
+		const bool processing = m_processing.load(std::memory_order_acquire);
 		std::vector<uint8_t> state;
 		const bool hasState = has(State::extensionId());
 		if (hasState)
@@ -2063,7 +2072,7 @@ namespace gnubase::plugin::remote
 		// While no block runs, the state may lack values the old instance reports: a VST3 plugin's processor only
 		// learns a flushed value with its next block.
 		PluginInfo oldInfo;
-		if (!m_processing.load(std::memory_order_acquire) && !describeIn(*old, oldInfo, error))
+		if (!processing && !describeIn(*old, oldInfo, error))
 			return false;
 		auto fresh = std::make_shared<Binding>();
 		fresh->host = std::move(host);
@@ -2111,8 +2120,9 @@ namespace gnubase::plugin::remote
 		}
 
 		// Take over between two blocks. The parameters that changed since the state was saved go with the new
-		// instance's first block, or below if it doesn't process. So do the values the state lacks, unless the mirror
-		// has another one than the old instance: the plugin changed it without telling, and the mirror's is outdated.
+		// instance's first block, or below if it doesn't process. So do the values the state lacks, as the old instance
+		// reports them: the mirror's can be rounded differently, or outdated if the plugin changed one without telling.
+		// A newer value that the audio thread mirrors meanwhile stays, as in rescanValues, and is marked there.
 		fresh->resync = true;
 		{
 			const std::scoped_lock lock(m_mutex);
@@ -2120,10 +2130,11 @@ namespace gnubase::plugin::remote
 			{
 				for (size_t i = 0; i < m_info.params.size(); ++i)
 				{
-					const double value = m_values[i].load(std::memory_order_relaxed);
-					if ((m_info.params[i].flags & ParamInfo::ReadOnly) == 0 && value == oldInfo.values[i] &&
-						value != info.values[i])
-						m_dirty[i].store(true, std::memory_order_relaxed);
+					double seen = m_values[i].load(std::memory_order_acquire);
+					if ((m_info.params[i].flags & ParamInfo::ReadOnly) == 0 && oldInfo.values[i] != info.values[i] &&
+						!m_dirty[i].load() && !m_changed[i].load() &&
+						m_values[i].compare_exchange_strong(seen, oldInfo.values[i]))
+						m_dirty[i].store(true);
 				}
 			}
 			m_binding = fresh;
