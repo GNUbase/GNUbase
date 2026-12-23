@@ -24,6 +24,9 @@
 // switch ports while processing. Its state shows what reached it. The format has no files: it ignores plugin paths.
 // test:rescan only this format has too: its Command parameter (id 1), set to 1, renames its Target parameter
 // (id 2) and asks for an Info rescan, and set to 2, changes Target's value and asks for a Values rescan;
+// test:touch, which turns a knob of its own like a plugin's editor: its Touch parameter (id 1), set to 1, begins a
+// gesture on Value (id 2) and moves it to 0.5, and set to 0 ends it; Stall (id 3) is test:stall's, and each text of
+// Value counts the texts asked for before;
 // test:editor, which asks its host through HostGui to resize (1), show (2), hide (3) or close (4) its editor.
 //
 // Like a format adapter, it passes on what a plugin asks of its host: a restart request, a changed latency when the

@@ -21,7 +21,10 @@ the project (#491).
   silence over one audio block, and back, so switching doesn't click; the mute button mutes through the fader's mute
   instead, gliding over 5 ms like mute automation, so that switching between the two is seamless. A soloed-out or
   disabled MIDI track's notes and controllers are left out of the snapshot, as a muted part's are, so they don't reach
-  its instrument. A muted MIDI track's play into its strip, whose mute drops them, and so do the events of the MIDI
+  its instrument. In the block in which it goes silent, its strip ends the notes and releases the pedals it holds on its
+  instrument or MIDI output port, as a mute does, and drops what still comes (`ChannelState::midiSilenced`); heard
+  again, the chase below sets the pedals to where its parts have them by then, or, if playback neither moved nor ran,
+  the strip presses them again. A muted MIDI track's play into its strip, whose mute drops them, and so do the events of the MIDI
   input it monitors: the reference manual (p. 466) only says that mute silences a channel, and a muted audio track
   doesn't pass its input either. Its mute ends the notes that sound and releases the pedals that hold notes, and
   unmuting sends the latest controllers, programs and pitch bends that the mute dropped, after the channel's values that
@@ -81,19 +84,20 @@ the project (#491).
   beyond the project's ten is refused.
 - **Track heights and folded folders** (pp. 217, 225, #491): `trackLayout.get` and `trackLayout.set`
   (`src/engine/document/trackvisibility.cpp`) keep `Project::trackLayout`: `heights`, each track's height in dp before
-  vertical zoom (20 to 400), by track, and `folded`, the folded folder tracks. `heights` sets the given tracks' and
-  leaves the others; `folded` replaces the folded folders among the tracks that are there and keeps the fold states of
-  removed tracks, and refuses tracks that aren't folders. Like the track visibility they are settings, not undo steps,
-  and saved with the project in GNUbase's extra entry (`trackLayout` in `project.get`), empty for files from before;
-  tracks that are gone are left out of what `trackLayout.get` returns, though the project keeps their heights
-  and fold states for undo, which a set of heights and a set of folded folders both keep, so undo and redo emit
-  `trackLayout.changed` too when a track with a height or a fold state comes back or goes (#1131, #1258). Every change
-  emits `trackLayout.changed`, also when a track with a height or fold state is removed (#1258); a set that gives the
-  layout the project has changes nothing: no event, the project's revision stays and it doesn't count as modified
-  (`CommandContext::markUnchanged`). A height that isn't a number (a NaN from an in-process client) is refused like one
-  out of range: every number in a command's schema must be finite, bounded or not (#1258). A file's heights are brought
-  into the range, its heights of tracks that aren't in the project (the ones that were removed when it was saved) and
-  its folded tracks that aren't folders are left out, as are heights that aren't finite (#991, #1131).
+  vertical zoom (20 to 400), by track, and by bus for the rows of busses ([automation-tracks.md](automation-tracks.md)),
+  and `folded`, the folded folder tracks. `heights` sets the given tracks' and leaves the others; `folded` replaces the
+  folded folders among the tracks that are there and keeps the fold states of removed tracks, and refuses tracks that
+  aren't folders. Like the track visibility they are settings, not undo steps, and saved with the project in GNUbase's
+  extra entry (`trackLayout` in `project.get`), empty for files from before; tracks that are gone are left out of what
+  `trackLayout.get` returns, though the project keeps their heights and fold states for undo, which a set of heights and
+  a set of folded folders both keep, so undo and redo emit `trackLayout.changed` too when a track with a height or a
+  fold state comes back or goes (#1131, #1258). Every change emits `trackLayout.changed`, also when a track with a
+  height or fold state is removed (#1258); a set that gives the layout the project has changes nothing: no event, the
+  project's revision stays and it doesn't count as modified (`CommandContext::markUnchanged`). A height that isn't a
+  number (a NaN from an in-process client) is refused like one out of range: every number in a command's schema must be
+  finite, bounded or not (#1258). A file's heights are brought into the range, its heights of tracks that aren't in the
+  project (the ones that were removed when it was saved) and its folded tracks that aren't folders are left out, as are
+  heights that aren't finite (#991, #1131).
 - **DAWproject:** a channel's mute is its `Mute` parameter, solo its `solo` attribute, and a disabled track has
   `loaded="false"`; all three come back from `project.xml` without GNUbase's entry.
 
@@ -397,7 +401,8 @@ events refresh the choices, without adding project reads on level changes. The c
   instruments, with undo; disabled tracks in the snapshot and which types refuse it; `track.duplicate` with a
   channel, events, automation, MIDI notes, a folder with its routing, undo and the marker track limit.
 - `tests/mixer_tests.cpp` renders muted and soloed tracks and the glide; `tests/sequencing_tests.cpp` plays a muted, a
-  disabled and a soloed MIDI track into an instrument, and checks that muted, soloed-out and disabled ones send it no
+  disabled and a soloed MIDI track into an instrument, that soloing another track or disabling one ends its notes and
+  pedals at once, there and on a MIDI output port (`tests/midioutput_tests.cpp`), and checks that muted, soloed-out and disabled ones send it no
   automation (controller, pitch bend and channel pressure), MIDI volume, pan or program, and that one heard again keeps
   its part's program and CC 7 and sends what changed meanwhile, each once, also while the transport stands, nothing for
   values changed back by undo, and after playback started, located or jumped meanwhile (also a cycle jump) the channel's

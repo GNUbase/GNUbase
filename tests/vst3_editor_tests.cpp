@@ -140,8 +140,12 @@ namespace
 	{
 		auto* params = plugin::extension<plugin::Params>(plugin);
 		REQUIRE(params != nullptr);
+		// The log changes without telling the host, and a plugin in a host process has its texts kept until something
+		// does. The text doesn't depend on the value, so one that wasn't asked for before gets the log as it is now.
+		static double value = 0.0;
+		value += 1.0;
 		std::string text;
-		REQUIRE(params->paramValueToText(ViewLog, 0.0, text));
+		REQUIRE(params->paramValueToText(ViewLog, value, text));
 		return text;
 	}
 

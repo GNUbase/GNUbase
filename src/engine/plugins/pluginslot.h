@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -143,7 +144,7 @@ namespace gnubase::engine::plugins
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
 		// already. Returns whether it is active.
 		bool activate(double sampleRate, uint32_t maxFrames);
-		// [main] Deactivates the plugin; then the slot outputs silence.
+		// [main] Deactivates the plugin; then the slot outputs silence. Gestures the plugin has open end.
 		void deactivate();
 		// [main] Deactivates and destroys the plugin, e.g. a remote one's instance in its host process.
 		void destroy();
@@ -168,11 +169,24 @@ namespace gnubase::engine::plugins
 		// that changed since the last call reach the plugin as parameter changes at the block's start, up to half a
 		// block's events per block and the rest in the blocks after it. A parameter
 		// that has no value any more goes back to its default; others keep what the plugin has, e.g. from its state.
-		// Values of parameters the plugin doesn't have are ignored.
-		void setParameters(const std::map<uint32_t, double>& values);
-		// [main] The values of setParameters that the plugin has, by parameter id: a state it saves from now on holds
-		// them. Those that wait for a block are left out.
-		std::map<uint32_t, double> deliveredParameters() const;
+		// Values of parameters the plugin doesn't have are ignored. Returns whether a value changed.
+		bool setParameters(const std::map<uint32_t, double>& values);
+		// [main] The values of setParameters that the plugin has, by parameter id, for whoever stores its state
+		// instead of them.
+		struct Delivered
+		{
+			double set = 0.0;
+			// The value the plugin reports, if its state may lack it: no block ran since a flush handed it over, and a
+			// VST3 plugin's processor, whose state it is, learns values in blocks only.
+			std::optional<double> reported;
+		};
+		// Those that still wait for a block are left out.
+		std::map<uint32_t, Delivered> deliveredParameters() const;
+
+		// [main] While the plugin is inactive, so that no block takes the values of setParameters to it: hands them
+		// over with Params::flushParams, and reports what the plugin changed itself, e.g. in its editor. Does nothing
+		// while the plugin is active, as its next block does both.
+		void flushParameters();
 
 		// [any] From the next block on, the slot outputs its input while the plugin keeps processing, crossfading over
 		// that block. The input is delayed by the plugin's latency, which the slot keeps reporting, so bypassing
@@ -204,8 +218,18 @@ namespace gnubase::engine::plugins
 		// What playback had at a frame of the block: where it played, the cycle lap and the arranger turns, or
 		// not playing.
 		static TransportStamp stampAt(const graph::ProcessContext& context, uint32_t offset) noexcept;
-		// Reports the plugin's own parameter changes and gestures for the document and the automation. Real-time safe.
-		void reportParameterChanges(const graph::ProcessContext& context) noexcept;
+		// Reports the plugin's own parameter changes and gestures for the document and the automation: those of a
+		// block, or without a context those of a flush, which didn't play. Leaves out gestures of parameters the slot
+		// doesn't know. Real-time safe.
+		void reportParameterChanges(const graph::ProcessContext* context) noexcept;
+		// Queues a change for the engine. A gesture's end that doesn't fit waits for the next block, with every change
+		// after it. Returns whether the change is on its way. Real-time safe.
+		bool report(const ParameterChange& change) noexcept;
+		// Ends the gestures the plugin has open, as it can't any more: it was deactivated, destroyed or failed, or its
+		// parameter list changes. Without their end, touch automation would go on recording. Real-time safe.
+		void endGestures(const TransportStamp& stamp) noexcept;
+		// Whether the plugin won't answer any more, as opposed to a single block its host process answered too late.
+		bool gone() const noexcept;
 		// The plugin's main output as the node's audio, and its notes unless bypassed.
 		void output(const graph::ProcessContext& context, bool bypass) noexcept;
 		void convertEvents(const graph::ProcessContext& context) noexcept;
@@ -230,6 +254,8 @@ namespace gnubase::engine::plugins
 		std::atomic<uint64_t> m_changes{0};    // counts setParameters calls that changed a value
 		uint64_t m_seenChanges = 0;            // audio thread
 		std::atomic<bool> m_delivering{false}; // the audio thread took values that the plugin's block doesn't have yet
+		std::set<uint32_t> m_flushed;          // main thread: the parameters flushed since the last block
+		std::atomic<bool> m_processed{false};  // a block ran since the last flush, so m_flushed is over
 		std::atomic<plugin::ProcessMode> m_mode{plugin::ProcessMode::Realtime};
 		std::atomic<bool> m_failed{false};
 
@@ -266,6 +292,8 @@ namespace gnubase::engine::plugins
 		// Audio thread: the gesture each parameter has open, if any, and the ids of the gestures reported.
 		std::vector<uint64_t> m_openGestures;
 		uint64_t m_nextGesture = 0;
+		std::vector<ParameterChange> m_waitingEnds; // ends the engine's queue had no room for, within its capacity
+		TransportStamp m_lastStamp;                 // the last frame processed
 		size_t m_droppedChanges = 0;
 		bool m_droppingChanges = false; // the last block dropped parameter changes
 	};

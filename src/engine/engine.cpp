@@ -452,6 +452,7 @@ namespace gnubase::engine
 		chase.programs = m_settings->get(settings::g_midiChasePrograms);
 		chase.pitchBend = m_settings->get(settings::g_midiChasePitchBend);
 		chase.beyondParts = m_settings->get(settings::g_midiChaseBeyondParts);
+		chase.neverReset = m_settings->get(settings::g_midiNeverResetChasedControllers);
 		m_audio->setChase(chase);
 		m_audio->setMidiResetOnStop(m_settings->get(settings::g_midiResetOnStop));
 		m_audio->setStopAfterPunchOut(m_settings->get(settings::g_audioStopAfterPunchOut));

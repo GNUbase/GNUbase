@@ -215,6 +215,11 @@ namespace gnubase::engine
 
 		// Audio thread, or the command thread while no audio thread runs: applies the waiting requests.
 		void update() noexcept;
+		// Command thread, while no audio thread runs because the device is lost (#2952): applies the waiting requests
+		// and ends recording, one that waits for where it starts, or a count-in, as an automatic punch out does: the
+		// command thread takes it over with sync(). Playback that goes on doesn't punch in on its own any more until
+		// it starts anew, or record or punch in is switched on.
+		void endRecording() noexcept;
 		// On the thread applying requests: stops of playback or a count-in, including a stop followed by a start
 		// before the next block. Automatic stops are reflected by advance's first stopped block instead.
 		uint64_t stoppedRequests() const noexcept { return m_stoppedRequests; }
@@ -291,6 +296,7 @@ namespace gnubase::engine
 		bool m_inPreRoll = false;      // the pre-roll plays: the position hasn't reached m_start yet
 		time::Samples m_recordAt = -1; // a recording from stop, or one that waits for the punch in, starts here
 		bool m_punchedOut = false;     // an automatic punch out ended recording; a stop or record off clears it
+		bool m_punchInHeld = false;    // this playback doesn't punch in on its own (endRecording)
 		time::Samples m_stopAt = -1;   // after an automatic punch out or a play to a position: where playback stops
 		bool m_stopAtPostRoll = false; // m_stopAt is the post-roll's: setting stopAfterPunchOut off clears it
 		time::Samples m_lapAt = -1;    // where the cycle jumped to, for the next segment to start a lap there

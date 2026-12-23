@@ -186,17 +186,18 @@ namespace gnubase::engine::plugins
 			using State = std::shared_ptr<const std::vector<uint8_t>>;
 
 			std::string plugin;
-			State base;                            // the slot's state when the plugin's was saved
-			State state;                           // the plugin's
-			std::map<uint32_t, double> parameters; // the values set for the slot that state holds
+			State base;  // the slot's state when the plugin's was saved
+			State state; // the plugin's
+			// The values set for the slot that the plugin had then.
+			std::map<uint32_t, PluginSlot::Delivered> parameters;
 			// The static values of the parameters that automation lanes play, which the state can't hold: it has what
 			// the lane played last. Whoever stores the state knows the lanes and fills this in.
 			// NOLINTNEXTLINE(readability-redundant-member-init): GCC's -Wmissing-field-initializers wants it
 			std::map<uint32_t, double> automated = {};
 
 			// Gives a copy of the slot the plugin's state, unless the slot got another plugin or state since. The set
-			// values that the state holds go: the plugin may have changed them since, and they would win over it. The
-			// automated ones stay.
+			// values that the state holds go: the plugin may have changed them since, and they would win over it. One
+			// that it may lack becomes what the plugin reports. The automated ones stay.
 			void store(
 				const std::string& slotPlugin, State& slotState, std::map<uint32_t, double>& slotParameters) const;
 		};
@@ -312,6 +313,8 @@ namespace gnubase::engine::plugins
 
 		void start(const std::shared_ptr<Instance>& instance, const Wanted& wanted);
 		void post(std::function<void()> job);
+		// [any thread, not real-time] Queues PluginSlot::flushParameters for the instance's plugin.
+		static void postFlush(Shared& shared, const std::shared_ptr<Instance>& instance);
 		// [retirer thread] Queues the work of each retirement as a job once the audio thread can't process a graph
 		// older than its generation any more, or the slots close, and sleeps until the next wake in between.
 		static void retireWhenDue(Shared& shared);

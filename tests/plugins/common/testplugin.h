@@ -86,6 +86,8 @@ namespace gnubase::testplugins
 		virtual void requestVoiceInfoChanged() {}
 		// The parameter infos changed; the host reads Params again.
 		virtual void requestInfoRescan() {}
+		// The host calls Params::flushParams soon, or processes the plugin: it changed parameters itself.
+		virtual void requestParamFlush() {}
 		// Editor requests, for the test format's editor plugin: the host's window should resize, show, hide or close.
 		virtual void requestEditorResize(uint32_t /*width*/, uint32_t /*height*/) {}
 		virtual void requestEditorShow() {}

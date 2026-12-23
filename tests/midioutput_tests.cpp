@@ -1066,6 +1066,153 @@ TEST_CASE("Reset on Stop resets instruments and open MIDI ports only when enable
 	CHECK(run(client, "midi.capture").at("captured").empty());
 }
 
+TEST_CASE("a jump and a stop put the pedals that playback left on a MIDI output port back to rest", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	setup.midiTrack({}, toSynth());
+	const ObjectId holding = setup.midiTrack({}, toSynth()); // the port's last track, or not
+	const bool first = GENERATE(false, true);
+	const Json project = run(client, "project.get");
+	const Json& parts = project.at("midiParts");
+	REQUIRE(parts.size() == 2);
+	CAPTURE(first, holding);
+	run(client, "controller.add",
+		{{"part", parts[first ? 0 : 1].at("id")},
+			{"controllers",
+				{{{"position", g_quarter / 8}, {"number", 64}, {"value", 1.0}},
+					{{"position", 2 * g_quarter}, {"number", 64}, {"value", 0.0}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 8192}});
+	CHECK(setup.waitForControls(1) == std::vector<std::vector<int>>{{0xB0, 64, 127}});
+	SECTION("a locate while playing")
+	{
+		run(client, "transport.locate", {{"position", 0}});
+	}
+	SECTION("a stop")
+	{
+		run(client, "transport.stop");
+	}
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(setup.waitForControls(2) == std::vector<std::vector<int>>{{0xB0, 64, 127}, {0xB0, 64, 0}});
+}
+
+TEST_CASE(
+	"soloing another track or disabling a MIDI track ends its notes and pedals on a MIDI output port", "[integration]")
+{
+	const bool solo = GENERATE(false, true);
+	CAPTURE(solo);
+	Setup setup;
+	Client& client = setup.client;
+	setup.midiTrack({{0, 2 * g_quarter, 60}}, toSynth());
+	const ObjectId other = setup.midiTrack({{0, 2 * g_quarter, 67}}, toSynth());
+	const Json project = run(client, "project.get");
+	run(client, "controller.add",
+		{{"part", project.at("midiParts")[0].at("id")},
+			{"controllers", {{{"position", g_quarter / 8}, {"number", 64}, {"value", 1.0}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 8192}});
+	CHECK(setup.wait(2).size() == 2);
+	CHECK(setup.waitForControls(1).size() == 1);
+	if (solo)
+		run(client, "channel.set", {{"channel", other}, {"solo", true}});
+	else
+		run(client, "track.set", {{"track", project.at("midiParts")[0].at("track")}, {"enabled", false}});
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(setup.waitForControls(2) == std::vector<std::vector<int>>{{0xB0, 64, 127}, {0xB0, 64, 0}});
+	const std::vector<Arrived> notes = setup.wait(3);
+	REQUIRE(notes.size() == 3);
+	CHECK(notes[2].bytes == std::vector<int>{0x80, 60});
+}
+
+TEST_CASE("a MIDI output port that a routed MIDI track sends to gets its chase once", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const Json instrument = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+	const ObjectId channel = setup.midiTrack({},
+		{{"output", instrument},
+			{"midiSends", {{"slots", {{{"effect", "transformer"}, {"output", "dummy/out/Synth"}}}}}}});
+	const ObjectId other = setup.midiTrack({}, {{"output", instrument}});
+	const Json project = run(client, "project.get");
+	run(client, "controller.add",
+		{{"part", project.at("midiParts")[0].at("id")},
+			{"controllers", {{{"position", g_quarter / 8}, {"number", 64}, {"value", 1.0}}}}});
+	CAPTURE(channel);
+	run(client, "audio.render", {{"frames", 64}});
+	const std::vector<int> down = {0xB0, 64, 127};
+	const std::vector<int> up = {0xB0, 64, 0};
+	SECTION("a cycle jump")
+	{
+		run(client, "transport.set", {{"left", 8192}, {"right", 16384}, {"cycle", true}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 20480}});
+		// A value after it, so that nothing else is on its way.
+		run(client, "midi.inject",
+			{{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0xB0, 7, 100}}}}}});
+		run(client, "audio.render", {{"frames", 64}});
+		CHECK(setup.waitForControls(3) == std::vector<std::vector<int>>{down, down, {0xB0, 7, 100}});
+	}
+	SECTION("heard again after a solo")
+	{
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 8192}});
+		run(client, "channel.set", {{"channel", other}, {"solo", true}});
+		run(client, "audio.render", {{"frames", 4096}});
+		CHECK(setup.waitForControls(2) == std::vector<std::vector<int>>{down, up});
+		run(client, "channel.set", {{"channel", other}, {"solo", false}});
+		run(client, "audio.render", {{"frames", 4096}});
+		CHECK(setup.waitForControls(3) == std::vector<std::vector<int>>{down, up, down});
+	}
+}
+
+TEST_CASE("Reset on Stop leaves a pedal that a lane holds down up on a MIDI output port", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.resetOnStop"}, {"value", true}});
+	const ObjectId channel = setup.midiTrack({}, toSynth());
+	const Json lane = run(client, "automationLane.add",
+		{{"track", setup.channel(channel).at("track")}, {"target", {{"type", "controller"}, {"number", 64}}}})
+						  .at("lane")
+						  .at("id");
+	run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.0}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4096}});
+	REQUIRE(!setup.waitForControls(1).empty());
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 64}});
+	// A value after them, so that nothing else is on its way.
+	run(client, "midi.inject", {{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0xB0, 7, 100}}}}}});
+	run(client, "audio.render", {{"frames", 64}});
+	const std::vector<int> last = {0xB0, 7, 100};
+	std::vector<std::vector<int>> controls;
+	for (size_t count = 34; controls.empty() || controls.back() != last; ++count)
+	{
+		controls = setup.waitForControls(count);
+		REQUIRE(controls.size() >= count);
+	}
+	const auto reset = std::find(controls.begin(), controls.end(), std::vector<int>{0xB0, 121, 0});
+	REQUIRE(reset != controls.end());
+	CHECK(std::count(reset, controls.end(), std::vector<int>{0xB0, 64, 127}) == 0);
+}
+
+TEST_CASE("a stop leaves a pedal that MIDI input holds down on a MIDI output port", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const ObjectId channel = setup.midiTrack({}, toSynth());
+	run(client, "transport.play");
+	run(client, "midi.inject", {{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0xB0, 64, 127}}}}}});
+	run(client, "audio.render", {{"frames", 4096}});
+	CHECK(setup.waitForControls(1).size() == 1);
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.inject", {{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0xB0, 7, 100}}}}}});
+	run(client, "audio.render", {{"frames", 4096}});
+	CHECK(setup.waitForControls(2) == std::vector<std::vector<int>>{{0xB0, 64, 127}, {0xB0, 7, 100}});
+}
+
 TEST_CASE("Reset on Stop resets instruments when a count-in is cancelled", "[integration]")
 {
 	Setup setup;

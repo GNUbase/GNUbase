@@ -32,6 +32,7 @@ the project or its undo history.
       curve.automation-curve           the curve with its points, selected ones larger
       curve.trimmed-curve              the curve it plays with its trim curve; .trimmed on the lane while it has one
       curve.combined-curve             a volume lane's: what its channel plays through its VCA faders (link-groups.md)
+      curve.trim-curve                 with Trim on, the trim curve its tools edit; .trimming on the lane then
   .automation-editor                   around the selected points, .shown
 #track-list listitem
   button.automation-toggle             Show/Hide Automation, .checked while shown
@@ -90,6 +91,27 @@ the project or its undo history.
 - **Static value line** (p. 870): a dashed line at the parameter's static value (`automationLane.targets`' `value`)
   while the lane has no points or doesn't read.
 
+## Busses
+
+The reference shows an input or output channel in the track list once its W is on (p. 238). So the track list and the
+event display have a row below the tracks for each input or output bus that has Write Automation on or has automation
+lanes (#2761, [channel-strip.md](channel-strip.md)); the others have none.
+
+- **The row** has the bus's name, R and W, which are the mixer's R and W of the bus, and Show/Hide Automation. Its
+  automation tracks show, edit, append and pick the bus's lanes as a track's do, from `automationLane.targets` with
+  `bus`. It goes with the bus's last lane once W is off, and with the bus; if W brings it back without a lane, its
+  automation tracks are hidden.
+- **In the project the UI shows** (`EventDisplay::project()`), the tracks end with one of type `bus` per row, without a
+  channel, and the bus's lanes have its id as their `track` (`EventDisplay::addBusRows`): the engine's `project.get`
+  has them with track 0 and `bus`. `EventDisplay::isBus()` tells them apart, for the commands that take `bus`.
+- **Selecting it.** The automation functions for selected tracks (Copy, Paste and Delete Automation, Fill Gaps),
+  Show/Hide Automation and Rename take a selected bus's row (`TrackList::selectedRows()`); every other command works on
+  the selected tracks (`TrackList::selection()`), which leave it out.
+- **Its place and height.** Busses stay below the tracks: their rows don't drag, and a track dropped on one goes below
+  the last track. Their heights are in the track layout as tracks' are ([track-list.md](track-list.md)).
+- **Selection ranges** take the automation of the busses whose rows they span. Such a range moves in time only, and
+  pasted automation of a bus goes back onto it ([range-editing.md](range-editing.md)).
+
 ## Tools
 
 A click with a tool turns reading on (p. 873), in the same undo step as the points. Snapping applies where a click
@@ -107,9 +129,18 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
   straight or bent, shows a handle half way along it. Dragging it up or down bends the segment so that the handle
   follows the mouse, as far as `curve` goes (-1 to 1, `engine::automationBend`), previewed while dragging and set in
   one undo step with `automationPoint.set` on the release. A click on the handle adds no point, and a double click on
-  it makes the segment linear again. There is none on a step, from a terminator, between points less than 20 dp apart or
-  whose values are less than 4 dp apart (almost level), and on a volume lane while Trim is on for its track or for all,
-  as Trim is for the trim curve (p. 888), which automation tracks don't edit yet.
+  it makes the segment linear again. There is none on a step, from a terminator, and between points less than 20 dp
+  apart or whose values are less than 4 dp apart (almost level).
+- **Trim curve** (p. 888): while Trim is on for all tracks or for the lane's track, a volume lane's automation track has
+  the trim curve in its middle, a level line at 0 dB as long as it has no points, and every tool, the event editor, the
+  Bézier handle, Delete and the info line edit it instead of the lane's points. It shows as many dB as the lane, half of
+  them up and half down (33 dB either way with a maximum of 6 dB), so that it and the curve it plays move alike; a
+  larger change shows at the edge and keeps its value when its point moves in time only. With the Object Selection
+  tool a drag of the curve itself, off its points and the Bézier handle, moves all of it up or down in one undo step, as
+  far as every point stays on the lane, with a point at the project start if it has none there (before its first point a
+  trim curve is 0); a click on it adds a point. The lane's own curve is lighter then, without handles, and the curve it
+  plays darker, also while dragging. On a lane without points a trim curve has nothing to trim. With Trim off the tools
+  edit the lane's points again, and the trim curve shows only in the curve it plays.
 - **Automation event editor** (p. 876): with two or more points of one ramp curve selected, a box around them. Its
   top border's middle scales them vertically from the box's bottom, its top corners tilt the left or right part, the
   rest of its top moves them up or down, and its bottom border stretches them in time from the box's left.
@@ -129,12 +160,12 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 
 ## Not yet
 
-Automation track heights of their own, editing the trim curve on automation tracks while Trim is on (they edit the
-points, #2485), the automation panel's Read/Write/Suspend buttons and suspend options (#122,
+Automation track heights of their own, the automation panel's Read/Write/Suspend buttons and suspend options (#122,
 [automation-panel.md](automation-panel.md)), quick vertical scaling of one segment (p. 877),
 the editor's compress, relative and absolute centre scaling, Range Selection on automation tracks with its added points,
-Alt with the object selection tool to draw, a selection with unselected points in it that can't move past other points
-(p. 878), Shift to set the line tool's period, Open Plugin Editor, and automation of the channel strip's sections
+Alt with the object selection tool to draw, the Fill options while the trim curve is edited by hand in stop mode
+(p. 888; a drag moves all of it whatever they say), a selection with unselected points in it that can't move past other
+points (p. 878), Shift to set the line tool's period, Open Plugin Editor, and automation of the channel strip's sections
 (#658).
 
 ## Checks
@@ -167,9 +198,18 @@ Alt with the object selection tool to draw, a selection with unselected points i
   following `automation.set`; a volume lane's trimmed curve over its points while it keeps a trim curve, gone once it is
   frozen.
   The Bézier handle: hover, only with the Object Selection tool, drag with its preview, commit as one undo step, double
-  click to reset, none with Trim on, on a step, a level line or a short segment.
+  click to reset, none on the lane's own curve with Trim on, on a step, a level line or a short segment.
+  With Trim on for all or for the track: the trim curve in the middle, the lane's points left as they are; a click, a
+  point's drag with the played curve following, Delete, the line, draw and erase tools and the Bézier handle on it; a
+  point past the edge that keeps its value; a drag of the whole curve with and without a point at the start; a pan
+  lane's points still edited; and Trim off again.
+  Busses: a row that comes with the bus's W, whose automation track adds the lane with the first point, R and W, the
+  static value line, and the row that goes with the last lane and comes back closed; copying, deleting, pasting onto an
+  unadded automation track and renaming a selected bus while no track command takes it, Up and Down; dragging a track
+  onto a bus's row, its height, and copying, pasting, deleting and moving a selection range on it.
+- `tests/inspector_tests.cpp`: the info line with a trim curve's point, its value as a change and no Terminator.
 - `tests/automation_tests.cpp`: `automationCurveAt` gives back the curve from where the segment's middle is.
 - `tests/tracklist_tests.cpp`: a written automation track turning red in the track list and the lane, its delta
   indicator showing the deviation from the previous curve and following the value, both gone when playback stops.
 - `tests/canvas_tests.cpp`: a curve's lines with a terminator in the middle and at the end, with virgin territory,
-  and scrolled to start after a terminator.
+  and scrolled to start after a terminator; the level before a trim curve's first point.

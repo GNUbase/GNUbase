@@ -27,7 +27,7 @@ namespace gnubase::ui
 	struct WindowSpec
 	{
 		std::string title = "GNUbase";
-		Size size{1280, 800};       // in desktop coordinates; used if bounds is empty
+		Size size{1280, 800};       // in dp, on the primary monitor at the UI scale; used if bounds is empty
 		std::optional<Rect> bounds; // where to open it, e.g. from a workspace (#163); centred on the primary otherwise
 		bool hidden = false;        // tests and offscreen screenshots
 	};

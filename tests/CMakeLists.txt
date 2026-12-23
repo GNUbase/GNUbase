@@ -37,6 +37,7 @@ add_executable(gnubase-tests
 	addtrack_tests.cpp
 	analysis_tests.cpp
 	app_tests.cpp
+	appwindows_ui_tests.cpp
 	arranger_tests.cpp
 	arranger_ui_tests.cpp
 	articulationmaps_tests.cpp
@@ -513,6 +514,9 @@ function(gnubase_add_shell_test name script)
 	set_tests_properties("${name}" PROPERTIES LABELS integration)
 endfunction()
 gnubase_add_shell_test("the clang-tidy cache reruns clang-tidy only when an input changed" clang_tidy_cache_tests.sh)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # where CI runs it
+	gnubase_add_shell_test("clang-tidy shards check every file of GNUbase's own once" clang_tidy_shard_tests.sh)
+endif()
 gnubase_add_shell_test("the plugin hosts' IPC budget report marks and warns of measurements over the budget" ipc_budget_tests.sh)
 gnubase_add_shell_test("the keyword guard blocks private keywords in commits and pull requests" keyword_guard_tests.sh)
 gnubase_add_shell_test("a failed CI run on main is reported in an issue" report_ci_failure_tests.sh)

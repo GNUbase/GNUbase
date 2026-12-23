@@ -1978,11 +1978,23 @@ namespace gnubase::engine
 			time::Samples end = 0;
 			std::vector<ObjectId> tracks; // from top to bottom
 			bool splitNotes = false;
+			std::vector<ObjectId> busses; // the input and output busses, whose automation it takes (#2761)
 		};
 
+		// The ids of the project's input and output busses, in its order.
+		std::vector<ObjectId> busIds(const Project& project)
+		{
+			std::vector<ObjectId> ids;
+			ids.reserve(project.busses.size());
+			for (const Bus& bus : project.busses)
+				ids.push_back(bus.id);
+			return ids;
+		}
+
 		// The range a command names: start and end (default the locators) on tracks (default every track). A folder
-		// track brings the tracks inside it, whose events its lane shows folded (reference manual p. 251). An end past
-		// the largest project position means up to it, so that after can double the edges without overflowing.
+		// track brings the tracks inside it, whose events its lane shows folded (reference manual p. 251). Busses count
+		// as tracks, with their automation only (#2761). An end past the largest project position means up to it, so
+		// that after can double the edges without overflowing.
 		Range rangeFrom(const Project& project, CommandContext& context, bool needsLength)
 		{
 			const Json& parameters = context.parameters();
@@ -1995,9 +2007,15 @@ namespace gnubase::engine
 			range.end = std::min(range.end, time::g_maxPosition);
 			require(!needsLength || range.end > range.start, "the range is empty");
 			range.tracks = project.trackOrder();
+			range.busses = busIds(project);
 			if (parameters.contains("tracks"))
 			{
 				auto named = parameters.at("tracks").get<std::set<ObjectId>>();
+				const auto notNamed = [&named](ObjectId id) { return named.count(id) == 0; };
+				range.busses.erase(
+					std::remove_if(range.busses.begin(), range.busses.end(), notNamed), range.busses.end());
+				for (const ObjectId bus : range.busses)
+					named.erase(bus);
 				for (const ObjectId id : named)
 					require(project.trackById.count(id) != 0, "no track " + std::to_string(id));
 				for (std::vector<ObjectId> visit(named.begin(), named.end()); !visit.empty();)
@@ -2008,9 +2026,8 @@ namespace gnubase::engine
 						if (named.insert(child).second)
 							visit.push_back(child);
 				}
-				range.tracks.erase(std::remove_if(range.tracks.begin(), range.tracks.end(),
-									   [&named](ObjectId id) { return named.count(id) == 0; }),
-					range.tracks.end());
+				range.tracks.erase(
+					std::remove_if(range.tracks.begin(), range.tracks.end(), notNamed), range.tracks.end());
 			}
 			range.splitNotes = parameters.value("splitNotes", false);
 			return range;
@@ -2234,7 +2251,31 @@ namespace gnubase::engine
 				}
 		}
 
-		// Automation in ranges. A lane's positions are in its track's time base.
+		// Automation in ranges. A lane's positions are in its track's time base, a bus's in ticks.
+
+		// Whether a lane is on one of a range's tracks or busses.
+		bool inRange(const Range& range, const AutomationLane& lane)
+		{
+			return contains(lane.bus != 0 ? range.busses : range.tracks, automationOwner(lane));
+		}
+
+		// Whose lanes an automation function takes: the tracks and busses named in tracks (ids), default every one, the
+		// tracks in the project's order and then the busses (#2761).
+		std::vector<ObjectId> automationOwners(const Project& project, const Json& parameters)
+		{
+			std::vector<ObjectId> owners = project.trackOrder();
+			const std::vector<ObjectId> busses = busIds(project);
+			owners.insert(owners.end(), busses.begin(), busses.end());
+			if (!parameters.contains("tracks"))
+				return owners;
+			const auto named = parameters.at("tracks").get<std::set<ObjectId>>();
+			for (const ObjectId id : named)
+				require(contains(owners, id), "no track " + std::to_string(id));
+			owners.erase(
+				std::remove_if(owners.begin(), owners.end(), [&named](ObjectId id) { return named.count(id) == 0; }),
+				owners.end());
+			return owners;
+		}
 
 		// A lane's curve as it plays (engine/audio/automation.h): sorted by position, volume as a gain.
 		std::vector<RenderAutomationPoint> curveOf(const AutomationLane& lane)
@@ -2336,7 +2377,7 @@ namespace gnubase::engine
 				anyPoint(lane, to, endless) && !inGap(project, lane, from, true);
 			if (!anyPoint(lane, from, close ? endless : to) && !across)
 				return;
-			const time::TimeBase base = project.trackById.at(lane.track).timeBase;
+			const time::TimeBase base = automationTimeBase(project, lane);
 			const double left = valueAt(lane, from, true);
 			const double right = valueAt(lane, to, false);
 			const std::optional<AutomationPoint> shape = shapingPoint(lane, to, true);
@@ -2385,7 +2426,7 @@ namespace gnubase::engine
 		{
 			if (!anyPoint(lane, at, std::numeric_limits<int64_t>::max()))
 				return;
-			const time::TimeBase base = project.trackById.at(lane.track).timeBase;
+			const time::TimeBase base = automationTimeBase(project, lane);
 			const double left = valueAt(lane, at, true);
 			const double right = valueAt(lane, at, false);
 			const std::optional<AutomationPoint> shape = shapingPoint(lane, at, false);
@@ -2407,7 +2448,7 @@ namespace gnubase::engine
 		// point is one. The points' ids only keep their order.
 		AutomationLane automationWithin(const Project& project, const AutomationLane& lane, int64_t from, int64_t to)
 		{
-			const time::TimeBase base = project.trackById.at(lane.track).timeBase;
+			const time::TimeBase base = automationTimeBase(project, lane);
 			const std::optional<AutomationPoint> last = shapingPoint(lane, std::numeric_limits<int64_t>::max(), true);
 			std::vector<AutomationPoint> points;
 			for (const auto& [id, point] : lane.points)
@@ -2443,7 +2484,7 @@ namespace gnubase::engine
 		void pasteAutomation(Project& project, AutomationLane& lane, const AutomationLane& copied, const Gap& shift,
 			CommandContext& context)
 		{
-			const time::TimeBase base = project.trackById.at(lane.track).timeBase;
+			const time::TimeBase base = automationTimeBase(project, lane);
 			std::vector<AutomationPoint> points;
 			for (const auto& [id, each] : copied.points)
 			{
@@ -2493,7 +2534,7 @@ namespace gnubase::engine
 		// terminator: an edge on it would fill the gap it starts with the value the curve arrives there with.
 		int64_t automationEdge(const Project& project, const AutomationLane& lane, time::Samples at)
 		{
-			const time::TimeBase base = project.trackById.at(lane.track).timeBase;
+			const time::TimeBase base = automationTimeBase(project, lane);
 			int64_t edge = inBase(project, at, base);
 			if (base == time::TimeBase::Musical)
 				for (const auto& [id, point] : lane.points)
@@ -2510,12 +2551,12 @@ namespace gnubase::engine
 				context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 		}
 
-		// The automation in a range, as the clipboard keeps it: of each lane with points on its tracks.
+		// The automation in a range, as the clipboard keeps it: of each lane with points on its tracks and busses.
 		std::vector<AutomationLane> automationIn(const Project& project, const Range& range)
 		{
 			std::vector<AutomationLane> lanes;
 			for (const auto& [id, lane] : project.automation)
-				if (contains(range.tracks, lane.track) && !lane.points.empty())
+				if (inRange(range, lane) && !lane.points.empty())
 					lanes.push_back(automationWithin(project, lane, automationEdge(project, lane, range.start),
 						automationEdge(project, lane, range.end)));
 			return lanes;
@@ -2527,9 +2568,9 @@ namespace gnubase::engine
 			Project& project, const Range& range, const std::optional<Gap>& close, CommandContext& context)
 		{
 			for (auto& [id, lane] : project.automation)
-				if (contains(range.tracks, lane.track))
+				if (inRange(range, lane))
 				{
-					const time::TimeBase base = project.trackById.at(lane.track).timeBase;
+					const time::TimeBase base = automationTimeBase(project, lane);
 					freezeTrimBeforeEdit(project, lane, context); // the trim curve is automation of the range too
 					cutAutomation(project, lane, automationEdge(project, lane, range.start),
 						automationEdge(project, lane, range.end), close.has_value(), close ? close->in(base) : 0,
@@ -2549,16 +2590,9 @@ namespace gnubase::engine
 				cutAutomationIn(project, rangeFrom(project, context, false), std::nullopt, context);
 				return Json::object();
 			}
-			std::vector<ObjectId> tracks = project.trackOrder();
-			if (parameters.contains("tracks"))
-			{
-				tracks = parameters.at("tracks").get<std::vector<ObjectId>>();
-				for (const ObjectId id : tracks)
-					require(project.trackById.count(id) != 0, "no track " + std::to_string(id));
-			}
-			for (const ObjectId track : tracks)
+			for (const ObjectId owner : automationOwners(project, parameters))
 				for (auto lane = project.automation.begin(); lane != project.automation.end();)
-					if (lane->second.track == track)
+					if (automationOwner(lane->second) == owner)
 					{
 						context.emit("automationLane.removed", {{"lane", lane->first}});
 						lane = project.automation.erase(lane);
@@ -2579,19 +2613,22 @@ namespace gnubase::engine
 		Json fillAutomationGaps(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
-			std::vector<ObjectId> tracks = project.trackOrder();
-			if (parameters.contains("tracks"))
-			{
-				tracks = parameters.at("tracks").get<std::vector<ObjectId>>();
-				for (const ObjectId id : tracks)
-					require(project.trackById.count(id) != 0, "no track " + std::to_string(id));
-			}
+			const std::vector<ObjectId> owners = automationOwners(project, parameters);
 			const bool currentValue = parameters.value("currentValue", false);
 			int gaps = 0;
 			for (auto& [laneId, lane] : project.automation)
 			{
-				if (!contains(tracks, lane.track))
+				if (!contains(owners, automationOwner(lane)))
 					continue;
+				// A gap plays the value it is filled with, not that value trimmed; lanes without one keep their trim.
+				if (!lane.trim.empty())
+				{
+					const std::vector<AutomationPoint> played = playedCurve(project, lane);
+					if (std::adjacent_find(played.begin(), played.end(),
+							[](const AutomationPoint& end, const AutomationPoint& next)
+							{ return end.terminator && next.position.value != end.position.value; }) != played.end())
+						freezeLaneTrim(project, lane);
+				}
 				std::vector<AutomationPoint*> sorted;
 				sorted.reserve(lane.points.size());
 				for (auto& [id, point] : lane.points)
@@ -2620,7 +2657,8 @@ namespace gnubase::engine
 					lane.target.type != AutomationTargetType::ChannelPressure &&
 					lane.target.type != AutomationTargetType::PolyPressure)
 				{
-					const Json targets = context.call("automationLane.targets", {{"track", lane.track}});
+					const Json targets = context.call(
+						"automationLane.targets", {{lane.bus != 0 ? "bus" : "track", automationOwner(lane)}});
 					for (const Json& target : targets.at("targets"))
 						if (target.at("target") == toJson(lane.target))
 						{
@@ -2629,7 +2667,7 @@ namespace gnubase::engine
 							stepped = stepped || target.at("stepped").get<bool>();
 						}
 				}
-				const time::TimeBase base = project.trackById.at(lane.track).timeBase;
+				const time::TimeBase base = automationTimeBase(project, lane);
 				std::vector<AutomationPoint> added;
 				bool filled = false;
 				for (size_t index = 0; index + 1 < sorted.size(); ++index)
@@ -2732,6 +2770,7 @@ namespace gnubase::engine
 			clipboard.endTicks = ticks(project, {time::TimeBase::Linear, range.end});
 			clipboard.sampleRate = project.sampleRate;
 			clipboard.tracks = range.tracks;
+			clipboard.busses = range.busses;
 			const std::vector<std::vector<ObjectId>> lanes = shownLanes(project, range.tracks);
 			size_t copied = 0;
 			for (size_t i = 0; i < range.tracks.size(); ++i)
@@ -2761,7 +2800,7 @@ namespace gnubase::engine
 			// What the lanes play, trim curves frozen into the points: a trim curve is automation of the range too
 			// (#2485).
 			for (auto& [id, lane] : scratch.automation)
-				if (contains(range.tracks, lane.track))
+				if (inRange(range, lane))
 					freezeLaneTrim(scratch, lane);
 			clipboard.automation = automationIn(scratch, range);
 			// In stack order: pasted copies stack in the order they are added, and a split moves no piece in the stack.
@@ -2799,7 +2838,7 @@ namespace gnubase::engine
 			Project scratch = project;
 			std::set<ObjectId> kept;
 			std::set<ObjectId> tracks;
-			Range range{time::g_maxPosition, 0, {}, false};
+			Range range{time::g_maxPosition, 0, {}, false, {}};
 			for (const Item& item : items)
 			{
 				kept.insert(item.id());
@@ -2934,8 +2973,7 @@ namespace gnubase::engine
 				if (const std::optional<time::Ticks> tick = earliestTick(item, inParts))
 					noEarlier({time::TimeBase::Musical, *tick});
 			for (const auto& [id, lane] : project.automation)
-				if (contains(range.tracks, lane.track) &&
-					project.trackById.at(lane.track).timeBase == time::TimeBase::Musical)
+				if (inRange(range, lane) && automationTimeBase(project, lane) == time::TimeBase::Musical)
 					noEarlier({time::TimeBase::Musical, automationEdge(project, lane, range.end)});
 			if (movesTranspose(project, range.tracks))
 				for (const TransposeEvent& event : project.transpose.events)
@@ -3021,17 +3059,18 @@ namespace gnubase::engine
 			cutAutomationIn(project, range, gap, context);
 		}
 
-		// Makes room of a gap at a position on the tracks: what starts there or later moves later, cut there first.
-		void insertSpace(Project& project, const std::vector<ObjectId>& tracks, time::Samples at, const Gap& gap,
-			bool splitNotes, CommandContext& context)
+		// Makes room of a gap at a position on the tracks and in the automation of the busses: what starts there or
+		// later moves later, cut there first.
+		void insertSpace(Project& project, const std::vector<ObjectId>& tracks, const std::vector<ObjectId>& busses,
+			time::Samples at, const Gap& gap, bool splitNotes, CommandContext& context)
 		{
 			splitTracks(project, tracks, at, splitNotes, false, context);
 			moveFrom(project, tracks, at, gap, 1, context);
 			openTransposeEvents(project, tracks, at, gap, context);
 			for (auto& [id, lane] : project.automation)
-				if (contains(tracks, lane.track))
+				if (contains(lane.bus != 0 ? busses : tracks, automationOwner(lane)))
 				{
-					const time::TimeBase base = project.trackById.at(lane.track).timeBase;
+					const time::TimeBase base = automationTimeBase(project, lane);
 					freezeTrimBeforeEdit(project, lane, context); // its trim curve moves with the points
 					openAutomation(project, lane, automationEdge(project, lane, at), gap.in(base), context);
 				}
@@ -3172,8 +3211,8 @@ namespace gnubase::engine
 		Json insertSilence(Project& project, CommandContext& context)
 		{
 			const Range range = rangeFrom(project, context, true);
-			insertSpace(
-				project, range.tracks, range.start, gapOf(project, range.start, range.end), range.splitNotes, context);
+			insertSpace(project, range.tracks, range.busses, range.start, gapOf(project, range.start, range.end),
+				range.splitNotes, context);
 			return Json::object();
 		}
 
@@ -3245,12 +3284,15 @@ namespace gnubase::engine
 			// The automation that lands: on lanes of the same parameter that the tracks already have.
 			// ponytail: automation lands only on such lanes.
 			std::vector<AutomationLane> automation;
+			// A bus's go back onto it, whichever tracks the others go onto (#2761).
+			const auto ownerOf = [&onto](const AutomationLane& copied)
+			{ return copied.bus != 0 ? copied.bus : onto(copied.track); };
 			for (const AutomationLane& copied : clipboard.automation)
 			{
-				const ObjectId track = onto(copied.track);
+				const ObjectId owner = ownerOf(copied);
 				if (std::any_of(project.automation.begin(), project.automation.end(),
-						[&copied, track](const auto& entry)
-						{ return entry.second.track == track && entry.second.target == copied.target; }))
+						[&copied, owner](const auto& entry)
+						{ return automationOwner(entry.second) == owner && entry.second.target == copied.target; }))
 					automation.push_back(copied);
 			}
 			const Gap landed = landing(project, added, shift, clipboard.startTicks, at, tick);
@@ -3263,9 +3305,9 @@ namespace gnubase::engine
 			}
 			for (const AutomationLane& copied : automation)
 			{
-				const ObjectId track = onto(copied.track);
+				const ObjectId owner = ownerOf(copied);
 				for (auto& [id, lane] : project.automation)
-					if (lane.track == track && lane.target == copied.target)
+					if (automationOwner(lane) == owner && lane.target == copied.target)
 					{
 						freezeTrimBeforeEdit(project, lane, context); // the copy plays what it was, not trimmed again
 						pasteAutomation(project, lane, copied, landed, context);
@@ -3329,7 +3371,7 @@ namespace gnubase::engine
 				return onto.at(static_cast<size_t>(index));
 			};
 			for (auto& [id, lane] : project.automation)
-				if (contains(range.tracks, lane.track))
+				if (inRange(range, lane))
 					freezeTrimBeforeEdit(project, lane, context); // before the copy, so that the trim moves with it
 			const std::vector<AutomationLane> automation = automationIn(project, range);
 			splitTracks(project, range.tracks, range.start, range.splitNotes, false, context);
@@ -3377,7 +3419,8 @@ namespace gnubase::engine
 			cutAutomationIn(project, range, std::nullopt, context);
 			for (const AutomationLane& copied : automation)
 				for (auto& [id, lane] : project.automation)
-					if (lane.track == target(copied.track) && lane.target == copied.target)
+					if (automationOwner(lane) == (copied.bus != 0 ? copied.bus : target(copied.track)) &&
+						lane.target == copied.target)
 					{
 						freezeTrimBeforeEdit(project, lane, context); // the moved points play what they did
 						pasteAutomation(project, lane, copied, landed, context);
@@ -3528,7 +3571,7 @@ namespace gnubase::engine
 					require(project.trackById.count(id) != 0, gone(id, ": paste onto a track"));
 			}
 			if (parameters.value("time", false))
-				insertSpace(project, tracks, at,
+				insertSpace(project, tracks, clipboard.busses, at,
 					{clipboard.end - clipboard.start, clipboard.endTicks - clipboard.startTicks}, false, context);
 			return {{"events", idsOf(pasteClipboard(project, clipboard, tracks, at, to.tick, context))}};
 		}
@@ -3610,7 +3653,7 @@ namespace gnubase::engine
 			for (const Section& section : sections)
 				last = std::max(last, section.end);
 			const time::Samples start = sections.front().start;
-			deleteRange(project, {start, last + 1, tracks, !dontSplit}, false, context);
+			deleteRange(project, {start, last + 1, tracks, !dontSplit, busIds(project)}, false, context);
 			// ponytail: sections follow each other in samples; on musical tracks with tempo changes a section may land
 			// a few ticks off its beat. Chain the positions in ticks if that matters.
 			time::Samples at = start;
@@ -3622,7 +3665,8 @@ namespace gnubase::engine
 			std::map<ObjectId, std::vector<Item>> firstPasted;
 			for (const Section& section : sections)
 			{
-				RangeClipboard copied = copyRange(original, {section.start, section.end, tracks, !dontSplit}, true);
+				RangeClipboard copied =
+					copyRange(original, {section.start, section.end, tracks, !dontSplit, busIds(original)}, true);
 				// Uncut, the notes that started before the section stayed before it; those that end after it go.
 				if (dontSplit)
 					for (MidiPart& part : copied.midiParts)
@@ -3710,20 +3754,20 @@ namespace gnubase::engine
 			const auto lanes = parameters.value("lanes", std::set<ObjectId>());
 			for (const ObjectId id : lanes)
 				require(project.automation.count(id) != 0, "no automation lane " + std::to_string(id));
-			const auto tracks = parameters.value("tracks", std::set<ObjectId>());
-			for (const ObjectId id : tracks)
-				require(project.trackById.count(id) != 0, "no track " + std::to_string(id));
 			std::vector<const AutomationLane*> copied;
-			for (const ObjectId track : project.trackOrder())
+			for (const ObjectId owner : automationOwners(project, parameters))
 				for (const auto& [id, lane] : project.automation)
-					if (lane.track == track && !lane.points.empty() &&
-						(byLanes ? lanes.count(id) != 0 : !byTracks || tracks.count(track) != 0))
+					if (automationOwner(lane) == owner && !lane.points.empty() && (!byLanes || lanes.count(id) != 0))
 						copied.push_back(&lane);
 			return copied;
 		}
 
-		AutomationClipboard copyAutomation(const Project& project, CommandContext& context)
+		AutomationClipboard copyAutomation(const Project& edited, CommandContext& context)
 		{
+			// What the lanes play, trim curves frozen into the points of a copy of the project, as copyRange (#2485).
+			Project project = edited;
+			for (auto& [id, lane] : project.automation)
+				freezeLaneTrim(project, lane);
 			const std::vector<const AutomationLane*> lanes = lanesToCopy(project, context.parameters());
 			const auto [start, end] = startAndEnd(context);
 			require(start >= 0 && end >= start, "the range must start at or after 0 and not end before its start");
@@ -3735,17 +3779,19 @@ namespace gnubase::engine
 			// The given tracks keep those without automation too, so that a paste onto tracks follows their order.
 			const bool given = context.parameters().contains("tracks");
 			if (given)
-			{
-				const auto tracks = context.parameters().at("tracks").get<std::set<ObjectId>>();
-				for (const ObjectId track : project.trackOrder())
-					if (tracks.count(track) != 0)
-						clipboard.tracks.push_back(track);
-			}
+				clipboard.tracks = automationOwners(project, context.parameters());
 			for (const AutomationLane* lane : lanes)
 			{
-				const time::TimeBase base = project.trackById.at(lane->track).timeBase;
+				const time::TimeBase base = automationTimeBase(project, *lane);
 				AutomationClipboard::Lane copied{
 					automationWithin(project, *lane, inBase(project, start, base), inBase(project, end, base)), 0, {}};
+				if (!given && !contains(clipboard.tracks, automationOwner(*lane)))
+					clipboard.tracks.push_back(automationOwner(*lane));
+				if (lane->bus != 0) // strip parameters only, of no plugin
+				{
+					clipboard.lanes.push_back(std::move(copied));
+					continue;
+				}
 				const Channel& channel = project.channels.at(project.trackById.at(lane->track).channel);
 				if (lane->target.type == AutomationTargetType::Plugin)
 				{
@@ -3759,23 +3805,24 @@ namespace gnubase::engine
 						copied.processor = played->instrument;
 				if (lane->target.type == AutomationTargetType::MidiEffect)
 					copied.processor = midiEffectSlot(channel, lane->target.number).effect;
-				if (!given && !contains(clipboard.tracks, lane->track))
-					clipboard.tracks.push_back(lane->track);
 				clipboard.lanes.push_back(std::move(copied));
 			}
 			return clipboard;
 		}
 
 		// A copied lane's parameter on a track, if the track has it: a plugin's in the slot at the same place, which
-		// must hold the same plugin (reference manual p. 878), an instrument's on a track with the same instrument.
+		// must hold the same plugin (reference manual p. 878), an instrument's on a track with the same instrument. A
+		// bus has the strip's (#2761).
 		std::optional<AutomationTarget> parameterOn(
 			const Project& project, const AutomationClipboard::Lane& copied, ObjectId id)
 		{
+			AutomationTarget target = copied.lane.target;
+			if (isBus(project, id))
+				return target.type == AutomationTargetType::Strip ? std::optional(target) : std::nullopt;
 			const Track& track = project.trackById.at(id);
 			if (track.channel == 0)
 				return std::nullopt;
 			const Channel& channel = project.channels.at(track.channel);
-			AutomationTarget target = copied.lane.target;
 			bool has = false;
 			switch (target.type)
 			{
@@ -3827,7 +3874,7 @@ namespace gnubase::engine
 		void pasteCopiedLane(Project& project, AutomationLane& lane, const AutomationLane& copied, const Gap& shift,
 			time::Samples end, CommandContext& context)
 		{
-			const time::TimeBase base = project.trackById.at(lane.track).timeBase;
+			const time::TimeBase base = automationTimeBase(project, lane);
 			const int64_t to = inBase(project, end, base);
 			AutomationLane fitted = copied; // where it lands, in the lane's time base
 			for (auto& [id, point] : fitted.points)
@@ -3847,16 +3894,16 @@ namespace gnubase::engine
 			pasteAutomation(project, lane, fitted, Gap{}, context);
 		}
 
-		// The lane of a track for a parameter, added if the track has none.
+		// The lane of a track or bus (its owner) for a parameter, added if it has none.
 		AutomationLane& laneFor(
-			Project& project, ObjectId track, const AutomationTarget& target, CommandContext& context)
+			Project& project, ObjectId owner, const AutomationTarget& target, CommandContext& context)
 		{
 			for (auto& [id, lane] : project.automation)
-				if (lane.track == track && lane.target == target)
+				if (automationOwner(lane) == owner && lane.target == target)
 					return lane;
 			AutomationLane lane;
 			lane.id = project.newId();
-			lane.track = track;
+			(isBus(project, owner) ? lane.bus : lane.track) = owner;
 			lane.target = target;
 			context.emit("automationLane.added", {{"lane", toJson(lane)}});
 			return project.automation[lane.id] = std::move(lane);
@@ -3887,13 +3934,16 @@ namespace gnubase::engine
 			{
 				require(project.automation.count(id) != 0, "no automation lane " + std::to_string(id));
 				const AutomationLane& lane = project.automation.at(id);
-				onto.emplace_back(lane.track, toJson(lane.target));
+				onto.emplace_back(automationOwner(lane), toJson(lane.target));
 			}
 			for (const Json& given : parameters.value("targets", Json::array()))
 			{
-				const auto track = given.at("track").get<ObjectId>();
-				require(project.trackById.count(track) != 0, "no track " + std::to_string(track));
-				onto.emplace_back(track, given.at("target"));
+				const bool bus = given.contains("bus");
+				require(bus != given.contains("track"), "give either a track or a bus of each target");
+				const auto owner = given.at(bus ? "bus" : "track").get<ObjectId>();
+				require(bus ? isBus(project, owner) : project.trackById.count(owner) != 0,
+					(bus ? "no bus " : "no track ") + std::to_string(owner));
+				onto.emplace_back(owner, given.at("target"));
 			}
 			for (const auto& [track, target] : onto)
 			{
@@ -3913,27 +3963,22 @@ namespace gnubase::engine
 			}
 			if (parameters.contains("tracks"))
 			{
-				const auto named = parameters.at("tracks").get<std::set<ObjectId>>();
-				for (const ObjectId id : named)
-					require(project.trackById.count(id) != 0, "no track " + std::to_string(id));
-				std::vector<ObjectId> tracks = project.trackOrder();
-				tracks.erase(std::remove_if(
-								 tracks.begin(), tracks.end(), [&named](ObjectId id) { return named.count(id) == 0; }),
-					tracks.end());
+				const std::vector<ObjectId> tracks = automationOwners(project, parameters);
 				for (size_t i = 0; i < tracks.size() && (clipboard.tracks.size() == 1 || i < clipboard.tracks.size());
 					++i)
 				{
 					const ObjectId source = clipboard.tracks.size() == 1 ? clipboard.tracks[0] : clipboard.tracks[i];
 					for (const AutomationClipboard::Lane& copied : clipboard.lanes)
-						if (copied.lane.track == source)
+						if (automationOwner(copied.lane) == source)
 							pastes.emplace_back(&copied, tracks[i]);
 				}
 			}
 			else if (!parameters.contains("lanes") && !parameters.contains("targets"))
 			{
 				for (const AutomationClipboard::Lane& copied : clipboard.lanes)
-					if (project.trackById.count(copied.lane.track) != 0)
-						pastes.emplace_back(&copied, copied.lane.track);
+					if (const ObjectId owner = automationOwner(copied.lane);
+						project.trackById.count(owner) != 0 || isBus(project, owner))
+						pastes.emplace_back(&copied, owner);
 			}
 			const Gap shift{
 				start - clipboard.start, ticks(project, {time::TimeBase::Linear, start}) - clipboard.startTicks};
@@ -3942,6 +3987,7 @@ namespace gnubase::engine
 				if (const std::optional<AutomationTarget> target = parameterOn(project, *copied, track))
 				{
 					AutomationLane& lane = laneFor(project, track, *target, context);
+					freezeTrimBeforeEdit(project, lane, context); // the copy plays what it was, not trimmed again
 					pasteCopiedLane(project, lane, copied->lane, shift, end, context);
 					pasted.push_back(lane.id);
 				}
@@ -4495,8 +4541,8 @@ namespace gnubase::engine
 	void ProjectModel::registerRangeEditCommands(Engine& engine)
 	{
 		const std::string range = "the range from start to end (project samples, default the locators; an end past "
-								  "2^48 means up to it) on tracks (ids, default every track; a folder track with the "
-								  "tracks inside it)";
+								  "2^48 means up to it) on tracks (ids, default every track and bus; a folder track "
+								  "with the tracks inside it, an input or output bus with its automation)";
 		const Json rangeParameters = {
 			{"start", integer()}, {"end", integer()}, {"tracks", events()}, {"splitNotes", boolean()}};
 		Json withTime = rangeParameters;
@@ -4609,7 +4655,8 @@ namespace gnubase::engine
 			{"automation.delete", 1,
 				"Deletes automation (the automation panel's Automation Functions menu, reference manual p. 889), one "
 				"undo step. With start and end (project samples, default the locators), the automation in the range "
-				"of the lanes of tracks (ids, default every track) is cut out as range.delete cuts it: its points, "
+				"of the lanes of tracks (ids of tracks and of input and output busses, default every one) is cut out "
+				"as range.delete cuts it: its points, "
 				"and the curve between two points that goes across it, the automation outside keeping its curve, "
 				"the value it arrives at the start with holding up to the end; with virgin territory (automation.set) "
 				"the range becomes a gap instead, the point at its start a terminator. Without start and end, the "
@@ -4624,7 +4671,8 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"automation.fillGaps", 1,
-				"Fills the gaps in the automation curves of tracks (ids, default every track), the automation panel's "
+				"Fills the gaps in the automation curves of tracks (ids of tracks and of input and output busses, "
+				"default every one), the automation panel's "
 				"Fill Gaps on Selected Tracks and Fill Gaps with Current Value (Selected Tracks) (reference manual "
 				"p. 889), one undo step. A gap between two sections of a lane's curve, from a terminator point to the "
 				"next point, gets the value of the terminator, which no longer ends the curve, written across it up to "
@@ -4634,7 +4682,9 @@ namespace gnubase::engine
 				"channel's CC 7 and CC 10 lanes that play on its MIDI channel get its midiVolume and midiPan "
 				"(channel.set, 0 to "
 				"1 as the lane's values) when they are set, and other lanes of MIDI controllers, pitch bend and "
-				"pressure, which have no static value, keep the terminator's value. Gaps before a lane's first and "
+				"pressure, which have no static value, keep the terminator's value. A lane with a gap to fill gets "
+				"its trim curve frozen first (automation.freezeTrim), so that the gap plays that value; lanes without "
+				"one keep theirs. Gaps before a lane's first and "
 				"after its last point (virgin territory, automation.set) stay. Returns how many gaps it filled; with "
 				"none it changes nothing and leaves no undo step.",
 				schema({{"tracks", {{"type", "array"}, {"items", integer()}}}, {"currentValue", {{"type", "boolean"}}}},
@@ -4716,7 +4766,8 @@ namespace gnubase::engine
 				"lands at position exactly (of several, the first in ticks), at positionTicks on that tick, and "
 				"everything on musical tracks moves by the same ticks, keeping its distance from that on every track. "
 				"Audio events and MIDI parts come as unlocked real copies; automation replaces the curve where it "
-				"lands, on a lane of the same parameter. time (Paste Time) first makes room as long as the copied "
+				"lands, on a lane of the same parameter, that of a bus on the bus. time (Paste Time) first makes room "
+				"as long as the copied "
 				"range, as range.insertSilence does. Paste (p. 270) goes onto the selected track: selectedTrack, "
 				"instead of track, pastes from it on as track does, but a copied track that finds no track there, or "
 				"one that can't take what was copied from it, goes onto the track it came from. With snap a "
@@ -4779,8 +4830,9 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"arranger.flatten", 1,
 				"Flatten Chain (#167): makes the project play the arranger chain (default: the active one) linearly. "
-				"From the start of the chain's first event on, every track's events, parts and automation are "
-				"replaced by the chain's sections, each step's event as often as it repeats, one after the other; "
+				"From the start of the chain's first event on, every track's events, parts and automation and "
+				"the busses' automation are replaced by the chain's sections, each step's event as often as it "
+				"repeats, one after the other; "
 				"what lies before stays, and so do locked events. The parts of an event's repeats are shared copies "
 				"of those of its first section, or with realCopies (Make Real Event Copies) real copies. MIDI notes "
 				"that cross a "
@@ -4953,9 +5005,10 @@ namespace gnubase::engine
 		addControl(engine,
 			{"automation.copy", 1,
 				"Copies the automation " + between +
-					" for automation.paste: of every track (Copy Automation of All Tracks), of tracks (ids, Copy "
-					"Automation of Selected Tracks) or of lanes (ids, Copy Automation of Selected Parameters), each "
-					"lane with points with the curve's values at the range's edges. It has a clipboard of its own, "
+					" for automation.paste: of every track and input and output bus (Copy Automation of All "
+					"Tracks), of tracks (ids of tracks and busses, Copy Automation of Selected Tracks) or of lanes "
+					"(ids, Copy Automation of Selected Parameters), each lane with points with the curve's values at "
+					"the range's edges, as it plays with its trim curve. It has a clipboard of its own, "
 					"apart from range.copy's, which a new or loaded project empties. Changes nothing in the project. "
 					"Returns how many lanes it copied, which the event automation.copied has too.",
 				schema({{"start", integer()}, {"end", integer()}, {"tracks", events()}, {"lanes", events()}}, {}),
@@ -4974,19 +5027,25 @@ namespace gnubase::engine
 					", where it replaces the automation: without tracks, lanes and targets each lane onto its own "
 					"track (Paste Automation of All Tracks); onto tracks (ids), the copied tracks from the top one "
 					"onto each, or one copied track onto all of them; or onto lanes (ids) and targets (parameters of "
-					"tracks, {track, target} as automationLane.add takes them), each getting the copied lane of its "
+					"tracks or busses, {track, target} or {bus, target} as automationLane.add takes them), each "
+					"getting the copied lane of its "
 					"parameter if there is one, a target adding its lane only then. A track takes the parameters it "
 					"has, adding their lanes: a plugin's needs the same plugin in the slot at the same place, an "
-					"instrument's the same instrument; the others are left out. A shorter range cuts the copy at the "
+					"instrument's the same instrument; the others are left out. An input or output bus counts as a "
+					"track below the others, by its id in tracks, and has strip parameters. A shorter range cuts the "
+					"copy at the "
 					"curve's value there, in a longer one its last value "
-					"holds up to the end. A copy made at another sample rate than the project's is refused. Returns "
+					"holds up to the end. A lane it lands in gets its trim curve frozen first (automation.freezeTrim), "
+					"also with Trim on, so that it plays what was copied. A copy made at another sample rate than the "
+					"project's is refused. Returns "
 					"the lanes it pasted into.",
 				schema({{"start", integer()}, {"end", integer()}, {"tracks", events()}, {"lanes", events()},
 						   {"targets",
 							   {{"type", "array"},
 								   {"items",
-									   schema({{"track", integer()}, {"target", automationTargetSchema()}},
-										   {"track", "target"})}}}},
+									   schema({{"track", integer()}, {"bus", integer()},
+												  {"target", automationTargetSchema()}},
+										   {"target"})}}}},
 					{}),
 				schema({{"lanes", events()}}, {"lanes"}), false},
 			"Paste Automation", [this](Project& project, CommandContext& context)
