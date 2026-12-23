@@ -5463,6 +5463,12 @@ namespace gnubase::engine
 				releaseAutomationLane(project, context, channel->second.track, target, stale ? nullptr : &write);
 				continue;
 			}
+			// A begin writes nothing, so its stamp doesn't matter. A flush of a plugin that is off has none.
+			if (kind == "begin")
+			{
+				touchParameter(project, channel->second.id, toJson(target), context);
+				continue;
+			}
 			// A change queued before a locate that reaches the writer after it belongs to the playback before the
 			// locate: writing it would open or extend a pass at its old position and erase the lane's points there
 			// (#2541).
@@ -5471,12 +5477,9 @@ namespace gnubase::engine
 			// A value inside a gesture is a touch that stays held until the gesture's end; one without a gesture is
 			// no held control.
 			write.held = change.value("gesture", uint64_t{0}) != 0;
-			if (kind == "begin")
-				touchParameter(project, channel->second.id, toJson(target), context);
-			else
-				wrote = writeAutomationPoint(project, context, channel->second.track, target,
-							change.at("value").get<double>(), transport, write) ||
-					wrote;
+			wrote = writeAutomationPoint(project, context, channel->second.track, target,
+						change.at("value").get<double>(), transport, write) ||
+				wrote;
 		}
 		return wrote;
 	}
