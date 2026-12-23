@@ -185,6 +185,14 @@ TEST_CASE(
 	};
 	run("project.save", {{"path", (dir.path() / "time.dawproject").u8string()}});
 	Json time = run("recording.remainingTime");
+	// No space while the disk is still being measured, then the last measurement.
+	const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+	while (time.at("availableBytes").is_null() && std::chrono::steady_clock::now() < deadline)
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		time = run("recording.remainingTime");
+	}
+	REQUIRE(time.at("availableBytes").is_number());
 	CHECK(time.at("seconds").is_null()); // nothing armed
 	CHECK(time.at("channels") == 0);
 	CHECK(time.at("availableBytes").get<double>() > 0.0);
