@@ -2,6 +2,7 @@
 // Project handling (#77, docs/features/project-files.md): save, save as, save new version, revert, auto save, recent
 // projects and templates through the engine API, which MCP and Lua use as they are, and the File menu and the start
 // screen in the app's UI.
+#include "engine/dawproject/dawproject.h"
 #include "engine/engine.h"
 #include "platform/audio/dummydevice.h"
 #include "platform/log.h"
@@ -1675,6 +1676,41 @@ TEST_CASE("File > Save As, Save and Save New Version save the project through fi
 	const std::string device = utf8(fs::absolute(dir.path() / "NUL.dawproject"));
 	REQUIRE(app.waitUntil([&app, &device] { return location(app) == device; }));
 	CHECK(fs::is_regular_file(dir.path() / "NUL.dawproject"));
+}
+
+TEST_CASE("Save, Save As and Save New Version refer to the media, or copy them into the file with a setting", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	test::writeWav(dir.path() / "take.wav", {std::vector<float>(480, 0.5F), 1, 48000});
+	app.call("media.add", {{"path", utf8(dir.path() / "take.wav")}});
+	const auto saved = [&app](const char* command, const fs::path& file)
+	{
+		fileMenu(app, command);
+		const std::string path = utf8(fs::absolute(file));
+		REQUIRE(app.waitUntil([&app, &path]
+			{ return location(app) == path && !app.call("project.revision").at("modified").get<bool>(); }));
+		return dawProjectEmbedsMedia(path);
+	};
+	fileMenu(app, "file.saveAs");
+	answer(app, {dir.path() / "Song.dawproject"});
+	REQUIRE(app.waitUntil([&app] { return location(app).is_string(); }));
+	CHECK(!dawProjectEmbedsMedia(utf8(dir.path() / "Song.dawproject")));
+	CHECK(!saved("file.saveNewVersion", dir.path() / "Song-01.dawproject"));
+	app.call("track.add", {{"type", "audio"}});
+	CHECK(!saved("file.save", dir.path() / "Song-01.dawproject"));
+
+	app.call("settings.set", {{"key", "project.embedMedia"}, {"value", true}});
+	app.settle();
+	CHECK(saved("file.saveNewVersion", dir.path() / "Song-02.dawproject"));
+	app.call("track.add", {{"type", "audio"}});
+	CHECK(saved("file.save", dir.path() / "Song-02.dawproject"));
+	fileMenu(app, "file.saveAs");
+	answer(app, {dir.path() / "Whole.dawproject"});
+	REQUIRE(app.waitUntil([&app, whole = utf8(fs::absolute(dir.path() / "Whole.dawproject"))]
+		{ return location(app) == whole; }));
+	CHECK(dawProjectEmbedsMedia(utf8(dir.path() / "Whole.dawproject")));
 }
 
 TEST_CASE("a save that refers to missing media files instead of having them in it says so", "[ui]")

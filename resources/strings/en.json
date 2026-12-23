@@ -2677,6 +2677,7 @@
 	"preferences.dragDelay": "Drag Delay",
 	"preferences.editorInLowerZone": "in Lower Zone",
 	"preferences.editorInWindow": "in a Window",
+	"preferences.embedMedia": "Copy Audio into Project Files",
 	"preferences.enterPresetName": "Enter the preset's name",
 	"preferences.eventOpacity": "Event Opacity",
 	"preferences.folderAlways": "Always Show Data",

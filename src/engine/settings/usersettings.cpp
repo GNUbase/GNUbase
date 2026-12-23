@@ -1561,6 +1561,12 @@ namespace gnubase::engine::settings
 					"preview and saves it with the project file, if the project has a file and no unsaved changes. "
 					"Opening another project, New Project and Quit make none.",
 					Json{{"type", "boolean"}}, false},
+				{"project.embedMedia",
+					"Copy Audio into Project Files: the File menu's Save, Save As and Save New Version write the media "
+					"files, freeze files and track pictures into the project file too, so that the one file has the "
+					"whole project, as for another application; off, the file refers to them (project.save's "
+					"embedMedia).",
+					Json{{"type", "boolean"}}, false, true},
 				{"project.openLastProjectOnStartup",
 					"Open Last Project on Startup (reference manual p. 1609): opens the most recent project of "
 					"project.recent when GNUbase starts without a project on the command line, if its file is still "

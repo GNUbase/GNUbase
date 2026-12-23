@@ -298,6 +298,8 @@ namespace gnubase::ui
 		bool m_previewAvailable = false;                // the open project has a preview (project.preview)
 		bool m_createPreviewWhenClosing = false;        // the user setting project.createPreviewWhenClosing
 		bool m_createPreviewWhenClosingKnown = false;   // settings.changed gave it, which an older answer doesn't undo
+		bool m_embedMedia = false;                      // the user setting project.embedMedia
+		bool m_embedMediaKnown = false;                 // settings.changed gave it
 		bool m_runSetupOnCreateNewProject = false;      // the user setting project.runSetupOnCreateNewProject
 		bool m_runSetupOnCreateNewProjectKnown = false; // settings.changed gave it, which an older answer doesn't undo
 		bool m_autoSaveFailureShown = false;            // since the last auto save that failed for a new reason

@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <regex>
@@ -322,10 +323,101 @@ namespace gnubase::engine
 		keepUsedFiles(); // also the missing ones, whose names a new file could take
 	}
 
-	void ProjectModel::keepUsedFiles()
+	void ProjectModel::keepUsedFiles(const Project& project)
 	{
-		for (const std::string& path : usedFiles(m_project))
+		for (const std::string& path : usedFiles(project))
 			m_keptFiles.insert(fileKey(fs::u8path(path)));
+	}
+
+	std::vector<MediaCopy> ProjectModel::mediaToGather(const std::string& file) const
+	{
+		std::vector<MediaCopy> gathered;
+		const fs::path unsaved = unsavedMediaFolder(m_settingsDirectory);
+		if (unsaved.empty() || isInside(file, unsaved)) // not from a project folder inside that folder
+			return gathered;
+		const std::set<ObjectId> superseded = m_project.supersededMedia();
+		for (const auto& [id, media] : m_project.media)
+			if (superseded.count(id) == 0 && isInside(media.path, unsaved))
+				gathered.push_back({id, media.path, {}, {}});
+		addFreezeCopies(m_project, unsaved, true, gathered);
+		addPictureCopies(m_project, unsaved, true, gathered);
+		return gathered;
+	}
+
+	std::vector<std::string> ProjectModel::writeProject(
+		const std::string& path, bool embedMedia, CommandContext& context)
+	{
+		DawProjectSaveOptions options;
+		options.embedMedia = embedMedia;
+		options.preview = m_preview;
+		const std::string file = fs::absolute(fs::u8path(path)).u8string();
+		const bool gathers = !embedMedia && !mediaToGather(file).empty();
+		std::vector<std::string> missing;
+		std::optional<Project> written;
+		try
+		{
+			const SavedSolo savedSolo(*this);
+			missing = saveDawProject(m_project, path, options);
+			if (gathers)
+				written = m_project;
+		}
+		catch (const std::exception& error)
+		{
+			throw CommandError(error.what());
+		}
+		saved(file, context);
+		m_ungathered.reset();
+		if (written)
+		{
+			std::error_code error;
+			const fs::file_time_type time = fs::last_write_time(fs::u8path(m_file), error);
+			if (!error)
+				m_ungathered = UngatheredSave{
+					std::move(*written), std::move(options), m_file, time, m_openedRevision, m_savedRevision};
+		}
+		return missing;
+	}
+
+	bool ProjectModel::saveCopies(const Json& files, uint64_t project, CommandContext& context)
+	{
+		std::error_code error;
+		if (!m_ungathered || m_ungathered->opened != project ||
+			fs::last_write_time(fs::u8path(m_ungathered->file), error) != m_ungathered->written || error)
+			return false;
+		UngatheredSave save = std::move(*m_ungathered);
+		m_ungathered.reset();
+		std::map<std::string, std::string> copies;
+		for (const Json& file : files)
+			copies[file.at("from").get<std::string>()] = file.at("to").get<std::string>();
+		const auto point = [&copies](std::string& path)
+		{
+			if (const auto copy = copies.find(path); copy != copies.end())
+				path = copy->second;
+		};
+		for (auto& [id, media] : save.project.media)
+			point(media.path);
+		for (auto& [id, track] : save.project.trackById)
+		{
+			if (track.frozen)
+				point(track.frozen->path);
+			point(track.picture);
+		}
+		try
+		{
+			saveDawProject(save.project, save.file, save.options);
+		}
+		catch (const std::exception& problem)
+		{
+			throw CommandError(problem.what());
+		}
+		if (m_openedRevision != project || m_file != save.file)
+			return true; // another project is open
+		keepUsedFiles(save.project);
+		// Without an edit since the save, only the step that points the project at the copies came, which the file has.
+		if (m_revision == save.revision + 1)
+			m_savedRevision = m_autoSavedRevision = m_revision;
+		context.emit("project.saved", {{"file", m_file}});
+		return true;
 	}
 
 	void ProjectModel::opened(Project project, const std::string& file, CommandContext& context)
@@ -466,24 +558,35 @@ namespace gnubase::engine
 			{
 				require(!m_file.empty(), "the project has no file yet: save it with a path first");
 				const fs::path file = nextVersion(fs::u8path(m_file));
-				DawProjectSaveOptions options;
-				options.embedMedia = context.parameters().value("embedMedia", true);
-				options.preview = m_preview;
-				std::vector<std::string> missing;
-				try
-				{
-					const SavedSolo savedSolo(*this);
-					missing = saveDawProject(m_project, file.u8string(), options);
-				}
-				catch (const std::exception& error)
-				{
-					throw CommandError(error.what());
-				}
-				saved(file.u8string(), context);
+				const std::vector<std::string> missing =
+					writeProject(file.u8string(), context.parameters().value("embedMedia", true), context);
 				return Json{{"file", m_file}, {"missing", missing}};
 			});
 
 		const Json fileList = {{"type", "array"}, {"items", stringSchema}};
+		addControl(engine,
+			{"project.saveCopies", 1,
+				"Points the project file that the last project.save without embedMedia wrote at the copies that its job "
+				"made in the project folder (files, each from and to), so that the file refers to them without another "
+				"save; it stays as it was saved otherwise. Does nothing if the file was saved again or changed since "
+				"(saved false). project is the project that was saved (project.revision's project). Posted by that job "
+				"only.",
+				objectSchema(
+					{{"files",
+						 {{"type", "array"},
+							 {"items",
+								 objectSchema({{"from", stringSchema}, {"to", stringSchema}}, {"from", "to"})}}},
+						{"project", {{"type", "integer"}}}},
+					{"files", "project"}),
+				objectSchema({{"saved", booleanSchema}}, {"saved"}), false},
+			[this](CommandContext& context)
+			{
+				require(context.internal(), "only the job of a save can point its file at the copies");
+				const Json& parameters = context.parameters();
+				return Json{{"saved",
+					saveCopies(parameters.at("files"), parameters.at("project").get<uint64_t>(), context)}};
+			});
+
 		addControl(engine,
 			{"project.newFiles", 1,
 				"The audio files recorded or created since the project was last saved or opened, which project.revert "
@@ -561,11 +664,12 @@ namespace gnubase::engine
 				{
 					try
 					{
+						const bool embedded = dawProjectEmbedsMedia(m_file); // as the file has them
 						context.call("project.createPreview");
-						context.call("project.save");
+						context.call("project.save", {{"embedMedia", embedded}});
 						previewSaved = true;
 					}
-					catch (const CommandError& error)
+					catch (const std::exception& error)
 					{
 						logging::warning("The closing project gets no preview: {}", error.what());
 					}

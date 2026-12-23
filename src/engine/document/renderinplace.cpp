@@ -13,6 +13,9 @@
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
 #include "engine/time/tempomap.h"
+#include "platform/files.h"
+#include "platform/log.h"
+
 #include <atomic>
 #include <set>
 
@@ -811,6 +814,7 @@ namespace gnubase::engine
 		{ return track && track->frozen && track->frozen->path == path; };
 		const std::vector<HistoryStep>& steps = m_history.steps();
 		std::vector<UnfrozenFile> pending;
+		std::vector<fs::path> unused;
 		for (UnfrozenFile& file : m_unfrozenFiles)
 		{
 			// Its step can still be undone or redone: the file waits for it.
@@ -834,11 +838,28 @@ namespace gnubase::engine
 				for (const HistoryStep& step : steps)
 					for (const ObjectChange<Track>& change : step.change.tracks)
 						used = used || frozenWith(change.before, file.path) || frozenWith(change.after, file.path);
-			std::error_code error;
 			if (file.done && !used)
-				fs::remove(fs::u8path(file.path), error); // a file that is gone already, or held open, stays so
+				unused.push_back(fs::u8path(file.path));
 		}
 		m_unfrozenFiles = std::move(pending);
+		if (unused.empty())
+			return;
+		// The project's file as last saved, another version of it or an auto save may still refer to them.
+		std::set<files::FileIdentity> referred;
+		try
+		{
+			if (!m_file.empty())
+				referred = filesReferredBy(projectFilesIn(fs::u8path(m_file).parent_path()));
+		}
+		catch (const CommandError& error)
+		{
+			logging::warning("The freeze files of unfrozen tracks stay: {}", error.what());
+			return;
+		}
+		std::error_code error;
+		for (const fs::path& file : unused)
+			if (const auto identity = files::fileIdentity(file); identity && referred.count(*identity) == 0)
+				fs::remove(file, error); // a file that is held open stays
 	}
 
 	void ProjectModel::tieUnfrozenFiles(uint64_t step)

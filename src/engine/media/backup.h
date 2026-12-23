@@ -82,9 +82,11 @@ namespace gnubase::engine
 	// {copied:
 	// [{media or tracks, from, to}], missing: [{media or tracks, path}], changed: [media], changedTracks: [track]}.
 	// Picture entries have picture: true; changedTracks lists each track once, whether its freeze or picture changed.
-	// Returns the job.
+	// With save, the project file that was just saved refers to the files (project.save without embedMedia): the job then
+	// points it at the copies too (project.saveCopies), also if another project was opened meanwhile, and keeps those it
+	// refers to. Returns the job.
 	Json startMediaCopy(Jobs& jobs, std::string kind, std::vector<MediaCopy> files, std::filesystem::path folder,
-		std::string action, uint64_t project);
+		std::string action, uint64_t project, bool save = false);
 
 	// Whether project (ProjectModel::openedRevision) is still the open one, for a job to ask before its final command:
 	// one opened meanwhile isn't sent the command, which would skip every entry but still count as a change of it

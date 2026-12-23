@@ -7122,8 +7122,9 @@ namespace gnubase::engine
 				"freezes while it has no file go into one folder outside any project; the save after that copies "
 				"those still in it into the project's media and Freeze folders as a job, returned as job (null "
 				"without one, and while an earlier save's copies still run) with the result media.prepareArchive's "
-				"job has, and points the media and frozen tracks at the copies as an undo step of its own, which "
-				"the next save keeps.",
+				"job has, and points the media and frozen tracks at the copies as an undo step of its own. Without "
+				"embedMedia, the job then points the saved file at the copies too (project.saved again), and the "
+				"project counts as saved if nothing else changed meanwhile.",
 				objectSchema({{"path", stringSchema}, {"embedMedia", booleanSchema}}),
 				objectSchema(
 					{{"missing", {{"type", "array"}, {"items", stringSchema}}}, {"job", saveJob}}, {"missing", "job"}),
@@ -7131,41 +7132,20 @@ namespace gnubase::engine
 			[this, &jobs](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				DawProjectSaveOptions options;
-				options.embedMedia = parameters.value("embedMedia", true);
-				options.preview = m_preview;
+				const bool embedMedia = parameters.value("embedMedia", true);
 				require(
 					parameters.contains("path") || !m_file.empty(), "the project has no file yet: save it with a path");
-				const std::string path = parameters.value("path", m_file);
-				std::vector<std::string> missing;
-				try
-				{
-					const SavedSolo savedSolo(*this);
-					missing = saveDawProject(m_project, path, options);
-				}
-				catch (const std::exception& error)
-				{
-					throw CommandError(error.what());
-				}
-				saved(std::filesystem::absolute(std::filesystem::u8path(path)).u8string(), context);
-				// What the project recorded and converted while it had no file goes into its media folder (reference
-				// manual p. 360), as media.prepareArchive does it: once, so a save while the copies run starts none
-				// (the next one copies what is left), and not from a project folder inside that folder.
-				std::vector<MediaCopy> recordings;
-				if (const std::filesystem::path unsaved = unsavedMediaFolder(m_settingsDirectory);
-					!unsaved.empty() && !jobs.runs("project.save") && !isInside(m_file, unsaved))
-				{
-					const std::set<ObjectId> superseded = m_project.supersededMedia();
-					for (const auto& [id, media] : m_project.media)
-						if (superseded.count(id) == 0 && isInside(media.path, unsaved))
-							recordings.push_back({id, media.path, {}, {}});
-					addFreezeCopies(m_project, unsaved, true, recordings);
-				}
+				const std::vector<std::string> missing =
+					writeProject(parameters.value("path", m_file), embedMedia, context);
+				// As media.prepareArchive copies them, once: a save while the copies run starts none (the next one
+				// copies what is left).
 				Json job = nullptr;
-				if (!recordings.empty())
+				if (std::vector<MediaCopy> recordings =
+						jobs.runs("project.save") ? std::vector<MediaCopy>() : mediaToGather(m_file);
+					!recordings.empty())
 					job = startMediaCopy(jobs, "project.save", std::move(recordings),
 						mediaFolderFor(std::filesystem::u8path(m_file)), "Copy recordings into the project",
-						m_openedRevision);
+						m_openedRevision, !embedMedia);
 				return Json{{"missing", missing}, {"job", std::move(job)}};
 			});
 		addControl(engine,

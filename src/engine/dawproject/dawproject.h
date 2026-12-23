@@ -58,6 +58,10 @@ namespace gnubase::engine
 	// Whether the file has a preview, without reading it. Throws DawProjectError for a file that isn't a project.
 	bool dawProjectHasPreview(const std::string& path);
 
+	// Whether the file has copies of its media, freeze files or track pictures, as saveDawProject with embedMedia writes
+	// them. Throws DawProjectError for a file that isn't a project.
+	bool dawProjectEmbedsMedia(const std::string& path);
+
 	// project.xml gets everything DAWproject can describe. gnubase.json gets the whole project and a checksum of
 	// project.xml, so GNUbase gets back exactly what it saved: ids, input busses, time bases, MIDI tracks, exact
 	// sample positions. Returns the paths of the media files and then the freeze files that are missing, which the file

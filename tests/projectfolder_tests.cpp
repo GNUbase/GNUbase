@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A project and its folder (#2882, docs/features/project-files.md): project files that refer to the media in the
+// project folder instead of having copies of them.
+#include "engine/dawproject/dawproject.h"
+#include "engine/engine.h"
+#include "platform/audio/device.h"
+#include "testutils/heldjob.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace gnubase::engine;
+namespace test = gnubase::test;
+namespace fs = std::filesystem;
+using Catch::Matchers::ContainsSubstring;
+
+namespace
+{
+	Json run(Client& client, const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	}
+
+	std::string utf8(const fs::path& path)
+	{
+		return path.u8string();
+	}
+
+	bool modified(Client& client)
+	{
+		return run(client, "project.revision").at("modified").get<bool>();
+	}
+
+	std::string mediaPath(Client& client)
+	{
+		return run(client, "project.get").at("media").at(0).at("path").get<std::string>();
+	}
+
+	// Half a second of mono audio.
+	void writeTone(const fs::path& file)
+	{
+		fs::create_directories(file.parent_path());
+		test::writeWav(file, {std::vector<float>(24000, 0.25F), 1, 48000});
+	}
+
+	// Adds the file to the project with an audio track that plays it; returns the track.
+	ObjectId play(Client& client, const fs::path& file)
+	{
+		const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+		const Json media = run(client, "media.add", {{"path", utf8(file)}}).at("media");
+		const Json clip = run(client, "clip.add", {{"media", media.at("id")}}).at("clip");
+		run(client, "audioEvent.add", {{"track", track.at("id")}, {"clip", clip.at("id")}, {"position", 0}});
+		return track.at("id").get<ObjectId>();
+	}
+
+	void finish(Client& client, const Json& started) // the job
+	{
+		REQUIRE(started.at("job").is_object());
+		REQUIRE(test::waitForJob(client, started.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	}
+}
+
+TEST_CASE("a project saved without its media is small, and moves with its folder", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path folder = dir.path() / "Song";
+	writeTone(folder / "Audio" / "take.wav");
+	std::ofstream(folder / "cover.png") << "a picture";
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const ObjectId track = play(client, folder / "Audio" / "take.wav");
+	run(client, "track.set", {{"track", track}, {"picture", utf8(folder / "cover.png")}});
+	run(client, "project.save", {{"path", utf8(folder / "Song.dawproject")}, {"embedMedia", false}});
+	finish(client, run(client, "track.freeze", {{"tracks", {track}}, {"tail", 0}})); // into the project folder
+	run(client, "project.save", {{"embedMedia", false}});
+	CHECK(fs::file_size(folder / "Song.dawproject") < fs::file_size(folder / "Audio" / "take.wav"));
+	CHECK(!dawProjectEmbedsMedia(utf8(folder / "Song.dawproject")));
+
+	run(client, "project.new");
+	const fs::path moved = dir.path() / "Moved";
+	fs::rename(folder, moved);
+	run(client, "project.load", {{"path", utf8(moved / "Song.dawproject")}});
+	const Json project = run(client, "project.get");
+	const fs::path freeze = fs::u8path(project.at("tracks").at(0).at("frozen").at("path").get<std::string>());
+	CHECK(project.at("media").at(0).at("path") == utf8(moved / "Audio" / "take.wav"));
+	CHECK(freeze.parent_path() == moved / "Freeze");
+	CHECK(fs::exists(freeze));
+	CHECK(project.at("tracks").at(0).at("picture") == utf8(moved / "cover.png"));
+	const Json pool = run(client, "pool.get");
+	CHECK(pool.at("missingFiles") == 0);
+	CHECK(pool.at("externalFiles") == 0);
+	CHECK(!fs::exists(moved / "Song media"));
+
+	// A file with its media still opens as before, and a preview that Close Project saves leaves them in it.
+	run(client, "project.save");
+	REQUIRE(dawProjectEmbedsMedia(utf8(moved / "Song.dawproject")));
+	run(client, "settings.set", {{"key", "project.createPreviewWhenClosing"}, {"value", true}});
+	CHECK(run(client, "project.close").at("previewSaved") == true);
+	CHECK(dawProjectEmbedsMedia(utf8(moved / "Song.dawproject")));
+	run(client, "project.load", {{"path", utf8(moved / "Song.dawproject")}});
+	CHECK(fs::exists(moved / "Song media"));
+	CHECK(run(client, "pool.get").at("missingFiles") == 0);
+}
+
+TEST_CASE("the first save refers to the copies of the recordings, also without a second save", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path recording = dir.path() / "settings" / "Recordings" / "take.wav";
+	const fs::path file = dir.path() / "Song" / "Song.dawproject";
+	const fs::path copy = dir.path() / "Song" / "Audio" / "take.wav";
+	fs::create_directories(file.parent_path());
+	writeTone(recording);
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const ObjectId track = play(client, recording);
+	finish(client, run(client, "track.freeze", {{"tracks", {track}}, {"tail", 0}}));
+	const Json save = {{"path", utf8(file)}, {"embedMedia", false}};
+
+	SECTION("and the project counts as saved")
+	{
+		finish(client, run(client, "project.save", save));
+		CHECK(mediaPath(client) == utf8(copy));
+		CHECK(!modified(client));
+		CHECK(run(client, "project.newFiles").at("files").empty()); // the saved file refers to the copy
+	}
+	SECTION("with an edit while they are made, which stays unsaved")
+	{
+		test::HeldJob held(engine, "project.save");
+		const Json saved = run(client, "project.save", save);
+		REQUIRE(held.waitUntilHeld());
+		run(client, "track.add", {{"type", "midi"}});
+		REQUIRE(held.release());
+		finish(client, saved);
+		CHECK(modified(client));
+	}
+	SECTION("when the project closes while they are made")
+	{
+		test::HeldJob held(engine, "project.save");
+		const Json saved = run(client, "project.save", save);
+		REQUIRE(held.waitUntilHeld());
+		run(client, "project.new");
+		REQUIRE(held.release());
+		finish(client, saved);
+	}
+	SECTION("but a later save is left alone")
+	{
+		test::HeldJob held(engine, "project.save");
+		const Json saved = run(client, "project.save", save);
+		REQUIRE(held.waitUntilHeld());
+		run(client, "track.add", {{"type", "midi"}});
+		run(client, "project.save", {{"embedMedia", false}});
+		REQUIRE(held.release());
+		finish(client, saved);
+		CHECK(!modified(client));
+		run(client, "project.load", {{"path", utf8(file)}});
+		CHECK(run(client, "project.get").at("tracks").size() == 2); // what the later save wrote
+		CHECK(mediaPath(client) == utf8(copy));
+		return;
+	}
+	run(client, "project.load", {{"path", utf8(file)}});
+	const Json tracks = run(client, "project.get").at("tracks");
+	REQUIRE(tracks.size() == 1);
+	const fs::path freeze = fs::u8path(tracks.at(0).at("frozen").at("path").get<std::string>());
+	CHECK(freeze.parent_path() == dir.path() / "Song" / "Freeze");
+	CHECK(fs::exists(freeze));
+	CHECK(mediaPath(client) == utf8(copy));
+	CHECK(fs::exists(copy));
+}
+
+TEST_CASE("files that a saved version refers to aren't deleted with an unfreeze or a cleanup", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path folder = dir.path() / "Song";
+	writeTone(folder / "Song media" / "take.wav");
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const ObjectId track = play(client, folder / "Song media" / "take.wav");
+	run(client, "project.save", {{"path", utf8(folder / "Song.dawproject")}, {"embedMedia", false}});
+	finish(client, run(client, "track.freeze", {{"tracks", {track}}, {"tail", 0}}));
+	run(client, "project.save", {{"embedMedia", false}});
+	const fs::path freeze =
+		fs::u8path(run(client, "project.get").at("tracks").at(0).at("frozen").at("path").get<std::string>());
+	run(client, "track.unfreeze", {{"tracks", {track}}, {"deleteFiles", true}});
+
+	SECTION("the project file as it was saved last")
+	{
+		run(client, "project.new");
+		CHECK(fs::exists(freeze));
+	}
+	SECTION("an earlier version of the project")
+	{
+		run(client, "project.saveNewVersion", {{"embedMedia", false}});
+		run(client, "track.remove", {{"track", track}});
+		run(client, "pool.removeUnused");
+		run(client, "project.save", {{"path", utf8(folder / "Song.dawproject")}, {"embedMedia", false}});
+		run(client, "project.load", {{"path", utf8(folder / "Song.dawproject")}});
+		CHECK(run(client, "media.cleanup").at("files").empty()); // Song-01 plays the file
+		fs::remove(folder / "Song-01.dawproject");
+		CHECK(run(client, "media.cleanup").at("files").at(0) == utf8(folder / "Song media" / "take.wav"));
+	}
+	SECTION("none any more")
+	{
+		run(client, "project.save", {{"embedMedia", false}});
+		run(client, "project.new");
+		CHECK(!fs::exists(freeze));
+	}
+}

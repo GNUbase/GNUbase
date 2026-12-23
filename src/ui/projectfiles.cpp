@@ -635,6 +635,11 @@ namespace gnubase::ui
 					  m_createPreviewWhenClosing = value->get<bool>();
 					  m_createPreviewWhenClosingKnown = true;
 				  }
+				  if (const auto value = values.find("project.embedMedia"); value != values.end())
+				  {
+					  m_embedMedia = value->get<bool>();
+					  m_embedMediaKnown = true;
+				  }
 				  if (const auto value = values.find("project.runSetupOnCreateNewProject"); value != values.end())
 				  {
 					  m_runSetupOnCreateNewProject = value->get<bool>();
@@ -649,6 +654,13 @@ namespace gnubase::ui
 				// A settings.changed that came first is newer than this answer.
 				if (result.ok() && !m_createPreviewWhenClosingKnown)
 					m_createPreviewWhenClosing = result.value.at("value").get<bool>();
+			});
+		m_binding.send("settings.get", {{"key", "project.embedMedia"}},
+			[this](const engine::Result& result)
+			{
+				// A settings.changed that came first is newer than this answer.
+				if (result.ok() && !m_embedMediaKnown)
+					m_embedMedia = result.value.at("value").get<bool>();
 			});
 		m_binding.send("settings.get", {{"key", "project.runSetupOnCreateNewProject"}},
 			[this](const engine::Result& result)
@@ -682,7 +694,7 @@ namespace gnubase::ui
 				if (m_file.empty())
 					saveAs(window);
 				else
-					m_binding.send("project.save", Json::object(), reportFailure(window));
+					m_binding.send("project.save", {{"embedMedia", m_embedMedia}}, reportFailure(window));
 			}});
 		keys.add({"file.saveAs", "Saves the project as a file chosen in a file dialog.",
 			[this](Window& window, Rml::Element*) { saveAs(window); }});
@@ -693,7 +705,7 @@ namespace gnubase::ui
 				if (m_file.empty())
 					saveAs(window);
 				else
-					m_binding.send("project.saveNewVersion", Json::object(), reportFailure(window));
+					m_binding.send("project.saveNewVersion", {{"embedMedia", m_embedMedia}}, reportFailure(window));
 			}});
 		keys.add({"file.saveTemplate", "Saves the project as a template, named in a dialog.",
 			[this](Window& window, Rml::Element*)
@@ -2523,7 +2535,7 @@ namespace gnubase::ui
 					return;
 				const std::filesystem::path& named = chosen.files.front();
 				const std::filesystem::path file = withProjectExtension(named);
-				const Json save = {{"path", file.u8string()}};
+				const Json save = {{"path", file.u8string()}, {"embedMedia", m_embedMedia}};
 				// The dialog asked before it replaces the file it named, but not about the file that GNUbase makes of
 				// that name, such as Song.dawproject for "Song." or "Song", as the dialogs of Linux check the name as
 				// typed (#798).

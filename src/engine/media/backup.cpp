@@ -4,7 +4,9 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/engine.h"
 #include "engine/jobs/jobs.h"
+#include "platform/log.h"
 #include "platform/text.h"
 
 #include <algorithm>
@@ -563,10 +565,10 @@ namespace gnubase::engine
 	}
 
 	Json startMediaCopy(Jobs& jobs, std::string kind, std::vector<MediaCopy> files, std::filesystem::path folder,
-		std::string action, uint64_t project)
+		std::string action, uint64_t project, bool save)
 	{
 		return jobs.start(std::move(kind),
-			[files = std::move(files), folder = std::move(folder), action = std::move(action), project](
+			[files = std::move(files), folder = std::move(folder), action = std::move(action), project, save](
 				JobContext& job) mutable
 			{
 				copyMedia(files, folder, job);
@@ -688,6 +690,27 @@ namespace gnubase::engine
 					throw;
 				}
 
+				// The project file that the save wrote. Not saved over since, it refers to all of the copies.
+				bool saved = false;
+				if (save && !made.empty())
+				{
+					Json fromTo = Json::array();
+					for (const MediaCopy& file : files)
+						if (!file.to.empty())
+							fromTo.push_back({{"from", file.from}, {"to", file.to}});
+					try
+					{
+						saved = job.command("project.saveCopies", {{"files", std::move(fromTo)}, {"project", project}})
+									.at("saved")
+									.get<bool>();
+					}
+					catch (const CommandError& error)
+					{
+						// The file refers to the originals, which stay, until the next save.
+						logging::warning("The project file isn't pointed at the copies: {}", error.what());
+					}
+				}
+
 				// A track file's copy is used if one of its tracks still uses it.
 				Json copied = Json::array();
 				Json changed = Json::array();
@@ -712,7 +735,8 @@ namespace gnubase::engine
 					{
 						if (file.tracks.empty())
 							changed.push_back(file.media);
-						unused.push_back(file.to);
+						if (!saved)
+							unused.push_back(file.to);
 						continue;
 					}
 					copied.push_back(resultEntry(relinked, {{"from", file.from}, {"to", file.to}}));

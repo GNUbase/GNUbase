@@ -9,6 +9,8 @@
 #include "engine/document/history.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
+#include "engine/media/backup.h"
+#include "platform/files.h"
 #include "platform/rt/snapshotpublisher.h"
 #include "plugin/extensions.h"
 
@@ -98,6 +100,13 @@ namespace gnubase::engine
 	// The schema of an automation target as automationLane.add and automation.paste's targets take it
 	// (projectmodel.cpp).
 	Json automationTargetSchema();
+
+	// The files that the project files refer to without embedding them, of those that are there (pool.cpp). Throws
+	// CommandError if one can't be read.
+	std::set<files::FileIdentity> filesReferredBy(const std::vector<std::filesystem::path>& projectFiles);
+
+	// The project files in folder and the auto saves in its Auto Saves, which may refer to the media there (pool.cpp).
+	std::vector<std::filesystem::path> projectFilesIn(const std::filesystem::path& folder);
 
 	// After media files were pointed at shorter files (pool.cpp): trims the fades of their clips and the audio events
 	// that play them, in every track version, to their new lengths, which must be positive (media.relink, #506).
@@ -567,6 +576,16 @@ namespace gnubase::engine
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
 		// project.saved.
 		void saved(const std::string& file, CommandContext& context);
+		// Saves the project as path (project.save and project.saveNewVersion) and returns the media and freeze files that
+		// are missing. Without embedMedia, remembers the save if the file refers to media that are still to be gathered
+		// (mediaToGather). Throws CommandError.
+		std::vector<std::string> writeProject(const std::string& path, bool embedMedia, CommandContext& context);
+		// The media, freeze files and track pictures that a save as file gathers into its project folder, as the project
+		// got them while it had no file (reference manual p. 360): those in the unsaved media folder.
+		std::vector<MediaCopy> mediaToGather(const std::string& file) const;
+		// Points the project file that the last save wrote at the copies its job made (project.saveCopies). False if it
+		// was saved again or changed since.
+		bool saveCopies(const Json& files, uint64_t project, CommandContext& context);
 		// project.newFiles: those of the files brought in (noteNewFiles) that are in the project folder's Audio or
 		// Freeze folder and are no kept files, sorted. None for a project without a file.
 		std::vector<std::string> newFiles() const;
@@ -578,7 +597,8 @@ namespace gnubase::engine
 		// project uses is kept.
 		void resetNewFiles();
 		// Makes what the project uses now no new files, as a template that refers to them is saved.
-		void keepUsedFiles();
+		void keepUsedFiles() { keepUsedFiles(m_project); }
+		void keepUsedFiles(const Project& project);
 		// Makes the file the first of the recent projects. False if the recent list couldn't be written.
 		bool remember(const std::string& file);
 		// The project of the template with this name. Throws CommandError if there is none or the name isn't a file
@@ -666,6 +686,18 @@ namespace gnubase::engine
 		std::string m_autoSaveSeriesName;
 		// For a project opened from the auto save of a project file, that file (project.location's autoSaveOf).
 		std::string m_autoSaveOf;
+		// The last save, if its file refers to media that its job still copies into the project folder: what it wrote,
+		// for saveCopies to write again with the copies.
+		struct UngatheredSave
+		{
+			Project project;
+			DawProjectSaveOptions options;
+			std::string file;
+			std::filesystem::file_time_type written;
+			uint64_t opened = 0;   // the project (openedRevision)
+			uint64_t revision = 0; // its revision when it was saved
+		};
+		std::optional<UngatheredSave> m_ungathered;
 		std::set<std::string> m_newFiles;            // brought in since the save or open (noteNewFiles), by path
 		std::set<std::string> m_keptFiles;           // no new files (keepUsedFiles), as fileKey names them
 		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one
