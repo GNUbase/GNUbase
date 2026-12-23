@@ -323,7 +323,8 @@ namespace gnubase::engine
 			EventTime(const Project& project, const AudioEvent& event)
 				: start(static_cast<double>(time::toSamples(event.position, project.tempo, project.sampleRate))),
 				  offset(static_cast<double>(event.offset)),
-				  ratio(project.sampleRate / project.media.at(project.clips.at(event.clip).media).sampleRate)
+				  ratio(project.clips.at(event.clip).warp.stretch * project.sampleRate /
+					  project.media.at(project.clips.at(event.clip).media).sampleRate)
 			{
 			}
 
@@ -354,8 +355,10 @@ namespace gnubase::engine
 			int64_t beat = 1;
 			for (; frameAt(first + (beat * quarter)) < length; ++beat)
 				warp.beats.push_back({beat, std::llround(frameAt(first + (beat * quarter)))});
-			// The clip's tempo holds beyond the beats edited: the tempo after the last one, before the clip ends.
-			warp.tempo = project.tempo.bpmAt(first + ((beat - 1) * quarter));
+			// The clip's tempo holds beyond the beats edited: the tempo after the last one, before the clip ends. The
+			// definition is of the audio unstretched, which is faster by the stretch it takes in (#2872).
+			const double tempo = project.tempo.bpmAt(first + ((beat - 1) * quarter));
+			warp.tempo = std::min(tempo * std::exchange(warp.stretch, 1.0), time::g_maxBpm);
 		}
 
 		Json setDefinitionFromTempo(ProjectModel& model, Project& project, CommandContext& context)
@@ -448,10 +451,9 @@ namespace gnubase::engine
 		// Whether a warp marker fits among a clip's markers: at a position of its own, passing none of them, and
 		// within the real-time stretcher's range of those around it (checkMarkers; sections it leaves as they are
 		// may be beyond it).
-		bool fits(const std::vector<WarpMarker>& markers, const WarpMarker& marker, time::Samples length)
+		bool fits(ClipWarp warp, const WarpMarker& marker, time::Samples length)
 		{
-			ClipWarp warp;
-			warp.markers = markers;
+			const std::vector<WarpMarker> markers = warp.markers;
 			warp.markers.push_back(marker);
 			try
 			{
@@ -489,7 +491,7 @@ namespace gnubase::engine
 				{
 					const WarpMarker copy{frame(marker.position), frame(marker.target)};
 					if (copy.position < event->offset || copy.position >= event->offset + event->length ||
-						!fits(clip.warp.markers, copy, length))
+						!fits(clip.warp, copy, length))
 						continue;
 					clip.warp.markers.push_back(copy);
 					++pasted;

@@ -201,6 +201,7 @@ namespace
 		uint32_t destroys = 0;
 		bool failProcess = false;
 		bool created = false;
+		bool floatingOnly = false;
 		uint32_t width = 640;
 		uint32_t height = 480;
 
@@ -220,10 +221,10 @@ namespace
 			return gnubase::plugin::provide<gnubase::plugin::Gui>(this, id);
 		}
 
-		bool guiIsApiSupported(gnubase::plugin::WindowApi /*api*/, bool /*floating*/) const override
+		bool guiIsApiSupported(gnubase::plugin::WindowApi /*api*/, bool floating) const override
 		{
 			++guiCalls;
-			return true;
+			return floating || !floatingOnly;
 		}
 		bool guiCreate(gnubase::plugin::WindowApi /*api*/, bool /*floating*/) override
 		{
@@ -1057,6 +1058,16 @@ TEST_CASE("resizing a slot's editor updates its tracked size and requires an ope
 	const plugins::SlotInstances::EditorResult closed = closing.result.get();
 	REQUIRE(closed.ok);
 	CHECK(closed.changed);
+
+	// A plugin that only has a floating editor opens that one.
+	made->floatingOnly = true;
+	plugins::SlotInstances::PendingEditor openingOther = slots.openEditor(1, false, 1.0);
+	plugins::SlotInstances::PendingEditor closingOther = slots.closeEditor(1);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult other = openingOther.result.get();
+	CHECK(other.ok);
+	CHECK(other.floating);
+	CHECK(closingOther.result.get().changed);
 
 	const uint32_t callsAfterClose = made->guiCalls;
 	plugins::SlotInstances::PendingEditor refused = slots.resizeEditor(1, 800, 600);

@@ -1445,6 +1445,12 @@ namespace gnubase::ui
 		sendLoad({{"track", track}, {"path", path}, {"keepSettings", keepSettings}});
 	}
 
+	bool SamplerPanel::draggingPhrase() const
+	{
+		const Rml::Element* button = find("sampler-phrase");
+		return button != nullptr && button->HasAttribute("phrase") && button->IsPseudoClassSet("active");
+	}
+
 	bool SamplerPanel::dropEvent(uint64_t event, const Rml::Element& target)
 	{
 		if (!within(&target, m_root.get()) || m_track == 0)

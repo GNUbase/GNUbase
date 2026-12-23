@@ -871,8 +871,9 @@ namespace gnubase::engine
 			if (warped(clip) && clip.warp.musical)
 			{
 				const time::Ticks insertTicks = project.tempo.toTicks(position, project.sampleRate);
-				const double deltaBeats = definitionBeatAt(project, clip, static_cast<double>(*clip.snapPoint)) -
-					definitionBeatAt(project, clip, 0.0);
+				const double deltaBeats = clip.warp.stretch *
+					(definitionBeatAt(project, clip, static_cast<double>(*clip.snapPoint)) -
+						definitionBeatAt(project, clip, 0.0));
 				const time::Ticks startTicks = std::max<time::Ticks>(
 					0, insertTicks - std::llround(deltaBeats * static_cast<double>(time::g_ticksPerQuarter)));
 				if (track.timeBase == time::TimeBase::Musical)

@@ -23,12 +23,13 @@ namespace Rml
 
 // The Inserts rack shared by the inspector, the mixer strips and the channel settings window (#113,
 // docs/features/plugin-slots.md): one row per plugin slot with its bypass and activate switches, its name, which opens
-// the effect selector for an empty slot or the control panel for a loaded one, its edit button, the split row, and the
-// slot's context menu; a loaded slot's control panel has the Preset Management pop-up, the previous and next program
-// buttons and the A/B settings switch and apply buttons at its top. A .section-header inside the rack's container gets
-// the FX chain preset menu. The effect selector #<prefix>-effect-menu, preset menu #<prefix>-preset-menu, slot context
-// menu #<prefix>-insert-menu and FX chain menu #<prefix>-chain-menu are in the document's body. Use it on the UI
-// thread; the binding, the strings and the root must outlive it.
+// the effect selector for an empty slot or the control panel for a loaded one, its edit button, which opens and closes
+// a hosted plugin's own editor window (#69), the split row, and the slot's context menu; a loaded slot's control panel
+// has the Preset Management pop-up, the previous and next program buttons and the A/B settings switch and apply buttons
+// at its top. A .section-header inside the rack's container gets the FX chain preset menu. The effect selector
+// #<prefix>-effect-menu, preset menu #<prefix>-preset-menu, slot context menu #<prefix>-insert-menu and FX chain menu
+// #<prefix>-chain-menu are in the document's body. Use it on the UI thread; the binding, the strings and the root must
+// outlive it.
 namespace gnubase::ui
 {
 	class StringTable;
@@ -71,6 +72,9 @@ namespace gnubase::ui
 		void requestPresets(uint64_t slot, const std::string& plugin);
 		void fillPresetMenu();
 		void presetMenuClick(Rml::Element& target);
+		void togglePanel(uint64_t slot);
+		void toggleEditor(uint64_t slot);
+		void editorJobEnded(const engine::Json& job);
 		void presetsChanged(const engine::Event& event);
 		void pluginChanged(const engine::Event& event);
 		void historyChanged(const engine::Event& event);
@@ -150,6 +154,8 @@ namespace gnubase::ui
 		engine::Json m_menuParameter;
 		std::string m_menuName;
 		std::set<uint64_t> m_openPanels;
+		std::set<uint64_t> m_openEditors;          // the slots whose plugin's own editor is open
+		std::map<uint64_t, uint64_t> m_editorJobs; // the plugin.openEditor jobs this rack started, and their slots
 		std::map<uint64_t, std::string> m_parametersKey; // per channel, the hosted slots parameter.list is for
 		std::map<uint64_t, engine::Json> m_parameters;   // per channel, parameter.list's parameters
 		std::map<uint64_t, std::string> m_slotStatuses;  // per slot, the status plugin.changed reported last
@@ -161,6 +167,9 @@ namespace gnubase::ui
 		Subscription m_pluginChanged;
 		Subscription m_historyChanged;
 		Subscription m_automationPlays; // automation.values
+		Subscription m_editorOpened;
+		Subscription m_editorClosed;
+		Subscription m_jobFinished;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

@@ -4544,7 +4544,8 @@ namespace gnubase::engine
 				"Builds the processing graph again with the plugins of the slots as they are now. The engine runs it "
 				"on "
 				"its own when a plugin is ready after it was loaded or activated, failed, asked to be restarted or "
-				"asked for a parameter rescan; a slot's audio passes its plugin unchanged until then. Emits "
+				"asked for a parameter rescan, or when a preset or state load changed the keys an instrument names; a "
+				"slot's audio passes its plugin unchanged until then. Emits "
 				"plugin.changed for the slots whose plugin's status changed. Each list plugin.parameters then "
 				"gets carries the generation of the slot's plugin instance it came from. Left out of "
 				"engine.commandLog.",
@@ -4585,10 +4586,13 @@ namespace gnubase::engine
 					const uint64_t slot = channel.instrumentSlot->id;
 					const std::vector<plugins::PluginParameter> parameters = m_slots->pluginParameters(slot);
 					const bool rescanned = rescans.count(slot) != 0;
-					if (parameters.empty() && !rescanned)
+					Json noteNames = Json::array();
+					for (const plugin::NoteName& each : m_slots->noteNames(slot))
+						noteNames.push_back({{"key", each.key}, {"name", each.name}});
+					if (parameters.empty() && !rescanned && noteNames.empty())
 						continue;
 					Json entry = {{"slot", slot}, {"generation", m_slots->slotGeneration(slot)},
-						{"parameters", reportedParametersJson(parameters)}};
+						{"parameters", reportedParametersJson(parameters)}, {"noteNames", std::move(noteNames)}};
 					if (rescanned)
 						entry["rescan"] = true;
 					slots.push_back(std::move(entry));
