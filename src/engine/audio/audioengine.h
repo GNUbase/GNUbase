@@ -456,6 +456,9 @@ namespace gnubase::engine
 		// loseIfStartFails is false: then it stays open and stopped and the start's DeviceError is thrown. While a
 		// device is lost, opens it instead of the fallback that plays. True if the status changed.
 		bool reset(bool loseIfStartFails = true);
+		// Ends recording while no device runs, as the one that recorded or its input is gone: it would go on from a
+		// fallback's input, or as silence, over what is there (#2952).
+		void endRecording();
 		// audio.reconnect: while a fallback plays, only once the lost device is listed as available again, so that
 		// tries don't interrupt the fallback, or every g_uncertainReconnectInterval while it is listed as unavailable
 		// by a backend that doesn't know whether it is there. A listed device that still fails is tried less often,

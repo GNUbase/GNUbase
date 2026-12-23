@@ -117,6 +117,9 @@ transport's record state and the record mode setting.
   recording belongs to the project it was started in (`project.revision`'s `project`, which `recording.add` gets as
   `project`): if another project was opened meanwhile, nothing is added and `recording.failed` says so, and a track
   removed while it recorded is skipped with `recording.failed` while the other tracks' takes are added.
+- **Losing the audio device** ends a recording: the take up to then is kept, and nothing records from the fallback
+  device or once the device returns until recording starts again ([audio-devices.md](audio-devices.md), #2952). Tests:
+  `tests/recording_tests.cpp`, `tests/transport_tests.cpp`.
 - **Waveform while recording** (#2709). While a recording runs, the disk thread appends each block it writes to its
   file's `peaks::PeakRecorder` (`PeakCache::record`), so `media.peaks` answers for the growing file under the temporary
   media id the recorder reports. `recording.get` returns the recording in progress, and the recorder broadcasts

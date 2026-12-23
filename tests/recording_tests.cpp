@@ -2224,3 +2224,102 @@ TEST_CASE("a cycle lap from the right locator counts with punch points inside th
 		if (clip.at("id") == added.at("clips").at(0))
 			CHECK(clip.at("regions").size() == 2);
 }
+
+namespace
+{
+	// Unplugs the dummy device, or plugs it in again, and waits until the engine has lost it, or has it back.
+	void plug(Setup& setup, bool connected)
+	{
+		Client watcher(setup.engine);
+		run(setup.client, "audio.simulateDeviceLoss", {{"connected", connected}});
+		REQUIRE(gnubase::test::waitForEvent(watcher, "audio.changed",
+			[connected](const Json& data) { return data.at("lost").is_null() == connected; }));
+	}
+
+	bool recording(Client& client)
+	{
+		const Json transport = run(client, "transport.get");
+		return transport.at("recording").get<bool>() || transport.at("recordWaiting").get<bool>() ||
+			transport.at("countingIn").get<bool>();
+	}
+}
+
+TEST_CASE("losing the audio device ends the recording, with a fallback device and without one (#2952)", "[integration]")
+{
+	const std::string fallback = GENERATE("none", "default", "dummy");
+	INFO("fallback " << fallback);
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", fallback}});
+	// Replace would cut the take up to the loss if a second one went over it, and the cycle comes back to the punch in.
+	run(client, "transport.set",
+		{{"left", 0}, {"right", 9600}, {"cycle", true}, {"punchIn", true}, {"audioRecordMode", "replace"}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 2400}});
+	run(client, "audio.reset"); // the driver asked for it, and the device opens again: recording goes on
+	CHECK(recording(client));
+	run(client, "audio.render", {{"frames", 2400}});
+	REQUIRE(gnubase::test::waitForEvent(client, "recording.added")); // the take up to the reset
+
+	Client observer(setup.engine);
+	plug(setup, false);
+	REQUIRE(gnubase::test::waitForEvent(client, "recording.added")); // the take up to the loss
+	const std::optional<Json> changed = gnubase::test::waitForEvent(observer, "transport.changed");
+	REQUIRE(changed.has_value());
+	CHECK(changed->at("recording") == false);
+	CHECK(changed->at("playing") == true);
+	CHECK(!recording(client));
+	const std::vector<Json> events = eventsOn(client, setup.track);
+	REQUIRE(events.size() == 2);
+	CHECK(events[1].at("position") == 2400);
+	CHECK(events[1].at("length") == 2400);
+
+	// Playback goes on, on the fallback, and then on the device once it is back, over the punch in: nothing records.
+	if (fallback != "none")
+	{
+		run(client, "audio.render", {{"frames", 9600}});
+		CHECK(run(client, "transport.get").at("position") == 4800);
+		CHECK(!recording(client));
+	}
+	plug(setup, true);
+	run(client, "audio.render", {{"frames", 9600}});
+	CHECK(run(client, "transport.get").at("position") == 4800);
+	CHECK(!recording(client));
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 640}});
+	CHECK(run(client, "recording.get").at("tracks").empty());
+	CHECK(eventsOn(client, setup.track) == events);
+
+	// The next recording is the user's, and records as ever.
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 640}});
+	CHECK(recording(client));
+	CHECK(setup.stop().is_object());
+}
+
+TEST_CASE("losing the audio device while counting in ends the count-in and the recording (#2952)", "[integration]")
+{
+	const std::string fallback = GENERATE("none", "dummy");
+	INFO("fallback " << fallback);
+	Setup setup({{"blockSize", 64}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", fallback}});
+	run(client, "metronome.set", {{"countIn", {{"enabled", true}, {"bars", 1}}}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 640}});
+	REQUIRE(run(client, "transport.get").at("countingIn") == true);
+
+	Client observer(setup.engine);
+	plug(setup, false);
+	const std::optional<Json> changed = gnubase::test::waitForEvent(observer, "transport.changed");
+	REQUIRE(changed.has_value());
+	CHECK(changed->at("playing") == false);
+	CHECK(changed->at("countingIn") == false);
+	plug(setup, true);
+	run(client, "audio.render", {{"frames", 96000 + 640}}); // past where the count-in would have ended
+	const Json transport = run(client, "transport.get");
+	CHECK(transport.at("playing") == false);
+	CHECK(transport.at("position") == 0);
+	CHECK(!recording(client));
+	CHECK(eventsOn(client, setup.track).empty());
+}
