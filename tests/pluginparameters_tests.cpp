@@ -1152,7 +1152,10 @@ TEST_CASE("a plugin gesture that crosses a cycle lap punches out at the right lo
 	INFO(points.dump());
 	const Json* punched = pointAt(points, 1000);
 	REQUIRE(punched != nullptr);
-	CHECK_THAT(punched->at("value").get<double>(), WithinAbs(3.0, 1e-9));
+	// Touch returns to the value from before the gesture, which the lane has from the project's start (#2990).
+	CHECK_THAT(punched->at("value").get<double>(), WithinAbs(0.0, 1e-9));
+	REQUIRE(pointAt(points, 0) != nullptr);
+	CHECK_THAT(pointAt(points, 0)->at("value").get<double>(), WithinAbs(0.0, 1e-9));
 	const Json* written = pointAt(points, 50);
 	REQUIRE(written != nullptr);
 	CHECK_THAT(written->at("value").get<double>(), WithinAbs(3.0, 1e-9));

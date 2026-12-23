@@ -5806,7 +5806,7 @@ TEST_CASE("an arranger jump while playing is a transport jump for a write pass (
 	CAPTURE(continues);
 	// Two arranger events with a gap between them: A 0..9600, B 19200..28800 samples (the arranger track is
 	// linear: positions in samples). Playback is driven offline by audio.render, so every command lands at a
-	// known position.
+	// known position. The first point of the lane is the value from before the first write (#2990).
 	OfflineArranger song(9600, 19200, 28800, "none");
 	run(song.client, "automation.set", {{"continueOnTransportJump", continues}});
 
@@ -5821,19 +5821,19 @@ TEST_CASE("an arranger jump while playing is a transport jump for a write pass (
 		CHECK(song.cursor() == 19200);
 		CHECK(!writing(song.client, song.lane)); // punched out at the jump
 		const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane);
-		REQUIRE(points.size() == 2);
-		CHECK(points[0].position == 2400); // the write in the first event
-		CHECK(points[0].value == -3.0);
-		CHECK(points[1].position == 3600); // where playback was, not where the step went
-		CHECK(points[1].value == -3.0);    // kept: the control is held, latch keeps the last value
-		CHECK(points[1].shape == "step");
+		REQUIRE(points.size() == 3);
+		CHECK(points[1].position == 2400); // the write in the first event
+		CHECK(points[1].value == -3.0);
+		CHECK(points[2].position == 3600); // where playback was, not where the step went
+		CHECK(points[2].value == -3.0);    // kept: the control is held, latch keeps the last value
+		CHECK(points[2].shape == "step");
 		song.render(2000); // the cursor at 21200, in the second event
 		CHECK(song.cursor() == 21200);
 		song.write(-12.0);
 		if (!continues)
 		{
 			CHECK(!writing(song.client, song.lane)); // the control is held across the jump: blocked
-			CHECK(writtenPoints(song.client, song.track, song.lane).size() == 2);
+			CHECK(writtenPoints(song.client, song.track, song.lane).size() == 3);
 			song.release();
 			song.write(-9.0);
 			CHECK(writing(song.client, song.lane));
@@ -5865,21 +5865,21 @@ TEST_CASE("an arranger jump while playing is a transport jump for a write pass (
 		if (!continues)
 		{
 			CHECK(!writing(song.client, song.lane)); // punched out at the turn, blocked: the control is held
-			REQUIRE(points.size() == 2);
-			CHECK(points[0].position == 2400);
-			CHECK(points[0].value == -3.0);
-			CHECK(points[1].position == 9600); // where playback was: the event's end the chain turned at
+			REQUIRE(points.size() == 3);
+			CHECK(points[1].position == 2400);
 			CHECK(points[1].value == -3.0);
+			CHECK(points[2].position == 9600); // where playback was: the event's end the chain turned at
+			CHECK(points[2].value == -3.0);
 		}
 		else
 		{
 			CHECK(writing(song.client, song.lane)); // a new pass where playback went
-			REQUIRE(points.size() == 3);
-			CHECK(points[0].value == -3.0);
-			CHECK(points[1].position == 9600);
-			CHECK(points[1].value == -3.0); // kept: the control is held
-			CHECK(points[2].position == 20000);
-			CHECK(points[2].value == -12.0);
+			REQUIRE(points.size() == 4);
+			CHECK(points[1].value == -3.0);
+			CHECK(points[2].position == 9600);
+			CHECK(points[2].value == -3.0); // kept: the control is held
+			CHECK(points[3].position == 20000);
+			CHECK(points[3].value == -12.0);
 		}
 	}
 }
@@ -5898,13 +5898,13 @@ TEST_CASE(
 	run(song.client, "automation.syncLaps");
 	CHECK(!writing(song.client, song.lane));
 	const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane);
-	REQUIRE(points.size() == 2);
-	CHECK(points[1].position == 9600); // where playback was: the event's end the chain turned at
-	CHECK(points[1].value == -3.0);
+	REQUIRE(points.size() == 3);
+	CHECK(points[2].position == 9600); // where playback was: the event's end the chain turned at
+	CHECK(points[2].value == -3.0);
 	// The control is held: the lane stays blocked until it is released.
 	song.write(-12.0);
 	CHECK(!writing(song.client, song.lane));
-	CHECK(writtenPoints(song.client, song.track, song.lane).size() == 2);
+	CHECK(writtenPoints(song.client, song.track, song.lane).size() == 3);
 	song.release();
 	song.write(-9.0);
 	CHECK(writing(song.client, song.lane));
@@ -5933,14 +5933,14 @@ TEST_CASE("a chain turn that doesn't move playback is no transport jump for a wr
 	CHECK(song.arrangerJumps() == 0); // the chain's end is no jump either
 	song.write(-9.0);
 	CHECK(writing(song.client, song.lane));
-	const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane);
-	REQUIRE(points.size() == 3);
-	CHECK(points[0].position == 2400);
-	CHECK(points[0].value == -3.0);
-	CHECK(points[1].position == 10400); // in the second event, where playback went on without a jump
-	CHECK(points[1].value == -12.0);
-	CHECK(points[2].position == 20400); // past the chain's end
-	CHECK(points[2].value == -9.0);
+	const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane); // [0]: before the write
+	REQUIRE(points.size() == 4);
+	CHECK(points[1].position == 2400);
+	CHECK(points[1].value == -3.0);
+	CHECK(points[2].position == 10400); // in the second event, where playback went on without a jump
+	CHECK(points[2].value == -12.0);
+	CHECK(points[3].position == 20400); // past the chain's end
+	CHECK(points[3].value == -9.0);
 }
 
 TEST_CASE(
@@ -5972,29 +5972,29 @@ TEST_CASE(
 	CHECK(song.cursor() == 21600);
 	CHECK(song.arrangerJumps() == 1);
 	song.write(-12.0); // the next touch finds the turn
-	const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane);
+	const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane); // [0]: before the write
 	if (!continues)
 	{
 		CHECK(!writing(song.client, song.lane)); // punched out at the jump point, blocked: the control is held
-		REQUIRE(points.size() == 3);
-		CHECK(points[0].position == 2400);
-		CHECK(points[0].value == -3.0);
-		CHECK(points[1].position == 7200);
-		CHECK(points[1].value == -6.0);    // written before the jump point
-		CHECK(points[2].position == 9600); // the jump point the chain turned at
-		CHECK(points[2].value == -6.0);
-		CHECK(points[2].shape == "step");
+		REQUIRE(points.size() == 4);
+		CHECK(points[1].position == 2400);
+		CHECK(points[1].value == -3.0);
+		CHECK(points[2].position == 7200);
+		CHECK(points[2].value == -6.0);    // written before the jump point
+		CHECK(points[3].position == 9600); // the jump point the chain turned at
+		CHECK(points[3].value == -6.0);
+		CHECK(points[3].shape == "step");
 	}
 	else
 	{
 		CHECK(writing(song.client, song.lane)); // a new pass where playback went
-		REQUIRE(points.size() == 4);
-		CHECK(points[0].value == -3.0);
-		CHECK(points[1].value == -6.0);
-		CHECK(points[2].position == 9600);
-		CHECK(points[2].value == -6.0); // kept: the control is held
-		CHECK(points[3].position == 21600);
-		CHECK(points[3].value == -12.0);
+		REQUIRE(points.size() == 5);
+		CHECK(points[1].value == -3.0);
+		CHECK(points[2].value == -6.0);
+		CHECK(points[3].position == 9600);
+		CHECK(points[3].value == -6.0); // kept: the control is held
+		CHECK(points[4].position == 21600);
+		CHECK(points[4].value == -12.0);
 	}
 }
 
@@ -6010,7 +6010,8 @@ TEST_CASE("punching out applies spike detection in milliseconds (p. 894)", "[int
 	pass.writeAfter(7200, -3.0);
 	REQUIRE(waitPast(pass.client, pass.cursor() + 1200));
 	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
-	CHECK(pass.values() == std::vector<double>{-3.0, -3.0, -20.0, -3.0, -3.0}); // the last one latches at the punch out
+	// The fader's value before the pass, from the project's start; the last one latches at the punch out.
+	CHECK(pass.values() == std::vector<double>{-12.0, -3.0, -3.0, -20.0, -3.0, -3.0});
 }
 
 TEST_CASE("punching out applies reduction by the parameter's range (p. 894)", "[integration]")
@@ -6026,7 +6027,8 @@ TEST_CASE("punching out applies reduction by the parameter's range (p. 894)", "[
 	REQUIRE(waitPast(pass.client, pass.cursor() + 1200));
 	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
 	CHECK(pass.values() ==
-		(level == 100 ? std::vector<double>{-3.0, -3.0, -3.0} : std::vector<double>{-3.0, -3.1, -3.0, -3.0}));
+		(level == 100 ? std::vector<double>{-12.0, -3.0, -3.0, -3.0}
+					  : std::vector<double>{-12.0, -3.0, -3.1, -3.0, -3.0})); // -12: before the pass
 }
 
 TEST_CASE("in touch mode the parameter returns to the previous value over the return time (p. 894)", "[integration]")
@@ -6088,12 +6090,14 @@ TEST_CASE("parameter.set writes the parameters of write-enabled lanes, the chann
 	REQUIRE(waitPast(pass.client, 9600));
 	run(pass.client, "automation.punchOut", {{"track", pass.track}});
 	const std::vector<Written> gains = writtenPoints(pass.client, pass.track, gain);
-	REQUIRE(gains.size() == 2);
-	CHECK(gains[0].value == 6.0);
-	CHECK(gains[1].value == 6.0); // latched
-	CHECK(gains[1].shape == "step");
-	REQUIRE(writtenPoints(pass.client, pass.track, pass.lane).size() == 2);
-	CHECK(writtenPoints(pass.client, pass.track, pass.lane)[0].value == -3.0);
+	REQUIRE(gains.size() == 3);
+	CHECK(gains[0].value == 0.0); // before the write, from the project's start (#2990)
+	CHECK(gains[0].position == 0);
+	CHECK(gains[1].value == 6.0);
+	CHECK(gains[2].value == 6.0); // latched
+	CHECK(gains[2].shape == "step");
+	REQUIRE(writtenPoints(pass.client, pass.track, pass.lane).size() == 3);
+	CHECK(writtenPoints(pass.client, pass.track, pass.lane)[1].value == -3.0);
 }
 
 namespace

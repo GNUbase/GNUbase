@@ -235,9 +235,11 @@ TEST_CASE("a bus writes its section parameters into lanes while playback runs", 
 		run(output.client, "transport.play");
 		run(output.client, "audio.render", {{"frames", 4800}});
 		run(output.client, "bus.set", {{"bus", output.bus}, {"pre", {{"gain", 3.0}}}});
-		REQUIRE(points(preGain()).size() == 1);
-		CHECK(points(preGain()).at(0).at("value") == 3.0);
-		CHECK(points(preGain()).at(0).at("position") == gnubase::test::ticks(4800));
+		REQUIRE(points(preGain()).size() == 2); // the value before the first write from the project's start (#2990)
+		CHECK(points(preGain()).at(0).at("value") == 0.0);
+		CHECK(points(preGain()).at(0).at("position") == 0);
+		CHECK(points(preGain()).at(1).at("value") == 3.0);
+		CHECK(points(preGain()).at(1).at("position") == gnubase::test::ticks(4800));
 		run(output.client, "history.undo");
 		CHECK(points(preGain()).empty());
 	}
@@ -254,8 +256,9 @@ TEST_CASE("a bus writes its section parameters into lanes while playback runs", 
 		run(output.client, "audio.render", {{"frames", 4800}});
 		run(output.client, "bus.set", {{"bus", output.bus}, {"eq", {{"bands", {{{"band", 2}, {"gain", 4.0}}}}}}});
 		const Json gain = points({{"type", "strip"}, {"parameter", 24}});
-		REQUIRE(gain.size() == 1);
-		CHECK(gain.at(0).at("value") == 4.0);
+		REQUIRE(gain.size() == 2);
+		CHECK(gain.at(0).at("value") == 0.0);
+		CHECK(gain.at(1).at("value") == 4.0);
 		const auto writing = run(output.client, "automation.get").at("writingLanes");
 		CHECK(writing.size() == 1);
 
