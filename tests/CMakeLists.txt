@@ -180,6 +180,7 @@ add_executable(gnubase-tests
 	monitoring_tests.cpp
 	mpeinput_tests.cpp
 	multicore_tests.cpp
+	noteconverter_tests.cpp
 	noteexpression_tests.cpp
 	noteexpression_ui_tests.cpp
 	nudge_tests.cpp

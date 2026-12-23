@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "platform/midi/ump.h"
+#include "pluginhost/noteconverter.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstdint>
+#include <initializer_list>
+#include <vector>
+
+namespace plugin = gnubase::plugin;
+namespace pluginhost = gnubase::pluginhost;
+using Dialect = plugin::NotePortInfo::Dialect;
+using plugin::EventType;
+using plugin::NoteExpression;
+
+namespace
+{
+	plugin::Event note(EventType type, int32_t id, int16_t channel, int16_t key, double value = 0.0)
+	{
+		plugin::Event event;
+		event.offset = 7;
+		event.type = type;
+		event.port = 1;
+		event.noteId = id;
+		event.channel = channel;
+		event.key = key;
+		event.value = value;
+		return event;
+	}
+
+	plugin::Event expression(NoteExpression kind, int32_t id, double value)
+	{
+		plugin::Event event = note(EventType::NoteExpression, id, -1, -1, value);
+		event.expression = plugin::expressionId(kind);
+		return event;
+	}
+
+	plugin::Event midi(uint32_t status, uint32_t data1, uint32_t data2)
+	{
+		plugin::Event event = note(EventType::Midi, -1, -1, -1);
+		event.data[0] = status | (data1 << 8U) | (data2 << 16U);
+		return event;
+	}
+
+	plugin::Event packet(uint32_t word0, uint32_t word1)
+	{
+		plugin::Event event = note(EventType::Midi2, -1, -1, -1);
+		event.data[0] = word0;
+		event.data[1] = word1;
+		return event;
+	}
+
+	// A converter and what it made of the events of one call.
+	struct Converted
+	{
+		pluginhost::NoteConverter converter;
+		plugin::EventList out{pluginhost::NoteConverter::g_maxOutputs, 0, 0};
+
+		explicit Converted(Dialect dialect) : converter(dialect) {}
+
+		// The MIDI 1.0 bytes, the status first: 0x903C64 is a note-on of key 60 with velocity 100 on channel 1.
+		std::vector<uint32_t> bytes(std::initializer_list<plugin::Event> events)
+		{
+			run(events);
+			std::vector<uint32_t> result;
+			for (const plugin::Event& event : out)
+			{
+				CHECK(event.type == EventType::Midi);
+				CHECK(event.offset == 7);
+				CHECK(event.port == 1);
+				const uint32_t word = event.data[0];
+				result.push_back(((word & 0xFFU) << 16U) | (word & 0xFF00U) | ((word >> 16U) & 0xFFU));
+			}
+			return result;
+		}
+
+		// The first two words of the MIDI 2.0 packets.
+		std::vector<std::vector<uint32_t>> packets(std::initializer_list<plugin::Event> events)
+		{
+			run(events);
+			std::vector<std::vector<uint32_t>> result;
+			for (const plugin::Event& event : out)
+			{
+				CHECK(event.type == EventType::Midi2);
+				result.push_back({event.data[0], event.data[1]});
+			}
+			return result;
+		}
+
+		void run(std::initializer_list<plugin::Event> events)
+		{
+			out.clear();
+			for (const plugin::Event& event : events)
+				converter.convert(event, out);
+			CHECK(out.dropped() == 0);
+		}
+	};
+
+	using Bytes = std::vector<uint32_t>;
+	using Packets = std::vector<std::vector<uint32_t>>;
+}
+
+TEST_CASE("a note port gets notes if it takes them, else its preferred dialect or the richest it takes", "[unit]")
+{
+	CHECK(pluginhost::noteDialect(Dialect::Notes | Dialect::Midi, Dialect::Midi) == Dialect::Notes);
+	CHECK(pluginhost::noteDialect(Dialect::Midi | Dialect::MidiMpe, Dialect::Midi) == Dialect::Midi);
+	CHECK(pluginhost::noteDialect(Dialect::Midi | Dialect::MidiMpe, Dialect::Midi2) == Dialect::MidiMpe);
+	CHECK(pluginhost::noteDialect(Dialect::Midi | Dialect::Midi2, Dialect::Notes) == Dialect::Midi2);
+	CHECK(pluginhost::noteDialect(0, Dialect::Midi) == Dialect::Notes);
+}
+
+TEST_CASE("notes become MIDI 1.0 messages", "[unit]")
+{
+	Converted midi1(Dialect::Midi);
+	CHECK(midi1.bytes({note(EventType::NoteOn, 5, 2, 60, 1.0), note(EventType::NoteOn, 6, -1, 64, 0.001)}) ==
+		Bytes{0x923C7F, 0x904001}); // a soft note doesn't become a note-off
+
+	SECTION("a note-off that names only the note id finds its channel and key")
+	{
+		CHECK(midi1.bytes({note(EventType::NoteOff, 5, -1, -1, 0.5)}) == Bytes{0x823C40});
+		CHECK(midi1.bytes({note(EventType::NoteOff, 5, -1, -1, 0.5)}).empty());
+		CHECK(midi1.bytes({note(EventType::NoteOff, -1, 0, 64)}) == Bytes{0x804000});
+	}
+	SECTION("a choke with wildcards ends every note")
+	{
+		CHECK(midi1.bytes({note(EventType::NoteChoke, -1, -1, -1)}) == Bytes{0x823C00, 0x804000});
+	}
+	SECTION("pressure is poly pressure, and what would change the whole channel is dropped")
+	{
+		CHECK(midi1.bytes({expression(NoteExpression::Pressure, 5, 1.0), expression(NoteExpression::Tuning, 5, 1.0),
+				  expression(NoteExpression::Brightness, 5, 1.0), expression(NoteExpression::MidiPitchBend, 5, 1.0)}) ==
+			Bytes{0xA23C7F});
+	}
+	SECTION("a second note on a sounding key ends the first, whose note-off then does nothing")
+	{
+		CHECK(midi1.bytes({note(EventType::NoteOn, 7, 2, 60, 1.0)}) == Bytes{0x823C00, 0x923C7F});
+		CHECK(midi1.bytes({note(EventType::NoteOff, 5, 2, 60)}).empty());
+		CHECK(midi1.bytes({note(EventType::NoteOff, 7, 2, 60)}) == Bytes{0x823C00});
+	}
+	SECTION("MIDI passes as it is, and MIDI 2.0 is scaled down")
+	{
+		CHECK(midi1.bytes({midi(0xB1, 1, 100), midi(0x91, 60, 90), midi(0x91, 60, 0)}) ==
+			Bytes{0xB10164, 0x913C5A, 0x813C00});
+		CHECK(
+			midi1.bytes({packet(0x40E10000, 0x80000000), packet(0x40C10001, 0x05000203), packet(0x20B10164, 0),
+				packet(0x40914000, 0xFFFF0000)}) == Bytes{0xE10040, 0xB10002, 0xB12003, 0xC10500, 0xB10164, 0x91407F});
+	}
+	SECTION("a reset forgets the notes")
+	{
+		midi1.converter.reset();
+		CHECK(midi1.bytes({note(EventType::NoteOff, 5, -1, -1)}).empty());
+	}
+}
+
+TEST_CASE("more notes than there are voices end the oldest ones, so none hangs", "[unit]")
+{
+	Converted midi1(Dialect::Midi);
+	for (int i = 0; i < 128; ++i)
+		midi1.run({note(EventType::NoteOn, i, 0, static_cast<int16_t>(i), 1.0)});
+	CHECK(midi1.bytes({note(EventType::NoteOn, 200, 1, 60, 1.0)}) == Bytes{0x800000, 0x913C7F});
+	CHECK(midi1.bytes({note(EventType::NoteOff, -1, -1, -1)}).size() == 128);
+}
+
+TEST_CASE("notes and their expression become MPE", "[unit]")
+{
+	Converted mpe(Dialect::MidiMpe);
+	// The zone's setup comes once; every note starts on a channel of its own with neutral expression.
+	CHECK(mpe.bytes({note(EventType::NoteOn, 1, 0, 60, 1.0)}) ==
+		Bytes{0xB06500, 0xB06406, 0xB0060F, 0xE10040, 0xD10000, 0xB14A40, 0x913C7F});
+	CHECK(mpe.bytes({note(EventType::NoteOn, 2, 0, 64, 1.0)}) == Bytes{0xE20040, 0xD20000, 0xB24A40, 0x92407F});
+
+	SECTION("tuning, pressure and brightness go to the note's channel")
+	{
+		CHECK(mpe.bytes({expression(NoteExpression::Tuning, 2, 24.0), expression(NoteExpression::Tuning, 1, -48.0),
+				  expression(NoteExpression::Tuning, 1, 60.0), expression(NoteExpression::Pressure, 2, 1.0),
+				  expression(NoteExpression::Brightness, 1, 0.5), expression(NoteExpression::Pan, 1, 0.5)}) ==
+			Bytes{0xE20060, 0xE10000, 0xE17F7F, 0xD27F00, 0xB14A40});
+	}
+	SECTION("a channel's messages go to the whole zone, and poly pressure to its note")
+	{
+		CHECK(mpe.bytes({midi(0xB0, 1, 100), midi(0xE3, 0, 64), midi(0xA0, 64, 90)}) ==
+			Bytes{0xB00164, 0xE00040, 0xD25A00});
+	}
+	SECTION("a free channel is the one unused for longest, and with none free the channel with the fewest notes")
+	{
+		CHECK(mpe.bytes({note(EventType::NoteOff, 1, -1, -1)}) == Bytes{0x813C00});
+		CHECK(mpe.bytes({note(EventType::NoteOn, 3, 0, 67, 1.0)}).back() == 0x93437F);
+		for (int i = 0; i < 13; ++i)
+			mpe.run({note(EventType::NoteOn, 10 + i, 0, static_cast<int16_t>(70 + i), 1.0)});
+		CHECK(mpe.bytes({note(EventType::NoteOn, 40, 0, 30, 1.0)}).back() == 0x921E7F);
+	}
+	SECTION("a reset sets the zone up again")
+	{
+		mpe.converter.reset();
+		CHECK(mpe.bytes({midi(0xB0, 1, 100)}) == Bytes{0xB06500, 0xB06406, 0xB0060F, 0xB00164});
+	}
+}
+
+TEST_CASE("notes and their expression become MIDI 2.0 packets", "[unit]")
+{
+	Converted midi2(Dialect::Midi2);
+	plugin::Event on = note(EventType::NoteOn, 5, 2, 60, 1.0);
+	on.data[0] = plugin::packNoteAttribute(0x11, 0xA000);
+	CHECK(midi2.packets({on}) == Packets{{0x40923C11, 0xFFFFA000}});
+	CHECK(midi2.packets({expression(NoteExpression::Tuning, 5, 0.0), expression(NoteExpression::Tuning, 5, 48.0),
+			  expression(NoteExpression::Pressure, 5, 1.0), expression(NoteExpression::Volume, 5, 0.25),
+			  expression(NoteExpression::Pan, 5, 0.5), expression(NoteExpression::Expression, 5, 0.0),
+			  expression(NoteExpression::Brightness, 5, 1.0), expression(NoteExpression::Vibrato, 5, 1.0)}) ==
+		Packets{{0x40623C00, 0x80000000}, {0x40623C00, 0xFFFFFFFF}, {0x40A23C00, 0xFFFFFFFF}, {0x40023C07, 0x80000000},
+			{0x40023C0A, 0x80000000}, {0x40023C0B, 0}, {0x40023C4A, 0xFFFFFFFF}, {0x40023C4D, 0xFFFFFFFF}});
+	CHECK(midi2.packets({note(EventType::NoteOff, 5, -1, -1, 1.0)}) == Packets{{0x40823C00, 0xFFFF0000}});
+	// MIDI 1.0 messages are scaled up, and other packets pass as they are.
+	CHECK(midi2.packets({midi(0xB1, 7, 127), midi(0xE1, 0, 64), midi(0xC1, 5, 0), midi(0xD1, 64, 0),
+			  packet(0x40210102, 0x12345678)}) ==
+		Packets{{0x40B10700, 0xFFFFFFFF}, {0x40E10000, 0x80000000}, {0x40C10000, 0x05000000}, {0x40D10000, 0x80000000},
+			{0x40210102, 0x12345678}});
+}
+
+TEST_CASE("events that aren't for a note port are not converted", "[unit]")
+{
+	Converted midi1(Dialect::Midi);
+	plugin::Event foreign = note(EventType::NoteOn, 1, 0, 60, 1.0);
+	foreign.space = 9;
+	CHECK(midi1.bytes({foreign, note(EventType::ParamValue, 1, 0, 60, 1.0), note(EventType::NoteOn, 1, 0, -1, 1.0)})
+			.empty());
+}
