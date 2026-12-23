@@ -1831,6 +1831,7 @@ namespace gnubase::app
 	{
 		m_keys.bind({"Backspace", "edit.delete", engine::Json::object(), "project"});
 		addAudioFunctions();
+		addAudioProcesses();
 		m_keys.bind({"Backspace", "sampleEditor.delete", engine::Json::object(), "sampleEditor"});
 		for (const ProjectCommand& command : g_trackCommands)
 		{
@@ -3936,6 +3937,8 @@ namespace gnubase::app
 						if (ui::Window* window = m_shell.find(m_sampleEditor.window))
 							m_keys.run(command, engine::Json::object(), *window, nullptr);
 					});
+		// The Process section's Processes menu, whose items are UI commands.
+		m_windowMenus[window.id()] = std::make_unique<ui::MainMenu>(m_keys, *m_shell.find(window.id()), *document);
 	}
 
 	void AppUi::followEditor(const engine::Json& view)
@@ -4750,8 +4753,8 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the dialog " + file.u8string());
 		// The attributes with ids of the project's objects. The articulation map setup follows project.reset itself,
 		// dropping its track.
-		constexpr std::array<std::string_view, 7> ids = {
-			"below", "destination", "notes", "parts", "send", "track", "tracks"};
+		constexpr std::array<std::string_view, 9> ids = {
+			"below", "clips", "destination", "events", "notes", "parts", "send", "track", "tracks"};
 		bool forObjects = false;
 		for (const auto& [attribute, value] : attributes)
 		{

@@ -473,6 +473,22 @@ namespace gnubase::app
 		void addAudioFunctions();
 		bool runAudioFunction(const std::string& command, ui::Window& window, Rml::Element* zone);
 		bool poolAudioTarget(ui::Window& window, Rml::Element* zone);
+		// Audio > Processes (#2867, docs/features/offline-processing.md, appaudioprocesses.cpp): what they work on, the
+		// sample editor's event with its range, the pool's selected clips, or the selected audio events of the focused
+		// audio part editor or else of the project window.
+		struct ProcessTarget
+		{
+			std::vector<uint64_t> events;
+			std::vector<uint64_t> clips;
+			std::pair<int64_t, int64_t> range; // clip frames, empty without one
+		};
+		ProcessTarget processTarget(ui::Window& window, Rml::Element* zone);
+		// The target's clips in the event display's project, each once.
+		std::vector<const engine::Json*> processClips(const ProcessTarget& target) const;
+		// Whether a process of clip.addProcess, or remove, applies to the target: Stereo Flip to stereo clips only,
+		// remove when one of them is processed.
+		bool canProcess(const std::string& process, const ProcessTarget& target) const;
+		void addAudioProcesses();
 		// Runs a project command (g_projectCommands) where it was pressed: an audio function, the sample editor's
 		// process commands, Delete on selected markers, time signature or arranger events, Mute and Unmute on the
 		// focused key editor's selected notes (#2342), the event display's actions otherwise.
@@ -650,6 +666,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_autoFades;           // the open auto fades dialog's document
 		Rml::ObserverPtr<Rml::Element> m_missingFiles;        // the open Resolve Missing Files dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addTrack;            // the open add track dialog's document
+		Rml::ObserverPtr<Rml::Element> m_audioProcess;        // the open audio process dialog's document
 		Rml::ObserverPtr<Rml::Element> m_splitToMono;         // the open split to mono dialog's document
 		Rml::ObserverPtr<Rml::Element> m_mergeToMultiChannel; // the open merge to multichannel dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addRack;             // the open rack instrument dialog

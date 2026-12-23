@@ -76,6 +76,8 @@ namespace gnubase::ui
 		void setTool(AudioPartTool tool);
 		// The editor's focus zone: the key commands bound to it act on this editor.
 		Rml::Element* zone() const { return m_root.get(); }
+		// The selected events, by id.
+		const std::vector<uint64_t>& selection() const { return m_selection; }
 		// The Nudge category's key command (edit.nudgeLeft, ...) as the toolbar button's action, or none.
 		static std::optional<std::string> nudgeAction(const std::string& command);
 		bool canNudge() const; // an editable event is selected

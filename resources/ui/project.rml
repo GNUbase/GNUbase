@@ -526,6 +526,24 @@
 		<menuitem command="audio.eventsToPart" data-i18n="menu.audio.eventsToPart">Events to Part</menuitem>
 		<menuitem command="audio.dissolvePart" data-i18n="menu.audio.dissolvePart">Dissolve Part</menuitem>
 		<menuseparator/>
+		<!-- Offline processing (reference manual pp. 575-595, docs/features/offline-processing.md) -->
+		<menuitem data-i18n-help="help.audioProcesses" help-link="offline-processing.md" id="audio-processes-submenu"><span data-i18n="menu.audio.processes">Processes</span>
+			<menu>
+				<menuitem command="audio.processFadeIn" data-i18n="audioProcess.fadeIn">Fade In</menuitem>
+				<menuitem command="audio.processFadeOut" data-i18n="audioProcess.fadeOut">Fade Out</menuitem>
+				<menuitem command="audio.processGain" data-i18n="audioProcess.gain">Gain</menuitem>
+				<menuitem command="audio.processInvertPhase" data-i18n="audioProcess.invertPhase">Invert Phase</menuitem>
+				<menuitem command="audio.processNormalize" data-i18n="audioProcess.normalize">Normalize</menuitem>
+				<menuitem command="audio.processPitchShift" data-i18n="audioProcess.pitchShift">Pitch Shift</menuitem>
+				<menuitem command="audio.processRemoveDcOffset" data-i18n="audioProcess.dcOffset">Remove DC Offset</menuitem>
+				<menuitem command="audio.processReverse" data-i18n="audioProcess.reverse">Reverse</menuitem>
+				<menuitem command="audio.processSilence" data-i18n="audioProcess.silence">Silence</menuitem>
+				<menuitem command="audio.processStereoFlip" data-i18n="audioProcess.stereoFlip">Stereo Flip</menuitem>
+			</menu>
+		</menuitem>
+		<menuitem command="audio.removeProcessing" data-i18n="audioProcess.remove">Remove Processing</menuitem>
+		<menuitem command="audio.makeProcessingPermanent" data-i18n="audioProcess.makePermanent">Make Processing Permanent</menuitem>
+		<menuseparator/>
 		<!-- Invert Phase On/Off (reference manual pp. 276-277, docs/features/parts-and-events.md) -->
 		<menuitem command="audio.invertPhase" data-i18n="menu.audio.invertPhaseOnOff">Invert Phase On/Off</menuitem>
 		<menuseparator/>
