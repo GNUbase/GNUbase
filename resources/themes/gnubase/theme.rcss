@@ -1062,7 +1062,7 @@
 	{
 		background-color: #ff527026;
 	}
-	.event-display .automation-lane.writing .automation-curve
+	.event-display .automation-lane.writing .automation-curve, .event-display .automation-lane.writing .trim-curve
 	{
 		stroke-color: #ff5270;
 	}
@@ -1097,6 +1097,16 @@
 	.event-display .automation-lane.off.trimmed .automation-curve
 	{
 		stroke-color: #aeb7d066;
+	}
+	.event-display .trim-curve
+	{
+		color: #f1f4ff;
+		stroke-color: #ffc44d;
+	}
+	.event-display .automation-lane.off .trim-curve
+	{
+		color: #aeb7d0;
+		stroke-color: #aeb7d0;
 	}
 	.event-display .static-value
 	{

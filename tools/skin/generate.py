@@ -1087,7 +1087,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # An automation track that is written turns red, with its curve (reference manual p. 872, #2461)
         (".track-list .automation-row.writing", {"background-color": c["danger"] + "40"}),
         (".event-display .automation-lane.writing", {"background-color": c["danger"] + "26"}),
-        (".event-display .automation-lane.writing .automation-curve", {"stroke-color": c["danger"]}),
+        (".event-display .automation-lane.writing .automation-curve, .event-display .automation-lane.writing .trim-curve",
+         {"stroke-color": c["danger"]}),
         (".event-display .automation-lane", {"background-color": c["surface"] + "80",
                                              "border-top-width": f"{widths['hairline']}dp",
                                              "border-top-color": c["border"]}),
@@ -1099,6 +1100,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                                                    "stroke-color": c["textMuted"]}),
         (".event-display .automation-lane.off .trimmed-curve", {"stroke-color": c["textMuted"]}),
         (".event-display .automation-lane.off.trimmed .automation-curve", {"stroke-color": c["textMuted"] + "66"}),
+        # The trim curve that the tools edit while Trim is on (p. 888), over the curve it trims
+        (".event-display .trim-curve", {"color": c["text"], "stroke-color": c["warning"]}),
+        (".event-display .automation-lane.off .trim-curve", {"color": c["textMuted"],
+                                                             "stroke-color": c["textMuted"]}),
         (".event-display .static-value", {"stroke-color": c["text"], "stroke-width": f"{widths['hairline']}dp"}),
         # The curve a channel plays through the VCA faders that control it (docs/features/link-groups.md)
         (".event-display .combined-curve", {"stroke-color": c["accent"], "stroke-width": f"{widths['hairline']}dp"}),
