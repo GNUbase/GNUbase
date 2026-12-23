@@ -42,6 +42,9 @@ namespace gnubase::engine
 	// How far back the graph's fed audio reaches in a chunk, in device frames, which is the most record offset it
 	// makes up for: what a track records arrives there, and is read that many frames back (Recorder::process).
 	inline constexpr int64_t g_graphDelay = 16384;
+	// The longest latency of an input bus of its own that recordings adjust for (Recorder::process): look-aheads of
+	// about a millisecond, one for each bus from a child bus up.
+	inline constexpr int64_t g_maxInputLatency = 4096;
 
 	// A record-enabled audio track: the chunk channels each channel of its file records, or -1 for silence: the
 	// device input ports of its input bus, or the graph channels of what the channel or output bus it records plays.
@@ -245,14 +248,19 @@ namespace gnubase::engine
 		// where it is played: each frame of them is kept until a chunk reads it offset frames later. graphInputs names
 		// processed device-input feeds, which already incurred device latency and are read without that extra delay.
 		// graphLatencies gives the path latency of each graph feed, which is subtracted from the delay the graph feed
-		// is read back by when recordings follow the graph's latency (#71); zero or none for no adjustment.
+		// is read back by when recordings follow the graph's latency (#71); zero or none for no adjustment. A
+		// device-input feed can't be read before it arrives: everything is recorded inputDelay frames (at most
+		// g_maxInputLatency) later, with the device's inputs and the other feeds read back as much further. It is the
+		// longest latency of any input bus that a track could record, armed or not, as a change of it splits the takes
+		// of a running recording.
 		// What came in at all MIDI inputs goes into a retrospective buffer of its own, that of channel 0 (Insert from
 		// All MIDI Inputs, #641).
 		void process(const audio::DeviceBlock& block, const PlayedPositions& played, int64_t offset,
 			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs,
 			const float* const* graph = nullptr, size_t graphSources = 0,
 			const std::bitset<g_graphChannels>& graphInputs = {},
-			const std::array<uint32_t, g_graphChannels>* graphLatencies = nullptr, int64_t midiLatency = 0) noexcept;
+			const std::array<uint32_t, g_graphChannels>* graphLatencies = nullptr, int64_t midiLatency = 0,
+			int64_t inputDelay = 0) noexcept;
 
 		// Command thread, while it calls process itself (an offline render): if the chunks the audio thread sent fill
 		// half the pool, waits until the disk thread has handled all of them, so that no block finds the pool empty.
@@ -396,9 +404,10 @@ namespace gnubase::engine
 		void resetHistory();
 		// Audio thread: hands frames frames from offset in the block on, or false if no chunk is free.
 		bool send(const audio::DeviceBlock& block, uint32_t offset, uint32_t frames, time::Samples position) noexcept;
-		// Audio thread: keeps what the graph feeds the tracks that record a channel or an output bus for the frames of
-		// the block, for the chunks that read it the send delay back.
-		void keepGraph(uint64_t position, uint32_t frames, const float* const* graph, size_t sources) noexcept;
+		// Audio thread: keeps channels of the block's audio, the device's inputs or what the graph feeds the tracks
+		// that record a channel or a bus, in the rings from first on, for the chunks that read them some frames back.
+		void keep(
+			uint64_t position, uint32_t frames, const float* const* audio, size_t channels, size_t first) noexcept;
 		void processMidi(const audio::DeviceBlock& block, const PlayedPositions& played,
 			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, int64_t midiLatency) noexcept;
 		bool sendMidi(const audio::DeviceBlock& block, const PlayedPositions& played,
@@ -432,12 +441,15 @@ namespace gnubase::engine
 		// recorded.
 		time::Samples m_midiNext = -1;
 		uint64_t m_midiNextFrame = 0; // ... at this device frame
-		// The graph's fed audio: its frames per channel, a power of two, and the record offset send reads it back by.
+		// The kept audio: its frames per channel, a power of two, and the record offset send reads the graph's back by.
 		size_t m_graphStride = 0;
 		int64_t m_sendDelay = 0;
 		std::array<uint32_t, g_graphChannels> m_graphLatencies{};
 		std::bitset<g_graphChannels> m_graphInputs; // device input feeds are read without the graph send delay
-		std::vector<float> m_graph; // g_graphChannels rings of m_graphStride frames, one after the other
+		// Rings of m_graphStride frames, one after the other: the device's m_channels inputs, then the
+		// g_graphChannels.
+		std::vector<float> m_graph;
+		int64_t m_inputDelay = 0; // how far back the device's inputs are read
 		std::atomic<bool> m_armed{false};
 		std::atomic<bool> m_midiArmed{false};
 		std::atomic<uint64_t> m_dropped{0};

@@ -429,9 +429,14 @@ namespace gnubase::ui
 			R"(<button class="ruler-format list-ruler-format icon-only" menu="list-ruler-format-menu" )"
 			R"(title="Ruler Time Format"><svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			R"(<div class="list-value-lane"/></div>)"
-			R"(<div class="list-editor-body"><div class="list-editor-rows"/>)"
+			R"(<div class="list-editor-events"><div class="list-editor-body"><div class="list-editor-rows"/>)"
 			R"(<div class="list-row list-filler">)" +
-			spacers + R"(<div class="list-event-lane"/><div class="list-value-lane"/></div></div>)");
+			spacers +
+			R"(<div class="list-event-lane"/><div class="list-value-lane"/></div></div>)"
+			// The project cursor (p. 1245), over the body in the rows' columns, so that it lies on the ruler's axis.
+			R"(<div class="list-row list-cursor-row">)" +
+			spacers +
+			R"(<div class="list-event-lane"><div class="project-cursor"/></div><div class="list-value-lane"/></div></div>)");
 		// A right click in the ruler opens the ruler time format menu too (pp. 69, 1132).
 		if (Rml::Element* ruler = root.QuerySelector(".list-ruler"))
 			ruler->SetAttribute("contextmenu", "list-ruler-format-menu");
@@ -1127,6 +1132,7 @@ namespace gnubase::ui
 			if (m_lengths[at] > 0)
 				event->SetProperty(Rml::PropertyId::Width, percent(static_cast<double>(m_lengths[at]) / range * 100.0));
 		}
+		placeCursor();
 	}
 
 	bool ListEditor::showCursor()
@@ -1137,16 +1143,36 @@ namespace gnubase::ui
 			return false;
 		// The rows shown are in playback order: the last one that starts at the cursor or before it.
 		const time::Ticks cursor = m_time.tempo.toTicks(m_cursor, m_time.sampleRate);
+		const bool line = placeCursor();
 		const bool chord = showChord(cursor);
 		const int at =
 			static_cast<int>(std::upper_bound(m_starts.begin(), m_starts.end(), cursor) - m_starts.begin()) - 1;
 		if (at == m_atCursor)
-			return chord;
+			return chord || line;
 		if (Rml::Element* old = rows->GetChild(m_atCursor))
 			old->SetClass("at-cursor", false);
 		if (Rml::Element* row = rows->GetChild(at))
 			row->SetClass("at-cursor", true);
 		m_atCursor = at;
+		return true;
+	}
+
+	bool ListEditor::placeCursor()
+	{
+		Rml::Element* line =
+			m_root.get() != nullptr ? m_root.get()->QuerySelector(".list-cursor-row .project-cursor") : nullptr;
+		if (line == nullptr)
+			return false;
+		const time::Ticks cursor = m_time.tempo.toTicks(m_cursor, m_time.sampleRate);
+		const double share = static_cast<double>(cursor - m_zoom.from()) / static_cast<double>(m_zoom.length());
+		if (share == m_cursorShare)
+			return false;
+		m_cursorShare = share;
+		const bool off = share < 0.0 || share > 1.0;
+		if (off && line->IsClassSet("off"))
+			return false; // away as before: nothing to draw
+		setClass(line, "off", off);
+		line->SetProperty(Rml::PropertyId::Left, percent(share * 100.0));
 		return true;
 	}
 

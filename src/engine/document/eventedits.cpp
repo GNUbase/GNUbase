@@ -2592,6 +2592,15 @@ namespace gnubase::engine
 			{
 				if (!contains(tracks, lane.track))
 					continue;
+				// A gap plays the value it is filled with, not that value trimmed; lanes without one keep their trim.
+				if (!lane.trim.empty())
+				{
+					const std::vector<AutomationPoint> played = playedCurve(project, lane);
+					if (std::adjacent_find(played.begin(), played.end(),
+							[](const AutomationPoint& end, const AutomationPoint& next)
+							{ return end.terminator && next.position.value != end.position.value; }) != played.end())
+						freezeLaneTrim(project, lane);
+				}
 				std::vector<AutomationPoint*> sorted;
 				sorted.reserve(lane.points.size());
 				for (auto& [id, point] : lane.points)
@@ -3722,8 +3731,12 @@ namespace gnubase::engine
 			return copied;
 		}
 
-		AutomationClipboard copyAutomation(const Project& project, CommandContext& context)
+		AutomationClipboard copyAutomation(const Project& edited, CommandContext& context)
 		{
+			// What the lanes play, trim curves frozen into the points of a copy of the project, as copyRange (#2485).
+			Project project = edited;
+			for (auto& [id, lane] : project.automation)
+				freezeLaneTrim(project, lane);
 			const std::vector<const AutomationLane*> lanes = lanesToCopy(project, context.parameters());
 			const auto [start, end] = startAndEnd(context);
 			require(start >= 0 && end >= start, "the range must start at or after 0 and not end before its start");
@@ -3942,6 +3955,7 @@ namespace gnubase::engine
 				if (const std::optional<AutomationTarget> target = parameterOn(project, *copied, track))
 				{
 					AutomationLane& lane = laneFor(project, track, *target, context);
+					freezeTrimBeforeEdit(project, lane, context); // the copy plays what it was, not trimmed again
 					pasteCopiedLane(project, lane, copied->lane, shift, end, context);
 					pasted.push_back(lane.id);
 				}
@@ -4634,7 +4648,9 @@ namespace gnubase::engine
 				"channel's CC 7 and CC 10 lanes that play on its MIDI channel get its midiVolume and midiPan "
 				"(channel.set, 0 to "
 				"1 as the lane's values) when they are set, and other lanes of MIDI controllers, pitch bend and "
-				"pressure, which have no static value, keep the terminator's value. Gaps before a lane's first and "
+				"pressure, which have no static value, keep the terminator's value. A lane with a gap to fill gets "
+				"its trim curve frozen first (automation.freezeTrim), so that the gap plays that value; lanes without "
+				"one keep theirs. Gaps before a lane's first and "
 				"after its last point (virgin territory, automation.set) stay. Returns how many gaps it filled; with "
 				"none it changes nothing and leaves no undo step.",
 				schema({{"tracks", {{"type", "array"}, {"items", integer()}}}, {"currentValue", {{"type", "boolean"}}}},
@@ -4954,7 +4970,8 @@ namespace gnubase::engine
 				"Copies the automation " + between +
 					" for automation.paste: of every track (Copy Automation of All Tracks), of tracks (ids, Copy "
 					"Automation of Selected Tracks) or of lanes (ids, Copy Automation of Selected Parameters), each "
-					"lane with points with the curve's values at the range's edges. It has a clipboard of its own, "
+					"lane with points with the curve's values at the range's edges, as it plays with its trim curve. "
+					"It has a clipboard of its own, "
 					"apart from range.copy's, which a new or loaded project empties. Changes nothing in the project. "
 					"Returns how many lanes it copied, which the event automation.copied has too.",
 				schema({{"start", integer()}, {"end", integer()}, {"tracks", events()}, {"lanes", events()}}, {}),
@@ -4978,7 +4995,9 @@ namespace gnubase::engine
 					"has, adding their lanes: a plugin's needs the same plugin in the slot at the same place, an "
 					"instrument's the same instrument; the others are left out. A shorter range cuts the copy at the "
 					"curve's value there, in a longer one its last value "
-					"holds up to the end. A copy made at another sample rate than the project's is refused. Returns "
+					"holds up to the end. A lane it lands in gets its trim curve frozen first (automation.freezeTrim), "
+					"also with Trim on, so that it plays what was copied. A copy made at another sample rate than the "
+					"project's is refused. Returns "
 					"the lanes it pasted into.",
 				schema({{"start", integer()}, {"end", integer()}, {"tracks", events()}, {"lanes", events()},
 						   {"targets",

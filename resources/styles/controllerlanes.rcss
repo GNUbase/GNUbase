@@ -85,11 +85,19 @@
 	display: none;
 }
 
+/* A block around the row of its header and area, for the frame over it (.controller-lane-frame). */
 .controller-lane
+{
+	display: block;
+	position: relative;
+	height: 64dp;
+}
+
+.controller-lane-row
 {
 	display: flex;
 	flex-direction: row;
-	height: 64dp;
+	height: 100%;
 }
 
 .controller-lane-header
@@ -189,8 +197,8 @@ menuitem.has-events > svg.lane-events
 
 /* The handle between two controller events that double-clicking changes the curve type of (#737, reference manual
    p. 1181): code places it halfway between the events, in percent of the area, and it shows while the mouse is over
-   it; the themes color it. Only the object selection tool takes its presses, so the other tools' presses reach the
-   lane underneath. */
+   it or drags it; the themes color it. Only the object selection tool takes its presses, so the other tools' presses
+   reach the lane underneath. A drag element, so that the drag of a ramp's handle goes on outside the lanes too. */
 .controller-curve-handle
 {
 	position: absolute;
@@ -203,6 +211,7 @@ menuitem.has-events > svg.lane-events
 	opacity: 0;
 	cursor: pointer;
 	pointer-events: none;
+	drag: drag;
 }
 
 .key-editor[tool=objectSelection] .controller-curve-handle
@@ -210,7 +219,7 @@ menuitem.has-events > svg.lane-events
 	pointer-events: auto;
 }
 
-.controller-curve-handle:hover
+.controller-curve-handle:hover, .controller-curve-handle:active
 {
 	opacity: 1;
 }
@@ -412,19 +421,16 @@ menuitem.has-events > svg.lane-events
    directions and attributes in percent of the area's width; a reset (.reset) is as wide as this gives it. */
 .controller-lane[lane-kind=articulations]
 {
-	display: block;
-	position: relative;
 	height: auto;
 	min-height: 14dp;
 }
 
-.controller-lane-row
+.controller-lane[lane-kind=articulations] .controller-lane-row
 {
-	display: flex;
-	flex-direction: row;
+	height: auto;
 }
 
-/* The frame of the lane with the keyboard focus (#1688), over the lane, as the docking zones' frame, so that it takes
+/* The frame of the lane with the keyboard focus (#1688, #2866), over the lane, as the docking zones' frame, so that it takes
    no room from the area, which lines up with the other lanes' areas; the themes draw it. The lane is a block around
    the row of its header and area, as RmlUi gives an absolute child of a flex box as tall as its content no height. */
 .controller-lane-frame

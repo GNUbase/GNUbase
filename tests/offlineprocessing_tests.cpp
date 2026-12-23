@@ -99,25 +99,37 @@ namespace
 			return run("clip.addProcess", parameters);
 		}
 
-		Json clipJson()
+		// The project's item of a list, such as clips, with an ID.
+		Json item(const std::string& list, int64_t id)
 		{
 			const Json project = call("project.get");
-			for (const Json& item : project.at("clips"))
-				if (item.at("id") == clip)
-					return item;
-			FAIL("no clip");
+			for (const Json& each : project.at(list))
+				if (each.at("id") == id)
+					return each;
+			FAIL("no item " << id << " in " << list);
 		}
 
-		// The audio the clip plays now.
-		test::Audio played()
+		Json clipJson() { return item("clips", clip); }
+		int64_t clipOf(int64_t audioEvent) { return item("audioEvents", audioEvent).at("clip").get<int64_t>(); }
+
+		// Another event that plays the clip.
+		int64_t share()
 		{
-			const int64_t media = clipJson().at("media").get<int64_t>();
-			const Json project = call("project.get");
-			for (const Json& item : project.at("media"))
-				if (item.at("id") == media)
-					return test::readWav(item.at("path").get<std::string>());
-			FAIL("no media");
+			return call("audioEvent.add",
+				{{"track", track}, {"clip", clip}, {"position", 96000}, {"offset", 0}, {"length", g_frames}})
+				.at("event")
+				.at("id")
+				.get<int64_t>();
 		}
+
+		// The audio a clip plays now.
+		test::Audio playedBy(int64_t id)
+		{
+			const auto media = item("clips", id).at("media").get<int64_t>();
+			return test::readWav(item("media", media).at("path").get<std::string>());
+		}
+
+		test::Audio played() { return playedBy(clip); }
 
 		int64_t processId(size_t index) { return clipJson().at("processes").at(index).at("id").get<int64_t>(); }
 		size_t steps() { return call("history.get").at("steps").size(); }
@@ -763,4 +775,172 @@ TEST_CASE("a backup has a processed clip's source and last rendering, none befor
 	f.call("project.load", {{"path", result.at("file")}});
 	CHECK(f.call("project.get").at("media").size() == 2);
 	CHECK(test::compareAudio(f.played(), processed, 0.0F).equal);
+}
+
+TEST_CASE("a process for one event of a shared clip gives it a new version, or changes all copies", "[integration]")
+{
+	const test::Audio audio = ramp();
+	test::Audio reversed = audio;
+	std::reverse(reversed.samples.begin(), reversed.samples.end());
+	Fixture f(audio);
+	const int64_t other = f.share();
+	f.call("clip.addRegion", {{"clip", f.clip}, {"start", 100}, {"end", 200}});
+	const Json before = f.call("project.get");
+	const size_t steps = f.steps();
+	Json parameters = {{"event", f.event}, {"type", "reverse"}};
+	CHECK(f.fails("clip.addProcess", parameters) == "choose sharedCopies: newVersion or all");
+
+	SECTION("newVersion")
+	{
+		parameters["sharedCopies"] = "newVersion";
+		const Json result = f.run("clip.addProcess", parameters);
+		const int64_t version = f.clipOf(f.event);
+		CHECK(version != f.clip);
+		CHECK(result.at("clip") == version);
+		CHECK(f.playedBy(version).samples == reversed.samples);
+		CHECK(f.item("clips", version).at("sourceMedia") == f.original);
+		// The other event plays the clip as it was, whose region the new version has a copy of.
+		CHECK(f.clipOf(other) == f.clip);
+		CHECK(f.clipJson() == before.at("clips").at(0));
+		CHECK(f.played().samples == audio.samples);
+		const Json region = f.item("clips", version).at("regions").at(0);
+		CHECK(region.at("start") == 100);
+		CHECK(region.at("id") != f.clipJson().at("regions").at(0).at("id"));
+	}
+	SECTION("all")
+	{
+		parameters["sharedCopies"] = "all";
+		CHECK(f.run("clip.addProcess", parameters).at("clip") == f.clip);
+		CHECK(f.clipOf(f.event) == f.clip);
+		CHECK(f.clipOf(other) == f.clip);
+		CHECK(f.played().samples == reversed.samples);
+	}
+
+	CHECK(f.steps() == steps + 1);
+	const Json after = f.call("project.get");
+	f.call("history.undo");
+	CHECK(f.call("project.get").at("clips") == before.at("clips"));
+	CHECK(f.call("project.get").at("audioEvents") == before.at("audioEvents"));
+	f.call("history.redo");
+	CHECK(f.call("project.get").at("clips") == after.at("clips"));
+	CHECK(f.call("project.get").at("audioEvents") == after.at("audioEvents"));
+}
+
+TEST_CASE("one event's processes change in a new version, while the other copies keep theirs", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	const int64_t other = f.share();
+	f.add("gain", {{"gain", -6.0}});
+	f.add("reverse");
+	const Json before = f.clipJson();
+	const std::vector<float> processed = f.played().samples;
+	const Json newVersion = {{"event", f.event}, {"sharedCopies", "newVersion"}};
+	const auto with = [&](const Json& more)
+	{
+		Json parameters = newVersion;
+		parameters.update(more);
+		return parameters;
+	};
+
+	SECTION("remove")
+	{
+		f.run("clip.removeProcess", with({{"all", true}}));
+		CHECK(f.playedBy(f.clipOf(f.event)).samples == audio.samples);
+	}
+	SECTION("change")
+	{
+		const Json result =
+			f.run("clip.setProcess", with({{"process", f.processId(1)}, {"bypass", true}})).at("processes");
+		CHECK(near(f.playedBy(f.clipOf(f.event)), times(audio, static_cast<float>(std::pow(10.0, -6.0 / 20.0)))));
+		// The new version's processes have IDs of their own, which its next edit takes.
+		CHECK(result.at(0).at("id") != f.processId(0));
+		CHECK(result.at(1).at("id") != f.processId(1));
+		f.run("clip.removeProcess", {{"event", f.event}, {"process", result.at(0).at("id")}});
+		CHECK(f.playedBy(f.clipOf(f.event)).samples == audio.samples);
+	}
+	SECTION("move")
+	{
+		f.run("clip.moveProcess", with({{"process", f.processId(1)}, {"index", 0}}));
+		CHECK(f.item("clips", f.clipOf(f.event)).at("processes").at(0).at("type") == "reverse");
+	}
+
+	CHECK(f.clipOf(f.event) != f.clip);
+	CHECK(f.clipOf(other) == f.clip);
+	CHECK(f.clipJson() == before);
+	CHECK(f.played().samples == processed);
+}
+
+TEST_CASE("sampler tracks and drum pads count as users of a clip that an event's processing changes", "[integration]")
+{
+	Fixture f(ramp());
+	SECTION("sampler track")
+	{
+		f.call("sampler.create", {{"clip", f.clip}});
+	}
+	SECTION("drum pad")
+	{
+		const Json drums = f.call("drum.create", {{"kit", false}}).at("track").at("id");
+		f.call("drum.loadPad", {{"track", drums}, {"pad", 36}, {"clip", f.clip}});
+	}
+	const Json before = f.call("project.get");
+	Json parameters = {{"event", f.event}, {"type", "reverse"}};
+	CHECK_THAT(f.fails("clip.addProcess", parameters), ContainsSubstring("choose sharedCopies"));
+	parameters["sharedCopies"] = "newVersion";
+	f.run("clip.addProcess", parameters);
+	CHECK(f.clipOf(f.event) != f.clip);
+	CHECK(f.clipJson() == before.at("clips").at(0));
+	CHECK(f.call("project.get").at("channels") == before.at("channels"));
+}
+
+TEST_CASE("processing by event: the only user needs no choice, and locks count for what changes", "[integration]")
+{
+	Fixture f(ramp());
+	const Json byEvent = {{"event", f.event}, {"type", "reverse"}};
+	CHECK(f.run("clip.addProcess", byEvent).at("clip") == f.clip);
+	CHECK(f.clipOf(f.event) == f.clip);
+
+	CHECK_THAT(f.fails("clip.addProcess", {{"type", "reverse"}}), ContainsSubstring("give a clip"));
+	CHECK_THAT(f.fails("clip.addProcess", {{"clip", f.clip}, {"event", f.event}, {"type", "reverse"}}),
+		ContainsSubstring("give a clip"));
+	CHECK_THAT(f.fails("clip.addProcess", {{"event", 999}, {"type", "reverse"}}), ContainsSubstring("no audio event"));
+	CHECK_THAT(f.fails("clip.addProcess", {{"clip", f.clip}, {"type", "reverse"}, {"sharedCopies", "newVersion"}}),
+		ContainsSubstring("give the event"));
+
+	// A locked copy keeps its audio when another event gets a new version, but not when all are processed.
+	const int64_t other = f.share();
+	f.call("event.set", {{"events", {other}}, {"lock", true}});
+	Json parameters = byEvent;
+	parameters["sharedCopies"] = "all";
+	CHECK_THAT(f.fails("clip.addProcess", parameters), ContainsSubstring("locked"));
+	parameters["sharedCopies"] = "newVersion";
+	parameters["event"] = other;
+	CHECK_THAT(f.fails("clip.addProcess", parameters), ContainsSubstring("locked"));
+	parameters["event"] = f.event;
+	f.run("clip.addProcess", parameters);
+	CHECK(f.clipOf(f.event) != f.clip);
+	CHECK(f.clipOf(other) == f.clip);
+}
+
+TEST_CASE(
+	"a new version for an event in a shared audio part is its counterparts' too, not other events'", "[integration]")
+{
+	Fixture f(ramp());
+	const int64_t outside = f.share();
+	const Json part = f.call("event.toPart", {{"events", {f.event}}}).at("events").at(0);
+	const Json copy =
+		f.call("event.copy", {{"events", {part}}, {"delta", 192000}, {"shared", true}}).at("events").at(0);
+	f.call("event.set", {{"events", {copy}}, {"lock", true}}); // only the event's own part can refuse
+	Json parameters = {{"event", f.event}, {"type", "reverse"}, {"sharedCopies", "newVersion"}};
+	f.run("clip.addProcess", parameters);
+	const int64_t version = f.clipOf(f.event);
+	CHECK(version != f.clip);
+	const Json events = f.call("project.get").at("audioEvents");
+	REQUIRE(events.size() == 3);
+	for (const Json& event : events)
+		CHECK(event.at("clip") == (event.at("id") == outside ? f.clip : version));
+	const Json parts = f.call("project.get").at("audioParts");
+	REQUIRE(parts.size() == 2);
+	for (const Json& each : parts)
+		CHECK(each.at("lock") == (each.at("id") == copy));
 }

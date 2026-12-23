@@ -120,6 +120,7 @@ The extensions of the draft (`src/plugin/extensions.h`):
 | `RemoteControls` | plugin | pages of eight parameters for hardware controllers and the editor's remote controls (p. 1089) |
 | `ContextMenu` | plugin | the plugin's own entries for GNUbase's menus |
 | `HostContextMenu` | host | GNUbase's parameter menu (automation, remote controls) for a knob the user right-clicks in the editor |
+| `HostMenuPopup`, `MenuPopup` | both | GNUbase's popup with the plugin's own entries below GNUbase's; the plugin hears when it closes and which of its entries was chosen |
 | `ThreadCheck` | host | which thread the plugin is on |
 | `HostTrackInfo`, `TrackInfoListener` | both | the channel's name, color and channel count; the plugin hears when they change |
 | `LowLatency` | plugin | GNUbase extension, see "GNUbase extensions" |
@@ -308,7 +309,7 @@ after `init`. [features/plugin-editor-windows.md](features/plugin-editor-windows
 - **Scaling:** GNUbase tells the host process the scale of the monitor the editor is on and when it changes (rule 10); the adapter passes it on (`guiSetScale`, VST3's content scale, LV2's scale option). For plugins that ignore it, the per-plugin "allow window to be resized" setting (p. 564) makes the host process run that editor without per-monitor DPI awareness, so the OS scales it.
 - **Resizing** goes through `guiCanResize`, `guiAdjustSize` and `HostGui::guiRequestResize`; the host process resizes its frame and reports the new size to GNUbase, which tracks it and announces `plugin.editorResized`.
 - **Testing and remote control:** the host process captures its frame windows as images and injects input into them on request, so MCP's UI tools reach plugin editors too (#58, #69, #75). Every plugin also has GNUbase's **generic editor**, drawn from the parameter infos, which tests and agents can drive without pixels.
-- **GNUbase's parameter menu in the editor:** when the user right-clicks a knob, VST3 editors ask the host for its menu (`IComponentHandler3::createContextMenu`) and CLAP editors use the host's context menu extension. Both go to `HostContextMenu`: the plugin fills its own menu with GNUbase's entries (automation, remote controls) and runs one, or GNUbase pops its menu up at the click.
+- **GNUbase's parameter menu in the editor:** when the user right-clicks a knob, VST3 editors ask the host for its menu (`IComponentHandler3::createContextMenu`) and CLAP editors use the host's context menu extension. Both go to `HostContextMenu`: the plugin fills its own menu with GNUbase's entries (automation, remote controls) and runs one, or GNUbase pops its menu up at the click. An editor that adds entries of its own to GNUbase's popup uses `HostMenuPopup`: `popUpHostMenu` takes them as `MenuItem`s and returns at once with the popup's id, and `MenuPopup::hostMenuClosed` reports later that the popup closed and which of the plugin's entries was chosen, if any; GNUbase runs its own entries itself. The call never waits for the user, since that would block the main thread of the host process and every plugin in it. Until the popup closes, the adapter keeps what it needs to run an entry, such as VST3's reference-counted targets. Closing the editor drops it, and a later choice is ignored, since VST3 allows a target's call only while the plugin's view exists; the CLAP adapter does so in `guiDestroy`, the VST3 adapter once it has editors (#69). A plugin has one popup at a time: a new one, with or without entries of the plugin, replaces it, and the id tells a late report of an earlier one apart.
 
 ## Split across the engine and the host process
 
@@ -457,6 +458,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | `Voices`, `HostVoices` | `voice-info`, `voice-info.changed` | none | none | none | none |
 | `ContextMenu` | `context-menu` (plugin side) | none | none | none | none |
 | `HostContextMenu` | `context-menu` (host side): populate, perform, popup | `IComponentHandler3::createContextMenu`: GNUbase's entries in an `IContextMenu`, which the editor pops up | none | none | none |
+| `HostMenuPopup`, `MenuPopup` | `context-menu`: the host's `popup` with the plugin's `populate` and `perform` | `IContextMenu::popup` with items the plugin added, and their `IContextMenuTarget`s | none | none | none |
 | `ThreadCheck` | `thread-check` | adapter-internal | adapter-internal | adapter-internal | adapter-internal |
 
 ### Editors
@@ -519,8 +521,9 @@ Each step comes with its tests first.
 3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`,
    `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render`,
    `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui`,
-   `TrackInfoListener` and `LowLatency` follow; the extension-id coverage test checks every plugin extension, while
-   `HostGui` and `HostContextMenu` wait for editors and host menus (#69)). Tests run a built-in plugin through proxy
+   `TrackInfoListener` and `LowLatency` follow; the extension-id coverage test checks every plugin extension except
+   `MenuPopup`, which the proxy doesn't offer yet, while `HostGui` waits for editors (#69), and `HostContextMenu`,
+   `HostMenuPopup` and `MenuPopup` for their way through the host process (#2741)). Tests run a built-in plugin through proxy
    and stub in one process and compare its output with the direct path, bit for bit.
 4. **New: plugin slots in the document and graph:** insert, instrument and MIDI effect slots in the document model and DAWproject, the plugin slot node (`graph::Processor` hosting a `plugin::Plugin`), sleeping on silence, bypass with crossfade, activation. Tested with built-in plugins.
 5. **Built-in plugins (#114):** the existing built-in processors behind the API (`processors::BuiltinFactory`), then the mixing set. Still open: `LowLatency` for the limiter's look-ahead.

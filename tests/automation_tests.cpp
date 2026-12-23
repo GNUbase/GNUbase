@@ -566,6 +566,128 @@ TEST_CASE("the automation player turns curves into parameter and controller even
 	CHECK(source.empty());
 }
 
+TEST_CASE("late lanes play what the transport played their delay before", "[unit]")
+{
+	// The same automation and transport in time and late: the gain that the late events make is the other's, delay
+	// frames later, across the start, a cycle jump, a stop and a locate, wherever the blocks fall.
+	constexpr uint32_t delay = 150;
+	constexpr uint32_t frames = 64;
+	RenderChannel channel;
+	channel.type = TrackType::Audio;
+	channel.format = ChannelFormat::Stereo;
+	channel.automation = {{{AutomationTargetType::Volume, 0, 0, 0, 0},
+							  {{100, 0.25, AutomationShape::Linear, 0.0}, {420, 1.0, AutomationShape::Step, 0.0},
+								  {500, 0.5, AutomationShape::Curve, 0.7}, {900, 0.0, AutomationShape::Step, 0.0}}},
+		{{AutomationTargetType::Mute, 0, 0, 0, 0},
+			{{0, 0.0, AutomationShape::Step, 0.0}, {230, 1.0, AutomationShape::Step, 0.0},
+				{260, 0.0, AutomationShape::Step, 0.0}}}};
+	struct Rendered
+	{
+		AutomationPlayer player;
+		ChannelFader fader;
+		std::vector<float> gain;
+	};
+	Rendered inTime;
+	Rendered late;
+	const auto play = [&](const graph::TransportBlock& transport)
+	{
+		for (Rendered* each : {&inTime, &late})
+		{
+			AutomationDelays delays;
+			delays.frames = frames;
+			delays.fader = each == &late ? delay : 0;
+			graph::EventBuffer source(graph::g_maxEventsPerBlock);
+			graph::EventBuffer events(graph::g_maxEventsPerBlock);
+			graph::EventBuffer plugins(graph::g_maxEventsPerBlock);
+			each->player.play(transport, {}, {}, source, events, plugins, 0, nullptr, 0, false, delays);
+			std::vector<float> left(frames, 1.0f);
+			std::vector<float> right(frames, 1.0f);
+			float* const audio[] = {left.data(), right.data()};
+			graph::EventBuffer out;
+			each->fader.process({audio, 2, frames, events, out, transport}, {});
+			each->gain.insert(each->gain.end(), left.begin(), left.end());
+		}
+	};
+	const auto runs = [&](int64_t from, int blocks)
+	{
+		for (int b = 0; b < blocks; ++b)
+		{
+			const graph::TransportSegment segment{0, frames, from + (int64_t{b} * frames)};
+			play({true, segment.position, &segment, 1});
+		}
+	};
+	const auto stands = [&](int64_t position, int blocks)
+	{
+		for (int b = 0; b < blocks; ++b)
+			play({false, position, nullptr, 0});
+	};
+	for (Rendered* each : {&inTime, &late})
+		each->player.setAutomation(channelAutomation(channel, 6.0));
+	stands(130, 3);
+	runs(130, 5); // up to 450
+	const graph::TransportSegment lap[] = {{0, 20, 450}, {20, 44, 200}};
+	play({true, 450, lap, 2});
+	runs(244, 8); // up to 756
+	stands(756, 1);
+	stands(600, 5);
+	runs(240, 1); // shorter than the delay
+	stands(304, 6);
+
+	const std::vector<float>& expected = inTime.gain;
+	REQUIRE(late.gain.size() == expected.size());
+	for (size_t f = 0; f < expected.size(); ++f)
+	{
+		// Before the first block the transport stood where that one began.
+		const float value = f < delay ? expected.front() : expected[f - delay];
+		if (std::abs(late.gain[f] - value) > 1e-6f)
+			FAIL("frame " << f << ": " << late.gain[f] << " instead of " << value);
+	}
+
+	// A fader set by hand moves at once, and a delay that goes brings the lanes to where the transport is.
+	channel.automation.clear();
+	channel.volume = 0.125;
+	late.player.setAutomation(channelAutomation(channel, 6.0));
+	stands(304, 1);
+	CHECK(late.gain[late.gain.size() - frames] == 0.125f);
+}
+
+TEST_CASE("a lane whose delay changes gets the value of its new position", "[unit]")
+{
+	RenderChannel channel;
+	channel.type = TrackType::Audio;
+	channel.format = ChannelFormat::Stereo;
+	channel.automation = {{{AutomationTargetType::Volume, 0, 0, 0, 0},
+		{{0, 0.25, AutomationShape::Step, 0.0}, {130, 1.0, AutomationShape::Step, 0.0}}}};
+	AutomationPlayer player;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	int64_t position = 0;
+	const auto volumes = [&](uint32_t delay)
+	{
+		graph::EventBuffer source(graph::g_maxEventsPerBlock);
+		graph::EventBuffer fader(graph::g_maxEventsPerBlock);
+		graph::EventBuffer plugins(graph::g_maxEventsPerBlock);
+		AutomationDelays delays;
+		delays.frames = 64;
+		delays.fader = delay;
+		const graph::TransportSegment segment{0, 64, position};
+		player.play({true, position, &segment, 1}, {}, {}, source, fader, plugins, 0, nullptr, 0, false, delays);
+		position += 64;
+		std::vector<std::pair<uint32_t, double>> values;
+		for (const graph::ProcessEvent& event : fader)
+			if (event.parameter == ChannelFader::Volume)
+				values.emplace_back(event.offset, event.parameterValue);
+		return values;
+	};
+	using Values = std::vector<std::pair<uint32_t, double>>;
+	CHECK(volumes(0) == Values{{0, 0.25}});
+	CHECK(volumes(0).empty());
+	CHECK(volumes(0) == Values{{2, 1.0}});
+	CHECK(volumes(100) == Values{{0, 0.25}, {38, 1.0}}); // from 92 on
+	CHECK(volumes(100).empty());
+	CHECK(volumes(0) == Values{{0, 1.0}});
+	CHECK(volumes(0).empty());
+}
+
 TEST_CASE("the automation player waits for the graph's MIDI destination before resending the patch", "[unit]")
 {
 	using Type = graph::ProcessEvent::Type;

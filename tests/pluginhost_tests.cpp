@@ -977,7 +977,8 @@ TEST_CASE("low-latency mode passes through a host process in every hosting mode"
 
 TEST_CASE("the remote proxy covers every plugin extension id of the API", "[integration]")
 {
-	// Timers and FileDescriptors are served inside the host process, so they never cross to the engine.
+	// Timers and FileDescriptors are served inside the host process, so they never cross to the engine. MenuPopup is
+	// missing until the host's menus cross host processes (#2741).
 	constexpr std::array ids = {plugin::AudioPorts::extensionId(), plugin::ConfigurableAudioPorts::extensionId(),
 		plugin::AudioPortsActivation::extensionId(), plugin::NotePorts::extensionId(), plugin::NoteNames::extensionId(),
 		plugin::Params::extensionId(), plugin::State::extensionId(), plugin::Presets::extensionId(),
@@ -2309,6 +2310,10 @@ TEST_CASE("a checked plugin checks the voices, context menu, track info and audi
 	std::vector<plugin::MenuItem> items;
 	CHECK(menu->populateContextMenu(plugin::g_noParam, items));
 	CHECK(menu->performContextMenuAction(plugin::g_noParam, 1));
+	auto* popup = plugin::extension<plugin::MenuPopup>(checked);
+	REQUIRE(popup != nullptr);
+	popup->hostMenuClosed(1, true, 2);
+	CHECK(valueOf(checked, g_value) == 1.0);
 
 	// Voices are for an active plugin only.
 	auto* voices = plugin::extension<plugin::Voices>(checked);
@@ -2332,9 +2337,10 @@ TEST_CASE("a checked plugin checks the voices, context menu, track info and audi
 	CHECK(!voices->voiceInfo(voiceInfo));
 	CHECK(!menu->populateContextMenu(plugin::g_noParam, items));
 	CHECK(!menu->performContextMenuAction(plugin::g_noParam, 1));
+	popup->hostMenuClosed(1, true, 1);
 	listener->trackInfoChanged();
 	CHECK(activation->setAudioPortActiveWhileProcessing(true, 0, true));
-	CHECK(checked.violations() == violations + 7);
+	CHECK(checked.violations() == violations + 8);
 	threads.audio = false;
 
 	// And the audio-thread call on the main thread is refused too.

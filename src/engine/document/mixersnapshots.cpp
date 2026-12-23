@@ -178,7 +178,7 @@ namespace gnubase::engine
 		{
 			for (Send& send : project.channels.at(id).sends)
 				if (send.destination != 0 &&
-					(!isSendDestination(project, send.destination) || routingLoops(project, id, send.destination)))
+					(!isRouteDestination(project, send.destination) || routingLoops(project, id, send.destination)))
 					send.destination = 0;
 		}
 

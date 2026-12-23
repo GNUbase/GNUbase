@@ -248,6 +248,42 @@ TEST_CASE("the drum machine panel shows another track's own value while a turned
 	CHECK(value() == turned);
 }
 
+TEST_CASE("the drum machine panel's controls and pads follow the automation", "[ui]")
+{
+	Fixture f;
+	const auto automate = [&](uint32_t parameter, double before, double after)
+	{
+		const Json lane = f.app
+							  .call("automationLane.add",
+								  {{"track", f.track}, {"target", {{"type", "instrument"}, {"parameter", parameter}}}})
+							  .at("lane")
+							  .at("id");
+		f.app.call("automationPoint.add",
+			{{"lane", lane},
+				{"points",
+					{{{"position", 0}, {"value", before}, {"shape", "step"}},
+						{{"position", 1920}, {"value", after}, {"shape", "step"}}}}});
+	};
+	automate((36 * g_padStride) + g_level, -6.0, -12.0);
+	automate((36 * g_padStride) + g_mute, 0.0, 1.0);
+	f.open();
+	const std::string level = "#drum-parameter-" + std::to_string((36 * g_padStride) + g_level);
+	const auto shows = [&](double value, bool muted)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				return std::abs(test::controlValue(f.app, std::nullopt, level) - value) < 1e-3 &&
+					f.has(Fixture::pad(36), "muted") == muted;
+			});
+	};
+	CHECK(shows(-6.0, false));
+	f.app.call("transport.locate", {{"position", 96000}});
+	CHECK(shows(-12.0, true));
+	f.app.call("transport.locate", {{"position", 0}});
+	CHECK(shows(-6.0, false));
+}
+
 TEST_CASE("the drum machine panel renames, copies, cuts, pastes, resets and loads pads", "[ui]")
 {
 	Fixture f;

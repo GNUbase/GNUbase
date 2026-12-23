@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -235,6 +236,39 @@ TEST_CASE("the channel settings window shows the insert rack and edits the chann
 				slotsOf(app, guitar.channel)[0].at("plugin") == "builtin:gainPan";
 		}));
 	CHECK(app.call("history.get").at("position").get<int64_t>() == position - 1);
+}
+
+TEST_CASE("the insert rack's effect control panel follows the automation", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:gainPan"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	const Json lane =
+		app.call("automationLane.add",
+			   {{"track", guitar.track}, {"target", {{"type", "plugin"}, {"slot", slotId}, {"parameter", 0}}}})
+			.at("lane")
+			.at("id");
+	app.call("automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", -6.0}, {"shape", "step"}},
+					{{"position", 1920}, {"value", 3.0}, {"shape", "step"}}}}});
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(guitar.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
+	click(app, window, first + " .insert-name");
+	const std::string gain = first + " valuefield[control=inserts-0-parameter-0]";
+	const auto shows = [&](double value)
+	{ return app.waitUntil([&] { return std::abs(test::controlValue(app, window, gain) - value) < 1e-3; }); };
+	CHECK(shows(-6.0));
+	app.call("transport.locate", {{"position", 96000}});
+	CHECK(shows(3.0));
 }
 
 TEST_CASE("the insert rack's effect control panel switches a slot between its A and B settings", "[ui]")

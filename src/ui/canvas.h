@@ -386,6 +386,10 @@ namespace gnubase::ui
 		// Virgin territory instead of initial values (engine::Project::virginTerritory).
 		void setVirginTerritory(bool on);
 		bool virginTerritory() const { return m_virginTerritory; }
+		// The value up to the first point, where the curve jumps to it, instead of the first point's: a trim curve's 0
+		// dB (reference manual p. 888). Without points, a level line there.
+		void setLevelBefore(std::optional<double> value);
+		std::optional<double> levelBefore() const { return m_levelBefore; }
 		// The segment from this point to the next with its Bézier handle half way along it (reference manual p. 874),
 		// a square filled with color around stroke-color. setPoints keeps it.
 		void setBendHandle(std::optional<size_t> point);
@@ -397,6 +401,7 @@ namespace gnubase::ui
 	private:
 		std::vector<CurvePoint> m_points;
 		std::optional<size_t> m_bendHandle;
+		std::optional<double> m_levelBefore;
 		bool m_handles = false;
 		bool m_dashed = false;
 		bool m_virginTerritory = false;

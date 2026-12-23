@@ -35,6 +35,10 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
+- **Side-chain inputs** (#74, pp. 559, 996–997). An output, a direct routing slot and a send can also go to a plugin's
+  side-chain input: the `destination` is the plugin's slot id, or for a hosted plugin instrument its channel's id. With
+  its output there, a channel plays completely through the plugin and isn't heard dry
+  ([plugin-slots.md](plugin-slots.md#routes-to-a-side-chain-input-74)).
 - **Direct routing** (pp. 492–494). Every audio channel (audio, instrument, group and effect channels, folders' group
   channels) has eight direct routing slots after the fader, panner and post-fader slots, `Channel::directRouting` in
   `src/engine/document/document.h`, in `project.get` as `directRouting`: `summing` and `routes`, eight
@@ -101,7 +105,8 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 - **Mute Pre-Send when Mute** (p. 1623). With the user setting `audio.mutePreSends` (off by default), muting a
   channel also mutes its pre-fader sends, with its mute button or its mute automation.
 - **Feedback prevention.** Neither an output, a send nor an input may lead back to its channel through other outputs,
-  sends and inputs, on or off (`routingLoops` in `document.h`): `channel.set` refuses them with "would make a loop", so
+  sends and inputs, on or off (`routingLoops` in `document.h`), nor through the MIDI that a channel sends to another
+  instrument, whose audio can go into a side-chain input: `channel.set` refuses them with "would make a loop", so
   the processing graph never has a cycle, however groups nest, effect channels send on to others and audio tracks
   record channels. Projects read from a file drop sends whose destination isn't a group or effect channel or would
   close a loop, and inputs that can't be one or would close a loop.
@@ -166,7 +171,8 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 - **Switched direct routing.** While a channel has a reading `directRoute` lane with points, each of its configured
   destinations gets a node of its own (`NodeKind::DirectRoute`) between the channel and the destination, active or not,
   and `DirectRouteSwitch` scales it by the slot's curve, which the source strip writes into the send controls, so
-  switching needs no graph rebuild and glides over 5 ms. Such a channel is not monitored directly on the device. A
+  switching needs no graph rebuild and glides over 5 ms. The node of a route to a plugin's side-chain input connects to
+  that input, as a route without lanes does. Such a channel is not monitored directly on the device. A
   channel without these lanes connects only its active destinations, as above.
 - **Real time.** The tap is made and sized when the graph compiles; the audio thread only copies and scales samples.
 - **Recording a channel or an output bus** (pp. 472–473). An audio track whose input is another channel or an output bus
@@ -226,6 +232,11 @@ container of that set in the project window and its floating panels; separate F3
 The floating panel keeps that setup when channels are added, its document reloads or it docks again. Its send menus use
 the same engine commands and open Add Effect Track to Send in the floating window. Layout edits change user settings and
 add no project undo steps. See [docking.md](docking.md).
+
+The output, direct routing and send destination lists also offer the plugins with side-chaining on, as "Track / Plugin
+Side-Chain", or "Track Side-Chain" for a hosted instrument (`ui::addSideChainChoices`): those with a side-chain source
+or a route already, as in the reference, where side-chaining is activated on the plugin first (p. 559). Those on
+channels whose audio would come back are left out.
 
 Routing lists in the mixers, inspector, track controls, Add Track and Audio Connections place children immediately after
 their parent and name them as Parent / Child (p. 813). Output, input and send choices follow child-parent edges when

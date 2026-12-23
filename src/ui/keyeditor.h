@@ -143,26 +143,29 @@ namespace gnubase::ui
 		bool scrollToPitch(int pitch);
 
 		// The editor's element, its focus zone keyEditor: the key commands keyEditor.* act on the editor whose element
-		// is the zone they were pressed in (app::AppUi::addMidiFunctions, #679).
-		const Rml::Element* zone() const { return m_root.get(); }
+		// is the zone they were pressed in (app::AppUi::addMidiFunctions, #679). The controller lanes' element in it is
+		// a zone of its own, controllerLanes, which is this editor's too (#2866).
+		bool hasZone(const Rml::Element* zone) const;
 		// Transposes the selected notes, all or none (the transpose palette, keyEditor.transposeUp and the others).
 		void transpose(int semitones);
 		// Deletes the selected notes (keyEditor.delete).
 		void removeSelected();
-		// Copies the selected notes to the lane clipboard (keyEditor.copy, Mod+C in the note display), so that pasting
-		// on a controller lane makes modulation of them (reference manual p. 1180).
-		void copySelected();
-		// Cuts the selected notes to the lane clipboard (keyEditor.cut, Mod+X in the note display, pp. 1133, 1189).
-		void cutSelected();
-		// Pastes the notes on the lane clipboard at the project cursor, into the editable part there (keyEditor.paste,
-		// Mod+V in the note display, pp. 1133, 1189).
-		void paste();
-		// Whether Paste has notes to paste and an editable part at the project cursor (keyEditor.paste, edit.paste).
-		bool canPaste() const { return m_clipboardNotes > 0 && pastePart() != nullptr; }
+		// Cut, Copy and Paste (keyEditor.cut, copy and paste, Mod+X, Mod+C and Mod+V, and the Edit menu's items) in a
+		// zone of the editor. In the controller lanes' while a controller lane has the keyboard focus, they act on the
+		// selected controller events and paste the lane clipboard, notes as modulation, on that lane at the project
+		// cursor (reference manual pp. 1160, 1180, 1189, #2866). Otherwise they act on the selected notes and paste the
+		// clipboard's notes at the project cursor, into the editable part there (pp. 1133, 1189).
+		void copySelected(const Rml::Element* zone);
+		void cutSelected(const Rml::Element* zone);
+		void paste(const Rml::Element* zone);
+		// Whether Cut and Copy have anything selected there, and Paste anything to paste and an editable part at the
+		// project cursor.
+		bool canCopy(const Rml::Element* zone) const;
+		bool canPaste(const Rml::Element* zone) const;
 		// Mutes or unmutes the selected notes (edit.mute and edit.unmute, reference manual pp. 1139, 1243), the notes
 		// of several parts in one undo step named as note.set's.
 		void setMute(bool mute);
-		// Whether any notes are selected, for key commands that need a selection (keyEditor.copy and keyEditor.cut).
+		// Whether any notes are selected, for commands that need selected notes (edit.mute and edit.unmute).
 		bool hasSelection() const { return !m_selection.empty(); }
 		// Right and Left Arrow in step input (keyEditor.stepRight and stepLeft, p. 1220): moves the step input cursor
 		// by steps of the quantize grid, or makes the chord whose keys are held that much longer or shorter
@@ -232,6 +235,10 @@ namespace gnubase::ui
 		std::vector<const Note*> noteMenuNotes() const;
 		const Part* pastePart() const;
 		void cutNotes(const std::vector<const Note*>& notes);
+		void pasteNotes();
+		bool canPasteNotes() const { return m_clipboardNotes > 0 && pastePart() != nullptr; }
+		// Whether Cut, Copy and Paste in the zone act on a controller lane, not on the notes.
+		bool onControllerLane(const Rml::Element* zone) const;
 		static engine::Json copyList(const std::vector<const Note*>& notes);
 		void transposeNotes(const std::vector<const Note*>& notes, int semitones);
 		void removeNotes(const std::vector<const Note*>& notes);
@@ -604,6 +611,7 @@ namespace gnubase::ui
 		std::pair<double, int> m_noteMenuAt;                         // the right click's ticks and pitch
 		std::optional<std::pair<uint64_t, uint64_t>> m_noteMenuNote; // the note clicked, for the expression editor
 		int64_t m_clipboardNotes = 0;                                // the notes on the lane clipboard
+		int64_t m_clipboardControllers = 0;                          // the controller events on it
 		bool m_pasteEnabled = false;                                 // whether the note menu shows Paste enabled
 		std::unique_ptr<Toolbox> m_toolbox;
 		std::string m_lineMode = "line"; // the line tool's (#128)
