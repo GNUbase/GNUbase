@@ -979,7 +979,7 @@ namespace gnubase::engine
 					throw CommandError("text \"" + text + "\" isn't a value of " + info.name);
 				newValue = *parsed;
 			}
-			const double before = value(project, channel, parameter);
+			const double before = parameters.value("from", value(project, channel, parameter));
 			setValue(project, channel, parameter, newValue);
 			if (parameter.target.type == AutomationTargetType::Plugin &&
 				project.slots.count(parameter.target.slot) != 0)
@@ -1566,7 +1566,9 @@ namespace gnubase::engine
 				"the channels that have them, unless linked is false; a plugin's parameter in one of its slots goes on "
 				"to the same slot of the others, by as much "
 				"as it moved, when the group links the inserts; all in the same undo step. With absolute (Abs, "
-				"reference manual p. 460) the linked channels take the value as given instead. quickLink (Q-Link, "
+				"reference manual p. 460) the linked channels take the value as given instead. from gives the value "
+				"that they move from there in place of the static one: what the control showed when the user took it, "
+				"such as what its automation played (automation.values). quickLink (Q-Link, "
 				"p. 461) lists channels that take the change too, with the channels linked to them, as if one group "
 				"linked everything, also while linked is false; they also take the pre section's parameters and the "
 				"combined panner's sides, which no group links. While playback runs, a "
@@ -1575,13 +1577,17 @@ namespace gnubase::engine
 				"pass (see automationLane.set and automation.set). With released (default false) and no value or "
 				"text, the command only says that the control was released (the mouse button up): a lane that a "
 				"locate or a cycle jump punched out while its control was held writes again from the next touch, "
-				"and in touch mode the release is the punch out of a running pass (reference manual p. 894). Returns "
-				"the parameter.",
+				"and in touch mode the release is the punch out of a running pass (reference manual p. 894). With held "
+				"false (default true) the change comes from a control that can't tell when it is let go, such as a "
+				"MIDI "
+				"controller of the generic remote: a jump then ends its pass without blocking the lane. Returns the "
+				"parameter.",
 				objectSchema(
 					{{"channel", idSchema}, {"target", targetSchema}, {"value", {{"type", "number"}}},
 						{"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}},
 						{"absolute", {{"type", "boolean"}}}, {"quickLink", {{"type", "array"}, {"items", idSchema}}},
-						{"released", {{"type", "boolean"}}}},
+						{"released", {{"type", "boolean"}}}, {"held", {{"type", "boolean"}}},
+						{"from", {{"type", "number"}}}},
 					{"channel", "target"}),
 				parameterResult, false},
 			[this](Project& project, CommandContext& context)
@@ -1604,11 +1610,17 @@ namespace gnubase::engine
 					// parameters too.
 					const Channel& channel = project.channels.at(parameters.at("channel").get<ObjectId>());
 					if (!actives.empty())
+					{
 						writeDirectRouteSwitches(project, context, actives,
 							static_cast<uint8_t>(1u << (target(parameters.at("target")).number - 1u)));
+					}
 					else if (writesAutomation(project) && project.trackById.count(channel.track) != 0)
+					{
+						AutomationWrite write;
+						write.held = parameters.value("held", true);
 						writeAutomationPoint(project, context, channel.track, target(parameters.at("target")),
-							result.at("parameter").at("value").get<double>(), context.call("transport.get"));
+							result.at("parameter").at("value").get<double>(), context.call("transport.get"), write);
+					}
 				}
 				else
 				{
@@ -1626,6 +1638,47 @@ namespace gnubase::engine
 						project.channels.at(parameters.at("channel").get<ObjectId>()).track,
 						target(parameters.at("target")));
 				return result;
+			});
+		add(engine,
+			{"automation.release", 1,
+				"Lets go of controls without changing them, as the end of a drag does (the mouse button up): what "
+				"released does in channel.set, bus.set and parameter.set, but without a value. controls names them by "
+				"the parameters of those commands: channel with volume, pan, panLeft, panRight, mute, sends, pre, eq "
+				"or "
+				"strip (every control of the channel with none of them), bus with pre, eq or strip, or channel with a "
+				"target; the values in them are ignored, and so are channels and busses that are gone. In touch mode "
+				"this punches their running write passes out at the project cursor, in latch and cross-over mode they "
+				"go on without a held control, and a lane that a jump punched out while its control was held writes "
+				"again from the next touch (reference manual pp. 885, 894). In a history.transaction with the merge "
+				"key "
+				"of the drag's steps, it joins their undo step. No undo step when no pass ended.",
+				objectSchema({{"controls", {{"type", "array"}, {"items", {{"type", "object"}}}}}}, {"controls"}),
+				Json::object(), false},
+			[this](Project& project, CommandContext& context)
+			{
+				const auto running = [this]
+				{
+					return std::count_if(m_automationPasses.begin(), m_automationPasses.end(),
+						[](const auto& pass) { return pass.second.active; });
+				};
+				const auto before = running();
+				for (const Json& control : context.parameters().at("controls"))
+				{
+					if (control.contains("bus"))
+					{
+						releaseChangedBusAutomation(project, context, control);
+						continue;
+					}
+					require(control.contains("channel"), "a control needs its channel or bus");
+					if (!control.contains("target"))
+						releaseChangedChannelAutomation(project, context, control);
+					else if (const auto channel = project.channels.find(control.at("channel").get<ObjectId>());
+						channel != project.channels.end())
+						releaseAutomationLane(project, context, channel->second.track, target(control.at("target")));
+				}
+				if (running() == before)
+					context.markUnchanged(); // no pass ended: no modified project without an undo step
+				return Json::object();
 			});
 		add(engine,
 			{"instrument.loadProgram", 1,

@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gnubase::engine
@@ -546,6 +547,9 @@ namespace gnubase::engine
 		std::vector<RenderClip> clips;
 		std::vector<RenderChannel> channels; // in track order
 		std::vector<RenderVca> vcas;         // every VCA fader, in track order
+		// The volume lanes that play, by channel, as the faders show them: without the VCA faders' curves, which the
+		// channels' lanes have in them. Not read on the audio thread.
+		std::vector<std::pair<ObjectId, RenderAutomationLane>> faders;
 		// What arranger mode plays (#167); shared with the cue thread.
 		std::shared_ptr<const ArrangerPlan> arranger = std::make_shared<const ArrangerPlan>();
 		ChordPadKeys chordPadKeys;

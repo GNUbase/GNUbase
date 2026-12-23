@@ -44,6 +44,7 @@ namespace gnubase::engine
 		constexpr double g_cueSeconds = 2.0; // how far ahead the cue thread positions disk streams
 		constexpr auto g_cueInterval = std::chrono::milliseconds(5);
 		constexpr auto g_activityInterval = std::chrono::milliseconds(100); // between two midi.activity runs
+		constexpr auto g_valuesInterval = std::chrono::milliseconds(40);    // between two automation.syncValues runs
 		// The longest pre-roll and post-roll: an hour at 768 kHz.
 		constexpr time::Samples g_maxRollAmount = time::Samples{3600} * 768000; // in transport.set's schema too
 		constexpr auto g_startWait = std::chrono::seconds(2);    // for the streams before playback starts or locates
@@ -391,6 +392,7 @@ namespace gnubase::engine
 				if (hook)
 					hook();
 				auto activityTaken = std::chrono::steady_clock::now();
+				auto valuesTaken = activityTaken;
 				while (m_cueing)
 				{
 					// The audio thread changed what it plays or records, maybe on its own: the command thread syncs.
@@ -438,6 +440,14 @@ namespace gnubase::engine
 						laps = lapped;
 						turns = turned;
 						m_engine->post("automation.syncLaps");
+					}
+					// While it plays (rolling(), as playing() is the command thread's), the command thread announces
+					// what the automation plays, for the controls to show.
+					if (const auto now = std::chrono::steady_clock::now(); m_engine != nullptr && m_playsAutomation &&
+						m_playsAutomation() && m_transport.rolling() && now - valuesTaken >= g_valuesInterval)
+					{
+						valuesTaken = now;
+						m_engine->post("automation.syncValues");
 					}
 					Playback::Cue cue;
 					cue.window = static_cast<time::Samples>(g_cueSeconds * m_device->format().sampleRate);

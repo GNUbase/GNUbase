@@ -1207,6 +1207,18 @@ namespace gnubase::engine
 			return nullptr;
 		}
 
+		// How a lane's write pass ends: on/off switches, such as the mute, a send's and the strip sections' ones,
+		// always latch, whatever the write mode (reference manual p. 887).
+		AutomationWriteMode writeModeOf(const Project& project, const AutomationLane& lane, AutomationWriteMode mode)
+		{
+			const AutomationTargetType type = lane.target.type;
+			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
+			const bool onOff = isLatchingAutomation(type) || type == AutomationTargetType::SendOn ||
+				type == AutomationTargetType::SendPreFader ||
+				(parameter && parameter->stepped && parameter->maximum - parameter->minimum == 1.0);
+			return onOff ? AutomationWriteMode::Latch : mode;
+		}
+
 		// The value a lane's curve has at a position, from its points alone, as a write pass sees the curve it
 		// writes over (reference manual pp. 870-871): steps hold their value, linear ramps and curves bend to the
 		// next point, and points at one position have the last one's value from there on. Before the first point the
@@ -3046,6 +3058,31 @@ namespace gnubase::engine
 			return soloed;
 		}
 
+		// Puts the values that channel.set's from gives into the channel as it was, for passOn to count from.
+		void countFrom(Channel& before, const Json& from)
+		{
+			for (const auto& [key, member] : {std::pair{"volume", &Channel::volume}, std::pair{"pan", &Channel::pan},
+					 std::pair{"panLeft", &Channel::panLeft}, std::pair{"panRight", &Channel::panRight}})
+				before.*member = from.value(key, before.*member);
+			if (from.contains("midiPan"))
+				before.midiPan = from.at("midiPan").get<int>();
+			for (const Json& send : from.value("sends", Json::array()))
+			{
+				const auto number = send.at("send").get<int64_t>();
+				requireRange(number, 1, static_cast<int64_t>(g_maxSends), "send");
+				double& level = before.sends[static_cast<size_t>(number - 1)].level;
+				level = send.value("level", level);
+			}
+			try
+			{
+				before.sections = sectionsFromJson(from, before.sections);
+			}
+			catch (const std::invalid_argument& error)
+			{
+				throw CommandError(error.what());
+			}
+		}
+
 		Json setChannel(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -3269,7 +3306,9 @@ namespace gnubase::engine
 				throw CommandError(directRoutingRepeatText(changed.id, *repeat));
 			// A MIDI slot's automation goes with its effect when the slot gets another one (or none).
 			removeMidiEffectLanes(project, context, channel, changed);
-			const Channel before = channel;
+			Channel before = channel;
+			if (parameters.contains("from"))
+				countFrom(before, parameters.at("from"));
 			channel = changed;
 			if (channel.instrument != before.instrument) // its side-chain connections go with it (#74)
 				disconnectSideChain(project, context, channel.id);
@@ -5004,6 +5043,7 @@ namespace gnubase::engine
 			{"automation.punchOut", "Punch out automation write"},
 			{"automation.writeInput", "Write controller automation"},
 			{"automation.syncLaps", "Punch out automation write"},
+			{"automation.release", "Punch out automation write"},
 			{"automation.freezeTrim", "Freeze trim automation"},
 			{"midiFile.import", "Import MIDI file"},
 			{"audioFile.import", "Import audio files"},
@@ -5248,12 +5288,38 @@ namespace gnubase::engine
 						writeAutomationPoint(
 							project, context, track->first, {type, 0, number, 0, 0}, changed, transport);
 					}
-		// The pre, eq and strip keys: the section parameters whose values they changed (sections is how they were).
-		if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip"))
-			for (const processors::ParameterInfo& info : stripParameters())
-				if (const double value = stripValue(after.sections, info.id); value != stripValue(sections, info.id))
-					writeAutomationPoint(project, context, track->first,
-						{AutomationTargetType::Strip, info.id, 0, 0, 0}, value, transport);
+		writeChangedSections(project, context, track->first, sections, after.sections, transport);
+	}
+
+	void ProjectModel::writeChangedSections(Project& project, CommandContext& context, ObjectId owner,
+		const ChannelSections& before, const ChannelSections& after, const Json& transport)
+	{
+		const Json& parameters = context.parameters();
+		if (!(parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip")))
+			return;
+		// The parameters that the command names come out the same whatever they were.
+		ChannelSections low;
+		ChannelSections high;
+		for (const processors::ParameterInfo& info : stripParameters())
+		{
+			setStripValue(low, info.id, info.minimum);
+			setStripValue(high, info.id, info.maximum);
+		}
+		low = sectionsFromJson(parameters, low);
+		high = sectionsFromJson(parameters, high);
+		const auto at = transport.at("position").get<int64_t>();
+		for (const processors::ParameterInfo& info : stripParameters())
+		{
+			const AutomationTarget target{AutomationTargetType::Strip, info.id, 0, 0, 0};
+			const double value = stripValue(after, info.id);
+			bool changed = value != stripValue(before, info.id);
+			// Set to the static value that it has while its lane plays another one: a change of what plays.
+			if (!changed && stripValue(low, info.id) == stripValue(high, info.id))
+				if (const std::optional<double> played = playedValue(owner, target, at))
+					changed = std::abs(*played - value) > 1e-6; // a gain comes back from a linear one
+			if (changed)
+				writeAutomationPoint(project, context, owner, target, value, transport);
+		}
 	}
 
 	void ProjectModel::writeDirectRouteSwitches(
@@ -5461,9 +5527,9 @@ namespace gnubase::engine
 						releaseAutomationLane(project, context, track->first, {type, 0, number, 0, 0});
 					}
 		// The pre, eq and strip keys release the lanes of their sections' parameters; named, they are controls even
-		// without lanes, so they never release every control of the channel.
-		any = any || parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip") ||
-			parameters.contains("directRouting"); // its switches are never held
+		// without lanes, so they never release every control of the channel; nor do sends without these.
+		any = any || parameters.contains("sends") || parameters.contains("pre") || parameters.contains("eq") ||
+			parameters.contains("strip") || parameters.contains("directRouting"); // its switches are never held
 		for (const auto& [id, lane] : project.automation)
 			if (lane.track == track->first && lane.target.type == AutomationTargetType::Strip &&
 				parameters.contains(stripKey(lane.target.parameter)))
@@ -5477,16 +5543,11 @@ namespace gnubase::engine
 	void ProjectModel::writeChangedBusAutomation(
 		Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections)
 	{
-		if (!writesAutomation(project) ||
-			!(parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip")))
+		if (!writesAutomation(project))
 			return;
 		const ObjectId id = parameters.at("bus").get<ObjectId>();
-		const Bus& bus = findBus(project, id);
-		const Json transport = context.call("transport.get");
-		for (const processors::ParameterInfo& info : stripParameters())
-			if (const double value = stripValue(bus.sections, info.id); value != stripValue(sections, info.id))
-				writeAutomationPoint(
-					project, context, id, {AutomationTargetType::Strip, info.id, 0, 0, 0}, value, transport);
+		writeChangedSections(
+			project, context, id, sections, findBus(project, id).sections, context.call("transport.get"));
 	}
 
 	void ProjectModel::releaseChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters)
@@ -5514,8 +5575,7 @@ namespace gnubase::engine
 			// end carries its sample (#70). In latch and cross-over mode a release must not punch the pass out, so the
 			// pass goes on, but its control is no longer held: a jump from here blocks only passes whose control is
 			// held (p. 894).
-			const AutomationWriteMode mode =
-				isLatchingAutomation(lane->target.type) ? AutomationWriteMode::Latch : m_automationSettings.writeMode;
+			const AutomationWriteMode mode = writeModeOf(project, *lane, m_automationSettings.writeMode);
 			if (mode == AutomationWriteMode::Touch)
 				punchOutLane(project, context, *lane, pass->second, context.call("transport.get"), false, write);
 			else
@@ -5677,9 +5737,8 @@ namespace gnubase::engine
 			writeTrim(project, *lane, pass.before, pass.trimCurve);
 		}
 		// Cross-Over: the pass ends as soon as a re-touched control crosses the previous curve (p. 887). The first
-		// write of a pass never crosses it. On/off switches like the mute always latch, whatever the write mode.
-		const AutomationWriteMode mode =
-			isLatchingAutomation(lane->target.type) ? AutomationWriteMode::Latch : m_automationSettings.writeMode;
+		// write of a pass never crosses it.
+		const AutomationWriteMode mode = writeModeOf(project, *lane, m_automationSettings.writeMode);
 		bool crossed = false;
 		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at && previous)
 		{
@@ -5802,11 +5861,9 @@ namespace gnubase::engine
 			}
 			addPoint(position, value, shape, terminator);
 		};
-		// On/off switches like the mute always latch, whatever the write mode (p. 887), and so does a control still
-		// held.
-		const AutomationWriteMode mode = isLatchingAutomation(lane.target.type) || held
-			? AutomationWriteMode::Latch
-			: m_automationSettings.writeMode;
+		// A control still held latches.
+		const AutomationWriteMode mode =
+			held ? AutomationWriteMode::Latch : writeModeOf(project, lane, m_automationSettings.writeMode);
 		// The shape the previous curve (in trim mode the previous trim curve, 0 before its first point) goes on with
 		// from a position: a point returning to it there keeps its steps.
 		const auto previousShape = [&](int64_t position)
@@ -6359,6 +6416,7 @@ namespace gnubase::engine
 						merge ? merge(context.parameters()) : std::string());
 				publish();
 				announceWriting(context);
+				announceAutomationValues(context);
 				if (m_changeFollower)
 					m_changeFollower(context);
 				if (m_applyingRender != 0)
@@ -6597,6 +6655,11 @@ namespace gnubase::engine
 	void ProjectModel::compileAndPublish()
 	{
 		m_snapshots.publish(compile(m_project, ++m_revision, &m_snapshots.latest(), m_openedRevision));
+		const RenderSnapshot& snapshot = m_snapshots.latest();
+		const auto plays = [](const auto& each) { return !each.automation.empty(); };
+		m_playsAutomation = !snapshot.faders.empty() ||
+			std::any_of(snapshot.channels.begin(), snapshot.channels.end(), plays) ||
+			std::any_of(snapshot.busses.begin(), snapshot.busses.end(), plays);
 	}
 
 	Json ProjectModel::undoOrRedo(CommandContext& context, Direction direction, Only only)
@@ -6681,6 +6744,7 @@ namespace gnubase::engine
 			context.emit("trackLayout.changed", std::move(now));
 		announceHistory(context);
 		publish();
+		announceAutomationValues(context);
 		if (m_changeFollower)
 			m_changeFollower(context);
 		return {{"position", m_history.position()}};
@@ -7315,6 +7379,12 @@ namespace gnubase::engine
 				resultSchema({"bus"}), false},
 			addBus);
 		const std::array<Json, 3> sections = sectionSchemas();
+		const Json sendsSchema =
+			arraySchema(objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
+										 {"level", numberSchema}, {"preFader", booleanSchema}, {"pan", numberSchema},
+										 {"panLeft", numberSchema}, {"panRight", numberSchema},
+										 {"linkPan", booleanSchema}, {"panner", enumSchema({"balance", "combined"})}},
+				{"send"}));
 		const Json hardwareRouting = objectSchema({{"summing", booleanSchema},
 			{"routes",
 				arraySchema(objectSchema({{"slot", {{"type", "integer"}, {"minimum", 1}, {"maximum", 8}}},
@@ -7876,14 +7946,19 @@ namespace gnubase::engine
 				"(directRoute, number the slot 1-8, on every channel the switch goes on to) or a section parameter "
 				"that "
 				"pre, eq or strip changes "
-				"(strip, as parameter.list names them) is written as a point of its lane's write pass while the "
+				"(strip, as parameter.list names them), or sets to another value than its lane plays, is written as a "
+				"point of its lane's write pass while the "
 				"lane or the track writes (automationLane.set, track.set's writeAutomation). A VCA track's channel has "
 				"volume, mute, solo, "
 				"soloDefeat, listen, "
 				"monitor and recordEnable only. On a channel in a link group (linkGroup.add) the changes the group "
 				"links go on to its other channels, the fader and the pan by as much as they moved, unless linked is "
 				"false; a VCA fader's buttons go on to the channels of the group it controls, all in the same undo "
-				"step. With absolute (default false; the mixer's Abs, reference manual p. 460) the linked channels' "
+				"step. from, an object with volume, pan, panLeft, panRight, midiPan, sends (send and level), pre, eq "
+				"and strip as in the command, gives the values that they move from there in place of the static ones: "
+				"what the control showed when the user took it, such as what its automation played "
+				"(automation.values). Give only what the command changes. "
+				"With absolute (default false; the mixer's Abs, reference manual p. 460) the linked channels' "
 				"fader, pan, equalizer, dynamics and send levels take the values as given instead. quickLink (Q-Link, "
 				"p. 461): channel ids that take the change too, with the channels linked to them, as if a group linked "
 				"them "
@@ -7925,13 +8000,11 @@ namespace gnubase::engine
 															"An instrument channel id, a MIDI output port key, or 0 "
 															"for Track Output."}}}}}})}}}}},
 						{"inputTransformer", {{"type", "object"}}}, {"preFaderSlots", integerSchema},
-						{"sends",
-							arraySchema(objectSchema(
-								{{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
-									{"level", numberSchema}, {"preFader", booleanSchema}, {"pan", numberSchema},
-									{"panLeft", numberSchema}, {"panRight", numberSchema}, {"linkPan", booleanSchema},
-									{"panner", enumSchema({"balance", "combined"})}},
-								{"send"}))},
+						{"sends", sendsSchema},
+						{"from",
+							objectSchema({{"volume", numberSchema}, {"pan", numberSchema}, {"panLeft", numberSchema},
+								{"panRight", numberSchema}, {"midiPan", integerSchema}, {"sends", sendsSchema},
+								{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]}})},
 						{"cueSends",
 							arraySchema(
 								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
@@ -8348,6 +8421,7 @@ namespace gnubase::engine
 		registerSignatureCommands(engine);
 		registerAutomationCommands(engine);
 		registerParameterCommands(engine);
+		registerAutomationValueCommands(engine);
 		registerQuickControlCommands(engine);
 		registerSlotCommands(engine);
 		midi::registerQuantizeCommands(*this, engine);
@@ -8687,7 +8761,10 @@ namespace gnubase::engine
 				const Json before = toJson(m_project.automationSettings);
 				Json result = set(m_project, context);
 				if (m_project.virginTerritory != virginTerritory || toJson(m_project.automationSettings) != before)
+				{
 					publish();
+					announceAutomationValues(context); // virgin territory leaves gaps before and after the points
+				}
 				// Freeze Trim On Leaving Trim Mode (reference manual p. 894): trim switched off freezes the trim
 				// curves of the tracks that leave trim mode, those without one of their own, an undo step of its own.
 				Json leaving = Json::array();
@@ -9075,6 +9152,7 @@ namespace gnubase::engine
 				{
 					m_project.ccAutomation = std::move(next);
 					publish();
+					announceAutomationValues(context); // the merge modes shape the controllers' curves
 					context.emit("ccAutomation.changed", result);
 				}
 				return result;
@@ -9106,6 +9184,7 @@ namespace gnubase::engine
 				{
 					m_project.ccAutomation = std::move(next);
 					publish();
+					announceAutomationValues(context); // the merge modes shape the controllers' curves
 					context.emit("ccAutomation.changed", result);
 				}
 				return result;
