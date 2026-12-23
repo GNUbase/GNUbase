@@ -205,6 +205,7 @@ namespace gnubase::engine
 			channel.slots.erase(std::find(channel.slots.begin(), channel.slots.end(), id));
 			project.slots.erase(id);
 			removePluginAutomation(project, context, id);
+			disconnectSideChain(project, context, id);
 			context.emit("channel.changed", {{"channel", toJson(channel)}});
 			context.emit("plugin.removed", {{"slot", id}});
 			return Json::object();
@@ -228,7 +229,10 @@ namespace gnubase::engine
 			// Side-chain connections are kept when an effect moves within its channel, and lost when it moves to
 			// another one (reference manual p. 558).
 			if (to.id != from.id)
+			{
 				slot.sideChain.clear();
+				disconnectSideChain(project, context, slot.id);
+			}
 			slot.channel = to.id;
 			Json described = describe(project, slot, status);
 			// As undo and redo announce it (ProjectModel): the channels by id; for another channel then the slot and

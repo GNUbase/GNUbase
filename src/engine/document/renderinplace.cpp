@@ -245,7 +245,7 @@ namespace gnubase::engine
 			std::vector<ObjectId> pending{channel};
 			while (!pending.empty())
 			{
-				const ObjectId next = pending.back();
+				const ObjectId next = routedObject(project, pending.back());
 				const auto found = project.channels.find(next);
 				pending.pop_back();
 				for (const Bus& bus : project.busses)
@@ -262,7 +262,8 @@ namespace gnubase::engine
 			ObjectId output = project.channels.at(channel).output;
 			for (size_t hop = 0; hop < project.channels.size() + project.busses.size(); ++hop)
 			{
-				if (const auto found = project.channels.find(output); found != project.channels.end())
+				if (const auto found = project.channels.find(routedObject(project, output));
+					found != project.channels.end())
 				{
 					output = found->second.output;
 					continue;

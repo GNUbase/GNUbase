@@ -3200,13 +3200,16 @@ namespace gnubase::engine
 		void disconnectChildLoops(Project& project)
 		{
 			// A hand-edited output to a group/effect child may feed back through its parent. Disconnect it before
-			// checking the sends and recording inputs, so a file cannot introduce a cycle through the mapped edge.
+			// checking the sends and recording inputs, so a file cannot introduce a cycle through the mapped edge. So
+			// may an output to a plugin's side-chain input (#74).
 			for (auto& [id, channel] : project.channels)
 			{
 				const auto child = std::find_if(project.busses.begin(), project.busses.end(),
 					[output = channel.output](const Bus& bus) { return bus.id == output; });
-				if (child != project.busses.end() && project.channels.count(child->parent) != 0 &&
-					routingLoops(project, id, child->id))
+				const bool mapped = child != project.busses.end() && project.channels.count(child->parent) != 0;
+				const bool sideChain =
+					channel.format != ChannelFormat::None && isSideChainDestination(project, channel.output);
+				if ((mapped || sideChain) && routingLoops(project, id, channel.output))
 					channel.output = 0;
 			}
 		}
@@ -3885,7 +3888,7 @@ namespace gnubase::engine
 			for (Send& send : channel.sends)
 			{
 				const ObjectId destination = std::exchange(send.destination, 0);
-				if (isSendDestination(project, destination) && !routingLoops(project, id, destination))
+				if (isRouteDestination(project, destination) && !routingLoops(project, id, destination))
 					send.destination = destination;
 			}
 		cleanDirectRouting(project, warnings);

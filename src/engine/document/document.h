@@ -18,6 +18,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -239,7 +240,8 @@ namespace gnubase::engine
 	// for a group or effect channel.
 	struct Send
 	{
-		ObjectId destination = 0; // a group or effect channel, or 0
+		ObjectId destination =
+			0; // a group or effect channel, a plugin's side-chain input (isSideChainDestination), or 0
 		bool on = false;
 		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
 		bool preFader = false; // before the fader, so it doesn't follow the fader or the mute button
@@ -2614,8 +2616,19 @@ namespace gnubase::engine
 	// Whether an object can take sends: a group/effect channel (including a folder's), or one of its child busses.
 	bool isSendDestination(const Project& project, ObjectId channel);
 
-	// Whether an object can be an output or direct routing destination: an output bus, a group or effect channel
-	// (including a folder's), or one of their child busses.
+	// Whether audio routed to an object reaches a plugin's side-chain input (#74, reference manual pp. 559, 996-997):
+	// an insert slot, or a channel that hosts a plugin instrument, whose slot has the channel's id. ponytail: the
+	// plugin's first side-chain input; the others take SideChainSource only, until a route names its input.
+	bool isSideChainDestination(const Project& project, ObjectId destination);
+
+	// Whether a channel's sends can go to an object: isSendDestination or isSideChainDestination.
+	bool isRouteDestination(const Project& project, ObjectId destination);
+
+	// The channel whose audio something routed to an object reaches: a slot's own channel, and any other object itself.
+	ObjectId routedObject(const Project& project, ObjectId destination);
+
+	// Whether an object can be an output or direct routing destination: an output bus, or what sends can go to
+	// (isRouteDestination).
 	bool isOutputDestination(const Project& project, ObjectId output);
 
 	// Direct routing's active slots after a change: the first slot is active when none is, and unless summing only the
@@ -2631,6 +2644,10 @@ namespace gnubase::engine
 		ObjectId destination = 0;
 	};
 	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel);
+
+	// Clears the output, the direct routes and the sends' destinations of an audio channel that go to an object that is
+	// gone. Returns whether there were any.
+	bool dropDestinations(Channel& channel, const std::function<bool(ObjectId)>& gone);
 
 	// Whether audio from a source can be an audio track's input (reference manual pp. 472-473): an input bus, an
 	// output bus, or a group, effect or folder channel, so that the track records what it plays. Whether that audio

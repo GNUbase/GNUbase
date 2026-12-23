@@ -232,10 +232,23 @@ namespace gnubase::engine
 					if (channel.input == 0)
 						channel.input = destination(original.input, false);
 					channel.output = destination(original.output, false);
-					if (channel.output == 0 && original.output != 0 && channel.format != ChannelFormat::None)
-						channel.output = mainMix(m_to);
+					for (ObjectId& direct : channel.directRouting.destinations)
+						direct = destination(direct, false);
 					for (Send& send : channel.sends)
 						send.destination = destination(send.destination, true);
+					if (channel.format != ChannelFormat::None)
+					{
+						// The project's track of that name may host no plugin with a side-chain input (#74).
+						dropDestinations(channel, [this](ObjectId id) { return !isOutputDestination(m_to, id); });
+						if (channel.output == 0 && original.output != 0)
+							channel.output = mainMix(m_to);
+						while (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(channel))
+							channel.directRouting.destinations[repeat->slot - 2] = 0;
+						for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+							if (channel.directRouting.destinations[slot - 1] == 0)
+								channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+						normalizeDirectRouting(channel.directRouting);
+					}
 					for (midi::EffectSlot& slot : channel.midiSends.slots)
 						slot.output = destination(slot.output, true);
 				}
@@ -575,6 +588,8 @@ namespace gnubase::engine
 				if (const auto copy = m_channels.find(id); copy != m_channels.end())
 					return copy->second;
 				if (const auto copy = m_busses.find(id); copy != m_busses.end())
+					return copy->second;
+				if (const auto copy = m_slots.find(id); copy != m_slots.end())
 					return copy->second;
 				const auto child = std::find_if(
 					m_from.busses.begin(), m_from.busses.end(), [id](const Bus& bus) { return bus.id == id; });
@@ -1076,7 +1091,10 @@ namespace gnubase::engine
 					project.slots.erase(slot);
 					keepIf(project.automation, [slot](const AutomationLane& lane)
 						{ return lane.target.type != AutomationTargetType::Plugin || lane.target.slot != slot; });
+					disconnectSideChain(project, inner, slot);
 				}
+				if (channel.instrument != old.instrument)
+					disconnectSideChain(project, inner, old.id);
 				channel.id = old.id;
 				channel.track = id;
 				channel.mute = old.mute;
@@ -1150,6 +1168,8 @@ namespace gnubase::engine
 			{
 				channel.sample = 0; // only the sampler plays one (#180), as with channel.set
 				channel.pads.clear();
+				channel.instrumentSideChain.clear();
+				disconnectSideChain(project, context, channel.id);
 			}
 			channel.instrument = sound.instrument;
 			channel.instrumentParameters = sound.instrumentParameters;

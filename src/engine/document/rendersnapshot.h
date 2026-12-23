@@ -95,10 +95,12 @@ namespace gnubase::engine
 			None,
 			Bus,
 			Channel,
+			SideChain, // the side-chain input of a plugin on the channel index (#74)
 		};
 
 		Kind kind = Kind::None;
 		int index = -1;
+		ObjectId plugin = 0; // SideChain: the plugin's slot, or the channel for its hosted instrument
 	};
 
 	struct RenderAudioEvent
@@ -272,6 +274,8 @@ namespace gnubase::engine
 		StereoPanner stereo = StereoPanner::Balance;
 		bool linkPan = false;
 		Panner panner = Panner::None;
+		// The plugin on the channel destination whose side-chain input it goes to (RenderTarget::plugin), or 0 (#74).
+		ObjectId sideChain = 0;
 	};
 
 	// One of a channel's cue sends (#1865, graph::NodeKind::CueSend): a share of its audio before or after its fader,

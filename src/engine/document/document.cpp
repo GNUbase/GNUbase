@@ -2,6 +2,7 @@
 #include "engine/document/document.h"
 
 #include "engine/midi/drummaps.h"
+#include "engine/processors/builtin.h"
 
 #include <algorithm>
 #include <cctype>
@@ -512,6 +513,27 @@ namespace gnubase::engine
 		return type == TrackType::Group || type == TrackType::Effect || type == TrackType::Folder;
 	}
 
+	bool isSideChainDestination(const Project& project, ObjectId destination)
+	{
+		if (project.slots.count(destination) != 0)
+			return true;
+		const auto found = project.channels.find(destination);
+		return found != project.channels.end() && isPluginId(found->second.instrument) &&
+			processors::findBuiltin(found->second.instrument) == nullptr &&
+			hostsInstrument(project.trackById.at(found->second.track).type);
+	}
+
+	bool isRouteDestination(const Project& project, ObjectId destination)
+	{
+		return isSendDestination(project, destination) || isSideChainDestination(project, destination);
+	}
+
+	ObjectId routedObject(const Project& project, ObjectId destination)
+	{
+		const auto slot = project.slots.find(destination);
+		return slot != project.slots.end() ? slot->second.channel : destination;
+	}
+
 	bool isInputSource(const Project& project, ObjectId source)
 	{
 		if (std::any_of(
@@ -528,7 +550,7 @@ namespace gnubase::engine
 			project.busses.begin(), project.busses.end(), [output](const Bus& each) { return each.id == output; });
 		if (bus != project.busses.end())
 			return bus->direction == BusDirection::Output;
-		return isSendDestination(project, output);
+		return isRouteDestination(project, output);
 	}
 
 	void normalizeDirectRouting(DirectRouting& routing)
@@ -537,6 +559,32 @@ namespace gnubase::engine
 			routing.actives = 1;
 		else if (!routing.summing && (routing.actives & (routing.actives - 1)) != 0)
 			routing.actives = static_cast<uint8_t>(routing.actives & static_cast<uint8_t>(-routing.actives));
+	}
+
+	bool dropDestinations(Channel& channel, const std::function<bool(ObjectId)>& gone)
+	{
+		bool dropped = false;
+		const auto drop = [&](ObjectId& destination)
+		{
+			if (destination == 0 || !gone(destination))
+				return false;
+			destination = 0;
+			dropped = true;
+			return true;
+		};
+		for (Send& send : channel.sends)
+			drop(send.destination);
+		drop(channel.output);
+		bool direct = false;
+		for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+			if (drop(channel.directRouting.destinations[slot - 1]))
+			{
+				channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+				direct = true;
+			}
+		if (direct)
+			normalizeDirectRouting(channel.directRouting);
+		return dropped;
 	}
 
 	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel)
@@ -626,7 +674,8 @@ namespace gnubase::engine
 		std::set<ObjectId> seen;
 		while (!pending.empty())
 		{
-			const ObjectId next = pending.back();
+			// Audio routed to a slot's side-chain input is in the slot's channel from there on (#74).
+			const ObjectId next = routedObject(project, pending.back());
 			pending.pop_back();
 			if (next == channel)
 				return true;

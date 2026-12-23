@@ -268,7 +268,7 @@ namespace gnubase::engine
 						}
 					}
 				send.destination =
-					found != 0 && isSendDestination(project, found) && !routingLoops(project, id, found) ? found : 0;
+					found != 0 && isRouteDestination(project, found) && !routingLoops(project, id, found) ? found : 0;
 			}
 		}
 

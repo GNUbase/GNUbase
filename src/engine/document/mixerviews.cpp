@@ -221,12 +221,12 @@ namespace gnubase::engine
 			};
 			for (const auto& [id, channel] : project.channels)
 			{
-				edge(id, channel.output);
+				edge(id, routedObject(project, channel.output));
 				for (const ObjectId destination : channel.directRouting.destinations)
-					edge(id, destination);
+					edge(id, routedObject(project, destination));
 				edge(channel.input, id);
 				for (const Send& send : channel.sends)
-					edge(id, send.destination);
+					edge(id, routedObject(project, send.destination));
 			}
 			for (const Bus& bus : project.busses)
 				if (bus.parent != 0)
