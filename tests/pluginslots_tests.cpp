@@ -2111,7 +2111,7 @@ namespace
 			REQUIRE(slot->activate(48000.0, 128));
 		}
 
-		void block(const std::map<uint32_t, double>& values = {})
+		void block(const std::map<uint32_t, double>& values = {}) const
 		{
 			if (!values.empty())
 				slot->setParameters(values);
@@ -2431,7 +2431,7 @@ TEST_CASE("a move whose new instance loads its state too slowly fails without wa
 	plugins::HostManager hosts(options);
 	auto created = hosts.create({"test:lateparams", "", "GNUbase"});
 	REQUIRE(created->init());
-	gnubase::plugin::remote::RemotePlugin& remote = *created;
+	const gnubase::plugin::remote::RemotePlugin& remote = *created;
 	const auto before = remote.host();
 	plugins::PluginSlot slot(std::move(created));
 	slot.setProcessMode(gnubase::plugin::ProcessMode::Offline);
