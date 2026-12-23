@@ -54,15 +54,15 @@ namespace gnubase::engine
 			~LoadHoldRelease() { hold.release(); }
 		};
 
-		// What a job of plugin.compare or plugin.applyCompare waits for, which plugin.beginCompare started.
-		struct CompareStart
+		// What a job that saves or loads a plugin's settings waits for, which its turn started.
+		struct SettingsStart
 		{
-			bool first = false; // the slot has no banks yet
+			bool first = false; // plugin.compare: the slot has no banks yet
 			plugins::SlotInstances::PendingSave saved;
-			plugins::SlotInstances::PendingLoad loaded; // for a switch of a slot with banks
+			plugins::SlotInstances::PendingLoad loaded;
 		};
 
-		// Lets the slot's next A/B job begin, however this one ends.
+		// Lets the next job that saves or loads the slots' settings begin, however this one ends.
 		struct TurnEnd
 		{
 			std::promise<void>& over;
@@ -1013,27 +1013,88 @@ namespace gnubase::engine
 		// Where plugin.stepPreset keeps the preset each slot loaded last, and the settings plugin.copySettings copied.
 		const auto stepStates = std::make_shared<std::map<ObjectId, StepState>>();
 		const auto pluginClipboard = std::make_shared<std::optional<PluginSettingsClipboard>>();
-		const auto startPresetLoad = [this, &engine](const PresetSlot& slot, const std::string& kind,
+		// The jobs that save or load a slot's settings run one after the other (#2973), so that each saves and loads
+		// what the one before it left: begin, which starts the saving and loading, runs at once if the slots have no
+		// such job, or else, on the command thread, when the jobs before it are done. begins has what waits, by a
+		// number of its own, turns each slot's last job.
+		const auto begins = std::make_shared<std::map<uint64_t, std::function<void()>>>();
+		const auto turns = std::make_shared<std::map<ObjectId, std::shared_future<void>>>();
+		const auto lastBegin = std::make_shared<uint64_t>(0);
+		const auto startSettingsJob = [this, &engine, begins, turns, lastBegin](const std::string& kind,
+										  const std::vector<PresetSlot>& slots, std::function<void()> begin,
+										  Jobs::Work work) -> Json
+		{
+			require(m_slotPresets.saveState && m_slotPresets.load, "plugin presets are not available");
+			std::vector<std::shared_future<void>> before;
+			for (const PresetSlot& slot : slots)
+				if (const auto turn = turns->find(slot.id);
+					turn != turns->end() && turn->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+					before.push_back(turn->second);
+			uint64_t number = 0;
+			if (before.empty())
+				begin();
+			else
+			{
+				number = ++*lastBegin;
+				(*begins)[number] = [this, slots, revision = openedRevision(), begin = std::move(begin)]
+				{
+					require(revision == openedRevision(), "another project was opened");
+					for (const PresetSlot& slot : slots)
+						require(presetSlot(m_project, slot.id).plugin == slot.plugin,
+							"the slot's plugin changed before its settings were saved or loaded");
+					begin();
+				};
+			}
+			const auto over = std::make_shared<std::promise<void>>();
+			const std::shared_future<void> turn = over->get_future().share();
+			for (const PresetSlot& slot : slots)
+				(*turns)[slot.id] = turn;
+			return engine.startJob(kind,
+				[over, number, before = std::move(before), work = std::move(work)](JobContext& job)
+				{
+					const TurnEnd end{*over};
+					for (const std::shared_future<void>& each : before)
+						each.wait();
+					if (number != 0)
+						job.command("plugin.beginSettings", {{"start", number}});
+					return work(job);
+				});
+		};
+		addControl(engine,
+			{"plugin.beginSettings", 1,
+				"Internal first step of a job that saves or loads the settings of slots' plugins (plugin.compare, "
+				"plugin.applyCompare, plugin.loadPreset, plugin.stepPreset, plugin.savePreset, plugin.copySettings, "
+				"plugin.pasteSettings, channel.saveFxChainPreset) and had to wait for an earlier one of the same slot: "
+				"starts the saving and loading. Refuses a slot whose plugin changed since the command. Engine-posted "
+				"work only.",
+				objectSchema({{"start", {{"type", "integer"}}}}, {"start"}), objectSchema(Json::object()), false},
+			[begins](CommandContext& context)
+			{
+				require(context.internal(), "only a job that saves or loads settings can begin it");
+				const auto found = begins->find(context.parameters().at("start").get<uint64_t>());
+				require(found != begins->end(), "no such settings job");
+				const std::function<void()> begin = std::move(found->second);
+				begins->erase(found);
+				begin();
+				return Json::object();
+			});
+		const auto startPresetLoad = [this, startSettingsJob](const PresetSlot& slot, const std::string& kind,
 										 std::function<bool(plugins::PluginSlot&)> action, std::string failure,
 										 std::string identity) -> Json
 		{
-			const auto load = m_slotPresets.load;
-			require(static_cast<bool>(load), "plugin presets are not available");
-			const ObjectId slotId = slot.id;
-			const std::string plugin = slot.plugin;
-			plugins::SlotInstances::PendingLoad pending = load(slotId, std::move(action));
-			const auto result =
-				std::make_shared<std::future<plugins::SlotInstances::PresetResult>>(std::move(pending.result));
-			return engine.startJob(kind,
-				[slotId, plugin, generation = pending.generation, result, hold = std::move(pending.hold),
-					failure = std::move(failure), identity = std::move(identity)](JobContext& job) mutable
+			const auto start = std::make_shared<SettingsStart>();
+			return startSettingsJob(
+				kind, {slot}, [this, start, slotId = slot.id, action = std::move(action)]
+				{ start->loaded = m_slotPresets.load(slotId, action); },
+				[start, slotId = slot.id, plugin = slot.plugin, failure = std::move(failure),
+					identity = std::move(identity)](JobContext& job)
 				{
-					const LoadHoldRelease release{hold};
-					const plugins::SlotInstances::PresetResult loaded = result->get();
+					const LoadHoldRelease release{start->loaded.hold};
+					const plugins::SlotInstances::PresetResult loaded = start->loaded.result.get();
 					if (!loaded.ok)
 						throw std::runtime_error(failure);
 					return job.command("plugin.finishPresetLoad",
-						{{"slot", slotId}, {"plugin", plugin}, {"generation", generation},
+						{{"slot", slotId}, {"plugin", plugin}, {"generation", start->loaded.generation},
 							{"state", toBase64(loaded.state)}, {"before", toBase64(loaded.before)},
 							{"parameters", pluginParametersJson(loaded.parameters)}, {"preset", identity}});
 				});
@@ -1202,7 +1263,7 @@ namespace gnubase::engine
 				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}, {"attributes", attributesSchema}},
 					{"slot", "name"}),
 				objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
-			[this, &engine](CommandContext& context)
+			[this, &engine, startSettingsJob](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const PresetSlot slot = presetSlot(m_project, parameters);
@@ -1212,15 +1273,13 @@ namespace gnubase::engine
 				for (auto entry = attributes.begin(); entry != attributes.end();)
 					entry = entry->get<std::string>().empty() ? attributes.erase(entry) : std::next(entry);
 				const ObjectId slotId = slot.id;
-				const auto saveState = m_slotPresets.saveState;
-				require(static_cast<bool>(saveState), "plugin presets are not available");
-				plugins::SlotInstances::PendingSave pending = saveState(slotId, plugin::StateContext::Preset);
-				const auto result =
-					std::make_shared<std::future<plugins::SlotInstances::StateResult>>(std::move(pending.result));
-				return engine.startJob("plugin.savePreset",
-					[slotId, name, file, attributes, result](JobContext& job)
+				const auto start = std::make_shared<SettingsStart>();
+				return startSettingsJob(
+					"plugin.savePreset", {slot}, [this, start, slotId]
+					{ start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Preset); },
+					[slotId, name, file, attributes, start](JobContext& job)
 					{
-						const plugins::SlotInstances::StateResult saved = result->get();
+						const plugins::SlotInstances::StateResult saved = start->saved.result.get();
 						if (!saved.ok)
 							throw std::runtime_error("the plugin cannot save its state");
 						files::writeAtomically(file, std::string(saved.data.begin(), saved.data.end()));
@@ -1290,26 +1349,24 @@ namespace gnubase::engine
 				"state, and the job's result has plugin (the plugin id). The job fails if the slot has no plugin "
 				"instance or the plugin cannot save its state. Refuses a missing or empty slot.",
 				objectSchema({{"slot", idSchema}}, {"slot"}), jobResult, false},
-			[this, &engine](CommandContext& context)
+			[this, startSettingsJob](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const PresetSlot slot = presetSlot(m_project, parameters);
 				const ObjectId slotId = slot.id;
 				require(!slot.plugin.empty(), "slot " + std::to_string(slotId) + " is empty");
 				const std::string plugin = slot.plugin;
-				const auto saveState = m_slotPresets.saveState;
-				require(static_cast<bool>(saveState), "plugin presets are not available");
-				plugins::SlotInstances::PendingSave pending = saveState(slotId, plugin::StateContext::Duplicate);
-				const auto result =
-					std::make_shared<std::future<plugins::SlotInstances::StateResult>>(std::move(pending.result));
-				return engine.startJob("plugin.copySettings",
-					[slotId, plugin, generation = pending.generation, result](JobContext& job)
+				const auto start = std::make_shared<SettingsStart>();
+				return startSettingsJob(
+					"plugin.copySettings", {slot}, [this, start, slotId]
+					{ start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Duplicate); },
+					[slotId, plugin, start](JobContext& job)
 					{
-						const plugins::SlotInstances::StateResult saved = result->get();
+						const plugins::SlotInstances::StateResult saved = start->saved.result.get();
 						if (!saved.ok)
 							throw std::runtime_error("the plugin cannot save its settings");
 						return job.command("plugin.finishCopySettings",
-							{{"slot", slotId}, {"plugin", plugin}, {"generation", generation},
+							{{"slot", slotId}, {"plugin", plugin}, {"generation", start->saved.generation},
 								{"state", toBase64(saved.data)}});
 					});
 			});
@@ -1441,66 +1498,6 @@ namespace gnubase::engine
 					}
 				return Json{{"defaults", std::move(defaults)}};
 			});
-		// The A/B commands of a slot run one after the other (#2973): a job begins, on the command thread, only when
-		// the slot's job before it is done, so that it saves and loads what that one left. starts has the jobs that
-		// haven't begun, by a number of their own, turns each slot's last job.
-		const auto starts = std::make_shared<std::map<uint64_t, std::shared_ptr<CompareStart>>>();
-		const auto turns = std::make_shared<std::map<ObjectId, std::shared_future<void>>>();
-		const auto lastStart = std::make_shared<uint64_t>(0);
-		const auto startCompareJob = [this, &engine, starts, turns, lastStart](const std::string& kind, ObjectId slot,
-										 const std::string& plugin, bool switches,
-										 std::function<Json(JobContext&, CompareStart&)> work) -> Json
-		{
-			require(m_slotPresets.saveState && m_slotPresets.load, "plugin presets are not available");
-			const uint64_t number = ++*lastStart;
-			const auto start = std::make_shared<CompareStart>();
-			(*starts)[number] = start;
-			const auto over = std::make_shared<std::promise<void>>();
-			std::shared_future<void> before = std::exchange((*turns)[slot], over->get_future().share());
-			return engine.startJob(kind,
-				[slot, plugin, switches, number, start, over, before = std::move(before), work = std::move(work)](
-					JobContext& job)
-				{
-					const TurnEnd end{*over};
-					if (before.valid())
-						before.wait();
-					job.command("plugin.beginCompare",
-						{{"slot", slot}, {"plugin", plugin}, {"switches", switches}, {"start", number}});
-					const LoadHoldRelease release{start->loaded.hold};
-					return work(job, *start);
-				});
-		};
-		addControl(engine,
-			{"plugin.beginCompare", 1,
-				"Internal first step of the jobs of plugin.compare (switches true) and plugin.applyCompare, once the "
-				"slot's job before it is done: starts saving the live plugin's state and, for a switch to a bank that "
-				"exists, loading the other bank's. Refuses a slot whose plugin changed since the command. "
-				"Engine-posted work only.",
-				objectSchema({{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
-								 {"switches", {{"type", "boolean"}}}, {"start", {{"type", "integer"}}}},
-					{"slot", "plugin", "switches", "start"}),
-				objectSchema(Json::object()), false},
-			[this, starts](CommandContext& context)
-			{
-				require(context.internal(), "only an A/B settings job can begin it");
-				const Json& parameters = context.parameters();
-				const auto found = starts->find(parameters.at("start").get<uint64_t>());
-				require(found != starts->end(), "no such A/B settings job");
-				const std::shared_ptr<CompareStart> start = std::move(found->second);
-				starts->erase(found);
-				const Slot& slot = findSlot(m_project, parameters);
-				require(slot.plugin == parameters.at("plugin").get<std::string>(),
-					"the slot's plugin changed before its A/B settings did");
-				start->first = !slot.otherParameters.has_value();
-				start->saved = m_slotPresets.saveState(slot.id, plugin::StateContext::Duplicate);
-				if (start->first || !parameters.at("switches").get<bool>())
-					return Json::object();
-				const std::shared_ptr<const std::vector<uint8_t>> other = slot.otherState;
-				require(other != nullptr, "the slot has no other A/B settings state");
-				start->loaded = m_slotPresets.load(slot.id, [other](plugins::PluginSlot& processor)
-					{ return processor.loadState(*other, plugin::StateContext::Duplicate); });
-				return Json::object();
-			});
 		addControl(engine,
 			{"plugin.compare", 1,
 				"Switches a slot between its A and B settings (reference manual pp. 565-566) as a background job and "
@@ -1510,31 +1507,46 @@ namespace gnubase::engine
 				"running plugin and its parameter values become active. A slot's settingsB says which bank is active; "
 				"both banks are saved in native project data and GNUbase's entry in DAWproject files. Refuses an empty "
 				"slot. The job fails if the plugin cannot save or load its state; on success its result has the slot, "
-				"in one undo step named Switch plugin A/B settings that emits plugin.changed. The jobs of this command "
-				"and plugin.applyCompare for one slot run one after the other, each on what the one before it left.",
+				"in one undo step named Switch plugin A/B settings that emits plugin.changed. The jobs of a slot that "
+				"save or load its plugin's settings (this command's, plugin.applyCompare's, and those of the preset, "
+				"copy and paste commands) run one after the other, each on what the one before it left.",
 				objectSchema({{"slot", idSchema}}, {"slot"}), jobResult, false},
-			[this, startCompareJob](CommandContext& context)
+			[this, startSettingsJob](CommandContext& context)
 			{
-				const Slot& slot = findSlot(m_project, context.parameters());
-				const ObjectId slotId = slot.id;
-				require(!slot.plugin.empty(), "slot " + std::to_string(slotId) + " is empty");
+				const ObjectId slotId = findSlot(m_project, context.parameters()).id;
+				const PresetSlot slot = presetSlot(m_project, slotId);
 				const std::string plugin = slot.plugin;
-				return startCompareJob("plugin.compare", slotId, plugin, true,
-					[slotId, plugin](JobContext& job, CompareStart& start)
+				require(!plugin.empty(), "slot " + std::to_string(slotId) + " is empty");
+				const auto start = std::make_shared<SettingsStart>();
+				return startSettingsJob(
+					"plugin.compare", {slot},
+					[this, start, slotId]
 					{
-						const plugins::SlotInstances::StateResult live = start.saved.result.get();
+						const Slot& now = m_project.slots.at(slotId);
+						start->first = !now.otherParameters.has_value();
+						const std::shared_ptr<const std::vector<uint8_t>> other = now.otherState;
+						require(start->first || other != nullptr, "the slot has no other A/B settings state");
+						start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Duplicate);
+						if (!start->first)
+							start->loaded = m_slotPresets.load(slotId, [other](plugins::PluginSlot& processor)
+								{ return processor.loadState(*other, plugin::StateContext::Duplicate); });
+					},
+					[slotId, plugin, start](JobContext& job)
+					{
+						const LoadHoldRelease release{start->loaded.hold};
+						const plugins::SlotInstances::StateResult live = start->saved.result.get();
 						if (!live.ok)
 							throw std::runtime_error("the plugin cannot save its settings");
 						plugins::SlotInstances::PresetResult target;
-						if (!start.first)
+						if (!start->first)
 						{
-							target = start.loaded.result.get();
+							target = start->loaded.result.get();
 							if (!target.ok)
 								throw std::runtime_error("the plugin cannot load the other settings");
 						}
 						return job.command("plugin.finishCompare",
-							{{"slot", slotId}, {"plugin", plugin}, {"generation", start.saved.generation},
-								{"first", start.first}, {"liveState", toBase64(live.data)},
+							{{"slot", slotId}, {"plugin", plugin}, {"generation", start->saved.generation},
+								{"first", start->first}, {"liveState", toBase64(live.data)},
 								{"state", toBase64(target.state)},
 								{"parameters", pluginParametersJson(target.parameters)}});
 					});
@@ -1640,20 +1652,23 @@ namespace gnubase::engine
 				"cannot save its state; on success its result has the slot, in one undo step named Apply plugin "
 				"settings to A and B that emits plugin.changed. See plugin.compare for several jobs of one slot.",
 				objectSchema({{"slot", idSchema}}, {"slot"}), jobResult, false},
-			[this, startCompareJob](CommandContext& context)
+			[this, startSettingsJob](CommandContext& context)
 			{
-				const Slot& slot = findSlot(m_project, context.parameters());
-				const ObjectId slotId = slot.id;
-				require(!slot.plugin.empty(), "slot " + std::to_string(slotId) + " is empty");
+				const ObjectId slotId = findSlot(m_project, context.parameters()).id;
+				const PresetSlot slot = presetSlot(m_project, slotId);
 				const std::string plugin = slot.plugin;
-				return startCompareJob("plugin.applyCompare", slotId, plugin, false,
-					[slotId, plugin](JobContext& job, CompareStart& start)
+				require(!plugin.empty(), "slot " + std::to_string(slotId) + " is empty");
+				const auto start = std::make_shared<SettingsStart>();
+				return startSettingsJob(
+					"plugin.applyCompare", {slot}, [this, start, slotId]
+					{ start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Duplicate); },
+					[slotId, plugin, start](JobContext& job)
 					{
-						const plugins::SlotInstances::StateResult live = start.saved.result.get();
+						const plugins::SlotInstances::StateResult live = start->saved.result.get();
 						if (!live.ok)
 							throw std::runtime_error("the plugin cannot save its settings");
 						return job.command("plugin.finishApplyCompare",
-							{{"slot", slotId}, {"plugin", plugin}, {"generation", start.saved.generation},
+							{{"slot", slotId}, {"plugin", plugin}, {"generation", start->saved.generation},
 								{"state", toBase64(live.data)}});
 					});
 			});
@@ -1807,31 +1822,38 @@ namespace gnubase::engine
 				"folder. Changes no project or history.",
 				objectSchema({{"channel", idSchema}, {"name", {{"type", "string"}}}}, {"channel", "name"}),
 				objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
-			[this, &engine](CommandContext& context)
+			[this, &engine, startSettingsJob](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const Channel& channel = audioChannel(m_project, parameters.at("channel").get<ObjectId>());
 				const std::string name = parameters.at("name").get<std::string>();
 				const std::filesystem::path file = fxChainPresetFile(engine, name);
-				const auto saveState = m_slotPresets.saveState;
-				require(static_cast<bool>(saveState), "plugin presets are not available");
-				std::vector<Slot> slots;
-				std::vector<std::shared_ptr<std::future<plugins::SlotInstances::StateResult>>> results;
+				std::vector<PresetSlot> chain;
 				for (const ObjectId id : channel.slots)
+					chain.push_back(presetSlot(m_project, id));
+				struct ChainStart
 				{
-					slots.push_back(m_project.slots.at(id));
-					plugins::SlotInstances::PendingSave pending = saveState(id, plugin::StateContext::Preset);
-					results.push_back(
-						std::make_shared<std::future<plugins::SlotInstances::StateResult>>(std::move(pending.result)));
-				}
+					std::vector<Slot> slots;
+					std::vector<plugins::SlotInstances::PendingSave> saves;
+				};
+				const auto start = std::make_shared<ChainStart>();
 				const size_t preFaderSlots = channel.preFaderSlots;
-				return engine.startJob("channel.saveFxChainPreset",
-					[slots = std::move(slots), results = std::move(results), preFaderSlots, name, file](
-						JobContext&) mutable
+				return startSettingsJob(
+					"channel.saveFxChainPreset", chain,
+					[this, start, chain]
 					{
+						for (const PresetSlot& slot : chain)
+						{
+							start->slots.push_back(m_project.slots.at(slot.id));
+							start->saves.push_back(m_slotPresets.saveState(slot.id, plugin::StateContext::Preset));
+						}
+					},
+					[start, preFaderSlots, name, file](JobContext&)
+					{
+						std::vector<Slot>& slots = start->slots;
 						for (size_t i = 0; i < slots.size(); ++i)
 						{
-							const plugins::SlotInstances::StateResult saved = results[i]->get();
+							const plugins::SlotInstances::StateResult saved = start->saves[i].result.get();
 							if (!saved.ok)
 								throw std::runtime_error(
 									"the plugin in slot " + std::to_string(slots[i].id) + " cannot save its state");

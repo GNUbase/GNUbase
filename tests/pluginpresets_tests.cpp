@@ -1164,7 +1164,8 @@ TEST_CASE("plugin.compare loads the other bank into the running plugin after the
 
 namespace
 {
-	// A track with a hosted effect in a slot, whose Gain a test sets and the plugin changes itself.
+	// A track with a hosted effect in a slot, or with a hosted instrument, whose slot has its channel's id, whose Gain
+	// a test sets and the plugin changes itself.
 	struct GainSlot
 	{
 		gnubase::test::TempDir dir;
@@ -1173,9 +1174,11 @@ namespace
 		Client client{engine};
 		ObjectId channel = 0;
 		ObjectId slot = 0;
+		Json target;
 
-		GainSlot()
+		explicit GainSlot(bool instrument = false)
 		{
+			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 			engine.setRenderPluginFactory(
 				[control = control](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& /*host*/)
 				{ return std::unique_ptr<gnubase::plugin::Plugin>(std::make_unique<PresetPlugin>(control, plugin)); });
@@ -1187,23 +1190,43 @@ namespace
 			descriptor.name = "GNUbase Test Gain";
 			descriptor.vendor = "GNUbase";
 			descriptor.version = "1";
-			descriptor.features = {"audio-effect"};
+			descriptor.features = {instrument ? "instrument" : "audio-effect"};
 			engine.pluginManager().noteLoaded({"test:gain", "", "GNUbase"}, descriptor);
-			channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
-			slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "test:gain"}})
-					   .at("slot")
-					   .at("id")
-					   .get<ObjectId>();
+			channel = run(client, "track.add", {{"type", instrument ? "instrument" : "audio"}})
+						  .at("channel")
+						  .at("id")
+						  .get<ObjectId>();
+			if (instrument)
+			{
+				run(client, "channel.set", {{"channel", channel}, {"instrument", "test:gain"}});
+				slot = channel;
+				target = {{"type", "instrument"}, {"parameter", 0}};
+			}
+			else
+			{
+				slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "test:gain"}})
+						   .at("slot")
+						   .at("id")
+						   .get<ObjectId>();
+				target = pluginTarget(slot, 0);
+			}
 			ready();
 			REQUIRE(until([&] { return value() == 0.0; }));
 		}
 
-		void ready() { gnubase::test::waitForPlugin(client, slot); }
+		void ready()
+		{
+			if (slot != channel)
+				return gnubase::test::waitForPlugin(client, slot);
+			run(client, "audio.updatePlugins");
+			engine.pluginHosts().run([] {}).get();
+			run(client, "audio.updatePlugins");
+		}
 
 		// What the document has.
 		double value()
 		{
-			const Json got = run(client, "parameter.get", {{"channel", channel}, {"target", pluginTarget(slot, 0)}});
+			const Json got = run(client, "parameter.get", {{"channel", channel}, {"target", target}});
 			return got.at("parameter").at("value").get<double>();
 		}
 
@@ -1226,7 +1249,7 @@ namespace
 		// parameter.set, which the plugin gets with the next block.
 		void set(double gain)
 		{
-			run(client, "parameter.set", {{"channel", channel}, {"target", pluginTarget(slot, 0)}, {"value", gain}});
+			run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"value", gain}});
 			run(client, "audio.render", {{"frames", 64}});
 		}
 
@@ -1310,6 +1333,188 @@ TEST_CASE("A/B commands of a slot that overlap run one after the other", "[integ
 		g.finish(after);
 		g.plays(true, 3.0);
 	}
+}
+
+TEST_CASE("what saves or loads a slot's settings after an A/B switch works on the bank it switched to", "[integration]")
+{
+	GainSlot g;
+	g.set(-9.0);
+	g.finish(g.start("plugin.savePreset", {{"name", "Low"}}));
+	g.set(-6.0);
+	const auto release = [&g]
+	{
+		{
+			const std::scoped_lock lock(g.control->mutex);
+			g.control->releaseLoad = true;
+		}
+		g.control->changed.notify_all();
+	};
+
+	SECTION("a preset after the first switch")
+	{
+		const uint64_t compare = g.start("plugin.compare");
+		const uint64_t load = g.start("plugin.loadPreset", {{"name", "Low"}, {"source", "user"}});
+		g.finish(compare);
+		g.finish(load);
+		g.plays(true, -9.0);
+		g.finish(g.start("plugin.compare"));
+		g.plays(false, -6.0);
+	}
+
+	SECTION("with two banks")
+	{
+		g.finish(g.start("plugin.compare"));
+		g.set(3.0);
+		g.finish(g.start("plugin.compare"));
+		g.plays(false, -6.0); // B has 3
+
+		SECTION("a copy")
+		{
+			const uint64_t compare = g.start("plugin.compare");
+			const uint64_t copy = g.start("plugin.copySettings");
+			g.finish(compare);
+			g.finish(copy);
+			g.set(5.0);
+			g.finish(g.start("plugin.pasteSettings"));
+			g.plays(true, 3.0);
+		}
+
+		SECTION("a preset while the plugin still loads for an earlier switch")
+		{
+			g.control->blockLoad.store(true);
+			const uint64_t first = g.start("plugin.compare");
+			REQUIRE(waitFor(g.control, &PresetControl::loadEntered));
+			const uint64_t second = g.start("plugin.compare");
+			const uint64_t load = g.start("plugin.loadPreset", {{"name", "Low"}, {"source", "user"}});
+			release();
+			for (const uint64_t job : {first, second, load})
+				g.finish(job);
+			g.plays(false, -9.0);
+			g.finish(g.start("plugin.compare"));
+			g.plays(true, 3.0);
+		}
+
+		SECTION("a copy while the plugin still loads for an earlier switch")
+		{
+			g.control->blockLoad.store(true);
+			const uint64_t first = g.start("plugin.compare");
+			REQUIRE(waitFor(g.control, &PresetControl::loadEntered));
+			const uint64_t second = g.start("plugin.compare");
+			const uint64_t copy = g.start("plugin.copySettings");
+			release();
+			for (const uint64_t job : {first, second, copy})
+				g.finish(job);
+			g.set(5.0);
+			g.finish(g.start("plugin.pasteSettings"));
+			g.plays(false, -6.0);
+		}
+
+		SECTION("an FX chain preset")
+		{
+			const uint64_t compare = g.start("plugin.compare");
+			const Json saving = run(g.client, "channel.saveFxChainPreset", {{"channel", g.channel}, {"name", "Chain"}});
+			g.finish(compare);
+			const Json saved = g.finish(saving.at("job").at("id").get<uint64_t>());
+			std::ifstream input(std::filesystem::u8path(saved.at("result").at("file").get<std::string>()));
+			const Json chain = Json::parse(input);
+			CHECK(chain.at("slots").at(0).at("parameters").at(0).at("value") == 3.0);
+		}
+	}
+}
+
+TEST_CASE("redoing an apply to A and B after undoing past it gives both banks what it stored", "[integration]")
+{
+	GainSlot g;
+	g.set(-9.0);
+	g.finish(g.start("plugin.savePreset", {{"name", "Low"}}));
+	bool joined = false;
+	SECTION("after a value set")
+	{
+		g.set(3.0);
+	}
+	SECTION("after a preset")
+	{
+		g.finish(g.start("plugin.loadPreset", {{"name", "Low"}, {"source", "user"}}));
+	}
+	SECTION("joined with a value set, after a preset")
+	{
+		g.finish(g.start("plugin.loadPreset", {{"name", "Low"}, {"source", "user"}}));
+		joined = true;
+	}
+	const Json after = run(g.client, "history.get").at("steps").back().at("id");
+	if (joined)
+		g.set(3.0);
+	g.turn(12.0);
+	g.finish(g.start("plugin.applyCompare"));
+	if (joined)
+		CHECK(run(g.client, "history.join", {{"after", after}, {"action", "Script"}}).at("steps") == 2);
+	g.plays(false, 12.0);
+
+	for (const bool atOnce : {false, true})
+	{
+		CAPTURE(atOnce);
+		run(g.client, "history.undo", {{"steps", 2}});
+		g.plays(false, -9.0);
+		if (atOnce)
+			run(g.client, "history.redo", {{"steps", 2}});
+		else
+		{
+			run(g.client, "history.redo");
+			g.ready();
+			run(g.client, "audio.render", {{"frames", 64}});
+			run(g.client, "history.redo");
+		}
+		g.plays(false, 12.0);
+		g.finish(g.start("plugin.compare"));
+		g.plays(true, 12.0);
+		run(g.client, "history.undo");
+		g.plays(false, 12.0);
+	}
+}
+
+TEST_CASE("undoing a preset load gives a hosted instrument its own changes back", "[integration]")
+{
+	GainSlot g(true);
+	SECTION("of a value set")
+	{
+		g.set(3.0);
+	}
+	SECTION("of a value never set")
+	{
+	}
+	run(g.client, "channel.set", {{"channel", g.channel}, {"volume", -3.0}});
+	g.turn(12.0); // which parameter.get has too
+	CHECK(g.live() == 12.0);
+	g.finish(g.start("plugin.loadPreset", {{"name", "Bright"}, {"source", "plugin"}}));
+	const auto plays = [&g](double gain)
+	{
+		CHECK(g.live() == gain);
+		CHECK(g.value() == gain);
+	};
+	plays(6.0);
+	run(g.client, "history.undo");
+	plays(12.0);
+	run(g.client, "history.redo");
+	plays(6.0);
+	run(g.client, "history.undo");
+	plays(12.0);
+
+	// Undoing the step before it leaves the settings, and the event has them, not the older step's.
+	while (g.client.poll())
+	{
+	}
+	run(g.client, "history.undo");
+	const Json announced =
+		gnubase::test::waitForEvent(g.client, "channel.changed").value_or(Json::object()).value("channel", Json());
+	const Json project = run(g.client, "project.get");
+	const Json& channels = project.at("channels");
+	const auto stored = std::find_if(
+		channels.begin(), channels.end(), [&g](const Json& channel) { return channel.at("id") == g.channel; });
+	REQUIRE(stored != channels.end());
+	CHECK(announced == *stored);
+	CHECK(announced.at("volume") == 0.0);
+	CHECK(announced.contains("instrumentState"));
+	plays(12.0);
 }
 
 TEST_CASE("an A/B switch keeps the values the plugin changed itself after they were set", "[integration]")

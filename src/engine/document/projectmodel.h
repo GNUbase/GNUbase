@@ -835,6 +835,7 @@ namespace gnubase::engine
 		std::map<ObjectId, PendingDefaultQuickControls> m_pendingDefaultQuickControls;
 		// Gives the pending tracks their defaults whose hosted instrument reported its parameters; whether any track
 		// changed.
+		bool resolvePendingDefaultQuickControls(Project& project, CommandContext& context);
 		// The settings that the running plugin of a slot, or of a hosted instrument's channel, has right before a
 		// command replaces them, as its saved state: they go into the project and into what undoing the command
 		// restores, so that the plugin's own changes since GNUbase last stored its state aren't lost (#2986). A value
@@ -844,7 +845,6 @@ namespace gnubase::engine
 			Project& project, ObjectId id, const std::shared_ptr<const std::vector<uint8_t>>& state);
 		// What the command running gave keepLiveSettings, for its undo step.
 		std::optional<std::pair<ObjectId, std::shared_ptr<const std::vector<uint8_t>>>> m_liveSettings;
-		bool resolvePendingDefaultQuickControls(Project& project, CommandContext& context);
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
 		SlotEditors m_slotEditors;
