@@ -20,6 +20,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -228,6 +229,79 @@ TEST_CASE("the automation panel's Settings page shows and changes the automation
 				elements(f.app, "input[setting=\"reductionLevel\"]").at(0).at("value") == "50" &&
 				!checked(f.app, "input[setting=\"virginTerritory\"]");
 		}));
+}
+
+TEST_CASE("the automation panel's number fields take decimals, and Enter and Escape leave them (#2963)", "[ui]")
+{
+	Panel f;
+	click(f.app, ".automation-tab[page=\"settings\"]");
+	REQUIRE(f.app.waitUntil([&] { return visible(f.app, ".automation-page.settings"); }));
+	const auto field = [](const std::string& name) { return "input[setting=\"" + name + "\"]"; };
+	const auto shown = [&](const std::string& name) { return elements(f.app, field(name)).at(0).at("value"); };
+	const auto setting = [&](const std::string& name) { return f.app.call("automation.get").at(name).get<double>(); };
+	// One key at a time, with the engine's events of each in between.
+	const auto type = [&](const std::string& name, const std::string& text)
+	{
+		click(f.app, field(name));
+		f.app.ui().key(std::nullopt, "Mod+A");
+		f.app.ui().key(std::nullopt, "Backspace");
+		f.app.call("automation.get");
+		f.app.shell().step(std::chrono::milliseconds(0));
+		CHECK(shown(name).get<std::string>().empty()); // an emptied field stays empty
+		for (const char key : text)
+		{
+			f.app.ui().text(std::nullopt, std::string(1, key));
+			f.app.call("automation.get");
+			f.app.shell().step(std::chrono::milliseconds(0));
+		}
+		CHECK(shown(name) == text);
+	};
+	// The keys are the project window's again: Space starts and stops playback.
+	const auto spacePlays = [&]
+	{
+		for (const bool playing : {true, false})
+		{
+			f.app.ui().key(std::nullopt, "Space");
+			REQUIRE(f.app.waitUntil([&] { return f.app.call("transport.get").at("playing") == playing; }));
+		}
+	};
+
+	for (const auto& [name, text, value] : {std::tuple{"returnTime", "0.5", 0.5},
+			 std::tuple{"reductionLevel", "12.5", 12.5}, std::tuple{"spikeDetectionRange", "7.25", 7.25}})
+	{
+		INFO(name);
+		REQUIRE(f.app.waitUntil([&, name = name] { return !shown(name).get<std::string>().empty(); }));
+		const double before = setting(name);
+		type(name, text);
+		CHECK(setting(name) == before); // nothing goes out while typing
+		// Another client's change doesn't take the text away.
+		f.app.call(
+			"automation.set", {{"revealOnWrite", !f.app.call("automation.get").at("revealOnWrite").get<bool>()}});
+		f.app.shell().step(std::chrono::milliseconds(0));
+		CHECK(shown(name) == text);
+		f.app.ui().key(std::nullopt, "Enter");
+		REQUIRE(f.app.waitUntil([&, name = name, value = value] { return setting(name) == value; }));
+		REQUIRE(f.app.waitUntil([&, name = name, text = text] { return shown(name) == text; }));
+		spacePlays();
+
+		// Escape leaves the field without a change.
+		type(name, "3");
+		f.app.ui().key(std::nullopt, "Escape");
+		CHECK(shown(name) == text);
+		spacePlays();
+		CHECK(setting(name) == value);
+
+		// Text that isn't a number restores the setting.
+		type(name, "1x");
+		f.app.ui().key(std::nullopt, "Enter");
+		CHECK(shown(name) == text);
+		CHECK(setting(name) == value);
+	}
+
+	// Leaving the field sends its value too.
+	type("returnTime", "1.5");
+	click(f.app, field("reductionLevel"));
+	REQUIRE(f.app.waitUntil([&] { return setting("returnTime") == 1.5; }));
 }
 
 TEST_CASE("the automation panel's Automation Functions menu deletes automation in one undo step", "[ui]")

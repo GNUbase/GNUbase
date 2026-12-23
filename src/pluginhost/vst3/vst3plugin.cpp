@@ -313,7 +313,8 @@ namespace gnubase::pluginhost::vst3
 	void Vst3Plugin::terminate()
 	{
 		if (m_active)
-			stopComponent();   // without reading buses the plugin asked to change: it goes now
+			stopComponent(); // without reading buses the plugin asked to change: it goes now
+		m_handler.dropMenu();
 		m_editor.disconnect(); // the view goes before its controller
 		if (m_componentConnection != nullptr && m_controllerConnection != nullptr)
 		{
@@ -355,6 +356,7 @@ namespace gnubase::pluginhost::vst3
 		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
 		m_hostContextMenu = plugin::extension<plugin::HostContextMenu>(m_host);
 		m_handler.setHostContextMenu(m_hostContextMenu);
+		m_handler.setHostMenuPopup(plugin::extension<plugin::HostMenuPopup>(m_host));
 
 		vst::FUnknown* context = static_cast<vst::Vst::IHostApplication*>(&m_application);
 		const VST3::Hosting::PluginFactory& factory = m_module->getFactory();
@@ -682,6 +684,9 @@ namespace gnubase::pluginhost::vst3
 		m_hasPendingEdit = false;
 		m_voiceCount = 0;
 		m_active = true;
+		for (const Edit& value : m_waitingValues)
+			m_toProcessor->tryPush(value);
+		m_waitingValues.clear();
 		return true;
 	}
 
@@ -705,13 +710,32 @@ namespace gnubase::pluginhost::vst3
 			stopProcessing();
 		m_component->setActive(g_false);
 		m_active = false;
-		// What a pending value or edit still had to tell the processor goes with the next activation's first block.
+		// What the processor still had to learn goes with the next activation's first block. No block runs any more, so
+		// the queue can be emptied here; its values are younger than the pending one, which was taken from it.
 		if (m_hasPendingValue)
-			m_toProcessor->tryPush(m_pendingValue);
+			tellProcessor(m_pendingValue.id, m_pendingValue.value);
+		Edit value;
+		while (m_toProcessor->tryPop(value))
+			tellProcessor(value.id, value.value);
 		if (m_hasPendingEdit && m_pendingEdit.kind == Edit::Value)
-			m_toProcessor->tryPush(Edit{Edit::Silent, m_pendingEdit.id, m_pendingEdit.value});
+			tellProcessor(m_pendingEdit.id, m_pendingEdit.value);
 		m_hasPendingValue = false;
 		m_hasPendingEdit = false;
+	}
+
+	void Vst3Plugin::tellProcessor(vst::Vst::ParamID id, double normalized)
+	{
+		const Edit value{Edit::Silent, id, normalized};
+		if (m_active)
+		{
+			m_toProcessor->tryPush(value);
+			return;
+		}
+		// The last one set comes last, as a program change sets other parameters too.
+		m_waitingValues.erase(std::remove_if(m_waitingValues.begin(), m_waitingValues.end(),
+								  [id](const Edit& each) { return each.id == id; }),
+			m_waitingValues.end());
+		m_waitingValues.push_back(value);
 	}
 
 	void Vst3Plugin::busesChanged()
@@ -770,6 +794,8 @@ namespace gnubase::pluginhost::vst3
 			return nullptr;
 		if (id == plugin::TrackInfoListener::extensionId() && m_infoListener == nullptr)
 			return nullptr;
+		if (id == plugin::MenuPopup::extensionId() && !m_handler.canPopUpMenu())
+			return nullptr;
 		// Whether the controller has a view shows when the host asks for its window kinds: creating one here to find
 		// out would load every plugin's editor with the plugin.
 		if (id == plugin::Gui::extensionId())
@@ -781,7 +807,7 @@ namespace gnubase::pluginhost::vst3
 												  : nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
-			plugin::NoteNames, plugin::KeySwitches, plugin::TrackInfoListener>(this, id);
+			plugin::NoteNames, plugin::KeySwitches, plugin::TrackInfoListener, plugin::MenuPopup>(this, id);
 	}
 
 	void Vst3Plugin::sendTrackInfo()
@@ -1024,7 +1050,7 @@ namespace gnubase::pluginhost::vst3
 				event.value = param != nullptr ? fromNormalized(*param, edit.value) : edit.value;
 				if (!toProcessor)
 				{
-					m_toProcessor->tryPush(Edit{Edit::Silent, edit.id, edit.value});
+					tellProcessor(edit.id, edit.value);
 				}
 				else if (!m_inChanges.add(edit.id, 0, edit.value))
 				{
@@ -1854,7 +1880,7 @@ namespace gnubase::pluginhost::vst3
 					const double normalized = toNormalized(*param, event.value);
 					if (m_controller != nullptr)
 						m_controller->setParamNormalized(event.param, normalized);
-					m_toProcessor->tryPush(Edit{Edit::Silent, event.param, normalized});
+					tellProcessor(event.param, normalized);
 				}
 			}
 			drainEdits(&out, false);
@@ -2075,6 +2101,7 @@ namespace gnubase::pluginhost::vst3
 		MemoryStream component(preset.component.data(), preset.component.size());
 		if (!succeeded(m_component->setState(&component)))
 			return false;
+		m_waitingValues.clear(); // set before the state, which has its own
 		if (m_controller != nullptr)
 		{
 			component.rewind();
@@ -2173,7 +2200,7 @@ namespace gnubase::pluginhost::vst3
 		// A program change is a parameter change: the controller and the processor both take it.
 		const double normalized = static_cast<double>(index) / param->stepCount;
 		m_controller->setParamNormalized(param->info.id, normalized);
-		m_toProcessor->tryPush(Edit{Edit::Silent, param->info.id, normalized});
+		tellProcessor(param->info.id, normalized);
 		if (m_hostParams != nullptr)
 			m_hostParams->rescanParams(plugin::HostParams::Values);
 		return true;

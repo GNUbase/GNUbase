@@ -51,6 +51,7 @@ namespace gnubase::engine
 		constexpr uint8_t g_chasePrograms = 4;
 		constexpr uint8_t g_chasePitchBend = 8;
 		constexpr uint8_t g_chaseBeyondParts = 16;
+		constexpr uint8_t g_neverReset = 32;
 		constexpr uint8_t g_chaseControllerEvents = g_chaseControllers | g_chasePrograms | g_chasePitchBend;
 
 		// A registered or assignable parameter's key in the slots map that makeChaseTrack builds.
@@ -525,7 +526,8 @@ namespace gnubase::engine
 		: m_factory(effects ? std::move(effects) : builtinEffects()),
 		  m_sequence(std::make_unique<const MidiSequence>()), m_input(graph::g_maxEventsPerBlock),
 		  m_direct(graph::g_maxEventsPerBlock),
-		  m_stripChase(std::make_shared<graph::EventBuffer>(graph::g_maxEventsPerBlock))
+		  m_stripChase(std::make_shared<graph::EventBuffer>(graph::g_maxEventsPerBlock)),
+		  m_live(std::make_shared<LiveControls>())
 	{
 		m_inputTo.fill(static_cast<uint16_t>(g_notes));
 		for (graph::EventBuffer& held : m_routedEffectHeld)
@@ -759,10 +761,16 @@ namespace gnubase::engine
 		if (m_pre)
 			m_pre->setChase(chase);
 		const auto flag = [](bool on, uint8_t value) { return on ? value : uint8_t{0}; };
-		m_chase.store(static_cast<uint8_t>(flag(chase.notes, g_chaseNotes) |
-						  flag(chase.controllers, g_chaseControllers) | flag(chase.programs, g_chasePrograms) |
-						  flag(chase.pitchBend, g_chasePitchBend) | flag(chase.beyondParts, g_chaseBeyondParts)),
+		m_chase.store(
+			static_cast<uint8_t>(flag(chase.notes, g_chaseNotes) | flag(chase.controllers, g_chaseControllers) |
+				flag(chase.programs, g_chasePrograms) | flag(chase.pitchBend, g_chasePitchBend) |
+				flag(chase.beyondParts, g_chaseBeyondParts) | flag(chase.neverReset, g_neverReset)),
 			std::memory_order_relaxed);
+	}
+
+	bool MidiSequencer::keepsControls() const noexcept
+	{
+		return (m_chase.load(std::memory_order_relaxed) & g_neverReset) != 0;
 	}
 
 	bool MidiSequencer::chasesKindOf(const graph::ProcessEvent& event) const noexcept
@@ -804,6 +812,7 @@ namespace gnubase::engine
 		m_thruDown.fill(false);
 		m_thruPedals.fill(false);
 		m_thruHolds = false;
+		m_live->clear();
 		m_injectedMpe.reset();
 		for (auto& held : m_assignedHeld)
 			held.reset();
@@ -1246,6 +1255,10 @@ namespace gnubase::engine
 		graph::EventBuffer* const unmodified = sequence.pre ? &m_preOut : &m_own;
 		graph::EventBuffer& source = sequence.sends.pre ? *unmodified : *played;
 		graph::EventBuffer& sent = played == &m_chainA ? m_chainB : m_chainA;
+		// A routed track's chase isn't among its own events (MidiSequence::chaseIntoStrip), but among those that the
+		// sequencer without the modifiers plays.
+		if (&source != &m_preOut)
+			source.merge(*m_stripChase);
 		// The sends after the inserts start afresh with the effects after an insert that changed.
 		const bool afresh = changes && !sequence.sends.pre;
 		// Sends to other instrument tracks get every event: the controllers, pitch bend and sustain too.
@@ -1326,6 +1339,7 @@ namespace gnubase::engine
 		if (sequence.inputChannel != m_inputSlotTrack)
 		{
 			m_inputSlotTrack = sequence.inputChannel;
+			m_live->clear(); // their releases go to the new channel: a jump lets go of them on the old one
 			const std::vector<SoundSlot>& slots = sequence.articulations.slots;
 			if (m_inputSlot >= 0 && static_cast<size_t>(m_inputSlot) < slots.size())
 			{
@@ -1384,12 +1398,16 @@ namespace gnubase::engine
 				event.output = output;
 			}
 			out.add(event);
+			m_live->follow(event);
 			if (event.type != graph::ProcessEvent::Type::NoteOn && event.type != graph::ProcessEvent::Type::NoteOff)
 				continue;
 			const size_t index = ((event.channel % 16) * 128) + (event.key % 128);
 			m_inputHeld[index] = event.type == graph::ProcessEvent::Type::NoteOn;
 		}
 		out.nextSource();
+		m_heldLive = m_live->held();
+		for (const MidiSequence::LiveSource& source : sequence.liveSources)
+			source.controls->addTo(m_heldLive, source.throughStrip);
 
 		const uint8_t chase = m_chase.load(std::memory_order_relaxed);
 		// A chase still to send in the old sequence is found again in the new one, its parameters left out (#2331).
@@ -2294,6 +2312,8 @@ namespace gnubase::engine
 		m_thruDown.fill(false);
 		m_thruPedals.fill(false);
 		m_thruHolds = false;
+		// Modulation and pitch bend stay where they are until a jump or a stop, as nothing holds them any more.
+		m_live->clear();
 	}
 
 	void InstrumentChannel::releaseNotesOf(MidiSequencer& departed,
@@ -2389,6 +2409,7 @@ namespace gnubase::engine
 			m_held.fill(false);
 			m_ending.fill(false);
 			m_endingCount = 0;
+			m_controls.clear();
 			if (m_instrument)
 				(*m_instrument).reset();
 			for (uint8_t channel = 0; channel < 16; ++channel)
@@ -2451,6 +2472,10 @@ namespace gnubase::engine
 			m_ending[index] = false;
 			--m_endingCount;
 		}
+
+		// The pedals, modulation and pitch bend that a jump or a stop leaves stuck go back to rest.
+		m_controls.follow(m_events, context.transport, m_sequencer->heldLive(), m_sequencer->keepsControls());
+		m_controls.addTo(m_events);
 
 		if (m_instrument)
 			m_instrument->process({context.audio, context.channels, context.frames, m_events, context.eventsOut,

@@ -137,10 +137,11 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   project's file, which Save As renames.
 - **Project previews** (reference manual pp. 122, 132-133). `project.createPreview` renders a 5-second stereo mixdown of
   the main mix from a middle section of the project (from the start for a project shorter than that) offline through the
-  audio engine, skipping the main mix's path latency (plugin slots, strip look-ahead and the longest path into it) as a
-  mixdown export does, so its first frame is the preview start's sample, and keeps it for the next save; it needs the
-  device at the project's sample rate, a stereo output bus as the main mix and audio to play, and it is refused while
-  recording or counting in, as a mixdown is. It is not an undo step but counts as a change, as the project file changes.
+  audio engine, on the timeline also in arranger mode, skipping the main mix's path latency (plugin slots, strip
+  look-ahead and the longest path into it) as a mixdown export does, so its first frame is the preview start's sample,
+  and keeps it for the next save; it needs the device at the project's sample rate, a stereo output bus as the main mix
+  and audio to play, and it is refused while recording or counting in, as a mixdown is. It is not an undo step but counts
+  as a change, as the project file changes.
   `project.removePreview` takes it away, and `project.save` and `project.saveNewVersion` write what is there: a GNUbase
   entry `gnubase-preview` in the container (a fixed header with the sample rate, the channels and the frames, then
   interleaved 32-bit float samples), which other DAWproject applications ignore. `project.load` and `project.revert`

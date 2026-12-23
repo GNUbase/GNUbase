@@ -223,6 +223,95 @@ namespace gnubase::testformat
 			return std::make_unique<TextStall>();
 		}
 
+		// test:touch, only in this format (testformat.h).
+		constexpr uint32_t g_touchId = 1;
+		constexpr uint32_t g_touchValueId = 2;
+		constexpr uint32_t g_touchStallId = 3;
+
+		class Touch final : public testplugins::TestPlugin
+		{
+		public:
+			explicit Touch(testplugins::Host& host) : TestPlugin(params()), m_host(host) {}
+
+			bool valueToText(uint32_t id, double value, char* text, size_t size) const override
+			{
+				if (id != g_touchValueId)
+					return TestPlugin::valueToText(id, value, text, size);
+				std::snprintf(text, size, "Text %d", m_texts.fetch_add(1));
+				return true;
+			}
+
+			void process(const testplugins::ProcessBlock& block) override
+			{
+				TestPlugin::process(block);
+				if (block.outEvents != nullptr)
+					turnKnob(*block.outEvents);
+			}
+
+			// The output events of a Touch that changed, in a block or a flush.
+			void turnKnob(testplugins::EventOutput& out)
+			{
+				const int touch = m_touch.exchange(0);
+				if (touch == 0)
+					return;
+				testplugins::Event event;
+				event.paramId = g_touchValueId;
+				if (touch == 2)
+				{
+					event.type = testplugins::EventType::GestureEnd;
+					out.push(event);
+					return;
+				}
+				setParam(g_touchValueId, 0.5);
+				event.type = testplugins::EventType::GestureBegin;
+				out.push(event);
+				event.type = testplugins::EventType::ParamValue;
+				event.value = 0.5;
+				out.push(event);
+			}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id == g_touchStallId)
+					std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(value));
+				if (id != g_touchId)
+					return;
+				m_touch = value >= 0.5 ? 1 : 2;
+				m_host.requestParamFlush();
+			}
+
+		private:
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				std::vector<testplugins::ParamInfo> list(3);
+				list[0].id = g_touchId;
+				list[0].name = "Touch";
+				list[1].id = g_touchValueId;
+				list[1].name = "Value";
+				list[2].id = g_touchStallId;
+				list[2].name = "Stall";
+				list[2].maxValue = 10000.0;
+				return list;
+			}
+
+			testplugins::Host& m_host;
+			std::atomic<int> m_touch{0}; // 1: Touch went on, 2: off
+			mutable std::atomic<int> m_texts{0};
+		};
+
+		const testplugins::Descriptor& touchDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.touch", "GNUbase Test Touch", "Turns a knob of its own on demand", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createTouch(testplugins::Host& host)
+		{
+			return std::make_unique<Touch>(host);
+		}
+
 		// test:rescan's parameters.
 		constexpr uint32_t g_rescanCommandId = 1; // 1 renames Target and asks for an Info rescan, 2 changes its value
 		constexpr uint32_t g_rescanTargetId = 2;  // renamed to "After" or set to 0.75
@@ -630,6 +719,7 @@ namespace gnubase::testformat
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 			Entry{"gateinstrument", gateInstrumentDescriptor, createGateInstrument, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
+			Entry{"touch", touchDescriptor, createTouch},
 			Entry{"editor", editorDescriptor, createEditorRequests},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
 			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},
@@ -775,6 +865,7 @@ namespace gnubase::testformat
 								 public Voices,
 								 public LowLatency,
 								 public ContextMenu,
+								 public MenuPopup,
 								 public RemoteControls,
 								 public Gui,
 								 public TrackInfoListener,
@@ -866,8 +957,8 @@ namespace gnubase::testformat
 				if (id == RemoteControls::extensionId() && !m_entry.remoteControls)
 					return nullptr;
 				return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params,
-					State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui,
-					TrackInfoListener, LowLatency>(this, id);
+					State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup, RemoteControls,
+					Gui, TrackInfoListener, LowLatency>(this, id);
 			}
 
 			// AudioPorts: one stereo output, one stereo input for effects, and a side-chain input if the entry asks
@@ -993,6 +1084,13 @@ namespace gnubase::testformat
 				else
 					return false;
 				return true;
+			}
+
+			// MenuPopup: its entries in a popup would be those of its ContextMenu.
+			void hostMenuClosed(uint32_t /*popup*/, bool chosen, uint32_t action) noexcept override
+			{
+				if (chosen)
+					performContextMenuAction(g_noParam, action);
 			}
 
 			// RemoteControls: one page of the plugin's first parameters, as an editor offers them to a hardware
@@ -1175,12 +1273,17 @@ namespace gnubase::testformat
 
 			bool paramChangesInterpolated() const override { return false; }
 
-			void flushParams(const EventList& in, EventList& /*out*/) noexcept override
+			void flushParams(const EventList& in, EventList& out) noexcept override
 			{
 				for (const Event& event : in)
 				{
 					if (event.space == g_coreEventSpace && event.type == EventType::ParamValue && !isPerNote(event))
 						m_core->setParam(event.param, event.value);
+				}
+				if (auto* touch = dynamic_cast<Touch*>(m_core.get()))
+				{
+					EventOutput output(out);
+					touch->turnKnob(output);
 				}
 			}
 
@@ -1309,6 +1412,11 @@ namespace gnubase::testformat
 			{
 				if (m_hostGui != nullptr)
 					static_cast<void>(m_hostGui->guiRequestResize(width, height));
+			}
+			void requestParamFlush() override
+			{
+				if (m_hostParams != nullptr)
+					m_hostParams->requestParamFlush();
 			}
 			void requestEditorShow() override
 			{

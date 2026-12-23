@@ -79,7 +79,9 @@ again.
   A panel added with `hidden` (the help panel) starts with its tab hidden, until `setTabHidden` or `open` shows it; the
   layout keeps that it was shown.
 - **Windows of their own.** A panel in a window of its own leaves its zone; the window (`resources/ui/panel-window.rml`)
-  has its title and a Dock button. Dock, or closing the window, puts it back. The window opens where it was last,
+  has its title and a Dock button. Dock, or closing the window, puts it back. A window without saved bounds opens at
+  800 by 500 dp, a floating strip's as wide as its docking window and as high as the strip was docked, in dp too, so
+  that they fit their contents on a scaled display (#2959). The window opens where it was last,
   moved onto a connected monitor if its monitor is gone, and renders at its monitor's scale like every window
   (architecture.md, "UI shell"). Its bounds are read twice a second and kept when they changed. A panel of an app
   window that `addWindow` opens and closes, such as a mixer window's Visibility tab, shows in its window of its own
@@ -437,7 +439,8 @@ documents discover definitions once before applying the shared layout; the apply
 `tests/docking_tests.cpp` also checks a setup pane beside the arranged element and a setup pane added later getting
 their buttons in the user's order and checked, a container or setup pane with an empty set name being ignored, a Close
 button in a zone with tabs at the top sitting in its tab row, side zones shrinking toward their minimums in a narrow
-window, and the app's panel commands and pool command results raising a floating panel's window.
+window, and the app's panel commands and pool command results raising a floating panel's window; on a fake monitor at
+200 %, in window coordinates that are pixels and ones that are points, the sizes a panel's and a strip's window open at.
 `tests/shell_tests.cpp` checks on the fake window system that closing the focused window gives the focus to the
 frontmost window that isn't minimized. In the app's UI, `tests/historypanel_tests.cpp`,
 `tests/mixerwindow_tests.cpp` and `tests/poolpanel_tests.cpp` check that `window.history`, `window.lowerZoneMixer`,

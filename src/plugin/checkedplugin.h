@@ -32,6 +32,7 @@ namespace gnubase::plugin
 								public KeySwitches,
 								public Voices,
 								public ContextMenu,
+								public MenuPopup,
 								public RemoteControls,
 								public Gui,
 								public TrackInfoListener,
@@ -170,8 +171,8 @@ namespace gnubase::plugin
 			if (wrapped == nullptr)
 				return nullptr;
 			if (void* checked = provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames,
-					Params, State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls,
-					Gui, TrackInfoListener, LowLatency>(this, id))
+					Params, State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup,
+					RemoteControls, Gui, TrackInfoListener, LowLatency>(this, id))
 				return checked;
 			return wrapped;
 		}
@@ -386,6 +387,14 @@ namespace gnubase::plugin
 			auto* menu =
 				checked<ContextMenu>("ContextMenu::performContextMenuAction: not on the main thread or before init");
 			return menu != nullptr && menu->performContextMenuAction(param, action);
+		}
+
+		// MenuPopup
+		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override
+		{
+			auto* menu = checked<MenuPopup>("MenuPopup::hostMenuClosed: not on the main thread or before init");
+			if (menu != nullptr)
+				menu->hostMenuClosed(popup, chosen, action);
 		}
 
 		// RemoteControls
