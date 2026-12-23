@@ -2264,10 +2264,10 @@ TEST_CASE("losing the audio device ends the recording, with a fallback device an
 	Client observer(setup.engine);
 	plug(setup, false);
 	REQUIRE(gnubase::test::waitForEvent(client, "recording.added")); // the take up to the loss
-	const std::optional<Json> changed = gnubase::test::waitForEvent(observer, "transport.changed");
-	REQUIRE(changed.has_value());
-	CHECK(changed->at("recording") == false);
-	CHECK(changed->at("playing") == true);
+	const Json changed = gnubase::test::waitForEvent(observer, "transport.changed").value_or(Json());
+	REQUIRE(changed.is_object());
+	CHECK(changed.at("recording") == false);
+	CHECK(changed.at("playing") == true);
 	CHECK(!recording(client));
 	const std::vector<Json> events = eventsOn(client, setup.track);
 	REQUIRE(events.size() == 2);
@@ -2311,10 +2311,10 @@ TEST_CASE("losing the audio device while counting in ends the count-in and the r
 
 	Client observer(setup.engine);
 	plug(setup, false);
-	const std::optional<Json> changed = gnubase::test::waitForEvent(observer, "transport.changed");
-	REQUIRE(changed.has_value());
-	CHECK(changed->at("playing") == false);
-	CHECK(changed->at("countingIn") == false);
+	const Json changed = gnubase::test::waitForEvent(observer, "transport.changed").value_or(Json());
+	REQUIRE(changed.is_object());
+	CHECK(changed.at("playing") == false);
+	CHECK(changed.at("countingIn") == false);
 	plug(setup, true);
 	run(client, "audio.render", {{"frames", 96000 + 640}}); // past where the count-in would have ended
 	const Json transport = run(client, "transport.get");
