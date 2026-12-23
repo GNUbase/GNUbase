@@ -53,7 +53,8 @@ function mixdown.parameters(document)
 	parameters.dither = checked(document, "mixdown-dither")
 	parameters.normalize = checked(document, "mixdown-normalize") and tonumber(valueOf(document, "mixdown-peak")) or nil
 	local fileSettings = mixdown.fileSettings(document)
-	for _, key in ipairs({"broadcastWave", "ixml", "waveExtensible", "rf64", "flacCompression"}) do
+	for _, key in ipairs({"broadcastWave", "ixml", "waveExtensible", "rf64", "flacCompression", "mp3BitRate",
+		"mp3HighQuality", "oggQuality", "tags"}) do
 		parameters[key] = fileSettings[key]
 	end
 	parameters.conflicts = valueOf(document, "mixdown-conflicts")
@@ -91,7 +92,7 @@ local function queueDetails(settings, projectSampleRate)
 		folder = marker,
 		format = mixdown.choiceLabel(mixdown.fileTypes, settings.format),
 		sampleRate = hz(settings.sampleRate),
-		bitDepth = mixdown.choiceLabel(mixdown.bitDepths, settings.sampleFormat),
+		bitDepth = mixdown.depthText(settings),
 		channelMode = mixdown.choiceLabel(mixdown.channelModes, settings.channelMode),
 		channels = gnubase.ui.translate{id="mixdown.channelCount", count=#settings.channels},
 		start = not ranges and mixdown.numberText(settings.start) or nil,
@@ -280,6 +281,7 @@ function mixdown.loadQueue(document, project, channels)
 					event.data.sampleRate / st.rate + 0.5))) end
 			end
 			st.rate = event.data.sampleRate
+			mixdown.formatChanged(document) -- MP3's High-Quality Mode follows the project's rate
 		end
 	end
 	for _, name in ipairs(queueEvents) do gnubase.on(name, st.follow) end

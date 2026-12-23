@@ -99,6 +99,10 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void show();
 		void showSends();
+		// The volume, the pan and the mute button, as the automation plays them if it does.
+		void showLevels();
+		// What the last automation.values moved.
+		void showPlaying();
 		void showChannelStrip(const engine::Json& channel);
 		void changeChannelStrip(Rml::Element& control, const Rml::Event& event);
 		void changeSend(Rml::Element& control, const Rml::Event& event);
@@ -319,6 +323,7 @@ namespace gnubase::ui
 		Subscription m_portsChanged;        // midi.changed, for them
 		Subscription m_quickPresetsChanged; // quickControl.presetsChanged, for the Presets submenu
 		Subscription m_quickTouchedEvent;   // automation.touched, for QC Learn Mode
+		Subscription m_automationPlays;     // automation.values
 		// The Signature Track section's click patterns (pp. 183, 321): the project's patterns per signature, and the
 		// editor that edits one event's own pattern.
 		engine::Json m_metronomeEvent; // the last metronome.changed, which brings no project read

@@ -1622,3 +1622,99 @@ TEST_CASE("the mixdown dialog lists only the channels selected in the mixer or t
 	click(app, "#mixdown-sync-selection");
 	REQUIRE(app.waitUntil([&] { return listed(main) && listed(lead) && listed(channel); }));
 }
+
+TEST_CASE("mixdown MP3 and Ogg Vorbis controls affect presets, queued jobs and exported files (#2412)", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	addTrack(app, dir);
+	app.call("transport.set", {{"left", 0}, {"right", 4800}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	const auto disabled = [&](const char* selector)
+	{ return element(app, selector).at("attributes").contains("disabled"); };
+	const auto saved = [&](size_t index)
+	{ return app.call("mixdown.queueGet").at("entries").at(index).at("settings"); };
+	type(app, "#mixdown-folder", (dir.path() / "out").u8string());
+	click(app, "#mixdown-format-options-toggle");
+	click(app, "#mixdown-queue-toggle");
+	for (const char* control : {"#mixdown-mp3-bit-rate", "#mixdown-mp3-high-quality", "#mixdown-ogg-quality",
+			 "#mixdown-tags", "#mixdown-tag-title"})
+		CHECK(disabled(control));
+
+	// MP3 has no 96 kHz: the sample rate falls back to 48 kHz, the last one offered.
+	choose(app, "#mixdown-sample-rate", 2);
+	CHECK(element(app, "#mixdown-sample-rate").at("value") == "96000");
+	choose(app, "#mixdown-format", 3);
+	CHECK(element(app, "#mixdown-format").at("value") == "mp3");
+	CHECK(element(app, "#mixdown-sample-rate").at("value") == "48000");
+	CHECK(disabled("#mixdown-bit-depth"));
+	CHECK(disabled("#mixdown-dither"));
+	CHECK(disabled("#mixdown-ogg-quality"));
+	CHECK(element(app, "#mixdown-mp3-bit-rate").at("value") == "128");
+	choose(app, "#mixdown-mp3-bit-rate", 3);
+	CHECK(element(app, "#mixdown-mp3-bit-rate").at("value") == "192");
+	// High-Quality Mode shows the rate that the file gets, not the one chosen before.
+	choose(app, "#mixdown-sample-rate", -2);
+	CHECK(element(app, "#mixdown-sample-rate").at("value") == "32000");
+	click(app, "#mixdown-mp3-high-quality");
+	CHECK(disabled("#mixdown-sample-rate"));
+	CHECK(element(app, "#mixdown-sample-rate").at("value") == "48000");
+	app.call("project.set", {{"sampleRate", 88200}});
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-sample-rate").at("value") == "44100"; }));
+	app.call("project.set", {{"sampleRate", 48000}});
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-sample-rate").at("value") == "48000"; }));
+	click(app, "#mixdown-mp3-high-quality");
+	CHECK(!disabled("#mixdown-sample-rate"));
+	click(app, "#mixdown-tags");
+	REQUIRE(!disabled("#mixdown-tag-title"));
+	type(app, "#mixdown-tag-title", "Song");
+	type(app, "#mixdown-tag-track", "3");
+	type(app, "#mixdown-preset-name", "Small MP3");
+	click(app, "#mixdown-preset-save");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.formatPresets").at("presets").size() == 1; }));
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+	CHECK(saved(0).at("format") == "mp3");
+	CHECK(saved(0).at("mp3BitRate") == 192);
+	CHECK(saved(0).at("mp3HighQuality") == false);
+	CHECK(saved(0).at("tags").at("title") == "Song");
+	CHECK(saved(0).at("tags").at("track") == "3");
+
+	choose(app, "#mixdown-format", 1);
+	CHECK(element(app, "#mixdown-format").at("value") == "ogg");
+	CHECK(disabled("#mixdown-mp3-bit-rate"));
+	CHECK(disabled("#mixdown-bit-depth"));
+	choose(app, "#mixdown-ogg-quality", 2);
+	CHECK(element(app, "#mixdown-ogg-quality").at("value") == "5");
+	click(app, "#mixdown-tags");
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 2; }));
+	CHECK(saved(1).at("oggQuality") == 5);
+	CHECK(!saved(1).contains("mp3BitRate"));
+	CHECK(!saved(1).contains("tags"));
+	click(app, "#mixdown-queue-expand");
+	CHECK_THAT(element(app, "#mixdown-job-1").at("text").get<std::string>(), ContainsSubstring("192 kBit/s"));
+	CHECK_THAT(element(app, "#mixdown-job-2").at("text").get<std::string>(), ContainsSubstring("Quality 5"));
+
+	choose(app, "#mixdown-format", -4);
+	CHECK(!disabled("#mixdown-bit-depth"));
+	CHECK(disabled("#mixdown-tags"));
+	click(app, "#mixdown-job-1");
+	CHECK(element(app, "#mixdown-format").at("value") == "mp3");
+	CHECK(element(app, "#mixdown-mp3-bit-rate").at("value") == "192");
+	CHECK(element(app, "#mixdown-tag-title").at("value") == "Song");
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json jobs = app.call("job.list").at("jobs");
+			return !jobs.empty() && jobs.back().at("state") != "running";
+		}));
+	CHECK(app.call("job.list").at("jobs").back().at("state") == "done");
+	const auto reader = engine::AudioFileReader::open((dir.path() / "out" / "Mixdown.mp3").u8string());
+	CHECK(reader->info().format == engine::AudioFormat::Mp3);
+	CHECK(reader->info().frames == 4800);
+}

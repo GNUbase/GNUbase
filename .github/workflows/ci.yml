@@ -28,11 +28,11 @@ env:
   # Compiler caches: only pushes to main save them, and pull requests restore main's latest. A pull request's own would
   # only push main's out of the repository's 10 GB of Actions cache, as no other pull request can restore them. Each job
   # caps its cache (CCACHE_MAXSIZE, SCCACHE_CACHE_SIZE) at what one of its builds fills, or a little more, so that one
-  # push's caches take about 7 of the 10 GB, and about 8 with ui-macos.yml's 1 GB. Each push to main saves them under
+  # push's caches take about 6 of the 10 GB, and about 7 with ui-macos.yml's 1 GB. Each push to main saves them under
   # new keys, and GitHub evicts the least recently used once the 10 GB are full, so main's latest caches stay. The jobs
   # zero their cache statistics after restoring the cache and print them after building, so they show this build's hits
   # and misses to check the caps against. In Nov 2026 the linux-x64-gcc and windows-x64 caches held a whole build, and
-  # the sanitizer and clang-tidy caps were raised from ones that missed 7 to 42 % of a build that changed no compiled
+  # the sanitizer caps were raised from ones that missed 7 to 42 % of a build that changed no compiled
   # code. SDL and RmlUi compile with precompiled headers, which neither ccache nor sccache can cache, so CI builds
   # without them.
   CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -69,7 +69,7 @@ jobs:
           - { name: windows-x64, runner: windows-2025, preset: windows-x64-ninja, arch: x64, cache: 800M }
           - { name: linux-x64-gcc, runner: ubuntu-24.04, preset: linux-gcc, cache: 1500M }
           # ponytail: paused while many pull requests are open at once, so each run takes fewer of GitHub's 20 concurrent
-          # jobs; Clang still builds in the sanitizer and clang-tidy jobs. macOS builds only in ui-macos.yml, after a
+          # jobs; Clang still builds in the sanitizer and no-test-plugins jobs. macOS builds only in ui-macos.yml, after a
           # merge, and only the arm64 slice of gnubase-tests without the test plugins, running only the ui tests. A
           # macOS-only failure there (Objective-C++, libc++, Metal) passes every pull request check and first fails on
           # main, where tools/report-ci-failure.sh opens an issue for it. A macOS-only failure anywhere else fails
@@ -483,17 +483,18 @@ jobs:
             tee shards.txt
           [ "$(grep -c ': success$' shards.txt)" = "$SHARDS" ]
 
-  clang-tidy:
-    # A change to a widely included header took 82 min on main (0cdb3d17, Nov 2026). The build step has its own limit,
-    # below the job's, so that a build cut off at it still saves the passes it finished on main and the next run
-    # continues from there instead of starting over and being cut off again (Dec 2026: four main runs in a row). A cold
-    # run after a change to a widely included header needs more than 135 min (main run 50046217804 was cut off at that
-    # limit, and pull requests restore only what main saved), so the limits are 225 and 240 min.
-    timeout-minutes: 240
+  clang-tidy-shards:
+    # In one job, with a build of every file before the check, clang-tidy took 1.7 to 2.7 h on pull requests (Dec 2026),
+    # longer than any other job. Each shard checks its share of the files without compiling them
+    # (tools/clang-tidy-shard.sh): other jobs do that. The check has its own limit, below the job's, so that one cut
+    # off at it on main still saves the passes it finished, and the next run continues from there.
+    timeout-minutes: 120
+    name: clang-tidy (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
-    env:
-      # 400M held only 58 % of a build: a pull request that changed no compiled code missed 548 of 1309 compiles.
-      CCACHE_MAXSIZE: 1G
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -510,41 +511,41 @@ jobs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
           pipx install clang-tidy==22.1.8 # same major version as Visual Studio 2026 bundles
 
-      # The compiler cache and clang-tidy's passes, so that it checks only what changed (tools/clang-tidy-cache.sh).
-      - name: Restore the caches
+      # The shard's passes, so that it checks only what changed (tools/clang-tidy-cache.sh): empty files, a few KB.
+      - name: Restore the passes
         uses: actions/cache/restore@v6
         with:
-          path: |
-            .ccache
-            .tidy-cache
-          key: ccache-clang-tidy-${{ github.sha }}
-          restore-keys: ccache-clang-tidy-
+          path: .tidy-cache
+          key: clang-tidy-${{ matrix.shard }}of3-${{ github.sha }}
+          restore-keys: clang-tidy-${{ matrix.shard }}of3-
 
       - name: Configure
-        run: >-
-          cmake --preset linux-clang -DGNUBASE_CLANG_TIDY=ON -DGNUBASE_CLANG_TIDY_CACHE=$PWD/.tidy-cache
-          $CCACHE_LAUNCHER
+        run: cmake --preset linux-clang -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CONFIGURATION_TYPES=Debug
 
-      # Keeps only the passes this build used, so the cache doesn't grow with every push. The folder is missing when no
-      # file had a key (tools/clang-tidy-cache.sh).
-      - name: Build with clang-tidy
-        timeout-minutes: 225
+      # Keeps only the passes this check used, so the cache doesn't grow with every push.
+      - name: Check
+        timeout-minutes: 100
         run: |
-          touch "$RUNNER_TEMP/build-start"
-          ccache --zero-stats
-          cmake --build --preset linux-clang
-          ccache --show-stats
-          mkdir -p .tidy-cache
-          find .tidy-cache -type f ! -newer "$RUNNER_TEMP/build-start" -delete
+          touch "$RUNNER_TEMP/check-start"
+          bash tools/clang-tidy-shard.sh build/linux-clang .tidy-cache ${{ matrix.shard }}/3
+          find .tidy-cache -type f ! -newer "$RUNNER_TEMP/check-start" -delete
 
-      - name: Save the caches
+      - name: Save the passes
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
-          path: |
-            .ccache
-            .tidy-cache
-          key: ccache-clang-tidy-${{ github.sha }}-${{ github.run_attempt }}
+          path: .tidy-cache
+          key: clang-tidy-${{ matrix.shard }}of3-${{ github.sha }}-${{ github.run_attempt }}
+
+  clang-tidy:
+    # The check that main's ruleset requires: passes when all shards passed.
+    needs: clang-tidy-shards
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: All shards passed
+        run: '[ "${{ needs.clang-tidy-shards.result }}" = success ]'
 
   # Builds and links gnubase-tests without the test plugins, as ui-macos.yml does, but on pull requests. A test that uses
   # them outside an #ifndef GNUBASE_NO_TEST_PLUGINS guard (an undefined testformat::createTestPlugin at link time) or a

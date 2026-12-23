@@ -7,6 +7,7 @@
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
 #include "ui/automation.h"
+#include "ui/keycommands.h"
 #include "ui/shell.h"
 #include "uiapp.h"
 
@@ -142,6 +143,13 @@ namespace
 		{
 			app.ui().drag(window, from, to);
 			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Until the lanes have the project of the commands a gesture sent: what they draw can show its outcome before.
+		void settle()
+		{
+			app.shell().step(std::chrono::milliseconds(0));
+			REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
 		}
 
 		void tool(const std::string& name)
@@ -1951,10 +1959,8 @@ TEST_CASE("the lane context menu cuts, copies, pastes and pastes at origin contr
 	CHECK(positions == std::vector<int64_t>{0, g_quarter, 2 * g_quarter, 3 * g_quarter});
 }
 
-TEST_CASE("the lane context menu shows no keys", "[ui]")
+TEST_CASE("the lane context menu shows the keys of Cut, Copy and Paste", "[ui]")
 {
-	// The lane's Cut, Copy and Paste run controller.cut/copy/paste, which no key runs; keyEditor.cut/copy/paste act
-	// on notes, so the items advertise none.
 	Fixture f;
 	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 7}}}}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-header").size() == 1; }));
@@ -1967,7 +1973,319 @@ TEST_CASE("the lane context menu shows no keys", "[ui]")
 	f.app.ui().click(f.window, {"", 0, ui::Point{x, below + ((bottom - below) / 2)}}, ui::MouseButton::Right, 1, {});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.visible("#controller-lane-context-menu menuitem[lane-action=cut]"); }));
-	CHECK(f.elements("#controller-lane-context-menu .menu-keys").empty());
+	const auto shown = [&](const std::string& action)
+	{
+		const Json keys = f.elements("#controller-lane-context-menu menuitem[lane-action=" + action + "] .menu-keys");
+		return keys.empty() ? std::string() : keys.at(0).value("text", std::string());
+	};
+	const auto key = [](const char* name) { return ui::keyName(ui::parseKeys(name)); };
+	REQUIRE(f.app.waitUntil([&] { return shown("cut") == key("Mod+X"); }));
+	CHECK(shown("copy") == key("Mod+C"));
+	CHECK(shown("paste") == key("Mod+V"));
+	CHECK(f.elements("#controller-lane-context-menu .menu-keys").size() == 3); // the other items have none
+}
+
+namespace
+{
+	// Two events on CC 7 and a note in the fixture's part, with a velocity, a CC 7 and a CC 11 lane.
+	void addLanes(Fixture& f)
+	{
+		f.add({0});
+		f.app.call("controller.add",
+			{{"part", f.part},
+				{"controllers",
+					{{{"position", 0}, {"number", 7}, {"value", 0.25}},
+						{{"position", 2 * g_quarter}, {"number", 7}, {"value", 0.75}}}}});
+		f.app.call("editor.set",
+			{{"editor", "window"},
+				{"lanes",
+					{{{"type", "velocity"}}, {{"type", "controller"}, {"number", 7}},
+						{{"type", "controller"}, {"number", 11}}}}});
+		REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1) + " .controller-step").size() == 2; }));
+		f.tool("objectSelection");
+	}
+
+	std::string focusedLane(int lane)
+	{
+		return ".controller-lane.focused[lane=\"" + std::to_string(lane) + "\"]";
+	}
+
+	Json clipboard(Fixture& f)
+	{
+		return f.app.call("note.clipboard");
+	}
+}
+
+TEST_CASE("Mod+X, Mod+C and Mod+V on a controller lane cut, copy and paste its events", "[ui]")
+{
+	// Reference manual pp. 1160, 1180, 1189 (#2866).
+	Fixture f;
+	addLanes(f);
+	// A part of another track at the same place, which the editor doesn't show: nothing pastes there.
+	const uint64_t otherTrack = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	f.app.call("midiPart.add", {{"track", otherTrack}, {"position", 0}, {"length", g_bar}});
+	const auto notes = [&] { return f.midiPart().at("notes").size(); };
+	f.click(of(".key-note"));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("selection").size() == 1; }));
+	CHECK(f.elements(".controller-lane.focused").empty());
+
+	// A press on an event selects it and gives its lane the keyboard focus, which the lane's frame shows without
+	// taking room. Copy takes the selected events, not the selected note, and changes nothing.
+	const Json before = f.box(Fixture::area(1));
+	f.click(f.at(1, 1, 0.1));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.selected").size() == 1; }));
+	f.click(f.at(1, 9, 0.1), {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.selected").size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.visible(focusedLane(1) + " .controller-lane-frame"); }));
+	CHECK(f.box(Fixture::area(1)) == before);
+	CHECK(f.box(focusedLane(1) + " .controller-lane-frame") == f.box(focusedLane(1)));
+	const size_t copying = f.steps();
+	f.app.ui().key(f.window, "Mod+C");
+	REQUIRE(f.app.waitUntil([&] { return clipboard(f).at("controllers") == 2; }));
+	CHECK(clipboard(f).at("notes") == 0);
+	CHECK(f.steps() == copying);
+
+	// Paste goes on the lane pressed last, at the project cursor, in one undo step.
+	f.app.call("transport.locate", {{"position", 24000}}); // a quarter at 120 BPM, 48000 samples a second
+	f.click(f.at(2, 14, 0.9));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(focusedLane(2)).empty(); }));
+	const size_t pasting = f.steps();
+	f.app.ui().key(f.window, "Mod+V");
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 4; }));
+	f.expectStep(pasting, "Paste");
+	CHECK(f.controllers()[1].at("number") == 11);
+	CHECK(f.controllers()[1].at("position") == g_quarter);
+	CHECK(f.controllers()[3].at("number") == 11);
+	CHECK(f.controllers()[3].at("position") == 3 * g_quarter);
+	CHECK(notes() == 1);
+
+	// Cut removes the selected event in one undo step, not the note.
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(2) + " .controller-step").size() == 2; }));
+	f.click(f.at(1, 1, 0.1));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.selected").size() == 1; }));
+	const size_t cutting = f.steps();
+	f.app.ui().key(f.window, "Mod+X");
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 3; }));
+	f.expectStep(cutting, "Cut");
+	CHECK(clipboard(f).at("controllers") == 1);
+	CHECK(notes() == 1);
+
+	// Notes copied in the note display paste on a controller lane as modulation.
+	f.click(of(".key-note"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane.focused").empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.selected").size() == 1; }));
+	f.app.ui().key(f.window, "Mod+C");
+	REQUIRE(f.app.waitUntil([&] { return clipboard(f).at("notes") == 1; }));
+	f.click(f.at(1, 14, 0.9));
+	const size_t modulating = f.steps();
+	f.app.ui().key(f.window, "Mod+V");
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 4; }));
+	f.expectStep(modulating, "Paste");
+	CHECK(notes() == 1);
+
+	// A note lane leaves the keys to the notes.
+	f.click(f.at(0, 14, 0.9));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane.focused").empty(); }));
+	f.app.ui().key(f.window, "Mod+V");
+	REQUIRE(f.app.waitUntil([&] { return notes() == 2; }));
+	CHECK(f.controllers().size() == 4);
+}
+
+TEST_CASE("a controller lane keeps the keys when its type changes and other lanes go", "[ui]")
+{
+	// Reference manual pp. 1163, 1189 (#2866): copy, show another controller on the lane, paste.
+	Fixture f;
+	addLanes(f);
+	f.click(f.at(1, 1, 0.1));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.selected").size() == 1; }));
+	f.app.ui().key(f.window, "Mod+C");
+	REQUIRE(f.app.waitUntil([&] { return clipboard(f).at("controllers") == 1; }));
+	f.choose(".controller-lane-type[lane-menu=\"1\"]",
+		R"(#controller-lane-menu menuitem[lane-type="controller"][lane-number="1"])");
+	REQUIRE(
+		f.app.waitUntil([&] { return f.elements(".controller-lane-type").at(1).at("text") == "Modulation (CC 1)"; }));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(focusedLane(1)).empty(); }));
+
+	f.app.call("editor.set",
+		{{"editor", "window"},
+			{"lanes", {{{"type", "controller"}, {"number", 1}}, {{"type", "controller"}, {"number", 11}}}}});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(focusedLane(0)).empty(); }));
+	f.app.ui().key(f.window, "Mod+V");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 1; }));
+	CHECK(f.controllers().size() == 3);
+
+	// Once the lane itself is gone, no lane has the keys.
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 11}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane").size() == 1; }));
+	CHECK(f.elements(".controller-lane.focused").empty());
+
+	// Nor once it is a note lane, whose keys are the notes'.
+	f.click(f.at(0, 14, 0.9));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(focusedLane(0)).empty(); }));
+	f.choose(".controller-lane-type[lane-menu=\"0\"]", R"(#controller-lane-menu menuitem[lane-type="velocity"])");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane[lane-kind=velocity]").size() == 1; }));
+	CHECK(f.elements(".controller-lane.focused").empty());
+}
+
+TEST_CASE("a button in a controller lane's header gives that lane the keys", "[ui]")
+{
+	// #2866: not the lane that had them before, when the button brings the focus back into the lanes.
+	Fixture f;
+	f.add({0});
+	f.app.call("editor.set",
+		{{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 7}}, {{"type", "pitchBend"}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane[lane-kind=pitchBend]").size() == 1; }));
+	f.tool("objectSelection");
+	f.click(f.at(0, 14, 0.9));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(focusedLane(0)).empty(); }));
+	f.click(of(".key-note"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.selected").size() == 1; }));
+	f.app.ui().key(f.window, "Mod+C");
+	REQUIRE(f.app.waitUntil([&] { return clipboard(f).at("notes") == 1; }));
+
+	f.click(of(".pitchbend-control[lane-action=snapPitchbend]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".pitchbend-control.on").size() == 1; }));
+	CHECK(f.elements(focusedLane(0)).empty());
+	CHECK(f.elements(focusedLane(1)).size() == 1);
+	f.app.ui().key(f.window, "Mod+V");
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 1; }));
+	CHECK(f.controllers()[0].at("type") == "pitchBend");
+}
+
+TEST_CASE("the lane context menu pastes into no part that the editor doesn't show", "[ui]")
+{
+	// #2866: the project cursor is where only another track has a part.
+	Fixture f;
+	addLanes(f);
+	const uint64_t otherTrack = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	f.app.call("midiPart.add", {{"track", otherTrack}, {"position", g_bar}, {"length", g_bar}});
+	const Json copied = f.controllers().at(0).at("id");
+	f.app.call("controller.copy", {{"copies", {{{"part", f.part}, {"controllers", {copied}}}}}});
+	const auto value = [&]
+	{ return f.elements(R"(.controller-lane-header[lane="1"] .controller-lane-value)").at(0).value("text", ""); };
+	REQUIRE(f.app.waitUntil([&] { return !value().empty(); }));
+	f.app.call("transport.locate", {{"position", 96000 + 24000}}); // in the second bar
+	REQUIRE(f.app.waitUntil([&] { return value().empty(); }));     // the lanes know the new cursor
+
+	const auto paste = [&](const std::string& action)
+	{
+		const Json header = f.box(R"(.controller-lane-header[lane="1"])");
+		const Json button = f.box(R"(.controller-lane-type[lane-menu="1"])");
+		const int x = header.at("x").get<int>() + (header.at("width").get<int>() / 2);
+		const int below = button.at("y").get<int>() + button.at("height").get<int>();
+		const int bottom = header.at("y").get<int>() + header.at("height").get<int>();
+		f.app.ui().click(
+			f.window, {"", 0, ui::Point{x, below + ((bottom - below) / 2)}}, ui::MouseButton::Right, 1, {});
+		f.app.shell().step(std::chrono::milliseconds(0));
+		const std::string item = "#controller-lane-context-menu menuitem[lane-action=" + action + "]";
+		REQUIRE(f.app.waitUntil([&] { return f.visible(item); }));
+		f.click(of(item));
+		REQUIRE(f.app.waitUntil([&] { return !f.visible(item); }));
+	};
+	const size_t steps = f.steps();
+	paste("paste");
+	paste("pasteAtOrigin");
+
+	// Back in the editor's part, Paste is the only step, so the others changed nothing.
+	f.app.call("transport.locate", {{"position", 24000}}); // a quarter at 120 BPM, 48000 samples a second
+	REQUIRE(f.app.waitUntil([&] { return !value().empty(); }));
+	paste("paste");
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 3; }));
+	f.expectStep(steps, "Paste");
+}
+
+TEST_CASE("Edit > Cut, Copy and Paste act on the controller lane with the keyboard focus", "[ui]")
+{
+	// #2866: the menu bar's items run in the zone that had the focus before the menu took it.
+	Fixture f;
+	f.app.appUi().docking().setVisible("editorWindow", "menuBar", true);
+	addLanes(f);
+	const auto item = [](const std::string& command) { return "#edit-menu menuitem[command=\"" + command + "\"]"; };
+	const auto disabled = [&](const std::string& command)
+	{ return f.elements(item(command)).at(0).at("attributes").contains("disabled"); };
+	const auto menu = [&](const std::string& command)
+	{
+		INFO(command);
+		REQUIRE(f.app.waitUntil([&] { return !disabled(command); }));
+		REQUIRE(f.app.waitUntil([&] { return f.visible("#menu-bar button[menu=edit-menu]"); }));
+		f.choose("#menu-bar button[menu=edit-menu]", item(command));
+	};
+
+	// A selected note doesn't count while the lane has the focus and none of its events are selected.
+	f.click(of(".key-note"));
+	REQUIRE(f.app.waitUntil([&] { return !disabled("edit.cut") && !disabled("edit.copy"); }));
+	f.click(f.at(1, 14, 0.95));
+	REQUIRE(f.app.waitUntil([&] { return disabled("edit.cut") && disabled("edit.copy"); }));
+	CHECK(f.view().at("selection").size() == 1);
+	CHECK(disabled("edit.paste"));
+
+	f.click(f.at(1, 1, 0.1));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.selected").size() == 1; }));
+	menu("edit.copy");
+	REQUIRE(f.app.waitUntil([&] { return clipboard(f).at("controllers") == 1; }));
+
+	f.app.call("transport.locate", {{"position", 24000}}); // a quarter at 120 BPM, 48000 samples a second
+	f.click(f.at(1, 1, 0.1));                              // the menu bar took the keyboard focus
+	const size_t pasting = f.steps();
+	menu("edit.paste");
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 3; }));
+	f.expectStep(pasting, "Paste");
+	CHECK(f.controllers()[1].at("position") == g_quarter);
+	CHECK(f.midiPart().at("notes").size() == 1);
+
+	f.click(f.at(1, 1, 0.1));
+	const size_t cutting = f.steps();
+	menu("edit.cut");
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 2; }));
+	f.expectStep(cutting, "Cut");
+	CHECK(f.controllers()[0].at("position") == g_quarter);
+	CHECK(f.midiPart().at("notes").size() == 1);
+
+	// No editable part at the project cursor: nothing to paste into.
+	f.click(f.at(1, 14, 0.95));
+	REQUIRE(f.app.waitUntil([&] { return !disabled("edit.paste"); }));
+	f.app.call("transport.locate", {{"position", 2 * 96000}}); // the third bar
+	REQUIRE(f.app.waitUntil([&] { return disabled("edit.paste"); }));
+}
+
+TEST_CASE("the keys of a controller lane in the lower zone leave the project window's selection alone", "[ui]")
+{
+	// #2866: the lanes' focus zone lies in the key editor's, that in the lower zone's.
+	Fixture f;
+	addLanes(f);
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	ui::EventDisplay& display = f.app.appUi().showProject();
+	f.app.appUi().docking().setSize("project", "lower", 400.0); // room for the whole lane
+	f.window = f.app.main().id();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	f.app.call("editor.set",
+		{{"editor", "lower"}, {"keepContents", true}, {"lanes", {{{"type", "controller"}, {"number", 7}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.box(".controller-lane-list").at("height").get<double>() >= 63.5; }));
+	const uint64_t otherTrack = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t otherPart = f.app.call("midiPart.add", {{"track", otherTrack}, {"position", 0}, {"length", g_bar}})
+								   .at("part")
+								   .at("id")
+								   .get<uint64_t>();
+	// The event display keeps only events it has selected.
+	REQUIRE(f.app.waitUntil(
+		[&] { return display.project().is_object() && display.project().at("midiParts").size() == 2; }));
+	display.select({otherPart});
+	const size_t parts = f.app.call("project.get").at("midiParts").size();
+	const uint64_t note = f.midiPart().at("notes").at(0).at("id").get<uint64_t>();
+	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", note}, {"position", g_sixteenth / 4}}}}});
+
+	f.click({".controller-step", 1, std::nullopt});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.selected").size() == 1; }));
+	f.app.ui().key(f.window, "Mod+X");
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 1; }));
+	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
+	CHECK(f.midiPart().at("notes").size() == 1);
+	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
+	// A command bound everywhere still finds the editor around the lanes' zone.
+	f.app.ui().key(f.window, "Q");
+	REQUIRE(f.app.waitUntil([&] { return f.note(note).at("position") == 0; }));
 }
 
 TEST_CASE("the lane context menu pastes copied notes as modulation", "[ui]")
@@ -2574,11 +2892,13 @@ TEST_CASE("dragging the handle on a ramp bends it into a curve", "[ui]")
 	// Up: a curve above the straight line, drawn in pieces, and its handle is on the curve, above the middle.
 	f.drag(of(handle(ramp)), f.at(0, 4, 0.8));
 	REQUIRE(f.app.waitUntil([&] { return bendOf(ramp) > 0.5; }));
+	f.settle(); // the drag's preview draws the curve before the project does
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-area .controller-ramp").size() == 16; }));
 	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Change controllers");
 	// Down: below it.
 	f.drag(of(handle(ramp)), f.at(0, 4, 0.2));
 	REQUIRE(f.app.waitUntil([&] { return bendOf(ramp) < -0.5; }));
+	f.settle();
 	// Back to the middle of the straight line: straight, one line.
 	f.drag(of(handle(ramp)), f.at(0, 4, 0.5));
 	REQUIRE(f.app.waitUntil([&] { return bendOf(ramp) == 0.0; }));
@@ -2588,6 +2908,87 @@ TEST_CASE("dragging the handle on a ramp bends it into a curve", "[ui]")
 	f.drag(of(handle(step)), f.at(0, 7, 0.9));
 	CHECK(bendOf(step) == 0.0);
 	CHECK(f.steps() == steps);
+}
+
+TEST_CASE("dragging the handle on a ramp previews the curve before the release", "[ui]")
+{
+	// #2834, reference manual p. 1182: the line and its handle follow the drag, the engine hears of the bend only at
+	// the release.
+	Fixture f;
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				Json::array({{{"position", 2 * g_sixteenth}, {"number", 1}, {"value", 0.2}},
+					{{"position", 6 * g_sixteenth}, {"number", 1}, {"value", 0.8}, {"curve", "ramp"}}})}});
+	const uint64_t ramp = added.at("controllers").at(1).at("id").get<uint64_t>();
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	const std::string handle = R"(.controller-curve-handle[controller=")" + std::to_string(ramp) + R"("])";
+	const std::string lines = ".controller-lane-area .controller-ramp";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(handle).size() == 1 && f.elements(lines).size() == 1; }));
+	const auto height = [&] { return f.box(handle).at("y").get<double>(); };
+	const auto bend = [&] { return f.controllers().at(1).value("bend", 0.0); };
+	// Every piece of the curve is placed: its length is its width.
+	const auto drawn = [&]
+	{
+		const Json pieces = f.elements(lines);
+		return pieces.size() == 16 &&
+			std::all_of(pieces.begin(), pieces.end(),
+				[](const Json& piece) { return piece.at("box").at("width").get<double>() > 0.0; });
+	};
+	const size_t steps = f.steps();
+	const double straight = height();
+
+	f.app.ui().press(f.window, of(handle), ui::MouseButton::Left, {});
+	f.app.ui().move(f.window, f.at(0, 4, 0.65));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(drawn());
+	CHECK(height() < straight);
+	// Out over the window's toolbar, where no mousemove reaches the lanes: the preview follows to the full bend.
+	const double inside = height();
+	f.app.ui().move(f.window, f.spare());
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const double curved = height();
+	CHECK(curved < inside);
+	CHECK(f.steps() == steps);
+	CHECK(bend() == 0.0);
+	f.app.ui().release(f.window, f.spare(), ui::MouseButton::Left, {});
+	f.expectStep(steps, "Change controllers");
+	CHECK(bend() == 1.0);
+	CHECK(drawn());
+	f.settle();
+	CHECK(height() == curved);
+
+	// A drag back to where it started ends without a bend: the preview goes, and nothing changes.
+	f.app.ui().press(f.window, of(handle), ui::MouseButton::Left, {});
+	const Json box = f.box(handle);
+	const ui::Target pressed{"", 0,
+		ui::Point{static_cast<int>(std::lround(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0))),
+			static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0)))}};
+	f.app.ui().move(f.window, f.at(0, 4, 0.1));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(height() > straight);
+	f.app.ui().move(f.window, pressed);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(height() == curved);
+	f.app.ui().release(f.window, pressed, ui::MouseButton::Left, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.steps() == steps + 1);
+	CHECK(height() == curved);
+
+	// A drag whose mouseup never came (released outside the window) ends without its bend at the next press.
+	f.click(f.spare()); // so that the next press on the handle is not the second of a double click
+	f.app.ui().press(f.window, of(handle), ui::MouseButton::Left, {});
+	f.app.ui().move(f.window, f.at(0, 4, 0.1));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(height() > curved);
+	// In the lane before its first event, at the height of the last move: the way there keeps the preview, so only the
+	// press ends it.
+	f.app.ui().press(f.window, f.at(0, 1, 0.1), ui::MouseButton::Left, {});
+	f.app.ui().release(f.window, f.at(0, 1, 0.1), ui::MouseButton::Left, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(height() == curved);
+	CHECK(drawn());
+	CHECK(f.steps() == steps + 1);
 }
 
 TEST_CASE("a click off the center of a ramp's handle doesn't bend it", "[ui]")

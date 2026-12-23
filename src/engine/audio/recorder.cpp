@@ -350,11 +350,11 @@ namespace gnubase::engine
 		// The graph's fed audio, which send reads the record offset back: a power of two frames per channel, so that
 		// the read wraps with a mask, and no channel that a track records is left without one.
 		size_t graphStride = 1;
-		while (graphStride < static_cast<size_t>(g_graphDelay) + maxFrames)
+		while (graphStride < static_cast<size_t>(g_graphDelay + g_maxInputLatency) + maxFrames)
 			graphStride <<= 1;
 		m_graphStride = graphStride;
 		m_sendDelay = 0;
-		m_graph.assign(graphStride * static_cast<size_t>(g_graphChannels), 0.0f);
+		m_graph.assign(graphStride * stride(), 0.0f);
 		for (Chunk& each : m_midiChunks)
 		{
 			each.midi = true;
@@ -485,19 +485,24 @@ namespace gnubase::engine
 	void Recorder::process(const audio::DeviceBlock& block, const PlayedPositions& played, int64_t offset,
 		const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, const float* const* graph,
 		size_t graphSources, const std::bitset<g_graphChannels>& graphInputs,
-		const std::array<uint32_t, g_graphChannels>* graphLatencies, int64_t midiLatency) noexcept
+		const std::array<uint32_t, g_graphChannels>* graphLatencies, int64_t midiLatency, int64_t inputDelay) noexcept
 	{
 		if (!m_filled)
 			return;
-		// The graph's fed audio first, for the frames of every run, recorded or not: the chunks read it the send delay
-		// back, except for processed input-bus feeds, which already incurred the device latency.
-		m_sendDelay = std::clamp<int64_t>(offset, 0, g_graphDelay);
+		// The inputs and the graph's fed audio first, for the frames of every run, recorded or not: the chunks read
+		// the feeds the send delay back, except for processed input-bus feeds, which already incurred the device
+		// latency. These come late by their bus's own latency, so all is recorded the input delay later.
 		m_graphInputs = graphInputs;
 		if (graphLatencies != nullptr)
 			m_graphLatencies = *graphLatencies;
 		else
 			m_graphLatencies.fill(0);
-		keepGraph(block.position, block.frames, graph, graphSources);
+		m_inputDelay = std::clamp<int64_t>(inputDelay, 0, g_maxInputLatency);
+		m_sendDelay = std::clamp<int64_t>(offset, 0, g_graphDelay) + m_inputDelay;
+		offset += m_inputDelay;
+		keep(block.position, block.frames, block.inputs, static_cast<size_t>(m_channels), 0);
+		keep(block.position, block.frames, graph, std::min(graphSources, static_cast<size_t>(g_graphChannels)),
+			static_cast<size_t>(m_channels));
 		processMidi(block, played, sequencers, allInputs,
 			midiLatency); // first: a MIDI recording ends before the audio one it goes with
 		if (!m_armed.load(std::memory_order_acquire))
@@ -535,46 +540,40 @@ namespace gnubase::engine
 		chunk->position = position;
 		chunk->frames = frames;
 		chunk->setup = m_latestSetup.load(std::memory_order_relaxed); // at least the one that armed it (acquire)
-		// The device's inputs where they were, and the graph's fed audio the record offset back, where the transport
-		// played it, as the device's inputs come back there too.
+		// The device's inputs the input delay back, and the graph's fed audio the record offset more, where the
+		// transport played it, as the device's inputs come back there too; each feed less its own latency.
 		const size_t channels = stride();
 		const size_t mask = m_graphStride - 1;
-		size_t n = 0;
-		for (uint32_t i = 0; i < frames; ++i)
+		const auto inputs = static_cast<size_t>(m_channels);
+		for (size_t c = 0; c < channels; ++c)
 		{
-			for (int c = 0; c < m_channels; ++c)
-				chunk->samples[n + static_cast<size_t>(c)] = block.inputs[c][offset + i];
-			for (int g = 0; g < g_graphChannels; ++g)
-			{
-				int64_t delay = 0;
-				if (!m_graphInputs.test(static_cast<size_t>(g)))
-					delay = std::max<int64_t>(
-						m_sendDelay - static_cast<int64_t>(m_graphLatencies[static_cast<size_t>(g)]), 0);
-				const int64_t kept = static_cast<int64_t>(chunk->deviceFrame + i) - delay;
-				const auto to = n + static_cast<size_t>(m_channels) + static_cast<size_t>(g);
-				chunk->samples[to] = kept < 0 || m_graphStride == 0
-					? 0.0f
-					: m_graph[(static_cast<size_t>(g) * m_graphStride) + (static_cast<size_t>(kept) & mask)];
-			}
-			n += channels;
+			int64_t delay = m_inputDelay;
+			if (c >= inputs)
+				delay = (m_graphInputs.test(c - inputs) ? m_inputDelay : m_sendDelay) -
+					static_cast<int64_t>(m_graphLatencies.at(c - inputs));
+			const int64_t first = static_cast<int64_t>(chunk->deviceFrame) - std::max<int64_t>(delay, 0);
+			const float* const ring = m_graph.data() + (c * m_graphStride);
+			for (uint32_t i = 0; i < frames; ++i)
+				chunk->samples[(i * channels) + c] = first + i < 0 ? 0.0f : ring[static_cast<size_t>(first + i) & mask];
 		}
 		m_inFlight.fetch_add(1, std::memory_order_relaxed);
 		m_filled->tryPush(chunk); // there is room for every chunk
 		return true;
 	}
 
-	void Recorder::keepGraph(uint64_t position, uint32_t frames, const float* const* graph, size_t sources) noexcept
+	void Recorder::keep(
+		uint64_t position, uint32_t frames, const float* const* audio, size_t channels, size_t first) noexcept
 	{
-		if (graph == nullptr || m_graphStride == 0)
+		if (audio == nullptr || m_graphStride == 0)
 			return;
 		const size_t mask = m_graphStride - 1;
-		for (size_t g = 0; g < sources && g < static_cast<size_t>(g_graphChannels); ++g)
+		for (size_t c = 0; c < channels; ++c)
 		{
-			if (graph[g] == nullptr)
+			if (audio[c] == nullptr)
 				continue;
-			float* ring = m_graph.data() + (g * m_graphStride);
+			float* ring = m_graph.data() + ((first + c) * m_graphStride);
 			for (uint32_t i = 0; i < frames; ++i)
-				ring[(position + i) & mask] = graph[g][i];
+				ring[(position + i) & mask] = audio[c][i];
 		}
 	}
 

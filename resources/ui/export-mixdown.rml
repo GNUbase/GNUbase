@@ -20,6 +20,8 @@
 			{"wav", gnubase.ui.translate{id="mixdown.formatWave"}},
 			{"aiff", gnubase.ui.translate{id="mixdown.formatAiff"}},
 			{"flac", gnubase.ui.translate{id="mixdown.formatFlac"}},
+			{"mp3", gnubase.ui.translate{id="mixdown.formatMp3"}},
+			{"ogg", gnubase.ui.translate{id="mixdown.formatOgg"}},
 		}
 		local sampleRates = {22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000}
 		local bitDepths = {
@@ -176,11 +178,11 @@
 			mixdown.loadQueue(document, project, mixdown.channels)
 		end
 
-		-- mixdown.export dithers only 16 and 24 bits, so Dither is off for the others.
+		-- mixdown.export dithers only 16 and 24 bits, so Dither is off for the others and the lossy formats.
 		function mixdown.bitDepthChanged(document)
-			local depth = valueOf(document, "mixdown-bit-depth")
+			local depth, format = valueOf(document, "mixdown-bit-depth"), valueOf(document, "mixdown-format")
 			local dither = document:GetElementById("mixdown-dither")
-			if depth == "int16" or depth == "int24" then
+			if (depth == "int16" or depth == "int24") and format ~= "mp3" and format ~= "ogg" then
 				dither:RemoveAttribute("disabled")
 			else
 				dither:SetAttribute("disabled", "")
@@ -289,6 +291,33 @@
 				<option value="3">3</option><option value="4">4</option><option value="5" selected data-i18n="mixdown.flacCompression5"/>
 				<option value="6">6</option><option value="7">7</option><option value="8" data-i18n="mixdown.flacCompression8"/>
 			</select></div>
+			<div class="field"><span class="label" data-i18n="mixdown.mp3BitRate"/><select id="mixdown-mp3-bit-rate"></select></div>
+			<div class="field"><input type="checkbox" id="mixdown-mp3-high-quality"/>
+				<span class="format-option-label" data-i18n="mixdown.mp3HighQuality"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.oggQuality"/><select id="mixdown-ogg-quality">
+				<option value="-1" data-i18n="mixdown.oggQualityLowest"/><option value="0">0</option>
+				<option value="1">1</option><option value="2">2</option>
+				<option value="3" selected data-i18n="mixdown.oggQualityDefault"/><option value="4">4</option>
+				<option value="5">5</option><option value="6">6</option><option value="7">7</option>
+				<option value="8">8</option><option value="9">9</option>
+				<option value="10" data-i18n="mixdown.oggQualityHighest"/>
+			</select></div>
+			<div class="field"><span class="label" data-i18n="mixdown.insertTags"/>
+				<input type="checkbox" id="mixdown-tags"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.tagTitle"/>
+				<input type="text" class="text" id="mixdown-tag-title"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.tagArtist"/>
+				<input type="text" class="text" id="mixdown-tag-artist"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.tagAlbum"/>
+				<input type="text" class="text" id="mixdown-tag-album"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.tagYear"/>
+				<input type="text" class="text" id="mixdown-tag-year"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.tagGenre"/>
+				<input type="text" class="text" id="mixdown-tag-genre"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.tagTrack"/>
+				<input type="text" class="text" id="mixdown-tag-track"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.tagComment"/>
+				<input type="text" class="text" id="mixdown-tag-comment"/></div>
 			<div class="field"><span class="label" data-i18n="mixdown.broadcastWave"/>
 				<input type="checkbox" id="mixdown-broadcast-wave"/></div>
 			<div class="field"><span class="label" data-i18n="mixdown.description"/>

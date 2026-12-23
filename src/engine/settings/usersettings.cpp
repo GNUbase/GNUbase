@@ -1332,6 +1332,13 @@ namespace gnubase::engine::settings
 					"Import to Left Locator (reference manual p. 365): File > Import > MIDI File places the file at "
 					"the left locator instead of the project start (midiFile.import position).",
 					Json{{"type", "boolean"}}, false, true},
+				{"midi.neverResetChasedControllers",
+					"Never Reset Chased Controllers (reference manual p. 1610): when playback stops or jumps to a new "
+					"position, the pedals that hold notes (sustain, sostenuto, hold 2), modulation and pitch bend stay "
+					"where playback left them. Off, those that nothing sets at the new position go back to rest, "
+					"except "
+					"the ones held on a MIDI input.",
+					Json{{"type", "boolean"}}, false, true},
 				{"midi.newControllerEvents",
 					"Type of New Controller Events (reference manual p. 1159): how new MIDI controller events change "
 					"from the previous event of their lane, step or ramp (reference manual pp. 1181-1182). Recorded "
@@ -1451,6 +1458,20 @@ namespace gnubase::engine::settings
 										{"format", {{"type", "string"}}},
 										{"plugins", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
 								{"required", Json::array({"path", "modified", "format", "plugins"})},
+								{"additionalProperties", false}}}},
+					Json::array()},
+				{"plugins.scanFailures",
+					"The plugin files that failed the plugin scan (#66), by path, with the modification time and "
+					"size they had: while a file is on plugins.blocklist and unchanged, the scan at startup leaves it "
+					"out (docs/features/plugin-manager.md).",
+					Json{{"type", "array"},
+						{"items",
+							{{"type", "object"},
+								{"properties",
+									{{"path", {{"type", "string"}, {"minLength", 1}}},
+										{"modified", {{"type", "integer"}}},
+										{"size", {{"type", "integer"}, {"minimum", 0}}}}},
+								{"required", Json::array({"path", "modified", "size"})},
 								{"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.collections",

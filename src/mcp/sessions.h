@@ -24,7 +24,8 @@ namespace gnubase::mcp
 	};
 
 	// The engine events of one session that haven't been taken yet, oldest first. When it is full, the oldest event
-	// is dropped and counted. Thread-safe.
+	// is dropped and counted. Of automation.values, which says everything each time, only the newest stays.
+	// Thread-safe.
 	class EventQueue
 	{
 	public:
