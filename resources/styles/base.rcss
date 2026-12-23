@@ -4081,6 +4081,11 @@ colorpicker valuefield
 	align-items: stretch;
 }
 
+.automation-panel .automation-heading
+{
+	font-weight: bold;
+}
+
 /* The lock of a Fill option that stays on (continuous fill, reference manual p. 892). */
 .automation-panel .automation-lock
 {

@@ -514,6 +514,16 @@ TEST_CASE("the automation panel's Operations page shows and changes the write mo
 	for (const char* name : {"fillToPunch", "fillToStart", "fillToEnd", "fillLoop", "fillGaps"})
 		CHECK(!isChecked(fill(name)));
 
+	// The Fill buttons sit in a column of their own headed Fill (pp. 883-884), Loop and Gaps titled Fill Loop and
+	// Fill Gaps (p. 891).
+	const Json headings = elements(f.app, ".automation-column.fill .automation-heading");
+	REQUIRE(headings.size() == 1);
+	CHECK(headings.at(0).value("text", "") == "Fill");
+	for (const char* name : {"fillToPunch", "fillToStart", "fillToEnd", "fillLoop", "fillGaps"})
+		CHECK(elements(f.app, ".automation-column.fill " + fill(name)).size() == 1);
+	CHECK(elements(f.app, fill("fillLoop")).at(0).at("attributes").value("title", "") == "Fill Loop");
+	CHECK(elements(f.app, fill("fillGaps")).at(0).at("attributes").value("title", "") == "Fill Gaps");
+
 	// The mode buttons choose the global write mode (pp. 885-887).
 	const auto chooseMode = [&](const char* mode)
 	{

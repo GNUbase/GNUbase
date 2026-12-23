@@ -174,8 +174,9 @@ namespace gnubase::ui
 			m_root->AddEventListener(Rml::EventId::Click, this);
 			m_root->AddEventListener(Rml::EventId::Change, this);
 		}
-		// The Settings page follows the settings, whichever client changed them; the panel's own state follows
-		// ui.automationPanel, so MCP and Lua switch the view and the page too.
+		// The Operations page's write mode, Trim and Fill controls and the Settings page follow the settings, whichever
+		// client changed them; the panel's own state follows ui.automationPanel, so MCP and Lua switch the view and the
+		// page too.
 		m_subscriptions.push_back(
 			m_binding.on("automation.changed", [this](const engine::Event& event) { showSettings(event.data); }));
 		// Another project brings its own virgin territory and Settings page options.
