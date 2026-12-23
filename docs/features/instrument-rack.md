@@ -310,8 +310,10 @@ saved and loaded through the plugin preset commands with the channel's id as the
 folder and the plugin's format-native presets; loading one replaces the sound in one undo step named Load plugin preset.
 The rack's and panel's preset browser opens for hosted instruments too: it lists the plugin's factory presets once
 background discovery finishes and GNUbase user presets, saves the live state and attributes with `plugin.savePreset`,
-loads a chosen preset with `plugin.loadPreset` on a background job, removes a user preset with `plugin.removePreset` and
-follows `plugin.presetsChanged`; Rename and Default are disabled, and Remove only enables on user presets.
+loads a chosen preset with `plugin.loadPreset` on a background job, and follows `plugin.presetsChanged`. Rename, Remove
+and Default work on user presets, with `plugin.renamePreset`, `plugin.removePreset`, `plugin.setDefaultPreset` and
+`plugin.clearDefaultPreset`; they are disabled on the plugin's own presets. A hosted instrument that `track.add`,
+`instrument.createRack` or `channel.set` loads starts with its plugin's default preset, in the command's own undo step.
 
 ## Remaining work
 

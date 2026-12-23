@@ -1753,8 +1753,36 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 	REQUIRE(app.waitUntil([&] { return options().size() == 3; }));
 	choosePreset("Mine");
 	CHECK(!disabled("#instrument-preset-remove"));
-	CHECK(disabled("#instrument-preset-rename"));
-	CHECK(disabled("#instrument-preset-default"));
+	CHECK(!disabled("#instrument-preset-rename"));
+	CHECK(!disabled("#instrument-preset-default"));
+
+	// Rename and Default work on user presets; the preset stays chosen and the default under its new name.
+	const auto isDefault = [&]
+	{ return elements(app, "#instrument-preset-default")[0].at("attributes").contains("checked"); };
+	const auto defaultName = [&app]
+	{
+		const Json defaults = app.call("plugin.defaultPresets").at("defaults");
+		return defaults.empty() ? std::string() : defaults[0].at("name").get<std::string>();
+	};
+	click(app, "#instrument-preset-default");
+	REQUIRE(app.waitUntil([&] { return isDefault(); }));
+	CHECK(defaultName() == "Mine");
+	const auto rename = [&](const std::string& name)
+	{
+		click(app, "#instrument-preset-name");
+		app.ui().key(std::nullopt, "Ctrl+A");
+		app.ui().text(std::nullopt, name);
+		click(app, "#instrument-preset-rename");
+		REQUIRE(app.waitUntil([&] { return options()[2].at("text") == name; }));
+		CHECK(options()[2].at("selected").get<bool>());
+		CHECK(isDefault());
+		CHECK(defaultName() == name);
+	};
+	rename("Yours");
+	rename("Mine");
+	click(app, "#instrument-preset-default");
+	REQUIRE(app.waitUntil([&] { return !isDefault(); }));
+	CHECK(defaultName().empty());
 	click(app, "#instrument-preset-load");
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").empty(); }));
 	REQUIRE(app.waitUntil(

@@ -149,7 +149,9 @@ and comment, as text. Empty values are left out, saving replaces the ones the na
 name in `Preset Attributes.json` in the plugin's preset folder, which `plugin.presets` returns with each user preset.
 Its completion command, `plugin.finishSavePreset`, stores the attributes, announces `plugin.presetsChanged` with the
 slot and name, and the job's result has `name` and `file`. `plugin.removePreset` deletes a user preset, drops its
-attributes and emits `plugin.presetsChanged` with the slot and name.
+attributes and emits `plugin.presetsChanged` with the slot and name. `plugin.renamePreset` (`slot`, `name`, `newName`)
+renames one, which keeps its attributes and stays the plugin's default preset, refuses a name another user preset of
+the plugin has, and emits the event with the new name.
 `plugin.loadPreset` loads either a user preset by `name` or a plugin preset by `name`, `location`, `key` and `category`,
 as a background job: the command starts the slot instance's load on the command thread, the job waits for it, and
 `plugin.finishPresetLoad` applies its result on the command thread in one undo step named Load plugin preset. It
@@ -182,7 +184,9 @@ different plugin and an empty clipboard. Copying and pasting settings keeps no p
 and `file`. `plugin.setDefaultPreset` refuses a preset that doesn't exist. The defaults are the user setting
 `plugins.defaultPresets`, an object from plugin id to user preset name, not project data. `plugin.insert` starts a new
 slot of a plugin that has a default preset with the preset's state in the same undo step as the creation; a missing or
-unreadable preset file leaves the slot at the plugin's defaults. `plugin.removePreset` also clears the default when it
+unreadable preset file leaves the slot at the plugin's defaults. A hosted instrument starts with its plugin's default
+preset in the same way, in the undo step of the `track.add`, `instrument.createRack` or `channel.set` that loads it, as
+the channel's `instrumentState`. `plugin.presets` marks the default preset with `default`. `plugin.removePreset` also clears the default when it
 removed that plugin's default, and the commands announce `plugin.presetsChanged` with the plugin id.
 
 `plugin.compare` (`slot`) switches a slot between its A and B settings (reference manual pp. 565-566) as a background
@@ -462,7 +466,9 @@ the divider is after every slot.
   file, and loads the other bank into a plugin whose settings changed in its own editor. `plugin.presets`,
   `plugin.loadPreset`, `plugin.stepPreset`, `plugin.savePreset`, `plugin.removePreset`, `plugin.copySettings` and
   `plugin.pasteSettings` work on a hosted instrument slot whose channel id is the slot, loading and undoing its state
-  and reported values in one undo step each; `channel.saveFxChainPreset`, `channel.fxChainPresets`,
+  and reported values in one undo step each; `plugin.renamePreset` keeps the preset's file content, attributes and
+  default mark and refuses a taken name, and a hosted instrument that `channel.set` loads starts with the default preset
+  in the same undo step; `channel.saveFxChainPreset`, `channel.fxChainPresets`,
   `channel.loadFxChainPreset` and `channel.removeFxChainPreset` save a channel's insert effects with their live states
   and settings in a JSON preset, list and remove it, apply it to another channel with its `preFaderSlots` in one undo
   step that undoes and redoes, and refuse invalid names, missing presets and MIDI channels.
@@ -509,10 +515,9 @@ the divider is after every slot.
   third-party effect has no parameter controls in its panel yet, only its Preset Management pop-up.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
-- Renaming and favorites of plugin presets, and a full preset browser UI including the Inserts section header's FX
-  chain preset controls and hosted instrument preset controls, are not in this slice; FX chain presets and hosted
-  instrument presets work through the engine API, and the insert rack offers each insert slot's presets in its control
-  panel's Preset Management pop-up. The A/B settings' and default preset's UI controls (the effect control panel's A/B
+- Favorites of plugin presets, and for insert slots renaming in the UI and a full preset browser including the Inserts
+  section header's FX chain preset controls, are not in this slice (#113); FX chain presets work through the engine API,
+  and the insert rack offers each insert slot's presets in its control panel's Preset Management pop-up. The A/B settings' and default preset's UI controls (the effect control panel's A/B
   button, Apply current settings to A and B, and Default Preset menu item) and key commands are not in this slice
   either. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`, `instrument.savePreset` and
   `instrument.loadPreset` for their programs and sounds.

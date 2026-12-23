@@ -448,6 +448,10 @@ namespace gnubase::engine
 		{
 			m_instrumentLoaded = std::move(loaded);
 		}
+		// The state of a plugin's default preset (plugin.setDefaultPreset), which a new slot or hosted instrument
+		// starts with; none without a default preset or with an unreadable file.
+		static std::shared_ptr<const std::vector<uint8_t>> defaultPluginState(
+			const Engine& engine, const std::string& plugin);
 		// The project the commands run on, and the lane clipboard of the controller lanes (#128): controller.copy,
 		// controller.cut, note.copy and range.copy set it. Only on the command thread.
 		Project& project() { return m_project; }

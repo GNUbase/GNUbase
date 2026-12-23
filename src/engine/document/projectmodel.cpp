@@ -6191,7 +6191,7 @@ namespace gnubase::engine
 		}
 		if (info.name == "track.add" || info.name == "channel.set" || info.name == "instrument.createRack")
 		{
-			handler = [this, edit = std::move(handler)](Project& project, CommandContext& context)
+			handler = [this, &engine, edit = std::move(handler)](Project& project, CommandContext& context)
 			{
 				std::map<ObjectId, std::string> instruments;
 				for (const auto& [id, channel] : project.channels)
@@ -6207,7 +6207,17 @@ namespace gnubase::engine
 				if (!m_instrumentLoaded || m_runningEdits > 0)
 					return result;
 				for (const ObjectId id : loaded)
+				{
 					m_instrumentLoaded(project, id, context);
+					// A hosted instrument starts with its plugin's default preset (#72), as an insert slot's plugin
+					// does.
+					Channel& channel = project.channels.at(id);
+					if (processors::findBuiltin(channel.instrument) != nullptr)
+						continue;
+					channel.instrumentState = defaultPluginState(engine, channel.instrument);
+					if (channel.instrumentState)
+						context.emit("channel.changed", {{"channel", toJson(channel)}});
+				}
 				// The result shows the channel as the default preset left it.
 				if (result.is_object() && result.contains("channel") && result.at("channel").is_object())
 					if (const auto id = result.at("channel").value("id", ObjectId{0});
