@@ -72,7 +72,7 @@ namespace gnubase::engine
 			{
 				send.level = std::clamp(send.level, g_minChannelVolume, project.maxVolume);
 				if (send.destination != 0 &&
-					(clipboard.project != model.openedRevision() || !isSendDestination(project, send.destination) ||
+					(clipboard.project != model.openedRevision() || !isRouteDestination(project, send.destination) ||
 						routingLoops(project, id, send.destination)))
 					send.destination = 0;
 			}
@@ -95,6 +95,14 @@ namespace gnubase::engine
 		}
 	}
 
+	void disconnectSideChain(Project& project, CommandContext& context, ObjectId plugin)
+	{
+		for (auto& [id, channel] : project.channels)
+			if (channel.format != ChannelFormat::None &&
+				dropDestinations(channel, [plugin](ObjectId destination) { return destination == plugin; }))
+				context.emit("channel.changed", {{"channel", toJson(channel)}});
+	}
+
 	void replaceSlots(Project& project, CommandContext& context, ObjectId id, const std::vector<Slot>& slots)
 	{
 		Channel& channel = project.channels.at(id);
@@ -102,6 +110,7 @@ namespace gnubase::engine
 		{
 			project.slots.erase(slot);
 			removePluginAutomation(project, context, slot);
+			disconnectSideChain(project, context, slot);
 			context.emit("plugin.removed", {{"slot", slot}});
 		}
 		channel.slots.clear();

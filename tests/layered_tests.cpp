@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Layered instruments (#1854, docs/features/layered-instruments.md): several instrument tracks played from the parts of
 // one MIDI track, each through a filter of its own.
+#include "engine/audiofile/audiofile.h"
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "engine/midi/midivalues.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -15,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -329,6 +332,36 @@ TEST_CASE("changing a filter while notes and a pedal are held leaves no note or 
 			CHECK(count == 0);
 		CHECK(pedal == 0);
 	}
+}
+
+TEST_CASE("a layer's complete signal path holds the notes of the source's part", "[integration]")
+{
+	Stack stack({{60}, {60}}, 0);
+	const ObjectId layer =
+		run(stack.client, "layered.addLayer", {{"folder", stack.folder}, {"instrument", "testSynth"}})
+			.at("track")
+			.at("id")
+			.get<ObjectId>();
+	const gnubase::test::TempDir dir;
+	Client remote(stack.engine, "remote");
+	const Json job = gnubase::test::whileHeld(stack.engine, stack.client, "track.renderInPlace",
+		{{"tracks", {layer}}, {"processing", "completeSignalPath"}, {"tail", 0}, {"folder", dir.path().u8string()}},
+		[&](uint64_t)
+		{
+			CHECK_THAT(reject(remote, "midiPart.set", {{"part", stack.part}, {"transpose", 1}}),
+				ContainsSubstring("being rendered"));
+		});
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	std::string path;
+	const Json project = stack.project();
+	for (const Json& media : project.at("media"))
+		if (media.at("id") == job.at("result").at("media").at(0))
+			path = media.at("path").get<std::string>();
+	const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path);
+	std::vector<float> samples(static_cast<size_t>(reader->info().frames * reader->info().channels));
+	REQUIRE(reader->read(samples.data(), static_cast<size_t>(reader->info().frames)) > static_cast<size_t>(g_beat));
+	CHECK(std::any_of(samples.begin(), samples.end(), [](float sample) { return std::abs(sample) > 0.01F; }));
 }
 
 TEST_CASE("layers are added, moved, replaced and removed, each in one undo step", "[unit]")

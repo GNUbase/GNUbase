@@ -1802,6 +1802,12 @@ TEST_CASE("the object selection tool selects events and moves them in time and a
 	f.click(f.at(1.25, 1), 2);
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("open") == true; }));
 	CHECK(f.app.call("sampleEditor.get").at("event") == f.second);
+	// Again, it brings the open window to the front (#2962).
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().sampleEditorWindow() != nullptr; }));
+	std::vector<ui::WindowId> raised;
+	f.app.shell().onRaise([&raised](ui::WindowId id) { raised.push_back(id); });
+	f.click(f.at(1.25, 1), 2);
+	CHECK(raised == std::vector<ui::WindowId>{f.app.appUi().sampleEditorWindowId()});
 }
 
 TEST_CASE("a click with the object selection tool selects an event off the grid without moving it", "[ui]")

@@ -90,8 +90,12 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
     asks the host for that callback. The plugin's `on_main_thread` runs only after it asked for a callback itself.
   - `clap_host_context_menu` maps the host's `HostContextMenu`: `populate` adds the host's entries to the plugin's
     builder (a checked entry as CLAP's check entry), `perform` and `popup` pass on the action and the position (the
-    screen index is ignored), and `can_popup` asks the host. Calls off the main thread answer false without reaching
-    the host, and the extension is offered only when the host has `HostContextMenu`.
+    screen index is ignored), and `can_popup` asks the host. If the plugin has entries of its own for the target and
+    the host has `HostMenuPopup`, `popup` shows them below the host's, and the chosen one runs with the plugin's
+    `perform`, unless the editor was destroyed or another popup opened meanwhile. The entries are prepared as for VST3
+    (`src/pluginhost/popupitems.h`): balanced submenus, at most 1024 items, and labels of at most 1024 bytes, cut at a
+    character, with a question mark for each byte that isn't valid UTF-8. Calls off the main thread answer false
+    without reaching the host, and the extension is offered only when the host has `HostContextMenu`.
   - Timers and file descriptor watches are the host process's own (`HostTimers` and `HostFileDescriptors` in the plugin
     API): the main loop registers them, fires `on_timer`, and polls ready descriptors for `on_fd`, so they never cross
     to the engine. On Windows the adapter offers no `posix-fd-support`, since Windows has no POSIX descriptors.
@@ -106,9 +110,9 @@ Embedded editors on macOS and X11, key forwarding (`guiKeyUnhandled`), resize hi
 transient handles wait for #69. Also not mapped: `audio-ports-config` (a plugin's list of whole port configurations;
 layouts are requested through `configurable-audio-ports` only), the thread pool ([plugin-api.md](../plugin-api.md), open
 questions), and the GNUbase low-latency extension (#154 decides how plugins opt in). The remote stub and the engine do
-not implement `HostContextMenu` yet, so a plugin in a host process is not offered the host's context menu. The engine's
-remote proxy now carries configurable ports, port activation, voices, track info, context menus, presets, remote
-controls, gui and low-latency for the adapters that implement them (#283, #72).
+not implement `HostContextMenu` and `HostMenuPopup` yet, so a plugin in a host process is not offered the host's context
+menu (#2741). The engine's remote proxy now carries configurable ports, port activation, voices, track info, context
+menus, presets, remote controls, gui and low-latency for the adapters that implement them (#283, #72).
 
 ## Tests
 
@@ -127,17 +131,17 @@ restart requests, the tail, the absence of allocations while processing, preset 
 and of preset files (flags, plugin ids, extensions and loading by location and key), and, with a recording CLAP plugin,
 every conversion, the thread check, which host calls wait for the main thread, that `can_activate_while_processing` is
 asked on the main thread, note names and remote controls, context menus both ways (entries, check entries, separators,
-submenus, titles refused through `supports`, and failures clearing the list), track info in both directions (including
-the draft extension id), the timers and file descriptor watches the plugin asks its host for, audio port layout
-requests (mono, stereo, surround channel maps and ambisonic configs, refused requests), surround and ambisonic port
-reporting (including an out-of-order surround map reported as `Other`), and the fake editor's `Gui` mapping, sizes,
-embedded editors' parent and resizing, that floating editors are not resized by the host, transient handles and host
-requests, and that destroying a plugin destroys its open editor first. The side-chain test plugins' ports and output,
-configurable layouts and port activation match the test format, and configurable ports and activation pass through a
-host process in every hosting mode. `tests/clap_plugin_tests.cpp` checks the test plugins' fake `clap.gui` editor
-directly through `clap_entry`.
-`tests/pluginhost_tests.cpp` checks that the host process serves a plugin's timers and file descriptor watches from its
-main loop, and that presets and remote controls pass through a host process in every hosting mode.
-`tests/pluginparameters_tests.cpp` runs the parameter stress plugin through a host process and checks that its gestures
-arrive with their sample offsets and one gesture id per begin, change and end ([automation.md](automation.md)). Crash
-and hang are only described in the test process, never processed there.
+submenus, titles refused through `supports`, and failures clearing the list), the plugin's own entries in the host's
+popup (the choice, closing, refusal, replacement, `guiDestroy`, and entries that arrive balanced, limited and as valid
+UTF-8), track info in both directions (including the draft extension id), the timers and file descriptor watches the
+plugin asks its host for, audio port layout requests (mono, stereo, surround channel maps and ambisonic configs, refused
+requests), surround and ambisonic port reporting (including an out-of-order surround map reported as `Other`), and the
+fake editor's `Gui` mapping, sizes, embedded editors' parent and resizing, that floating editors are not resized by the
+host, transient handles and host requests, and that destroying a plugin destroys its open editor first. The side-chain
+test plugins' ports and output, configurable layouts and port activation match the test format, and configurable ports
+and activation pass through a host process in every hosting mode. `tests/clap_plugin_tests.cpp` checks the test plugins'
+fake `clap.gui` editor directly through `clap_entry`. `tests/pluginhost_tests.cpp` checks that the host process serves a
+plugin's timers and file descriptor watches from its main loop, and that presets and remote controls pass through a host
+process in every hosting mode. `tests/pluginparameters_tests.cpp` runs the parameter stress plugin through a host
+process and checks that its gestures arrive with their sample offsets and one gesture id per begin, change and end
+([automation.md](automation.md)). Crash and hang are only described in the test process, never processed there.

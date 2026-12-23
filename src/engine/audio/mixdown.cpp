@@ -96,9 +96,59 @@ namespace gnubase::engine
 			bool waveExtensible = true;
 			bool rf64 = true;
 			int flacCompression = 5;
+			int mp3BitRate = 128; // the reference manual's "good" one for stereo (p. 1499)
+			bool mp3HighQuality = false;
+			int oggQuality = 3; // the default of Xiph's own encoder
+			std::optional<FileTags> tags;
 			bool realTime = false;
 			std::optional<NamingScheme> naming;
 		};
+
+		constexpr std::array<std::pair<const char*, AudioFormat>, 5> g_formats = {
+			{{"wav", AudioFormat::Wav}, {"aiff", AudioFormat::Aiff}, {"flac", AudioFormat::Flac},
+				{"mp3", AudioFormat::Mp3}, {"ogg", AudioFormat::OggVorbis}}};
+
+		WriteOptions writeOptions(const FileFormat& format, int channels)
+		{
+			WriteOptions options;
+			options.format = format.format;
+			options.sampleFormat = format.sampleFormat;
+			options.sampleRate = format.sampleRate;
+			options.channels = channels;
+			options.broadcast = format.broadcast;
+			options.waveExtensible = format.waveExtensible;
+			options.rf64 = format.rf64 ? Rf64::Auto : Rf64::Never;
+			options.flacCompression = format.flacCompression;
+			options.mp3BitRate = format.mp3BitRate;
+			options.mp3HighQuality = format.mp3HighQuality;
+			options.oggQuality = format.oggQuality;
+			options.tags = format.tags;
+			return options;
+		}
+
+		// The sample rate of an MP3 file in high-quality mode, which doesn't take the user's (reference manual p.
+		// 1499): the project's, or if MP3 doesn't have it, 44.1 kHz for its multiples and 48 kHz for the others.
+		double mp3Rate(double projectRate)
+		{
+			for (const double rate : {8000.0, 11025.0, 12000.0, 16000.0, 22050.0, 24000.0, 32000.0, 44100.0, 48000.0})
+				if (projectRate == rate)
+					return rate;
+			return std::fmod(projectRate, 11025.0) == 0.0 ? 44100.0 : 48000.0;
+		}
+
+		// The order in which Ogg Vorbis stores the speakers (Vorbis I specification, section 4.3.9): each file
+		// channel's index in layout. Layouts that Vorbis doesn't have keep the same order; players take them for the
+		// one it has with as many channels.
+		std::vector<int> vorbisOrder(const std::vector<Speaker>& layout)
+		{
+			constexpr std::array<Speaker, 10> order{Speaker::M, Speaker::L, Speaker::C, Speaker::R, Speaker::Sl,
+				Speaker::Sr, Speaker::Ls, Speaker::Rs, Speaker::Cs, Speaker::Lfe};
+			std::vector<int> result;
+			for (const Speaker speaker : order)
+				if (const auto found = std::find(layout.begin(), layout.end(), speaker); found != layout.end())
+					result.push_back(static_cast<int>(found - layout.begin()));
+			return result;
+		}
 
 		struct PreparedMixdown
 		{
@@ -141,8 +191,10 @@ namespace gnubase::engine
 				for (const auto& [input, through] : inputs[node])
 					pending.emplace_back(static_cast<size_t>(input), through);
 			}
-			// Every field as it is, so that one added later isn't left at its default (#1850), but the three lists.
+			// Every field as it is, so that one added later isn't left at its default (#1850), but the three lists and
+			// the arranger plan: a render plays the timeline range it is asked for, also in arranger mode (#2948).
 			RenderSnapshot result = snapshot;
+			result.arranger = std::make_shared<const ArrangerPlan>();
 			result.busses.clear();
 			result.channels.clear();
 			result.media.clear();
@@ -262,6 +314,7 @@ namespace gnubase::engine
 			int channels = 0;
 			int sourceChannels = 0;
 			int firstChannel = 0;
+			std::vector<int> order; // each file channel's source channel, if they aren't in the source's order
 			std::string speaker;
 			bool downmix = false;
 			float monoGain = 1.0F;
@@ -274,7 +327,7 @@ namespace gnubase::engine
 			std::vector<float> converted;
 			std::shared_ptr<PreFaderTap> tap; // where its audio comes from when rendered from inside its strip
 			bool silent = false;              // a channel whose last post-fader slot splits its output away
-			uint32_t skip = 0;                // leading frames of the path's latency to leave out of the file
+			uint64_t skip = 0;                // leading frames to leave out: before the range, and the path's latency
 			uint64_t remaining = 0;           // frames of the range and tail still to write
 			float peak = 0.0f;
 			int64_t frames = 0;   // in the part file
@@ -290,6 +343,10 @@ namespace gnubase::engine
 				return ".aif";
 			case AudioFormat::Flac:
 				return ".flac";
+			case AudioFormat::Mp3:
+				return ".mp3";
+			case AudioFormat::OggVorbis:
+				return ".ogg";
 			default:
 				return ".wav";
 			}
@@ -300,7 +357,7 @@ namespace gnubase::engine
 			Json properties = Json::object();
 			const Json exportProperties = mixdownParameters().at("properties");
 			for (const char* key : {"format", "sampleRate", "sampleFormat", "channelMode", "broadcastWave",
-					 "waveExtensible", "rf64", "flacCompression"})
+					 "waveExtensible", "rf64", "flacCompression", "mp3BitRate", "mp3HighQuality", "oggQuality", "tags"})
 				properties[key] = exportProperties.at(key);
 			return {{"type", "object"}, {"additionalProperties", false}, {"properties", properties},
 				{"required", {"format", "sampleRate", "sampleFormat", "channelMode"}}};
@@ -352,7 +409,7 @@ namespace gnubase::engine
 				{"mixdown.formatPresets", 1,
 					"Lists the user's mixdown file format presets (reference manual pp. 1501-1502), each with name, "
 					"factory (false), and settings: format, sampleRate, sampleFormat, channelMode and optional "
-					"broadcastWave metadata and WAV/FLAC options as mixdown.export takes them. Apply a preset by "
+					"broadcastWave metadata, tags and format options as mixdown.export takes them. Apply a preset by "
 					"passing its settings to "
 					"mixdown.export with the wanted name, folder, channels and range. Presets belong to the user and "
 					"active profile, not to a project. file is their settings file (null in memory), readOnly whether "
@@ -368,8 +425,8 @@ namespace gnubase::engine
 				{"mixdown.saveFormatPreset", 1,
 					"Saves settings as the mixdown file format preset named name, replacing one of that name. "
 					"Requires format, sampleRate, sampleFormat and channelMode; optional broadcastWave metadata is "
-					"WAV-only. Does not capture paths, ranges, channels, normalize or dither and does not change the "
-					"project or start a render. WAV compatibility and FLAC compression options are included. "
+					"WAV-only, tags are for mp3 and ogg. Does not capture paths, ranges, channels, normalize or dither "
+					"and does not change the project or start a render. The options of the format are included. "
 					"Emits mixdown.formatPresetsChanged with the user's preset names.",
 					object({{"name", name}, {"settings", formatPresetSchema()}}, {"name", "settings"}),
 					object({{"preset", presetSchema}}, {"preset"}), false},
@@ -505,10 +562,10 @@ namespace gnubase::engine
 		{
 			FileFormat result;
 			const std::string format = parameters.value("format", std::string("wav"));
-			if (format == "aiff")
-				result.format = AudioFormat::Aiff;
-			else if (format == "flac")
-				result.format = AudioFormat::Flac;
+			for (const auto& [name, value] : g_formats)
+				if (format == name)
+					result.format = value;
+			const bool lossy = result.format == AudioFormat::Mp3 || result.format == AudioFormat::OggVorbis;
 			const std::string samples = parameters.value("sampleFormat", std::string("int24"));
 			constexpr std::array<std::pair<const char*, SampleFormat>, 5> names = {
 				{{"int16", SampleFormat::Int16}, {"int24", SampleFormat::Int24}, {"int32", SampleFormat::Int32},
@@ -526,7 +583,7 @@ namespace gnubase::engine
 			require(result.sampleRate >= g_lowestSampleRate && result.sampleRate <= g_highestSampleRate,
 				"sampleRate must be from " + std::to_string(static_cast<int>(g_lowestSampleRate)) + " to " +
 					std::to_string(static_cast<int>(g_highestSampleRate)) + " Hz");
-			result.dither = parameters.value("dither", false) &&
+			result.dither = parameters.value("dither", false) && !lossy &&
 				(result.sampleFormat == SampleFormat::Int16 || result.sampleFormat == SampleFormat::Int24);
 			if (const auto normalize = parameters.find("normalize"); normalize != parameters.end())
 			{
@@ -540,6 +597,12 @@ namespace gnubase::engine
 				"waveExtensible and rf64 apply only to WAV files");
 			require(result.format == AudioFormat::Flac || !parameters.contains("flacCompression"),
 				"flacCompression applies only to FLAC files");
+			require(result.format == AudioFormat::Mp3 ||
+					(!parameters.contains("mp3BitRate") && !parameters.contains("mp3HighQuality")),
+				"mp3BitRate and mp3HighQuality apply only to MP3 files");
+			require(result.format == AudioFormat::OggVorbis || !parameters.contains("oggQuality"),
+				"oggQuality applies only to Ogg Vorbis files");
+			require(lossy || !parameters.contains("tags"), "tags go into MP3 and Ogg Vorbis files only");
 			result.waveExtensible = parameters.value("waveExtensible", true);
 			result.rf64 = parameters.value("rf64", true);
 			result.realTime = parameters.value("realTime", false);
@@ -567,6 +630,28 @@ namespace gnubase::engine
 			}
 			result.flacCompression = parameters.value("flacCompression", 5);
 			require(result.flacCompression >= 0 && result.flacCompression <= 8, "flacCompression must be from 0 to 8");
+			result.mp3BitRate = parameters.value("mp3BitRate", result.mp3BitRate);
+			result.mp3HighQuality = parameters.value("mp3HighQuality", false);
+			if (result.mp3HighQuality)
+				result.sampleRate = mp3Rate(projectRate);
+			result.oggQuality = parameters.value("oggQuality", result.oggQuality);
+			if (const auto tags = parameters.find("tags"); tags != parameters.end())
+			{
+				const auto text = [&tags](const char* key) { return tags->value(key, std::string()); };
+				result.tags = FileTags{text("title"), text("artist"), text("album"), text("year"), text("genre"),
+					text("track"), text("comment")};
+			}
+			if (lossy)
+			{
+				try
+				{
+					checkWriteOptions(writeOptions(result, 1)); // the bit rate, the quality and the sample rate
+				}
+				catch (const AudioFileError& error)
+				{
+					throw CommandError(error.what());
+				}
+			}
 			if (const auto chunk = parameters.find("broadcastWave"); chunk != parameters.end())
 			{
 				require(result.format == AudioFormat::Wav, "a Broadcast Wave chunk goes into WAV files only");
@@ -728,18 +813,10 @@ namespace gnubase::engine
 		void finish(Target& target, const FileFormat& format, int64_t frames, JobContext* job)
 		{
 			const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(target.part.u8string());
-			WriteOptions options;
-			options.format = format.format;
-			options.sampleFormat = format.sampleFormat;
-			options.sampleRate = format.sampleRate;
-			options.channels = target.channels;
-			options.broadcast = format.broadcast;
-			options.waveExtensible = format.waveExtensible;
-			options.rf64 = format.rf64 ? Rf64::Auto : Rf64::Never;
-			options.flacCompression = format.flacCompression;
 			target.ready =
 				createFreeFile(target.path.parent_path(), fs::u8path(target.path.filename().u8string() + ".writing"));
-			const std::unique_ptr<AudioFileWriter> writer = AudioFileWriter::create(target.ready.u8string(), options);
+			const std::unique_ptr<AudioFileWriter> writer =
+				AudioFileWriter::create(target.ready.u8string(), writeOptions(format, target.channels));
 			const float gain = format.normalize && target.peak > 0.0f
 				? static_cast<float>(std::pow(10.0, *format.normalize / 20.0) / target.peak)
 				: 1.0f;
@@ -808,13 +885,21 @@ namespace gnubase::engine
 		};
 	}
 
+	double realTimeDue(uint64_t done, uint64_t lead, double rate)
+	{
+		const uint64_t paced = std::min(lead, static_cast<uint64_t>(g_realTimeLeadSeconds * rate));
+		const uint64_t unpaced = lead - paced;
+		return done > unpaced ? static_cast<double>(done - unpaced) / rate : 0.0;
+	}
+
 	Json AudioEngine::mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch)
 	{
 		// Renders [start, end) and tail frames more of the targets, which have objects and paths, into their files:
-		// what they output, or with point, what their channel's strip has there (render in place and freeze). The
-		// transport, its settings and the device are as before afterwards.
+		// what they output, or with point, what their channel's strip has there (render in place and freeze). It plays
+		// from begin, at or before start, and leaves out what comes before start. The transport, its settings and the
+		// device are as before afterwards.
 		const auto exportRange = [this, job, batch, &project](CommandContext& context, std::vector<Target>& targets,
-									 time::Samples start, time::Samples end, time::Samples tail,
+									 time::Samples begin, time::Samples start, time::Samples end, time::Samples tail,
 									 const FileFormat& format, std::optional<RenderPoint> point)
 		{
 			require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
@@ -881,6 +966,8 @@ namespace gnubase::engine
 					target.channels = 1;
 				else if (format.channelMode == "leftRight")
 					target.channels = 2;
+				if (target.order.size() != static_cast<size_t>(target.channels))
+					target.order.clear();
 				target.downmix = format.channelMode == "mono" && target.sourceChannels > 1;
 				target.monoGain = target.sourceChannels == 2
 					? static_cast<float>(panGains(m_snapshots.latest().panLaw, 0.0).first)
@@ -970,8 +1057,8 @@ namespace gnubase::engine
 					sent(m_transport.set(plain));
 					if (playing)
 						sent(m_transport.stop());
-					cue(start, false, m_device->format().blockSize, true);
-					sent(m_transport.locate(start));
+					cue(begin, false, m_device->format().blockSize, true);
+					sent(m_transport.locate(begin));
 					play();
 					const graph::CompiledGraph& graph = m_programs->latest().graph;
 					const RenderSnapshot& renderedSnapshot = m_snapshots.latest();
@@ -988,6 +1075,7 @@ namespace gnubase::engine
 						const auto state = m_channelStates.find(channel.id);
 						return state != m_channelStates.end() ? state->second->sections.latency(lookAhead) : 0;
 					};
+					const auto lead = static_cast<uint64_t>(start - begin);
 					uint32_t longestLatency = 0;
 					for (Target& target : targets)
 					{
@@ -1023,13 +1111,13 @@ namespace gnubase::engine
 							const int node = graph.find(target.object);
 							latency = node >= 0 ? graph.pathLatency(node) : 0;
 						}
-						target.skip = latency;
+						target.skip = lead + latency;
 						target.remaining = static_cast<uint64_t>(end - start + tail);
 						longestLatency = std::max(longestLatency, latency);
 					}
 					uint64_t done = 0;
-					const uint64_t total = static_cast<uint64_t>(end - start + tail) + longestLatency;
-					const auto began = std::chrono::steady_clock::now();
+					const uint64_t total = lead + static_cast<uint64_t>(end - start + tail) + longestLatency;
+					auto began = std::chrono::steady_clock::now();
 					render(total,
 						[&](uint32_t frames)
 						{
@@ -1048,12 +1136,16 @@ namespace gnubase::engine
 							}
 							done += frames;
 							// Real time: a block is ready when its last frame would have played, so the export takes
-							// as long as playback does. Cancelling stops the wait.
+							// as long as playback does; the clock starts where the paced part does. Cancelling stops
+							// the wait.
 							if (format.realTime)
 							{
+								const double seconds = realTimeDue(done, lead, projectRate);
+								if (seconds == 0.0)
+									began = std::chrono::steady_clock::now();
 								const auto due = began +
 									std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-										std::chrono::duration<double>(static_cast<double>(done) / projectRate));
+										std::chrono::duration<double>(seconds));
 								while (std::chrono::steady_clock::now() < due)
 								{
 									if (job != nullptr)
@@ -1064,16 +1156,12 @@ namespace gnubase::engine
 							}
 							for (Target& target : targets)
 							{
-								uint32_t begin = 0;
-								if (target.skip > 0)
-								{
-									begin = std::min(target.skip, frames);
-									target.skip -= begin;
-								}
-								if (begin >= frames)
+								const auto from = static_cast<uint32_t>(std::min<uint64_t>(target.skip, frames));
+								target.skip -= from;
+								if (from >= frames)
 									continue;
 								const auto count =
-									static_cast<uint32_t>(std::min<uint64_t>(frames - begin, target.remaining));
+									static_cast<uint32_t>(std::min<uint64_t>(frames - from, target.remaining));
 								if (count == 0)
 									continue;
 								target.remaining -= count;
@@ -1090,7 +1178,7 @@ namespace gnubase::engine
 									if (!target.silent)
 										for (int c = 0; c < target.sourceChannels; ++c)
 										{
-											const float* source = audio(c) + begin;
+											const float* source = audio(c) + from;
 											for (uint32_t i = 0; i < count; ++i)
 												target.block[i] += source[i];
 										}
@@ -1105,7 +1193,10 @@ namespace gnubase::engine
 								{
 									for (size_t c = 0; c < channels; ++c)
 									{
-										const float* source = audio(target.firstChannel + static_cast<int>(c)) + begin;
+										const int sourceChannel = target.order.empty()
+											? target.firstChannel + static_cast<int>(c)
+											: target.order.at(c);
+										const float* source = audio(sourceChannel) + from;
 										for (uint32_t i = 0; i < count; ++i)
 											target.block[(i * channels) + c] = source[i];
 									}
@@ -1212,6 +1303,8 @@ namespace gnubase::engine
 					if (format.naming)
 						stem = schemeStem(
 							*format.naming, project, object, name, target.name, format.naming->counterStart + position);
+					if (format.format == AudioFormat::OggVorbis && format.channelMode == "interleaved")
+						target.order = vorbisOrder(layout);
 					if (format.channelMode == "split")
 					{
 						target.firstChannel = static_cast<int>(c);
@@ -1255,7 +1348,12 @@ namespace gnubase::engine
 					target.created = static_cast<bool>(detail::openFile(target.path.u8string(), "wbx"));
 				}
 			}
-			Json result = exportRange(context, targets, start, end, tail, format, point);
+			// With leadIn from the project's start, so that the files have what still sounds from before the range and
+			// every free-running state as an export from 0 has them (reference manual p. 1490): nothing tells how far
+			// back either reaches. Arranger mode plays its chain, not the timeline before the range.
+			const bool fromZero = parameters.value("leadIn", false) && !snapshot.arranger->plays();
+			const time::Samples begin = fromZero ? std::min<time::Samples>(start, 0) : start;
+			Json result = exportRange(context, targets, begin, start, end, tail, format, point);
 			reserved.done = true;
 			return result;
 		}
@@ -1308,13 +1406,14 @@ namespace gnubase::engine
 					std::any_of(snapshot.channels.begin(), snapshot.channels.end(),
 						[object](const RenderChannel& channel) { return channel.id == object; }),
 				name.value_or("") + " is a bus: only channels render from a point");
-			if (format.channelMode == "leftRight")
-			{
-				const auto& layout =
-					speakers(mixdownFormat(snapshot, object, request.value("point", std::string("output"))));
-				require(layout.size() >= 2 && layout[0] == Speaker::L && layout[1] == Speaker::R,
-					name.value_or("") + " has no left and right speakers");
-			}
+			const auto& layout =
+				speakers(mixdownFormat(snapshot, object, request.value("point", std::string("output"))));
+			require(format.channelMode != "leftRight" ||
+					(layout.size() >= 2 && layout[0] == Speaker::L && layout[1] == Speaker::R),
+				name.value_or("") + " has no left and right speakers");
+			require(format.format != AudioFormat::Mp3 || format.channelMode != "interleaved" || layout.size() <= 2,
+				name.value_or("") +
+					" has more than two channels, the most an MP3 file has; choose another channelMode");
 		}
 		request["channels"] = objects;
 		const auto prepared = std::make_shared<PreparedMixdown>();
@@ -1322,8 +1421,13 @@ namespace gnubase::engine
 		if (select || compileProject)
 		{
 			// Private render-in-place input: the project as given, and the selected material alone, isolated before
-			// compiling overlaps, MIDI and tails.
-			const auto selected = select ? request.at("renderEvents").get<std::set<ObjectId>>() : std::set<ObjectId>();
+			// compiling overlaps, MIDI and tails, and nothing that the tracks in silentTracks play themselves, but the
+			// MIDI parts of those also in noteTracks.
+			const auto listed = [&request](const char* key)
+			{ return request.contains(key) ? request.at(key).get<std::set<ObjectId>>() : std::set<ObjectId>(); };
+			const std::set<ObjectId> selected = listed("renderEvents");
+			const std::set<ObjectId> silent = listed("silentTracks");
+			const std::set<ObjectId> notes = listed("noteTracks");
 			Project input = projectFromJson(project);
 			for (auto it = input.audioEvents.begin(); it != input.audioEvents.end();)
 				if (select && selected.count(it->first) == 0 && selected.count(it->second.part) == 0)
@@ -1331,15 +1435,28 @@ namespace gnubase::engine
 				else
 					++it;
 			for (auto it = input.midiParts.begin(); it != input.midiParts.end();)
-				if (select && selected.count(it->first) == 0)
+				if (silent.count(it->second.track) != 0 ? notes.count(it->second.track) == 0
+														: select && selected.count(it->first) == 0)
 					it = input.midiParts.erase(it);
 				else
 					++it;
-			prepared->snapshot = renderSnapshot(*compile(input, snapshot.revision), objects);
+			prepared->snapshot = renderSnapshot(*compile(input, snapshot.revision, nullptr, 0, notes), objects);
+			for (RenderChannel& channel : prepared->snapshot.channels)
+				if (silent.count(channel.track) != 0)
+					channel.audioEvents.clear(); // also a freeze file's
 		}
 		else
 		{
 			prepared->snapshot = renderSnapshot(snapshot, objects);
+		}
+		if (request.value("arrangerChain", false))
+		{
+			// Private quick export input: the range follows the chain. Its repeats count, its repeat modes don't
+			// (reference manual p. 1481), so nothing pauses or loops for good.
+			auto chain = std::make_shared<ArrangerPlan>(*snapshot.arranger);
+			for (ArrangerPlanStep& step : chain->steps)
+				step.mode = ArrangerRepeat::Normal;
+			prepared->snapshot.arranger = std::move(chain);
 		}
 		prepared->project = project;
 		prepared->settings = m_settings.values();
@@ -1400,7 +1517,9 @@ namespace gnubase::engine
 			// Wait on the plugin job queue, then publish their ready processors in this render's graph.
 			hosts->run([] {}).get();
 			job.checkCancelled();
-			renderer.rebuild();
+			// The graph from before the plugins were ready never played: its delay lines have nothing to take over, and
+			// growing one would crossfade into the render's first frames.
+			renderer.rebuild(false);
 			for (const ObjectId slot : prepared->activeSlots)
 				require(renderer.m_slots->status(slot) == "active",
 					"the plugin " + slotName(prepared->project, slot) + " couldn't be made for the render");
@@ -1414,10 +1533,19 @@ namespace gnubase::engine
 					"properties": {"folder": {"type": "string"}, "name": {"type": "string", "minLength": 1},
 					"channels": {"type": "array", "items": {"type": "integer"}},
 					"start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 0},
-					"format": {"type": "string", "enum": ["wav", "aiff", "flac"]},
+					"format": {"type": "string", "enum": ["wav", "aiff", "flac", "mp3", "ogg"]},
 					"channelMode": {"type": "string", "enum": ["interleaved", "split", "mono", "leftRight"]},
 					"waveExtensible": {"type": "boolean"}, "rf64": {"type": "boolean"},
 					"flacCompression": {"type": "integer", "minimum": 0, "maximum": 8},
+					"mp3BitRate": {"type": "integer", "enum": [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144,
+						160, 192, 224, 256, 320]},
+					"mp3HighQuality": {"type": "boolean"},
+					"oggQuality": {"type": "integer", "minimum": -1, "maximum": 10},
+					"tags": {"type": "object", "additionalProperties": false, "properties": {
+						"title": {"type": "string", "maxLength": 1000}, "artist": {"type": "string", "maxLength": 1000},
+						"album": {"type": "string", "maxLength": 1000}, "year": {"type": "string", "maxLength": 1000},
+						"genre": {"type": "string", "maxLength": 1000}, "track": {"type": "string", "maxLength": 1000},
+						"comment": {"type": "string", "maxLength": 1000}}},
 					"sampleFormat": {"type": "string", "enum": ["int16", "int24", "int32", "float32", "float64"]},
 					"sampleRate": {"type": "number"}, "dither": {"type": "boolean"}, "normalize": {"type": "number"},
 					"conflicts": {"type": "string", "enum": ["unique", "overwrite"]},
@@ -1452,7 +1580,8 @@ namespace gnubase::engine
 			{"mixdown.export", 2,
 				"Exports an audio mixdown (reference manual pp. 1479-1502): renders the range from start to end, in "
 				"project samples (default: the left to the right locator), offline as transport.locate, "
-				"transport.play and audio.render would, without cycle, pre-roll and click, and writes what each of "
+				"transport.play and audio.render would, without cycle, pre-roll, click and arranger mode (the timeline "
+				"plays, not the chain), and writes what each of "
 				"channels (output busses and audio, instrument, group and effect channels, after their fader and "
 				"panner; default: the main mix) puts out into a file of its own in folder, which is created if "
 				"needed. The file is called name, or name - <channel name> for several channels, with the format's "
@@ -1460,8 +1589,19 @@ namespace gnubase::engine
 				"false uses a plain PCM/float header. WAV-only rf64 (default true) allows files larger than 4 GB; "
 				"false fails and cleans up an export that would exceed that limit. FLAC-only flacCompression is "
 				"0 to 8 (default 5), trading encoding work for compression without changing samples. "
-				"format: wav (the default), aiff or flac. sampleFormat: int16, int24 (the default), int32, "
-				"float32 or float64; AIFF takes the integer ones, FLAC int16 and int24. "
+				"format: wav (the default), aiff, flac, mp3 or ogg (Ogg Vorbis). sampleFormat: int16, int24 (the "
+				"default), int32, float32 or float64; AIFF takes the integer ones, FLAC int16 and int24, and the "
+				"lossy mp3 and ogg ignore it and dither. MP3-only mp3BitRate is the constant bit rate in kbit/s "
+				"(default 128): 32 to 320 at 32000, 44100 and 48000 Hz, 8 to 160 at 16000, 22050 and 24000 Hz and 8 "
+				"to 64 at 8000, 11025 and 12000 Hz, the sample rates MP3 has; others are refused, and so are sources "
+				"with more than two channels unless channelMode reduces them. The lowest bit rates, such as 32 to 56 "
+				"for stereo at 44100 and 48000 Hz, have no room for the encoder's delay, so those files start some 25 "
+				"ms late and are longer than the export. MP3-only mp3HighQuality (default "
+				"false) encodes slower and better at the project's sample rate, or at 44100 or 48000 Hz if MP3 "
+				"doesn't have it, ignoring sampleRate. Ogg-only oggQuality is -1 (smallest) to 10 (best), default 3, "
+				"with a variable bit rate, at up to 200000 Hz; surround channels are in Vorbis's speaker order. tags "
+				"are the title, artist, album, year, genre, track and comment of MP3 (ID3) and Ogg Vorbis files; "
+				"empty ones are left out. "
 				"channelMode: interleaved (the default) keeps all speakers in one file; split writes a mono file per "
 				"speaker, suffixed -L, -R, -LFE and so on, and each file result includes its speaker. mono sums stereo "
 				"at the project's pan law center gain, averages all surround speakers including LFE, and leaves mono "
@@ -1483,9 +1623,15 @@ namespace gnubase::engine
 				"its path (the plugin slots, strip look-ahead and longest path into its node, or with point the "
 				"latency up to that point), so it starts at start and lines up with the project timeline. tail "
 				"renders up to that many seconds (0 to 60) after end, ending after the last sample a 24-bit file "
-				"doesn't hold as silence. namingScheme names the files by attributes instead (see "
-				"mixdown.namingPreview); name stays the one the name attribute adds. realTime (default false) "
-				"renders as slowly as playback would take, with the plugins in real-time mode instead of offline "
+				"doesn't hold as silence. What still sounds at start from before it, such as reverb, echoes and "
+				"releases, is in the files (reference manual p. 1490): the render plays from the project's start and "
+				"leaves out what comes before start, so a late range takes about as long as the project up to its end; "
+				"mute an event to keep its tail out. In arranger mode it plays from start. namingScheme names the "
+				"files "
+				"by attributes instead (see mixdown.namingPreview); name stays the one the name attribute adds. "
+				"realTime (default false) "
+				"renders as slowly as playback would take, from up to 30 s before start, with the plugins in real-time "
+				"mode instead of offline "
 				"mode, for plugins that need time to settle (reference manual p. 1485). The transport and its "
 				"settings are as before afterwards; a device "
 				"continues running, and separate plugin instances render in offline mode (or in real-time mode with "
@@ -1501,8 +1647,9 @@ namespace gnubase::engine
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)
 			{
-				return engine.startJob(
-					"mixdown.export", mixdownWork(context.parameters(), context.call("project.get")));
+				Json request = context.parameters();
+				request["leadIn"] = true; // what sounds into the range; render in place and freeze leave it out
+				return engine.startJob("mixdown.export", mixdownWork(request, context.call("project.get")));
 			});
 		engine.registerCommand(
 			{"mixdown.namingPreview", 1,
@@ -1555,6 +1702,8 @@ namespace gnubase::engine
 				"s, to the last sample a 24-bit file doesn't hold as silence), to the WAV file at path with 24-bit "
 				"samples at the project's sample rate, as mixdown.export does, including skipping the main mix's "
 				"path latency, with a private render that leaves the live graph, plugins and transport as they are. "
+				"In arranger mode with a chain that has steps it writes the active chain once instead, from its first "
+				"step to its last with their repeats but not their repeat modes, without a tail. "
 				"Refused for a project without events, while recording, "
 				"without an audio device, and while the device runs at another sample rate than the project. An "
 				"existing file is replaced. Returns a cancellable job immediately; progress and completion are "
@@ -1575,14 +1724,26 @@ namespace gnubase::engine
 					for (const RenderNote& note : channel.notes)
 						first = std::min(first.value_or(note.start), note.start);
 				}
-				const time::Samples end = projectEnd();
+				time::Samples end = projectEnd();
 				if (!first || end <= *first)
 					throw CommandError("the project has no events to export");
+				// An active arranger chain is the range, without a tail (reference manual p. 1478).
+				const ArrangerPlan& chain = *snapshot.arranger;
+				if (chain.plays())
+				{
+					const auto section = [&chain](const ArrangerPlanStep& step) -> const ArrangerSection&
+					{ return chain.sections.at(static_cast<size_t>(step.section)); };
+					first = section(chain.steps.front()).start;
+					end = *first;
+					for (const ArrangerPlanStep& step : chain.steps)
+						end += (section(step).end - section(step).start) * step.repeats;
+				}
 				// mixdown.export's private render as a job, so that the command thread doesn't wait for the plugin
 				// hosts while its plugins are made and destroyed (#718).
 				const fs::path path = fs::u8path(context.parameters().at("path").get<std::string>());
 				const Json request = {{"path", path.u8string()}, {"folder", path.parent_path().u8string()},
-					{"start", *first}, {"end", end}, {"tail", g_maxTailSeconds}, {"conflicts", "overwrite"}};
+					{"start", *first}, {"end", end}, {"tail", chain.plays() ? 0.0 : g_maxTailSeconds},
+					{"arrangerChain", chain.plays()}, {"conflicts", "overwrite"}};
 				return engine.startJob("mixdown.quickExport",
 					[work = mixdownWork(request, context.call("project.get"))](JobContext& job)
 					{

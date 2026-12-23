@@ -4,14 +4,21 @@
 local test = gnubase.test
 local ui = gnubase.ui
 
-test.before(gnubase.project.new)
-
 -- The window that isn't the main one.
 local function arrangerWindow()
 	for _, window in ipairs(ui.windows().windows) do
 		if not window.main then return window.id end
 	end
 end
+
+test.before(function()
+	gnubase.project.new()
+	-- The last test's cleanup closes its window in the UI's next step, which a wait steps: don't test in that window.
+	for _ = 1, 50 do
+		if not arrangerWindow() then break end
+		pcall(ui.wait, {selector = "#no-such-element", seconds = 0.05})
+	end
+end)
 
 -- The arranger window once the UI has opened it: window.arranger opens it in the UI's next step, which a wait steps.
 local function openedWindow()
@@ -161,13 +168,29 @@ test.case("the editor renames the active chain", function()
 		return ui.dom{window = window, selector = "#arranger-chain"}.elements[1].options[1].text
 	end, "Verse Mix"), "Verse Mix")
 
-	-- An empty name keeps the old one.
+	-- An empty name keeps the old one. Enter left the field, so it needs a click again.
+	ui.click{window = window, selector = "#chain-name"}
 	ui.key{window = window, keys = "Mod+A"}
 	ui.key{window = window, keys = "Backspace"}
+	test.equal(ui.dom{window = window, selector = "#chain-name"}.elements[1].value, "")
 	ui.key{window = window, keys = "Enter"}
 	test.equal(settled(function()
 		return ui.dom{window = window, selector = "#chain-name"}.elements[1].value
 	end, "Verse Mix"), "Verse Mix")
+	test.equal(gnubase.arranger.get().chains[1].name, "Verse Mix")
+	-- Enter left the field, so Space starts and stops playback; Escape leaves it without a new name (#2963).
+	local function spacePlays()
+		for _, playing in ipairs{true, false} do
+			ui.key{window = window, keys = "Space"}
+			test.equal(settled(function() return gnubase.transport.get().playing end, playing), playing)
+		end
+	end
+	spacePlays()
+	ui.click{window = window, selector = "#chain-name"}
+	ui.text{window = window, text = "Other"}
+	ui.key{window = window, keys = "Escape"}
+	test.equal(ui.dom{window = window, selector = "#chain-name"}.elements[1].value, "Verse Mix")
+	spacePlays()
 	test.equal(gnubase.arranger.get().chains[1].name, "Verse Mix")
 	-- Refreshing the drop-down lists replaces their options instead of adding to them.
 	test.equal(#ui.dom{window = window, selector = "#arranger-chain"}.elements[1].options, 1)

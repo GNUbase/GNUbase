@@ -415,6 +415,16 @@ namespace gnubase::audio
 			const DeviceFormat& format() const override { return m_format; }
 			DeviceInfo info() const override { return m_info; }
 
+			// The physical capture ports: under PipeWire's JACK layer they are named after their sound card, so another
+			// card's are another input, though the device is always "default".
+			std::string inputId() const override
+			{
+				std::string id;
+				for (const std::string& port : m_info.inputs)
+					id.append(port).append("\n");
+				return id;
+			}
+
 			// What the server says about its physical ports, at least a buffer, for each direction with channels.
 			DeviceLatency latency() const override
 			{

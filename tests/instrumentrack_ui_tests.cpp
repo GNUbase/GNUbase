@@ -2091,6 +2091,48 @@ TEST_CASE("an instrument panel parameter's context menu adds it to the track's q
 	CHECK(slots() == before);
 }
 
+TEST_CASE("an instrument panel shows what automation plays, and lets go of a parameter after its drag", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.call("audio.setDevice", {{"blockSize", 64}}); // not started: audio.render moves the cursor
+	const Json synth =
+		app.call("track.add", {{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}});
+	const Json lane =
+		app.call("automationLane.add",
+			   {{"track", synth.at("track").at("id")}, {"target", {{"type", "instrument"}, {"parameter", 0}}}})
+			.at("lane")
+			.at("id");
+	app.call("automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.75}, {"shape", "step"}},
+					{{"position", 9600}, {"value", 0.25}, {"shape", "step"}}}}});
+	open(app);
+	const ui::WindowId window = edit(app, synth);
+	const std::string level = "valuefield[parameter=0]";
+	const auto shows = [&](double value)
+	{
+		return app.waitUntil(
+			[&] { return test::controlValue(app, window, level) == Catch::Approx(value).margin(1e-3); });
+	};
+	CHECK(shows(0.75)); // also what plays as the panel opens
+	app.call("transport.locate", {{"position", 9600}});
+	CHECK(shows(0.25));
+
+	app.call("automation.set", {{"writeMode", "touch"}});
+	app.call("automationLane.set", {{"lane", lane}, {"write", true}});
+	const auto writing = [&] { return !app.call("automation.get").at("writingLanes").empty(); };
+	app.call("transport.play");
+	test::LateDrag drag(app, window, level);
+	CHECK(drag.move(5, -1) > 0.25);
+	CHECK(writing());
+	app.call("audio.render", {{"frames", 4800}});
+	drag.release(false);
+	CHECK(app.waitUntil([&] { return !writing(); }));
+	CHECK(shows(0.25)); // the curve is back
+	app.call("transport.stop");
+}
+
 TEST_CASE("an instrument panel's quick control menu is translated in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);

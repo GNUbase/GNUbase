@@ -173,6 +173,7 @@ namespace gnubase::engine
 							throw CommandError("the saved export range exceeds the project's sample position limit");
 						settings[key] = std::llround(position);
 					}
+					settings["leadIn"] = true; // as mixdown.export
 					names.push_back(settings.at("name").get<std::string>());
 					work.push_back(mixdownWork(settings, project, false, files));
 				}

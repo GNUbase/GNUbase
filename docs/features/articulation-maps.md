@@ -263,14 +263,14 @@ removed).
   a note whose attributes selected all went, as after Delete, is no longer selected. A press on the lane gives it the
   keyboard focus (on the lanes' root, as the lane's elements can go with the next render), which its state class
   `.focused` shows, a frame the themes draw over the whole lane (`.controller-lane-frame`, taking no room, so that the
-  area lines up with the other lanes'), as around the docking zone with the focus (p. 100, #1658, #1688), until the root
-  loses the focus: Delete or Backspace then removes its selected directions and attributes (`controller.remove`,
-  `note.set`, one undo step), not the notes, as the reference does (p. 1289). With the object selection tool an arrow in
-  a direction's upper left corner (`.articulation-menu-arrow`, shown while the mouse is over the direction or it is
-  selected; beside a reset, which is narrower than it, so that a press on the reset selects it, #1688) opens its event
-  pop-up menu (`#controller-articulation-menu`, p. 1290, #1658), as a right click on it does; Reset, checked on a reset,
-  makes it a reset or a direction again (`controller.set` `reset`). A direction of a part that isn't editable has
-  neither.
+  area lines up with the other lanes'), as around the docking zone with the focus (p. 100, #1658, #1688), while the
+  root has the focus, also when a menu gave it back: Delete or Backspace then removes its selected directions and attributes
+  (`controller.remove`, `note.set`, one undo step), not the notes, as the reference does (p. 1289). With the object
+  selection tool an arrow in a direction's upper left corner (`.articulation-menu-arrow`, shown while the mouse is over
+  the direction or it is selected; beside a reset, which is narrower than it, so that a press on the reset selects it,
+  #1688) opens its event pop-up menu (`#controller-articulation-menu`, p. 1290, #1658), as a right click on it does;
+  Reset, checked on a reset, makes it a reset or a direction again (`controller.set` `reset`). A direction of a part
+  that isn't editable has neither.
 - **Articulations field** (p. 1290): the key and drum editors' info line shows the first selected note's attributes,
   names separated by commas; typed, they replace every selected note's, and typed empty, they go. A warning sign
   (`svg.icon.warning`, which the themes color for every warning sign, the field's state class `.unknown`) shows where
