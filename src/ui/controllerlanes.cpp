@@ -1545,7 +1545,7 @@ namespace gnubase::ui
 			if (const Rml::Element* button = withAttribute(target, "lane-menu", m_root.get()))
 			{
 				m_menuLane = static_cast<size_t>(std::stoul(attribute(*button, "lane-menu")));
-				focusLane(*m_menuLane);
+				focusLane(m_menuLane);
 			}
 			else if (event.GetParameter("button", 0) == 1)
 			{
@@ -1827,12 +1827,12 @@ namespace gnubase::ui
 
 	// Add Preset (p. 1166): the dialog names the lanes shown as a preset. Organize Presets (#737): the dialog the
 	// zoom presets share, a row per preset with its name to edit and a button that deletes it.
-	bool ControllerLanes::controllerLaneFocused() const
+	const ControllerLanes::Lane* ControllerLanes::pasteLane() const
 	{
 		if (!m_keyLane || *m_keyLane >= m_lanes.size())
-			return false;
-		const std::string& type = m_lanes[*m_keyLane].type;
-		return !isNoteLane(type) && type != "articulations";
+			return nullptr;
+		const Lane& lane = m_lanes[*m_keyLane];
+		return isNoteLane(lane.type) || lane.type == "articulations" ? nullptr : &lane;
 	}
 
 	// Cut and Copy (p. 1160): the selected controller events of every part go on the lane clipboard in one command, so
@@ -1863,8 +1863,8 @@ namespace gnubase::ui
 
 	void ControllerLanes::paste()
 	{
-		if (controllerLaneFocused() && canPaste())
-			pasteOn(m_lanes[*m_keyLane], false);
+		if (const Lane* lane = pasteLane(); lane != nullptr && canPaste())
+			pasteOn(*lane, false);
 	}
 
 	// Paste and Paste at Origin on a lane (p. 1160): at the project cursor, in the part there, or where the clipboard's

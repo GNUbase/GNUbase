@@ -121,7 +121,7 @@ namespace gnubase::ui
 		const Rml::Element* zone() const { return m_root.get(); }
 		// Whether the lane that a press gave the keyboard focus, now or before a menu took it, shows controller events
 		// that Paste can put on it. Not the Articulations lane, on which nothing pastes.
-		bool controllerLaneFocused() const;
+		bool controllerLaneFocused() const { return pasteLane() != nullptr; }
 		bool hasSelection() const { return !m_controllerSelection.empty(); }
 		// The selected controller events, to the lane clipboard.
 		void cutSelected();
@@ -309,6 +309,7 @@ namespace gnubase::ui
 		void edit(const std::string& description, engine::Json commands);
 		engine::Json selectedCopies() const; // the selected controller events, as controller.copy takes them
 		void pasteOn(const Lane& lane, bool origin);
+		const Lane* pasteLane() const; // controllerLaneFocused's lane, or null
 		void setLanes(const std::vector<Lane>& lanes);
 		void setView(engine::Json parameters);
 		void finishValue(size_t lane, double value);

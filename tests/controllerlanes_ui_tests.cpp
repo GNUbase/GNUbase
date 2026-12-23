@@ -2187,6 +2187,9 @@ TEST_CASE("the keys of a controller lane in the lower zone leave the project win
 								   .at("part")
 								   .at("id")
 								   .get<uint64_t>();
+	// The event display keeps only events it has selected.
+	REQUIRE(f.app.waitUntil(
+		[&] { return display.project().is_object() && display.project().at("midiParts").size() == 2; }));
 	display.select({otherPart});
 	const size_t parts = f.app.call("project.get").at("midiParts").size();
 	const uint64_t note = f.midiPart().at("notes").at(0).at("id").get<uint64_t>();
