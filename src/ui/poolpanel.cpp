@@ -146,6 +146,8 @@ namespace gnubase::ui
 				return "Prepare Archive";
 			if (command == "media.cleanup")
 				return "Clean Up Media Folders";
+			if (command == "pool.remove")
+				return "Delete";
 			for (const Button& button : g_buttons)
 				if (command == button.command)
 					return button.label;
@@ -178,6 +180,15 @@ namespace gnubase::ui
 		  m_channelChanged(
 			  binding.on("channel.changed", [this](const engine::Event& event) { m_levelSteps.keep(event); })),
 		  m_saved(binding.on("project.saved", [this](const engine::Event&) { poolChanged(); })),
+		  m_reset(binding.on("project.reset",
+			  [this](const engine::Event&)
+			  {
+				  // The new project's clips and folders may have the ids of those selected or asked about (#2960).
+				  if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_question.get()))
+					  closeDialog(*dialog, "cancel");
+				  if (m_view)
+					  m_view->SetAttribute("value", "");
+			  })),
 		  m_settings(binding.on("settings.changed",
 			  [this](const engine::Event& event)
 			  {
@@ -211,7 +222,7 @@ namespace gnubase::ui
 		  m_jobFinished(
 			  binding.on("job.finished", [this](const engine::Event& event) { jobEnded(event.data.at("job")); }))
 	{
-		std::string rml = R"(<div class="pool"><div class="toolbar pool-toolbar">)"
+		std::string rml = R"(<div class="pool" focuszone="pool"><div class="toolbar pool-toolbar">)"
 						  R"(<button id="pool-audition" class="toggle">)" +
 			encode(m_strings.text("pool.audition")) +
 			R"(</button>)"
@@ -554,6 +565,25 @@ namespace gnubase::ui
 			text = "Removed " + counted(value.at("clips").size(), "clip") + " and " +
 				counted(value.at("media").size(), "file") + " from the pool.";
 		}
+		else if (command == "pool.remove")
+		{
+			std::vector<std::string> parts;
+			for (const auto& [key, noun] :
+				{std::pair{"clips", "clip"}, std::pair{"media", "file"}, std::pair{"folders", "folder"}})
+				if (const size_t count = value.at(key).size(); count > 0)
+					parts.push_back(counted(count, noun));
+			text = "Removed ";
+			for (size_t i = 0; i < parts.size(); ++i)
+			{
+				if (i > 0)
+					text += i + 1 == parts.size() ? " and " : ", ";
+				text += parts[i];
+			}
+			text += " from the pool";
+			if (const size_t events = value.at("events").size(); events > 0)
+				text += " and " + counted(events, "event") + " from the project";
+			text += ".";
+		}
 		else if (command == "media.removeMissing")
 		{
 			text = "Removed " + counted(value.at("media").size(), "missing file") + " with " +
@@ -658,6 +688,50 @@ namespace gnubase::ui
 			if (value.size() > 1 && value[0] == 'c')
 				clips.push_back(idOf(value));
 		return clips;
+	}
+
+	bool PoolPanel::canRemove() const
+	{
+		const std::vector<std::string> selected = selection();
+		return std::any_of(selected.begin(), selected.end(), [](const std::string& value) { return value != "f0"; });
+	}
+
+	void PoolPanel::removeSelected()
+	{
+		if (!canRemove())
+			return;
+		std::set<uint64_t> clips;
+		std::set<uint64_t> folders;
+		for (const std::string& value : selection())
+			if (value != "f0") // the Audio folder stays (reference manual p. 740)
+				(value[0] == 'c' ? clips : folders).insert(idOf(value));
+		int events = 0;
+		bool played = false; // by a sampler track or drum pad: the engine refuses that and says which
+		for (const Json& clip : m_pool.value("clips", Json::array()))
+			if (clips.count(clip.at("id").get<uint64_t>()) != 0)
+			{
+				events += clip.at("audioEvents").get<int>();
+				played = played || clip.at("used") > clip.at("audioEvents");
+			}
+		const auto remove = [this, clips, folders](bool withEvents)
+		{
+			m_binding.send("pool.remove", {{"clips", clips}, {"folders", folders}, {"withEvents", withEvents}},
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired())
+						report("pool.remove", result);
+				});
+		};
+		if (events == 0 || played)
+		{
+			remove(false);
+			return;
+		}
+		Rml::ElementDocument* dialog = ask("remove-clips.rml", [remove] { remove(true); });
+		if (dialog == nullptr)
+			return;
+		if (Rml::Element* message = dialog->GetElementById("remove-clips-message"))
+			message->SetInnerRML(encode(m_strings.plural("pool.removeQuestion", static_cast<uint64_t>(events))));
 	}
 
 	std::vector<std::string> PoolPanel::selection() const

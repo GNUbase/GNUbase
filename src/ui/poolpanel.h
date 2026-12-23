@@ -51,6 +51,12 @@ namespace gnubase::ui
 		std::string analysisClips() const;
 		// The selected clip ids, in the order the rows show them, excluding folders.
 		std::vector<uint64_t> selectedClips() const;
+		// Delete in the pool (edit.delete, #2885, reference manual pp. 746-747): removes the selected clips, with
+		// their media files unless other clips use them, and folders with pool.remove. Clips that events play go with
+		// those events, after remove-clips.rml asked. canRemove: whether a clip or a folder but the Audio folder is
+		// selected.
+		bool canRemove() const;
+		void removeSelected();
 		// Clips dragged out of the panel, with the release in the panel window's pixels and whether Shift is held
 		// (#2721, reference manual pp. 745-746); the app drops them into the project window.
 		void onClipDrop(std::function<void(const std::vector<uint64_t>&, float, float, bool)> drop)
@@ -140,6 +146,7 @@ namespace gnubase::ui
 		Subscription m_changed;
 		Subscription m_channelChanged;
 		Subscription m_saved;
+		Subscription m_reset; // project.reset
 		Subscription m_settings;
 		Subscription m_audition;
 		Subscription m_jobProgress;

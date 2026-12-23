@@ -39,7 +39,8 @@ and activating versions across tracks.
   which GNUbase's entry of the DAWproject file keeps. Other applications see the active versions only. Ids loaded go
   on after the highest one, inactive versions' too.
 - **What else knows about inactive versions.** Their audio events use their clips: the pool counts them
-  (`pool.removeUnused`, a clip's uses, `clip.remove` refuses), `media.removeMissing` removes them with their clips, and
+  (`pool.removeUnused`, a clip's uses, `clip.remove` refuses), `media.removeMissing` and `pool.remove` remove them with
+  their clips, and
   backups keep and minimize their media (`forEveryAudioEvent`). A clip in musical mode without a tempo takes the
   project's at its first event on an inactive version when it has none on the active ones ([warp.md](warp.md)).
   `media.relinkResampled`, including when called by `media.conform`, rescales their audio events and crossfades.

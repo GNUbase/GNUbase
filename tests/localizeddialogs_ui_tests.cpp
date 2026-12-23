@@ -555,6 +555,18 @@ TEST_CASE("the project file and pool dialogs have no untranslated text in pseudo
 	test::writeWav(dir.path() / "project" / "Song media" / "2-kick.wav", {std::vector<float>(480, 0.25F), 1, 48000});
 	run(app, "pool.cleanup");
 	auditAndCancel(app, "cleanup");
+
+	// Delete in the pool, for a clip that an event plays.
+	const Json file = app.call("project.get").at("media")[0].at("id");
+	const Json clip = app.call("clip.add", {{"media", file}}).at("clip").at("id");
+	const Json track = app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}});
+	run(app, "window.pool");
+	const std::string row = "#pool listitem[value=c" + std::to_string(clip.get<uint64_t>()) + "]";
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(std::nullopt, row, 0).at("elements").size() == 1; }));
+	click(app, app.main().id(), row + " span.used");
+	app.ui().key(std::nullopt, "Delete");
+	auditAndCancel(app, "remove-clips");
 }
 
 TEST_CASE("the add track, add bus and add rack instrument dialogs have no untranslated text in pseudo mode", "[ui]")

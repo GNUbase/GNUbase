@@ -48,6 +48,12 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   trimmed to a shorter clip. Returns the new tracks and the events added or replaced.
 - **`pool.removeUnused`** removes the clips that no audio event uses, then the media files no clip uses, as one undo
   step. The files stay on disk.
+- **`pool.remove`** (#2885, pp. 746-747) removes the given `clips`, the media files of theirs that no other clip uses
+  and the given `folders` (what is in them goes into their parent), as one undo step. The files stay on disk. Clips that
+  audio events play, those of inactive track versions too, are refused unless `withEvents` is true, which removes the
+  events with them and the crossfades from those; clips that a locked event, or one in a locked part, a sampler track or
+  a drum pad plays always are. One refused clip refuses the whole command. It returns the ids of the `clips`, `media`,
+  `folders` and `events` removed. (`clip.remove` and `media.remove` each remove one that nothing uses.)
 - **`media.prepareArchive`** gathers external media, freeze files and track pictures into `Audio`, `Freeze` and `Track
   Pictures` in the project folder as one undo step ([backup.md](backup.md)). Shared pictures are copied once; unreadable
   pictures are reported in `missing` with `tracks`, `path` and `picture: true`. Tracks whose picture changed during
@@ -203,6 +209,14 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   button stays down on what it went down on (its `:active` state): a clip let go outside the panel isn't moved by a
   later click on a folder's name or a drag from outside onto a folder. New Folder adds a folder in the selected
   folder or the selected clip's folder.
+- **Deleting** (#2885, pp. 746-747). Delete, Backspace and Edit > Delete (`edit.delete`) remove the selected clips and
+  folders with `pool.remove` while the pool has the focus, in the lower zone or a window of its own (the focus zone
+  `pool`, [key-commands.md](key-commands.md)), and never the events selected in the project window, also when nothing is
+  selected in the pool. Unused clips go at once. If events play any of them, `resources/ui/remove-clips.rml` asks first,
+  with how many events there are, and Remove removes those events too, all in one undo step. The Audio folder can't be
+  removed (p. 740). The message line says what was removed, or why the engine refused, e.g. for a clip that a sampler
+  track plays ("Delete failed: ..." with `.error`). Another project (`project.reset`) closes the question and deselects
+  everything (#2960).
 - **Toolbar and Media menu.** Import and Media > Import Medium... (`pool.import`) open the OS's file dialog, then the
   Import Options dialog with `clipsOnly`; Find Missing Files (`pool.findMissing`) opens the Resolve Missing Files
   dialog (below); from the toolbar, the dialogs belong to the window the pool shows in. Remove
@@ -244,11 +258,11 @@ The OS's dialogs are the app's: the dialog's Lua calls the UI function `gnubase.
 
 ## Not yet
 
-The Trash folder and emptying it, which deletes files from disk (p. 747), and the confirmation the reference asks before
-removing (Remove from Pool is what GNUbase does); renaming files on disk with their clips; the Video folder, regions,
-the Record folder and Set Pool Record Folder; the Search for File dialog, which the reference opens from Resolve
-Missing Files with Search Options (`media.locate` does its work); the search section;
-the Musical Mode, Tempo, Sign., Algorithm, Type, Date, Origin Time, Image and Reel Name columns, and with them their
+The Trash folder and emptying it, which deletes files from disk (p. 747), and the choice between Remove from Pool and
+Trash that the reference asks for each time (Remove from Pool is what GNUbase does); renaming files on disk with their
+clips; the Video folder, regions, the Record folder and Set Pool Record Folder; the Search for File dialog, which the
+reference opens from Resolve Missing Files with Search Options (`media.locate` does its work); the search section; the
+Musical Mode, Tempo, Sign., Algorithm, Type, Date, Origin Time, Image and Reel Name columns, and with them their
 View/Attributes items; setting a clip's snap point in the sample editor (`clip.set snapPoint` sets it through the API);
 Minimize File, New Version, Reconstruct, pool files and libraries; converting to other bit depths, channels and file
 formats (only the sample rate is conformed); a theme color for missing clips; the cross-hair cursor and the position
@@ -264,6 +278,11 @@ shorter clip, clips on one track following each other, a clip's snap point with 
 and `audioEvent.add` refusing a snap point outside the event. `tests/sampleeditor_tests.cpp` checks that the sample
 editor's Process keeps the snap point, and `tests/poolpanel_tests.cpp` that Insert into Project takes the first
 selected audio track.
+
+`tests/pool_tests.cpp` checks `pool.remove`: clips, files, nested folders and events in one undo step, a file that
+another clip uses kept, inactive track versions and crossfades, and refusals that change nothing.
+`tests/poolpanel_tests.cpp` checks Delete, Backspace and Edit > Delete in the pool with an event selected in the
+project, the question for a used clip, a clip a sampler track plays, and the pool in its own window.
 
 `tests/pool_tests.cpp` conforms and shortens clips with warp markers, definition edits, hitpoints and regions,
 preserving stretched event fades within `fadeRoom`, undo/redo and subsequent warp edits. Resampling to fewer frames also
