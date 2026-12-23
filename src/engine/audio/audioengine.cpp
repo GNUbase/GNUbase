@@ -329,6 +329,7 @@ namespace gnubase::engine
 		if (m_device)
 			m_device->stop();
 		m_deviceRunning = false;
+		abortMeasurement();
 		if (m_slots)
 			m_slots->wake(); // no graph runs any more
 		stopCueing();
@@ -878,6 +879,7 @@ namespace gnubase::engine
 			(m_snapshots.latest().revision != m_revision || autoMonitoring() != m_autoMonitoring ||
 				listenGains() != m_listenGains || m_settings.get(settings::g_audioMutePreSends) != m_mutePreSends ||
 				meterPosition() != m_meterPosition || eqQuick() != m_eqQuick || deviceOutputs() != m_deviceOutputs ||
+				m_settings.value("audio.externalEffects") != m_externalEffects ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
 				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold))
 			rebuild();
@@ -1093,6 +1095,8 @@ namespace gnubase::engine
 		m_autoMonitoring = autoMonitoring();
 		m_listenGains = listenGains();
 		m_deviceOutputs = deviceOutputs();
+		m_externalEffects = m_settings.value("audio.externalEffects");
+		m_externalRoundTrip = deviceRoundTrip();
 		m_mutePreSends = m_settings.get(settings::g_audioMutePreSends);
 		m_meterPosition = meterPosition();
 		m_eqQuick = eqQuick();
@@ -1185,6 +1189,7 @@ namespace gnubase::engine
 		m_blocks = {playing != nullptr ? playing->generation : newest, newest};
 		const uint64_t generation = ++m_generation;
 		attachSlots(snapshot, desc);
+		std::vector<ExternalEffect*> external = externalSlots(desc); // before attachStrips wraps the slots
 		attachMidi(snapshot, desc, generation);
 		attachStrips(snapshot, desc, going);
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
@@ -1225,6 +1230,7 @@ namespace gnubase::engine
 		// A render from a point starts from silence instead: its lines must not begin with what played last.
 		const graph::CompiledGraph* previous = takeOverDelayLines && m_programs ? &m_programs->latest().graph : nullptr;
 		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize, previous);
+		program->externalSlots = std::move(external);
 		program->tempo = snapshot.tempo;
 		program->arranger = snapshot.arranger;
 		rotatePlans(
@@ -1693,7 +1699,8 @@ namespace gnubase::engine
 				// A post-fader slot runs in the channel's output format; a split slot's node runs in at least stereo
 				// (#638), so its plugin is made for that many channels.
 				const ChannelFormat base = slot.preFader ? channel.format : output;
-				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(base, slot)))});
+				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(base, slot))), false,
+					externalSetup(slot.plugin)});
 			}
 		}
 		const audio::DeviceFormat& format = m_device->format();
@@ -2962,6 +2969,8 @@ namespace gnubase::engine
 		transport.tempo = program.tempo.bpmAt(program.tempo.toTicks(transport.position, program.sampleRate));
 		transport.tempoMap = &program.tempo;
 		transport.generation = program.generation;
+		for (ExternalEffect* effect : program.externalSlots)
+			effect->setInputs(block.inputs, format.inputChannels);
 		program.graph.process(block.frames, transport, m_workers.get());
 		captureControllerAutomation(block, program, transport);
 		// In the order of the channels, so that the ports get the same for any number of threads.
@@ -2987,6 +2996,7 @@ namespace gnubase::engine
 		m_tap.capture(block.position, program.instruments);
 		m_playback.endBlock();
 		output(block, program);
+		processExternalSends(block, program);
 		outputMonitoring(block, program);
 		m_preview.process(block.outputs, format.outputChannels, block.frames, format.sampleRate);
 		meterMainMix(block, program.mainPorts, transport.playing);
@@ -3717,6 +3727,8 @@ namespace gnubase::engine
 		m_midiLatency.store(
 			std::clamp<int64_t>(static_cast<int64_t>(outputLatency) + m_recordLatency, 0, g_maxRecordOffset),
 			std::memory_order_relaxed);
+		if (m_programs && !m_programs->latest().externalSlots.empty() && deviceRoundTrip() != m_externalRoundTrip)
+			rebuild();
 		const int64_t offset = recordOffset();
 		if (offset == m_recordOffset.load(std::memory_order_relaxed))
 			return set || silence || outputChanged;
@@ -4863,6 +4875,7 @@ namespace gnubase::engine
 		m_sync.registerCommands(engine, m_midi);
 		registerMidiTapCommands(engine);
 		registerAuditionCommands(engine);
+		registerExternalEffectCommands(engine);
 	}
 
 	void AudioEngine::sent(bool accepted)

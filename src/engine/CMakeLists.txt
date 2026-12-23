@@ -166,6 +166,7 @@ add_library(gnubase-engine STATIC
 	audio/audition.cpp audio/audition.h
 	audio/automation.cpp audio/automation.h
 	audio/exportqueue.cpp
+	audio/externaleffects.cpp audio/externaleffects.h
 	audio/fades.cpp audio/fades.h
 	audio/heardagain.h
 	audio/metercommands.cpp

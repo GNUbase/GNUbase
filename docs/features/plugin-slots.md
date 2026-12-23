@@ -14,7 +14,7 @@ sample rate and block size, its slot node has no processor and passes the audio 
 plugin must be an effect the selectors offer: not hidden and in its kind's active collection; in the safe mode no
 third-party plugin is inserted. A built-in effect runs inside the engine; an effect of another format runs in a plugin
 host process through the remote factory, made and activated like an instrument slot's plugin, and the slot takes the
-descriptor's name.
+descriptor's name. `external:<name>` is an external effect, hardware behind the device's ports (`external-hardware.md`).
 
 A plugin that a graph may still process leaves the graph first: the command thread builds and publishes a graph
 without it, and only once the audio thread runs that graph (or no device runs) is the plugin deactivated, activated

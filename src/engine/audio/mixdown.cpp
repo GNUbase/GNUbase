@@ -1357,9 +1357,23 @@ namespace gnubase::engine
 					m_slots->status(channel.instrumentSlot->id) == "loading"))
 				prepared->activeSlots.insert(channel.instrumentSlot->id);
 			for (const auto& slot : channel.slots)
-				if (m_slots && slot.active &&
-					(m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
+			{
+				if (!m_slots || !slot.active ||
+					(m_slots->status(slot.id) != "active" && m_slots->status(slot.id) != "loading"))
+					continue;
+				if (!externalEffectName(slot.plugin))
+				{
 					prepared->activeSlots.insert(slot.id);
+					continue;
+				}
+				// The render has no hardware (#1867): only a slot that the audio passes anyway, or that comes after
+				// the point it renders from, may be left out.
+				const bool behind =
+					request.value("point", std::string("output")) == "source" && unique.count(channel.id) != 0;
+				require(slot.bypass || behind,
+					slotName(project, slot.id) +
+						" is an external effect, which can't be rendered yet: bypass it, or record what it returns");
+			}
 		}
 		SampleLoader* samples = &m_sampleLoader;
 		const auto lease = std::make_shared<SampleLoader::Lease>(*samples, std::move(paths));

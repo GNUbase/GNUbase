@@ -65,6 +65,7 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void readProcessors();
 		void readPlugins();
+		void showExternalEffects(const engine::Json& effects);
 		void fillEffectMenu();
 		void openEffectMenu(Rml::Element& name, uint64_t channel, int slot);
 		void effectMenuClick(Rml::Event& event);
@@ -130,6 +131,7 @@ namespace gnubase::ui
 		engine::Json m_processors = engine::Json::array();
 		engine::Json m_plugins = engine::Json::object();
 		engine::Json m_effectFavorites = engine::Json::array();
+		engine::Json m_externalEffects = engine::Json::object(); // the user setting audio.externalEffects, by name
 		std::optional<engine::Json> m_effectFavoritesSent;
 		bool m_favoritesKnown = false;
 		const engine::Json* m_project = nullptr;

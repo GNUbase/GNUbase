@@ -284,7 +284,8 @@ and export include this file. Unreadable preset entries are reported in `problem
 - MP3 and Ogg Vorbis files, deferred to #2412 in M19 by the maintainer because they need encoders as new dependencies
   (pp. 1498, 1500). No encoder libraries are added here. Also pending: 8-bit files.
 - Meters updating during a real-time export (Update Display, p. 1486) and external effects and instruments, which a
-  private render doesn't reach.
+  private render doesn't reach: an export through an external effect that isn't bypassed is refused
+  (`external-hardware.md`).
 - Cycle marker and arranger ranges (p. 1480), and the Effects choices for several channels: dry, and through groups,
   sends and the master (p. 1484).
 - Marker and iXML chunks.

@@ -3,6 +3,7 @@
 
 #include "engine/audio/audition.h"
 #include "engine/audio/automation.h"
+#include "engine/audio/externaleffects.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/midiports.h"
 #include "engine/audio/miditap.h"
@@ -362,6 +363,7 @@ namespace gnubase::engine
 			graph::CompiledGraph graph;
 			std::vector<BusLink> inputs;
 			std::vector<BusLink> outputs;
+			std::vector<ExternalEffect*> externalSlots;   // the external effects in the graph's slots, in node order
 			time::TempoMap tempo{120.0};                  // the project's, for the tempo in each transport block
 			std::shared_ptr<const ArrangerPlan> arranger; // what arranger mode plays
 			double sampleRate = 48000.0;                  // the project's: transport positions are in its samples
@@ -633,6 +635,19 @@ namespace gnubase::engine
 		// noDevice when the device closed or opened. Without a context, as for a failed command, every client gets it
 		// at once.
 		void announceSlots(CommandContext* context);
+		// External effects (#1867, externaleffects.cpp).
+		void registerExternalEffectCommands(Engine& engine);
+		Json externalEffects() const; // externalEffect.list
+		// The open device's input and output latency, in frames.
+		uint32_t deviceRoundTrip() const;
+		// How the slot plugin's external effect meets the open device; none for another plugin, for an effect that
+		// isn't set up, or in a private render.
+		std::shared_ptr<const ExternalEffectSetup> externalSetup(const std::string& plugin) const;
+		// The external effects in the graph's slot nodes, with their gains, after attachSlots.
+		std::vector<ExternalEffect*> externalSlots(const graph::GraphDesc& desc) const;
+		// Audio thread, after the graph: the external effects' sends, or the click of a delay measurement.
+		void processExternalSends(const audio::DeviceBlock& block, const Program& program) noexcept;
+		void abortMeasurement(); // while the device stands
 		// The node that plays what a channel plays in the graph rebuild describes: its source node if it has plugin
 		// slots (graph::describe), else its own; -1 for none.
 		int sourceNode(ObjectId channel) const;
@@ -855,6 +870,12 @@ namespace gnubase::engine
 		// plays to them.
 		std::map<std::string, std::string> m_deviceOutputs;
 		std::map<std::string, std::string> deviceOutputs() const;
+		Json m_externalEffects = Json::object(); // the user setting audio.externalEffects, as the newest program has it
+		uint32_t m_externalRoundTrip = 0;        // deviceRoundTrip, as the newest program's external effects have it
+		// A delay measurement that runs (externalEffect.measureDelay): the audio thread lets go of it once it is done,
+		// and the command thread frees it with the next one.
+		std::shared_ptr<DelayMeasurement> m_measurementOwner;
+		std::atomic<DelayMeasurement*> m_measurement{nullptr};
 
 		std::unique_ptr<rt::SnapshotPublisher<Program>> m_programs;
 		uint64_t m_generation = 0;          // the newest program's
