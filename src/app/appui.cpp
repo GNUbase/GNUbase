@@ -4790,8 +4790,20 @@ namespace gnubase::app
 			return;
 		if (id == "edit.delete" && m_arrangerLane && m_arrangerLane->removeSelected())
 			return;
-		// Mute and Unmute act on the selected notes of the focused key editor, drum editor or in-place
-		// editor (reference manual pp. 1139, 1243), before the project window's selected events.
+		// Cut, Copy, Paste, Mute and Unmute act on the selected notes of the focused key editor, drum editor or
+		// in-place editor (reference manual pp. 1133, 1139, 1156, 1189, 1243), before the project window's selected
+		// events.
+		if (id == "edit.cut" || id == "edit.copy" || id == "edit.paste")
+			if (ui::KeyEditor* keys = keyEditorOf(zone))
+			{
+				if (id == "edit.cut")
+					keys->cutSelected();
+				else if (id == "edit.copy")
+					keys->copySelected();
+				else
+					keys->paste();
+				return;
+			}
 		if (id == "edit.mute" || id == "edit.unmute")
 			if (ui::KeyEditor* keys = keyEditorOf(zone))
 			{
@@ -4833,11 +4845,15 @@ namespace gnubase::app
 		}
 		if (window.id() == m_sampleEditor.window && m_sampleEditor.editor && ui::SampleEditor::isProcessCommand(id))
 			return m_sampleEditor.editor->canProcess();
-		// A focused key editor with a selection enables Mute and Unmute for its notes (#2342), the project
-		// window's selected events otherwise.
-		if (id == "edit.mute" || id == "edit.unmute")
+		// A focused key editor with a selection enables Cut, Copy, Mute and Unmute for its notes (#2342), and Paste
+		// with notes on the clipboard and an editable part at the project cursor; the project window's selected events
+		// otherwise.
+		if (id == "edit.cut" || id == "edit.copy" || id == "edit.mute" || id == "edit.unmute")
 			if (const ui::KeyEditor* keys = keyEditorOf(zone))
 				return keys->hasSelection();
+		if (id == "edit.paste")
+			if (const ui::KeyEditor* keys = keyEditorOf(zone))
+				return keys->canPaste();
 		if (ui::AudioPartEditor::nudgeAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canNudge();

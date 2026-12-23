@@ -630,6 +630,27 @@ namespace gnubase::app
 		m_keys.enableWhen("keyEditor.copy", [this](ui::Window& /*window*/, Rml::Element* zone)
 			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->hasSelection(); });
 		m_keys.bind({"Mod+C", "keyEditor.copy", Json::object(), "keyEditor"});
+		// Cut and Paste (Mod+X and Mod+V in the note display, reference manual pp. 1133, 1156, 1189): the selected
+		// notes to the lane clipboard, and back in at the project cursor.
+		m_keys.add({"keyEditor.cut", "Cuts the key editor's selected notes to the lane clipboard.",
+			[this](ui::Window& /*window*/, Rml::Element* zone)
+			{
+				if (ui::KeyEditor* keys = keyEditorOf(zone))
+					keys->cutSelected();
+			}});
+		m_keys.enableWhen("keyEditor.cut", [this](ui::Window& /*window*/, Rml::Element* zone)
+			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->hasSelection(); });
+		m_keys.bind({"Mod+X", "keyEditor.cut", Json::object(), "keyEditor"});
+		m_keys.add({"keyEditor.paste",
+			"Pastes the notes on the lane clipboard at the project cursor into the key editor's editable part there.",
+			[this](ui::Window& /*window*/, Rml::Element* zone)
+			{
+				if (ui::KeyEditor* keys = keyEditorOf(zone))
+					keys->paste();
+			}});
+		m_keys.enableWhen("keyEditor.paste", [this](ui::Window& /*window*/, Rml::Element* zone)
+			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->canPaste(); });
+		m_keys.bind({"Mod+V", "keyEditor.paste", Json::object(), "keyEditor"});
 		// Right and Left Arrow in step input (p. 1220): the step input cursor, or the length of the chord whose keys
 		// are held; with step input off they select the next or previous event, as elsewhere.
 		for (const auto& [id, description, steps, keys] : {std::tuple{"keyEditor.stepRight",
