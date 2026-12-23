@@ -15,6 +15,7 @@
 #include "ui/controllerlanes.h"
 #include "ui/cursors.h"
 #include "ui/timeformat.h"
+#include "ui/wheel.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -1306,9 +1307,7 @@ namespace gnubase::ui
 		// The plain wheel scrolls the list.
 		if (lane == nullptr || (!control && !shift))
 			return;
-		const auto lines = event.GetParameter("wheel_delta_y", 0.0F);
-		// Some systems turn the wheel with Shift into one across.
-		const float turned = lines != 0.0F || !shift ? lines : event.GetParameter("wheel_delta_x", 0.0F);
+		const float turned = wheelLines(event);
 		const auto length = static_cast<double>(m_zoom.length());
 		if (control)
 		{

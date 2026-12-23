@@ -5,6 +5,7 @@
 #include "ui/enginebinding.h"
 #include "ui/metercolors.h"
 #include "ui/rmlui.h"
+#include "ui/wheel.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
@@ -106,7 +107,7 @@ namespace gnubase::ui
 				}
 				if (kind != Rml::EventId::Mousescroll || !active())
 					return;
-				change(value() - (event.GetParameter("wheel_delta_y", 0.0F) * step() * fineness(event)), true, true);
+				change(value() - (wheelLines(event) * step() * fineness(event)), true, true);
 				event.StopPropagation(); // the wheel turns the widget, it doesn't scroll what's around it
 			}
 
@@ -558,7 +559,7 @@ namespace gnubase::ui
 					event == Rml::EventId::Keydown && (key == Rml::Input::KI_UP || key == Rml::Input::KI_DOWN);
 				if (!arrow && event.GetId() != Rml::EventId::Mousescroll)
 					return false;
-				float steps = -event.GetParameter("wheel_delta_y", 0.0F);
+				float steps = -wheelLines(event);
 				if (arrow)
 					steps = key == Rml::Input::KI_UP ? 1.0F : -1.0F;
 				const std::optional<float> typed = m_typed ? parse(m_input->GetValue()) : std::nullopt;

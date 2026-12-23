@@ -44,7 +44,8 @@ Widgets with a number share their behaviour (reference manual p. 1598, "Editing 
 - **Drag** up or to the right for more: a knob or a value field changes over its whole range in 200 dp of mouse
   movement, from wherever it was grabbed (the reference's "Linear" knob mode); a fader's cap and a slider's thumb
   follow the mouse.
-- **Fine adjust.** With Shift held, drags, wheel turns and arrow keys change the value ten times more finely.
+- **Fine adjust.** With Shift held, drags, wheel turns and arrow keys change the value ten times more finely. macOS
+  turns Shift and the wheel into a wheel across, which counts as the wheel then (`ui/wheel.h`).
 - **Wheel and keys.** One wheel line or arrow key (Up and Right for more) changes it by a step. Over a widget the wheel
   turns it rather than scrolling what's around it. The widgets take the focus when clicked, and with Tab.
 - **Reset.** Ctrl-click (Cmd-click on macOS) sets the default, which may lie outside `min` and `max`, as a send knob's

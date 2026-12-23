@@ -157,7 +157,7 @@ quantize grid; Ctrl (Cmd) turns snapping off.
 
 Once zoomed in, the wheel over the note display scrolls the shown stretch horizontally: Shift with the wheel or a
 horizontal wheel scrolls a tenth of the shown stretch per line, and the plain wheel still scrolls the pitches
-vertically. The horizontal scrollbar under the note display shows the stretch as its thumb's width and place, and a drag
+vertically. A trackpad's swipe sends both directions at once: the larger one counts (`ui/wheel.h`, #2967). The horizontal scrollbar under the note display shows the stretch as its thumb's width and place, and a drag
 of its thumb or a press on its track moves it, clamped to the parts' range; its `start` and `end` attributes are the
 ticks shown. The shown stretch is the editor's view state like its zoom, no undo step and not saved, independent per
 editor; the in-place editor has no horizontal scrollbar and keeps the project window's timeline (p. 1259). The parts

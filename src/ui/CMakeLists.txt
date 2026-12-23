@@ -166,6 +166,7 @@ add_library(gnubase-ui STATIC
 	uisettings.h
 	valuewidgets.cpp
 	viewwidgets.cpp
+	wheel.h
 	widgets.cpp
 	widgets.h
 	widgetutils.h

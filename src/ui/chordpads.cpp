@@ -3,6 +3,7 @@
 
 #include "platform/log.h"
 #include "ui/cursors.h"
+#include "ui/wheel.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
@@ -1177,7 +1178,7 @@ namespace gnubase::ui
 	{
 		if (pad < 0)
 			return;
-		const auto delta = event.GetParameter<float>("wheel_delta_y", 0.0F);
+		const float delta = wheelLines(event);
 		if (delta == 0.0F)
 			return;
 		const int up = delta < 0.0F ? 1 : -1; // the wheel turned away from the user

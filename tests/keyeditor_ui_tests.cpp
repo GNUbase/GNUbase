@@ -1960,7 +1960,8 @@ TEST_CASE("the key editor scrolls its note display horizontally with the wheel a
 		[&] { return spans().first == wheeled.first + std::llround(0.1 * static_cast<double>(length)); }));
 	CHECK(spans().second - spans().first == length);
 	const auto plain = spans();
-	f.app.ui().wheel(f.window, gridTarget(0.5, 60), 0.0F, 2.0F, {});
+	// So does a trackpad's swipe that goes a little across.
+	f.app.ui().wheel(f.window, gridTarget(0.5, 60), 0.3F, 2.0F, {});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(spans() == plain);
 	// That wheel scrolls the pitches, smoothly over some frames: wait for the note display to rest, so that the

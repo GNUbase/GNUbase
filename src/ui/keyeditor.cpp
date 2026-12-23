@@ -21,6 +21,7 @@
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/toolbox.h"
+#include "ui/wheel.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/ComputedValues.h>
@@ -1286,12 +1287,11 @@ namespace gnubase::ui
 			return;
 		if (withClass(event.GetTargetElement(), "key-editor-grid", root) == nullptr)
 			return;
-		const float lines = event.GetParameter("wheel_delta_y", 0.0F);
-		const float across = event.GetParameter("wheel_delta_x", 0.0F);
-		const bool shift = event.GetParameter("shift_key", 0) != 0;
-		// A horizontal wheel scrolls across without Shift; Shift turns a vertical wheel into one across.
-		const float turned = across != 0.0F || !shift ? across : lines;
-		if (turned == 0.0F)
+		// A horizontal wheel scrolls across without Shift; Shift turns a vertical wheel into one across. A trackpad's
+		// swipe that goes more up or down than across scrolls the pitches.
+		const float turned = wheelTurn(event);
+		if (turned == 0.0F ||
+			(event.GetParameter("shift_key", 0) == 0 && turned != event.GetParameter("wheel_delta_x", 0.0F)))
 			return;
 		event.StopPropagation();
 		const int64_t length = m_to - m_from;
