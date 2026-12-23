@@ -169,6 +169,20 @@ test.case("the editor renames the active chain", function()
 		return ui.dom{window = window, selector = "#chain-name"}.elements[1].value
 	end, "Verse Mix"), "Verse Mix")
 	test.equal(gnubase.arranger.get().chains[1].name, "Verse Mix")
+	-- Enter left the field, so Space starts and stops playback; Escape leaves it without a new name (#2963).
+	local function spacePlays()
+		for _, playing in ipairs{true, false} do
+			ui.key{window = window, keys = "Space"}
+			test.equal(settled(function() return gnubase.transport.get().playing end, playing), playing)
+		end
+	end
+	spacePlays()
+	ui.click{window = window, selector = "#chain-name"}
+	ui.text{window = window, text = "Other"}
+	ui.key{window = window, keys = "Escape"}
+	test.equal(ui.dom{window = window, selector = "#chain-name"}.elements[1].value, "Verse Mix")
+	spacePlays()
+	test.equal(gnubase.arranger.get().chains[1].name, "Verse Mix")
 	-- Refreshing the drop-down lists replaces their options instead of adding to them.
 	test.equal(#ui.dom{window = window, selector = "#arranger-chain"}.elements[1].options, 1)
 	test.equal(#ui.dom{window = window, selector = "#jump-mode"}.elements[1].options, 6)
