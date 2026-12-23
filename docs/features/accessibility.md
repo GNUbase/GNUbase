@@ -10,8 +10,9 @@ UI: keys through MCP's `ui_key` (`ui::Automation::key`), the theme and the scale
 - **Dialogs.** Tab and Shift+Tab move the focus between a dialog's controls in document order, around the ends; a
   dialog is a modal document of its own, so the focus stays in it. Buttons, text fields, check boxes, radio buttons,
   drop-down lists, knobs, faders, sliders, list views and value fields take the focus (`tab-index: auto` in
-  `resources/styles/base.rcss`); disabled ones don't. A dialog opens with the focus on its `autofocus` control, such as
-  Save as Template's name field, or else on the document, so that the first Tab goes to its first control.
+  `resources/styles/base.rcss`); disabled ones don't. The buttons of docking and panel windows are for
+  the mouse ([widgets.md](widgets.md)). A dialog opens with the focus on its `autofocus` control, such as Save as
+  Template's name field, or else on the document, so that the first Tab goes to its first control.
 - **Keys on the focused control.** Space and Enter click a button and Space toggles a check box (RmlUi). A drop-down
   list opens and closes with Enter, its arrows step through the options while it is open, and Escape closes it without
   choosing. The arrow keys move a list view's selection and step knobs, faders, sliders and value fields; Enter edits a
