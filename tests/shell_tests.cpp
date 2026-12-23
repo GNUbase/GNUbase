@@ -17,6 +17,7 @@
 #include <RmlUi/Core/Input.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -270,6 +271,51 @@ TEST_CASE("windows open on a connected monitor", "[unit]")
 		spec.size = {};
 		const ui::Window& window = ui.shell.open(spec);
 		CHECK(ui.windows.spec(window.id()).bounds == ui::Rect{192, 130, 1536, 844});
+	}
+}
+
+TEST_CASE("a window without bounds opens at its size in dp, whatever the scale and the coordinates (#2959)", "[unit]")
+{
+	// The same monitor of 3840x2160 pixels at 200 %, as Windows and X11 have it and as macOS and Wayland have it.
+	const bool pixels = GENERATE(true, false);
+	CAPTURE(pixels);
+	const ui::Display display = pixels ? ui::Display{1, "4K", {0, 0, 3840, 2160}, {0, 0, 3840, 2080}, 2.0F}
+									   : ui::Display{1, "4K", {0, 0, 1920, 1080}, {0, 0, 1920, 1040}, 2.0F};
+	Ui ui({display}, pixels ? test::Coordinates::Pixels : test::Coordinates::Points);
+	const int perPoint = pixels ? 2 : 1;
+	ui::WindowSpec spec;
+	spec.size = {1000, 560};
+
+	SECTION("at the monitor's scale")
+	{
+		const ui::Window& window = ui.shell.open(spec);
+		CHECK(window.dpRatio() == 2.0F);
+		CHECK(window.pixelSize() == ui::Size{2000, 1120});
+		CHECK(ui.windows.bounds(window.id()) ==
+			ui::Rect{460 * perPoint, 240 * perPoint, 1000 * perPoint, 560 * perPoint});
+	}
+
+	SECTION("times the UI scale")
+	{
+		ui.shell.setUiScale(1.5F);
+		const ui::Window& window = ui.shell.open(spec);
+		CHECK(window.dpRatio() == 3.0F);
+		CHECK(window.pixelSize() == ui::Size{3000, 1680});
+	}
+
+	SECTION("shrunk to the monitor's usable area")
+	{
+		ui.shell.setUiScale(2.5F);
+		const ui::Window& window = ui.shell.open(spec);
+		CHECK(ui.windows.bounds(window.id()) == display.usable);
+	}
+
+	SECTION("saved bounds stay as they are")
+	{
+		ui.shell.setUiScale(1.5F);
+		spec.bounds = ui::Rect{100, 100, 500, 280};
+		const ui::Window& window = ui.shell.open(spec);
+		CHECK(ui.windows.bounds(window.id()) == ui::Rect{100, 100, 500, 280});
 	}
 }
 

@@ -10,6 +10,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -29,9 +30,16 @@ namespace gnubase::ui
 			return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(std::max(seconds, 0.0)));
 		}
 
-		// 80 % of the primary monitor's usable area, for a window opened without a size.
-		Size defaultSize(const std::vector<Display>& displays)
+		// The size of a window opened without bounds, in desktop coordinates: size, in dp, on the primary monitor at
+		// the UI scale, or without one 80 % of that monitor's usable area.
+		Size openingSize(Size size, const std::vector<Display>& displays, float uiScale)
 		{
+			if (size.width > 0 && size.height > 0)
+			{
+				const float scale = displays.empty() ? uiScale : displays.front().scale * uiScale;
+				return {static_cast<int>(std::lround(static_cast<float>(size.width) * scale)),
+					static_cast<int>(std::lround(static_cast<float>(size.height) * scale))};
+			}
 			if (displays.empty())
 				return {1280, 800};
 			const Rect& area = displays.front().usable;
@@ -78,7 +86,7 @@ namespace gnubase::ui
 		}
 		else
 		{
-			const Size size = spec.size.width > 0 && spec.size.height > 0 ? spec.size : defaultSize(displays);
+			const Size size = openingSize(spec.size, displays, m_uiScale);
 			placed.bounds = displays.empty() ? Rect{0, 0, size.width, size.height} : centred(size, displays.front());
 		}
 

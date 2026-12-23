@@ -420,7 +420,7 @@ namespace gnubase::app
 			{"signature", "enter.signature", "Edits the time signature in the transport bar.", "Shift+C"},
 		}};
 
-		// A new transport panel's size until it takes the width of its shown sections (ui::TransportPanelFit), and the
+		// A new transport panel's size in dp until it takes the width of its shown sections (ui::TransportPanelFit), and the
 		// one it keeps without a display or without a shown section.
 		constexpr ui::Size g_transportPanelSize{1100, 48};
 		// The time display window at each of its sizes (ui.timeDisplay), in dp: a line twice the height of the font
@@ -2796,9 +2796,8 @@ namespace gnubase::app
 
 	void AppUi::toggleTimeDisplay()
 	{
-		// A new window opens at the saved size, at the main window's dp ratio and then at its own, rather than at
-		// the default size and jumping when ui.timeDisplay is read; one the user sized has its bounds, at the UI scale
-		// they have now (#566).
+		// A new window opens at the saved size rather than at the default size and jumping when ui.timeDisplay is read;
+		// one the user sized has its bounds, at the UI scale they have now (#566).
 		const bool opens = timeDisplay() == nullptr;
 		const bool saved = m_docking.bounds("timeDisplay").has_value();
 		int size = 1;
@@ -2811,7 +2810,7 @@ namespace gnubase::app
 				size = std::clamp(found->get<int>(), 0, 4);
 		}
 		toggle(m_timeDisplay, "timeDisplay", "time-display.rml", "timeDisplay.window",
-			timeDisplaySize(m_shell, m_main, size, m_main.dpRatio()));
+			g_timeDisplaySizes.at(static_cast<size_t>(size)));
 		if (const ui::Window* window = timeDisplay(); opens && window != nullptr)
 		{
 			if (saved)
@@ -2822,7 +2821,7 @@ namespace gnubase::app
 			else if (ui::Rect bounds = m_shell.bounds(window->id());
 				!(bounds.size() == timeDisplaySize(m_shell, *window, size, window->dpRatio())))
 			{
-				// The main window's monitor may not be the one it opened on.
+				// It keeps its size on a monitor whose usable area the shell shrank it to.
 				bounds.width = timeDisplaySize(m_shell, *window, size, window->dpRatio()).width;
 				bounds.height = timeDisplaySize(m_shell, *window, size, window->dpRatio()).height;
 				m_shell.setBounds(window->id(), bounds);

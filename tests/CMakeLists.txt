@@ -37,6 +37,7 @@ add_executable(gnubase-tests
 	addtrack_tests.cpp
 	analysis_tests.cpp
 	app_tests.cpp
+	appwindows_ui_tests.cpp
 	arranger_tests.cpp
 	arranger_ui_tests.cpp
 	articulationmaps_tests.cpp
