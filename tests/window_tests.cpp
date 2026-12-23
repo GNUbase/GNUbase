@@ -860,6 +860,41 @@ TEST_CASE("a text field turns SDL's text input and IME on for its window", "[ui]
 
 	name.Blur();
 	CHECK_FALSE(SDL_TextInputActive(sdl));
+
+	// Automation types only while SDL's text input is on, as the user does.
+	ui::Automation automation(*gpu.shell);
+	CHECK_THROWS_AS(automation.text(window.id(), "y"), std::runtime_error);
+	CHECK(name.GetValue() == "abx");
+	name.Focus();
+	automation.text(window.id(), "y");
+	CHECK(name.GetValue() == "abxy");
+
+	// A focused field that stops being one without losing the focus turns the text input off too.
+	name.SetAttribute("type", "button");
+	CHECK(!SDL_TextInputActive(sdl));
+	CHECK_THROWS_AS(automation.text(window.id(), "z"), std::runtime_error);
+}
+
+TEST_CASE("a dialog that closes while its text field has the focus turns SDL's text input off", "[ui]")
+{
+	Gpu gpu;
+	ui::Window& window = gpu.open("input.rml");
+	gpu.shell->step(milliseconds(0));
+	SDL_Window* sdl = ui::SdlWindowSystem::sdlWindow(window.id());
+	Rml::ElementDocument* dialog =
+		window.context().LoadDocumentFromMemory(R"(<rml><head/><body><input type="text" id="field"/></body></rml>)");
+	REQUIRE(dialog != nullptr);
+	dialog->Show(Rml::ModalFlag::Modal);
+	REQUIRE(dialog->GetElementById("field")->Focus());
+	CHECK(SDL_TextInputActive(sdl));
+
+	// RmlUi sends the field no blur: only the end of its widget tells the window system.
+	dialog->Close();
+	window.requestRender();
+	gpu.shell->step(milliseconds(0));
+	CHECK(!SDL_TextInputActive(sdl));
+	ui::Automation automation(*gpu.shell);
+	CHECK_THROWS_AS(automation.text(window.id(), "y"), std::runtime_error);
 }
 
 TEST_CASE("text fields copy to and paste from SDL's clipboard", "[ui]")

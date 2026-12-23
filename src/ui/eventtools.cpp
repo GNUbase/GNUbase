@@ -244,9 +244,9 @@ namespace gnubase::ui
 		showTools();
 	}
 
-	void EventDisplay::setSizingMovesContents(bool moves)
+	void EventDisplay::setSizing(SizingMode mode)
 	{
-		m_sizingMovesContents = moves;
+		m_sizing = mode;
 		showTools();
 	}
 
@@ -267,6 +267,7 @@ namespace gnubase::ui
 			return;
 		setPointer(*m_area, pointerAt(m_mouse->first, m_mouse->second, m_held));
 		showBendHandle();
+		showAutomationHandle();
 	}
 
 	void EventDisplay::showContextMenus()

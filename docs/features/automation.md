@@ -8,7 +8,8 @@ its own.
 - **Automation** (#120) lives in lanes (`AutomationLane`): one per track and target, with a read flag and points. A
 target is the channel's `volume`, `pan` or the combined panner's `panLeft` and `panRight` ([mixer.md](mixer.md)), its
 `mute` button on tracks with audio channels and on MIDI tracks, an audio send level (`sendLevel`, in dB), On switch
-(`sendOn`, 0/1) or pre/post switch (`sendPreFader`, 0/1), each with `number` 1-16 ([routing.md](routing.md)), a parameter
+(`sendOn`, 0/1) or pre/post switch (`sendPreFader`, 0/1), each with `number` 1-16, a direct routing destination switch
+(`directRoute`, 0/1, `number` the slot 1-8; [routing.md](routing.md)), a parameter
 of the track's built-in `instrument` (on a MIDI track, of the instrument it plays, below), a parameter of the built-in
 `plugin` in one of the channel's slots (`slot` and `parameter`, as `parameter.list` names them), a parameter of the
 channel `strip`'s sections on tracks with audio channels (`parameter`: the pre section, the equalizer, the gate, the
@@ -18,12 +19,13 @@ insert or send slots of MIDI and instrument tracks (`number`, 0 to 3 the inserts
 [midi-effects.md](midi-effects.md)), or a MIDI `controller` (number and channel), `pitchBend`, `channelPressure` or
 `polyPressure` (number: the pitch, and channel; #637, which the reference lacks) on MIDI and instrument tracks. A point
 has a position in its track's time base, a value in the target's unit (dB for volume, -1 to 1 for the pans, 0 or 1 for
-mute and the send switches, the parameter's range, 0 to 1 for MIDI) and the shape of the segment that starts at it:
-`step` holds the value, `linear` ramps to the next point, `curve` bends the ramp by `curve` (-1 to 1). As the reference
-manual describes (p. 870: ramp curves for continuous parameters, step curves for on/off ones), mute, sendOn,
-sendPreFader and the stepped parameters of instruments, plugins, MIDI effects and the channel strip (its switches, cut
-slopes and EQ band types; `parameter.list`, where mute is a parameter too) have step curves: their points are always
-steps, with whole values or the values of the parameter's step count. A mute lane that plays overrides the mute button,
+mute, the send switches and the direct routing switches, the parameter's range, 0 to 1 for MIDI) and the shape of the
+segment that starts at it: `step` holds the value, `linear` ramps to the next point, `curve` bends the ramp by `curve`
+(-1 to 1). As the reference manual describes (p. 870: ramp curves for continuous parameters, step curves for on/off
+ones), mute, sendOn, sendPreFader, directRoute and the stepped parameters of instruments, plugins, MIDI effects and the
+channel strip (its switches, cut slopes and EQ band types; `parameter.list`, where mute is a parameter too) have step
+curves: their points are always steps, with whole values or the values of the parameter's step count. A mute lane that
+plays overrides the mute button,
 which mutes again when the lane stops reading or has no points; solo works as before. A file's points of mute and
 stepped-parameter lanes (from builds before #621, other applications or changed by hand) load as steps with those
 values. A built-in plugin's lanes have the values set for its parameters as static values, and for parameters not set
@@ -50,7 +52,8 @@ panel.md](automation-panel.md)). Besides `read`, a lane has `write`, `suspendRea
   longer reports is orphaned and kept, playing nothing. A rescan takes the plugin's values for every parameter,
   including one set with `parameter.set`, which follow the plugin as its own changes do, and sends nothing back to the
   plugin. A parameter list change applies only while the plugin is inactive; a parameter a rescan adds can be automated
-  afterwards.
+  afterwards. A list whose plugin instance was made again since, such as a rescan on its way when undo put the slot's
+  earlier state back, is skipped.
 - **A MIDI track's instrument lanes** (#639, which the reference lacks: there the instrument's own track or rack return
 has them). A MIDI track routed to an instrument track or a rack return (`channel.set` `output`) has `instrument` lanes
 for that instrument's parameters, which `automationLane.targets` lists under the instrument's name. They play on the
@@ -135,9 +138,10 @@ its old sample (#2541).
 - **Write modes** (`automation.set`'s `writeMode`, a setting like `followsEvents`, default latch; reference manual pp.
   885-887) say how a pass ends at a punch out: touch returns the parameter to the previously set value (a point at the
   punch out with the previous curve's value there, or a terminator point where that is a gap, which is the static
-  value); latch and cross-over keep the last value (a step point at the punch out). On/off switches like the mute always
-  latch, whatever the write mode (p. 887). The point returning to the previous curve has that curve's shape there, so a
-  held step stays a step. With `returnTime` (seconds, p. 894) touch returns over that time: the released value at the
+  value); latch and cross-over keep the last value (a step point at the punch out). On/off switches like the mute and
+  the direct routing destination switches always latch, whatever the write mode (p. 887). The point returning to the
+  previous curve has that curve's shape there, so a held step stays a step. With `returnTime` (seconds, p. 894) touch
+  returns over that time: the released value at the
   punch out ramps to the previous curve's value that much later, where that curve has a value; the previous curve's
   points in between go. With virgin territory, a pass that ends inside a gap ends with a terminator
   point, so that automation data is found only where a pass wrote it (p. 881,
@@ -321,28 +325,31 @@ the old track's mute kept and releases the pedals that are down at the block's s
 a mute does, as the next project may play the same instrument (`project.revert`); in a full block the block's last
 values whose places the releases take wait for unmuting at their place among the block's events, so a later event of
 their kind replaces them (a pedal's release after its press); the rest of the channel's MIDI state stays, so the notes
-the old track let through still end with their note-offs or a mute. It only knows its own track's events: if another
-track playing the same instrument changed one of these controllers meanwhile, unmuting sets the muted track's value,
-where a chase would take the later of the two. Direct monitoring can't follow automation, so a track with mute
-automation is monitored through the graph instead ([latency-and-monitoring.md](latency-and-monitoring.md)). Processors
-that don't glide get the value of each grid point at that point: instrument parameters and plugin parameters of formats
-without interpolated changes as parameter events, MIDI effect parameters as parameter events that the track's sequencer
-hands to the effect in the slot at their sample (`midi::g_effectEvents`), MIDI controller lanes as controller,
-pitch-bend, channel-pressure or poly-pressure events in the channel's event stream, only where the value changes at MIDI
-1.0's resolution (7 bits, 14 for pitch bend). A plugin whose `Params::paramChangesInterpolated()` is true (VST3) gets
-the engine's breakpoints instead: the start and end of each straight segment with their sample offsets, which the plugin
-interpolates linearly, and a point every 32 frames (`plugin::g_minParameterSubBlock`) along curved segments; other
-plugin formats get sampled values, with curves broken every 32 frames too. All of it renders the same for any block
-size, after cycle jumps and from any locate. A ramp's steps and a curve's interior breakpoints fill at most half of a
-block's events, so notes keep their room; the start and end of each segment and the hold points always arrive. A
-built-in plugin's static values reach it only through its lanes, not also through `PluginSlot::setParameters`
-(`SlotInstances` leaves them out), so a static value can't arrive a block before the automation that overrides it. On a
-channel with plugin slots the source node plays the automation and keeps the plugins' events, keyed by the slot's index,
-in the channel's state; each slot node's `SlotStrip` adds its slot's events to its plugin's events, since the source
-node always runs before the slots. After a start, a locate, a cycle jump or a change of the channel's processor or of a
-slot's plugin (e.g. a new instrument, or a plugin that has become active, whose graph may reach the audio thread after
-the automation) the player sends every lane's value at the new position at once; while stopped it sends the values at
-the cursor when the cursor or the automation changes. A lane that doesn't read leaves its target at the channel's static
+the old track let through still end with their note-offs or a mute. The muted track's own latest values win at its
+unmute: if another track playing the same instrument changed one of these controllers meanwhile, unmuting sets the muted
+track's value, where a chase would take the later of the two, and a kept bank select goes out without that track's later
+program, so the instrument keeps that program and takes the bank with its next program change. It is kept as it is
+(#1140): the reference manual chases when positioning and soloing (pp. 330-331, 1609-1610) and says nothing about what a
+track sends when it is unmuted, and the strip knows only its own track's events. Direct monitoring can't follow
+automation, so a track with mute automation is monitored through the graph instead
+([latency-and-monitoring.md](latency-and-monitoring.md)). Processors that don't glide get the value of each grid point
+at that point: instrument parameters and plugin parameters of formats without interpolated changes as parameter events,
+MIDI effect parameters as parameter events that the track's sequencer hands to the effect in the slot at their sample
+(`midi::g_effectEvents`), MIDI controller lanes as controller, pitch-bend, channel-pressure or poly-pressure events in
+the channel's event stream, only where the value changes at MIDI 1.0's resolution (7 bits, 14 for pitch bend). A plugin
+whose `Params::paramChangesInterpolated()` is true (VST3) gets the engine's breakpoints instead: the start and end of
+each straight segment with their sample offsets, which the plugin interpolates linearly, and a point every 32 frames
+(`plugin::g_minParameterSubBlock`) along curved segments; other plugin formats get sampled values, with curves broken
+every 32 frames too. All of it renders the same for any block size, after cycle jumps and from any locate. A ramp's
+steps and a curve's interior breakpoints fill at most half of a block's events, so notes keep their room; the start and
+end of each segment and the hold points always arrive. A built-in plugin's static values reach it only through its
+lanes, not also through `PluginSlot::setParameters` (`SlotInstances` leaves them out), so a static value can't arrive a
+block before the automation that overrides it. On a channel with plugin slots the source node plays the automation and
+keeps the plugins' events, keyed by the slot's index, in the channel's state; each slot node's `SlotStrip` adds its
+slot's events to its plugin's events, since the source node always runs before the slots. After a start, a locate, a
+cycle jump or a change of the channel's processor or of a slot's plugin (e.g. a new instrument, or a plugin that has
+become active) the player sends every lane's value at the new position at once; while stopped it sends the values at the
+cursor when the cursor or the automation changes. A lane that doesn't read leaves its target at the channel's static
 value. All of this allocates nothing on the audio thread.
 - **CC Automation Merge Modes** (#2542, reference manual p. 1185) combine a controller's MIDI part data and its
   automation lane on playback. `compile` (rendersnapshot.cpp, `mergeControllerAutomation`) turns the two into the lane's

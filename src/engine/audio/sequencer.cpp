@@ -561,7 +561,7 @@ namespace gnubase::engine
 		}
 	}
 
-	void MidiSequencer::setSequence(std::unique_ptr<MidiSequence> sequence)
+	void MidiSequencer::setSequence(std::unique_ptr<MidiSequence> sequence, rt::BlockGenerations blocks)
 	{
 		// Notes of no length don't play, so they don't take the place of an earlier note of their pitch either.
 		indexByKind(
@@ -707,6 +707,7 @@ namespace gnubase::engine
 			if (m_preOut.capacity() == 0)
 				m_preOut = graph::EventBuffer(graph::g_maxEventsPerBlock);
 			auto unmodified = std::make_unique<MidiSequence>();
+			unmodified->generation = sequence->generation;
 			unmodified->notes = sequence->preNotes;
 			unmodified->expressions = sequence->preExpressions;
 			unmodified->controllers = sequence->preCompiled ? sequence->preControllers : sequence->controllers;
@@ -718,7 +719,7 @@ namespace gnubase::engine
 			unmodified->liveInput = sequence->liveInput;
 			unmodified->drumInput = sequence->drumInput;
 			unmodified->articulations = sequence->articulations;
-			m_pre->setSequence(std::move(unmodified));
+			m_pre->setSequence(std::move(unmodified), blocks);
 			sequence->pre = m_pre;
 		}
 		// Only what plays from the input counts: a slot renamed or recolored in the setup stays selected.
@@ -738,7 +739,7 @@ namespace gnubase::engine
 		}
 		sequence->slotsSerial = m_slotsSerial;
 		sequence->serial = ++m_sequenceSerial;
-		m_sequence.publish(std::move(sequence));
+		m_sequence.publish(std::move(sequence), blocks);
 	}
 
 	void MidiSequencer::prepare(double sampleRate, uint32_t maxFrames)
@@ -789,7 +790,7 @@ namespace gnubase::engine
 
 	void MidiSequencer::reset() noexcept
 	{
-		const MidiSequence& sequence = m_sequence.acquire();
+		const MidiSequence& sequence = m_sequence.held();
 		m_soundingCount = 0;
 		m_routedLive.fill(false);
 		m_inputHeld.fill(false);
@@ -864,7 +865,7 @@ namespace gnubase::engine
 	void MidiSequencer::processEvents(const graph::ProcessContext& context) noexcept
 	{
 		// The sequence stays in use until the next block, so SysEx data lives as long as the events pointing at it.
-		const MidiSequence& sequence = m_sequence.acquire();
+		const MidiSequence& sequence = m_sequence.acquire(context.transport.generation);
 		const bool sequenceChanged = sequence.serial != m_serial;
 		// The parameter events of the effects' automation go to the effects, not on.
 		if (!sequence.effects.empty())
@@ -1793,13 +1794,28 @@ namespace gnubase::engine
 			{
 				pitch = static_cast<uint8_t>(liveInputPitch(sequence.liveInput, position, event.key % 128));
 			}
-			// The sound slot its remote triggers selected, or the default one, plays it with its MIDI modifiers but
-			// the length, before the track's (#175).
+			// The sound slot a matching MIDI 2.0 attribute selects (#1862, #2777), else the one its remote triggers
+			// selected, or the default one, plays it with its MIDI modifiers but the length, before the track's (#175).
+			// An attribute no slot sends plays as a plain note, as in a recording.
 			const std::vector<SoundSlot>& slots = sequence.articulations.slots;
+			int selected = m_inputSlot >= 0 && static_cast<size_t>(m_inputSlot) < slots.size() ? m_inputSlot : 0;
+			if (event.attributeType != 0)
+			{
+				const int matched =
+					midi::slotWithAttribute(sequence.articulations, event.attributeType, event.attributeData);
+				if (matched >= 0)
+				{
+					selected = matched;
+				}
+				else
+				{
+					event.attributeType = 0;
+					event.attributeData = 0;
+				}
+			}
 			if (!slots.empty())
 			{
-				const SoundSlot& slot =
-					slots[m_inputSlot >= 0 && static_cast<size_t>(m_inputSlot) < slots.size() ? m_inputSlot : 0];
+				const SoundSlot& slot = slots[static_cast<size_t>(selected)];
 				pitch = static_cast<uint8_t>(std::clamp(pitch + slot.transpose, slot.minPitch, slot.maxPitch));
 				event.velocity = midi::slotVelocity(slot, event.velocity);
 				if (slot.channel >= 0)

@@ -396,10 +396,14 @@ namespace gnubase::ui
 		// moves without transport.changed.
 		const auto follow = [this](const Json& status)
 		{
-			m_cursor = status.at("position").get<int64_t>();
+			const int64_t moved = status.at("position").get<int64_t>();
+			const bool cursorMoved = moved != m_cursor;
+			m_cursor = moved;
 			m_playing = status.at("playing").get<bool>();
 			showValues();
 			followPlayback();
+			if (cursorMoved && m_cursorChanged)
+				m_cursorChanged();
 		};
 		m_subscriptions.push_back(
 			m_binding.on("transport.changed", [follow](const engine::Event& event) { follow(event.data); }));
@@ -484,8 +488,12 @@ namespace gnubase::ui
 			m_position = m_binding.watch<int64_t>(m_root.get(), m_playbackPosition,
 				[this](const int64_t& sample)
 				{
+					if (m_cursor == sample)
+						return;
 					m_cursor = sample;
 					showValues();
+					if (m_cursorChanged)
+						m_cursorChanged();
 				});
 	}
 

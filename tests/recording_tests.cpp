@@ -1970,7 +1970,7 @@ TEST_CASE("a file that a write fails for ends its take there and still lands (#5
 				const std::scoped_lock lock(mutex);
 				if (name == "recording.failed")
 					failures.push_back(data.at("reason").get<std::string>());
-				else
+				else if (name == "recording.finished") // not the recording.changed before it
 					finished = data;
 				changed.notify_all();
 			},
@@ -2024,7 +2024,7 @@ TEST_CASE("a full file, as a Wave file without RF64 or an AIFF file at 4 GB, goe
 				const std::scoped_lock lock(mutex);
 				if (name == "recording.failed")
 					failures.push_back(data.at("reason").get<std::string>());
-				else
+				else if (name == "recording.finished") // not the recording.changed before it
 					finished = data;
 				changed.notify_all();
 			},
@@ -2081,7 +2081,7 @@ TEST_CASE("a next file that can't be written is removed, and the full one still 
 				const std::scoped_lock lock(mutex);
 				if (name == "recording.failed")
 					failures.push_back(data.at("reason").get<std::string>());
-				else
+				else if (name == "recording.finished") // not the recording.changed before it
 					finished = data;
 				changed.notify_all();
 			},
@@ -2111,4 +2111,116 @@ TEST_CASE("a next file that can't be written is removed, and the full one still 
 	CHECK(tracks[0].at("takes") == Json::array({{{"position", 0}, {"offset", 0}, {"length", g_blockFrames}}}));
 	// Not CHECK_FALSE: Catch2's ContinueOnFailure | FalseTest trips clang-analyzer's EnumCastOutOfRange check
 	CHECK(!std::filesystem::exists(dir.path() / "Audio-2.wav"));
+}
+
+TEST_CASE("unlocked punch points inside the cycle keep one recording with a take per lap", "[integration]")
+{
+	// Reference manual p. 337: recording stops at the punch out position and resumes at the punch in position.
+	const std::string mode = GENERATE("keepHistory", "cycleHistoryReplace");
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "transport.set",
+		{{"left", 500}, {"right", 2500}, {"cycle", true}, {"audioRecordMode", mode}, {"lockPunchToLocators", false},
+			{"punchInPosition", 1000}, {"punchOutPosition", 2000}, {"punchIn", true}, {"punchOut", true}});
+	run(client, "transport.locate", {{"position", 500}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 7000}}); // three laps and half of a fourth punch range
+	const Json added = setup.stop();
+	REQUIRE(added.is_object());
+	CHECK(added.at("clips").size() == 1);
+
+	std::vector<Json> events = eventsOn(client, setup.track);
+	REQUIRE(events.size() == 4);
+	std::sort(events.begin(), events.end(), [](const Json& a, const Json& b) { return a.at("lane") < b.at("lane"); });
+	for (size_t lap = 0; lap < 4; ++lap)
+	{
+		INFO("lap " << lap);
+		CHECK(events[lap].at("lane") == lap);
+		CHECK(events[lap].at("position") == 1000);
+		CHECK(events[lap].at("offset") == 1000 * static_cast<int64_t>(lap));
+		CHECK(events[lap].at("length") == (lap < 3 ? 1000 : 500));
+	}
+	// The capture holds the last lap over the ones before: the fourth's first half, the third's second.
+	const std::vector<float> file = channelOf(pathOf(client, events[0]), 0);
+	REQUIRE(file.size() == 3500);
+	CHECK(slice(file, 3000, 500) == recorded(client, 0, 1000, 500));
+	CHECK(slice(file, 2500, 500) == recorded(client, 0, 1500, 500));
+}
+
+TEST_CASE("punching out by hand between a cycle's punch points ends the recording", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "transport.set",
+		{{"left", 500}, {"right", 2500}, {"cycle", true}, {"lockPunchToLocators", false}, {"punchInPosition", 1000},
+			{"punchOutPosition", 2000}, {"punchIn", true}, {"punchOut", true}});
+	run(client, "transport.locate", {{"position", 500}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 1700}}); // punched out at frame 1500
+	run(client, "transport.record", {{"record", false}});
+	run(client, "audio.render", {{"frames", 640}});
+	REQUIRE(waitForRecording(client).is_object()); // without a stop
+	CHECK(eventsOn(client, setup.track).size() == 1);
+}
+
+TEST_CASE("a punch in again takes the audio pre-record as the first one did", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "audio.preRecordSeconds"}, {"value", 0.005}}); // 240 frames
+	run(client, "transport.set",
+		{{"left", 500}, {"right", 2500}, {"cycle", true}, {"lockPunchToLocators", false}, {"punchInPosition", 1000},
+			{"punchOutPosition", 2000}, {"punchIn", true}, {"punchOut", true}});
+	run(client, "transport.locate", {{"position", 500}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 3200}}); // into the second punch range
+	REQUIRE(setup.stop().is_object());
+
+	std::vector<Json> events = eventsOn(client, setup.track);
+	REQUIRE(events.size() == 2);
+	std::sort(events.begin(), events.end(), [](const Json& a, const Json& b) { return a.at("lane") < b.at("lane"); });
+	CHECK(events[0].at("offset") == 240);
+	CHECK(events[1].at("offset") == 240 + 1000 + 240);
+	CHECK(events[1].at("length") == 700);
+	// Before the second take's offset, the input from just before the second punch in.
+	const std::vector<float> file = channelOf(pathOf(client, events[0]), 0);
+	REQUIRE(file.size() == 2180);
+	CHECK(slice(file, 1240, 240) == recorded(client, 0, 760, 240));
+	CHECK(slice(file, 1480, 700) == recorded(client, 0, 1000, 700));
+}
+
+TEST_CASE("a locate past the right locator after a cycle's punch out ends the recording", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "transport.set",
+		{{"left", 500}, {"right", 2500}, {"cycle", true}, {"lockPunchToLocators", false}, {"punchInPosition", 1000},
+			{"punchOutPosition", 2000}, {"punchIn", true}, {"punchOut", true}});
+	run(client, "transport.locate", {{"position", 500}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 1700}}); // punched out at frame 1500
+	run(client, "transport.locate", {{"position", 3000}});
+	run(client, "audio.render", {{"frames", 640}});
+	REQUIRE(waitForRecording(client).is_object()); // without a stop
+	CHECK(eventsOn(client, setup.track).size() == 1);
+}
+
+TEST_CASE("a cycle lap from the right locator counts with punch points inside the cycle", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "transport.set",
+		{{"left", 500}, {"right", 2500}, {"cycle", true}, {"lockPunchToLocators", false}, {"punchInPosition", 1000},
+			{"punchOutPosition", 2000}, {"punchIn", true}, {"punchOut", true}});
+	run(client, "transport.locate", {{"position", 2200}}); // after the punch out position
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 1900}}); // to the right locator and on to the punch out
+	const Json added = setup.stop();
+	REQUIRE(added.is_object());
+	CHECK(eventsOn(client, setup.track).size() == 2);
+	// In cycle mode the clip has a region per take.
+	const Json project = run(client, "project.get");
+	for (const Json& clip : project.at("clips"))
+		if (clip.at("id") == added.at("clips").at(0))
+			CHECK(clip.at("regions").size() == 2);
 }

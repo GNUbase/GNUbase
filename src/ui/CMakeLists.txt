@@ -24,6 +24,7 @@ add_library(gnubase-ui STATIC
 	automationtracks.cpp
 	canvas.cpp
 	canvas.h
+	channelstrip.h
 	chordpads.cpp
 	chordpads.h
 	clickpatterneditor.cpp
@@ -63,6 +64,8 @@ add_library(gnubase-ui STATIC
 	fonts.h
 	gpurenderer.cpp
 	gpurenderer.h
+	helppanel.cpp
+	helppanel.h
 	historypanel.cpp
 	historypanel.h
 	image.cpp

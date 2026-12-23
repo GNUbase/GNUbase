@@ -29,7 +29,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="files.deleteTemplate">
+<body data-i18n-help="help.dialog.deleteTemplate" data-i18n-document-title="files.deleteTemplate">
 	<dialog id="delete-template-dialog">
 		<div class="dialog-titlebar" data-i18n="files.deleteTemplate"/>
 		<div class="row" id="delete-template-message" data-i18n="files.deleteTemplateQuestion"/>

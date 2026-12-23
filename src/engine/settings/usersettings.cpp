@@ -135,7 +135,9 @@ namespace gnubase::engine::settings
 						{"monitor", text}, {"fittedWidth", size},
 						{"uiScale", {{"type", "number"}, {"exclusiveMinimum", 0}}}}}};
 			const Json panel = {{"type", "object"},
-				{"properties", {{"floating", {{"type", "boolean"}}}, {"bounds", bounds}, {"monitor", text}}}};
+				{"properties",
+					{{"floating", {{"type", "boolean"}}}, {"tabShown", {{"type", "boolean"}}}, {"bounds", bounds},
+						{"monitor", text}}}};
 			return {{"type", "object"},
 				{"properties",
 					{{"windows", {{"type", "object"}, {"additionalProperties", window}}},
@@ -858,8 +860,8 @@ namespace gnubase::engine::settings
 					"resizing an event's start to the left brings out what was played before.",
 					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 60}}, 0.0, true},
 				{"audio.stopAfterPunchOut",
-					"Stop after automatic punch out: playback stops when recording punches out at the right locator, "
-					"after the post-roll if it's on (see transport.set), unless it cycles.",
+					"Stop after automatic punch out: playback stops when recording punches out at the punch out "
+					"position, after the post-roll if it's on (see transport.set), unless it cycles.",
 					Json{{"type", "boolean"}}, false, true},
 				{"audio.broadcastDescription",
 					"The description in the Broadcast Wave chunk of recorded Broadcast Wave files, cut to 256 bytes, "
@@ -1533,8 +1535,10 @@ namespace gnubase::engine::settings
 				{"project.autoSaveInterval", "Minutes between auto saves.",
 					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 120}}, 15, true},
 				{"project.createPreviewWhenClosing",
-					"Create when Closing Projects (reference manual pp. 132-133): creates a preview of a project each "
-					"time it closes, and saves the preview with the project file.",
+					"Create when Closing Projects (reference manual pp. 132-133): Close Project (project.close) "
+					"creates a "
+					"preview and saves it with the project file, if the project has a file and no unsaved changes. "
+					"Opening another project, New Project and Quit make none.",
 					Json{{"type", "boolean"}}, false},
 				{"project.openLastProjectOnStartup",
 					"Open Last Project on Startup (reference manual p. 1609): opens the most recent project of "
@@ -1871,7 +1875,8 @@ namespace gnubase::engine::settings
 					"channelConfiguration (audio, group and effect tracks: Channel "
 					"Configuration, which switches the channel between mono and stereo, "
 					"channel.switchMonoStereo), on the tempo track tempoTrack (Activate Tempo "
-					"Track), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), for marker tracks "
+					"Track), tempoLock (Lock), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), "
+					"for marker tracks "
 					"addPositionMarker (Add Position Marker), addCycleMarker (Add Cycle Marker), activateMarkerTrack "
 					"(Activate Track) and the menus markerLocate (Locate), markerCycle (Cycle) and markerZoom (Zoom), "
 					"for ruler tracks "
@@ -1894,7 +1899,7 @@ namespace gnubase::engine::settings
 									{{"type", "string"},
 										{"enum",
 											{"mute", "solo", "record", "monitor", "read", "write", "trim", "volume",
-												"pan", "timeBase", "midiChannel", "output", "tempoTrack",
+												"pan", "timeBase", "midiChannel", "output", "tempoTrack", "tempoLock",
 												"currentTempo", "tempoType", "timeFormat", "timeOffsetOn", "timeOffset",
 												"setTimeOffset", "transposeMute", "keepInOctave", "transposeLock",
 												"chordRecord", "chordMute", "chordAudition", "showScales",
@@ -1913,7 +1918,7 @@ namespace gnubase::engine::settings
 							{"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate",
 								"markerCycle", "markerZoom"}},
 						{"ruler", {"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"}},
-						{"tempo", {"tempoTrack", "currentTempo", "tempoType"}},
+						{"tempo", {"tempoTrack", "tempoLock", "currentTempo", "tempoType"}},
 						{"signature", {"signatureLock", "signatureOptions"}},
 						{"transpose", {"transposeMute", "keepInOctave", "timeBase", "transposeLock"}},
 						{"chord", {"chordRecord", "chordMute", "showScales", "timeBase", "chordAudition"}},
@@ -1924,7 +1929,7 @@ namespace gnubase::engine::settings
 					"The widths in the track list's rows, in dp: name, the track name's for every track type (20 to "
 					"400), and controls, by track type, the width of its controls area (0 to 800), whose controls go "
 					"onto more lines when they don't fit. A width left out uses the type's default: 120, except marker "
-					"and ruler tracks' 140, the tempo track's 144 and the chord and arranger tracks' 160. output is "
+					"and ruler tracks' 140, the tempo track's 168 and the chord and arranger tracks' 160. output is "
 					"the width of the MIDI tracks' Output Group and Channel (60 to 400, default 142): the output "
 					"control's, and with the channel control beside it the two together (reference manual p. 191). A "
 					"width outside those limits, such as one a later GNUbase widened them for, is held at the limit "
@@ -1941,7 +1946,7 @@ namespace gnubase::engine::settings
 						{"controls",
 							{{"audio", 120}, {"instrument", 120}, {"rackInstrument", 120}, {"midi", 120},
 								{"group", 120}, {"effect", 120}, {"vca", 120}, {"folder", 120}, {"marker", 140},
-								{"ruler", 140}, {"tempo", 144}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
+								{"ruler", 140}, {"tempo", 168}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
 								{"arranger", 160}}}}},
 				{"ui.trackControlGroups",
 					"The track list's controls that stay side by side, by track type: each a list of two or more "

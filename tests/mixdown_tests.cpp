@@ -8,6 +8,7 @@
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -1211,6 +1212,71 @@ TEST_CASE("a mixdown's naming scheme counts busses and refuses what gives no nam
 	CHECK(!fs::exists(project.folder.path() / "new"));
 }
 
+TEST_CASE("mixdown naming schemes are saved, replaced and removed without touching the project", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json before = run(client, "project.get");
+	const Json scheme = {{"attributes", {{{"type", "freeText"}, {"text", "take <1>"}}, {{"type", "channelName"}}}},
+		{"separator", "_"}, {"counterStart", 3}, {"digits", 2}};
+	CHECK(run(client, "mixdown.namingSchemes").at("presets").empty());
+	CHECK(run(client, "mixdown.saveNamingScheme", {{"name", "Stems"}, {"scheme", scheme}}).at("preset").at("scheme") ==
+		scheme);
+	const Json other = {{"attributes", {{{"type", "counter"}}}}};
+	run(client, "mixdown.saveNamingScheme", {{"name", "Stems"}, {"scheme", other}}); // the name is unique
+	run(client, "mixdown.saveNamingScheme", {{"name", "Plain"}, {"scheme", scheme}});
+	const Json listed = run(client, "mixdown.namingSchemes").at("presets");
+	REQUIRE(listed.size() == 2);
+	CHECK(listed[0].at("name") == "Stems");
+	CHECK(listed[0].at("scheme") == other);
+	CHECK(listed[0].at("factory") == false);
+	CHECK(listed[1].at("scheme") == scheme);
+	for (const Json& bad : {Json{{"attributes", Json::array()}}, Json{{"attributes", {{{"type", "unknown"}}}}},
+			 Json{{"attributes", {{{"type", "freeText"}}}}}, Json{{"attributes", {{{"type", "name"}, {"text", "x"}}}}},
+			 Json{{"attributes", {{{"type", "name"}}}}, {"digits", 0}}})
+		CHECK(!reject(client, "mixdown.saveNamingScheme", {{"name", "Bad"}, {"scheme", bad}}).empty());
+	CHECK(!reject(client, "mixdown.saveNamingScheme", {{"name", ""}, {"scheme", scheme}}).empty());
+	CHECK(run(client, "mixdown.namingSchemes").at("presets").size() == 2);
+	run(client, "mixdown.removeNamingScheme", {{"name", "Stems"}});
+	CHECK(run(client, "mixdown.namingSchemes").at("presets").size() == 1);
+	CHECK(!reject(client, "mixdown.removeNamingScheme", {{"name", "Stems"}}).empty());
+	CHECK(run(client, "project.get") == before);
+	CHECK(run(client, "job.list").at("jobs").empty());
+}
+
+TEST_CASE("a saved mixdown naming scheme names the files as it did when it was saved", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	const Json scheme = {
+		{"attributes", {{{"type", "freeText"}, {"text", "stem"}}, {{"type", "channelName"}}}}, {"separator", "-"}};
+	run(project.client, "mixdown.saveNamingScheme", {{"name", "Stems"}, {"scheme", scheme}});
+	const Json saved = run(project.client, "mixdown.namingSchemes").at("presets")[0].at("scheme");
+	CHECK_THAT(project.exportedFile({{"channels", {bass}}, {"namingScheme", saved}, {"start", 0}, {"end", 1000}}),
+		EndsWith("stem-Bass.wav"));
+}
+
+TEST_CASE("mixdown naming schemes persist across restarts and belong to the profile", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const Json scheme = {{"attributes", {{{"type", "channelName"}}, {{"type", "counter"}}}}};
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		run(client, "mixdown.saveNamingScheme", {{"name", "Delivery"}, {"scheme", scheme}});
+		run(client, "profile.duplicate", {{"name", "Default"}, {"newName", "Other"}});
+		run(client, "mixdown.removeNamingScheme", {{"name", "Delivery"}});
+		run(client, "profile.activate", {{"name", "Other"}});
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json listed = run(client, "mixdown.namingSchemes");
+	REQUIRE(listed.at("presets").size() == 1);
+	CHECK(listed.at("presets")[0].at("scheme") == scheme);
+	CHECK(listed.at("problems").empty());
+	CHECK(listed.at("file").is_string());
+}
+
 TEST_CASE("a real-time mixdown takes as long as playback and writes the same audio", "[integration]")
 {
 	Session project;
@@ -1241,4 +1307,40 @@ TEST_CASE("cancelling a real-time mixdown stops it at once and removes its files
 	const Json job = gnubase::test::waitForJob(project.client, id);
 	CHECK(job.at("state") == "cancelled");
 	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+}
+
+TEST_CASE("a mixdown plays direct routing switch lanes with channels and busses left out",
+	"[integration][direct-route-automation]")
+{
+	Session project;
+	const ObjectId source = project.addTrack("Source", 0);
+	run(project.client, "track.add", {{"type", "effect"}, {"name", "Unused"}});
+	const ObjectId echo =
+		run(project.client, "track.add", {{"type", "effect"}, {"name", "Echo"}}).at("channel").at("id").get<ObjectId>();
+	run(project.client, "channel.set",
+		{{"channel", source},
+			{"directRouting", {{"summing", true}, {"routes", {{{"slot", 2}, {"destination", echo}}}}}}});
+	ObjectId track = 0;
+	const Json all = run(project.client, "project.get");
+	for (const Json& each : all.at("channels"))
+		if (each.at("id") == source)
+			track = each.at("track").get<ObjectId>();
+	const Json lane = run(
+		project.client, "automationLane.add", {{"track", track}, {"target", {{"type", "directRoute"}, {"number", 2}}}})
+						  .at("lane")
+						  .at("id");
+	run(project.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.0}}, {{"position", 3000}, {"value", 1.0}}}}});
+	// Exporting the effect channel alone leaves the unused channel and the output bus out.
+	const std::vector<float> samples = readFile(
+		project.exportedFile({{"channels", {echo}}, {"start", 1000}, {"end", 5000}, {"sampleFormat", "float32"}}))
+										   .samples;
+	REQUIRE(samples.size() == 8000);
+	for (size_t frame = 0; frame < 4000; ++frame)
+	{
+		if (frame < 2000)
+			REQUIRE(samples[frame * 2] == 0.0f);
+		else if (frame >= 2240)
+			REQUIRE(samples[frame * 2] == Catch::Approx(static_cast<double>(1000 + frame + 1) / 8192.0));
+	}
 }

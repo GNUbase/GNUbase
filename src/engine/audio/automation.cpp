@@ -41,6 +41,13 @@ namespace gnubase::engine
 		return (1.0 - std::exp(-k * x)) / (1.0 - std::exp(-k));
 	}
 
+	double automationCurveAt(double middle)
+	{
+		// automationBend(0.5, curve) is 1 / (1 + e^(-k / 2)).
+		const double bounded = std::clamp(middle, 1e-6, 1.0 - 1e-6);
+		return std::clamp(2.0 * std::log(bounded / (1.0 - bounded)) / g_curveBend, -1.0, 1.0);
+	}
+
 	namespace
 	{
 		// A stereo channel's balance: the side the pan moves away from is turned down.
@@ -264,7 +271,8 @@ namespace gnubase::engine
 				event.parameterValue = value;
 				event.ramp = (lane.target.type == AutomationTargetType::Mute ||
 								 lane.target.type == AutomationTargetType::SendOn ||
-								 lane.target.type == AutomationTargetType::SendPreFader)
+								 lane.target.type == AutomationTargetType::SendPreFader ||
+								 lane.target.type == AutomationTargetType::DirectRoute)
 					? std::max(ramp, out.declick)
 					: ramp;
 				event.key = out.key;
@@ -730,6 +738,18 @@ namespace gnubase::engine
 					automation->readingSends[index + send.number] = true;
 			}
 		}
+		// The switches' static values, with and without switch lanes: the gates that a first lane adds start at what
+		// the channel plays. A slot without a destination is off.
+		if (channel.format != ChannelFormat::None)
+			for (int slot = 0; slot < static_cast<int>(g_maxDirectRoutes); ++slot)
+			{
+				const bool on = std::any_of(channel.directRoutes.begin(), channel.directRoutes.end(),
+					[slot](const RenderDirectRoute& route) { return route.slot == slot && route.on; });
+				lanes.push_back(
+					{{AutomationTargetType::DirectRoute, 0, static_cast<uint8_t>(slot + 1), 0, 0}, Kind::Fader,
+						g_sendEvents + static_cast<uint32_t>(g_directRouteControls) + static_cast<uint32_t>(slot),
+						on ? 1.0 : 0.0, 0.0, 1.0, {}});
+			}
 		// Lanes of one target play side by side, each its own points: lanes of one controller on several MIDI
 		// channels, which a MIDI track set to a channel plays on its own (rendersnapshot.cpp), as it plays the parts'
 		// events of several channels. The first takes the static value; a lane added below has none.
@@ -844,19 +864,20 @@ namespace gnubase::engine
 	{
 	}
 
-	void AutomationPlayer::setAutomation(std::unique_ptr<ChannelAutomation> automation)
+	void AutomationPlayer::setAutomation(std::unique_ptr<ChannelAutomation> automation, rt::BlockGenerations blocks)
 	{
 		automation->revision = ++m_revision;
 		const ChannelAutomation& old = m_automation.latest();
 		// What the audio thread heard last (m_heardPlayed), or may hear last before it plays this automation: the
-		// automation it plays now, read first, so that one it moved on from since is m_heardPlayed by then, and the
-		// newest, which it may still take; no other.
+		// automation it plays now, read first, so that one it moved on from since is m_heardPlayed by then, and those
+		// of the graphs a block may still run; no other.
+		const std::array<const ChannelAutomation*, 2> still = m_automation.kept(blocks);
 		const ChannelAutomation* used = m_automation.used();
 		const uint64_t heard = m_heardPlayed.load();
 		const auto heardSet = std::find_if(m_heardLanes.begin(), m_heardLanes.end(),
 			[heard](const HeardLanes& set) { return heard != 0 && set.revision == heard; });
 		const std::vector<PlayedLane>* heardLast = heardSet != m_heardLanes.end() ? &heardSet->lanes : nullptr;
-		std::array<const ChannelAutomation*, 2> mayHear{used, &old};
+		std::array<const ChannelAutomation*, 3> mayHear{still[0], still[1], used};
 		for (const ChannelAutomation*& other : mayHear)
 			if (other != nullptr && (other->silent || other->revision <= heard))
 				other = nullptr;
@@ -908,7 +929,8 @@ namespace gnubase::engine
 							   [&](const HeardLanes& set)
 							   {
 								   return set.revision != heard && set.revision != old.revision &&
-									   (used == nullptr || set.revision != used->revision);
+									   (used == nullptr || set.revision != used->revision) &&
+									   set.revision != still[0]->revision && set.revision != still[1]->revision;
 							   }),
 			m_heardLanes.end());
 		if (!automation->silent)
@@ -917,7 +939,7 @@ namespace gnubase::engine
 			set.revision = automation->revision;
 			std::copy_if(automation->lanes.begin(), automation->lanes.end(), std::back_inserter(set.lanes), revisioned);
 		}
-		m_automation.publish(std::move(automation));
+		m_automation.publish(std::move(automation), blocks);
 	}
 
 	void AutomationPlayer::play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
@@ -925,7 +947,7 @@ namespace gnubase::engine
 		graph::EventBuffer& plugins, uint32_t smoothing, graph::EventBuffer* sentAgain, ObjectId midiOutput,
 		bool chaseSendLevels) noexcept
 	{
-		const ChannelAutomation& automation = m_automation.acquire();
+		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
 		m_quiet = automation.quiet;
 		m_readingSends = automation.readingSends;
 		if (sentAgain != nullptr)
@@ -946,8 +968,7 @@ namespace gnubase::engine
 			return out;
 		};
 		// New automation, or a new source processor (e.g. another instrument) or plugin that hasn't had the values
-		// yet, or another MIDI destination: the automation may have reached the audio thread before the graph with
-		// the new processor.
+		// yet, or another MIDI destination, also where the automation is unchanged.
 		const size_t count = std::min(processors.size(), m_processors.size());
 		const bool newProcessors = midiOutput != m_midiOutput || count != m_processorCount ||
 			!std::equal(
@@ -970,7 +991,9 @@ namespace gnubase::engine
 				return programChanged;
 			if (lane.kind == Kind::Midi && lane.points.empty())
 				return programChanged || lane.revision > heard;
-			return changed || (chaseSendLevels && isSendAutomation(lane.target.type));
+			return changed ||
+				(chaseSendLevels &&
+					(isSendAutomation(lane.target.type) || lane.target.type == AutomationTargetType::DirectRoute));
 		};
 		// Not heard: a silent MIDI track, or an instrument track that is soloed out or disabled, whose sequencer may
 		// miss its parts' events too.
@@ -1456,35 +1479,38 @@ namespace gnubase::engine
 			m_sendLevels && m_chaseSendLevels);
 		if (context.frames != 0)
 			m_chaseSendLevels = false;
-		if (m_sendLevels)
+		// The source runs before every send node and direct routing switch, including when inserts separate it from
+		// the fader. Without a tap the switches' values are still kept, so that the gates of a first switch lane start
+		// at what plays; a new tap chases the send controls (tapSendLevels).
+		uint32_t frame = 0;
+		const auto fill = [&](uint32_t until) noexcept
 		{
-			// The source runs before every send node, including when inserts separate it from the fader.
-			uint32_t frame = 0;
-			const auto fill = [&](uint32_t until) noexcept
+			until = std::min(until, context.frames);
+			if (!m_sendLevels || until <= frame)
+				return;
+			for (size_t number = 0; number < static_cast<size_t>(m_sendLevels->channels()); ++number)
 			{
-				until = std::min(until, context.frames);
-				if (until <= frame)
-					return;
-				for (size_t number = 0; number < static_cast<size_t>(m_sendLevels->channels()); ++number)
-				{
-					ParameterRamp& ramp = m_state->sendLevels[number];
-					float* values = m_sendLevels->channel(static_cast<int>(number));
-					uint32_t at = frame;
-					while (at < until && ramp.length != 0)
-						values[at++] = static_cast<float>(ramp.next());
-					std::fill(values + at, values + until, static_cast<float>(ramp.value));
-				}
-				frame = until;
-			};
-			for (const graph::ProcessEvent& event : m_faderEvents)
-				if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter >= g_sendEvents &&
-					event.parameter < g_sendEvents + g_sendControls && event.offset < context.frames)
-				{
-					fill(event.offset);
-					m_state->sendLevels[event.parameter - g_sendEvents].set(event.parameterValue, event.ramp);
-				}
-			fill(context.frames);
-		}
+				ParameterRamp& ramp = m_state->sendLevels[number];
+				float* values = m_sendLevels->channel(static_cast<int>(number));
+				uint32_t at = frame;
+				while (at < until && ramp.length != 0)
+					values[at++] = static_cast<float>(ramp.next());
+				std::fill(values + at, values + until, static_cast<float>(ramp.value));
+			}
+			frame = until;
+		};
+		for (const graph::ProcessEvent& event : m_faderEvents)
+			if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter >= g_sendEvents &&
+				event.parameter < g_sendEvents + g_sendControls && event.offset < context.frames)
+			{
+				fill(event.offset);
+				const size_t control = event.parameter - g_sendEvents;
+				if (m_sendLevels)
+					m_state->sendLevels[control].set(event.parameterValue, event.ramp);
+				else if (control >= g_directRouteControls)
+					m_state->sendLevels[control].set(event.parameterValue, 0);
+			}
+		fill(context.frames);
 
 		if (m_monitoring && context.frames > 0)
 		{

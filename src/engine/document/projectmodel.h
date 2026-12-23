@@ -102,6 +102,10 @@ namespace gnubase::engine
 	// that play them, in every track version, to their new lengths, which must be positive (media.relink, #506).
 	void trimUsesToMedia(Project& project, CommandContext& context, const std::set<ObjectId>& media);
 
+	// Processed clips render from their source media file, so after a relink its length and sample rate must still
+	// match the rendered file the clip plays (pool.cpp).
+	void requireProcessedSourcesMatch(const Project& project);
+
 	// Changes the project's sample rate (projectmodel.cpp). Linear positions are in samples, so they are rescaled to
 	// keep their time, bounded to plus or minus time::g_maxPosition. Without context no events are emitted, for
 	// repairing a loaded project. The old rate must be finite and positive.
@@ -549,6 +553,18 @@ namespace gnubase::engine
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
 		// project.saved.
 		void saved(const std::string& file, CommandContext& context);
+		// project.newFiles: those of the files brought in (noteNewFiles) that are in the project folder's Audio or
+		// Freeze folder and are no kept files, sorted. None for a project without a file.
+		std::vector<std::string> newFiles() const;
+		// Remembers the media and freeze files that a recorded change brings into the project, if GNUbase wrote them
+		// (takeWrittenFile): a file that something else made is none of them. One written before the save or open is
+		// one only with a step the engine posted itself (internal), whose job or recorder may have written it.
+		void noteNewFiles(const ProjectChange& change, bool internal);
+		// Starts the new files over, as the project was saved or opened: none has been brought in since, and what the
+		// project uses is kept.
+		void resetNewFiles();
+		// Makes what the project uses now no new files, as a template that refers to them is saved.
+		void keepUsedFiles();
 		// Makes the file the first of the recent projects. False if the recent list couldn't be written.
 		bool remember(const std::string& file);
 		// The project of the template with this name. Throws CommandError if there is none or the name isn't a file
@@ -636,6 +652,8 @@ namespace gnubase::engine
 		std::string m_autoSaveSeriesName;
 		// For a project opened from the auto save of a project file, that file (project.location's autoSaveOf).
 		std::string m_autoSaveOf;
+		std::set<std::string> m_newFiles;            // brought in since the save or open (noteNewFiles), by path
+		std::set<std::string> m_keptFiles;           // no new files (keepUsedFiles), as fileKey names them
 		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one
 		std::shared_ptr<settings::Store> m_recent;   // the recent projects
 		AutomationUserSettings m_automationSettings; // the user's automation settings, not part of the project
@@ -699,6 +717,11 @@ namespace gnubase::engine
 		// sections: the channel's strip sections before the command, for its pre, eq and strip keys.
 		void writeChangedChannelAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
+		// Writes a direct routing switch of channel.set or parameter.set as points of the slots' lanes, on every
+		// channel the switch goes on to (reference manual p. 493). actives has each channel's active slots before the
+		// command, named the slots the command switches.
+		void writeDirectRouteSwitches(
+			Project& project, CommandContext& context, const std::map<ObjectId, uint8_t>& actives, uint8_t named);
 		// The same for bus.set's pre, eq and strip keys (#2339): sections is the bus's before the command.
 		void writeChangedBusAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
@@ -729,8 +752,8 @@ namespace gnubase::engine
 		// given, is a queued plugin gesture's end, which punches out where it happened (#70).
 		void releaseAutomationLane(Project& project, CommandContext& context, ObjectId track,
 			const AutomationTarget& target, const AutomationWrite* write = nullptr);
-		// Releases the controls channel.set names (volume, pan, panLeft, panRight, mute, sends' levels), or all of
-		// the channel's track's lanes when it names none.
+		// Releases the controls channel.set names (volume, pan, panLeft, panRight, mute, sends' levels, direct
+		// routing), or all of the channel's track's lanes when it names none.
 		void releaseChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
 		// Whether a queued write's stamp is from before a locate or arranger jump the transport has since made:
 		// such a write is dropped before it opens or extends a pass (#2541).

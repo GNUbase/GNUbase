@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace gnubase::time
 {
@@ -28,6 +29,8 @@ namespace gnubase::engine::graph
 		uint64_t locates = 0;
 		int64_t lapFrom = -1;
 		int64_t arrangerJumpFrom = -1;
+		// Not recording between a cycle's automatic punch out and the punch in that follows: the recording stays open.
+		bool punchedOut = false;
 	};
 
 	// A count-in before playback starts, during which the metronome clicks on a timeline of its own (#101): the
@@ -64,6 +67,9 @@ namespace gnubase::engine::graph
 		// The project's tempo map, for the tempo anywhere in the segments, or none: then tempo holds for the block.
 		const gnubase::time::TempoMap* tempoMap = nullptr;
 		bool cycle = false; // playback cycles between the locators: cycle mode is on, outside arranger mode
+		// The generation of the graph that runs: processors play the newest of what was made for it or an earlier one
+		// (rt::GenerationPublisher::acquire). Outside an engine's graphs, the newest.
+		uint64_t generation = std::numeric_limits<uint64_t>::max();
 	};
 
 	// An extra audio bus a node receives besides its main audio, a plugin's side-chain input: its channels, each

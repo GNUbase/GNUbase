@@ -196,6 +196,14 @@ namespace gnubase::engine
 					std::remove_if(channel.outputs.begin(), channel.outputs.end(),
 						[](const RenderTarget& target) { return target.kind == RenderTarget::Kind::None; }),
 					channel.outputs.end());
+				for (RenderDirectRoute& route : channel.directRoutes)
+				{
+					const auto& indices = route.target.kind == RenderTarget::Kind::Bus ? busses : channels;
+					route.target.index = indices.at(static_cast<size_t>(route.target.index));
+				}
+				channel.directRoutes.erase(std::remove_if(channel.directRoutes.begin(), channel.directRoutes.end(),
+											   [](const RenderDirectRoute& route) { return route.target.index < 0; }),
+					channel.directRoutes.end());
 				for (size_t i = 0; i < channel.midiSendOutputs.size(); ++i)
 					if (int& output = channel.midiSendOutputs[i]; output >= 0)
 					{
@@ -392,6 +400,98 @@ namespace gnubase::engine
 				{"mixdown.removeFormatPreset", 1,
 					"Removes a mixdown file format preset named name, including unreadable entries of that name. "
 					"No change to the project. Emits mixdown.formatPresetsChanged with the user's preset names.",
+					object({{"name", name}}, {"name"}), object(Json::object()), false},
+				[presets](CommandContext& context)
+				{
+					presets->remove(context.parameters().at("name").get<std::string>());
+					presets->announce(context);
+					return Json::object();
+				});
+		}
+
+		Json namingSchemeSchema()
+		{
+			return mixdownParameters().at("properties").at("namingScheme");
+		}
+
+		// A saved naming scheme (reference manual p. 1487) is what mixdown.export takes as namingScheme.
+		Json namingSchemeValue(const Json& value)
+		{
+			const std::string problem = validate(value, namingSchemeSchema());
+			if (!problem.empty())
+				throw std::invalid_argument(problem);
+			try
+			{
+				checkMixdownFormat({{"namingScheme", value}}, 48000.0);
+			}
+			catch (const CommandError& error)
+			{
+				throw std::invalid_argument(error.what());
+			}
+			return value;
+		}
+
+		void registerNamingSchemePresets(Engine& engine)
+		{
+			struct SchemePreset
+			{
+				std::string name;
+				Json rules;
+			};
+			static const std::vector<SchemePreset> none;
+			static const settings::Format format{"mixdown-naming-schemes", 1,
+				{{"mixdown.namingSchemes", "The user's audio mixdown naming schemes.", {{"type", "array"}},
+					Json::array()}},
+				{}};
+			const auto presets = std::make_shared<RulePresets<SchemePreset>>(
+				RulePresetKind<SchemePreset>{"mixdown.namingSchemes", &format, "mixdown naming scheme",
+					"mixdown.namingSchemesChanged", &none, [](const Json& value) { return value; }, namingSchemeValue,
+					"scheme"},
+				engine.profileDirectory());
+			const auto object = [](Json properties, Json required = Json::array())
+			{
+				return Json{{"type", "object"}, {"additionalProperties", false}, {"properties", std::move(properties)},
+					{"required", std::move(required)}};
+			};
+			const Json name = {{"type", "string"}, {"minLength", 1}};
+			const Json presetSchema =
+				object({{"name", name}, {"factory", {{"type", "boolean"}}}, {"scheme", namingSchemeSchema()}},
+					{"name", "factory", "scheme"});
+			engine.registerCommand(
+				{"mixdown.namingSchemes", 1,
+					"Lists the user's saved mixdown naming schemes (reference manual p. 1487), each with name, "
+					"factory (false) and scheme, which is what mixdown.export takes as namingScheme. Schemes belong "
+					"to the user and active profile, not to a project. file is their settings file (null in "
+					"memory), readOnly whether it is protected, and problems reports unreadable entries, which stay "
+					"in the file.",
+					object(Json::object()),
+					object({{"presets", {{"type", "array"}, {"items", presetSchema}}},
+							   {"file", {{"type", {"string", "null"}}}}, {"readOnly", {{"type", "boolean"}}},
+							   {"problems", {{"type", "array"}, {"items", {{"type", "string"}}}}}},
+						{"presets", "file", "readOnly", "problems"}),
+					true},
+				[presets](CommandContext&) { return presets->toJson(); });
+			engine.registerCommand(
+				{"mixdown.saveNamingScheme", 1,
+					"Saves scheme, in the form of mixdown.export's namingScheme, as the naming scheme named name, "
+					"replacing one of that name (names are unique). Changes no project and starts no export. Emits "
+					"mixdown.namingSchemesChanged with the user's scheme names.",
+					object({{"name", name}, {"scheme", namingSchemeSchema()}}, {"name", "scheme"}),
+					object({{"preset", presetSchema}}, {"preset"}), false},
+				[presets](CommandContext& context)
+				{
+					const Json& parameters = context.parameters();
+					const SchemePreset preset{
+						parameters.at("name").get<std::string>(), namingSchemeValue(parameters.at("scheme"))};
+					presets->save(preset);
+					presets->announce(context);
+					return Json{{"preset", presets->presetJson(preset, false)}};
+				});
+			engine.registerCommand(
+				{"mixdown.removeNamingScheme", 1,
+					"Removes the saved mixdown naming scheme named name, including an unreadable entry of that "
+					"name. No change to the project. Emits mixdown.namingSchemesChanged with the user's scheme "
+					"names.",
 					object({{"name", name}}, {"name"}), object(Json::object()), false},
 				[presets](CommandContext& context)
 				{
@@ -1346,6 +1446,7 @@ namespace gnubase::engine
 	void AudioEngine::registerMixdownCommands(Engine& engine)
 	{
 		registerFormatPresets(engine);
+		registerNamingSchemePresets(engine);
 		registerQueueCommands(engine);
 		engine.registerCommand(
 			{"mixdown.export", 2,

@@ -549,7 +549,7 @@
 		end
 	</script>
 </head>
-<body onshow="TrackImport.load(document)" data-i18n-document-title="import.title">
+<body data-i18n-help="help.dialog.trackImport" onshow="TrackImport.load(document)" data-i18n-document-title="import.title">
 	<dialog id="track-import-dialog">
 		<div class="dialog-titlebar" data-i18n="import.title"/>
 		<div class="row">

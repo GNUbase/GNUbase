@@ -107,6 +107,7 @@ namespace gnubase::engine
 			output.close();
 			if (!output)
 				throw std::runtime_error("can't write " + to.u8string());
+			noteWrittenFile(to);
 		}
 
 		// A range of sample frames in a file, and where it starts in the minimized file.
@@ -250,6 +251,8 @@ namespace gnubase::engine
 					continue;
 				}
 				usedMedia.insert(clip->second.media);
+				if (clip->second.sourceMedia != 0)
+					usedMedia.insert(clip->second.sourceMedia);
 				++clip;
 			}
 			for (auto media = project.media.begin(); media != project.media.end();)
@@ -263,6 +266,11 @@ namespace gnubase::engine
 		// sampler track does (#180), since a sampler's start, end and loop are shares of the whole file.
 		bool minimizable(const Project& project, ObjectId media)
 		{
+			// What offline processing renders is cut by its source's length, and a source is rendered from whole
+			// (#141).
+			for (const auto& [id, clip] : project.clips)
+				if ((clip.media == media && !clip.processes.empty()) || clip.sourceMedia == media)
+					return false;
 			bool events = false;
 			forEveryAudioEvent(project,
 				[&](const AudioEvent& event) { events = events || project.clips.at(event.clip).media == media; });
@@ -821,8 +829,11 @@ namespace gnubase::engine
 		};
 		std::vector<Plan> plans;
 		std::uintmax_t total = 1;
+		const std::set<ObjectId> superseded = project.supersededMedia(); // left out of the backup's file (#2831)
 		for (const auto& [id, media] : project.media)
 		{
+			if (superseded.count(id) != 0)
+				continue;
 			Plan plan{id, options.minimize && minimizable(project, id), 0};
 			if (plan.minimize)
 			{

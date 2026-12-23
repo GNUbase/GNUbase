@@ -1099,7 +1099,7 @@
 		end
 	</script>
 </head>
-<body onload="StudioSetup.load(document)" onunload="StudioSetup.close()"
+<body data-i18n-help="help.dialog.studioSetup" onload="StudioSetup.load(document)" onunload="StudioSetup.close()"
 	data-i18n-document-title="studioSetup.title">
 	<dialog id="studio-setup">
 		<div class="dialog-titlebar" data-i18n="studioSetup.title">Studio Setup</div>

@@ -1,0 +1,319 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Audio > Processes and Remove Processing (#2867, docs/features/offline-processing.md, reference manual pp. 575-595):
+     app::AppUi opens it with the document's attributes process (a type of clip.addProcess, or remove), events or clips
+     (ids) and, for the sample editor's range, start and end in clip frames. A process with settings asks for them, OK
+     applies it; one without starts at once. Its Lua runs clip.addProcess, or clip.removeProcess with all, for one
+     section after the other, since a running job fails when the project changes, and closes once all are done. A clip
+     that fails stops it with the job's error; OK goes on with that clip. Cancel, or closing it otherwise, cancels the
+     running job; the clips done before stay processed. -->
+<rml>
+<head>
+	<title>Audio Process</title>
+	<style>
+		dialog
+		{
+			width: 400dp;
+		}
+
+		#audio-process-clip, #audio-process-fields, .row
+		{
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.field
+		{
+			display: flex;
+			align-items: center;
+			height: 28dp;
+		}
+
+		.field .label
+		{
+			width: 200dp;
+		}
+
+		.field select, .field valuefield
+		{
+			width: 160dp;
+		}
+
+		.row
+		{
+			display: flex;
+		}
+
+		#audio-process-message
+		{
+			flex: 1;
+		}
+
+		.row button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script src="analysis-job.lua"/>
+	<script>
+		-- The dialog's state, in the UI's Lua. last keeps each process's last used settings (p. 576).
+		AudioProcess = {last = AudioProcess and AudioProcess.last or {}}
+		local dialog = AudioProcess
+
+		local function text(id)
+			return gnubase.ui.translate{id = id}
+		end
+
+		local function escape(value)
+			return (tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		-- The settings of each process that has some: a drop-down list with choices, a number with min and max, or a
+		-- check box. key is the setting it gives, id without one; when = {field, value} is what another must show.
+		local shape = {id = "shape", label = "audioProcess.curveShape", default = "linear",
+			choices = {{"linear", "autoFades.shapeLinear"}, {"exponential", "autoFades.shapeExponential"},
+				{"logarithmic", "autoFades.shapeLogarithmic"}, {"sCurve", "autoFades.shapeSCurve"},
+				{"equalPower", "autoFades.equalPower"}}}
+		local forms = {
+			fadeIn = {shape},
+			fadeOut = {shape},
+			gain = {{id = "gain", label = "audioProcess.gainDb", default = 0, min = -50, max = 20, step = 0.5, decimals = 2}},
+			invertPhase = {{id = "channels", label = "audioProcess.channels", default = "all",
+				choices = {{"all", "audioProcess.channelsAll"}, {"left", "audioProcess.channelsLeft"},
+					{"right", "audioProcess.channelsRight"}}}},
+			normalize = {
+				{id = "mode", label = "audioProcess.reference", default = "peak",
+					choices = {{"peak", "audioProcess.peak"}, {"loudness", "audioProcess.loudness"}}},
+				{id = "peak", key = "level", when = {"mode", "peak"}, label = "audioProcess.peakLevel", default = 0,
+					min = -50, max = 0, step = 0.5, decimals = 2},
+				{id = "loudness", key = "level", when = {"mode", "loudness"}, label = "audioProcess.loudnessLevel",
+					default = -23, min = -34, max = 0, step = 0.5, decimals = 2}},
+			pitchShift = {
+				{id = "semitones", label = "audioProcess.transpose", default = 0, min = -48, max = 48, step = 1,
+					decimals = 0},
+				{id = "cents", label = "audioProcess.fineTune", default = 0, min = -100, max = 100, step = 1, decimals = 0},
+				{id = "preset", label = "audioProcess.preset", default = "quality",
+					choices = {{"quality", "audioProcess.presetQuality"}, {"efficient", "audioProcess.presetEfficient"},
+						{"drums", "audioProcess.presetDrums"}, {"plucked", "audioProcess.presetPlucked"},
+						{"pads", "audioProcess.presetPads"}, {"vocals", "audioProcess.presetVocals"},
+						{"mix", "audioProcess.presetMix"}, {"solo", "audioProcess.presetSolo"}}},
+				{id = "formants", label = "audioProcess.formants", default = false}},
+			stereoFlip = {{id = "mode", label = "audioProcess.mode", default = "flipLeftRight",
+				choices = {{"flipLeftRight", "audioProcess.flipLeftRight"}, {"leftToStereo", "audioProcess.leftToStereo"},
+					{"rightToStereo", "audioProcess.rightToStereo"}, {"merge", "audioProcess.merge"},
+					{"subtract", "audioProcess.subtract"}}}},
+		}
+
+		local function element(document, id)
+			return document:GetElementById("audio-process-" .. id)
+		end
+
+		local function enable(target, on)
+			if on then
+				target:RemoveAttribute("disabled")
+			else
+				target:SetAttribute("disabled", "")
+			end
+		end
+
+		local function control(field, value)
+			local id = 'id="audio-process-' .. field.id .. '"'
+			if field.choices then
+				local options = {}
+				for _, choice in ipairs(field.choices) do
+					options[#options + 1] = '<option value="' .. choice[1] .. '"' .. (choice[1] == value and " selected" or "") ..
+						">" .. escape(text(choice[2])) .. "</option>"
+				end
+				return "<select " .. id .. ">" .. table.concat(options) .. "</select>"
+			elseif field.min then
+				return string.format('<valuefield %s value="%s" min="%s" max="%s" step="%s" decimals="%s"/>', id, value,
+					field.min, field.max, field.step, field.decimals)
+			end
+			return '<input type="checkbox" ' .. id .. (value and " checked" or "") .. "/>"
+		end
+
+		-- What the fields show, by id.
+		local function values(document)
+			local shown = {}
+			for _, field in ipairs(dialog.form) do
+				local target = element(document, field.id)
+				if field.choices then
+					shown[field.id] = tostring(target:GetAttribute("value") or field.default)
+				elseif field.min then
+					shown[field.id] = tonumber(tostring(target:GetAttribute("value"))) or field.default
+				else
+					shown[field.id] = target:HasAttribute("checked")
+				end
+			end
+			return shown
+		end
+
+		local function applies(field, shown)
+			return field.when == nil or shown[field.when[1]] == field.when[2]
+		end
+
+		-- The fields' change events also come while load fills them in; load calls this once they are all there.
+		function dialog.update(document)
+			if not dialog.filled then
+				return
+			end
+			local shown = values(document)
+			for _, field in ipairs(dialog.form) do
+				enable(element(document, field.id), applies(field, shown))
+			end
+		end
+
+		-- The sections to process, by clip and start. Sections of a clip that overlap, as shared copies of an event
+		-- have, become one, so that none is processed twice; Remove Processing takes each processed clip once.
+		local function sections(document)
+			local sources = analysisSources(document)
+			if dialog.process == "remove" then
+				local processed = {}
+				for _, clip in ipairs(gnubase.project.get().clips) do
+					processed[clip.id] = #clip.processes > 0
+				end
+				local clips = {}
+				for _, source in ipairs(sources) do
+					if processed[source.clip] then
+						processed[source.clip] = false
+						clips[#clips + 1] = source
+					end
+				end
+				return clips
+			end
+			table.sort(sources, function(a, b)
+				if a.clip ~= b.clip then return a.clip < b.clip end
+				return a.offset < b.offset
+			end)
+			local found = {}
+			for _, source in ipairs(sources) do
+				local previous = found[#found]
+				local finish = source.offset + source.length
+				if previous and previous.clip == source.clip and source.offset < previous.finish then
+					previous.finish = math.max(previous.finish, finish)
+				else
+					source.finish = finish
+					found[#found + 1] = source
+				end
+			end
+			return found
+		end
+
+		local function show(document)
+			local section = dialog.sections[dialog.index]
+			element(document, "clip").inner_rml = '<span data-i18n-user="">' .. escape(section.name) .. "</span>" ..
+				(#dialog.sections > 1 and " " .. escape(dialog.indexText[dialog.index]) or "")
+		end
+
+		-- Processes the section at index, and then the next one.
+		local function run(document)
+			local section = dialog.sections[dialog.index]
+			local command, parameters = gnubase.clip.removeProcess, {clip = section.clip, all = true}
+			if dialog.process ~= "remove" then
+				command = gnubase.clip.addProcess
+				parameters = {clip = section.clip, type = dialog.process, settings = dialog.settings,
+					start = section.offset, ["end"] = section.finish}
+			end
+			show(document)
+			dialog.job.start(command, parameters, function(ok, failure)
+				if not ok then
+					element(document, "message").inner_rml =
+						'<span data-i18n-user="">' .. escape(failure) .. "</span>"
+					enable(element(document, "ok"), true)
+				elseif dialog.index == #dialog.sections then
+					document:Close()
+				else
+					dialog.index = dialog.index + 1
+					run(document)
+				end
+			end)
+		end
+
+		function dialog.ok(document)
+			dialog.settings = nil
+			if #dialog.form > 0 then
+				local shown = values(document)
+				dialog.settings = {}
+				for _, field in ipairs(dialog.form) do
+					if applies(field, shown) then
+						dialog.settings[field.key or field.id] = shown[field.id]
+					end
+				end
+				dialog.last[dialog.process] = shown
+			end
+			enable(element(document, "ok"), false)
+			run(document)
+		end
+
+		function dialog.load(document)
+			dialog.process = tostring(document:GetAttribute("process"))
+			dialog.filled = false
+			dialog.index = 1
+			dialog.sections = sections(document)
+			if #dialog.sections == 0 then
+				document:Close()
+				return
+			end
+			-- Translated once here: looking strings up from a job event handler would dispatch events again.
+			dialog.indexText = {}
+			for index = 1, #dialog.sections do
+				dialog.indexText[index] = gnubase.ui.translate{id = "audioProcess.index",
+					arguments = {index = tostring(index), count = tostring(#dialog.sections)}}
+			end
+			local marker = "\1"
+			local progress = gnubase.ui.translate{id = "audioProcess.processing", arguments = {percent = marker}}
+			dialog.job = createAnalysisJob(function(shown)
+				element(document, "message").inner_rml = escape(shown)
+			end, {progress = function(data)
+				return (progress:gsub(marker, tostring(math.floor(data.progress * 100))))
+			end})
+			element(document, "title").inner_rml = escape(text("audioProcess." .. dialog.process))
+			dialog.form = forms[dialog.process] or {}
+			-- Only stereo audio has channels to choose (p. 591).
+			if dialog.process == "invertPhase" then
+				local stereo = false
+				for _, section in ipairs(dialog.sections) do
+					stereo = stereo or section.channels > 1
+				end
+				dialog.form = stereo and dialog.form or {}
+			end
+			show(document)
+			if #dialog.form == 0 then
+				dialog.ok(document)
+				return
+			end
+			local last = dialog.last[dialog.process] or {}
+			local fields = {}
+			for _, field in ipairs(dialog.form) do
+				local value = last[field.id]
+				if value == nil then
+					value = field.default
+				end
+				fields[#fields + 1] = '<div class="field"><span class="label">' .. escape(text(field.label)) .. "</span>" ..
+					control(field, value) .. "</div>"
+			end
+			element(document, "fields").inner_rml = table.concat(fields)
+			dialog.filled = true
+			dialog.update(document)
+		end
+
+		function dialog.close()
+			if dialog.job then
+				dialog.job.close()
+				dialog.job = nil
+			end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.audioProcess" onshow="AudioProcess.load(document)" onunload="AudioProcess.close()"
+	data-i18n-document-title="menu.audio.processes">
+	<dialog id="audio-process">
+		<div class="dialog-titlebar" id="audio-process-title" data-i18n="menu.audio.processes">Processes</div>
+		<div id="audio-process-clip"/>
+		<div id="audio-process-fields" onchange="AudioProcess.update(document)"/>
+		<div class="row">
+			<div id="audio-process-message"/>
+			<button id="audio-process-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="audio-process-ok" class="primary" onclick="AudioProcess.ok(document)" data-i18n="common.ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

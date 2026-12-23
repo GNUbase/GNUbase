@@ -6,6 +6,7 @@
 #include "ui/displays.h"
 #include "ui/keycommands.h"
 #include "ui/livereload.h"
+#include "ui/stringtable.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/ComputedValues.h>
@@ -110,14 +111,14 @@ namespace gnubase::ui
 
 		// Gives a movable strip's context menu the items that dock it at the window's top or bottom and, if it can,
 		// float it in a window of its own (#1322), above the menu's own items and checked at place, unless it has them.
-		void addDockItems(Rml::Element& menu, bool floats, const std::string& place)
+		void addDockItems(Rml::Element& menu, bool floats, const std::string& place, const StringTable& strings)
 		{
 			Rml::ElementDocument* document = menu.GetOwnerDocument();
 			if (document == nullptr || menu.QuerySelector("menuitem[strip-place]") != nullptr)
 				return;
 			Rml::Element* at = menu.GetFirstChild();
-			for (const auto& [where, label] : {std::pair<std::string, const char*>{"top", "Dock at Top"},
-					 {"bottom", "Dock at Bottom"}, {"floating", "Float in Window"}})
+			for (const auto& [where, id] : {std::pair<std::string, const char*>{"top", "docking.dockTop"},
+					 {"bottom", "docking.dockBottom"}, {"floating", "docking.float"}})
 			{
 				if (where == "floating" && !floats)
 					continue;
@@ -126,7 +127,7 @@ namespace gnubase::ui
 				item->SetAttribute("strip-place", where);
 				if (where == place)
 					item->SetAttribute("checked", "");
-				item->SetInnerRML(label);
+				item->SetInnerRML(Rml::StringUtilities::EncodeRml(strings.text(id)));
 				menu.InsertBefore(std::move(item), at);
 			}
 			menu.InsertBefore(document->CreateElement("menuseparator"), at);
@@ -268,11 +269,11 @@ namespace gnubase::ui
 		}
 	}
 
-	Docking::Docking(engine::Engine& engine, EngineBinding& binding, Shell& shell, std::filesystem::path panelWindow,
-		bool hiddenWindows)
-		: m_binding(binding), m_shell(shell), m_panelWindow(std::move(panelWindow)), m_hiddenWindows(hiddenWindows),
-		  m_reloadEvent(g_documentReloadEvent), m_closeEvent(g_dialogCloseEvent), m_sectionsEvent(g_sectionsAddedEvent),
-		  m_menuOpenEvent(g_menuOpenEvent)
+	Docking::Docking(engine::Engine& engine, EngineBinding& binding, Shell& shell, const StringTable& strings,
+		std::filesystem::path panelWindow, bool hiddenWindows)
+		: m_binding(binding), m_shell(shell), m_strings(strings), m_panelWindow(std::move(panelWindow)),
+		  m_hiddenWindows(hiddenWindows), m_reloadEvent(g_documentReloadEvent), m_closeEvent(g_dialogCloseEvent),
+		  m_sectionsEvent(g_sectionsAddedEvent), m_menuOpenEvent(g_menuOpenEvent)
 	{
 		const engine::Result layout = engine::Client(engine).call("settings.get", {{"key", "ui.layout"}});
 		if (layout.ok() && layout.value.at("value").is_object())
@@ -717,7 +718,7 @@ namespace gnubase::ui
 				Rml::Element* open = menu->AppendChild(document->CreateElement("menuitem"));
 				open->SetAttribute("action", "float");
 				open->SetAttribute("tabs", zoneName);
-				open->SetInnerRML("Open in Separate Window");
+				open->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("docking.openInWindow")));
 				menu->AppendChild(document->CreateElement("menuseparator"));
 			}
 			for (const Panel& panel : m_panels)
@@ -878,12 +879,12 @@ namespace gnubase::ui
 				continue;
 			Rml::Element* grip = element->InsertBefore(document->CreateElement("div"), element->GetFirstChild());
 			grip->SetClass("strip-grip", true);
-			grip->SetAttribute("title", "Drag to the Top or Bottom");
+			grip->SetAttribute("title", m_strings.text("docking.gripTip"));
 			changed = true;
 			// Its context menu, also one that came with the content, such as the transport bar's setup pane.
 			if (const std::string menu = attribute(*element, "contextmenu"); !menu.empty())
 				if (Rml::Element* found = document->GetElementById(menu))
-					addDockItems(*found, info->create != nullptr, stripPlace(window, info->id));
+					addDockItems(*found, info->create != nullptr, stripPlace(window, info->id), m_strings);
 		}
 		if (movable && attached.stripDrop.get() == nullptr)
 		{
@@ -1069,15 +1070,22 @@ namespace gnubase::ui
 
 	std::vector<std::string> Docking::shownTabs(const std::string& window, const std::string& name) const
 	{
-		const std::vector<std::string> hidden = strings(find(m_layout, {"windows", window, "zones", name, "hidden"}));
 		std::vector<std::string> result;
 		for (const std::string& id : tabs(window, name))
 		{
 			const Json* floating = find(m_layout, {"panels", id, "floating"});
-			if (!contains(hidden, id) && (floating == nullptr || !floating->is_boolean() || !floating->get<bool>()))
+			if (!tabHidden(*panel(id)) && (floating == nullptr || !floating->is_boolean() || !floating->get<bool>()))
 				result.push_back(id);
 		}
 		return result;
+	}
+
+	bool Docking::tabHidden(const Panel& panel) const
+	{
+		if (contains(strings(find(m_layout, {"windows", panel.window, "zones", panel.zone, "hidden"})), panel.id))
+			return true;
+		const Json* shown = find(m_layout, {"panels", panel.id, "tabShown"});
+		return panel.hidden && (shown == nullptr || !shown->is_boolean() || !shown->get<bool>());
 	}
 
 	void Docking::showTab(const std::string& id)
@@ -1129,6 +1137,7 @@ namespace gnubase::ui
 		if (hidden)
 			list.push_back(id);
 		json["hidden"] = list;
+		m_layout["panels"][id]["tabShown"] = !hidden;
 		save();
 		apply();
 	}
@@ -1382,6 +1391,7 @@ namespace gnubase::ui
 			hidden.erase(std::remove(hidden.begin(), hidden.end(), id), hidden.end());
 			json["hidden"] = hidden;
 		}
+		m_layout["panels"][id]["tabShown"] = true;
 		json["active"] = id;
 		json["visible"] = true;
 		save();
@@ -1737,8 +1747,7 @@ namespace gnubase::ui
 		for (Rml::Element* item : elements(*document, "menuitem[tab]"))
 		{
 			const Panel* tab = panel(attribute(*item, "tab"));
-			const bool shown = tab != nullptr &&
-				!contains(strings(find(m_layout, {"windows", window, "zones", tab->zone, "hidden"})), tab->id);
+			const bool shown = tab != nullptr && !tabHidden(*tab);
 			if (shown)
 				item->SetAttribute("checked", "");
 			else
@@ -2102,7 +2111,7 @@ namespace gnubase::ui
 			}
 		if (Rml::Element* own = ownMenu.empty() ? nullptr : document.GetElementById(ownMenu))
 		{
-			addDockItems(*own, true, "floating");
+			addDockItems(*own, true, "floating", m_strings);
 			content->SetAttribute("contextmenu", ownMenu);
 		}
 		else if (const Rml::Element* menu = document.GetElementById("strip-menu"))

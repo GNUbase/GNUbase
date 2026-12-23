@@ -70,7 +70,12 @@ elements, and mouse and keyboard input. [mcp.md](../mcp.md#ui-tools) is the guid
   (`ui::dropFiles`: a `filedrop` event with the files, their count and the point), e.g. audio files on the event display
   to import them. Clicks, presses, moves, drags and wheel turns can hold modifiers, e.g. Shift for a fine drag. Keys are
   pressed and released with modifiers; they don't type text, which `ui_text` sends as text input, as the OS's text input
-  does after a key press. A key that no element uses runs its key command, as the user's does
+  does after a key press. The app gets text only while the window's text input is on, which it is while a text field has
+  the focus, so `ui_text` fails while it is off and types nothing, naming the element with the focus: a test can't pass
+  by typing into an element that a user can't type into (#2863). The characters aren't checked: a test can send control
+  characters that a keyboard never sends as text. `ui_text` asks the window system (`WindowSystem::textInputActive`),
+  which in the app, and in UI tests with SDL windows, is SDL's own state; tests with the fake window system have it from
+  the same RmlUi text input handler calls. A key that no element uses runs its key command, as the user's does
   ([key-commands.md](key-commands.md)). Each input tool answers with the element under the mouse or with the focus, so a
   client sees what it hit. After each input, outside the shell's steps, the shell's input handler runs
   (`Shell::inputHandled`): the app updates its main menu's items there, so the DOM that `ui_dom` reads next shows what

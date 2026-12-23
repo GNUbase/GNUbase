@@ -171,6 +171,19 @@ namespace
 			return app.waitUntil([&] { return values("length") == expected; });
 		}
 
+		// The part's controller event positions, sorted.
+		std::vector<int64_t> controllerPositions()
+		{
+			const Json project = app.call("project.get");
+			std::vector<int64_t> found;
+			for (const Json& each : project.at("midiParts"))
+				if (each.at("id") == part)
+					for (const Json& controller : each.at("controllers"))
+						found.push_back(controller.at("position").get<int64_t>());
+			std::sort(found.begin(), found.end());
+			return found;
+		}
+
 		Json settings() { return app.call("quantize.get").at("settings"); }
 
 		bool hasPreset(const std::string& name)
@@ -511,6 +524,39 @@ TEST_CASE("the quantize panel's Apply, Reset and Auto Apply quantize the selecte
 	f.click("menuitem[grid=\"1/8\"]");
 	f.app.shell().step(std::chrono::milliseconds(50));
 	CHECK(f.startsAre({26 * g_unit, 50 * g_unit, 73 * g_unit}));
+}
+
+TEST_CASE("the quantize panel's Move MIDI Controllers moves controllers with the notes", "[ui]")
+{
+	Fixture f;
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 28 * g_unit}, {"number", 1}, {"value", 0.5}, {"channel", 0}},
+					{{"position", 48 * g_unit}, {"number", 1}, {"value", 0.5}, {"channel", 0}}}}});
+	REQUIRE(added.at("controllers").size() == 2);
+	REQUIRE(f.app.waitUntil([&] { return f.controllerPositions().size() == 2; }));
+	f.display.select({f.part});
+	f.openPanel();
+	REQUIRE(f.app.waitUntil([&] { return f.shown("#quantize-move-controllers"); }));
+	CHECK(!f.hasClass("#quantize-move-controllers", "checked"));
+	f.click("#quantize-move-controllers");
+	CHECK(f.app.waitUntil([&] { return f.settings().at("moveControllers") == true; }));
+	CHECK(f.app.waitUntil([&] { return f.hasClass("#quantize-move-controllers", "checked"); }));
+
+	f.click("#quantize-apply");
+	CHECK(f.startsAre({24 * g_unit, 48 * g_unit, 72 * g_unit}));
+	CHECK(f.app.waitUntil([&] { return f.controllerPositions() == std::vector<int64_t>{26 * g_unit, 48 * g_unit}; }));
+	f.click("#quantize-reset");
+	CHECK(f.startsAre({26 * g_unit, 50 * g_unit, 73 * g_unit}));
+	CHECK(f.app.waitUntil([&] { return f.controllerPositions() == std::vector<int64_t>{28 * g_unit, 48 * g_unit}; }));
+
+	// Settings changed by another client show in the panel, and with the setting off the controllers stay put.
+	f.app.call("quantize.set", {{"settings", {{"moveControllers", false}}}});
+	CHECK(f.app.waitUntil([&] { return !f.hasClass("#quantize-move-controllers", "checked"); }));
+	f.click("#quantize-apply");
+	CHECK(f.startsAre({24 * g_unit, 48 * g_unit, 72 * g_unit}));
+	CHECK(f.app.waitUntil([&] { return f.controllerPositions() == std::vector<int64_t>{28 * g_unit, 48 * g_unit}; }));
 }
 
 TEST_CASE("the toolbar's quantize section applies, chooses presets, switches soft quantize and opens the panel", "[ui]")

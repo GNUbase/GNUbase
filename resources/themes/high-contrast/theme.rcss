@@ -647,9 +647,13 @@
 	{
 		background-color: #000000;
 	}
-	.event-display .project-cursor, .list-editor .project-cursor
+	.event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor
 	{
 		background-color: #ffffff;
+	}
+	.event-display .punch-handle
+	{
+		background-color: #ff8c8c;
 	}
 	.event-display .step-input-cursor, .event-display .step-input-handle
 	{

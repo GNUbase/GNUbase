@@ -6,7 +6,7 @@
 	<title>Rendering Audio</title>
 	<link type="text/rcss" href="../styles/render-progress.rcss"/>
 </head>
-<body data-i18n-document-title="render.progressTitle">
+<body data-i18n-help="help.dialog.renderProgress" data-i18n-document-title="render.progressTitle">
 	<dialog id="render-progress-dialog">
 		<div class="dialog-titlebar" data-i18n="render.progressTitle"/>
 		<div class="row" id="render-progress-message" data-i18n="render.progressMessage"/>

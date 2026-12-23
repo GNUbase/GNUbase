@@ -16,13 +16,15 @@ A clip's `warp` (`ClipWarp` in `document.h`), saved with the clip in `gnubase.js
 | `gridStart` | The clip frame of beat 0; may be negative when a definition from project tempo starts before the audio |
 | `beats` | Beats (quarters from the grid start) that Auto Adjust or Manual Adjust put elsewhere than the tempo would: `beat` and `frame` |
 | `markers` | Free warp markers: the audio at clip frame `position` plays where clip frame `target` would without it |
+| `stretch` | How many times as long the clip plays, on top of the others (0.25 to 4, 1 unstretched): Sizing Applies Time Stretch sets it (#2872) |
 | `preset` | The time stretch algorithm preset of real-time warping |
 
-A clip is warped while it is in musical mode or has warp markers. Where an event of a warped clip plays its clip frame
+A clip is warped while it is in musical mode, has warp markers or is stretched. Where an event of a warped clip plays its clip frame
 f (`warpedOffset` in `src/engine/document/warp.cpp`): the markers map f to a clip frame w, linearly between them and
 the clip's ends; without musical mode, w plays at the event's start plus (w - w at the event's offset) at the clip's
 sample rate; in musical mode the definition grid maps w to beats (linearly between the beats edited, at the clip's
-tempo beyond them), and the beats after the event's start play where the project's tempo puts them. An event's
+tempo beyond them), and the beats after the event's start play where the project's tempo puts them. `stretch`
+multiplies the distance from the event's start, in samples or in musical mode in beats. An event's
 length stays in clip frames; its end on the timeline (`eventSpan`) follows the warp, so overlaps, crossfades and
 playback see where it really ends. Every conversion between timeline positions and clip frames goes through
 `eventSamples` and `eventFrames` (`fadeedits.cpp`), which follow the warp: splitting, sizing (sizing that moves the
@@ -50,6 +52,23 @@ project's at the start of the first event that plays it on the active track vers
 walks the events once for all clips, as `definitionTempo` does for one clip, both through the same rule. The audio part
 editor maps a drag's press through the clip's `definitionTempo` ([audio-part-editor.md](audio-part-editor.md)).
 
+## Stretch
+
+`event.resize` with mode `timeStretch` ([parts-and-events.md](parts-and-events.md)) sets a clip's `stretch` so that the
+event's section of it ends where the edge is dragged to (`stretchRoom`), in ticks for a clip in musical mode, whose event
+then still follows the tempo. The edges are whole samples, the audio's length often isn't: the clip keeps its stretch,
+or gets none, when that ends the event on the same sample, so an edge that doesn't move changes nothing and an event
+sized back plays unstretched. A size in the clip's own unit (ticks in musical mode, else samples) changes the stretch by
+exactly that much, not by where the rounded edges lie. So events sized alike get the same stretch and go on sharing the
+clip wherever in a sample they start, and an edge may end up a sample or two from where it was asked for; in the other
+unit they get no stretch when that ends them within two samples of it, else the stretch of the first. The clip's tempo
+stays that of its audio: a stretched clip without a tempo of its own has the project's times the stretch
+(`definitionTempo`), the tempo that, stretched, plays at the project's. Turning musical mode on (`clip.setWarp`) sets
+`stretch` back to 1, so such a clip plays on unchanged and one with a tempo follows the project's; Set Definition from
+Tempo takes the stretch into the definition too. `event.unstretch` removes the stretch, `clip.removeWarpMarkers` leaves
+it. The limits of a section between warp markers count the stretch. Sizing stops where a section would leave them, with
+what the tempo stretches the section by in musical mode and without.
+
 ## DAWproject
 
 `project.xml` gives a warped event's clip a `Warps` element: its `Audio` and `Warp` points from its warp map where the
@@ -64,11 +83,11 @@ stays when the tempo changes later, as a MIDI file import may change it ([file-i
 A project from another application, or without `gnubase.json`, gets the points of a `Warps` element in a clip of the
 event's own (`readWarps` in `dawproject.cpp`): in beats musical mode, with beat 0 of the definition at the content's
 first whole beat in the audio, the tempo of that beat and edited beats where the content's tempo bends; in seconds free
-warp markers, which keep the first point's audio where it is. Points GNUbase can't play, such as a stretch of the whole
-clip in seconds (the clip's ends stay put with markers), sections beyond the real-time range or a `playStart` and
-`duration` whose audio isn't within the file, leave the event unwarped, as before. The event's fades keep what they
-played for, within its `fadeRoom`. Events of the same file whose warps come out the same share one clip, and when no
-event plays the file unwarped, that is the file's own clip, so the pool gets no unused clips.
+warp markers, which keep the first point's audio where it is. The import doesn't take a stretch of the whole clip in
+seconds yet (#2975; the clip's ends stay put with markers). Such points, sections beyond the real-time range or a
+`playStart` and `duration` whose audio isn't within the file leave the event unwarped, as before. The event's fades
+keep what they played for, within its `fadeRoom`. Events of the same file whose warps come out the same share one clip,
+and when no event plays the file unwarped, that is the file's own clip, so the pool gets no unused clips.
 
 ## Engine commands
 
@@ -83,7 +102,7 @@ Each is one undo step and emits `clip.changed`, except `event.flatten`, which em
 | `clip.addWarpMarker`, `clip.setWarpMarker` | Inserts a warp marker at `position` playing at `target`, moves one; markers can't pass each other, and no section between two markers, or a marker and the clip's ends, may play more than 4 times or less than a quarter as long, the real-time stretcher's range (`checkMarkers`, which warp quantizing and `event.pasteWarpMarkers` keep to as well). A section the edit leaves playing as it did, give or take the half frame a marker inserted on it is rounded by, may stay beyond the range, so a clip from a project saved before the range was checked still takes edits elsewhere | pp. 654-656 |
 | `audioEvent.addWarpMarker` | Inserts a marker under the audio event at `position` and moves it to `to`, both project sample positions, through its musical mode, definition and existing markers; returns the clip's id and warp | p. 1467 |
 | `clip.removeWarpMarkers` | Removes those at `positions`, or all (Reset: musical mode and the definition stay) | p. 656 |
-| `event.unstretch` | Unstretch Audio: musical mode off and no markers in the events' clips | pp. 657-658 |
+| `event.unstretch` | Unstretch Audio: musical mode off, no markers and no stretch in the events' clips | pp. 657-658 |
 | `event.flatten` | Flatten Real Time Processing: renders each event of a warped clip as it plays now (with `preset`, default the clip's) with its clip's fades into a 32-bit float WAV file in the project's media folder, and makes the event play a new clip of it; its own fades keep their lengths. When an event fails, the files rendered for the others go | p. 657 |
 
 MCP and Lua get them from the command registry ([Lua API reference](../api-reference.md), [mcp.md](../mcp.md)).
@@ -163,7 +182,7 @@ warp (`playedLength`), its waveform stretched evenly over it, and its fade handl
 
 The Definition section's rulers, Grid Resolution and the bars and beats fields, and Manual Adjust's gestures in the
 display (the engine has them: `clip.adjustGrid`); the Warping Algorithm pop-up and the Flatten dialog's preset (the
-engine takes `preset`); Swing; Stretch to Project Tempo and Sizing Applies Time Stretch; Free Warp snapping to
+engine takes `preset`); Swing; Stretch to Project Tempo; Free Warp snapping to
 hitpoints, warp markers and zero crossings, several markers removed by a rectangle, and Free Warp for several clips at
 once (the project window's time warp tool has Free Warp, [time-warp.md](time-warp.md)); the note and warp icons on
 events and the pool's Musical Mode column; the tempo of loops with embedded tempo on import; the sample editor's
@@ -204,6 +223,8 @@ with their own tempo, without one, used by two events at different tempos and un
 tempos in one pass, much faster than calling `definitionTempo` per clip on a project with 3000 clips and events; musical
 mode and warp markers through `project.xml`'s `Warps` alone, playing as before and musical mode still following the
 tempo, `Warps` whose audio isn't within the file, and two events of a file sharing its clip with a fade longer than the
-clip; 4 warped events on the quality preset playing in real time without dropouts (`[realtime]`).
+clip; 4 warped events on the quality preset playing in real time without dropouts (`[realtime]`); an event sized with
+time stretch playing slower at the same pitch, also after a load, and unstretched again; the stretch with warp markers
+and their limits, in musical mode with a tempo change, taken into the clip's tempo and into a definition from the tempo.
 `tests/sampleeditor_ui_tests.cpp`: Musical Mode, the Audio Tempo field, Auto Adjust, Free Warp's drags and removal,
 Reset, Unstretch Audio from the Audio menu and Flatten.

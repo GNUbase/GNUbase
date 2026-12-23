@@ -334,6 +334,7 @@ namespace gnubase::engine
 								for (const std::string& file : written)
 									outputs.push_back(Json::array({file}));
 								import["outputs"] = std::move(outputs);
+								import["written"] = true; // the files are new, also those written before a save
 								Json result = job.command("audioFile.finishImport", import);
 								result["files"] = written;
 								return result;

@@ -29,8 +29,8 @@ project or undo.
 | Time Warp (`timeWarp`) | Free Warp: a warp marker on the audio event there | Warp Grid: the musical position pressed plays where it is released; Free Warp: a warp marker moved there ([time-warp.md](time-warp.md)) | | pp. 1465-1467 |
 | Color (`color`) | Gives the event the tool's color, or the selection if the event is in it; Alt takes the event's color; Ctrl/Cmd opens the Choose Event Color pane for it ([colors.md](colors.md)) | | | pp. 114-115 |
 
-- **Modes.** The object selection tool sizes normally or with sizing moves contents (`setSizingMovesContents`);
-  sizing applies time stretch waits for time stretching (M11). The line tool has the modes line, parabola, sine,
+- **Modes.** The object selection tool sizes normally, with sizing moves contents or with sizing applies time stretch
+  (`setSizing`, [parts-and-events.md](parts-and-events.md)). The line tool has the modes line, parabola, sine,
   triangle and square (`setLineMode`, the root's attribute `line-mode`); it draws on automation tracks
   ([automation-tracks.md](automation-tracks.md)), as do the object selection, draw and erase tools there, and does
   nothing on parts and events. The play tool has the modes play and
@@ -147,7 +147,8 @@ setting, and the widget library opens the one the keys ask for ([widgets.md](wid
 
 The key editor (and with it the drum editor), the audio part editor and the sample editor have toolboxes of their own,
 `#key-editor-toolbox`, `#ape-toolbox` and `#se-toolbox`, with their toolbars' tools; a right click in each display opens
-the toolbox by the same setting. `ui::Toolbox` (`src/ui/toolbox.h`) builds the menu and follows the setting for all of
+the toolbox by the same setting, and the key editor's other right click its note context menu
+([key-editor.md](key-editor.md)). `ui::Toolbox` (`src/ui/toolbox.h`) builds the menu and follows the setting for all of
 them ([key-editor.md](key-editor.md), [audio-part-editor.md](audio-part-editor.md),
 [sample-editor.md](sample-editor.md)).
 

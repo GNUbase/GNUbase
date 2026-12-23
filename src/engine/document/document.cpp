@@ -73,6 +73,17 @@ namespace gnubase::engine
 				text.begin() + 1, text.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
 	}
 
+	std::set<ObjectId> Project::supersededMedia() const
+	{
+		std::set<ObjectId> superseded = replacedMedia;
+		for (const auto& [id, clip] : clips)
+		{
+			superseded.erase(clip.media);
+			superseded.erase(clip.sourceMedia);
+		}
+		return superseded;
+	}
+
 	std::vector<ObjectId> Project::trackOrder() const
 	{
 		std::vector<ObjectId> order;
@@ -96,10 +107,12 @@ namespace gnubase::engine
 
 	void renumber(Project& project, MidiPart& part)
 	{
+		std::map<ObjectId, ObjectId> noteIds;
 		std::map<ObjectId, Note> notes;
 		for (auto& [id, note] : part.notes)
 		{
 			note.id = project.newId();
+			noteIds[id] = note.id;
 			notes[note.id] = note;
 		}
 		part.notes = std::move(notes);
@@ -107,6 +120,14 @@ namespace gnubase::engine
 		for (auto& [id, controller] : part.controllers)
 		{
 			controller.id = project.newId();
+			if (controller.quantizeOrigin)
+			{
+				const auto found = noteIds.find(controller.quantizeOrigin->note);
+				if (found != noteIds.end())
+					controller.quantizeOrigin->note = found->second;
+				else
+					controller.quantizeOrigin.reset();
+			}
 			controllers[controller.id] = std::move(controller);
 		}
 		part.controllers = std::move(controllers);
@@ -235,10 +256,10 @@ namespace gnubase::engine
 			static_cast<double>(time::g_maxPosition) / std::max(project.sampleRate, g_lowestSampleRate));
 	}
 
-	bool signatureTrackLocked(const Project& project)
+	bool trackLocked(const Project& project, TrackType type)
 	{
 		return std::any_of(project.trackById.begin(), project.trackById.end(),
-			[](const auto& entry) { return entry.second.type == TrackType::Signature && entry.second.lock; });
+			[type](const auto& entry) { return entry.second.type == type && entry.second.lock; });
 	}
 
 	int64_t longestPosition(const Project& project, time::TimeBase base)
@@ -516,6 +537,21 @@ namespace gnubase::engine
 			routing.actives = 1;
 		else if (!routing.summing && (routing.actives & (routing.actives - 1)) != 0)
 			routing.actives = static_cast<uint8_t>(routing.actives & static_cast<uint8_t>(-routing.actives));
+	}
+
+	bool switchDirectRoute(Channel& channel, size_t slot, bool on)
+	{
+		const auto bit = static_cast<uint8_t>(1u << slot);
+		if (on && (slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1]) == 0)
+			return false;
+		if (on && !channel.directRouting.summing)
+			channel.directRouting.actives = 0;
+		if (on)
+			channel.directRouting.actives |= bit;
+		else
+			channel.directRouting.actives &= static_cast<uint8_t>(~bit);
+		normalizeDirectRouting(channel.directRouting);
+		return true;
 	}
 
 	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel)

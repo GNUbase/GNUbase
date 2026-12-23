@@ -34,22 +34,22 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-help="help.dialog.mapToChordTrack" data-i18n-document-title="chordTrack.mapTitle">
 	<dialog id="map-to-chord-track-dialog">
-		<div class="dialog-titlebar">Map to Chord Track</div>
+		<div class="dialog-titlebar" data-i18n="chordTrack.mapTitle">Map to Chord Track</div>
 		<div class="row">
-			<label for="map-chord-mode">Mapping Mode</label>
+			<label for="map-chord-mode" data-i18n="chordTrack.mappingMode">Mapping Mode</label>
 			<select id="map-chord-mode">
-				<option value="chordsAndScales" selected="">Chords &amp; Scales</option>
-				<option value="chords">Chords</option>
-				<option value="scales">Scales</option>
-				<option value="rootNotes">Root Notes</option>
-				<option value="voicings">Voicings</option>
+				<option value="chordsAndScales" selected="" data-i18n="chordTrack.chordsAndScales">Chords &amp; Scales</option>
+				<option value="chords" data-i18n="chordTrack.chords">Chords</option>
+				<option value="scales" data-i18n="chordTrack.scales">Scales</option>
+				<option value="rootNotes" data-i18n="chordTrack.rootNotes">Root Notes</option>
+				<option value="voicings" data-i18n="chordTrack.voicings">Voicings</option>
 			</select>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="map-to-chord-track" class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="map-to-chord-track" class="primary" result="ok" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

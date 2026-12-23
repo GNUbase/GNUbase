@@ -265,6 +265,8 @@ namespace gnubase::engine
 					return 0;
 				Clip clip = original->second;
 				clip.media = media(clip.media);
+				if (clip.sourceMedia != 0)
+					clip.sourceMedia = media(clip.sourceMedia);
 				for (const auto& [mine, other] : m_to.clips)
 					if (sameClip(clip, other))
 						return m_clips[id] = mine;
@@ -1600,7 +1602,8 @@ namespace gnubase::engine
 				"patch (program and bank) only the channel or only the patch (p. 238), the other left at its default, "
 				"which loading the preset leaves as the track has it; without it both. Refused without a MIDI track "
 				"among tracks. Changes nothing in the project. "
-				"Returns the preset's file and the media files that are missing.",
+				"Announces track.presetsChanged with name. Returns the preset's file and the media files that are "
+				"missing.",
 				objectSchema({{"tracks", idsSchema}, {"name", stringSchema},
 								 {"keep", {{"type", "string"}, {"enum", {"channel", "patch"}}}}},
 					{"tracks", "name"}),
@@ -1648,6 +1651,7 @@ namespace gnubase::engine
 				}
 				const fs::path file = presetFile(engine, name);
 				Json missing = save(preset, file, true); // with the samples (#1503)
+				context.emit("track.presetsChanged", {{"name", name}});
 				return Json{{"file", file.u8string()}, {"missing", std::move(missing)}};
 			});
 		engine.registerCommand(
@@ -1696,6 +1700,52 @@ namespace gnubase::engine
 					presets.push_back(std::move(entry));
 				}
 				return Json{{"presets", std::move(presets)}};
+			});
+		engine.registerCommand(
+			{"track.renamePreset", 1,
+				"Renames the user track preset name to newName, which no other preset may have. Changes no project or "
+				"history. Announces track.presetsChanged with newName as name.",
+				objectSchema({{"name", stringSchema}, {"newName", stringSchema}}, {"name", "newName"}),
+				objectSchema(Json::object()), false},
+			[&engine](CommandContext& context)
+			{
+				const auto name = context.parameters().at("name").get<std::string>();
+				const auto newName = context.parameters().at("newName").get<std::string>();
+				const std::string problem = pathNameProblem(name);
+				require(problem.empty(), problem);
+				std::error_code error;
+				const fs::path file = presetFile(engine, name);
+				require(fs::is_regular_file(file, error), "there is no track preset " + name);
+				const std::string targetProblem = fileNameProblem(newName);
+				require(targetProblem.empty(), targetProblem);
+				const fs::path renamed = presetFile(engine, newName);
+				if (name == newName)
+					return Json::object();
+				// Where the file system ignores letter case, a change of case only finds the preset itself.
+				require(!fs::exists(renamed, error) || fs::equivalent(file, renamed, error),
+					"there already is a track preset " + newName);
+				fs::rename(file, renamed, error);
+				require(!error, "cannot rename the track preset: " + error.message());
+				context.emit("track.presetsChanged", {{"name", newName}});
+				return Json::object();
+			});
+		engine.registerCommand(
+			{"track.removePreset", 1,
+				"Removes the user track preset name from the library. Changes no project or history. Announces "
+				"track.presetsChanged with name.",
+				objectSchema({{"name", stringSchema}}, {"name"}), objectSchema(Json::object()), false},
+			[&engine](CommandContext& context)
+			{
+				const auto name = context.parameters().at("name").get<std::string>();
+				const std::string problem = pathNameProblem(name);
+				require(problem.empty(), problem);
+				const fs::path file = presetFile(engine, name);
+				std::error_code error;
+				require(fs::is_regular_file(file, error), "there is no track preset " + name);
+				fs::remove(file, error);
+				require(!error, "cannot remove the track preset: " + error.message());
+				context.emit("track.presetsChanged", {{"name", name}});
+				return Json::object();
 			});
 		model.addEdit(engine,
 			{"track.loadPreset", 1,

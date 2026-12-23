@@ -577,7 +577,7 @@ namespace gnubase::engine
 		std::vector<SideChainSource> sideChain = {};
 		// A/B settings (reference manual pp. 565-566): while settingsB, state and parameters are the B settings
 		// and otherState and otherParameters the A ones, else the other way round; none until the first switch,
-		// which starts B as a copy of A.
+		// which starts B as a copy of A, or plugin.applyCompare, which makes both from the current settings.
 		bool settingsB = false;
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::shared_ptr<const std::vector<uint8_t>> otherState = {};
@@ -585,6 +585,13 @@ namespace gnubase::engine
 		// The inactive bank's reported parameter values, kept so that a switch shows them before the plugin reports
 		// again (not part of the project's meaning, but saved so that a loaded project switches alike).
 		std::map<uint32_t, SlotParameterValue> otherValues;
+	};
+
+	// The keys a plugin instrument names (NoteNames), as it reported them (plugin.parameters).
+	struct InstrumentNoteNames
+	{
+		std::string plugin; // whose they are: names of an instrument the channel no longer plays don't count
+		std::map<int, std::string> names; // by key, 0-127
 	};
 
 	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it (docs/plugin-api.md,
@@ -798,7 +805,8 @@ namespace gnubase::engine
 	// How a clip's audio is warped in real time (#144, docs/features/warp.md). Its definition is its tempo (BPM of
 	// quarter notes; 0 until one is set or musical mode is turned on), beats per bar, the clip frame of its first beat
 	// and the beats edited from there. In musical mode its beats follow the project's tempo. Its warp markers move
-	// sections of its audio in time. preset is the time stretch algorithm (dsp::stretchPresetNames()).
+	// sections of its audio in time. stretch is how many times as long all of it plays, on top of the others: sizing an
+	// event applies it (#2872). preset is the time stretch algorithm (dsp::stretchPresetNames()).
 	struct ClipWarp
 	{
 		bool musical = false;
@@ -807,11 +815,26 @@ namespace gnubase::engine
 		time::Samples gridStart = 0;
 		std::vector<BeatEdit> beats;     // by beat, frames increasing
 		std::vector<WarpMarker> markers; // by position, targets increasing
+		double stretch = 1.0;            // from 0.25 to 4, the real-time stretcher's range
 		std::string preset = "quality";
 		std::optional<WarpQuantizeOrigin> quantizeOrigin;
 		// The positions of the markers that quantize.createWarpMarkers made (#1579), for the Reset of the Warp Marker
 		// Creation Rules to remove (reference manual p. 380).
 		std::vector<time::Samples> created;
+	};
+
+	// One built-in audio process of a clip's offline processing (#141, docs/features/offline-processing.md, reference
+	// manual pp. 575-598): its type (gain, normalize, reverse, silence, fadeIn, fadeOut, invertPhase, dcOffset,
+	// envelope, stereoFlip or pitchShift), whether it is bypassed, the section of the clip it works on in clip frames,
+	// and its own settings as JSON text, as the commands checked them.
+	struct OfflineProcess
+	{
+		ObjectId id = 0;
+		std::string type;
+		bool bypass = false;
+		time::Samples start = 0;
+		time::Samples end = 0;
+		std::string settings = "{}";
 	};
 
 	// What audio events play: for now, a whole media file. Its fades apply to every event that plays it, at the
@@ -830,6 +853,10 @@ namespace gnubase::engine
 		std::vector<Hitpoint> hitpoints; // by position, one at most at each
 		HitpointFilter hitpointFilter;
 		ClipWarp warp;
+		// Offline processing: the processes run in this order on the media file sourceMedia, which no process changes,
+		// and media is the file they render. Without processes, sourceMedia is 0 and media is the original.
+		ObjectId sourceMedia = 0;
+		std::vector<OfflineProcess> processes;
 	};
 
 	struct Project;
@@ -1196,6 +1223,20 @@ namespace gnubase::engine
 			type == ControllerType::Registered || type == ControllerType::Assignable;
 	}
 
+	// Where a controller event was before quantizing moved it with a note (#2812), where quantizing put it, and the
+	// note it followed.
+	struct ControllerQuantizeOrigin
+	{
+		time::Ticks position = 0;
+		time::Ticks movedTo = 0;
+		ObjectId note = 0;
+	};
+
+	inline bool operator==(const ControllerQuantizeOrigin& a, const ControllerQuantizeOrigin& b)
+	{
+		return std::tie(a.position, a.movedTo, a.note) == std::tie(b.position, b.movedTo, b.note);
+	}
+
 	struct Controller
 	{
 		ObjectId id = 0;
@@ -1209,6 +1250,7 @@ namespace gnubase::engine
 		bool muted = false;                            // Articulation: muted (#1684, p. 1289), it selects no sound slot
 		ControllerCurve curve = ControllerCurve::Step; // canCurve types: how it changes from the event before it
 		double bend = 0.0; // canCurve types: -1 to 1, a ramp's curve, 0 straight (p. 1182); positive bulges up
+		std::optional<ControllerQuantizeOrigin> quantizeOrigin; // set while quantizing moved it with a note
 	};
 
 	// Holds notes and controllers on an instrument or MIDI track. Notes and controllers outside it are not played.
@@ -1303,12 +1345,19 @@ namespace gnubase::engine
 		SendLevel,       // number: audio send 1-16; level in dB
 		SendOn,          // number: audio send 1-16; 0 off, 1 on
 		SendPreFader,    // number: audio send 1-16; 0 post-fader, 1 pre-fader
+		DirectRoute,     // number: direct routing slot 1-8; 0 off, 1 on
 	};
 
 	inline bool isSendAutomation(AutomationTargetType type)
 	{
 		return type == AutomationTargetType::SendLevel || type == AutomationTargetType::SendOn ||
 			type == AutomationTargetType::SendPreFader;
+	}
+
+	// On/off switches that always latch, whatever the write mode (reference manual pp. 493, 887).
+	inline bool isLatchingAutomation(AutomationTargetType type)
+	{
+		return type == AutomationTargetType::Mute || type == AutomationTargetType::DirectRoute;
 	}
 
 	struct AutomationTarget
@@ -1367,8 +1416,8 @@ namespace gnubase::engine
 		ObjectId articulationMap = 0; // MIDI and instrument tracks: their articulation map, or 0 (#175)
 		// MIDI and instrument tracks: the name list that names their pitches as drum sounds without a drum map
 		// (reference manual p. 1239): "none" for No Names, "gm" for GM Default, General MIDI's percussion names,
-		// "pads" for the names of the pads of the drum machine they play (#1838), or "device" for the patches of the
-		// MIDI device they play through (#1838).
+		// "pads" for the names of the pads of the drum machine they play or of the keys their plugin instrument names
+		// (#1838), or "device" for the patches of the MIDI device they play through (#1838).
 		std::string nameList = "none";
 		// MIDI and instrument tracks: their pitchbend controller lane's semitones grid (#737, reference manual pp.
 		// 1173-1176). Initialized like picture, so that Track{...} can leave it out.
@@ -1381,7 +1430,8 @@ namespace gnubase::engine
 		int activeVersion = 1; // the ID of the active version
 		// Folders: Group Editing mode (reference manual p. 274, #1579). Last, so that Track{...} can leave it out.
 		bool groupEditing = false;
-		// The signature track: Lock (reference manual p. 163), while the signature.* commands don't change the events.
+		// The tempo and signature tracks: Lock (reference manual pp. 162-163), while no command changes the tempo
+		// track's events or the time signature events.
 		bool lock = false;
 		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
 		bool showClickPatterns = false;
@@ -2284,6 +2334,40 @@ namespace gnubase::engine
 		}
 	};
 
+	// One layer of a layered instrument (#1854, docs/features/layered-instruments.md): an instrument track that plays
+	// the notes of the layered instrument's source that this filter lets through, as it receives them from the source.
+	struct InstrumentLayer
+	{
+		ObjectId track = 0;
+		int keyLow = 0; // the note range that passes, MIDI keys 0 to 127
+		int keyHigh = 127;
+		int velocityLow = 1; // the velocity range that passes, MIDI 1.0 velocities 1 to 127
+		int velocityHigh = 127;
+		int transpose = 0;          // semitones added to a note that passes, which plays nothing beyond 0 to 127
+		uint16_t channels = 0xFFFF; // the MIDI channels that pass: bit n is channel n + 1
+
+		bool operator==(const InstrumentLayer& other) const
+		{
+			return std::tie(track, keyLow, keyHigh, velocityLow, velocityHigh, transpose, channels) ==
+				std::tie(other.track, other.keyLow, other.keyHigh, other.velocityLow, other.velocityHigh,
+					other.transpose, other.channels);
+		}
+	};
+
+	// Several instruments played from one track: the MIDI track source holds the parts, the instrument tracks of the
+	// layers play them, in the folder track with a group channel that sums them. Identified by its folder's id.
+	struct LayeredInstrument
+	{
+		ObjectId folder = 0;
+		ObjectId source = 0;
+		std::vector<InstrumentLayer> layers;
+
+		bool operator==(const LayeredInstrument& other) const
+		{
+			return folder == other.folder && source == other.source && layers == other.layers;
+		}
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct Project
 	{
@@ -2311,6 +2395,8 @@ namespace gnubase::engine
 		std::map<ObjectId, Channel> channels;
 		std::map<ObjectId, Slot> slots;
 		std::map<ObjectId, MediaFile> media;
+		// The media files that an edit of their audio has taken a clip off (#2831). Not part of undo or the file.
+		std::set<ObjectId> replacedMedia;
 		std::map<ObjectId, Clip> clips;
 		std::map<ObjectId, PoolFolder> poolFolders;
 		std::map<ObjectId, AudioEvent> audioEvents;
@@ -2323,6 +2409,10 @@ namespace gnubase::engine
 		// they change values (plugin.parameters, automation.pluginChanges); not part of the file, while undo of the
 		// commands that change them puts them back.
 		std::map<ObjectId, std::vector<PluginParameter>> pluginParameters;
+		// The keys the plugin instruments name, by their channel's id (plugin.parameters): the sounds their pads play
+		// (reference manual p. 1234). Neither in the file nor part of undo; the revision counts their changes.
+		std::map<ObjectId, InstrumentNoteNames> instrumentNoteNames;
+		uint64_t noteNamesRevision = 0;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
 		// Arranger mode, its jump mode and the active chain (0: the first one): settings saved with the project, not
@@ -2337,6 +2427,7 @@ namespace gnubase::engine
 		std::map<ObjectId, DrumMap> drumMaps; // a new project has the GM Map (#129)
 		std::map<ObjectId, ArticulationMap> articulationMaps; // (#175)
 		std::map<ObjectId, Pattern> patterns;                 // the pattern editor's (#181)
+		std::vector<LayeredInstrument> layered;               // the layered instruments (#1854)
 		// The project input transformer's modules, which the MIDI and instrument tracks whose input transformer is in
 		// project mode share (#178).
 		midi::InputTransformerModules inputTransformer;
@@ -2401,6 +2492,9 @@ namespace gnubase::engine
 		// Reserves the last signed integer for nextId; throws when Lua could no longer receive a positive id.
 		ObjectId newId();
 
+		// The replacedMedia that no clip uses or renders from, which only undo brings back: saved files leave them out.
+		std::set<ObjectId> supersededMedia() const;
+
 		// Every track id from top to bottom, folders before the tracks they contain.
 		std::vector<ObjectId> trackOrder() const;
 
@@ -2422,9 +2516,9 @@ namespace gnubase::engine
 	// such as the rule editors', stop there.
 	time::Ticks longestProjectTicks(const Project& project);
 
-	// Whether the signature track's Lock is on (reference manual p. 163): commands that would change the time signature
-	// events refuse to then (#729, #1956).
-	bool signatureTrackLocked(const Project& project);
+	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
+	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
+	bool trackLocked(const Project& project, TrackType type);
 
 	// The longest project's end in a time base: g_maxPosition samples, or longestProjectTicks ticks. Commands keep
 	// event, part and note positions and lengths and media lengths within it, and so does loading a project, so that
@@ -2547,6 +2641,9 @@ namespace gnubase::engine
 	// Direct routing's active slots after a change: the first slot is active when none is, and unless summing only the
 	// first active slot plays.
 	void normalizeDirectRouting(DirectRouting& routing);
+	// Switches a direct routing slot (0 to 7) on or off as channel.set does: without Summing Mode, on switches to it.
+	// False, changing nothing, for one to switch on that has no destination.
+	bool switchDirectRoute(Channel& channel, size_t slot, bool on);
 
 	// A later direct routing slot that has the same destination as an earlier slot of its channel (#108): both slot
 	// numbers (1 to 8) and the destination, none when every slot's destination is distinct or 0. Slot 1 is the output.
@@ -2702,18 +2799,24 @@ namespace gnubase::engine
 
 	inline bool operator==(const ClipWarp& a, const ClipWarp& b)
 	{
-		return std::tie(a.musical, a.tempo, a.beatsPerBar, a.gridStart, a.beats, a.markers, a.preset, a.quantizeOrigin,
-				   a.created) ==
-			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.preset, b.quantizeOrigin,
-				b.created);
+		return std::tie(a.musical, a.tempo, a.beatsPerBar, a.gridStart, a.beats, a.markers, a.stretch, a.preset,
+				   a.quantizeOrigin, a.created) ==
+			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.stretch, b.preset,
+				b.quantizeOrigin, b.created);
+	}
+
+	inline bool operator==(const OfflineProcess& a, const OfflineProcess& b)
+	{
+		return std::tie(a.id, a.type, a.bypass, a.start, a.end, a.settings) ==
+			std::tie(b.id, b.type, b.bypass, b.start, b.end, b.settings);
 	}
 
 	inline bool operator==(const Clip& a, const Clip& b)
 	{
 		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.snapPoint, a.regions, a.hitpoints,
-				   a.hitpointFilter, a.warp) ==
+				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes) ==
 			std::tie(b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.snapPoint, b.regions, b.hitpoints,
-				b.hitpointFilter, b.warp);
+				b.hitpointFilter, b.warp, b.sourceMedia, b.processes);
 	}
 
 	inline bool operator==(const PoolFolder& a, const PoolFolder& b)
@@ -2788,9 +2891,9 @@ namespace gnubase::engine
 	inline bool operator==(const Controller& a, const Controller& b)
 	{
 		return std::tie(a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted,
-				   a.curve, a.bend) ==
+				   a.curve, a.bend, a.quantizeOrigin) ==
 			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted, b.curve,
-				b.bend);
+				b.bend, b.quantizeOrigin);
 	}
 
 	// A MIDI part's own properties, without its notes and controllers.

@@ -33,7 +33,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="repeatEvents.title">
+<body data-i18n-help="help.dialog.repeatEvents" data-i18n-document-title="repeatEvents.title">
 	<dialog id="repeat-events-dialog">
 		<div class="dialog-titlebar" data-i18n="repeatEvents.title">Repeat Events</div>
 		<div class="row">

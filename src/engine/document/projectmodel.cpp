@@ -17,8 +17,10 @@
 #include "engine/document/exportqueue.h"
 #include "engine/document/hitpoints.h"
 #include "engine/document/latencycommands.h"
+#include "engine/document/layered.h"
 #include "engine/document/linkgroups.h"
 #include "engine/document/mixerviews.h"
+#include "engine/document/offlineprocessing.h"
 #include "engine/document/projectrules.h"
 #include "engine/document/renderinplace.h"
 #include "engine/document/sampleeditor.h"
@@ -822,7 +824,8 @@ namespace gnubase::engine
 			if (!parsed.has_value())
 				throw CommandError(
 					"target.type must be volume, pan, panLeft, panRight, mute, instrument, plugin, strip, midiEffect, "
-					"controller, pitchBend, channelPressure, polyPressure, sendLevel, sendOn or sendPreFader");
+					"controller, pitchBend, channelPressure, polyPressure, sendLevel, sendOn, sendPreFader or "
+					"directRoute");
 			const AutomationTargetType type = *parsed;
 			AutomationTarget target;
 			target.type = type;
@@ -852,6 +855,13 @@ namespace gnubase::engine
 				require(channel.format != ChannelFormat::None, "only audio channels have audio sends");
 				require(json.contains("number"), "target.number is required");
 				requireRange(json.at("number").get<int64_t>(), 1, g_maxSends, "target.number");
+				target.number = json.at("number").get<uint8_t>();
+				break;
+			case AutomationTargetType::DirectRoute:
+				only({"number"});
+				require(channel.format != ChannelFormat::None, "only audio channels have direct routing");
+				require(json.contains("number"), "target.number is required");
+				requireRange(json.at("number").get<int64_t>(), 1, g_maxDirectRoutes, "target.number");
 				target.number = json.at("number").get<uint8_t>();
 				break;
 			case AutomationTargetType::Volume:
@@ -1084,7 +1094,7 @@ namespace gnubase::engine
 		bool stepCurve(const Project& project, const AutomationLane& lane)
 		{
 			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
-			return lane.target.type == AutomationTargetType::Mute || lane.target.type == AutomationTargetType::SendOn ||
+			return isLatchingAutomation(lane.target.type) || lane.target.type == AutomationTargetType::SendOn ||
 				lane.target.type == AutomationTargetType::SendPreFader || (parameter.has_value() && parameter->stepped);
 		}
 
@@ -1102,6 +1112,7 @@ namespace gnubase::engine
 				return {-1.0, 1.0};
 			case AutomationTargetType::SendOn:
 			case AutomationTargetType::SendPreFader:
+			case AutomationTargetType::DirectRoute:
 			case AutomationTargetType::Mute:
 				return {0.0, 1.0};
 			case AutomationTargetType::Instrument:
@@ -1438,7 +1449,7 @@ namespace gnubase::engine
 			const std::optional<processors::ParameterInfo> parameter =
 				trim ? std::nullopt : automatedParameter(project, lane);
 			const bool stepped = !trim &&
-				(lane.target.type == AutomationTargetType::Mute || lane.target.type == AutomationTargetType::SendOn ||
+				(isLatchingAutomation(lane.target.type) || lane.target.type == AutomationTargetType::SendOn ||
 					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
 			const Track& track = laneTrack(project, lane);
 			std::vector<AutomationPoint> points;
@@ -1469,7 +1480,7 @@ namespace gnubase::engine
 			const std::optional<processors::ParameterInfo> parameter =
 				trim ? std::nullopt : automatedParameter(project, lane);
 			const bool stepped = !trim &&
-				(lane.target.type == AutomationTargetType::Mute || lane.target.type == AutomationTargetType::SendOn ||
+				(isLatchingAutomation(lane.target.type) || lane.target.type == AutomationTargetType::SendOn ||
 					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
 			const Track& track = laneTrack(project, lane);
 			std::map<ObjectId, AutomationPoint>& edited = editedPoints(lane, trim);
@@ -2206,7 +2217,8 @@ namespace gnubase::engine
 			}
 			if (parameters.contains("lock"))
 			{
-				require(track.type == TrackType::Signature, "only the signature track has a lock");
+				require(track.type == TrackType::Signature || track.type == TrackType::Tempo,
+					"only the tempo and signature tracks have a lock");
 				track.lock = parameters.at("lock").get<bool>();
 			}
 			if (parameters.contains("showClickPatterns"))
@@ -2545,6 +2557,8 @@ namespace gnubase::engine
 					}
 				if (padsChanged)
 					context.emit("chordPads.changed", chordPadsJson(project));
+				if (layeredTrackRemoved(project, removed))
+					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
 				if (gone.channel != 0)
 					for (const ObjectId slot : project.channels.at(gone.channel).slots)
 						project.slots.erase(slot);
@@ -2584,6 +2598,7 @@ namespace gnubase::engine
 			hold(project.midiParts);
 			hold(project.markers);
 			hold(project.automation);
+			holding.merge(layeredTracks(project)); // a layered instrument's tracks, whose layers have no parts
 			for (const auto& [id, track] : project.trackById)
 				if (track.versions.size() > 1) // its other versions hold events or parts, or will
 					holding.insert(id);
@@ -3697,6 +3712,12 @@ namespace gnubase::engine
 			const Json& ports = parameters.at("ports");
 			for (const auto& [from, to] : ports.items())
 				require(to.is_string(), "ports." + from + " must be a string: the name of a port");
+			const auto remap = [&ports](std::vector<std::string>& mapping)
+			{
+				for (std::string& port : mapping)
+					if (const auto to = ports.find(port); to != ports.end())
+						port = to->get<std::string>();
+			};
 			const std::vector<Bus> previous = project.busses;
 			Json changed = Json::array();
 			for (Bus& bus : project.busses)
@@ -3704,20 +3725,26 @@ namespace gnubase::engine
 				if (bus.direction != direction)
 					continue;
 				const Bus before = bus;
-				const auto remap = [&ports](std::vector<std::string>& mapping)
-				{
-					for (std::string& port : mapping)
-						if (const auto to = ports.find(port); to != ports.end())
-							port = to->get<std::string>();
-				};
 				remap(bus.ports);
 				for (HardwareRoute& route : bus.directRouting.destinations)
 					remap(route.ports);
 				if (!(bus == before))
 					changed.push_back(toJson(bus));
 			}
+			const std::vector<CueMix> previousCues = project.cueMixes;
+			Json changedCues = Json::array();
+			for (CueMix& cue : project.cueMixes)
+			{
+				if (direction != BusDirection::Output)
+					break; // cue mixes only play to outputs
+				const CueMix before = cue;
+				remap(cue.ports);
+				if (!(cue == before))
+					changedCues.push_back(toJson(cue));
+			}
 			announceBusses(previous, project.busses, context);
-			return {{"busses", std::move(changed)}};
+			announceCues(previousCues, project.cueMixes, context);
+			return {{"busses", std::move(changed)}, {"cueMixes", std::move(changedCues)}};
 		}
 
 		// The busses of a direction as a preset has them: top-level busses with their child busses. With mainMix, an
@@ -4109,6 +4136,7 @@ namespace gnubase::engine
 				context.emit("media.changed", {{"media", toJson(media)}});
 				relinked.push_back(id);
 			}
+			requireProcessedSourcesMatch(project);
 			trimUsesToMedia(project, context, shortened);
 			return {{"relinked", std::move(relinked)}, {"skipped", std::move(skipped)}};
 		}
@@ -4240,7 +4268,8 @@ namespace gnubase::engine
 			const ObjectId id = context.parameters().at("media").get<ObjectId>();
 			find(project.media, id, "media file");
 			for (const auto& [clipId, clip] : project.clips)
-				require(clip.media != id, "media file " + idText(id) + " is used by clip " + idText(clipId));
+				require(clip.media != id && clip.sourceMedia != id,
+					"media file " + idText(id) + " is used by clip " + idText(clipId));
 			project.media.erase(id);
 			context.emit("media.removed", {{"media", id}});
 			return Json::object();
@@ -4837,7 +4866,7 @@ namespace gnubase::engine
 			{{"type",
 				 enumSchema({"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip",
 					 "controller", "pitchBend", "channelPressure", "midiEffect", "polyPressure", "sendLevel", "sendOn",
-					 "sendPreFader"})},
+					 "sendPreFader", "directRoute"})},
 				{"parameter", idSchema}, {"slot", idSchema}, {"number", idSchema}, {"channel", idSchema}},
 			{"type"});
 	}
@@ -4888,6 +4917,8 @@ namespace gnubase::engine
 			{"plugin.set", "Change plugin"},
 			{"plugin.compare", "Switch plugin A/B settings"},
 			{"plugin.finishCompare", "Switch plugin A/B settings"},
+			{"plugin.applyCompare", "Apply plugin settings to A and B"},
+			{"plugin.finishApplyCompare", "Apply plugin settings to A and B"},
 			{"plugin.finishPresetLoad", "Load plugin preset"},
 			{"media.add", "Add media file"},
 			{"media.convert", "Convert media file"},
@@ -5065,6 +5096,8 @@ namespace gnubase::engine
 					context.emit("project.changed", projectSettingsJson(project));
 				if (!(current.chordPads == previous.chordPads) || change.stepPositionBefore)
 					context.emit("chordPads.changed", chordPadsJson(project));
+				if (current.layered != previous.layered)
+					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
 				// The arranger and transpose events are settings, so undo and redo announce them here, as the commands
 				// that change them do (#896).
 				if (!(current.arranger == previous.arranger))
@@ -5234,6 +5267,48 @@ namespace gnubase::engine
 						{AutomationTargetType::Strip, info.id, 0, 0, 0}, value, transport);
 	}
 
+	void ProjectModel::writeDirectRouteSwitches(
+		Project& project, CommandContext& context, const std::map<ObjectId, uint8_t>& actives, uint8_t named)
+	{
+		if (actives.empty() || !writesAutomation(project))
+			return;
+		// The channels the switch goes on to, as channel.set and parameter.set pass it on.
+		const Json& parameters = context.parameters();
+		const ObjectId source = parameters.at("channel").get<ObjectId>();
+		std::vector<ObjectId> targets = linkedTo(project, source, "routing", parameters.value("linked", true),
+			parameters.value("quickLink", std::vector<ObjectId>{}));
+		targets.insert(targets.begin(), source);
+		const Json transport = context.call("transport.get");
+		for (const ObjectId id : targets)
+		{
+			const Channel& after = project.channels.at(id);
+			if (after.format == ChannelFormat::None || project.trackById.count(after.track) == 0)
+				continue;
+			uint8_t configured = 0;
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+				if ((slot == 0 ? after.output : after.directRouting.destinations[slot - 1]) != 0)
+					configured |= static_cast<uint8_t>(1u << slot);
+			if (id != source && (named & ~configured) != 0)
+				continue; // a channel without a named slot's destination can't take the switch
+			// The stored slots aren't what plays while the lanes do: without Summing Mode every configured slot is
+			// written, so that no other lane keeps playing beside the chosen one.
+			const uint8_t before = actives.at(id);
+			auto written = static_cast<uint8_t>((before ^ after.directRouting.actives) | (named & configured));
+			if (written != 0 && !after.directRouting.summing)
+				written |= configured;
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+				if (((written >> slot) & 1) != 0)
+				{
+					AutomationWrite write;
+					write.held = false; // a click holds nothing, so a jump ends the pass instead of blocking it
+					write.before = (before >> slot) & 1;
+					writeAutomationPoint(project, context, after.track,
+						{AutomationTargetType::DirectRoute, 0, static_cast<uint8_t>(slot + 1), 0, 0},
+						(after.directRouting.actives >> slot) & 1, transport, write);
+				}
+		}
+	}
+
 	bool ProjectModel::writeControllerAutomation(Project& project, CommandContext& context, const Json& transport)
 	{
 		if (!m_controllerAutomationInput)
@@ -5398,7 +5473,8 @@ namespace gnubase::engine
 					}
 		// The pre, eq and strip keys release the lanes of their sections' parameters; named, they are controls even
 		// without lanes, so they never release every control of the channel.
-		any = any || parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip");
+		any = any || parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip") ||
+			parameters.contains("directRouting"); // its switches are never held
 		for (const auto& [id, lane] : project.automation)
 			if (lane.track == track->first && lane.target.type == AutomationTargetType::Strip &&
 				parameters.contains(stripKey(lane.target.parameter)))
@@ -5449,9 +5525,8 @@ namespace gnubase::engine
 			// end carries its sample (#70). In latch and cross-over mode a release must not punch the pass out, so the
 			// pass goes on, but its control is no longer held: a jump from here blocks only passes whose control is
 			// held (p. 894).
-			const AutomationWriteMode mode = lane->target.type == AutomationTargetType::Mute
-				? AutomationWriteMode::Latch
-				: m_automationSettings.writeMode;
+			const AutomationWriteMode mode =
+				isLatchingAutomation(lane->target.type) ? AutomationWriteMode::Latch : m_automationSettings.writeMode;
 			if (mode == AutomationWriteMode::Touch)
 				punchOutLane(project, context, *lane, pass->second, context.call("transport.get"), false, write);
 			else
@@ -5533,6 +5608,17 @@ namespace gnubase::engine
 			return true;
 		}
 		pass.held = write.held; // a parameter write is a touch: the control is held; controller input isn't
+		// A switch's first write on a lane without points: the lane plays its first point's value before it, so the
+		// state before the switch gets a point at the project's start (reference manual pp. 493, 872).
+		if (!pass.active && write.before && lane->points.empty() && !project.virginTerritory && at > 0)
+		{
+			AutomationPoint start;
+			start.id = project.newId();
+			start.position = {track.timeBase, 0};
+			start.value = *write.before;
+			start.shape = AutomationShape::Step;
+			lane->points[start.id] = start;
+		}
 		// Trim mode (p. 888) writes the change to the curve of a previous pass, on volume lanes. It changes only
 		// existing automation: where the lane has no curve, or a gap, nothing is written.
 		const bool trims =
@@ -5568,7 +5654,7 @@ namespace gnubase::engine
 		// from there on.
 		const std::pair<double, double> range = automationRange(project, *lane);
 		const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, *lane);
-		const bool stepped = lane->target.type == AutomationTargetType::Mute || (parameter && parameter->stepped);
+		const bool stepped = isLatchingAutomation(lane->target.type) || (parameter && parameter->stepped);
 		double written = std::clamp(value, range.first, range.second);
 		if (parameter && parameter->stepped)
 			written =
@@ -5603,9 +5689,8 @@ namespace gnubase::engine
 		}
 		// Cross-Over: the pass ends as soon as a re-touched control crosses the previous curve (p. 887). The first
 		// write of a pass never crosses it. On/off switches like the mute always latch, whatever the write mode.
-		const AutomationWriteMode mode = lane->target.type == AutomationTargetType::Mute
-			? AutomationWriteMode::Latch
-			: m_automationSettings.writeMode;
+		const AutomationWriteMode mode =
+			isLatchingAutomation(lane->target.type) ? AutomationWriteMode::Latch : m_automationSettings.writeMode;
 		bool crossed = false;
 		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at && previous)
 		{
@@ -5730,7 +5815,7 @@ namespace gnubase::engine
 		};
 		// On/off switches like the mute always latch, whatever the write mode (p. 887), and so does a control still
 		// held.
-		const AutomationWriteMode mode = lane.target.type == AutomationTargetType::Mute || held
+		const AutomationWriteMode mode = isLatchingAutomation(lane.target.type) || held
 			? AutomationWriteMode::Latch
 			: m_automationSettings.writeMode;
 		// The shape the previous curve (in trim mode the previous trim curve, 0 before its first point) goes on with
@@ -6197,7 +6282,20 @@ namespace gnubase::engine
 		}
 
 		if (!action.empty())
+		{
+			// The tempo track's Lock (reference manual p. 162): no edit changes its events while it is on (#2859),
+			// whichever command it is, also in a transaction. The signature track's commands check theirs themselves.
+			handler = [edit = std::move(handler)](Project& project, CommandContext& context)
+			{
+				if (!trackLocked(project, TrackType::Tempo))
+					return edit(project, context);
+				const time::TempoMap events = project.tempoTrack();
+				Json result = edit(project, context);
+				require(project.tempoTrack() == events, "the tempo track is locked");
+				return result;
+			};
 			m_edits[info.name] = {info, handler};
+		}
 		const bool finishesRender = info.name == "track.finishRender";
 		engine.registerCommand(std::move(info),
 			[this, action = std::move(action), handler = std::move(handler), finishesRender, merge = std::move(merge)](
@@ -6426,6 +6524,7 @@ namespace gnubase::engine
 				change.stepPositionBefore.reset();
 				change.stepPositionAfter.reset();
 			}
+			noteNewFiles(change, context.internal());
 			if (change.empty())
 			{
 				m_history.removeLast();
@@ -6444,6 +6543,7 @@ namespace gnubase::engine
 			return;
 		}
 		ProjectChange change = known ? std::move(*known) : difference(before, m_project);
+		noteNewFiles(change, context.internal());
 		if (change.empty())
 		{
 			tieUnfrozenFiles(0);
@@ -6958,7 +7058,11 @@ namespace gnubase::engine
 				"without path to the project's file (save). Media files, frozen tracks' freeze files and track "
 				"pictures are copied into it unless embedMedia is false; then the file refers to them where they are, "
 				"relative to itself if they are in its folder. A media or freeze file that is missing is referred to "
-				"by its absolute path, so that the file has no copy of it: the result lists them (missing). A missing "
+				"by its absolute path, so that the file has no copy of it: the result lists them (missing). A media "
+				"file "
+				"that a sample editor edit or offline processing replaced on a clip, and that no clip uses any more, "
+				"is "
+				"left out of the file and of the copies below. A missing "
 				"picture is referred to where it was (by its absolute path while embedding) and isn't listed in "
 				"missing. The file becomes the first of the recent "
 				"projects (project.recent). The files a project records, converts on import, renders, flattens and "
@@ -6998,8 +7102,9 @@ namespace gnubase::engine
 				if (const std::filesystem::path unsaved = unsavedMediaFolder(m_settingsDirectory);
 					!unsaved.empty() && !jobs.runs("project.save") && !isInside(m_file, unsaved))
 				{
+					const std::set<ObjectId> superseded = m_project.supersededMedia();
 					for (const auto& [id, media] : m_project.media)
-						if (isInside(media.path, unsaved))
+						if (superseded.count(id) == 0 && isInside(media.path, unsaved))
 							recordings.push_back({id, media.path, {}, {}});
 					addFreezeCopies(m_project, unsaved, true, recordings);
 				}
@@ -7289,12 +7394,14 @@ namespace gnubase::engine
 		add(engine,
 			{"bus.remapPorts", 1,
 				"Re-routes ports, e.g. missing ones (see audio.ports) after opening a project made on other hardware: "
-				"ports maps port names to the names that replace them in every bus of the direction. Returns the "
-				"busses that changed.",
+				"ports maps port names to the names that replace them in every bus of the direction and, for output, "
+				"in every cue mix. Returns the busses and the cue mixes that changed.",
 				objectSchema({{"direction", directions},
 								 {"ports", {{"type", "object"}, {"additionalProperties", stringSchema}}}},
 					{"direction", "ports"}),
-				{{"type", "object"}, {"properties", {{"busses", {{"type", "array"}}}}}, {"required", {"busses"}}},
+				{{"type", "object"},
+					{"properties", {{"busses", {{"type", "array"}}}, {"cueMixes", {{"type", "array"}}}}},
+					{"required", {"busses", "cueMixes"}}},
 				false},
 			remapPorts);
 		add(engine,
@@ -7516,17 +7623,19 @@ namespace gnubase::engine
 				"the slot's output events, and the notes after it get the slot's channel, transpose and velocity. "
 				"nameList, for a MIDI or instrument track, is its name list (reference manual p. 1239), which names "
 				"its pitches in the editors while it has no drum map: gm for GM Default, General MIDI's percussion "
-				"sounds, pads for the names of the pads of the drum machine it plays (drum.create), device for the "
+				"sounds, pads for the names of the pads of the drum machine it plays (drum.create) or of the keys its "
+				"plugin instrument names, device for the "
 				"patch names of the MIDI device the track plays through (channel.set device), by program from the "
 				"bank Bank Assignment gives its MIDI channel and else all banks, none for No Names. pitchbendGrid, "
 				"for a MIDI or instrument track, sets its pitchbend controller lane's semitones "
 				"grid (reference manual pp. 1173-1176), saved with the project: show (Show Semitones Grid), snap (Snap "
 				"Pitchbend Events, which also activates show unless the same command says otherwise), up and down "
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
-				"range given alone sets the other to its opposite). lock, for the signature track, is its Lock "
-				"(reference manual p. 163): "
-				"while it is on, signature.add, signature.set and signature.remove are refused; showClickPatterns its "
-				"Show Click Patterns, with which its lane shows each time signature event's click pattern, saved with "
+				"range given alone sets the other to its opposite). lock, for the tempo and signature tracks, is "
+				"their Lock (reference manual pp. 162-163): while it is on, every command that would change the tempo "
+				"track's events (tempo track) or the time signature events (signature track) is refused. "
+				"showClickPatterns is the signature track's Show Click Patterns, with which its lane shows each time "
+				"signature event's click pattern, saved with "
 				"the project. eventType is a MIDI or "
 				"instrument track's Event Type (reference manual pp. 142-149, 173-178): midiPart (the default) or "
 				"pattern, with which the parts drawn on it are pattern events (midiPart.add byEventType). "
@@ -7768,7 +7877,9 @@ namespace gnubase::engine
 				"destination's track clears the destination and the inputs of the tracks that recorded from it. A "
 				"send's level and on glide over one audio block. While playback runs, a change of volume, pan, "
 				"panLeft, panRight, "
-				"mute, a send control (sendLevel, sendOn or sendPreFader, number 1-16) or a section parameter that "
+				"mute, a send control (sendLevel, sendOn or sendPreFader, number 1-16), a direct routing switch "
+				"(directRoute, number the slot 1-8, on every channel the switch goes on to) or a section parameter "
+				"that "
 				"pre, eq or strip changes "
 				"(strip, as parameter.list names them) is written as a point of its lane's write pass while the "
 				"lane or the track writes (automationLane.set, track.set's writeAutomation). A VCA track's channel has "
@@ -7858,6 +7969,10 @@ namespace gnubase::engine
 				const auto before = project.channels.find(context.parameters().at("channel").get<ObjectId>());
 				const ChannelSections sections =
 					before != project.channels.end() ? before->second.sections : ChannelSections{};
+				std::map<ObjectId, uint8_t> actives;
+				if (context.parameters().contains("directRouting"))
+					for (const auto& [id, each] : project.channels)
+						actives[id] = each.directRouting.actives;
 				Json result = setChannel(project, context);
 				// The last touched parameters (automation.touched): the keys channel.set automates, as the mixer's
 				// fader, pan knob and mute button send them, announced once per call that touched any, so that a
@@ -7880,11 +7995,25 @@ namespace gnubase::engine
 								recordTouchedParameter(project, channel, {{"type", type}, {"number", send.at("send")}});
 								touched = true;
 							}
+				if (parameters.contains("directRouting") && parameters.at("directRouting").contains("routes"))
+					for (const Json& route : parameters.at("directRouting").at("routes"))
+						if (route.contains("active"))
+						{
+							recordTouchedParameter(
+								project, channel, {{"type", "directRoute"}, {"number", route.at("slot")}});
+							touched = true;
+						}
 				if (touched)
 					context.emit("automation.touched", touchedParametersJson());
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
 				// lane's write pass (reference manual p. 871).
 				writeChangedChannelAutomation(project, context, parameters, sections);
+				uint8_t named = 0; // the slots the command switches
+				if (!actives.empty())
+					for (const Json& route : parameters.at("directRouting").value("routes", Json::array()))
+						if (route.contains("active"))
+							named |= static_cast<uint8_t>(1u << (route.at("slot").get<unsigned>() - 1));
+				writeDirectRouteSwitches(project, context, actives, named);
 				// The control released (released: the mouse button up): a lane a jump punched out while its
 				// control was held writes again from the next touch, and in touch mode the release punches a
 				// running pass out (p. 894).
@@ -8256,8 +8385,10 @@ namespace gnubase::engine
 		registerTrackPresetCommands(*this, engine);
 		registerEditorCommands(*this, engine);
 		registerSampleEditorCommands(*this, engine);
+		registerOfflineProcessingCommands(*this, engine);
 		registerSamplerCommands(*this, engine);
 		registerDrumCommands(*this, engine);
+		registerLayeredCommands(*this, engine);
 		registerHitpointCommands(*this, engine, jobs);
 		registerWarpCommands(engine);
 		registerTimeWarpCommands(*this, engine);
@@ -8299,7 +8430,10 @@ namespace gnubase::engine
 				"channelPressure and polyPressure (target.number the pitch, 0-127), all 0 to 1, on MIDI and "
 				"instrument tracks, with target.channel 0-15 (default 0). "
 				"sendLevel is an audio send level in dB, with target.number 1-16. sendOn and sendPreFader are stepped "
-				"send controls, 0 off/post-fader and 1 on/pre-fader, with target.number 1-16. "
+				"send controls, 0 off/post-fader and 1 on/pre-fader, with target.number 1-16. directRoute is a stepped "
+				"direct routing destination switch of an audio channel, 0 off and 1 on, with target.number the slot "
+				"1-8; "
+				"it always latches. "
 				"A track has one lane per target. read (default true): the curve plays; without it, or without points, "
 				"the parameter keeps its static value. write (default false): parameter changes on the lane's target "
 				"while playback runs are written as points of a write pass at the project cursor (see automation.set's "
@@ -8674,19 +8808,28 @@ namespace gnubase::engine
 				{"value", numberSchema}, {"interpolated", {{"type", "boolean"}}}},
 			{"id", "value"});
 		const Json slotParameters = objectSchema(
-			{{"slot", idSchema}, {"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}}},
+			{{"slot", idSchema}, {"generation", {{"type", "integer"}, {"minimum", 0}}},
+				{"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}},
+				{"noteNames",
+					arraySchema(objectSchema(
+						{{"key", {{"type", "integer"}}}, {"name", {{"type", "string"}}}}, {"key", "name"}))}},
 			{"slot", "parameters"});
 		addEdit(engine,
 			{"plugin.parameters", 1,
 				"What the plugins of the slots reported of their parameters and their values when the engine made "
 				"them or re-read them after a rescan (docs/plugin-api.md, \"Parameters and automation\"), so that "
 				"parameter.list, automation lanes and their texts reach plugins that aren't built in. The engine posts "
-				"it when a plugin gets ready or asks for a rescan; it is not part of the project file or of undo. Each "
+				"it when a plugin gets ready or asks for a rescan, or when a preset or state load changed the keys an "
+				"instrument names; it is not part of the project file or of undo. Each "
 				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
 				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
 				"changes do, and doesn't send them back to the plugin. A parameter's interpolated says whether the "
 				"plugin interpolates linearly between changes (VST3), so automation sends it breakpoints. A slot that "
-				"is gone is skipped. A hosted instrument's slot has its channel's id (#73).",
+				"is gone is skipped, and so is a list whose generation isn't the slot's plugin instance's now, such "
+				"as a rescan that was on its way when undo put the slot's earlier state back. A hosted instrument's "
+				"slot has its channel's id (#73); its noteNames are the keys the instrument names, such as a drum "
+				"kit's "
+				"pads, which the drum editor takes as the instrument's sounds (reference manual p. 1234).",
 				objectSchema({{"slots", arraySchema(slotParameters)}}, {"slots"}), {{"type", "object"}}, false},
 			"Plugin parameters",
 			[this](Project& project, CommandContext& context)
@@ -8719,6 +8862,26 @@ namespace gnubase::engine
 					const Channel* hosted = instrumentSlot ? hostedInstrumentChannel(id) : nullptr;
 					if (instrumentSlot && hosted == nullptr)
 						continue; // the slot went before the posted list ran
+					if (const auto generation = slot.find("generation"); generation != slot.end() &&
+						m_slotPresets.generation && m_slotPresets.generation(id) != generation->get<uint64_t>())
+						continue; // the slot's plugin instance was made again since, e.g. by undo
+					if (const auto names = slot.find("noteNames"); instrumentSlot && names != slot.end())
+					{
+						InstrumentNoteNames read{hosted->instrument, {}};
+						// ponytail: a key's first name, whatever port and channel; per channel if a kit ever needs it.
+						for (const Json& each : *names)
+							if (const int key = each.at("key").get<int>(); key >= 0 && key <= 127)
+								read.names.emplace(key, each.at("name").get<std::string>());
+						const auto old = project.instrumentNoteNames.find(id);
+						if (old == project.instrumentNoteNames.end()
+								? !read.names.empty()
+								: old->second.names != read.names || old->second.plugin != read.plugin)
+						{
+							project.instrumentNoteNames[id] = std::move(read);
+							++project.noteNamesRevision;
+							changed = true;
+						}
+					}
 					const std::map<uint32_t, double>& setValues =
 						instrumentSlot ? hosted->instrumentParameters : project.slots.at(id).parameters;
 					const bool rescan = slot.value("rescan", false);
@@ -9143,7 +9306,9 @@ namespace gnubase::engine
 				"project itself stays as it is. minimize keeps only the ranges of audio files "
 				"that audio events play, with handles seconds (default 1) before and after, but files that a sampler "
 				"track plays go along whole; removeUnused leaves out clips that no audio event or sampler track uses "
-				"and media that no clip uses. currentVersionsOnly and skipVideo have "
+				"and media that no clip uses. Media files that a sample editor edit or offline processing replaced on "
+				"a "
+				"clip, and that no clip uses any more, are always left out. currentVersionsOnly and skipVideo have "
 				"no effect until clips have versions and projects have video. activate opens the backup once it is "
 				"done, unless the project changed meanwhile. The backup runs as a job: this returns at once, "
 				"job.progress and job.finished events follow, and job.cancel stops it and removes what it wrote. A "

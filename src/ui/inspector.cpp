@@ -6,6 +6,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "platform/text.h"
+#include "ui/channelstrip.h"
 #include "ui/cursors.h"
 #include "ui/insertrack.h"
 #include "ui/midipatches.h"
@@ -108,6 +109,9 @@ namespace gnubase::ui
 			R"(<div class="inspector-row" row="inputTransformer"><span class="inspector-label">Transformer</span>)"
 			R"(<select control="inputTransformer" title="Input Transformer"/></div>)"
 			R"(</div></div>)"
+			R"(<div class="inspector-section" section="pre" label="Pre" default="hidden"/>)"
+			R"(<div class="inspector-section" section="eq" label="Equalizer" default="hidden"/>)"
+			R"(<div class="inspector-section" section="strip" label="Strip" default="hidden"/>)"
 			R"(<div class="inspector-section collapsed" section="sends" label="Sends"/>)"
 			R"(<div class="inspector-section" section="modifiers" label="MIDI Modifiers"/>)"
 			R"(<div class="inspector-section" section="midiInserts" label="MIDI Inserts"/>)"
@@ -599,6 +603,155 @@ namespace gnubase::ui
 				return std::nullopt;
 			return value;
 		}
+
+		std::vector<std::string> stripParamPath(const std::string& param)
+		{
+			std::vector<std::string> path;
+			size_t from = 0;
+			while (from <= param.size())
+			{
+				const size_t dot = std::min(param.find('.', from), param.size());
+				path.push_back(param.substr(from, dot - from));
+				from = dot + 1;
+			}
+			return path;
+		}
+
+		// A channel strip control's value in the channel's JSON, by its channel.set path (e.g. "eq.bands.1.gain").
+		std::optional<Json> stripParamValue(const Json& channel, const std::string& param)
+		{
+			const Json* value = &channel;
+			for (const std::string& key : stripParamPath(param))
+			{
+				if (value->is_array() && !key.empty() && std::isdigit(static_cast<unsigned char>(key[0])) != 0)
+				{
+					const size_t index = std::stoul(key) - 1; // EQ bands count from 1
+					if (index >= value->size())
+						return std::nullopt;
+					value = &value->at(index);
+				}
+				else if (value->is_object() && value->contains(key))
+				{
+					value = &value->at(key);
+				}
+				else
+				{
+					return std::nullopt;
+				}
+			}
+			return *value;
+		}
+
+		// The channel.set parameters that set a channel strip control, by its path.
+		Json stripParamChange(const std::string& param, Json value)
+		{
+			const std::vector<std::string> keys = stripParamPath(param);
+			for (size_t i = keys.size(); i-- > 0;)
+			{
+				if (i > 0 && keys[i - 1] == "bands")
+				{
+					value["band"] = std::stoi(keys[i]);
+					value = Json::array({std::move(value)});
+					continue;
+				}
+				value = Json({{keys[i], std::move(value)}});
+			}
+			return value;
+		}
+
+		std::string stripValueField(const std::string& param, const char* title, channelstrip::Range range, double step,
+			int decimals, const char* unit = "")
+		{
+			const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
+			return R"(<valuefield param=")" + param + R"(" title=")" + title + R"(" min=")" + number(range.minimum) +
+				R"(" max=")" + number(range.maximum) + R"(" default=")" + number(range.fallback) + R"(" step=")" +
+				number(step) + R"(" decimals=")" + std::to_string(decimals) + '"' +
+				(std::string(unit).empty() ? std::string() : R"( unit=")" + std::string(unit) + '"') + "/>";
+		}
+
+		std::string stripToggle(const std::string& param, const char* title, const char* label, bool words = false)
+		{
+			return R"(<button type="toggle" class="toggle)" + std::string(words ? " text" : "") + R"(" param=")" +
+				param + R"(" title=")" + title + R"(">)" + label + "</button>";
+		}
+
+		std::string stripSelect(const std::string& param, const char* title)
+		{
+			return R"(<select param=")" + param + R"(" title=")" + title + R"("/>)";
+		}
+
+		std::string stripRow(const std::string& controls)
+		{
+			return R"(<div class="strip-row">)" + controls + "</div>";
+		}
+
+		// The audio channel strip's Pre, Equalizer and Strip sections in the inspector (reference manual pp. 473-488):
+		// compact controls with the same channel.set paths as the mixer's sections.
+		std::string channelStripSectionRml(const std::string& section)
+		{
+			if (section == "pre")
+				return R"(<button class="section-header">Pre</button><div class="section-body">)" +
+					stripRow(stripValueField("pre.gain", "Pre-Gain", channelstrip::g_preGain, 0.1, 1, "dB") +
+						stripToggle("pre.phase", "Phase", "Ø")) +
+					stripRow(stripToggle("pre.lowCut.on", "Low-Cut Filter", "LC") +
+						stripSelect("pre.lowCut.slope", "Low-Cut Slope") +
+						stripValueField("pre.lowCut.frequency", "Low-Cut Frequency", channelstrip::g_lowCutFrequency,
+							10.0, 0, "Hz")) +
+					stripRow(stripToggle("pre.highCut.on", "High-Cut Filter", "HC") +
+						stripSelect("pre.highCut.slope", "High-Cut Slope") +
+						stripValueField("pre.highCut.frequency", "High-Cut Frequency", channelstrip::g_highCutFrequency,
+							10.0, 0, "Hz")) +
+					"</div>";
+			if (section == "eq")
+			{
+				std::string rml = R"(<button class="section-header">Equalizer</button><div class="section-body">)" +
+					stripRow(stripToggle("eq.bypass", "Equalizers Bypass", "Bypass", true));
+				for (int band = 1; band <= 4; ++band)
+				{
+					const std::string path = "eq.bands." + std::to_string(band) + ".";
+					const std::string title = "EQ Band " + std::to_string(band);
+					std::string controls =
+						stripToggle(path + "on", (title + " on/off").c_str(), std::to_string(band).c_str());
+					if (band == 1 || band == 4)
+						controls += stripSelect(path + "type", (title + " Type").c_str());
+					controls += stripValueField(path + "frequency", (title + " Frequency").c_str(),
+						channelstrip::eqFrequency(band), 10.0, 0, "Hz");
+					controls +=
+						stripValueField(path + "gain", (title + " Gain").c_str(), channelstrip::g_eqGain, 0.1, 1, "dB");
+					controls +=
+						stripValueField(path + "q", (title + " Q-Factor").c_str(), channelstrip::eqQ(band), 0.1, 2);
+					rml += stripRow(controls);
+				}
+				return rml + "</div>";
+			}
+			if (section == "strip")
+				return R"(<button class="section-header">Strip</button><div class="section-body">)" +
+					stripRow(stripToggle("strip.gate.on", "Noise Gate", "Gate", true) +
+						stripValueField(
+							"strip.gate.threshold", "Gate Threshold", channelstrip::g_gateThreshold, 0.5, 1, "dB") +
+						stripValueField("strip.gate.range", "Gate Range", channelstrip::g_gateRange, 0.5, 1, "dB") +
+						stripValueField("strip.gate.attack", "Gate Attack", channelstrip::g_gateAttack, 0.01, 2, "ms") +
+						stripValueField(
+							"strip.gate.release", "Gate Release", channelstrip::g_gateRelease, 1.0, 0, "ms")) +
+					stripRow(stripToggle("strip.compressor.on", "Compressor", "Comp", true) +
+						stripValueField("strip.compressor.threshold", "Compressor Threshold",
+							channelstrip::g_compressorThreshold, 0.5, 1, "dB") +
+						stripValueField(
+							"strip.compressor.ratio", "Compressor Ratio", channelstrip::g_compressorRatio, 0.1, 1) +
+						stripValueField("strip.compressor.attack", "Compressor Attack",
+							channelstrip::g_compressorAttack, 0.1, 1, "ms") +
+						stripValueField("strip.compressor.release", "Compressor Release",
+							channelstrip::g_compressorRelease, 1.0, 0, "ms") +
+						stripValueField("strip.compressor.makeup", "Compressor MakeUp Gain",
+							channelstrip::g_compressorMakeup, 0.1, 1, "dB")) +
+					stripRow(stripToggle("strip.limiter.on", "Limiter", "Limit", true) +
+						stripValueField("strip.limiter.threshold", "Limiter Threshold",
+							channelstrip::g_limiterThreshold, 0.5, 1, "dB") +
+						stripValueField(
+							"strip.limiter.release", "Limiter Release", channelstrip::g_limiterRelease, 1.0, 0, "ms")) +
+					"</div>";
+			return {};
+		}
 	}
 
 	Inspector::Inspector(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
@@ -725,6 +878,9 @@ namespace gnubase::ui
 		root.SetInnerRML(g_rml);
 		m_insertRack = std::make_unique<InsertRack>(
 			m_binding, strings, root, "inspector", m_stepOwner, [this] { m_stale = true; });
+		for (const char* name : {"pre", "eq", "strip"})
+			if (Rml::Element* section = root.QuerySelector(std::string("[section=") + name + "]"))
+				section->SetInnerRML(channelStripSectionRml(name));
 		if (Rml::Element* section = root.QuerySelector("[section=sends]"))
 		{
 			std::string rml = R"(<button class="section-header">Sends</button><div class="section-body">)";
@@ -759,7 +915,7 @@ namespace gnubase::ui
 		if (Rml::Element* section = root.QuerySelector("[section=quickControls]"))
 			section->SetInnerRML(quickControlsRml());
 		Rml::ElementList controls;
-		root.QuerySelectorAll(controls, "[control], textarea");
+		root.QuerySelectorAll(controls, "[control], [param], textarea");
 		for (Rml::Element* control : controls)
 			control->SetAttribute("contextmenu", "");
 		// The insert slots' controls open the slot's context menu instead, also within its control panel.
@@ -993,6 +1149,66 @@ namespace gnubase::ui
 			value = event.GetParameter<bool>("value", false);
 		}
 		setSend(m_channel.at("id").get<uint64_t>(), number, field, value, event.GetParameter<int>("gesture", 0));
+	}
+
+	void Inspector::showChannelStrip(const Json& channel)
+	{
+		Rml::ElementList controls;
+		m_root->QuerySelectorAll(controls, "[section=pre] [param], [section=eq] [param], [section=strip] [param]");
+		for (Rml::Element* control : controls)
+		{
+			const auto param = control->GetAttribute<Rml::String>("param", "");
+			const std::optional<Json> value = stripParamValue(channel, param);
+			if (!value.has_value())
+				continue;
+			if (control->GetTagName() == "select")
+				widgets::fill(*control, channelstrip::choices(param),
+					value->is_string() ? value->get<std::string>() : std::to_string(value->get<int>()));
+			else if (control->GetTagName() == "button")
+				checked(*control, value->is_boolean() && value->get<bool>());
+			else if (value->is_number())
+				setAttribute(*control, "value",
+					fieldValue(stepKey(m_stepOwner, channel.at("id"), param), widgets::format(value->get<float>())));
+		}
+	}
+
+	void Inspector::changeChannelStrip(Rml::Element& control, const Rml::Event& event)
+	{
+		if (!m_channel.is_object())
+			return;
+		const auto param = control.GetAttribute<Rml::String>("param", "");
+		if (param.empty())
+			return;
+		const auto& tag = control.GetTagName();
+		Json value;
+		if (tag == "button")
+		{
+			value = event.GetParameter<bool>("value", false);
+		}
+		else if (tag == "select")
+		{
+			const auto chosen = event.GetParameter<Rml::String>("value", "");
+			value =
+				gnubase::text::endsWith(param, ".type") ? Json(chosen) : Json(std::strtol(chosen.c_str(), nullptr, 10));
+		}
+		else
+		{
+			value = event.GetParameter<float>("value", 0.0F);
+		}
+		Json parameters = stripParamChange(param, std::move(value));
+		const Json channel = m_channel.at("id");
+		parameters["channel"] = channel;
+		const Json step = {{"command", "channel.set"}, {"parameters", std::move(parameters)}};
+		const std::string key = stepKey(m_stepOwner, channel, param);
+		if (tag == "valuefield")
+			sendFieldStep(event.GetParameter<int>("gesture", 0), key, event.GetParameter<float>("value", 0.0F),
+				"Change Channel Strip", Json::array({step}));
+		else if (tag == "select")
+			sendControlStep(0, key, Json(event.GetParameter<Rml::String>("value", "")), "Change Channel Strip",
+				Json::array({step}));
+		else
+			sendControlStep(
+				0, key, Json(event.GetParameter<bool>("value", false)), "Change Channel Strip", Json::array({step}));
 	}
 
 	Inspector::~Inspector()
@@ -1499,6 +1715,9 @@ namespace gnubase::ui
 		for (const char* section : {"basics", "routing", "notepad"})
 			available("[section=" + std::string(section) + "]",
 				channel != nullptr && (!vca || std::string(section) != "routing"));
+		available("[section=pre]", audio);
+		available("[section=eq]", audio);
+		available("[section=strip]", audio);
 		available("[section=inserts]", audio);
 		available("[section=sends]", audio);
 		const bool noteTrack = channel != nullptr && (type == "midi" || type == "instrument");
@@ -1799,7 +2018,10 @@ namespace gnubase::ui
 			}
 			showQuickControls();
 			if (audio)
+			{
 				showSends();
+				showChannelStrip(*channel);
+			}
 
 			// The inserts: the channel's plugin slots, with their control panels, bypass and deactivate.
 			if (audio)
@@ -3104,7 +3326,7 @@ namespace gnubase::ui
 			dropOnChain(event);
 			break;
 		case Rml::EventId::Change:
-			if (!m_showing && !m_dropping && target->HasAttribute("control"))
+			if (!m_showing && !m_dropping && (target->HasAttribute("control") || target->HasAttribute("param")))
 			{
 				change(*target, event);
 			}
@@ -3252,6 +3474,11 @@ namespace gnubase::ui
 
 	void Inspector::change(Rml::Element& control, const Rml::Event& event)
 	{
+		if (!control.HasAttribute("control") && control.HasAttribute("param"))
+		{
+			changeChannelStrip(control, event);
+			return;
+		}
 		const auto name = control.GetAttribute<Rml::String>("control", "");
 		if (name.rfind("send-", 0) == 0)
 		{

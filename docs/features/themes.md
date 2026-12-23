@@ -68,7 +68,9 @@ how each state looks (CLAUDE.md, "UI conventions"). The code is in `src/ui/theme
 - **Every document gets them.** While a `ui::Themes` exists, every document RmlUi loads gets the shared style sheets
   and every theme's style sheet ahead of its own style (an RmlUi plugin, on document load). Documents name neither a
   theme nor a shared style sheet, and their own rules, which only lay out, come last. Live reload in Debug builds picks
-  up changed style sheets: it clears RmlUi's style sheet cache and loads the documents again.
+  up changed style sheets: it clears RmlUi's style sheet cache and loads the documents again. A shared rule costs time
+  in every window, also when only one dialog needs it, so none may match elements of any kind by their sibling, such as
+  `.row > * + *`; use a flex container's `gap` (`tests/stylerules_tests.cpp` checks it).
 - **Switching.** `Shell::setTheme(name)` activates the theme's media query in every window's RmlUi context, and in
   windows opened later. Documents restyle at once, without loading again.
 - **Settings.** The user setting `ui.theme` names the theme, `ui.scale` the UI scale (settings.md). `ui::UiSettings`

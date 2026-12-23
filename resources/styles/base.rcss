@@ -717,6 +717,12 @@ valuefield.editing .valuefield-text
 	min-width: 72dp;
 }
 
+/* Locked to the locators, the punch points have no position fields (reference manual p. 319). */
+.transport-section textdisplay.locked
+{
+	display: none;
+}
+
 /* The project cursor's displays keep their width while the transport runs, locates or scrubs (#1335): the width of
    their format's widest text, which the format's state class picks, in em, so that it follows the font size. The
    themes show displays in a font whose digits are all 0.6 em wide, but RmlUi cuts the font size to whole pixels
@@ -1081,6 +1087,27 @@ meter .meter-peak
 
 /* The chord pads' step input cursor (docs/features/chord-pads.md): a line with a handle in the ruler. */
 .event-display .step-input-cursor.hidden
+{
+	display: none;
+}
+
+/* The punch points' handles in the ruler while unlocked from the locators (docs/features/transport-bar.md): a flag
+   to the right of the punch in position and one to the left of the punch out position. */
+.event-display .punch-handle
+{
+	position: absolute;
+	top: 12dp;
+	width: 8dp;
+	height: 12dp;
+	cursor: ew-resize;
+}
+
+.event-display .punch-handle.punch-out
+{
+	margin-left: -8dp;
+}
+
+.event-display .punch-handle.hidden
 {
 	display: none;
 }
@@ -3124,6 +3151,28 @@ splitter.column .splitter-grip-horizontal
 	width: auto;
 }
 
+/* The Pre, Equalizer and Strip sections of an audio channel (docs/features/inspector.md): compact controls that wrap
+   in the inspector's narrow column. */
+.inspector .strip-row
+{
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	margin-bottom: 2dp;
+}
+
+.inspector .strip-row valuefield, .inspector .strip-row select
+{
+	flex: 1 1 48dp;
+	width: auto;
+	min-width: 0;
+}
+
+.inspector .strip-row button.toggle
+{
+	margin: 0 2dp 2dp 0;
+}
+
 /* The Quick Controls section's rows (docs/features/quick-controls.md): the parameter assigned to the slot and its
    value share the row. The assignment list gets a width of its own, so that its selected text, No Parameter for an
    empty slot, shows on one line instead of wrapping and being cut off; the value takes the rest of the row. */
@@ -3193,8 +3242,8 @@ splitter.column .splitter-grip-horizontal
 	display: block;
 }
 
-/* The Preset Management pop-up and A/B settings switch at the top of a loaded slot's control panel (reference manual
-   pp. 563-569, docs/features/inspector.md). */
+/* The Preset Management pop-up, program buttons and A/B settings buttons at the top of a loaded slot's control panel
+   (reference manual pp. 563-569, docs/features/inspector.md). */
 .insert-panel-controls
 {
 	display: flex;
@@ -3203,16 +3252,23 @@ splitter.column .splitter-grip-horizontal
 	margin-bottom: 2dp;
 }
 
-.insert-panel .insert-presets, .insert-panel .insert-ab
+.insert-panel .insert-presets, .insert-panel .insert-ab, .insert-panel .insert-ab-apply,
+.insert-panel .insert-step
 {
 	min-width: 0;
 	height: 20dp;
 	padding: 2dp 8dp;
 }
 
-.insert-panel .insert-ab
+.insert-panel .insert-ab, .insert-panel .insert-step
 {
 	width: 24dp;
+	padding: 2dp 0;
+}
+
+.insert-panel .insert-ab-apply
+{
+	width: 34dp;
 	padding: 2dp 0;
 }
 
@@ -3758,6 +3814,35 @@ listview.history
 	height: 2dp;
 }
 
+/* The help panel (ui/helppanel.h): the name of the element under the mouse, what it does, its keys and a link to the
+   docs, or the empty message until the mouse was over an element with help. Parts that don't apply have .hidden. */
+.help-panel
+{
+	padding: 8dp;
+}
+
+.help-panel .hidden
+{
+	display: none;
+}
+
+.help-panel .help-name
+{
+	font-weight: bold;
+	margin-bottom: 4dp;
+}
+
+.help-panel .help-description,
+.help-panel .help-command
+{
+	margin-bottom: 6dp;
+}
+
+.help-panel .help-label
+{
+	margin-right: 4dp;
+}
+
 /* The pool (ui/poolpanel.h): a toolbar, the message line, the info line, the column headers and a tree of folders and
    clips that fills the rest of its panel. The Media column takes the room the others leave. Rows have the state
    classes .folder or .clip, and clips .missing and .unused; the message line has .error for a failure, and its row
@@ -4032,6 +4117,27 @@ colorpicker valuefield
 .automation-panel .automation-page.hidden
 {
 	display: none;
+}
+
+.automation-panel .automation-group
+{
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4dp 8dp;
+}
+
+.automation-panel.vertical .automation-group
+{
+	flex-direction: column;
+	flex-wrap: nowrap;
+	align-items: stretch;
+}
+
+.automation-panel .automation-group-label
+{
+	font-weight: bold;
 }
 
 .automation-panel .automation-option

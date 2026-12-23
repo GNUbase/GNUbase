@@ -299,3 +299,80 @@ TEST_CASE("cue mixes validate their commands, keep their settings across undo an
 	const Json reloaded = channelOf(client, track);
 	CHECK(reloaded.at("cueSends") == savedChannel.at("cueSends"));
 }
+
+TEST_CASE("audio.ports lists the ports of cue mixes and their missing ones", "[integration]")
+{
+	Cues cues(4);
+	const Json before = run(cues.client, "audio.ports");
+	CHECK(before.at("cueMixes") == Json::array());
+	const Json first = cues.addCue({"Output 3", "Phones R"}).at("id");
+	const Json second = cues.addCue({"Phones R", "Output 3"}).at("id");
+	const Json both = cues.addCue({"Output 3", "Output 3"}).at("id");
+	const Json none = cues.addCue({}).at("id");
+
+	Json ports = run(cues.client, "audio.ports");
+	CHECK(ports.at("cueMixes") ==
+		Json::array(
+			{{{"cue", first}, {"ports", {"Output 3", nullptr}}}, {{"cue", second}, {"ports", {nullptr, "Output 3"}}},
+				{{"cue", both}, {"ports", Json::array({"Output 3", "Output 3"})}},
+				{{"cue", none}, {"ports", {nullptr, nullptr}}}}));
+	CHECK(ports.at("outputs")[2].at("cueMixes") == Json::array({first, second, both}));
+	CHECK(ports.at("outputs")[2].at("busses") == Json::array());
+	CHECK(ports.at("outputs")[0].at("cueMixes") == Json::array());
+	CHECK(ports.at("missing") ==
+		Json::array({{{"name", "Phones R"}, {"direction", "output"}, {"busses", Json::array()},
+			{"cueMixes", Json::array({first, second})}}}));
+	// Cue mixes aren't busses, and one without ports is silent on purpose.
+	CHECK(ports.at("busses") == before.at("busses"));
+	CHECK(ports.at("beyondDevice") == Json::array());
+	CHECK(run(cues.client, "audio.setPort", {{"input", false}, {"name", "Output 3"}, {"showAs", "Phones"}})
+			  .at("cueMixes") == Json::array({first, second, both}));
+
+	// A bus that misses the same port shares its entry.
+	const Json bus =
+		run(cues.client, "bus.add", {{"direction", "output"}, {"ports", Json::array({"Phones R", "Output 4"})}})
+			.at("bus")
+			.at("id");
+	ports = run(cues.client, "audio.ports");
+	REQUIRE(ports.at("missing").size() == 1);
+	CHECK(ports.at("missing")[0].at("busses") == Json::array({bus}));
+	CHECK(ports.at("missing")[0].at("cueMixes") == Json::array({first, second}));
+}
+
+TEST_CASE("bus.remapPorts re-routes the missing ports of cue mixes on another device", "[integration]")
+{
+	Cues cues(6);
+	const Json cue = cues.addCue({"Output 5", "Output 6"});
+	cues.set(cueSends({{{"cue", 1}, {"on", true}, {"level", -6.0}}}));
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "cue-ports.dawproject").u8string();
+	run(cues.client, "project.save", {{"path", file}});
+
+	// The device it is opened on has four outputs: the cue mix keeps its port names and is silent.
+	Cues smaller(4);
+	run(smaller.client, "project.load", {{"path", file}});
+	const Json missing = run(smaller.client, "audio.ports").at("missing");
+	REQUIRE(missing.size() == 2);
+	CHECK(missing[0].at("name") == "Output 5");
+	CHECK(missing[1].at("name") == "Output 6");
+	CHECK(missing[1].at("cueMixes") == Json::array({cue.at("id")}));
+
+	const Json ports = {{"Output 5", "Output 3"}, {"Output 6", "Output 4"}};
+	// Input ports of these names are other ports.
+	CHECK(run(smaller.client, "bus.remapPorts", {{"direction", "input"}, {"ports", ports}}) ==
+		Json{{"busses", Json::array()}, {"cueMixes", Json::array()}});
+	Json remapped = cue;
+	remapped["ports"] = {"Output 3", "Output 4"};
+	CHECK(run(smaller.client, "bus.remapPorts", {{"direction", "output"}, {"ports", ports}}) ==
+		Json{{"busses", Json::array()}, {"cueMixes", Json::array({remapped})}});
+	CHECK(gnubase::test::waitForEvent(
+		smaller.client, "cue.changed", [&remapped](const Json& data) { return data.at("cue") == remapped; }));
+	CHECK(run(smaller.client, "audio.ports").at("missing") == Json::array());
+	run(smaller.client, "audio.render", {{"frames", 1000}});
+	checkGain(smaller.output(2, 1000), gain(-6.0));
+	checkGain(smaller.output(3, 1000), gain(-6.0));
+
+	run(smaller.client, "history.undo");
+	CHECK(run(smaller.client, "project.get").at("cueMixes") == Json::array({cue}));
+	CHECK(run(smaller.client, "audio.ports").at("missing").size() == 2);
+}

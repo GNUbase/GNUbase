@@ -5,6 +5,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 #include "engine/document/automationtrim.h"
+#include "engine/document/layered.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/renderinplace.h"
 #include "engine/document/rendersnapshot.h"
@@ -98,7 +99,7 @@ namespace gnubase::engine
 			return target.type != AutomationTargetType::Instrument && target.type != AutomationTargetType::Plugin &&
 				target.type != AutomationTargetType::Strip && target.type != AutomationTargetType::PanLeft &&
 				target.type != AutomationTargetType::PanRight && target.type != AutomationTargetType::MidiEffect &&
-				target.type != AutomationTargetType::SendPreFader;
+				target.type != AutomationTargetType::SendPreFader && target.type != AutomationTargetType::DirectRoute;
 		}
 
 		// The built-in effect a slot's plugin id names, or nullptr.
@@ -735,8 +736,11 @@ namespace gnubase::engine
 				// a track preset with a missing file can still be saved (#1567). One that the file system can't say is
 				// there, such as in a folder without permission, is embedded, and reading it fails the save (#1614).
 				std::set<std::string> taken;
+				const std::set<ObjectId> superseded = project.supersededMedia();
 				for (const auto& [id, media] : project.media)
 				{
+					if (superseded.count(id) != 0)
+						continue; // only undo brings it back: the file leaves it out (#2831)
 					std::error_code error;
 					if (embed && !std::filesystem::exists(pathOf(media.path), error) && !error)
 					{
@@ -1170,6 +1174,7 @@ namespace gnubase::engine
 				case AutomationTargetType::PanLeft:
 				case AutomationTargetType::PanRight:
 				case AutomationTargetType::SendPreFader:
+				case AutomationTargetType::DirectRoute:
 				case AutomationTargetType::MidiEffect:
 					break;
 				}
@@ -2055,6 +2060,7 @@ namespace gnubase::engine
 					case AutomationTargetType::Strip:
 					case AutomationTargetType::SendOn:
 					case AutomationTargetType::SendPreFader:
+					case AutomationTargetType::DirectRoute:
 					case AutomationTargetType::Mute:
 					case AutomationTargetType::Controller:
 					case AutomationTargetType::PitchBend:
@@ -2292,8 +2298,10 @@ namespace gnubase::engine
 				}
 				media.channels = std::clamp(media.channels, 1, g_maxAudioChannels);
 				m_project.media[media.id] = media;
-				const Clip clip{
-					m_project.newId(), pathOf(xmlPath).stem().u8string(), media.id, {}, {}, 0, {}, {}, {}, {}, {}};
+				Clip clip;
+				clip.id = m_project.newId();
+				clip.name = pathOf(xmlPath).stem().u8string();
+				clip.media = media.id;
 				m_project.clips[clip.id] = clip;
 				return m_clips[xmlPath] = clip.id;
 			}
@@ -2590,7 +2598,11 @@ namespace gnubase::engine
 	{
 		const std::filesystem::path fileFolder =
 			std::filesystem::absolute(pathOf(path)).parent_path().lexically_normal();
-		Exporter exporter(project, options.embedMedia, fileFolder);
+		// Other applications don't know layers: the layers' tracks hold copies of the source's parts in project.xml.
+		std::optional<Project> layered;
+		if (!project.layered.empty())
+			layered = withLayerParts(project);
+		Exporter exporter(layered ? *layered : project, options.embedMedia, fileFolder);
 		const std::string xml = exporter.projectXml();
 		Json document = toJson(project);
 		document["nextId"] = project.nextId;
@@ -2599,6 +2611,11 @@ namespace gnubase::engine
 		Json media = Json::object();
 		for (const auto& [id, mediaPath] : exporter.mediaPaths())
 			media[std::to_string(id)] = mediaPath;
+		// The project lists the same media files as the file has paths for.
+		Json& listed = document["media"];
+		for (auto item = listed.begin(); item != listed.end();)
+			item =
+				exporter.mediaPaths().count(item->at("id").get<ObjectId>()) != 0 ? std::next(item) : listed.erase(item);
 		// Frozen tracks' freeze files go with the media files: into the file, or else referred to relative to the file
 		// if they are in its folder, so that they move with it. Files from before "frozen" have only the paths in the
 		// project. One that isn't there to embed is referred to by its absolute path: a relative one could name an

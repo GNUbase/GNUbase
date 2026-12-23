@@ -33,13 +33,17 @@ namespace gnubase::engine
 	// along curves in straight pieces of this length (and along straight ramps exactly), instrument parameters get
 	// their value at each of these frames, and MIDI controllers get theirs where their MIDI 1.0 value changes.
 	inline constexpr uint32_t g_automationInterval = 64;
-	// Send level, On and pre/post events travel with the fader's events, below the strip's parameter ids.
+	// Send level, On and pre/post events and the direct routing switches travel with the fader's events, below the
+	// strip's parameter ids.
 	inline constexpr uint32_t g_sendEvents = 128;
-	inline constexpr size_t g_sendControls = 3 * g_maxSends;
+	inline constexpr size_t g_directRouteControls = 3 * g_maxSends; // the first of the switches' controls, per slot
+	inline constexpr size_t g_sendControls = g_directRouteControls + g_maxDirectRoutes;
 
 	// From 0 to 1 as x goes from 0 to 1, bent by curve (-1 to 1): how a curve segment of automation ramps (see
 	// AutomationShape::Curve). (1 - e^(-kx)) / (1 - e^(-k)) with k = 6 * curve.
 	double automationBend(double x, double curve);
+	// The curve, from -1 to 1, whose automationBend(0.5, curve) is middle, or the strongest bend towards it.
+	double automationCurveAt(double middle);
 
 	// How long the fader glides to a new static value, e.g. when the volume is set during playback, so it doesn't
 	// click: 5 ms.
@@ -114,6 +118,8 @@ namespace gnubase::engine
 		// The revision of the automation that first had its instrument, lanes and silent as they are, set by
 		// AutomationPlayer::setAutomation: automation that changes only quiet sends no value again.
 		uint64_t content = 0;
+		// The generation of the first graph that plays it (graph::TransportBlock::generation).
+		uint64_t generation = 0;
 		std::bitset<g_sendControls> readingSends;
 		std::string instrument; // a new instrument gets every value again
 		std::vector<PlayedLane> lanes;
@@ -165,8 +171,9 @@ namespace gnubase::engine
 	public:
 		AutomationPlayer();
 
-		// Command thread: what to play from the next block on. Gives it the next revision.
-		void setAutomation(std::unique_ptr<ChannelAutomation> automation);
+		// Command thread: what to play from the next block of its graph on (ChannelAutomation::generation). Gives it
+		// the next revision. blocks: the graphs a block may still run, which keep theirs.
+		void setAutomation(std::unique_ptr<ChannelAutomation> automation, rt::BlockGenerations blocks = {});
 
 		// Command thread: the automation last set.
 		const ChannelAutomation& latest() const { return m_automation.latest(); }
@@ -180,7 +187,7 @@ namespace gnubase::engine
 		// Audio thread, after play: how the track is heard again in this block.
 		HeardAgain heardNow() const noexcept { return m_heardAgain->load(std::memory_order_relaxed); }
 		// Audio thread, after play: whether the automation of this block is a soloed-out or disabled track's
-		// (ChannelAutomation::quiet). It can come a block before or after the graph whose strips are silent.
+		// (ChannelAutomation::quiet). It can differ for a block from the graph's silent strips.
 		bool quietNow() const noexcept { return m_quiet; }
 		bool readsSend(size_t control) const noexcept { return m_readingSends[control]; }
 		// Command thread: a flag that play sets in every block to whether the automation it plays mutes a MIDI track by
@@ -210,7 +217,7 @@ namespace gnubase::engine
 			ObjectId midiOutput = 0, bool chaseSendLevels = false) noexcept;
 
 	private:
-		rt::SnapshotPublisher<ChannelAutomation> m_automation;
+		rt::GenerationPublisher<ChannelAutomation> m_automation;
 		std::bitset<g_sendControls> m_readingSends; // audio thread, from the automation actually playing
 		uint64_t m_revision = 0;                    // command thread: the last revision given
 		// Command thread: the program lanes and the MIDI lanes, with their revisions, of the automation that isn't
@@ -636,8 +643,8 @@ namespace gnubase::engine
 		void playsProject(uint64_t opened) { m_project = opened; }
 		// Command thread, before the graph compiles: the strip runs a MIDI track's source, whose mute mutes the
 		// track's events (muteMidi). It gets room for the values that the automation sends again in a block, which
-		// only such a strip reads. output is this graph's destination channel (0 for none), so automation received
-		// before the graph can't consume a reroute before its destination can receive the values.
+		// only such a strip reads. output is this graph's destination channel (0 for none), so that the values go
+		// out again with a new destination, also where the automation is unchanged.
 		void playsMidiTrack(ObjectId output = 0)
 		{
 			m_midiOutput = output;
@@ -756,6 +763,29 @@ namespace gnubase::engine
 		std::shared_ptr<PreFaderTap> m_controls;
 		bool m_audible = true;
 		bool m_fading = false;
+	};
+
+	// The processor of an automated direct routing destination (graph::NodeKind::DirectRoute, reference manual
+	// p. 493): the channel's output, which is its input, scaled by the slot's switch, which the source strip writes
+	// into the controls.
+	class DirectRouteSwitch : public graph::Processor
+	{
+	public:
+		DirectRouteSwitch(std::shared_ptr<PreFaderTap> controls, size_t slot)
+			: m_controls(std::move(controls)), m_control(static_cast<int>(g_directRouteControls + slot))
+		{
+		}
+		void process(const graph::ProcessContext& context) noexcept override
+		{
+			const float* on = m_controls->channel(m_control);
+			for (int c = 0; c < context.channels; ++c)
+				for (uint32_t frame = 0; frame < context.frames; ++frame)
+					context.audio[c][frame] *= on[frame];
+		}
+
+	private:
+		std::shared_ptr<PreFaderTap> m_controls;
+		int m_control = 0;
 	};
 
 	// The processor of a cue send node (#1865, graph::NodeKind::CueSend): its tap is immediately before or after the

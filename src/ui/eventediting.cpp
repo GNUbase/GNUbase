@@ -1291,7 +1291,10 @@ namespace gnubase::ui
 		m_pressY = y;
 		m_pressed = modifiersOf(event);
 		if (automationDown(x, y))
+		{
+			showAutomationHandle(); // only a handle's drag keeps it
 			return;
+		}
 		if (toolDown(x, y))
 			return;
 		const bool add = held(event, "ctrl_key") || held(event, "meta_key") || held(event, "shift_key");
@@ -1813,7 +1816,7 @@ namespace gnubase::ui
 				.first;
 		parameters["events"] = m_selection;
 		parameters["edge"] = drag == Drag::ResizeStart ? "start" : "end";
-		parameters["mode"] = m_sizingMovesContents ? "moveContents" : "normal";
+		parameters["mode"] = g_sizingModes.at(static_cast<size_t>(m_sizing));
 		parameters["zeroCrossing"] = m_snap.zeroCrossing;
 		return parameters;
 	}
@@ -2114,6 +2117,8 @@ namespace gnubase::ui
 		const double x = dpFrom(*m_lanes, event.GetParameter<float>("mouse_x", 0.0F));
 		const double y = (event.GetParameter<float>("mouse_y", 0.0F) - m_lanes->GetAbsoluteTop()) / dpRatio();
 		m_pressed = modifiersOf(event);
+		if (automationDoubleClick(x, y))
+			return;
 		if (m_pressTool != Tool::ObjectSelection)
 		{
 			if (toolDoubleClick(x, y))

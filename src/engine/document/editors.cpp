@@ -54,6 +54,7 @@ namespace gnubase::engine
 			// editor stays open with its removed track, as they come back with an undo.
 			bool announcedOpen = false;
 			std::vector<ObjectId> announced;
+			uint64_t announcedNames = 0; // Project::noteNamesRevision: the sounds a view's soundsInUse comes from
 			ObjectId activePart = 0;
 			std::string editingMode = "allParts";
 			bool keepContents = false;
@@ -359,27 +360,26 @@ namespace gnubase::engine
 			return view;
 		}
 
-		// Show Drum Sounds in Use by Instrument (#1493, p. 1234): the pitches of the track's drum sounds whose pads its
-		// instrument plays, the built-in drum machine of a drum track or of the instrument track a MIDI track plays to,
-		// through the track's drum map's O-notes; null for an instrument that can't tell.
+		// Show Drum Sounds in Use by Instrument (#1493, p. 1234): the pitches of the track's drum sounds that its
+		// instrument plays (instrumentSounds), through the track's drum map's O-notes; null for an instrument that
+		// can't tell.
 		Json soundsInUse(const Project& project, ObjectId track)
 		{
-			const Channel* drums = playedDrums(project, track);
-			if (drums == nullptr)
+			const std::optional<InstrumentSounds> instrument = instrumentSounds(project, track);
+			if (!instrument)
 				return nullptr;
-			const std::vector<int> pads = playingDrumPads(*drums);
 			const DrumMap* map = midi::drumMapOf(project, track);
 			Json pitches = Json::array();
 			for (int pitch = 0; pitch < g_drumSounds; ++pitch)
-				if (std::binary_search(pads.begin(), pads.end(),
-						map != nullptr ? int{map->sounds.at(static_cast<size_t>(pitch)).oNote} : pitch))
+				if (instrument->names.count(
+						map != nullptr ? int{map->sounds.at(static_cast<size_t>(pitch)).oNote} : pitch) != 0)
 					pitches.push_back(pitch);
 			return pitches;
 		}
 
 		// The names of the track's drum sounds by pitch (p. 1239), as the editors show them: its drum map's, else by
-		// its name list, General MIDI's with GM Default, with the pads' names (#1838) those of the pads that play
-		// something on the drum machine it plays, or with the device's the patch names of the MIDI device it plays
+		// its name list, General MIDI's with GM Default, with the pads' names (#1838) those of the sounds of the
+		// instrument it plays (instrumentSounds), or with the device's the patch names of the MIDI device it plays
 		// through; null for none.
 		Json soundNames(const Project& project, ObjectId track, CommandContext& context)
 		{
@@ -389,15 +389,13 @@ namespace gnubase::engine
 			{
 				const auto found = project.trackById.find(track);
 				const std::string list = found == project.trackById.end() ? "none" : found->second.nameList;
-				const Channel* drums = list == "pads" ? playedDrums(project, track) : nullptr;
-				if (drums != nullptr)
+				if (const auto instrument = list == "pads" ? instrumentSounds(project, track) : std::nullopt)
 				{
 					Json names = Json::array();
 					for (int pitch = 0; pitch < g_drumSounds; ++pitch)
 						names.push_back("");
-					for (const int pad : playingDrumPads(*drums))
-						if (pad < g_drumSounds)
-							names[static_cast<size_t>(pad)] = drumPadName(project, *drums, pad);
+					for (const auto& [pitch, name] : instrument->names)
+						names.at(static_cast<size_t>(pitch)) = name;
 					return names;
 				}
 				if (list == "device" && found != project.trackById.end())
@@ -805,8 +803,8 @@ namespace gnubase::engine
 		model.setSoloNotesSource([views, &model] { return soloNotes(*views, model); });
 		model.setSoloPartsSource([views, &model] { return soloParts(*views, model); });
 		// A change of the project that changes an open editor's parts (removes or adds them, brings them back or
-		// orders them anew) or closes it, as a new project does, announces the editor's view, so that clients that
-		// follow events learn of it (#625).
+		// orders them anew) or closes it, as a new project does, or the keys a plugin instrument names, announces the
+		// editor's view, so that clients that follow events learn of it (#625).
 		model.setChangeFollower(
 			[views, &model](CommandContext& context)
 			{
@@ -815,12 +813,15 @@ namespace gnubase::engine
 					if (!stored.open)
 						continue;
 					const EditorView view = current(*views, model, editor);
-					if (view.open == stored.announcedOpen && view.parts == stored.announced)
+					const uint64_t names = model.project().noteNamesRevision;
+					if (view.open == stored.announcedOpen && view.parts == stored.announced &&
+						names == stored.announcedNames)
 						continue;
 					if (stored.project != model.openedRevision())
 						stored = view; // another project
 					stored.announcedOpen = view.open;
 					stored.announced = view.parts;
+					stored.announcedNames = names;
 					context.emit("editor.changed", viewJson(model.project(), editor, view, context));
 				}
 			});
@@ -937,12 +938,14 @@ namespace gnubase::engine
 			"editor's: pitchVisibility (Pitch Visibility On/Off) applies its options reverseSounds, the drum sound "
 			"list from the bottom, and visibleSounds, all, withEvents for only the sounds that the parts have notes "
 			"of, or inUse for only soundsInUse (pp. 1223-1224, 1234): the pitches of the active track's drum sounds "
-			"(through its drum map's O-notes) whose pads its instrument plays, the built-in drum machine of a drum "
-			"track (drum.create) or of the instrument track a MIDI track plays to, null for an instrument that can't "
-			"tell; with inUse the selection leaves out the notes of the sounds it hides. soundNames: the names of the "
+			"(through its drum map's O-notes) that its instrument plays, its own or the one a MIDI track plays to: "
+			"the built-in drum machine's pads that play something or the keys a plugin instrument names, null for an "
+			"instrument that can't tell; with inUse the selection leaves out the notes of the sounds it hides. "
+			"soundNames: the names of the "
 			"active track's drum sounds by pitch (p. 1239), its drum map's, else by its name list (track.set "
-			"nameList), General MIDI's with gm, with pads the names of the pads that play something on the drum "
-			"machine it plays, with device the patch names of the MIDI device the track plays through, by program "
+			"nameList), General MIDI's with gm, with pads the names of the drum machine's pads that play "
+			"something or of the keys a plugin instrument names, with device the patch names of the MIDI device the "
+			"track plays through, by program "
 			"from the bank its MIDI channel is assigned else all banks, empty strings for the other pitches, else "
 			"null; the editors show them. "
 			"soloInstrument (Solo Instrument, "
@@ -1015,6 +1018,7 @@ namespace gnubase::engine
 			dropUneditable(model.project(), stored);
 			stored.announcedOpen = stored.open;
 			stored.announced = ordered(model.project(), stored.parts);
+			stored.announcedNames = model.project().noteNamesRevision;
 			Json result = viewJson(model.project(), editor, stored, context);
 			if (takesInput(stored) && !took)
 				live->editor = editor;

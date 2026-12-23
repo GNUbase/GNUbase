@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -22,6 +23,7 @@ namespace gnubase::engine
 		Flac,
 		OggVorbis,
 		Mp3,
+		Aac, // in an M4A or MP4 container, or as an ADTS stream
 	};
 
 	// How samples are stored. Lossy formats decode to Float32.
@@ -103,12 +105,28 @@ namespace gnubase::engine
 		void setFileSizeLimit(uint64_t bytes);
 	}
 
+	// The audio files GNUbase wrote, so that project.newFiles never takes a file that something else made for a new
+	// one. AudioFileWriter notes each file that it completes; whatever else writes one, such as a copy, notes it here.
+	// A file is known by itself, not by its name, so it stays known when it is renamed. A note from before the project
+	// was last saved or opened is an older one (ageWrittenFiles).
+	void noteWrittenFile(const std::filesystem::path& file);
+
+	// Whether file was noted and hasn't changed since, and the note isn't an older one unless takeOlder. Forgets the
+	// note of the unchanged file either way, so that it is true once per file written.
+	bool takeWrittenFile(const std::filesystem::path& file, bool takeOlder = false);
+
+	// Forgets the note of file if it is an older one, as for a file that is used where it is.
+	void forgetOlderWrittenFile(const std::filesystem::path& file);
+
+	// Makes every note an older one, as the project is saved or opened: a job or a take may still bring its file in.
+	void ageWrittenFiles();
+
 	// Reads an audio file as 32-bit float sample frames with the channels interleaved.
 	class AudioFileReader
 	{
 	public:
-		// Recognizes WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis and MP3 by their content, whatever the file is called.
-		// Throws AudioFileError.
+		// Recognizes WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis, MP3 and AAC (M4A, MP4 and ADTS) by their content,
+		// whatever the file is called. Throws AudioFileError.
 		static std::unique_ptr<AudioFileReader> open(const std::string& path);
 
 		virtual ~AudioFileReader() = default;

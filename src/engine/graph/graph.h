@@ -44,6 +44,7 @@ namespace gnubase::engine::graph
 		MidiSend,      // a MIDI send's way to another instrument track: what the send's effect plays there
 		SoundOutput,   // a drum sound's way to another instrument track: what the channel took out for it there
 		VcaMeter,      // a VCA fader's meter: the sum of its channels' outputs, which goes nowhere
+		DirectRoute,   // the switch of one of a channel's automated direct routing destinations (identity: the slot)
 	};
 
 	const char* toString(NodeKind kind);
@@ -258,6 +259,9 @@ namespace gnubase::engine::graph
 		void flushPrefetch() const noexcept;
 		// Blocks that process found the links short of its frames for: it played silence for the prefetched nodes.
 		uint64_t prefetchDropouts() const noexcept { return m_prefetchDropouts.load(std::memory_order_relaxed); }
+		// Events that prefetch dropped because a link had no room for them, or because a system exclusive message is
+		// longer than g_maxLinkedSysex.
+		uint64_t prefetchLostEvents() const noexcept { return m_prefetchLostEvents.load(std::memory_order_relaxed); }
 
 		// Audio thread. Processes a block of up to maxFrames frames, which plays where transport says, with subnormal
 		// numbers flushed to zero on every thread. With workers, the nodes are tasks on the pool, which lends at most
@@ -414,7 +418,8 @@ namespace gnubase::engine::graph
 		struct LinkEvent
 		{
 			uint64_t frame = 0;
-			ProcessEvent event;
+			ProcessEvent event;    // a system exclusive message's data is in the link's sysex ring
+			uint64_t sysexEnd = 0; // sysex->written() after the event
 		};
 		struct PrefetchLink
 		{
@@ -425,6 +430,10 @@ namespace gnubase::engine::graph
 			std::vector<LinkEvent> events;
 			std::atomic<uint64_t> eventsHead{0};
 			std::atomic<uint64_t> eventsTail{0};
+			// The messages' bytes, with events only. The live side keeps those of the block it plays, up to
+			// sysexPlayed, until its next block: the events there point at them.
+			std::unique_ptr<SysexRing> sysex;
+			uint64_t sysexPlayed = 0; // the live side's
 		};
 
 		void processNode(size_t index, uint32_t frames, const TransportBlock& transport) const noexcept;
@@ -458,6 +467,7 @@ namespace gnubase::engine::graph
 		mutable std::atomic<uint64_t> m_prefetchHead{0}; // stream frames the prefetch side has queued
 		mutable std::atomic<uint64_t> m_prefetchTail{0}; // and the live side has played
 		mutable std::atomic<uint64_t> m_prefetchDropouts{0};
+		mutable std::atomic<uint64_t> m_prefetchLostEvents{0};
 		std::vector<std::shared_ptr<Processor>> m_processors; // kept alive while the graph exists
 
 		// The audio thread's scratch memory: sized here, never resized.
@@ -477,4 +487,8 @@ namespace gnubase::engine::graph
 	// The most events a node receives or sends in one block; the rest are dropped, a node's input dropping note-offs
 	// last.
 	inline constexpr size_t g_maxEventsPerBlock = 1024;
+
+	// The longest system exclusive message that crosses a prefetch link, and the bytes of them a link has room for per
+	// prefetch block: as many as a plugin takes in a block.
+	inline constexpr size_t g_maxLinkedSysex = 65536;
 }

@@ -199,6 +199,20 @@ namespace gnubase::engine
 				clip.regions.end());
 			std::sort(clip.regions.begin(), clip.regions.end(), [](const ClipRegion& a, const ClipRegion& b)
 				{ return a.start != b.start ? a.start < b.start : a.id < b.id; });
+			for (OfflineProcess& process : clip.processes)
+			{
+				process.start = std::clamp(rescale(process.start), time::Samples{0}, rescale.length - 1);
+				process.end = std::clamp(rescale(process.end), process.start + 1, rescale.length);
+				if (process.type != "envelope")
+					continue;
+				Json settings = Json::parse(process.settings);
+				for (Json& point : settings.at("points"))
+				{
+					point["position"] = std::clamp(
+						rescale(point.at("position").get<time::Samples>()), time::Samples{0}, rescale.length);
+				}
+				process.settings = settings.dump();
+			}
 		}
 
 		void rescaleRange(time::Samples& offset, time::Samples& length, const Rescale& rescale)
@@ -252,8 +266,15 @@ namespace gnubase::engine
 		{
 			const auto rescaleOf = [&project, &rescales](ObjectId clip) -> const Rescale*
 			{
-				const auto found = rescales.find(project.clips.at(clip).media);
-				return found == rescales.end() ? nullptr : &found->second;
+				const Clip& found = project.clips.at(clip);
+				if (found.sourceMedia != 0)
+				{
+					const auto source = rescales.find(found.sourceMedia);
+					if (source != rescales.end())
+						return &source->second;
+				}
+				const auto media = rescales.find(found.media);
+				return media == rescales.end() ? nullptr : &media->second;
 			};
 			for (auto& [id, clip] : project.clips)
 				if (const Rescale* rescale = rescaleOf(id))
@@ -430,6 +451,8 @@ namespace gnubase::engine
 					missing.push_back(media.id);
 					continue;
 				}
+				// Used where it is: an export made before the last save is no new file.
+				forgetOlderWrittenFile(*fits);
 				relink.push_back(
 					{{"media", media.id}, {"path", fits->u8string()}, {"from", media.path}, {"length", frames}});
 				found.push_back(media.id);
@@ -552,6 +575,7 @@ namespace gnubase::engine
 				context.emit("media.changed", {{"media", toJson(media)}});
 				relinked.push_back(id);
 			}
+			requireProcessedSourcesMatch(project);
 			rescaleUses(project, context, rescales);
 			return Json{{"relinked", std::move(relinked)}, {"skipped", std::move(skipped)}};
 		}
@@ -772,6 +796,25 @@ namespace gnubase::engine
 			rescaleUses(project, context, rescales);
 	}
 
+	void requireProcessedSourcesMatch(const Project& project)
+	{
+		for (const auto& [id, clip] : project.clips)
+		{
+			if (clip.processes.empty() || clip.sourceMedia == 0)
+				continue;
+			const auto source = project.media.find(clip.sourceMedia);
+			const auto media = project.media.find(clip.media);
+			require(source != project.media.end() && media != project.media.end(),
+				"clip " + idText(id) + " has offline processing without its source and rendered media files");
+			require(source->second.length == media->second.length,
+				"media file " + idText(clip.sourceMedia) + " is the source of processed clip " + idText(id) +
+					" and must be as long as its rendered media file " + idText(clip.media));
+			require(source->second.sampleRate == media->second.sampleRate,
+				"media file " + idText(clip.sourceMedia) + " is the source of processed clip " + idText(id) +
+					" and must have the same sample rate as its rendered media file " + idText(clip.media));
+		}
+	}
+
 	Json ProjectModel::insertClips(Project& project, CommandContext& context)
 	{
 		const Json& parameters = context.parameters();
@@ -828,8 +871,9 @@ namespace gnubase::engine
 			if (warped(clip) && clip.warp.musical)
 			{
 				const time::Ticks insertTicks = project.tempo.toTicks(position, project.sampleRate);
-				const double deltaBeats = definitionBeatAt(project, clip, static_cast<double>(*clip.snapPoint)) -
-					definitionBeatAt(project, clip, 0.0);
+				const double deltaBeats = clip.warp.stretch *
+					(definitionBeatAt(project, clip, static_cast<double>(*clip.snapPoint)) -
+						definitionBeatAt(project, clip, 0.0));
 				const time::Ticks startTicks = std::max<time::Ticks>(
 					0, insertTicks - std::llround(deltaBeats * static_cast<double>(time::g_ticksPerQuarter)));
 				if (track.timeBase == time::TimeBase::Musical)
@@ -993,7 +1037,11 @@ namespace gnubase::engine
 					const auto keyed = keys.find(id);
 					const Keys found = keyed == keys.end() ? Keys{} : keyed->second;
 					if (count > 0)
+					{
 						usedMedia.insert(clip.media);
+						if (clip.sourceMedia != 0)
+							usedMedia.insert(clip.sourceMedia);
+					}
 					clips.push_back({{"id", id}, {"name", clip.name}, {"folder", clip.folder}, {"media", clip.media},
 						{"used", count}, {"path", media.path}, {"sampleRate", media.sampleRate},
 						{"channels", media.channels}, {"length", media.length},
@@ -1184,7 +1232,11 @@ namespace gnubase::engine
 				}
 				std::set<ObjectId> used;
 				for (const auto& [id, clip] : project.clips)
+				{
 					used.insert(clip.media);
+					if (clip.sourceMedia != 0)
+						used.insert(clip.sourceMedia);
+				}
 				Json media = Json::array();
 				for (auto file = project.media.begin(); file != project.media.end();)
 				{
@@ -1305,7 +1357,7 @@ namespace gnubase::engine
 				{
 					std::vector<ObjectId> clipIds;
 					for (const auto& [id, clip] : project.clips)
-						if (clip.media == mediaId)
+						if (clip.media == mediaId || clip.sourceMedia == mediaId)
 							clipIds.push_back(id);
 					for (const ObjectId clipId : clipIds)
 					{

@@ -119,8 +119,8 @@
 			margin-right: 8dp;
 		}
 
-		/* Articulations the combinations' search leaves out. */
-		.combination.hidden
+		/* Articulations the combinations' search leaves out, and the event mode of a MIDI 2.0 attribute output. */
+		.combination.hidden, .event-mode.hidden
 		{
 			display: none;
 		}
@@ -153,7 +153,7 @@
 				' onblur="ArticulationMaps.change(document, event)"/>'
 		end
 
-		local function dropDown(kind, index, key, choices, value)
+		local function dropDown(kind, index, key, choices, value, class)
 			local options = {}
 			for _, choice in ipairs(choices) do
 				options[#options + 1] = '<option value="' .. escape(choice[1]) .. '"' ..
@@ -161,7 +161,8 @@
 					(choice[3] and ' data-i18n-user=""' or "") .. ">" .. escape(choice[2]) ..
 					"</option>"
 			end
-			return '<select kind="' .. kind .. '" index="' .. index .. '" key="' .. key ..
+			return '<select' .. (class and (' class="' .. escape(class) .. '"') or "") .. ' kind="' .. kind ..
+				'" index="' .. index .. '" key="' .. key ..
 				'" onchange="ArticulationMaps.change(document, event)">' .. table.concat(options) .. "</select>"
 		end
 
@@ -306,7 +307,7 @@
 			fill(document, "articulation-slots", rml)
 		end
 
-		-- The picked slot's output mapping and MIDI modifiers.
+		-- The picked slot's output mapping and MIDI modifiers. A MIDI 2.0 attribute output has only on events.
 		local function showSlot(document, map)
 			local slot = map.slots[picked.slot]
 			local outputs, modifiers = {}, {}
@@ -316,14 +317,15 @@
 						dropDown("output", index, "status",
 							{{"note", gnubase.ui.translate{id="articulationMaps.note"}},
 								{"controller", gnubase.ui.translate{id="articulationMaps.controller"}},
-								{"program", gnubase.ui.translate{id="articulationMaps.programChange"}}},
+								{"program", gnubase.ui.translate{id="articulationMaps.programChange"}},
+								{"attribute", gnubase.ui.translate{id="articulationMaps.attribute"}}},
 							output.status) ..
 						field("output", index, "data1", output.data1, "number") ..
 						field("output", index, "data2", output.data2, "number") ..
 						dropDown("output", index, "off",
 							{{"false", gnubase.ui.translate{id="articulationMaps.onEvents"}},
 								{"true", gnubase.ui.translate{id="articulationMaps.offEvents"}}},
-							output.off) ..
+							output.off, "event-mode" .. (output.status == "attribute" and " hidden" or "")) ..
 						"</div>"
 				end
 			end
@@ -529,6 +531,25 @@
 			return math.tointeger(tonumber(text)) or -1 -- the engine refuses what isn't a number in range
 		end
 
+		-- The row of an output whose status changed shows its fields again, without rebuilding the select that runs
+		-- this change.
+		local function showOutputRow(document, index, output)
+			local list = document:GetElementById("articulation-outputs")
+			for _, tag in ipairs({"input", "select"}) do
+				for _, element in ipairs(list:QuerySelectorAll(tag)) do
+					if element:GetAttribute("kind") == "output" and tonumber(element:GetAttribute("index")) == index then
+						local key = element:GetAttribute("key")
+						if key == "data1" or key == "data2" then
+							element:SetAttribute("value", tostring(output[key]))
+						elseif key == "off" then
+							element:SetAttribute("value", tostring(output.off))
+							element:SetClass("hidden", output.status == "attribute")
+						end
+					end
+				end
+			end
+		end
+
 		-- The map with a field's or drop-down's change: its kind, index and key say which part of the map.
 		local function changed(map, kind, index, key, value)
 			if kind == "map" then
@@ -581,6 +602,26 @@
 				local output = slots[picked.slot].outputs[index]
 				if key == "status" then
 					output.status = value
+					if value == "attribute" then
+						if output.data1 < 16 or output.data1 > 31 then
+							output.data1 = 16
+						end
+						output.off = false
+					elseif value == "note" then
+						if output.data1 > 127 then
+							output.data1 = 0
+						end
+						if output.data2 < 1 or output.data2 > 127 then
+							output.data2 = 100
+						end
+					else
+						if output.data1 > 127 then
+							output.data1 = 0
+						end
+						if output.data2 > 127 then
+							output.data2 = 0
+						end
+					end
 				elseif key == "off" then
 					output.off = value == "true"
 				else
@@ -628,6 +669,8 @@
 					showArticulations(document, current())
 				elseif kind == "articulation" then
 					showSlots(document, current())
+				elseif kind == "output" and key == "status" then
+					showOutputRow(document, index, current().slots[picked.slot].outputs[index])
 				end
 				if kind == "group" or kind == "articulation" or (kind == "slot" and key == "articulations") then
 					dialog.showCombinations(document)
@@ -944,7 +987,7 @@
 		end
 	</script>
 </head>
-<body onshow="ArticulationMaps.open(document)" ontrackchange="ArticulationMaps.open(document)"
+<body data-i18n-help="help.dialog.articulationMaps" onshow="ArticulationMaps.open(document)" ontrackchange="ArticulationMaps.open(document)"
 	onunload="ArticulationMaps.close()" data-i18n-document-title="articulationMaps.title">
 	<dialog id="articulation-maps-dialog">
 		<div class="dialog-titlebar" data-i18n="articulationMaps.title">Articulation Map Setup</div>

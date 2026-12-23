@@ -32,6 +32,7 @@ set(settingsEnvironment "GNUBASE_SETTINGS_DIR=${CMAKE_CURRENT_BINARY_DIR}/output
 
 # One file per line, sorted, so that pull requests adding tests rarely touch the same lines.
 add_executable(gnubase-tests
+	aacreader_tests.cpp
 	accessibility_tests.cpp
 	addtrack_tests.cpp
 	analysis_tests.cpp
@@ -50,6 +51,7 @@ add_executable(gnubase-tests
 	audiopart_tests.cpp
 	audioparteditor_tests.cpp
 	audioparteditor_ui_tests.cpp
+	audioprocesses_ui_tests.cpp
 	audioquantize_tests.cpp
 	audioquantize_ui_tests.cpp
 	automation_tests.cpp
@@ -109,6 +111,7 @@ add_executable(gnubase-tests
 	genericremote_tests.cpp
 	graph_tests.cpp
 	harmony_tests.cpp
+	helppanel_tests.cpp
 	history_tests.cpp
 	historypanel_tests.cpp
 	hitpoints_tests.cpp
@@ -128,6 +131,7 @@ add_executable(gnubase-tests
 	keyeditor_ui_tests.cpp
 	keyeditormarkers_ui_tests.cpp
 	latency_tests.cpp
+	layered_tests.cpp
 	linkgroups_tests.cpp
 	listeditor_tests.cpp
 	listeditor_ui_tests.cpp
@@ -166,6 +170,7 @@ add_executable(gnubase-tests
 	midirecording_tests.cpp
 	midirules_ui_tests.cpp
 	miditap_tests.cpp
+	missingfiles_ui_tests.cpp
 	mixdown_tests.cpp
 	mixdown_ui_tests.cpp
 	mixer_tests.cpp
@@ -178,9 +183,11 @@ add_executable(gnubase-tests
 	monitoring_tests.cpp
 	mpeinput_tests.cpp
 	multicore_tests.cpp
+	noteconverter_tests.cpp
 	noteexpression_tests.cpp
 	noteexpression_ui_tests.cpp
 	nudge_tests.cpp
+	offlineprocessing_tests.cpp
 	onscreenkeyboard_tests.cpp
 	parameter_tests.cpp
 	parametercontrollers_tests.cpp
@@ -209,6 +216,7 @@ add_executable(gnubase-tests
 	projectrules_tests.cpp
 	projectrules_ui_tests.cpp
 	projectsetup_tests.cpp
+	punchpoints_ui_tests.cpp
 	quantize_tests.cpp
 	quantize_ui_tests.cpp
 	queuerender_tests.cpp

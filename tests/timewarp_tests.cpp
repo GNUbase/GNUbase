@@ -544,3 +544,33 @@ TEST_CASE("warp markers are pasted into other events at the same times", "[unit]
 	run(client, "clip.addWarpMarker", {{"clip", target}, {"position", 61900}, {"target", 58990}});
 	CHECK(run(client, "event.pasteWarpMarkers", {{"from", from}, {"events", {to}}}).at("markers") == 0);
 }
+
+TEST_CASE("warp markers are pasted at the same times between clips with different stretches", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = addTrack(client, {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId source = addClip(client, "source.wav", 96000);
+	const ObjectId destination = addClip(client, "destination.wav", 120000);
+	const ObjectId from = addEvent(client, track, source, 0, 0, 96000);
+	const ObjectId to = addEvent(client, track, destination, 0, 10000, 96000);
+	const auto stretch = [&client](ObjectId event, int64_t delta)
+	{ run(client, "event.resize", {{"events", {event}}, {"edge", "end"}, {"delta", delta}, {"mode", "timeStretch"}}); };
+	run(client, "clip.addWarpMarker", {{"clip", source}, {"position", 30000}, {"target", 27000}});
+	stretch(from, 96000); // the marker's audio at 60000 instead of at 54000 without it
+	const auto paste = [&]
+	{
+		const Json pasted = run(client, "event.pasteWarpMarkers", {{"from", from}, {"events", {to}}}).at("markers");
+		Json markers = byId(client, "clips", destination).at("warp").at("markers");
+		CHECK(pasted == markers.size());
+		return markers;
+	};
+	CHECK(paste() == Json::array({{{"position", 70000}, {"target", 64000}}}));
+	run(client, "history.undo");
+	stretch(to, 96000);
+	CHECK(paste() == Json::array({{{"position", 40000}, {"target", 37000}}}));
+	run(client, "history.undo");
+	// At four times its length, no section of it can play longer, as the one after the marker would.
+	stretch(to, 192000);
+	CHECK(paste().empty());
+}

@@ -12,8 +12,9 @@
 #include <vector>
 
 // MIDI ports and their backends. A backend is a kind of MIDI driver (dummy, Windows MIDI, CoreMIDI, ALSA); it lists
-// its ports and opens them. Messages are MIDI 1.0 channel messages (audio::MidiMessage) stamped with host time;
-// backends that speak MIDI 2.0 (Universal MIDI Packets) translate.
+// its ports and opens them. Messages are MIDI 1.0 channel messages (audio::MidiMessage), with the note-on attribute
+// where the input is MIDI 2.0, stamped with host time; backends that speak MIDI 2.0 (Universal MIDI Packets)
+// translate.
 namespace gnubase::midi
 {
 	struct PortInfo

@@ -87,10 +87,15 @@ namespace gnubase::audio
 		uint32_t offset = 0;
 		uint8_t size = 0; // bytes used, 1 to 3
 		std::array<uint8_t, 3> bytes{};
+		// A note-on's MIDI 2.0 attribute (#1862, #2777): the orchestral articulation profile's classification
+		// (0x10-0x1F) and its 16-bit data; type 0 for none. Backends that receive MIDI 2.0 set it.
+		uint8_t attributeType = 0;
+		uint16_t attributeData = 0;
 
 		bool operator==(const MidiMessage& other) const
 		{
-			return offset == other.offset && size == other.size && bytes == other.bytes;
+			return offset == other.offset && size == other.size && bytes == other.bytes &&
+				attributeType == other.attributeType && attributeData == other.attributeData;
 		}
 	};
 
