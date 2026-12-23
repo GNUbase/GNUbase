@@ -168,6 +168,27 @@ as for the key editor below.
 The sample editor is the focus zone `sampleEditor` ([sample-editor.md](sample-editor.md)): the same five zoom commands,
 with H, G and Shift+F, act on its waveform display and its own zoom history there.
 
+The list editor is the focus zone `listEditor` ([list-editor.md](list-editor.md), #2896).
+
+In a focused MIDI editor these project window commands act on the editor's events, by their keys and from the Edit
+menus of both windows, and leave the project window's events, zoom and tool alone (`AppUi::editorCommand`). Their keys
+are bound in the zones `keyEditor` and `listEditor` too, since the editor window has no `project` zone around them:
+
+| Commands | Key, drum and in-place editor | List editor |
+|---|---|---|
+| `edit.selectAll`, `edit.selectNone`, `edit.invertSelection` | The notes of the editable parts (p. 1138, #2896) | The events of the editable parts that the list shows |
+| `edit.selectInLoop`, `edit.selectFromStartToCursor`, `edit.selectFromCursorToEnd`, `edit.selectUnderCursor` | What lies at least partly between the locators, begins before the project cursor, ends after it, or lies at it | The same |
+| Left, Right | The previous or next note (`keyEditor.stepLeft`, `keyEditor.stepRight`, below), played with Acoustic Feedback while the key is held (p. 1137) | The previous or next event (`edit.selectPrevious`, `edit.selectNext`), a note played likewise |
+| Shift+Left, Shift+Right | `keyEditor.extendLeft`, `keyEditor.extendRight`: add it to the selection | The same |
+| `edit.duplicate`, `edit.repeat` | Copies of the selected notes behind them as one unit, once or as often as the Repeat Events dialog says, in one undo step (p. 1141, #2897); the copies are selected | The same with the selected events |
+| `edit.nudgeLeft`, `edit.nudgeRight` | Move the selected notes by a step of the nudge grid | The same, and the four nudges of a note's start and end |
+| `edit.delete` | Deletes the selected notes | Deletes the selected events |
+| `zoom.in`, `zoom.out`, `zoom.full`, `zoom.undo`, `zoom.redo` | The editor's time axis, with its own zoom history (p. 1133, #2898); an in-place editor's is the project window's, which they zoom | The project window's |
+| 1 to 8, F9, F10 (`tool.*`) | The editor's tool (pp. 1192-1193, #2898); one it doesn't have, such as the play tool, changes nothing | The project window's |
+| `edit.snap` | The key or drum editor's own Snap (p. 1141, #2898); in an in-place editor the project window's | The project's Snap, which the list editor's button shows |
+
+The key editor has no nudges of a note's start and end yet: their keys do nothing there.
+
 The key editor's element is the focus zone `keyEditor` ([key-editor.md](key-editor.md), #679), in the editor window,
 the lower zone and the in-place editors: a command bound there acts on the editor whose zone it was pressed in. A
 command bound everywhere that asks which editor, such as `edit.quantize` and the MIDI functions, gets the `keyEditor`
@@ -186,7 +207,7 @@ the Edit menu's items act on that lane. For every other command it counts as the
 | Shift+Up, Shift+Down | `keyEditor.transposeOctaveUp`, `keyEditor.transposeOctaveDown` | Transpose by an octave |
 | Delete, Backspace | `keyEditor.delete` | Delete |
 | Mod+X, Mod+C, Mod+V | `keyEditor.cut`, `keyEditor.copy`, `keyEditor.paste` | Cut, Copy, Paste the selected notes: Cut and Copy put them on the lane clipboard, Paste inserts them at the project cursor; Cut and Paste are one undo step each (pp. 1133, 1156, 1189, [key-editor.md](key-editor.md), #2850). With a controller lane focused the selected controller events, pasted on that lane (pp. 1160, 1180, [controller-lanes.md](controller-lanes.md), #2866) |
-| Right, Left | `keyEditor.stepRight`, `keyEditor.stepLeft` | Step input: the step input cursor a step on or back, or the held chord a step longer or shorter; with step input off the next or previous event (`edit.selectNext`, `edit.selectPrevious`) (p. 1220) |
+| Right, Left | `keyEditor.stepRight`, `keyEditor.stepLeft` | Step input: the step input cursor a step on or back, or the held chord a step longer or shorter; with step input off the next or previous note (pp. 1137, 1220) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute, Unmute: the selected notes, dimmed, the notes of several parts in one undo step (pp. 1139, 1243, [key-editor.md](key-editor.md)) |
 
 The sampler panel is the focus zone `sampler` ([sampler-track.md](sampler-track.md), #1122), which a press in its

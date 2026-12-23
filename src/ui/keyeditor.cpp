@@ -20,6 +20,7 @@
 #include "ui/mixer.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
+#include "ui/timelinezoom.h"
 #include "ui/toolbox.h"
 #include "ui/wheel.h"
 #include "ui/widgetutils.h"
@@ -525,6 +526,18 @@ namespace gnubase::ui
 		root.SetInnerRML(R"(<div class="toolbar key-editor-toolbar" sections=")" + kind +
 			R"(Toolbar" contextmenu="key-toolbar-setup)" + m_menuSuffix + R"(">)" +
 			section("tools", "Tool Buttons", tools) + section("transpose", "Transpose Palette", transpose) + inputs +
+			// Neither is in the in-place editor's toolbar (pp. 1259-1260).
+			(inPlace ? std::string()
+					 : section("snap", "Snap",
+						   R"(<button class="key-input icon-only" setting="snap" command="edit.snap" )"
+						   R"(title="Snap On/Off"><svg class="icon" src="../icons/general-snap.svg"/></button>)") +
+						section("soloEditor", "Solo Editor",
+							R"(<button class="key-input icon-only" setting="soloEditor" title="Solo Editor">)"
+							R"(<svg class="icon" src="../icons/track-solo.svg"/></button>)"
+							R"(<button class="key-solo-mode icon-only" menu="key-solo-menu)" +
+								m_menuSuffix +
+								R"(" title="Solo Editor Mode"><svg class="icon" src="../icons/general-arrow-down.svg"/>)"
+								R"(</button>)")) +
 			section("lengthQuantize", "Length Quantize",
 				R"(<button id="key-length-quantize" menu="key-length-menu)" + m_menuSuffix +
 					R"(" title="Length Quantize"/>)") +
@@ -701,6 +714,10 @@ namespace gnubase::ui
 			R"(<menu id="key-select-menu)" + m_menuSuffix +
 			R"("><menuitem type="toggle" sizing="normal">Normal Sizing</menuitem>)"
 			R"(<menuitem type="toggle" sizing="timeStretch">Sizing Applies Time Stretch</menuitem></menu>)" +
+			// Solo Editor Mode (p. 1191).
+			R"(<menu id="key-solo-menu)" + m_menuSuffix +
+			R"("><menuitem type="toggle" solo-mode="allParts">Solo All Parts</menuitem>)"
+			R"(<menuitem type="toggle" solo-mode="editingMode">Solo follows 'Part Editing Mode'</menuitem></menu>)" +
 			noteMenu +
 			// The info line's attributes (renderInfo), the last menu.
 			R"(<menu id="key-articulations-menu)" + m_menuSuffix + R"("/>)");
@@ -806,6 +823,20 @@ namespace gnubase::ui
 				}
 			});
 		m_subscriptions.push_back(m_binding.on("midi.changed", [this](const engine::Event&) { askPorts(); }));
+		// The settings of the nudge grid, which can be linked to the snap grid: they make no undo step, so no project
+		// read follows them.
+		m_subscriptions.push_back(m_binding.on("snap.changed",
+			[this](const engine::Event& event)
+			{
+				m_snapSettings = engine::snapSettingsFrom(event.data, m_snapSettings);
+				m_snapHanded = m_binding.handed();
+			}));
+		m_subscriptions.push_back(m_binding.on("nudge.changed",
+			[this](const engine::Event& event)
+			{
+				m_nudgeSettings = engine::nudgeSettingsFrom(event.data, m_nudgeSettings);
+				m_nudgeHanded = m_binding.handed();
+			}));
 		// The project's primary time format (project.setTimeFormat, project.changed): the info line follows it while
 		// the view's timeFormat is "project" (pp. 69, 1132, 1199).
 		m_subscriptions.push_back(m_binding.on("project.changed",
@@ -1007,6 +1038,11 @@ namespace gnubase::ui
 		m_expressionColors.clear();
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
 			return;
+		// A project read before the last snap.changed or nudge.changed has older settings.
+		if (read > m_snapHanded)
+			m_snapSettings = engine::snapSettingsFrom(m_project.value("snap", Json::object()), m_snapSettings);
+		if (read > m_nudgeHanded)
+			m_nudgeSettings = engine::nudgeSettingsFrom(m_project.value("nudge", Json::object()), m_nudgeSettings);
 		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 		std::map<uint64_t, const Json*> tracks;
 		for (const Json& track : m_project.at("tracks"))
@@ -1228,9 +1264,74 @@ namespace gnubase::ui
 			context->RequestNextUpdate(0);
 	}
 
+	void KeyEditor::zoomStep(double ticks, double fraction, double length)
+	{
+		const std::pair<int64_t, int64_t> before{m_from, m_to - m_from};
+		showRange(ticks, fraction, length);
+		if (before == std::pair<int64_t, int64_t>{m_from, m_to - m_from})
+			return;
+		m_zoomUndo.push_back(before);
+		m_zoomRedo.clear();
+	}
+
 	void KeyEditor::zoomAround(double factor, double ticks, double fraction)
 	{
-		showRange(ticks, fraction, static_cast<double>(m_to - m_from) * factor);
+		zoomStep(ticks, fraction, static_cast<double>(m_to - m_from) * factor);
+	}
+
+	bool KeyEditor::canZoom(const std::string& action) const
+	{
+		if (action == "undo" || action == "redo")
+			return !(action == "undo" ? m_zoomUndo : m_zoomRedo).empty();
+		return !m_parts.empty();
+	}
+
+	void KeyEditor::zoom(const std::string& action)
+	{
+		if (!canZoom(action))
+			return;
+		if (action == "undo" || action == "redo")
+		{
+			auto& from = action == "undo" ? m_zoomUndo : m_zoomRedo;
+			auto& to = action == "undo" ? m_zoomRedo : m_zoomUndo;
+			const std::pair<int64_t, int64_t> shown = from.back();
+			from.pop_back();
+			to.emplace_back(m_from, m_to - m_from);
+			showRange(static_cast<double>(shown.first), 0.0, static_cast<double>(shown.second));
+		}
+		else if (action == "full")
+		{
+			zoomStep(static_cast<double>(m_baseFrom), 0.0, static_cast<double>(m_baseTo - m_baseFrom));
+		}
+		else
+		{
+			const int64_t cursor = m_lanes->cursorTicks();
+			const double at = cursor >= m_from && cursor <= m_to ? static_cast<double>(cursor)
+																 : static_cast<double>(m_from + m_to) / 2.0;
+			zoomAround(action == "in" ? 0.5 : 2.0, at, axisFraction(at, m_from, m_to, m_tempo));
+		}
+	}
+
+	bool KeyEditor::hasTool(KeyTool tool) const
+	{
+		return (!m_drum || drumTool(tool)) && (tool != KeyTool::Zoom || m_name.rfind("inPlace:", 0) != 0);
+	}
+
+	void KeyEditor::chooseTool(const std::string& name)
+	{
+		std::vector<KeyTool> tools;
+		for (const auto& [tool, each] : g_tools)
+			if (hasTool(tool))
+				tools.push_back(tool);
+		if (name == "previous" || name == "next")
+		{
+			const auto at = static_cast<size_t>(std::find(tools.begin(), tools.end(), m_tool) - tools.begin());
+			setTool(tools.at((at + (name == "next" ? 1 : tools.size() - 1)) % tools.size()));
+		}
+		else if (const std::optional<KeyTool> chosen = keyToolFromName(name); chosen && hasTool(*chosen))
+		{
+			setTool(*chosen);
+		}
 	}
 
 	bool KeyEditor::scrollToPitch(int pitch)
@@ -1290,6 +1391,15 @@ namespace gnubase::ui
 		// A horizontal wheel scrolls across without Shift; Shift turns a vertical wheel into one across. A trackpad's
 		// swipe that goes more up or down than across scrolls the pitches.
 		const float turned = wheelTurn(event);
+		// Ctrl (Cmd) and the wheel zoom around the time under the mouse, up in (p. 101).
+		if (event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0)
+		{
+			event.StopPropagation();
+			const double ticks = at(event).first;
+			zoomAround(std::pow(TimelineZoom<int64_t>::g_wheelZoom, turned), ticks,
+				axisFraction(ticks, m_from, m_to, m_tempo));
+			return;
+		}
 		if (turned == 0.0F ||
 			(event.GetParameter("shift_key", 0) == 0 && turned != event.GetParameter("wheel_delta_x", 0.0F)))
 			return;
@@ -1815,6 +1925,15 @@ namespace gnubase::ui
 						setup->SetAttribute("disabled", "");
 				}
 				Rml::ElementList items;
+				element->QuerySelectorAll(items, "menuitem[solo-mode]");
+				for (Rml::Element* item : items)
+				{
+					if (attribute(*item, "solo-mode") == m_view.value("soloEditorMode", std::string("allParts")))
+						item->SetAttribute("checked", "");
+					else
+						item->RemoveAttribute("checked");
+				}
+				items.clear();
 				element->QuerySelectorAll(items, "menuitem[event-colors]");
 				for (Rml::Element* item : items)
 				{
@@ -2568,6 +2687,126 @@ namespace gnubase::ui
 			});
 	}
 
+	void KeyEditor::selectWhere(const EventFilter& filter)
+	{
+		std::vector<std::pair<uint64_t, uint64_t>> notes;
+		for (const Note& each : m_notes)
+			if (each.editable && listed(each.pitch) && filter(each.start, each.start + each.length, selected(each)))
+				notes.emplace_back(each.part, each.id);
+		select(std::move(notes));
+	}
+
+	void KeyEditor::selectNeighbour(bool next, bool extend)
+	{
+		std::vector<const Note*> notes;
+		for (const Note& each : m_notes)
+			if (each.editable && listed(each.pitch))
+				notes.push_back(&each);
+		std::sort(notes.begin(), notes.end(), [](const Note* a, const Note* b)
+			{ return std::tie(a->start, a->pitch, a->id) < std::tie(b->start, b->pitch, b->id); });
+		std::vector<bool> chosen;
+		for (const Note* each : notes)
+			chosen.push_back(selected(*each));
+		const std::optional<size_t> found = neighbourOf(chosen, next);
+		if (!found)
+			return;
+		const Note note = *notes.at(*found);
+		std::vector<std::pair<uint64_t, uint64_t>> selection;
+		if (extend)
+			selection = m_selection;
+		selection.emplace_back(note.part, note.id);
+		select(std::move(selection));
+		if (zoomsTime() && (note.start < m_from || note.start >= m_to))
+			showRange(static_cast<double>(note.start), next ? 0.75 : 0.25, static_cast<double>(m_to - m_from));
+		// Its row, where the note display doesn't show it.
+		Rml::Element* root = m_root.get();
+		Rml::Element* grid = root != nullptr ? root->QuerySelector(".key-editor-grid") : nullptr;
+		if (grid != nullptr && !m_order.empty())
+		{
+			const auto [top, bottom] = shownArea();
+			const float height = grid->GetBox().GetSize(Rml::BoxArea::Border).y / static_cast<float>(m_order.size());
+			const float y = grid->GetAbsoluteOffset(Rml::BoxArea::Border).y +
+				(height * static_cast<float>(m_rowOf.at(static_cast<size_t>(shownPitch(note)))));
+			if (y < top.y || y + height > bottom.y)
+				scrollToPitch(shownPitch(note));
+		}
+		if (m_view.value("acousticFeedback", false))
+			sound(shownPitch(note));
+	}
+
+	std::vector<MidiEvent> KeyEditor::selectedEvents() const
+	{
+		std::vector<MidiEvent> events;
+		for (const Note* each : selectedNotes())
+			events.push_back({each->part, each->id, true});
+		for (const Json& each : m_view.value("controllerSelection", Json::array()))
+			events.push_back({each.at("part").get<uint64_t>(), each.at("controller").get<uint64_t>(), false});
+		return events;
+	}
+
+	int64_t KeyEditor::partStart(uint64_t part) const
+	{
+		for (const Part& each : m_parts)
+			if (each.id == part)
+				return each.start;
+		return 0;
+	}
+
+	void KeyEditor::repeatSelected(int64_t count)
+	{
+		const std::vector<const Note*> notes = selectedNotes();
+		if (notes.empty())
+			return;
+		int64_t end = 0;
+		for (const Note* each : notes)
+			end = std::max(end, each->start + each->length);
+		sendCopies(
+			m_binding, m_name, "Duplicate", repeatsOf(m_project, selectedEvents(), end - notes.front()->start, count));
+	}
+
+	void KeyEditor::nudge(bool left)
+	{
+		const std::vector<const Note*> notes = selectedNotes();
+		if (notes.empty())
+			return;
+		int64_t step = nudgeTicks(m_project, projectTime(m_project, m_userFramesPerSecond), m_snapSettings,
+			m_nudgeSettings, notes.front()->start);
+		if (left)
+			for (const Note* each : notes)
+				step = std::min(step, each->start - partStart(each->part));
+		if (step <= 0)
+			return;
+		// As note.move within each part, from where the engine has the notes, as transposing does (#2109).
+		std::map<uint64_t, std::pair<Json, Json>> byPart;
+		for (const MidiEvent& each : selectedEvents())
+		{
+			auto& [ids, controllers] = byPart.try_emplace(each.part, Json::array(), Json::array()).first->second;
+			(each.note ? ids : controllers).push_back(each.id);
+		}
+		Json commands = Json::array();
+		for (auto& [part, ids] : byPart)
+			commands.push_back({{"command", "note.move"},
+				{"parameters",
+					{{"part", part}, {"notes", std::move(ids.first)}, {"controllers", std::move(ids.second)},
+						{"target", part}, {"ticks", left ? -step : step}}}});
+		m_binding.send("history.transaction", {{"description", "Change notes"}, {"commands", std::move(commands)}});
+	}
+
+	void KeyEditor::copyDragged(int64_t dt, int rows)
+	{
+		for (const Note* each : selectedNotes())
+			if (each->start + dt < partStart(each->part) || shifted(each->pitch, rows) < 0)
+				return; // nothing goes before its part or out of the pitches, as in a move
+		sendCopies(m_binding, m_name, "Add notes",
+			copiesOf(m_project, selectedEvents(),
+				[this, dt, rows](uint64_t& /*part*/, Json& event)
+				{
+					event["position"] = std::max<int64_t>(event.at("position").get<int64_t>() + dt, 0);
+					if (const auto pitch = event.find("pitch"); pitch != event.end())
+						*pitch = shifted(pitch->get<int>(), rows);
+				}));
+	}
+
 	void KeyEditor::setView(Json parameters)
 	{
 		parameters["editor"] = m_name;
@@ -3267,10 +3506,14 @@ namespace gnubase::ui
 		{
 			transpose(std::stoi(attribute(target, "semitones")));
 		}
-		else if (target.HasAttribute("setting"))
+		else if (const Rml::Element* input = withAttribute(&target, "setting", m_root.get()); input != nullptr)
 		{
-			const std::string setting = attribute(target, "setting");
+			const std::string setting = attribute(*input, "setting");
 			setView({{setting, !m_view.value(setting, false)}});
+		}
+		else if (target.HasAttribute("solo-mode"))
+		{
+			setView({{"soloEditorMode", attribute(target, "solo-mode")}});
 		}
 		else if (target.HasAttribute("length"))
 		{
@@ -3572,7 +3815,8 @@ namespace gnubase::ui
 		m_pressedAt = at(event);
 		m_pressedX = event.GetParameter("mouse_x", 0.0F);
 		m_pressedY = event.GetParameter("mouse_y", 0.0F);
-		m_snapOff = ctrl;
+		m_snapOff = snapOff(ctrl);
+		m_copy = false;
 		m_pressShift = shift;
 		m_pressCtrl = ctrl;
 		m_gesture = Gesture::None;
@@ -3610,7 +3854,9 @@ namespace gnubase::ui
 				return;
 			}
 			// Near an end the press resizes, elsewhere it moves (pp. 1213-1214); Acoustic Feedback plays the note.
+			// With Alt (Opt) the move copies the notes (p. 1141).
 			m_gesture = edgeGesture(target, event.GetParameter("mouse_x", 0.0F));
+			m_copy = m_gesture == Gesture::Move && event.GetParameter("alt_key", 0) != 0;
 			if (m_view.value("acousticFeedback", false))
 				sound(shownPitch(*pressed)); // as it plays, also with Indicate Transpositions
 			if (!selected(*pressed))
@@ -3785,7 +4031,10 @@ namespace gnubase::ui
 		const bool resizes = note != nullptr && note->editable && !m_expressionOpen &&
 			((m_tool == KeyTool::ObjectSelection && !adds) || (m_tool == KeyTool::Draw && m_drum && !diamonds())) &&
 			edgeGesture(&target, mouseX) != Gesture::Move;
-		setPointer(*grid, resizes ? "resize" : "");
+		const bool copies = note != nullptr && note->editable && !m_expressionOpen && !resizes && !adds && keys.alt &&
+			m_tool == KeyTool::ObjectSelection;
+		const char* pointer = copies ? "copy" : "";
+		setPointer(*grid, resizes ? "resize" : pointer);
 	}
 
 	void KeyEditor::startDraw(double ticks)
@@ -3820,8 +4069,8 @@ namespace gnubase::ui
 
 	void KeyEditor::startLine(double ticks)
 	{
-		// Ctrl (Cmd) keeps the line at the press's pitch (p. 1213), so Snap stays on.
-		m_snapOff = false;
+		// Ctrl (Cmd) keeps the line at the press's pitch (p. 1213), so Snap stays as it is.
+		m_snapOff = snapOff(false);
 		const int pitch = m_pressedAt.second;
 		const int64_t start = drawStart(ticks, pitch);
 		const int64_t step = lengthQuantize(pitch);
@@ -3895,7 +4144,13 @@ namespace gnubase::ui
 		for (int i = 0; i < notes->GetNumChildren(); ++i)
 			if (const Rml::Element* child = notes->GetChild(i); child->IsClassSet("drawing") && child != m_drawn.get())
 				shown.push_back(notes->GetChild(i));
-		const size_t count = m_gesture == Gesture::Line ? m_line.size() : 0;
+		std::vector<NoteDraw> drawings;
+		if (m_gesture == Gesture::Line)
+			for (const auto& [start, pitch] : m_line)
+				drawings.push_back({start, m_draw.length, pitch});
+		else if (m_gesture == Gesture::Move && m_copy)
+			drawings = m_copies;
+		const size_t count = drawings.size();
 		while (shown.size() < count)
 		{
 			Rml::ElementPtr drawn = notes->GetOwnerDocument()->CreateElement("div");
@@ -3907,7 +4162,7 @@ namespace gnubase::ui
 		for (size_t i = count; i < shown.size(); ++i)
 			m_removedLine.push_back(notes->RemoveChild(shown[i]));
 		for (size_t i = 0; i < count; ++i)
-			place(*shown[i], m_line[i].first, m_draw.length, m_line[i].second);
+			place(*shown[i], drawings[i].start, drawings[i].length, drawings[i].pitch);
 	}
 
 	void KeyEditor::endLine()
@@ -3946,18 +4201,18 @@ namespace gnubase::ui
 									std::lround(up - std::copysign(g_dragThreshold, up)),
 								1, static_cast<int64_t>(g_maxVelocity))) /
 				g_maxVelocity;
-		// With Shift the note moves along. The draw tool's note is as long as a multiple of the length quantize as it
-		// was dragged; the drumstick's, with Snap off and Show Note Length, as long as it was dragged, else it repeats
-		// at every step of the grid it was dragged over.
+		// With Shift the note moves along. With Snap off the note is as long as it was dragged, the drumstick's only
+		// with Show Note Length; else the draw tool's is as long as a multiple of the length quantize, and the
+		// drumstick's repeats at every step of the grid it was dragged over.
 		const double moved = ticks - m_drawnFrom;
 		if (event.GetParameter("shift_key", 0) != 0)
 			draw.start += snap(moved, m_snapOff, draw.pitch);
+		else if (m_snapOff && !diamonds())
+			draw.length = std::max<int64_t>(draw.length + std::llround(moved), 1);
 		else if (!m_drum)
 			draw.length *= std::max<int64_t>(1,
 				static_cast<int64_t>(
 					std::ceil((ticks - static_cast<double>(draw.start)) / static_cast<double>(draw.length))));
-		else if (m_snapOff && !diamonds())
-			draw.length = std::max<int64_t>(draw.length + std::llround(moved), 1);
 		else
 			draw.repeats = std::max<int64_t>(1,
 				static_cast<int64_t>(
@@ -4099,6 +4354,7 @@ namespace gnubase::ui
 			if (const int now = landed(*m_pressed, m_pressed->start + dt, to); m_sounding->second != now)
 				sound(now);
 		// With Sizing Applies Time Stretch the notes show where the release puts them.
+		m_copies.clear();
 		const engine::midi::StretchSpan span =
 			stretching(m_gesture) ? timeStretch(m_gesture == Gesture::ResizeEnd, dt) : engine::midi::StretchSpan{};
 		for (int i = 0; i < notes->GetNumChildren(); ++i)
@@ -4118,8 +4374,12 @@ namespace gnubase::ui
 			else if (m_gesture == Gesture::Move)
 			{
 				const int to = shifted(shown->pitch, rows);
-				place(*element, shown->start + dt, shown->length,
-					landed(*shown, shown->start + dt, to >= 0 ? to : shown->pitch));
+				const NoteDraw moved{
+					shown->start + dt, shown->length, landed(*shown, shown->start + dt, to >= 0 ? to : shown->pitch)};
+				if (m_copy)
+					m_copies.push_back(moved); // the notes themselves stay
+				else
+					place(*element, moved.start, moved.length, moved.pitch);
 			}
 			else if (m_gesture == Gesture::ResizeEnd)
 			{
@@ -4132,6 +4392,8 @@ namespace gnubase::ui
 					landed(*shown, shown->start + moved, shown->pitch));
 			}
 		}
+		if (m_copy)
+			placeLine();
 	}
 
 	bool KeyEditor::dragged(const Rml::Event& event) const
@@ -4404,16 +4666,8 @@ namespace gnubase::ui
 		// Into the track's channel as if from its MIDI input (midi.inject), on MIDI channel 1 as chord.audition plays;
 		// without an audio device or an instrument nothing sounds, which is no error to report. The drum editor plays
 		// the sound of the pitch itself, not the first with its I-note (drumSounds).
-		const auto inject = [this, velocity](uint64_t channel, int note, bool on)
-		{
-			m_binding.send("midi.inject",
-				{{"channel", channel}, {"drumSounds", m_drum},
-					{"messages",
-						Json::array({{{"position", 0}, {"bytes", {on ? 0x90 : 0x80, note, on ? velocity : 0}}}})}},
-				[](const engine::Result&) {});
-		};
 		if (const auto sounding = std::exchange(m_sounding, std::nullopt))
-			inject(sounding->first, sounding->second, false);
+			injectNote(m_binding, sounding->first, sounding->second, 0, m_drum);
 		if (!pitch)
 			return;
 		const Json activeTrack = m_view.value("activeTrack", Json(0));
@@ -4421,7 +4675,7 @@ namespace gnubase::ui
 			if (track.at("id") == activeTrack && track.value("channel", Json()).is_number_unsigned())
 			{
 				m_sounding = std::make_pair(track.at("channel").get<uint64_t>(), *pitch);
-				inject(m_sounding->first, *pitch, true);
+				injectNote(m_binding, m_sounding->first, *pitch, velocity, m_drum);
 			}
 	}
 
@@ -4586,8 +4840,16 @@ namespace gnubase::ui
 			? m_rowOf.at(static_cast<size_t>(pitch)) - m_rowOf.at(static_cast<size_t>(m_pressedAt.second))
 			: 0;
 		const int64_t dt = delta(gesture, ticks, rows);
+		if (m_copy)
+			placeLine(); // the dragged copies go
 		if (dt == 0 && rows == 0)
 			return;
+		if (m_copy)
+		{
+			if (dragged(event)) // a click only selects, also a note off the grid
+				copyDragged(dt, rows);
+			return;
+		}
 		if (stretching(gesture))
 		{
 			stretch(end, dt);
@@ -4596,16 +4858,13 @@ namespace gnubase::ui
 		std::map<uint64_t, Json> changes;
 		for (const Note* note : selectedNotes())
 		{
-			int64_t partStart = 0;
-			for (const Part& part : m_parts)
-				if (part.id == note->part)
-					partStart = part.start;
+			const int64_t from = partStart(note->part);
 			Json change = noteChange(note->id);
 			if (gesture == Gesture::Move)
 			{
-				if (note->start + dt < partStart || shifted(note->pitch, rows) < 0)
+				if (note->start + dt < from || shifted(note->pitch, rows) < 0)
 					return; // nothing moves before its part or out of the pitches
-				change["position"] = note->start + dt - partStart;
+				change["position"] = note->start + dt - from;
 				change["pitch"] = shifted(note->pitch, rows);
 			}
 			else if (end)
@@ -4614,8 +4873,8 @@ namespace gnubase::ui
 			}
 			else
 			{
-				const int64_t moved = std::max(std::min(dt, note->length - 1), partStart - note->start);
-				change["position"] = note->start + moved - partStart;
+				const int64_t moved = std::max(std::min(dt, note->length - 1), from - note->start);
+				change["position"] = note->start + moved - from;
 				change["length"] = note->length - moved;
 			}
 			changes[note->part].push_back(change);
@@ -4786,6 +5045,7 @@ namespace gnubase::ui
 	// brings them all back.
 	void KeyEditor::moveToInPlace(const Rml::Event& event, Rml::Element& grid, uint64_t track)
 	{
+		placeLine(); // the copies that a drag with Alt showed go
 		const std::vector<const Note*> notes = selectedNotes();
 		if (notes.empty() || !m_pressed)
 		{
@@ -4849,6 +5109,22 @@ namespace gnubase::ui
 		// everything they have; the controller events go along as in a move within the editor (p. 1188). Several
 		// parts go in one history.transaction, so the move is one undo step either way.
 		const int semitones = m_order.at(static_cast<size_t>(row)) - m_pressedAt.second;
+		if (m_copy)
+		{
+			m_pressed.reset();
+			sendCopies(m_binding, "inPlace:" + std::to_string(track), "Add notes",
+				copiesOf(m_project, selectedEvents(),
+					[this, dt, semitones, targetStart, to = target->at("id").get<uint64_t>()](
+						uint64_t& part, Json& event)
+					{
+						event["position"] = std::max<int64_t>(
+							event.at("position").get<int64_t>() + partStart(part) + dt - targetStart, 0);
+						if (const auto pitch = event.find("pitch"); pitch != event.end())
+							*pitch = pitch->get<int>() + semitones;
+						part = to;
+					}));
+			return;
+		}
 		std::map<uint64_t, std::pair<Json, Json>> moving;
 		const auto of = [&moving](uint64_t part) -> std::pair<Json, Json>&
 		{ return moving.try_emplace(part, Json::array(), Json::array()).first->second; };
@@ -4883,7 +5159,7 @@ namespace gnubase::ui
 		if (!inGrid)
 			return;
 		m_gesture = Gesture::None;
-		const bool ctrl = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+		const bool off = snapOff(event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0);
 		if (const Note* pressed = noteOf(event.GetTargetElement()); pressed != nullptr)
 		{
 			// With Double-Click Opens Note Expression Editor it opens the expression editor on the note, or on the
@@ -4898,7 +5174,7 @@ namespace gnubase::ui
 				renderExpression();
 				return;
 			}
-			if (pressed->editable && m_drum && !ctrl)
+			if (pressed->editable && m_drum && !off)
 			{
 				m_pressed = *pressed; // the release deletes it, as the drumstick's does
 				m_gesture = Gesture::Erase;
@@ -4916,11 +5192,11 @@ namespace gnubase::ui
 		{
 			m_pressedAt.second = pitch;
 			m_pressedY = event.GetParameter("mouse_y", 0.0F);
-			m_snapOff = ctrl;
+			m_snapOff = off;
 			startDraw(ticks); // the release inserts, as the drumstick's does
 			return;
 		}
-		const int64_t start = snap(ticks - (ctrl ? 0.0 : static_cast<double>(grid()) / 2.0), ctrl);
+		const int64_t start = snap(ticks - (off ? 0.0 : static_cast<double>(grid()) / 2.0), off);
 		if (const Part* part = partAt(start))
 			addNotes(*part, {{start, pitch}}, lengthQuantize(pitch));
 	}

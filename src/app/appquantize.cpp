@@ -191,12 +191,14 @@ namespace gnubase::app
 
 	AppUi::QuantizeTarget AppUi::quantizeTarget(ui::Window& window, Rml::Element* zone) const
 	{
-		// A key editor's own zone (#679), its controller lanes' (#2866) and the audio part editor's (#146) count as the
+		// A key editor's own zone (#679), its controller lanes' (#2866), the list editor's (#2896) and the audio part
+		// editor's (#146) count as the
 		// zone they lie in: the editor window, the lower zone or an in-place editor.
 		const auto inEditor = [](const Rml::Element& element)
 		{
 			const auto name = element.GetAttribute<Rml::String>("focuszone", "");
-			return name.empty() || name == "keyEditor" || name == "controllerLanes" || name == "audioPartEditor";
+			return name.empty() || name == "keyEditor" || name == "controllerLanes" || name == "listEditor" ||
+				name == "audioPartEditor";
 		};
 		while (zone != nullptr && inEditor(*zone))
 			zone = zone->GetParentNode();

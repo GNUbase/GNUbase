@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/document/nudge.h"
+#include "engine/document/snap.h"
 #include "engine/engine.h"
 #include "ui/cursors.h"
 #include "ui/enginebinding.h"
+#include "ui/midievents.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -167,6 +170,29 @@ namespace gnubase::ui
 		void setMute(bool mute);
 		// Whether any notes are selected, for commands that need selected notes (edit.mute and edit.unmute).
 		bool hasSelection() const { return !m_selection.empty(); }
+		// Edit > Select (reference manual p. 1138): selects the editable parts' notes that the filter takes, and no
+		// others.
+		void selectWhere(const EventFilter& filter);
+		// Left and Right Arrow (p. 1137): selects the note before the first or after the last selected one, or with
+		// extend adds it to the selection, and scrolls to it. With Acoustic Feedback it sounds until stopSound.
+		void selectNeighbour(bool next, bool extend);
+		void stopSound() { sound(std::nullopt); }
+		// Duplicate and Repeat (p. 1141): count copies of the selected notes behind them as one unit, with the selected
+		// controller events, in one undo step; the copies are selected.
+		void repeatSelected(int64_t count);
+		// Move Left and Right: moves the selected notes and controller events by a step of the nudge grid, not before
+		// their parts' starts.
+		void nudge(bool left);
+		// The Zoom category's commands (pp. 101, 1133): in and out around the project cursor, or else the middle of
+		// what shows, full, undo and redo. An in-place editor has no time axis of its own to zoom.
+		bool zoomsTime() const { return !m_range.has_value(); }
+		bool canZoom(const std::string& action) const;
+		void zoom(const std::string& action);
+		// Switches the editor's Snap on or off (p. 1141).
+		void toggleSnap() { setView({{"snap", !m_view.value("snap", true)}}); }
+		// Chooses a tool of the editor by the name after "tool." of its command, or the previous or next one in the
+		// toolbar's order. A tool that the editor doesn't have, such as the comp tool, changes nothing.
+		void chooseTool(const std::string& name);
 		// Right and Left Arrow in step input (keyEditor.stepRight and stepLeft, p. 1220): moves the step input cursor
 		// by steps of the quantize grid, or makes the chord whose keys are held that much longer or shorter
 		// (editor.step). False while step input is off.
@@ -324,6 +350,7 @@ namespace gnubase::ui
 		// notes (.key-note.drawing), endLine inserts them in the pressed part, in one note.add.
 		void startLine(double ticks);
 		void followLine(const Rml::Event& event);
+		// It shows the copies that a move with Alt drags in the same way.
 		void placeLine();
 		void endLine();
 		// Whether the mouse went past the drag threshold from the press.
@@ -359,8 +386,20 @@ namespace gnubase::ui
 		// note, and keeps it as the parts change. fitView computes m_from and m_to from them.
 		void fitView();
 		void showRange(double ticks, double fraction, double length);
-		void zoomAround(
-			double factor, double ticks, double fraction); // above 1 zooms out, so the ticks stay at the fraction
+		// Above 1 zooms out, so that the ticks stay at the fraction.
+		void zoomAround(double factor, double ticks, double fraction);
+		// showRange as a step of the zoom history, which scrolling isn't, as in the other editors.
+		void zoomStep(double ticks, double fraction, double length);
+		// Whether the editor has the tool: the drum editor and an in-place editor leave some out.
+		bool hasTool(KeyTool tool) const;
+		// Whether positions are free with Ctrl (Cmd) held or not: it switches the editor's Snap over for the moment
+		// (pp. 1141, 1213).
+		bool snapOff(bool ctrl) const { return ctrl == m_view.value("snap", true); }
+		// The selected notes and controller events, which move and copy together (p. 1188).
+		std::vector<MidiEvent> selectedEvents() const;
+		int64_t partStart(uint64_t part) const;
+		// Alt and a drag (p. 1141): copies the selected events where a move would have taken them.
+		void copyDragged(int64_t dt, int rows);
 		// The time warp tool's release (pp. 1193, 1465-1466): the musical position pressed, snapped, plays at the time
 		// under the mouse (tempo.warp), when the drag went past the threshold.
 		void endTimeWarp(const Rml::Event& event);
@@ -555,6 +594,15 @@ namespace gnubase::ui
 		int64_t m_baseTo = 1;
 		int64_t m_viewStart = 0; // the horizontal zoom: from where, and how long, 0 for the whole base range
 		int64_t m_viewLength = 0;
+		std::vector<std::pair<int64_t, int64_t>> m_zoomUndo; // the zoom history: from where, and how long
+		std::vector<std::pair<int64_t, int64_t>> m_zoomRedo;
+		// The project's snap and nudge settings, from project.get or the events that change them, and
+		// EngineBinding::handed() when the last of those came.
+		engine::SnapSettings
+			m_snapSettings; // for a nudge grid linked to the snap grid: the editor's Snap is the view's
+		engine::NudgeSettings m_nudgeSettings;
+		uint64_t m_snapHanded = 0;
+		uint64_t m_nudgeHanded = 0;
 		std::optional<std::pair<int64_t, int64_t>> m_range;          // setTimeRange's
 		std::optional<std::pair<int64_t, int64_t>> m_selectionRange; // the view's range, as the range tool made it
 		int m_rangesOut = 0;    // setRange's editor.set commands not answered yet: show() keeps m_selectionRange then
@@ -580,8 +628,10 @@ namespace gnubase::ui
 		std::optional<Note> m_pressed;                      // the note pressed, as it was
 		std::optional<std::pair<float, float>> m_draggedTo; // the mouse at a move's or resize's last move, in pixels
 		bool m_snapOff = false;
-		bool m_pressShift = false;  // Shift held at the press
-		bool m_pressCtrl = false;   // Ctrl (Cmd) held at the press
+		bool m_copy = false;            // Alt (Opt) held at a move's press: it copies the events
+		std::vector<NoteDraw> m_copies; // the notes that such a drag shows at the mouse
+		bool m_pressShift = false;      // Shift held at the press
+		bool m_pressCtrl = false;       // Ctrl (Cmd) held at the press
 		bool m_dragged = false;     // a drag event came since the press: the mouse leaving the window keeps the gesture
 		float m_pitchZoom = 1.0F;   // the pitch rows' scale, which the keyboard's left part drags (p. 1261)
 		float m_zoomStart = 1.0F;   // m_pitchZoom at the press

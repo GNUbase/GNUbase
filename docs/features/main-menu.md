@@ -77,7 +77,7 @@ project window.
   Quit), Edit (Undo, Redo, Key Commands...), Studio (Mixer to Mixer 4, On-Screen Keyboard, Studio Setup...) and Window
   (Windows...) (p. 55). Its Set up Window Layout pane has Menu Bar too, GNUbase's own addition for platforms whose
   title bar has no Show Menu Bar item. The editor window (`resources/ui/editor.rml`) has File, Edit (Undo, Redo, Cut,
-  Copy, Paste, Delete, Mute, Unmute, Select All, Select None, Quantize) and Window. It has no such pane, so its menu
+  Copy, Paste, Delete, Mute, Unmute, Duplicate, Repeat..., the Select submenu, Quantize) and Window. It has no such pane, so its menu
   bar is hidden by default only on Windows, whose title bar can show it, and shows elsewhere (`default="title-bar"`,
   #2092).
 

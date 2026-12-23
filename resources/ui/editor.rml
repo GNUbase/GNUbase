@@ -60,8 +60,19 @@
 		<menuitem command="edit.mute" data-i18n="menu.edit.mute">Mute</menuitem>
 		<menuitem command="edit.unmute" data-i18n="menu.edit.unmute">Unmute</menuitem>
 		<menuseparator/>
-		<menuitem command="edit.selectAll" data-i18n="menu.edit.selectAll">Select All</menuitem>
-		<menuitem command="edit.selectNone" data-i18n="menu.edit.selectNone">Select None</menuitem>
+		<menuitem command="edit.duplicate" data-i18n="menu.edit.duplicate">Duplicate</menuitem>
+		<menuitem command="edit.repeat" data-i18n="menu.edit.repeat">Repeat...</menuitem>
+		<menuseparator/>
+		<menuitem data-i18n-help="help.select" id="select-submenu"><span data-i18n="menu.edit.select">Select</span>
+			<menu>
+				<menuitem command="edit.selectAll" data-i18n="menu.edit.all">All</menuitem>
+				<menuitem command="edit.selectNone" data-i18n="menu.edit.none">None</menuitem>
+				<menuitem command="edit.invertSelection" data-i18n="menu.edit.invert">Invert</menuitem>
+				<menuitem command="edit.selectInLoop" data-i18n="menu.edit.inLoop">In Loop</menuitem>
+				<menuitem command="edit.selectFromStartToCursor" data-i18n="menu.edit.fromStartToCursor">From Start to Cursor</menuitem>
+				<menuitem command="edit.selectFromCursorToEnd" data-i18n="menu.edit.fromCursorToEnd">From Cursor to End</menuitem>
+			</menu>
+		</menuitem>
 		<menuseparator/>
 		<menuitem command="edit.quantize" data-i18n="menu.edit.quantize">Quantize</menuitem>
 	</menu>
