@@ -62,3 +62,15 @@
 [submodule "ext/faad2"]
 	path = ext/faad2
 	url = https://github.com/knik0/faad2.git
+[submodule "ext/ogg"]
+	path = ext/ogg
+	url = https://github.com/xiph/ogg.git
+	shallow = true
+[submodule "ext/vorbis"]
+	path = ext/vorbis
+	url = https://github.com/xiph/vorbis.git
+	shallow = true
+[submodule "ext/lame"]
+	path = ext/lame
+	url = https://github.com/lameproject/lame.git
+	shallow = true

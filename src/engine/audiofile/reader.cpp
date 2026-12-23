@@ -6,8 +6,8 @@
 #include <dr_flac.h>
 #include <dr_mp3.h>
 #include <dr_wav.h>
-#define STB_VORBIS_HEADER_ONLY
-#include <stb_vorbis.c> // NOLINT(bugprone-suspicious-include): stb_vorbis is one .c file; only its declarations
+#define OV_EXCLUDE_STATIC_CALLBACKS
+#include <vorbis/vorbisfile.h>
 
 #include <algorithm>
 #include <array>
@@ -379,15 +379,27 @@ namespace gnubase::engine
 		public:
 			VorbisReader(detail::File file, const std::string& path) : m_file(std::move(file))
 			{
-				int error = 0;
-				m_vorbis = stb_vorbis_open_file(m_file.get(), 0, &error, nullptr);
-				if (m_vorbis == nullptr)
+				ov_callbacks callbacks{};
+				callbacks.read_func = [](void* buffer, size_t size, size_t count, void* source)
+				{ return std::fread(buffer, size, count, fileOf(source)); };
+				callbacks.seek_func = [](void* source, ogg_int64_t offset, int origin)
+				{ return detail::seekFile(fileOf(source), offset, origin) ? 0 : -1; };
+				callbacks.tell_func = [](void* source)
+				{ return static_cast<long>(detail::tellFile(fileOf(source))); }; // NOLINT(google-runtime-int): its type
+				if (ov_open_callbacks(m_file.get(), &m_vorbis, nullptr, 0, callbacks) != 0)
 					throw AudioFileError("can't read " + path + ": not a valid Ogg Vorbis file");
-				const stb_vorbis_info info = stb_vorbis_get_info(m_vorbis);
+				const vorbis_info& info = *ov_info(&m_vorbis, 0);
 				m_info.format = AudioFormat::OggVorbis;
-				m_info.sampleRate = info.sample_rate;
+				m_info.sampleRate = static_cast<double>(info.rate);
 				m_info.channels = info.channels;
-				m_info.frames = stb_vorbis_stream_length_in_samples(m_vorbis);
+				// A file can chain streams: they are read up to one with other channels or another sample rate.
+				for (int link = 0; link < ov_streams(&m_vorbis); ++link)
+				{
+					const vorbis_info& next = *ov_info(&m_vorbis, link);
+					if (next.channels != info.channels || next.rate != info.rate)
+						break;
+					m_info.frames += ov_pcm_total(&m_vorbis, link);
+				}
 				// Vorbis I, section 4.3.9: preserve the decoder's order, whose LFE is last, unlike WAVE's.
 				constexpr std::array<std::array<uint32_t, 8>, 8> speakers{
 					{{4}, {1, 2}, {1, 4, 2}, {1, 2, 0x10, 0x20}, {1, 4, 2, 0x10, 0x20}, {1, 4, 2, 0x10, 0x20, 8},
@@ -396,38 +408,41 @@ namespace gnubase::engine
 					m_info.channelSpeakers = speakers[static_cast<size_t>(info.channels - 1)];
 			}
 
-			~VorbisReader() override { stb_vorbis_close(m_vorbis); }
+			~VorbisReader() override { ov_clear(&m_vorbis); }
 
 			VorbisReader(const VorbisReader&) = delete;
 			VorbisReader& operator=(const VorbisReader&) = delete;
 
 			size_t read(float* buffer, size_t frames) override
 			{
-				size_t done = 0;
 				const auto channels = static_cast<size_t>(m_info.channels);
-				while (!m_atEnd && done < frames)
+				frames = std::min(frames, static_cast<size_t>(m_info.frames - ov_pcm_tell(&m_vorbis)));
+				size_t done = 0;
+				while (done < frames)
 				{
-					const int got = stb_vorbis_get_samples_float_interleaved(m_vorbis, m_info.channels,
-						buffer + (done * channels), static_cast<int>((frames - done) * channels));
+					float** planar = nullptr;
+					int link = 0;
+					const long got = ov_read_float(&m_vorbis, &planar, // NOLINT(google-runtime-int): its type
+						static_cast<int>(std::min<size_t>(frames - done, 4096)), &link);
+					if (got == OV_HOLE)
+						continue; // damaged data was skipped
 					if (got <= 0)
 						break;
-					done += static_cast<size_t>(got);
+					const auto count = static_cast<size_t>(got);
+					for (size_t c = 0; c < channels; ++c)
+						for (size_t i = 0; i < count; ++i)
+							buffer[((done + i) * channels) + c] = planar[c][i];
+					done += count;
 				}
 				return done;
 			}
 
 		protected:
-			bool seekTo(time::Samples frame) override
-			{
-				// stb_vorbis can't seek to the very end, so that position is kept here.
-				m_atEnd = frame == m_info.frames;
-				return m_atEnd || stb_vorbis_seek(m_vorbis, static_cast<unsigned int>(frame)) != 0;
-			}
+			bool seekTo(time::Samples frame) override { return ov_pcm_seek(&m_vorbis, frame) == 0; }
 
 		private:
 			detail::File m_file;
-			stb_vorbis* m_vorbis = nullptr;
-			bool m_atEnd = false;
+			OggVorbis_File m_vorbis{};
 		};
 	}
 

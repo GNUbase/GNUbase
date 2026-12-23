@@ -10,8 +10,6 @@
 #include <dr_flac.h>
 #include <dr_mp3.h>
 #include <dr_wav.h>
-#define STB_VORBIS_HEADER_ONLY
-#include <stb_vorbis.c> // NOLINT(bugprone-suspicious-include): stb_vorbis is one .c file; only its declarations
 
 #include <algorithm>
 #include <array>
@@ -107,6 +105,20 @@ namespace
 		return text;
 	}
 
+	// The level of the difference between actual and expected relative to expected's, for lossy formats.
+	double relativeError(const std::vector<float>& actual, const std::vector<float>& expected)
+	{
+		REQUIRE(actual.size() == expected.size());
+		double error = 0.0;
+		double level = 0.0;
+		for (size_t i = 0; i < expected.size(); ++i)
+		{
+			error += std::pow(static_cast<double>(actual[i]) - expected[i], 2.0);
+			level += std::pow(static_cast<double>(expected[i]), 2.0);
+		}
+		return std::sqrt(error / level);
+	}
+
 	struct Case
 	{
 		AudioFormat format;
@@ -175,6 +187,103 @@ TEST_CASE("every writable format reads back through an independent decoder", "[i
 		INFO(diff.report);
 		CHECK(diff.equal);
 	}
+}
+
+TEST_CASE("MP3 and Ogg Vorbis files read back as the signal, with its exact length (#2412)", "[integration]")
+{
+	struct Lossy
+	{
+		AudioFormat format;
+		int channels;
+		int sampleRate;
+		int mp3BitRate;
+		bool mp3HighQuality;
+	};
+	const test::TempDir dir;
+	int index = 0;
+	for (const Lossy& c : {Lossy{AudioFormat::Mp3, 2, 44100, 192, false}, {AudioFormat::Mp3, 2, 48000, 128, true},
+			 {AudioFormat::Mp3, 1, 32000, 64, false}, {AudioFormat::Mp3, 2, 22050, 128, false},
+			 {AudioFormat::OggVorbis, 2, 44100, 0, false}, {AudioFormat::OggVorbis, 1, 96000, 0, false},
+			 {AudioFormat::OggVorbis, 6, 48000, 0, false}})
+	{
+		INFO("case " << index);
+		const std::string path = utf8(dir.path() / ("lossy" + std::to_string(index++)));
+		test::Audio audio = testSignal(c.channels, c.sampleRate, 20001);
+		std::fill_n(audio.samples.begin(), 3 * c.channels, 0.0F); // the full-scale click
+		if (c.channels == 6) // the LFE channel, which Vorbis cuts above some 100 Hz: a low signal
+			for (size_t frame = 0; frame < audio.frames(); ++frame)
+				audio.samples[(frame * 6) + 5] =
+					static_cast<float>(0.5 * std::sin(2.0 * g_pi * 40.0 * static_cast<double>(frame) / c.sampleRate));
+		WriteOptions options;
+		options.format = c.format;
+		options.mp3BitRate = c.mp3BitRate;
+		options.mp3HighQuality = c.mp3HighQuality;
+		options.oggQuality = 5;
+		writeFile(path, audio, options);
+
+		const auto reader = AudioFileReader::open(path);
+		CHECK(reader->info().format == c.format);
+		CHECK(reader->info().sampleRate == c.sampleRate);
+		CHECK(reader->info().channels == c.channels);
+		CHECK(reader->info().frames == 20001);
+		CHECK(relativeError(readAll(*reader).samples, audio.samples) < 0.05);
+	}
+}
+
+TEST_CASE("MP3 bit rate, Ogg Vorbis quality and tags reach the file (#2412)", "[integration]")
+{
+	const test::TempDir dir;
+	const test::Audio audio = testSignal(2, 48000, 96000); // two seconds
+	int index = 0;
+	const auto written = [&](const WriteOptions& options)
+	{
+		const std::string path = utf8(dir.path() / ("options" + std::to_string(index++)));
+		writeFile(path, audio, options);
+		return head(path, std::filesystem::file_size(std::filesystem::u8path(path)));
+	};
+	WriteOptions options;
+	options.format = AudioFormat::Mp3;
+	for (const int bitRate : {32, 128, 320})
+	{
+		INFO(bitRate);
+		options.mp3BitRate = bitRate;
+		const double size = bitRate * 1000.0 / 8.0 * 2.0;
+		// The frame with the length and the encoder's delay add at most four frames of 24 ms.
+		CHECK(static_cast<double>(written(options).size()) >= size);
+		CHECK(static_cast<double>(written(options).size()) <= size * 1.05);
+	}
+
+	options.tags = FileTags{"F\xc3\xbcr Elise", "Ludwig", "", "1810", "Classical", "3/12", "Bagatelle"};
+	std::string file = written(options);
+	// ID3v2.4: the version, then frames with their size, two bytes of flags and 3 for UTF-8.
+	CHECK(file.substr(0, 6) == std::string("ID3\4\0\0", 6));
+	const auto id3 = [&file](const std::string& frame) { return file.find(frame) != std::string::npos; };
+	CHECK(id3(std::string("TIT2\0\0\0\x0b\0\0\3F\xc3\xbcr Elise", 21)));
+	CHECK(id3(std::string("TPE1\0\0\0\7\0\0\3Ludwig", 17)));
+	CHECK(id3(std::string("TDRC\0\0\0\5\0\0\3", 11) + "1810"));
+	CHECK(id3("Classical"));
+	CHECK(id3(std::string("TRCK\0\0\0\5\0\0\3", 11) + "3/12"));
+	CHECK(id3(std::string("COMM\0\0\0\x0e\0\0\3und\0", 15) + "Bagatelle"));
+	CHECK(!id3("TALB"));
+	const std::string tagged = utf8(dir.path() / "tagged.mp3");
+	writeFile(tagged, audio, options);
+	CHECK(AudioFileReader::open(tagged)->info().frames == 96000);
+
+	options.format = AudioFormat::OggVorbis;
+	file = written(options);
+	for (const char* comment : {"TITLE=F\xc3\xbcr Elise", "ARTIST=Ludwig", "DATE=1810", "GENRE=Classical",
+			 "TRACKNUMBER=3/12", "COMMENT=Bagatelle"})
+	{
+		INFO(comment);
+		CHECK_THAT(file, ContainsSubstring(comment));
+	}
+	CHECK(file.find("ALBUM") == std::string::npos);
+	CHECK(file == written(options)); // the same audio gives the same file
+	options.oggQuality = -1;
+	const size_t small = written(options).size();
+	options.oggQuality = 10;
+	CHECK(small < file.size());
+	CHECK(file.size() < written(options).size());
 }
 
 TEST_CASE("WAV files written by other programs read back exactly", "[integration]")
@@ -609,23 +718,19 @@ namespace stand_ins
 	void drwav_init_file(...);
 	void drflac_open_file(...);
 	void drmp3_init_file(...);
-	void stb_vorbis_open_pushdata(...);
 	// NOLINTEND(readability-identifier-naming)
 }
 
-TEST_CASE("every file sees decoders without dr_libs file functions or the Vorbis push API", "[unit]")
+TEST_CASE("every file sees decoders without dr_libs file functions", "[unit]")
 {
-	// The decoders library disables dr_libs' stdio functions and Vorbis' push API. Its configuration is part of the
-	// library's interface: the readers and these tests see the same headers, so calling an excluded function fails
-	// when compiling, not only when linking. The using-directive finds the stand-ins together with any decoder
-	// declarations in the global namespace.
+	// The decoders library disables dr_libs' stdio functions. Its configuration is part of the library's interface: the
+	// readers and these tests see the same headers, so calling an excluded function fails when compiling, not only when
+	// linking. The using-directive finds the stand-ins together with any decoder declarations in the global namespace.
 	using namespace stand_ins;
 	STATIC_REQUIRE(std::is_void_v<decltype(drwav_init_file(static_cast<drwav*>(nullptr), "", nullptr))>);
 	STATIC_REQUIRE(
 		std::is_void_v<decltype(drflac_open_file("", static_cast<const drflac_allocation_callbacks*>(nullptr)))>);
 	STATIC_REQUIRE(std::is_void_v<decltype(drmp3_init_file(static_cast<drmp3*>(nullptr), "", nullptr))>);
-	STATIC_REQUIRE(std::is_void_v<decltype(stb_vorbis_open_pushdata(static_cast<const unsigned char*>(nullptr), 0,
-			static_cast<int*>(nullptr), static_cast<int*>(nullptr), static_cast<const stb_vorbis_alloc*>(nullptr)))>);
 }
 
 TEST_CASE("paths with non-ASCII characters work", "[integration]")
@@ -682,8 +787,23 @@ TEST_CASE("formats and sample formats that can't be written are rejected", "[int
 	reject(AudioFormat::Flac, SampleFormat::Float32);
 	reject(AudioFormat::Flac, SampleFormat::Float64);
 	reject(AudioFormat::Flac, SampleFormat::Int32);
-	reject(AudioFormat::OggVorbis, SampleFormat::Int16);
-	reject(AudioFormat::Mp3, SampleFormat::Int16);
+	reject(AudioFormat::Aac, SampleFormat::Float32);
+	const auto rejectOptions = [&path](AudioFormat format, void (*change)(WriteOptions&))
+	{
+		WriteOptions options;
+		options.format = format;
+		change(options);
+		CHECK_THROWS_AS(AudioFileWriter::create(path, options), AudioFileError);
+	};
+	rejectOptions(AudioFormat::Mp3, [](WriteOptions& options) { options.channels = 3; });
+	rejectOptions(AudioFormat::Mp3, [](WriteOptions& options) { options.sampleRate = 96000.0; });
+	rejectOptions(AudioFormat::Mp3, [](WriteOptions& options) { options.mp3BitRate = 144; }); // only below 32 kHz
+	rejectOptions(AudioFormat::Mp3, [](WriteOptions& options) { options.mp3BitRate = -1; });
+	rejectOptions(AudioFormat::OggVorbis, [](WriteOptions& options) { options.channels = 9; });
+	rejectOptions(AudioFormat::OggVorbis, [](WriteOptions& options) { options.sampleRate = 384000.0; });
+	rejectOptions(AudioFormat::OggVorbis, [](WriteOptions& options) { options.oggQuality = 11; });
+	rejectOptions(AudioFormat::Flac, [](WriteOptions& options) { options.tags.emplace(); });
+	CHECK(!std::filesystem::exists(std::filesystem::u8path(path)));
 	WriteOptions noChannels;
 	noChannels.channels = 0;
 	CHECK_THROWS_AS(AudioFileWriter::create(path, noChannels), AudioFileError);
