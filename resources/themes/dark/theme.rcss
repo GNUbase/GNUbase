@@ -647,7 +647,7 @@
 	{
 		background-color: #1e2022;
 	}
-	.event-display .project-cursor
+	.event-display .project-cursor, .se-cursor, .se-overview-cursor
 	{
 		background-color: #f3f4f5;
 	}

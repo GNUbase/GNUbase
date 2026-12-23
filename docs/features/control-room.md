@@ -13,6 +13,11 @@ room UI and the mixer's cue send section come later.
   count and clearing them otherwise; `cue.remove` removes it and clears its sends. A cue mix has no automatic ports:
   its ports are given by name, and without them its output is silent. Ports the device doesn't have stay silent and
   keep their names, as a bus's do.
+- **Ports** (p. 132). `audio.ports` lists each cue mix's ports on this device (`cueMixes`), the cue mixes that use each
+  output port, and the missing ports of cue mixes with those of the busses: an entry of `missing` has the `busses` and
+  the `cueMixes` that use the name. A cue mix without ports is not listed as missing or `beyondDevice`. `bus.remapPorts`
+  for outputs also re-routes cue mixes, in the same undo step, and announces them with `cue.changed`. The port menus of
+  Audio Connections show cue mixes in brackets after the busses ([routing.md](routing.md)).
 - **Cue sends** (`channel.set` `cueSends`, p. 522). Every audio channel (audio, instrument, group and effect channels,
   folders' group channels) has a send to each cue mix, keyed by the cue's slot 1 to 8. Each has `on` (off by default),
   `level` in dB from -144 to the project's maximum volume (0 dB by default, clamped like the fader), `pan` from -1 to 1
@@ -34,12 +39,15 @@ room UI and the mixer's cue send section come later.
 ## Not yet
 
 The control room itself (#191): monitor and phones channels, talkback, external inputs, downmix presets, inserts and
-input gain and phase; the mixer's cue send section and the Audio Connections control room page (#1865's UI part); cue
-send automation; and listing cue mix ports in `audio.ports` with missing-port reporting.
+input gain and phase; the mixer's cue send section and the Audio Connections control room page (#1865's UI part); and cue
+send automation.
 
 ## Checks
 
 - `tests/cuemixes_tests.cpp`: eight cue mixes render on their own hardware outputs while the main mix stays the track
   alone; cue sends follow the fader or play before it, pan (including a mono channel with the pan law), switch off and
   keep playing while muted before the fader; `cue.add`, `cue.set`, `cue.remove` and `channel.set` `cueSends` validate,
-  clamp, undo and round-trip in GNUbase's entry, and projects without cue mix data load unchanged.
+  clamp, undo and round-trip in GNUbase's entry, and projects without cue mix data load unchanged;
+  `audio.ports` lists cue mixes with their ports, users and missing ports, and `bus.remapPorts` re-routes a cue mix
+  opened on a smaller device, which then plays, in one undo step.
+- `tests/audioconnections_ui_tests.cpp`: the device port menu names cue mixes and follows their changes.

@@ -34,7 +34,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="chordTrack.mapTitle">
+<body data-i18n-help="help.dialog.mapToChordTrack" data-i18n-document-title="chordTrack.mapTitle">
 	<dialog id="map-to-chord-track-dialog">
 		<div class="dialog-titlebar" data-i18n="chordTrack.mapTitle">Map to Chord Track</div>
 		<div class="row">

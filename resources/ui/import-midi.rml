@@ -36,7 +36,7 @@
 		end
 	</script>
 </head>
-<body data-i18n-document-title="importMidi.title">
+<body data-i18n-help="help.dialog.importMidi" data-i18n-document-title="importMidi.title">
 	<dialog id="import-midi-dialog">
 		<div class="dialog-titlebar" data-i18n="importMidi.title">Import MIDI File</div>
 		<div class="row" data-i18n="importMidi.createQuestion">Create a new project for the MIDI file?</div>

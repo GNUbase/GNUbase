@@ -32,8 +32,19 @@ which is today's behavior. The setting, the prefetch threads and the transport h
 - **Dropouts.** A link that holds fewer frames than the block plays silence, and `prefetchDropouts()` counts the
   block. Events that reach the link after their frame played (a dropout) play at the start of the next block instead
   of getting lost; in a full event buffer an event that ends notes takes the place of the last one that doesn't, so
-  a note-off still arrives. A prefetch block that finds the rings full does nothing and returns false. System
-  exclusive messages don't cross a link: their bytes belong to the block that made them.
+  a note-off still arrives. A prefetch block that finds the rings full does nothing and returns false.
+- **System exclusive messages** (#2829). Their bytes belong to the block that made them, so an event link has a ring
+  of bytes of its own (`SysexRing`), allocated with it, and the event points into that. A message's bytes are always
+  contiguous: one that starts near the ring's end runs on into spare room behind it. The live side frees the bytes a
+  block played at its next `process` (or `flushPrefetch`), so they stay valid for the whole block, also while
+  `prefetch` fills the link. A link takes messages of up to 64 KiB (`g_maxLinkedSysex`, what a plugin takes in a
+  block too) and has room for 64 KiB per prefetch block, for the blocks it holds and those the last device block
+  came from, plus the spare room: at the extra level about 1.2 MB with device blocks up to one prefetch block, more
+  with longer ones (about 2.2 MB at 8192 frames at 48 kHz). A new graph's links start empty, like the rest of them.
+- **Lost events.** `prefetchLostEvents()` counts the events that `prefetch` drops: messages that are longer than
+  64 KiB or find no room for their bytes, and events of any type that find the link's event ring full, which takes
+  dropouts that let events pile up. The events after them still arrive. It doesn't count what a receiving node's
+  input drops because more events reach it in one block than its buffer takes, as late ones can.
 - **Flushing.** `flushPrefetch()` starts the links at the frames that play next, for a locate; the caller fills them
   again.
 - **Levels.** `prefetchFor(level, sampleRate)` gives the block and the number of blocks: 2, 4, 8 and 16 blocks of 512

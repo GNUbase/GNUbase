@@ -708,7 +708,7 @@
 		end
 	</script>
 </head>
-<body onload="MidiDevices.open(document)" onunload="MidiDevices.close()"
+<body data-i18n-help="help.dialog.midiDevices" onload="MidiDevices.open(document)" onunload="MidiDevices.close()"
 	data-i18n-document-title="midiDevices.title">
 	<dialog id="midi-devices">
 		<div class="dialog-titlebar" data-i18n="midiDevices.title">MIDI Device Manager</div>

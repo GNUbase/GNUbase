@@ -38,7 +38,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="snapshot.recallSettingsTitle">
+<body data-i18n-help="help.dialog.mixerSnapshotRecall" data-i18n-document-title="snapshot.recallSettingsTitle">
 	<dialog id="mixer-snapshot-recall-dialog">
 		<div class="dialog-titlebar" data-i18n="snapshot.recallSettingsTitle"/>
 		<div class="row"><label for="snapshot-recall-pre" data-i18n="snapshot.pre"/>

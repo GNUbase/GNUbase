@@ -330,6 +330,34 @@ TEST_CASE("an MCP client opens a dialog by clicking and reads its contents back"
 	CHECK(fixture.call("ui_dom", {{"selector", "#name"}}).at("elements")[0].at("value") == "Bass");
 }
 
+TEST_CASE("ui_text fails while the window's text input is off, as a user's typing never arrives then", "[unit]")
+{
+	Fixture fixture;
+	Recorder recorder;
+	fixture.main->AddEventListener(Rml::EventId::Textinput, &recorder, true);
+	Rml::Element* search = fixture.main->GetElementById("search");
+
+	SECTION("no element has the focus")
+	{
+		CHECK(fixture.fail("ui_text", {{"text", "drums"}}).find("text input is off") != std::string::npos);
+	}
+	SECTION("an element that is no text field has it")
+	{
+		REQUIRE(fixture.main->GetElementById("handle")->Focus());
+		const std::string error = fixture.fail("ui_text", {{"text", "drums"}});
+		CHECK(error.find("text input is off") != std::string::npos);
+		CHECK(error.find("div#handle") != std::string::npos);
+	}
+	SECTION("the text field lost it")
+	{
+		search->Focus();
+		search->Blur();
+		CHECK(fixture.fail("ui_text", {{"text", "drums"}}).find("text input is off") != std::string::npos);
+	}
+	CHECK(!recorder.events.contains("textinput"));
+	CHECK(fixture.call("ui_dom", {{"selector", "#search"}}).at("elements")[0].at("value").get<std::string>().empty());
+}
+
 TEST_CASE("ui_key presses keys with modifiers, and ui_text types into the focused field", "[unit]")
 {
 	Fixture fixture;

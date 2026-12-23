@@ -286,7 +286,7 @@
 		end
 	</script>
 </head>
-<body onshow="InstrumentPresets.open(document)" onunload="InstrumentPresets.close(document)"
+<body data-i18n-help="help.dialog.instrumentPresets" onshow="InstrumentPresets.open(document)" onunload="InstrumentPresets.close(document)"
 	data-i18n-document-title="instrumentPresets.title">
 	<dialog id="instrument-presets-dialog">
 		<div class="dialog-titlebar" data-i18n="instrumentPresets.dialogTitle"/>

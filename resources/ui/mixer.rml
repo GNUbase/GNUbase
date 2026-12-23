@@ -27,7 +27,7 @@
 		}
 	</style>
 </head>
-<body class="docking" data-i18n-document-title="mixer.title">
+<body data-i18n-help="help.dialog.mixer" class="docking" data-i18n-document-title="mixer.title">
 	<menubar id="menu-bar" strip="menuBar" default="hidden">
 		<button menu="file-menu" data-i18n="menu.file">File</button>
 		<button menu="edit-menu" data-i18n="menu.edit">Edit</button>

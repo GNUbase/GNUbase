@@ -9,6 +9,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/gpurenderer.h"
+#include "ui/helppanel.h"
 #include "ui/infoline.h"
 #include "ui/inplaceeditor.h"
 #include "ui/inspector.h"
@@ -234,6 +235,9 @@ namespace gnubase::app
 		// Opens the last project (user setting project.openLastProjectOnStartup) or the start screen in the main
 		// window, as the app does when it starts without a project on the command line.
 		void openStartup() { m_files.openStartup(m_main); }
+		// Opens the Resolve Missing Files dialog if the open project has missing media files (reference manual p. 750):
+		// after every project.reset, and for a project loaded before the UI was there.
+		void showMissingFiles();
 
 		// The transport controls (#90, docs/features/transport-bar.md): the project window's transport bar, once it
 		// shows, and the transport panel and the time display window, windows of their own that the UI commands
@@ -261,6 +265,8 @@ namespace gnubase::app
 		{
 			m_openExternally = std::move(open);
 		}
+		// What opens a link of the help panel in the browser (docs/features/context-help.md): tests catch it.
+		void openUrlWith(std::function<void(const std::string& url)> open) { m_openUrl = std::move(open); }
 		// What shows a file in its folder with the OS for the start screen's Show in File Explorer: tests catch it.
 		void revealWith(std::function<void(const std::filesystem::path& file)> reveal)
 		{
@@ -321,8 +327,11 @@ namespace gnubase::app
 		// for the window, then the event display imports the file, with newProject into a new project once the user
 		// agreed to drop the open one's unsaved changes.
 		void chooseMidiImport(ui::Window& window, bool newProject);
-		// Media > Find Missing Files: the OS's folder dialog, then media.locate looks for the missing files there.
-		void chooseMissingFolder(ui::Window& window);
+		// The Resolve Missing Files dialog (resources/ui/missing-files.rml, #2823), in the window.
+		void openMissingFiles(ui::Window& window);
+		// Its Browse for File (the media file, with its name) or Browse Folder (0): the OS's dialog, whose answer the
+		// dialog hears as the event pathchosen (ui.chooseMissingPath).
+		void chooseMissingPath(uint64_t media, const std::string& name);
 		// Shows what a pool command did, or why it failed, in the pool, which opens for it.
 		void reportInPool(const std::string& command, const engine::Result& result);
 		// The lower zone's mixer panel, the mixer windows' Visibility tabs and their UI commands, and Edit Channel
@@ -535,7 +544,8 @@ namespace gnubase::app
 		// the MIDI editors, the event display, the marker lines and the markers window, which go before it.
 		ui::ProjectReads m_projectReads{m_binding};
 		ui::KeyCommands m_keys;
-		ui::MeterReader m_meters; // before the docking system, whose panels show meters, and the mixers
+		ui::ContextHelp m_contextHelp; // follows the mouse in every window for the help panel (#1869)
+		ui::MeterReader m_meters;      // before the docking system, whose panels show meters, and the mixers
 		ui::Window& m_main;
 		ui::Docking m_docking;
 		engine::Engine& m_engine;
@@ -638,6 +648,7 @@ namespace gnubase::app
 		std::vector<ui::Subscription> m_lockRecord;           // stops refused while recording is locked
 		Rml::ObserverPtr<Rml::Element> m_lockRecordDialog;    // the open lock record dialog's document
 		Rml::ObserverPtr<Rml::Element> m_autoFades;           // the open auto fades dialog's document
+		Rml::ObserverPtr<Rml::Element> m_missingFiles;        // the open Resolve Missing Files dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addTrack;            // the open add track dialog's document
 		Rml::ObserverPtr<Rml::Element> m_splitToMono;         // the open split to mono dialog's document
 		Rml::ObserverPtr<Rml::Element> m_mergeToMultiChannel; // the open merge to multichannel dialog's document
@@ -748,6 +759,7 @@ namespace gnubase::app
 		std::chrono::milliseconds m_scriptTimeLimit{10000};
 		std::function<bool(const std::string& script)> m_keepScriptRunning;
 		std::function<void(const std::filesystem::path&, bool edit)> m_openExternally;
+		std::function<void(const std::string& url)> m_openUrl;
 		// A quick export's job, if it is one that File > Export > Quick Audio Export started, ended or is reported by
 		// job.get: once it is done, opens the file's folder, as the reference does (reference manual p. 1479).
 		void quickExportEnded(const engine::Json& job);
@@ -761,6 +773,7 @@ namespace gnubase::app
 		// filled the old document and makes the transport bar's sections and the track visibility in the new one
 		// before the docking system attaches it, and the rest after.
 		void releaseProject();
+		void deselectTempoEvents(); // another selection takes over from the tempo lane's
 		void prepareProject(Rml::ElementDocument& document);
 		ui::EventDisplay& fillProject(Rml::ElementDocument& document);
 		// Last, so that they come off the documents before anything else goes.
