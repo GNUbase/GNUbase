@@ -339,6 +339,42 @@ TEST_CASE("the project window builds its inspector and mixer without malformed m
 	CHECK(log.find("mismatched") == std::string::npos);
 }
 
+TEST_CASE("the inspector's send list offers plugins with side-chaining on (#74)", "[ui]")
+{
+	Window window;
+	const uint64_t kick = window.addTrack({{"type", "audio"}, {"name", "Kick"}});
+	const uint64_t bass = window.addTrack({{"type", "audio"}, {"name", "Bass"}});
+	const Json slot =
+		window.call("plugin.insert", {{"channel", window.channel(bass).at("id")}, {"plugin", "builtin:compressor"}})
+			.at("slot")
+			.at("id");
+	window.call(
+		"plugin.set", {{"slot", slot}, {"sideChain", Json::array({{{"channel", window.channel(kick).at("id")}}})}});
+	const std::string destination = ".inspector select[control=send-1-destination]";
+	const auto offered = [&]
+	{
+		const Json choices = test::selectOptions(window.app, destination);
+		return std::any_of(choices.begin(), choices.end(),
+			[&slot](const Json& option)
+			{
+				const std::string text = option.at("text").get<std::string>();
+				return option.at("value") == slot.dump() && text.find("Bass / ") == 0 &&
+					text.find(" Side-Chain") != std::string::npos;
+			});
+	};
+	window.list.select({kick});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Kick"));
+	window.showAudioSends();
+	REQUIRE(window.app.waitUntil(offered));
+	window.choose(destination, slot.dump());
+	REQUIRE(window.app.waitUntil([&] { return window.channel(kick).at("sends").at(0).at("destination") == slot; }));
+	// The plugin's own channel can't send into it.
+	window.list.select({bass});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Bass"));
+	window.showAudioSends();
+	CHECK(!offered());
+}
+
 TEST_CASE("the inspector send context menu adds an effect for the selected tracks", "[ui]")
 {
 	const bool menu = GENERATE(false, true);

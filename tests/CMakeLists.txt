@@ -58,6 +58,7 @@ add_executable(gnubase-tests
 	automationtrim_tests.cpp
 	automationpanel_ui_tests.cpp
 	automationtracks_tests.cpp
+	automationvalues_tests.cpp
 	automationwrite_tests.cpp
 	backup_tests.cpp
 	bounce_tests.cpp
@@ -243,6 +244,7 @@ add_executable(gnubase-tests
 	sequencing_tests.cpp
 	settings_tests.cpp
 	shell_tests.cpp
+	sidechainroutes_tests.cpp
 	signature_tests.cpp
 	signaturetrack_ui_tests.cpp
 	snap_tests.cpp

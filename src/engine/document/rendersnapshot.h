@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gnubase::engine
@@ -96,10 +97,12 @@ namespace gnubase::engine
 			None,
 			Bus,
 			Channel,
+			SideChain, // the side-chain input of a plugin on the channel index (#74)
 		};
 
 		Kind kind = Kind::None;
 		int index = -1;
+		ObjectId plugin = 0; // SideChain: the plugin's slot, or the channel for its hosted instrument
 	};
 
 	struct RenderAudioEvent
@@ -277,6 +280,8 @@ namespace gnubase::engine
 		StereoPanner stereo = StereoPanner::Balance;
 		bool linkPan = false;
 		Panner panner = Panner::None;
+		// The plugin on the channel destination whose side-chain input it goes to (RenderTarget::plugin), or 0 (#74).
+		ObjectId sideChain = 0;
 	};
 
 	// One of a channel's cue sends (#1865, graph::NodeKind::CueSend): a share of its audio before or after its fader,
@@ -546,15 +551,20 @@ namespace gnubase::engine
 		std::vector<RenderClip> clips;
 		std::vector<RenderChannel> channels; // in track order
 		std::vector<RenderVca> vcas;         // every VCA fader, in track order
+		// The volume lanes that play, by channel, as the faders show them: without the VCA faders' curves, which the
+		// channels' lanes have in them. Not read on the audio thread.
+		std::vector<std::pair<ObjectId, RenderAutomationLane>> faders;
 		// What arranger mode plays (#167); shared with the cue thread.
 		std::shared_ptr<const ArrangerPlan> arranger = std::make_shared<const ArrangerPlan>();
 		ChordPadKeys chordPadKeys;
 	};
 
 	// previous is the snapshot published before: its arranger plan stays if the new one plays the same, since the
-	// transport finds its place again in every new plan. opened identifies the project (RenderSnapshot::opened).
-	std::unique_ptr<const RenderSnapshot> compile(
-		const Project& project, uint64_t revision, const RenderSnapshot* previous = nullptr, uint64_t opened = 0);
+	// transport finds its place again in every new plan. opened identifies the project (RenderSnapshot::opened). The
+	// MIDI tracks in unsilenced play although other channels are soloed, without what they play into being heard for
+	// it.
+	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
+		const RenderSnapshot* previous = nullptr, uint64_t opened = 0, const std::set<ObjectId>& unsilenced = {});
 
 	// The arranger plan of a project: its arranger events and the active chain's steps in samples (arranger.cpp).
 	ArrangerPlan arrangerPlan(const Project& project);
