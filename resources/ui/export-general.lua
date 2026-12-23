@@ -68,9 +68,21 @@ function mixdown.openFolder(document)
 	document:GetElementById("mixdown-message").inner_rml = not ok and escape(failure) or ""
 end
 
+-- The channels selected in the mixers and those of the tracks selected in the project window.
+local function selectedChannels(st)
+	local selection, selected = gnubase.ui.projectSelection(), {}
+	for _, id in ipairs(selection.channels) do selected[id] = true end
+	for _, track in ipairs(selection.tracks) do
+		if st.trackChannels[track] then selected[st.trackChannels[track]] = true end
+	end
+	return selected
+end
+
+-- Lists the channels that the search finds and, with Sync Selection to Channel/Track Selection, are selected.
 function mixdown.filterChannels(document)
 	local st = mixdown.queueState(document)
 	if not st then return end
+	local selected = checked(document, "mixdown-sync-selection") and selectedChannels(st)
 	local query = valueOf(document, "mixdown-channel-search"):lower()
 	for _, id in ipairs(st.channels) do
 		local box = document:GetElementById("mixdown-channel-" .. id)
@@ -78,7 +90,7 @@ function mixdown.filterChannels(document)
 			local row = box.parent_node
 			local name = tostring(row:GetAttribute("data-name") or
 				gnubase.ui.translate{id="mixdown.missingChannel", arguments={id=tostring(id)}}):lower()
-			row:SetClass("search-hidden", not name:find(query, 1, true))
+			row:SetClass("search-hidden", not name:find(query, 1, true) or (selected and not selected[id]) or false)
 		end
 	end
 end
@@ -144,7 +156,29 @@ function mixdown.exportFinished(document, job)
 	end
 end
 
-function mixdown.exportAccepted(document, result)
+-- After Export's Create New Project (reference manual p. 1485): opens the project that the job makes, a queue's first
+-- one, once it is done, also after the dialog closed.
+function mixdown.openNewProject(id)
+	local ended = false
+	local function follow(job)
+		if ended or job.id ~= id or job.state == "running" then return end
+		ended = true
+		if job.state ~= "done" then return end
+		local project = job.result.project
+		for _, entry in ipairs(job.result.entries or {}) do project = project or entry.project end
+		if project then gnubase.ui.openProject{path = project} end
+	end
+	local listener
+	listener = function(event)
+		follow(event.data.job)
+		if ended then gnubase.off("job.finished", listener) end
+	end
+	gnubase.on("job.finished", listener)
+	follow(gnubase.job.get{job = id}.job) -- a short export can be done already
+end
+
+function mixdown.exportAccepted(document, result, parameters)
+	if parameters.afterExport == "createNewProject" then mixdown.openNewProject(result.job.id) end
 	local following = nextName(document)
 	mixdown.remembered = following and {key = projectKey(), name = following} or nil
 	if not checked(document, "mixdown-keep-open") then document:Close(); return end
@@ -158,7 +192,87 @@ function mixdown.exportAccepted(document, result)
 	mixdown.exportFinished(document, gnubase.job.get{job = st.exportJob}.job)
 end
 
-function mixdown.loadGeneral(document)
-	mixdown.queueState(document).defaultFolder = valueOf(document, "mixdown-folder")
+local function check(document, id, value)
+	local control = document:GetElementById(id)
+	if value then control:SetAttribute("checked", "") else control:RemoveAttribute("checked") end
+end
+
+local function enable(document, id, value)
+	local control = document:GetElementById(id)
+	if value then control:RemoveAttribute("disabled") else control:SetAttribute("disabled", "") end
+end
+
+-- Real Time Export always updates the meters (reference manual p. 1486).
+function mixdown.realTimeChanged(document)
+	local realTime = checked(document, "mixdown-realtime")
+	if realTime then check(document, "mixdown-update-display", true) end
+	enable(document, "mixdown-update-display", not realTime)
+end
+
+-- After Export (p. 1485): only files that go into the pool have a pool folder.
+function mixdown.afterExportChanged(document)
+	local action = valueOf(document, "mixdown-after-export")
+	enable(document, "mixdown-pool-folder", action == "insertToPool" or action == "createAudioTrack")
+end
+
+function mixdown.generalParameters(document, parameters)
+	parameters.realTime = checked(document, "mixdown-realtime") or nil
+	parameters.updateDisplay = checked(document, "mixdown-update-display") or nil
+	local action = valueOf(document, "mixdown-after-export")
+	parameters.afterExport = action ~= "nothing" and action or nil
+	parameters.poolFolder = (action == "insertToPool" or action == "createAudioTrack") and
+		math.tointeger(tonumber(valueOf(document, "mixdown-pool-folder"))) or nil
+end
+
+-- Lists the pool's folders by their paths, with the chosen one selected, also one that is gone.
+local function showPoolFolders(document, chosen)
+	local folders = mixdown.queueState(document).poolFolders
+	local select = Element.As.ElementFormControlSelect(document:GetElementById("mixdown-pool-folder"))
+	select:RemoveAll()
+	select:Add(escape(gnubase.ui.translate{id="mixdown.poolRoot"}), "")
+	select.selection = 1
+	local found = chosen == nil
+	for index, folder in ipairs(folders) do
+		local option = select:Add(escape(folder.path), tostring(folder.id))
+		select.options[option + 1].element:SetAttribute("data-i18n-user", "")
+		if folder.id == chosen then select.selection = index + 1; found = true end
+	end
+	if not found then
+		select:Add(escape(gnubase.ui.translate{id="mixdown.missingRange", arguments={id=tostring(chosen)}}),
+			tostring(chosen))
+		select.selection = #folders + 2
+	end
+end
+
+-- Shows a saved job's general options.
+function mixdown.applyGeneral(document, settings)
+	check(document, "mixdown-realtime", settings.realTime)
+	check(document, "mixdown-update-display", settings.updateDisplay)
+	mixdown.realTimeChanged(document)
+	document:GetElementById("mixdown-after-export"):SetAttribute("value", settings.afterExport or "nothing")
+	showPoolFolders(document, settings.poolFolder)
+	mixdown.afterExportChanged(document)
+end
+
+function mixdown.loadGeneral(document, project)
+	local st = mixdown.queueState(document)
+	st.defaultFolder = valueOf(document, "mixdown-folder")
+	st.trackChannels = {}
+	for _, track in ipairs(project.tracks) do st.trackChannels[track.id] = track.channel end
+	local byId = {}
+	for _, folder in ipairs(project.poolFolders) do byId[folder.id] = folder end
+	local function path(folder)
+		local parent = byId[folder.parent]
+		return (parent and path(parent) .. "/" or "") .. folder.name
+	end
+	st.poolFolders = {}
+	for _, folder in ipairs(project.poolFolders) do
+		st.poolFolders[#st.poolFolders + 1] = {id = folder.id, path = path(folder)}
+	end
+	table.sort(st.poolFolders, function(a, b) return a.path < b.path end)
 	mixdown.refreshPaths(document)
+	showPoolFolders(document)
+	mixdown.afterExportChanged(document)
+	-- Only now: the select dispatches change while the document is parsed.
+	document:GetElementById("mixdown-after-export"):SetAttribute("onchange", "ExportMixdown.afterExportChanged(document)")
 end

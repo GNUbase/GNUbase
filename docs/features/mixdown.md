@@ -76,7 +76,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   channel is a render of its own, of the project with that channel soloed alone (`completeSignalPath` in
   `renderinplace.cpp`, shared with render in place). The channels that solo keeps heard because they play into it, such
   as the senders of an effect channel or the side-chain source of its plugin, play nowhere else in that render, and
-  those that it only keys through a side-chain aren't heard. An output bus among the channels is its own path. `processing` and
+  those that it only keys through a side-chain aren't heard. A track that monitors one of the path's channels passes it
+  on, without the events of its own. An output bus among the channels is its own path. `processing` and
   `point` exclude each other.
 - **Formats** (pp. 1495–1500): `format` `wav`, `aiff` or `flac`, written by `AudioFileWriter`; `sampleFormat`
   `int16`, `int24` (the default), `int32`, `float32` or `float64`, the names `project.set` uses for the record bit
@@ -96,6 +97,32 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   32 and 32 bytes between two UTF-8 characters (`broadcastNow`, shared with recording). The origination date and time
   are the export's, and the time reference is where the file starts plus the project's start time, in samples of the
   file's rate since midnight. Other formats refuse it. Tests: `tests/mixdown_tests.cpp`.
+- **Marker chunk** (p. 1483). `markerChunk`, the ids of marker tracks, gives WAV files a cue chunk with a point at each
+  of these tracks' markers that the file plays, in the file's sample frames, with the markers' names (or their numbers
+  without one) and, for cycle markers, their lengths in an associated data list. A cycle marker is cut to the file. In
+  an arranger chain's file a marker comes again with every step and repeat that plays it. Points beyond 32 bits, in RF64
+  files, are left out. Other formats refuse it. As the tracks belong to a project, format presets don't have it.
+- **iXML chunk** (pp. 1483-1484). `ixml` gives WAV and AIFF files an iXML chunk (`src/engine/audio/mixdownchunks.cpp`)
+  with the project's name and frame rate, the author of the preferences (`audio.broadcastAuthor`), the sample rate, the
+  bit depth, the time reference that a Broadcast Wave chunk would have, and a track per channel with its function:
+  `LEFT` and `RIGHT` for stereo, or with `dualMono` `L-MIX` and `R-MIX`, and the speaker's name in other formats. With
+  `tempo` it has the tempo and the time signature where the file starts, in the specification's ASWG object, which holds
+  one of each: tempo changes within the file aren't in it.
+- **After Export** (p. 1485). `afterExport` takes the files once all are written, on the command thread
+  (`mixdown.finishExport`, which only export jobs may call, in `src/engine/document/mixdownresult.cpp`):
+  `insertToPool` adds a clip per file to the pool, in the pool folder `poolFolder` or at its top; `createAudioTrack`
+  also places the clips, on a new audio track per exported channel (per speaker with `split`), where each file starts, so
+  the files of several cycle markers share their channel's track. Both are one undo step, which leaves the files. The
+  files are used where they are, at their own sample rate. If another project was opened meanwhile the job fails, but
+  keeps the files. `createNewProject`, for WAV and AIFF files, leaves the open project as it is and writes a project
+  file next to the exported ones, called `name`, with these tracks and events and the starting project's tempo,
+  signatures and project setup; it is refused for the project's own audio folder. The job's result has the ids of the
+  `media`, `clips`, `tracks` and `events`, or the new file as `project`, and a queue's result has them per entry.
+- **Update Display** (p. 1486). With `updateDisplay`, and always with `realTime`, the meters show the levels of the
+  export while it renders: `Engine::readMeters` and `meter.get` read the private engine's meters in place of the live
+  ones for the channels that it plays, and for the main mix and the loudness if it plays that. Afterwards they show the
+  live levels again, but the maxima (`peakMax`, `rmsMax`, `truePeakHold`) keep the export's, so that the clipping
+  indicators still tell whether it clipped, until `meter.reset` or another project ([metering.md](metering.md)).
 - **Dither and normalizing.** `dither` adds TPDF dither (the built-in dither's core, `dsp::Dither`, without noise
   shaping) when writing 16 or 24 bits; its noise comes from a fixed seed, so the same export gives the same file.
   `normalize` scales each file so that its peak is that many dBFS (-60 to 0).
@@ -266,6 +293,16 @@ and export include this file. Unreadable preset entries are reported in `problem
   controls and omit their parameters. Selecting a preset or queued job restores its options, with defaults for older
   definitions; edits select Custom Settings. Queue updates preserve the displayed options, and changing the file type
   removes options that no longer apply. The section scrolls with the dialog on smaller windows.
+- **Marker and iXML chunks** (pp. 1483-1484) in the same section: Insert Marker Chunk lists the project's marker tracks,
+  all checked at first, for WAV files, and Insert iXML Chunk offers Insert Tempo Definition and Define Stereo as Dual
+  Mono for WAV and AIFF files. Presets keep the iXML options.
+- **After Export** (p. 1485) offers Do Nothing, Create New Project, Create Audio Track and Insert to Pool, and Pool
+  Folder lists the pool's folders for the last two. The new project opens through the File menu's open path, which asks
+  about unsaved changes first, also when the dialog closed meanwhile; of a queue's several new projects the first opens.
+- **Update Display** (p. 1486) is next to Real Time Export, which switches it on.
+- **Sync Selection to Channel/Track Selection** (p. 1480) lists only the channels selected in the mixers and those of
+  the tracks selected in the project window, and follows both selections while the dialog is open. As the search, which
+  narrows the list further, it leaves the checks as they are.
 - **Broadcast Wave** (p. 1496) enables the engine's existing WAV metadata. Description, Author and Reference initially
   show their preferences, read through `settings.get`; edits affect this export and queued jobs without changing the
   preferences. Other file types disable these controls and omit the chunk. Selecting a saved job restores its strings.
@@ -313,11 +350,8 @@ and export include this file. Unreadable preset entries are reported in `problem
 
 - MP3 and Ogg Vorbis files, deferred to #2412 in M19 by the maintainer because they need encoders as new dependencies
   (pp. 1498, 1500). No encoder libraries are added here. Also pending: 8-bit files.
-- Meters updating during a real-time export (Update Display, p. 1486) and external effects and instruments, which a
-  private render doesn't reach.
-- Marker and iXML chunks.
-- After Export (create an audio track, insert into the pool, new project; p. 1485).
-- Syncing the channel selection with the mixer.
+- External effects and instruments, which a private render doesn't reach.
+- Tempo changes within a file in its iXML chunk.
 - AIFF files with 32- and 64-bit float samples (p. 1497).
 - Rendering from before the range, so that the effects of events before it are heard in it (p. 1490).
 
@@ -345,6 +379,15 @@ bus's settings and automation, also for an effect channel with a sender and for 
 keys; the conflict cases check `mixdown.conflicts`, `ask` and the queue's answer. In
 `tests/mixdown_ui_tests.cpp` a small-window case exports cycle markers with Effects and restores both from the queue,
 and another answers Always Ask each way.
+
+The metadata cases in `tests/mixdown_tests.cpp` parse the written cue, list and iXML chunks: markers at another sample
+rate, cut to the file, in cycle marker and arranger chain files, and the iXML fields in WAV and AIFF files. The After
+Export cases check the clips, tracks and events with undo, a pool folder, ranges, split files and the queue, that
+nothing is inserted into a project opened meanwhile, and that the new project plays the exported audio at the same
+tempo. The Update Display case reads the meters from the job's progress hook, on the job's thread, so it doesn't depend
+on timing. In `tests/mixdown_ui_tests.cpp` cases set all of these in the dialog, restore them from the queue, open the
+new project after the question about unsaved changes, and filter the channels by the track list's and a mixer's
+selection.
 
 The naming scheme cases in `tests/mixdown_tests.cpp` compare the preview with the exported files for every attribute,
 the counter's start and padding, characters that file systems refuse, empty parts and busses, and check what a scheme

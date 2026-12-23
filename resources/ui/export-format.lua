@@ -31,6 +31,10 @@ function mixdown.fileSettings(document)
 	elseif settings.format == "flac" then
 		settings.flacCompression = tonumber(valueOf(document, "mixdown-flac-compression"))
 	end
+	if (settings.format == "wav" or settings.format == "aiff") and checked(document, "mixdown-ixml") then
+		settings.ixml = {tempo = checked(document, "mixdown-ixml-tempo"),
+			dualMono = checked(document, "mixdown-ixml-dual-mono")}
+	end
 	return settings
 end
 
@@ -40,6 +44,14 @@ function mixdown.formatChanged(document)
 	enable(document, "mixdown-no-extensible", wave)
 	enable(document, "mixdown-no-rf64", wave)
 	enable(document, "mixdown-flac-compression", valueOf(document, "mixdown-format") == "flac")
+	enable(document, "mixdown-marker-chunk", wave)
+	document:GetElementById("export-mixdown-dialog"):SetClass("markerChunk",
+		wave and checked(document, "mixdown-marker-chunk"))
+	local ixml = wave or valueOf(document, "mixdown-format") == "aiff"
+	enable(document, "mixdown-ixml", ixml)
+	for _, id in ipairs({"mixdown-ixml-tempo", "mixdown-ixml-dual-mono"}) do
+		enable(document, id, ixml and checked(document, "mixdown-ixml"))
+	end
 	for _, key in ipairs({"description", "author", "reference"}) do
 		enable(document, "mixdown-broadcast-" .. key, wave and checked(document, "mixdown-broadcast-wave"))
 	end
@@ -67,6 +79,9 @@ function mixdown.applyFormat(document, settings)
 	check(document, "mixdown-no-extensible", settings.waveExtensible == false)
 	check(document, "mixdown-no-rf64", settings.rf64 == false)
 	set(document, "mixdown-flac-compression", settings.flacCompression or 5)
+	check(document, "mixdown-ixml", settings.ixml ~= nil)
+	check(document, "mixdown-ixml-tempo", settings.ixml and settings.ixml.tempo)
+	check(document, "mixdown-ixml-dual-mono", settings.ixml and settings.ixml.dualMono)
 	check(document, "mixdown-broadcast-wave", settings.broadcastWave ~= nil)
 	if settings.broadcastWave then
 		for _, key in ipairs({"description", "author", "reference"}) do
@@ -156,7 +171,7 @@ function mixdown.loadFormatOptions(document)
 		st.broadcastDefaults[key] = gnubase.settings.get{key = preference}.value
 		set(document, "mixdown-broadcast-" .. key, st.broadcastDefaults[key])
 	end
-	for _, id in ipairs({"mixdown-format", "mixdown-broadcast-wave"}) do
+	for _, id in ipairs({"mixdown-format", "mixdown-broadcast-wave", "mixdown-marker-chunk", "mixdown-ixml"}) do
 		document:GetElementById(id):SetAttribute("onchange", "ExportMixdown.formatChanged(document)")
 	end
 	mixdown.formatChanged(document)

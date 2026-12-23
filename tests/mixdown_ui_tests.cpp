@@ -9,8 +9,10 @@
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
+#include "ui/mixer.h"
 #include "ui/renderer.h"
 #include "ui/rmlui.h"
+#include "ui/tracklist.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
@@ -1443,4 +1445,180 @@ TEST_CASE("Always Ask in the mixdown dialog asks before it writes over files", "
 	CHECK(jobs()[3].at("result").at("entries")[0].at("files")[0].at("path").get<std::string>().find("mix.wav") !=
 		std::string::npos);
 	CHECK(!std::filesystem::exists(dir.path() / "out" / "mix (3).wav"));
+}
+
+TEST_CASE("the mixdown dialog's metadata, After Export and Update Display reach the export and saved jobs", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	addTrack(app, dir);
+	const auto markerTrack = [&]
+	{ return app.call("track.add", {{"type", "marker"}, {"timeBase", "linear"}}).at("track").at("id"); };
+	const Json first = markerTrack();
+	const Json second = markerTrack();
+	const Json parent = app.call("poolFolder.add", {{"name", "Mixes"}}).at("folder").at("id");
+	const Json child = app.call("poolFolder.add", {{"name", "Rough"}, {"parent", parent}}).at("folder").at("id");
+	app.call("transport.set", {{"left", 0}, {"right", 2000}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	type(app, "#mixdown-folder", (dir.path() / "out").u8string());
+	const auto has = [&app](const std::string& selector, const char* attribute)
+	{ return element(app, selector).at("attributes").contains(attribute); };
+
+	// Real Time Export always updates the meters.
+	CHECK(!has("#mixdown-update-display", "disabled"));
+	click(app, "#mixdown-realtime");
+	CHECK(has("#mixdown-update-display", "disabled"));
+	CHECK(has("#mixdown-update-display", "checked"));
+	click(app, "#mixdown-realtime");
+	CHECK(!has("#mixdown-update-display", "disabled"));
+
+	// Only files that go into the pool have a pool folder.
+	CHECK(has("#mixdown-pool-folder", "disabled"));
+	choose(app, "#mixdown-after-export", 2); // Create Audio Track
+	CHECK(!has("#mixdown-pool-folder", "disabled"));
+	choose(app, "#mixdown-pool-folder", 2); // after Audio and Mixes
+	CHECK(element(app, "#mixdown-pool-folder").at("value") == child.dump());
+
+	click(app, "#mixdown-format-options-toggle");
+	click(app, "#mixdown-marker-chunk");
+	// All marker tracks at first; without any there is nothing to insert.
+	click(app, "#mixdown-range-" + second.dump());
+	click(app, "#mixdown-range-" + first.dump());
+	click(app, "#mixdown-export");
+	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("marker track"));
+	click(app, "#mixdown-range-" + first.dump());
+	CHECK(has("#mixdown-ixml-tempo", "disabled"));
+	click(app, "#mixdown-ixml");
+	click(app, "#mixdown-ixml-tempo");
+	app.screenshot("export-metadata-" + std::to_string(height), {1024, height});
+
+	// A saved job keeps the options and brings them back.
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+	const Json saved = app.call("mixdown.queueGet").at("entries")[0].at("settings");
+	CHECK(saved.at("markerChunk") == Json::array({first}));
+	CHECK(saved.at("ixml") == Json({{"tempo", true}, {"dualMono", false}}));
+	CHECK(saved.at("afterExport") == "createAudioTrack");
+	CHECK(saved.at("poolFolder") == child);
+	CHECK(saved.at("updateDisplay") == true);
+	click(app, "#mixdown-marker-chunk");
+	click(app, "#mixdown-ixml");
+	click(app, "#mixdown-update-display");
+	choose(app, "#mixdown-after-export", -2);
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 2; }));
+	const Json plain = app.call("mixdown.queueGet").at("entries")[1].at("settings");
+	for (const char* key : {"markerChunk", "ixml", "afterExport", "poolFolder", "updateDisplay"})
+		CHECK(!plain.contains(key));
+	click(app, "#mixdown-job-1");
+	CHECK(has("#mixdown-marker-chunk", "checked"));
+	CHECK(has("#mixdown-range-" + first.dump(), "checked"));
+	CHECK(!has("#mixdown-range-" + second.dump(), "checked"));
+	CHECK(has("#mixdown-ixml-tempo", "checked"));
+	CHECK(has("#mixdown-update-display", "checked"));
+	CHECK(element(app, "#mixdown-after-export").at("value") == "createAudioTrack");
+	CHECK(element(app, "#mixdown-pool-folder").at("value") == child.dump());
+
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	const Json id = app.call("job.list").at("jobs")[0].at("id");
+	REQUIRE(exported(app, id).size() == 1);
+	const Json result = app.call("job.get", {{"job", id}}).at("job").at("result");
+	const Json project = app.call("project.get");
+	REQUIRE(result.at("events").size() == 1);
+	CHECK(project.at("tracks").size() == 4);
+	const Json& clips = project.at("clips");
+	CHECK(std::any_of(clips.begin(), clips.end(),
+		[&](const Json& clip) { return clip.at("id") == result.at("clips")[0] && clip.at("folder") == child; }));
+}
+
+TEST_CASE("After Export's Create New Project opens the new project and asks about unsaved changes first", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	const test::TempDir dir;
+	addTrack(app, dir); // an unsaved change
+	app.call("transport.set", {{"left", 0}, {"right", 2000}});
+	const bool queue = GENERATE(false, true);
+	INFO("queue " << queue);
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	type(app, "#mixdown-folder", (dir.path() / "out").u8string());
+	type(app, "#mixdown-name", "song");
+	choose(app, "#mixdown-after-export", 1);
+	if (queue)
+	{
+		click(app, "#mixdown-queue-toggle");
+		click(app, "#mixdown-queue-add");
+		REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+		click(app, "#mixdown-queue-start");
+	}
+	else
+	{
+		click(app, "#mixdown-export");
+	}
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, "#discard-changes-dialog").size() == 1; }, std::chrono::seconds(60)));
+	click(app, "#discard-changes-dialog button[result=\"ok\"]");
+	const std::string file = (dir.path() / "out" / "song.dawproject").u8string();
+	REQUIRE(app.waitUntil([&] { return app.call("project.location").at("file") == file; }));
+	const Json project = app.call("project.get");
+	REQUIRE(project.at("tracks").size() == 1);
+	CHECK(project.at("audioEvents").size() == 1);
+}
+
+TEST_CASE("the mixdown dialog lists only the channels selected in the mixer or the track list", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(1);
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const uint64_t lead = addTrack(app, dir);
+	const Json other = app.call("track.add", {{"type", "audio"}, {"name", "Other"}});
+	const auto channel = other.at("channel").at("id").get<uint64_t>();
+	const auto track = other.at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.appUi().trackList()->select({track});
+			return app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
+		}));
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	const auto listed = [&app](uint64_t id)
+	{ return element(app, "#mixdown-channel-" + std::to_string(id)).at("visible").get<bool>(); };
+	const uint64_t main = mainMixId(app);
+	CHECK(listed(lead));
+	click(app, "#mixdown-sync-selection");
+	CHECK(!listed(lead));
+	CHECK(!listed(main));
+	CHECK(listed(channel));
+	CHECK(element(app, "#mixdown-channel-" + std::to_string(main)).at("attributes").contains("checked"));
+
+	// It follows the selection, of the mixer's channels and busses too, and the search narrows it.
+	app.appUi().trackList()->select({});
+	REQUIRE(app.waitUntil([&] { return !listed(channel); }));
+	ui::Mixer* mixer = app.appUi().toggleMixer(1);
+	REQUIRE(mixer != nullptr);
+	const ui::WindowId window = app.appUi().mixerWindow(1);
+	const auto clickStrip = [&](uint64_t id)
+	{
+		const std::string strip = ".mixer-channel[channel=" + std::to_string(id) + "] .mixer-channel-name";
+		REQUIRE(app.waitUntil([&] { return app.ui().dom(window, strip, 0).at("elements").size() == 1; }));
+		app.ui().click(window, {strip, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	};
+	clickStrip(lead);
+	REQUIRE(app.waitUntil([&] { return listed(lead); }));
+	CHECK(!listed(channel));
+	clickStrip(main);
+	REQUIRE(app.waitUntil([&] { return listed(main) && !listed(lead); }));
+	type(app, "#mixdown-channel-search", "nothing");
+	REQUIRE(app.waitUntil([&] { return !listed(main); }));
+	type(app, "#mixdown-channel-search", "");
+	click(app, "#mixdown-sync-selection");
+	REQUIRE(app.waitUntil([&] { return listed(main) && listed(lead) && listed(channel); }));
 }

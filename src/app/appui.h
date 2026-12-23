@@ -369,6 +369,11 @@ namespace gnubase::app
 		// The selected MIDI parts, or else audio parts, open in the editors that follow the project window's
 		// selection (p. 1153).
 		void followSelection();
+		// The channels and busses selected in the lower zone's mixer and the mixer windows.
+		std::set<uint64_t> mixerSelection();
+		// Sends the open Export Audio Mixdown dialog the event projectselection when the tracks or channels selected
+		// change, for its Sync Selection to Channel/Track Selection (reference manual p. 1480).
+		void tellMixdownSelection();
 		// Opens the lower zone's editor with the project window's selected parts, if the engine says it is closed and
 		// the Editor tab still shows then.
 		void openLowerIfClosed();
@@ -709,7 +714,9 @@ namespace gnubase::app
 		void reloadFailedPlugins();
 		MixerWindow m_channelSettings;                    // the first channel settings window
 		std::map<int, MixerWindow> m_moreChannelSettings; // the others, from 2 on, as Edit Channel Settings opened them
-		std::weak_ptr<ui::Mixer> m_lowerMixer;            // the docking system owns it while it is there
+		// The last selection that the Export Audio Mixdown dialog was told of: tracks, and the mixers' channels.
+		std::pair<std::vector<uint64_t>, std::set<uint64_t>> m_mixdownSelection;
+		std::weak_ptr<ui::Mixer> m_lowerMixer; // the docking system owns it while it is there
 		struct EditorWindow
 		{
 			ui::WindowId window = 0;

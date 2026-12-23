@@ -907,6 +907,7 @@ namespace gnubase::app
 				followSelection();
 				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
 					rack->selectionChanged(m_trackList ? m_trackList->selection() : std::vector<uint64_t>());
+				tellMixdownSelection();
 				// The inspector and the sampler panel show the first selected track.
 				if (m_eventDisplay)
 				{
@@ -1733,7 +1734,8 @@ namespace gnubase::app
 			{
 				return engine::Json{{"tracks", m_trackList ? m_trackList->selection() : std::vector<uint64_t>{}},
 					{"events", m_eventDisplay ? m_eventDisplay->selection() : std::vector<uint64_t>{}},
-					{"markers", m_markerLines ? m_markerLines->selection() : std::vector<uint64_t>{}}};
+					{"markers", m_markerLines ? m_markerLines->selection() : std::vector<uint64_t>{}},
+					{"channels", mixerSelection()}};
 			});
 		m_lua.addFunction("ui.selectInProject",
 			[this](const engine::Json& parameters)
@@ -4061,6 +4063,29 @@ namespace gnubase::app
 				if (!result.ok())
 					logging::warning("The {} editor didn't close: {}", editor, result.error);
 			});
+	}
+
+	std::set<uint64_t> AppUi::mixerSelection()
+	{
+		std::set<uint64_t> channels;
+		if (const ui::Mixer* lower = lowerZoneMixer())
+			channels = lower->selection();
+		for (const MixerWindow& shown : m_mixers)
+			if (shown.mixer)
+				channels.insert(shown.mixer->selection().begin(), shown.mixer->selection().end());
+		return channels;
+	}
+
+	void AppUi::tellMixdownSelection()
+	{
+		std::pair selection{m_trackList ? m_trackList->selection() : std::vector<uint64_t>(), mixerSelection()};
+		if (selection == m_mixdownSelection)
+			return;
+		m_mixdownSelection = std::move(selection);
+		for (const ui::Window* window : m_shell.windows())
+			for (int i = 0; i < window->context().GetNumDocuments(); ++i)
+				if (Rml::Element* dialog = window->context().GetDocument(i)->GetElementById("export-mixdown-dialog"))
+					dialog->DispatchEvent("projectselection", {});
 	}
 
 	void AppUi::followSelection()

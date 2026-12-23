@@ -134,8 +134,7 @@
 					'<button id="mixdown-name-project" onclick="ExportMixdown.nameFromProject(document)">' ..
 					escape(gnubase.ui.translate{id="mixdown.setToProjectName"}) .. '</button>') ..
 				field("",
-					'<input type="checkbox" id="mixdown-auto-name"' .. (auto and " checked" or "") ..
-					' onchange="ExportMixdown.autoNameChanged(document)"/>' ..
+					'<input type="checkbox" id="mixdown-auto-name"' .. (auto and " checked" or "") .. '/>' ..
 					'<span class="format-option-label">' .. escape(gnubase.ui.translate{id="mixdown.autoUpdateName"}) ..
 					'</span>') ..
 				field(gnubase.ui.translate{id="mixdown.path"},
@@ -169,7 +168,9 @@
 					'<input type="checkbox" id="mixdown-normalize"/>') ..
 				field(gnubase.ui.translate{id="mixdown.peak"},
 					'<valuefield id="mixdown-peak" value="-0.3" min="-60" max="0" step="0.1" decimals="1"/>')
-			-- Listen only after all the controls exist: populating a select can dispatch change during parsing.
+			-- Listen only after all the controls exist: populating a select or a checked box can dispatch change during
+			-- parsing.
+			document:GetElementById("mixdown-auto-name"):SetAttribute("onchange", "ExportMixdown.autoNameChanged(document)")
 			document:GetElementById("mixdown-bit-depth"):SetAttribute("onchange", "ExportMixdown.bitDepthChanged(document)")
 			mixdown.bitDepthChanged(document)
 			mixdown.loadQueue(document, project, mixdown.channels)
@@ -203,7 +204,7 @@
 				problem = not ok and tostring(result) or nil
 			end
 			if problem == nil then
-				mixdown.exportAccepted(document, result)
+				mixdown.exportAccepted(document, result, parameters)
 			else
 				document:GetElementById("mixdown-message").inner_rml = escape(problem)
 			end
@@ -218,6 +219,7 @@
 <body data-i18n-help="help.dialog.exportMixdown" onload="ExportMixdown.load(document)" onunload="ExportMixdown.closeQueue(document)"
 	onchange="ExportMixdown.changed(document, event)"
 	onmixdownfolderchosen="ExportMixdown.folderChosen(document, event)"
+	onprojectselection="ExportMixdown.filterChannels(document)"
 	data-i18n-document-title="mixdown.title">
 	<dialog id="export-mixdown-dialog">
 		<div class="dialog-titlebar" data-i18n="mixdown.title"/>
@@ -226,6 +228,9 @@
 				<div data-i18n="mixdown.channelSelection"/>
 				<input type="text" class="text" id="mixdown-channel-search"
 					onchange="ExportMixdown.filterChannels(document)"/>
+				<div class="field"><input type="checkbox" id="mixdown-sync-selection"
+						onchange="ExportMixdown.filterChannels(document)"/>
+					<span class="format-option-label" data-i18n="mixdown.syncSelection"/></div>
 				<div id="mixdown-channels"></div>
 				<div id="mixdown-missing-channels"></div>
 				<div class="field"><span class="label" data-i18n="mixdown.effects"/><select id="mixdown-processing">
@@ -234,6 +239,14 @@
 					<option value="completeSignalPath" data-i18n="mixdown.completeSignalPath"/>
 					<option value="completeSignalPathMasterFx" data-i18n="mixdown.completeSignalPathMasterFx"/>
 				</select></div>
+				<div class="field"><span class="label" data-i18n="mixdown.afterExport"/><select id="mixdown-after-export">
+					<option value="nothing" selected data-i18n="mixdown.afterNothing"/>
+					<option value="createNewProject" data-i18n="mixdown.afterNewProject"/>
+					<option value="createAudioTrack" data-i18n="mixdown.afterAudioTrack"/>
+					<option value="insertToPool" data-i18n="mixdown.afterPool"/>
+				</select></div>
+				<div class="field"><span class="label" data-i18n="mixdown.poolFolder"/>
+					<select id="mixdown-pool-folder"></select></div>
 			</div>
 			<div class="column">
 				<div class="field"><span class="label" data-i18n="mixdown.range"/><select id="mixdown-range">
@@ -284,6 +297,15 @@
 				<input type="text" class="text" id="mixdown-broadcast-author"/></div>
 			<div class="field"><span class="label" data-i18n="mixdown.reference"/>
 				<input type="text" class="text" id="mixdown-broadcast-reference"/></div>
+			<div class="field"><input type="checkbox" id="mixdown-marker-chunk"/>
+				<span class="format-option-label" data-i18n="mixdown.markerChunk"/></div>
+			<div id="mixdown-markerChunk"></div>
+			<div class="field"><input type="checkbox" id="mixdown-ixml"/>
+				<span class="format-option-label" data-i18n="mixdown.ixml"/></div>
+			<div class="field sub-option"><input type="checkbox" id="mixdown-ixml-tempo"/>
+				<span class="format-option-label" data-i18n="mixdown.ixmlTempo"/></div>
+			<div class="field sub-option"><input type="checkbox" id="mixdown-ixml-dual-mono"/>
+				<span class="format-option-label" data-i18n="mixdown.ixmlDualMono"/></div>
 		</div>
 		<div class="row">
 			<button id="mixdown-queue-toggle" onclick="ExportMixdown.toggleQueue(document)"
@@ -360,7 +382,9 @@
 				<span id="mixdown-scheme-preview"></span></div>
 		</div>
 		<div class="row location-actions">
-			<input type="checkbox" id="mixdown-realtime"/><span data-i18n="mixdown.realTime"/>
+			<input type="checkbox" id="mixdown-realtime" onchange="ExportMixdown.realTimeChanged(document)"/>
+			<span data-i18n="mixdown.realTime"/>
+			<input type="checkbox" id="mixdown-update-display"/><span data-i18n="mixdown.updateDisplay"/>
 			<input type="checkbox" id="mixdown-keep-open"/><span data-i18n="mixdown.keepOpen"/>
 			<button id="mixdown-open-folder" onclick="ExportMixdown.openFolder(document)"
 				data-i18n="mixdown.openFolder"/>

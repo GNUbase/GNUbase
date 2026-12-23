@@ -637,7 +637,8 @@ namespace gnubase::engine
 				info.signature = chunk->value("signature", std::string());
 			}
 			const std::string after = parameters.value("afterExport", std::string("nothing"));
-			require(after != "createNewProject" || result.format != AudioFormat::Flac,
+			require(
+				after != "createNewProject" || result.format == AudioFormat::Wav || result.format == AudioFormat::Aiff,
 				"a new project is made of uncompressed files: WAV or AIFF");
 			require(!parameters.contains("poolFolder") || after == "insertToPool" || after == "createAudioTrack",
 				"poolFolder goes with afterExport insertToPool or createAudioTrack");

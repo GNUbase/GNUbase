@@ -10,32 +10,42 @@ local processingLabels = {insertsAndStrip = "mixdown.insertsAndStrip", dry = "mi
 	completeSignalPath = "mixdown.completeSignalPath",
 	completeSignalPathMasterFx = "mixdown.completeSignalPathMasterFx"}
 
--- Lists the cycle markers and arranger chains, with those that settings export checked. One that is gone stays listed
--- and checked, so that Update Job cannot silently discard it.
+-- Lists the project's objects of a kind, cycle markers, arranger chains or marker tracks, with the chosen ones checked.
+-- One that is gone stays listed and checked, so that Update Job cannot silently discard it.
+local function showList(document, kind, chosen)
+	local st = mixdown.queueState(document)
+	local rows, ids, wanted = {}, {}, {}
+	for _, id in ipairs(chosen) do wanted[id] = true end
+	local function add(id, text)
+		ids[#ids + 1] = id
+		rows[#rows + 1] = '<div class="field channel"><input type="checkbox" id="mixdown-range-' .. id .. '"' ..
+			(wanted[id] and " checked" or "") .. "/>" .. text .. "</div>"
+		wanted[id] = nil
+	end
+	for _, object in ipairs(st.ranges[kind]) do
+		add(object.id, '<span data-i18n-user="">' .. escape(object.name) .. "</span>")
+	end
+	for _, id in ipairs(chosen) do
+		if wanted[id] then
+			add(id, "<span>" ..
+				escape(gnubase.ui.translate{id="mixdown.missingRange", arguments={id=tostring(id)}}) .. "</span>")
+		end
+	end
+	st.rangeIds[kind] = ids
+	document:GetElementById("mixdown-" .. kind).inner_rml = table.concat(rows)
+end
+
+-- Lists the ranges, with those that settings export checked, and the marker tracks of its marker chunk, all without one.
 local function showRanges(document, settings)
 	local st = mixdown.queueState(document)
 	st.rangeIds = {}
-	for _, kind in ipairs(kinds) do
-		local rows, ids, wanted = {}, {}, {}
-		for _, id in ipairs(settings[kind] or {}) do wanted[id] = true end
-		local function add(id, text)
-			ids[#ids + 1] = id
-			rows[#rows + 1] = '<div class="field channel"><input type="checkbox" id="mixdown-range-' .. id .. '"' ..
-				(wanted[id] and " checked" or "") .. "/>" .. text .. "</div>"
-			wanted[id] = nil
-		end
-		for _, range in ipairs(st.ranges[kind]) do
-			add(range.id, '<span data-i18n-user="">' .. escape(range.name) .. "</span>")
-		end
-		for _, id in ipairs(settings[kind] or {}) do
-			if wanted[id] then
-				add(id, "<span>" ..
-					escape(gnubase.ui.translate{id="mixdown.missingRange", arguments={id=tostring(id)}}) .. "</span>")
-			end
-		end
-		st.rangeIds[kind] = ids
-		document:GetElementById("mixdown-" .. kind).inner_rml = table.concat(rows)
+	for _, kind in ipairs(kinds) do showList(document, kind, settings[kind] or {}) end
+	local tracks = settings.markerChunk
+	if not tracks then
+		tracks = {}
+		for _, track in ipairs(st.ranges.markerChunk) do tracks[#tracks + 1] = track.id end
 	end
+	showList(document, "markerChunk", tracks)
 end
 
 function mixdown.rangeChanged(document)
@@ -49,14 +59,25 @@ function mixdown.rangeChanged(document)
 	end
 end
 
--- The checked cycle markers or arranger chains, or nil while the dialog exports another kind of range.
-function mixdown.checkedRanges(document, kind)
-	if valueOf(document, "mixdown-range") ~= kind then return nil end
+local function checkedIds(document, kind)
 	local ids = {}
 	for _, id in ipairs(mixdown.queueState(document).rangeIds[kind]) do
 		if checked(document, "mixdown-range-" .. id) then ids[#ids + 1] = id end
 	end
 	return ids
+end
+
+-- The checked cycle markers or arranger chains, or nil while the dialog exports another kind of range.
+function mixdown.checkedRanges(document, kind)
+	if valueOf(document, "mixdown-range") ~= kind then return nil end
+	return checkedIds(document, kind)
+end
+
+-- The marker tracks of the marker chunk (reference manual p. 1483), or nil without one, and what is wrong with them.
+function mixdown.markerChunk(document)
+	if valueOf(document, "mixdown-format") ~= "wav" or not checked(document, "mixdown-marker-chunk") then return nil end
+	local tracks = checkedIds(document, "markerChunk")
+	return tracks, #tracks == 0 and gnubase.ui.translate{id="mixdown.errorMarkerTracks"} or nil
 end
 
 -- Puts the range and the effects into an export's parameters, and returns what is wrong with them, if anything.
@@ -99,20 +120,24 @@ function mixdown.processingLabel(settings)
 end
 
 function mixdown.loadRanges(document, project)
-	local tracks, trackCount = {}, 0
+	local tracks, markerTracks = {}, {}
 	for _, track in ipairs(project.tracks) do
-		if track.type == "marker" then tracks[track.id] = track.name; trackCount = trackCount + 1 end
+		if track.type == "marker" then
+			tracks[track.id] = track.name
+			markerTracks[#markerTracks + 1] = {id = track.id, name = track.name}
+		end
 	end
 	local markers, chains = {}, {}
 	for _, marker in ipairs(project.markers) do
 		if marker.type == "cycle" then
 			local name = marker.number .. " " .. marker.name
-			if trackCount > 1 then name = tracks[marker.track] .. ": " .. name end
+			if #markerTracks > 1 then name = tracks[marker.track] .. ": " .. name end
 			markers[#markers + 1] = {id = marker.id, name = name}
 		end
 	end
 	for _, chain in ipairs(project.arranger.chains) do chains[#chains + 1] = {id = chain.id, name = chain.name} end
-	mixdown.queueState(document).ranges = {cycleMarkers = markers, arrangerChains = chains}
+	mixdown.queueState(document).ranges = {cycleMarkers = markers, arrangerChains = chains,
+		markerChunk = markerTracks}
 	showRanges(document, {})
 	-- Only now: the select dispatches change while the document is parsed.
 	document:GetElementById("mixdown-range"):SetAttribute("onchange", "ExportMixdown.rangeChanged(document)")

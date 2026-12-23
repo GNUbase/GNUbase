@@ -107,7 +107,6 @@ end
 -- Shows a saved job's scheme (none for an older one), without taking it for an edit.
 function mixdown.applyScheme(document, settings)
 	showScheme(document, settings.namingScheme)
-	check(document, "mixdown-realtime", settings.realTime == true)
 end
 
 local function enable(document, id, value)
