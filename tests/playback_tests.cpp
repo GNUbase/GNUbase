@@ -780,6 +780,38 @@ TEST_CASE("a cue at a start gives an entry there without a voice one at the star
 	CHECK(one.playback.dropouts() == 0);
 }
 
+TEST_CASE("a cycle much shorter than the cue thread's slack plays on lap after lap", "[integration]")
+{
+	// A looped audition or a short transport cycle of 0.096 seconds: every voice waits at its start, within the
+	// distance at which a cue keeps one waiting, also after the audio thread has read it to the cycle's end. A cue
+	// must give those out again, or the four voices run out after a few laps.
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
+	OneEntry one;
+	Playback::Cue cue;
+	cue.settings.left = 1024;
+	cue.settings.right = 1024 + (18 * 256);
+	cue.settings.cycle = true;
+	cue.position = cue.settings.left;
+	cue.window = 256;
+	one.playback.cue(cue);
+	REQUIRE(one.playback.waitUntilBuffered(timeout));
+	cue.playing = true;
+	cue.window = 48000;
+	one.blocks.position = cue.settings.left;
+	for (int i = 0; i < 20 * 18; ++i)
+	{
+		one.blocks.play();
+		if (one.blocks.position == cue.settings.right)
+			one.blocks.position = cue.settings.left;
+		cue.position = one.blocks.position;
+		one.playback.cue(cue);
+		REQUIRE(one.playback.waitUntilBuffered(timeout));
+	}
+
+	CHECK(one.blocks.wrong == 0);
+	CHECK(one.playback.dropouts() == 0);
+}
+
 TEST_CASE("auditioning plays only the pressed audio track, past its channel and without the transport", "[integration]")
 {
 	const int blockSize = GENERATE(64, 100);
