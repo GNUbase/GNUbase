@@ -58,7 +58,10 @@ editor maps a drag's press through the clip's `definitionTempo` ([audio-part-edi
 event's section of it ends where the edge is dragged to (`stretchRoom`), in ticks for a clip in musical mode, whose event
 then still follows the tempo. The edges are whole samples, the audio's length often isn't: the clip keeps its stretch,
 or gets none, when that ends the event on the same sample, so an edge that doesn't move changes nothing and an event
-sized back plays unstretched. The clip's tempo stays that of its audio: a stretched clip without a tempo of its own has
+sized back plays unstretched. A size in the clip's own unit (ticks in musical mode, else samples) changes the stretch by
+exactly that much, not by where the rounded edges lie. So events sized alike get the same stretch and go on sharing the
+clip wherever in a sample they start, and an edge may end up a sample or two from where it was asked for; in the other
+unit they take the stretch of the first. The clip's tempo stays that of its audio: a stretched clip without a tempo of its own has
 the project's times the stretch (`definitionTempo`), the tempo that, stretched, plays at the project's. Turning
 musical mode on (`clip.setWarp`) sets `stretch` back to 1, so such a clip plays on unchanged and one with a tempo
 follows the project's; Set Definition from Tempo takes the stretch into the definition too. `event.unstretch`

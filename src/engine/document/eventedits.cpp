@@ -646,12 +646,14 @@ namespace gnubase::engine
 		using Stretches = std::map<ObjectId, double>;
 
 		// Puts an audio event from start to end, in its own time base; where its clip can't stretch that far, the edge
-		// that moves stops short. start and end are rounded to samples, so a stretch there is already is taken when it
+		// that moves stops short. start and end are rounded to samples, so a stretch known already is taken when it
 		// ends the event there: the clip's, so that nothing changes when the edge doesn't move, or none, so that an
-		// event sized back plays unstretched. An audio part's events are stretched by its factor: they get the same
-		// stretch despite the rounding of their edges, and can go on sharing a clip.
+		// event sized back plays unstretched. sized is the stretch by what was asked for, without that rounding: an
+		// audio part's factor, or what the edge moves by. Events sized alike get the same one wherever in a sample
+		// they start, and can go on sharing a clip, so it may end them a sample or two off, and so may the stretch the
+		// command gave another event of the clip.
 		void stretchEvent(const Project& project, AudioEvent& event, const time::Position& start,
-			const time::Position& end, bool movesStart, Stretches& stretches, std::optional<double> factor = {})
+			const time::Position& end, bool movesStart, Stretches& stretches, std::optional<double> sized)
 		{
 			event.position = start;
 			const StretchRoom room = stretchRoom(project, event);
@@ -659,7 +661,7 @@ namespace gnubase::engine
 			const int64_t length = to - inUnit(project, start, room.musical);
 			// Where a stretch ends the event, compared in project samples in musical mode too, as eventSpan has it.
 			const time::Samples endsAt = samples(project, end);
-			const auto ends = [&](double stretch)
+			const auto off = [&](double stretch)
 			{
 				double plays = stretch * room.length;
 				if (room.musical)
@@ -669,22 +671,35 @@ namespace gnubase::engine
 								project.tempo.toSeconds(from)) *
 						project.sampleRate;
 				}
-				const time::Samples off = samples(project, start) + std::llround(plays) - endsAt;
-				// In a part, the end was rounded before the factor too, and both edges after it.
-				return std::abs(static_cast<double>(off)) <= (factor ? 1.0 + *factor : 0.0);
+				return std::abs(static_cast<double>(samples(project, start) + std::llround(plays) - endsAt));
 			};
 			double stretch = static_cast<double>(std::max<int64_t>(length, 1)) / room.length;
 			const double now = project.clips.at(event.clip).warp.stretch;
-			double wanted = now * factor.value_or(1.0);
-			if (std::abs(wanted - 1.0) < 1e-9) // a part sized back: its factors' product is rounded
-				wanted = 1.0;
-			for (const double there : {wanted, now, 1.0})
-				if (ends(there))
-				{
-					stretch = there;
-					break;
-				}
-			const double within = std::clamp(stretch, room.least, room.most);
+			if (sized && std::abs(*sized - 1.0) < 1e-9) // sized back: the sum or product is rounded
+				sized = 1.0;
+			// The start and the length are rounded before the edge moves, and after it.
+			constexpr double rounding = 2.0;
+			// In a part, its factor multiplies what was rounded before.
+			if (sized && off(*sized) <= std::max(rounding, 1.0 + (*sized / now)))
+				stretch = *sized;
+			else if (off(now) == 0.0)
+				stretch = now;
+			else if (off(1.0) == 0.0)
+				stretch = 1.0;
+			else
+				for (const auto& [id, given] : stretches)
+					if (project.audioEvents.at(id).clip == event.clip && off(given) <= rounding)
+					{
+						stretch = given;
+						break;
+					}
+			double within = std::clamp(stretch, room.least, room.most);
+			// The tempo's part in the range is rounded to ticks: events of a clip in musical mode that stop at almost
+			// the same stretch all get the one within everyone's range.
+			if (room.musical && within != stretch)
+				for (auto& [id, given] : stretches)
+					if (project.audioEvents.at(id).clip == event.clip && std::abs(given - within) * room.length <= 10.0)
+						given = within = within < stretch ? std::min(given, within) : std::max(given, within);
 			if (movesStart && (within != stretch || length < 1))
 				event.position = rebased(project,
 					{room.musical ? time::TimeBase::Musical : time::TimeBase::Linear,
@@ -729,7 +744,8 @@ namespace gnubase::engine
 				}
 				time::Position from = moved(event->position);
 				from.value = std::clamp<int64_t>(from.value, 0, longestPosition(project, from.base));
-				stretchEvent(project, *event, from, end, false, stretches, factor);
+				stretchEvent(
+					project, *event, from, end, false, stretches, project.clips.at(event->clip).warp.stretch * factor);
 			}
 		}
 
@@ -756,13 +772,18 @@ namespace gnubase::engine
 		}
 
 		void setStretched(Project& project, const Item& item, const time::Position& to, bool movesStart,
-			Stretches& stretches, CommandContext& context)
+			const Shift& shift, Stretches& stretches, CommandContext& context)
 		{
 			if (item.audio != nullptr)
 			{
 				const time::Position start = movesStart ? to : item.audio->position;
 				const time::Position end = movesStart ? endOf(project, item) : to;
-				stretchEvent(project, *item.audio, start, end, movesStart, stretches);
+				std::optional<double> sized;
+				if (const StretchRoom room = stretchRoom(project, *item.audio); room.musical == shift.ticks)
+					sized = std::max(project.clips.at(item.audio->clip).warp.stretch +
+							(static_cast<double>(movesStart ? -shift.value : shift.value) / room.length),
+						0.0);
+				stretchEvent(project, *item.audio, start, end, movesStart, stretches, sized);
 				return;
 			}
 			// A pattern event plays its pattern at the project's tempo, whatever its length.
@@ -1274,7 +1295,7 @@ namespace gnubase::engine
 				if (zero && item.audio != nullptr)
 					to = {time::TimeBase::Linear, zeroCrossing(project, *item.audio, samples(project, to))};
 				if (timeStretch)
-					setStretched(project, item, to, start, stretches, context);
+					setStretched(project, item, to, start, shift, stretches, context);
 				else if (start)
 					setStart(project, item, to, moveContents);
 				else

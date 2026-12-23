@@ -253,8 +253,8 @@ Not yet: the info line (#89, which `event.get` feeds).
   the errors; real and shared copies, edits reaching every shared copy and undone together, real copies and the last
   copy; transactions in which parts become or stop being shared, edit parts that aren't shared, and undo and redo as
   one step; only shared parts copied for the comparison; resizing both edges in every mode and its limits, with time
-  stretch notes, expression and controllers in proportion, clips copied only when something else plays them, fades,
-  the stretcher's range, an audio part's events, edges that end up where they were, shared copies and pattern events;
+  stretch notes, expression and controllers in proportion, clips copied only when something else plays them, events
+  sized alike sharing one at tempos whose bars don't start on whole samples, fades, the stretcher's range, an audio part's events, edges that end up where they were, shared copies and pattern events;
   splitting at the cursor and the locators, with and without splitting notes; gluing; filling the locators, also with a
   partial last round that copies only some items; `event.get`; `event.previewResize` agreeing with `event.resize` at
   the clip's limits, in every mode, for parts and audio parts, and changing, announcing and recording nothing.
