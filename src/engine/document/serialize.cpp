@@ -631,7 +631,8 @@ namespace gnubase::engine
 			{"continueOnTransportJump", settings.continueOnTransportJump}, {"revealOnWrite", settings.revealOnWrite},
 			{"lastTouchedParameter", settings.lastTouchedParameter}, {"returnTime", settings.returnTime},
 			{"reductionLevel", settings.reductionLevel}, {"spikeDetectionRange", settings.spikeDetectionRange},
-			{"freezeTrim", settings.freezeTrim}};
+			{"freezeTrim", settings.freezeTrim}, {"suspendRead", settings.suspendRead},
+			{"suspendWrite", settings.suspendWrite}};
 	}
 
 	AutomationSettings automationSettingsFrom(const Json& json, AutomationSettings settings)
@@ -660,6 +661,17 @@ namespace gnubase::engine
 		};
 		setName("lastTouchedParameter", settings.lastTouchedParameter, {"off", "atTop", "nextAutomationTrack"});
 		setName("freezeTrim", settings.freezeTrim, {"manually", "onPassEnd", "onLeavingTrimMode"});
+		for (const auto& [name, groups] :
+			{std::pair{"suspendRead", &settings.suspendRead}, std::pair{"suspendWrite", &settings.suspendWrite}})
+		{
+			const auto found = json.find(name);
+			if (found == json.end() || !found->is_array())
+				continue;
+			groups->clear();
+			for (const char* group : g_automationGroups)
+				if (std::find(found->begin(), found->end(), group) != found->end())
+					groups->insert(group);
+		}
 		return settings;
 	}
 
