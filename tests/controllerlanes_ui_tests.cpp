@@ -144,6 +144,13 @@ namespace
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
+		// Until the lanes have the project of the commands a gesture sent: what they draw can show its outcome before.
+		void settle()
+		{
+			app.shell().step(std::chrono::milliseconds(0));
+			REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+		}
+
 		void tool(const std::string& name)
 		{
 			click(of(".key-tool[key-tool=" + name + "]"));
@@ -2574,11 +2581,13 @@ TEST_CASE("dragging the handle on a ramp bends it into a curve", "[ui]")
 	// Up: a curve above the straight line, drawn in pieces, and its handle is on the curve, above the middle.
 	f.drag(of(handle(ramp)), f.at(0, 4, 0.8));
 	REQUIRE(f.app.waitUntil([&] { return bendOf(ramp) > 0.5; }));
+	f.settle(); // the drag's preview draws the curve before the project does
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-area .controller-ramp").size() == 16; }));
 	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Change controllers");
 	// Down: below it.
 	f.drag(of(handle(ramp)), f.at(0, 4, 0.2));
 	REQUIRE(f.app.waitUntil([&] { return bendOf(ramp) < -0.5; }));
+	f.settle();
 	// Back to the middle of the straight line: straight, one line.
 	f.drag(of(handle(ramp)), f.at(0, 4, 0.5));
 	REQUIRE(f.app.waitUntil([&] { return bendOf(ramp) == 0.0; }));
@@ -2588,6 +2597,87 @@ TEST_CASE("dragging the handle on a ramp bends it into a curve", "[ui]")
 	f.drag(of(handle(step)), f.at(0, 7, 0.9));
 	CHECK(bendOf(step) == 0.0);
 	CHECK(f.steps() == steps);
+}
+
+TEST_CASE("dragging the handle on a ramp previews the curve before the release", "[ui]")
+{
+	// #2834, reference manual p. 1182: the line and its handle follow the drag, the engine hears of the bend only at
+	// the release.
+	Fixture f;
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				Json::array({{{"position", 2 * g_sixteenth}, {"number", 1}, {"value", 0.2}},
+					{{"position", 6 * g_sixteenth}, {"number", 1}, {"value", 0.8}, {"curve", "ramp"}}})}});
+	const uint64_t ramp = added.at("controllers").at(1).at("id").get<uint64_t>();
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	const std::string handle = R"(.controller-curve-handle[controller=")" + std::to_string(ramp) + R"("])";
+	const std::string lines = ".controller-lane-area .controller-ramp";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(handle).size() == 1 && f.elements(lines).size() == 1; }));
+	const auto height = [&] { return f.box(handle).at("y").get<double>(); };
+	const auto bend = [&] { return f.controllers().at(1).value("bend", 0.0); };
+	// Every piece of the curve is placed: its length is its width.
+	const auto drawn = [&]
+	{
+		const Json pieces = f.elements(lines);
+		return pieces.size() == 16 &&
+			std::all_of(pieces.begin(), pieces.end(),
+				[](const Json& piece) { return piece.at("box").at("width").get<double>() > 0.0; });
+	};
+	const size_t steps = f.steps();
+	const double straight = height();
+
+	f.app.ui().press(f.window, of(handle), ui::MouseButton::Left, {});
+	f.app.ui().move(f.window, f.at(0, 4, 0.65));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(drawn());
+	CHECK(height() < straight);
+	// Out over the window's toolbar, where no mousemove reaches the lanes: the preview follows to the full bend.
+	const double inside = height();
+	f.app.ui().move(f.window, f.spare());
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const double curved = height();
+	CHECK(curved < inside);
+	CHECK(f.steps() == steps);
+	CHECK(bend() == 0.0);
+	f.app.ui().release(f.window, f.spare(), ui::MouseButton::Left, {});
+	f.expectStep(steps, "Change controllers");
+	CHECK(bend() == 1.0);
+	CHECK(drawn());
+	f.settle();
+	CHECK(height() == curved);
+
+	// A drag back to where it started ends without a bend: the preview goes, and nothing changes.
+	f.app.ui().press(f.window, of(handle), ui::MouseButton::Left, {});
+	const Json box = f.box(handle);
+	const ui::Target pressed{"", 0,
+		ui::Point{static_cast<int>(std::lround(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0))),
+			static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0)))}};
+	f.app.ui().move(f.window, f.at(0, 4, 0.1));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(height() > straight);
+	f.app.ui().move(f.window, pressed);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(height() == curved);
+	f.app.ui().release(f.window, pressed, ui::MouseButton::Left, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.steps() == steps + 1);
+	CHECK(height() == curved);
+
+	// A drag whose mouseup never came (released outside the window) ends without its bend at the next press.
+	f.click(f.spare()); // so that the next press on the handle is not the second of a double click
+	f.app.ui().press(f.window, of(handle), ui::MouseButton::Left, {});
+	f.app.ui().move(f.window, f.at(0, 4, 0.1));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(height() > curved);
+	// In the lane before its first event, at the height of the last move: the way there keeps the preview, so only the
+	// press ends it.
+	f.app.ui().press(f.window, f.at(0, 1, 0.1), ui::MouseButton::Left, {});
+	f.app.ui().release(f.window, f.at(0, 1, 0.1), ui::MouseButton::Left, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(height() == curved);
+	CHECK(drawn());
+	CHECK(f.steps() == steps + 1);
 }
 
 TEST_CASE("a click off the center of a ramp's handle doesn't bend it", "[ui]")

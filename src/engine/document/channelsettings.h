@@ -17,6 +17,11 @@ namespace gnubase::engine
 	// (automationLane.removed).
 	void removePluginAutomation(Project& project, CommandContext& context, ObjectId slot);
 
+	// Clears the routes of the project's audio channels to the side-chain input of a plugin that goes, by its slot's id
+	// or its hosted instrument's channel's (isSideChainDestination), as its side-chain sources go with it
+	// (channel.changed).
+	void disconnectSideChain(Project& project, CommandContext& context, ObjectId plugin);
+
 	// Replaces an audio channel's inserts by copies of slots, with new ids: the automation of the plugins it had goes
 	// with them (automationLane.removed, plugin.removed). The caller announces the channel and the new slots.
 	void replaceSlots(Project& project, CommandContext& context, ObjectId id, const std::vector<Slot>& slots);

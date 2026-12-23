@@ -231,11 +231,22 @@ namespace gnubase::ui
 			return keys;
 		}
 
+		// The channel that an output or a send to an object reaches (engine::routedObject): a slot's own channel, or
+		// the object itself.
+		Json routedObject(const Json& project, const Json& destination)
+		{
+			if (const auto slots = project.find("slots"); slots != project.end())
+				for (const Json& slot : *slots)
+					if (slot.at("id") == destination)
+						return slot.at("channel");
+			return destination;
+		}
+
 		// Whether a channel's routing gives it a panner (engine::pannerFor): not mono into mono, nor on destinations
 		// wider than stereo, nor without one.
 		bool hasPanner(const Json& project, const Json& channel)
 		{
-			const Json output = channel.value("output", Json(0));
+			const Json output = routedObject(project, channel.value("output", Json(0)));
 			std::optional<engine::ChannelFormat> destination;
 			// Without a copy of the lists: every strip asks for each of its sends' panner controls.
 			for (const char* list : {"busses", "channels"})
@@ -476,6 +487,7 @@ namespace gnubase::ui
 						options.emplace_back(std::to_string(channel.id), channel.name);
 					childChoices(options, project, channel.id, channel.name, own);
 				}
+			addSideChainChoices(options, project, own);
 			if (add)
 				options.emplace_back(g_addEffect, "Add Effect Track to Send");
 			return options;
@@ -575,7 +587,38 @@ namespace gnubase::ui
 					options.emplace_back(std::to_string(id), track.at("name"));
 				childChoices(options, project, id, track.at("name").get<std::string>(), channel);
 			}
+		addSideChainChoices(options, project, channel);
 		return options;
+	}
+
+	void addSideChainChoices(widgets::Options& choices, const Json& project, uint64_t channel)
+	{
+		const auto channels = project.find("channels");
+		const auto slots = project.find("slots");
+		if (channels == project.end() || slots == project.end())
+			return;
+		std::set<uint64_t> routed; // what an audio channel plays or sends into
+		for (const Json& each : *channels)
+			if (each.at("format") != engine::formatName(engine::ChannelFormat::None))
+				for (const Json& id : routing(each))
+					if (id.is_number_integer())
+						routed.insert(id.get<uint64_t>());
+		// Few plugins have side-chaining on, so only those look up their track.
+		const auto offer = [&](const Json& plugin, const char* sources, uint64_t host, const std::string& name)
+		{
+			const uint64_t id = plugin.at("id").get<uint64_t>();
+			if ((!plugin.contains(sources) && routed.count(id) == 0) || routesTo(project, host, channel))
+				return;
+			for (const Json& track : project.at("tracks"))
+				if (track.at("channel") == host)
+					choices.emplace_back(
+						std::to_string(id), track.at("name").get<std::string>() + name + " Side-Chain");
+		};
+		for (const Json& each : *channels)
+			if (engine::isPluginId(each.value("instrument", std::string())))
+				offer(each, "instrumentSideChain", each.at("id").get<uint64_t>(), {});
+		for (const Json& slot : *slots)
+			offer(slot, "sideChain", slot.at("channel").get<uint64_t>(), " / " + slot.at("name").get<std::string>());
 	}
 
 	namespace
@@ -677,6 +720,14 @@ namespace gnubase::ui
 			return false;
 		std::vector<uint64_t> pending{from};
 		const auto busses = project.find("busses");
+		const auto slots = project.find("slots");
+		const auto takesFrom = [](const Json& plugin, const char* key, uint64_t source)
+		{
+			const auto sources = plugin.find(key);
+			return sources != plugin.end() &&
+				std::any_of(sources->begin(), sources->end(),
+					[source](const Json& each) { return each.at("channel") == source; });
+		};
 		std::set<uint64_t> seen;
 		while (!pending.empty())
 		{
@@ -692,8 +743,13 @@ namespace gnubase::ui
 						pending.push_back(bus.at("parent").get<uint64_t>());
 			// The channels that record next's audio play after it, as its output and sends do.
 			for (const Json& recording : *channels)
-				if (recording.at("input") == next)
+				if (recording.at("input") == next || takesFrom(recording, "instrumentSideChain", next))
 					pending.push_back(recording.at("id").get<uint64_t>());
+			// So do the channels of the plugins with a side-chain source on it, or that it is routed to (#74).
+			if (slots != project.end())
+				for (const Json& slot : *slots)
+					if (slot.at("id") == next || takesFrom(slot, "sideChain", next))
+						pending.push_back(slot.at("channel").get<uint64_t>());
 			const auto channel = std::find_if(
 				channels->begin(), channels->end(), [next](const Json& each) { return each.at("id") == next; });
 			if (channel != channels->end())
@@ -1025,6 +1081,8 @@ namespace gnubase::ui
 								// A new input changes the lists of the strips that record from a channel too.
 								rerouted = rerouted || routing(before) != routing(*channel) ||
 									before.value("input", Json()) != channel->value("input", Json()) ||
+									before.value("instrumentSideChain", Json()) !=
+										channel->value("instrumentSideChain", Json()) ||
 									before.value("format", Json()) != channel->value("format", Json());
 								const uint64_t id = channel->at("id").get<uint64_t>();
 								channels.insert(id);

@@ -504,8 +504,8 @@ namespace gnubase::engine
 			}
 			else
 			{
-				require(
-					isSendDestination(project, output), "output must be an output bus, a group or an effect channel");
+				require(isRouteDestination(project, output),
+					"output must be an output bus, a group or an effect channel, or a plugin's side-chain input");
 			}
 			require(!routingLoops(project, channel.id, output, changed),
 				"routing channel " + idText(channel.id) + " to " + idText(output) + " would make a loop");
@@ -2003,24 +2003,8 @@ namespace gnubase::engine
 			for (auto& [id, channel] : project.channels)
 			{
 				const bool input = channel.input != 0 && isGone(channel.input);
-				const bool output = channel.output != 0 && isGone(channel.output);
+				const bool routes = dropDestinations(channel, isGone);
 				bool send = false;
-				for (Send& item : channel.sends)
-					if (item.destination != 0 && isGone(item.destination))
-					{
-						item.destination = 0;
-						send = true;
-					}
-				bool direct = false;
-				for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
-					if (ObjectId& item = channel.directRouting.destinations[slot - 1]; item != 0 && isGone(item))
-					{
-						item = 0;
-						channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
-						direct = true;
-					}
-				if (direct)
-					normalizeDirectRouting(channel.directRouting);
 				for (midi::EffectSlot& slot : channel.midiSends.slots)
 					if (slot.output != 0 && isGone(slot.output))
 					{
@@ -2035,16 +2019,11 @@ namespace gnubase::engine
 				const bool sideChain = channel.instrumentSideChain.size() != sideChains;
 				if (input)
 					channel.input = 0;
-				if (output)
-				{
-					channel.output = 0;
-					direct = true;
-				}
 				const bool instrument =
 					channel.instrumentOutput.channel != 0 && isGone(channel.instrumentOutput.channel);
 				if (instrument)
 					channel.instrumentOutput = {};
-				if (input || output || send || direct || sideChain || instrument)
+				if (input || routes || send || sideChain || instrument)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
 			// A slot's split output to a channel that goes is turned off, like a send's destination (#638), and its
@@ -2096,6 +2075,7 @@ namespace gnubase::engine
 			const ObjectId gone = std::exchange(folder.channel, 0);
 			folder.mute = project.channels.at(gone).mute;
 			folder.solo = project.channels.at(gone).solo;
+			replaceSlots(project, context, gone, {}); // its plugins go with it, and the routes to them
 			project.channels.erase(gone);
 			context.emit("channel.removed", {{"channel", gone}});
 			for (auto lane = project.automation.begin(); lane != project.automation.end();)
@@ -2264,10 +2244,10 @@ namespace gnubase::engine
 		}
 
 		// Copies a track with its channel, events, parts, markers and automation, and the tracks inside it, into the
-		// folder parent; returns the copy, not yet among parent's tracks. channels maps each copied channel to its
-		// copy.
+		// folder parent; returns the copy, not yet among parent's tracks. channels and slots map each copied channel
+		// and slot to its copy.
 		ObjectId copyTrack(Project& project, ObjectId id, ObjectId parent, std::map<ObjectId, ObjectId>& channels,
-			std::vector<std::pair<std::string, Json>>& added)
+			std::map<ObjectId, ObjectId>& slots, std::vector<std::pair<std::string, Json>>& added)
 		{
 			Track copy = project.trackById.at(id);
 			copy.id = project.newId();
@@ -2292,7 +2272,6 @@ namespace gnubase::engine
 				}
 			for (TrackVersion& version : copy.versions)
 				version = copyVersion(project, version, copy.id, patterns);
-			std::map<ObjectId, ObjectId> slots; // each copied slot's copy
 			if (copy.channel != 0)
 			{
 				Channel channel = project.channels.at(copy.channel);
@@ -2432,7 +2411,7 @@ namespace gnubase::engine
 
 			const std::vector<ObjectId> children = project.trackById.at(id).children;
 			for (const ObjectId child : children)
-				copy.children.push_back(copyTrack(project, child, copy.id, channels, added));
+				copy.children.push_back(copyTrack(project, child, copy.id, channels, slots, added));
 			added[trackEvent].second["track"] = toJson(copy);
 			const ObjectId copyId = copy.id;
 			project.trackById[copyId] = std::move(copy);
@@ -2452,9 +2431,11 @@ namespace gnubase::engine
 			require(track.type != TrackType::Chord, "a project has one chord track at most");
 			const ObjectId parent = track.parent;
 			std::map<ObjectId, ObjectId> channels;
+			std::map<ObjectId, ObjectId> slots;
 			std::vector<std::pair<std::string, Json>> added;
-			const ObjectId copy = copyTrack(project, id, parent, channels, added);
+			const ObjectId copy = copyTrack(project, id, parent, channels, slots, added);
 			std::map<ObjectId, ObjectId> targets = channels;
+			targets.insert(slots.begin(), slots.end()); // routes to a copied plugin's side-chain input (#74)
 			const std::vector<Bus> previous = project.busses;
 			for (const Bus& bus : previous)
 				if (const auto target = channels.find(bus.parent); target != channels.end())
@@ -2572,7 +2553,10 @@ namespace gnubase::engine
 					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
 				if (gone.channel != 0)
 					for (const ObjectId slot : project.channels.at(gone.channel).slots)
+					{
 						project.slots.erase(slot);
+						channels.push_back(slot); // what is routed to its side-chain input (#74)
+					}
 				project.channels.erase(gone.channel);
 				project.trackById.erase(removed);
 				context.emit("track.removed", {{"track", removed}});
@@ -2628,9 +2612,11 @@ namespace gnubase::engine
 					if (track.channel == 0)
 						continue;
 					const Channel& channel = project.channels.at(track.channel);
-					played.insert(channel.output);
+					played.insert(routedObject(project, channel.output));
+					for (const ObjectId destination : channel.directRouting.destinations)
+						played.insert(routedObject(project, destination));
 					for (const Send& send : channel.sends)
-						played.insert(send.destination);
+						played.insert(routedObject(project, send.destination));
 				}
 				for (const auto& [id, track] : project.trackById)
 				{
@@ -2680,8 +2666,8 @@ namespace gnubase::engine
 				if (item.contains("destination"))
 				{
 					send.destination = item.at("destination").get<ObjectId>();
-					require(send.destination == 0 || isSendDestination(project, send.destination),
-						"a send's destination must be a group or effect channel");
+					require(send.destination == 0 || isRouteDestination(project, send.destination),
+						"a send's destination must be a group or effect channel, or a plugin's side-chain input");
 					require(send.destination == 0 || !routingLoops(project, changed.id, send.destination),
 						"sending channel " + idText(changed.id) + " to " + idText(send.destination) +
 							" would make a loop");
@@ -2762,7 +2748,8 @@ namespace gnubase::engine
 				else
 				{
 					require(target == 0 || isOutputDestination(project, target),
-						"a direct routing destination must be an output bus, a group or an effect channel");
+						"a direct routing destination must be an output bus, a group or an effect channel, or a "
+						"plugin's side-chain input");
 					changed.directRouting.destinations[slot - 1] = target;
 				}
 				if (target == 0)
@@ -2838,8 +2825,8 @@ namespace gnubase::engine
 				if (item.contains("destination"))
 				{
 					send.destination = item.at("destination").get<ObjectId>();
-					require(send.destination == 0 || isSendDestination(project, send.destination),
-						"a send's destination must be a group or effect channel");
+					require(send.destination == 0 || isRouteDestination(project, send.destination),
+						"a send's destination must be a group or effect channel, or a plugin's side-chain input");
 					require(send.destination == 0 || !routingLoops(project, to.id, send.destination),
 						"sending channel " + idText(to.id) + " to " + idText(send.destination) + " would make a loop");
 				}
@@ -3295,6 +3282,8 @@ namespace gnubase::engine
 			removeMidiEffectLanes(project, context, channel, changed);
 			const Channel before = channel;
 			channel = changed;
+			if (channel.instrument != before.instrument) // its side-chain connections go with it (#74)
+				disconnectSideChain(project, context, channel.id);
 			const std::set<ObjectId> soloed = passOn(project, before, channel.id, parameters, context);
 			// Group Channels: Mute Sources as well (reference manual p. 1623): the group channel's mute button mutes
 			// the channels directly routed to it, and unmuting it unmutes them, also those muted before. Mute
@@ -7869,7 +7858,8 @@ namespace gnubase::engine
 				"the fader; the slots below it run after the fader (reference manual pp. 477, 544). sends (audio "
 				"channels only) "
 				"changes the channel's sixteen sends, each by its send number (1 to 16) and only in what it has: "
-				"destination (a group/effect channel or its child bus, 0 for none), on, level (dB, from -144 to the "
+				"destination (a group/effect channel or its child bus, or a plugin's side-chain input as described "
+				"below, 0 for none), on, level (dB, from -144 to the "
 				"project's "
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
 				"strip's sections; default after the fader). Post-fader sends tap immediately after the fader, "
@@ -7889,13 +7879,18 @@ namespace gnubase::engine
 				"changes the channel's direct routing after the fader and panner: summing (default false: one slot "
 				"plays; true: all active slots play together), routes [{slot (1 to 8), destination (slot 1 mirrors "
 				"the channel's output, which its destination sets; the others take an output bus, a group or an "
-				"effect channel or child, 0 for none; a non-zero destination can be used by only one slot of the "
+				"effect channel or child, or a plugin's side-chain input, 0 for none; a non-zero destination can be "
+				"used by only one slot of the "
 				"channel, so a slot refusing one another already uses fails with an error), active (default false "
 				"except slot 1; activating a slot switches to it unless summing; a slot without a destination can't "
-				"be active)}]. Unless summing, "
+				"be active)}]. An output, a direct route or a send of a channel with audio reaches a plugin's first "
+				"side-chain input (reference manual pp. 559, 996-997) with the plugin's slot id as its destination, or "
+				"for a hosted plugin instrument its channel id; it is cleared when that plugin goes, moves to another "
+				"channel or, for an instrument, is replaced. Unless summing, "
 				"slot 1 plays when no slot is active; turning summing off keeps the lowest active slot. Neither "
 				"an output, a direct route, a send nor an input may lead back to the channel through other "
-				"outputs, direct routes, sends and inputs, on or off, so routing never makes a loop; removing a "
+				"outputs, direct routes, sends, inputs and MIDI sends, on or off, so routing never makes a loop; "
+				"removing a "
 				"destination's track clears the destination and the inputs of the tracks that recorded from it. A "
 				"send's level and on glide over one audio block. While playback runs, a change of volume, pan, "
 				"panLeft, panRight, "
