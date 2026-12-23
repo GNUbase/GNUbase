@@ -317,7 +317,8 @@ TEST_CASE("an event bounced in one shared copy of an audio part is bounced in th
 	Session s;
 	const ObjectId clip = s.clip();
 	const ObjectId first = s.event(clip, 1000, 0, 2000);
-	const ObjectId second = s.event(clip, 4000, 500, 3000);
+	// After the first event, or over its second half: there the bounced event stays behind it in every copy.
+	const ObjectId second = s.event(clip, GENERATE(4000, 2000), 500, 3000);
 	s.run("audioEvent.set", {{"event", first}, {"volume", -6.0}});
 	const Json part = s.run("event.toPart", {{"events", {first, second}}}).at("events").at(0);
 	const Json copy = s.run("event.duplicate", {{"events", {part}}, {"shared", true}}).at("events").at(0);

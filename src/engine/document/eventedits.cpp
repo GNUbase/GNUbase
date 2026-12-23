@@ -3786,8 +3786,8 @@ namespace gnubase::engine
 
 		// An audio part's events become like source's, at the same places from its start: each changes in place,
 		// keeping its id, its place in the stack and its crossfades with events outside the part, and what source
-		// added or removed is added or removed. Added events come in front, as copyOf adds them, unless they share
-		// the place of an event they pair with, as the pieces of a split do.
+		// added or removed is added or removed. Added events come in front, as copyOf adds them, unless they have
+		// the place of an event that is paired, as the pieces of a split do, or was, as a bounced event does (#2871).
 		void copyContents(const SharedParts& before, Project& project, const AudioPart& source, const AudioPart& part,
 			CommandContext& context)
 		{
@@ -3818,6 +3818,8 @@ namespace gnubase::engine
 					kept.insert(pair->second);
 					places[frontOf(*event)] = frontOf(project.audioEvents.at(pair->second));
 				}
+			for (const auto& [from, to] : pairs) // the places of the events that source removed
+				places.emplace(frontOf(before.audioEvents.at(from)), frontOf(was->at(to)));
 			std::vector<ObjectId> removed;
 			for (const AudioEvent* event : eventsIn(project, part.id))
 				if (kept.count(event->id) == 0)
