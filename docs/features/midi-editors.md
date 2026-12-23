@@ -44,16 +44,16 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
   line ([key-editor.md](key-editor.md)), are in it. Fps (User) uses `transport.userFramesPerSecond`, which the editors
   and info lines follow as it changes.
 
-- **Solo Editor** (pp. 693, 1191, #2901): while an editor is open with the view's `soloEditor` on, only its parts play,
-  through their tracks and whatever they play into: all it shows (`soloEditorMode` `allParts`, Solo All Parts) or the
-  editable ones (`editingMode`, Solo follows 'Part Editing Mode'). Other parts, also on the same track, and audio events
-  are silent; a frozen track's file, which has all its parts in one, plays while one of them is soloed. It works for
-  the key, drum and list contents, and for the audio part editor, whose solo alone leaves MIDI playing
+- **Solo Editor** (pp. 693, 1191, #2901): while an editor is open with the view's `soloEditor` on, only its parts
+  play, through their tracks and whatever they play into: all it shows (`soloEditorMode` `allParts`, Solo All Parts)
+  or the editable ones (`editingMode`, Solo follows 'Part Editing Mode'). Other parts, also on the same track, and
+  audio events are silent; a frozen track's file, which has all its parts in one, plays while one of them is soloed.
+  It works for the key, drum and list contents, and for the audio part editor, whose solo alone leaves MIDI playing
   ([audio-part-editor.md](audio-part-editor.md)); the pattern editor has no such button and soloes nothing. Several
   editors solo their parts together. The views give `Project::soloParts`, which every render snapshot takes, so notes
-  held as it goes on play to their own ends, as those of a part that is removed do. The tracks' solo states stay as they are, it is no undo
-  step and the project stays as saved; renders in place and freezes don't follow it, mixdowns do. Closing the editor
-  ends the solo.
+  held as it goes on play to their own ends, as those of a part that is removed do. The tracks' solo states stay as
+  they are, it is no undo step and the project stays as saved; renders in place and freezes don't follow it, mixdowns
+  do. Closing the editor ends the solo.
 
 ## In the UI
 

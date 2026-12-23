@@ -171,11 +171,12 @@ history (`zoom.undo`, `zoom.redo`); scrolling is none.
 
 Once zoomed in, the wheel over the note display scrolls the shown stretch horizontally: Shift with the wheel or a
 horizontal wheel scrolls a tenth of the shown stretch per line, and the plain wheel still scrolls the pitches
-vertically. A trackpad's swipe sends both directions at once: the larger one counts (`ui/wheel.h`, #2967). The horizontal scrollbar under the note display shows the stretch as its thumb's width and place, and a drag
-of its thumb or a press on its track moves it, clamped to the parts' range; its `start` and `end` attributes are the
-ticks shown. The shown stretch is the editor's view state like its zoom, no undo step and not saved, independent per
-editor; the in-place editor has no horizontal scrollbar and keeps the project window's timeline (p. 1259). The parts
-row, notes, step input cursor, selection range, expression lines and controller lanes stay on the scrolled axis.
+vertically. A trackpad's swipe sends both directions at once: the larger one counts (`ui/wheel.h`, #2967). The
+horizontal scrollbar under the note display shows the stretch as its thumb's width and place, and a drag of its thumb
+or a press on its track moves it, clamped to the parts' range; its `start` and `end` attributes are the ticks shown.
+The shown stretch is the editor's view state like its zoom, no undo step and not saved, independent per editor; the
+in-place editor has no horizontal scrollbar and keeps the project window's timeline (p. 1259). The parts row, notes,
+step input cursor, selection range, expression lines and controller lanes stay on the scrolled axis.
 
 The keyboard beside the grid is a piano keyboard (p. 1204), as high as the grid's rows. Each black key is exactly its
 pitch's row and narrower than the white keys, drawn over them at the left. The 7 white keys of an octave span the
@@ -221,12 +222,12 @@ zone of the element that had the focus ([main-menu.md](main-menu.md)). So do Edi
 the nudges, the zoom and tool keys and J: [key-commands.md](key-commands.md) lists what each does here (#2896, #2897,
 #2898). Duplicate (Mod+D) and Repeat (Mod+K) put copies of the selected notes, with the selected controller events,
 behind them as one unit, each with every field of the original but its quantize origin, in one undo step "Duplicate",
-and select the copies (`ui::repeatsOf`, `ui::sendCopies` in `src/ui/midievents.h`). Holding Up or Down goes on transposing on the
-OS's key repeats, each from the pitches the engine has, however fast they come (#2109). With step input on, Right and
-Left (`keyEditor.stepRight`, `keyEditor.stepLeft`) send `editor.step` (p. 1220); with it off they select the next or
-previous note in time (p. 1137, #2896), from the last or first selected one, scroll to it and with Acoustic Feedback
-play it until the key goes up, and with Shift they add it to the selection. In the lower zone they come before the project window's keys, so Delete deletes the notes,
-not the project window's selected events.
+and select the copies (`ui::repeatsOf`, `ui::sendCopies` in `src/ui/midievents.h`). Holding Up or Down goes on
+transposing on the OS's key repeats, each from the pitches the engine has, however fast they come (#2109). With step
+input on, Right and Left (`keyEditor.stepRight`, `keyEditor.stepLeft`) send `editor.step` (p. 1220); with it off they
+select the next or previous note in time (p. 1137, #2896), from the last or first selected one, scroll to it and with
+Acoustic Feedback play it until the key goes up, and with Shift they add it to the selection. In the lower zone they
+come before the project window's keys, so Delete deletes the notes, not the project window's selected events.
 
 | Tool | Gesture | Reference |
 |---|---|---|
@@ -343,11 +344,11 @@ not the project window's selected events.
 
 ## Not yet
 
-The nudge buttons and the nudges of a note's start and end, Record in Editor, pitch visibility, the Scale Assistant, the status line and Set up
-Window Layout; the zoom sliders; drum map names in the key editor and articulation names; Add to Chord Track, Match with
-Chord Track, Create Chord Events and the chord insert tools; quantizing from the toolbar (#132) and the Length section's
-functions (#133); editing selection ranges (moving, resizing and splitting the notes at their edges, pp. 287-288) and
-the info line's Range Start, Range End and Range Length (p. 1199).
+The nudge buttons and the nudges of a note's start and end, Record in Editor, pitch visibility, the Scale Assistant,
+the status line and Set up Window Layout; the zoom sliders; drum map names in the key editor and articulation names;
+Add to Chord Track, Match with Chord Track, Create Chord Events and the chord insert tools; quantizing from the
+toolbar (#132) and the Length section's functions (#133); editing selection ranges (moving, resizing and splitting the
+notes at their edges, pp. 287-288) and the info line's Range Start, Range End and Range Length (p. 1199).
 
 ## Checks
 
