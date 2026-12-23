@@ -235,6 +235,10 @@ namespace gnubase::engine
 		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
 		// Command thread: starts saving the slot's plugin state on the plugin job thread.
 		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
+		// Command thread: starts fetching what the hosted plugins of these slots, or of all, hold now (#2937).
+		plugins::SlotInstances::PendingStates saveSlotStates(const std::optional<std::vector<ObjectId>>& slots) const;
+		// Called on the command thread when a slot's plugin marked its state as changed.
+		void setPluginStateChanged(std::function<void()> changed) { m_pluginStateChanged = std::move(changed); }
 		// Command thread: starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, double scale);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
@@ -886,6 +890,7 @@ namespace gnubase::engine
 		uint64_t m_pluginGestureSession = 0;
 		size_t m_openPluginGestures = 0;
 		std::atomic<bool> m_updatingPlugins{false}; // an audio.updatePlugins it posted hasn't run yet
+		std::function<void()> m_pluginStateChanged;
 		std::function<Json(ObjectId)> m_describeSlot;
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last
 		bool m_slotsHadDevice = false;                  // whether a device was open when they were announced last

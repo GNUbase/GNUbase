@@ -358,6 +358,7 @@ if(GNUBASE_TEST_PLUGINS)
 	target_sources(gnubase-tests PRIVATE pluginrecovery_ui_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginautomationnull_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginparameters_tests.cpp)
+	target_sources(gnubase-tests PRIVATE pluginstates_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-testformat)
 	# The CLAP adapter's tests: the CLAP test plugins through it and through the test format.
 	target_sources(gnubase-tests PRIVATE clap_adapter_tests.cpp)

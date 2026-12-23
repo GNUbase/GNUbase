@@ -168,6 +168,9 @@ namespace gnubase::engine::plugins
 		// that has no value any more goes back to its default; others keep what the plugin has, e.g. from its state.
 		// Values of parameters the plugin doesn't have are ignored.
 		void setParameters(const std::map<uint32_t, double>& values);
+		// [main] The values of setParameters that the plugin has, by parameter id: a state it saves from now on holds
+		// them. Those that wait for a block are left out.
+		std::map<uint32_t, double> deliveredParameters() const;
 
 		// [any] From the next block on, the slot outputs its input while the plugin keeps processing, crossfading over
 		// that block. The input is delayed by the plugin's latency, which the slot keeps reporting, so bypassing
@@ -222,8 +225,9 @@ namespace gnubase::engine::plugins
 		std::vector<std::optional<double>> m_set; // command thread: what was set last
 		std::unique_ptr<std::atomic<double>[]> m_targets;
 		std::unique_ptr<std::atomic<bool>[]> m_changed;
-		std::atomic<uint64_t> m_changes{0}; // counts setParameters calls that changed a value
-		uint64_t m_seenChanges = 0;         // audio thread
+		std::atomic<uint64_t> m_changes{0};    // counts setParameters calls that changed a value
+		uint64_t m_seenChanges = 0;            // audio thread
+		std::atomic<bool> m_delivering{false}; // the audio thread took values that the plugin's block doesn't have yet
 		std::atomic<plugin::ProcessMode> m_mode{plugin::ProcessMode::Realtime};
 		std::atomic<bool> m_failed{false};
 

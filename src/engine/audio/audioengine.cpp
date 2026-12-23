@@ -1586,6 +1586,12 @@ namespace gnubase::engine
 		return m_slots->saveState(slot, context);
 	}
 
+	plugins::SlotInstances::PendingStates AudioEngine::saveSlotStates(
+		const std::optional<std::vector<ObjectId>>& slots) const
+	{
+		return m_slots ? m_slots->saveStates(slots) : plugins::SlotInstances::PendingStates{};
+	}
+
 	plugins::SlotInstances::PendingEditor AudioEngine::openSlotEditor(ObjectId slot, bool floating, double scale)
 	{
 		if (!m_slots)
@@ -4628,7 +4634,8 @@ namespace gnubase::engine
 				"its own when a plugin is ready after it was loaded or activated, failed, asked to be restarted or "
 				"asked for a parameter rescan, when a scan found a plugin that a slot couldn't get before, or when a "
 				"preset or state load changed the keys an instrument names; a "
-				"slot's audio passes its plugin unchanged until then. Emits "
+				"slot's audio passes its plugin unchanged until then. Also when a plugin marked its state as changed, "
+				"which counts as a change of the project (project.revision's modified). Emits "
 				"plugin.changed for the slots whose plugin's status changed. Each list plugin.parameters then "
 				"gets carries the generation of the slot's plugin instance it came from. Left out of "
 				"engine.commandLog.",
@@ -4642,6 +4649,8 @@ namespace gnubase::engine
 					rebuild();
 					announceSlots(&context);
 				}
+				if (m_slots->takeStateDirty() && m_pluginStateChanged)
+					m_pluginStateChanged();
 				// What the plugins that are now made or asked for a rescan report of their parameters, for
 				// parameter.list and automation (#70). Posted after this command, so a client that reacts to
 				// plugin.changed reads them.

@@ -191,6 +191,11 @@ namespace gnubase::engine::plugins
 				bool changed = false;
 				for (size_t i = 0; i < parameters.size(); ++i)
 				{
+					// A set value that waits for a block is what the parameter will have, not what the plugin says yet,
+					// e.g. of the state it was just made with.
+					if (const std::optional<double>& set = m_set[i];
+						set && m_changed[i].load(std::memory_order_acquire))
+						parameters[i].value = *set;
 					const double defaultValue = parameters[i].info.defaultValue;
 					if (m_defaults[i] == defaultValue)
 						continue;
@@ -363,6 +368,27 @@ namespace gnubase::engine::plugins
 			m_changes.fetch_add(1, std::memory_order_release);
 	}
 
+	std::map<uint32_t, double> PluginSlot::deliveredParameters() const
+	{
+		rt::assertNotRealtime("PluginSlot::deliveredParameters");
+		std::map<uint32_t, double> delivered;
+		{
+			const std::scoped_lock lock(m_parameterDataMutex);
+			for (size_t i = 0; i < m_parameterIds.size(); ++i)
+				if (const std::optional<double>& set = m_set[i]; set && !m_changed[i].load(std::memory_order_acquire))
+					delivered.emplace(m_parameterIds[i], *set);
+		}
+		// Some may be in the block that runs now, which ends soon unless the plugin hangs.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (m_delivering.load(std::memory_order_acquire))
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return {};
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return delivered;
+	}
+
 	void PluginSlot::allocate(bool input, uint32_t maxFrames)
 	{
 		std::vector<Port>& ports = input ? m_inputPorts : m_outputPorts;
@@ -446,13 +472,14 @@ namespace gnubase::engine::plugins
 		const uint64_t changes = m_changes.load(std::memory_order_acquire);
 		if (changes == m_seenChanges)
 			return;
+		m_delivering.store(true, std::memory_order_relaxed); // published by the exchange below
 		// At most half a block's events, so the block's own events have room; the rest follow in the next blocks.
 		size_t room = graph::g_maxEventsPerBlock / 2;
 		for (size_t i = 0; i < m_parameterIds.size(); ++i)
 		{
 			if (room == 0)
 				return; // m_seenChanges stays behind: the next block looks again
-			if (!m_changed[i].exchange(false, std::memory_order_acquire))
+			if (!m_changed[i].exchange(false, std::memory_order_acq_rel))
 				continue;
 			plugin::Event event;
 			event.type = plugin::EventType::ParamValue;
@@ -806,6 +833,7 @@ namespace gnubase::engine::plugins
 			static_cast<uint32_t>(m_outputs.size()), m_eventsIn, m_eventsOut, m_transport.data(),
 			convertTransport(context.transport, m_activeRate.load(std::memory_order_relaxed), m_transport)};
 		const plugin::ProcessStatus status = m_started ? m_plugin->process(process) : plugin::ProcessStatus::Error;
+		m_delivering.store(false, std::memory_order_release);
 		m_steadyTime += context.frames;
 		// Logged once while it lasts, so that a steady overload doesn't fill the logger's queue.
 		const size_t dropped = m_eventsIn.dropped() + m_eventsOut.dropped();

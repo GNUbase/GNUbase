@@ -232,7 +232,9 @@ namespace gnubase::engine
 			[this](ObjectId slot, plugin::StateContext context) { return m_audio->saveSlotState(slot, context); },
 			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
 			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
-			{ m_audio->adoptSlotState(slot, std::move(state)); }});
+			{ m_audio->adoptSlotState(slot, std::move(state)); },
+			[this](const std::optional<std::vector<ObjectId>>& slots) { return m_audio->saveSlotStates(slots); }});
+		m_audio->setPluginStateChanged([this] { m_project->pluginStateChanged(); });
 		m_project->setSlotEditors({[this](ObjectId slot, bool floating, double scale)
 			{ return m_audio->openSlotEditor(slot, floating, scale); }, [this](ObjectId slot)
 			{ return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, uint32_t width, uint32_t height)

@@ -96,6 +96,8 @@ namespace gnubase::testplugins
 			uint32_t /*scancode*/, uint32_t /*character*/, uint32_t /*modifiers*/, bool /*down*/, bool /*repeat*/)
 		{
 		}
+		// The plugin's state changed without a parameter change.
+		virtual void requestStateDirty() {}
 		// The host calls Plugin::onMainThread soon.
 		virtual void requestCallback() {}
 	};

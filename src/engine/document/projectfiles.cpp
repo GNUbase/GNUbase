@@ -472,8 +472,7 @@ namespace gnubase::engine
 				std::vector<std::string> missing;
 				try
 				{
-					const SavedSolo savedSolo(*this);
-					missing = saveDawProject(m_project, file.u8string(), options);
+					missing = saveDawProject(asSaved(), file.u8string(), options);
 				}
 				catch (const std::exception& error)
 				{
@@ -641,8 +640,7 @@ namespace gnubase::engine
 					fs::create_directories(folder);
 					DawProjectSaveOptions options;
 					options.embedMedia = false;
-					const SavedSolo savedSolo(*this);
-					saveDawProject(m_project, file.u8string(), options);
+					saveDawProject(asSaved(), file.u8string(), options);
 				}
 				catch (const std::exception& error)
 				{
@@ -1048,8 +1046,7 @@ namespace gnubase::engine
 					options.embedMedia = false;
 					options.comment = context.parameters().value("description", std::string());
 					options.templateCategory = context.parameters().value("category", std::string());
-					const SavedSolo savedSolo(*this);
-					saveDawProject(m_project, file.u8string(), options);
+					saveDawProject(asSaved(), file.u8string(), options);
 				}
 				catch (const std::exception& error)
 				{

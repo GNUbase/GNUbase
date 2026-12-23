@@ -970,9 +970,9 @@ namespace gnubase::engine::plugins
 		};
 		for (const PendingScans::Item& item : items)
 		{
-			Json& report = m_scanReports
-							   .try_emplace(item.scan, Json{{"plugins", Json::array()}, {"blocklisted", Json::array()}})
-							   .first->second;
+			Json& report =
+				m_scanReports.try_emplace(item.scan, Json{{"plugins", Json::array()}, {"blocklisted", Json::array()}})
+					.first->second;
 			if (!item.file)
 			{
 				keep();

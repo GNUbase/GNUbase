@@ -117,8 +117,7 @@ namespace gnubase::engine::plugins
 		void loadCache(const std::vector<std::filesystem::path>& folders);
 		// [command thread] A scan is done with a file and found these plugins in it: those known from the cache are
 		// confirmed if they are still the same, and forgotten otherwise. Returns the ids that the file no longer has.
-		std::vector<std::string> confirmCached(
-			const std::string& path, const std::vector<plugin::Descriptor>& found);
+		std::vector<std::string> confirmCached(const std::string& path, const std::vector<plugin::Descriptor>& found);
 		static Json kindValue(const Json& setting, const std::string& kind);
 		Json get() const;
 		// [command thread] Scans the files on the plugin scan thread, so the scan never holds up the command thread or

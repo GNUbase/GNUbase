@@ -435,6 +435,9 @@ namespace gnubase::engine
 			std::function<plugins::SlotInstances::PendingSave(ObjectId slot, plugin::StateContext context)> saveState;
 			std::function<uint64_t(ObjectId slot)> generation;
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
+			// Of these slots, or of all.
+			std::function<plugins::SlotInstances::PendingStates(const std::optional<std::vector<ObjectId>>& slots)>
+				saveStates;
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
 		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor,
@@ -455,6 +458,12 @@ namespace gnubase::engine
 		{
 			m_instrumentLoaded = std::move(loaded);
 		}
+		// The project as a file gets it: with what the hosted plugins hold now (#2937) and without a running selection
+		// solo (#2747). Waits for the plugins. The project itself stays as it is, so a plugin's state that a file gets
+		// is no undo step and makes no plugin again. Only on the command thread.
+		Project asSaved() const;
+		// A plugin changed its state by itself, so the project isn't as saved any more. Only on the command thread.
+		void pluginStateChanged() { m_savedRevision = m_autoSavedRevision = 0; } // no revision: the first is 1
 		// The project the commands run on, and the lane clipboard of the controller lanes (#128): controller.copy,
 		// controller.cut, note.copy and range.copy set it. Only on the command thread.
 		Project& project() { return m_project; }
@@ -492,22 +501,12 @@ namespace gnubase::engine
 		void restoreSelectionSolo(CommandContext& context);
 
 	private:
-		// While it lives, m_project has the channels' solo states from before a running selection solo, which what
-		// writes the project to a file takes (#2747); the selection solo goes on after it.
-		class SavedSolo
-		{
-		public:
-			explicit SavedSolo(ProjectModel& model);
-			~SavedSolo();
-			SavedSolo(const SavedSolo&) = delete;
-			SavedSolo& operator=(const SavedSolo&) = delete;
-
-		private:
-			ProjectModel& m_model;
-			std::map<ObjectId, bool> m_playing; // the solo states put back, of the channels that were changed
-		};
-		// Sets the channels' solo states from before a running selection solo into project; returns what they were.
-		std::map<ObjectId, bool> useSavedSolo(Project& project) const;
+		// Makes a copy of the project what asSaved returns.
+		void useSaved(Project& project) const;
+		// What the hosted plugins of these slots, or of all, hold now. Waits for them, but not for good: one that
+		// doesn't answer has what it saved last, if anything.
+		plugins::SlotInstances::LiveStates liveStates(
+			const std::optional<std::vector<ObjectId>>& slots = std::nullopt) const;
 
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
 		// fails the project is restored from a copy, so a failed command changes nothing. If it succeeds, what it

@@ -705,6 +705,88 @@ namespace gnubase::testformat
 			testplugins::Host& m_host;
 		};
 
+		// test:patch and test:patchsynth, only in this format: an effect and an instrument that choose another patch
+		// each time their editor is shown, as a user does there. The patch is no parameter: the plugin only marks its
+		// state as changed. It also sets the plugin's level, without telling the host. The state is "P", the patches
+		// chosen so far as a byte each, then the level in percent. The output is a constant, the level for each patch
+		// chosen.
+		class Patch final : public testplugins::TestPlugin
+		{
+		public:
+			explicit Patch(testplugins::Host& host) : TestPlugin({levelParam()}), m_host(host) {}
+
+			void choose()
+			{
+				m_patches.push_back(static_cast<uint8_t>(m_patches.size() + 1));
+				m_chosen = static_cast<int>(m_patches.size());
+				setParam(1, 0.25);
+				m_host.requestStateDirty();
+			}
+
+			std::vector<uint8_t> saveState() const override
+			{
+				std::vector<uint8_t> state{'P'};
+				state.insert(state.end(), m_patches.begin(), m_patches.end());
+				double level = 0.0;
+				paramValue(1, level);
+				state.push_back(static_cast<uint8_t>(std::lround(level * 100.0)));
+				return state;
+			}
+
+			bool loadState(const uint8_t* data, size_t size) override
+			{
+				if (size < 2 || data[0] != 'P')
+					return false;
+				m_patches.assign(data + 1, data + size - 1);
+				m_chosen = static_cast<int>(m_patches.size());
+				setParam(1, data[size - 1] / 100.0);
+				return true;
+			}
+
+		protected:
+			void render(const testplugins::ProcessBlock& block, uint32_t from, uint32_t to) override
+			{
+				double level = 0.0;
+				paramValue(1, level);
+				for (uint32_t channel = 0; channel < block.outputChannels; ++channel)
+					std::fill(block.outputs[channel] + from, block.outputs[channel] + to,
+						static_cast<float>(level * m_chosen.load()));
+			}
+
+		private:
+			static testplugins::ParamInfo levelParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = 1;
+				info.name = "Level";
+				info.defaultValue = 0.5;
+				return info;
+			}
+
+			testplugins::Host& m_host;
+			std::vector<uint8_t> m_patches;
+			std::atomic<int> m_chosen{0}; // how many, for the audio thread
+		};
+
+		const testplugins::Descriptor& patchDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.patch", "GNUbase Test Patch", "Chooses a patch when its editor is shown", false};
+			return descriptor;
+		}
+
+		const testplugins::Descriptor& patchSynthDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.patchsynth", "GNUbase Test Patch Synth",
+				"Chooses a patch when its editor is shown", true};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createPatch(testplugins::Host& host)
+		{
+			return std::make_unique<Patch>(host);
+		}
+
 		const testplugins::Descriptor& mainLoopDescriptor()
 		{
 			static const testplugins::Descriptor descriptor{
@@ -736,6 +818,8 @@ namespace gnubase::testformat
 			Entry{"gateinstrument", gateInstrumentDescriptor, createGateInstrument, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
 			Entry{"mainloop", mainLoopDescriptor, createMainLoop},
+			Entry{"patch", patchDescriptor, createPatch},
+			Entry{"patchsynth", patchSynthDescriptor, createPatch},
 			Entry{"editor", editorDescriptor, createEditorRequests},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
 			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},
@@ -1207,7 +1291,12 @@ namespace gnubase::testformat
 				return m_guiCreated && m_guiFloating && validWindow(owner);
 			}
 
-			bool guiShow() override { return m_guiCreated; }
+			bool guiShow() override
+			{
+				if (auto* patch = dynamic_cast<Patch*>(m_core.get()); patch != nullptr && m_guiCreated)
+					patch->choose();
+				return m_guiCreated;
+			}
 
 			bool guiHide() override { return m_guiCreated; }
 
@@ -1407,6 +1496,11 @@ namespace gnubase::testformat
 
 			// testplugins::Host
 			void requestRestart() override { m_host.requestRestart(); }
+			void requestStateDirty() override
+			{
+				if (auto* state = plugin::extension<HostState>(m_host))
+					state->markStateDirty();
+			}
 			void requestValuesRescan() override
 			{
 				// HostParams is for the main thread only.

@@ -1650,7 +1650,7 @@ namespace gnubase::engine
 						std::any_of(tracks.begin(), tracks.end(),
 							[&project](ObjectId id) { return project.trackById.at(id).type == TrackType::Midi; }),
 					"keep is for MIDI tracks, and none of tracks is a MIDI track");
-				Project preset = tracksFile(project, tracks, {false, true, false});
+				Project preset = tracksFile(model.asSaved(), tracks, {false, true, false});
 				preset.presetKeeps = keep;
 				for (auto& [id, channel] : preset.channels)
 				{
@@ -1859,7 +1859,7 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const fs::path file = fs::u8path(parameters.at("path").get<std::string>());
 				Json skipped;
-				Json missing = save(tracksFile(model.project(), ids(parameters.at("tracks")), {}, &skipped), file,
+				Json missing = save(tracksFile(model.asSaved(), ids(parameters.at("tracks")), {}, &skipped), file,
 					parameters.value("copyMedia", true));
 				return Json{
 					{"file", file.u8string()}, {"skipped", std::move(skipped)}, {"missing", std::move(missing)}};

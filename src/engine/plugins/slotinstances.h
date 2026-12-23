@@ -6,6 +6,7 @@
 #include "plugin/extensions.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <future>
@@ -39,6 +40,8 @@ namespace gnubase::engine::plugins
 	// a graph without it: a thread of its own waits for that, woken by wake, so the job thread stays free meanwhile.
 	class SlotInstances
 	{
+		struct Instance;
+
 	public:
 		// A slot of the render snapshot, on a channel with that many audio channels.
 		struct Wanted
@@ -174,6 +177,45 @@ namespace gnubase::engine::plugins
 			std::future<StateResult> result;
 		};
 		PendingSave saveState(uint64_t slot, plugin::StateContext context);
+
+		// What a slot's plugin holds now, for what stores or copies the slot (#2937). It is newer than the slot's own
+		// state once the plugin changed something by itself, such as a patch chosen in its editor.
+		struct LiveState
+		{
+			using State = std::shared_ptr<const std::vector<uint8_t>>;
+
+			std::string plugin;
+			State base;                            // the slot's state when the plugin's was saved
+			State state;                           // the plugin's
+			std::map<uint32_t, double> parameters; // the values set for the slot that state holds
+
+			// Gives a copy of the slot the plugin's state, unless the slot got another plugin or state since. The set
+			// values that the state holds go: the plugin may have changed them since, and they would win over it.
+			void store(
+				const std::string& slotPlugin, State& slotState, std::map<uint32_t, double>& slotParameters) const;
+		};
+		using LiveStates = std::map<uint64_t, LiveState>; // by slot
+
+		// The states that saveStates is fetching.
+		class PendingStates
+		{
+		public:
+			// [any thread] False if the plugins haven't all saved theirs after the timeout.
+			bool wait(std::chrono::milliseconds timeout) const;
+			// [any thread] The states so far. A plugin that failed, can't save or hasn't yet has the one it saved
+			// last, if any.
+			LiveStates get() const;
+
+		private:
+			friend class SlotInstances;
+			std::shared_future<void> m_saved; // not valid with no plugin to ask
+			std::vector<std::shared_ptr<Instance>> m_instances;
+		};
+		// [command thread] Starts saving the states of the hosted plugins of these slots, or of all, on the plugin job
+		// thread. The built-in plugins are left out: the slot's parameter values are all they have.
+		PendingStates saveStates(const std::optional<std::vector<uint64_t>>& slots = std::nullopt) const;
+		// [command thread] Whether a plugin marked its state as changed (HostState) since the last call.
+		bool takeStateDirty();
 		// [command thread] Starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		PendingEditor openEditor(uint64_t slot, bool floating, double scale);
 		PendingEditor closeEditor(uint64_t slot);
@@ -248,7 +290,6 @@ namespace gnubase::engine::plugins
 		void wake() const noexcept;
 
 	private:
-		struct Instance;
 		struct Shared;
 		class EngineHost;
 

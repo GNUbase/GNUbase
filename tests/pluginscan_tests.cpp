@@ -6,6 +6,7 @@
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/settings/usersettings.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -188,9 +189,9 @@ namespace
 	// The files in the plugins.scanCache setting of a settings folder.
 	std::vector<std::string> cachedFiles(const std::filesystem::path& settingsDirectory)
 	{
+		const Json cache = settings::Store(settings::userFormat(), settingsDirectory).value("plugins.scanCache");
 		std::vector<std::string> paths;
-		for (const Json& entry :
-			settings::Store(settings::userFormat(), settingsDirectory).value("plugins.scanCache"))
+		for (const Json& entry : cache)
 			paths.push_back(entry.at("path").get<std::string>());
 		return paths;
 	}
@@ -776,7 +777,7 @@ TEST_CASE("a project opened before the scan is done gets its plugins once their 
 		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 		Client client(engine);
 		run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
-		scanAndWait(client, {gain});
+		scanAndWait(client, std::vector<std::string>{gain});
 		channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<uint64_t>();
 		slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", g_clapGain}})
 				   .at("slot")
@@ -873,14 +874,13 @@ TEST_CASE("the plugins of the scan cache are known from the start, until a scan 
 							 {"plugins",
 								 Json::array({{{"id", "clap:gone"}, {"format", "clap"}, {"formatId", "gone"},
 									 {"name", "Gone"}, {"vendor", ""}, {"version", ""}}})}},
-				{{"path", (dir.path() / "elsewhere.test").u8string()}, {"modified", 1}, {"size", 1},
-					{"format", "clap"},
+				{{"path", (dir.path() / "elsewhere.test").u8string()}, {"modified", 1}, {"size", 1}, {"format", "clap"},
 					{"plugins",
 						Json::array({{{"id", "clap:elsewhere"}, {"format", "clap"}, {"formatId", "elsewhere"},
 							{"name", "Elsewhere"}, {"vendor", ""}, {"version", ""}}})}}})));
 	}
 	writeFile(dir.path() / "elsewhere.test", "plugin");
-	const Engine engine(audio::makeBackends(), settingsDir);
+	Engine engine(audio::makeBackends(), settingsDir);
 	CHECK_FALSE(engine.pluginManager().ref("clap:gone").has_value());
 	CHECK_FALSE(engine.pluginManager().ref("clap:elsewhere").has_value());
 }

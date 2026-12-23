@@ -179,16 +179,18 @@ namespace gnubase::engine::plugins
 		// Preset and state loads whose job hasn't released its hold yet: their rescans wait, as the finish command
 		// brings the loaded parameters into the document.
 		std::atomic<uint32_t> pendingLoads{0};
+		std::atomic<bool> dirty{false}; // the plugin marked its state as changed, for takeStateDirty
 
 		// Set by jobs, read by the command thread.
 		mutable std::mutex mutex;
 		std::shared_ptr<PluginSlot> processor;
 		std::string status = "loading";
-		bool unknown = false; // it failed as the engine didn't know the plugin
+		bool unknown = false;                    // it failed as the engine didn't know the plugin
 		std::vector<plugin::NoteName> noteNames; // an instrument's, as readNoteNames last read them
 		std::optional<EditorResult> editor;      // the open editor, while the slot's current plugin hosts it
 		uint64_t editorEpoch = 0;                // the plugin's host instance epoch when the editor opened
 		bool guiOpen = false;                    // the plugin's Gui editor was created and not destroyed yet
+		std::optional<LiveState> live;           // what the plugin saved last for saveStates
 
 		// Command thread.
 		uint64_t generation = 0;
@@ -239,6 +241,29 @@ namespace gnubase::engine::plugins
 				return false;
 			noteNames = std::move(read);
 			return true;
+		}
+		// [plugin job thread] Saves the plugin's state into live; base is the slot's. A plugin that can't keeps live.
+		void saveLive(const LiveState::State& base)
+		{
+			const std::shared_ptr<PluginSlot> current = currentProcessor();
+			if (!current || current->failed())
+				return;
+			try
+			{
+				std::map<uint32_t, double> delivered =
+					current->deliveredParameters(); // before the state, which has them
+				std::vector<uint8_t> data;
+				if (!current->saveState(data, plugin::StateContext::Project) || data.empty())
+					return;
+				LiveState saved{
+					plugin, base, std::make_shared<const std::vector<uint8_t>>(std::move(data)), std::move(delivered)};
+				const std::scoped_lock lock(mutex);
+				live = std::move(saved);
+			}
+			catch (const std::exception& error)
+			{
+				logging::warning("Plugin slot {}: {} doesn't save its state: {}", slot, plugin, error.what());
+			}
 		}
 		bool clearEditor()
 		{
@@ -311,7 +336,10 @@ namespace gnubase::engine::plugins
 	// activates it again. A parameter rescan re-reads the slot's parameters on the plugin's main thread and posts them
 	// to the document through audio.updatePlugins. Its editor requests (resize, show, hide and closed) update the
 	// slot's tracked editor and post the change's event.
-	class SlotInstances::EngineHost final : public plugin::Host, public plugin::HostParams, public plugin::HostGui
+	class SlotInstances::EngineHost final : public plugin::Host,
+											public plugin::HostParams,
+											public plugin::HostState,
+											public plugin::HostGui
 	{
 	public:
 		EngineHost(std::shared_ptr<Shared> shared, std::shared_ptr<std::atomic<bool>> restart,
@@ -332,7 +360,18 @@ namespace gnubase::engine::plugins
 		void requestCallback() override {}
 		void* extension(std::string_view id) override
 		{
-			return plugin::provide<plugin::HostParams, plugin::HostGui>(this, id);
+			return plugin::provide<plugin::HostParams, plugin::HostState, plugin::HostGui>(this, id);
+		}
+
+		void markStateDirty() override
+		{
+			if (rt::isRealtimeContext() || m_shared->closing)
+				return;
+			if (const std::shared_ptr<Instance> instance = m_instance.lock())
+			{
+				instance->dirty = true;
+				m_shared->changed();
+			}
 		}
 
 		void rescanParams(uint32_t what) override
@@ -838,6 +877,71 @@ namespace gnubase::engine::plugins
 			promise->set_exception(std::current_exception());
 		}
 		return {generation, std::move(future)};
+	}
+
+	void SlotInstances::LiveState::store(
+		const std::string& slotPlugin, State& slotState, std::map<uint32_t, double>& slotParameters) const
+	{
+		const bool sameBase = slotState == base || (slotState && base && *slotState == *base);
+		if (slotPlugin != plugin || !sameBase)
+			return;
+		slotState = state;
+		for (const auto& [parameter, value] : parameters)
+			if (const auto set = slotParameters.find(parameter); set != slotParameters.end() && set->second == value)
+				slotParameters.erase(set);
+	}
+
+	bool SlotInstances::PendingStates::wait(std::chrono::milliseconds timeout) const
+	{
+		return !m_saved.valid() || m_saved.wait_for(timeout) == std::future_status::ready;
+	}
+
+	SlotInstances::LiveStates SlotInstances::PendingStates::get() const
+	{
+		LiveStates states;
+		for (const std::shared_ptr<Instance>& instance : m_instances)
+		{
+			const std::scoped_lock lock(instance->mutex);
+			if (instance->live)
+				states.emplace(instance->slot, *instance->live);
+		}
+		return states;
+	}
+
+	SlotInstances::PendingStates SlotInstances::saveStates(const std::optional<std::vector<uint64_t>>& slots) const
+	{
+		PendingStates pending;
+		std::vector<std::pair<std::shared_ptr<Instance>, LiveState::State>> running;
+		for (const auto& [slot, instance] : m_instances)
+		{
+			if (processors::findBuiltinPlugin(instance->plugin) != nullptr ||
+				(slots && std::find(slots->begin(), slots->end(), slot) == slots->end()))
+				continue;
+			pending.m_instances.push_back(instance);
+			// Without one that runs there is nothing to wait for, such as other plugins that are being made.
+			if (const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
+				processor && !processor->failed())
+				running.emplace_back(instance, instance->state);
+		}
+		if (!running.empty())
+			pending.m_saved = m_shared->jobs
+								  .run(
+									  [shared = m_shared, running = std::move(running)]
+									  {
+										  for (const auto& [instance, base] : running)
+											  if (!shared->closing)
+												  instance->saveLive(base);
+									  })
+								  .share();
+		return pending;
+	}
+
+	bool SlotInstances::takeStateDirty()
+	{
+		bool dirty = false;
+		for (const auto& [slot, instance] : m_instances)
+			dirty = instance->dirty.exchange(false) || dirty;
+		return dirty;
 	}
 
 	SlotInstances::PendingEditor SlotInstances::openEditor(uint64_t slot, bool floating, double scale)
