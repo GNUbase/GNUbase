@@ -105,10 +105,10 @@ All of it is the one undo step of the import.
   selection (#480). MIDI File... asks first whether to create a new project, and the file goes to
   `ui::EventDisplay::importMidi`, at the project start or the left locator ([MIDI file import](#midi-file-import)).
 - **Refused imports** say why: when the engine refuses `audioFile.import` or `midiFile.import` from the project window,
-  such as for a file that can't be read or, with the signature track locked, a MIDI file in another time signature, the
-  event display tells the app (`EventDisplay::onImportFailed`), which shows the error in the dialog the project file
-  commands use (`project-error.rml`, [project-files.md](project-files.md)); without the app it is logged. So do File >
-  Import > Tempo Track and Markers and their exports ([tempo-track.md](tempo-track.md)) (#1976).
+  such as for a file that can't be read or, with the signature or tempo track locked, a MIDI file in another time
+  signature or tempo, the event display tells the app (`EventDisplay::onImportFailed`), which shows the error in the
+  dialog the project file commands use (`project-error.rml`, [project-files.md](project-files.md)); without the app it
+  is logged. So do File > Import > Tempo Track and Markers and their exports ([tempo-track.md](tempo-track.md)) (#1976).
 - **The selected track** (reference manual p. 360): audio files go onto the selected track, and onto new tracks only
   when no track is selected. The manual describes one file and one selected track; for the other cases GNUbase
   follows the pool's Insert into Project (pp. 745-746), which inserts clips onto one track or each onto a different

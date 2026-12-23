@@ -2,8 +2,8 @@
 <!-- The tempo track editor (docs/features/tempo-track.md, reference manual pp. 1447-1449, 1455), in a window of its
      own. ui::TempoEditor drives the toolbar, the info line and the tempo curve in #tempo-curve-area, over the whole
      project, with a bars and beats ruler above it, the time signature display between them and the tempo scale left of
-     it; its .tool-rectangle shows while a drag selects tempo events. #edit-refused says why the engine refused a move or
-     a signature typed in the time signature display. -->
+     it; its .tool-rectangle shows while a drag selects tempo events. #edit-refused says why the engine refused an edit of
+     tempo events, or a move or a signature typed in the time signature display. -->
 <rml>
 <head>
 	<title>Tempo Track</title>

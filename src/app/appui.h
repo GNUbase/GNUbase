@@ -773,6 +773,7 @@ namespace gnubase::app
 		// filled the old document and makes the transport bar's sections and the track visibility in the new one
 		// before the docking system attaches it, and the rest after.
 		void releaseProject();
+		void deselectTempoEvents(); // another selection takes over from the tempo lane's
 		void prepareProject(Rml::ElementDocument& document);
 		ui::EventDisplay& fillProject(Rml::ElementDocument& document);
 		// Last, so that they come off the documents before anything else goes.
