@@ -81,9 +81,9 @@ which `automation.get` and `automation.set` carry too, act in the engine since #
   Jump, Reveal Parameter on Write: checkboxes.
 - Last Touched Parameter: a list of Off, Show at Top and Show on Next Automation Track (`lastTouchedParameter`).
 - Return Time in seconds (0 to 10), Reduction Level in percent (0 to 100, default 50) and Spike Detection Range in
-  milliseconds (0 to 200): text fields, sent when Enter is pressed or the field loses the focus, not while typing (#2963).
-  Enter and Escape take the focus out of the field, so that Space starts playback again; Escape, and text that isn't a
-  number or that the engine refuses, bring the setting back.
+  milliseconds (0 to 200): text fields, sent when Enter is pressed or the field loses the focus, not while typing
+  (#2963). Enter and Escape take the focus out of the field, so that Space starts playback again; Escape, and text that
+  isn't a number or that the engine refuses, bring the setting back.
 - Freeze Trim: a list of Manually, On Pass End and On Leaving Trim Mode (`freezeTrim`).
 
 They are the project's ("general automation adjustments for your project", p. 893): saved with it (in GNUbase's

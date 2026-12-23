@@ -112,10 +112,11 @@ a hint and Add Drum Track (`#drum-add-track`, p. 146), which opens the Add Track
   keyboard's does. It opens on the third group, with the kick.
 - **Pad tools**, in the toolbar too: the selected pad's name (`#drum-pad-name`, Rename Pad when Enter is pressed, which
   leaves the field, or it loses the focus; Escape leaves it without a new name), Set Color (`#drum-pad-color`, a
-  drop-down list of No Color and the project's color set, the 16 colors of the factory set in a new project, [colors.md](colors.md), and a color the set doesn't have, from a track
-  preset of another project or a set edited since, as an option of its own named by its code), Load (`#drum-load`, a
-  file dialog, then `drum.loadPad` with `path`), Copy, Cut, Paste (`drum.copyPad`) and Reset (`drum.resetPad`). A file
-  dropped on a pad loads onto that pad, elsewhere on the panel onto the selected one.
+  drop-down list of No Color and the project's color set, the 16 colors of the factory set in a new project,
+  [colors.md](colors.md), and a color the set doesn't have, from a track preset of another project or a set edited
+  since, as an option of its own named by its code), Load (`#drum-load`, a file dialog, then `drum.loadPad` with
+  `path`), Copy, Cut, Paste (`drum.copyPad`) and Reset (`drum.resetPad`). A file dropped on a pad loads onto that pad,
+  elsewhere on the panel onto the selected one.
 - **Page**: the Instrument page has a control per parameter of the selected pad (`[parameter]`,
   `#drum-parameter-<id>`), the Delay and Reverb pages the global ones: a toggle, a drop-down list or a value field,
   each gesture one undo step (`parameter.set` through `EngineBinding::sendStep`).

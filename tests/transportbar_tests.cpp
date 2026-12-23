@@ -481,14 +481,41 @@ TEST_CASE("buttons in docking and panel windows are for the mouse, those of dial
 	app.appUi().showProject();
 	app.call("track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
 	const auto run = [&app](const char* command) { app.keys().run(command, Json::object(), app.main(), nullptr); };
+	const auto opensWindow = [&app](const auto& open)
+	{
+		const size_t before = app.shell().windows().size();
+		open();
+		REQUIRE(app.waitUntil([&app, before] { return app.shell().windows().size() == before + 1; }));
+	};
 	for (const char* command : {"window.transportPanel", "window.timeDisplay", "window.markers",
 			 "window.onScreenKeyboard", "window.tempoTrack", "window.arranger", "window.scriptConsole", "window.mixer"})
 	{
 		INFO(command);
-		const size_t before = app.shell().windows().size();
-		run(command);
-		REQUIRE(app.waitUntil([&app, before] { return app.shell().windows().size() == before + 1; }));
+		opensWindow([&run, command] { run(command); });
 	}
+
+	// The sample editor needs an audio event, the instrument control panel an instrument in the rack.
+	const test::TempDir folder;
+	const std::filesystem::path file = folder.path() / "hit.wav";
+	test::Audio hit;
+	hit.samples.assign(4800, 0.25F);
+	test::writeWav(file, hit);
+	const Json track = app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	const Json media = app.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const Json event =
+		app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}}).at("event").at("id");
+	opensWindow([&app, &event] { app.call("sampleEditor.open", {{"event", event}}); });
+	app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	run("window.instrumentRack");
+	const std::string edit = ".instrument-entry .instrument-edit";
+	REQUIRE(app.waitUntil(
+		[&app, &edit]
+		{
+			const Json found = app.ui().dom(std::nullopt, edit, 0).at("elements");
+			return found.size() == 1 && found[0].value("visible", false);
+		}));
+	opensWindow([&app, &edit] { click(app, edit); });
 	app.shell().step(std::chrono::milliseconds(0));
 
 	// Every button of every window, by what the style sheets give it.
