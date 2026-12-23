@@ -1357,8 +1357,8 @@ namespace gnubase::engine
 			}
 			// With leadIn from the project's start, so that the files have what still sounds from before the range and
 			// every free-running state as an export from 0 has them (reference manual p. 1490): nothing tells how far
-			// back either reaches. Arranger mode plays its chain, not the timeline before the range.
-			const bool fromZero = parameters.value("leadIn", false) && !snapshot.arranger->plays();
+			// back either reaches. A quick export of an arranger chain, not the timeline, has no leadIn.
+			const bool fromZero = parameters.value("leadIn", false);
 			const time::Samples begin = fromZero ? std::min<time::Samples>(start, 0) : start;
 			Json result = exportRange(context, targets, begin, start, end, tail, format, point);
 			reserved.done = true;
@@ -1656,8 +1656,7 @@ namespace gnubase::engine
 				"doesn't hold as silence. What still sounds at start from before it, such as reverb, echoes and "
 				"releases, is in the files (reference manual p. 1490): the render plays from the project's start and "
 				"leaves out what comes before start, so a late range takes about as long as the project up to its end; "
-				"mute an event to keep its tail out. In arranger mode it plays from start. namingScheme names the "
-				"files "
+				"mute an event to keep its tail out. namingScheme names the files "
 				"by attributes instead (see mixdown.namingPreview); name stays the one the name attribute adds. "
 				"realTime (default false) "
 				"renders as slowly as playback would take, from up to 30 s before start, with the plugins in real-time "
