@@ -56,11 +56,14 @@ editor maps a drag's press through the clip's `definitionTempo` ([audio-part-edi
 
 `event.resize` with mode `timeStretch` ([parts-and-events.md](parts-and-events.md)) sets a clip's `stretch` so that the
 event's section of it ends where the edge is dragged to (`stretchRoom`), in ticks for a clip in musical mode, whose event
-then still follows the tempo. The clip's tempo stays that of its audio: a stretched clip without a tempo of its own has
+then still follows the tempo. The edges are whole samples, the audio's length often isn't: the clip keeps its stretch,
+or gets none, when that ends the event on the same sample, so an edge that doesn't move changes nothing and an event
+sized back plays unstretched. The clip's tempo stays that of its audio: a stretched clip without a tempo of its own has
 the project's times the stretch (`definitionTempo`), the tempo that, stretched, plays at the project's. Turning
 musical mode on (`clip.setWarp`) sets `stretch` back to 1, so such a clip plays on unchanged and one with a tempo
 follows the project's; Set Definition from Tempo takes the stretch into the definition too. `event.unstretch`
 removes the stretch, `clip.removeWarpMarkers` leaves it. The limits of a section between warp markers count the stretch.
+Sizing stops where a section would leave them, with what the tempo stretches the section by in musical mode and without.
 
 ## DAWproject
 
@@ -76,11 +79,11 @@ stays when the tempo changes later, as a MIDI file import may change it ([file-i
 A project from another application, or without `gnubase.json`, gets the points of a `Warps` element in a clip of the
 event's own (`readWarps` in `dawproject.cpp`): in beats musical mode, with beat 0 of the definition at the content's
 first whole beat in the audio, the tempo of that beat and edited beats where the content's tempo bends; in seconds free
-warp markers, which keep the first point's audio where it is. Points GNUbase can't play, such as a stretch of the whole
-clip in seconds (the clip's ends stay put with markers), sections beyond the real-time range or a `playStart` and
-`duration` whose audio isn't within the file, leave the event unwarped, as before. The event's fades keep what they
-played for, within its `fadeRoom`. Events of the same file whose warps come out the same share one clip, and when no
-event plays the file unwarped, that is the file's own clip, so the pool gets no unused clips.
+warp markers, which keep the first point's audio where it is. The import doesn't take a stretch of the whole clip in
+seconds yet (#2975; the clip's ends stay put with markers). Such points, sections beyond the real-time range or a
+`playStart` and `duration` whose audio isn't within the file leave the event unwarped, as before. The event's fades
+keep what they played for, within its `fadeRoom`. Events of the same file whose warps come out the same share one clip,
+and when no event plays the file unwarped, that is the file's own clip, so the pool gets no unused clips.
 
 ## Engine commands
 

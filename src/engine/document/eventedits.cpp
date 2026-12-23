@@ -646,18 +646,44 @@ namespace gnubase::engine
 		using Stretches = std::map<ObjectId, double>;
 
 		// Puts an audio event from start to end, in its own time base; where its clip can't stretch that far, the edge
-		// that moves stops short. It takes the stretch wanted if that ends within two samples of end, so that events
-		// stretched alike get the same one despite the rounding of their edges, and can go on sharing a clip.
+		// that moves stops short. start and end are rounded to samples, so a stretch there is already is taken when it
+		// ends the event there: the clip's, so that nothing changes when the edge doesn't move, or none, so that an
+		// event sized back plays unstretched. An audio part's events are stretched by its factor: they get the same
+		// stretch despite the rounding of their edges, and can go on sharing a clip.
 		void stretchEvent(const Project& project, AudioEvent& event, const time::Position& start,
-			const time::Position& end, bool movesStart, Stretches& stretches, std::optional<double> wanted = {})
+			const time::Position& end, bool movesStart, Stretches& stretches, std::optional<double> factor = {})
 		{
 			event.position = start;
 			const StretchRoom room = stretchRoom(project, event);
 			const int64_t to = inUnit(project, end, room.musical);
 			const int64_t length = to - inUnit(project, start, room.musical);
+			// Where a stretch ends the event, compared in project samples in musical mode too, as eventSpan has it.
+			const time::Samples endsAt = samples(project, end);
+			const auto ends = [&](double stretch)
+			{
+				double plays = stretch * room.length;
+				if (room.musical)
+				{
+					const time::Ticks from = ticks(project, start);
+					plays = (project.tempo.toSeconds(std::llround(static_cast<double>(from) + plays)) -
+								project.tempo.toSeconds(from)) *
+						project.sampleRate;
+				}
+				const time::Samples off = samples(project, start) + std::llround(plays) - endsAt;
+				// In a part, the end was rounded before the factor too, and both edges after it.
+				return std::abs(static_cast<double>(off)) <= (factor ? 1.0 + *factor : 0.0);
+			};
 			double stretch = static_cast<double>(std::max<int64_t>(length, 1)) / room.length;
-			if (wanted && std::abs((*wanted * room.length) - static_cast<double>(length)) <= 2.0)
-				stretch = *wanted;
+			const double now = project.clips.at(event.clip).warp.stretch;
+			double wanted = now * factor.value_or(1.0);
+			if (std::abs(wanted - 1.0) < 1e-9) // a part sized back: its factors' product is rounded
+				wanted = 1.0;
+			for (const double there : {wanted, now, 1.0})
+				if (ends(there))
+				{
+					stretch = there;
+					break;
+				}
 			const double within = std::clamp(stretch, room.least, room.most);
 			if (movesStart && (within != stretch || length < 1))
 				event.position = rebased(project,
@@ -703,8 +729,7 @@ namespace gnubase::engine
 				}
 				time::Position from = moved(event->position);
 				from.value = std::clamp<int64_t>(from.value, 0, longestPosition(project, from.base));
-				stretchEvent(
-					project, *event, from, end, false, stretches, project.clips.at(event->clip).warp.stretch * factor);
+				stretchEvent(project, *event, from, end, false, stretches, factor);
 			}
 		}
 

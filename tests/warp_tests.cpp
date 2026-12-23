@@ -1313,6 +1313,19 @@ TEST_CASE("time stretch adds to a clip's warp", "[integration]")
 		CHECK(eventOf(client, loop.event).at("playedLength") == 4 * g_quarter);
 		checkClicks(render(client, 4 * g_quarter), {1000.0, 25000.0, 49000.0, 73000.0});
 	}
+	SECTION("the range counts the warp markers times the tempo in musical mode")
+	{
+		run(client, "clip.setWarp", {{"clip", loop.clip}, {"musical", true}});
+		run(client, "project.set", {{"tempo", 60.0}}); // twice as long
+		// Twice as long again before the marker: 4 times.
+		run(client, "clip.addWarpMarker", {{"clip", loop.clip}, {"position", 16000}, {"target", 32000}});
+		run(client, "event.resize", longer);
+		CHECK(std::abs(warpOf(client, loop.clip).at("stretch").get<double>() - 1.0) < 1e-5);
+		// The other way the markers count alone too: 80000 frames as 64000, to a quarter as long.
+		run(client, "event.resize",
+			{{"events", {loop.event}}, {"edge", "end"}, {"ticks", -3 * g_ticksPerQuarter}, {"mode", "timeStretch"}});
+		CHECK(std::abs(warpOf(client, loop.clip).at("stretch").get<double>() - 0.3125) < 1e-5);
+	}
 	SECTION("musical mode turned on takes it into the clip's tempo")
 	{
 		run(client, "event.resize", longer);

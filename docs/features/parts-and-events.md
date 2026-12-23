@@ -254,10 +254,10 @@ Not yet: the info line (#89, which `event.get` feeds).
   copy; transactions in which parts become or stop being shared, edit parts that aren't shared, and undo and redo as
   one step; only shared parts copied for the comparison; resizing both edges in every mode and its limits, with time
   stretch notes, expression and controllers in proportion, clips copied only when something else plays them, fades,
-  the stretcher's range and an audio part's events; splitting
-  at the cursor and the locators, with and without splitting notes; gluing; filling the locators, also with a partial
-  last round that copies only some items; `event.get`; `event.previewResize` agreeing with `event.resize` at the
-  clip's limits, in every mode, for parts and audio parts, and changing, announcing and recording nothing.
+  the stretcher's range, an audio part's events, edges that end up where they were, shared copies and pattern events;
+  splitting at the cursor and the locators, with and without splitting notes; gluing; filling the locators, also with a
+  partial last round that copies only some items; `event.get`; `event.previewResize` agreeing with `event.resize` at
+  the clip's limits, in every mode, for parts and audio parts, and changing, announcing and recording nothing.
 - `tests/document_tests.cpp`: positions and lengths at and past the longest project, refused by the commands and cut
   by loading, a native project and a DAWproject from elsewhere, resizes kept within it, markers refused past it on
   linear and musical marker tracks (#686), and the playlist of a clip at a far lower rate than the project's (#1906).

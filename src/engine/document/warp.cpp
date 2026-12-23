@@ -504,12 +504,15 @@ namespace gnubase::engine
 		const std::vector<dsp::WarpPoint> map =
 			markerMap(clip.warp, static_cast<double>(mediaOf(project, clip).length));
 		for (size_t i = 1; i < map.size(); ++i)
+		{
 			count((map[i].target - map[i - 1].target) / (map[i].source - map[i - 1].source));
-		// In musical mode the tempo stretches the audio too: on average over the event.
-		const auto length = static_cast<double>(event.length);
-		if (clip.warp.musical)
-			count(
-				warp.offset(static_cast<double>(event.offset) + length) / (length * warp.ratio() * clip.warp.stretch));
+			// In musical mode the tempo stretches what the event plays of the section too: on average over it. The
+			// markers count alone as well, as checkMarkers has them.
+			const double from = std::max(map[i - 1].source, static_cast<double>(event.offset));
+			const double to = std::min(map[i].source, static_cast<double>(event.offset + event.length));
+			if (clip.warp.musical && from < to)
+				count((warp.offset(to) - warp.offset(from)) / ((to - from) * warp.ratio() * clip.warp.stretch));
+		}
 		// A little within the range, so that rounding in the warp map doesn't leave it.
 		constexpr double inside = 1e-9;
 		return {clip.warp.musical, warp.unstretchedLength(),
