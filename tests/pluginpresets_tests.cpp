@@ -779,14 +779,14 @@ TEST_CASE("plugin.copySettings and plugin.pasteSettings copy a plugin's state to
 	CHECK(afterPaste.at("parameters").empty());
 	CHECK(afterPaste.contains("state"));
 
-	// One undo restores the target's previous parameters and drops the pasted state.
+	// One undo restores the target's previous parameters and the state its plugin had with them.
 	run(client, "history.undo");
 	CHECK(run(client, "history.get").at("position").get<int>() == position);
 	const Json undone = slotOf(run(client, "project.get"), target);
 	REQUIRE(undone.at("parameters").size() == 1);
 	CHECK(undone.at("parameters").at(0).at("parameter") == 0);
 	CHECK(undone.at("parameters").at(0).at("value") == 3.0);
-	CHECK(!undone.contains("state"));
+	CHECK(undone.at("state") != afterPaste.at("state"));
 	run(client, "history.redo");
 	CHECK(value(target) == -6.0);
 
@@ -1176,14 +1176,19 @@ namespace
 
 		GainSlot()
 		{
-			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 			engine.setRenderPluginFactory(
 				[control = control](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& /*host*/)
 				{ return std::unique_ptr<gnubase::plugin::Plugin>(std::make_unique<PresetPlugin>(control, plugin)); });
 			run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
-			const std::filesystem::path file = dir.path() / "gain.test";
-			writeFile(file, "plugin");
-			scanAndWait(client, file.string());
+			gnubase::plugin::Descriptor descriptor;
+			descriptor.id = "test:gain";
+			descriptor.format = "test";
+			descriptor.formatId = "org.gnubase.test.gain";
+			descriptor.name = "GNUbase Test Gain";
+			descriptor.vendor = "GNUbase";
+			descriptor.version = "1";
+			descriptor.features = {"audio-effect"};
+			engine.pluginManager().noteLoaded({"test:gain", "", "GNUbase"}, descriptor);
 			channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
 			slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "test:gain"}})
 					   .at("slot")
@@ -1339,6 +1344,7 @@ TEST_CASE("undoing a command that replaces a plugin's settings gives the plugin 
 	bool switched = false;
 	double after = 12.0;
 	double undone = 12.0;
+	bool same = false; // the command doesn't change what plays, and neither does its undo
 	std::string command;
 	Json parameters = Json::object();
 
@@ -1360,6 +1366,8 @@ TEST_CASE("undoing a command that replaces a plugin's settings gives the plugin 
 	SECTION("Apply Current Settings to A and B")
 	{
 		command = "plugin.applyCompare";
+		same = true;
+		undone = 5.0;
 	}
 	SECTION("a preset")
 	{
@@ -1385,12 +1393,13 @@ TEST_CASE("undoing a command that replaces a plugin's settings gives the plugin 
 	g.finish(g.start(command, parameters));
 	CHECK(position() == before + 1);
 	g.plays(switched, after);
+	g.turn(5.0);
 	run(g.client, "history.undo");
-	g.plays(false, 12.0);
+	g.plays(false, same ? 5.0 : 12.0);
 	run(g.client, "history.redo");
-	g.plays(switched, after);
+	g.plays(switched, same ? 5.0 : after);
 	run(g.client, "history.undo");
-	g.plays(false, 12.0);
+	g.plays(false, same ? 5.0 : 12.0);
 
 	// Undoing the steps before it that didn't change the settings leaves them too.
 	run(g.client, "history.undo", {{"steps", steps}});

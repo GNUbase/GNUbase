@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <memory>
 #include <tuple>
 #include <utility>
 
@@ -102,18 +103,19 @@ namespace gnubase::engine
 			const std::vector<ObjectChange<T>>& changes, Direction direction, std::string T::* plugin,
 			std::shared_ptr<const std::vector<uint8_t>> T::* state, std::map<uint32_t, double> T::* parameters)
 		{
-			std::vector<ObjectChange<T>> kept;
-			for (const ObjectChange<T>& change : changes)
+			std::vector<ObjectChange<T>> kept = changes;
+			for (ObjectChange<T>& change : kept)
 			{
-				kept.push_back(change);
+				T* const before = change.before ? &*change.before : nullptr;
+				T* const after = change.after ? &*change.after : nullptr;
 				const auto now = objects.find(change.id);
-				if (now == objects.end() || !change.before || !change.after ||
-					(*change.before).*plugin != (*change.after).*plugin)
+				if (before == nullptr || after == nullptr || now == objects.end() ||
+					before->*plugin != after->*plugin || before->*state != after->*state)
 					continue;
-				T& target = direction == Direction::Redo ? *kept.back().after : *kept.back().before;
-				if ((*change.before).*state == (*change.after).*state)
-					target.*state = now->second.*state;
-				if ((*change.before).*parameters == (*change.after).*parameters)
+				const bool sameParameters = before->*parameters == after->*parameters;
+				T& target = direction == Direction::Redo ? *after : *before;
+				target.*state = now->second.*state;
+				if (sameParameters)
 					target.*parameters = now->second.*parameters;
 			}
 			applyObjects(objects, kept, direction);
@@ -232,6 +234,22 @@ namespace gnubase::engine
 					change.automation.push_back(std::move(lane));
 			});
 		return change;
+	}
+
+	void keepReportedParameters(ProjectChange& change, ObjectId id, const Project& before, const Project& after)
+	{
+		const auto stateOf = [id](const Project& project) -> std::shared_ptr<const std::vector<uint8_t>>
+		{
+			if (const auto slot = project.slots.find(id); slot != project.slots.end())
+				return slot->second.state;
+			const auto channel = project.channels.find(id);
+			return channel != project.channels.end() ? channel->second.instrumentState : nullptr;
+		};
+		const auto old = before.pluginParameters.find(id);
+		const auto now = after.pluginParameters.find(id);
+		if (stateOf(before) != stateOf(after) && old != before.pluginParameters.end() &&
+			now != after.pluginParameters.end() && old->second == now->second)
+			change.pluginParameters.push_back({id, old->second, now->second});
 	}
 
 	void apply(Project& project, const ProjectChange& change, Direction direction)

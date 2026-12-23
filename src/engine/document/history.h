@@ -109,6 +109,11 @@ namespace gnubase::engine
 
 	ProjectChange difference(const Project& before, const Project& after);
 
+	// Adds the values the plugin of a slot, or of a hosted instrument's channel, reported to a change that gives it
+	// another state, also if they are equal before and after: the plugin changes them itself without an undo step, and
+	// undo and redo must report the values of the state they load (#2986).
+	void keepReportedParameters(ProjectChange& change, ObjectId id, const Project& before, const Project& after);
+
 	enum class Direction : uint8_t
 	{
 		Undo, // back to the state before

@@ -1584,6 +1584,8 @@ namespace gnubase::engine
 					require(!slot.otherParameters.has_value(), "the slot already has two A/B settings banks");
 					slot.otherParameters = slot.parameters;
 					slot.otherState = live;
+					// B's own copy, as the plugin changes it from here: undo loads A's again (SlotInstances::update).
+					slot.state = std::make_shared<const std::vector<uint8_t>>(*live);
 					slot.otherValues = reportedParameterValues(project, slot);
 					slot.settingsB = true;
 					if (m_slotPresets.adoptState)

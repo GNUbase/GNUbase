@@ -6392,11 +6392,12 @@ namespace gnubase::engine
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
 					followTrackLayout(m_project, context, before);
-					if (!m_trackRenders.empty())
-					{
+					if (m_liveSettings || !m_trackRenders.empty())
 						change = difference(before, m_project);
+					if (m_liveSettings)
+						keepReportedParameters(*change, m_liveSettings->first, before, m_project);
+					if (!m_trackRenders.empty())
 						checkRenderLocks(m_project, {&*change});
-					}
 				}
 				catch (...)
 				{
