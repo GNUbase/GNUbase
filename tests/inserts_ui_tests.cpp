@@ -766,13 +766,18 @@ TEST_CASE("the insert rack's program, A/B apply, copy and paste setting controls
 	REQUIRE(app.waitUntil([&] { return value(other) == -6.0; }));
 
 	// Load Previous and Next Program step through the plugin's presets (p. 564).
+	const auto presetCount = [&] { return app.call("plugin.presets", {{"slot", slotId}}).at("presets").size(); };
 	app.call("plugin.savePreset", {{"slot", slotId}, {"name", "Low"}});
-	REQUIRE(app.waitUntil([&] { return jobDone("plugin.savePreset"); }));
-	for (const char* step : {"1", "-1"})
+	REQUIRE(app.waitUntil([&] { return presetCount() == 1; }));
+	setValue(6.0);
+	app.call("plugin.savePreset", {{"slot", slotId}, {"name", "High"}});
+	REQUIRE(app.waitUntil([&] { return presetCount() == 2; }));
+	// With no current preset, Next loads the first by name (High); Previous then wraps to the last (Low).
+	for (const auto& [step, loaded] : {std::pair{"1", 6.0}, std::pair{"-1", -6.0}})
 	{
 		setValue(0.0);
 		click(app, window, first + " .insert-panel .insert-step[step=\"" + step + "\"]");
-		REQUIRE(app.waitUntil([&] { return value(slotId) == -6.0; }));
+		REQUIRE(app.waitUntil([&, expected = loaded] { return value(slotId) == expected; }));
 	}
 
 	// The Inserts header's menu saves, loads and deletes the channel's inserts as an FX chain preset (pp. 570-571).

@@ -1129,6 +1129,37 @@ TEST_CASE("plugin.compare loads the other bank into the running plugin after the
 	CHECK(compare(slot).at("settingsB") == false);
 	CHECK(value() == -6.0);
 	CHECK(liveValue() == -6.0);
+
+	// Applying after the plugin changed a value set with parameter.set: both banks get the plugin's own value, not
+	// the older set one.
+	run(client, "parameter.set", {{"channel", channel}, {"target", pluginTarget(slot, 0)}, {"value", 3.0}});
+	run(client, "audio.render", {{"frames", 64}});
+	REQUIRE(liveValue() == 3.0);
+	ownChange(12.0);
+	const Json applying = run(client, "plugin.applyCompare", {{"slot", slot}});
+	const Json applied = gnubase::test::waitForJob(client, applying.at("job").at("id").get<uint64_t>());
+	INFO("plugin.applyCompare job: " << applied.dump());
+	REQUIRE(applied.at("state") == "done");
+	const auto checkBothBanks = [&]
+	{
+		for (const bool b : {false, true, false})
+		{
+			if (run(client, "plugin.get", {{"slot", slot}}).at("slot").at("settingsB") != b)
+				CHECK(compare(slot).at("settingsB") == b);
+			run(client, "audio.render", {{"frames", 64}});
+			CHECK(value() == 12.0);
+			CHECK(liveValue() == 12.0);
+		}
+	};
+	checkBothBanks();
+
+	const std::string path = (dir.path() / "apply.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	gnubase::test::waitForPlugin(client, slot);
+	REQUIRE(until([&] { return value() == 12.0; }));
+	checkBothBanks();
 }
 
 TEST_CASE("plugin presets work for a hosted instrument slot", "[integration]")

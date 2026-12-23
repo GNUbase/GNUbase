@@ -577,7 +577,7 @@ namespace gnubase::engine
 		std::vector<SideChainSource> sideChain = {};
 		// A/B settings (reference manual pp. 565-566): while settingsB, state and parameters are the B settings
 		// and otherState and otherParameters the A ones, else the other way round; none until the first switch,
-		// which starts B as a copy of A.
+		// which starts B as a copy of A, or plugin.applyCompare, which makes both from the current settings.
 		bool settingsB = false;
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::shared_ptr<const std::vector<uint8_t>> otherState = {};

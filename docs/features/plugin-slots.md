@@ -199,8 +199,9 @@ active bank's parameters as before. `plugin.compare` keeps a bank's parameters s
 live state, so switching plays the settings of the bank it shows.
 
 `plugin.applyCompare` (`slot`) applies the current settings to both banks (p. 564): a background job saves the live
-state, and `plugin.finishApplyCompare` stores it and the active parameter values in the other bank, in one undo step
-named Apply plugin settings to A and B. The active bank stays; a slot without banks gets both, with A active.
+state, and `plugin.finishApplyCompare` stores it and the active parameter values in both banks, in one undo step named
+Apply plugin settings to A and B. A value set before the plugin changed it itself is replaced by the plugin's current
+one. The active bank stays; a slot without banks gets both, with A active.
 
 In the insert rack, a loaded slot's control panel has, after the Preset Management pop-up, Load Previous and Load Next
 Program (`.insert-step`, `plugin.stepPreset`), the A/B switch and Apply Current Settings to A and B
@@ -477,7 +478,8 @@ the divider is after every slot.
   `channel.loadFxChainPreset` and `channel.removeFxChainPreset` save a channel's insert effects with their live states
   and settings in a JSON preset, list and remove it, apply it to another channel with its `preFaderSlots` in one undo
   step that undoes and redoes, and refuse invalid names, missing presets and MIDI channels. `plugin.applyCompare` puts
-  the current settings in the other bank in one undo step and keeps the active one.
+  the current settings in both banks in one undo step, keeps the active one, and keeps a plugin's own later change of a
+  set value in both, also after saving and loading.
 - `tests/inserts_ui_tests.cpp`: in the inspector, the program buttons, Apply Current Settings, the context menu's Copy
   and Paste Setting and the Inserts header's FX chain preset menu.
 - `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
@@ -519,8 +521,8 @@ the divider is after every slot.
   987-988) are not in this slice; side-chain sources are set through the engine API (`plugin.set` and
   `instrument.setSideChain`). Routing a channel's output or an existing send directly to a side-chain input (reference
   manual pp. 996-997), and side-chains of built-in instruments, are not in this slice either.
-- The effect control panel reads the parameters of built-in effects from `processor.list`; a slot holding a
-  third-party effect has no parameter controls in its panel yet, only its Preset Management pop-up.
+- The FX chain preset menu is only in the inspector; the reference manual has it in the mixer's Inserts section too
+  (p. 478).
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - Renaming and favorites of plugin presets, the preset browser and hosted instrument preset controls are not in the
