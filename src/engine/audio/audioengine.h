@@ -410,6 +410,9 @@ namespace gnubase::engine
 			// The path latency of each graph feed, to read it at the right frame when recordings follow the graph's
 			// latency (#71), an input bus's own on a device-input feed; zero while adjustRecordLatency is off.
 			std::array<uint32_t, g_graphChannels> recordLatencies{};
+			// The longest latency among the input busses of all audio tracks, record-enabled or not, so that arming
+			// doesn't move a running recording; zero while adjustRecordLatency is off (Recorder::process).
+			uint32_t recordInputDelay = 0;
 		};
 
 		// A channel that left a port, waiting for the audio thread to start a program that releases its notes there.
@@ -743,7 +746,8 @@ namespace gnubase::engine
 
 		// Latency compensation and monitoring (docs/features/latency-and-monitoring.md), set with the device.
 		int64_t m_recordShift = 0;
-		// Adjust for Record Latency (reference manual p. 20): whether recordings add the main mix's path latency.
+		// Adjust for Record Latency (reference manual p. 20): whether recordings add the main mix's path latency
+		// and make up for an input bus's own.
 		bool m_adjustRecordLatency = true;
 		// The main mix's path latency of the last compiled graph, in frames.
 		uint32_t m_recordLatency = 0;

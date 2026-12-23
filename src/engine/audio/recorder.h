@@ -249,15 +249,18 @@ namespace gnubase::engine
 		// processed device-input feeds, which already incurred device latency and are read without that extra delay.
 		// graphLatencies gives the path latency of each graph feed, which is subtracted from the delay the graph feed
 		// is read back by when recordings follow the graph's latency (#71); zero or none for no adjustment. A
-		// device-input feed can't be read before it arrives: everything is recorded the longest latency among them
-		// (at most g_maxInputLatency) later, with the device's inputs and the other feeds read back as much further.
+		// device-input feed can't be read before it arrives: everything is recorded inputDelay frames (at most
+		// g_maxInputLatency) later, with the device's inputs and the other feeds read back as much further. It is the
+		// longest latency of any input bus that a track could record, armed or not, as a change of it splits the takes
+		// of a running recording.
 		// What came in at all MIDI inputs goes into a retrospective buffer of its own, that of channel 0 (Insert from
 		// All MIDI Inputs, #641).
 		void process(const audio::DeviceBlock& block, const PlayedPositions& played, int64_t offset,
 			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs,
 			const float* const* graph = nullptr, size_t graphSources = 0,
 			const std::bitset<g_graphChannels>& graphInputs = {},
-			const std::array<uint32_t, g_graphChannels>* graphLatencies = nullptr, int64_t midiLatency = 0) noexcept;
+			const std::array<uint32_t, g_graphChannels>* graphLatencies = nullptr, int64_t midiLatency = 0,
+			int64_t inputDelay = 0) noexcept;
 
 		// Command thread, while it calls process itself (an offline render): if the chunks the audio thread sent fill
 		// half the pool, waits until the disk thread has handled all of them, so that no block finds the pool empty.

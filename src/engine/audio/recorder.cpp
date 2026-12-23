@@ -485,23 +485,19 @@ namespace gnubase::engine
 	void Recorder::process(const audio::DeviceBlock& block, const PlayedPositions& played, int64_t offset,
 		const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, const float* const* graph,
 		size_t graphSources, const std::bitset<g_graphChannels>& graphInputs,
-		const std::array<uint32_t, g_graphChannels>* graphLatencies, int64_t midiLatency) noexcept
+		const std::array<uint32_t, g_graphChannels>* graphLatencies, int64_t midiLatency, int64_t inputDelay) noexcept
 	{
 		if (!m_filled)
 			return;
 		// The inputs and the graph's fed audio first, for the frames of every run, recorded or not: the chunks read
 		// the feeds the send delay back, except for processed input-bus feeds, which already incurred the device
-		// latency. These come late by their bus's own latency, so all is recorded that much later.
+		// latency. These come late by their bus's own latency, so all is recorded the input delay later.
 		m_graphInputs = graphInputs;
 		if (graphLatencies != nullptr)
 			m_graphLatencies = *graphLatencies;
 		else
 			m_graphLatencies.fill(0);
-		m_inputDelay = 0;
-		for (size_t g = 0; g < std::min(graphSources, m_graphLatencies.size()); ++g)
-			if (m_graphInputs.test(g))
-				m_inputDelay = std::max<int64_t>(m_inputDelay, m_graphLatencies.at(g));
-		m_inputDelay = std::min(m_inputDelay, g_maxInputLatency);
+		m_inputDelay = std::clamp<int64_t>(inputDelay, 0, g_maxInputLatency);
 		m_sendDelay = std::clamp<int64_t>(offset, 0, g_graphDelay) + m_inputDelay;
 		offset += m_inputDelay;
 		keep(block.position, block.frames, block.inputs, static_cast<size_t>(m_channels), 0);
@@ -544,8 +540,8 @@ namespace gnubase::engine
 		chunk->position = position;
 		chunk->frames = frames;
 		chunk->setup = m_latestSetup.load(std::memory_order_relaxed); // at least the one that armed it (acquire)
-		// The device's inputs where they were, and the graph's fed audio the record offset back, where the transport
-		// played it, as the device's inputs come back there too.
+		// The device's inputs the input delay back, and the graph's fed audio the record offset more, where the
+		// transport played it, as the device's inputs come back there too; each feed less its own latency.
 		const size_t channels = stride();
 		const size_t mask = m_graphStride - 1;
 		const auto inputs = static_cast<size_t>(m_channels);

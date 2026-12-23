@@ -1223,6 +1223,11 @@ namespace gnubase::engine
 					program->recordLatencies[slot] =
 						m_adjustRecordLatency && source.node >= 0 ? program->graph.pathLatency(source.node) : 0;
 				}
+		if (m_adjustRecordLatency)
+			for (const RenderChannel& channel : snapshot.channels)
+				if (channel.type == TrackType::Audio && channel.input >= 0)
+					program->recordInputDelay =
+						std::max(program->recordInputDelay, program->graph.pathLatency(channel.input));
 		program->sequencers.assign(m_sequencers.begin(), m_sequencers.end()); // ordered by channel id
 		for (const auto& entry : program->sequencers)
 			program->midiStates.push_back(m_channelStates.at(entry.first));
@@ -2966,7 +2971,7 @@ namespace gnubase::engine
 		// it is recorded (MidiSequencer::process).
 		m_recorder.process(block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.sequencers,
 			m_midiInput, m_recordGraph.data(), program.recordSources.size(), program.recordInputs,
-			&program.recordLatencies, m_midiLatency.load(std::memory_order_relaxed));
+			&program.recordLatencies, m_midiLatency.load(std::memory_order_relaxed), program.recordInputDelay);
 		m_tap.capture(block.position, program.instruments);
 		m_playback.endBlock();
 		output(block, program);

@@ -171,9 +171,8 @@ transport's record state and the record mode setting.
 ## Not yet
 
 Record folders per track (p. 343); the common record modes (Punch In/Out, Re-Record, starting at the left locator or the
-selection, p. 339); adjusting for processing latency on the input, including the bus limiter (#71); moving undone
-recordings' files to the pool's trash; with record folders per track, the remaining record time of the fullest disk (p.
-356).
+selection, p. 339); moving undone recordings' files to the pool's trash; with record folders per track, the remaining
+record time of the fullest disk (p. 356).
 
 ## Checks
 

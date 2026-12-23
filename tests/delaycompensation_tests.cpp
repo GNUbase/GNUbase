@@ -688,12 +688,12 @@ namespace
 		const char* shape = "linear";
 	};
 
-	void automate(Client& client, ObjectId track, const Json& target, const std::vector<Point>& points)
+	// A lane of owner, a track or a bus.
+	void automate(Client& client, ObjectId owner, const Json& target, const std::vector<Point>& points,
+		const char* kind = "track")
 	{
-		const ObjectId lane = run(client, "automationLane.add", {{"track", track}, {"target", target}})
-								  .at("lane")
-								  .at("id")
-								  .get<ObjectId>();
+		const ObjectId lane =
+			run(client, "automationLane.add", {{kind, owner}, {"target", target}}).at("lane").at("id").get<ObjectId>();
 		Json list = Json::array();
 		for (const Point& point : points)
 			list.push_back(
@@ -737,6 +737,13 @@ TEST_CASE("automation stays with the audio behind plugins with latency", "[integ
 		{{0, 0.0, "step"}, {1775, -9.0, "step"}, {3325, 0.0, "step"}});
 	automate(client, trackOf(groupTrack), {{"type", "volume"}}, {{1100, -12.0}, {4500, 0.0}});
 	automate(client, trackOf(effectTrack), {{"type", "volume"}}, {{0, -6.0, "step"}, {2225, 0.0, "step"}});
+	ObjectId mainOutput = 0;
+	const Json content = run(client, "project.get");
+	for (const Json& bus : content.at("busses"))
+		if (bus.at("direction") == "output")
+			mainOutput = bus.at("id").get<ObjectId>();
+	automate(client, mainOutput, {{"type", "strip"}, {"parameter", uint32_t{StripParameter::PreGain}}},
+		{{1300, -9.0}, {2900, 0.0, "step"}, {4300, -4.0, "step"}}, "bus");
 
 	const Json whole = {{"start", 0}, {"end", g_eventStart + g_eventLength}};
 	const Json inside = {{"start", 2345}, {"end", 5000}}; // starts within ramps
