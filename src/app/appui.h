@@ -478,6 +478,8 @@ namespace gnubase::app
 		// Unmute for its notes (#2342), the event display's otherwise (EventDisplay::canRun).
 		bool projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone);
 		void addSamplerKeys();
+		// Whether what the mouse drags in the window can be dropped on another window, by one of the drops below.
+		bool dragsToOtherWindow(const ui::Window& window);
 		void dropSampleRegion(const engine::Json& region, float x, float y);
 		// Pool clips dragged from the pool panel and dropped outside its window (#2721): x and y are in the pool
 		// window's pixels, or the project window's while the pool is docked; shift replaces the event's clip.

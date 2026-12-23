@@ -40,6 +40,11 @@ namespace gnubase::ui
 		// Overrides what windowPositionsKnown reports, for tests to check native Wayland's fallback on a driver that
 		// has window positions.
 		void setWindowPositionsKnown(bool known) { m_windowPositionsKnown = known; }
+		bool beginDrag(WindowId window, const std::string& payload) override;
+		// Starts drags instead of SDL (SDL_StartTextDrag), for tests on a driver that has none; empty for SDL again.
+		// They send the drag's SDL events themselves, with g_dragType as a drop's source.
+		void setDragStarter(std::function<bool(WindowId, const std::string&)> start) { m_startDrag = std::move(start); }
+		static constexpr const char* g_dragType = "application/x-gnubase-drag"; // the payload's MIME type
 		void raise(WindowId window) override;
 		void minimize(WindowId window) override;
 		void restore(WindowId window) override;
@@ -106,5 +111,7 @@ namespace gnubase::ui
 		WindowId m_altHeldOnGaining = 0; // the window whose Alt was held as it got the keyboard, until Alt is released
 		std::set<WindowId> m_leftHeld;   // the windows whose left mouse button went down and not up yet
 		bool m_windowPositionsKnown = true;
+		std::function<bool(WindowId, const std::string&)> m_startDrag;
+		WindowId m_dragSource = 0; // the window beginDrag's drag started in, until it ends
 	};
 }

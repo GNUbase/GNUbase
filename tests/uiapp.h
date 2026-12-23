@@ -92,6 +92,11 @@ namespace gnubase::test
 		// everywhere.
 		void setDpRatio(float ratio);
 
+		// Drags from one window to a point of another, in that one's pixels, as on native Wayland: no window knows
+		// where it is, and the window system carries the drag from where it leaves its window (Shell::onDragOut). The
+		// drag's SDL events come from the test, since only Wayland has it.
+		void dragAcross(ui::WindowId source, const ui::Target& from, ui::WindowId target, ui::Point to);
+
 		// The main window's top-left corner, dp in size, as it looks now; also written to the test output folder as
 		// ui/<name>.png for a look when a check fails.
 		ui::Image screenshot(const std::string& name, ui::Size dp);

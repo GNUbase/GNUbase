@@ -83,6 +83,15 @@ namespace gnubase::test
 		bool windowPositionsKnown() const override { return m_windowPositionsKnown; }
 		// Says whether the fake window system knows where its windows are, as native Wayland doesn't.
 		void setWindowPositionsKnown(bool known) { m_windowPositionsKnown = known; }
+		// Takes a drag if setDrags said so; tests push its events themselves.
+		bool beginDrag(ui::WindowId window, const std::string& payload) override
+		{
+			if (m_drags)
+				m_begunDrags.emplace_back(window, payload);
+			return m_drags;
+		}
+		void setDrags(bool drags) { m_drags = drags; }
+		const std::vector<std::pair<ui::WindowId, std::string>>& begunDrags() const { return m_begunDrags; }
 		void raise(ui::WindowId window) override;
 		ui::Size pixelSize(ui::WindowId window) const override;
 		float scale(ui::WindowId window) const override { return m_windows.at(window).scale; }
@@ -144,6 +153,8 @@ namespace gnubase::test
 		std::atomic<int> m_pendingWakes{0};
 		bool m_boundsLater = false;
 		bool m_windowPositionsKnown = true;
+		bool m_drags = false;
+		std::vector<std::pair<ui::WindowId, std::string>> m_begunDrags;
 		std::map<ui::WindowId, ui::Rect> m_laterBounds; // asked for while m_boundsLater
 		mutable int m_displaysAsked = 0;
 	};

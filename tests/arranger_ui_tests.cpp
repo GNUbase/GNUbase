@@ -1200,6 +1200,16 @@ TEST_CASE("arranger events dragged from the lane drop into the arranger editor's
 	window.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(window.events() == before);
 
+	// The same on native Wayland, where the window system carries the drag: B goes before the first step.
+	REQUIRE(window.app.waitUntil([&] { return rows().size() == 4; }));
+	const Json first = rows().at(0).at("box");
+	window.app.dragAcross(project, {"", 0, window.at(3.0)}, editor,
+		{static_cast<int>(first.at("x").get<double>() + (first.at("width").get<double>() / 2)),
+			static_cast<int>(first.at("y").get<double>() + (first.at("height").get<double>() / 4))});
+	REQUIRE(window.app.waitUntil([&] { return order() == std::vector<uint64_t>{b, c, a, b, a}; }));
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(window.events() == before);
+
 	// C released on the editor's Arranger Events list: nothing takes it there, so the chain stays as it is, the drag
 	// ends and the lane moves C, by the bars the mouse went to the right.
 	const auto position = [&window](uint64_t id)
@@ -1213,7 +1223,7 @@ TEST_CASE("arranger events dragged from the lane drop into the arranger editor's
 	const Json list = window.app.ui().dom(editor, "#arranger-events", 0).at("elements").at(0).at("box");
 	window.app.ui().drag(project, {"", 0, window.at(5.0)}, {"", 0, inEditor(list, 0.5)}, {});
 	REQUIRE(window.app.waitUntil([&] { return position(c) > from; }));
-	CHECK(order() == std::vector<uint64_t>{c, a, b, a});
+	CHECK(order() == std::vector<uint64_t>{b, c, a, b, a});
 }
 
 TEST_CASE("arranger events selected on the lane deselect the automation points and points deselect them", "[ui]")

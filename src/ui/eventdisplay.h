@@ -263,6 +263,8 @@ namespace gnubase::ui
 		{
 			m_dropEventElsewhere = std::move(listener);
 		}
+		// Whether events are being dragged, not one of their edges.
+		bool draggingEvents() const { return m_drag == Drag::Events; }
 		// Called with the error when the engine refuses an import of audio or MIDI files (audioFile.import,
 		// midiFile.import), e.g. by the app, which shows it in a dialog (#1976); otherwise it is only logged.
 		void onImportFailed(std::function<void(const std::string&)> listener) { m_importFailed = std::move(listener); }

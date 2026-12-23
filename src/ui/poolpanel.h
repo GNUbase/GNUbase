@@ -57,6 +57,8 @@ namespace gnubase::ui
 		{
 			m_clipDrop = std::move(drop);
 		}
+		// Whether clips are being dragged.
+		bool draggingClips() const { return !m_draggedClips.empty(); }
 
 		// Shows in the message line (#pool-message, with the class error for a failure) what a pool command did:
 		// pool.removeUnused, media.removeMissing, media.conform or media.prepareArchive, wherever in the UI it was
