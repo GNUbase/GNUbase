@@ -881,6 +881,6 @@ TEST_CASE("the plugins of the scan cache are known from the start, until a scan 
 	}
 	writeFile(dir.path() / "elsewhere.test", "plugin");
 	Engine engine(audio::makeBackends(), settingsDir);
-	CHECK_FALSE(engine.pluginManager().ref("clap:gone").has_value());
-	CHECK_FALSE(engine.pluginManager().ref("clap:elsewhere").has_value());
+	CHECK(!engine.pluginManager().ref("clap:gone").has_value());
+	CHECK(!engine.pluginManager().ref("clap:elsewhere").has_value());
 }

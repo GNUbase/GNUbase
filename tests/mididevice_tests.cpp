@@ -1221,11 +1221,11 @@ TEST_CASE("the device left of two with the same name goes on playing once the fi
 	backend.sent.clear();
 	CHECK(ports.playOutput("twin/out/Keys", noteOn(52)));
 	CHECK(backend.sent == std::vector<std::pair<int, int>>{{2, 52}});
-	CHECK_FALSE(ports.playOutput("twin/out/Keys #2", noteOn(53)));
+	CHECK(!ports.playOutput("twin/out/Keys #2", noteOn(53)));
 
 	// An unchanged list leaves the open ports alone.
 	const int opened = backend.opened;
-	CHECK_FALSE(ports.refresh());
+	CHECK(!ports.refresh());
 	CHECK(backend.opened == opened);
 }
 
