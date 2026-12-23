@@ -3482,6 +3482,7 @@ namespace gnubase::engine
 		const std::optional<Lost> lost = m_lost;
 		const bool fellBack = lost && m_device;
 		const bool running = m_device ? m_device->running() : lost && lost->restart;
+		const bool hadInputs = m_device && m_device->format().inputChannels > 0;
 		const std::string backend = lost ? lost->backend : m_backend;
 		const Json parameters = lost ? lost->parameters : m_parameters;
 		const std::string id = lost ? lost->device : m_device->info().id;
@@ -3506,6 +3507,8 @@ namespace gnubase::engine
 		try
 		{
 			setDevice(parameters, true); // the loudness measurement goes on too
+			if (hadInputs && m_device->format().inputChannels == 0)
+				endRecording();
 			if (measured)
 			{
 				m_meter.resume(*measured);
@@ -3525,6 +3528,7 @@ namespace gnubase::engine
 				logging::warning(
 					"The audio device ({} {}) is lost, trying again until it returns: {}", backend, id, error.what());
 				m_lostListing = Json();
+				endRecording();
 			}
 			m_lost = Lost{backend, parameters, id, name, error.what(), running};
 			failOver();
@@ -3539,6 +3543,13 @@ namespace gnubase::engine
 		if (running && !loseIfStartFails)
 			startDevice();
 		return true;
+	}
+
+	void AudioEngine::endRecording()
+	{
+		m_transport.endRecording();
+		if (m_engine != nullptr)
+			m_engine->post("transport.update"); // announces it
 	}
 
 	bool AudioEngine::reconnect()
@@ -4470,7 +4481,8 @@ namespace gnubase::engine
 				"then resets on its own. A device that can't be opened, e.g. because it was unplugged, or that ran "
 				"and opens but doesn't start again, is lost (lost in audio.get): the engine goes on without it and "
 				"tries again about every half second until it opens (audio.reconnect), then restarts it if it ran, "
-				"so playback goes on where it stopped; "
+				"so playback goes on where it stopped; losing it, or its inputs, ends a recording or a count-in, which "
+				"doesn't go on with the fallback or once the device returns, and keeps the take up to then; "
 				"audio.start and audio.stop meanwhile decide whether it does. With the user setting "
 				"audio.fallbackDevice, a fallback device plays meanwhile and the engine switches back once the lost "
 				"device opens; a reset while one plays tries the lost device and opens the fallback again if that "
