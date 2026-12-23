@@ -49,6 +49,7 @@ namespace gnubase::ui
 		float scale(WindowId window) const override;
 		void setInputTarget(WindowId window, Rml::Context* context) override;
 		Rml::TextInputHandler* textInputHandler(WindowId window) override;
+		bool textInputActive(WindowId window) const override;
 		std::string clipboardText() const override;
 		void setClipboardText(const std::string& text) override;
 		void setCursor(const Cursor& cursor) override;
