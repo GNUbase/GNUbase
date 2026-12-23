@@ -230,8 +230,10 @@ namespace gnubase::plugin::remote
 		// is created there, activated if it is active, gets the saved state, and takes over between two blocks, so it
 		// may be processing meanwhile. Parameter changes that reach the old instance after its state was saved, in
 		// events or from the plugin itself, are passed on to the new one with its first block, and the mirror keeps
-		// them. The new instance starts without the old one's audio history, so delay lines and reverb tails start
-		// again from silence. The old instance is destroyed. On failure it stays where it is and `error` says why.
+		// them. So are the values that the state of an instance that doesn't process lacks, as no block took them to
+		// its processor yet. The new instance starts without the old one's audio history, so delay lines and reverb
+		// tails start again from silence. The old instance is destroyed. On failure it stays where it is and `error`
+		// says why.
 		bool moveTo(std::shared_ptr<HostConnection> host, std::string& error);
 
 		// [main] Reloads a failed plugin: it is created again in `host`, gets the state the engine last saved of it

@@ -1926,7 +1926,9 @@ TEST_CASE("a plugin gesture whose parameter the slot doesn't know or loses joins
 		REQUIRE(setup.plugin->hostParams != nullptr);
 		setup.plugin->emitGestureOnNextBlock(g_bellGain, 6.0);
 		setup.plugin->hostParams->requestParamFlush();
-		REQUIRE(until([&] { return setup.plugin->gestureEmitted(); }));
+		// The flush still uses the slot's parameter list after the plugin emitted the gesture, and jobs run in order.
+		engine.pluginHosts().run([] {}).get();
+		REQUIRE(setup.plugin->gestureEmitted());
 		setup.plugin->addParameter();
 		setup.plugin->hostParams->rescanParams(gnubase::plugin::HostParams::All);
 		REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Added").is_null(); }));

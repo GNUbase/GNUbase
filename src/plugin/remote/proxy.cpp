@@ -2060,6 +2060,11 @@ namespace gnubase::plugin::remote
 			m_lastState = state;
 			m_hasState = true;
 		}
+		// While no block runs, the state may lack values the old instance reports: a VST3 plugin's processor only
+		// learns a flushed value with its next block.
+		PluginInfo oldInfo;
+		if (!m_processing.load(std::memory_order_acquire) && !describeIn(*old, oldInfo, error))
+			return false;
 		auto fresh = std::make_shared<Binding>();
 		fresh->host = std::move(host);
 		PluginInfo info;
@@ -2106,10 +2111,21 @@ namespace gnubase::plugin::remote
 		}
 
 		// Take over between two blocks. The parameters that changed since the state was saved go with the new
-		// instance's first block, or below if it doesn't process.
+		// instance's first block, or below if it doesn't process. So do the values the state lacks, unless the mirror
+		// has another one than the old instance: the plugin changed it without telling, and the mirror's is outdated.
 		fresh->resync = true;
 		{
 			const std::scoped_lock lock(m_mutex);
+			if (sameParams(oldInfo.params, m_info.params))
+			{
+				for (size_t i = 0; i < m_info.params.size(); ++i)
+				{
+					const double value = m_values[i].load(std::memory_order_relaxed);
+					if ((m_info.params[i].flags & ParamInfo::ReadOnly) == 0 && value == oldInfo.values[i] &&
+						value != info.values[i])
+						m_dirty[i].store(true, std::memory_order_relaxed);
+				}
+			}
 			m_binding = fresh;
 		}
 		if (old->active)

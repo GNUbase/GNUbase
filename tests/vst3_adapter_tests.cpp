@@ -1878,6 +1878,56 @@ TEST_CASE("an inactive VST3 plugin keeps the last value however many are set", "
 	stop(*plugin);
 }
 
+TEST_CASE("a VST3 plugin moved to another host process keeps the values no block took to it yet", "[integration]")
+{
+	engine::plugins::HostManager manager(hostOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.create({pluginId(), GNUBASE_VST3_ADAPTERTEST, "GNUbase"});
+	REQUIRE(remote->init());
+	REQUIRE(remote->setProcessMode(plugin::ProcessMode::Offline)); // no block is late on a loaded machine
+	plugin::EventList in(4);
+	plugin::EventList out(16);
+	const auto flush = [&](double gain)
+	{
+		in.clear();
+		REQUIRE(in.push(paramEvent(0, Gain, gain)));
+		ext<plugin::Params>(*remote).flushParams(in, out);
+	};
+	const auto move = [&](engine::plugins::HostingMode mode)
+	{
+		const uint32_t before = remote->host()->processId();
+		REQUIRE(manager.setMode(mode).get().empty());
+		REQUIRE(remote->host()->processId() != before);
+	};
+	const std::vector<float> input = ramp(128);
+	// The gain the processor has: twice the value.
+	const auto playedGain = [&]
+	{
+		REQUIRE(remote->startProcessing());
+		const std::vector<float> output = Runner(*remote).run(input);
+		stop(*remote);
+		return output[g_defaultLatency + 10] / input[10];
+	};
+	flush(0.25);
+	REQUIRE(remote->activate(g_sampleRate, 1, g_maxFrames));
+	REQUIRE(playedGain() == Approx(0.5)); // so the state has it
+
+	flush(0.75);
+	SECTION("inactive, however often it moves")
+	{
+		move(engine::plugins::HostingMode::PerInstance);
+		move(engine::plugins::HostingMode::PerPlugin);
+		REQUIRE(remote->activate(g_sampleRate, 1, g_maxFrames));
+	}
+	SECTION("active, before its first block")
+	{
+		REQUIRE(remote->activate(g_sampleRate, 1, g_maxFrames));
+		move(engine::plugins::HostingMode::PerInstance);
+	}
+	CHECK(valueOf(*remote, Gain) == 0.75);
+	CHECK(playedGain() == Approx(1.5));
+}
+
 TEST_CASE("a full VST3 parameter queue keeps the last value of a block", "[integration]")
 {
 	Vst3Fixture fixture;

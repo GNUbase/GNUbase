@@ -54,9 +54,10 @@ then its defaults.
   values set with `parameter.set` with `Params::flushParams`, as a job on the plugin job thread: its editor, its texts
   and the state it saves for a preset have them. There are two exceptions. A VST3 plugin's processor, and so its state,
   gets them only with its first block: until then the adapter keeps the latest value of each parameter, and drops them
-  when a state is loaded. A built-in effect gets its values from its automation lanes' static values, which only a block
-  sends, so its state doesn't have them while its slot is off. A parameter the user changes in such a plugin's own
-  editor reaches the document the same way (`HostParams::requestParamFlush`), without writing automation.
+  when a state is loaded. When the plugin moves to another host process before that block, the proxy sends the values
+  the state lacks to the new instance. A built-in effect gets its values from its automation lanes' static values,
+  which only a block sends, so its state doesn't have them while its slot is off. A parameter the user changes in such a
+  plugin's own editor reaches the document the same way (`HostParams::requestParamFlush`), without writing automation.
 - **Hung or failed plugins.** A slot whose plugin has failed (`PluginSlot::failed()`, e.g. a crashed or hung host)
   isn't asked for value or text conversion, so its parameters use the generic texts. When a plugin in a host process
   gets no answer to one conversion query, the rest of that command's parameters of that plugin use the generic texts
