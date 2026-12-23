@@ -51,7 +51,7 @@ it up in `app::AppUi`.
   uses a key stops its propagation: a text field keeps the keys typed into it, and also the arrow keys without
   modifiers that it can't use at its first or last line or character, which RmlUi lets through to move the focus
   (`nav`): where they move it nowhere, `KeyCommands::press` runs no command for them. A focused button is clicked by
-  Space and Enter (not a toolbar or transport button, [widgets.md](widgets.md)), a focused knob, fader or slider turns
+  Space and Enter (only in dialogs and setup panes, [widgets.md](widgets.md)), a focused knob, fader or slider turns
   with the arrow keys, menus and dialogs keep their keys, Tab moves the focus: between the zones of a docking window
   (the key commands `focus.next` and `focus.previous`, which the docking system runs from its keydown before RmlUi moves
   the focus, [docking.md](docking.md)), and between controls in text fields and dialogs. A key command runs only for a
@@ -215,9 +215,9 @@ UI (`test::UiApp`, [ui-tests.md](ui-tests.md)), keys pressed through `ui::Automa
 transport and undo through the UI's client; the same keys run different commands in a project zone, an editor zone
 inside a lower zone, an element of the lower zone and outside any zone; lock keys don't count; a key from SDL's own
 event queue runs its command; and text fields, also their arrow keys at the ends, a focused button, a focused knob and
-a modal dialog keep their keys, while Space and NumEnter after a click on a button of a toolbar, the transport
-controls, the track list, the inspector or a mixer channel run their key commands and a setup pane's button keeps
-Space (`tests/transportbar_tests.cpp`).
+a modal dialog keep their keys, while Space and NumEnter after a click on a button of a docking window or
+a panel window run their key commands and the buttons of setup panes and dialogs keep Space
+(`tests/transportbar_tests.cpp`).
 
 `tests/keycommandsdialog_tests.cpp` checks the user's key commands and macros, their presets and files (including an
 import whose `format` or `version` has the wrong type), and the dialog below: its confirmations before Remove Key
