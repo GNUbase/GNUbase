@@ -95,6 +95,7 @@ namespace gnubase::pluginhost::vst3
 
 	private:
 		void detach();
+		void hostKnows(uint32_t width, uint32_t height) const;
 
 		vst::IPtr<vst::Vst::IEditController> m_controller;
 		plugin::HostGui* m_hostGui = nullptr;
@@ -105,6 +106,9 @@ namespace gnubase::pluginhost::vst3
 		bool m_attached = false;
 		bool m_resizing = false; // inside resizeView
 		bool m_sized = false;    // the host set a size since resizeView asked it
+		// The size the host last read, set or accepted; 0 before the first one.
+		mutable uint32_t m_hostWidth = 0;
+		mutable uint32_t m_hostHeight = 0;
 		RunLoop m_runLoop;
 		const std::thread::id m_mainThread = std::this_thread::get_id();
 	};

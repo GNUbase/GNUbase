@@ -141,7 +141,8 @@ vendor's plugins while the number of processes stays small.
 - `tests/instrumenthosting_tests.cpp` renders an instrument track in every hosting mode through the test plugin host.
 - `tests/vst3_adapter_tests.cpp` ("a VST3 plugin asks its host context which plugin interfaces are supported" and its
   plugin host process variant): checks that the adapter test plugin's host context answers `IPlugInterfaceSupport` with
-  `kResultTrue` for `IMidiMapping` and `kResultFalse` for `IMidiLearn`, in process and through a host process.
+  `kResultTrue` for `IMidiMapping`, `IMidiMapping2`, `IPlugView` and `IPlugViewContentScaleSupport` and `kResultFalse`
+  for `IMidiLearn`, in process and through a host process.
 - `tests/vst3_adapter_tests.cpp` ("the VST3 adapter fills only the process context fields the plug-in asks for"): checks
   the requested tempo, transport state and musical position in the process context, and that the continuous time, bar
   position, time signature and cycle range the adapter test plugin does not ask for stay empty.
@@ -178,8 +179,9 @@ reports for a VST3 plugin that its editor can't be shown.
 - **Size:** `guiCanResize`, `guiAdjustSize` and `guiSetSize` are the view's `canResize`, `checkSizeConstraint` and
   `onSize`. When the view asks its frame for another size (`IPlugFrame::resizeView`), the request goes to
   `HostGui::guiRequestResize`, and if the host accepts it the view gets `onSize` in the same call, as VST3 requires,
-  unless the host has set a size itself. A request from another thread, or while the view is taking a size it asked for,
-  is refused.
+  unless the host has set a size itself. Only a request for the size the host knows already, the one it last read, set
+  or accepted, doesn't reach it. The view's own size doesn't count, as many views resize their content before they ask.
+  A request from another thread, or while the view is taking a size it asked for, is refused.
 - **Scale:** `guiSetScale` goes to `IPlugViewContentScaleSupport`, except on macOS, which scales views itself.
 - **Run loop:** on Linux the frame is also VST3's `IRunLoop`: the editor's timers and file descriptor watches become the
   host process's (`HostTimers`, `HostFileDescriptors`). What an editor leaves registered goes when it closes.
@@ -191,7 +193,8 @@ windows of #69.
 
 The tests in `tests/vst3_editor_tests.cpp` drive the adapter test plugin's view, which opens no window and logs its
 calls: creating, attaching, sizing, scaling and closing in process and through a host process, accepted and refused size
-requests, and the run loop's timers and watches.
+requests, also from a view that has resized itself already, from another thread and from within `onSize`, a view that
+takes longer to create and attach than the deadline of quick calls, and the run loop's timers and watches.
 
 ## VST3 context menu
 

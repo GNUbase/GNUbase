@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -42,6 +43,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -514,6 +516,8 @@ namespace
 	{
 		std::string log;
 		View* view = nullptr; // while it exists
+		ViewAsk ask = AskPlain;
+		std::chrono::milliseconds delay{0};
 	};
 
 	class View final
@@ -523,6 +527,7 @@ namespace
 	public:
 		explicit View(std::shared_ptr<ViewState> state) : m_state(std::move(state))
 		{
+			std::this_thread::sleep_for(m_state->delay);
 			m_state->view = this;
 			log("view");
 		}
@@ -536,8 +541,18 @@ namespace
 
 		void askFor(vst::int32 width, vst::int32 height)
 		{
+			if (m_state->ask == AskAfterResizing)
+			{
+				m_width = width;
+				m_height = height;
+			}
 			vst::ViewRect rect(0, 0, width, height);
-			const bool taken = m_frame != nullptr && m_frame->resizeView(this, &rect) == kResultTrue;
+			bool taken = false;
+			const auto ask = [&] { taken = m_frame != nullptr && m_frame->resizeView(this, &rect) == kResultTrue; };
+			if (m_state->ask == AskOnThread)
+				std::thread(ask).join();
+			else
+				ask();
 			log(taken ? "asked=1" : "asked=0");
 		}
 
@@ -550,6 +565,7 @@ namespace
 		}
 		tresult PLUGIN_API attached(void* parent, vst::FIDString type) override
 		{
+			std::this_thread::sleep_for(m_state->delay);
 			log("attach=" + std::string(type) + ":" + std::to_string(reinterpret_cast<uintptr_t>(parent)));
 			// Only a Linux host has a run loop for its editors.
 			m_runLoop = vst::U::cast<vst::Linux::IRunLoop>(m_frame);
@@ -584,6 +600,8 @@ namespace
 			m_width = size->getWidth();
 			m_height = size->getHeight();
 			log("size=" + std::to_string(m_width) + "x" + std::to_string(m_height));
+			if (m_state->ask == AskInOnSize && m_width != 600)
+				askFor(600, 400);
 			return kResultTrue;
 		}
 		tresult PLUGIN_API onFocus(vst::TBool /*state*/) override { return kResultTrue; }
@@ -644,7 +662,8 @@ namespace
 					"Process mode", "", "Bend", "Pressure", "Bank MSB", "Bank LSB", "Host supported",
 					"Host unsupported", "Menu", "Menu result", "Context state", "Context music", "Context bar",
 					"Context continuous", "Context time signature", "Host context requirements", "Last attribute type",
-					"Last attribute data", "View log", "View resize", "Registered", "Assignable"};
+					"Last attribute data", "View log", "View resize", "Registered", "Assignable", "View asks",
+					"View delay"};
 				copy(info.title, titles[static_cast<size_t>(i)]);
 				switch (i)
 				{
@@ -705,7 +724,15 @@ namespace
 				case Registered:
 				case Assignable: // continuous and automatable, from 0
 					break;
-				default: // EditTrigger, Layout, AudioEdit, Menu, ViewResize
+				case ViewAsks:
+					info.stepCount = AskOnThread;
+					info.flags = sv::ParameterInfo::kIsHidden;
+					break;
+				case ViewResize:
+				case ViewDelay: // continuous
+					info.flags = sv::ParameterInfo::kIsHidden;
+					break;
+				default: // EditTrigger, Layout, AudioEdit, Menu
 					info.stepCount = 1;
 					info.flags = sv::ParameterInfo::kIsHidden;
 					break;
@@ -741,8 +768,12 @@ namespace
 			m_host = vst::U::cast<sv::IHostApplication>(context);
 			if (const auto support = vst::U::cast<sv::IPlugInterfaceSupport>(context))
 			{
-				m_values[HostSupported] =
-					support->isPlugInterfaceSupported(sv::IMidiMapping::iid) == kResultTrue ? 1.0 : 0.0;
+				const auto supported = [&](const vst::FUID& id)
+				{ return support->isPlugInterfaceSupported(id) == kResultTrue; };
+				m_values[HostSupported] = supported(sv::IMidiMapping::iid) && supported(sv::IMidiMapping2::iid) &&
+						supported(vst::IPlugView::iid) && supported(vst::IPlugViewContentScaleSupport::iid)
+					? 1.0
+					: 0.0;
 				m_values[HostUnsupported] =
 					support->isPlugInterfaceSupported(sv::IMidiLearn::iid) == kResultFalse ? 1.0 : 0.0;
 				m_values[HostContextRequirements] =
@@ -1004,8 +1035,13 @@ namespace
 			{
 				m_values[ViewResize] = 0.0;
 				if (m_view->view != nullptr)
-					m_view->view->askFor(500, 350);
+					m_view->view->askFor(
+						static_cast<vst::int32>(500.0 * value), static_cast<vst::int32>(350.0 * value));
 			}
+			if (id == ViewAsks)
+				m_view->ask = static_cast<ViewAsk>(std::lround(value * AskOnThread));
+			if (id == ViewDelay)
+				m_view->delay = std::chrono::milliseconds(std::lround(value * 1000.0));
 			if (id == Layout && value != old)
 				m_handler->restartComponent(sv::kIoChanged);
 			return kResultOk;

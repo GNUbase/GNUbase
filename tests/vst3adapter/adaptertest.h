@@ -40,8 +40,8 @@ namespace gnubase::tests::vst3adapter
 		Pressure = 14,    // controlled by channel pressure, through the MIDI mapping
 		BankMsb = 15,     // controlled by controller 0, bank select, through the MIDI mapping
 		BankLsb = 16,     // controlled by controller 32, bank select's LSB, through the MIDI mapping
-		HostSupported = 17,     // read only: 1 if the host context's IPlugInterfaceSupport says IMidiMapping is
-								// supported, otherwise 0
+		HostSupported = 17,     // read only: 1 if the host context's IPlugInterfaceSupport says IMidiMapping,
+								// IMidiMapping2, IPlugView and IPlugViewContentScaleSupport are supported, otherwise 0
 		HostUnsupported = 18,   // read only: 1 if it says IMidiLearn is not supported, otherwise 0
 		Menu = 19,              // hidden: setting it to 1 makes the controller ask its component handler for
 								// IComponentHandler3, take the host's menu for Gain with createContextMenu, run the
@@ -57,10 +57,22 @@ namespace gnubase::tests::vst3adapter
 		LastAttributeType = 27,       // read only: the last MIDI 2.0 note-on attribute type received / 32
 		LastAttributeData = 28,       // read only: its 16-bit data / 65535
 		ViewLog = 29,                 // read only: what the host did with the editor's view, as text
-		ViewResize = 30,              // hidden: setting it to 1 makes the view ask its frame for 500 x 350
+		ViewResize = 30,              // hidden: setting it from 0.5 on makes the view ask its frame for that much of
+									  // 500 x 350
 		Registered = 31,              // IMidiMapping2: the registered controller 0/5 of the first channel
 		Assignable = 32,              // IMidiMapping2: the assignable controller 3/9 of the first channel
-		ParamCount = 33,
+		ViewAsks = 33,                // hidden list: how the view asks for a size, a ViewAsk
+		ViewDelay = 34,               // hidden: how long, in seconds, the next view takes to create and to attach
+		ParamCount = 35,
+	};
+
+	// ViewAsks' steps; its normalized value is step / 3.
+	enum ViewAsk : uint8_t
+	{
+		AskPlain = 0,
+		AskAfterResizing = 1, // the view reports the new size before it asks, as many plugins' do
+		AskInOnSize = 2,      // while it takes a size it asks once more, for 600 x 400
+		AskOnThread = 3,      // on a thread of its own
 	};
 
 	// ProcessContext state flag bits, and the scale ContextState reports them with, as bit values for the tests.

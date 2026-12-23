@@ -196,11 +196,9 @@ namespace gnubase::pluginhost::vst3
 		// A view that asks again while it takes the size it asked for would never come to an end.
 		if (std::this_thread::get_id() != m_mainThread || !m_created || view != m_view.get() || m_resizing)
 			return vst::kResultFalse;
-		uint32_t currentWidth = 0;
-		uint32_t currentHeight = 0;
-		if (guiSize(currentWidth, currentHeight) && currentWidth == width && currentHeight == height)
+		// Not the view's own size: many views resize their content before they ask, and report the new size already.
+		if (width == m_hostWidth && height == m_hostHeight)
 			return vst::kResultOk;
-		const vst::IPtr<vst::IPlugView> keep = m_view; // the host may close the editor in the call
 		m_resizing = true;
 		m_sized = false;
 		vst::tresult result = vst::kResultFalse;
@@ -209,11 +207,21 @@ namespace gnubase::pluginhost::vst3
 			// VST3 wants the view told in the same call. A host in another process learns the size later, so this
 			// happens here unless the host already did it.
 			result = vst::kResultOk;
-			if (m_created && !m_sized && !guiSetSize(width, height))
-				result = vst::kResultFalse;
+			if (!m_sized)
+			{
+				hostKnows(width, height);
+				if (!guiSetSize(width, height))
+					result = vst::kResultFalse;
+			}
 		}
 		m_resizing = false;
 		return result;
+	}
+
+	void Editor::hostKnows(uint32_t width, uint32_t height) const
+	{
+		m_hostWidth = width;
+		m_hostHeight = height;
 	}
 
 	bool Editor::guiIsApiSupported(plugin::WindowApi api, bool floating) const
@@ -248,6 +256,7 @@ namespace gnubase::pluginhost::vst3
 			m_view->setFrame(nullptr);
 		m_created = false;
 		m_view = nullptr;
+		hostKnows(0, 0);
 		m_runLoop.clear();
 	}
 
@@ -270,7 +279,10 @@ namespace gnubase::pluginhost::vst3
 	bool Editor::guiSize(uint32_t& width, uint32_t& height) const
 	{
 		vst::ViewRect rect;
-		return m_created && m_view->getSize(&rect) == vst::kResultTrue && sizeOf(rect, width, height);
+		if (!m_created || m_view->getSize(&rect) != vst::kResultTrue || !sizeOf(rect, width, height))
+			return false;
+		hostKnows(width, height);
+		return true;
 	}
 
 	bool Editor::guiCanResize() const
@@ -291,8 +303,16 @@ namespace gnubase::pluginhost::vst3
 		if (!m_created || width == 0 || height == 0)
 			return false;
 		m_sized = true;
+		// Known before the call, in which the view may ask for this size, or for another one that then stays.
+		const uint32_t oldWidth = m_hostWidth;
+		const uint32_t oldHeight = m_hostHeight;
+		hostKnows(width, height);
 		vst::ViewRect rect = rectOf(width, height);
-		return m_view->onSize(&rect) == vst::kResultTrue;
+		if (m_view->onSize(&rect) == vst::kResultTrue)
+			return true;
+		if (m_hostWidth == width && m_hostHeight == height)
+			hostKnows(oldWidth, oldHeight);
+		return false;
 	}
 
 	bool Editor::guiSetParent(const plugin::WindowHandle& parent)

@@ -145,8 +145,7 @@ namespace
 		return text;
 	}
 
-	// The view asks its frame for 500 x 350, as if the user had opened a section of the editor.
-	void askForSize(plugin::Plugin& plugin)
+	void setParam(plugin::Plugin& plugin, Param param, double value)
 	{
 		auto* params = plugin::extension<plugin::Params>(plugin);
 		REQUIRE(params != nullptr);
@@ -154,10 +153,21 @@ namespace
 		plugin::EventList out(16);
 		plugin::Event event;
 		event.type = plugin::EventType::ParamValue;
-		event.param = ViewResize;
-		event.value = 1.0;
+		event.param = param;
+		event.value = value;
 		REQUIRE(in.push(event));
 		params->flushParams(in, out);
+	}
+
+	// The view asks its frame for 500 x 350, or a part of it, as if the user had opened a section of the editor.
+	void askForSize(plugin::Plugin& plugin, double part = 1.0)
+	{
+		setParam(plugin, ViewResize, part);
+	}
+
+	void setAsk(plugin::Plugin& plugin, ViewAsk ask)
+	{
+		setParam(plugin, ViewAsks, static_cast<double>(ask) / AskOnThread);
 	}
 
 	std::pair<uint32_t, uint32_t> sizeOf(const plugin::Gui& gui)
@@ -295,9 +305,68 @@ TEST_CASE("a VST3 editor's size requests reach the host and size the view in the
 		CHECK(host.requestedHeight == 350);
 		CHECK(contains(viewLog(*fixture.plugin), "size=500x350;asked=1;"));
 		CHECK(sizeOf(gui) == Size{500, 350});
-		// The size it already has is no request.
+		// The size the host knows already is no request.
 		askForSize(*fixture.plugin);
 		CHECK(host.resizes == 1);
+		REQUIRE(gui.guiSetSize(250, 175));
+		askForSize(*fixture.plugin, 0.5);
+		CHECK(host.resizes == 1);
+		askForSize(*fixture.plugin);
+		CHECK(host.resizes == 2);
+		// The size of a closed editor says nothing about the next one's.
+		gui.guiDestroy();
+		REQUIRE(gui.guiCreate(plugin::WindowApi::Win32, false));
+		askForSize(*fixture.plugin);
+		CHECK(host.resizes == 3);
+	}
+	SECTION("the size the host read is no request")
+	{
+		CHECK(sizeOf(gui) == Size{400, 300});
+		REQUIRE(gui.guiSetScale(1.0));
+		CHECK(host.resizes == 0);
+		CHECK(contains(viewLog(*fixture.plugin), "asked=1;"));
+	}
+	SECTION("a view that reports the new size before it asks for it still reaches the host")
+	{
+		CHECK(sizeOf(gui) == Size{400, 300});
+		setAsk(*fixture.plugin, AskAfterResizing);
+		askForSize(*fixture.plugin);
+		CHECK(host.resizes == 1);
+		CHECK(host.requestedWidth == 500);
+		CHECK(host.requestedHeight == 350);
+		askForSize(*fixture.plugin, 0.5);
+		CHECK(host.resizes == 2);
+		CHECK(host.requestedWidth == 250);
+		CHECK(host.requestedHeight == 175);
+		CHECK(sizeOf(gui) == Size{250, 175});
+		CHECK(contains(viewLog(*fixture.plugin), "size=500x350;asked=1;size=250x175;asked=1;"));
+	}
+	SECTION("a request while the view takes a size it asked for is refused")
+	{
+		setAsk(*fixture.plugin, AskInOnSize);
+		askForSize(*fixture.plugin);
+		CHECK(host.resizes == 1);
+		CHECK(contains(viewLog(*fixture.plugin), "size=500x350;asked=0;asked=1;"));
+		CHECK(sizeOf(gui) == Size{500, 350});
+	}
+	SECTION("a size the view asks for while it takes another one from the host stays the one the host knows")
+	{
+		setAsk(*fixture.plugin, AskInOnSize);
+		REQUIRE(gui.guiSetSize(250, 175));
+		CHECK(host.resizes == 1);
+		CHECK(host.requestedWidth == 600);
+		CHECK(host.requestedHeight == 400);
+		setAsk(*fixture.plugin, AskPlain);
+		askForSize(*fixture.plugin, 0.5); // 250 x 175
+		CHECK(host.resizes == 2);
+	}
+	SECTION("a request from another thread is refused")
+	{
+		setAsk(*fixture.plugin, AskOnThread);
+		askForSize(*fixture.plugin);
+		CHECK(host.resizes == 0);
+		CHECK(contains(viewLog(*fixture.plugin), "asked=0;"));
+		CHECK(sizeOf(gui) == Size{400, 300});
 	}
 	SECTION("the view keeps its size when the host refuses")
 	{
@@ -369,6 +438,26 @@ TEST_CASE("a VST3 plugin's editor passes through its plugin host process", "[int
 #endif
 	gui->guiDestroy();
 	CHECK(contains(viewLog(*remote), "removed;no frame;gone;"));
+}
+
+TEST_CASE("a VST3 editor may take longer to create and attach than a quick call to its host process", "[integration]")
+{
+	EditorHost host;
+	engine::plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.query = std::chrono::milliseconds(100);
+	engine::plugins::HostManager manager(options);
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.create({std::string("vst3:") + g_classId, GNUBASE_VST3_ADAPTERTEST, "GNUbase"}, &host);
+	REQUIRE(remote->init());
+	auto* gui = plugin::extension<plugin::Gui>(*remote);
+	REQUIRE(gui != nullptr);
+	// The host process takes requests in order, so the delay is set before the view is made, even if a busy machine
+	// answers this one too late.
+	setParam(*remote, ViewDelay, 0.3);
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false)); // makes the view
+	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, false));
+	CHECK(gui->guiSetParent(g_parent));
 }
 
 TEST_CASE("a VST3 editor's run loop uses the host's timers and file descriptor watches", "[unit]")

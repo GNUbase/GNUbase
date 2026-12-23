@@ -1401,7 +1401,7 @@ namespace gnubase::plugin::remote
 		writer.u8(static_cast<uint8_t>(api));
 		writer.u8(floating ? 1 : 0);
 		const HostConnection::Reply reply =
-			call(*binding(), Message::GuiIsApiSupported, writer.data(), m_deadlines.query);
+			call(*binding(), Message::GuiIsApiSupported, writer.data(), m_deadlines.job);
 		Reader reader(reply.body);
 		return reply.ok && reader.u8() != 0 && reader.ok();
 	}
@@ -1510,7 +1510,7 @@ namespace gnubase::plugin::remote
 			return false;
 		Writer writer;
 		write(writer, parent);
-		const HostConnection::Reply reply = call(*binding(), Message::GuiSetParent, writer.data(), m_deadlines.query);
+		const HostConnection::Reply reply = call(*binding(), Message::GuiSetParent, writer.data(), m_deadlines.job);
 		Reader reader(reply.body);
 		return reply.ok && reader.u8() != 0 && reader.ok();
 	}
