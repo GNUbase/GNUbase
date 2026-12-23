@@ -3,6 +3,7 @@
 # module loader.
 add_library(gnubase-pluginhost-vst3 STATIC
 	vst3/contextmenu.cpp
+	vst3/editor.cpp vst3/editor.h
 	vst3/hostobjects.cpp vst3/hostobjects.h
 	vst3/presetfile.cpp vst3/presetfile.h
 	vst3/vst3format.cpp vst3/vst3format.h
@@ -26,6 +27,7 @@ gnubase_target_defaults(gnubase-pluginhost-clap)
 # Everything of the plugin host process except main: the control loop and the format adapters. The tests build a
 # host of their own from it with a test format added (tests/pluginhost).
 add_library(gnubase-pluginhost-core STATIC
+	editorframes.cpp editorframes.h
 	formats.cpp formats.h
 	host.cpp host.h)
 target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-plugin-remote gnubase-platform gnubase-pluginhost-clap

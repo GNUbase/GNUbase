@@ -14,6 +14,9 @@
 #include "engine/plugins/pluginslot.h"
 #include "platform/process.h"
 #include "platform/rt/workerpool.h"
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 
 #ifndef GNUBASE_PLUGINHOST
 #define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
@@ -41,9 +44,12 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using gnubase::engine::Client;
@@ -326,12 +332,27 @@ namespace
 	}
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+	// The budget for the IPC overhead per instance and block: 5 % of a block of 32 frames at 48 kHz, so that twenty
+	// instances one after the other fit into one. The overhead hardly depends on the block size, so neither does this.
+	constexpr double g_ipcBudgetMicroseconds = 0.05 * 32.0 / 48000.0 * 1e6;
+
+	// The host of the plugins that run inside this process: they get no extensions and none of their requests.
+	class InProcessHost : public gnubase::plugin::Host
+	{
+	public:
+		void requestRestart() override {}
+		void requestProcess() override {}
+		void requestCallback() override {}
+		void* extension(std::string_view /*id*/) override { return nullptr; }
+	};
+
 	// The test gain plugin through the test plugin host (#76): eight instances across four vendor labels, so the
 	// hosting modes group them into one process (shared, perPlugin), four (perVendor) or eight (perInstance). Each
 	// block is processed at 32, 64 and 128 frames, and the case reports microseconds per instance and block and how
 	// many times faster than real time the whole graph renders, along with the deterministic IPC messages, block
-	// transfers and bytes copied per instance and block. No budget is enforced: the measurements live in
-	// docs/features/plugin-hosting.md.
+	// transfers and bytes copied per instance and block. The IPC overhead is what the median block takes longer than
+	// with the same plugins inside this process, which only tests and benchmarks can do. It is compared with the
+	// budget, but going over it is only reported: the measurements live in docs/features/plugin-hosting.md.
 	Json pluginHosts(const Options& options)
 	{
 		constexpr int instances = 8;
@@ -341,22 +362,26 @@ namespace
 		const size_t blocks = options.quick ? 200U : 1000U;
 		struct Mode
 		{
-			gnubase::engine::plugins::HostingMode mode;
+			std::optional<gnubase::engine::plugins::HostingMode> mode; // none: inside this process
 			const char* name;
 		};
 		const Mode modes[] = {
+			{std::nullopt, "inProcess"}, // first: the others are compared with it
 			{gnubase::engine::plugins::HostingMode::Shared, "shared"},
 			{gnubase::engine::plugins::HostingMode::PerVendor, "perVendor"},
 			{gnubase::engine::plugins::HostingMode::PerPlugin, "perPlugin"},
 			{gnubase::engine::plugins::HostingMode::PerInstance, "perInstance"},
 		};
 		Json results = Json::array();
+		std::map<uint32_t, double> inProcess; // median microseconds per instance and block, by block size
 		for (const Mode& mode : modes)
 		{
+			InProcessHost inProcessHost;
 			gnubase::engine::plugins::HostManager::Options hostOptions;
 			hostOptions.executable = GNUBASE_PLUGINHOST;
 			gnubase::engine::plugins::HostManager hosts(hostOptions);
-			hosts.restoreHosting(mode.mode, {});
+			if (mode.mode)
+				hosts.restoreHosting(*mode.mode, {});
 			std::vector<std::shared_ptr<gnubase::engine::plugins::PluginSlot>> slots;
 			std::vector<const gnubase::plugin::remote::RemotePlugin*> proxies;
 			slots.reserve(instances);
@@ -364,12 +389,23 @@ namespace
 			for (int i = 0; i < instances; ++i)
 			{
 				const std::string vendor = "Vendor " + std::to_string((i % vendors) + 1);
-				std::unique_ptr<gnubase::plugin::remote::RemotePlugin> remote = hosts.create({"test:gain", "", vendor});
-				if (!remote || !remote->init())
+				std::unique_ptr<gnubase::plugin::Plugin> plugin;
+				if (mode.mode)
+				{
+					std::unique_ptr<gnubase::plugin::remote::RemotePlugin> remote =
+						hosts.create({"test:gain", "", vendor});
+					if (remote)
+						proxies.push_back(remote.get());
+					plugin = std::move(remote);
+				}
+				else
+				{
+					plugin = gnubase::testformat::createTestPlugin("test:gain", inProcessHost);
+				}
+				if (!plugin || !plugin->init())
 					throw std::runtime_error("pluginHosts: cannot create test:gain in mode " + std::string(mode.name));
-				proxies.push_back(remote.get());
 				auto slot = std::make_shared<gnubase::engine::plugins::PluginSlot>(
-					std::move(remote), static_cast<uint64_t>(i + 1));
+					std::move(plugin), static_cast<uint64_t>(i + 1));
 				slot->setProcessMode(gnubase::plugin::ProcessMode::Offline);
 				slots.push_back(std::move(slot));
 			}
@@ -431,15 +467,34 @@ namespace
 				for (int warmup = 0; warmup < 4; ++warmup)
 					graph.process(blockSize);
 				const gnubase::plugin::remote::IpcStatistics before = totalStatistics();
+				std::vector<double> times(blocks); // microseconds per instance, block by block
 				const auto start = std::chrono::steady_clock::now();
-				for (size_t block = 0; block < blocks; ++block)
+				auto blockStart = start;
+				for (double& time : times)
+				{
 					graph.process(blockSize);
-				const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+					const auto blockEnd = std::chrono::steady_clock::now();
+					time = std::chrono::duration<double, std::micro>(blockEnd - blockStart).count() / instances;
+					blockStart = blockEnd;
+				}
+				const std::chrono::duration<double> took = blockStart - start;
+				std::sort(times.begin(), times.end());
+				const double median = times[times.size() / 2];
+				const double p99 = times[times.size() * 99 / 100];
 				const gnubase::plugin::remote::IpcStatistics after = totalStatistics();
 				for (const auto& slot : slots)
 					if (slot->failed())
 						throw std::runtime_error(
 							"pluginHosts: a test gain instance failed in mode " + std::string(mode.name));
+				if (!mode.mode)
+				{
+					inProcess[blockSize] = median;
+					std::printf("pluginHosts  mode %-11s  frames %3u  median %6.2f us per instance and block\n",
+						mode.name, blockSize, median);
+					continue;
+				}
+				const double overhead = median - inProcess.at(blockSize);
+				const bool withinBudget = overhead <= g_ipcBudgetMicroseconds;
 				const uint64_t instanceBlocks = static_cast<uint64_t>(blocks) * instances;
 				const uint64_t messages =
 					(after.messagesSent - before.messagesSent) + (after.messagesReceived - before.messagesReceived);
@@ -458,12 +513,17 @@ namespace
 				const double realTime =
 					(static_cast<double>(blocks) * static_cast<double>(blockSize) / sampleRate) / took.count();
 				std::printf("pluginHosts  mode %-11s  frames %3u  processes %2zu  %8.2f us per instance and block  "
-							"%8.2fx real time  %llu messages %llu block transfers %llu bytes per instance and block\n",
-					mode.name, blockSize, hostProcesses, microseconds, realTime,
-					static_cast<unsigned long long>(messagesPerBlock),
+							"median %6.2f  p99 %6.2f  IPC overhead %6.2f of %.1f us%s  %8.2fx real time  "
+							"%llu messages %llu block transfers %llu bytes per instance and block\n",
+					mode.name, blockSize, hostProcesses, microseconds, median, p99, overhead, g_ipcBudgetMicroseconds,
+					withinBudget ? "" : " OVER BUDGET", realTime, static_cast<unsigned long long>(messagesPerBlock),
 					static_cast<unsigned long long>(transfersPerBlock), static_cast<unsigned long long>(bytesPerBlock));
 				results.push_back({{"mode", mode.name}, {"blockSize", blockSize}, {"instances", instances},
 					{"hostProcesses", hostProcesses}, {"microsecondsPerInstanceBlock", microseconds},
+					{"medianMicrosecondsPerInstanceBlock", median}, {"p99MicrosecondsPerInstanceBlock", p99},
+					{"inProcessMicrosecondsPerInstanceBlock", inProcess.at(blockSize)},
+					{"ipcOverheadMicrosecondsPerInstanceBlock", overhead},
+					{"budgetMicrosecondsPerInstanceBlock", g_ipcBudgetMicroseconds}, {"withinBudget", withinBudget},
 					{"realTimeFactor", realTime}, {"ipcMessagesPerInstanceBlock", messagesPerBlock},
 					{"ipcBlockTransfersPerInstanceBlock", transfersPerBlock},
 					{"ipcBytesCopiedPerInstanceBlock", bytesPerBlock}});

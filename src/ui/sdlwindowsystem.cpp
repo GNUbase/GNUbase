@@ -191,6 +191,14 @@ namespace gnubase::ui
 			return density > 0.0F ? density : 1.0F;
 		}
 
+		// A mouse position in SDL's window coordinates, in the window's pixels: rounded down, as Wayland's positions
+		// have fractions, so that one just left of or above the window stays outside it.
+		Point pixelsOf(SDL_Window* window, float x, float y)
+		{
+			const float density = pixelDensity(window);
+			return {static_cast<int>(std::floor(x * density)), static_cast<int>(std::floor(y * density))};
+		}
+
 		// What an SDL event means to the shell; empty for events it doesn't care about.
 		std::optional<WindowEventKind> kindOf(Uint32 type)
 		{
@@ -320,6 +328,18 @@ namespace gnubase::ui
 	bool SdlWindowSystem::windowPositionsKnown() const
 	{
 		return m_windowPositionsKnown;
+	}
+
+	bool SdlWindowSystem::beginDrag(WindowId window, const std::string& payload)
+	{
+		if (!(m_startDrag ? m_startDrag(window, payload)
+						  : SDL_StartTextDrag(sdlWindow(window), g_dragType, payload.c_str())))
+		{
+			logging::debug("SDL cannot start a drag: {}", SDL_GetError());
+			return false;
+		}
+		m_dragSource = window;
+		return true;
 	}
 
 	bool SdlWindowSystem::hasAltGr()
@@ -529,6 +549,8 @@ namespace gnubase::ui
 	{
 		m_inputTargets.erase(window);
 		m_drops.erase(window);
+		if (m_dragSource == window)
+			m_dragSource = 0; // SDL no longer tells of its end
 		SDL_DestroyWindow(sdlWindow(window));
 		m_textInputs.erase(window);
 	}
@@ -790,12 +812,29 @@ namespace gnubase::ui
 			if (event.type == SDL_EVENT_DROP_FILE && event.drop.data != nullptr)
 				drop.files.push_back(std::filesystem::u8path(event.drop.data));
 			if (window != nullptr)
-			{
-				const float density = pixelDensity(window);
-				drop.position = {static_cast<int>(event.drop.x * density), static_cast<int>(event.drop.y * density)};
-			}
-			return std::nullopt;
+				drop.position = pixelsOf(window, event.drop.x, event.drop.y);
+			if (event.type != SDL_EVENT_DROP_POSITION || m_dragSource == 0)
+				return std::nullopt;
+			WindowEvent moved{WindowEventKind::DragMoved, id};
+			moved.position = drop.position;
+			moved.modifiers = RmlSDL::GetKeyModifierState();
+			return moved;
 		}
+		case SDL_EVENT_DROP_TEXT:
+		{
+			if (window == nullptr || event.drop.source == nullptr || event.drop.data == nullptr ||
+				std::string(event.drop.source) != g_dragType)
+				return std::nullopt; // another application's text
+			WindowEvent dropped{WindowEventKind::DragDropped, id};
+			dropped.position = pixelsOf(window, event.drop.x, event.drop.y);
+			dropped.payload = event.drop.data;
+			dropped.modifiers = RmlSDL::GetKeyModifierState();
+			return dropped;
+		}
+		case SDL_EVENT_DRAG_FINISHED:
+			m_dragSource = 0;
+			m_leftHeld.erase(id);
+			return WindowEvent{WindowEventKind::DragEnded, id};
 		case SDL_EVENT_DROP_COMPLETE:
 		{
 			const auto drop = m_drops.find(id);
@@ -830,6 +869,11 @@ namespace gnubase::ui
 			const auto target = m_inputTargets.find(id);
 			if (target == m_inputTargets.end())
 				return std::nullopt;
+			// The window system took the mouse over for a drag: SDL lets the button go, but the drag goes on.
+			if (id == m_dragSource &&
+				(event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE ||
+					(event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT)))
+				return std::nullopt;
 			// A hidden window has no mouse to lose: the OS may still say so, e.g. for UI tests' windows, which would
 			// take the hover from what the tests point at.
 			if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE && (SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN) != 0)
@@ -862,11 +906,18 @@ namespace gnubase::ui
 			// e.g. after Alt+Tab: the context's drag ends here instead of following the mouse without a button
 			// (#1191). The mouse leaves first, so that the button going up clicks nothing.
 			WindowEvent input{WindowEventKind::Input, id};
-			if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && m_leftHeld.erase(id) != 0)
+			if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && id != m_dragSource && m_leftHeld.erase(id) != 0)
 			{
 				target->second->ProcessMouseLeave();
 				target->second->ProcessMouseButtonUp(0, RmlSDL::GetKeyModifierState());
 				input.buttonUp = 0;
+			}
+			if (event.type == SDL_EVENT_MOUSE_MOTION && (event.motion.state & SDL_BUTTON_LMASK) != 0)
+			{
+				const Point at = pixelsOf(window, event.motion.x, event.motion.y);
+				const Size size = pixelSize(id);
+				if (at.x < 0 || at.y < 0 || at.x >= size.width || at.y >= size.height)
+					input.draggedOut = at;
 			}
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_UP)
 				input.buttonUp = RmlSDL::ConvertMouseButton(event.button.button);

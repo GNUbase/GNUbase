@@ -82,6 +82,8 @@ namespace gnubase::ui
 		// e.g. on the project window's event display when the panel is in a window of its own: the sampler track and
 		// where the mouse is, in the panel window's pixels (AppUi).
 		void onPhraseDrop(std::function<void(uint64_t, float, float)> drop) { m_phraseDrop = std::move(drop); }
+		// Whether the mouse holds Drag MIDI Phrase to Project.
+		bool draggingPhrase() const;
 
 		// The display's zoom by key command (p. 717): in, out, inVertically, outVertically or full. It can while the
 		// panel shows a sample.

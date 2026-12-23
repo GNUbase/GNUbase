@@ -51,7 +51,7 @@ reason go into the `plugins.blocklist` user setting, and `plugins.changed` annou
 stays out of the Default collections and the plugin selectors, as if it were hidden, and the notice below offers no
 reload for it. `plugins.reactivate` takes it off the list again (reference manual pp. 1005–1006), and the plugin scan
 (#66) rescans it. The scan writes its entries through the same function, so there is only one way entries reach the
-blocklist.
+blocklist. A plugin blocklisted for failing while it ran stays so through restarts and scans.
 
 The count is per plugin id for as long as GNUbase runs. Reloading a plugin does not reset it: a plugin that fails
 again after a reload reaches the limit, which is what keeps a plugin that crashes on every load from being reloaded
