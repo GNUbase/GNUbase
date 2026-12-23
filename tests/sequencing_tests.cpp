@@ -400,6 +400,54 @@ TEST_CASE("a muted or disabled MIDI track's notes don't reach its instrument; a 
 	soloed.check(positions(0, 700));
 }
 
+TEST_CASE(
+	"Solo Editor of the key, drum and list editor plays only the editor's parts, through their tracks", "[integration]")
+{
+	// Reference manual p. 1191.
+	const std::string content = GENERATE("key", "drum", "list");
+	INFO(content);
+	Song song(64);
+	const auto [other, otherTrack] = song.addMidiTrack();
+	song.add(0, {100, 400, 60});
+	song.add(1, {200, 500, 64});
+	song.add(other, {300, 600, 67});
+	run(song.client, "editor.open",
+		{{"editor", "window"}, {"parts", {song.part(1), song.part(other)}}, {"activePart", song.part(1)}});
+	const Json solo = GENERATE(Json{{"soloEditorMode", "allParts"}},
+		Json{{"soloEditorMode", "editingMode"}, {"editingMode", "activePart"}}, Json{{"soloEditor", false}});
+	Json view = {{"editor", "window"}, {"content", content}, {"soloEditor", true}};
+	view.update(solo);
+	run(song.client, "editor.set", view);
+	if (solo.contains("editingMode"))
+		song.notes = {{200, 500, 64}};
+	else if (!solo.contains("soloEditor"))
+		song.notes = {{200, 500, 64}, {300, 600, 67}};
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 700}});
+	song.check(positions(0, 700));
+	const Json project = run(song.client, "project.get");
+	for (const Json& track : project.at("tracks"))
+		CHECK_FALSE(track.value("solo", false));
+}
+
+TEST_CASE("notes held as Solo Editor goes on play to their ends, and closing the editor ends the solo", "[integration]")
+{
+	Song song(64);
+	song.add(0, {100, 1200, 60}); // held as the solo goes on: its note-off comes, as a removed note's does
+	song.add(0, {700, 900, 62});
+	song.add(0, {1500, 1800, 65});
+	song.add(1, {200, 2000, 64});
+	run(song.client, "editor.open", {{"editor", "window"}, {"parts", {song.part(1)}}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 640}});
+	run(song.client, "editor.set", {{"editor", "window"}, {"soloEditor", true}});
+	run(song.client, "audio.render", {{"frames", 640}});
+	run(song.client, "editor.close", {{"editor", "window"}});
+	run(song.client, "audio.render", {{"frames", 1000}});
+	song.notes = {{100, 1200, 60}, {1500, 1800, 65}, {200, 2000, 64}};
+	song.check(positions(0, 2280));
+}
+
 TEST_CASE("muted, soloed-out and disabled MIDI tracks send their instrument no automation, MIDI volume, pan or program",
 	"[integration]")
 {
