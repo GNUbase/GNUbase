@@ -2499,7 +2499,7 @@ namespace gnubase::engine
 				// Only what lies within the audio.
 				const double from = std::max(points.front().source, 0.0);
 				const double to = std::min(points.back().source, frames / rate);
-				if (!(to > from))
+				if (to <= from)
 					return false;
 				std::vector<dsp::WarpPoint> inside{{from, dsp::warpTarget(points, from)}};
 				for (const dsp::WarpPoint& point : points)
@@ -2510,7 +2510,7 @@ namespace gnubase::engine
 				const double start = inside.front().target;
 				// Rounded, so that events stretched alike get the same one from times that aren't quite.
 				const double overall = std::round((inside.back().target - start) / (to - from) * 1e9) / 1e9;
-				if (!(overall >= dsp::g_minRealtimeRatio && overall <= dsp::g_maxRealtimeRatio))
+				if (overall < dsp::g_minRealtimeRatio || overall > dsp::g_maxRealtimeRatio)
 					return false;
 				if (inside.size() == 2)
 				{
