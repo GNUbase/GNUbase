@@ -13,6 +13,11 @@
 #include <string>
 #include <vector>
 
+namespace Rml
+{
+	class ElementFormControlInput;
+}
+
 namespace gnubase::ui
 {
 	// The automation panel (#123, docs/features/automation-panel.md, reference manual pp. 882-894): its Operations and
@@ -42,6 +47,8 @@ namespace gnubase::ui
 		void setPage(const std::string& page);
 		void setView(const std::string& view);
 		void changeSetting(const std::string& name, const engine::Json& value);
+		void showNumber(Rml::ElementFormControlInput& field); // the field's setting
+		void sendNumber(Rml::ElementFormControlInput& field); // what was typed, if it changes the setting
 		void function(const std::string& name);
 
 		EngineBinding& m_binding;
@@ -50,6 +57,7 @@ namespace gnubase::ui
 		std::function<void(const std::string&)> m_runCommand;
 		std::string m_view = "horizontal"; // ui.automationPanel's view and page
 		std::string m_page = "operations";
+		engine::Json m_settings = engine::Json::object(); // as shown last
 		bool m_showing = false; // the panel shows the settings itself: no change goes back to the engine
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went

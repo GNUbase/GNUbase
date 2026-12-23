@@ -342,7 +342,7 @@
 		end
 	</script>
 </head>
-<body data-i18n-help="help.dialog.instrumentPanel" id="instrument-panel" contextmenu="instrument-settings-menu" onshow="InstrumentPanels.open(document)"
+<body class="panel-window" data-i18n-help="help.dialog.instrumentPanel" id="instrument-panel" contextmenu="instrument-settings-menu" onshow="InstrumentPanels.open(document)"
 	onunload="InstrumentPanels.close(document)" data-i18n-document-title="instrumentPanel.title">
 	<h3 id="instrument-title" data-i18n-user=""/>
 	<div class="toolbar">

@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <map>
 #include <memory>
@@ -19,13 +20,21 @@
 // A window system and a renderer without an OS or a GPU, for testing the UI shell (ui/shell.h) with any monitors.
 namespace gnubase::test
 {
-	// Monitors and windows in memory. Window coordinates are points, as on macOS: a window's pixel size is its size
-	// times the scale of the monitor it is on (the one it overlaps most). Like a real window system, changes made
-	// through the WindowSystem interface or by the test queue the events the OS would send.
+	// What window coordinates are: points, as on macOS and Wayland, where a window's pixel size is its size times the
+	// scale of the monitor it is on (the one it overlaps most), or pixels, as on Windows and X11.
+	enum class Coordinates : uint8_t
+	{
+		Points,
+		Pixels,
+	};
+
+	// Monitors and windows in memory. A test gives each monitor its whole scale; displays() has its content scale,
+	// which is 1 where coordinates are points, as SDL's. Like a real window system, changes made through the
+	// WindowSystem interface or by the test queue the events the OS would send.
 	class FakeWindowSystem final : public ui::WindowSystem
 	{
 	public:
-		explicit FakeWindowSystem(std::vector<ui::Display> displays);
+		explicit FakeWindowSystem(std::vector<ui::Display> displays, Coordinates coordinates = Coordinates::Points);
 
 		// Connects, disconnects or changes monitors; queues DisplaysChanged, and ScaleChanged and Resized for the
 		// windows whose monitor scale changed.
@@ -74,7 +83,11 @@ namespace gnubase::test
 		std::vector<ui::Display> displays() const override
 		{
 			++m_displaysAsked;
-			return m_displays;
+			std::vector<ui::Display> displays = m_displays;
+			if (m_coordinates == Coordinates::Points)
+				for (ui::Display& display : displays)
+					display.scale = 1.0F;
+			return displays;
 		}
 		ui::WindowId createWindow(const ui::WindowSpec& spec) override;
 		void destroyWindow(ui::WindowId window) override;
@@ -141,6 +154,7 @@ namespace gnubase::test
 		void move(ui::WindowId window, const ui::Rect& bounds);
 
 		std::vector<ui::Display> m_displays;
+		Coordinates m_coordinates;
 		std::map<ui::WindowId, FakeWindow> m_windows;
 		std::vector<ui::WindowId> m_stack; // from back to front
 		ui::WindowId m_focused = 0;
@@ -210,7 +224,10 @@ namespace gnubase::test
 	// The fake window system, the null renderer, RmlUi and the shell, made and destroyed in the app's order.
 	struct FakeUi
 	{
-		explicit FakeUi(std::vector<ui::Display> displays) : windows(std::move(displays)), renderer(windows) {}
+		explicit FakeUi(std::vector<ui::Display> displays, Coordinates coordinates = Coordinates::Points)
+			: windows(std::move(displays), coordinates), renderer(windows)
+		{
+		}
 
 		FakeWindowSystem windows;
 		NullRenderer renderer;

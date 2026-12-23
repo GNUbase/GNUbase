@@ -1060,7 +1060,7 @@
 	{
 		background-color: #c92d4226;
 	}
-	.event-display .automation-lane.writing .automation-curve
+	.event-display .automation-lane.writing .automation-curve, .event-display .automation-lane.writing .trim-curve
 	{
 		stroke-color: #c92d42;
 	}
@@ -1095,6 +1095,16 @@
 	.event-display .automation-lane.off.trimmed .automation-curve
 	{
 		stroke-color: #56627366;
+	}
+	.event-display .trim-curve
+	{
+		color: #17202d;
+		stroke-color: #9a6500;
+	}
+	.event-display .automation-lane.off .trim-curve
+	{
+		color: #566273;
+		stroke-color: #566273;
 	}
 	.event-display .static-value
 	{
@@ -1969,7 +1979,7 @@
 		color: #566273;
 		font-size: 11dp;
 	}
-	.status-line .mismatch, #silent-device
+	.status-line .mismatch, #silent-device, #missing-input
 	{
 		color: #9a6500;
 	}

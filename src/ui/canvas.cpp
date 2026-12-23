@@ -1266,6 +1266,12 @@ namespace gnubase::ui
 			changed();
 	}
 
+	void Curve::setLevelBefore(std::optional<double> value)
+	{
+		if (std::exchange(m_levelBefore, value) != value)
+			changed();
+	}
+
 	void Curve::setBendHandle(std::optional<size_t> point)
 	{
 		if (std::exchange(m_bendHandle, point) != point)
@@ -1276,7 +1282,7 @@ namespace gnubase::ui
 	{
 		const Colour colour = stroke();
 		const float width = strokeWidth();
-		if (m_points.empty() || colour.alpha == 0 || width <= 0.0F)
+		if ((m_points.empty() && !m_levelBefore) || colour.alpha == 0 || width <= 0.0F)
 			return;
 		// The path in the frame's pixels: x from the left of the frame, y from its top. Values from 0 to 1 keep the
 		// line inside the element.
@@ -1292,9 +1298,18 @@ namespace gnubase::ui
 									[](const CurvePoint& p, double position) { return p.position < position; }) -
 				m_points.begin());
 		if (point > 0)
+		{
 			--point;
+		}
+		else if (m_levelBefore)
+		{
+			path.emplace_back(-1.0, y(*m_levelBefore));
+			path.emplace_back(m_points.empty() ? right + 1.0 : x(m_points.front().position), y(*m_levelBefore));
+		}
 		else if (!m_virginTerritory)
+		{
 			path.emplace_back(-1.0, y(m_points.front().value)); // level before the first point
+		}
 		for (; point < m_points.size(); ++point)
 		{
 			const CurvePoint& from = m_points[point];

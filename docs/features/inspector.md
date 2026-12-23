@@ -88,6 +88,8 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
   `automationPoint.set`s, one per lane: position and value relative to the first one's, or with Ctrl+Enter the value
   typed for all, values kept in each parameter's range (`automationLane.targets`); Terminator goes to all, which ends
   the curve at each point up to the next one, a gap. Selecting events deselects the points, and the other way round.
+  While Trim is on, a volume lane's points are its trim curve's (p. 888): the value is a change in dB, and Terminator is
+  hidden ([automation-tracks.md](automation-tracks.md), #2485).
 - **An in-place editor's notes** (p. 1259, [in-place-editor.md](in-place-editor.md)). When an in-place editor's
   selection changed last, the info line has the class `notes` and shows its first selected note as that editor's own
   info line shows it ([key-editor.md](key-editor.md)): start, end and length in bars and beats, the pitch as a name such

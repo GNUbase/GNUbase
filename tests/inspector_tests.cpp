@@ -1107,6 +1107,24 @@ TEST_CASE("the info line shows the selected automation points, and its Terminato
 	window.call("history.undo");
 	REQUIRE(window.app.waitUntil([&] { return !points().at(1).value("terminator", false); }));
 
+	// With Trim on, the trim curve's points are the ones selected: changes in dB, without a Terminator (p. 888).
+	const std::vector<Json> own = points();
+	window.call("automation.set", {{"trim", true}});
+	window.call("automationPoint.add", {{"lane", lane}, {"points", {{{"position", g_quarter}, {"value", 3.0}}}}});
+	const auto trim = [&window, track]
+	{ return window.call("automationLane.list", {{"track", track}}).at("lanes").at(0).at("trim").at(0); };
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.display.project().at("automation").at(0).at("trim") == Json::array({trim()}); }));
+	window.display.selectPoints({{lane, {trim().at("id").get<uint64_t>()}}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return attribute(window.app, "#info-line textdisplay[field=value]", "value") == "3"; }));
+	CHECK(hasClass(window.app, "#info-line [info-field=terminator]", "unavailable"));
+	window.type("#info-line textdisplay[field=value]", "-20");
+	REQUIRE(window.app.waitUntil([&] { return trim().at("value") == Catch::Approx(-20.0); }));
+	CHECK(points() == own);
+	window.call("automation.set", {{"trim", false}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.selectedPoints().empty(); }));
+
 	// An event selected gives the info line back to the events.
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
 	const uint64_t part = window.addPart(midi, 0, 4 * g_quarter, "Part");

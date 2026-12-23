@@ -8,6 +8,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
@@ -157,7 +158,8 @@ namespace gnubase::ui
 			R"(</div></div><div class="drum-page" id="drum-page-content"/></div></div>)");
 		for (const Rml::EventId id : g_events)
 			element.AddEventListener(id, this);
-		element.AddEventListener(Rml::EventId::Blur, this, true); // blur doesn't bubble
+		element.AddEventListener(Rml::EventId::Blur, this, true);    // blur doesn't bubble
+		element.AddEventListener(Rml::EventId::Keydown, this, true); // before the name field takes Escape
 		element.AddEventListener(m_dropEvent, this);
 		if (Rml::ElementDocument* document = element.GetOwnerDocument())
 		{
@@ -203,6 +205,7 @@ namespace gnubase::ui
 			for (const Rml::EventId id : g_events)
 				root->RemoveEventListener(id, this);
 			root->RemoveEventListener(Rml::EventId::Blur, this, true);
+			root->RemoveEventListener(Rml::EventId::Keydown, this, true);
 			root->RemoveEventListener(m_dropEvent, this);
 		}
 	}
@@ -554,12 +557,25 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (target != nullptr && target->GetId() == "drum-pad-name")
 		{
-			// A new name goes out with Enter or when the field loses the focus (Rename Pad, p. 943).
-			const bool done = event == Rml::EventId::Blur ||
-				(event == Rml::EventId::Change && event.GetParameter<bool>("linebreak", false));
-			const auto text = target->GetAttribute<Rml::String>("value", "");
-			if (done && m_track != 0 && text != padName(m_pad))
-				m_binding.send("drum.setPad", {{"track", m_track}, {"pad", m_pad}, {"name", text}});
+			// A new name goes out when the field loses the focus (Rename Pad, p. 943). Enter and Escape leave it, which
+			// Escape does with the old name (#2963).
+			if (event == Rml::EventId::Blur)
+			{
+				const auto text = target->GetAttribute<Rml::String>("value", "");
+				if (m_track != 0 && text != padName(m_pad))
+					m_binding.send("drum.setPad", {{"track", m_track}, {"pad", m_pad}, {"name", text}});
+			}
+			else if (event == Rml::EventId::Change && event.GetParameter<bool>("linebreak", false))
+			{
+				target->Blur();
+			}
+			else if (event == Rml::EventId::Keydown &&
+				event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_ESCAPE)
+			{
+				target->SetAttribute("value", padName(m_pad));
+				target->Blur();
+				event.StopPropagation();
+			}
 			return;
 		}
 		switch (event.GetId())

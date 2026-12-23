@@ -199,7 +199,8 @@ pp. 1133, 1156, 1189, #2850) copy, cut and paste the selected notes to and from 
 them at the project cursor in the editable part there, each cut and paste one undo step ("Cut", "Paste"); in the lower
 zone and the in-place editors they take the place of the project window's `edit.cut` and `edit.paste`, which would edit
 the project window's selected events, and so do the Edit > Cut, Copy and Paste items of the editor window's and of the
-project window's menu bars while the note display has the focus. Shift+M and Shift+U (`edit.mute` and `edit.unmute`,
+project window's menu bars while the note display has the focus. While a controller lane has it, all of these act on that
+lane's events ([controller-lanes.md](controller-lanes.md), #2866). Shift+M and Shift+U (`edit.mute` and `edit.unmute`,
 pp. 1139, 1243, #2342) mute and unmute the selected notes, the notes of several parts in one undo step, dimmed as with
 the mute tool, and so do the Edit > Mute and Edit > Unmute items of those menu bars, which run a menu bar item in the
 zone of the element that had the focus ([main-menu.md](main-menu.md)). Holding Up or Down goes on transposing on the

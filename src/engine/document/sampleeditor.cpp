@@ -655,11 +655,7 @@ namespace gnubase::engine
 					{
 						require(clip.processes.empty(),
 							"the clip has offline processing: make it permanent first (clip.makeProcessingPermanent)");
-						size_t copies = 0;
-						forEveryAudioEvent(
-							project, [&](const AudioEvent& each) { copies += each.clip == clip.id ? 1 : 0; });
-						forEverySamplerClip(project, [&](ObjectId id) { copies += id == clip.id ? 1 : 0; });
-						require(copies <= 1 || parameters.contains("sharedCopies"),
+						require(clipUsers(project, clip.id) <= 1 || parameters.contains("sharedCopies"),
 							"choose sharedCopies: newVersion or all");
 						checkProcess(project, *event, parameters.value("sharedCopies", std::string("all")) == "all");
 					}

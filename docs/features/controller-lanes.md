@@ -261,8 +261,18 @@ the next event that plays, while the muted one keeps its own span, as a muted di
 - **A right click below a lane's name** (p. 1261) opens `#controller-lane-context-menu` at the mouse: the lane types,
   named controllers and the Continuous Controllers to add a lane, Remove This Lane of the lane it opened for, and Cut,
   Copy, Paste and Paste at Origin (p. 1160) for the selected controller events, which paste on that lane at the project
-  cursor, in the part there, or where they were copied from; whatever was copied last pastes, so notes copied in the
-  note display with Mod+C (`keyEditor.copy`, p. 1180) paste as modulation of the lane's controller.
+  cursor, in the editable part there, or where they were copied from, and nothing without such a part; whatever was
+  copied last pastes, so notes copied in the note display with Mod+C (`keyEditor.copy`, p. 1180) paste as modulation
+  of the lane's controller. Cut, Copy and Paste show their keys.
+- **Cut, Copy and Paste keys** (pp. 1160, 1180, 1189, #2866): a press on a lane of controller events, its area, name or
+  header, gives it the keyboard focus, which `.focused` and the frame over it show, as on the Articulations lane
+  ([articulation-maps.md](articulation-maps.md)). Mod+X, Mod+C and Mod+V (`keyEditor.cut`, `keyEditor.copy`,
+  `keyEditor.paste`) and Edit > Cut, Copy and Paste of the menu bars then act as the lane's context menu does: Cut and
+  Copy on the selected controller events, not the selected notes, and Paste on that lane at the project cursor. The
+  lanes' root is the focus zone `controllerLanes` in the editor's zone `keyEditor`, which tells the lanes from the note
+  display (`KeyEditor::cutSelected`). The lane keeps the keys while a menu is open, when its type changes, except to a
+  note lane's, and when other lanes come or go. On a note lane, whose values are the notes', and on the Articulations
+  lane, on which nothing pastes, the keys stay the notes'.
 - **Bars are thin**: a press on a note lane that misses a bar takes the note starting nearest in the grid cell.
 - **Acoustic Feedback** (p. 1259): while the key editor's `acousticFeedback` is on, a value drag on the velocity lane
   plays the pressed note at its own velocity, then at that velocity moved by as far as the mouse went, which the
@@ -329,9 +339,12 @@ editor's lanes.
   not `controller.transform` and not other controllers' events; a poly pressure ramp sending nothing in the gap between
   notes of its pitch (#2550).
 - `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`: the lane-type buttons inside their
-  headers and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; velocity bars
-  at their notes, dragged, painted and drawn with the line tool; a lane from the Create Controller Lane menu, events
-  drawn, painted, selected, dragged and erased; a muted event's `.muted` step and the value before it drawn on through
+  headers and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; Mod+X, Mod+C
+  and Mod+V and the Edit menu's items on the lane with the keyboard focus, in the editor window and the lower zone, as
+  modulation for notes, not on a note lane, after its type changed, also to a note lane's, and another lane went, and
+  after a press on a button in a lane's header; velocity bars at their notes, dragged, painted and drawn with the line
+  tool; a lane from the Create Controller Lane menu, events drawn, painted, selected, dragged and erased; a muted
+  event's `.muted` step and the value before it drawn on through
   it to the next event that plays, and the mute tool's click and rectangle toggling the events of two parts in one undo
   step (#2454); the line tool's line, also with Quantize Link on the 1/4 grid (#832), square, parabola, sine, triangle
   and Paint modes from its menu, which shows only after the second click; the line tool's modifier keys held during its
@@ -350,10 +363,11 @@ editor's lanes.
   pitch's events; Show Used Controllers, a lane's type, Select All Events on Lane, Remove This Lane, play probability drawn,
   applied and reset, Apply and Reset MIDI Velocity Variance over two parts as one undo step, Show/Hide and Show Velocity
   Lane Only; a right click below a lane's name adding a lane and removing that one, and its Cut, Copy, Paste and Paste
-  at Origin on the selected events of two parts, and pasting notes copied with Mod+C in the note display as modulation;
-  the line tool and painting on a lane whose events are on another channel; drags released outside the lanes and over
-  another document of the window, and never released (#864); a right release and press during a value drag ending
-  nothing; the line tool released left of the part and over the toolbar; a value drag over the selected notes of two
+  at Origin on the selected events of two parts, the keys it shows, pasting nothing where only another track has a part
+  at the project cursor, and pasting notes copied with Mod+C in the note display as modulation; the line tool and
+  painting on a lane whose events are on another channel; drags released outside the lanes and over another document
+  of the window, and never released (#864); a right release and press during a value drag ending nothing; the line
+  tool released left of the part and over the toolbar; a value drag over the selected notes of two
   parts as one undo step; a selection rectangle on a lane selecting the events inside it and opening the controller
   event editor, its smart controls' handle drags (also with Alt) editing the events as one undo step each, a control
   after a stretch still reaching the event the stretch moved, Shift and a click beside the events keeping the selection,
