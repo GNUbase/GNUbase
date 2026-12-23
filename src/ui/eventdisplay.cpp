@@ -256,6 +256,10 @@ namespace gnubase::ui
 			[this](const engine::Event&)
 			{
 				m_copied = false; // a new or opened project empties the range clipboard
+				// Nothing of the old project stays selected: Delete would remove what has those ids in the new one
+				// (#2960).
+				select({});
+				setRange(std::nullopt);
 				if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_dialog.get());
 					dialog != nullptr && m_dialogForObjects)
 					closeDialog(*dialog, "cancel");
