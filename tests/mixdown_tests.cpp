@@ -22,6 +22,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1343,4 +1344,243 @@ TEST_CASE("a mixdown plays direct routing switch lanes with channels and busses 
 		else if (frame >= 2240)
 			REQUIRE(samples[frame * 2] == Catch::Approx(static_cast<double>(1000 + frame + 1) / 8192.0));
 	}
+}
+
+TEST_CASE("a mixdown exports cycle markers, a file per marker and channel", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	const ObjectId lead = project.addTrack("Lead", 500);
+	const Json track =
+		run(project.client, "track.add", {{"type", "marker"}, {"timeBase", "linear"}}).at("track").at("id");
+	const auto marker = [&](int64_t position, int64_t end, const char* name)
+	{
+		return run(project.client, "marker.add",
+			{{"track", track}, {"type", "cycle"}, {"position", position}, {"end", end}, {"name", name}})
+			.at("marker");
+	};
+	const Json verse = marker(1000, 2001, "Verse");
+	const Json refrain = marker(1500, 3000, "Ref/rain");
+	const Json settings = {{"channels", {bass, lead}}, {"cycleMarkers", {refrain.at("id"), verse.at("id")}},
+		{"sampleFormat", "float32"}};
+	const Json files = project.exportMixdown(settings).at("files");
+	REQUIRE(files.size() == 4);
+	const std::vector<std::string> names = {
+		"mix - Bass - Ref_rain.wav", "mix - Lead - Ref_rain.wav", "mix - Bass - Verse.wav", "mix - Lead - Verse.wav"};
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		const Json& file = files.at(i);
+		const Json& range = i < 2 ? refrain : verse;
+		INFO(file.dump());
+		CHECK(fs::u8path(file.at("path").get<std::string>()).filename().u8string() == names[i]);
+		CHECK(file.at("cycleMarker") == range.at("id"));
+		CHECK(file.at("channel") == (i % 2 == 0 ? bass : lead));
+		const std::string alone = project.exportedFile({{"channels", Json::array({file.at("channel")})},
+			{"start", range.at("position")}, {"end", range.at("end")}, {"sampleFormat", "float32"}});
+		CHECK(firstDifference(readFile(file.at("path").get<std::string>()).samples, readFile(alone).samples) == -1);
+	}
+
+	// The marker's name and number are naming attributes, and the counter counts every file.
+	const Json scheme = {
+		{"attributes", {{{"type", "cycleMarkerId"}}, {{"type", "cycleMarkerName"}}, {{"type", "counter"}}}},
+		{"separator", "_"}};
+	const Json preview = run(project.client, "mixdown.namingPreview",
+		{{"name", "mix"}, {"channels", {bass, lead}}, {"cycleMarkers", {verse.at("id"), refrain.at("id")}},
+			{"namingScheme", scheme}})
+							 .at("names");
+	REQUIRE(preview.size() == 4);
+	CHECK(preview.at(1) == Json({{"channel", lead}, {"name", verse.at("number").dump() + "_Verse_2"}}));
+	CHECK(preview.at(2) == Json({{"channel", bass}, {"name", refrain.at("number").dump() + "_Ref_rain_3"}}));
+	const std::string named = project.exportedFile(
+		{{"channels", {bass}}, {"cycleMarkers", Json::array({refrain.at("id")})}, {"namingScheme", scheme}});
+	CHECK_THAT(named, EndsWith("_Ref_rain_1.wav"));
+
+	// Ranges that share a name don't overwrite each other's files, only those there were.
+	Json same = settings;
+	same.update({{"channels", {bass}}, {"conflicts", "overwrite"},
+		{"namingScheme", {{"attributes", {{{"type", "channelName"}}}}}}});
+	for (int i = 0; i < 2; ++i)
+	{
+		const Json shared = project.exportMixdown(same).at("files");
+		CHECK_THAT(shared.at(0).at("path").get<std::string>(), EndsWith("Bass.wav"));
+		CHECK_THAT(shared.at(1).at("path").get<std::string>(), EndsWith("Bass (2).wav"));
+	}
+
+	const Json position =
+		run(project.client, "marker.add", {{"track", track}, {"position", 100}}).at("marker").at("id");
+	Json refused = {{"folder", (project.folder.path() / "new").u8string()}, {"name", "mix"}};
+	refused["cycleMarkers"] = Json::array({position});
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("there is no cycle marker"));
+	refused["cycleMarkers"] = {verse.at("id"), verse.at("id")};
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("twice"));
+	refused["arrangerChains"] = Json::array({1});
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("not both"));
+	CHECK(!fs::exists(project.folder.path() / "new"));
+}
+
+TEST_CASE("a mixdown exports an arranger chain in the order of its steps", "[integration]")
+{
+	Session project;
+	const ObjectId ramp = project.addTrack("Ramp", 0);
+	run(project.client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const auto event = [&](int64_t position, int64_t end)
+	{ return run(project.client, "arranger.add", {{"position", position}, {"end", end}}).at("event").at("id"); };
+	const Json a = event(0, 1000);
+	const Json b = event(3000, 4500);
+	const Json chain = run(project.client, "arranger.addChain", {{"name", "Radio"}}).at("chain").at("id");
+	// The repeat modes don't count: a step that repeats forever plays its repeats, and none pauses.
+	run(project.client, "arranger.setChain",
+		{{"chain", chain},
+			{"steps", {{{"event", b}, {"repeats", 2}, {"mode", "repeatForever"}},
+						  {{"event", a}, {"mode", "pauseAfterRepeats"}}, {{"event", b}}}}});
+	const Json empty = run(project.client, "arranger.addChain", {{"name", "Empty"}}).at("chain").at("id");
+	const Json before = run(project.client, "arranger.get");
+
+	const Json file =
+		project.exportMixdown({{"channels", {ramp}}, {"arrangerChains", Json::array({chain})}, {"sampleFormat", "float32"}})
+			.at("files")
+			.at(0);
+	CHECK(file.at("arrangerChain") == chain);
+	const std::vector<float> samples = readFile(file.at("path").get<std::string>()).samples;
+	REQUIRE(samples.size() == static_cast<size_t>(2 * ((1500 * 3) + 1000)));
+	// The middle of each step, past the short fades where playback jumps.
+	const auto check = [&](size_t frame, int64_t timeline)
+	{
+		INFO("frame " << frame);
+		CHECK(samples[frame * 2] == Catch::Approx(static_cast<double>(timeline + 1) / 8192.0));
+	};
+	check(800, 3800);
+	check(1500 + 800, 3800);
+	check(3000 + 700, 700);
+	check(4000 + 800, 3800);
+	CHECK(run(project.client, "arranger.get") == before);
+	CHECK_THAT(reject(project.client, "mixdown.export",
+				   {{"folder", project.folder.path().u8string()}, {"name", "none"}, {"arrangerChains", Json::array({empty})}}),
+		ContainsSubstring("has no steps"));
+}
+
+TEST_CASE("a mixdown exports channels dry or with their complete signal path", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	const ObjectId lead = project.addTrack("Lead", 500);
+	const ObjectId group = run(project.client, "track.add", {{"type", "group"}, {"name", "Band"}, {"channels", 2}})
+							   .at("channel")
+							   .at("id")
+							   .get<ObjectId>();
+	Json main;
+	const Json document = run(project.client, "project.get");
+	for (const Json& bus : document.at("busses"))
+		if (bus.at("mainMix") == true)
+			main = bus.at("id");
+	const Json eq = {{"bands", {{{"band", 2}, {"on", true}, {"gain", 6.0}}}}};
+	run(project.client, "channel.set", {{"channel", bass}, {"output", group}, {"volume", -3.0}, {"eq", eq}});
+	run(project.client, "channel.set", {{"channel", group}, {"volume", -5.0}, {"eq", eq}});
+	const auto exported = [&](Json parameters)
+	{
+		parameters.update({{"start", 100}, {"end", 4000}, {"sampleFormat", "float32"}});
+		return project.exportMixdown(std::move(parameters)).at("files");
+	};
+	const auto audio = [&](const Json& file) { return readFile(file.at("path").get<std::string>()).samples; };
+	const auto mainAlone = [&](ObjectId other)
+	{
+		run(project.client, "channel.set", {{"channel", other}, {"mute", true}});
+		std::vector<float> samples = audio(exported({{"channels", Json::array({main})}}).at(0));
+		run(project.client, "channel.set", {{"channel", other}, {"mute", false}});
+		return samples;
+	};
+	const std::vector<std::vector<float>> plain = {mainAlone(lead), mainAlone(bass)};
+	run(project.client, "bus.set",
+		{{"bus", main}, {"volume", -7.0}, {"eq", eq}, {"strip", {{"limiter", {{"on", true}, {"threshold", -15.0}}}}}});
+	const std::vector<std::vector<float>> master = {mainAlone(lead), mainAlone(bass)};
+	REQUIRE(firstDifference(plain[0], master[0]) >= 0);
+
+	for (const auto& [processing, expected] :
+		{std::pair{"completeSignalPath", &plain}, std::pair{"completeSignalPathMasterFx", &master}})
+	{
+		INFO(processing);
+		const Json files = exported({{"channels", {bass, lead}}, {"processing", processing}});
+		REQUIRE(files.size() == 2);
+		CHECK(files.at(0).at("channel") == bass);
+		CHECK(files.at(0).at("name") == "Bass");
+		CHECK_THAT(files.at(1).at("path").get<std::string>(), ContainsSubstring("mix - Lead"));
+		CHECK(firstDifference(audio(files.at(0)), expected->at(0)) == -1);
+		CHECK(firstDifference(audio(files.at(1)), expected->at(1)) == -1);
+	}
+	// A group's path has what plays into it, and an output bus is its own.
+	const Json groups = exported({{"channels", {group, main}}, {"processing", "completeSignalPath"}});
+	CHECK(firstDifference(audio(groups.at(0)), plain[0]) == -1);
+	CHECK(groups.at(1).at("channel") == main);
+
+	// Dry is before the EQ and the fader.
+	const std::vector<float> dry = audio(exported({{"channels", {bass}}, {"processing", "dry"}}).at(0));
+	CHECK(dry[0] == Catch::Approx(101.0 / 8192.0));
+	CHECK_THAT(reject(project.client, "mixdown.export",
+				   {{"folder", project.folder.path().u8string()}, {"name", "x"}, {"channels", Json::array({main})}, {"start", 0},
+					   {"end", 1000}, {"processing", "dry"}}),
+		ContainsSubstring("only channels render from a point"));
+	CHECK_THAT(reject(project.client, "mixdown.export",
+				   {{"folder", project.folder.path().u8string()}, {"name", "x"}, {"start", 0}, {"end", 1000},
+					   {"processing", "dry"}, {"point", "strip"}}),
+		ContainsSubstring("not both"));
+}
+
+TEST_CASE("a mixdown that asks about conflicts is refused while its files exist", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	Json settings = {{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"channels", {bass}}, {"start", 0},
+		{"end", 1000}, {"channelMode", "split"}, {"conflicts", "ask"}};
+	const auto conflicts = [&]
+	{ return run(project.client, "mixdown.conflicts", {{"settings", settings}}).at("files"); };
+	CHECK(conflicts().empty());
+	const Json files = run(project.client, "mixdown.export", settings).at("files");
+	REQUIRE(files.size() == 2);
+	CHECK(conflicts() == Json({files.at(0).at("path"), files.at(1).at("path")}));
+	CHECK_THAT(reject(project.client, "mixdown.export", settings), ContainsSubstring("exists already"));
+
+	// The queue asks for its entries that do, and takes the answer.
+	run(project.client, "mixdown.queueAdd", {{"settings", settings}});
+	Json unique = settings;
+	unique["conflicts"] = "unique";
+	run(project.client, "mixdown.queueAdd", {{"settings", unique}});
+	CHECK(run(project.client, "mixdown.conflicts").at("files") == conflicts());
+	CHECK_THAT(reject(project.client, "mixdown.queueExport", Json::object()), ContainsSubstring("exists already"));
+	const Json started = run(project.client, "mixdown.queueExport", {{"conflicts", "overwrite"}});
+	const Json job = gnubase::test::waitForJob(project.client, started.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const Json entries = job.at("result").at("entries");
+	CHECK(entries.at(0).at("files").at(0).at("path") == files.at(0).at("path"));
+	CHECK_THAT(entries.at(1).at("files").at(0).at("path").get<std::string>(), EndsWith("mix-L (2).wav"));
+}
+
+TEST_CASE("cancelling an export of several ranges removes every file", "[integration]")
+{
+	Session project;
+	project.addTrack("Ramp", 0);
+	const Json track =
+		run(project.client, "track.add", {{"type", "marker"}, {"timeBase", "linear"}}).at("track").at("id");
+	const double rate = run(project.client, "project.get").at("sampleRate").get<double>();
+	Json markers = Json::array();
+	for (const int64_t end : {int64_t{100}, static_cast<int64_t>(rate * 3600.0)})
+		markers.push_back(run(project.client, "marker.add",
+			{{"track", track}, {"type", "cycle"}, {"position", 0}, {"end", end}})
+							  .at("marker")
+							  .at("id"));
+	// The second render takes an hour, in real time: the job ends only by its cancellation.
+	const Result started = project.client.call("mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "long"}, {"cycleMarkers", markers},
+			{"realTime", true}});
+	REQUIRE(started.ok());
+	const auto id = started.value.at("job").at("id").get<uint64_t>();
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+	while (run(project.client, "job.get", {{"job", id}}).at("job").at("progress").get<double>() < 0.5)
+	{
+		REQUIRE(std::chrono::steady_clock::now() < deadline);
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	run(project.client, "job.cancel", {{"job", id}});
+	CHECK(gnubase::test::waitForJob(project.client, id).at("state") == "cancelled");
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
 }

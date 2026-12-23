@@ -115,6 +115,10 @@ namespace gnubase::engine
 		// path).
 		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false,
 			std::shared_ptr<MixdownFiles> batch = {});
+		// The work of mixdown.export and of an export queue's entry: a render per cycle marker or arranger chain, and
+		// with the complete signal path per channel, one after the other. project is project.get's.
+		Jobs::Work exportWork(
+			const Json& settings, const Json& project, const std::shared_ptr<MixdownFiles>& batch = {});
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
@@ -438,6 +442,17 @@ namespace gnubase::engine
 			uint32_t soundOutput = 0;                // the sound output the departed drum sound played on
 		};
 
+		// One of an export's renders: mixdownWork's parameters, the project it plays if that isn't the live one, and
+		// what its files' results name their range with.
+		struct MixdownRender
+		{
+			Json request;
+			std::optional<Json> project;
+			Json range;
+		};
+		std::vector<MixdownRender> mixdownRenders(const Json& settings, const Json& project) const;
+		// The files that exist already where the renders would write theirs.
+		std::vector<std::string> takenFiles(const std::vector<MixdownRender>& renders) const;
 		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr);
 		void rebuild(bool takeOverDelayLines = true);
 		// audio.setDevice with these parameters: opens the device, starts it if asked or if the one it replaces ran,
