@@ -146,6 +146,13 @@ namespace gnubase::pluginhost::vst3
 		~ComponentHandlerListener() = default;
 	};
 
+	// The target of a plugin's entry in the host's menu, and the tag it is called with.
+	struct MenuTarget
+	{
+		vst::IPtr<vst::Vst::IContextMenuTarget> target;
+		vst::int32 tag = 0;
+	};
+
 	// The host's side of a controller: edits, restarts, the dirty state, program list changes and the host's context
 	// menu for the editor.
 	class ComponentHandler final
@@ -174,9 +181,26 @@ namespace gnubase::pluginhost::vst3
 		vst::Vst::IContextMenu* PLUGIN_API createContextMenu(
 			vst::IPlugView* plugView, const vst::Vst::ParamID* paramID) override;
 
+		// [main] GNUbase's popup with a plugin's own entries, null while the host has none. The handler holds the
+		// targets of the open popup, whose items' actions are indices into them, until it closes, since the plugin
+		// releases its menu right after IContextMenu::popup.
+		void setHostMenuPopup(plugin::HostMenuPopup* popup) { m_hostMenuPopup = popup; }
+		bool canPopUpMenu() const { return m_hostMenuPopup != nullptr; }
+		bool popUpMenu(uint32_t param, const std::vector<plugin::MenuItem>& items, std::vector<MenuTarget> targets,
+			vst::UCoord x, vst::UCoord y);
+		// [main] The popup closed: calls the chosen entry's target and lets go of all of them.
+		void menuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept;
+		// [main] Lets go of the open popup's targets, so that a later choice is ignored: when another popup replaced
+		// it, and before the plugin terminates. A target may be called only while the plugin's view exists, so closing
+		// the editor must call this before it removes the view, once the adapter has editors (#69).
+		void dropMenu() noexcept;
+
 	private:
 		ComponentHandlerListener& m_listener;
 		plugin::HostContextMenu* m_hostContextMenu = nullptr;
+		plugin::HostMenuPopup* m_hostMenuPopup = nullptr;
+		uint32_t m_popup = 0; // the open popup; 0: none
+		std::vector<MenuTarget> m_popupTargets;
 		std::thread::id m_mainThread = std::this_thread::get_id();
 	};
 
