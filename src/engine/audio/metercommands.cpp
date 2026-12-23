@@ -122,6 +122,15 @@ namespace gnubase::engine
 			frame.loudness.truePeakHold[c] = std::max(frame.loudness.truePeakHold[c], m_exportMeters.truePeakHold[c]);
 	}
 
+	void AudioEngine::resetExportMaximaOnStart()
+	{
+		if (!m_meterResetOnStart.load(std::memory_order_relaxed))
+			return;
+		const std::scoped_lock lock(m_exportMeters.mutex);
+		m_exportMeters.mainMaxima = {};
+		m_exportMeters.truePeakHold = {};
+	}
+
 	void AudioEngine::registerMeterCommands(Engine& engine)
 	{
 		engine.registerCommand(

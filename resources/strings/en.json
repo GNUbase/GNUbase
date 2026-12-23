@@ -1638,6 +1638,8 @@
 	"mixdown.locators": "Locators",
 	"mixdown.markerChunk": "Insert Marker Chunk",
 	"mixdown.missingChannel": "Missing channel {id}",
+	"mixdown.missingMarkerTrack": "Missing marker track ({id})",
+	"mixdown.missingPoolFolder": "Missing pool folder ({id})",
 	"mixdown.missingRange": "Missing range ({id})",
 	"mixdown.mp3BitRate": "Bit Rate",
 	"mixdown.mp3HighQuality": "High-Quality Mode",

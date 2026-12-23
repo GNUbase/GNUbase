@@ -1534,6 +1534,18 @@ TEST_CASE("the mixdown dialog's metadata, After Export and Update Display reach 
 	const Json& clips = project.at("clips");
 	CHECK(std::any_of(clips.begin(), clips.end(),
 		[&](const Json& clip) { return clip.at("id") == result.at("clips")[0] && clip.at("folder") == child; }));
+
+	// A saved job's marker track and pool folder that are gone say so.
+	app.call("track.remove", {{"track", first}});
+	app.call("poolFolder.remove", {{"folder", child}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-job-1");
+	CHECK_THAT(element(app, "#mixdown-markerChunk").value("text", std::string()),
+		ContainsSubstring("Missing marker track (" + first.dump() + ")"));
+	const Json folders = element(app, "#mixdown-pool-folder").at("options");
+	CHECK(folders.at(folders.size() - 1).at("text") == "Missing pool folder (" + child.dump() + ")");
 }
 
 TEST_CASE("After Export's Create New Project opens the new project and asks about unsaved changes first", "[ui]")

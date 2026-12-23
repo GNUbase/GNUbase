@@ -120,9 +120,11 @@ namespace gnubase::engine
 				"with zero-based starting indices and mixdown.export file results. Cancellation or failure cleans "
 				"the whole queue's staging and unique reservations without clearing the saved definitions. Existing "
 				"overwrite files stay until final publication, which completes without further cancellation checks. "
-				"No changes to musical undo, project revision, live graph or transport. An empty queue is refused, and "
-				"so "
-				"is one with entries whose conflicts are ask if a file of theirs exists already, unless conflicts says "
+				"Then each entry's afterExport runs, in order: insertToPool and createAudioTrack add an undo step for "
+				"each entry that has them, and its result also has their ids (media, clips, and tracks and events), or "
+				"with createNewProject project, the new project's file. Nothing else changes the project, its undo "
+				"steps or revision, the live graph or the transport. An empty queue is refused, and so is one with "
+				"entries whose conflicts are ask if a file of theirs exists already, unless conflicts says "
 				"what to do with them (see mixdown.conflicts): unique adds a number to a name that is taken, overwrite "
 				"replaces the file.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {"conflicts":

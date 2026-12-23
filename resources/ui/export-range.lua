@@ -9,6 +9,8 @@ local rangeLabels = {cycleMarkers = "mixdown.cycleMarkers", arrangerChains = "mi
 local processingLabels = {insertsAndStrip = "mixdown.insertsAndStrip", dry = "mixdown.dry",
 	completeSignalPath = "mixdown.completeSignalPath",
 	completeSignalPathMasterFx = "mixdown.completeSignalPathMasterFx"}
+local missingLabels = {cycleMarkers = "mixdown.missingRange", arrangerChains = "mixdown.missingRange",
+	markerChunk = "mixdown.missingMarkerTrack"}
 
 -- Lists the project's objects of a kind, cycle markers, arranger chains or marker tracks, with the chosen ones checked.
 -- One that is gone stays listed and checked, so that Update Job cannot silently discard it.
@@ -28,7 +30,7 @@ local function showList(document, kind, chosen)
 	for _, id in ipairs(chosen) do
 		if wanted[id] then
 			add(id, "<span>" ..
-				escape(gnubase.ui.translate{id="mixdown.missingRange", arguments={id=tostring(id)}}) .. "</span>")
+				escape(gnubase.ui.translate{id=missingLabels[kind], arguments={id=tostring(id)}}) .. "</span>")
 		end
 	end
 	st.rangeIds[kind] = ids

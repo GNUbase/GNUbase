@@ -90,9 +90,11 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   channel is a render of its own, of the project with that channel soloed alone (`completeSignalPath` in
   `renderinplace.cpp`, shared with render in place). The channels that solo keeps heard because they play into it, such
   as the senders of an effect channel or the side-chain source of its plugin, play nowhere else in that render, and
-  those that it only keys through a side-chain aren't heard. A track that monitors one of the path's channels passes it
-  on, without the events of its own. An output bus among the channels is its own path. `processing` and
-  `point` exclude each other.
+  those that it only keys as a side-chain source of an insert aren't heard. A track that monitors one of the path's
+  channels passes it on, and so does a plugin whose side-chain input the channel plays or sends into (#74) and a hosted
+  instrument that it keys, without the events of their own tracks, but with the notes that play the instrument
+  (`leftOutTracks`, [render-in-place.md](render-in-place.md)). An output bus among the channels is its own path.
+  `processing` and `point` exclude each other.
 - **Formats** (pp. 1495–1500): `format` `wav`, `aiff` or `flac`, written by `AudioFileWriter`; `sampleFormat`
   `int16`, `int24` (the default), `int32`, `float32` or `float64`, the names `project.set` uses for the record bit
   depth. AIFF takes the integer ones, FLAC 16 and 24 bits. `sampleRate` converts from the project's rate with the
@@ -153,9 +155,13 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   `media`, `clips`, `tracks` and `events`, or the new file as `project`, and a queue's result has them per entry.
 - **Update Display** (p. 1486). With `updateDisplay`, and always with `realTime`, the meters show the levels of the
   export while it renders: `Engine::readMeters` and `meter.get` read the private engine's meters in place of the live
-  ones for the channels that it plays, and for the main mix and the loudness if it plays that. Afterwards they show the
-  live levels again, but the maxima (`peakMax`, `rmsMax`, `truePeakHold`) keep the export's, so that the clipping
-  indicators still tell whether it clipped, until `meter.reset` or another project ([metering.md](metering.md)).
+  ones for the channels that it plays, and for the main mix and the loudness if it plays that. For the main mix the
+  private engine measures the bus itself, as its file gets it: in the bus's format, whatever device ports it is
+  connected to, and without the listen bus and its dim. What the render plays before the range (#2860, above)
+  isn't shown, up to the block that the range starts in. Afterwards the meters show the live levels again, but the
+  maxima (`peakMax`, `rmsMax`, `truePeakHold`) keep the export's, so that the clipping indicators still tell whether it
+  clipped, until `meter.reset` or another project; `meter.resetOnStart` starts the main mix's over when playback starts
+  ([metering.md](metering.md)).
 - **Dither and normalizing.** `dither` adds TPDF dither (the built-in dither's core, `dsp::Dither`, without noise
   shaping) when writing 16 or 24 bits; its noise comes from a fixed seed, so the same export gives the same file.
   `normalize` scales each file so that its peak is that many dBFS (-60 to 0).
@@ -257,15 +263,17 @@ Directory and symlink destinations are refused. Unique naming reserves distinct 
 an overwrite entry targeting a destination already used by the queue is refused, including native filename aliases,
 rather than silently replacing another entry. Once final publication begins, the job finishes that commit without
 further cancellation checks. Rendering changes neither the saved queue nor the project's revision, musical undo, live
-graph or transport.
+graph or transport. After publication each entry's `afterExport` runs, in order: `insertToPool` and `createAudioTrack`
+add an undo step for each entry that has them, whose result then also has the `media`, `clips`, `tracks` and `events`
+ids; `createNewProject` leaves the open project as it is, and the entry's result has the new file as `project`.
 
 ## File format presets
 
 `mixdown.formatPresets` lists user presets (reference manual pp. 1501–1502), each with `name`, `factory` (false) and
 `settings`: `format`, `sampleRate`, `sampleFormat`, `channelMode`, optional `broadcastWave` strings, WAV compatibility
-flags, FLAC compression, MP3 and Ogg Vorbis options and `tags`. The four core format fields are required. The settings use the export command's schema and
-format checks, so incompatible bit depths, unsupported formats and metadata on a non-WAV format are refused. A preset
-can be used without the UI by adding its settings to an export's name, folder, channels and range. It captures no
+flags, FLAC compression, MP3 and Ogg Vorbis options, `tags` and `ixml`. The four core format fields are required. The
+settings use the export command's schema and format checks, so incompatible bit depths, unsupported formats and metadata
+that a format doesn't have are refused. A preset can be used without the UI by adding its settings to an export's name, folder, channels and range. It captures no
 project references, processing options or paths.
 
 `mixdown.saveFormatPreset` saves `{name, settings}`, replacing a preset with the same name; `mixdown.renameFormatPreset`
@@ -424,8 +432,9 @@ The metadata cases in `tests/mixdown_tests.cpp` parse the written cue, list and 
 rate, cut to the file, in cycle marker and arranger chain files, and the iXML fields in WAV and AIFF files. The After
 Export cases check the clips, tracks and events with undo, a pool folder, ranges, split files and the queue, that
 nothing is inserted into a project opened meanwhile, and that the new project plays the exported audio at the same
-tempo. The Update Display case reads the meters from the job's progress hook, on the job's thread, so it doesn't depend
-on timing. In `tests/mixdown_ui_tests.cpp` cases set all of these in the dialog, restore them from the queue, open the
+tempo and leaves the open one saved. The Update Display cases read the meters from the job's progress hook, on the job's
+thread, so they don't depend on timing: the main mix's levels are its file's, also with a main mix on other device ports,
+in 5.1 and while a channel listens, without what plays before the range, and Reset on Start clears its maxima. In `tests/mixdown_ui_tests.cpp` cases set all of these in the dialog, restore them from the queue, open the
 new project after the question about unsaved changes, and filter the channels by the track list's and a mixer's
 selection.
 

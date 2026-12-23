@@ -126,6 +126,7 @@ namespace gnubase::engine
 					fs::remove(path, error);
 					throw CommandError(problem.what());
 				}
+				context.markUnchanged(); // the open project stays as it is, saved or not
 				return Json{{"project", path.u8string()}};
 			});
 	}

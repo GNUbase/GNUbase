@@ -892,7 +892,8 @@ TEST_CASE("mixdown format presets validate settings without changing the project
 	const Json before = run(client, "project.get");
 	const Json history = run(client, "history.get");
 	const Json settings = {{"format", "wav"}, {"sampleRate", 64000}, {"sampleFormat", "float32"},
-		{"channelMode", "split"}, {"broadcastWave", {{"author", "A <writer>"}}}};
+		{"channelMode", "split"}, {"broadcastWave", {{"author", "A <writer>"}}},
+		{"ixml", {{"tempo", true}, {"dualMono", true}}}};
 	CHECK(run(client, "mixdown.formatPresets").at("presets").empty());
 	CHECK(run(client, "mixdown.saveFormatPreset", {{"name", "Master"}, {"settings", settings}})
 			  .at("preset")
@@ -2407,15 +2408,24 @@ TEST_CASE("After Export makes a new project of a mixdown's files with the projec
 	const ObjectId bass = project.addTrack("Bass", 0);
 	const ObjectId lead = project.addTrack("Lead", 500);
 	run(project.client, "project.set", {{"tempo", 97.5}});
+	run(project.client, "project.save", {{"path", (project.folder.path() / "Open.dawproject").u8string()}});
 	const Json before = run(project.client, "project.get");
 	const Json history = run(project.client, "history.get");
+	const Json revision = run(project.client, "project.revision");
+	REQUIRE(revision.at("modified") == false);
 	const Json result = project.exportMixdown({{"channels", {bass, lead}}, {"start", 1000}, {"end", 4000},
 		{"sampleFormat", "float32"}, {"afterExport", "createNewProject"}});
 	const std::string file = result.at("project").get<std::string>();
 	CHECK_THAT(file, EndsWith("mix.dawproject"));
-	// The open project stays as it is.
+	// The open project stays as it is, and saved.
 	CHECK(run(project.client, "project.get") == before);
 	CHECK(run(project.client, "history.get") == history);
+	CHECK(run(project.client, "project.revision") == revision);
+	// It isn't made of files in the open project's audio folder.
+	CHECK_THAT(reject(project.client, "mixdown.export",
+				   {{"folder", run(project.client, "project.location").at("mediaFolder")}, {"name", "no"}, {"start", 0},
+					   {"end", 1000}, {"afterExport", "createNewProject"}}),
+		ContainsSubstring("audio folder"));
 	// A second one doesn't replace it.
 	CHECK(
 		project.exportMixdown({{"channels", {bass}}, {"start", 0}, {"end", 1000}, {"afterExport", "createNewProject"}})
@@ -2484,4 +2494,80 @@ TEST_CASE("Update Display shows the levels of a mixdown on the meters and keeps 
 	CHECK(frame.levels.at(0).peakMax[0] > 0.4F);
 	run(project.client, "meter.reset");
 	CHECK(peakMax(project.client) == -200.0);
+}
+
+TEST_CASE("Update Display measures what the main mix's file gets, whatever its ports and Listen", "[integration]")
+{
+	Session project;
+	run(project.client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"outputChannels", 4}});
+	const std::string format = GENERATE("stereo", "5.1");
+	const bool listen = GENERATE(false, true);
+	CAPTURE(format, listen);
+	Json ports = {"Output 3", "Output 4"};
+	if (format == "5.1")
+		ports.insert(ports.end(), {"", "", "", ""});
+	const Json bus = run(project.client, "bus.add", {{"direction", "output"}, {"format", format}, {"ports", ports}});
+	run(project.client, "bus.set", {{"bus", bus.at("bus").at("id")}, {"mainMix", true}});
+	const ObjectId lead = project.addTrack("Lead", 0);
+	run(project.client, "channel.set", {{"channel", lead}, {"listen", listen}});
+	int channels = 0;
+	float shown = 0.0F;
+	project.engine.setJobProgressHook(
+		[&](uint64_t, const std::string&)
+		{
+			MeterFrame frame;
+			project.engine.readMeters(frame);
+			channels = std::max(channels, frame.main.channels);
+			shown = std::max(shown, frame.main.peak[0]);
+		});
+	const Read file = readFile(project.exportedFile(
+		{{"start", 0}, {"end", 6000}, {"tail", 0.2}, {"sampleFormat", "float32"}, {"updateDisplay", true}}));
+	project.engine.setJobProgressHook({});
+	REQUIRE(peakOf(file.samples) > 0.4F);
+	CHECK(channels == file.info.channels);
+	CHECK(shown == peakOf(file.samples));
+	MeterFrame frame;
+	project.engine.readMeters(frame);
+	CHECK(frame.main.channels == file.info.channels);
+	CHECK(frame.main.peakMax[0] == peakOf(file.samples));
+	CHECK(frame.main.rmsMax[0] > 0.0F);
+	CHECK(frame.loudness.truePeakHold[0] >= peakOf(file.samples));
+}
+
+TEST_CASE("Update Display leaves out what the export plays before its range", "[integration]")
+{
+	Session project;
+	const ObjectId loud = project.addTrack("Loud", 0);
+	project.addTrack("Quiet", 8000, 1000);
+	const Read file = readFile(
+		project.exportedFile({{"start", 8000}, {"end", 9000}, {"sampleFormat", "float32"}, {"updateDisplay", true}}));
+	MeterFrame frame;
+	frame.channels = {loud};
+	project.engine.readMeters(frame);
+	CHECK(frame.main.peakMax[0] == peakOf(file.samples));
+	CHECK(frame.levels.at(0).peakMax[0] == 0.0F);
+}
+
+TEST_CASE("Reset on Start starts over the main mix's maxima that an export left", "[integration]")
+{
+	Session project;
+	project.addTrack("Lead", 0);
+	const std::string command = GENERATE("transport.play", "transport.record");
+	CAPTURE(command);
+	const auto maxima = [&project]
+	{
+		MeterFrame frame;
+		project.engine.readMeters(frame);
+		return std::pair{frame.main.peakMax[0], frame.loudness.truePeakHold[0]};
+	};
+	project.exportMixdown({{"start", 0}, {"end", 6000}, {"updateDisplay", true}});
+	const auto exported = maxima();
+	REQUIRE(exported.first > 0.4F);
+	REQUIRE(exported.second > 0.4F);
+	run(project.client, command);
+	CHECK(maxima() == exported);
+	run(project.client, "transport.stop");
+	run(project.client, "settings.set", {{"key", "meter.resetOnStart"}, {"value", true}});
+	run(project.client, command);
+	CHECK(maxima() == std::pair{0.0F, 0.0F});
 }

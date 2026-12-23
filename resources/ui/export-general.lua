@@ -238,7 +238,7 @@ local function showPoolFolders(document, chosen)
 		if folder.id == chosen then select.selection = index + 1; found = true end
 	end
 	if not found then
-		select:Add(escape(gnubase.ui.translate{id="mixdown.missingRange", arguments={id=tostring(chosen)}}),
+		select:Add(escape(gnubase.ui.translate{id="mixdown.missingPoolFolder", arguments={id=tostring(chosen)}}),
 			tostring(chosen))
 		select.selection = #folders + 2
 	end

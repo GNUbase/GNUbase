@@ -1326,6 +1326,7 @@ namespace gnubase::engine
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 			if (snapshot.busses[b].mainMix)
 			{
+				program->mainNode = static_cast<int>(b);
 				if (!hardware[b].empty())
 					program->mainPorts = hardware[b].front().ports;
 				const int channels = channelCount(snapshot.busses[b].format);
@@ -3150,7 +3151,7 @@ namespace gnubase::engine
 		output(block, program);
 		outputMonitoring(block, program);
 		m_preview.process(block.outputs, format.outputChannels, block.frames, format.sampleRate);
-		meterMainMix(block, program.mainPorts, transport.playing);
+		meterMainMix(block, program, transport.playing);
 
 		const std::chrono::duration<double> busy = std::chrono::steady_clock::now() - start;
 		std::array<double, PerformanceData::g_maxThreads> threads{};
@@ -3262,8 +3263,7 @@ namespace gnubase::engine
 		}
 	}
 
-	void AudioEngine::meterMainMix(
-		const audio::DeviceBlock& block, const std::vector<int>& ports, bool playing) noexcept
+	void AudioEngine::meterMainMix(const audio::DeviceBlock& block, const Program& program, bool playing) noexcept
 	{
 		if (playing && !m_meterPlaying && m_meterResetOnStart.load(std::memory_order_relaxed))
 		{
@@ -3275,9 +3275,20 @@ namespace gnubase::engine
 		m_meterPlaying = playing;
 		std::array<const float*, g_maxMeterChannels> channels{};
 		int count = 0;
-		for (const int port : ports)
-			if (port >= 0 && port < m_device->format().outputChannels && count < g_maxMeterChannels)
-				channels[static_cast<size_t>(count++)] = block.outputs[port];
+		if (m_renderJob != nullptr)
+		{
+			// An export's private engine: what the bus's file gets. Its device lacks the ports the bus may be connected
+			// to, and has the listen bus in its outputs.
+			if (program.mainNode >= 0)
+				for (; count < std::min(program.graph.outputChannels(program.mainNode), g_maxMeterChannels); ++count)
+					channels[static_cast<size_t>(count)] = program.graph.audio(program.mainNode)[count];
+		}
+		else
+		{
+			for (const int port : program.mainPorts)
+				if (port >= 0 && port < m_device->format().outputChannels && count < g_maxMeterChannels)
+					channels[static_cast<size_t>(count++)] = block.outputs[port];
+		}
 		m_mainMeter.process(channels.data(), count, block.frames, m_device->format().sampleRate);
 		// Measure Loudness off measures nothing; Hold on Stop off starts the measurement over at the stop (pp. 537,
 		// 540).
@@ -5128,6 +5139,7 @@ namespace gnubase::engine
 				on);
 			// Only starting playback waits for the samplers' samples, not locating or a count-in (#1180).
 			waitForSamples(g_startWait);
+			resetExportMaximaOnStart();
 		}
 		sent(m_transport.play(from, stopAt));
 	}
@@ -5208,6 +5220,7 @@ namespace gnubase::engine
 			// Playback that starts at once waits for the samplers' samples, as with play; a count-in doesn't (#1200).
 			if (m_device && countIn.length == 0)
 				waitForSamples(g_startWait);
+			resetExportMaximaOnStart();
 		}
 		sent(m_transport.record(on, countIn));
 	}

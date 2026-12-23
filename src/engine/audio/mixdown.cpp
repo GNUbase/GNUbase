@@ -1090,7 +1090,8 @@ namespace gnubase::engine
 		};
 	}
 
-	// Shows the levels of an export's private engine on the live engine's meters while it is alive.
+	// Shows the levels of an export's private engine on the live engine's meters while it is alive, without what it
+	// played before.
 	class AudioEngine::ShownExport
 	{
 	public:
@@ -1102,7 +1103,13 @@ namespace gnubase::engine
 			if (m_meters.opened != opened)
 				return;
 			for (const auto& [id, state] : renderer.m_channelStates)
+			{
 				m_meters.maxima.try_emplace(id);
+				state->meter.reset();
+			}
+			renderer.m_mainMeter.reset();
+			renderer.m_loudness.reset();
+			renderer.m_loudness.resetTruePeakHold();
 			m_meters.renderer = &renderer;
 			m_meters.main = main;
 		}
@@ -1138,15 +1145,17 @@ namespace gnubase::engine
 		return done > unpaced ? static_cast<double>(done - unpaced) / rate : 0.0;
 	}
 
-	Json AudioEngine::mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch)
+	Json AudioEngine::mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch,
+		const std::function<void()>& started)
 	{
 		// Renders [start, end) and tail frames more of the targets, which have objects and paths, into their files:
 		// what they output, or with point, what their channel's strip has there (render in place and freeze). It plays
 		// from begin, at or before start, and leaves out what comes before start. The transport, its settings and the
 		// device are as before afterwards.
-		const auto exportRange = [this, job, batch, &project](CommandContext& context, std::vector<Target>& targets,
-									 time::Samples begin, time::Samples start, time::Samples end, time::Samples tail,
-									 const FileFormat& format, std::optional<RenderPoint> point)
+		const auto exportRange = [this, job, batch, &project, &started](CommandContext& context,
+									 std::vector<Target>& targets, time::Samples begin, time::Samples start,
+									 time::Samples end, time::Samples tail, const FileFormat& format,
+									 std::optional<RenderPoint> point)
 		{
 			require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
 			require(!m_transport.recording() && !m_transport.countingIn(), "stop recording first");
@@ -1364,6 +1373,16 @@ namespace gnubase::engine
 					uint64_t done = 0;
 					const uint64_t total = lead + static_cast<uint64_t>(end - start + tail) + longestLatency;
 					auto began = std::chrono::steady_clock::now();
+					bool starts = static_cast<bool>(started);
+					const auto startBefore = [&](uint64_t next) // the end of the next block
+					{
+						if (starts && next > lead)
+						{
+							starts = false;
+							started();
+						}
+					};
+					startBefore(m_device->format().blockSize);
 					render(total,
 						[&](uint32_t frames)
 						{
@@ -1381,6 +1400,7 @@ namespace gnubase::engine
 									0.8 * static_cast<double>(done) / static_cast<double>(total), "Rendering audio");
 							}
 							done += frames;
+							startBefore(done + m_device->format().blockSize);
 							// Real time: a block is ready when its last frame would have played, so the export takes
 							// as long as playback does; the clock starts where the paced part does. Cancelling stops
 							// the wait.
@@ -1791,17 +1811,19 @@ namespace gnubase::engine
 			for (const ObjectId slot : prepared->activeSlots)
 				require(renderer.m_slots->status(slot) == "active",
 					"the plugin " + slotName(prepared->project, slot) + " couldn't be made for the render");
+			if (live == nullptr)
+				return renderer.mixdown(prepared->parameters, prepared->project, &job, batch.get());
+			renderer.setMeterRms(static_cast<int>(settings.get(settings::g_meterRmsResolution)),
+				settings.get(settings::g_meterRmsAes17));
 			std::optional<ShownExport> shown;
-			if (live != nullptr)
-			{
-				renderer.setMeterRms(static_cast<int>(settings.get(settings::g_meterRmsResolution)),
-					settings.get(settings::g_meterRmsAes17));
-				const std::vector<RenderBus>& busses = prepared->snapshot.busses;
-				shown.emplace(*live, renderer,
-					std::any_of(busses.begin(), busses.end(), [](const RenderBus& bus) { return bus.mainMix; }),
-					opened);
-			}
-			return renderer.mixdown(prepared->parameters, prepared->project, &job, batch.get());
+			return renderer.mixdown(prepared->parameters, prepared->project, &job, batch.get(),
+				[&]
+				{
+					const std::vector<RenderBus>& busses = prepared->snapshot.busses;
+					shown.emplace(*live, renderer,
+						std::any_of(busses.begin(), busses.end(), [](const RenderBus& bus) { return bus.mainMix; }),
+						opened);
+				});
 		};
 	}
 

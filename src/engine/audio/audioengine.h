@@ -415,6 +415,7 @@ namespace gnubase::engine
 			// The channels that left a port, whose notes there end before the first block (MidiPorts::release).
 			std::vector<PortOutput> portReleases;
 			std::vector<int> mainPorts; // the first active main-mix hardware slot, for metering
+			int mainNode = -1;          // the main mix's bus, or -1, which an export's private engine meters
 			std::vector<float> monitorBuffer;
 			std::vector<float*> monitorAudio;
 			std::vector<int> monitorPorts; // consecutive channels in monitorAudio, in the main bus's format
@@ -475,7 +476,9 @@ namespace gnubase::engine
 		// given its result, to which it adds what it made. Checks settings.
 		static std::function<void(JobContext& job, Json& result)> afterExport(
 			const Json& settings, const Json& project, CommandContext& context);
-		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr);
+		// started is called before the block that the range starts in, after what plays before the range.
+		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr,
+			const std::function<void()>& started = {});
 		void rebuild(bool takeOverDelayLines = true);
 		// audio.setDevice with these parameters: opens the device, starts it if asked or if the one it replaces ran,
 		// falls back to the backend's default device (audio.fallbackDevice default) or the dummy device and saves the
@@ -698,7 +701,7 @@ namespace gnubase::engine
 		void routeDirectly(const RenderSnapshot& snapshot, const std::vector<std::vector<int>>& ports);
 		void stopMonitoringDirectly();
 		// Audio thread: the master meter and the loudness meter on the main mix's device channels.
-		void meterMainMix(const audio::DeviceBlock& block, const std::vector<int>& ports, bool playing) noexcept;
+		void meterMainMix(const audio::DeviceBlock& block, const Program& program, bool playing) noexcept;
 		// Audio thread: adds the test signal to the main mix's device channels while audio.testSignal has it on and the
 		// main mix is stereo.
 		void playTestSignal(const audio::DeviceBlock& block, const std::vector<int>& ports, bool stereo) noexcept;
@@ -860,6 +863,8 @@ namespace gnubase::engine
 			MeterFrame frame; // what readMeters reads of renderer
 		};
 		ExportMeters m_exportMeters;
+		// Command thread, as playback starts: with meter.resetOnStart the main mix's maxima that exports left go too.
+		void resetExportMaximaOnStart(); // metercommands.cpp
 		class ShownExport;
 		// The channels that mixdown.export renders from a point inside their strip while it renders, and where their
 		// audio goes; attachStrips taps their strips.

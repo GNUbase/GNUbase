@@ -834,6 +834,28 @@ TEST_CASE(
 	CHECK(rendered(instrument.channel, off, nothing) == Catch::Approx(0.5).margin(1e-4));
 	CHECK(rendered(mainMix, send(1, instrument.channel, -20.0), nothing) == Catch::Approx(0.55).margin(1e-4));
 
+	// An export's complete signal path is the same.
+	const auto exported = [&](ObjectId output)
+	{
+		run(client, "channel.set", {{"channel", source.channel}, {"output", output}, {"sends", off}});
+		const Json job = gnubase::test::waitForJob(client,
+			run(client, "mixdown.export",
+				{{"folder", dir.path().u8string()}, {"name", "path"}, {"channels", {source.channel}}, {"start", 0},
+					{"end", 4800}, {"sampleFormat", "float32"}, {"processing", "completeSignalPath"}})
+				.at("job")
+				.at("id")
+				.get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		const std::unique_ptr<AudioFileReader> reader =
+			AudioFileReader::open(job.at("result").at("files").at(0).at("path").get<std::string>());
+		std::vector<float> samples(static_cast<size_t>(reader->info().frames * reader->info().channels));
+		REQUIRE(reader->read(samples.data(), 4800) == 4800);
+		return samples.at(samples.size() / 2);
+	};
+	CHECK(exported(effect) == Catch::Approx(0.5).margin(1e-4));
+	CHECK(exported(instrument.channel) == Catch::Approx(0.5).margin(1e-4));
+
 	// A frozen track plays its freeze file: not in the render either.
 	const Json frozen = gnubase::test::waitForJob(client,
 		run(client, "track.freeze", {{"tracks", {host.track}}, {"tail", 0}}).at("job").at("id").get<uint64_t>());
