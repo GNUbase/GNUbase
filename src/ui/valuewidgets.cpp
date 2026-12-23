@@ -8,6 +8,7 @@
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
@@ -16,6 +17,7 @@
 #include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
+#include <RmlUi/Core/SystemInterface.h>
 
 #include <algorithm>
 #include <array>
@@ -37,6 +39,8 @@ namespace gnubase::ui
 		constexpr float g_dragRange = 200.0F;
 		// Shift makes drags, wheel turns and arrow keys this much finer.
 		constexpr float g_fine = 0.1F;
+		// How long after the last wheel turn the control counts as let go, in seconds: a wheel has no release.
+		constexpr double g_wheelRelease = 0.5;
 
 		// What a ValueControl hears to change its value or to end a gesture.
 		constexpr std::array<Rml::EventId, 6> g_gestureEvents = {Rml::EventId::Mousescroll, Rml::EventId::Mouseout,
@@ -56,9 +60,10 @@ namespace gnubase::ui
 		// value attribute and sends a change event with the value as a float and the gesture it belongs to as an
 		// integer: the changes of one drag, of wheel turns until the mouse leaves, of an arrow key until it is released
 		// and a typed value have the same gesture, and the next gesture has a higher one, so that a document can make
-		// each gesture one undo step (history.transaction's merge). The end of a gesture goes to the engine bindings
-		// (EngineBinding::gestureEnded) and as the event gestureend, with the gesture, to the document, which let go of
-		// the control for the automation it writes (#2873). During a drag it shows the drag's value: a value
+		// each gesture one undo step (history.transaction's merge). The end of a gesture, and for the wheel a pause
+		// after a turn, goes to the engine bindings (EngineBinding::gestureEnded) and as the event gestureend, with the
+		// gesture, to the document, which let go of the control for the automation it writes (#2873); turns after the
+		// pause take it again, still in the same gesture. During a drag it shows the drag's value: a value
 		// set meanwhile, such as the engine's answer to an earlier step, shows when the drag ends, unless the drag
 		// changed the value after it came (#716).
 		class ValueControl : public Rml::Element
@@ -74,7 +79,7 @@ namespace gnubase::ui
 			{
 				for (const Rml::EventId id : g_gestureEvents)
 					RemoveEventListener(id, &m_listener);
-				if (m_gesturing) // it went in the middle of a gesture
+				if (m_taken) // it went in the middle of a gesture
 					EngineBinding::gestureEnded(m_gesture);
 			}
 
@@ -101,7 +106,7 @@ namespace gnubase::ui
 				}
 				if (kind != Rml::EventId::Mousescroll || !active())
 					return;
-				change(value() - (event.GetParameter("wheel_delta_y", 0.0F) * step() * fineness(event)));
+				change(value() - (event.GetParameter("wheel_delta_y", 0.0F) * step() * fineness(event)), true, true);
 				event.StopPropagation(); // the wheel turns the widget, it doesn't scroll what's around it
 			}
 
@@ -178,8 +183,9 @@ namespace gnubase::ui
 
 			// Sets the value, within min and max unless within is false, and tells about it if it changed. A value
 			// outside them shows at the nearer end, from where a drag, the wheel or a key changes it: a change within
-			// them to that end isn't one.
-			void change(float to, bool within = true)
+			// them to that end isn't one. After a turn of the wheel, which has no release, the control is let go once
+			// no other change follows, as the mouse may rest on it.
+			void change(float to, bool within = true, bool wheel = false)
 			{
 				if (within)
 					to = std::clamp(to, std::min(minimum(), maximum()), std::max(minimum(), maximum()));
@@ -197,6 +203,14 @@ namespace gnubase::ui
 					m_gesture = ++g_lastGesture;
 					m_gesturing = true;
 				}
+				m_taken = true;
+				m_turned.reset();
+				if (wheel && !m_dragging)
+				{
+					m_turned = Rml::GetSystemInterface()->GetElapsedTime();
+					if (GetContext() != nullptr)
+						GetContext()->RequestNextUpdate(g_wheelRelease);
+				}
 				Rml::Dictionary parameters;
 				parameters["value"] = to;
 				parameters["gesture"] = m_gesture;
@@ -211,7 +225,27 @@ namespace gnubase::ui
 			// The next change starts another gesture.
 			void endGesture()
 			{
-				if (!std::exchange(m_gesturing, false))
+				m_gesturing = false;
+				letGo();
+			}
+
+			void OnUpdate() override
+			{
+				Rml::Element::OnUpdate();
+				if (!m_turned)
+					return;
+				const double left = *m_turned + g_wheelRelease - Rml::GetSystemInterface()->GetElapsedTime();
+				if (left <= 0.0)
+					letGo(); // the gesture goes on: later turns are the same undo step
+				else if (GetContext() != nullptr)
+					GetContext()->RequestNextUpdate(left);
+			}
+
+			// Tells that the control isn't held any more.
+			void letGo()
+			{
+				m_turned.reset();
+				if (!std::exchange(m_taken, false))
 					return;
 				EngineBinding::gestureEnded(m_gesture);
 				Rml::Dictionary parameters;
@@ -273,6 +307,8 @@ namespace gnubase::ui
 			bool m_changing = false;           // it sets its value itself
 			int m_gesture = 0;                 // the gesture of the last change
 			bool m_gesturing = false;          // the next change belongs to it
+			bool m_taken = false;              // the gesture holds the control
+			std::optional<double> m_turned;    // when the wheel last turned it, until it is let go
 
 		protected:
 			widgets::Listener m_listener{[this](Rml::Event& event) { listen(event); }};
@@ -526,7 +562,7 @@ namespace gnubase::ui
 				if (arrow)
 					steps = key == Rml::Input::KI_UP ? 1.0F : -1.0F;
 				const std::optional<float> typed = m_typed ? parse(m_input->GetValue()) : std::nullopt;
-				change(typed.value_or(value()) + (steps * step() * fineness(event)));
+				change(typed.value_or(value()) + (steps * step() * fineness(event)), true, !arrow);
 				m_input->SetValue(format(value(), decimals()));
 				m_typed = false; // after SetValue, as in startEditing
 				m_input->Select();
