@@ -69,7 +69,7 @@ jobs:
           - { name: windows-x64, runner: windows-2025, preset: windows-x64-ninja, arch: x64, cache: 800M }
           - { name: linux-x64-gcc, runner: ubuntu-24.04, preset: linux-gcc, cache: 1500M }
           # ponytail: paused while many pull requests are open at once, so each run takes fewer of GitHub's 20 concurrent
-          # jobs; Clang still builds in the sanitizer and clang-tidy jobs. macOS builds only in ui-macos.yml, after a
+          # jobs; Clang still builds in the sanitizer and no-test-plugins jobs. macOS builds only in ui-macos.yml, after a
           # merge, and only the arm64 slice of gnubase-tests without the test plugins, running only the ui tests. A
           # macOS-only failure there (Objective-C++, libc++, Metal) passes every pull request check and first fails on
           # main, where tools/report-ci-failure.sh opens an issue for it. A macOS-only failure anywhere else fails

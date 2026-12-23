@@ -43,8 +43,9 @@ if not found:
 print(f"clang-tidy on {mine} of {found} files (shard {share})", file=sys.stderr)
 EOF
 
-# One clang-tidy per hardware thread; each prints its findings in one piece when it's done.
-xargs -0 -r -P "$(getconf _NPROCESSORS_ONLN)" -n 1 bash -c \
+# One clang-tidy per hardware thread, or as many as tools/ci-local.sh gives each build;
+# each prints its findings in one piece when it's done.
+xargs -0 -r -P "${CMAKE_BUILD_PARALLEL_LEVEL:-$(getconf _NPROCESSORS_ONLN)}" -n 1 bash -c \
 	'out=$(eval "$0" 2>&1); status=$?; [ $status -eq 0 ] || printf "%s\n" "$out"; exit $((status != 0))' < "$commands"
 status=$?
 [ $status -eq 0 ] && echo "No findings." && exit 0
