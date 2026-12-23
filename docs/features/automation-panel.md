@@ -81,7 +81,9 @@ which `automation.get` and `automation.set` carry too, act in the engine since #
   Jump, Reveal Parameter on Write: checkboxes.
 - Last Touched Parameter: a list of Off, Show at Top and Show on Next Automation Track (`lastTouchedParameter`).
 - Return Time in seconds (0 to 10), Reduction Level in percent (0 to 100, default 50) and Spike Detection Range in
-  milliseconds (0 to 200): text fields, sent as numbers when they parse and the engine accepts them.
+  milliseconds (0 to 200): text fields, sent when Enter is pressed or the field loses the focus, not while typing (#2963).
+  Enter and Escape take the focus out of the field, so that Space starts playback again; Escape, and text that isn't a
+  number or that the engine refuses, bring the setting back.
 - Freeze Trim: a list of Manually, On Pass End and On Leaving Trim Mode (`freezeTrim`).
 
 They are the project's ("general automation adjustments for your project", p. 893): saved with it (in GNUbase's
@@ -131,11 +133,12 @@ options Show Data on Tracks and Reveal Parameter on Write, which act in the pane
 - `tests/automationpanel_ui_tests.cpp`: F6, the Project menu and the toolbar's Open Automation Panel button, in its
   Automation Mode section hidden by default, open the panel in the right zone; the section's Automation Follows Events
   toggle and Global Automation Mode menu setting `followsEvents` and `writeMode` and showing a change from another
-  client; the horizontal and vertical views and the two pages, kept in `ui.automationPanel`; the Operations page's write
-  mode, Trim and Fill buttons under a Fill heading showing and changing the settings and following a change from another
-  client; the Settings page showing and changing the settings, a refused value shown as the setting is again, an engine
-  change and a new project's settings showing in the panel; the Automation Functions menu deleting all automation in one
-  undo step, undone and redone, filling the selected tracks' gaps with the value before them or the current value, and
+  client; the horizontal and vertical views and the two pages, kept in `ui.automationPanel`; the Operations page's
+  write mode, Trim and Fill buttons under a Fill heading showing and changing the settings and following a change from
+  another client; the Settings page showing and changing the settings, a refused value shown as the setting is again,
+  decimals typed one key at a time, Enter and Escape leaving the number fields so that Space plays, an engine change
+  and a new project's settings showing in the panel; the Automation Functions menu deleting all automation in one undo
+  step, undone and redone, filling the selected tracks' gaps with the value before them or the current value, and
   freezing the trim curves of every track, selected or not, in one undo step that undo takes back, and of the selected
-  tracks only; the parameter selector's touched parameters at the top, Append Automation Track showing the last touched
-  one with `nextAutomationTrack`, and Show at Top moving the touched parameter's automation track to the top.
+  tracks only; the parameter selector's touched parameters at the top, Append Automation Track showing the last
+  touched one with `nextAutomationTrack`, and Show at Top moving the touched parameter's automation track to the top.

@@ -110,8 +110,8 @@ a hint and Add Drum Track (`#drum-add-track`, p. 146), which opens the Add Track
   input transformer, MIDI modifiers and MIDI effects would make of the note (#1614). The note ends where the button
   goes up, also outside the panel, when the mouse leaves the window, and when the panel goes, as the key editor's
   keyboard's does. It opens on the third group, with the kick.
-- **Pad tools**, in the toolbar too: the selected pad's name (`#drum-pad-name`, Rename Pad when Enter is pressed or the
-  field loses the focus), Set Color (`#drum-pad-color`, a drop-down list of No Color and the project's color set, the 16
+- **Pad tools**, in the toolbar too: the selected pad's name (`#drum-pad-name`, Rename Pad when Enter is pressed, which
+  leaves the field, or it loses the focus; Escape leaves it without a new name), Set Color (`#drum-pad-color`, a drop-down list of No Color and the project's color set, the 16
   colors of the factory set in a new project, [colors.md](colors.md), and a color the set doesn't have, from a track
   preset of another project or a set edited since, as an option of its own named by its code), Load (`#drum-load`, a
   file dialog, then `drum.loadPad` with `path`), Copy, Cut, Paste (`drum.copyPad`) and Reset (`drum.resetPad`). A file
