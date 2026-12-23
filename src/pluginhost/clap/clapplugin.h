@@ -3,6 +3,7 @@
 
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
+#include "pluginhost/noteconverter.h"
 
 #include <clap/clap.h>
 
@@ -10,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -188,6 +190,7 @@ namespace gnubase::pluginhost::clap
 		bool hostMenuCanPopup() const noexcept;
 		bool hostMenuPopup(const clap_context_menu_target_t* target, int32_t x, int32_t y) noexcept;
 		bool trackInfo(clap_track_info_t& info) const noexcept;
+		void log(clap_log_severity severity, const char* message) const noexcept;
 
 	private:
 		// An input event for the plugin, in CLAP's layout.
@@ -215,6 +218,14 @@ namespace gnubase::pluginhost::clap
 			DeferredVoiceInfo = 32,
 		};
 
+		// A note input port: whether it takes MIDI 2.0 packets, and what turns its notes into MIDI if it takes no
+		// notes.
+		struct NoteInput
+		{
+			bool midi2 = false;
+			std::optional<NoteConverter> converter;
+		};
+
 		// While an [audio] call runs: the calling thread is the instance's audio thread.
 		class AudioScope;
 
@@ -229,6 +240,10 @@ namespace gnubase::pluginhost::clap
 		void toClapTransport(const plugin::TransportSegment& segment, clap_event_transport_t& transport) const noexcept;
 		bool takeOutput(const clap_event_header_t& event) noexcept;
 		static int16_t notePort(int16_t port) noexcept;
+		// Asks for the note input ports' dialects, which stay the same while the plugin is active.
+		void readNoteInputs();
+		// The port that an event with this note port goes to, or null if the plugin has none.
+		NoteInput* noteInput(int16_t port) noexcept;
 
 		std::shared_ptr<const Module> m_module; // keeps the plugin's code loaded
 		plugin::Descriptor m_descriptor;
@@ -279,7 +294,8 @@ namespace gnubase::pluginhost::clap
 		bool m_active = false;
 		std::atomic<bool> m_processing{false};
 		std::atomic<bool> m_activatableWhileProcessing{false}; // asked on the main thread in activate()
-		bool m_midi2Input = false; // the first note input port takes MIDI 2.0 packets, asked in activate()
+		std::vector<NoteInput> m_noteInputs;
+		plugin::EventList m_converted; // what a port's converter makes of one event; no memory without converters
 		double m_sampleRate = 0.0;
 		std::vector<clap_audio_buffer_t> m_inputs;
 		std::vector<clap_audio_buffer_t> m_outputs;

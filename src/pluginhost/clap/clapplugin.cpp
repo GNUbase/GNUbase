@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pluginhost/clap/clapplugin.h"
 
+#include "platform/log.h"
 #include "plugin/remote/protocol.h"
 
 #include <algorithm>
@@ -563,9 +564,15 @@ namespace gnubase::pluginhost::clap
 			ClapPlugin::host(host).presetLoaded();
 		}
 
+		void hostLog(const clap_host_t* host, clap_log_severity severity, const char* message) noexcept
+		{
+			ClapPlugin::host(host).log(severity, message);
+		}
+
 		const clap_host_preset_load_t g_hostPresetLoad = {hostPresetError, hostPresetLoaded};
 		const clap_host_timer_support_t g_hostTimers = {registerTimer, unregisterTimer};
 		const clap_host_track_info_t g_hostTrackInfo = {trackInfo};
+		const clap_host_log_t g_hostLog = {hostLog};
 #ifndef _WIN32
 		// POSIX file descriptors don't exist on Windows, so the host offers neither the extension nor the watches
 		// there.
@@ -756,13 +763,7 @@ namespace gnubase::pluginhost::clap
 		m_inputs.assign(audioPortCount(true), clap_audio_buffer_t{});
 		m_outputs.assign(audioPortCount(false), clap_audio_buffer_t{});
 		m_sampleRate = sampleRate;
-		m_midi2Input = false;
-		if (m_notePorts != nullptr)
-		{
-			clap_note_port_info_t port{};
-			if (m_notePorts->get(m_plugin, 0, true, &port))
-				m_midi2Input = (port.supported_dialects & CLAP_NOTE_DIALECT_MIDI2) != 0;
-		}
+		readNoteInputs();
 		if (!m_plugin->activate(m_plugin, sampleRate, minFrames, maxFrames))
 			return false;
 		m_active = true;
@@ -811,6 +812,9 @@ namespace gnubase::pluginhost::clap
 	{
 		if (!m_active)
 			return;
+		for (NoteInput& port : m_noteInputs)
+			if (port.converter)
+				port.converter->reset();
 		const AudioScope scope(*this);
 		m_plugin->reset(m_plugin);
 	}
@@ -945,8 +949,24 @@ namespace gnubase::pluginhost::clap
 			while (segment < segmentCount && segments[segment].offset <= event.offset)
 				addTransport(segments[segment++]);
 			const bool param = event.type == plugin::EventType::ParamValue || event.type == plugin::EventType::ParamMod;
-			if (!paramsOnly || param)
+			if (paramsOnly && !param)
+				continue;
+			NoteInput* port = param || event.type == plugin::EventType::Sysex ? nullptr : noteInput(event.port);
+			if (port == nullptr || !port->converter)
+			{
 				addEvent(event, events);
+				continue;
+			}
+			m_converted.clear();
+			port->converter->convert(event, m_converted);
+			for (const plugin::Event& converted : m_converted)
+			{
+				// The last places are for what one event stays one event, above all the ends of notes.
+				const uint32_t status = converted.type == plugin::EventType::Midi ? converted.data[0] & 0xF0U
+																				  : (converted.data[0] >> 16) & 0xF0U;
+				if (status == 0x80U || m_inCount + g_maxInputEvents + NoteConverter::g_maxVoices < m_in.size())
+					addEvent(converted, m_converted);
+			}
 		}
 		while (segment < segmentCount)
 			addTransport(segments[segment++]);
@@ -966,7 +986,8 @@ namespace gnubase::pluginhost::clap
 		{
 			const uint8_t attributeType =
 				event.type == plugin::EventType::NoteOn ? plugin::noteAttributeType(event) : 0;
-			if (attributeType != 0 && m_midi2Input)
+			const NoteInput* port = noteInput(event.port);
+			if (attributeType != 0 && port != nullptr && port->midi2)
 			{
 				// A MIDI 2.0 note-on attribute goes in a MIDI 2.0 note-on packet (#1862).
 				const uint32_t velocity =
@@ -1178,6 +1199,36 @@ namespace gnubase::pluginhost::clap
 	int16_t ClapPlugin::notePort(int16_t port) noexcept
 	{
 		return port < 0 ? int16_t{0} : port;
+	}
+
+	void ClapPlugin::readNoteInputs()
+	{
+		m_noteInputs.clear();
+		bool converts = false;
+		for (uint32_t i = 0; i < notePortCount(true); ++i)
+		{
+			plugin::NotePortInfo info;
+			NoteInput& port = m_noteInputs.emplace_back();
+			if (!notePortInfo(true, i, info))
+				continue;
+			port.midi2 = (info.dialects & plugin::NotePortInfo::Midi2) != 0;
+			const plugin::NotePortInfo::Dialect dialect = noteDialect(info.dialects, info.preferred);
+			if (dialect == plugin::NotePortInfo::Notes)
+				continue;
+			port.converter.emplace(dialect);
+			converts = true;
+		}
+		if (!converts)
+			return;
+		m_converted = plugin::EventList(NoteConverter::g_maxOutputs, 0, 0);
+		// A note's start is four messages in MPE; the rest of the room is for what fillInput() keeps it for.
+		m_in.resize((g_maxInputEvents * 5) + NoteConverter::g_maxVoices);
+	}
+
+	ClapPlugin::NoteInput* ClapPlugin::noteInput(int16_t port) noexcept
+	{
+		const auto index = static_cast<size_t>(notePort(port));
+		return index < m_noteInputs.size() ? &m_noteInputs[index] : nullptr;
 	}
 
 	// ---- Audio and note ports ----
@@ -1863,7 +1914,7 @@ namespace gnubase::pluginhost::clap
 			{CLAP_EXT_AMBISONIC_COMPAT, &g_hostAmbisonic}, {CLAP_EXT_NOTE_PORTS, &g_hostNotePorts},
 			{CLAP_EXT_GUI, &g_hostGui}, {CLAP_EXT_TIMER_SUPPORT, &g_hostTimers},
 			{CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad}, {CLAP_EXT_TRACK_INFO, &g_hostTrackInfo},
-			{CLAP_EXT_TRACK_INFO_COMPAT, &g_hostTrackInfo}};
+			{CLAP_EXT_TRACK_INFO_COMPAT, &g_hostTrackInfo}, {CLAP_EXT_LOG, &g_hostLog}};
 		for (const auto& [name, extension] : extensions)
 		{
 			if (std::strcmp(id, name) == 0)
@@ -1882,6 +1933,25 @@ namespace gnubase::pluginhost::clap
 	bool ClapPlugin::isAudioThread() const noexcept
 	{
 		return g_audioPlugin == this;
+	}
+
+	void ClapPlugin::log(clap_log_severity severity, const char* message) const noexcept
+	{
+		if (message == nullptr)
+			return;
+		logging::Level level = logging::Level::Error;
+		if (severity == CLAP_LOG_DEBUG)
+			level = logging::Level::Debug;
+		else if (severity == CLAP_LOG_INFO)
+			level = logging::Level::Info;
+		else if (severity == CLAP_LOG_WARNING)
+			level = logging::Level::Warning;
+		const char* blame = "";
+		if (severity == CLAP_LOG_HOST_MISBEHAVING)
+			blame = "the host misbehaves: ";
+		else if (severity == CLAP_LOG_PLUGIN_MISBEHAVING)
+			blame = "the plugin misbehaves: ";
+		logging::write(level, "{}: {}{}", m_descriptor.name, blame, message);
 	}
 
 	bool ClapPlugin::trackInfo(clap_track_info_t& info) const noexcept
