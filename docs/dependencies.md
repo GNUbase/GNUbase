@@ -49,6 +49,7 @@ Used unchanged, pinned to an upstream release tag.
 | `ext/Catch2` | [catchorg/Catch2](https://github.com/catchorg/Catch2) | `v3.16.1` |
 | `ext/json` | [nlohmann/json](https://github.com/nlohmann/json) | `v3.12.0` |
 | `ext/dr_libs` | [mackron/dr_libs](https://github.com/mackron/dr_libs) | `wav-0.14.5` (also has dr_flac 0.13.3 and dr_mp3 0.7.3) |
+| `ext/faad2` | [knik0/faad2](https://github.com/knik0/faad2) | `2.11.4` |
 | `ext/stb` | [nothings/stb](https://github.com/nothings/stb) | commit `003501f` (stb_vorbis 1.22); stb has no release tags |
 | `ext/flac` | [xiph/flac](https://github.com/xiph/flac) | `1.5.0` |
 | `ext/r8brain` | [avaneev/r8brain-free-src](https://github.com/avaneev/r8brain-free-src) | `version-6.5` |

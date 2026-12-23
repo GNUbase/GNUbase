@@ -23,6 +23,7 @@ namespace gnubase::engine
 		Flac,
 		OggVorbis,
 		Mp3,
+		Aac, // in an M4A or MP4 container, or as an ADTS stream
 	};
 
 	// How samples are stored. Lossy formats decode to Float32.
@@ -124,8 +125,8 @@ namespace gnubase::engine
 	class AudioFileReader
 	{
 	public:
-		// Recognizes WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis and MP3 by their content, whatever the file is called.
-		// Throws AudioFileError.
+		// Recognizes WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis, MP3 and AAC (M4A, MP4 and ADTS) by their content,
+		// whatever the file is called. Throws AudioFileError.
 		static std::unique_ptr<AudioFileReader> open(const std::string& path);
 
 		virtual ~AudioFileReader() = default;

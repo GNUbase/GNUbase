@@ -218,7 +218,7 @@ MIDI ports are OS abstractions in `src/platform/midi` (`port.h`), next to the au
 
 ## Audio files and disk streaming
 
-- `AudioFileReader` and `AudioFileWriter` (`src/engine/audiofile`) read WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis and MP3, and write WAV (also BWF and RF64), AIFF and FLAC (#17). Formats are recognized by content; paths are UTF-8 everywhere.
+- `AudioFileReader` and `AudioFileWriter` (`src/engine/audiofile`) read WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis, MP3 and AAC (M4A, MP4 and ADTS, #1872), and write WAV (also BWF and RF64), AIFF and FLAC (#17). Formats are recognized by content; paths are UTF-8 everywhere.
 - The audio thread never touches files. A `DiskStream` holds blocks of frames, allocated once, that pass between a disk thread (`DiskStreamer`) and the audio thread through lock-free queues; the disk threads keep them filled ahead of playback, each stream filled by one of them at a time. `read()` never waits: missing frames are silence and count as dropouts, and later frames stay at their time.
 - A seek starts a new generation of blocks: the disk thread takes back the older ones and reads from the new position, and the audio thread ignores blocks of older generations. `ready()` says when the buffer is full again, and `full()` when it also holds again every block the audio thread gave back since; offline rendering waits for `full()` before every block.
 - Files at another sample rate are converted by the disk thread with r8brain-free-src (`Resampler`). After a seek, reading starts early enough for the filters and on the same frame grid as from the start, so the output is the same as when playing through. `media.convert` writes a converted copy, for importing at the project's sample rate.
