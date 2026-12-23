@@ -521,6 +521,25 @@ TEST_CASE("MIDI > Transpose Setup transposes by semitones and corrects to a scal
 	CHECK(f.app.waitUntil([&] { return f.elements("#midi-function").empty(); }));
 }
 
+TEST_CASE("MIDI > Freeze MIDI Modifiers freezes the selected tracks' modifiers into their parts", "[ui]")
+{
+	// #737, reference manual p. 1103: of the selected track, whatever part is selected.
+	Fixture f;
+	const Json channel = f.app.call("project.get").at("tracks")[0].at("channel");
+	f.app.call("channel.set", {{"channel", channel}, {"modifiers", {{"transpose", 5}}}});
+	f.app.appUi().trackList()->select({});
+	CHECK(!f.app.keys().canRun("midi.freezeModifiersSelected", f.app.main(), nullptr));
+	f.app.appUi().trackList()->select({f.track});
+	const size_t before = f.steps();
+	f.menu("midi.freezeModifiersSelected");
+	CHECK(f.are("pitch", {65, 69, 72}));
+	CHECK(f.steps() == before + 1);
+	const Json channels = f.app.call("project.get").at("channels");
+	for (const Json& each : channels)
+		if (each.at("id") == channel)
+			CHECK(each.at("modifiers").at("transpose") == 0);
+}
+
 TEST_CASE("MIDI > Functions > Restrict Polyphony limits the voices", "[ui]")
 {
 	Fixture f;

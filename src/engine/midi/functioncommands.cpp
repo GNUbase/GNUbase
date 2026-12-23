@@ -196,6 +196,30 @@ namespace gnubase::engine::midi
 			return announce(project, merge(project, settings), context);
 		}
 
+		Json runFreezeModifiers(Project& project, CommandContext& context)
+		{
+			PartChanges changes;
+			std::set<ObjectId> tracks;
+			for (const ObjectId id : context.parameters().at("tracks").get<std::vector<ObjectId>>())
+			{
+				const Track& track = noteTrack(project, id, "track " + std::to_string(id));
+				require(tracks.insert(id).second, "track " + std::to_string(id) + " is named twice");
+				require(!track.frozen, track.name + " is frozen: unfreeze it to freeze its MIDI modifiers");
+			}
+			require(!tracks.empty(), "tracks must name at least one track");
+			for (const ObjectId id : tracks)
+			{
+				const Channel& channel = project.channels.at(project.trackById.at(id).channel);
+				const Json before = toJson(channel);
+				const PartChanges frozen = freezeModifiers(project, id);
+				changes.changedParts.insert(
+					changes.changedParts.end(), frozen.changedParts.begin(), frozen.changedParts.end());
+				if (Json after = toJson(channel); after != before)
+					context.emit("channel.changed", {{"channel", std::move(after)}});
+			}
+			return announce(project, changes, context);
+		}
+
 		Json runDissolve(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -776,6 +800,23 @@ namespace gnubase::engine::midi
 					returns,
 				objectSchema({{"parts", ids}}, {"parts"}), changesResult, false},
 			"Bounce MIDI", runBounce);
+		model.addEdit(engine,
+			{"midi.freezeModifiers", 1,
+				"Freezes the MIDI modifiers of MIDI and instrument tracks: writes what their parts play into the "
+				"parts' "
+				"notes and controllers and sets back what played it, so that the parts sound the same. That is the "
+				"tracks' MIDI modifiers (channel.set modifiers, with the random values playback draws), their MIDI "
+				"insert effects below the divider (midiInserts), which are switched off, their program and bank, which "
+				"become a program change at the start of the first part unless it has one there, the parts' transpose "
+				"and velocity, and the notes' play probability and velocity variance. Notes and controllers are "
+				"written as midi.merge writes them with includeInserts, with new ids; the parts keep their root keys "
+				"and Global Transpose settings, but one whose transposed notes don't fit 0-127 becomes Independent. A "
+				"pattern event becomes an ordinary part and a shared copy leaves its copies. Muted parts, bypassed "
+				"modifiers and inserts, MIDI sends and parts that play as they are stay as they are, and events that "
+				"don't play, as they lie outside their part or are muted on a track with inserts, stay unchanged." +
+					returns,
+				objectSchema({{"tracks", ids}}, {"tracks"}), changesResult, false},
+			"Freeze MIDI modifiers", runFreezeModifiers);
 		model.addEdit(engine,
 			{"midi.extractAutomation", 1,
 				"Moves the continuous controllers of MIDI parts (as midi.deleteContinuousControllers takes them) into "

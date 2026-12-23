@@ -1493,7 +1493,11 @@ namespace gnubase::engine::midi
 		std::map<LaneKey, Ticks> chasedAt;
 		const TrackPitches destinationPitches(project, settings.destination); // a new track maps nothing
 		const auto merged = [&](const MidiPart& part)
-		{ return !part.mute && std::find(tracks.begin(), tracks.end(), part.track) != tracks.end(); };
+		{
+			return settings.into != 0
+				? part.id == settings.into
+				: !part.mute && std::find(tracks.begin(), tracks.end(), part.track) != tracks.end();
+		};
 		// The MIDI effects that play into the merged part, by track (#954, p. 1120): with Include Inserts the inserts,
 		// with Include Sends the sends, which play the notes before the modifiers and the inserts with Pre, the notes
 		// without the modifiers then in unmodified.
@@ -1611,6 +1615,9 @@ namespace gnubase::engine::midi
 			{
 				std::vector<std::pair<Controller, ObjectId>> points;
 				if (written.curve != ControllerCurve::Ramp || !canCurve(written.type))
+					return points;
+				// Written back into its part the ramp stays one, but its notes can move the keys of poly pressure.
+				if (settings.into != 0 && written.type != ControllerType::PolyPressure)
 					return points;
 				const auto source = rampFrom.find(&event);
 				if (source == rampFrom.end())
@@ -2065,6 +2072,38 @@ namespace gnubase::engine::midi
 			[&](const auto& a, const auto& b) { return order(a.first) < order(b.first); });
 
 		PartChanges changes;
+		if (settings.into != 0)
+		{
+			// One source part, so one new part, whose events replace the source's.
+			MidiPart& part = project.midiParts.at(settings.into);
+			const Ticks from = partStart(project, part);
+			auto& [setting, notes] = groups.front();
+			part.shared = 0;
+			part.notes.clear();
+			part.controllers.clear();
+			part.pattern = 0;
+			part.patternOffset = 0;
+			part.transpose = 0;
+			part.velocity = 0;
+			part.rootKey = setting.global.rootKey;
+			part.independent = setting.global.independent;
+			for (Note& note : notes)
+			{
+				note.id = project.newId();
+				note.position -= from;
+				part.notes[note.id] = note;
+			}
+			for (const auto& [pressedSetting, pressed] : pressing)
+				controllers.insert(controllers.end(), pressed.begin(), pressed.end());
+			for (Controller& controller : controllers)
+			{
+				controller.id = project.newId();
+				controller.position -= from;
+				part.controllers[controller.id] = controller;
+			}
+			changes.changedParts.push_back(part.id);
+			return changes;
+		}
 		ObjectId destination = settings.destination;
 		if (destination == 0)
 		{
@@ -2171,6 +2210,90 @@ namespace gnubase::engine::midi
 			}
 			changes.addedParts.push_back(part.id);
 			project.midiParts[part.id] = std::move(part);
+		}
+		return changes;
+	}
+
+	PartChanges freezeModifiers(Project& project, ObjectId track)
+	{
+		PartChanges changes;
+		Channel& channel = project.channels.at(project.trackById.at(track).channel);
+		const Modifiers modifiers = trackModifiers(project, track);
+		const bool inserts = !playingEffects(channel.midiInserts, true).empty();
+		MidiPart* first = nullptr;
+		std::vector<ObjectId> parts;
+		for (auto& [id, part] : project.midiParts)
+		{
+			if (part.track != track || part.mute)
+				continue;
+			parts.push_back(id);
+			if (first == nullptr || partStart(project, part) < partStart(project, *first))
+				first = &part;
+		}
+		for (const ObjectId id : parts)
+		{
+			const MidiPart before = project.midiParts.at(id);
+			const std::map<ObjectId, Note> played = playedNotes(project, before);
+			if (!inserts && modifiers == Modifiers() && before.transpose == 0 && before.velocity == 0 &&
+				std::none_of(played.begin(), played.end(), [](const auto& note)
+					{ return note.second.probability < 1.0 || note.second.velocityVariance > 0.0; }))
+				continue;
+			const Ticks length = lengthInTicks(project, before);
+			MergeSettings settings;
+			settings.start = project.tempo.toSamples(partStart(project, before), project.sampleRate);
+			settings.end = project.tempo.toSamples(partEnd(project, before), project.sampleRate) + 1;
+			settings.tracks = {track};
+			settings.destination = track;
+			settings.includeInserts = true;
+			settings.into = id;
+			merge(project, settings);
+			// What didn't play, and so isn't in what was merged, stays: events outside the part and muted ones.
+			MidiPart& part = project.midiParts.at(id);
+			const auto hidden = [length](Ticks position) { return position < 0 || position >= length; };
+			for (auto [noteId, note] : before.notes)
+				if (before.pattern == 0 && (hidden(note.position) || (inserts && note.mute)))
+				{
+					note.id = project.newId();
+					part.notes[note.id] = note;
+				}
+			for (auto [controllerId, controller] : before.controllers)
+				if (hidden(controller.position) ||
+					(controller.muted && controller.type != ControllerType::Articulation))
+				{
+					controller.id = project.newId();
+					part.controllers[controller.id] = controller;
+				}
+			changes.changedParts.push_back(id);
+		}
+		if (!channel.modifiers.bypass)
+			channel.modifiers = Modifiers();
+		if (inserts)
+			for (size_t slot = channel.midiInserts.divider; slot < channel.midiInserts.slots.size(); ++slot)
+				if (!channel.midiInserts.slots[slot].effect.empty())
+					channel.midiInserts.slots[slot].on = false;
+		if (first != nullptr && channel.program)
+		{
+			Controller program;
+			program.type = ControllerType::Program;
+			program.number = static_cast<uint16_t>(*channel.program);
+			program.value = channel.bank ? static_cast<uint32_t>(*channel.bank) : g_noBank;
+			program.channel = static_cast<uint8_t>(channel.midiChannel.value_or(0));
+			// One that the part has at its start plays after the track's and wins.
+			if (std::none_of(first->controllers.begin(), first->controllers.end(),
+					[&program](const auto& each)
+					{
+						const Controller& other = each.second;
+						return other.type == ControllerType::Program && other.position == 0 && !other.muted &&
+							other.channel == program.channel;
+					}))
+			{
+				detach(project, *first);
+				program.id = project.newId();
+				first->controllers[program.id] = program;
+				addUnique(changes.changedParts, first->id);
+			}
+			channel.program.reset();
+			channel.bank.reset();
 		}
 		return changes;
 	}

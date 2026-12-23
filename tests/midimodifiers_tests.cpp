@@ -933,3 +933,174 @@ TEST_CASE("poly pressure on a track with a MIDI channel of its own presses its n
 	run(track.client, "channel.set", {{"channel", track.channel}, {"midiChannel", 3}});
 	CHECK(pressedKeys(track) == std::vector<int>{65});
 }
+
+namespace
+{
+	// What a note plays: its start, end, pitch, velocity and channel.
+	std::vector<std::vector<int64_t>> sounding(ModifiedTrack& track)
+	{
+		std::vector<std::vector<int64_t>> notes;
+		for (const RenderNote& note : track.notes())
+			notes.push_back({note.start, note.end, note.pitch, note.velocity, note.channel});
+		std::sort(notes.begin(), notes.end());
+		return notes;
+	}
+
+	Json partOf(ModifiedTrack& track, ObjectId id)
+	{
+		const Json project = run(track.client, "project.get");
+		for (const Json& part : project.at("midiParts"))
+			if (part.at("id") == id)
+				return part;
+		return nullptr;
+	}
+
+	Json channelOf(ModifiedTrack& track)
+	{
+		const Json project = run(track.client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == track.channel)
+				return channel;
+		return nullptr;
+	}
+
+	Json freeze(ModifiedTrack& track)
+	{
+		return run(track.client, "midi.freezeModifiers", {{"tracks", {track.track}}});
+	}
+}
+
+TEST_CASE("Freeze MIDI Modifiers writes what the parts play into them and resets the modifiers (#737)", "[integration]")
+{
+	// Reference manual pp. 1103-1104.
+	ModifiedTrack track;
+	const Json defaults = channelOf(track).at("modifiers");
+	track.add({{60, 100}, {64, 80}, {67, 60}});
+	press(track, track.part, {{0, 60}, {1, 64}});
+	const ObjectId second = track.addPart(4 * g_beatTicks);
+	track.add({{48, 90}, {50, 90}}, second);
+	const ObjectId muted = track.addPart(8 * g_beatTicks);
+	track.add({{40, 90}}, muted);
+	run(track.client, "midiPart.set", {{"part", second}, {"transpose", 2}, {"velocity", 7}});
+	run(track.client, "midiPart.set", {{"part", muted}, {"transpose", 3}});
+	run(track.client, "event.set", {{"events", {muted}}, {"mute", true}});
+	// Beyond the second part's end, so that it doesn't play.
+	run(track.client, "note.add",
+		{{"part", second},
+			{"notes", {{{"position", 5 * g_beatTicks}, {"length", g_beatTicks}, {"pitch", 30}, {"velocity", 0.5}}}}});
+	track.modify(
+		{{"transpose", 3}, {"velocityShift", -10}, {"velocityCompression", {3, 4}}, {"lengthCompression", {1, 2}},
+			{"random",
+				{{{"target", "position"}, {"minimum", 0}, {"maximum", g_beatTicks / 4}},
+					{{"target", "pitch"}, {"minimum", -5}, {"maximum", 5}}}}});
+	const std::vector<std::vector<int64_t>> played = sounding(track);
+	const std::vector<int> pressed = pressedKeys(track);
+	REQUIRE(played.size() == 5);
+	const Json before = run(track.client, "project.get");
+
+	const Json result = freeze(track);
+	CHECK(result.at("changedParts") == Json({track.part, second}));
+	CHECK(sounding(track) == played);
+	CHECK(pressedKeys(track) == pressed);
+	CHECK(channelOf(track).at("modifiers") == defaults);
+	CHECK(partOf(track, second).at("transpose") == 0);
+	CHECK(partOf(track, second).at("velocity") == 0);
+	CHECK(partOf(track, muted).at("transpose") == 3);
+	// The note that doesn't play stays as it is.
+	const Json notes = partOf(track, second).at("notes");
+	REQUIRE(notes.size() == 3);
+	CHECK(std::any_of(notes.begin(), notes.end(),
+		[](const Json& note) { return note.at("position") == 5 * g_beatTicks && note.at("pitch") == 30; }));
+
+	// Nothing is left to freeze, and one undo step takes it back.
+	CHECK(freeze(track).at("changedParts").empty());
+	CHECK(run(track.client, "history.get").at("steps").back().at("action") == "Freeze MIDI modifiers");
+	run(track.client, "history.undo");
+	CHECK(run(track.client, "project.get") == before);
+}
+
+TEST_CASE("Freeze MIDI Modifiers plays the MIDI inserts below the divider into the parts (#737)", "[integration]")
+{
+	ModifiedTrack track;
+	track.add({{60, 100}, {64, 80}});
+	run(track.client, "note.add",
+		{{"part", track.part},
+			{"notes",
+				{{{"position", 2 * g_beatTicks}, {"length", g_beatTicks}, {"pitch", 70}, {"velocity", 0.5},
+					{"mute", true}}}}});
+	run(track.client, "channel.set",
+		{{"channel", track.channel},
+			{"midiInserts",
+				{{"divider", 1},
+					{"slots",
+						{{{"effect", "arpeggiator"}},
+							{{"effect", "chordGenerator"}, {"parameters", {{"chord", "Octave"}}}}}}}}});
+	track.modify({{"transpose", 1}});
+	freeze(track);
+	CHECK(pitches(track.notes()) == std::vector<int>{61, 73, 65, 77});
+	const Json slots = channelOf(track).at("midiInserts").at("slots");
+	CHECK(slots.at(0).at("on") == true); // above the divider, where it plays the input
+	CHECK(slots.at(1).at("on") == false);
+	CHECK(slots.at(1).at("effect") == "chordGenerator");
+	// The muted note is still there, muted.
+	const Json notes = partOf(track, track.part).at("notes");
+	CHECK(notes.size() == 5);
+	CHECK(std::count_if(notes.begin(), notes.end(), [](const Json& note) { return note.value("mute", false); }) == 1);
+}
+
+TEST_CASE("Freeze MIDI Modifiers applies play probability, velocity variance, program and bank (#737)", "[integration]")
+{
+	// Reference manual pp. 1103-1104, 1171, 1173.
+	ModifiedTrack track("midi");
+	Json list = Json::array();
+	for (int i = 0; i < 32; ++i)
+		list.push_back({{"position", i * g_beatTicks / 8}, {"length", g_beatTicks / 8}, {"pitch", 60},
+			{"velocity", 0.5}, {"probability", 0.5}, {"velocityVariance", 0.5}});
+	run(track.client, "note.add", {{"part", track.part}, {"notes", std::move(list)}});
+	run(track.client, "channel.set", {{"channel", track.channel}, {"program", 12}, {"bank", 3}, {"midiChannel", 4}});
+	// What plays on the first pass.
+	std::vector<std::pair<int64_t, uint16_t>> expected;
+	for (const RenderNote& note : track.notes())
+		if (uint16_t velocity = 0; note.playsOn(0, velocity))
+			expected.emplace_back(note.start, velocity);
+	REQUIRE(!expected.empty());
+	REQUIRE(expected.size() < 32);
+
+	freeze(track);
+	std::vector<std::pair<int64_t, uint16_t>> frozen;
+	for (const RenderNote& note : track.notes())
+	{
+		CHECK(note.roll.probability == 1.0);
+		CHECK(note.roll.velocityVariance == 0.0);
+		frozen.emplace_back(note.start, note.velocity);
+	}
+	CHECK(frozen == expected);
+	const Json channel = channelOf(track);
+	CHECK(channel.value("program", Json()).is_null());
+	CHECK(channel.value("bank", Json()).is_null());
+	const Json controllers = partOf(track, track.part).at("controllers");
+	REQUIRE(controllers.size() == 1);
+	CHECK(controllers.at(0).at("type") == "program");
+	CHECK(controllers.at(0).at("position") == 0);
+	CHECK(controllers.at(0).at("number") == 12);
+	CHECK(controllers.at(0).at("bank") == 3);
+	CHECK(controllers.at(0).at("channel") == 4);
+}
+
+TEST_CASE("Freeze MIDI Modifiers keeps bypassed modifiers and refuses other tracks (#737)", "[integration]")
+{
+	ModifiedTrack track;
+	track.add({{60, 100}});
+	track.modify({{"transpose", 3}, {"bypass", true}});
+	const Json before = channelOf(track).at("modifiers");
+	CHECK(freeze(track).at("changedParts").empty());
+	CHECK(channelOf(track).at("modifiers") == before);
+
+	const Json audio = run(track.client, "track.add", {{"type", "audio"}}).at("track").at("id");
+	CHECK_THAT(reject(track.client, "midi.freezeModifiers", {{"tracks", {audio}}}),
+		ContainsSubstring("must be a MIDI or instrument track"));
+	CHECK_THAT(
+		reject(track.client, "midi.freezeModifiers", {{"tracks", Json::array()}}), ContainsSubstring("at least"));
+	CHECK_THAT(reject(track.client, "midi.freezeModifiers", {{"tracks", {track.track, track.track}}}),
+		ContainsSubstring("named twice"));
+}
