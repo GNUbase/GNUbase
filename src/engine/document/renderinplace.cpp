@@ -291,7 +291,8 @@ namespace gnubase::engine
 		// Solos a channel so that the output busses play only what it plays into them. Solo alone also keeps two kinds
 		// of channels heard on all of their outputs: those that play into it (through a send or a side-chain, say),
 		// which here play nowhere else, and those that it only keys or that record from it without monitoring it, which
-		// here take nothing from it, so that they aren't heard.
+		// here take nothing from it, so that they aren't heard. One that can monitor it passes it on, without the
+		// events of its own track.
 		// ponytail: a slot's split output keeps both sides if one of them plays into the channel.
 		void isolate(Project& project, ObjectId channel)
 		{
@@ -329,6 +330,7 @@ namespace gnubase::engine
 				}
 				destination = bus;
 			};
+			std::set<ObjectId> monitoring; // tracks
 			for (auto& [id, slot] : project.slots)
 				if (slot.channel != channel && path.count(slot.channel) == 0 && !leads(slot.channel))
 					slot.sideChain.clear();
@@ -341,7 +343,9 @@ namespace gnubase::engine
 				if (!leads(id))
 				{
 					other.instrumentSideChain.clear();
-					if (!other.monitor && !other.recordEnable)
+					if (other.monitor || other.recordEnable)
+						monitoring.insert(other.track);
+					else
 						other.input = 0;
 				}
 				else if (other.format != ChannelFormat::None)
@@ -354,6 +358,13 @@ namespace gnubase::engine
 							send.destination = 0;
 				}
 			}
+			const auto silence = [&monitoring](auto& objects)
+			{
+				for (auto object = objects.begin(); object != objects.end();)
+					object = monitoring.count(object->second.track) != 0 ? objects.erase(object) : std::next(object);
+			};
+			silence(project.audioEvents);
+			silence(project.audioParts);
 			for (auto& [id, track] : project.trackById) // soloed folders
 				track.solo = false;
 		}

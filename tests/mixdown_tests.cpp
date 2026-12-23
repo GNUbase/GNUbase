@@ -1585,6 +1585,27 @@ TEST_CASE("a mixdown exports channels dry or with their complete signal path", "
 	CHECK(firstDifference(audio(keyed.at(0)), master[0]) == -1);
 	CHECK(firstDifference(audio(keyed.at(1)), master[1]) == -1);
 
+	// A track that records from the path adds no clips of its own, whatever its buttons. Monitoring it passes the
+	// path's signal on, which stays.
+	const Json print = run(project.client, "track.add", {{"type", "audio"}, {"name", "Print"}, {"channels", 2}});
+	const Json printer = print.at("channel").at("id");
+	run(project.client, "channel.set", {{"channel", printer}, {"input", group}, {"monitor", true}});
+	const std::vector<float> monitored = mainAlone(lead);
+	REQUIRE(firstDifference(monitored, master[0]) >= 0);
+	run(project.client, "audioEvent.add",
+		{{"track", print.at("track").at("id")}, {"clip", project.clip}, {"position", 1000}, {"offset", 0},
+			{"length", 2000}});
+	for (const auto& [monitor, recordEnable, expected] : {std::tuple{false, false, master.data()},
+			 std::tuple{false, true, master.data()}, std::tuple{true, false, &monitored}})
+	{
+		INFO("monitor " << monitor << ", record enable " << recordEnable);
+		run(project.client, "channel.set",
+			{{"channel", printer}, {"monitor", monitor}, {"recordEnable", recordEnable}});
+		const Json file =
+			exported({{"channels", Json::array({bass})}, {"processing", "completeSignalPathMasterFx"}}).at(0);
+		CHECK(firstDifference(audio(file), *expected) == -1);
+	}
+
 	// Dry is before the EQ and the fader.
 	const std::vector<float> dry = audio(exported({{"channels", {bass}}, {"processing", "dry"}}).at(0));
 	CHECK(dry[0] == Catch::Approx(101.0 / 8192.0));
