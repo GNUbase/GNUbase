@@ -34,28 +34,31 @@ the project (#491).
   doesn't send its controller, pitch bend and channel pressure automation, its MIDI volume and pan (CC 7 and CC 10) and
   its program either: its automation is marked `silent` (`channelAutomation` in `src/engine/audio/automation.cpp`) and
   `AutomationPlayer` plays none of its MIDI lanes, so a muted or disabled MIDI track doesn't change the instrument that
-  other tracks play. Once it is heard again, its automation curves send their values at once, but its MIDI volume, pan
-  and program only what changed while it was silent (a new program with the MIDI volume and pan after it), so a program
-  change or CC 7 a part played before it went silent stays; if playback started, located, jumped or stopped somewhere
-  else meanwhile, or ran while it was soloed out or disabled, or the instrument changed, it sends them all, as a jump
-  does. A stop where playback ended moves nothing, as for the sequencer: the values stay as playback left them, also
-  those its parts played. A value changed and changed back while it was silent, e.g. by undo, didn't change: the player
-  compares with the lanes of the automation that the audio thread played last while the track was heard, and with
-  those of the automation it plays now and the newest, which it may still hear before the new one
-  (`AutomationPlayer::setAutomation`), so a value changed and muted before any block played the change, then set back,
-  doesn't go out either. A soloed-out or disabled track's parts weren't in the snapshot when playback moved or ran, so
-  once it is heard again they are chased as the jump would have with the chase settings: in that block its automation
-  raises `AutomationPlayer::heardAgain`, and the sequencer that chases the track at jumps (`MidiSequencer`: its
-  instrument's, or its own if it isn't routed to one) sends, after the channel's values, the latest controller event of
-  each kind before the position (stopped: up to and including the cursor) where that is the track's, or where it is of
-  a kind the channel's program, MIDI volume, pan or MIDI automation has just sent, whichever track it is on. A later
-  event of another track on the instrument keeps its value: one the channel didn't touch isn't sent again, one it
-  overrode comes back. A bank select (CC 0 or CC 32) chased that way brings its MIDI channel's latest
-  program if that comes after it, or after the earlier of the two when both are chased, whichever track has it, as a
-  jump sends them. After a move while only its mute button muted it, its parts played into the mute: the sequencer
-  chases only the kinds the channel sent, whichever track has the latest, and the strip sends the rest of what the mute
-  dropped. A later jump while only its button mutes it goes back to those kinds, where a stop keeps the full chase of a
-  soloed-out or disabled track. A routed track's own sequencer chases it into its strip in that block too
+  other tracks play. A MIDI track that one change unmutes (or enables, or solos) and moves to another destination is
+  heard again, chase included, on the new destination: its new automation and the new sequences play from the first
+  block of the new graph on, and a block of the graph from before keeps playing what it had
+  ([architecture.md](../architecture.md), "Audio processing"). Once it is heard again, its automation curves send their
+  values at once, but its MIDI volume, pan and program only what changed while it was silent (a new program with the
+  MIDI volume and pan after it), so a program change or CC 7 a part played before it went silent stays; if playback
+  started, located, jumped or stopped somewhere else meanwhile, or ran while it was soloed out or disabled, or the
+  instrument changed, it sends them all, as a jump does. A stop where playback ended moves nothing, as for the
+  sequencer: the values stay as playback left them, also those its parts played. A value changed and changed back while
+  it was silent, e.g. by undo, didn't change: the player compares with the lanes of the automation that the audio thread
+  played last while the track was heard, and with those of the automation it plays now and the newest, which it may
+  still hear before the new one (`AutomationPlayer::setAutomation`), so a value changed and muted before any block
+  played the change, then set back, doesn't go out either. A soloed-out or disabled track's parts weren't in the
+  snapshot when playback moved or ran, so once it is heard again they are chased as the jump would have with the chase
+  settings: in that block its automation raises `AutomationPlayer::heardAgain`, and the sequencer that chases the track
+  at jumps (`MidiSequencer`: its instrument's, or its own if it isn't routed to one) sends, after the channel's values,
+  the latest controller event of each kind before the position (stopped: up to and including the cursor) where that is
+  the track's, or where it is of a kind the channel's program, MIDI volume, pan or MIDI automation has just sent,
+  whichever track it is on. A later event of another track on the instrument keeps its value: one the channel didn't
+  touch isn't sent again, one it overrode comes back. A bank select (CC 0 or CC 32) chased that way brings its MIDI
+  channel's latest program if that comes after it, or after the earlier of the two when both are chased, whichever track
+  has it, as a jump sends them. After a move while only its mute button muted it, its parts played into the mute: the
+  sequencer chases only the kinds the channel sent, whichever track has the latest, and the strip sends the rest of what
+  the mute dropped. A later jump while only its button mutes it goes back to those kinds, where a stop keeps the full
+  chase of a soloed-out or disabled track. A routed track's own sequencer chases it into its strip in that block too
   (`MidiSequencer::stripChase`, with the same kinds), so the strip learns the pedals that the instrument's chase presses
   and, before it sends what waits, forgets what the mute kept of every kind of that chase and of the kinds the channel
   sent, so each goes out once, with the chased value. A track that isn't routed to an instrument has its own sequencer
