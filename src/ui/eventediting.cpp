@@ -2138,7 +2138,12 @@ namespace gnubase::ui
 			{
 				for (const Json& audio : m_project.value("audioEvents", Json::array()))
 					if (audio.at("id") == shown->id)
-						m_binding.send("sampleEditor.open", {{"event", shown->id}});
+					{
+						if (m_openSampleEditor)
+							m_openSampleEditor(shown->id);
+						else
+							m_binding.send("sampleEditor.open", {{"event", shown->id}});
+					}
 				for (const char* type : {"audioParts", "midiParts"})
 					for (const Json& part : m_project.value(type, Json::array()))
 						if (part.at("id") == shown->id)

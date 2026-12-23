@@ -20,7 +20,8 @@ namespace gnubase::ui
 	// Fills the status line's fields in root from audio.get and audio.changed: #record-format with the project's
 	// sample rate, with the class mismatch while the device runs at another one, and #lost-device with the name of
 	// the device that went away and the reason and its id as its title, with the class hidden while none is lost;
-	// #silent-device likewise with the name of a device that plays silence and why as its title; and
+	// #silent-device likewise with the name of a device that plays silence and why as its title, and #missing-input
+	// with that of one that plays without the inputs it should have; and
 	// #record-time with the remaining record time from recording.remainingTime, read again by update(). Use it on the
 	// UI thread; the binding and the table must outlive it. Fields that root lacks, or that go, show nothing.
 	class StatusLine
@@ -41,6 +42,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_recordFormat;
 		Rml::ObserverPtr<Rml::Element> m_lostDevice;
 		Rml::ObserverPtr<Rml::Element> m_silentDevice;
+		Rml::ObserverPtr<Rml::Element> m_missingInput;
 		Rml::ObserverPtr<Rml::Element> m_recordTime;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for audio.get's answer
 		bool m_asking = false;                                        // recording.remainingTime is on its way

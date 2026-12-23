@@ -622,15 +622,29 @@
 				arguments={device=name, reason=failed.reason, instead=instead}}
 		end
 
-		-- Shows the errors of commands that failed, and why the device chosen last can't be used.
+		-- Why the device that plays has no inputs although it should (missingInputReason in audio.get), or nil.
+		local function missingInput(status)
+			local device = status.device
+			if device == nil or device.missingInputReason == nil then
+				return nil
+			end
+			return gnubase.ui.translate{id="studioSetup.missingInput",
+				arguments={device=device.backend .. " - " .. device.name, reason=device.missingInputReason}}
+		end
+
+		-- Shows the errors of commands that failed, and why the device chosen last can't be used or has no inputs.
 		local function report(document, errors)
 			local messages = {table.unpack(errors)}
-			local problem = failure(setup.status)
-			if problem ~= nil then
-				messages[#messages + 1] = problem
+			local problem = false
+			for _, describe in ipairs{failure, missingInput} do
+				local text = describe(setup.status)
+				if text ~= nil then
+					problem = true
+					messages[#messages + 1] = text
+				end
 			end
 			local message = document:GetElementById("studio-setup-message")
-			if errors.user or problem ~= nil then
+			if errors.user or problem then
 				message:SetAttribute("data-i18n-user", "")
 			else
 				message:RemoveAttribute("data-i18n-user")

@@ -420,8 +420,8 @@ namespace gnubase::app
 			{"signature", "enter.signature", "Edits the time signature in the transport bar.", "Shift+C"},
 		}};
 
-		// A new transport panel's size until it takes the width of its shown sections (ui::TransportPanelFit), and the
-		// one it keeps without a display or without a shown section.
+		// A new transport panel's size in dp until it takes the width of its shown sections (ui::TransportPanelFit),
+		// and the one it keeps without a display or without a shown section.
 		constexpr ui::Size g_transportPanelSize{1100, 48};
 		// The time display window at each of its sizes (ui.timeDisplay), in dp: a line twice the height of the font
 		// size of the theme's timeDisplaySizes for the digits, with room around it (#566).
@@ -1085,7 +1085,11 @@ namespace gnubase::app
 				{
 					Rml::Element& page = editor || !m_trackVisibility ? element : m_trackVisibility->showPanel(element);
 					auto shown = std::make_shared<ui::MidiEditor>(m_binding, m_strings, m_projectReads, page, "lower",
-						editor ? ui::EditorPart::Editor : ui::EditorPart::Visibility);
+						editor ? ui::EditorPart::Editor : ui::EditorPart::Visibility,
+						// Open in Separate Window: an editor window that is open takes the parts and comes to the
+						// front.
+						[this] { m_shell.raise(m_editor.window); });
+					shown->setSampleEditorOpener([this](uint64_t event) { openSampleEditor(event); });
 					shown->setDrumMapSetup([this] { m_shell.post([this] { openDrumMaps(m_main); }); });
 					shown->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
 					shown->setCommandRunner([this](const std::string& command, Rml::Element* zone)
@@ -2805,9 +2809,8 @@ namespace gnubase::app
 
 	void AppUi::toggleTimeDisplay()
 	{
-		// A new window opens at the saved size, at the main window's dp ratio and then at its own, rather than at
-		// the default size and jumping when ui.timeDisplay is read; one the user sized has its bounds, at the UI scale
-		// they have now (#566).
+		// A new window opens at the saved size rather than at the default size and jumping when ui.timeDisplay is read;
+		// one the user sized has its bounds, at the UI scale they have now (#566).
 		const bool opens = timeDisplay() == nullptr;
 		const bool saved = m_docking.bounds("timeDisplay").has_value();
 		int size = 1;
@@ -2820,7 +2823,7 @@ namespace gnubase::app
 				size = std::clamp(found->get<int>(), 0, 4);
 		}
 		toggle(m_timeDisplay, "timeDisplay", "time-display.rml", "timeDisplay.window",
-			timeDisplaySize(m_shell, m_main, size, m_main.dpRatio()));
+			g_timeDisplaySizes.at(static_cast<size_t>(size)));
 		if (const ui::Window* window = timeDisplay(); opens && window != nullptr)
 		{
 			if (saved)
@@ -2831,7 +2834,7 @@ namespace gnubase::app
 			else if (ui::Rect bounds = m_shell.bounds(window->id());
 				!(bounds.size() == timeDisplaySize(m_shell, *window, size, window->dpRatio())))
 			{
-				// The main window's monitor may not be the one it opened on.
+				// It keeps its size on a monitor whose usable area the shell shrank it to.
 				bounds.width = timeDisplaySize(m_shell, *window, size, window->dpRatio()).width;
 				bounds.height = timeDisplaySize(m_shell, *window, size, window->dpRatio()).height;
 				m_shell.setBounds(window->id(), bounds);
@@ -2943,6 +2946,7 @@ namespace gnubase::app
 		m_eventDisplay->onImportFailed([this](const std::string& error) { m_files.showError(m_main.id(), error); });
 		// A double click on a part opens it where the preference says (p. 1603).
 		m_eventDisplay->onOpenEditor([this](uint64_t part) { openEditor(doubleClickEditor(), {part}); });
+		m_eventDisplay->onOpenSampleEditor([this](uint64_t event) { openSampleEditor(event); });
 		// An audio event dragged onto the sampler panel loads into its sampler track (p. 710).
 		const auto isAudioEvent = [this](uint64_t event)
 		{
@@ -3716,7 +3720,7 @@ namespace gnubase::app
 					}
 					else if (const std::vector<uint64_t> events = selected("audioEvents"); !events.empty() && !lower)
 					{
-						m_binding.send("sampleEditor.open", {{"event", events.front()}});
+						openSampleEditor(events.front());
 					}
 					else
 					{
@@ -3739,7 +3743,7 @@ namespace gnubase::app
 				{
 					const std::vector<uint64_t> parts = selected("midiParts");
 					if (!parts.empty())
-						m_binding.send("editor.open", {{"editor", "window"}, {"parts", parts}, {"content", content}});
+						openEditor("window", parts, content);
 				}});
 		// Edit In-Place (Mod+Shift+I, reference manual p. 1261) opens or closes the in-place editors of the selected
 		// MIDI and instrument tracks, MIDI > Open In-Place Editor opens them (p. 1259). Both wait for such a track to
@@ -3812,7 +3816,7 @@ namespace gnubase::app
 			{
 				const std::vector<uint64_t> parts = selected("midiParts");
 				if (!parts.empty())
-					m_binding.send("editor.open", {{"editor", "window"}, {"parts", parts}, {"content", "pattern"}});
+					openEditor("window", parts, "pattern");
 			}});
 		for (const bool save : {true, false})
 			m_keys.add({save ? "pattern.savePreset" : "pattern.loadPreset",
@@ -3825,7 +3829,7 @@ namespace gnubase::app
 			{
 				const std::vector<uint64_t> parts = selected("audioParts");
 				if (!parts.empty())
-					m_binding.send("editor.open", {{"editor", "window"}, {"parts", parts}});
+					openEditor("window", parts);
 			}});
 		// Activate Next Part and Activate Previous Part (p. 702): the focused editor's parts, going round at the ends.
 		for (const bool next : {true, false})
@@ -3875,11 +3879,23 @@ namespace gnubase::app
 		return found;
 	}
 
-	void AppUi::openEditor(const std::string& editor, const std::vector<uint64_t>& parts)
+	void AppUi::openSampleEditor(uint64_t event)
 	{
-		m_binding.send("editor.open", {{"editor", editor}, {"parts", parts}});
+		m_binding.send("sampleEditor.open", {{"event", event}});
+		m_shell.raise(m_sampleEditor.window); // one that isn't open yet opens in front (followSampleEditor)
+	}
+
+	void AppUi::openEditor(const std::string& editor, const std::vector<uint64_t>& parts, const std::string& content)
+	{
+		engine::Json parameters = {{"editor", editor}, {"parts", parts}};
+		if (!content.empty())
+			parameters["content"] = content;
+		m_binding.send("editor.open", parameters);
 		if (editor != "lower")
+		{
+			m_shell.raise(m_editor.window); // one that isn't open yet opens in front (followEditor)
 			return;
+		}
 		// Opening it explicitly brings the Editor tab forward, even from behind the Mixer, and the lower zone's editor
 		// gets the keyboard focus (p. 100).
 		m_docking.open("editor");
@@ -4018,6 +4034,7 @@ namespace gnubase::app
 					ui::Window* window = m_shell.find(m_editor.window);
 					m_keys.run(command, engine::Json::object(), window != nullptr ? *window : m_main, zone);
 				});
+			m_editor.editor->setSampleEditorOpener([this](uint64_t event) { openSampleEditor(event); });
 			m_editor.editor->setDrumMapSetup(
 				[this]
 				{
@@ -4704,6 +4721,10 @@ namespace gnubase::app
 		if (document != nullptr && document->GetParentNode() != nullptr)
 		{
 			document->PullToFront(); // no Show: its show event would load the dialog again, over what was typed
+			// Its window may be behind the one it was asked for in, or minimized (#2962).
+			for (const ui::Window* shown : m_shell.windows())
+				if (&shown->context() == document->GetContext())
+					m_shell.raise(shown->id());
 			return *document;
 		}
 		Rml::ElementDocument& opened = openDialog(window, name, attributes);

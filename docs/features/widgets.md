@@ -20,15 +20,14 @@ so every document in the app and in UI tests has them.
 
 - `<button>` is clicked with the mouse, or with Space or Enter while it has the focus. With the `disabled` attribute it
   gets `:disabled`, takes no focus, and clicks pass through it. `button.primary`, `button.icon-only` and the small track
-  buttons `button.toggle` (`.mute`, `.solo`, `.record`, `.monitor`) are looks from the theme. Buttons outside dialogs
-  are for the mouse, as in the reference (reference manual pp. 295-311): those in a `.toolbar` (the project window's,
-  the mixer's, the pool's, the markers window's, the on-screen keyboard's and the panel windows'), in the transport
-  controls (`.transport`), in the track list, the inspector's track buttons, the mixer's channels, a zone's Close
-  button, the ruler's format button, the info line's buttons (Mute, Lock), the chord pads' toolbars and panes (Mute
-  Section, Latch Pads), the drum sound list's Mute and the pattern lanes' Mute and Solo. A click focuses them, but Tab
-  skips them and Space, Enter and NumEnter go on to the key commands, so Space still starts and stops playback after a
-  click on Cycle, Snap or a track's Mute or Solo (#456, #653, #2016). Setup panes (`.setup-pane`), also those of a
-  toolbar or the transport controls, keep Tab, Space and Enter for their buttons.
+  buttons `button.toggle` (`.mute`, `.solo`, `.record`, `.monitor`) are looks from the theme. Buttons in docking
+  windows (`<body class="docking">`) and panel windows, which stay open beside the project such as the markers window
+  or the arranger editor (`<body class="panel-window">`), are for the mouse, as in the reference (reference manual pp.
+  295-311): a click focuses them, but Tab skips them and Space, Enter and NumEnter go on to the key commands, so Space
+  still starts and stops playback after a click on Cycle, a track's Mute or an insert's Bypass (#456, #653, #2016,
+  #2961). It is one rule in `resources/styles/base.rcss`, so a new panel's buttons need nothing, and a new window's
+  document only its body's class. Dialogs, which are documents of their own without these classes, and setup panes
+  (`.setup-pane`) keep Tab, Space and Enter for their buttons.
 - `<button type="toggle">` is a toggle button: a click turns it on or off. Its state is the `checked` attribute, as
   for check boxes, shown by the state class `.checked`; it sends `change` with the new state as a bool, so
   `data-checked="muted"` binds it.
