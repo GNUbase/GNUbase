@@ -236,6 +236,7 @@
 	"audioProcess.remove": "Remove Processing",
 	"audioProcess.reverse": "Reverse",
 	"audioProcess.rightToStereo": "Right to Stereo",
+	"audioProcess.sharedCopiesQuestion": "Another event or instrument uses this clip. Create new versions for the selected events, or continue to process all shared copies?",
 	"audioProcess.silence": "Silence",
 	"audioProcess.stereoFlip": "Stereo Flip",
 	"audioProcess.subtract": "Subtract",
