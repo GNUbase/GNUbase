@@ -450,6 +450,15 @@ namespace gnubase::ui
 		return found;
 	}
 
+	std::string KeyCommands::description(const std::string& command) const
+	{
+		if (const auto ui = m_uiCommands.find(command); ui != m_uiCommands.end())
+			return ui->second.description;
+		if (const auto engine = m_engineCommands.find(command); engine != m_engineCommands.end())
+			return engine->second.description;
+		return {};
+	}
+
 	std::vector<std::string> KeyCommands::keysFor(const std::string& command, const Json& parameters) const
 	{
 		std::vector<std::string> names;
@@ -461,6 +470,69 @@ namespace gnubase::ui
 					names.push_back(std::move(name));
 			}
 		return names;
+	}
+
+	std::string impliedCommand(const Rml::Element& element)
+	{
+		const auto attribute = [&element](const char* name) { return element.GetAttribute<Rml::String>(name, ""); };
+		if (const std::string tool = attribute("tool"); !tool.empty())
+			return "tool." + tool;
+		if (const std::string nudge = attribute("nudge"); !nudge.empty())
+			return nudge;
+		if (const std::string control = attribute("control"); !control.empty())
+		{
+			if (control == "editInPlace")
+				return "editor.editInPlace";
+			if (control == "tempoTrack")
+				return "tempo.toggleTrack";
+			return {};
+		}
+		if (const std::string time = attribute("time"); !time.empty())
+		{
+			if (time == "left")
+				return "enter.leftLocator";
+			if (time == "right")
+				return "enter.rightLocator";
+			if (time == "position")
+				return "enter.position";
+			if (time == "length")
+				return "enter.length";
+			return {};
+		}
+		if (const std::string field = attribute("field"); !field.empty())
+		{
+			if (field == "tempo")
+				return "enter.tempo";
+			if (field == "signature")
+				return "enter.signature";
+			if (field == "tempoTrack")
+				return "tempo.toggleTrack";
+			return {};
+		}
+		if (const std::string toggle = attribute("toggle"); !toggle.empty())
+		{
+			if (toggle == "channel")
+				return "window.channelZone";
+			if (toggle == "left")
+				return "window.leftZone";
+			if (toggle == "right")
+				return "window.rightZone";
+			if (toggle == "lower")
+				return "window.lowerZone";
+			if (toggle == "infoLine")
+				return "window.infoLine";
+			if (toggle == "overviewLine")
+				return "window.overviewLine";
+			if (toggle == "statusLine")
+				return "window.statusLine";
+			if (toggle == "transportBar")
+				return "window.transportBar";
+			if (toggle == "toolbar")
+				return "window.toolbar";
+			if (toggle == "menuBar")
+				return "window.menuBar";
+		}
+		return {};
 	}
 
 	std::string KeyCommands::tooltipText(const Rml::Element& element, const std::string& title) const
@@ -479,63 +551,9 @@ namespace gnubase::ui
 			command = explicitCommand;
 			parameters = parsed;
 		}
-		else if (const std::string tool = attribute("tool"); !tool.empty())
+		else
 		{
-			command = "tool." + tool;
-		}
-		else if (const std::string nudge = attribute("nudge"); !nudge.empty())
-		{
-			command = nudge;
-		}
-		else if (const std::string control = attribute("control"); !control.empty())
-		{
-			if (control == "editInPlace")
-				command = "editor.editInPlace";
-			else if (control == "tempoTrack")
-				command = "tempo.toggleTrack";
-		}
-		else if (const std::string time = attribute("time"); !time.empty())
-		{
-			if (time == "left")
-				command = "enter.leftLocator";
-			else if (time == "right")
-				command = "enter.rightLocator";
-			else if (time == "position")
-				command = "enter.position";
-			else if (time == "length")
-				command = "enter.length";
-		}
-		else if (const std::string field = attribute("field"); !field.empty())
-		{
-			if (field == "tempo")
-				command = "enter.tempo";
-			else if (field == "signature")
-				command = "enter.signature";
-			else if (field == "tempoTrack")
-				command = "tempo.toggleTrack";
-		}
-		else if (const std::string toggle = attribute("toggle"); !toggle.empty())
-		{
-			if (toggle == "channel")
-				command = "window.channelZone";
-			else if (toggle == "left")
-				command = "window.leftZone";
-			else if (toggle == "right")
-				command = "window.rightZone";
-			else if (toggle == "lower")
-				command = "window.lowerZone";
-			else if (toggle == "infoLine")
-				command = "window.infoLine";
-			else if (toggle == "overviewLine")
-				command = "window.overviewLine";
-			else if (toggle == "statusLine")
-				command = "window.statusLine";
-			else if (toggle == "transportBar")
-				command = "window.transportBar";
-			else if (toggle == "toolbar")
-				command = "window.toolbar";
-			else if (toggle == "menuBar")
-				command = "window.menuBar";
+			command = impliedCommand(element);
 		}
 		if (command.empty() ||
 			(m_engineCommands.count(command) == 0 && m_uiCommands.count(command) == 0 && !isMacro(command)))

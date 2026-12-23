@@ -8,7 +8,7 @@ SDL and RmlUi are forked to the GNUbase account so we can carry our own changes.
 
 | Submodule | Fork | Upstream | Branch | Pinned at |
 |---|---|---|---|---|
-| `ext/SDL` | [GNUbase/SDL](https://github.com/GNUbase/SDL) | [libsdl-org/SDL](https://github.com/libsdl-org/SDL) | `gnubase` | `release-3.4.18` |
+| `ext/SDL` | [GNUbase/SDL](https://github.com/GNUbase/SDL) | [libsdl-org/SDL](https://github.com/libsdl-org/SDL) | `gnubase` | `release-3.4.18`, plus `SDL_StartTextDrag`, which starts the window system's drag-and-drop on Wayland ([features/cross-window-drags.md](features/cross-window-drags.md)) |
 | `ext/RmlUi` | [GNUbase/RmlUi](https://github.com/GNUbase/RmlUi) | [mikke89/RmlUi](https://github.com/mikke89/RmlUi) | `gnubase` | `6.3`, plus upstream's fix for vector indexing (e74ad4ed), which GCC's optimizer broke transforms without, the effects in the SDL_GPU renderer ([render-backend.md](render-backend.md#effects-in-sdl_gpu-285)), `currentColor` drawn white in the SVG plugin ([features/svg.md](features/svg.md)), the SVG plugin's 9-slice decorator with file names relative to the style sheet ([features/themes.md](features/themes.md)), and a hit test that gives a mouse pixel to the element under the pixel's centre ([features/ui-automation.md](features/ui-automation.md)) |
 
 Rules:
@@ -49,6 +49,7 @@ Used unchanged, pinned to an upstream release tag.
 | `ext/Catch2` | [catchorg/Catch2](https://github.com/catchorg/Catch2) | `v3.16.1` |
 | `ext/json` | [nlohmann/json](https://github.com/nlohmann/json) | `v3.12.0` |
 | `ext/dr_libs` | [mackron/dr_libs](https://github.com/mackron/dr_libs) | `wav-0.14.5` (also has dr_flac 0.13.3 and dr_mp3 0.7.3) |
+| `ext/faad2` | [knik0/faad2](https://github.com/knik0/faad2) | `2.11.4` |
 | `ext/stb` | [nothings/stb](https://github.com/nothings/stb) | commit `003501f` (stb_vorbis 1.22); stb has no release tags |
 | `ext/flac` | [xiph/flac](https://github.com/xiph/flac) | `1.5.0` |
 | `ext/r8brain` | [avaneev/r8brain-free-src](https://github.com/avaneev/r8brain-free-src) | `version-6.5` |

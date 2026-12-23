@@ -191,6 +191,12 @@ namespace gnubase::app
 			if (!SDL_OpenURL(fileUrl(path).c_str()))
 				logging::warning("Can't open {}: {}", path.u8string(), SDL_GetError());
 		};
+		// The help panel's link to the docs (docs/features/context-help.md), which tests can't open.
+		m_openUrl = [this](const std::string& url)
+		{
+			if (!m_hidden && !SDL_OpenURL(url.c_str()))
+				logging::warning("Can't open {}: {}", url, SDL_GetError());
+		};
 		// The start screen's Show in File Explorer, which opens the file's folder through m_openExternally where it
 		// can't show the file in it (revealWith replaces it).
 		m_files.revealWith(

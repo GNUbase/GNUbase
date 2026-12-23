@@ -638,6 +638,270 @@ namespace gnubase::engine
 			part.length = length;
 		}
 
+		// Sizing applies time stretch (#2872, reference manual p. 266): the content plays from the new start to the new
+		// end. An audio event keeps its section of its clip, whose stretch changes (applyStretches), within the
+		// real-time stretcher's range.
+
+		// The stretch each audio event's clip gets, by the event's id.
+		using Stretches = std::map<ObjectId, double>;
+
+		// Puts an audio event from start to end, in its own time base; where its clip can't stretch that far, the edge
+		// that moves stops short. start and end are rounded to samples, so a stretch known already is taken when it
+		// ends the event there: the clip's, so that nothing changes when the edge doesn't move, or none, so that an
+		// event sized back plays unstretched. sized is the stretch by what was asked for, without that rounding: an
+		// audio part's factor, or what the edge moves by. Events sized alike get the same one wherever in a sample
+		// they start, and can go on sharing a clip, so it may end them a sample or two off, and so may the stretch the
+		// command gave another event of the clip, and none where sized isn't known: an edge sized out and back was
+		// rounded twice.
+		void stretchEvent(const Project& project, AudioEvent& event, const time::Position& start,
+			const time::Position& end, bool movesStart, Stretches& stretches, std::optional<double> sized)
+		{
+			event.position = start;
+			const StretchRoom room = stretchRoom(project, event);
+			const int64_t to = inUnit(project, end, room.musical);
+			const int64_t length = to - inUnit(project, start, room.musical);
+			// Where a stretch ends the event, compared in project samples in musical mode too, as eventSpan has it.
+			const time::Samples endsAt = samples(project, end);
+			const auto off = [&](double stretch)
+			{
+				double plays = stretch * room.length;
+				if (room.musical)
+				{
+					const time::Ticks from = ticks(project, start);
+					plays = (project.tempo.toSeconds(std::llround(static_cast<double>(from) + plays)) -
+								project.tempo.toSeconds(from)) *
+						project.sampleRate;
+				}
+				return std::abs(static_cast<double>(samples(project, start) + std::llround(plays) - endsAt));
+			};
+			double stretch = static_cast<double>(std::max<int64_t>(length, 1)) / room.length;
+			const double now = project.clips.at(event.clip).warp.stretch;
+			if (sized && std::abs(*sized - 1.0) < 1e-9) // sized back: the sum or product is rounded
+				sized = 1.0;
+			// The start and the length are rounded before the edge moves, and after it.
+			constexpr double rounding = 2.0;
+			// In a part, its factor multiplies what was rounded before.
+			if (sized && off(*sized) <= std::max(rounding, 1.0 + (*sized / now)))
+				stretch = *sized;
+			else if (off(now) == 0.0)
+				stretch = now;
+			else if (off(1.0) <= (sized ? 0.0 : rounding))
+				stretch = 1.0;
+			else
+				for (const auto& [id, given] : stretches)
+					if (project.audioEvents.at(id).clip == event.clip && off(given) <= rounding)
+					{
+						stretch = given;
+						break;
+					}
+			double within = std::clamp(stretch, room.least, room.most);
+			// The tempo's part in the range is rounded to ticks: events of a clip in musical mode that stop at almost
+			// the same stretch all get the one within everyone's range.
+			if (room.musical && within != stretch)
+				for (auto& [id, given] : stretches)
+					if (project.audioEvents.at(id).clip == event.clip && std::abs(given - within) * room.length <= 10.0)
+						given = within = within < stretch ? std::min(given, within) : std::max(given, within);
+			if (movesStart && (within != stretch || length < 1))
+				event.position = rebased(project,
+					{room.musical ? time::TimeBase::Musical : time::TimeBase::Linear,
+						std::max<int64_t>(to - std::llround(within * room.length), 0)},
+					event.position.base);
+			stretches[event.id] = within;
+		}
+
+		void removeItem(
+			Project& project, const Item& item, ObjectId replacement, CommandContext& context, bool announced);
+
+		// Moves what an audio part holds from a part of length ticks or samples at start to one of newLength at
+		// newStart, in the part's time base: every event's start and end.
+		void stretchEvents(Project& project, const AudioPart& part, int64_t start, int64_t length, int64_t newStart,
+			int64_t newLength, Stretches& stretches, CommandContext& context)
+		{
+			const double factor = static_cast<double>(newLength) / static_cast<double>(length);
+			const auto moved = [&](const time::Position& position)
+			{
+				return time::Position{
+					position.base, newStart + std::llround(static_cast<double>(position.value - start) * factor)};
+			};
+			for (AudioEvent* event : eventsIn(project, part.id))
+			{
+				const Item item = audioItem(*event);
+				// Hidden audio before the part's start may go before the project start: it is cut off.
+				const time::Position end = moved(endOf(project, item));
+				if (end.value <= 0)
+				{
+					removeItem(project, item, 0, context, true);
+					continue;
+				}
+				if (moved(event->position).value < 0)
+					setStart(project, item,
+						{event->position.base,
+							start - static_cast<int64_t>(std::floor(static_cast<double>(newStart) / factor))},
+						false);
+				if (event->sliceOrigin)
+				{
+					time::Position& origin = event->sliceOrigin->timing.position;
+					origin.value = std::max<int64_t>(moved(origin).value, 0);
+				}
+				time::Position from = moved(event->position);
+				from.value = std::clamp<int64_t>(from.value, 0, longestPosition(project, from.base));
+				stretchEvent(
+					project, *event, from, end, false, stretches, project.clips.at(event->clip).warp.stretch * factor);
+			}
+		}
+
+		// The notes with their expression and the controllers, hidden ones too, at newLength / length times their
+		// distance from the part's start.
+		void stretchContents(const Project& project, MidiPart& part, time::Ticks length, time::Ticks newLength)
+		{
+			const auto longest = static_cast<double>(longestPosition(project, time::TimeBase::Musical));
+			const auto moved = [&](time::Ticks at) -> time::Ticks
+			{
+				return std::llround(std::min(
+					static_cast<double>(at) * static_cast<double>(newLength) / static_cast<double>(length), longest));
+			};
+			for (auto& [id, note] : part.notes)
+			{
+				const time::Ticks start = moved(note.position);
+				for (ExpressionPoint& point : note.expressions)
+					point.position = moved(note.position + point.position) - start;
+				note.length = std::max<time::Ticks>(moved(note.position + note.length) - start, 1);
+				note.position = start;
+			}
+			for (auto& [id, controller] : part.controllers)
+				controller.position = moved(controller.position);
+		}
+
+		void setStretched(Project& project, const Item& item, const time::Position& to, bool movesStart,
+			const Shift& shift, Stretches& stretches, CommandContext& context)
+		{
+			if (item.audio != nullptr)
+			{
+				const time::Position start = movesStart ? to : item.audio->position;
+				const time::Position end = movesStart ? endOf(project, item) : to;
+				std::optional<double> sized;
+				if (const StretchRoom room = stretchRoom(project, *item.audio); room.musical == shift.ticks)
+					sized = std::max(project.clips.at(item.audio->clip).warp.stretch +
+							(static_cast<double>(movesStart ? -shift.value : shift.value) / room.length),
+						0.0);
+				stretchEvent(project, *item.audio, start, end, movesStart, stretches, sized);
+				return;
+			}
+			// A pattern event plays its pattern at the project's tempo, whatever its length.
+			if (item.part != nullptr && item.part->pattern != 0)
+			{
+				if (movesStart)
+					setStart(project, item, to, false);
+				else
+					setEnd(project, item, to, false);
+				return;
+			}
+			const time::Position start = item.position();
+			const time::Position end = endOf(project, item);
+			const int64_t length = end.value - start.value;
+			int64_t newLength =
+				std::max<int64_t>(movesStart ? end.value - std::max<int64_t>(to.value, 0) : to.value - start.value, 1);
+			if (item.audioPart != nullptr)
+			{
+				// As far as all of its events can be stretched.
+				double least = 0.0;
+				double most = std::numeric_limits<double>::infinity();
+				for (const AudioEvent* event : eventsIn(project, item.audioPart->id))
+				{
+					const StretchRoom room = stretchRoom(project, *event);
+					const double now = project.clips.at(event->clip).warp.stretch;
+					least = std::max(least, room.least / now);
+					most = std::min(most, room.most / now);
+				}
+				newLength = std::llround(std::clamp(static_cast<double>(newLength),
+					std::max(1.0, least * static_cast<double>(length)), most * static_cast<double>(length)));
+			}
+			const time::Position newStart{start.base, movesStart ? end.value - newLength : start.value};
+			if (newLength != length && item.audioPart != nullptr)
+			{
+				item.audioPart->shared = 0;
+				stretchEvents(
+					project, *item.audioPart, start.value, length, newStart.value, newLength, stretches, context);
+			}
+			else if (newLength != length)
+			{
+				detach(project, *item.part);
+				const time::Position newEnd{start.base, newStart.value + newLength};
+				stretchContents(project, *item.part,
+					std::max<time::Ticks>(ticks(project, end) - ticks(project, start), 1),
+					std::max<time::Ticks>(ticks(project, newEnd) - ticks(project, newStart), 1));
+			}
+			item.position() = newStart;
+			*item.length() = newLength;
+		}
+
+		// Gives the audio events their clips' new stretch. A clip that something else plays too, or an event that gets
+		// another stretch, stays as it is, and the events get a copy of it, one for those with the same stretch. Their
+		// fades stay on the audio they fade.
+		void applyStretches(Project& project, Stretches stretches, CommandContext& context)
+		{
+			std::map<ObjectId, size_t> uses; // of each clip but by the events that stretch it
+			forEveryAudioEvent(project, [&uses](const AudioEvent& event) { ++uses[event.clip]; });
+			forEverySamplerClip(project, [&uses](ObjectId clip) { ++uses[clip]; });
+			std::map<ObjectId, double> before;
+			for (auto each = stretches.begin(); each != stretches.end();)
+			{
+				const AudioEvent& event = project.audioEvents.at(each->first);
+				before[event.clip] = project.clips.at(event.clip).warp.stretch;
+				if (before.at(event.clip) == each->second)
+				{
+					each = stretches.erase(each);
+					continue;
+				}
+				--uses.at(event.clip);
+				++each;
+			}
+			std::map<std::pair<ObjectId, double>, ObjectId> clips;
+			for (const auto& [id, stretch] : stretches)
+			{
+				AudioEvent& event = project.audioEvents.at(id);
+				const double factor = stretch / before.at(event.clip);
+				const auto [clip, added] = clips.try_emplace({event.clip, stretch}, event.clip);
+				if (added && uses.at(event.clip) == 0)
+				{
+					Clip& own = project.clips.at(event.clip);
+					own.warp.stretch = stretch;
+					++uses.at(event.clip);
+					context.emit("clip.changed", {{"clip", toJson(project, own)}});
+				}
+				else if (added)
+				{
+					Clip copy = project.clips.at(event.clip);
+					copy.id = project.newId();
+					for (ClipRegion& region : copy.regions)
+						region.id = project.newId();
+					copy.warp.stretch = stretch;
+					clip->second = copy.id;
+					context.emit("clip.added", {{"clip", toJson(project, copy)}});
+					project.clips[copy.id] = std::move(copy);
+				}
+				event.clip = clip->second;
+				const auto scale = [factor](time::Samples& length)
+				{
+					if (length > 0) // a crossfade's 0 is its whole overlap
+						length = std::max<time::Samples>(std::llround(static_cast<double>(length) * factor), 1);
+				};
+				scale(event.fadeIn.length);
+				scale(event.fadeOut.length);
+				const time::Samples room = fadeRoom(project, event);
+				event.fadeIn.length = std::min(event.fadeIn.length, room);
+				event.fadeOut.length = std::min(event.fadeOut.length, room - event.fadeIn.length);
+				scale(event.crossfade.length);
+				for (auto& [otherId, other] : project.audioEvents)
+					if (other.crossfade.from == id && other.crossfade.outLength > 0)
+					{
+						scale(other.crossfade.outLength);
+						if (stretches.count(otherId) == 0)
+							context.emit("audioEvent.changed", {{"event", toJson(other)}});
+					}
+			}
+		}
+
 		// Whether a position in samples lies inside a part from its start to end (in the start's time base), in
 		// samples: on a musical track a part's start or end in ticks can lie up to half a sample from where it shows,
 		// and a cut there would leave a piece shorter than a sample with what starts there, a note on its downbeat
@@ -1010,11 +1274,18 @@ namespace gnubase::engine
 			const std::vector<Item> items = itemsFrom(project, parameters, true);
 			const Shift shift = shiftFrom(parameters);
 			const bool start = parameters.at("edge").get<std::string>() == "start";
-			const bool moveContents = parameters.value("mode", std::string("normal")) == "moveContents";
+			const std::string mode = parameters.value("mode", std::string("normal"));
+			const bool moveContents = mode == "moveContents";
 			// Normal sizing of audio events cuts the audio at the edge: there it can snap to a zero crossing.
-			const bool zero = parameters.value("zeroCrossing", false) && !moveContents;
+			const bool zero = parameters.value("zeroCrossing", false) && mode == "normal";
+			const bool timeStretch = mode == "timeStretch";
+			Stretches stretches;
 			for (const Item& item : items)
 			{
+				require(!timeStretch || item.audio == nullptr ||
+						std::none_of(items.begin(), items.end(), [&item](const Item& other)
+							{ return other.audioPart != nullptr && other.audioPart->id == item.audio->part; }),
+					"event " + std::to_string(item.id()) + " is stretched with its part: name only one of them");
 				time::Position to =
 					shifted(project, start ? item.position() : endOf(project, item), shift, false, !start);
 				// The length stays within the longest project too: the other edge at most that far away (#1906).
@@ -1024,12 +1295,16 @@ namespace gnubase::engine
 					start ? std::max(to.value, other.value - longest) : std::min(to.value, other.value + longest);
 				if (zero && item.audio != nullptr)
 					to = {time::TimeBase::Linear, zeroCrossing(project, *item.audio, samples(project, to))};
-				if (start)
+				if (timeStretch)
+					setStretched(project, item, to, start, shift, stretches, context);
+				else if (start)
 					setStart(project, item, to, moveContents);
 				else
 					setEnd(project, item, to, moveContents);
-				announce(project, context, item, "changed");
 			}
+			applyStretches(project, std::move(stretches), context);
+			for (const Item& item : items)
+				announce(project, context, item, "changed");
 			return {{"events", idsOf(items)}};
 		}
 
@@ -1043,9 +1318,11 @@ namespace gnubase::engine
 			syncSharedParts(sharedPartsOf(project), copy, inner); // as ProjectModel does after the edit
 			Json result = {{"audioEvents", Json::array()}, {"audioParts", Json::array()}, {"midiParts", Json::array()}};
 			// With a warped event's playedLength and the derived rootKeyTranspose, as project.get gives them.
-			const auto audioEvent = [&copy](const AudioEvent& event)
+			const auto audioEvent = [&project, &copy](const AudioEvent& event)
 			{
 				Json json = audioEventJson(copy, event);
+				if (project.clips.count(event.clip) == 0) // the copy a time stretch would make: not there yet
+					json["clip"] = project.audioEvents.at(event.id).clip;
 				json["rootKeyTranspose"] = rootKeyTranspose(copy, event);
 				return json;
 			};
@@ -3515,6 +3792,7 @@ namespace gnubase::engine
 			case AutomationTargetType::SendOn:
 			case AutomationTargetType::SendPreFader:
 			case AutomationTargetType::SendLevel:
+			case AutomationTargetType::DirectRoute:
 				has = channel.format != ChannelFormat::None;
 				break;
 			case AutomationTargetType::Instrument:
@@ -4026,7 +4304,7 @@ namespace gnubase::engine
 		Json resizeParameters = shift;
 		resizeParameters["events"] = events();
 		resizeParameters["edge"] = {{"type", "string"}, {"enum", {"start", "end"}}};
-		resizeParameters["mode"] = {{"type", "string"}, {"enum", {"normal", "moveContents"}}};
+		resizeParameters["mode"] = {{"type", "string"}, {"enum", {"normal", "moveContents", "timeStretch"}}};
 		resizeParameters["zeroCrossing"] = boolean();
 		addEdit(engine,
 			{"event.resize", 1,
@@ -4034,7 +4312,12 @@ namespace gnubase::engine
 				"ticks, within the clip and at least a sample frame or a tick long. normal sizing (the default) "
 				"reveals or hides content; moveContents moves the content with the edge. A MIDI part's notes and "
 				"controllers that end up before its start are removed; a pattern event's pattern stays in place "
-				"(patternOffset) as its notes do. With zeroCrossing, normal sizing moves audio "
+				"(patternOffset) as its notes do. timeStretch stretches the content to the new length: an audio event "
+				"plays the same section of its clip slower or faster at the same pitch, by the stretch of its clip's "
+				"warp, and stops where its audio would play more than 4 times or less than a quarter as long; a clip "
+				"that other events play too is copied first, so that they don't change. An audio part's events and a "
+				"MIDI part's notes, controllers and note expression move and stretch with it; pattern events size "
+				"normally. With zeroCrossing, normal sizing moves audio "
 				"events' edges to the nearest point within 50 ms where the audio crosses zero. Locked events don't "
 				"change. Returns the events.",
 				schema(resizeParameters, {"events", "edge"}), eventsResult(), false},
@@ -4045,7 +4328,8 @@ namespace gnubase::engine
 			{"event.previewResize", 1,
 				"Tells what event.resize with the same parameters would make of the events, without changing them: "
 				"the audio events, audio parts (with their audio events) and MIDI parts as project.get lists them. "
-				"The event display shows it while an edge is dragged. Fails where event.resize would.",
+				"An event whose clip timeStretch would copy names the clip it plays now. The event display shows it "
+				"while an edge is dragged. Fails where event.resize would.",
 				schema(resizeParameters, {"events", "edge"}),
 				schema({{"audioEvents", objects}, {"audioParts", objects}, {"midiParts", objects}},
 					{"audioEvents", "audioParts", "midiParts"}),

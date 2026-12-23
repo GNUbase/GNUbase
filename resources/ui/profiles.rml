@@ -202,7 +202,7 @@
 		end
 	</script>
 </head>
-<body onload="ProfileManager.load(document)" onunload="ProfileManager.close()"
+<body data-i18n-help="help.dialog.profiles" onload="ProfileManager.load(document)" onunload="ProfileManager.close()"
 	data-i18n-document-title="profiles.title">
 	<dialog id="profiles-dialog">
 		<div class="dialog-titlebar" data-i18n="profiles.title">Profile Manager</div>

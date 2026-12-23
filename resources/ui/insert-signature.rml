@@ -85,7 +85,7 @@
 		end
 	</script>
 </head>
-<body onshow="InsertSignature.load(document)" data-i18n-document-title="signature.insertTitle">
+<body data-i18n-help="help.dialog.insertSignature" onshow="InsertSignature.load(document)" data-i18n-document-title="signature.insertTitle">
 	<dialog id="insert-signature-dialog">
 		<div class="dialog-titlebar" data-i18n="signature.insertTitle"/>
 		<div class="row">

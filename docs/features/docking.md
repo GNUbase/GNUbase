@@ -62,8 +62,9 @@ editor's, [midi-editors.md](midi-editors.md), the Visibility panel has the track
 ([chord-pads.md](chord-pads.md), `window.chordPads`), the sampler panel in the lower zone
 ([sampler-track.md](sampler-track.md), `window.sampler`), the drum machine in the lower zone
 ([drum-track.md](drum-track.md), `window.drumMachine`), the edit history on the right
-([edit-history.md](edit-history.md)) and the automation panel on the right
-([automation-panel.md](automation-panel.md), `window.automation`, F6).
+([edit-history.md](edit-history.md)), the automation panel on the right
+([automation-panel.md](automation-panel.md), `window.automation`, F6) and the help panel on the left
+([context-help.md](context-help.md), `window.help`).
 `open` shows a panel as its zone's active tab, with the zone shown; a panel in a window of its own stays there, and
 its window comes to the front with the keyboard focus, restored if it is minimized, so commands such as
 `window.history` show it even when it is behind another window. The OS has the last word: it may refuse the focus to
@@ -75,6 +76,8 @@ again.
 - **Tabs.** A zone's tab group shows its panels' tabs in the user's order. A tab dragged onto another takes its place.
   A right click on the tabs opens the zone's tab menu: Open in Separate Window for the tab clicked (or the active one),
   then an item per panel to show or hide its tab (p. 84). The tab shown last is the active tab the next time.
+  A panel added with `hidden` (the help panel) starts with its tab hidden, until `setTabHidden` or `open` shows it; the
+  layout keeps that it was shown.
 - **Windows of their own.** A panel in a window of its own leaves its zone; the window (`resources/ui/panel-window.rml`)
   has its title and a Dock button. Dock, or closing the window, puts it back. The window opens where it was last,
   moved onto a connected monitor if its monitor is gone, and renders at its monitor's scale like every window
@@ -284,20 +287,22 @@ their way to the engine it ignores the echoes, so a quick second change doesn't 
       "sections": {"channel": {"order": ["fader", "routing", "inserts"], "hidden": ["inserts"]}}
     }
   },
-  "panels": {"mixer": {"floating": true, "bounds": {"x": 200, "y": 150, "width": 800, "height": 500}}}
+  "panels": {"mixer": {"floating": true, "bounds": {"x": 200, "y": 150, "width": 800, "height": 500}},
+    "help": {"tabShown": true}}
 }
 ```
 
 The setting has only what the user changed; what it leaves out has its default from the document's attributes and the
 panels' order. A strip's entry is whether it is shown, or what it says and where a movable one is: `place` "top",
-"bottom" or "floating", with the floating window's `bounds` and `monitor`. A set's `order` has the sections it names in
-that order, and puts each one it doesn't name, such as a section new since the set was saved, after the section before
-it in the document. Once a set has `hidden`, it lists every hidden section the set knows, those its `order` or `hidden`
-names, so their defaults no longer count; a section it doesn't know has its default, so an older set or preset keeps the
-transport bar's new dividers hidden. Showing or hiding a section saves the `order` with `hidden`. Panels, zones and
-sections it names that don't exist are ignored, so a layout from a newer GNUbase still loads. The app's top-level
-windows are in it too, with whether they are open, their bounds and monitors, and workspaces keep copies of it by name
-([workspaces.md](workspaces.md)).
+"bottom" or "floating", with the floating window's `bounds` and `monitor`. A panel's `tabShown` says whether its tab
+shows when the panel itself starts with a hidden tab (the help panel): `setTabHidden` and `open` set it, and without it
+the panel's default counts. A set's `order` has the sections it names in that order, and puts each one it doesn't name,
+such as a section new since the set was saved, after the section before it in the document. Once a set has `hidden`, it
+lists every hidden section the set knows, those its `order` or `hidden` names, so their defaults no longer count; a
+section it doesn't know has its default, so an older set or preset keeps the transport bar's new dividers hidden.
+Showing or hiding a section saves the `order` with `hidden`. Panels, zones and sections it names that don't exist are
+ignored, so a layout from a newer GNUbase still loads. The app's top-level windows are in it too, with whether they are
+open, their bounds and monitors, and workspaces keep copies of it by name ([workspaces.md](workspaces.md)).
 
 ## Key commands
 

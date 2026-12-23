@@ -29,6 +29,10 @@ namespace gnubase::ui
 				if (document->HasAttribute("data-i18n-document-title"))
 					document->SetTitle(
 						m_strings.text(document->GetAttribute<std::string>("data-i18n-document-title", "")));
+				// The query below finds the elements inside the document, not the document's own attributes.
+				if (document->HasAttribute("data-i18n-help"))
+					document->SetAttribute(
+						"help", m_strings.text(document->GetAttribute<std::string>("data-i18n-help", "")));
 				localize(*document, m_strings);
 			}
 
@@ -40,7 +44,7 @@ namespace gnubase::ui
 	void localize(Rml::Element& root, const StringTable& strings)
 	{
 		Rml::ElementList elements;
-		root.QuerySelectorAll(elements, "[data-i18n], [data-i18n-title], [data-i18n-label]");
+		root.QuerySelectorAll(elements, "[data-i18n], [data-i18n-title], [data-i18n-label], [data-i18n-help]");
 		// A drop-down list's options aren't DOM children once the list took them in, which it may do while the
 		// document loads, so the query doesn't find them: they come through the list.
 		Rml::ElementList selects;
@@ -66,6 +70,8 @@ namespace gnubase::ui
 			}
 			if (element->HasAttribute("data-i18n-title"))
 				element->SetAttribute("title", strings.text(element->GetAttribute<std::string>("data-i18n-title", "")));
+			if (element->HasAttribute("data-i18n-help"))
+				element->SetAttribute("help", strings.text(element->GetAttribute<std::string>("data-i18n-help", "")));
 			if (element->HasAttribute("data-i18n-label"))
 				element->SetAttribute("label", strings.text(element->GetAttribute<std::string>("data-i18n-label", "")));
 		}

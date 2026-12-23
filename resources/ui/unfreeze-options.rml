@@ -35,7 +35,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="unfreeze.title">
+<body data-i18n-help="help.dialog.unfreezeOptions" data-i18n-document-title="unfreeze.title">
 	<dialog id="unfreeze-options-dialog">
 		<div class="dialog-titlebar" data-i18n="unfreeze.title"/>
 		<div class="row">

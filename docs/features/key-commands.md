@@ -165,6 +165,9 @@ the editor's selected events instead of the project window's. The Zoom category'
 that asks which editor, such as `edit.quantize`, looks past this zone to the zone around it (`AppUi::quantizeTarget`),
 as for the key editor below.
 
+The sample editor is the focus zone `sampleEditor` ([sample-editor.md](sample-editor.md)): the same five zoom commands,
+with H, G and Shift+F, act on its waveform display and its own zoom history there.
+
 The key editor's element is the focus zone `keyEditor` ([key-editor.md](key-editor.md), #679), in the editor window,
 the lower zone and the in-place editors: a command bound there acts on the editor whose zone it was pressed in. A
 command bound everywhere that asks which editor, such as `edit.quantize` and the MIDI functions, gets the `keyEditor`
