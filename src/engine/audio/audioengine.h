@@ -180,6 +180,8 @@ namespace gnubase::engine
 		using TransportHook = std::function<void(
 			CommandContext& context, const std::string& command, const Json& before, const Json& status)>;
 		void setTransportHook(TransportHook hook) { m_transportHook = std::move(hook); }
+		// Before a device starts: whether any automation plays, for the cue thread to post automation.syncValues.
+		void setPlaysAutomation(std::function<bool()> plays) { m_playsAutomation = std::move(plays); }
 		// Temporarily solos the tracks of a selection for Play Selection Solo and restores the solo state when playback
 		// stops: the project document's, wired in Engine.
 		using SelectionSolo = std::function<void(CommandContext& context, const std::vector<ObjectId>& tracks)>;
@@ -411,8 +413,11 @@ namespace gnubase::engine
 			std::vector<GraphFeed> recordSources;
 			std::bitset<g_graphChannels> recordInputs;
 			// The path latency of each graph feed, to read it at the right frame when recordings follow the graph's
-			// latency (#71); zero for device-input feeds and while adjustRecordLatency is off.
+			// latency (#71), an input bus's own on a device-input feed; zero while adjustRecordLatency is off.
 			std::array<uint32_t, g_graphChannels> recordLatencies{};
+			// The longest latency among the input busses of all audio tracks, record-enabled or not, so that arming
+			// doesn't move a running recording; zero while adjustRecordLatency is off (Recorder::process).
+			uint32_t recordInputDelay = 0;
 		};
 
 		// A channel that left a port, waiting for the audio thread to start a program that releases its notes there.
@@ -617,6 +622,10 @@ namespace gnubase::engine
 		// Puts every channel's processor into a channel strip with the channel's fader and automation, and the
 		// plugins of its slots into slot strips that get their automation; after attachSlots.
 		void attachStrips(const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going);
+		// Tells the strips how late the audio is where their automation applies (AutomationDelays), from the path
+		// latencies of the graph compiled from desc (#71); before it plays.
+		void delayAutomation(
+			const RenderSnapshot& snapshot, const graph::GraphDesc& desc, const graph::CompiledGraph& graph) const;
 		// Adds the metronome's node, always, with its audio and MIDI routing, and compiles what it plays
 		// when that changed.
 		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
@@ -742,7 +751,8 @@ namespace gnubase::engine
 
 		// Latency compensation and monitoring (docs/features/latency-and-monitoring.md), set with the device.
 		int64_t m_recordShift = 0;
-		// Adjust for Record Latency (reference manual p. 20): whether recordings add the main mix's path latency.
+		// Adjust for Record Latency (reference manual p. 20): whether recordings add the main mix's path latency
+		// and make up for an input bus's own.
 		bool m_adjustRecordLatency = true;
 		// The main mix's path latency of the last compiled graph, in frames.
 		uint32_t m_recordLatency = 0;
@@ -1003,8 +1013,9 @@ namespace gnubase::engine
 		std::function<void()> m_cueStartHook;
 		std::mutex m_locateCuedHookMutex; // guards m_locateCuedHook
 		std::function<void()> m_locateCuedHook;
-		TransportHook m_transportHook; // setTransportHook
-		uint64_t m_acrossFrames = 0;   // renderAcrossNextGraph
+		TransportHook m_transportHook;           // setTransportHook
+		std::function<bool()> m_playsAutomation; // setPlaysAutomation
+		uint64_t m_acrossFrames = 0;             // renderAcrossNextGraph
 		// Its block calls this after it took its program; set while no other thread processes.
 		std::function<void()> m_programTaken;
 		SelectionSolo m_selectionSoloBegin; // setSelectionSolo

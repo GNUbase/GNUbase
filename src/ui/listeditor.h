@@ -151,6 +151,9 @@ namespace gnubase::ui
 		// The auditioning column's arrow (p. 1251): at the last row shown that starts at the cursor or before it, and
 		// the status line's chord. Returns whether either changed.
 		bool showCursor();
+		// The project cursor's line over the event display (p. 1245), off it outside the stretch shown. Returns
+		// whether it moved.
+		bool placeCursor();
 		// The status line (p. 1250), while it shows: Current Chord Display, the chord the notes at the cursor make
 		// (returns whether it changed), and Mouse Time Position, where the mouse is in the event display, unsnapped.
 		bool showChord(time::Ticks cursor);
@@ -330,8 +333,9 @@ namespace gnubase::ui
 		std::function<void(const std::string&, Rml::Element*)> m_runCommand; // runs a UI command of the toolbar
 		int64_t m_cursor = 0;                                                // the project cursor, samples
 		std::vector<time::Ticks> m_starts;                                   // the rows shown's starts, in their order
-		std::vector<time::Ticks> m_lengths; // and their notes' lengths, 0 for other events, which keep their width
-		int m_atCursor = -1;                // the row shown that the arrow is at, -1 for none
+		std::vector<time::Ticks> m_lengths;  // and their notes' lengths, 0 for other events, which keep their width
+		int m_atCursor = -1;                 // the row shown that the arrow is at, -1 for none
+		std::optional<double> m_cursorShare; // where the cursor's line lies in the stretch shown, 0 to 1
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_position; // while playing
 		bool m_doubleClicked = false;           // the auditioning column's dblclick, until the click that ends it

@@ -386,6 +386,7 @@ namespace gnubase::engine
 		announceHistory(context);
 		m_openedRevision = m_revision + 1; // the revision publish() makes, so that its snapshot is the new project's
 		publish();
+		announceAutomationValues(context);
 		if (m_changeFollower)
 			m_changeFollower(context);
 		m_savedRevision = autoSave ? 0 : m_revision; // publish() made m_revision at least 1

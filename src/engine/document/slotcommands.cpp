@@ -205,6 +205,7 @@ namespace gnubase::engine
 			channel.slots.erase(std::find(channel.slots.begin(), channel.slots.end(), id));
 			project.slots.erase(id);
 			removePluginAutomation(project, context, id);
+			disconnectSideChain(project, context, id);
 			context.emit("channel.changed", {{"channel", toJson(channel)}});
 			context.emit("plugin.removed", {{"slot", id}});
 			return Json::object();
@@ -228,7 +229,10 @@ namespace gnubase::engine
 			// Side-chain connections are kept when an effect moves within its channel, and lost when it moves to
 			// another one (reference manual p. 558).
 			if (to.id != from.id)
+			{
 				slot.sideChain.clear();
+				disconnectSideChain(project, context, slot.id);
+			}
 			slot.channel = to.id;
 			Json described = describe(project, slot, status);
 			// As undo and redo announce it (ProjectModel): the channels by id; for another channel then the slot and
@@ -301,7 +305,7 @@ namespace gnubase::engine
 		}
 
 		// The side-chain sources a command gives, checked against the project as it is: a channel with audio, a level
-		// in the fader's range and no loop back to the slot's or instrument's channel.
+		// in the fader's range and no loop back from target, the slot or the instrument's channel.
 		std::vector<SideChainSource> sideChainSources(
 			const Project& project, ObjectId target, const Json& sideChain, const char* what)
 		{
@@ -374,7 +378,7 @@ namespace gnubase::engine
 				}
 			}
 			if (parameters.contains("sideChain"))
-				slot.sideChain = sideChainSources(project, slot.channel, parameters.at("sideChain"), "slot");
+				slot.sideChain = sideChainSources(project, slot.id, parameters.at("sideChain"), "slot");
 			// The inserts link at the slot level (reference manual p. 460): the switches the parameters give go on
 			// to the same slot of the linked channels, whatever plugin is in it; other slots are unaffected.
 			if (parameters.value("linked", true))
