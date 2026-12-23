@@ -15,7 +15,7 @@ namespace gnubase::engine
 {
 	class CommandContext;
 
-	// Whether a clip's audio plays warped: in musical mode, or with free warp markers.
+	// Whether a clip's audio plays warped: in musical mode, with free warp markers, or stretched.
 	bool warped(const Clip& clip);
 
 	// Sorts a clip's free warp markers and throws a CommandError unless each is within the clip, none passes another
@@ -23,7 +23,8 @@ namespace gnubase::engine
 	// as long, the real-time stretcher's range (dsp::WarpReader). length is the clip's in sample frames. A section
 	// that plays as it did with the markers before the edit, unchanged, give or take half a frame (the rounding of a
 	// marker inserted on their map, #1266), is left as it is even beyond the range: a project saved before the range
-	// was checked may have such sections, and an edit elsewhere in the clip doesn't make them its problem (#1129).
+	// was checked may have such sections, and an edit elsewhere in the clip doesn't make them its problem (#1129). The
+	// clip's stretch counts in how long a section plays.
 	void checkMarkers(ClipWarp& warp, time::Samples length, const std::vector<WarpMarker>& unchanged);
 
 	// The earliest positions in ticks of the events that play a clip, and of those on inactive track versions.
@@ -40,17 +41,17 @@ namespace gnubase::engine
 
 	// The clip's tempo in musical mode: its own, or without one the project's at the start of the first event that
 	// plays it on the active track versions, without one there on an inactive version (at the project start without
-	// any).
+	// any), times its stretch: the tempo of the audio that, stretched, plays at the project's.
 	double definitionTempo(const Project& project, const Clip& clip);
 
 	// The definition tempo of every clip in the project, walking the events once rather than once per clip.
 	std::map<ObjectId, double> definitionTempos(const Project& project);
 
 	// Where an audio event's clip frames play through its clip's warp, relative to the event's start: through the warp
-	// markers and, in musical mode, its definition and the project's tempo. It is made from the clip's warp, its
-	// definition tempo, its media length and sample rate, the project's sample rate and tempo map, and the event's
-	// position in its track's time base, first clip frame and length, which project.get gives. An unwarped clip plays
-	// at the ratio of the sample rates.
+	// markers and, in musical mode, its definition and the project's tempo, times the clip's stretch. It is made from
+	// the clip's warp, its definition tempo, its media length and sample rate, the project's sample rate and tempo map,
+	// and the event's position in its track's time base, first clip frame and length, which project.get gives. An
+	// unwarped clip plays at the ratio of the sample rates.
 	class EventWarp
 	{
 	public:
@@ -66,6 +67,9 @@ namespace gnubase::engine
 		double offset(double frame) const;
 		double frameAt(double samples) const;
 		double ratio() const { return m_ratio; }
+		// How long the event would play without the clip's stretch: in ticks in musical mode, whose stretch is one of
+		// beats, else in project samples.
+		double unstretchedLength() const;
 		// The clip frames to sample the map at: those of the markers and edited beats among them.
 		std::vector<double> breaks() const;
 
@@ -76,6 +80,7 @@ namespace gnubase::engine
 		const time::TempoMap* m_tempo = nullptr;
 		double m_sampleRate = 0.0;
 		double m_ratio = 1.0;
+		double m_stretch = 1.0;
 		double m_framesPerBeat = 0.0;
 		double m_startTicks = 0.0;
 		double m_startBeat = 0.0;
@@ -99,6 +104,19 @@ namespace gnubase::engine
 	// at the clip's sample rate from the event's start, a point every 4096 clip frames and at every warp marker and
 	// edited beat.
 	std::vector<dsp::WarpPoint> warpMap(const Project& project, const AudioEvent& event);
+
+	// What sizing an audio event with time stretch goes by (#2872): how long it would play without its clip's stretch,
+	// in ticks for a clip in musical mode, else in project samples, and the stretches its clip can have within the
+	// real-time stretcher's range, which the warp markers and the tempo stretch in too. A clip that is beyond the range
+	// already can keep its stretch.
+	struct StretchRoom
+	{
+		bool musical = false;
+		double length = 0.0;
+		double least = 1.0;
+		double most = 1.0;
+	};
+	StretchRoom stretchRoom(const Project& project, const AudioEvent& event);
 
 	// The beat of a clip's definition grid that a clip frame plays at, following its warp markers: beat 0 at its grid
 	// start, whole beats where its definition puts them. For a clip in musical mode (#753).

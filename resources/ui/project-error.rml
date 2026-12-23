@@ -26,7 +26,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="projectError.title">
+<body data-i18n-help="help.dialog.projectError" data-i18n-document-title="projectError.title">
 	<dialog id="project-error-dialog">
 		<div class="dialog-titlebar" id="project-error-title" data-i18n="projectError.title">Project Error</div>
 		<div class="row" id="project-error-message" data-i18n-user=""></div>

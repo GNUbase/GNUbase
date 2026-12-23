@@ -17,8 +17,8 @@ engine's `HostGui`. An older engine ignores the notification (notifications of a
 
 The engine's `HostGui::guiKeyUnhandled` ignores a key while its slot has no open editor, and otherwise announces
 `plugin.editorKey` with the `slot`, `scancode`, `character`, `modifiers`, `down` and `repeat` of the key, like the other
-editor events. A receiver that runs GNUbase's key commands for it is the app's job and comes with the editor windows;
-until then MCP clients and scripts see the events.
+editor events. A receiver that runs GNUbase's key commands for it is the app's job (#69); until then MCP
+clients and scripts see the events.
 
 ## Tests
 
@@ -32,4 +32,5 @@ until then MCP clients and scripts see the events.
 ## Not yet
 
 - The app running the key command bound to a `plugin.editorKey` (a `KeyPress` for the window), and the host process's
-  own event loop that finds the keys, belong with the real editor windows of #69.
+  own event loop that finds the keys, are still to do in #69, now that there are editor windows
+  ([plugin-editor-windows.md](plugin-editor-windows.md)).

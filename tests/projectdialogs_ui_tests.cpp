@@ -215,7 +215,7 @@ TEST_CASE("the event display's dialogs for audio events close when a new project
 	const std::pair<const char*, const char*> dialogs[] = {{"track.autoFades", "#auto-fades"},
 		{"audio.fadeEditor", "#fade-editor"}, {"audio.detectSilence", "#detect-silence-dialog"},
 		{"audio.spectrumAnalyzer", "#spectrum-analyzer-dialog"}, {"audio.statistics", "#statistics-dialog"},
-		{"audio.setDefinitionFromTempo", "#definition-from-tempo-dialog"}};
+		{"audio.processGain", "#audio-process"}, {"audio.setDefinitionFromTempo", "#definition-from-tempo-dialog"}};
 	for (const auto& [command, dialog] : dialogs)
 	{
 		INFO(command);

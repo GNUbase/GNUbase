@@ -33,6 +33,9 @@ saved, and a new project closes the editors.
 | `note.chord` | The chord notes of a part make (query) | p. 1216 |
 | `note.voicing` | Fits notes to a chord type, or inverts them or drops notes | pp. 1215-1217 |
 | `note.move` | Moves notes into another MIDI part, by `ticks` on the project's timeline and by `semitones` in pitch, keeping their ids and every other field, with the selected controller events (`controllers`) shifted in time: what a drag between in-place editors sends ([in-place-editor.md](in-place-editor.md)) | pp. 1188, 1261 |
+| `note.cut` | Cuts notes of MIDI parts to the lane clipboard as `note.copy` copies them, then removes them: one undo step "Cut" however many parts | pp. 1189-1204 |
+| `note.paste` | Pastes the notes on the lane clipboard into a MIDI part at `position`, ticks from its start, keeping their spacing and every field as new notes: one undo step "Paste" | pp. 1189-1204 |
+| `note.clipboard` | What the lane clipboard holds: `notes` and `controllers` counts (query) | |
 
 - **Step input.** Move Insert Mode first moves the part's notes from the cursor on by a step, or by the longest
   inserted note where that is longer, so that they don't overlap; without Keep Existing Notes the notes that start
@@ -59,6 +62,15 @@ saved, and a new project closes the editors.
   (`dropped`). With no editor's input on any more, the editors stop listening, and the next start begins
   afresh, without what was held or played meanwhile.
   `midi.activity` runs only while an audio device runs, at most ten times a second; offline a test runs it.
+- **Note clipboard** (#2813). `note.cut`, `note.copy`, `note.paste` and `note.clipboard`
+  (`src/engine/midi/noteclipboard.cpp`) share the lane clipboard with `controller.paste`: copying or cutting notes in
+  the note display and pasting them on a controller lane makes modulation of them
+  ([controller-lanes.md](controller-lanes.md)), and pasting in a note display makes notes. `note.copy` and `note.cut`
+  take `{part, notes}` each, by id and default all of the part's; `note.paste` takes `part` and `position`, ticks from
+  its start, puts the earliest copied note there, and keeps the others' distance to it and every field but their ids and
+  positions, refusing notes past the longest project's end. The clipboard keeps notes with their source parts'
+  positions, so notes of several parts keep their places among each other; `note.clipboard` reports how many notes and
+  controller events it holds, which MCP and Lua clients use as the menu does.
 - **Chords** (`src/engine/midi/chords.h`). The types are the Chord Editing section's: the triads major, minor,
   diminished, augmented, sus2 and sus4, and the 4-note chords major7, minor7, dominant7, halfDiminished7,
   diminished7 and minorMajor7. Recognizing ignores octaves and order, so arpeggiated notes count; of several roots the
@@ -182,14 +194,19 @@ A press in the note display gives the editor the keyboard focus. Its element is 
 and Down transpose the selected notes by a semitone, with Shift by an octave, and Delete and Backspace delete them
 (p. 1214): the key commands `keyEditor.transposeUp`, `keyEditor.transposeDown`, `keyEditor.transposeOctaveUp`,
 `keyEditor.transposeOctaveDown` and `keyEditor.delete` ([key-commands.md](key-commands.md), #679), which the Key
-Commands dialog binds to other keys. Shift+M and Shift+U (`edit.mute` and `edit.unmute`, pp. 1139, 1243, #2342) mute
-and unmute the selected notes, the notes of several parts in one undo step, dimmed as with the mute tool, and so do the
-Edit > Mute and Edit > Unmute items of the editor window's and of the project window's menu bars while the note display
-has the focus, which runs a menu bar item in the zone of the element that had it ([main-menu.md](main-menu.md)). Holding
-Up or Down goes on transposing on the OS's key repeats, each from the pitches the engine has, however fast they come
-(#2109). With step input on, Right and Left (`keyEditor.stepRight`, `keyEditor.stepLeft`) send `editor.step` (p. 1220);
-with it off they select the next or previous event as elsewhere. In the lower zone they come before the project window's
-keys, so Delete deletes the notes, not the project window's selected events.
+Commands dialog binds to other keys. Mod+C, Mod+X and Mod+V (`keyEditor.copy`, `keyEditor.cut` and `keyEditor.paste`,
+pp. 1133, 1156, 1189, #2850) copy, cut and paste the selected notes to and from the lane clipboard, Paste inserting
+them at the project cursor in the editable part there, each cut and paste one undo step ("Cut", "Paste"); in the lower
+zone and the in-place editors they take the place of the project window's `edit.cut` and `edit.paste`, which would edit
+the project window's selected events, and so do the Edit > Cut, Copy and Paste items of the editor window's and of the
+project window's menu bars while the note display has the focus. Shift+M and Shift+U (`edit.mute` and `edit.unmute`,
+pp. 1139, 1243, #2342) mute and unmute the selected notes, the notes of several parts in one undo step, dimmed as with
+the mute tool, and so do the Edit > Mute and Edit > Unmute items of those menu bars, which run a menu bar item in the
+zone of the element that had the focus ([main-menu.md](main-menu.md)). Holding Up or Down goes on transposing on the
+OS's key repeats, each from the pitches the engine has, however fast they come (#2109). With step input on, Right and
+Left (`keyEditor.stepRight`, `keyEditor.stepLeft`) send `editor.step` (p. 1220); with it off they select the next or
+previous event as elsewhere. In the lower zone they come before the project window's keys, so Delete deletes the notes,
+not the project window's selected events.
 
 | Tool | Gesture | Reference |
 |---|---|---|
@@ -253,11 +270,28 @@ keys, so Delete deletes the notes, not the project window's selected events.
   the lower zone, in the project window's left zone's Editor tab (pp. 77, 1200), where it is empty while the lower
   zone shows no key editor (the drum editor's inspector has no Chord Editing, p. 1232): the chord the selected notes
   make ("No Chord" for none), and buttons that send `note.voicing` for each part's selected notes.
-- **Toolbox** (p. 65). A right click in the note display opens `#key-editor-toolbox`, the toolbar's tools at the
-  mouse, by the user setting `ui.toolboxOnRightClick` as in the event display ([tools.md](tools.md)): with it on, a
-  right click without a modifier key; off, a right click with one. A click on a tool chooses it. The other right click
-  opens nothing yet, as the key editor has no context menu: the grid's `contextmenu` or `modifiercontextmenu` is
-  empty. A right click doesn't change the selection.
+- **Toolbox and context menu** (p. 65). A right click in the note display opens `#key-editor-toolbox`, the toolbar's
+  tools at the mouse, or the note context menu `#key-note-menu` on the other right click, by the user setting
+  `ui.toolboxOnRightClick` as in the event display ([tools.md](tools.md)): with it on, a right click without a modifier
+  key opens the toolbox and one with a modifier key the context menu; off, the other way round. A click on a tool
+  chooses it and closes the toolbox. A right click doesn't change the selection. The context menu acts on the note
+  clicked, when it isn't selected, or else on the selection; a note that isn't editable leaves the note commands
+  disabled. It has Tools, the toolbox's tools, then Cut, Copy, Paste, Delete, Mute, Unmute, Quantize, Transpose (Move
+  Up, Move Down, Move Up More and Move Down More), Note Expression (Edit Note Expression, Convert to Note Expression;
+  not in the drum editor) and Articulations (the track's map's attributes of the first target note, checked when it has
+  them). Items that cannot run are disabled: an empty target for the note edits, nothing copied for Paste, no unmuted or
+  muted note for Mute or Unmute, a pitch outside 0-127 for a transposition, or no editable part at the project cursor
+  for Paste. Paste puts the copied notes at the project cursor, in the editable part there, as new notes keeping their
+  spacing and every field. Cut and Delete act on the notes of every part in one undo step ("Cut", "Remove notes"); Copy
+  changes nothing in the project; Mute and Unmute are one `note.set` step ("Change notes"); Quantize is `quantize.apply`
+  on the target notes ("Quantize"); Transpose is `note.move` ("Change notes"); Edit Note Expression opens the expression
+  editor on the clicked note or the selection without selecting it; Convert to Note Expression is
+  `noteExpression.convert` on their parts; choosing an attribute toggles it with `note.set` ("Change notes"). Each item
+  that has a key command shows its keys in a `.menu-keys` element, as the main menu's command items do: Cut, Copy,
+  Paste, Delete, Mute, Unmute, Quantize and the four transpositions. The menu's text comes from the string table
+  (`keyEditorMenu.*`, `menu.edit.*`, `menu.midi.*` and `toolbar.*`). The drum editor has the same context menu without
+  Note Expression, finding its diamonds by time and row under the mouse when a scrolled one doesn't hit-test as its
+  note.
 - **Event Colors** (pp. 1133-1134, [colors.md](colors.md)): the toolbar's `#key-event-colors` opens
   `#key-event-colors-menu`, which sets the view's `eventColors`: Velocity (at first), Pitch, Channel, Part, Grid Match,
   Sound Slot, Voice or Scale/Chords, and Setup for the schemes with colors of their own but Part and Sound Slot. The
@@ -290,9 +324,9 @@ keys, so Delete deletes the notes, not the project window's selected events.
 
 The nudge buttons, Solo Editor, Record in Editor, pitch visibility, the Scale Assistant, the status line and Set up
 Window Layout; the zoom sliders; drum map names in the key editor and articulation names; Add to Chord Track, Match with
-Chord Track, Create Chord Events and the chord insert tools; quantizing from the toolbar (#132) and the Length
-section's functions (#133); the key editor's context menu; editing selection ranges (moving, resizing and splitting the
-notes at their edges, pp. 287-288) and the info line's Range Start, Range End and Range Length (p. 1199).
+Chord Track, Create Chord Events and the chord insert tools; quantizing from the toolbar (#132) and the Length section's
+functions (#133); editing selection ranges (moving, resizing and splitting the notes at their edges, pp. 287-288) and
+the info line's Range Start, Range End and Range Length (p. 1199).
 
 ## Checks
 
@@ -302,6 +336,10 @@ notes at their edges, pp. 287-288) and the info line's Range Start, Range End an
   axis `.off`; a click on a note and a drag on a velocity bar on the line's pixel; the drum editor and the in-place
   editor on the project window's timeline, and hiding and showing marker tracks (#2752) in the key editor, the drum
   editor and the in-place editor.
+- `tests/midiedit_tests.cpp`: `note.cut` cutting notes to the lane clipboard, its `Cut` undo step and `note.removed` and
+  `laneClipboard.changed` events; `note.paste` as new notes at a position keeping their spacing and fields, its `Paste`
+  undo step and `note.added` event, `note.copy` leaving no undo step, `note.clipboard` and the refusals of an empty
+  clipboard, an unknown part and a negative position.
 - `tests/keyeditor_tests.cpp`: the selection as view state of the editable parts, refused for notes that don't exist
   or parts that aren't editable, leaving with removed notes and with closing; the selection range as view state, null
   and refused starts, cleared on closing; step input of notes and chords with
@@ -398,3 +436,14 @@ notes at their edges, pp. 287-288) and the info line's Range Start, Range End an
   display has the `.mouse-pitch` class in the piano keyboard (white and black rows), moves to the next pitch, follows
   the rows scrolling under a resting mouse, and clears off the note display or out of the window; the in-place editor
   lights the key in the track row's keyboard.
+- `tests/keyeditor_ui_tests.cpp` and `tests/drumeditor_ui_tests.cpp`: the note display's context menu on clicked and
+  selected notes (Cut, Copy, Paste at the project cursor, Delete, Mute, Unmute, Quantize, Transpose, articulation and
+  expression actions, Convert to Note Expression), its disabled states (Paste with the cursor outside the parts and
+  after a new project), undo steps and unchanged selection; in the drum editor the menu without Note Expression, on its
+  notes.
+- `tests/keyeditor_ui_tests.cpp`: Mod+X and Mod+V in the editor window's and the lower zone's key editor cut and paste
+  the selected notes at the project cursor, each in one undo step, leaving the project window's events alone; Edit >
+  Cut and Copy act on the focused key editor's selected notes, and Edit > Paste pastes its lane clipboard at the
+  project cursor; the note context menu's items show their keys; Edit > Cut, Copy and Paste are disabled for the
+  focused key editor without selected notes or, for Paste, without notes to paste or an editable part at the project
+  cursor.

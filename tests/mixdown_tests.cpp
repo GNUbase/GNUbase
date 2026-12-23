@@ -11,6 +11,7 @@
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -1609,4 +1610,40 @@ TEST_CASE("a mixdown in arranger mode plays its chain from the range's start (#2
 	CHECK(peakOf(readFile(project.exportedFile(range)).samples) > 0.01F);
 	run(project.client, "arranger.setMode", {{"mode", true}});
 	CHECK(peakOf(readFile(project.exportedFile(range)).samples) == 0.0F);
+}
+
+TEST_CASE("a mixdown plays direct routing switch lanes with channels and busses left out",
+	"[integration][direct-route-automation]")
+{
+	Session project;
+	const ObjectId source = project.addTrack("Source", 0);
+	run(project.client, "track.add", {{"type", "effect"}, {"name", "Unused"}});
+	const ObjectId echo =
+		run(project.client, "track.add", {{"type", "effect"}, {"name", "Echo"}}).at("channel").at("id").get<ObjectId>();
+	run(project.client, "channel.set",
+		{{"channel", source},
+			{"directRouting", {{"summing", true}, {"routes", {{{"slot", 2}, {"destination", echo}}}}}}});
+	ObjectId track = 0;
+	const Json all = run(project.client, "project.get");
+	for (const Json& each : all.at("channels"))
+		if (each.at("id") == source)
+			track = each.at("track").get<ObjectId>();
+	const Json lane = run(
+		project.client, "automationLane.add", {{"track", track}, {"target", {{"type", "directRoute"}, {"number", 2}}}})
+						  .at("lane")
+						  .at("id");
+	run(project.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.0}}, {{"position", 3000}, {"value", 1.0}}}}});
+	// Exporting the effect channel alone leaves the unused channel and the output bus out.
+	const std::vector<float> samples = readFile(
+		project.exportedFile({{"channels", {echo}}, {"start", 1000}, {"end", 5000}, {"sampleFormat", "float32"}}))
+										   .samples;
+	REQUIRE(samples.size() == 8000);
+	for (size_t frame = 0; frame < 4000; ++frame)
+	{
+		if (frame < 2000)
+			REQUIRE(samples[frame * 2] == 0.0f);
+		else if (frame >= 2240)
+			REQUIRE(samples[frame * 2] == Catch::Approx(static_cast<double>(1000 + frame + 1) / 8192.0));
+	}
 }

@@ -40,7 +40,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="tempoDetection.title">
+<body data-i18n-help="help.dialog.tempoDetection" data-i18n-document-title="tempoDetection.title">
 	<dialog id="tempo-detection-dialog">
 		<div class="dialog-titlebar" data-i18n="tempoDetection.title">Tempo Detection</div>
 		<div class="row">

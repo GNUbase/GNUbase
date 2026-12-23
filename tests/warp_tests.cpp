@@ -1247,6 +1247,102 @@ TEST_CASE("resizing a warped event with its contents keeps the edge that stays p
 	}
 }
 
+// Sizing Applies Time Stretch (#2872).
+TEST_CASE("an audio event sized with time stretch plays slower at the same pitch, also when loaded", "[integration]")
+{
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	const Loop loop = addLoop(client, dir, sine(96000), GENERATE("linear", "musical"));
+	const Json before = eventOf(client, loop.event);
+	const Json resize = {{"events", {loop.event}}, {"edge", "end"}, {"delta", 96000}, {"mode", "timeStretch"}};
+	run(client, "event.resize", resize);
+	const auto check = [&client]
+	{
+		const std::vector<float> output = render(client, 200000);
+		CHECK(std::abs(frequency(output, 40000) - 750.0) < 15.0);
+		CHECK(std::abs(frequency(output, 150000) - 750.0) < 15.0);
+		CHECK(level(output, 185000) > 0.2);
+		CHECK(level(output, 194000) < 0.001);
+	};
+	check();
+	const std::string file = (dir.path() / "stretched.dawproject").u8string();
+	run(client, "project.save", {{"path", file}, {"embedMedia", false}});
+	run(client, "project.load", {{"path", file}});
+	CHECK(warpOf(client, loop.clip).at("stretch") == 2.0);
+	check();
+	// Unstretch Audio ends it, as do an undo and, here, sizing it back.
+	run(client, "event.resize",
+		{{"events", {loop.event}}, {"edge", "end"}, {"delta", -96000}, {"mode", "timeStretch"}});
+	CHECK(eventOf(client, loop.event) == before);
+	run(client, "history.undo");
+	run(client, "event.unstretch", {{"events", {loop.event}}});
+	CHECK(eventOf(client, loop.event) == before);
+}
+
+TEST_CASE("time stretch adds to a clip's warp", "[integration]")
+{
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	const Loop loop = addLoop(client, dir, clicks({1000, 25000, 49000, 73000}, 4 * g_quarter));
+	const Json longer = {
+		{"events", {loop.event}}, {"edge", "end"}, {"ticks", 4 * g_ticksPerQuarter}, {"mode", "timeStretch"}};
+
+	SECTION("free warp markers move with it and stay within the stretcher's range")
+	{
+		run(client, "clip.addWarpMarker", {{"clip", loop.clip}, {"position", 13000}, {"target", 19000}});
+		run(client, "event.resize", longer);
+		const auto plays = [](double frame) { return 2.0 * (19000.0 + ((frame - 13000.0) * 77000.0 / 83000.0)); };
+		checkClicks(render(client, 8 * g_quarter), {plays(25000.0), plays(49000.0), plays(73000.0)});
+		// Sections that play up to 4 times as long, the stretch included.
+		CHECK_THAT(reject(client, "clip.setWarpMarker", {{"clip", loop.clip}, {"position", 13000}, {"target", 27000}}),
+			ContainsSubstring("4 times"));
+		// 13000 frames play as 19000 without the stretch: it stops at 4 times those.
+		run(client, "event.resize",
+			{{"events", {loop.event}}, {"edge", "end"}, {"ticks", 100 * g_ticksPerQuarter}, {"mode", "timeStretch"}});
+		CHECK(std::abs(warpOf(client, loop.clip).at("stretch").get<double>() - (52.0 / 19.0)) < 1e-6);
+	}
+	SECTION("in musical mode it stretches the beats, which follow the tempo")
+	{
+		run(client, "clip.setWarp", {{"clip", loop.clip}, {"musical", true}});
+		run(client, "event.resize", longer);
+		CHECK(warpOf(client, loop.clip).at("stretch") == 2.0);
+		CHECK(eventOf(client, loop.event).at("playedLength") == 8 * g_quarter);
+		run(client, "project.set", {{"tempo", 240.0}});
+		CHECK(eventOf(client, loop.event).at("playedLength") == 4 * g_quarter);
+		checkClicks(render(client, 4 * g_quarter), {1000.0, 25000.0, 49000.0, 73000.0});
+	}
+	SECTION("the range counts the warp markers times the tempo in musical mode")
+	{
+		run(client, "clip.setWarp", {{"clip", loop.clip}, {"musical", true}});
+		run(client, "project.set", {{"tempo", 60.0}}); // twice as long
+		// Twice as long again before the marker: 4 times.
+		run(client, "clip.addWarpMarker", {{"clip", loop.clip}, {"position", 16000}, {"target", 32000}});
+		run(client, "event.resize", longer);
+		CHECK(std::abs(warpOf(client, loop.clip).at("stretch").get<double>() - 1.0) < 1e-5);
+		// The other way the markers count alone too: 80000 frames as 64000, to a quarter as long.
+		run(client, "event.resize",
+			{{"events", {loop.event}}, {"edge", "end"}, {"ticks", -3 * g_ticksPerQuarter}, {"mode", "timeStretch"}});
+		CHECK(std::abs(warpOf(client, loop.clip).at("stretch").get<double>() - 0.3125) < 1e-5);
+	}
+	SECTION("musical mode turned on takes it into the clip's tempo")
+	{
+		run(client, "event.resize", longer);
+		run(client, "clip.setWarp", {{"clip", loop.clip}, {"musical", true}});
+		CHECK(warpOf(client, loop.clip).at("tempo") == 240.0);
+		CHECK(warpOf(client, loop.clip).at("stretch") == 1.0);
+		CHECK(eventOf(client, loop.event).at("playedLength") == 8 * g_quarter);
+	}
+	SECTION("Set Definition from Tempo keeps what plays")
+	{
+		run(client, "event.resize", longer);
+		run(client, "event.setDefinitionFromTempo", {{"events", {loop.event}}});
+		CHECK(warpOf(client, loop.clip).at("stretch") == 1.0);
+		CHECK(std::abs(eventOf(client, loop.event).at("playedLength").get<double>() - (8.0 * g_quarter)) <= 2.0);
+	}
+}
+
 TEST_CASE("the warped events' own media entries are no media files", "[integration]")
 {
 	const test::TempDir dir;

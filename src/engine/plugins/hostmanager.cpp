@@ -296,6 +296,7 @@ namespace gnubase::engine::plugins
 		options.errorOutput = directory / ("gnubase-pluginhost-" + std::to_string(log) + "-stderr.log");
 		std::ofstream(options.errorOutput, std::ios::trunc).close();
 		options.timeout = m_options.launchTimeout;
+		options.visibleEditors = m_visibleEditors;
 		std::shared_ptr<HostConnection> connection = HostConnection::launch(options);
 		{
 			const std::scoped_lock lock(m_shared->mutex);

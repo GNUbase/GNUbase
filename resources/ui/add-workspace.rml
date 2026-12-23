@@ -55,7 +55,7 @@
 		end
 	</script>
 </head>
-<body data-i18n-document-title="addWorkspace.title">
+<body data-i18n-help="help.dialog.addWorkspace" data-i18n-document-title="addWorkspace.title">
 	<dialog id="add-workspace-dialog">
 		<div class="dialog-titlebar" data-i18n="addWorkspace.title"/>
 		<div class="row">

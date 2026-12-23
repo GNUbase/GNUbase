@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -178,6 +179,31 @@ namespace gnubase::engine
 					output != project.channels.end() && output->second.instrument == "drumMachine")
 					drums = &output->second;
 		return drums;
+	}
+
+	std::optional<InstrumentSounds> instrumentSounds(const Project& project, ObjectId track)
+	{
+		if (const Channel* drums = playedDrums(project, track))
+		{
+			InstrumentSounds sounds{drums->track, {}};
+			for (const int pad : playingDrumPads(*drums))
+				sounds.names.emplace(pad, drumPadName(project, *drums, pad));
+			return sounds;
+		}
+		const auto found = project.trackById.find(track);
+		if (found == project.trackById.end())
+			return std::nullopt;
+		auto channel = project.channels.find(found->second.channel);
+		if (channel != project.channels.end() && channel->second.format == ChannelFormat::None)
+			channel = project.channels.find(channel->second.output);
+		if (channel == project.channels.end())
+			return std::nullopt;
+		const auto named = project.instrumentNoteNames.find(channel->first);
+		// Names that another instrument of the channel reported don't count.
+		if (named == project.instrumentNoteNames.end() || named->second.plugin != channel->second.instrument ||
+			named->second.names.empty())
+			return std::nullopt;
+		return InstrumentSounds{channel->second.track, named->second.names};
 	}
 
 	void registerDrumCommands(ProjectModel& model, Engine& engine)

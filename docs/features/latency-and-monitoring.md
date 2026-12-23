@@ -23,7 +23,11 @@ How recorded input lines up with what played, and how input is heard while it is
   through a limiter's look-ahead and the dummy device's loopback and checks that the input lands where it played with
   the option on and its look-ahead later with it off, that a downmix recording of a group channel lines up with a plugin
   latency on its path (`tests/recording_tests.cpp`), and that the record offset follows a plugin inserted and removed.
-  The input bus's own processing latency in a processed input-bus recording is still not adjusted (#71).
+  A processed input bus is recorded after its sections, so what it feeds the recorder is late by the bus's own path
+  latency (its limiter's look-ahead). While the option is on, the recorder makes up for it: it records everything the
+  longest latency among the audio tracks' input busses later and reads the device's inputs and the other feeds back by
+  as much, so tracks on processed and on plain input busses line up. Tracks that aren't record-enabled count too, so
+  arming one during a recording doesn't split the running takes (`Recorder::process`, `tests/recording_tests.cpp`).
 - **The dummy device** reports latencies that `audio.setDevice` gives it (`inputLatency`, `outputLatency`). With `loopback` its inputs carry its outputs back, the round trip later, as a cable from each output to the input of the same number would; the round trip has to be at least a block, since the outputs of the block being processed aren't there yet. `audio.captureInput` reads what an input channel recorded at each project position, by the rules above, for the device's `captureSeconds` from position 0 (by default 60 s on the dummy device, none on others); a later cycle lap overwrites the one before. Any device records this way, which the loopback round trips use ([loopback-round-trip.md](loopback-round-trip.md)). It is the loopback test of the acceptance: a ramp played at a position is recorded at that very position, sample for sample (`tests/latency_tests.cpp`).
 - **Monitoring through the graph.** An audio track that monitors hears its input bus: the bus's node feeds the track's channel, which plays the input with its events through the fader, panner and output routing like anything else, in the same block it arrived in. The monitored signal is late by the device's input and output latency and nothing more (the reference: "The monitored signal will be delayed according to the latency value"). Recording ([recording.md](recording.md)) takes the input bus, not the channel, so monitoring never changes what is recorded.
 - **When a track monitors.** Audio tracks have two buttons, `monitor` and `recordEnable` (`channel.set`; saved with the project in `gnubase.json`, since DAWproject has neither). The monitor button always monitors, in every mode: that is manual monitoring. A record-enabled track monitors as the user setting `audio.autoMonitoring` says, the reference's Auto Monitoring preference: `manual` never, `whileRecordEnabled` always, `whileRecording` only while the transport records, and `tapeMachine` (the default) while it stands or records but not while it only plays back, so a take sounds as recorded when it is played back. For external monitoring through a mixer, the reference's advice applies: `manual`, with every monitor button off. `transport.record` starts recording (starting playback if it stood) or punches in while it plays, `transport.record` with `record: false` punches out, and `transport.stop` ends both; `transport.get` reports `recording`.
@@ -85,6 +89,23 @@ How recorded input lines up with what played, and how input is heard while it is
   `tests/delaycompensation_tests.cpp` covers the delay lines, the output busses lining up with each other, the render
   skipping and the rebuilds;
   `tests/latency_tests.cpp` and `tests/recording_tests.cpp` cover recording with the option on and off.
+- **Automation behind latency** (#71). A channel's source node plays the automation for the whole channel, but the audio
+  reaches what applies it later: the plugins in the lower slots, the strip's sections, the fader with the panner, the
+  mute and the sends, and everything on a group, effect or output channel or a bus whose inputs are late. So each lane
+  plays where the transport was as many frames ago as the audio is late there (`AutomationDelays`): the path latency
+  from the channel's own source (a track player or an instrument) to the processor that takes the lane, or from the
+  graph's sources on a channel or bus that only sums its inputs. `AudioEngine::delayAutomation` reads the delays from
+  the compiled graph. The player looks the transport up in a history of its last starts, jumps and stops
+  (`TransportHistory` in `src/engine/audio/transporthistory.h`), so the automation follows the late audio across cycle
+  jumps, locates and stops too. Before the first block the transport counts as standing where that one begins. A value
+  set by hand isn't delayed, and when a delay changes with the graph, the lane gets its value at the new position. MIDI
+  and instrument lanes play into the source and aren't late. `tests/delaycompensation_tests.cpp` null-tests a mix with
+  automated tracks, sends, plugins, group and effect channels with the latency reporter in front of them against the
+  mix without it; `tests/automation_tests.cpp` compares late lanes with lanes in time across jumps and stops.
+- **Not compensated yet** (#71). A track with an input that is late itself (an input bus with its limiter on, or a
+  channel or output bus it records) counts that latency for its whole path, but its own clips play without it, so they
+  are early by it. Automation written with a fader goes to the position that plays, not to that of the late audio that
+  is heard.
 - **Skipping path latency in renders** (#71, #760). A mixdown export, a quick or queue export, a project preview, a
   render in place, a freeze or an export from a point leaves the leading frames of its target path's latency out of its
   file, so the file's first frame is the range's start (or the project's start for a freeze or preview) and it lines up
@@ -95,7 +116,8 @@ How recorded input lines up with what played, and how input is heard while it is
   range and tail frames, so parallel paths, plugin output and tails line up as they do in playback. A freeze file
   therefore plays at the same project positions as the unfrozen track, and freezing or rendering in place null-tests
   against the live render. A render from a point still starts from empty delay lines rather than taking over what played
-  last, so its output doesn't depend on playback before it. `tests/delaycompensation_tests.cpp` plays the same sine on
+  last, so its output doesn't depend on playback before it, and so does the graph of an export's own renderer once its
+  plugins are ready. `tests/delaycompensation_tests.cpp` plays the same sine on
   two monitored tracks, one through a limiter whose look-ahead delays it, direct, through a group channel and through an
   effect channel's send, and checks at 1 and 8 threads that the main mix is the uncompensated mix delayed by the
   look-ahead: sample-aligned, and bit-identical across thread counts. It also puts the latency reporter test plugin in a

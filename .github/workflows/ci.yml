@@ -327,26 +327,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-      # Report-only (#76): deterministic IPC counts are asserted in tests; timings are kept as artifacts, never budgeted.
-      - name: Plugin host benchmark (Linux, report only)
-        if: matrix.name == 'linux-x64-gcc'
+      # Report-only (#76): a table of the plugin hosts' IPC overhead on the run's summary page, and one warning when it
+      # is over the budget (docs/features/plugin-hosting.md). Tests assert the deterministic IPC counts.
+      - name: Plugin host IPC budget
         continue-on-error: true
-        timeout-minutes: 5
         shell: bash
-        run: >-
-          build/${{ matrix.preset }}/bin/Release/gnubase-bench --quick --case pluginHosts
-          --json pluginhosts-benchmark-linux.json 2>&1 | tee pluginhosts-benchmark-linux.txt
-
-      - name: Upload plugin host benchmark (Linux)
-        if: ${{ always() && matrix.name == 'linux-x64-gcc' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: pluginhosts-benchmark-linux
-          path: |
-            pluginhosts-benchmark-linux.json
-            pluginhosts-benchmark-linux.txt
-          if-no-files-found: ignore
-          retention-days: 90
+        run: tools/ipc-budget.sh benchmarks-${{ matrix.name }}.json ${{ matrix.name }} >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload app
         uses: actions/upload-artifact@v7
@@ -378,47 +364,25 @@ jobs:
     # On main at fefa12a9 (Nov 2026) asan-ubsan built for 23 min after a widely included header changed, tested for 65
     # and was cancelled at 90 with 218 of 3426 tests left; tsan took 86.
     timeout-minutes: 150
-    name: ${{ matrix.name }}
+    name: ${{ matrix.key }} (${{ matrix.shard }}/${{ matrix.shards }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
+        # Each sanitizer runs every shards-th test in each of its jobs (ctest -I). Slow runners take twice as long for
+        # every test: in two jobs, which built for 30 to 41 min, three of the four on main at a0101af9 ran out of the
+        # 150 min with 346 to 610 of their 2980 tests left (Dec 2026). Pull requests leave out the [ui] tests, most of
+        # the test time, and keep to two jobs. A sanitizer's shards share one compiler cache, which the first saves; the
+        # sanitizer-checks job below gives the checks that main requires, and counts these shards.
+        key: [asan-ubsan, tsan]
+        shards: ["${{ github.event_name == 'pull_request' && 2 || 4 }}"]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2]' || '[1, 2, 3, 4]') }}
+        # tests: how many tests run at a time. At four, sanitized exports, freezes and analyses kept the engine busy
+        # past its client's 10 s reply limit on slow runners. Three leaves one of the runner's four cores for the
+        # tests' own threads; at two, the jobs took 50 to 80 min in Nov 2026.
         include:
-          # tests: how many tests run at a time. At four, sanitized exports, freezes and analyses kept the engine busy
-          # past its client's 10 s reply limit on slow runners. Three leaves one of the runner's four cores for the
-          # tests' own threads; at two, the jobs took 50 to 80 min in Nov 2026.
-          # shard: each sanitizer runs every other test in each of two jobs (ctest -I), since slow runners took twice as
-          # long for every test and ran out of the 150 min, asan-ubsan at 3893 of 4313 tests and tsan at 3940 of 4287
-          # (Dec 2026). A sanitizer's shards share one compiler cache, which the first saves; the sanitizer-checks job
-          # below gives the checks that main requires.
-          - name: asan-ubsan (1/2)
-            key: asan-ubsan
-            sanitizers: "address,undefined"
-            cache: 1600M
-            tests: 3
-            shard: "-I 1,,2"
-            save: true
-          - name: asan-ubsan (2/2)
-            key: asan-ubsan
-            sanitizers: "address,undefined"
-            cache: 1600M
-            tests: 3
-            shard: "-I 2,,2"
-            save: false
-          - name: tsan (1/2)
-            key: tsan
-            sanitizers: thread
-            cache: 1300M
-            tests: 3
-            shard: "-I 1,,2"
-            save: true
-          - name: tsan (2/2)
-            key: tsan
-            sanitizers: thread
-            cache: 1300M
-            tests: 3
-            shard: "-I 2,,2"
-            save: false
+          - { key: asan-ubsan, sanitizers: "address,undefined", cache: 1600M, tests: 3 }
+          - { key: tsan, sanitizers: thread, cache: 1300M, tests: 3 }
     env:
       CCACHE_MAXSIZE: ${{ matrix.cache }}
       ASAN_OPTIONS: detect_leaks=1
@@ -466,7 +430,7 @@ jobs:
           ccache --show-stats
 
       - name: Save the compiler cache
-        if: matrix.save && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: .ccache
@@ -480,7 +444,7 @@ jobs:
         env:
           GNUBASE_REQUIRE_GPU: 1
           LABEL_EXCLUDE: ${{ github.event_name == 'pull_request' && 'ui|benchmark' || 'benchmark' }}
-        run: ctest --preset linux-clang --parallel ${{ matrix.tests }} ${{ matrix.shard }} -LE "$LABEL_EXCLUDE"
+        run: ctest --preset linux-clang --parallel ${{ matrix.tests }} -I ${{ matrix.shard }},,${{ matrix.shards }} -LE "$LABEL_EXCLUDE"
 
       # ctest shows a passing test's output only with -V, so a race test that the wall-clock budget cut short would pass
       # without a trace (tests/meter_tests.cpp, g_raceBudget). Its warning is in ctest's log; this lists them.
@@ -494,7 +458,7 @@ jobs:
           fi
 
   sanitizer-checks:
-    # The checks that main's ruleset requires, asan-ubsan and tsan: each passes when both shards of its sanitizer in
+    # The checks that main's ruleset requires, asan-ubsan and tsan: each passes when all shards of its sanitizer in
     # the sanitizers job passed.
     name: ${{ matrix.sanitizer }}
     needs: sanitizers
@@ -508,15 +472,16 @@ jobs:
       matrix:
         sanitizer: [asan-ubsan, tsan]
     steps:
-      - name: Both shards passed
+      - name: All shards passed
         env:
           GH_TOKEN: ${{ github.token }}
           JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
           PREFIX: ${{ matrix.sanitizer }} (
+          SHARDS: ${{ github.event_name == 'pull_request' && 2 || 4 }} # as in the sanitizers job
         run: |
           gh api --paginate "$JOBS" --jq '.jobs[] | select(.name | startswith($ENV.PREFIX)) | "\(.name): \(.conclusion)"' |
             tee shards.txt
-          [ "$(grep -c ': success$' shards.txt)" = 2 ]
+          [ "$(grep -c ': success$' shards.txt)" = "$SHARDS" ]
 
   clang-tidy:
     # A change to a widely included header took 82 min on main (0cdb3d17, Nov 2026). The build step has its own limit,

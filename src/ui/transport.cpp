@@ -736,6 +736,7 @@ namespace gnubase::ui
 			{
 				const auto [command, parameters] = currentTempoCommand(m_time, m_tempoTrackActive, m_position, *tempo);
 				m_binding.send(command, parameters);
+				requestProject(); // a refused tempo, such as on a locked tempo track, shows the project's again
 			}
 			return;
 		}

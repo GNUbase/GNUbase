@@ -94,7 +94,7 @@
 <body class="docking" focuszone="project" data-i18n-document-title="project.window">
 	<!-- The main menus (reference manual p. 55, docs/features/main-menu.md): an item with a command attribute runs that
 	     engine or UI command, with the JSON object in its parameters attribute, and shows its key. -->
-	<menubar id="menu-bar" strip="menuBar">
+	<menubar data-i18n-help="help.menuBar" id="menu-bar" strip="menuBar">
 		<button menu="file-menu" data-i18n="menu.file"/>
 		<button menu="edit-menu" data-i18n="menu.edit"/>
 		<button menu="media-menu" data-i18n="menu.media"/>
@@ -108,7 +108,7 @@
 	</menubar>
 	<!-- The toolbar's sections, which its setup pane #toolbar-setup shows, hides and orders (reference manual p. 1575). -->
 	<div id="toolbar" class="toolbar" strip="toolbar" sections="toolbar" fit="room" contextmenu="toolbar-setup">
-		<div class="toolbar-section" section="tools" data-i18n-label="toolbar.section.tools">
+		<div data-i18n-help="help.toolbarTools" class="toolbar-section" section="tools" data-i18n-label="toolbar.section.tools">
 			<button id="combine-selection-tools" command="tool.combineSelectionTools" type="toggle" class="icon-only" data-i18n-title="toolbar.combineTools"><svg class="icon" src="../icons/tool-combine-selection.svg"/></button>
 			<button tool="objectSelection" tool-menu="object-selection-menu" class="icon-only" data-i18n-title="toolbar.objectSelection"><svg class="icon" src="../icons/tool-pointer.svg"/></button>
 			<button tool="rangeSelection" class="icon-only" data-i18n-title="toolbar.rangeSelection"><svg class="icon" src="../icons/tool-range.svg"/></button>
@@ -128,39 +128,39 @@
 		     pop-up menu #automation-mode-menu (p. 885), which ui::EventDisplay sets with automation.set and shows from
 		     automation.changed, and Open Automation Panel (p. 882), which runs window.automation, as F6 does
 		     (docs/features/automation-panel.md). -->
-		<div class="toolbar-section" section="automationMode" data-i18n-label="toolbar.section.automationMode" default="hidden">
+		<div data-i18n-help="help.toolbarAutomation" class="toolbar-section" section="automationMode" data-i18n-label="toolbar.section.automationMode" default="hidden">
 			<button id="automation-follows-events" type="toggle" class="icon-only" data-i18n-title="toolbar.automationFollowsEvents"><svg class="icon" src="../icons/automation-follows-events.svg"/></button>
 			<button id="global-automation-mode" menu="automation-mode-menu" data-i18n-title="toolbar.globalAutomationMode" data-i18n="automationMode.latch">Auto-Latch</button>
 			<button id="open-automation-panel" command="window.automation" class="icon-only" data-i18n-title="toolbar.openAutomationPanel" onclick="gnubase.ui.command{command = 'window.automation'}"><svg class="icon" src="../icons/layout-automation.svg"/></button>
 		</div>
-		<div class="toolbar-section" section="autoScroll" data-i18n-label="toolbar.section.autoScroll">
+		<div data-i18n-help="help.toolbarAutoScroll" help-link="event-display.md" class="toolbar-section" section="autoScroll" data-i18n-label="toolbar.section.autoScroll">
 			<button id="auto-scroll" command="view.autoScroll" type="toggle" data-i18n-title="toolbar.autoScroll" data-i18n="toolbar.autoScroll"/>
 			<button id="auto-scroll-settings" class="icon-only" menu="auto-scroll-menu" data-i18n-title="toolbar.autoScrollSettings"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
 		</div>
-		<div class="toolbar-section" section="zoomPresets" data-i18n-label="toolbar.section.zoomPresets">
+		<div data-i18n-help="help.toolbarZoomPresets" class="toolbar-section" section="zoomPresets" data-i18n-label="toolbar.section.zoomPresets">
 			<button id="zoom-presets" class="icon-only" menu="zoom-presets-menu" data-i18n-title="toolbar.zoomPresets"><svg class="icon" src="../icons/tool-zoom.svg"/></button>
 		</div>
-		<div class="toolbar-section" section="snap" data-i18n-label="toolbar.section.snap">
+		<div data-i18n-help="help.toolbarSnap" help-link="snap.md" class="toolbar-section" section="snap" data-i18n-label="toolbar.section.snap">
 			<button id="snap" command="edit.snap" type="toggle" class="icon-only" data-i18n-title="toolbar.snap"><svg class="icon" src="../icons/general-snap.svg"/></button>
 			<button id="snap-type" menu="snap-type-menu" data-i18n-title="toolbar.snapType" data-i18n="snapType.grid">Grid</button>
 			<button id="snap-zero-crossing" type="toggle" class="icon-only" data-i18n-title="toolbar.snapZeroCrossing"><svg class="icon" src="../icons/general-zero-crossing.svg"/></button>
 		</div>
-		<div class="toolbar-section" section="gridType" data-i18n-label="toolbar.section.gridType">
+		<div data-i18n-help="help.toolbarGridType" class="toolbar-section" section="gridType" data-i18n-label="toolbar.section.gridType">
 			<button id="grid-type" menu="grid-type-menu" data-i18n-title="toolbar.gridType" data-i18n="gridType.bar">Bar</button>
 		</div>
-		<div class="toolbar-section" section="quantize" data-i18n-label="toolbar.section.quantize">
+		<div data-i18n-help="help.toolbarQuantize" help-link="quantize.md" class="toolbar-section" section="quantize" data-i18n-label="toolbar.section.quantize">
 			<!-- Apply Quantize, the quantize presets, Soft Quantize and Open Quantize Panel (reference manual p. 368), which
 			     ui::QuantizePanel fills (docs/features/quantize.md) -->
 			<div id="toolbar-quantize" class="toolbar-quantize"/>
 		</div>
-		<div class="toolbar-section" section="color" data-i18n-label="toolbar.section.colorMenu">
+		<div data-i18n-help="help.toolbarColor" help-link="colors.md" class="toolbar-section" section="color" data-i18n-label="toolbar.section.colorMenu">
 			<button id="select-color" class="icon-only" menu="color-menu" data-i18n-title="toolbar.selectColor"><svg class="icon" src="../icons/general-color.svg"/></button>
 		</div>
 		<!-- Nudge (reference manual pp. 62-63, 257-258, 267): the Nudge Settings, whose menu #nudge-settings-menu gives
 		     the nudges a snap grid of their own (docs/features/snap.md, ui::EventDisplay), the points beside them that
 		     show the buttons, and the nudges of the selected events or the selection range, which ui::EventDisplay
 		     runs; Mod and Move Left or Move Right nudge what lies in the range instead -->
-		<div class="toolbar-section" section="nudge" data-i18n-label="toolbar.section.nudge" default="hidden">
+		<div data-i18n-help="help.toolbarNudge" help-link="snap.md" class="toolbar-section" section="nudge" data-i18n-label="toolbar.section.nudge" default="hidden">
 			<button id="nudge-settings" menu="nudge-settings-menu" data-i18n-title="toolbar.nudgeSettings" data-i18n="toolbar.nudgeSettings"/>
 			<button id="nudge-show-buttons" class="icon-only" data-i18n-title="toolbar.showNudgeButtons"><svg class="icon" src="../icons/general-more.svg"/></button>
 			<div id="nudge-commands" class="nudge-commands hidden">
@@ -172,21 +172,21 @@
 				<button nudge="edit.nudgeEndRight" class="icon-only" data-i18n-title="toolbar.nudgeEndRight"><svg class="icon" src="../icons/nudge-end-right.svg"/></button>
 			</div>
 		</div>
-		<div class="toolbar-section" section="trackVisibility" data-i18n-label="toolbar.section.trackVisibility">
+		<div data-i18n-help="help.toolbarTrackVisibility" help-link="track-visibility.md" class="toolbar-section" section="trackVisibility" data-i18n-label="toolbar.section.trackVisibility">
 			<button id="track-visibility-configurations" menu="track-visibility-configurations-menu" data-i18n-title="toolbar.trackVisibility" data-i18n="trackVisibility.configurations">Configurations</button>
 		</div>
 		<!-- Deactivate All Mute, Solo and Listen States (reference manual p. 58), which ui::EventDisplay shows -->
-		<div class="toolbar-section" section="states" data-i18n-label="toolbar.section.states">
+		<div data-i18n-help="help.toolbarStates" help-link="solo-mute-listen.md" class="toolbar-section" section="states" data-i18n-label="toolbar.section.states">
 			<button class="toggle mute" deactivate="mute" data-i18n-title="toolbar.deactivateMute" data-i18n="toolbar.muteShort"/>
 			<button class="toggle solo" deactivate="solo" data-i18n-title="toolbar.deactivateSolo" data-i18n="toolbar.soloShort"/>
 			<button class="toggle listen" deactivate="listen" data-i18n-title="toolbar.deactivateListen" data-i18n="toolbar.listenShort"/>
 		</div>
-		<div class="toolbar-section" section="rootKey" data-i18n-label="toolbar.section.rootKey">
+		<div data-i18n-help="help.toolbarRootKey" help-link="transpose.md" class="toolbar-section" section="rootKey" data-i18n-label="toolbar.section.rootKey">
 			<!-- The Project Root Key (reference manual p. 414, docs/features/transpose.md), which the display shows -->
 			<button id="root-key" menu="root-key-menu" data-i18n-title="toolbar.rootKey">-</button>
 		</div>
 		<div class="spacer"/>
-		<div class="toolbar-section" section="zones" data-i18n-label="toolbar.section.zones">
+		<div data-i18n-help="help.toolbarZones" help-link="docking.md" class="toolbar-section" section="zones" data-i18n-label="toolbar.section.zones">
 			<button id="show-channel-zone" type="toggle" toggle="channel" class="icon-only" data-i18n-title="toolbar.showChannel"><svg class="icon" src="../icons/layout-channel-zone.svg"/></button>
 			<button id="show-left-zone" type="toggle" toggle="left" class="icon-only" data-i18n-title="toolbar.showLeft"><svg class="icon" src="../icons/layout-left-zone.svg"/></button>
 			<button id="show-lower-zone" type="toggle" toggle="lower" class="icon-only" data-i18n-title="toolbar.showLower"><svg class="icon" src="../icons/layout-lower-zone.svg"/></button>
@@ -211,12 +211,12 @@
 					<!-- The track controls preset in use, and Switch Presets (reference manual p. 191) -->
 					<div class="track-list-footer">
 						<span id="track-preset-name" class="track-preset-name" data-i18n-user=""/>
-						<button id="switch-track-presets" class="icon-only" menu="track-presets-menu" data-i18n-title="toolbar.switchTrackPresets"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
+						<button id="switch-track-presets" data-i18n-help="help.switchTrackPresets" class="icon-only" menu="track-presets-menu" data-i18n-title="toolbar.switchTrackPresets"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
 					</div>
 				</div>
 				<splitter for="trackList"/>
 				<div id="event-display" class="event-display">
-					<button class="ruler-format icon-only" menu="ruler-format-menu" data-i18n-title="toolbar.rulerFormat"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
+					<button class="ruler-format icon-only" data-i18n-help="help.rulerFormat" help-link="time-base.md" menu="ruler-format-menu" data-i18n-title="toolbar.rulerFormat"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
 					<notification id="tool-notification" class="tool-notification tooltip"/>
 					<notification id="tap-tempo-message" class="tap-tempo-message tool-notification tooltip" duration="2"/>
 					<notification id="edit-refused" class="edit-refused tool-notification tooltip" duration="4"/>
@@ -225,7 +225,7 @@
 			<splitter for="lower" resize="next"/>
 			<!-- Its tabs are at its bottom, with Close Lower Zone to their left (reference manual p. 83). -->
 			<div id="lower-zone" zone="lower" focuszone="lower" size="240" default="hidden" tabbar="bottom">
-				<button id="close-lower-zone" class="zone-close icon-only" hide="lower" data-i18n-title="toolbar.closeLowerZone"><svg class="icon" src="../icons/general-close.svg"/></button>
+				<button id="close-lower-zone" data-i18n-help="help.closeLowerZone" class="zone-close icon-only" hide="lower" data-i18n-title="toolbar.closeLowerZone"><svg class="icon" src="../icons/general-close.svg"/></button>
 			</div>
 		</div>
 		<splitter for="right" resize="next"/>
@@ -243,7 +243,7 @@
 		<menuitem command="file.new" data-i18n="menu.file.newProject">New Project</menuitem>
 		<menuitem command="file.open" data-i18n="menu.file.open">Open...</menuitem>
 		<menuitem command="file.close" data-i18n="menu.file.close">Close Project</menuitem>
-		<menuitem id="recent-projects-submenu" disabled><span data-i18n="menu.file.recentProjects">Recent Projects</span>
+		<menuitem data-i18n-help="help.recentProjects" id="recent-projects-submenu" disabled><span data-i18n="menu.file.recentProjects">Recent Projects</span>
 			<menu id="recent-projects-menu"/>
 		</menuitem>
 		<menuseparator/>
@@ -254,7 +254,7 @@
 		<menuitem command="file.saveNewVersion" data-i18n="menu.file.saveNewVersion">Save New Version</menuitem>
 		<menuitem command="file.revert" data-i18n="menu.file.revert">Revert</menuitem>
 		<menuseparator/>
-		<menuitem id="import-submenu"><span data-i18n="menu.file.import">Import</span>
+		<menuitem data-i18n-help="help.import" id="import-submenu"><span data-i18n="menu.file.import">Import</span>
 			<menu>
 				<menuitem command="file.importAudio" data-i18n="menu.file.audioFile">Audio File...</menuitem>
 				<menuitem command="file.importMidi" data-i18n="menu.file.midiFile">MIDI File...</menuitem>
@@ -263,7 +263,7 @@
 				<menuitem command="file.importTracks" data-i18n="menu.file.tracksFromProjectOrTrackArchive">Tracks from Project or Track Archive...</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="export-submenu"><span data-i18n="menu.file.export">Export</span>
+		<menuitem data-i18n-help="help.export" id="export-submenu"><span data-i18n="menu.file.export">Export</span>
 			<menu>
 				<menuitem command="file.exportMixdown" data-i18n="menu.file.audioMixdown">Audio Mixdown...</menuitem>
 				<menuitem command="file.quickExport" data-i18n="menu.file.quickAudioExport">Quick Audio Export...</menuitem>
@@ -280,7 +280,7 @@
 	<menu id="media-menu">
 		<menuitem command="window.pool" data-i18n="menu.media.openPoolWindow">Open Pool Window</menuitem>
 		<!-- Inserting the pool's selected clips into the project (#2721, reference manual pp. 745-746) -->
-		<menuitem id="insert-into-project-submenu"><span data-i18n="menu.media.insertIntoProject">Insert into Project</span>
+		<menuitem data-i18n-help="help.insertIntoProject" help-link="pool.md" id="insert-into-project-submenu"><span data-i18n="menu.media.insertIntoProject">Insert into Project</span>
 			<menu>
 				<menuitem command="pool.insertOneTrack" data-i18n="menu.media.insertOneTrack">On One Track</menuitem>
 				<menuitem command="pool.insertSeparateTracks" data-i18n="menu.media.insertSeparateTracks">Each on Its Own Track</menuitem>
@@ -307,7 +307,7 @@
 		<menuitem command="edit.paste" data-i18n="menu.edit.paste">Paste</menuitem>
 		<menuitem command="edit.delete" data-i18n="menu.edit.delete">Delete</menuitem>
 		<menuseparator/>
-		<menuitem id="range-submenu"><span data-i18n="menu.edit.range">Range</span>
+		<menuitem data-i18n-help="help.range" help-link="range-editing.md" id="range-submenu"><span data-i18n="menu.edit.range">Range</span>
 			<menu>
 				<menuitem command="edit.globalCopy" data-i18n="menu.edit.globalCopy">Global Copy</menuitem>
 				<menuitem command="edit.cutTime" data-i18n="menu.edit.cutTime">Cut Time</menuitem>
@@ -320,7 +320,7 @@
 				<menuitem command="edit.insertSilence" data-i18n="menu.edit.insertSilence">Insert Silence</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="functions-submenu"><span data-i18n="menu.edit.functions">Functions</span>
+		<menuitem data-i18n-help="help.functions" id="functions-submenu"><span data-i18n="menu.edit.functions">Functions</span>
 			<menu>
 				<menuitem command="edit.splitAtCursor" data-i18n="menu.edit.splitAtCursor">Split at Cursor</menuitem>
 				<menuitem command="edit.splitLoop" data-i18n="menu.edit.splitLoop">Split Loop</menuitem>
@@ -334,7 +334,7 @@
 				<menuitem command="edit.toRealCopy" data-i18n="menu.edit.convertToRealCopy">Convert to Real Copy</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="select-submenu"><span data-i18n="menu.edit.select">Select</span>
+		<menuitem data-i18n-help="help.select" id="select-submenu"><span data-i18n="menu.edit.select">Select</span>
 			<menu>
 				<menuitem command="edit.selectAll" data-i18n="menu.edit.all">All</menuitem>
 				<menuitem command="edit.selectNone" data-i18n="menu.edit.none">None</menuitem>
@@ -345,7 +345,7 @@
 				<menuitem command="edit.selectUnderCursor" data-i18n="menu.edit.eventsUnderCursor">Events under Cursor</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="move-submenu"><span data-i18n="menu.edit.move">Move</span>
+		<menuitem data-i18n-help="help.move" id="move-submenu"><span data-i18n="menu.edit.move">Move</span>
 			<menu>
 				<menuitem command="edit.moveStartToCursor" data-i18n="menu.edit.eventStartToCursor">Event Start to Cursor</menuitem>
 				<menuitem command="edit.moveEndToCursor" data-i18n="menu.edit.eventEndToCursor">Event End to Cursor</menuitem>
@@ -354,13 +354,13 @@
 		</menuitem>
 		<menuseparator/>
 		<!-- Render in place and freeze (reference manual pp. 219-220, 1471-1477, docs/features/render-in-place.md) -->
-		<menuitem id="render-in-place-submenu"><span data-i18n="menu.edit.renderInPlace">Render in Place</span>
+		<menuitem data-i18n-help="help.renderInPlace" help-link="render-in-place.md" id="render-in-place-submenu"><span data-i18n="menu.edit.renderInPlace">Render in Place</span>
 			<menu>
 				<menuitem command="track.renderSelected" data-i18n="menu.edit.renderWithCurrentSettings">Render (with Current Settings)</menuitem>
 				<menuitem command="track.renderSettings" data-i18n="menu.edit.renderSettings">Render Settings...</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="freeze-submenu"><span data-i18n="menu.edit.freezeUnfreeze">Freeze/Unfreeze</span>
+		<menuitem data-i18n-help="help.freeze" id="freeze-submenu"><span data-i18n="menu.edit.freezeUnfreeze">Freeze/Unfreeze</span>
 			<menu>
 				<menuitem command="track.freezeSelectedSettings" data-i18n="menu.edit.selectedTracks">Selected Tracks...</menuitem>
 				<menuitem command="track.freezeSelected" data-i18n="menu.edit.selectedTracksWithCurrentSettings">Selected Tracks (with Current Settings)</menuitem>
@@ -376,7 +376,7 @@
 		<menuitem command="edit.quantize" data-i18n="menu.edit.quantize">Quantize</menuitem>
 		<menuitem command="edit.resetQuantize" data-i18n="menu.edit.resetQuantize">Reset Quantize</menuitem>
 		<menuitem command="window.quantizePanel" data-i18n="menu.edit.quantizePanel">Quantize Panel</menuitem>
-		<menuitem id="advanced-quantize-submenu"><span data-i18n="menu.edit.advancedQuantize">Advanced Quantize</span>
+		<menuitem data-i18n-help="help.advancedQuantize" help-link="quantize.md" id="advanced-quantize-submenu"><span data-i18n="menu.edit.advancedQuantize">Advanced Quantize</span>
 			<menu>
 				<menuitem command="edit.quantizeLengths" data-i18n="menu.edit.quantizeMidiEventLengths">Quantize MIDI Event Lengths</menuitem>
 				<menuitem command="edit.quantizeEnds" data-i18n="menu.edit.quantizeMidiEventEnds">Quantize MIDI Event Ends</menuitem>
@@ -398,7 +398,7 @@
 		<menuitem command="pattern.savePreset" data-i18n="menu.edit.savePatternPreset">Save Pattern Preset...</menuitem>
 		<menuseparator/>
 		<!-- docs/features/key-commands.md: the macros, which app::AppUi fills in -->
-		<menuitem id="macros-submenu"><span data-i18n="menu.edit.macros">Macros</span>
+		<menuitem data-i18n-help="help.macros" help-link="key-commands.md" id="macros-submenu"><span data-i18n="menu.edit.macros">Macros</span>
 			<menu id="macros-menu">
 				<menuitem command="window.keyCommands" data-i18n="menu.edit.keyCommands">Key Commands...</menuitem>
 			</menu>
@@ -407,7 +407,7 @@
 		<!-- docs/features/profiles.md -->
 		<menuitem command="window.profiles" data-i18n="menu.edit.profileManager">Profile Manager...</menuitem>
 		<!-- docs/features/scripts.md: the user scripts, which app::AppUi fills in -->
-		<menuitem id="scripts-submenu"><span data-i18n="menu.edit.scripts">Scripts</span>
+		<menuitem data-i18n-help="help.scripts" help-link="scripts.md" id="scripts-submenu"><span data-i18n="menu.edit.scripts">Scripts</span>
 			<menu id="scripts-menu">
 				<menuitem command="window.scriptConsole" data-i18n="menu.edit.scriptConsole">Script Console</menuitem>
 			</menu>
@@ -416,7 +416,7 @@
 		<menuitem command="window.preferences" data-i18n="menu.edit.preferences">Preferences...</menuitem>
 	</menu>
 	<!-- Track handling (reference manual pp. 213-225) -->
-	<menu id="color-menu"/>
+	<menu id="color-menu" data-i18n-help="help.colorMenu" help-link="colors.md"/>
 	<menu id="project-menu">
 		<menuitem command="project.addTrack" data-i18n="menu.project.addTrack">Add Track...</menuitem>
 		<!-- Sampler tracks (reference manual pp. 143-144, docs/features/sampler-track.md) -->
@@ -431,7 +431,7 @@
 		<menuitem command="project.ruleEditor" data-i18n="menu.project.projectRuleEditor">Project Rule Editor...</menuitem>
 		<menuseparator/>
 		<!-- The tempo track (reference manual pp. 1447, 1451, docs/features/tempo-track.md) -->
-		<menuitem id="tempo-track-submenu"><span data-i18n="menu.project.tempoTrack">Tempo Track</span>
+		<menuitem data-i18n-help="help.tempoTrack" help-link="tempo-track.md" id="tempo-track-submenu"><span data-i18n="menu.project.tempoTrack">Tempo Track</span>
 			<menu>
 				<menuitem command="window.tempoTrack" data-i18n="menu.project.openTempoTrackEditor">Open Tempo Track Editor</menuitem>
 				<menuitem command="tempo.toggleTrack" data-i18n="menu.project.activateTempoTrack">Activate Tempo Track</menuitem>
@@ -445,7 +445,7 @@
 			</menu>
 		</menuitem>
 		<!-- The chord track (reference manual pp. 1336, 1341-1343, docs/features/chord-track.md) -->
-		<menuitem id="chord-track-submenu"><span data-i18n="menu.project.chordTrack">Chord Track</span>
+		<menuitem data-i18n-help="help.chordTrack" help-link="chord-track.md" id="chord-track-submenu"><span data-i18n="menu.project.chordTrack">Chord Track</span>
 			<menu>
 				<menuitem command="track.chordsToMidiSelected" data-i18n="menu.project.chordsToMidi">Chords to MIDI</menuitem>
 				<menuitem command="track.createChordEventsSelected" data-i18n="menu.project.createChordEvents">Create Chord Events...</menuitem>
@@ -468,7 +468,7 @@
 		<menuseparator/>
 		<!-- Track versions of the selected tracks (reference manual pp. 230-237, docs/features/track-versions.md);
 		     ui::TrackList fills the list with the first one's versions, which a click activates. -->
-		<menuitem id="track-versions-submenu"><span data-i18n="menu.project.trackVersions">Track Versions</span>
+		<menuitem data-i18n-help="help.trackVersions" help-link="track-versions.md" id="track-versions-submenu"><span data-i18n="menu.project.trackVersions">Track Versions</span>
 			<menu>
 				<menuitem command="trackVersions.new" data-i18n="menu.project.newVersion">New Version</menuitem>
 				<menuitem command="trackVersions.duplicate" data-i18n="menu.project.duplicateVersion">Duplicate Version</menuitem>
@@ -478,12 +478,12 @@
 				<menuitem command="trackVersions.selectSameId" data-i18n="menu.project.selectTracksWithSameVersionId">Select Tracks with Same Version ID</menuitem>
 				<menuitem command="trackVersions.assignCommonId" data-i18n="menu.project.assignCommonVersionId">Assign Common Version ID</menuitem>
 				<menuseparator/>
-				<menuitem id="track-versions-list-submenu"><span data-i18n="menu.project.activateVersion">Activate Version</span>
+				<menuitem data-i18n-help="help.activateVersion" help-link="track-versions.md" id="track-versions-list-submenu"><span data-i18n="menu.project.activateVersion">Activate Version</span>
 					<menu id="track-versions-list"/>
 				</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="track-folding-submenu"><span data-i18n="menu.project.trackFolding">Track Folding</span>
+		<menuitem data-i18n-help="help.trackFolding" help-link="folder-tracks.md" id="track-folding-submenu"><span data-i18n="menu.project.trackFolding">Track Folding</span>
 			<menu>
 				<menuitem command="track.toggleFolding" data-i18n="menu.project.toggleSelectedTrack">Toggle Selected Track</menuitem>
 				<menuitem command="track.foldAll" data-i18n="menu.project.foldTracks">Fold Tracks</menuitem>
@@ -496,7 +496,7 @@
 		</menuitem>
 		<menuseparator/>
 		<!-- Convert Tracks (reference manual pp. 209-212, docs/features/multichannel-tracks.md) -->
-		<menuitem id="convert-tracks-submenu"><span data-i18n="menu.project.convertTracks">Convert Tracks</span>
+		<menuitem data-i18n-help="help.convertTracks" help-link="multichannel-tracks.md" id="convert-tracks-submenu"><span data-i18n="menu.project.convertTracks">Convert Tracks</span>
 			<menu>
 				<menuitem command="project.convertSplitToMono" data-i18n="menu.project.multiChannelToMono">Multi-Channel to Mono...</menuitem>
 				<menuitem command="project.convertMergeToMultiChannel" data-i18n="menu.project.monoToMultiChannel">Mono to Multi-Channel...</menuitem>
@@ -507,7 +507,7 @@
 		<menuitem command="window.projectSetup" data-i18n="menu.project.projectSetup">Project Setup...</menuitem>
 		<menuseparator/>
 		<!-- The project previews (reference manual pp. 132-133, docs/features/project-files.md) -->
-		<menuitem id="project-preview-submenu"><span data-i18n="menu.project.projectPreview">Project Preview</span>
+		<menuitem data-i18n-help="help.projectPreview" id="project-preview-submenu"><span data-i18n="menu.project.projectPreview">Project Preview</span>
 			<menu>
 				<menuitem command="project.preview.create" data-i18n="menu.project.create">Create</menuitem>
 				<menuitem command="project.preview.setStart" data-i18n="menu.project.setPreviewStartToCursor">Set Preview Start to Cursor</menuitem>
@@ -526,10 +526,28 @@
 		<menuitem command="audio.eventsToPart" data-i18n="menu.audio.eventsToPart">Events to Part</menuitem>
 		<menuitem command="audio.dissolvePart" data-i18n="menu.audio.dissolvePart">Dissolve Part</menuitem>
 		<menuseparator/>
+		<!-- Offline processing (reference manual pp. 575-595, docs/features/offline-processing.md) -->
+		<menuitem data-i18n-help="help.audioProcesses" help-link="offline-processing.md" id="audio-processes-submenu"><span data-i18n="menu.audio.processes">Processes</span>
+			<menu>
+				<menuitem command="audio.processFadeIn" data-i18n="audioProcess.fadeIn">Fade In</menuitem>
+				<menuitem command="audio.processFadeOut" data-i18n="audioProcess.fadeOut">Fade Out</menuitem>
+				<menuitem command="audio.processGain" data-i18n="audioProcess.gain">Gain</menuitem>
+				<menuitem command="audio.processInvertPhase" data-i18n="audioProcess.invertPhase">Invert Phase</menuitem>
+				<menuitem command="audio.processNormalize" data-i18n="audioProcess.normalize">Normalize</menuitem>
+				<menuitem command="audio.processPitchShift" data-i18n="audioProcess.pitchShift">Pitch Shift</menuitem>
+				<menuitem command="audio.processRemoveDcOffset" data-i18n="audioProcess.dcOffset">Remove DC Offset</menuitem>
+				<menuitem command="audio.processReverse" data-i18n="audioProcess.reverse">Reverse</menuitem>
+				<menuitem command="audio.processSilence" data-i18n="audioProcess.silence">Silence</menuitem>
+				<menuitem command="audio.processStereoFlip" data-i18n="audioProcess.stereoFlip">Stereo Flip</menuitem>
+			</menu>
+		</menuitem>
+		<menuitem command="audio.removeProcessing" data-i18n="audioProcess.remove">Remove Processing</menuitem>
+		<menuitem command="audio.makeProcessingPermanent" data-i18n="audioProcess.makePermanent">Make Processing Permanent</menuitem>
+		<menuseparator/>
 		<!-- Invert Phase On/Off (reference manual pp. 276-277, docs/features/parts-and-events.md) -->
 		<menuitem command="audio.invertPhase" data-i18n="menu.audio.invertPhaseOnOff">Invert Phase On/Off</menuitem>
 		<menuseparator/>
-		<menuitem id="fades-submenu"><span data-i18n="menu.audio.fades">Fades</span>
+		<menuitem data-i18n-help="help.fades" help-link="fades.md" id="fades-submenu"><span data-i18n="menu.audio.fades">Fades</span>
 			<menu>
 				<menuitem command="audio.fadeInToRange" data-i18n="menu.audio.fadeInToRangeStart">Fade In to Range Start</menuitem>
 				<menuitem command="audio.fadeOutFromRange" data-i18n="menu.audio.fadeOutFromRangeEnd">Fade Out from Range End</menuitem>
@@ -550,7 +568,7 @@
 		<menuitem command="audio.removeVolumeCurve" data-i18n="menu.audio.removeVolumeCurve">Remove Volume Curve</menuitem>
 		<menuseparator/>
 		<!-- The audio functions (reference manual pp. 603-609, docs/features/audio-functions.md) -->
-		<menuitem id="audio-advanced-submenu"><span data-i18n="menu.audio.advanced">Advanced</span>
+		<menuitem data-i18n-help="help.audioAdvanced" id="audio-advanced-submenu"><span data-i18n="menu.audio.advanced">Advanced</span>
 			<menu>
 				<menuitem command="audio.detectSilence" data-i18n="menu.audio.detectSilence">Detect Silence...</menuitem>
 				<menuitem command="audio.closeGapsCrossfade" data-i18n="menu.audio.closeGapsCrossfade">Close Gaps (Crossfade)</menuitem>
@@ -564,7 +582,7 @@
 			</menu>
 		</menuitem>
 		<!-- Hitpoints (reference manual p. 642, docs/features/hitpoints.md) -->
-		<menuitem id="audio-hitpoints-submenu"><span data-i18n="menu.audio.hitpoints">Hitpoints</span>
+		<menuitem data-i18n-help="help.hitpoints" help-link="hitpoints.md" id="audio-hitpoints-submenu"><span data-i18n="menu.audio.hitpoints">Hitpoints</span>
 			<menu>
 				<menuitem command="audio.divideAtHitpoints" data-i18n="menu.audio.divideAudioEventsAtHitpoints">Divide Audio Events at Hitpoints</menuitem>
 			</menu>
@@ -574,7 +592,7 @@
 		<!-- Sampler tracks (reference manual p. 711, docs/features/sampler-track.md) -->
 		<menuitem command="audio.createSamplerTrack" data-i18n="menu.audio.createSamplerTrack">Create Sampler Track</menuitem>
 		<!-- Warping (reference manual pp. 657-658, docs/features/warp.md) -->
-		<menuitem id="audio-realtime-submenu"><span data-i18n="menu.audio.realtimeProcessing">Realtime Processing</span>
+		<menuitem data-i18n-help="help.realtimeProcessing" help-link="warp.md" id="audio-realtime-submenu"><span data-i18n="menu.audio.realtimeProcessing">Realtime Processing</span>
 			<menu>
 				<menuitem command="audio.flatten" data-i18n="menu.audio.flattenRealtimeProcessing">Flatten Realtime Processing</menuitem>
 				<menuitem command="audio.unstretch" data-i18n="menu.audio.unstretchAudio">Unstretch Audio</menuitem>
@@ -601,7 +619,7 @@
 		<menuitem command="drumMap.setup" data-i18n="menu.midi.drumMapSetup">Drum Map Setup...</menuitem>
 		<menuitem command="midi.convertONotes" data-i18n="menu.midi.oNoteConversion">O-Note Conversion</menuitem>
 		<!-- docs/features/note-expression-setup.md -->
-		<menuitem id="midi-note-expression-submenu"><span data-i18n="menu.midi.noteExpression">Note Expression</span>
+		<menuitem data-i18n-help="help.noteExpression" help-link="note-expression.md" id="midi-note-expression-submenu"><span data-i18n="menu.midi.noteExpression">Note Expression</span>
 			<menu>
 				<menuitem command="midi.convertToNoteExpression" data-i18n="menu.midi.convertToNoteExpression">Convert to Note Expression</menuitem>
 			</menu>
@@ -613,7 +631,7 @@
 		<menuitem command="midi.dissolvePart" data-i18n="menu.midi.dissolvePart">Dissolve Part...</menuitem>
 		<menuitem command="midi.bounceMidi" data-i18n="menu.midi.bounceMidi">Bounce MIDI</menuitem>
 		<menuseparator/>
-		<menuitem id="midi-functions-submenu"><span data-i18n="menu.midi.functions">Functions</span>
+		<menuitem data-i18n-help="help.midiFunctions" help-link="midi-functions.md" id="midi-functions-submenu"><span data-i18n="menu.midi.functions">Functions</span>
 			<menu>
 				<menuitem command="midi.functionsLegato" data-i18n="menu.midi.legato">Legato</menuitem>
 				<menuitem command="midi.functionsFixedLengths" data-i18n="menu.midi.fixedLengths">Fixed Lengths</menuitem>
@@ -680,7 +698,7 @@
 		<!-- Folder tracks (reference manual pp. 222-224) -->
 		<menuitem command="track.enableSelectedGroupChannels" data-i18n="menu.trackList.enableGroupChannel">Enable Group Channel</menuitem>
 		<menuitem command="track.disableSelectedGroupChannels" data-i18n="menu.trackList.disableGroupChannel">Disable Group Channel</menuitem>
-		<menuitem id="folder-data-submenu"><span data-i18n="preferences.folderData">Show Data on Folder Tracks</span>
+		<menuitem data-i18n-help="help.folderData" help-link="folder-tracks.md" id="folder-data-submenu"><span data-i18n="preferences.folderData">Show Data on Folder Tracks</span>
 			<menu>
 				<menuitem command="settings.set" parameters='{"key": "ui.folderData", "value": "always"}' data-i18n="preferences.folderAlways">Always Show Data</menuitem>
 				<menuitem command="settings.set" parameters='{"key": "ui.folderData", "value": "never"}' data-i18n="preferences.folderNever">Never Show Data</menuitem>
@@ -688,7 +706,7 @@
 			</menu>
 		</menuitem>
 		<!-- Marker tracks (reference manual p. 425, docs/features/markers.md) -->
-		<menuitem id="marker-lines-submenu"><span data-i18n="preferences.markerLines">Show Marker Lines</span>
+		<menuitem data-i18n-help="help.markerLines" help-link="markers.md" id="marker-lines-submenu"><span data-i18n="preferences.markerLines">Show Marker Lines</span>
 			<menu>
 				<menuitem id="marker-lines-active" command="settings.set" parameters='{"key": "ui.markerLines", "value": "active"}' data-i18n="menu.trackList.activeMarkerTrack">Active Marker Track</menuitem>
 				<menuitem id="marker-lines-all" command="settings.set" parameters='{"key": "ui.markerLines", "value": "all"}' data-i18n="menu.trackList.allMarkerTracks">All Marker Tracks</menuitem>
@@ -705,7 +723,7 @@
 	<menu id="automation-parameter-menu"/>
 	<!-- The automation panel's Automation Functions menu (reference manual p. 889, docs/features/automation-panel.md),
 	     which ui::AutomationPanel runs -->
-	<menu id="automation-functions-menu">
+	<menu data-i18n-help="help.automationFunctions" help-link="automation-panel.md" id="automation-functions-menu">
 		<menuitem function="deleteAll" data-i18n="automationPanel.deleteAll">Delete All Automation in Project</menuitem>
 		<menuitem function="deleteSelectedTracks" data-i18n="automationPanel.deleteSelectedTracks">Delete Automation of Selected Tracks</menuitem>
 		<menuitem function="deleteInRange" data-i18n="automationPanel.deleteInRange">Delete Automation in Range</menuitem>
@@ -732,9 +750,9 @@
 		<menuitem command="transport.stop" data-i18n="menu.transport.stop">Stop</menuitem>
 		<menuitem command="transport.toggle" data-i18n="menu.transport.startStop">Start/Stop</menuitem>
 		<menuitem command="transport.record" data-i18n="menu.transport.record">Record</menuitem>
-		<menuitem id="lock-record" command="transport.set" parameters='{"lockRecord": true}' data-i18n="menu.transport.lockRecord">Lock Record</menuitem>
-		<menuitem id="unlock-record" command="transport.set" parameters='{"lockRecord": false}' data-i18n="menu.transport.unlockRecord">Unlock Record</menuitem>
-		<menuitem id="start-mode-submenu"><span data-i18n="menu.transport.startMode">Start Mode</span>
+		<menuitem id="lock-record" data-i18n-help="help.lockRecord" command="transport.set" parameters='{"lockRecord": true}' data-i18n="menu.transport.lockRecord">Lock Record</menuitem>
+		<menuitem id="unlock-record" data-i18n-help="help.unlockRecord" command="transport.set" parameters='{"lockRecord": false}' data-i18n="menu.transport.unlockRecord">Unlock Record</menuitem>
+		<menuitem data-i18n-help="help.startMode" id="start-mode-submenu"><span data-i18n="menu.transport.startMode">Start Mode</span>
 			<menu>
 				<menuitem id="start-mode-cursor" command="transport.set" parameters='{"startMode": "cursor"}' data-i18n="menu.transport.startFromCursor">Start from Project Cursor Position</menuitem>
 				<menuitem id="start-mode-cycle" command="transport.set" parameters='{"startMode": "cycleStart"}' data-i18n="menu.transport.startFromCycle">Start from Cycle Start</menuitem>
@@ -743,14 +761,14 @@
 			</menu>
 		</menuitem>
 		<menuseparator/>
-		<menuitem id="audio-record-mode-submenu"><span data-i18n="menu.transport.audioRecordMode">Audio Record Mode</span>
+		<menuitem data-i18n-help="help.audioRecordMode" help-link="cycle-recording.md" id="audio-record-mode-submenu"><span data-i18n="menu.transport.audioRecordMode">Audio Record Mode</span>
 			<menu>
 				<menuitem id="audio-record-mode-keep-history" command="transport.set" parameters='{"audioRecordMode": "keepHistory"}' data-i18n="menu.transport.keepHistory">Keep History</menuitem>
 				<menuitem command="transport.set" parameters='{"audioRecordMode": "cycleHistoryReplace"}' data-i18n="menu.transport.cycleHistoryReplace">Cycle History + Replace</menuitem>
 				<menuitem id="audio-record-mode-replace" command="transport.set" parameters='{"audioRecordMode": "replace"}' data-i18n="menu.transport.replace">Replace</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="midi-record-mode-submenu"><span data-i18n="menu.transport.midiRecordMode">MIDI Record Mode</span>
+		<menuitem data-i18n-help="help.midiRecordMode" help-link="midi-recording.md" id="midi-record-mode-submenu"><span data-i18n="menu.transport.midiRecordMode">MIDI Record Mode</span>
 			<menu>
 				<menuitem id="midi-record-mode-new-parts" command="transport.set" parameters='{"midiRecordMode": "newParts"}' data-i18n="menu.transport.newParts">New Parts</menuitem>
 				<menuitem id="midi-record-mode-merge" command="transport.set" parameters='{"midiRecordMode": "merge"}' data-i18n="menu.transport.merge">Merge</menuitem>
@@ -763,13 +781,13 @@
 				<menuitem command="transport.set" parameters='{"midiCycleRecordMode": "mixStacked"}' data-i18n="menu.transport.mixStacked">Mix-Stacked (No Mute)</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="midi-retrospective-submenu"><span data-i18n="menu.transport.midiRetrospective">MIDI Retrospective Recording</span>
+		<menuitem data-i18n-help="help.midiRetrospective" help-link="midi-recording.md" id="midi-retrospective-submenu"><span data-i18n="menu.transport.midiRetrospective">MIDI Retrospective Recording</span>
 			<menu>
 				<menuitem id="midi-retrospective-all-inputs" command="track.insertFromAllMidiInputs" data-i18n="menu.transport.insertFromAllMidiInputs">Insert from All MIDI Inputs</menuitem>
 				<menuitem id="midi-retrospective-empty" command="midi.clearRetrospective" data-i18n="menu.transport.emptyAllBuffers">Empty All Buffers</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="pre-post-roll-submenu"><span data-i18n="menu.transport.prePostRoll">Pre-roll &amp; Post-roll</span>
+		<menuitem data-i18n-help="help.prePostRoll" help-link="recording.md" id="pre-post-roll-submenu"><span data-i18n="menu.transport.prePostRoll">Pre-roll &amp; Post-roll</span>
 			<menu>
 				<menuitem id="use-pre-roll" command="transport.toggle" parameters='{"setting": "preRoll"}' data-i18n="menu.transport.usePreRoll">Use Pre-roll</menuitem>
 				<menuitem id="use-post-roll" command="transport.toggle" parameters='{"setting": "postRoll"}' data-i18n="menu.transport.usePostRoll">Use Post-roll</menuitem>
@@ -783,9 +801,9 @@
 		<menuitem command="wind.fastForward" data-i18n="menu.transport.fastForward">Fast Forward</menuitem>
 		<menuitem command="locate.nudgeCursorLeft" data-i18n="menu.transport.nudgeCursorLeft">Nudge Cursor Left</menuitem>
 		<menuitem command="locate.nudgeCursorRight" data-i18n="menu.transport.nudgeCursorRight">Nudge Cursor Right</menuitem>
-		<menuitem command="transport.locate" parameters='{"target": "projectStart"}' data-i18n="menu.transport.goToProjectStart">Go to Project Start</menuitem>
+		<menuitem data-i18n-help="help.goToProjectStart" command="transport.locate" parameters='{"target": "projectStart"}' data-i18n="menu.transport.goToProjectStart">Go to Project Start</menuitem>
 		<menuseparator/>
-		<menuitem id="locators-submenu"><span data-i18n="menu.transport.locators">Locators</span>
+		<menuitem data-i18n-help="help.locators" id="locators-submenu"><span data-i18n="menu.transport.locators">Locators</span>
 			<menu>
 				<menuitem command="transport.locate" parameters='{"target": "leftLocator"}' data-i18n="menu.transport.goToLeftLocator">Go to Left Locator Position</menuitem>
 				<menuitem id="locate-right-locator" command="transport.locate" parameters='{"target": "rightLocator"}' data-i18n="menu.transport.goToRightLocator">Go to Right Locator Position</menuitem>
@@ -794,13 +812,13 @@
 				<menuitem command="transport.exchangeLocators" data-i18n="menu.transport.exchangeLocators">Exchange Left &amp; Right Locator Positions</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="cursor-submenu"><span data-i18n="menu.transport.setCursorPosition">Set Project Cursor Position</span>
+		<menuitem data-i18n-help="help.cursor" help-link="markers.md" id="cursor-submenu"><span data-i18n="menu.transport.setCursorPosition">Set Project Cursor Position</span>
 			<menu>
 				<menuitem command="marker.locateNext" data-i18n="menu.transport.locateNextMarker">Locate Next Marker</menuitem>
 				<menuitem command="marker.locatePrevious" data-i18n="menu.transport.locatePreviousMarker">Locate Previous Marker</menuitem>
 			</menu>
 		</menuitem>
-		<menuitem id="play-project-range-submenu"><span data-i18n="menu.transport.playProjectRange">Play Project Range</span>
+		<menuitem data-i18n-help="help.playProjectRange" id="play-project-range-submenu"><span data-i18n="menu.transport.playProjectRange">Play Project Range</span>
 			<menu>
 				<menuitem id="play-from-selection-start" command="transport.playProjectRange" parameters='{"action": "fromSelectionStart"}' data-i18n="menu.transport.playFromSelectionStart">Play from Selection Start</menuitem>
 				<menuitem id="play-from-selection-end" command="transport.playProjectRange" parameters='{"action": "fromSelectionEnd"}' data-i18n="menu.transport.playFromSelectionEnd">Play from Selection End</menuitem>
@@ -825,7 +843,7 @@
 		<menuitem command="window.mixer4" data-i18n="menu.studio.mixer4">Mixer 4</menuitem>
 		<menuseparator/>
 		<menuitem command="window.onScreenKeyboard" data-i18n="menu.studio.onScreenKeyboard">On-Screen Keyboard</menuitem>
-		<menuitem id="studio-more-options"><span data-i18n="menu.studio.moreOptions">More Options</span>
+		<menuitem data-i18n-help="help.moreOptions" id="studio-more-options"><span data-i18n="menu.studio.moreOptions">More Options</span>
 			<menu>
 				<menuitem command="window.midiDeviceManager" data-i18n="menu.studio.midiDeviceManager">MIDI Device Manager</menuitem>
 				<menuitem command="window.maxRecordTime" data-i18n="menu.studio.maxRecordTime">Max. Record Time</menuitem>
@@ -847,10 +865,13 @@
 		<menuitem command="window.closePluginWindows" data-i18n="windowMenu.closePlugins"/>
 		<menuseparator/>
 		<menuitem command="window.windows" data-i18n="windowMenu.windows"/>
+		<menuseparator/>
+		<!-- Context help (docs/features/context-help.md): the help panel, which tells what the element under the mouse does -->
+		<menuitem command="window.help" data-i18n="windowMenu.contextHelp"/>
 	</menu>
 
 	<!-- Set up Window Layout (reference manual p. 65), and Show Menu Bar (p. 55) -->
-	<menu id="window-layout-menu">
+	<menu data-i18n-help="help.windowLayoutMenu" help-link="docking.md" id="window-layout-menu">
 		<menuitem type="toggle" toggle="menuBar" data-i18n="windowLayout.menuBar"/>
 		<menuseparator/>
 		<menuitem type="toggle" toggle="channel" data-i18n="windowLayout.channel"/>
@@ -864,14 +885,14 @@
 		<menuitem type="toggle" toggle="transportBar" data-i18n="windowLayout.transportBar"/>
 	</menu>
 	<!-- The toolbar's and the info line's setup panes (reference manual p. 1575), their context menus -->
-	<menu id="toolbar-setup" class="setup-pane">
+	<menu data-i18n-help="help.setupPane" help-link="docking.md" id="toolbar-setup" class="setup-pane">
 		<div setup-presets="toolbar"/>
 		<button setup-preset-save="toolbar" data-i18n="setup.savePreset"/>
 		<button setup-all="toolbar" data-i18n="setup.showAll"/>
 		<button setup-reset="toolbar" data-i18n="setup.resetAll"/>
 		<div setup="toolbar"/>
 	</menu>
-	<menu id="info-line-setup" class="setup-pane">
+	<menu data-i18n-help="help.setupPane" id="info-line-setup" class="setup-pane">
 		<div setup-presets="infoLine"/>
 		<button setup-preset-save="infoLine" data-i18n="setup.savePreset"/>
 		<button setup-all="infoLine" data-i18n="setup.showAll"/>
@@ -879,14 +900,14 @@
 		<div setup="infoLine"/>
 	</menu>
 	<!-- The inspector's Set up Sections pane (reference manual p. 167), its context menu -->
-	<menu id="inspector-setup" class="setup-pane">
+	<menu data-i18n-help="help.setupPane" id="inspector-setup" class="setup-pane">
 		<div setup-presets="inspector"/>
 		<button setup-preset-save="inspector" data-i18n="setup.savePreset"/>
 		<button setup-all="inspector" data-i18n="setup.showAll"/>
 		<button setup-reset="inspector" data-i18n="setup.resetAll"/>
 		<div setup="inspector"/>
 	</menu>
-	<menu id="ruler-format-menu">
+	<menu data-i18n-help="help.rulerFormat" help-link="time-base.md" id="ruler-format-menu">
 		<menuitem format="barsBeats" data-i18n="timeFormat.barsBeats"/>
 		<menuitem format="seconds" data-i18n="timeFormat.seconds"/>
 		<menuitem format="timecode" data-i18n="timeFormat.timecode"/>
@@ -896,19 +917,19 @@
 		<menuitem click-emphasis="" data-i18n="timeFormat.clickEmphasis"/>
 	</menu>
 	<!-- The presets come before Zoom Full, the project's cycle markers after it. -->
-	<menu id="zoom-presets-menu">
+	<menu data-i18n-help="help.zoomPresetsMenu" id="zoom-presets-menu">
 		<menuitem id="zoom-full" data-i18n="zoomPresets.full"/>
 		<menuseparator/>
 		<menuitem id="zoom-preset-add" data-i18n="zoomPresets.add"/>
 		<menuitem id="zoom-presets-organize" data-i18n="zoomPresets.organize"/>
 	</menu>
 	<!-- The Global Automation Mode pop-up menu (reference manual p. 885): the write mode of automation.set -->
-	<menu id="automation-mode-menu">
+	<menu data-i18n-help="help.automationMode" help-link="automation.md" id="automation-mode-menu">
 		<menuitem write-mode="touch" data-i18n="automationMode.touch">Touch</menuitem>
 		<menuitem write-mode="latch" data-i18n="automationMode.latch">Auto-Latch</menuitem>
 		<menuitem write-mode="crossover" data-i18n="automationMode.crossover">Cross-Over</menuitem>
 	</menu>
-	<menu id="root-key-menu">
+	<menu data-i18n-help="help.rootKey" help-link="transpose.md" id="root-key-menu">
 		<menuitem root-key="">-</menuitem>
 		<menuitem root-key="C">C</menuitem>
 		<menuitem root-key="C#">C#</menuitem>
@@ -923,7 +944,7 @@
 		<menuitem root-key="A#">A#</menuitem>
 		<menuitem root-key="B">B</menuitem>
 	</menu>
-	<menu id="snap-type-menu">
+	<menu data-i18n-help="help.snapType" help-link="snap.md" id="snap-type-menu">
 		<menuitem snap-type="grid" data-i18n="snapType.grid">Grid</menuitem>
 		<menuitem snap-type="gridRelative" data-i18n="snapType.gridRelative">Grid Relative</menuitem>
 		<menuitem snap-type="events" data-i18n="snapType.events">Events</menuitem>
@@ -933,12 +954,12 @@
 		<menuitem snap-type="eventsCursor" data-i18n="snapType.eventsCursor">Events + Cursor</menuitem>
 		<menuitem snap-type="eventsGridCursor" data-i18n="snapType.eventsGridCursor">Events + Grid + Cursor</menuitem>
 	</menu>
-	<menu id="grid-type-menu"/>
+	<menu id="grid-type-menu" data-i18n-help="help.gridTypeMenu" help-link="snap.md"/>
 	<!-- The nudge grid (reference manual pp. 62, 258, 267): the snap grid that the nudge commands use. The links take
 	     each other's place and both off leave it a time format of its own, so choosing a format deactivates them;
 	     ui::EventDisplay checks them and appends the step of the format the nudge grid follows after the last
 	     separator -->
-	<menu id="nudge-settings-menu">
+	<menu data-i18n-help="help.nudgeSettings" help-link="snap.md" id="nudge-settings-menu">
 		<menuitem nudge-link="grid" data-i18n="nudge.linkGrid"/>
 		<menuitem nudge-link="primaryTimeFormat" data-i18n="nudge.linkPrimaryTimeFormat"/>
 		<menuseparator/>
@@ -950,30 +971,30 @@
 		<menuseparator/>
 	</menu>
 	<!-- The tools' modes, which a second click on the tool's button opens (reference manual pp. 252, 265, 873) -->
-	<menu id="object-selection-menu">
+	<menu data-i18n-help="help.objectSelection" id="object-selection-menu">
 		<menuitem sizing="normal" data-i18n="objectSelection.normal">Normal Sizing</menuitem>
 		<menuitem sizing="moveContents" data-i18n="objectSelection.moveContents">Sizing Moves Contents</menuitem>
-		<menuitem disabled="" data-i18n="objectSelection.timeStretch">Sizing Applies Time Stretch</menuitem>
+		<menuitem sizing="timeStretch" data-i18n="objectSelection.timeStretch">Sizing Applies Time Stretch</menuitem>
 	</menu>
-	<menu id="line-menu">
+	<menu data-i18n-help="help.lineMode" id="line-menu">
 		<menuitem line-mode="line" data-i18n="lineMode.line">Line</menuitem>
 		<menuitem line-mode="parabola" data-i18n="lineMode.parabola">Parabola</menuitem>
 		<menuitem line-mode="sine" data-i18n="lineMode.sine">Sine</menuitem>
 		<menuitem line-mode="triangle" data-i18n="lineMode.triangle">Triangle</menuitem>
 		<menuitem line-mode="square" data-i18n="lineMode.square">Square</menuitem>
 	</menu>
-	<menu id="time-warp-toolbar-menu">
+	<menu data-i18n-help="help.timeWarpMode" help-link="time-warp.md" id="time-warp-toolbar-menu">
 		<menuitem warp-mode="warpGrid" data-i18n="warpMode.warpGrid">Warp Grid</menuitem>
 		<menuitem warp-mode="warpGridFollow" data-i18n="warpMode.warpGridFollow">Warp Grid (musical events follow)</menuitem>
 		<menuitem warp-mode="freeWarp" data-i18n="warpMode.freeWarp">Free Warp</menuitem>
 	</menu>
-	<menu id="play-menu">
+	<menu data-i18n-help="help.playMode" id="play-menu">
 		<menuitem play-mode="play" data-i18n="playMode.play">Play</menuitem>
 		<menuitem play-mode="scrub" data-i18n="playMode.scrub">Scrub</menuitem>
 	</menu>
 	<!-- A right click in the event lanes opens the toolbox or, with a modifier key, the context menu, or the other way
 	     round (reference manual pp. 65, 1602) -->
-	<menu id="toolbox" class="toolbox">
+	<menu data-i18n-help="help.toolbox" id="toolbox" class="toolbox">
 		<menuitem tool="objectSelection" data-i18n-title="toolbar.objectSelection"><svg class="icon" src="../icons/tool-pointer.svg"/></menuitem>
 		<menuitem tool="rangeSelection" data-i18n-title="toolbar.rangeSelection"><svg class="icon" src="../icons/tool-range.svg"/></menuitem>
 		<menuitem tool="comp" data-i18n-title="toolbar.comp"><svg class="icon" src="../icons/tool-comp.svg"/></menuitem>
@@ -988,7 +1009,7 @@
 		<menuitem tool="timeWarp" data-i18n-title="toolbar.timeWarp"><svg class="icon" src="../icons/tool-timewarp.svg"/></menuitem>
 		<menuitem tool="color" data-i18n-title="toolbar.color"><svg class="icon" src="../icons/tool-color.svg"/></menuitem>
 	</menu>
-	<menu id="event-display-menu">
+	<menu data-i18n-help="help.eventDisplayMenu" help-link="event-display.md" id="event-display-menu">
 		<menuitem id="tools-submenu"><span data-i18n="menu.eventDisplay.tools">Tools</span>
 			<menu>
 				<menuitem tool="objectSelection" data-i18n="toolbar.objectSelection">Object Selection</menuitem>
@@ -1005,7 +1026,7 @@
 				<menuitem tool="timeWarp" data-i18n="toolbar.timeWarp">Time Warp</menuitem>
 				<menuitem tool="color" data-i18n="toolbar.color">Color</menuitem>
 				<!-- The time warp tool's modes, also behind its toolbar button (reference manual p. 1465). -->
-				<menuitem id="time-warp-submenu"><span data-i18n="menu.eventDisplay.timeWarpMode">Time Warp Mode</span>
+				<menuitem data-i18n-help="help.timeWarpMode" help-link="time-warp.md" id="time-warp-submenu"><span data-i18n="menu.eventDisplay.timeWarpMode">Time Warp Mode</span>
 					<menu id="time-warp-menu">
 						<menuitem warp-mode="warpGrid" data-i18n="warpMode.warpGrid">Warp Grid</menuitem>
 						<menuitem warp-mode="warpGridFollow" data-i18n="warpMode.warpGridFollow">Warp Grid (musical events follow)</menuitem>
@@ -1035,7 +1056,7 @@
 		<menuitem command="edit.lock" data-i18n="menu.edit.lock">Lock</menuitem>
 		<menuitem command="edit.unlock" data-i18n="menu.edit.unlock">Unlock</menuitem>
 	</menu>
-	<menu id="auto-scroll-menu">
+	<menu data-i18n-help="help.autoScrollMenu" help-link="event-display.md" id="auto-scroll-menu">
 		<menuitem id="page-scroll" data-i18n="autoScroll.page">Page Scroll</menuitem>
 		<menuitem id="stationary-cursor" data-i18n="autoScroll.stationaryCursor">Stationary Cursor</menuitem>
 		<menuseparator/>
