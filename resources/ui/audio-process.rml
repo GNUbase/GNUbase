@@ -303,7 +303,8 @@
 		end
 	</script>
 </head>
-<body onshow="AudioProcess.load(document)" onunload="AudioProcess.close()" data-i18n-document-title="menu.audio.processes">
+<body data-i18n-help="help.dialog.audioProcess" onshow="AudioProcess.load(document)" onunload="AudioProcess.close()"
+	data-i18n-document-title="menu.audio.processes">
 	<dialog id="audio-process">
 		<div class="dialog-titlebar" id="audio-process-title" data-i18n="menu.audio.processes">Processes</div>
 		<div id="audio-process-clip"/>

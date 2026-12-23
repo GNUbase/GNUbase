@@ -527,7 +527,7 @@
 		<menuitem command="audio.dissolvePart" data-i18n="menu.audio.dissolvePart">Dissolve Part</menuitem>
 		<menuseparator/>
 		<!-- Offline processing (reference manual pp. 575-595, docs/features/offline-processing.md) -->
-		<menuitem id="audio-processes-submenu"><span data-i18n="menu.audio.processes">Processes</span>
+		<menuitem data-i18n-help="help.audioProcesses" help-link="offline-processing.md" id="audio-processes-submenu"><span data-i18n="menu.audio.processes">Processes</span>
 			<menu>
 				<menuitem command="audio.processFadeIn" data-i18n="audioProcess.fadeIn">Fade In</menuitem>
 				<menuitem command="audio.processFadeOut" data-i18n="audioProcess.fadeOut">Fade Out</menuitem>
