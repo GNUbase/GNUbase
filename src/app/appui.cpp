@@ -3766,27 +3766,15 @@ namespace gnubase::app
 		// Edit In-Place (Mod+Shift+I, reference manual p. 1261) opens or closes the in-place editors of the selected
 		// MIDI and instrument tracks, MIDI > Open In-Place Editor opens them (p. 1259). Both wait for such a track to
 		// be selected.
-		const auto noteTracks = [this]
-		{
-			engine::Json tracks = engine::Json::array();
-			if (!m_trackList || !m_eventDisplay || !m_eventDisplay->project().is_object())
-				return tracks;
-			const std::vector<uint64_t> selection = m_trackList->selection();
-			for (const engine::Json& track : m_eventDisplay->project().at("tracks"))
-				if ((track.at("type") == "midi" || track.at("type") == "instrument") &&
-					std::find(selection.begin(), selection.end(), track.at("id").get<uint64_t>()) != selection.end())
-					tracks.push_back(track.at("id"));
-			return tracks;
-		};
 		for (const auto& [id, open, description] :
 			{std::tuple{"editor.editInPlace", false,
 				 "Opens or closes the in-place editors of the selected MIDI and instrument tracks."},
 				std::tuple{"editor.openInPlace", true,
 					"Opens the in-place editors of the selected MIDI and instrument tracks."}})
 		{
-			m_keys.add({id, description, [this, noteTracks, opens = open](ui::Window&, Rml::Element*)
+			m_keys.add({id, description, [this, opens = open](ui::Window&, Rml::Element*)
 				{
-					engine::Json tracks = noteTracks();
+					engine::Json tracks = selectedNoteTracks();
 					if (tracks.empty())
 						return;
 					engine::Json parameters = {{"tracks", std::move(tracks)}};
@@ -3794,7 +3782,7 @@ namespace gnubase::app
 						parameters["open"] = true;
 					m_binding.send("editor.inPlace", parameters);
 				}});
-			m_keys.enableWhen(id, [noteTracks](ui::Window&, Rml::Element*) { return !noteTracks().empty(); });
+			m_keys.enableWhen(id, [this](ui::Window&, Rml::Element*) { return !selectedNoteTracks().empty(); });
 		}
 		m_keys.bind({"Mod+Shift+I", "editor.editInPlace", engine::Json::object(), "project"});
 		// The Drum Map Setup's Load and Save (p. 1236): a drum map file into the project, and the drum map of the
@@ -3875,6 +3863,19 @@ namespace gnubase::app
 			if (each->GetId() == "lower-zone")
 				return m_docking.showing("editor") ? lower : nullptr;
 		return nullptr;
+	}
+
+	engine::Json AppUi::selectedNoteTracks() const
+	{
+		engine::Json tracks = engine::Json::array();
+		if (!m_trackList || !m_eventDisplay || !m_eventDisplay->project().is_object())
+			return tracks;
+		const std::vector<uint64_t> selection = m_trackList->selection();
+		for (const engine::Json& track : m_eventDisplay->project().at("tracks"))
+			if ((track.at("type") == "midi" || track.at("type") == "instrument") &&
+				std::find(selection.begin(), selection.end(), track.at("id").get<uint64_t>()) != selection.end())
+				tracks.push_back(track.at("id"));
+		return tracks;
 	}
 
 	std::vector<uint64_t> AppUi::selected(const char* kind) const

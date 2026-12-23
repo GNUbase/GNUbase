@@ -583,24 +583,12 @@ namespace gnubase::app
 		m_keys.enableWhen("midi.bounceMidi", hasParts);
 
 		// Freeze MIDI Modifiers (p. 1103, #737) of the selected MIDI and instrument tracks.
-		const auto noteTracks = [this]
-		{
-			Json tracks = Json::array();
-			if (!m_trackList || !m_eventDisplay || !m_eventDisplay->project().is_object())
-				return tracks;
-			const std::vector<uint64_t> selection = m_trackList->selection();
-			for (const Json& track : m_eventDisplay->project().at("tracks"))
-				if ((track.at("type") == "midi" || track.at("type") == "instrument") &&
-					std::find(selection.begin(), selection.end(), track.at("id").get<uint64_t>()) != selection.end())
-					tracks.push_back(track.at("id"));
-			return tracks;
-		};
 		m_keys.add({"midi.freezeModifiersSelected",
 			"Writes the MIDI modifiers, MIDI inserts, program and bank of the selected MIDI and instrument tracks into "
 			"their parts' events and sets them back.",
-			[this, noteTracks](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
-				if (Json tracks = noteTracks(); !tracks.empty())
+				if (Json tracks = selectedNoteTracks(); !tracks.empty())
 					m_binding.send("midi.freezeModifiers", {{"tracks", std::move(tracks)}},
 						[this](const engine::Result& result)
 						{
@@ -609,7 +597,7 @@ namespace gnubase::app
 						});
 			}});
 		m_keys.enableWhen("midi.freezeModifiersSelected",
-			[noteTracks](ui::Window& /*window*/, Rml::Element* /*zone*/) { return !noteTracks().empty(); });
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { return !selectedNoteTracks().empty(); });
 
 		// MIDI > Note Expression > Convert to Note Expression (p. 1316, #1515): the parts quantizing takes, an editor's
 		// or the project window's selected ones, in one undo step.

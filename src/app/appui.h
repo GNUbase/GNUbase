@@ -379,6 +379,8 @@ namespace gnubase::app
 		// What of a kind in project.get (midiParts, audioParts, audioEvents) is selected in the project window's event
 		// display.
 		std::vector<uint64_t> selected(const char* kind) const;
+		// The ids of the MIDI and instrument tracks selected in the track list, in track order.
+		engine::Json selectedNoteTracks() const;
 		// The parts of what quantizeTarget gives, whose notes, or selected notes, the MIDI menu's functions change.
 		std::vector<uint64_t> midiTargetParts(ui::Window& window, Rml::Element* zone) const;
 		// The parts an editor opens: the selected MIDI parts, or else the selected audio parts.
