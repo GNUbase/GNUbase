@@ -680,7 +680,8 @@ namespace
 
 		Json trackOf(ObjectId id)
 		{
-			for (Json each : run(client, "project.get").at("tracks"))
+			const Json project = run(client, "project.get");
+			for (const Json& each : project.at("tracks"))
 				if (each.at("id") == id)
 					return each;
 			throw std::runtime_error("no such track");
@@ -688,7 +689,8 @@ namespace
 
 		Json channelOf(ObjectId id)
 		{
-			for (Json each : run(client, "project.get").at("channels"))
+			const Json project = run(client, "project.get");
+			for (const Json& each : project.at("channels"))
 				if (each.at("id") == id)
 					return each;
 			throw std::runtime_error("no such channel");
@@ -946,16 +948,24 @@ TEST_CASE("a rack instrument's returns go into its folder, and a duplicated fold
 	song.settle();
 	const ObjectId bass = song.activate(1);
 	const ObjectId bassTrack = song.channelOf(bass).at("track").get<ObjectId>();
-	CHECK(song.trackOf(bassTrack).at("parent") == song.folder);
-	CHECK(song.trackOf(song.folder).at("children") == Json{song.track, bassTrack}); // right after the instrument
+	const auto tracksIn = [&client](ObjectId parent)
+	{
+		std::vector<ObjectId> tracks;
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("tracks"))
+			if (each.at("parent") == parent)
+				tracks.push_back(each.at("id").get<ObjectId>());
+		return tracks;
+	};
+	CHECK(tracksIn(song.folder) == std::vector<ObjectId>{song.track, bassTrack}); // right after the instrument
 	const std::vector<float> both = song.play();
 	CHECK(both[4000] == 0.375f);
 
 	const ObjectId copy = run(client, "track.duplicate", {{"track", song.folder}}).at("track").at("id").get<ObjectId>();
-	const Json children = song.trackOf(copy).at("children");
+	const std::vector<ObjectId> children = tracksIn(copy);
 	REQUIRE(children.size() == 2);
-	const ObjectId instrument = song.trackOf(children.at(0).get<ObjectId>()).at("channel").get<ObjectId>();
-	const ObjectId copied = song.trackOf(children.at(1).get<ObjectId>()).at("channel").get<ObjectId>();
+	const ObjectId instrument = song.trackOf(children[0]).at("channel").get<ObjectId>();
+	const ObjectId copied = song.trackOf(children[1]).at("channel").get<ObjectId>();
 	CHECK(song.channelOf(copied).at("instrumentOutput") == Json{{"channel", instrument}, {"output", 1}});
 	CHECK(song.channelOf(bass).at("instrumentOutput") == Json{{"channel", song.channel}, {"output", 1}});
 	run(client, "channel.set", {{"channel", song.midi}, {"output", instrument}});

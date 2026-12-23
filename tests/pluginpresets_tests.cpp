@@ -1327,7 +1327,8 @@ TEST_CASE("plugin presets work for a hosted instrument slot", "[integration]")
 	// A track preset brings the instrument's state along, and one without a state doesn't leave the old one.
 	const auto channelOf = [&client](ObjectId id)
 	{
-		for (Json each : run(client, "project.get").at("channels"))
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("channels"))
 			if (each.at("id") == id)
 				return each;
 		return Json();
