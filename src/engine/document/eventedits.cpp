@@ -3192,6 +3192,48 @@ namespace gnubase::engine
 			return {{"events", idsOf(items)}};
 		}
 
+		// Puts an audio event behind every other one on its track: at the place of the one furthest back, ranked below
+		// it, as ids only grow and leave no place behind them.
+		void toBack(Project& project, AudioEvent& event)
+		{
+			const AudioEvent* last = nullptr;
+			for (const auto& [id, other] : project.audioEvents)
+				if (other.track == event.track && id != event.id &&
+					(last == nullptr || stackKey(other) < stackKey(*last)))
+					last = &other;
+			if (last == nullptr || stackKey(event) < stackKey(*last))
+				return;
+			event.front = frontOf(*last);
+			event.rank = last->rank - 1;
+		}
+
+		// Events to Back (p. 260). MIDI parts don't stack, so they stay as they are.
+		Json sendToBack(Project& project, CommandContext& context)
+		{
+			const std::vector<Item> items = itemsFrom(project, context.parameters(), false);
+			// The one in front first, so that they keep their order: each goes behind the one before it.
+			std::vector<AudioEvent*> events;
+			for (const Item& item : items)
+			{
+				if (item.audio != nullptr)
+				{
+					events.push_back(item.audio);
+				}
+				else if (item.audioPart != nullptr)
+				{
+					const std::vector<AudioEvent*> inPart = eventsIn(project, item.id());
+					events.insert(events.end(), inPart.begin(), inPart.end());
+				}
+			}
+			std::sort(events.begin(), events.end(),
+				[](const AudioEvent* a, const AudioEvent* b) { return stackKey(*a) > stackKey(*b); });
+			for (AudioEvent* event : events)
+				toBack(project, *event);
+			for (const Item& item : items)
+				announce(project, context, item, "changed");
+			return {{"events", idsOf(items)}};
+		}
+
 		// The comp tool's drag on a lane (p. 228): every take on the track splits at the range's edges, and the takes
 		// of the lane within it come to the front.
 		Json comp(Project& project, CommandContext& context)
@@ -4505,6 +4547,15 @@ namespace gnubase::engine
 				"parts on their track's other lanes that they overlap are muted. Returns the events.",
 				schema({{"events", events()}}, {"events"}), eventsResult(), false},
 			"To Front", bringToFront);
+
+		addEdit(engine,
+			{"event.toBack", 1,
+				"Sends audio events, and the audio events of audio parts, behind every other event on their track "
+				"(Events to Back), so that the others play where they overlap (their front and rank in project.get), "
+				"keeping the order they were stacked in among them. MIDI parts all play where they overlap, so they "
+				"stay as they are. Returns the events.",
+				schema({{"events", events()}}, {"events"}), eventsResult(), false},
+			"To Back", sendToBack);
 
 		addEdit(engine,
 			{"event.comp", 1,

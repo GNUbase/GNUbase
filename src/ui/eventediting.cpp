@@ -1009,6 +1009,9 @@ namespace gnubase::ui
 			{"edit.moveStartToCursor", splitsRangeOr(rangeToCursor(false), selectionToCursor(false))},
 			{"edit.moveEndToCursor", splitsRangeOr(rangeToCursor(true), selectionToCursor(true))},
 			{"edit.toSelectedTrack", toSelectedTrack()},
+			// Events to Front and Events to Back (reference manual p. 260).
+			{"edit.toFront", onSelection("event.toFront", Json::object())},
+			{"edit.toBack", onSelection("event.toBack", Json::object())},
 			{"edit.nudgeContentsLeft", nudgeContents(-1)},
 			{"edit.nudgeContentsRight", nudgeContents(1)},
 			// The select submenu (reference manual pp. 254-255); without track selection (#81), on every track.
@@ -1269,6 +1272,7 @@ namespace gnubase::ui
 			held(event, "ctrl_key") || held(event, "meta_key") || held(event, "shift_key") || held(event, "alt_key");
 		if (modified != m_toolboxOnRightClick) // the toolbox, which chooses a tool and leaves the selection
 			return;
+		showToFrontMenu(x, y);
 		// Where a press selects a range, the context menu acts on the range: an event selected too would show beside
 		// it.
 		if (toolAt(y) == Tool::RangeSelection)

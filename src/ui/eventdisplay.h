@@ -459,7 +459,8 @@ namespace gnubase::ui
 		// edit.duplicate, edit.repeat (opens the Repeat Events dialog), edit.fillLoop, edit.toRealCopy, edit.nudgeLeft,
 		// edit.nudgeRight, edit.nudgeStartLeft, edit.nudgeStartRight, edit.nudgeEndLeft, edit.nudgeEndRight,
 		// edit.nudgeTopUp, edit.nudgeTopDown, edit.nudgeBottomUp, edit.nudgeBottomDown,
-		// edit.moveStartToCursor, edit.moveEndToCursor, edit.selectAll, edit.selectNone, edit.invertSelection,
+		// edit.moveStartToCursor, edit.moveEndToCursor, edit.toFront, edit.toBack, edit.selectAll, edit.selectNone,
+		// edit.invertSelection,
 		// edit.selectInLoop, edit.selectFromStartToCursor, edit.selectFromCursorToEnd, edit.selectUnderCursor, and
 		// Left and Right's edit.selectPrevious and edit.selectNext; and edit.locatorsToSelection sets the locators
 		// around the selected events. The Fades menu (#138, docs/features/fades.md): audio.fadeInToRange,
@@ -655,6 +656,7 @@ namespace gnubase::ui
 			// An audio event's hitpoints that count, inside it, where they play, in seconds (reference manual
 			// p. 636): the project window shows them for the selected event.
 			std::vector<double> hitpoints;
+			std::string name;
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -831,6 +833,9 @@ namespace gnubase::ui
 		void areaDown(Rml::Event& event, double x, double y);
 		// A right click that opens the context menu selects the event there, unless it's selected already.
 		void areaRightDown(Rml::Event& event, double x, double y);
+		// Fills the context menu's To Front submenu (reference manual p. 226) with the events that overlap at x and y
+		// on their track, by name, the one in front first; it is hidden where fewer than two do.
+		void showToFrontMenu(double x, double y);
 		void areaMove(Rml::Event& event, double dx, double dy);
 		// A Ctrl/Shift press left for a click: drags the pressed event once the drag starts.
 		void narrowToPressed();
@@ -1347,6 +1352,9 @@ namespace gnubase::ui
 		std::vector<bool> m_laneLinear;                         // and whether its time base is linear
 		std::vector<Shown> m_events;
 		std::vector<std::pair<size_t, TimeSpan>> m_mutedPieces; // by lane: what shows of covered muted events
+		// By audio event: what its track's lane shows of it, where none in front covers it. A selected event shows there
+		// too, so that one behind another doesn't look like the one that plays (#2906).
+		std::map<uint64_t, std::vector<TimeSpan>> m_pieces;
 		std::vector<uint64_t> m_selection;
 		int64_t m_sentSelectionStart = -1;
 		int64_t m_sentSelectionEnd = -1;

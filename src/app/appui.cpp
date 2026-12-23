@@ -243,7 +243,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 108> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 110> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -351,6 +351,8 @@ namespace gnubase::app
 				"Moves the selected events, or what lies in the selection range, onto the selected track and the "
 				"tracks after it.",
 				nullptr},
+			{"edit.toFront", "Brings the selected events in front of those they overlap.", "U"},
+			{"edit.toBack", "Sends the selected events behind those they overlap.", nullptr},
 			{"edit.nudgeContentsLeft", "Moves what lies in the selection range, or else the selected events, left.",
 				nullptr},
 			{"edit.nudgeContentsRight", "Moves what lies in the selection range, or else the selected events, right.",

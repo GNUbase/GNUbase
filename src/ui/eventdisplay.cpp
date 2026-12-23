@@ -693,6 +693,7 @@ namespace gnubase::ui
 		m_stretched.clear();
 		m_audioSpans.clear();
 		m_mutedPieces.clear();
+		m_pieces.clear();
 		m_fades.clear();
 		readAutomation(project);
 		// Each track's highest lane (#99), and the display lane of each lane of a track whose lanes show. The lane of
@@ -829,12 +830,12 @@ namespace gnubase::ui
 				m_tracks[lanes[track]].events.push_back(span);
 				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event), id, mute});
 			}
-			m_events.push_back({id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, !wholeSpan, {}});
+			m_events.push_back({id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, !wholeSpan, {}, nameOf(event)});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
 				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event), id, mute});
-				m_events.push_back({id, *taken, start, end, mute, std::nullopt, false, !wholeSpan, {}});
+				m_events.push_back({id, *taken, start, end, mute, std::nullopt, false, !wholeSpan, {}, nameOf(event)});
 			}
 			m_end = std::max(m_end, end);
 		};
@@ -992,6 +993,7 @@ namespace gnubase::ui
 					{piece.span.start, piece.span.length, piece.name, piece.id, piece.mute});
 				if (piece.mute)
 					m_mutedPieces.emplace_back(lane, piece.span);
+				m_pieces[piece.id].push_back(piece.span);
 				if (piece.wave.media == 0)
 					continue;
 				EventWaveforms::Event wave = piece.wave;
@@ -1182,11 +1184,15 @@ namespace gnubase::ui
 				lane < static_cast<int64_t>(selected.size()))
 			{
 				const TimeSpan moved = movedSpan(shown);
-				selected[static_cast<size_t>(lane)].events.push_back({moved.start, moved.length});
+				std::vector<TimeSpan>& spans = selected[static_cast<size_t>(lane)].events;
+				if (!shown.onTrackLane || (m_drag == Drag::Events && m_dragMoved))
+					spans.push_back({moved.start, moved.length});
+				else if (const auto pieces = m_pieces.find(shown.id); pieces != m_pieces.end())
+					for (const TimeSpan& piece : pieces->second)
+						spans.push_back({piece.start, piece.length});
 				// A repeat drag shows its copies after the selection, back to back.
 				for (int copy = 1; repeated && copy <= m_repeatCount; ++copy)
-					selected[static_cast<size_t>(lane)].events.push_back(
-						{moved.start + (copy * repeated->length), moved.length});
+					spans.push_back({moved.start + (copy * repeated->length), moved.length});
 			}
 		}
 		for (std::vector<EventLanes::Lane>* overlay : {&muted, &selected, &snapPoints})

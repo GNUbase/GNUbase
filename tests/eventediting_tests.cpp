@@ -6300,6 +6300,38 @@ TEST_CASE("locked events and shared copies show an icon in their upper right cor
 	REQUIRE(f.waitUntil([&] { return mark(audioPart, "shared") == nullptr && mark(audioCopy, "shared") == nullptr; }));
 }
 
+TEST_CASE("Events to Front and to Back restack the selected events, and the display draws what plays (#2906)", "[unit]")
+{
+	Fixture f;
+	// A second event over the last half of the first: from 2.25 to 2.75 seconds, in front as added last.
+	const auto second =
+		f.call("event.copy", {{"events", {f.event}}, {"delta", 12000}}).at("events")[0].get<uint64_t>();
+	const auto drawn = [&f](const char* lanes)
+	{
+		std::vector<std::pair<double, double>> spans;
+		for (const ui::TimeSpan& span : f.lanes(lanes)[0].events)
+			spans.emplace_back(span.start, span.end());
+		return spans;
+	};
+	using Spans = std::vector<std::pair<double, double>>;
+	REQUIRE(f.waitUntil([&] { return drawn("events") == Spans{{2.0, 2.25}, {2.25, 2.75}}; }));
+
+	// The first one selected shows only where it plays, on top of nothing.
+	f.display.select({f.event});
+	CHECK(drawn("selected-events") == Spans{{2.0, 2.25}});
+	f.run("edit.toFront");
+	REQUIRE(f.waitUntil([&] { return drawn("events") == Spans{{2.0, 2.5}, {2.5, 2.75}}; }));
+	CHECK(drawn("selected-events") == Spans{{2.0, 2.5}});
+	f.click(240, 20); // where they overlap, a click takes the one in front
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.event});
+	f.run("edit.toBack");
+	REQUIRE(f.waitUntil([&] { return drawn("events") == Spans{{2.0, 2.25}, {2.25, 2.75}}; }));
+	f.click(240, 20);
+	CHECK(f.display.selection() == std::vector<uint64_t>{second});
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&] { return drawn("events") == Spans{{2.0, 2.5}, {2.5, 2.75}}; }));
+}
+
 TEST_CASE("time-stretched audio events and parts show the waveform icon until they are unstretched (#2904)", "[unit]")
 {
 	Fixture f;

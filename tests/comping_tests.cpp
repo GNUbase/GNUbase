@@ -498,6 +498,86 @@ TEST_CASE("pieces of a split whose ranks disagree with their ids play, snap, cop
 	}
 }
 
+TEST_CASE("event.toBack puts audio events and audio parts behind the others, which then play (#2906)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Fixture f;
+	f.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	gnubase::test::Audio audio;
+	audio.sampleRate = 48000;
+	for (int64_t frame = 0; frame < 5000; ++frame)
+		audio.samples.push_back(ramp(frame));
+	const std::filesystem::path file = dir.path() / "ramp.wav";
+	gnubase::test::writeWav(file, audio);
+	const Json media = f.call("media.add", {{"path", file.u8string()}}).at("media");
+	const auto clip = f.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<int64_t>();
+	const int64_t track = f.track("audio");
+	const int64_t first = f.take(track, clip, 0, 1000, 0);
+	const int64_t second = f.take(track, clip, 1000, 1000, 1);
+	const int64_t third = f.take(track, clip, 2000, 1000, 2);
+	const auto plays = [&f](int64_t offset)
+	{ Fixture::check(f.render(1000), [offset](int64_t position) { return offset + position; }); };
+	plays(2000);
+
+	f.call("event.toBack", {{"events", {third}}});
+	CHECK(f.call("history.get").at("steps").back().at("action") == "To Back");
+	plays(1000);
+	f.call("history.undo");
+	plays(2000);
+	f.call("history.redo");
+	plays(1000);
+	// Behind the third, which is behind the first: the first plays.
+	f.call("event.toBack", {{"events", {second}}});
+	plays(0);
+	// An event sent back where it is already stays there, and one there can be brought to the front again.
+	f.call("event.toBack", {{"events", {second}}});
+	plays(0);
+
+	// The project file keeps the order: first, third, second from the front.
+	const std::filesystem::path project = dir.path() / "stack.dawproject";
+	f.call("project.saveAs", {{"path", project.u8string()}});
+	f.call("project.open", {{"path", project.u8string()}});
+	plays(0);
+	f.call("event.remove", {{"events", {first}}});
+	plays(2000);
+	f.call("history.undo");
+
+	// Several keep their order among them, whatever order they are named in: first in front of third, both behind the
+	// second.
+	f.call("event.toBack", {{"events", {third, first}}});
+	plays(1000);
+	f.call("event.remove", {{"events", {second}}});
+	plays(0);
+	f.call("history.undo");
+	f.call("event.toFront", {{"events", {third}}});
+	plays(2000);
+
+	// A split of an event sent back leaves both pieces behind the others.
+	f.call("event.toBack", {{"events", {third}}});
+	f.call("event.split", {{"events", {third}}, {"positions", {500}}});
+	plays(1000);
+	f.call("history.undo");
+
+	// An audio part goes with its events, as it comes to the front with them.
+	const auto part = f.call("event.toPart", {{"events", {second}}}).at("events").at(0).get<int64_t>();
+	plays(1000);
+	f.call("event.toBack", {{"events", {part}}});
+	plays(0);
+	f.call("event.toFront", {{"events", {part}}});
+	plays(1000);
+}
+
+TEST_CASE("event.toBack leaves MIDI parts as they are", "[unit]")
+{
+	Fixture f;
+	const int64_t track = f.track("midi", "musical");
+	const int64_t first = f.part(track, 0, false);
+	f.part(track, 1, false);
+	const Json before = f.call("project.get").at("midiParts");
+	f.call("event.toBack", {{"events", {first}}});
+	CHECK(f.call("project.get").at("midiParts") == before);
+}
+
 TEST_CASE("event.comp takes a piece of a clip at another sample rate that a split rounds past the range", "[unit]")
 {
 	Fixture f;

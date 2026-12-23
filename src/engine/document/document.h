@@ -962,10 +962,12 @@ namespace gnubase::engine
 		ObjectId part = 0;
 		int lane = 0; // the track's lane it is on, from 0: cycle recordings put their takes on lanes (#98)
 		// Where it is in the stack of its track's events (#99): where events overlap, the one whose frontOf is highest
-		// plays. 0 orders it by its id, so an event added later is in front; event.toFront gives it a new id here.
+		// plays. 0 orders it by its id, so an event added later is in front; event.toFront gives it a new id here,
+		// event.toBack the place of the one furthest back.
 		ObjectId front = 0;
 		// Where it is among the events at its place (frontOf), higher in front: the pieces of a split share their
-		// event's place, each right in front of the piece it was split from (#1281). Only events at the same place
+		// event's place, each right in front of the piece it was split from (#1281), and event.toBack ranks an event
+		// below the one furthest back, so it can be negative. Only events at the same place
 		// compare it, and a split renumbers its place's events.
 		int64_t rank = 0;
 		// Where it was before quantizing (#145) first moved it, and where quantizing and the quantize panel's
