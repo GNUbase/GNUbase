@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A libjack for the tests of the JACK MIDI backend, without a server: a client sees two ports of the ALSA sequencer
 // bridge, as PipeWire's session manager names them, and two of an application. CMake builds it twice, as PipeWire's
-// JACK layer and as jackd2's library, which differ in the version string only (GNUBASE_FAKE_JACK_VERSION).
+// JACK layer (GNUBASE_FAKE_JACK_IS_PIPEWIRE) and as jackd2's library, which differ in the version string only.
 #include <jack/jack.h>
 #include <jack/midiport.h>
 
@@ -34,7 +34,11 @@ extern "C"
 	}
 	const char* jack_get_version_string()
 	{
-		return GNUBASE_FAKE_JACK_VERSION;
+#ifdef GNUBASE_FAKE_JACK_IS_PIPEWIRE
+		return "3.0.0.0 (using PipeWire 1.4.0)";
+#else
+		return "1.9.22";
+#endif
 	}
 	const char** jack_get_ports(
 		jack_client_t* /*client*/, const char* /*name*/, const char* /*type*/, unsigned long flags)
@@ -101,9 +105,9 @@ extern "C"
 	{
 		return succeed(client);
 	}
-	int jack_connect(jack_client_t* client, const char* from, const char* to)
+	int jack_connect(jack_client_t* client, const char* /*source*/, const char* /*destination*/)
 	{
-		return succeed(client, from, to);
+		return succeed(client);
 	}
 	int jack_port_unregister(jack_client_t* client, jack_port_t* port)
 	{
@@ -121,24 +125,24 @@ extern "C"
 	{
 		return succeed(client, frames);
 	}
-	int jack_set_latency_callback(jack_client_t* client, JackLatencyCallback callback, void* data)
+	int jack_set_latency_callback(jack_client_t* client, JackLatencyCallback callback, void* arg)
 	{
-		return succeed(client, callback, data);
+		return succeed(client, callback, arg);
 	}
-	int jack_set_port_registration_callback(jack_client_t* client, JackPortRegistrationCallback callback, void* data)
+	int jack_set_port_registration_callback(jack_client_t* client, JackPortRegistrationCallback callback, void* arg)
 	{
-		return succeed(client, callback, data);
+		return succeed(client, callback, arg);
 	}
-	int jack_set_process_callback(jack_client_t* client, JackProcessCallback callback, void* data)
+	int jack_set_process_callback(jack_client_t* client, JackProcessCallback callback, void* arg)
 	{
-		return succeed(client, callback, data);
+		return succeed(client, callback, arg);
 	}
-	int jack_set_sample_rate_callback(jack_client_t* client, JackSampleRateCallback callback, void* data)
+	int jack_set_sample_rate_callback(jack_client_t* client, JackSampleRateCallback callback, void* arg)
 	{
-		return succeed(client, callback, data);
+		return succeed(client, callback, arg);
 	}
-	int jack_set_xrun_callback(jack_client_t* client, JackXRunCallback callback, void* data)
+	int jack_set_xrun_callback(jack_client_t* client, JackXRunCallback callback, void* arg)
 	{
-		return succeed(client, callback, data);
+		return succeed(client, callback, arg);
 	}
 }

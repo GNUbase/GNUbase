@@ -453,9 +453,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 		gnubase_target_defaults(gnubase-fakejack-${variant})
 		add_dependencies(gnubase-tests gnubase-fakejack-${variant})
 	endforeach()
-	target_compile_definitions(gnubase-fakejack-pipewire PRIVATE
-		GNUBASE_FAKE_JACK_VERSION="3.0.0.0 (using PipeWire 1.4.0)")
-	target_compile_definitions(gnubase-fakejack-jackd PRIVATE GNUBASE_FAKE_JACK_VERSION="1.9.22")
+	target_compile_definitions(gnubase-fakejack-pipewire PRIVATE GNUBASE_FAKE_JACK_IS_PIPEWIRE)
 	target_compile_definitions(gnubase-tests PRIVATE
 		GNUBASE_FAKE_JACK_PIPEWIRE="$<TARGET_FILE:gnubase-fakejack-pipewire>"
 		GNUBASE_FAKE_JACK_JACKD="$<TARGET_FILE:gnubase-fakejack-jackd>")
