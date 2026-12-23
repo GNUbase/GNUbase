@@ -16,8 +16,27 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 - **Events, both ways:** notes (on, off, choke, end), the seven common note expressions (CLAP has no others, so GNUbase's MIDI expressions and plugins' own are dropped), parameter values and modulation with their note match and the parameter's cookie, gestures (outputs), MIDI 1.0, MIDI 2.0 and system exclusive messages, and the live and don't-record flags. Output transport events and events of other spaces are ignored.
 - **MIDI 2.0 note-on attributes** (#1862): a `NoteOn` event with an orchestral articulation profile attribute goes as
   a `CLAP_EVENT_MIDI2` MIDI 2.0 note-on packet (its type in word 0's low byte, its 16-bit data in word 1's low 16 bits)
-  when the plugin's first note input port supports the MIDI 2.0 dialect; otherwise the attribute is dropped and the note
-  goes as a CLAP note event.
+  when the plugin's note input port supports the MIDI 2.0 dialect; otherwise the attribute is dropped and the note goes
+  as a CLAP note event.
+- **Note dialects:** a note input port that takes CLAP notes gets them, whatever it prefers, since they carry note ids and
+  every expression. For a port that takes only MIDI, `NoteConverter` (`src/pluginhost/noteconverter.h`, for every
+  format's adapter) turns the port's notes, expressions and MIDI messages into the dialect the port prefers, else into
+  the richest it takes. The dialects are read at activation; a reset forgets the sounding notes.
+
+  | | MIDI 1.0 | MPE | MIDI 2.0 |
+  |---|---|---|---|
+  | notes | on their channel (none: 1) | one of the lower zone's 15 member channels each: the one with the fewest notes, then the one unused for longest | on their channel, with 16-bit velocities and the articulation attribute |
+  | choke | note-off | note-off | note-off |
+  | tuning | dropped | pitch bend, 48 semitones | per-note pitch bend, 48 semitones |
+  | pressure | poly pressure | channel pressure | poly pressure |
+  | brightness | dropped | CC 74 | per-note controller 74 |
+  | volume, pan, vibrato, expression | dropped | dropped | per-note controllers 7, 10, 77 and 11 |
+  | MIDI 1.0 messages | as they are | channel messages on the manager channel, poly pressure to its note | scaled up |
+  | MIDI 2.0 packets | scaled down | scaled down, then as above | as they are |
+
+  Expressions that would change every note of a MIDI 1.0 channel are dropped. A note that starts on a channel and key
+  that already sound ends that note first, and a note-off for a note that doesn't sound sends nothing. The first event
+  after activation or a reset sets the MPE zone up (RPN 6).
 - **Extensions:** audio ports (mono, stereo, surround and ambisonic layouts, with the main and optional flags; a
   surround port whose CLAP channel map is not strictly ascending is reported as `Other`, since the wrapper's speaker
   masks are in WAVE order), configurable audio ports (mono and stereo requests, surround speaker masks as channel maps
@@ -71,18 +90,28 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
   - Timers and file descriptor watches are the host process's own (`HostTimers` and `HostFileDescriptors` in the plugin
     API): the main loop registers them, fires `on_timer`, and polls ready descriptors for `on_fd`, so they never cross
     to the engine. On Windows the adapter offers no `posix-fd-support`, since Windows has no POSIX descriptors.
+  - `clap_host_log` writes the plugin's messages, with its name before them, to the host process's log through the
+    real-time logger, so a plugin may log on any thread. Fatal errors and reports that the host or the plugin
+    misbehaves are logged as errors.
   - Clearing a parameter's automation or modulation does nothing: the engine keeps none for a parameter that goes away.
 
 ## Not yet
 
 Embedded editors and parenting, real editor windows and frames, key forwarding (`guiKeyUnhandled`), resize hints
 through the wrapper, Wayland transient handles and the UI's `HostGui` receiver wait for #69. Also not mapped:
-the host's log, and the GNUbase low-latency extension (#154 decides how plugins opt in). The remote stub and the engine
+`audio-ports-config` (a plugin's list of whole port configurations; layouts are requested through
+`configurable-audio-ports` only), the thread pool ([plugin-api.md](../plugin-api.md), open questions), and the GNUbase
+low-latency extension (#154 decides how plugins opt in). The remote stub and the engine
 do not implement `HostContextMenu` yet, so a plugin in a host process is not offered the host's context menu. The
 engine's remote proxy now carries configurable ports, port activation, voices, track info, context menus, presets,
 remote controls, gui and low-latency for the adapters that implement them (#283, #72).
 
 ## Tests
+
+`tests/noteconverter_tests.cpp` checks every row of the note dialect table, that more notes than the converter has voices
+leave none hanging, and MPE's channel choice. The adapter tests below check that a recording plugin that takes only
+MIDI 1.0, MPE or MIDI 2.0 gets its notes that way, in order with parameters and system exclusive messages, that every
+note ends in a block full of events, and that a plugin's log messages reach the log.
 
 `tests/clap_adapter_tests.cpp` loads each CLAP test plugin (gain, synth, latency, paramstress, stateblob) through the
 adapter and compares it with the same plugin through the test format, bit for bit: in the test process (descriptions,
