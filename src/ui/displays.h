@@ -50,8 +50,8 @@ namespace gnubase::ui
 		// gives no name, such as the offscreen video driver's, since SDL would name it after its ID, which changes at
 		// every start.
 		std::string name;
-		Rect bounds;        // the whole monitor
-		Rect usable;        // without task bars, docks and menu bars
+		Rect bounds; // the whole monitor
+		Rect usable; // without task bars, docks and menu bars
 		// The monitor's content scale: desktop coordinates per dp at a UI scale of 1. Where they are pixels (Windows,
 		// X11) that is the monitor's whole scale, 2 at 200 %; where they are points (macOS, Wayland) it is 1, also on a
 		// Retina display, whose pixels per point are in the window's scale (WindowSystem::scale).

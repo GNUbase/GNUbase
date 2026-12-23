@@ -262,6 +262,9 @@ namespace gnubase::ui
 		// Called with the part for a double click on a MIDI part or an audio part instead of opening it in the editor
 		// window, e.g. by the app, which opens it where the preference editing.doubleClickOpensEditorIn says.
 		void onOpenEditor(std::function<void(uint64_t)> listener) { m_openEditor = std::move(listener); }
+		// Called with the event for a double click on an audio event instead of opening it in the sample editor, e.g.
+		// by the app, which also brings an open sample editor window to the front.
+		void onOpenSampleEditor(std::function<void(uint64_t)> listener) { m_openSampleEditor = std::move(listener); }
 		// Called with the pressed event and the element under the mouse when a drag of events ends outside the
 		// display, e.g. by the app, which loads an audio event dropped on the sampler panel (reference manual p.
 		// 710). The events move only if it returns false.
@@ -1302,6 +1305,7 @@ namespace gnubase::ui
 		std::function<void(uint64_t, float, float)> m_dropEventElsewhere;
 		std::function<void()> m_addTrack;                       // onAddTrack
 		std::function<void(uint64_t)> m_openEditor;             // onOpenEditor
+		std::function<void(uint64_t)> m_openSampleEditor;       // onOpenSampleEditor
 		std::function<void(const std::string&)> m_importFailed; // onImportFailed
 		std::set<uint64_t> m_importJobs;                        // imports whose job runs, until they finish or fail
 		std::function<void()> m_toolColorListener;              // onToolColor

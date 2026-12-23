@@ -43,7 +43,8 @@ namespace gnubase::ui
 		// and right zones.
 		constexpr std::array<const char*, 5> g_zoneOrder = {"main", "channel", "left", "lower", "right"};
 
-		// A panel in a window of its own opens this big, in dp, centred on the primary monitor, until the user moves it.
+		// A panel in a window of its own opens this big, in dp, centred on the primary monitor, until the user moves
+		// it.
 		constexpr Size g_panelWindowSize{800, 500};
 		// A strip in a window of its own opens this big, in dp, centred on the primary monitor, until it has bounds.
 		constexpr Size g_stripWindowSize{800, 40};
