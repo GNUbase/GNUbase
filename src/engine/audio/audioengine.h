@@ -171,6 +171,9 @@ namespace gnubase::engine
 		void setCueStartHook(std::function<void()> hook);
 		// Any thread: calls hook in transport.locate between its exact cue and sending it (Engine::setLocateCuedHook).
 		void setLocateCuedHook(std::function<void()> hook);
+		// Command thread: the next graph build runs while a block of this many frames, at most the block size, is in
+		// flight on the graph from before, on the dummy device while it is stopped (Engine::renderAcrossNextGraph).
+		void renderAcrossNextGraph(uint64_t frames) { m_acrossFrames = frames; }
 		// Command thread: calls hook after every transport command ran, with that command's context and name and the
 		// transport's status before and after it. The document uses it to punch running automation write passes out
 		// when playback stops or jumps (reference manual p. 885).
@@ -863,6 +866,7 @@ namespace gnubase::engine
 
 		std::unique_ptr<rt::SnapshotPublisher<Program>> m_programs;
 		uint64_t m_generation = 0;          // the newest program's
+		rt::BlockGenerations m_blocks;      // the graphs a block may still run, as the newest build found them
 		std::atomic<uint64_t> m_started{0}; // the newest program the audio thread started
 		uint64_t m_running = 0;             // audio thread: the program it runs
 		std::atomic<bool> m_deviceRunning{false};
@@ -1007,7 +1011,10 @@ namespace gnubase::engine
 		std::function<void()> m_cueStartHook;
 		std::mutex m_locateCuedHookMutex; // guards m_locateCuedHook
 		std::function<void()> m_locateCuedHook;
-		TransportHook m_transportHook;      // setTransportHook
+		TransportHook m_transportHook; // setTransportHook
+		uint64_t m_acrossFrames = 0;   // renderAcrossNextGraph
+		// Its block calls this after it took its program; set while no other thread processes.
+		std::function<void()> m_programTaken;
 		SelectionSolo m_selectionSoloBegin; // setSelectionSolo
 		std::function<void(CommandContext&)> m_selectionSoloRestore;
 		// The project window's current selection, for the selection start modes and Play Project Range; -1 without one.

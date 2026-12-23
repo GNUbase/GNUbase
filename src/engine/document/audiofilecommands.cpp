@@ -121,18 +121,19 @@ namespace gnubase::engine
 
 		addControl(engine,
 			{"audioFile.import", 3,
-				"Imports audio files (WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis or MP3) as audio events at position, "
-				"in sample frames from the project start (default 0). Each file goes on an audio track of its own: "
+				"Imports audio files (WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis, MP3 or AAC in M4A, MP4 or ADTS files) "
+				"as audio events at position, in sample frames from the project start (default 0). Each file goes on "
+				"an audio track of its own: "
 				"the first on track if given (such as the selected track), the others on new audio tracks named "
 				"after them, with their channels. With oneTrack they go one after another on one track: track, or a "
 				"new one. lane puts those that go on track on that lane of it, from 0 (default), as event.set does. "
 				"copy copies files from outside the project folder into its media folder (see "
 				"project.location) as a job, returned in the result as job (null without one) with the result "
-				"media.add's copy job has; the media are pointed at the copies as an undo step of its own. MP3 and "
-				"Ogg Vorbis files are always written into the media folder as 32-bit float WAV files (FLAC files "
-				"stay as they are); in a project without a file, into the folder its recordings go to. convert "
+				"media.add's copy job has; the media are pointed at the copies as an undo step of its own. MP3, "
+				"Ogg Vorbis and AAC files are always written into the media folder as 32-bit float WAV files (FLAC "
+				"files stay as they are); in a project without a file, into the folder its recordings go to. convert "
 				"writes files at another sample rate than the project's into the media folder as 32-bit float WAV "
-				"files at the project's sample rate, MP3 and Ogg Vorbis files included. splitChannels writes each "
+				"files at the project's sample rate, MP3, Ogg Vorbis and AAC files included. splitChannels writes each "
 				"channel of a file with several into the media folder as a mono WAV file, named after the file and "
 				"its speaker (numbered beyond 8 channels) as nameFormat says: dash (take-L.wav, the default), "
 				"underscore (take_L.wav), dot (take.L.wav) or space (take L.wav); each goes on a new mono track of "
@@ -177,7 +178,7 @@ namespace gnubase::engine
 					"save the project first: imported files are copied and converted into the folder of its project "
 					"file");
 				// Where files are converted and split: the media folder, or for a project without a file (which only
-				// converts MP3 and Ogg Vorbis files) the folder its recordings go to.
+				// converts MP3, Ogg Vorbis and AAC files) the folder its recordings go to.
 				const fs::path writeFolder =
 					mediaFolder.empty() ? unsavedMediaFolder(m_settingsDirectory) : mediaFolder;
 				const double sampleRate = project.sampleRate;
@@ -208,8 +209,8 @@ namespace gnubase::engine
 									const bool splits = split && info.channels > 1;
 									// Compressed files other than FLAC always become WAV files, whatever the options
 									// say.
-									const bool compressed =
-										info.format == AudioFormat::Mp3 || info.format == AudioFormat::OggVorbis;
+									const bool compressed = info.format == AudioFormat::Mp3 ||
+										info.format == AudioFormat::OggVorbis || info.format == AudioFormat::Aac;
 									std::vector<std::string> paths{path};
 									if (converts || splits || compressed)
 										paths = convertInto(writeFolder, path, info,

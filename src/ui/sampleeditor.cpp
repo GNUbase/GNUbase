@@ -9,6 +9,7 @@
 #include "ui/canvas.h"
 #include "ui/cursors.h"
 #include "ui/timeformat.h"
+#include "ui/timelinezoom.h"
 #include "ui/toolbox.h"
 #include "ui/widgets.h"
 
@@ -95,8 +96,9 @@ namespace gnubase::ui
 
 		// What the editor listens to in its root element, and in its document: drags that leave the root, and the
 		// window's size.
-		constexpr std::array<Rml::EventId, 6> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Click,
-			Rml::EventId::Dblclick, Rml::EventId::Change, Rml::EventId::Dragstart, Rml::EventId::Dragend};
+		constexpr std::array<Rml::EventId, 7> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Click,
+			Rml::EventId::Dblclick, Rml::EventId::Change, Rml::EventId::Dragstart, Rml::EventId::Dragend,
+			Rml::EventId::Mousescroll};
 		constexpr std::array<Rml::EventId, 5> g_documentEvents = {Rml::EventId::Mousemove, Rml::EventId::Mouseup,
 			Rml::EventId::Resize, Rml::EventId::Keydown, Rml::EventId::Keyup};
 		// And in the capture phase: the keys and the focus leaving a region's field, before the field takes them.
@@ -199,7 +201,7 @@ namespace gnubase::ui
 		}
 	}
 
-	SampleEditor::SampleEditor(EngineBinding& binding, Rml::Element& root)
+	SampleEditor::SampleEditor(EngineBinding& binding, Rml::Element& root, std::function<int64_t()> playbackPosition)
 		: m_binding(binding), m_userFrames(binding,
 								  [this](int rate)
 								  {
@@ -207,7 +209,8 @@ namespace gnubase::ui
 									  if (m_project.contains("audioEvents"))
 										  render();
 								  }),
-		  m_root(root.GetObserverPtr()), m_closeEvent(g_dialogCloseEvent)
+		  m_root(root.GetObserverPtr()), m_playbackPosition(std::move(playbackPosition)),
+		  m_closeEvent(g_dialogCloseEvent)
 	{
 		std::string tools;
 		for (size_t i = 0; i < g_tools.size(); ++i)
@@ -273,7 +276,15 @@ namespace gnubase::ui
 			R"(<valuefield id="se-audio-tempo" min="1" max="999" default="120" value="120" step="0.01" decimals="2"/>)"
 			R"(</div><button id="se-auto-adjust">Auto Adjust</button><button id="se-free-warp">Free Warp</button>)"
 			R"(<button id="se-warp-reset">Reset</button>)";
-		root.SetInnerRML(R"(<div class="sample-editor empty"><div class="toolbar sample-editor-toolbar">)" + tools +
+		// Auto-Scroll and the Preview section (p. 629).
+		const std::string preview =
+			R"(<button id="se-auto-scroll" title="Auto-Scroll">Auto-Scroll</button>)"
+			R"(<button id="se-audition" class="icon-only" title="Audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
+			R"(<button id="se-audition-loop" class="icon-only" title="Audition Loop">)"
+			R"(<svg class="icon" src="../icons/transport-loop.svg"/></button>)"
+			R"(<slider id="se-audition-volume" title="Audition Volume" min="-40" max="0" default="0" step="0.5" value="0"/>)";
+		root.SetInnerRML(R"(<div class="sample-editor empty"><div class="toolbar sample-editor-toolbar">)" + preview +
+			tools +
 			R"(<button id="se-zero-crossing">Snap to Zero Crossing</button>)"
 			R"(<button id="se-snap" command="edit.snap" title="Snap On/Off">Snap</button>)"
 			R"(<button id="se-show-grid" title="Show/Hide Grid">Grid</button>)"
@@ -283,6 +294,7 @@ namespace gnubase::ui
 			layout + R"(</div><div class="info-line se-info">)" + info +
 			R"(</div><div class="se-overview"><waveform class="se-overview-wave"/><div class="se-overview-event"/>)"
 			R"(<div class="se-overview-selection"/><div class="se-overview-snap"/><div class="se-overview-view"/>)"
+			R"(<div class="se-overview-cursor off"/>)"
 			R"(</div><div class="se-body"><div class="se-inspector"><div class="section-header">Range</div>)" +
 			selects +
 			R"(<button id="se-set-locators">Set Locators to Selection Range</button>)"
@@ -307,7 +319,7 @@ namespace gnubase::ui
 			R"(<div class="se-outside se-before"/><div class="se-outside se-after"/><div class="se-region-shown"/>)"
 			R"(<div class="se-selection"/><div class="se-hitpoints"/><div class="se-warp-markers"/>)"
 			R"(<div class="se-snap-point"/><div class="se-region-handle" edge="start"/>)"
-			R"(<div class="se-region-handle" edge="end"/><div class="se-half-axes"/></div>)"
+			R"(<div class="se-region-handle" edge="end"/><div class="se-half-axes"/><div class="se-cursor off"/></div>)"
 			R"(<fader id="se-vertical-zoom" min="-6" max="0" default="0" step="0.1"/></div>)"
 			R"(<div class="se-scroll-controls"><slider id="se-scroll" min="0" max="1" default="0" step="0.01"/>)"
 			R"(<slider id="se-horizontal-zoom" min="0" max="1" default="0" step="0.01"/></div></div>)"
@@ -407,6 +419,22 @@ namespace gnubase::ui
 						job.at("error").is_string() ? job.at("error").get<std::string>() : ""));
 				render();
 			}));
+		m_subscriptions.push_back(m_binding.on("audition.changed",
+			[this](const engine::Event& event)
+			{
+				m_auditioned = event.data.at("mode") == "play" ? event.data.at("clip").get<uint64_t>() : 0;
+				// Another client may have started the loop, which the toggle then shows.
+				m_auditionLoop = m_auditionLoop || (auditioning() && event.data.value("loop", false));
+				renderAudition();
+			}));
+		m_subscriptions.push_back(
+			m_binding.on("transport.changed", [this](const engine::Event& event) { followTransport(event.data); }));
+		m_binding.send("transport.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					followTransport(result.value);
+			});
 		for (const char* event : {"media.peaksProgress", "media.peaksReady"})
 			m_subscriptions.push_back(m_binding.on(event,
 				[this](const engine::Event& event)
@@ -423,6 +451,13 @@ namespace gnubase::ui
 
 	SampleEditor::~SampleEditor()
 	{
+		try
+		{
+			stopAudition(); // ends with the editor
+		}
+		catch (const std::exception&) // NOLINT(bugprone-empty-catch): nothing to do about it while it goes
+		{
+		}
 		if (m_question)
 		{
 			m_question->RemoveEventListener(m_closeEvent, this);
@@ -588,6 +623,11 @@ namespace gnubase::ui
 		if (m_view.at("event").get<uint64_t>() != m_event)
 			m_sliceEnd = 0;
 		m_event = m_view.at("event").get<uint64_t>();
+		if (const auto clip = m_view.at("clip").get<uint64_t>(); clip != m_clip)
+		{
+			stopAudition(); // the button is another clip's now
+			m_clip = clip;
+		}
 		m_media = m_view.at("media").get<uint64_t>();
 		m_length = m_view.at("length").get<int64_t>();
 		m_offset = m_view.at("offset").get<int64_t>();
@@ -729,6 +769,39 @@ namespace gnubase::ui
 		ask(false);
 	}
 
+	void SampleEditor::wheel(Rml::Event& event)
+	{
+		Rml::Element* target = event.GetTargetElement();
+		if (!hasEvent() || !(m_scale > 0.0) ||
+			(withClass(target, "se-display", m_root.get()) == nullptr &&
+				withClass(target, "se-ruler", m_root.get()) == nullptr))
+			return;
+		const auto lines = event.GetParameter<float>("wheel_delta_y", 0.0F);
+		// A wheel or trackpad turned across, as some systems also turn it with Shift.
+		const double turned = lines != 0.0F ? lines : event.GetParameter<float>("wheel_delta_x", 0.0F);
+		if (modifier(event, "ctrl_key") || modifier(event, "meta_key"))
+		{
+			zoom(std::pow(TimelineZoom<double>::g_wheelZoom, -turned), frameAt(event));
+		}
+		else
+		{
+			// Scrolling is no step of the zoom history, as in the project window.
+			const double visible = displayWidth() * m_scale;
+			setZoom({std::clamp(m_start + (turned * TimelineZoom<double>::g_wheelScroll * visible), 0.0,
+						 std::max(0.0, static_cast<double>(m_length) - visible)),
+						m_scale, m_gain},
+				false);
+		}
+		event.StopPropagation();
+	}
+
+	bool SampleEditor::canZoom(const std::string& action) const
+	{
+		if (action == "undo" || action == "redo")
+			return hasEvent() && !(action == "undo" ? m_zoomUndo : m_zoomRedo).empty();
+		return hasEvent();
+	}
+
 	void SampleEditor::zoomAction(const std::string& action)
 	{
 		if (!hasEvent())
@@ -789,12 +862,99 @@ namespace gnubase::ui
 		ask(false);
 	}
 
-	void SampleEditor::auditionClip(int64_t from, std::optional<int64_t> to)
+	void SampleEditor::auditionClip(int64_t from, std::optional<int64_t> to, bool loop)
 	{
-		Json parameters = {{"clip", m_view.at("clip")}, {"position", std::clamp<int64_t>(from, 0, m_length)}};
+		Json parameters = {{"clip", m_clip}, {"position", std::clamp<int64_t>(from, 0, m_length)}};
 		if (to)
 			parameters["end"] = *to;
-		m_binding.send("audition.start", parameters);
+		if (loop)
+			parameters["loop"] = true;
+		if (m_auditionLevel < 1.0)
+			parameters["level"] = m_auditionLevel;
+		m_auditioned = m_clip; // before audition.changed says so, so that closing the editor meanwhile ends it
+		renderAudition();
+		m_binding.send("audition.start", parameters,
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || result.ok() || !m_root)
+					return;
+				m_auditioned = 0;
+				renderAudition();
+				setInner(m_root->QuerySelector("#se-process-message"), Rml::StringUtilities::EncodeRml(result.error));
+			});
+	}
+
+	// The Audition button (p. 629): the selection range or else the event, once or with Audition Loop until the next
+	// click, whoever started what plays.
+	void SampleEditor::audition()
+	{
+		if (auditioning())
+		{
+			m_binding.send("audition.stop");
+			return;
+		}
+		setInner(m_root->QuerySelector("#se-process-message"), "");
+		const auto [start, end] = rangeOrEvent();
+		auditionClip(start, end, m_auditionLoop);
+	}
+
+	void SampleEditor::stopAudition()
+	{
+		if (auditioning())
+			m_binding.send("audition.stop");
+	}
+
+	void SampleEditor::renderAudition()
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		setClass(root->QuerySelector("#se-audition"), "checked", auditioning());
+		setClass(root->QuerySelector("#se-audition-loop"), "checked", m_auditionLoop);
+	}
+
+	void SampleEditor::followTransport(const Json& status)
+	{
+		m_playing = status.at("playing").get<bool>();
+		moveCursor(status.at("position").get<int64_t>());
+		if (!m_playing || !m_playbackPosition)
+			m_position.reset();
+		else if (!m_position)
+			m_position = m_binding.watch<int64_t>(
+				m_root.get(), m_playbackPosition, [this](const int64_t& sample) { moveCursor(sample); });
+	}
+
+	void SampleEditor::moveCursor(int64_t sample)
+	{
+		m_cursor = sample;
+		renderCursor();
+		if (!m_autoScroll || !m_playing || !hasEvent() || !(m_ratio > 0.0))
+			return;
+		// Page Scroll (p. 316): the cursor goes on at the left edge once it is out of view.
+		const double frame = static_cast<double>(m_cursor - m_clipStart) / m_ratio;
+		const double visible = displayWidth() * m_scale;
+		if (!(visible > 0.0) || frame < 0.0 || frame > static_cast<double>(m_length) ||
+			(frame >= m_start && frame < m_start + visible))
+			return;
+		setZoom({std::min(frame, std::max(0.0, static_cast<double>(m_length) - visible)), m_scale, m_gain}, false);
+	}
+
+	// The project cursor in the display and the overview (p. 628), where the event's mapping puts it in the clip.
+	void SampleEditor::renderCursor()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* cursor = root != nullptr ? root->QuerySelector(".se-cursor") : nullptr;
+		Rml::Element* overview = root != nullptr ? root->QuerySelector(".se-overview-cursor") : nullptr;
+		if (cursor == nullptr || overview == nullptr)
+			return;
+		const double frame = m_ratio > 0.0 ? static_cast<double>(m_cursor - m_clipStart) / m_ratio : -1.0;
+		const bool shown = hasEvent() && m_scale > 0.0 && frame >= 0.0 && frame <= static_cast<double>(m_length);
+		setClass(cursor, "off", !shown);
+		setClass(overview, "off", !shown);
+		if (!shown)
+			return;
+		cursor->SetProperty(Rml::PropertyId::Left, dp((frame - m_start) / m_scale));
+		overview->SetProperty(Rml::PropertyId::Left, percent(frame / static_cast<double>(m_length) * 100.0));
 	}
 
 	void SampleEditor::render()
@@ -805,6 +965,8 @@ namespace gnubase::ui
 			return;
 		renderDraw();
 		renderVolume();
+		renderCursor();
+		renderAudition();
 		setClass(editor, "empty", !hasEvent());
 		const double full = std::max(g_minScale, static_cast<double>(m_length) / std::max(1.0, displayWidth()));
 		const double scrollRoom = std::max(0.0, static_cast<double>(m_length) - (displayWidth() * m_scale));
@@ -1491,6 +1653,9 @@ namespace gnubase::ui
 		case Rml::EventId::Mousedown:
 			press(event, *target);
 			break;
+		case Rml::EventId::Mousescroll:
+			wheel(event);
+			break;
 		case Rml::EventId::Dragstart:
 			m_draggedRegion = nullptr;
 			if (const Rml::Element* row = withAttribute(target, "region", m_root.get()))
@@ -1607,8 +1772,26 @@ namespace gnubase::ui
 			m_binding.send("snap.set", {{"zeroCrossing", !on}});
 			return;
 		}
+		if (id == "se-auto-scroll")
+		{
+			m_autoScroll = !m_autoScroll;
+			setClass(root->QuerySelector("#se-auto-scroll"), "checked", m_autoScroll);
+			moveCursor(m_cursor);
+			return;
+		}
+		if (id == "se-audition-loop")
+		{
+			m_auditionLoop = !m_auditionLoop;
+			renderAudition();
+			return;
+		}
 		if (!hasEvent())
 			return;
+		if (id == "se-audition")
+		{
+			audition();
+			return;
+		}
 		if (clickHitpoints(target, id))
 			return;
 		const auto [start, end] = rangeOrEvent();
@@ -1842,6 +2025,11 @@ namespace gnubase::ui
 	void SampleEditor::changed(Rml::Event& event, Rml::Element& target)
 	{
 		const std::string id = attribute(target, "id");
+		if (id == "se-audition-volume") // decibels, 0 at the top
+		{
+			m_auditionLevel = std::pow(10.0, event.GetParameter<float>("value", 0.0F) / 20.0);
+			return;
+		}
 		if (hasEvent() && (id == "se-scroll" || id == "se-horizontal-zoom" || id == "se-vertical-zoom"))
 		{
 			const double value = event.GetParameter<float>("value", 0.0F);

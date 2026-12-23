@@ -117,6 +117,8 @@ namespace gnubase::engine
 		// The revision of the automation that first had its instrument, lanes and silent as they are, set by
 		// AutomationPlayer::setAutomation: automation that changes only quiet sends no value again.
 		uint64_t content = 0;
+		// The generation of the first graph that plays it (graph::TransportBlock::generation).
+		uint64_t generation = 0;
 		std::bitset<g_sendControls> readingSends;
 		std::string instrument; // a new instrument gets every value again
 		std::vector<PlayedLane> lanes;
@@ -185,8 +187,9 @@ namespace gnubase::engine
 	public:
 		AutomationPlayer();
 
-		// Command thread: what to play from the next block on. Gives it the next revision.
-		void setAutomation(std::unique_ptr<ChannelAutomation> automation);
+		// Command thread: what to play from the next block of its graph on (ChannelAutomation::generation). Gives it
+		// the next revision. blocks: the graphs a block may still run, which keep theirs.
+		void setAutomation(std::unique_ptr<ChannelAutomation> automation, rt::BlockGenerations blocks = {});
 
 		// Command thread: the automation last set.
 		const ChannelAutomation& latest() const { return m_automation.latest(); }
@@ -200,7 +203,7 @@ namespace gnubase::engine
 		// Audio thread, after play: how the track is heard again in this block.
 		HeardAgain heardNow() const noexcept { return m_heardAgain->load(std::memory_order_relaxed); }
 		// Audio thread, after play: whether the automation of this block is a soloed-out or disabled track's
-		// (ChannelAutomation::quiet). It can come a block before or after the graph whose strips are silent.
+		// (ChannelAutomation::quiet). It can differ for a block from the graph's silent strips.
 		bool quietNow() const noexcept { return m_quiet; }
 		bool readsSend(size_t control) const noexcept { return m_readingSends[control]; }
 		// Command thread: a flag that play sets in every block to whether the automation it plays mutes a MIDI track by
@@ -232,7 +235,7 @@ namespace gnubase::engine
 			ObjectId midiOutput = 0, bool chaseSendLevels = false, const AutomationDelays& delays = {}) noexcept;
 
 	private:
-		rt::SnapshotPublisher<ChannelAutomation> m_automation;
+		rt::GenerationPublisher<ChannelAutomation> m_automation;
 		std::bitset<g_sendControls> m_readingSends; // audio thread, from the automation actually playing
 		uint64_t m_revision = 0;                    // command thread: the last revision given
 		// Command thread: the program lanes and the MIDI lanes, with their revisions, of the automation that isn't
@@ -669,8 +672,8 @@ namespace gnubase::engine
 		void playsProject(uint64_t opened) { m_project = opened; }
 		// Command thread, before the graph compiles: the strip runs a MIDI track's source, whose mute mutes the
 		// track's events (muteMidi). It gets room for the values that the automation sends again in a block, which
-		// only such a strip reads. output is this graph's destination channel (0 for none), so automation received
-		// before the graph can't consume a reroute before its destination can receive the values.
+		// only such a strip reads. output is this graph's destination channel (0 for none), so that the values go
+		// out again with a new destination, also where the automation is unchanged.
 		void playsMidiTrack(ObjectId output = 0)
 		{
 			m_midiOutput = output;
