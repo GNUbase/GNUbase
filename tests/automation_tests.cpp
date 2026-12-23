@@ -1681,7 +1681,6 @@ TEST_CASE("projects whose automation or channels have values out of range or not
 	refused([nan](Json& p) { p["automation"][0]["points"][0]["curve"] = nan; });
 	refused([nan](Json& p) { p["automation"][0]["points"][0]["value"] = nan; });
 	refused([infinity](Json& p) { p["automation"][0]["points"][0]["value"] = -infinity; });
-	refused([](Json& p) { p["automation"][0]["points"][0]["value"] = 7.0; });
 	refused([](Json& p) { p["automation"][0]["points"][0]["position"] = -1; });
 	refused([](Json& p) { p["automation"][0]["points"][0]["shape"] = "wobble"; });
 	refused([](Json& p) { p["automation"][1]["points"][0]["value"] = 1.5; });
@@ -1691,8 +1690,18 @@ TEST_CASE("projects whose automation or channels have values out of range or not
 	refused([](Json& p) { p["automation"][0]["target"]["type"] = "brightness"; });
 	refused([](Json& p) { p["automation"][1]["target"]["number"] = 300; });
 	refused([](Json& p) { p["automation"][1]["target"]["channel"] = 16; });
-	refused([](Json& p) { p["channels"][0]["volume"] = 1000.0; });
+	refused([nan](Json& p) { p["channels"][0]["volume"] = nan; });
 	refused([nan](Json& p) { p["channels"][0]["pan"] = nan; });
+
+	// Levels beyond the faders' range come to its end instead (#2956).
+	Json loud = good;
+	loud["automation"][0]["points"][0]["value"] = 7.0;
+	loud["channels"][0]["volume"] = -1000.0;
+	std::vector<std::string> warnings;
+	const Json limited = toJson(projectFromJson(loud, &warnings));
+	CHECK(limited.at("automation")[0].at("points")[0].at("value") == 6.0);
+	CHECK(limited.at("channels")[0].at("volume") == -144.0);
+	CHECK(warnings.size() == 2);
 }
 
 namespace

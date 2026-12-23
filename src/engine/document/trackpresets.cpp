@@ -344,6 +344,8 @@ namespace gnubase::engine
 				channel.volume = std::min(channel.volume, m_to.maxVolume);
 				for (Send& send : channel.sends)
 					send.level = std::min(send.level, m_to.maxVolume);
+				for (CueSend& send : channel.cueSends)
+					send.level = std::min(send.level, m_to.maxVolume);
 				channel.monitor = false;
 				channel.recordEnable = false;
 				channel.mute = false;
@@ -446,7 +448,8 @@ namespace gnubase::engine
 					{
 						AutomationPoint renumbered = point;
 						renumbered.id = m_to.newId();
-						if (lane.target.type == AutomationTargetType::Volume)
+						if (lane.target.type == AutomationTargetType::Volume ||
+							lane.target.type == AutomationTargetType::SendLevel)
 							renumbered.value = std::min(renumbered.value, m_to.maxVolume);
 						points[renumbered.id] = renumbered;
 					}

@@ -4810,10 +4810,29 @@ namespace gnubase::engine
 			const std::string timeFormat = project.setup.timeFormat;
 			project.setup = std::move(setup);
 			followTimeFormat(project, timeFormat, context);
-			// Faders and send levels above a lower maximum come down to it.
+			// Faders, send levels and side-chain levels above a lower maximum come down to it.
+			const auto lower = [maxVolume](std::vector<SideChainSource>& sources)
+			{
+				bool lowered = false;
+				for (SideChainSource& source : sources)
+					if (source.level > maxVolume)
+					{
+						source.level = maxVolume;
+						lowered = true;
+					}
+				return lowered;
+			};
+			const std::vector<Bus> busses = project.busses;
+			for (Bus& bus : project.busses)
+				bus.volume = std::min(bus.volume, maxVolume);
+			announceBusses(busses, project.busses, context);
+			for (auto& [id, slot] : project.slots)
+				if (lower(slot.sideChain))
+					context.emit("plugin.changed", {{"slot", toJson(slot)}});
 			for (auto& [id, channel] : project.channels)
 			{
 				const Channel before = channel;
+				lower(channel.instrumentSideChain);
 				channel.volume = std::min(channel.volume, maxVolume);
 				for (Send& send : channel.sends)
 					send.level = std::min(send.level, maxVolume);
@@ -7259,8 +7278,9 @@ namespace gnubase::engine
 				"media files keep theirs (see media.conform). panLaw is how much a mono channel panned to the center "
 				"is turned down on each side: 0dB, -3dB (the default), -4.5dB, -6dB or equalPower (-3.01 dB, the "
 				"power stays the same wherever it is panned); the side panned toward is always at 0 dB. maxVolume is "
-				"the top of the faders, 6 (the default) or 12 dB; faders, send levels and volume automation above a "
-				"lower maximum come down to it. tempo (1 to 999 BPM) and signature {numerator 1 to 99, denominator "
+				"the top of the faders, 6 (the default) or 12 dB; the faders of channels and busses, send, cue send "
+				"and side-chain levels and volume and send level automation above a lower maximum come down to it. "
+				"tempo (1 to 999 BPM) and signature {numerator 1 to 99, denominator "
 				"1, 2, 4, 8 or 16} are the project's first tempo and time signature, as the transport bar sets them: "
 				"the fixed tempo, or in tempo track mode the tempo track's first event; later changes stay, and "
 				"musical positions keep their ticks. tempoTrackActive switches between fixed tempo mode (false, a "
